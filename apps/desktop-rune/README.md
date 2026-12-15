@@ -158,6 +158,8 @@ naga = { path = "<rune>/vendor/naga" }
 - **性能**：虚拟行版本、可见索引缓存、写后双 reload 去重、task_by_id O(1)。
 - **登记未做**：字号字重、Toast 动作、设置/日历分段滑块、日历右栏、附件预览、
   提醒相对档（docs/19 §17.4；重复结束条件与 NLP 时长/重复已于 R15 接入）。
+  R20 剩余：设置 68 单项卡/输入框 boxed 面/开关非等比按压需 vendor patch 或结构重构，
+  看板列虚拟化、评论完整虚拟化、>50k 分页、本地未使用附件勾选 UI 见 docs/19 §31.4。
 
 截图/夹具：
 ```bash
@@ -172,6 +174,11 @@ ORBIT_DATA_DIR=<data-dir> cargo run -- --snap out.png --size 1280x832 --settle -
 # 20k/50k 启动、WS/private、空闲 CPU（窗口可见后 6s/12s 采样）
 python -I scripts/perf_probe.py --exe target/release/orbit-rune.exe `
   --data-dir target/tmp/rune20k --runs 3
+
+# 交互场景（虚拟时钟）：idle/切看板/切列表/滚动/打开详情的帧耗时 p50/p95
+ORBIT_DATA_DIR=target/tmp/rune-20k cargo run --release --features tooling `
+  --example perf_interact -- --out target/tmp/perf-interact.json
+node ../../perf-metrics/rune-gate.mjs --record-interaction target/tmp/perf-interact.json
 
 # 已启动实例的 UIA 复选框 + IME 探针（读屏同源）
 powershell -ExecutionPolicy Bypass -File scripts/uia-probe.ps1 -ProcessId <pid>

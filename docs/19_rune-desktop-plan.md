@@ -2190,3 +2190,96 @@ release 可出帧 + NSIS 安装包；20k/50k 不回归；每批独立 commit 进
   已在同一元素补 `growth`（与表格视图同口径）。
 - **年视图每季只显示首月**：迷你月容器 `w_full()` 在行内各占满宽、后两月被挤出可视区；
   改 `.grow(1.0).min_w(0.0)` 后 12 个月三列完整可见（历史截图未覆盖年视图，属存量缺陷）。
+
+---
+
+## 三十一、R20 1:1 收口与交互门禁（2026-12-15）
+
+触发：用户再次要求「执行完整的开发任务：全程 rune + Rune Kit、以 Argus 为唯一 1:1
+基准、功能与发版流程全面看齐 Tauri、分阶段提交并交付可投产版本」。R19 收口后剩余
+登记项集中三处：Argus 设置页信息密度（每项一张设置卡/行高 68）、输入框 boxed 面与
+菜单/开关原语细节、性能中长尾（矩阵虚拟化/侧栏项目树增量/评论虚拟化）与交互场景门禁。
+
+Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo test --lib`
+≥129 ×2；rune-parity / audit-unbounded / ui-entry-parity / cross-shell-geometry /
+rune-gate / bump:check 全 0；正式（无 tooling）release 可出帧 + NSIS ≤20MiB；20k/50k
+不回归；交互探针 tap/scroll p95 有读数并进入门禁；每批独立 commit 进 main。
+
+### 31.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R20-0 基线+审计 | 六门禁基线 + 三路只读审计定档（功能/UI/性能） | 命令输出 + §31.2 | 1h |
+| R20-1 功能 P1/P2 | 加密配置存储、启动轻维护、隐藏托盘兜底、OSS 清单、备份偏好校验、`push_only` 改后即同步 | 单测 + 落点核对 | 2h |
+| R20-2 性能 S/M | today 缓存代次、侧栏借用、`Rc` 行表、排序跳过、矩阵虚拟化、键盘导航/标签/关系/缩略图 | test + 读数 | 3h |
+| R20-3 交互门禁 | `--example perf_interact`（HeadlessStepper：tap/scroll 帧 update/layout/paint p50/p95）+ rune-gate 阈值 + 报告回写 | 探针 JSON + `RUNE_GATE_OK` | 2h |
+| R20-4 UI 低风险 | 菜单勾选/图标 16 槽；设置 68 单项卡与输入框 boxed 面按 vendor patch 边界登记（§31.4） | 截图目检 | 1h |
+| R20-5 终验 | 正式 release + NSIS、test ×2、六门禁、20k/50k、截图目检、docs/CHANGELOG/账本、推送 | 全绿 | 2h |
+
+### 31.2 审计定档（2026-12-15）
+
+三路只读审计（功能 / UI / 性能）逐项复核 R19 登记项并补新发现（均为 file:line 取证）。
+
+| 路 | 定档 | 关键证据 |
+| --- | --- | --- |
+| 功能（Tauri vs Rune） | 3 P1 + 4 P2；42 项白名单中 5 项「掩盖」 | P1：未注册 `EncryptedConfigStorage`（Tauri `sync_runtime.rs:179-190`，Rune 全仓 0 命中）→ Tauri 写的 `*.enc` 备份偏好不可见；无启动轻维护（Tauri `db_maintenance_cmd.rs:36-64`）；`--hidden`+托盘失败幽灵进程（Tauri `tray.rs:280-299`）。P2：OSS 清单 rev `82bf855` 过时且缺 reqwest/minisign/regex/semver/base64；改后即同步走全量 `sync_now`（应 `push_only`）；备份偏好绕过 `validate_schedule`；本地未使用附件无 UI；>50k 硬截断 |
+| UI（Argus 1:1） | R19 五项全在；新增 6 项 | A1 设置 68 单项卡（Argus `cards.rs:169-262` vs `settings.rs:3443-3516`）；A2 输入框 boxed 面（Argus `widgets.rs:833-884` vs rune-kit `text_input/mod.rs:22-52`，需 vendor patch）；A3 菜单 icon 16/gap 10（Argus `menus.rs:4-12,1238` vs kit `item.rs:441-496`）；A4 开关 17×14 按压；A5 图标动效面窄。新：设置搜索、滚随轨+滑移标记、深链定位高亮、菜单勾选叠图标、字段级错误、条件块折叠动效 |
+| 性能 | 4 项已登记核实 + 10 项新热点 | C1 `rebuild_rows` 全量克隆+无条件排序（`state.rs:1769-1858`）；C2 `today_load_cache` 代次错位致每次提交全表扫（`state.rs:2298-2306` vs `1745-1750`）；C3 详情写一次=全量快照 16 查询（`state.rs:5168-5201`）；C4 侧栏逐帧 clone/parse（`app.rs:1889-1910,2189,2371-2396`）；C5 同步进度全局锁+String clone；C6 键盘导航 3 趟扫；C7 标签选择 O(L²)；C8 关系表 500 行截断；C9 缩略图满 48 整体清空；C10 项目线性查找。rune 交互可测（`HeadlessStepper` update/layout/paint + `on_frame_encoded`），无公共 render_us |
+
+### 31.3 实施批次
+
+| 批次 | 内容 | 落点 |
+| --- | --- | --- |
+| 功能 P1 | `ensure_global_config_storage`（钥匙串 CEK，boot/unlock 最早期）；Ready 后 15s `db_maintenance_routine`；`--hidden`+托盘不可用退出 | `service.rs` / `state.rs` / `main.rs` |
+| 功能 P2 | OSS 清单 rev/依赖补齐；`save_backup_prefs` 先 `validate_schedule`；改后即同步走 `push_only(Background)` 且未解锁静默跳过 | `service.rs` / `state.rs` / `views/settings.rs` |
+| 性能 S | today 缓存随最终代次刷新；侧栏筛选条件/项目标题借用；`SyncProgressView.text: Arc<str>`；键盘导航行 id/位置缓存；标签 `HashSet`；双向关联谓词下推 `todo_api::list_task_relations`；缩略图 FIFO；`project_of` | `state.rs` / `app.rs` / `views/detail.rs` / `crates/orbit-core/src/api/todo_api.rs` |
+| 性能 M | `task_refs`/`base_refs` 走 `Rc`（无收窄零拷贝）；手动排序已序跳过整表排序；四象限格内 `virtual_rows` + 删上限/显示更多 | `state.rs` / `logic.rs` / `views/matrix.rs` |
+| 交互门禁 | `examples/perf_interact.rs`（HeadlessStepper：idle/tap-board/tap-list/scroll-list/open-task 的 update/layout/paint p50/p95）+ `rune-gate` 交互段（`--record-interaction` 回写） | `apps/desktop-rune/examples` / `perf-metrics/rune-gate.mjs` |
+| UI 低风险 | 菜单勾选不再叠图标；行图标 16 lead 槽（标签左缘 36 与 Argus 一致） | `app.rs` |
+
+
+### 31.4 R20 登记未做（不静默）
+
+- **设置页 68 单项卡 + 图标/描述/右置控件**（Argus `cards.rs:169-262`）：需 16 张分区卡
+  与 120 处行调用补图标/描述、复杂面板保留卡内 body，属信息密度重构（L），本轮不静默改布局。
+- **输入框 boxed 面**（Argus `widgets.rs:833-884`：control_face 底 + control_edge +
+  仅底边 2px 聚焦）：rune-kit `text_input/mod.rs:22-52` 写死 bg_base/hover/elevation/
+  四边 focus ring，无字段级 face/edge API；精确对齐需 vendor patch（FieldMetrics 扩字段
+  + shell/input 分支绘制），本轮不改上游。
+- **开关 17×14 非等比按压**（Argus `widgets.rs:1067-1088`）：rune 只有等比
+  `press_scale`（`el/visuals/interaction.rs:156-163`），非等比需新 `press_scale_xy`
+  与 paint 通道；vendor patch 边界登记。
+- **菜单精确 16/gap 10**：本轮用 lead 16 近似（标签左缘 36 与 Argus 一致，图标中心
+  差 2px）；行内 padding/gap 仍是 kit 硬编码，精确对齐需 MenuMetrics 扩项。
+- **图标动效通用化**（Argus `icon_motion.rs` 65-99 表 + Enter/Eye/Keyboard/External/RTL）：
+  Rune 仅标题栏工具栏接入；扩到 icon_button/nav_row/segmented 属 M，且需逐控件截图复核。
+- **设置搜索 / 滚随轨+滑移标记 / 深链定位高亮 / 字段级错误 / 条件块折叠动效**：属设置页
+  结构性重构，与第一项同批（L）。
+- **看板列虚拟化（60 上限仍在）/ 评论完整虚拟化（先做正文借用）/ 侧栏项目树跨快照增量 /
+  详情写局部 patch（当前写后仍全量快照约 16 查询）**：M/L，需分域缓存与 core 投影接口，
+  登记下一批。
+- **>50k keyset 分页**：L（当前 50001 拉取后截 50000 并提示），需分页/窗口化架构单独立项。
+- **本地未使用附件勾选删除 UI**：core API 已有，桌面缺清单/勾选（M）。
+- **交互「到屏幕」延迟**：本门禁量 HeadlessStepper 的 update/layout/paint（无 GPU present）；
+  真 input→present 需 `RUNE_PERF=1` + OTLP 收集器（L）。
+- **非 Windows CEK**：Rune 的 keyring 依赖仅 `windows-native`，macOS/Linux 暂明文降级
+  （Tauri 走各平台凭据库）；随跨平台发版批次再补。
+
+
+### 31.5 R20 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0（12.98s，含 examples/tests；`perf_interact` 由 `required-features = ["tooling"]` 跳过） |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（本壳 0 warning；仅 vendored `wgpu-hal` 依赖 2 条 `unnecessary qualification` 提示） |
+| `cargo fmt --check` | 0（rune workspace 与 orbit-core 均 clean） |
+| `cargo test --lib --offline --config .cargo/local.toml` | **130 passed / 0 failed ×2**（129 → +1：`manual_order_sorted`；0.76s / 0.71s） |
+| core 定向用例 | `cargo test -p orbit-core --lib list_task_relations_covers_both_directions`：**1 passed / 0 failed**（双向关联下推；OpenSSL 复用 release 安装，993 filtered） |
+| 交互探针（20k，release+tooling） | idle 0.098ms / tapBoard 8.359ms / tapList 9.616ms / scroll 4.864ms / openTask 5.165ms（update p95；layout/paint/encode 逐场景在 `target/tmp/perf-interact-20k.json`） |
+| 门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` / `RUNE_GATE_OK（14 项）` / `VERSION_SYNC_OK: 0.1.4`（终验复跑） |
+| 正式 release（无 tooling） | 77,386,240 B（73.8 MiB，08:23，sha256 前 16 `229f88d741154133`） |
+| 安装包 | NSIS `Orbit-Rune_0.1.4_x64-setup.exe` 20,159,086 B（19.2 MiB ≤20MiB） |
+| 20k / 50k 探针（正式包，25s 稳态窗） | 20k 暖启 90/220/172ms、WS 124.8/125.2MB、private 92.9/94.7MB、idle 0.0×2；50k 暖启 109/112/182ms、WS 155.9/156.6/163.7MB、private 125.4/125.5/135.2MB、idle 0.188/0.0（R19：20k 135.7MB、50k 175MB） |
+| 截图 | `r20-list-20k.png`（20k 首屏 20000 任务）、`r20-matrix.png`（四象限格内虚拟化，单格 5555 条只渲染可见行）、`r20-settings.png`（外观）、`r20-settings-diagnostics.png`（诊断分区；树中 `本地未使用附件` 行 11 处命中）、`r20-about.png`（关于页 OSS 清单） |
+| 提交 | `92f0bdc`（功能 P1）→ `9262c24`（性能/UI）→ `8f625e9`（本地未使用附件）→ `1078f05`（交互门禁）→ 终验 docs |
+

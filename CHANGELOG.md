@@ -25,6 +25,33 @@
 
 ## [Unreleased]
 
+### Rune R20：跨壳偏好、启动维护与交互门禁（2026-12-15）
+
+- **跨壳加密偏好（P1）**：Rune 启动/解锁最早期注册 `EncryptedConfigStorage`
+  （CEK 走钥匙串 `orbit.sync-crypto/config-cek`，与 Tauri/GPUI 同条目）——此前
+  Tauri 写下的 `full_sync_backup_prefs.enc` / `sync_config.enc` 在 Rune 侧被当成
+  不存在，自动备份计划与设备名回退默认值并以明文重写。
+- **启动轻维护（P1）**：首屏就绪 15s 后跑一次 `db_maintenance_routine`（WAL
+  checkpoint、孤儿附件 GC、2GB 附件缓存 LRU、日志 TTL；不含 VACUUM），失败只留日志。
+- **隐藏自启兜底（P1）**：`--hidden` 启动且托盘注册失败（降权/沙箱拒绝
+  `Shell_NotifyIcon`）时直接退出，不再留下无窗口无托盘的幽灵进程。
+- **改后即同步（P2）**：写后 2s 静默窗改走 `push_only(Background)`（与 Tauri
+  `sync_on_change` 同口径），不再每次编辑跑完整拉取+合并；未设同步密码/未解锁时静默跳过。
+- **偏好与清单**：备份偏好保存前先 `validate_schedule`；关于页开源组件清单补
+  reqwest/minisign-verify/regex/semver/base64 并把 rune rev 修正为 `ae4d6ab`；
+  诊断分区补「本地未使用附件」扫描/二次确认删除（Tauri `attachments_unused_*` 同口径）。
+- **性能**：行表 `Rc` 共享（无收窄零拷贝）+ 手动档已序跳过整表排序；今日条缓存
+  随最终快照代次刷新（修掉永久差一代导致每次提交全表扫）；侧栏筛选条件/项目标题
+  借用；同步进度文案 `Arc<str>`；键盘导航缓存行 id/位置；标签选择 `HashSet`；
+  双向关联谓词下推 `todo_api::list_task_relations`（关系表超一页不再漏行）；
+  缩略图 FIFO 逐出（不再满 48 整体清空）；四象限格内 `virtual_rows` 虚拟化并移除
+  「显示更多」上限。
+- **交互门禁**：新增 `examples/perf_interact.rs`（HeadlessStepper 虚拟时钟量
+  idle/tap/scroll/open-task 帧 update/layout/paint p50/p95），`rune-gate` 增加
+  交互段与 `--record-interaction` 回写，CI 校验落盘读数。
+- **菜单对齐**：勾选行只画前置勾槽（不再叠动作图标），行图标 16 走 lead 槽
+  （标签左缘与 Argus 同为 36）。
+
 ### GPUI 桌面壳第 34 轮：键盘安全、批量语义与入场时钟（apps/desktop-gpui，2026-12-15）
 
 - **确认弹层 Enter 安全（A34-1，P1）**：Tab 焦点落在「取消」时按 Enter 不再执行
