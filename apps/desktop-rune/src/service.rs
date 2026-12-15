@@ -531,23 +531,31 @@ pub async fn unlock_dir(dir: PathBuf, password: String) -> Result<(SqlitePool, S
 
 /// 装载首屏快照：计数从已装载任务单遍聚合（与 GPUI 同口径，逾期算入今天/近 7 天）。
 pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
+    load_snapshot_with_limit(pool, SNAPSHOT_TASK_LIMIT).await
+}
+
+/// 以指定上限装载快照（测试可注入小上限验证截断语义，生产固定走常量）。
+async fn load_snapshot_with_limit(pool: &SqlitePool, limit: usize) -> Result<Snapshot, String> {
     let today_zero = local_today_zero();
     let today_end = today_zero + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
 
+    let page_size = u32::try_from(limit)
+        .unwrap_or(u32::MAX - 1)
+        .saturating_add(1);
     let mut tasks = business_api::list_todo_tasks(
         pool,
         &ListFilter {
             page: 1,
-            page_size: SNAPSHOT_TASK_LIMIT as u32 + 1,
+            page_size,
             ..Default::default()
         },
     )
     .await
     .map_err(|e| e.to_string())?;
-    let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
+    let tasks_truncated = tasks.len() > limit;
     if tasks_truncated {
-        tasks.truncate(SNAPSHOT_TASK_LIMIT);
+        tasks.truncate(limit);
     }
 
     let mut undone = 0i64;
@@ -3391,6 +3399,90 @@ mod tests {
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.reminders.len(), 1);
         assert_eq!(detail.labels.len(), 1);
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 快照截断语义：等于上限不截断，超过才截断并置提示位。
+    #[test]
+    fn snapshot_truncates_only_above_limit() {
+        assert_eq!(SNAPSHOT_TASK_LIMIT, 100_000);
+        let dir = unique_dir("limit");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        for title in ["上限一", "上限二"] {
+            rt.block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: title.to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("seed task");
+        }
+
+        let full = rt
+            .block_on(load_snapshot_with_limit(&pool, 2))
+            .expect("snapshot at limit");
+        assert_eq!(full.tasks.len(), 2);
+        assert!(!full.tasks_truncated);
+
+        let capped = rt
+            .block_on(load_snapshot_with_limit(&pool, 1))
+            .expect("snapshot above limit");
+        assert_eq!(capped.tasks.len(), 1);
+        assert!(capped.tasks_truncated);
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 主路径回归：新建 → 完成 → 删除（回收站）→ 恢复 → 彻底删除，
+    /// 每一步都用首屏快照计数验收（P1-4 五条主路径中的三条）。
+    #[test]
+    fn workflow_create_complete_trash_restore_purge() {
+        let dir = unique_dir("workflow");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        let id = rt
+            .block_on(create_task_full(
+                &pool,
+                "主路径任务".to_string(),
+                None,
+                2,
+                None,
+            ))
+            .expect("create task");
+
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot created");
+        assert_eq!(snapshot.all, 1);
+        assert_eq!(snapshot.undone, 1);
+
+        rt.block_on(complete(&pool, id)).expect("complete task");
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot done");
+        assert_eq!(snapshot.done, 1);
+        assert_eq!(snapshot.undone, 0);
+
+        rt.block_on(delete_task(&pool, id)).expect("trash task");
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot trashed");
+        assert_eq!(snapshot.all, 0);
+
+        rt.block_on(restore_task(&pool, id)).expect("restore task");
+        let snapshot = rt
+            .block_on(load_snapshot(&pool))
+            .expect("snapshot restored");
+        assert_eq!(snapshot.all, 1);
+        assert_eq!(snapshot.done, 1);
+
+        rt.block_on(delete_task(&pool, id)).expect("re-trash task");
+        rt.block_on(purge_task(&pool, id)).expect("purge task");
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot purged");
+        assert_eq!(snapshot.all, 0);
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
