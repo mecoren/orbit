@@ -9,6 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   Icon,
+  ScrollArea,
   UiText,
   TextField,
 } from "./kit";
@@ -320,7 +321,8 @@ export function PlanDayDialog() {
             今天没有可排的任务
           </UiText>
         </If>
-        <View class="flex-col gap-[2px] max-h-[340px] overflow-auto">
+        <ScrollArea class="max-h-[340px]">
+          <View class="flex-col gap-[2px]">
           <Each of={dayPlan()?.slots ?? []} key={(slot) => slot.task_id}>
             {(slot) => (
               <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
@@ -342,7 +344,8 @@ export function PlanDayDialog() {
               </View>
             )}
           </Each>
-        </View>
+          </View>
+        </ScrollArea>
         <If when={(dayPlan()?.unscheduled.length ?? 0) > 0}>
           <UiText textType="footnote2" tone="muted">
             {dayPlan()!.unscheduled.length} 项未排入（容量不足或无可排时段）

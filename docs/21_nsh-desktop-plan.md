@@ -519,6 +519,8 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - 装饰性 `Canvas` 图标必须 `pointerEvents: none`，否则按压会落在图标上、按钮 `onPress` 不触发。
 - 无锚点 `Overlay` 在无头引擎不进文本树；菜单（有锚点）正常。浮层优先用有锚点的 `Menu` 或
   根级普通 `View` 绝对定位。
+- nsh 的类名子集不含 `overflow-auto`（打包器会 warn 且不滚动）；列表滚动一律走
+  `ScrollArea`（`nsh` 原生 `Scroll`），不要手写 `max-h + overflow-*`。
 
 ### 13.5 本机环境注记（非代码问题）
 
