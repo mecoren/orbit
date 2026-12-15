@@ -41,6 +41,7 @@ import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitSwitch
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
@@ -54,7 +55,6 @@ import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 云同步配置（WebDAV + 端到端加密）。 */
@@ -148,7 +148,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                             Text("定时同步", color = colors.bodyText, fontSize = 13.sp)
                             Text("应用在前台时按间隔自动同步", color = colors.secondaryText, fontSize = 10.sp)
                         }
-                        Switch(checked = config.autoSyncEnabled, onCheckedChange = { value ->
+                        OrbitSwitch(checked = config.autoSyncEnabled, onCheckedChange = { value ->
                             save(config.copy(autoSyncEnabled = value))
                         })
                     }
@@ -176,7 +176,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                                 fontSize = 10.sp,
                             )
                         }
-                        Switch(checked = config.syncOnChange, onCheckedChange = { value ->
+                        OrbitSwitch(checked = config.syncOnChange, onCheckedChange = { value ->
                             save(config.copy(syncOnChange = value))
                         })
                     }
@@ -190,7 +190,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                                 fontSize = 10.sp,
                             )
                         }
-                        Switch(checked = config.skipTlsVerify, onCheckedChange = { value ->
+                        OrbitSwitch(checked = config.skipTlsVerify, onCheckedChange = { value ->
                             save(config.copy(skipTlsVerify = value))
                         })
                     }
@@ -883,7 +883,7 @@ fun BackupScreen(state: OrbitAppState) {
                                 fontSize = 11.sp,
                             )
                         }
-                        Switch(checked = prefs.enabled, onCheckedChange = { value ->
+                        OrbitSwitch(checked = prefs.enabled, onCheckedChange = { value ->
                             saveBackup(prefs.copy(enabled = value))
                         })
                     }
@@ -894,7 +894,7 @@ fun BackupScreen(state: OrbitAppState) {
                                 Text("备份到本机", color = colors.bodyText, fontSize = 13.sp)
                                 Text("backups/ 目录，加密库写主密码信封", color = colors.secondaryText, fontSize = 10.sp)
                             }
-                            Switch(checked = prefs.targetLocal, onCheckedChange = { value ->
+                            OrbitSwitch(checked = prefs.targetLocal, onCheckedChange = { value ->
                                 if (!value && !prefs.targetCloud) {
                                     state.showToast("至少保留一个备份目标")
                                 } else {
@@ -908,7 +908,7 @@ fun BackupScreen(state: OrbitAppState) {
                                 Text("备份到云端", color = colors.bodyText, fontSize = 13.sp)
                                 Text("加密副本上传到云同步目录（需同步密码解锁）", color = colors.secondaryText, fontSize = 10.sp)
                             }
-                            Switch(checked = prefs.targetCloud, onCheckedChange = { value ->
+                            OrbitSwitch(checked = prefs.targetCloud, onCheckedChange = { value ->
                                 if (!value && !prefs.targetLocal) {
                                     state.showToast("至少保留一个备份目标")
                                 } else {
@@ -977,7 +977,7 @@ fun BackupScreen(state: OrbitAppState) {
                                     Text("仅保留最新一份", color = colors.bodyText, fontSize = 13.sp)
                                     Text("关闭时保留最近 10 份", color = colors.secondaryText, fontSize = 10.sp)
                                 }
-                                Switch(checked = prefs.keepLatest, onCheckedChange = { value ->
+                                OrbitSwitch(checked = prefs.keepLatest, onCheckedChange = { value ->
                                     saveBackup(prefs.copy(keepLatest = value))
                                 })
                             }

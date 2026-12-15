@@ -32,6 +32,7 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.animation)
             implementation(libs.miuix.ui)
+            implementation(libs.salt.ui)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.datetime)

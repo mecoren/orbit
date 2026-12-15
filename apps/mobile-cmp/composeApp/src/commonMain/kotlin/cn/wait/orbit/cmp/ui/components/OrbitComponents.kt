@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitSaltTheme
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -59,6 +60,8 @@ import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
+import com.moriafly.salt.ui.Switcher
+import com.moriafly.salt.ui.UnstableSaltUiApi
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
@@ -314,6 +317,19 @@ fun OrbitPrimaryButton(
         insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
     ) {
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun OrbitSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // SaltUI 开关：未选中圆环在选中时形变为竖条，拖动/回弹由库内 folme 弹簧驱动。
+    OrbitSaltTheme {
+        @OptIn(UnstableSaltUiApi::class)
+        Switcher(state = checked, onChange = onCheckedChange, modifier = modifier)
     }
 }
 

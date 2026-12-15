@@ -43,6 +43,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // SaltUI 玻璃/交互动画使用 ART 内部 API（AndroidHiddenApiBypass）；Google Play 会因
+    // 依赖元数据上报该库而拒绝上架，按 SaltUI 官方口径关闭依赖信息上报。
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 dependencies {

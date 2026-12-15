@@ -68,6 +68,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
+import cn.wait.orbit.cmp.ui.components.OrbitSwitch
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -302,7 +303,7 @@ fun SettingsScreen(state: OrbitAppState) {
                                                     fontSize = 10.sp,
                                                 )
                                             }
-                                            top.yukonga.miuix.kmp.basic.Switch(
+                                            OrbitSwitch(
                                                 checked = state.repo.settings.holidayAutoEnabled,
                                                 onCheckedChange = { value ->
                                                     state.repo.updateSettings { it.copy(holidayAutoEnabled = value) }
@@ -1177,7 +1178,7 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                             Text("到期提醒", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text("关闭后仅记历史，不弹窗", color = colors.secondaryText, fontSize = 11.sp)
                         }
-                        top.yukonga.miuix.kmp.basic.Switch(checked = enabled, onCheckedChange = { value ->
+                        OrbitSwitch(checked = enabled, onCheckedChange = { value ->
                             state.repo.updateSettings { it.copy(notificationEnabled = value) }
                             if (value) {
                                 val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
