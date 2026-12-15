@@ -356,7 +356,7 @@
 | P2-1 | GPUI + Rune | exe 61.4MB/77.4MB；installer 13.6/19.2MB | GPUI 保持 thin LTO；Rune 已 strip，继续评估体积/帧时间取舍 | installer ≤15MB（GPUI）/≤18MB（Rune），性能不劣化 >10% | M |
 | P2-2 | GPUI + Rune | 上游锁版：gpui-kit 0.12/vendor 0.3.15；Rune pin `ae4d6ab` | 按 docs/20 / R14 流程单独批次升级，补 API 适配与回归 | check/clippy/fmt/test/几何/性能全绿 | L |
 | P2-3 | 双壳 | 偏好镜像边界：GPUI 删光主题不回传、清空可空字段不同步（18ac §7.5） | 补冲突策略与文档；共享键新增走 `UI_PREFERENCE_KEYS`/`SHARED_KEYS` 同集 | `ui-entry-parity` 20 键同集 + 往返用例 | S |
-| P2-4 | 文档/门禁 | 三壳性能口径分散在 18ab/19/perf-metrics；Tauri 安装包无本机读数 | 建三壳统一基准表（启动/内存/滚动/包体/数据集/脚本） | 一页表可复跑，数字带来源与日期 | S |
+| P2-4 | 文档/门禁 | 三壳性能口径分散在 18ab/19/perf-metrics；Tauri 安装包无本机读数 | 建三壳统一基准表（启动/内存/滚动/包体/数据集/脚本） | 一页表可复跑，数字带来源与日期 | S → ✅ 2026-12-15：新增 `docs/23_桌面三壳性能统一基准表-2026-12-15.md`（口径、表格、复跑命令、基线/门禁、N/A 边界） |
 
 ## 7. 未验证 / 不可比项（不宣称完成）
 
