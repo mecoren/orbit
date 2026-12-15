@@ -25,6 +25,34 @@
 
 ## [Unreleased]
 
+### CMP 第十五轮：Flutter 现网 UI 1:1 对齐（原语、卡片任务行与侧栏，2026-12-16）
+
+- **参考包同机实拍**：在 Pixel_9_Pro_XL 模拟器构建运行 Flutter x86_64 release（38.1MB），
+  截取今天/侧栏/四象限/快速添加等界面，与 CMP 逐屏对照后整改（`flutter-round15-*.png`）。
+- **原语对齐**：`OrbitCheckbox` 改方角自绘（22dp、4dp 圆角、2dp 描边、优先级描边色、
+  完成灰底白勾、48 热区、120ms 动画；详情标题 28dp）；主/次/文字按钮统一 Miuix Button
+  48 高 / 14 圆角 / 16×12 内边距 / 17sp、次级去描边；非 OS4 页头改左右 16 留白
+  （返回 48、标题起点 16/64）并叠加主题色 8%/10% 渐变层。
+- **底栏选中胶囊**：自绘底栏内容左右 8、槽宽 (W-16)/N、选中胶囊两侧探 5/上下 3、
+  亮 6% 黑/暗 12% 白、220ms 快速缓动与按压 0.6 透明（对齐 `MiuixGlassNavigationBar`）。
+- **卡片列表**：新增 `OrbitCardEdge`/`OrbitCardSegment`（填充 + 1dp 描边 + 段间 divider，
+  四角圆弧与 Flutter painter 同笔法）；`TaskRow` 重写为左列标题 16/500 单行 + Wrap
+  （标签色点 ≤3/项目色名/重复/提醒/时长/进度/关联图标），右列截止短标签（今天/明天/昨天/
+  M月d日 + HH:mm，主题蓝/逾期红/完成灰）+ 我的一天/收藏 32dp 开关；今天页拼成
+  「逾期头行（警示+计数+顺延）→ 逾期行 → 今天分隔行 → 今天行」一张卡，任务列表按组切段。
+- **侧栏对齐**：快捷视图九行拼卡（彩色线性图标 22 + 16/500 标题 + 灰底计数徽标 + 22 右箭头）、
+  功能行同款（保留未分组/收件箱分诊入口）；OS4 页头左云图标、右深色设置图标；新增
+  link/triangle-alert/cloud/calendar-range/calendar-x 五枚 lucide 图标；快捷视图「近7天」。
+- **验证**：`:composeApp:desktopTest` **216/216 ×2**（新增 `OrbitTaskRowTest` 2 例，
+  `OrbitGlassTest` 扩到 4 例）；Debug **25,821,666 B** / Release **3,946,498 B**；
+  `desktopApp:createDistributable` 成功；五门禁 0（parity 新增 11 条断言）；模拟器
+  `android-round15-today.png`/sidebar 截图目检（修复了一处卡片末段描边弧线画成斜边与
+  段数少算 1 的缺陷）。
+- **同机 A/B（模拟器，软件 GPU）**：CMP Release PSS **31.5–40.8MB**、APK **3.95MB**，Flutter
+  参考包 **90.1–97.3MB**、**38.1MB**；冷启动 CMP 成功轮次 2.05–3.17s（6 次中 2 次
+  `am start -W` 超时约 10.4s），Flutter 2.31–4.59s 全部成功——内存/体积明显占优，
+  启动稳定性列为下一轮性能专项。
+
 ### CMP 第十四轮：SaltUI 原生玻璃壳层、底栏/FAB 几何与页头对齐（2026-12-15）
 
 - **原生玻璃壳层**：新增 `OrbitGlass.kt`，以 SaltUI 3.1.0 的 `rememberGlassSource` /
