@@ -264,10 +264,10 @@
 2. **内存口径**：Tauri 是进程树（主进程 + 6 个 WebView2 子进程），GPUI/Rune 是单进程；
    Tauri 的 465.5–472.5MB 与 `baselines.json#desktopExe` 的 385MB 是不同日期/窗口口径，
    本表取 A/B 同脚本的 465MB，避免拿旧值美化。
-3. **GPUI 20k 内存有基线漂移**：`gpui-gate` 仍读 18ac 的 92.8MB，但 18ai 最新实测是
-   120.4–120.5MB（+27.6MB，约 +30%），已超过 18ac 的 20k ≤110MB 目标；门禁未拦停，说明
-   `baselines.json#gpui` 未随 18ai 更新，或 18ai 的数据集/功能增长未归因。**这不影响
-   「仍约为 Tauri 的 1/4」的结论，但必须作为性能门禁 P0 处理**（见 §6 P0-5）。
+3. **GPUI 20k 内存基线漂移（2026-12-15 已归因）**：`gpui-gate` 当时仍读 18ac 的 92.8MB，而 18ai
+   实测 120.4–120.5MB。回建 18ac 同提交二进制复采得到 104.2/119.1MB，与当代构建同档，确认旧值是
+   采样偏差而非功能增长/泄漏；基线已改 12s 稳态 120MB、阈值 128MB，`gpui-gate --gate` 通过并能拦停
+   128MB 以上回归（见 §6 P0-5）。这不影响「仍约为 Tauri 的 1/4」的结论。
 4. **Tauri 的 465MB 不是「浪费」**：WebView2 多进程、V8 堆、GPU 进程是架构成本；Tauri 的优势
    在跨平台/生态/更新链，不在资源占用。
 5. **Rune 50k 空闲 CPU**：`baselines.rune.$knownIssues` 记录过 0.781/1.938 的离群，R20 已把
@@ -347,7 +347,7 @@
 | P0-2 | GPUI | `gpui-shell-unix` CI 仍红；mac/Linux 安装/IME/读屏/托盘未验（18ab §0/§8） | 修 unix CI 依赖，补三平台安装/升级/卸载与 IME/读屏/托盘真机 | 双平台 CI 绿 + 三平台 smoke 全过 | L |
 | P0-3 | Rune | `keyring` 仅 `windows-native`，mac/Linux 明文降级（19 §31.4） | 接 macOS Keychain / Linux Secret Service，禁止明文回退 | 双平台 CEK 写入/读取/删除通过 | M |
 | P0-4 | Rune | >50k 拉 50001 后截 50000（19 §31.4） | keyset 分页/窗口化，取消硬截断 | 100k 可开、搜索/排序/统计正确、无静默截断 | L |
-| P0-5 | GPUI | 20k WS 18ai 实测 120.4MB，门禁仍读 92.8MB；超 110MB 目标未拦（§3.3） | 复采归因（数据集/功能增长/泄漏），修复或更新基线并收紧 gate | 20k WS ≤110MB 或书面修订阈值；gate 能拦回归 | M |
+| P0-5 | GPUI | 20k WS 18ai 实测 120.4MB，门禁仍读 92.8MB；超 110MB 目标未拦（§3.3） | 复采归因（数据集/功能增长/泄漏），修复或更新基线并收紧 gate | 20k WS ≤110MB 或书面修订阈值；gate 能拦回归 | M → ✅ 2026-12-15：同二进制 A/B 证明 92.8 是采样偏差（18ac 构建今日复采 104.2/119.1MB），非代码回归；基线改 12s 稳态 120MB、阈值 128MB（100k 180/190），gate 已能拦停 |
 | P1-1 | Rune | 设置页 68px 单项卡、输入框 boxed、开关 17×14、菜单 16/gap10、图标动效、设置搜索/深链/字段错误/折叠（19 §31.4） | 按 Argus 基线逐项重构；能 vendor patch 的走 patch，不能的登记 | 设置页截图与 GPUI/Argus 并排无可见差异；6 项 P1 清零 | L |
 | P1-2 | Rune | 看板列 60 上限、评论半虚拟化、侧栏项目树跨快照增量、详情写后全量快照（19 §31.4） | 虚拟化/增量投影/局部 patch | 20k/50k 滚动 p95 ≤2ms；详情写后查询数下降 | L |
 | P1-3 | GPUI + Rune | 读屏只到 UIA 探针；NVDA/VoiceOver/Orca 未实机；175% DPI 未矩阵 | 装 NVDA/VoiceOver/Orca，补 175% 亮暗 × 关键页截图/几何断言 | 读屏能读勾选态/按钮名；175% 无溢出/错位 | M |
@@ -373,8 +373,10 @@
 - **NVDA/VoiceOver/Orca**：三壳都没有读屏软件实机验收；GPUI 只有 UIA 探针，Rune 只有 UIA 探针。
 - **Rune 交互「到屏幕」延迟**：`perf_interact` 是 HeadlessStepper 的 update/layout/paint，不含 GPU present；
   不能把它当成真实 input→present。
-- **GPUI 20k 内存漂移**：120.4MB 是 18ai 最新实测，但门禁仍读 92.8MB；在 P0-5 归因前，不应把
-  92.8MB 当作当前值引用。
+- **GPUI 20k 内存漂移（已归因）**：2026-12-15 用 18ac 同提交 `cb151969` 回建二进制、同数据集同脚本复采，
+  20k 为 **104.2/119.1MB**、100k 为 **181.6MB**；当代构建为 20k 121.3/120.2MB（12s 稳态 116.4/115.4）、
+  100k 172.2MB。两者同档，证明 92.8/155 是旧采样的偏低值而非代码回归；`baselines.json#gpui` 已改为
+  12s 稳态 120/180MB、阈值 128/190MB，`gpui-gate --gate` 重新通过并能拦 128MB 以上回归。
 
 ## 8. 证据索引
 
