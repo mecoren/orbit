@@ -2265,7 +2265,8 @@ rune-gate / bump:check 全 0；正式（无 tooling）release 可出帧 + NSIS �
   登记下一批。
 - **>50k keyset 分页**：~~L（当前 50001 拉取后截 50000 并提示）~~ ✅ 2026-12-15：快照上限提升到
   `SNAPSHOT_TASK_LIMIT=100000`（与 GPUI 同口径，超限才提示），新增截断边界单测与
-  `examples/verify_snapshot.rs`；>100k 仍走提示，真正的 keyset 分页留待下一批。
+  `examples/verify_snapshot.rs`；100k 明文库实跑 `tasks=98001 truncated=false` →
+  `VERIFY_SNAPSHOT_OK`。真正的 keyset 分页（>100k）留待下一批。
 - **本地未使用附件勾选删除 UI**：core API 已有，桌面缺清单/勾选（M）。
 - **交互「到屏幕」延迟**：本门禁量 HeadlessStepper 的 update/layout/paint（无 GPU present）；
   真 input→present 需 `RUNE_PERF=1` + OTLP 收集器（L）。
