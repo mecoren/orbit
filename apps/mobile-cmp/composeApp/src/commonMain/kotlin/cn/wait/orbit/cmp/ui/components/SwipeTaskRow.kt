@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import kotlinx.coroutines.launch
@@ -61,6 +63,7 @@ fun SwipeTaskRow(
     startIcon: OrbitIconName = OrbitIconName.check,
     endLabel: String = "删除",
     endIcon: OrbitIconName = OrbitIconName.trash2,
+    edge: OrbitCardEdge = OrbitCardEdge.NONE,
     content: @Composable () -> Unit,
 ) {
     val colors = OrbitTheme.colors
@@ -82,12 +85,19 @@ fun SwipeTaskRow(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         actionWidthPx = with(density) { (maxWidth * 0.26f).toPx() }
         val actionWidth = maxWidth * 0.26f
+        val actionShape = when (edge) {
+            OrbitCardEdge.NONE -> RoundedCornerShape(12.dp)
+            OrbitCardEdge.FIRST -> RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+            OrbitCardEdge.MIDDLE -> RoundedCornerShape(0.dp)
+            OrbitCardEdge.LAST -> RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+            OrbitCardEdge.SINGLE -> RoundedCornerShape(14.dp)
+        }
         Box(modifier = Modifier.fillMaxWidth()) {
             // 动作层常驻两侧：行体滑动即揭示，避免逐帧改宽度触发重组。
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clip(RoundedCornerShape(12.dp)),
+                    .clip(actionShape),
             ) {
                 Box(
                     modifier = Modifier
@@ -185,6 +195,7 @@ fun SwipeableTaskRow(
     showTags: Boolean = true,
     selectionMode: Boolean = false,
     selected: Boolean = false,
+    edge: OrbitCardEdge = OrbitCardEdge.NONE,
     trailing: (@Composable () -> Unit)? = null,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
@@ -193,7 +204,10 @@ fun SwipeableTaskRow(
         onComplete = { state.completeTaskWithUndo(task.id) },
         onDelete = { state.deleteTaskWithUndo(task.id) },
         modifier = modifier,
-        rowBackground = rowBackground,
+        // 卡片行由 TaskRow 的 OrbitCardSegment 自绘 surface/描边，外层让出透明底，
+        // 左右滑动时露出的动作面板才在卡片后面。
+        rowBackground = if (edge != OrbitCardEdge.NONE) Color.Transparent else rowBackground,
+        edge = edge,
     ) {
         TaskRow(
             task = task,
@@ -209,6 +223,12 @@ fun SwipeableTaskRow(
             showDetail = showDetail,
             showTags = showTags,
             trailing = trailing,
+            edge = edge,
+            onToggleFavorite = if (selectionMode) null else ({ state.repo.toggleFavorite(task.id) }),
+            onToggleMyDay = if (selectionMode) null else ({
+                val today = todayLocal().epochDay()
+                state.repo.setMyDay(task.id, task.myDayDate != today)
+            }),
         )
     }
 }

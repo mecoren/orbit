@@ -1,6 +1,9 @@
 package cn.wait.orbit.cmp.ui.shell
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,16 +20,25 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -269,30 +281,51 @@ private fun OrbitBottomNav(
                 .height(OrbitDimens.bottomNavHeight)
                 .shadow(6.dp, shape, clip = false),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(1.dp, colors.outline.copy(alpha = 0.85f), shape)
-                    .selectableGroup()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                state.bottomModules.forEach { module ->
+            val itemCount = state.bottomModules.size + 1
+            val selectedIndex = state.bottomModules.indexOf(state.activeModule).let { if (it >= 0) it else state.bottomModules.size }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                // 选中胶囊：对齐 Flutter MiuixGlassNavigationBar（内容左右 8、
+                // 槽宽 (W-16)/N，胶囊向两侧各探出 5、上下 3、StadiumBorder；
+                // 亮 6% 黑 / 暗 12% 白），切换时 220ms 快速缓动滑到新项。
+                val slot = (maxWidth - OrbitDimens.space16) / itemCount
+                val indicatorLeft by animateDpAsState(
+                    targetValue = OrbitDimens.space8 + slot * selectedIndex - 5.dp,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "orbitBottomNavIndicator",
+                )
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorLeft, y = 3.dp)
+                        .width(slot + 10.dp)
+                        .height(48.dp)
+                        .clip(OrbitShapes.full)
+                        .background(colors.navIndicator),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(1.dp, colors.outline.copy(alpha = 0.85f), shape)
+                        .selectableGroup()
+                        .padding(horizontal = OrbitDimens.space8),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    state.bottomModules.forEach { module ->
+                        OrbitBottomNavItem(
+                            selected = state.activeModule == module,
+                            onClick = { state.selectModule(module) },
+                            icon = module.icon,
+                            label = module.label,
+                            badgeCount = if (module == NavModule.TODAY) todayCount else 0,
+                        )
+                    }
                     OrbitBottomNavItem(
-                        selected = state.activeModule == module,
-                        onClick = { state.selectModule(module) },
-                        icon = module.icon,
-                        label = module.label,
-                        badgeCount = if (module == NavModule.TODAY) todayCount else 0,
+                        selected = state.activeModule in state.moreModules,
+                        onClick = onMore,
+                        icon = OrbitIconName.ellipsis,
+                        label = "更多",
+                        badgeCount = 0,
                     )
                 }
-                OrbitBottomNavItem(
-                    selected = state.activeModule in state.moreModules,
-                    onClick = onMore,
-                    icon = OrbitIconName.ellipsis,
-                    label = "更多",
-                    badgeCount = 0,
-                )
             }
         }
     }
@@ -307,6 +340,13 @@ private fun RowScope.OrbitBottomNavItem(
     badgeCount: Int,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.6f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "orbitBottomNavItemPress",
+    )
     Box(
         modifier = Modifier
             .weight(1f)
@@ -315,13 +355,16 @@ private fun RowScope.OrbitBottomNavItem(
                 selected = selected,
                 onClick = onClick,
                 role = Role.Tab,
-                interactionSource = null,
+                interactionSource = interaction,
                 indication = null,
             )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.graphicsLayer { alpha = contentAlpha },
+            contentAlignment = Alignment.Center,
+        ) {
             OrbitIcon(
                 name = icon,
                 tint = if (selected) colors.accent else colors.secondaryText,

@@ -42,6 +42,7 @@ import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.io.createPlatformFileIO
 import cn.wait.orbit.cmp.core.io.decodeImageBitmap
 import cn.wait.orbit.cmp.core.io.mimeTypeOf
+import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
@@ -124,6 +125,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             checked = task.done,
                             onClick = { state.completeTaskWithUndo(taskId) },
                             priority = task.priority,
+                            size = OrbitDimens.iconSizeXl,
                         )
                         Column(
                             modifier = Modifier

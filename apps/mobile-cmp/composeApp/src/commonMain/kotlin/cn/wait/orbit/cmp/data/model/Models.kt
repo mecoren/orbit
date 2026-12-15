@@ -39,14 +39,14 @@ enum class NavModule(
 @Serializable
 enum class QuickView(val label: String, val icon: OrbitIconName) {
     MY_DAY("我的一天", OrbitIconName.sun),
-    TODAY("今天", OrbitIconName.calendarCheck),
-    UPCOMING("计划内", OrbitIconName.calendar),
-    NEXT_7_DAYS("近 7 天", OrbitIconName.clock),
-    ALL("全部任务", OrbitIconName.layers2),
-    OPEN("未完成", OrbitIconName.circle),
+    TODAY("今天", OrbitIconName.calendar),
+    UPCOMING("计划内", OrbitIconName.calendarDays),
+    NEXT_7_DAYS("近7天", OrbitIconName.calendarRange),
+    ALL("全部任务", OrbitIconName.list),
+    OPEN("未完成", OrbitIconName.circleDot),
     DONE("已完成", OrbitIconName.checkCircle2),
     FAVORITE("收藏", OrbitIconName.star),
-    NO_DATE("无日期", OrbitIconName.circleDot),
+    NO_DATE("无日期", OrbitIconName.calendarX),
 }
 
 @Serializable

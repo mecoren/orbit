@@ -1,6 +1,13 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,15 +34,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextStyle
@@ -48,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
 import cn.wait.orbit.cmp.core.theme.OrbitSaltTheme
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
@@ -64,7 +73,6 @@ import com.moriafly.salt.ui.Switcher
 import com.moriafly.salt.ui.UnstableSaltUiApi
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -94,7 +102,22 @@ fun OrbitPageHeader(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = OrbitTheme.colors
-    Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
+    val dark = LocalOrbitDark.current
+    // 页头玻璃质感：无内容滚过时 Flutter 的层 A（模糊）与底色叠加等价于
+    // 底色本身，层 B 的主题色渐变（顶强底弱，亮 8% / 暗 10%）才是常驻观感；
+    // 这里先以 opaque 底色 + 同值渐变还原静止态（内容采样玻璃留待下一专项）。
+    val headerTint = Brush.verticalGradient(
+        listOf(
+            colors.accent.copy(alpha = if (dark) 0.10f else 0.08f),
+            Color.Transparent,
+        ),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.background)
+            .background(headerTint),
+    ) {
         if (os4) {
             // OS4 折叠栏形态（对齐 Flutter `OrbitPageHeader(os4: true)`）：
             // 标题 20sp 与 12sp 副标居中；左右裸图标各占 44dp 槽、不垫承载面。
@@ -150,7 +173,9 @@ fun OrbitPageHeader(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .padding(horizontal = 4.dp),
+                    // 对齐 Flutter non-os4 页头：左右 16，返回钮 48，标题起点 16
+                    //（无返回钮）或 64（有返回钮），动作槽距右缘 16。
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) {
@@ -160,7 +185,7 @@ fun OrbitPageHeader(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = if (onBack == null) 12.dp else 0.dp),
+                            .padding(start = 0.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         titleWidget()
@@ -169,7 +194,7 @@ fun OrbitPageHeader(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = if (onBack == null) 12.dp else 0.dp),
+                            .padding(start = 0.dp),
                     ) {
                         Text(
                             text = title,
@@ -303,8 +328,11 @@ fun OrbitChip(
 }
 
 /**
- * 任务勾选框：22dp 方角（4dp 圆角），优先级描边环（P0 回落中性灰），
- * 选中态待办蓝底白勾，完成态弱化灰底白勾（对齐 Flutter OrbitCheckbox）。
+ * 任务勾选框（方角形态，对齐 Flutter `OrbitCheckbox` 2026-11-09 版）：
+ * 视觉边长默认 22dp（详情标题传 28dp），4dp 圆角 + 2dp 描边；未勾选为空心框、
+ * 描边承载优先级（P0「无」回落 40% 次要文字灰），勾选后弱化灰实底 + 白勾；
+ * 可点热区不小于 48dp（Android 触控标准；视觉方框不缩热区）。
+ * 勾选切换带快速底色/勾形缩放淡入（120ms）。
  */
 @Composable
 fun OrbitCheckbox(
@@ -313,13 +341,28 @@ fun OrbitCheckbox(
     modifier: Modifier = Modifier,
     priority: Int = 0,
     enabled: Boolean = true,
+    size: Dp = OrbitDimens.taskCheckboxSize,
 ) {
     val colors = OrbitTheme.colors
     val ring = Priority.ringColor(priority)?.let(::hexColor)
-    val shape = RoundedCornerShape(7.dp)
+    val doneColor = colors.deactivatedText
+    val borderColor = if (checked) doneColor else ring ?: colors.secondaryText.copy(alpha = 0.4f)
+    val fillColor = if (checked) doneColor else Color.Transparent
+    val animatedFill by animateColorAsState(
+        targetValue = fillColor,
+        animationSpec = tween(durationMillis = 120),
+        label = "orbitCheckboxFill",
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(durationMillis = 120),
+        label = "orbitCheckboxBorder",
+    )
+    val target = if (size < 48.dp) 48.dp else size
+    val shape = RoundedCornerShape(4.dp)
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(target)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -329,20 +372,25 @@ fun OrbitCheckbox(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = if (ring != null) {
-                Modifier
-                    .size(26.dp)
-                    .border(1.5.dp, ring, shape)
-                    .padding(2.dp)
-            } else {
-                Modifier
-            },
+            modifier = Modifier
+                .size(size)
+                .clip(shape)
+                .background(animatedFill)
+                .border(2.dp, animatedBorder, shape),
+            contentAlignment = Alignment.Center,
         ) {
-            Checkbox(
-                state = if (checked) ToggleableState.On else ToggleableState.Off,
-                onClick = null,
-                modifier = Modifier.size(22.dp),
-            )
+            AnimatedVisibility(
+                visible = checked,
+                enter = scaleIn(animationSpec = tween(durationMillis = 120)) + fadeIn(animationSpec = tween(durationMillis = 90)),
+                exit = scaleOut(animationSpec = tween(durationMillis = 90)) + fadeOut(animationSpec = tween(durationMillis = 90)),
+            ) {
+                OrbitIcon(
+                    name = OrbitIconName.check,
+                    tint = colors.onAccent,
+                    size = size * 0.6f,
+                    strokeWidth = 3f,
+                )
+            }
         }
     }
 }
@@ -360,8 +408,10 @@ fun OrbitPrimaryButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        minHeight = 44.dp,
-        cornerRadius = OrbitDimens.space12,
+        // 对齐 Flutter OrbitButton（MiuixButton）：48 最小高、14 统一圆角、
+        // 水平 16 / 垂直 12 内边距、按钮字阶 17sp。
+        minHeight = OrbitDimens.touchTarget,
+        cornerRadius = OrbitShapes.radiusMedium.dp,
         colors = if (danger) {
             ButtonDefaults.buttonColors(
                 color = colors.surfaceSecondary,
@@ -370,9 +420,9 @@ fun OrbitPrimaryButton(
         } else {
             ButtonDefaults.buttonColorsPrimary(color = colors.accent, contentColor = Color.White)
         },
-        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
     ) {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, fontSize = 17.sp)
     }
 }
 
@@ -399,26 +449,32 @@ fun OrbitTonalButton(
     val colors = OrbitTheme.colors
     Button(
         onClick = onClick,
-        modifier = modifier.border(1.dp, colors.outline, OrbitShapes.medium),
+        modifier = modifier,
         enabled = enabled,
-        minHeight = 44.dp,
-        cornerRadius = OrbitDimens.space12,
+        minHeight = OrbitDimens.touchTarget,
+        cornerRadius = OrbitShapes.radiusMedium.dp,
         colors = ButtonDefaults.buttonColors(color = colors.surfaceSecondary, contentColor = colors.bodyText),
-        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
     ) {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(text, fontSize = 17.sp)
     }
 }
 
 @Composable
 fun OrbitTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    TextButton(
-        text = text,
+    val colors = OrbitTheme.colors
+    // 文字按钮同源 Miuix Button（透明底）：Flutter OrbitButton.text 仍是
+    // MiuixButton，48 最小高 / 14 圆角 / 17sp，与主/次按钮同几何。
+    Button(
         onClick = onClick,
         modifier = modifier,
-        minHeight = 44.dp,
-        colors = ButtonDefaults.textButtonColors(textColor = OrbitTheme.colors.accent),
-    )
+        minHeight = OrbitDimens.touchTarget,
+        cornerRadius = OrbitShapes.radiusMedium.dp,
+        colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = colors.accent),
+        insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
+    ) {
+        Text(text, fontSize = 17.sp, color = colors.accent)
+    }
 }
 
 @Composable
@@ -524,108 +580,6 @@ fun OrbitActionRow(
         }
         Spacer(Modifier.width(6.dp))
         OrbitIcon(OrbitIconName.chevronRight, colors.deactivatedText, size = 16.dp)
-    }
-}
-
-/** 任务行：勾选框 + 标题 + 元信息（项目/日期/标签/提醒/子任务/星标/我的一天）。 */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun TaskRow(
-    task: Task,
-    repo: OrbitRepository,
-    onToggle: () -> Unit,
-    onOpen: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier,
-    selectionMode: Boolean = false,
-    selected: Boolean = false,
-    showProject: Boolean = true,
-    showDetail: Boolean = true,
-    showTags: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val colors = OrbitTheme.colors
-    val today = todayLocal().epochDay()
-    val overdue = !task.done && task.dueDate != null && task.dueDate < today
-    val project = repo.project(task.projectId)
-    val dueText = dueDateText(task.dueDate, task.dueTime, todayLocal())
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = if (selectionMode) onToggle else onOpen,
-                onLongClick = onLongPress,
-            )
-            .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OrbitCheckbox(
-            checked = if (selectionMode) selected else task.done,
-            onClick = onToggle,
-            priority = task.priority,
-            enabled = true,
-        )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp),
-        ) {
-            Text(
-                text = task.title,
-                color = if (task.done) colors.deactivatedText else colors.titleText,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                textDecoration = if (task.done) TextDecoration.LineThrough else null,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val meta = buildList {
-                if (dueText != null) add(dueText to (if (overdue) colors.destructive else colors.secondaryText))
-                if (showDetail) {
-                    if (showProject && project != null) add(project.title to hexColor(project.hexColor))
-                    if (showTags) {
-                        repo.labelsOf(task).take(3).forEach { add(it.title to hexColor(it.hexColor)) }
-                        val extra = task.labelIds.size - 3
-                        if (extra > 0) add("+$extra" to colors.secondaryText)
-                    }
-                    val openSubs = task.subtasks.count { !it.done }
-                    if (task.subtasks.isNotEmpty()) add("${task.subtasks.size - openSubs}/${task.subtasks.size}" to colors.secondaryText)
-                    if (task.reminders.isNotEmpty()) add("提醒" to colors.secondaryText)
-                    if (task.repeatMode > 0 || task.repeatDays > 0 || task.repeatWeekdays != 0) {
-                        add(cn.wait.orbit.cmp.data.repeatLabel(task) to colors.secondaryText)
-                    }
-                    if (repo.relationCount(task.id) > 0) add("关联" to colors.secondaryText)
-                }
-            }
-            if (meta.isNotEmpty() || task.favorite || task.myDayDate != null) {
-                Row(
-                    modifier = Modifier.padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    meta.forEachIndexed { index, (text, color) ->
-                        if (index > 0) {
-                            Text("·", color = colors.deactivatedText, fontSize = 11.sp)
-                        }
-                        Text(
-                            text,
-                            color = color,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (task.favorite) {
-                        Spacer(Modifier.width(4.dp))
-                        OrbitIcon(OrbitIconName.star, hexColor("#FACC15"), size = 12.dp)
-                    }
-                    if (task.myDayDate != null) {
-                        Spacer(Modifier.width(4.dp))
-                        OrbitIcon(OrbitIconName.sun, hexColor("#F59E0B"), size = 12.dp)
-                    }
-                }
-            }
-        }
-        trailing?.invoke()
     }
 }
 

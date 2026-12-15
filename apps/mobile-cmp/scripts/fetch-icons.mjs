@@ -5,7 +5,8 @@ const names = [
   'plus','ellipsis','chevron-left','chevron-right','chevron-down','check','x','star','sun','bell',
   'flag','tag','folder','inbox','clock','repeat','file-text','message-circle','paperclip','pencil',
   'filter','arrow-up-down','circle','calendar-check','flame','trophy','archive','move-right','list',
-  'check-circle-2','circle-dot','calendar','folder-open','folder-closed','layers-2','square-check',
+  'check-circle-2','circle-dot','calendar','folder-open','folder-closed','layers-2','square-check','link',
+  'triangle-alert','send','cloud','calendar-range','calendar-x',
 ];
 await mkdir('.cache/icons', { recursive: true });
 let ok = 0;

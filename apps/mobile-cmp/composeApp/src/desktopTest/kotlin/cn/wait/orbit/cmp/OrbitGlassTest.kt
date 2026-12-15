@@ -20,9 +20,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -110,10 +113,10 @@ class OrbitGlassTest {
         // 底栏 54 高、左右 12、下 12（无系统栏 inset 的测试环境）。
         assertTrue(kotlin.math.abs(today.height - 54f) < 0.6f, "底栏项高应 54，实际 ${today.height}")
         assertTrue(kotlin.math.abs(today.bottom - (915f - 12f)) < 0.6f, "底栏底边应距屏底 12，实际 ${today.bottom}")
-        assertTrue(kotlin.math.abs(today.left - 16f) < 0.6f, "底栏首项应距屏左 16（12 留白 + 4 内边距），实际 ${today.left}")
-        assertTrue(kotlin.math.abs(more.right - (412f - 16f)) < 0.6f, "底栏末项应距屏右 16，实际 ${more.right}")
-        // 5 项等分：栏宽 388 - 8 内边距 = 380 / 5 = 76。
-        assertTrue(kotlin.math.abs(today.width - 76f) < 0.6f, "底栏项宽应 76，实际 ${today.width}")
+        assertTrue(kotlin.math.abs(today.left - 20f) < 0.6f, "底栏首项应距屏左 20（12 留白 + 8 内边距），实际 ${today.left}")
+        assertTrue(kotlin.math.abs(more.right - (412f - 20f)) < 0.6f, "底栏末项应距屏右 20，实际 ${more.right}")
+        // 5 项等分：栏宽 388 - 16 内边距 = 372 / 5 = 74.4（对齐 Flutter MiuixGlassNavigationBar）。
+        assertTrue(kotlin.math.abs(today.width - 74.4f) < 0.8f, "底栏项宽应 74.4，实际 ${today.width}")
 
         val fab = onNodeWithContentDescription("新建任务").fetchSemanticsNode().boundsInRoot
         assertTrue(kotlin.math.abs(fab.width - 56f) < 0.6f && kotlin.math.abs(fab.height - 56f) < 0.6f, "FAB 应为 56")
@@ -143,6 +146,29 @@ class OrbitGlassTest {
         onNodeWithText("今天").assertExists()
         val today = todayLocal()
         onNodeWithText("${today.month.number}月${today.day}日 ${today.weekdayText()}").assertExists()
+    }
+
+    @Test
+    fun nonOs4HeaderFollowsFlutterHorizontalGeometry() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+        val repo = OrbitRepository(GlassMemoryStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+        onNodeWithContentDescription("更多").performClick()
+        waitForIdle()
+        onNodeWithText("设置").performClick()
+        waitForIdle()
+
+        // 根页面无返回钮：标题起点 = 页头左右 16dp。
+        val rootTitle = onNodeWithText("设置").fetchSemanticsNode().boundsInRoot
+        assertTrue(kotlin.math.abs(rootTitle.left - 16f) < 1.5f, "设置页标题 left 应 16，实际 ${rootTitle.left}")
+
+        // 推入页有返回钮（48）：标题起点 = 16 + 48 = 64dp。
+        onNode(hasScrollAction()).performScrollToNode(hasText("外观"))
+        waitForIdle()
+        onNodeWithText("外观").performClick()
+        waitForIdle()
+        val pushedTitle = onNodeWithText("外观").fetchSemanticsNode().boundsInRoot
+        assertTrue(kotlin.math.abs(pushedTitle.left - 64f) < 1.5f, "外观页标题 left 应 64，实际 ${pushedTitle.left}")
     }
 
     @Composable

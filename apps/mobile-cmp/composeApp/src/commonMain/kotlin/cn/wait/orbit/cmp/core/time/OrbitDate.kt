@@ -93,6 +93,13 @@ fun formatReminderAt(epochMillis: Long): String {
     return "${dt.month.number}月${dt.day}日 $h:$m"
 }
 
+/** 提醒时间戳 → 本地「HH:mm」（列表行提醒徽标用）。 */
+fun formatReminderClock(epochMillis: Long): String {
+    val dt = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+    return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
+}
+
 /** 毫秒时间戳 → 本地日序号（筛选器绝对日期按本地日界比较）。 */
 fun epochDayOfMillis(epochMillis: Long): Int =
     Instant.fromEpochMilliseconds(epochMillis)
