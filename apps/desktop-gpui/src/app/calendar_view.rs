@@ -21,9 +21,19 @@ impl OrbitApp {
             ScrollDelta::Pixels(point) => {
                 (DeltaUnit::Pixels, f32::from(point.x), f32::from(point.y))
             }
-            // 官方 gpui 无 `ScrollDelta::Pages`（vendor 补丁新增）；整屏滚轮由平台
-            // 侧折算成行增量后到达。
-            ScrollDelta::Lines(point) => (DeltaUnit::Lines, point.x, point.y),
+            // 官方 gpui 无 `ScrollDelta::Pages`：平台把系统「一次滚一屏」的
+            // WHEEL_PAGESCROLL 哨兵乘进 Lines（约 ±4.29e9），这里还原为整页档。
+            ScrollDelta::Lines(point) => {
+                if crate::ui::smooth_scroll::is_page_scroll(point) {
+                    (
+                        DeltaUnit::Pages,
+                        if point.x == 0. { 0. } else { point.x.signum() },
+                        if point.y == 0. { 0. } else { point.y.signum() },
+                    )
+                } else {
+                    (DeltaUnit::Lines, point.x, point.y)
+                }
+            }
         };
         let delta = crate::ui::wheel::delta_px(unit, x, y);
         if delta.abs() < 0.5 {
@@ -1045,7 +1055,12 @@ impl OrbitApp {
                 }
                 let (dx, dy) = match event.delta {
                     ScrollDelta::Pixels(point) => (f32::from(point.x), f32::from(point.y)),
-                    // 官方 gpui 无 `ScrollDelta::Pages`（vendor 补丁新增）。
+                    ScrollDelta::Lines(point)
+                        if crate::ui::smooth_scroll::is_page_scroll(point) =>
+                    {
+                        // 整页滚轮：横向翻一整段（与 vendor Pages 档同语义）。
+                        (point.x.signum() * 320., 0.)
+                    }
                     ScrollDelta::Lines(point) => (0., point.y),
                 };
                 if dx.abs() < 0.5 || dx.abs() <= dy.abs() {
@@ -1812,6 +1827,7 @@ impl OrbitApp {
                     &self.agenda_scroll,
                     &self.agenda_scroll,
                     cx.entity().entity_id(),
+                    crate::ui::smooth_scroll::glide_key("agenda"),
                 ))
                 .child(list)
                 .child(
@@ -1820,7 +1836,8 @@ impl OrbitApp {
                         &self.agenda_scroll,
                         p.dark,
                     )
-                    .content(px(content_height)),
+                    .content(px(content_height))
+                    .glide_key(crate::ui::smooth_scroll::glide_key("agenda")),
                 )
                 .into_any_element()
         };

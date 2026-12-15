@@ -214,11 +214,13 @@ impl OrbitApp {
                     &self.trash_scroll,
                     &self.trash_scroll,
                     cx.entity().entity_id(),
+                    crate::ui::smooth_scroll::glide_key("trash"),
                 ))
                 .child(list)
                 .child(
                     crate::ui::scrollbar::scrollbar("trash-scrollbar", &self.trash_scroll, p.dark)
-                        .content(px(content_height)),
+                        .content(px(content_height))
+                        .glide_key(crate::ui::smooth_scroll::glide_key("trash")),
                 )
                 .into_any_element()
         };

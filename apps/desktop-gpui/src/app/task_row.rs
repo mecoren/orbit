@@ -473,8 +473,9 @@ impl OrbitApp {
         } else {
             row
         };
-        // R4 FLIP：落位后的行从旧位置滑回。用 vendor 的视觉变换（只移动绘制，
-        // 布局与命中测试留在新位置），不再是 top 偏移的重排近似；220ms 收敛到 0。
+        // R4 FLIP：落位后的行从旧位置滑回（220ms 收敛到 0）。官方 GPUI 0.3.0
+        // 无任意子树绘制期变换（vendor paint_transform 已退出），用相对 top
+        // 偏移近似：兄弟布局位置不变，但动画期命中区随绘制位置移动（已登记边界）。
         if layout == TableLayout::List {
             let now = std::time::Instant::now();
             let offset = self.flip.offset(&id.to_string(), now);
@@ -489,7 +490,7 @@ impl OrbitApp {
                         Animation::new(motion::duration(std::time::Duration::from_millis(220)))
                             .with_easing(motion::ease_out()),
                         move |row, progress| {
-                            // 官方 GPUI 无绘制期变换：相对定位偏移做翻转落位。
+                            // 相对定位偏移做翻转落位；布局/命中区限制见 docs/20。
                             row.top(px(offset * (1.0 - progress)))
                         },
                     )

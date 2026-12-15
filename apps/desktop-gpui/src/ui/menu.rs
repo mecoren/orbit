@@ -1341,6 +1341,7 @@ impl MenuHost {
         seq: u64,
         submenu: bool,
         scroll: Option<&ScrollHandle>,
+        glide_key: u64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = self.render_rows(
@@ -1382,6 +1383,14 @@ impl MenuHost {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        if scrollable && let Some(handle) = scroll {
+            card = card.child(crate::ui::scrollbar::wheel_glide(
+                handle,
+                handle,
+                cx.entity().entity_id(),
+                glide_key,
+            ));
+        }
         if submenu {
             // Argus menus.rs 1282-1286：指针进入子菜单卡面（含内边距/滚动槽）
             // 同样算仍在子菜单，取消离开所属行时排上的 250ms 收起。
@@ -1417,7 +1426,8 @@ impl MenuHost {
                         handle,
                         palette.dark,
                     )
-                    .border(1.),
+                    .border(1.)
+                    .glide_key(glide_key),
                 );
             }
         } else {
@@ -1490,6 +1500,7 @@ impl Render for MenuHost {
                     this.close(window, cx);
                 }
             }));
+        let menu_key = crate::ui::smooth_scroll::seeded_key("menu", state.seq);
         layer = layer.child(self.card(
             &p,
             &state.items,
@@ -1504,6 +1515,7 @@ impl Render for MenuHost {
             state.seq,
             false,
             Some(&state.scroll),
+            menu_key,
             cx,
         ));
         if let Some(sub) = &state.sub
@@ -1524,6 +1536,10 @@ impl Render for MenuHost {
                 f32::from(viewport.width),
                 f32::from(viewport.height),
             );
+            let sub_key = crate::ui::smooth_scroll::seeded_key(
+                "menu-sub",
+                state.seq + (sub.owner as u64 + 1) * 1000,
+            );
             layer = layer.child(self.card(
                 &p,
                 &item.children,
@@ -1538,6 +1554,7 @@ impl Render for MenuHost {
                 state.seq + (sub.owner as u64 + 1) * 1000,
                 true,
                 Some(&sub.scroll),
+                sub_key,
                 cx,
             ));
         }

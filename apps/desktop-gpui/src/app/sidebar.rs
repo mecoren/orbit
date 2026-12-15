@@ -408,6 +408,12 @@ impl OrbitApp {
                     .flex_1()
                     .min_h_0()
                     .relative()
+                    .child(crate::ui::scrollbar::wheel_glide(
+                        &self.sidebar_scroll,
+                        &self.sidebar_scroll,
+                        cx.entity().entity_id(),
+                        crate::ui::smooth_scroll::glide_key("sidebar"),
+                    ))
                     .child(
                         div()
                             .h_full()
@@ -425,11 +431,14 @@ impl OrbitApp {
                             })
                             .children(children),
                     )
-                    .child(crate::ui::scrollbar::scrollbar(
-                        "sidebar-scrollbar",
-                        &self.sidebar_scroll,
-                        p.dark,
-                    )),
+                    .child(
+                        crate::ui::scrollbar::scrollbar(
+                            "sidebar-scrollbar",
+                            &self.sidebar_scroll,
+                            p.dark,
+                        )
+                        .glide_key(crate::ui::smooth_scroll::glide_key("sidebar")),
+                    ),
             )
             .child(footer)
             .when_some(nav_indicator, |sidebar, indicator| sidebar.child(indicator))
@@ -805,7 +814,8 @@ impl OrbitApp {
                 cx.stop_propagation();
             }),
         );
-        // R4 FLIP：项目拖拽落位后，行从旧 Y 滑到新 Y（与任务行同原语）。
+        // R4 FLIP：项目拖拽落位后，行从旧 Y 滑到新 Y（相对 top 偏移；官方 GPUI
+        // 无绘制期变换，动画期命中区跟随绘制位置，边界见 docs/20）。
         let now = std::time::Instant::now();
         let offset = self.project_flip.offset(&id.to_string(), now);
         if offset.abs() > 0.01 {

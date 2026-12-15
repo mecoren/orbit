@@ -676,6 +676,11 @@ pub struct OrbitApp {
     page_dir: f32,
     /// 页面入场时钟：250ms 32px 滑入动画的起点（切页瞬间）。
     page_switched: std::time::Instant,
+    /// 切页后尚未有「真正呈现」的帧：首帧 paint 回调置位 `page_presented`，
+    /// 下一帧据此把入场时钟重锚到首帧呈现时刻（替代 vendor `is_layout_only`）。
+    page_pending: bool,
+    /// 本页首帧 paint 探针（零尺寸 canvas 的 paint 回调写入）。
+    page_presented: std::rc::Rc<std::cell::Cell<bool>>,
     selection: Selection,
     phase: Phase,
     error: Option<SharedString>,
@@ -1345,6 +1350,8 @@ impl OrbitApp {
             page_seq: 0,
             page_dir: 1.,
             page_switched: std::time::Instant::now(),
+            page_pending: false,
+            page_presented: std::rc::Rc::new(std::cell::Cell::new(false)),
             selection,
             phase: Phase::Checking,
             error: None,
@@ -3846,6 +3853,7 @@ impl OrbitApp {
         }
         self.help_leaving = true;
         self.help_presence.begin_leave();
+        crate::ui::smooth_scroll::cancel(crate::ui::smooth_scroll::glide_key("help"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -4364,18 +4372,29 @@ impl Render for OrbitApp {
                     Page::About => self.about_page(cx),
                 };
                 // Argus 页面入场：250ms、侧导航 24px 纵向滑动、无淡入；位移只搬
-                // 绘制不改布局。官方 gpui 无 layout-only 帧探针，时钟直接从切页起算。
+                // 绘制不改布局。官方 gpui 无 layout-only 帧探针：切页后先把首帧
+                // 保持在满位移，零尺寸 canvas 的 paint 回调确认「真正呈现」后，
+                // 下一帧把时钟重锚到呈现时刻（A34-2 等价实现）。
+                let total = motion::duration(motion::SLOW).as_secs_f32();
+                if self.page_pending && self.page_presented.replace(false) {
+                    self.page_pending = false;
+                    self.page_switched = std::time::Instant::now();
+                }
                 let content: AnyElement = if self.page_seq == 0 {
                     content
+                } else if total <= 0. {
+                    // 减少动效：直接落位，不等首帧探针。
+                    self.page_pending = false;
+                    content
                 } else {
-                    let total = motion::duration(motion::SLOW).as_secs_f32();
-                    let elapsed = self.page_switched.elapsed().as_secs_f32();
-                    let progress = if total <= 0. {
-                        1.
+                    let pending = self.page_pending;
+                    let elapsed = if pending {
+                        0.
                     } else {
-                        (elapsed / total).min(1.)
+                        self.page_switched.elapsed().as_secs_f32()
                     };
-                    if progress < 1. {
+                    let progress = (elapsed / total).min(1.);
+                    if !pending && progress < 1. {
                         window.request_animation_frame();
                     }
                     let direction = self.page_dir;
@@ -4384,7 +4403,23 @@ impl Render for OrbitApp {
                     let shift =
                         (1. - motion::ease_enter()(progress)) * theme::PAGE_ENTER_SHIFT * direction;
                     let shift = (shift * scale).round() / scale;
-                    let wrapper = div().relative().size_full().child(content);
+                    let mut wrapper = div().relative().size_full().child(content);
+                    if pending {
+                        let presented = self.page_presented.clone();
+                        // 零尺寸探针：布局阶段 frame（layout-only）不跑 paint，
+                        // 只有真正呈现的一帧才置位并请求下一帧开始入场。
+                        wrapper = wrapper.child(
+                            canvas(
+                                |_, _, _| {},
+                                move |_, _, window, _| {
+                                    presented.set(true);
+                                    window.request_animation_frame();
+                                },
+                            )
+                            .absolute()
+                            .size_0(),
+                        );
+                    }
                     // 官方 GPUI 无绘制期变换：相对定位的 top 偏移做页面推移，
                     // 布局位置不变（vendor paint_transform 退出构建链）。
                     wrapper.top(px(shift)).into_any_element()

@@ -590,6 +590,15 @@ impl Render for SelectHost {
             .overflow_hidden()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child({
+                let glide_key = crate::ui::smooth_scroll::seeded_key("select", self.seq);
+                crate::ui::scrollbar::wheel_glide(
+                    &state.scroll,
+                    &state.scroll,
+                    cx.entity().entity_id(),
+                    glide_key,
+                )
+            })
             .child(
                 div()
                     .id(("orbit-select-list", self.seq))
@@ -607,11 +616,14 @@ impl Render for SelectHost {
             );
         // B2：长列表补 Argus 自绘滚动条（10px 槽；行已让出右侧 gutter）。
         if scrolls {
-            card = card.child(crate::ui::scrollbar::scrollbar(
-                ("orbit-select-scrollbar", self.seq),
-                &state.scroll,
-                p.dark,
-            ));
+            card = card.child(
+                crate::ui::scrollbar::scrollbar(
+                    ("orbit-select-scrollbar", self.seq),
+                    &state.scroll,
+                    p.dark,
+                )
+                .glide_key(crate::ui::smooth_scroll::seeded_key("select", self.seq)),
+            );
         }
 
         let hit_origin = origin;

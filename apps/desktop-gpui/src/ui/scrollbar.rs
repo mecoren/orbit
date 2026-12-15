@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::theme::Palette;
+use crate::ui::smooth_scroll;
 
 /// The gutter (`--scrollbar-size`).
 pub(crate) const SIZE: f32 = 10.;
@@ -89,6 +90,8 @@ pub(crate) struct Scrollbar {
     rail_below: Option<ScrollHandle>,
     /// 内容总长（虚拟列表不写 `ScrollHandle::max_offset`，由调用方按行高合计下发）。
     content: Option<Pixels>,
+    /// 与 `wheel_glide` 共享的滑行 key；设置了才让轨道翻页/连翻走滑行曲线。
+    glide_key: Option<u64>,
     dark: bool,
 }
 
@@ -103,6 +106,7 @@ pub(crate) fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, dark: b
         view: None,
         rail_below: None,
         content: None,
+        glide_key: None,
         dark,
     }
 }
@@ -111,6 +115,12 @@ impl Scrollbar {
     /// 内容总长（虚拟列表可滚动高度的来源；不设则读 `ScrollHandle::max_offset`）。
     pub fn content(mut self, length: Pixels) -> Self {
         self.content = Some(length);
+        self
+    }
+
+    /// 绑定同滚动容器的滑行 key（与 `wheel_glide` 传同一个 key）。
+    pub fn glide_key(mut self, key: u64) -> Self {
+        self.glide_key = Some(key);
         self
     }
 
@@ -420,6 +430,7 @@ impl Element for Scrollbar {
             let state = state.clone();
             let hitbox = hitbox.clone();
             let handle = handle.clone();
+            let glide_key = self.glide_key;
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
                     return;
@@ -438,7 +449,7 @@ impl Element for Scrollbar {
                 }
                 // A track press pages toward the pointer, then repeats while held
                 // until the thumb reaches it.
-                page_toward(&handle, geometry, event.position);
+                page_toward(&handle, geometry, event.position, glide_key);
                 notify(cx);
                 let repeat = {
                     let state = state.clone();
@@ -452,7 +463,7 @@ impl Element for Scrollbar {
                             };
                             let moved = cx
                                 .update(|_, cx| {
-                                    let moved = page_toward(&handle, geometry, pointer);
+                                    let moved = page_toward(&handle, geometry, pointer, glide_key);
                                     if moved {
                                         notify(cx);
                                     }
@@ -495,8 +506,16 @@ impl Element for Scrollbar {
 ///
 /// 官方 GPUI 没有 vendor 的滚轮滑行：这里直接落到目标偏移（`set_offset`），
 /// 页步进失去缓动但按下/长按的语义不变。
-fn page_toward(handle: &ScrollHandle, geometry: Geometry, pointer: Point<Pixels>) -> bool {
-    let target = handle.offset();
+fn page_toward(
+    handle: &ScrollHandle,
+    geometry: Geometry,
+    pointer: Point<Pixels>,
+    glide_key: Option<u64>,
+) -> bool {
+    let target = match glide_key {
+        Some(key) => smooth_scroll::target_offset(handle, key),
+        None => handle.offset(),
+    };
     let target_along = match geometry.axis {
         Axis::Vertical => -target.y,
         Axis::Horizontal => -target.x,
@@ -531,6 +550,11 @@ fn page_toward(handle: &ScrollHandle, geometry: Geometry, pointer: Point<Pixels>
     if to == before {
         return false;
     }
+    if let Some(key) = glide_key
+        && !crate::theme::reduced_motion()
+    {
+        return smooth_scroll::glide_to(handle, key, to);
+    }
     handle.set_offset(to);
     true
 }
@@ -545,21 +569,32 @@ fn thumb_color(dark: bool, active: bool) -> Hsla {
     }
 }
 
-/// Wheel notches over a scroller whose own wheel handling jumps (the tables'
-/// virtual lists) step it manually, as everywhere else. Paint it before the
-/// scroller: it takes the notch in the capture phase. `view` paints the scroller.
+/// Wheel notches over a scroller. Paint it before the scroller: it takes the
+/// notch in the capture phase, converts line/page deltas with Argus's smooth
+/// scroll curve, and advances the glide during prepaint.
 ///
-/// 官方 GPUI 没有 vendor 的 `ScrollDelta::Pages` 与 `scroll_by_lines`：
-/// 行增量按 Argus 行距换算后直接落到偏移（无滑行缓动）。
+/// `key` must match the `glide_key` given to the scroller's scrollbar (if any).
+/// `view` paints the scroller and is notified on wheel input.
 pub(crate) fn wheel_glide(
     vertical: &ScrollHandle,
     horizontal: &ScrollHandle,
     view: EntityId,
+    key: u64,
 ) -> impl IntoElement {
     let vertical = vertical.clone();
     let horizontal = horizontal.clone();
+    let horizontal_slot = smooth_scroll::horizontal_key(key);
+    let advance_vertical = vertical.clone();
+    let advance_horizontal = horizontal.clone();
     canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, window, _| {
+            let mut active = smooth_scroll::advance(&advance_vertical, key, window);
+            active |= smooth_scroll::advance(&advance_horizontal, horizontal_slot, window);
+            if active {
+                window.request_animation_frame();
+            }
+            window.insert_hitbox(bounds, HitboxBehavior::Normal)
+        },
         move |_, hitbox, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture
@@ -596,7 +631,17 @@ pub(crate) fn wheel_glide(
                 if amount.x == 0. && amount.y == 0. {
                     return;
                 }
-                if scroll_by_lines(handle, amount) {
+                let target_key = if axis == Axis::Horizontal {
+                    horizontal_slot
+                } else {
+                    key
+                };
+                let moved = if crate::theme::reduced_motion() {
+                    smooth_scroll::scroll_lines_now(handle, amount)
+                } else {
+                    smooth_scroll::wheel_lines(handle, target_key, amount)
+                };
+                if moved {
                     cx.notify(view);
                     cx.stop_propagation();
                 }
@@ -605,25 +650,6 @@ pub(crate) fn wheel_glide(
     )
     .absolute()
     .size_full()
-}
-
-/// Argus 行距口径（vendor `smooth_scroll::PIXELS_PER_LINE`）：100/3 逻辑像素一行。
-const PIXELS_PER_LINE: f32 = 100. / 3.;
-
-/// 按行增量推进偏移并夹到可滚动范围；返回是否移动。
-fn scroll_by_lines(handle: &ScrollHandle, lines: Point<f32>) -> bool {
-    let delta = point(px(lines.x * PIXELS_PER_LINE), px(lines.y * PIXELS_PER_LINE));
-    let max = handle.max_offset();
-    let before = handle.offset();
-    let offset = point(
-        (before.x + delta.x).clamp(-max.x, px(0.)),
-        (before.y + delta.y).clamp(-max.y, px(0.)),
-    );
-    if offset == before {
-        return false;
-    }
-    handle.set_offset(offset);
-    true
 }
 
 /// The axis a notch of `amount` (lines) scrolls along, and the amount on it.

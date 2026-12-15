@@ -2726,3 +2726,84 @@ fn dialog_presence_never_grows_past_its_size() {
         }
     }
 }
+
+// A35-1：官方 GPUI 0.3.0 无滚轮滑行；应用层按 Argus/Chromium 同口径复刻。
+
+#[test]
+fn smooth_scroll_segment_follows_argus_distance_ramp() {
+    use orbit_gpui::ui::smooth_scroll::segment;
+
+    assert!((segment(100.) - 0.2).abs() < 1e-6);
+    assert!((segment(-120.) - 0.2).abs() < 1e-6);
+    assert!((segment(300.) - 0.15).abs() < 1e-6);
+    assert!((segment(900.) - 0.1).abs() < 1e-6);
+    assert!((segment(0.) - 0.2).abs() < 1e-6);
+    assert!((segment(480.) - 0.1).abs() < 1e-6);
+}
+
+#[test]
+fn smooth_scroll_ease_matches_cubic_bezier_endpoints_and_monotonicity() {
+    use orbit_gpui::ui::smooth_scroll::{ease, slope_for};
+
+    let (mid, slope) = ease(0., 0.5);
+    assert!((mid - 0.5).abs() < 1e-4 && slope > 1.5);
+    assert!(ease(0., 0.).1.abs() < 1e-4);
+    assert!((ease(2., 0.).1 - 2.).abs() < 1e-3);
+    assert!((ease(0., 1.).0 - 1.).abs() < 1e-5);
+    let mut previous = 0f32;
+    for step in 0..=100 {
+        let (y, derivative) = ease(1.2, step as f32 / 100.);
+        assert!(y + 1e-5 >= previous && y <= 1. + 1e-5);
+        assert!(derivative >= -1e-4);
+        previous = y;
+    }
+    // 续速斜率夹在 [0, 1/0.42]；反向不继承速度。
+    assert!((slope_for(50., 0.2, 100.) - 0.1).abs() < 1e-5);
+    assert!((slope_for(1000., 0.2, 100.) - 2.0).abs() < 1e-5);
+    assert!((slope_for(2000., 0.2, 100.) - (1. / 0.42)).abs() < 1e-5);
+    assert_eq!(slope_for(-10., 0.2, 100.), 0.);
+    assert_eq!(slope_for(10., 0.2, -100.), 0.);
+}
+
+#[test]
+fn smooth_scroll_step_base_continues_same_direction_and_reverses_from_current() {
+    use orbit_gpui::ui::smooth_scroll::{clamp_pair, step_base};
+
+    let running = Some(((0., 0.), (-100., 0.)));
+    // 同向继续：从旧目标继续累加（current 在旧滑行路径上）。
+    assert_eq!(step_base((-60., 0.), running, (-20., 0.)), (-100., 0.));
+    // 反向：从当前绘制偏移重新起步。
+    assert_eq!(step_base((-60., 0.), running, (20., 0.)), (-60., 0.));
+    // 无滑行：直接从当前偏移加。
+    assert_eq!(step_base((-60., 0.), None, (-20., 0.)), (-60., 0.));
+    // 夹取范围 [-max, 0]。
+    assert_eq!(clamp_pair((-300., 40.), (200., 100.)), (-200., 0.));
+    assert_eq!(clamp_pair((12., -7.), (200., 100.)), (0., -7.));
+}
+
+#[test]
+fn smooth_scroll_page_wheel_is_detected_and_scaled_to_viewport() {
+    use orbit_gpui::ui::smooth_scroll::{is_page_scroll, page_delta};
+
+    // Windows WHEEL_PAGESCROLL 哨兵：gpui_platform_windows 把 u32::MAX 乘进行数。
+    let page: gpui::Point<f32> = gpui::point(0., -4_294_967_295.);
+    assert!(is_page_scroll(page));
+    let visible: gpui::Point<f32> = gpui::point(800., 600.);
+    let (dx, dy) = page_delta(page, visible).expect("整页滚轮必须识别");
+    assert_eq!(dx, 0.);
+    assert!(
+        (dy - -525.).abs() < 0.01,
+        "600px 可视区一页 = 87.5% = 525px，实际 {dy}"
+    );
+    // 横向整页（Shift+滚轮）与多格连滚。
+    let horizontal: gpui::Point<f32> = gpui::point(-8_589_934_590., 0.);
+    let (dx, dy) = page_delta(horizontal, visible).unwrap();
+    assert!(
+        (dx - -1400.).abs() < 0.01 && dy == 0.,
+        "两格横向整页 = 2 * 87.5% * 800"
+    );
+    // 普通滚轮（1–3 行）不得误判。
+    let ordinary: gpui::Point<f32> = gpui::point(0., -3.);
+    assert!(!is_page_scroll(ordinary));
+    assert!(page_delta(ordinary, visible).is_none());
+}

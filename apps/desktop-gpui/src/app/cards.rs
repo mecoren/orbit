@@ -72,7 +72,8 @@ impl OrbitApp {
             // 250ms 后每 50ms 连翻；滚轮 capture 阶段走 glide（Argus 同款）。
             let list_scrollbar =
                 crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark)
-                    .content(px(content_height));
+                    .content(px(content_height))
+                    .glide_key(crate::ui::smooth_scroll::glide_key("list"));
             div()
                 .flex_1()
                 .min_h_0()
@@ -84,6 +85,7 @@ impl OrbitApp {
                     &self.list_scroll,
                     &self.list_scroll,
                     cx.entity().entity_id(),
+                    crate::ui::smooth_scroll::glide_key("list"),
                 ))
                 .child(list)
                 .child(list_scrollbar)

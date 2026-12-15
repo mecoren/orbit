@@ -1420,11 +1420,13 @@ impl Render for TableView {
                     &self.scroll,
                     &self.scroll,
                     cx.entity().entity_id(),
+                    crate::ui::smooth_scroll::glide_key("table"),
                 ))
                 .child(list)
                 .child(
                     crate::ui::scrollbar::scrollbar("table-scrollbar", &self.scroll, p.dark)
-                        .content(px(content_height)),
+                        .content(px(content_height))
+                        .glide_key(crate::ui::smooth_scroll::glide_key("table")),
                 )
                 .into_any_element()
         };

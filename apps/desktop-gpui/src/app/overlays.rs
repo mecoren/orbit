@@ -183,12 +183,19 @@ impl OrbitApp {
             .p(px(SPACE_XL))
             .rounded(px(RADIUS_CARD))
             .border_1()
-            .border_color(p.stroke)
+            .border_color(p.stroke_strong)
             .bg(p.flyout)
+            .shadow(motion::dialog_shadow(p.dark))
             .track_focus(&self.overlay_focus)
             .focus_trap("help-dialog", &self.overlay_focus)
             // 卡内点击不冒泡到遮罩（点正文/滚动区不得关窗）。
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()));
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
+            .child(crate::ui::scrollbar::wheel_glide(
+                &self.help_scroll,
+                &self.help_scroll,
+                cx.entity().entity_id(),
+                crate::ui::smooth_scroll::glide_key("help"),
+            ));
         card = card.child(
             div()
                 .flex()
@@ -248,11 +255,10 @@ impl OrbitApp {
             }
             body = body.child(group);
         }
-        card = card.child(body).child(crate::ui::scrollbar::scrollbar(
-            "help-scrollbar",
-            &self.help_scroll,
-            p.dark,
-        ));
+        card = card.child(body).child(
+            crate::ui::scrollbar::scrollbar("help-scrollbar", &self.help_scroll, p.dark)
+                .glide_key(crate::ui::smooth_scroll::glide_key("help")),
+        );
 
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_help(cx));
         div()
@@ -283,6 +289,7 @@ impl OrbitApp {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
+            .shadow(motion::dialog_shadow(p.dark))
             .focus_trap("comment-dialog", &self.overlay_focus)
             .role(Role::Dialog)
             .aria_label("添加评论")
@@ -352,6 +359,7 @@ impl OrbitApp {
         }
         self.confirm_leaving = true;
         self.confirm_presence.begin_leave();
+        crate::ui::smooth_scroll::cancel(crate::ui::smooth_scroll::glide_key("confirm"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -492,6 +500,12 @@ impl OrbitApp {
                     _ => {}
                 }
             }))
+            .child(crate::ui::scrollbar::wheel_glide(
+                &self.confirm_scroll,
+                &self.confirm_scroll,
+                cx.entity().entity_id(),
+                crate::ui::smooth_scroll::glide_key("confirm"),
+            ))
             .child(
                 div()
                     .flex()
@@ -561,11 +575,10 @@ impl OrbitApp {
                     ),
             )
             // 长正文（批量删除清单等）可滚时叠加共享滚动条，槽位已由正文右侧让出。
-            .child(crate::ui::scrollbar::scrollbar(
-                "confirm-scrollbar",
-                &self.confirm_scroll,
-                p.dark,
-            ));
+            .child(
+                crate::ui::scrollbar::scrollbar("confirm-scrollbar", &self.confirm_scroll, p.dark)
+                    .glide_key(crate::ui::smooth_scroll::glide_key("confirm")),
+            );
         // 入/退场按 Argus `dialogs/presence.rs`：96%→100% 落位（250ms，settle 曲线），
         // 淡入在前 83ms 完成；退场 167ms 回缩到 96%，淡出在前 100ms 完成。
         // vendor 的 live transform 让阴影/底/内容整体缩放，且不改变布局。
@@ -703,6 +716,7 @@ impl OrbitApp {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
+            .shadow(motion::dialog_shadow(p.dark))
             .focus_trap("project-edit-dialog", &self.overlay_focus)
             .role(Role::Dialog)
             .aria_label("编辑项目")
@@ -888,10 +902,13 @@ impl OrbitApp {
     }
 }
 
-/// 根级对话框卡面：按共享 presence 时钟套入场/退场动画。
+/// 根级对话框卡面：按共享 presence 时钟套入场/退场透明度动画。
 ///
 /// `with_animation` 只负责持续出帧；姿态每帧从时钟重算，关闭发生在入场
-/// 250ms 窗内时从当前缩放/不透明度继续收场（Argus `dialogs/presence.rs`）。
+/// 250ms 窗内时从当前不透明度继续收场（Argus `dialogs/presence.rs`）。
+/// 官方 GPUI 0.3.0 无任意子树绘制期缩放（vendor `paint_transform` 已退出），
+/// 因此 96%↔100% 缩放暂不可 1:1 呈现，仅保留 opacity；scale 字段仍由
+/// `ui::presence` 计算与测试，待上游提供子树变换后一行接回（docs/20 登记边界）。
 fn dialog_card<T>(id: &'static str, card: T, presence: crate::ui::presence::Presence) -> AnyElement
 where
     T: gpui::Element + gpui::Styled + 'static,
@@ -906,7 +923,7 @@ where
     };
     card.with_animation(anim_id, Animation::new(length), move |card, _delta| {
         let pose = presence.pose();
-        // 官方 GPUI 无绘制期缩放：保留透明度，缩放档位不再参与（Argus 补丁退出构建链）。
+        // 官方 GPUI 无绘制期缩放：只应用透明度；缩放边界见 docs/20。
         card.opacity(pose.opacity)
     })
     .into_any_element()

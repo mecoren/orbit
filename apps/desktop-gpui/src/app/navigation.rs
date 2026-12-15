@@ -376,7 +376,9 @@ impl OrbitApp {
             .unwrap_or(0) as f32;
         self.page_dir = if new >= old { 1. } else { -1. };
         self.page_seq += 1;
-        // 入场时钟从切页瞬间起算。
+        // 首帧呈现前先挂在满位移；paint 探针确认呈现后由 render 重锚时钟。
+        self.page_pending = true;
+        self.page_presented.set(false);
         self.page_switched = std::time::Instant::now();
         let previous = self.page;
         self.page = page;

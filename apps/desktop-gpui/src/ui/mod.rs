@@ -26,6 +26,7 @@ pub mod segmented;
 pub mod select;
 pub mod settings;
 pub mod shell;
+pub mod smooth_scroll;
 pub mod spinner;
 pub mod toast;
 pub mod toggle;

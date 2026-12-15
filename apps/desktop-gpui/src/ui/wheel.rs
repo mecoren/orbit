@@ -7,8 +7,9 @@
 //! - **150ms 前后沿节流**：冷却期外立即翻档（单击无延迟），冷却期内累积，
 //!   期满一次性触发合计（快速连滑不丢档）。
 //!
-//! 单位折算与 Tauri `wheelDeltaPx` 一致：行模式 ×16；页模式（vendor 补丁新增的
-//! `WHEEL_PAGESCROLL`）按一屏 320px 估算，保证「滚一页 = 翻一档」而不吞事件。
+//! 单位折算与 Tauri `wheelDeltaPx` 一致：行模式 ×16；页模式（官方 GPUI
+//! `ScrollDelta` 无 Pages 变体，由 `smooth_scroll::is_page_scroll` 识别
+//! `WHEEL_PAGESCROLL` 超大行增量）按一屏 320px 估算，保证「滚一页 = 翻一档」。
 
 use std::time::{Duration, Instant};
 

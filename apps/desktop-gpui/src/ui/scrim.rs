@@ -4,10 +4,11 @@
 //! - 单条 167ms 线性双向时钟，所有根级对话框共用；关闭时从**当前不透明度**
 //!   反向续播（同一速度），入场未播完就关闭不会跳回满不透明；
 //! - 最后一个面板移除后遮罩继续画完剩余尾巴（本层常驻，不随面板卸载）；
-//! - Mica 单表面窗口不做淡变（低透明度层会随遮罩一起重混），减少动效时同理；
+//! - 减少动效时只保留面板存续期间的固定暗度，不做淡变；
 //! - GPUI Kit 1.0 起后端换成官方 GPUI，vendor 的合成层
-//!   （`paint_fading_overlay` / `supports_composition_overlay`）退出构建链，
-//!   这里统一画 div 遮罩，不再有 native 合成分支。
+//!   （`paint_fading_overlay` / `supports_composition_overlay`）退出构建链；
+//!   这里统一画 div 遮罩，Mica 窗口同样走 167ms 双向淡变（Argus 在
+//!   Windows 11 默认合成层下的观感），不再按 Mica 硬切。
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -116,8 +117,7 @@ pub fn scrim_layer(
     palette: &crate::theme::Palette,
     window: &mut Window,
 ) -> AnyElement {
-    let mica = crate::theme::backdrop_enabled();
-    let fade = !crate::theme::reduced_motion() && !mica;
+    let fade = !crate::theme::reduced_motion();
     let now = Instant::now();
     let (level, moving) = state.sample(now, fade);
     if moving {
