@@ -5183,7 +5183,43 @@ impl State {
     // ── 详情关联写路径 ──────────────────────────────────────────────────────
 
     /// 详情写路径：成功后同时重载详情包与首屏快照。
+    /// 详情写路径（局部 patch）：写成功后只重载详情包；`Msg::DetailPatched`
+    /// 用 `Snapshot::patch_from_detail` 原地更新快照的任务行与只读投影，不再整量
+    /// 重查首屏快照（100k 库下最贵的写后路径）。仅用于不会新增任务/全局实体的写：
+    /// 新建标签、子任务转独立任务、状态切到完成（可能派生重复下一期）走
+    /// [`Self::spawn_detail_write_full`]。
     fn spawn_detail_write<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.busy = true;
+        // 覆盖标记：局部 patch 已直接收敛快照，随后 1s 内到达的 db-change 事件视为
+        // 已覆盖，避免再触发一次整量 reload。
+        self.last_reload_started = Some(std::time::Instant::now());
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => match service::load_detail(&pool, task_id).await {
+                    Ok(data) => Msg::DetailPatched(Box::new(data)),
+                    Err(e) => Msg::Error(e),
+                },
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 详情写路径（整量快照）：写成功后详情与首屏快照一起重载。
+    /// 用于会新增任务/全局实体的写（新建标签、子任务转独立任务、完成重复任务派生下一期）。
+    fn spawn_detail_write_full<F>(&mut self, fut: F)
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
@@ -5219,6 +5255,18 @@ impl State {
         });
     }
 
+    /// 用详情包局部 patch 快照；成功时推进快照代次（派生缓存失效）。返回是否收敛。
+    pub(crate) fn apply_detail_patch(&mut self, data: &service::DetailData) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        if !snapshot.patch_from_detail(data) {
+            return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
     pub fn toggle_task_label(&mut self, label_id: i64) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -5249,7 +5297,8 @@ impl State {
             return;
         };
         self.label_input = TextEdit::new("");
-        self.spawn_detail_write(async move {
+        // 新建标签会新增全局标签行（snapshot.labels），走整量快照路径。
+        self.spawn_detail_write_full(async move {
             let palette = ["#3b82f6", "#f59e0b", "#ef4444", "#10b981", "#8b5cf6"];
             let color = palette[(task_id as usize) % palette.len()].to_string();
             let label_id = service::create_label(&pool, title, Some(color)).await?;
@@ -5304,7 +5353,8 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_detail_write(async move {
+        // 子任务转独立任务会新增一条任务行，局部 patch 无法补入，走整量快照路径。
+        self.spawn_detail_write_full(async move {
             service::promote_subtask(&pool, id).await?;
             Ok(())
         });
@@ -5926,16 +5976,20 @@ impl State {
             "done" => "pending",
             _ => "doing",
         };
-        self.spawn_detail_write(async move {
-            match next {
-                "done" => service::complete(&pool, id).await,
-                "pending" => {
-                    service::uncomplete(&pool, id).await?;
-                    service::set_status(&pool, id, "pending".to_string()).await
+        if next == "done" {
+            // 完成重复任务可能派生下一期新任务行；走整量快照路径。
+            self.spawn_detail_write_full(async move { service::complete(&pool, id).await });
+        } else {
+            self.spawn_detail_write(async move {
+                match next {
+                    "pending" => {
+                        service::uncomplete(&pool, id).await?;
+                        service::set_status(&pool, id, "pending".to_string()).await
+                    }
+                    other => service::set_status(&pool, id, other.to_string()).await,
                 }
-                other => service::set_status(&pool, id, other.to_string()).await,
-            }
-        });
+            });
+        }
     }
 
     pub fn set_task_project(&mut self, project_id: Option<i64>) {
@@ -9871,6 +9925,24 @@ impl State {
                 self.rebuild_rows();
                 if self.reload_pending {
                     self.reload_pending = false;
+                    self.reload();
+                }
+            }
+            Msg::DetailPatched(data) => {
+                let data = *data;
+                let patched = self.apply_detail_patch(&data);
+                self.apply_detail_data(data);
+                self.detail_loading = false;
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪或任务行不在快照里：回落整量 reload 收敛。
                     self.reload();
                 }
             }

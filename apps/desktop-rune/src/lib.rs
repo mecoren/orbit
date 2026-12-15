@@ -798,6 +798,98 @@ mod tests {
         );
     }
 
+    /// 详情写局部 patch 接入状态层：原地改快照任务行、推进代次、行表重建后投影生效；
+    /// 任务不在快照时返回 false 且不动快照（调用方回落整量 reload）。
+    #[test]
+    fn detail_patch_updates_snapshot_without_full_reload() {
+        use orbit_core::api::todo_api::TodoTaskDetail;
+        use orbit_core::models::business::TodoTask;
+
+        let task = TodoTask {
+            id: 1,
+            uuid: "t1".to_string(),
+            title: "新标题".to_string(),
+            description: Some("新描述".to_string()),
+            project_id: None,
+            priority: 2,
+            status: "doing".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: Some(1_000),
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 25.0,
+            position: 1.0,
+            is_favorite: 1,
+            my_day_date: None,
+            duration_minutes: Some(30),
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 2_000,
+            deleted_at: None,
+            version: 2,
+        };
+        let data = crate::service::DetailData {
+            task_id: 1,
+            detail: Some(TodoTaskDetail {
+                task,
+                subtasks: Vec::new(),
+                labels: Vec::new(),
+                comments: Vec::new(),
+                relations: Vec::new(),
+                reminders: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "旧标题", 0)],
+            task_by_id: std::collections::HashMap::from([(1i64, 0usize)]),
+            all: 1,
+            undone: 1,
+            ungrouped_undone: 1,
+            ..Default::default()
+        });
+        state.rebuild_rows();
+        assert_eq!(&*state.task_refs[0].title, "旧标题");
+        assert!(!state.task_refs[0].has_description);
+
+        let generation = state.snapshot_gen;
+        assert!(state.apply_detail_patch(&data));
+        assert_eq!(state.snapshot_gen, generation.wrapping_add(1));
+        let snapshot = state.snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.tasks[0].title, "新标题");
+        assert_eq!(snapshot.tasks[0].description.as_deref(), Some("新描述"));
+        assert_eq!(snapshot.tasks[0].status, "doing");
+        assert_eq!(snapshot.tasks[0].percent_done, 25.0);
+        assert_eq!(snapshot.tasks[0].start_date, Some(1_000));
+        assert_eq!(snapshot.tasks[0].duration_minutes, Some(30));
+        assert_eq!(snapshot.undone, 1);
+
+        // 代次推进后 rebuild_rows 重建 TaskRef 投影（行表里能看到新值）。
+        state.rebuild_rows();
+        assert_eq!(&*state.task_refs[0].title, "新标题");
+        assert_eq!(state.task_refs[0].status.as_ref(), "doing");
+        assert!(state.task_refs[0].has_description);
+        assert_eq!(state.task_refs[0].project, None);
+
+        // 任务不在快照：返回 false 且快照/代次均不变。
+        let mut missing = data.clone();
+        missing.task_id = 999;
+        let generation = state.snapshot_gen;
+        assert!(!state.apply_detail_patch(&missing));
+        assert_eq!(state.snapshot_gen, generation);
+        assert_eq!(state.snapshot.as_ref().unwrap().tasks[0].title, "新标题");
+    }
+
     /// 保存筛选器应用 + 标签/筛选器弹层渲染（R3-1/R3-2）。
     #[test]
     fn saved_filter_applies_and_editor_dialogs_render() {
