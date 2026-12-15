@@ -615,6 +615,131 @@ mod tests {
         assert_eq!(rt.state.settings_error_for("从路径恢复"), None);
     }
 
+    /// 看板列虚拟化：单列 300 张卡只挂载视口附近，列头保留全量计数、无 60 张上限出口。
+    #[test]
+    fn board_virtualizes_large_columns_without_cap() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Todo;
+        state.view_mode = crate::state::ViewMode::Board;
+        state.quick = crate::state::QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-board-virtual-{}", std::process::id()));
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: (1..=300)
+                .map(|id| task_item(id, &format!("看板任务 {id}"), 0))
+                .collect(),
+            all: 300,
+            undone: 300,
+            ..Default::default()
+        });
+        state.rebuild_rows();
+        state.settings_data = Some(crate::service::SettingsData::default());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("board-card").is_some(), "看板卡容器");
+        assert!(rt.find("board-card-1").is_some(), "首屏卡片应挂载");
+        assert!(
+            rt.find("board-card-300").is_none(),
+            "第 300 张卡不在虚拟窗口内，不应构建"
+        );
+        assert!(
+            rt.find("board-count-project:none").is_some(),
+            "列头计数（全量 300）仍渲染"
+        );
+        assert!(
+            rt.find("board-more-project:none").is_none(),
+            "60 张上限出口已移除"
+        );
+    }
+
+    /// 详情评论虚拟化：300 条评论全量可滚动，只构建视口附近行，无「显示更多」封顶。
+    #[test]
+    fn detail_comments_virtualize_large_lists() {
+        use orbit_core::api::todo_api::TodoTaskDetail;
+        use orbit_core::models::business::{TodoComment, TodoTask};
+
+        let task = TodoTask {
+            id: 1,
+            uuid: "t1".to_string(),
+            title: "大评论任务".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: None,
+            version: 1,
+        };
+        let comments = (1..=300)
+            .map(|id| TodoComment {
+                id,
+                uuid: format!("c{id}"),
+                task_id: 1,
+                content: format!("评论 {id}"),
+                is_deleted: 0,
+                created_at: 1_000 + id,
+                updated_at: 1_000 + id,
+                deleted_at: None,
+                version: 1,
+            })
+            .collect();
+        let data = crate::service::DetailData {
+            task_id: 1,
+            detail: Some(TodoTaskDetail {
+                task,
+                subtasks: Vec::new(),
+                labels: Vec::new(),
+                comments,
+                relations: Vec::new(),
+                reminders: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Todo;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.selected = Some(1);
+        state.detail_open = true;
+        state.detail_data = Some(data);
+        state.data_dir = std::env::temp_dir().join(format!(
+            "orbit-rune-comments-virtual-{}",
+            std::process::id()
+        ));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("detail-comments-section").is_some());
+        assert!(
+            rt.find("detail-comment-1").is_some(),
+            "靠近视口的评论应挂载"
+        );
+        assert!(
+            rt.find("detail-comment-300").is_none(),
+            "第 300 条评论不在虚拟窗口内，不应构建"
+        );
+        assert!(rt.find("comments-more").is_none(), "不再有「显示更多」封顶");
+    }
+
     /// 保存筛选器应用 + 标签/筛选器弹层渲染（R3-1/R3-2）。
     #[test]
     fn saved_filter_applies_and_editor_dialogs_render() {

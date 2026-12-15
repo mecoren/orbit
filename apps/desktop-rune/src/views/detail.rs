@@ -1612,74 +1612,54 @@ fn comments_section(
     kit: &rune_kit::Kit,
 ) -> El {
     let now = chrono::Local::now().timestamp_millis();
-    let mut list = col().key("detail-comments").w_full().gap(SPACE_SM);
-    // 评论默认只渲染前 30 条（详情逐帧路径不再全量构建）；「显示更多」每次 +30。
+    let palette = *p;
     let total = detail.comments.len();
-    let limit = s.detail_comment_limit.max(1);
-    for item in detail.comments.iter().take(limit) {
-        let id = item.id;
-        list = list.child(
-            row()
-                .key(format!("detail-comment-{id}"))
-                .w_full()
-                .gap(SPACE_SM)
-                .child(el().size(1.0, 26.0).fill(p.stroke))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text(item.content.as_str())
-                                .font(theme::style(theme::TEXT_SMALL))
-                                .color(p.ink)
-                                .wrap(),
-                        )
-                        .child(
-                            text(logic::format_relative(item.created_at, now))
-                                .font(theme::style(theme::TEXT_CAPTION))
-                                .color(p.faint),
-                        ),
-                )
-                .child(widgets::icon_button_small(
-                    p,
-                    format!("comment-del-{id}"),
-                    &icons::X,
-                    "删除评论",
-                    false,
-                    move |s: &mut State| s.open_comment_delete(id),
-                )),
-        );
-    }
-    if total > limit {
-        let remaining = total - limit;
-        list = list.child(
-            el().key("comments-more")
-                .role("button")
-                .label(format!("显示更多评论（剩余 {remaining} 条）"))
-                .h(26.0)
-                .px(SPACE_SM)
-                .center()
-                .radius(RADIUS)
-                .hover(p.hover)
-                .on_press(|s: &mut State| {
-                    s.detail_comment_limit = (s.detail_comment_limit + 30).min(600);
-                })
-                .child(
-                    text(format!("显示更多 · 剩余 {remaining} 条"))
-                        .font(theme::style(theme::TEXT_MICRO))
-                        .color(p.accent),
-                ),
-        );
-    }
-    if detail.comments.is_empty() {
-        list = list.child(
+    let version = (total as u64)
+        ^ ((detail.comments.first().map(|c| c.id).unwrap_or(0) as u64) << 16)
+        ^ ((detail.comments.last().map(|c| c.id).unwrap_or(0) as u64) << 32)
+        ^ s.snapshot_gen;
+    // 评论全量虚拟化（可变高，按 key 记忆）：不再 30 条分页 / 600 条封顶，
+    // 只构建详情视口 ± 两屏内的评论行。
+    let list = if total == 0 {
+        col().key("detail-comments").w_full().gap(SPACE_SM).child(
             text("暂无评论")
                 .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .pl(SPACE_XS),
-        );
-    }
+        )
+    } else {
+        col()
+            .key("detail-comments")
+            .w_full()
+            .gap(SPACE_SM)
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                total,
+                46.0,
+                |s: &State, i| {
+                    let id = s
+                        .detail_data
+                        .as_ref()
+                        .and_then(|data| data.detail.as_ref())
+                        .and_then(|detail| detail.comments.get(i))
+                        .map(|comment| comment.id)
+                        .unwrap_or(0);
+                    format!("detail-comment-{id}").into()
+                },
+                move |s: &State, i| {
+                    let Some(comment) = s
+                        .detail_data
+                        .as_ref()
+                        .and_then(|data| data.detail.as_ref())
+                        .and_then(|detail| detail.comments.get(i))
+                    else {
+                        return el();
+                    };
+                    comment_row(&palette, comment, now)
+                },
+            )
+            .virtual_rows_version(version)
+    };
     col()
         .key("detail-comments-section")
         .w_full()
@@ -1696,6 +1676,41 @@ fn comments_section(
                 .on_submit(|s: &mut State, _| s.add_comment())
                 .build(kit),
         )
+}
+
+/// 单条评论行（可变高；虚拟窗口按 key 记忆高度）。
+fn comment_row(p: &Palette, item: &orbit_core::models::business::TodoComment, now: i64) -> El {
+    let id = item.id;
+    row()
+        .key(format!("detail-comment-{id}"))
+        .w_full()
+        .gap(SPACE_SM)
+        .child(el().size(1.0, 26.0).fill(p.stroke))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(item.content.as_str())
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink)
+                        .wrap(),
+                )
+                .child(
+                    text(logic::format_relative(item.created_at, now))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                ),
+        )
+        .child(widgets::icon_button_small(
+            p,
+            format!("comment-del-{id}"),
+            &icons::X,
+            "删除评论",
+            false,
+            move |s: &mut State| s.open_comment_delete(id),
+        ))
 }
 
 fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {

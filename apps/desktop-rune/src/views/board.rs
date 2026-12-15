@@ -1,9 +1,10 @@
 //! 看板视图：按项目/标签/优先级/截止/状态分组（列宽 248、列距 10、卡距 8）。
 //!
-//! 每列最多 60 张卡（与 GPUI 窗口化口径一致）；卡片点击打开右侧详情。
+//! 列内卡片走 `virtual_rows` 可变高窗口化（无 60 张上限）：只挂载视口 ± 两屏内的卡，
+//! 卡高按 key 实测记忆；卡片点击打开右侧详情。
 //! 分组维度由页头按钮循环切换（Project → Label → Priority → Due → Status）。
 
-use rune::{Color, El, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, col, el, icon, row, text};
 
 use crate::logic;
 use crate::state::{BoardGroup, State};
@@ -13,7 +14,8 @@ use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 const COLUMN_WIDTH: f32 = 248.0;
-const MAX_CARDS: usize = 60;
+/// 卡片高度估算（实测按 key 记忆后取代；首帧占位用）。
+const CARD_ESTIMATE: f32 = 68.0;
 
 thread_local! {
     /// 看板分组缓存：按 rows_gen + 分组档 + 主题（亮暗/强调色）失效。
@@ -80,6 +82,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     };
     let now = logic::now_ms();
     let groups = cached_groups(s, snap, p);
+    let palette = *p;
 
     let group_keys: std::rc::Rc<Vec<String>> =
         std::rc::Rc::new(groups.iter().map(|group| group.key.clone()).collect());
@@ -90,53 +93,56 @@ pub fn render(s: &State, p: &Palette) -> El {
         .padding(SPACE_LG);
 
     for (column_index, group) in groups.iter().enumerate() {
-        let mut cards = col()
-            .key(format!("board-col-body-{}", group.key))
-            .w_full()
-            .gap(SPACE_MD);
-        // 列内卡序（同列纵向拖拽排序用；每列一次、各卡共享 Rc）。
+        // 列内卡序（同列纵向拖拽排序用；每列一次、各卡共享 Rc；虚拟化后用全量 id 表）。
+        let items: std::rc::Rc<Vec<usize>> = std::rc::Rc::new(group.items.clone());
         let column_ids: std::rc::Rc<Vec<i64>> = std::rc::Rc::new(
             group
                 .items
                 .iter()
-                .take(MAX_CARDS)
                 .filter_map(|idx| s.task_refs.get(*idx).map(|task| task.id))
                 .collect(),
         );
-        for idx in group.items.iter().take(MAX_CARDS) {
-            let task = &s.task_refs[*idx];
-            cards = cards.child(board_card(
-                s,
-                p,
-                task,
-                now,
-                group_keys.clone(),
-                column_index,
-                column_ids.clone(),
-            ));
-        }
-        if group.items.len() > MAX_CARDS {
-            // 列满出口（Tauri `onOpenColumnInList` 同口径）：切列表，优先级/状态列带筛选。
-            let remaining = group.items.len() - MAX_CARDS;
-            let column_key = group.key.clone();
-            cards = cards.child(
-                el().key(format!("board-more-{}", group.key))
-                    .role("button")
-                    .label(format!("在列表中查看（还有 {remaining} 条）"))
-                    .w_full()
-                    .h(26.0)
-                    .px(SPACE_SM)
-                    .center()
-                    .radius(RADIUS)
-                    .hover(p.hover)
-                    .on_press(move |s: &mut State| s.open_board_column_in_list(&column_key))
-                    .child(
-                        text(format!("还有 {remaining} 条 · 在列表查看"))
-                            .font(theme::style(theme::TEXT_MICRO))
-                            .color(p.accent),
-                    ),
-            );
-        }
+        let count = items.len();
+        let key_items = items.clone();
+        let build_items = items;
+        let build_group_keys = group_keys.clone();
+        let build_column_ids = column_ids.clone();
+        // 列内卡表：只构建视口 ± 两屏的卡（原先 60 张硬上限取消）。
+        let cards = col()
+            .key(format!("board-col-list-{}", group.key))
+            .w_full()
+            .gap(SPACE_MD)
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                count,
+                CARD_ESTIMATE,
+                move |s: &State, i| {
+                    let id = key_items
+                        .get(i)
+                        .and_then(|idx| s.task_refs.get(*idx))
+                        .map(|task| task.id)
+                        .unwrap_or(0);
+                    format!("board-card-{id}").into()
+                },
+                move |s: &State, i| {
+                    let Some(idx) = build_items.get(i).copied() else {
+                        return el();
+                    };
+                    let Some(task) = s.task_refs.get(idx) else {
+                        return el();
+                    };
+                    board_card(
+                        s,
+                        &palette,
+                        task,
+                        now,
+                        build_group_keys.clone(),
+                        column_index,
+                        build_column_ids.clone(),
+                    )
+                },
+            )
+            .virtual_rows_version(s.rows_gen);
         columns = columns.child(
             col()
                 .key(format!("board-col-{}", group.key))
@@ -157,16 +163,16 @@ pub fn render(s: &State, p: &Palette) -> El {
                         )
                         .child(
                             text(group.items.len().to_string())
+                                .key(format!("board-count-{}", group.key))
                                 .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 )
                 .child(
                     col()
-                        .key("board-cards-scroll")
+                        .key(format!("board-cards-scroll-{}", group.key))
                         .grow(1.0)
                         .min_h(0.0)
-                        .gap(SPACE_MD)
                         .scroll(rune::ScrollSpec::default())
                         .child(cards)
                         .scroll_with_bar(p),

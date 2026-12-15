@@ -952,8 +952,6 @@ pub struct State {
     pub relation_input: TextEdit,
     /// 活动流当前条数上限（「加载更多」每次 +30）。
     pub detail_activity_limit: i64,
-    /// 评论当前渲染上限（详情逐帧路径不全量构建；「显示更多」每次 +30）。
-    pub detail_comment_limit: usize,
     /// 设置页数据与表单（同步/备份/安全/日历/通知）。
     pub settings_data: Option<service::SettingsData>,
     pub settings_loading: bool,
@@ -1393,7 +1391,6 @@ impl Default for State {
             repeat_end_input: TextEdit::new(""),
             relation_input: TextEdit::new(""),
             detail_activity_limit: 30,
-            detail_comment_limit: 30,
             settings_data: None,
             settings_loading: false,
             holiday_range_open: false,
@@ -5062,7 +5059,6 @@ impl State {
         self.detail_repeat_open = false;
         self.relation_input = TextEdit::new("");
         self.detail_activity_limit = 30;
-        self.detail_comment_limit = 30;
         self.selected = Some(id);
         self.detail_open = true;
         self.desc_hover_since = None;
