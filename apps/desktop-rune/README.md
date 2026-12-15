@@ -48,6 +48,27 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
+## 功能面（R21，2026-12-15）
+
+- **设置原语行（GPUI/Argus 1:1）**：13 分区全部设置行改为 68px——20px 图标列 + 13px
+  标题 + 12px 说明，控件右置（GPUI `ui/settings.rs` 同几何）；标题→图标/说明映射集中在
+  `ui/settings.rs::setting_meta`（120+ 项，未知项回落齿轮）；分区卡标题 18px。
+- **设置搜索**：设置导航顶部 32px 搜索框（leading 图标 + 清空按钮），移植 Argus
+  `section_search` 语义（空白拆分、大小写折叠、İ/ı→i、跨空白紧凑匹配、分区名 + 标题/说明
+  全 token 命中）；命中按分区分组为 68px 卡片行，点一行即切分区并定位；空结果给清空入口；
+  Esc 清空搜索。
+- **深链定位高亮**：`State::locate_setting(section, title)` 用 Argus `located_tint`
+  同款 1.8 秒 `(1-t)^3` 缓出（起始满强度强调色底 + 左缘 3px 强调色条）；`poll` 续帧、
+  走完自动清空；标题栏同步徽标未配置时直接定位「服务器地址」。
+- **字段级错误**：校验失败同时写顶部提示与行内错误（Argus `card_error` 同语义）：备份时刻/
+  摘要时间/服务器地址/同步密码/当前·新同步密码/主密码/确认主密码/新密码/开机自启；
+  备份路径按当前分区落到「从路径恢复」或「恢复备份」；顶部提示被成功消息替换后行内错误
+  自动隐藏。
+- **门禁**：`cross-shell-geometry.mjs` 新增 `settings_row=68` 与 `settings_title=18`
+  （GPUI/Rune 双壳常量对齐，10 项）。
+- **登记未做**：条件块折叠动效（Argus `folding`）、搜索仅索引固定目录项、输入框 boxed 面/
+  开关 17×14/菜单 16+gap10 等 vendor patch 边界见 `docs/19` §32.3。
+
 ## 功能面（R13，2026-12-13）
 
 - **项目回顾**：项目编辑器可直接开启/关闭回顾周期（周/双周/月/季度），新建项目同一

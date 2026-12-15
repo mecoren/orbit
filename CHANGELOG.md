@@ -99,6 +99,31 @@
   macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
   19.2MB→≤18MB 的进一步压缩。
 
+### Rune R21：设置页 1:1 对齐——68px 原语行、搜索定位与字段级错误（2026-12-15）
+
+- **68px 设置行**：新增 `ui/settings.rs`（GPUI `ui/settings.rs` / Argus
+  `pages/settings/cards.rs` 同语言）：`card_header` 18px 分区标题、68px 行
+  `row_frame`、20px 图标列 + 13px 标题 + 12px 说明的 `label_cell`、只读
+  `info_row`、提示/警告/小标题/空态；`setting_meta` 覆盖 13 分区 120+ 固定设置项
+  （快捷键/模板表单只给图标，未知项回落齿轮）；补 9 枚 lucide 图标。设置页四个行
+  原语全部改 68px 并把 125 处调用点切到 `(s, p, …)`。
+- **设置搜索**：设置导航顶部 32px 搜索框（leading 搜索图标 + 清空按钮）；移植
+  Argus `section_search` 纯函数（空白拆分、大小写折叠、土耳其 İ/ı→i、省略空格的
+  紧凑匹配、分区名 + 标题/说明全 token 命中）；结果页按分区分组 68px 命中行，
+  点开即切分区并定位；空结果给清空入口；Esc 清空搜索。
+- **深链定位高亮**：`State::locate_setting(section, title)` 用 Argus `located_tint`
+  同款 1.8 秒 `(1-t)^3` 缓出（起始满强度 12% 强调色底 + 左缘 3px 强调色条），
+  `poll` 续帧、走完自动清空；标题栏同步徽标未配置时定位「服务器地址」。
+- **字段级错误**：`State::set_settings_error(field, message)` 同时写顶部提示与
+  行内错误（Argus `card_error` 同语义）：备份时刻/摘要时间/服务器地址/同步密码/
+  当前·新同步密码/主密码/确认主密码/新密码/开机自启；备份路径按当前分区落到
+  「从路径恢复」或「恢复备份」；顶部提示被成功消息替换后行内错误自动隐藏。
+- **门禁**：`cross-shell-geometry.mjs` 增 `settings_row=68` / `settings_title=18`
+  两项（GPUI/Rune 源常量对齐，共 10 项）；`cargo test --lib` 132→144（目录完整性、
+  Argus 搜索匹配语义、无头搜索/定位/字段错误用例）。
+- **登记未做**：条件块折叠动效（需接 growth 栈 `fold_glide`）、搜索目录不含动态行
+  （OSS 组件名/日志文件名/版本号）、§31.4 其余 vendor patch 与虚拟化长尾。
+
 ### Rune R20：跨壳偏好、启动维护与交互门禁（2026-12-15）
 
 - **跨壳加密偏好（P1）**：Rune 启动/解锁最早期注册 `EncryptedConfigStorage`

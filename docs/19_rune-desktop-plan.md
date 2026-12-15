@@ -2292,3 +2292,66 @@ rune-gate / bump:check 全 0；正式（无 tooling）release 可出帧 + NSIS �
 | 截图 | `r20-list-20k.png`（20k 首屏 20000 任务）、`r20-matrix.png`（四象限格内虚拟化，单格 5555 条只渲染可见行）、`r20-settings.png`（外观）、`r20-settings-diagnostics.png`（诊断分区；树中 `本地未使用附件` 行 11 处命中）、`r20-about.png`（关于页 OSS 清单） |
 | 提交 | `d4e938d`（功能 P1）→ `b0fdab2`（性能/UI）→ `204254e`（本地未使用附件）→ `6fd3eb7`（交互门禁）→ `1880bd0`（探针口径）→ `18cfdb3`（终验 docs） |
 
+
+## 三十二、R21 设置页 1:1 对齐（2026-12-15，R20 之后）
+
+触发：§31.4 中与设置页直接相关的登记项——68px 单行 + 图标/描述/右置控件、设置搜索、
+深链定位高亮、字段级错误——R20 以「L 级结构重构」登记未做。本轮对照 GPUI
+`ui/settings.rs`（68px 行 / 20px 图标列 / `setting_meta` 标题→图标+说明）与 Argus
+`pages/settings/cards.rs`（`located_tint` 1.8s 缓出、`card_error` 字段错误、行内
+图标/说明/右置控件）逐项落地；不引任何新依赖。
+
+Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo test --lib`
+≥144 ×2；六门禁全 0；设置分区截图目检；每批独立 commit 进 main。
+
+### 32.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R21-1 原语层 | 新增 `ui/settings.rs`：`card_header`/`row_frame`/`label_cell(_ex)`/`info_row`/`message_line`/`warning_line`/`section_subtitle`/`empty_row`；`setting_meta` 覆盖 13 分区 120+ 标题；补 9 枚 lucide 图标；`TEXT_18_SEMIBOLD` | 单测：目录不越界/不重复/都有说明；未知标题回落齿轮；`setting_sections_render_real_controls` 13 区仍全绿 | 1.5h |
+| R21-2 68px 行 | `views/settings.rs` 四个行原语改 68px：图标 + 标题/说明两列 + 右置控件；卡片头 18px；`text_field_row` 左右各半、`action_row` 右侧说明截断 + 按钮；全部 125 处调用点切到 `(s, p, …)` | check/clippy 0；13 区渲染测试；截图与 GPUI 版并排目检 | 2h |
+| R21-3 搜索 | 设置导航顶部 32px 搜索框（清空按钮/leading 搜索图标）；移植 Argus `section_search` 纯函数（折叠/紧凑匹配/多 token）；结果页按分区分组 68px 命中行，点开即定位；空结果给清空入口；Esc 清空搜索 | 单测：空查询/大小写/多 token/分区分组/土耳其 I；无头：结果页出 `settings-hit-5-同步密码`、分区表单隐藏；空结果 `settings-search-empty` | 2h |
+| R21-4 定位高亮 | `State::{settings_located, locate_setting, settings_located_tint, tick_settings_located}`；`poll` 续帧；目标行 1.8s 从 12% 强调色缓出回卡片色 + 左缘 3px 强调色条；标题栏同步徽标未配置走 `locate_setting(5,"服务器地址")` | 无头：起始 1.0、中段介于 0–1、1.8s 归零并自动清空；切分区/清搜索/落在 `field-同步密码` | 1h |
+| R21-5 字段级错误 | `State::{settings_error, set_settings_error, settings_error_for}`；9 处校验失败落到对应行（备份时刻/备份路径按分区/摘要时间/服务器地址/同步密码/当前·新同步密码/主密码/确认主密码/新密码/开机自启）；成功消息替换顶部提示后行内错误自动消失 | 无头：`field-服务器地址` 行渲染错误、成功消息后隐藏、`open_settings` 清空；备份路径按分区落到「从路径恢复」/「恢复备份」 | 1h |
+| R21-6 终验 | check/clippy/fmt、test ×2、六门禁、截图（外观/同步/搜索/定位/诊断）、文档/CHANGELOG/账本、提交推送 | 全绿 | 1.5h |
+
+### 32.2 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 设置行原语 | `src/ui/settings.rs`（新增） | 68px 行、20px 图标列 + 标题/说明、`label_cell_ex` 字段错误第三行、卡片头/脚注、信息行、提示/警告/小标题/空态；与 GPUI `ui/settings.rs` 同名同几何 |
+| 标题→图标/说明 | `src/ui/settings.rs::setting_meta` | 覆盖 13 分区全部固定设置项；快捷键只给图标（右置键帽承载值）、模板表单字段无说明；未登记项回落齿轮 |
+| 图标 | `src/ui/icons.rs` | 补 `PALETTE`/`TYPE`/`ARCHIVE`/`FILE_TEXT`/`KEY_ROUND`/`CLOUD_UPLOAD`/`CLOUD_DOWNLOAD`/`ACTIVITY`/`EXTERNAL_LINK`（lucide 同形） |
+| 卡片头 | `src/theme.rs` | 新增 `TEXT_18_SEMIBOLD`（Argus/GPUI 分区卡标题 18px） |
+| 行接线 | `src/views/settings.rs` | `setting_row`/`text_field_row`/`action_row`/`action_row_tx` 改 68px，统一 `(s, p, …)`；`settings_card` 用 `card_header`；全部调用点同步 |
+| 搜索纯函数 | `src/ui/settings.rs::{fold_search, parse_query, card_matches, search_settings}` | Argus `section_search` 同口径：空白拆分、小写折叠（İ/ı→i）、跨空白紧凑匹配、分区名 + 标题/说明任命中 |
+| 搜索 UI / 状态 | `settings.rs::{nav, search_results}`、`state.rs::{settings_query, clear_settings_search}` | 导航顶部 32px 搜索框（leading 图标 + clear）；结果页按分区分组；Esc 清空；点命中调 `locate_setting` |
+| 定位高亮 | `state.rs::{settings_located, locate_setting, settings_located_tint, tick_settings_located}`、`settings.rs::located_row` | 1.8s `(1-t)^3` 缓出（Argus `located_tint` = 1 − ease_out）；起始满强度；`poll` 续帧；左缘 3px 条 + 12% 强调色底 |
+| 字段级错误 | `state.rs::{settings_error, set_settings_error, settings_error_for}`、`settings.rs::{label_cell_ex 调用}` | 行内第三行 danger 12px；仅当顶部提示仍是同一错误时显示；`open_settings` 清空 |
+| 深链入口 | `app.rs` 标题栏同步徽标未配置 → `locate_setting(5, "服务器地址")` | 与搜索结果同一路径 |
+
+### 32.3 登记未做（不静默）
+
+- **条件块折叠动效**（Argus `folding` 300/200ms + 24ms 阶梯 + 8px 滑入）：Rune 需接
+  growth 栈 `fold_glide` 并逐块测量高度，本轮未接；设置分区当前以条件渲染出现/消失（无高度动画）。
+- **设置搜索覆盖边界**：只索引 `SETTINGS_CATALOG` 的固定项（120+ 条）；动态行
+  （OSS 组件名、日志文件名、版本号列表）不逐条进目录，可由分区名/其他关键词进入分区。
+- **Argus 式「每项一张卡」（`cards.rs` 单卡描边 + 4px 卡距）vs GPUI 式「分区卡 + 68px 行 +
+  1px 分隔线」**：Rune 1:1 基准是 GPUI 壳（`ui/settings.rs` `ROW_HEIGHT = 68` 同一交付），
+  本轮对齐后者（即 GPUI 版设置页版式），不拆分为 13×N 张单卡。
+- §31.4 其余项不变：输入框 boxed 面、开关 17×14 非等比按压、菜单 16/gap 10 需 vendor patch；
+  图标动效通用化；看板列可变高虚拟化 / 评论完整虚拟化 / 侧栏项目树跨快照增量 / 详情写局部
+  patch；>100k keyset 分页；交互到屏延迟。
+
+### 32.4 验证证据（2026-12-15 / 16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0（含 examples；`perf_interact` 由 `required-features = ["tooling"]` 跳过） |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（4m07s；本壳 0 warning；仅 vendored `wgpu-hal` 2 条提示） |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **144 passed / 0 failed ×2**（132 → +12：`ui::settings` 10 条目录/搜索纯函数 + `settings_search_locates_and_highlights_row` + `settings_validation_error_renders_on_field_row`；0.97s / 2.00s） |
+| 几何门禁 | `CROSS_SHELL_GEOMETRY_OK（10 项 × GPUI/Rune）`：新增 `settings_row=68`、`settings_title=18` 双壳常量一致 |
+| 其余门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `bump:check VERSION_SYNC_OK: 0.1.4` |
+| 截图目检（`--snap 1280×832 --settle`，空库 demo 数据目录） | `r21-settings-appearance.png`（68px 行/图标/说明/控件右置、空态不显示清空钮）、`r21-settings-sync.png`（字段行左右各半/动作行右侧说明+按钮）、`r21-settings-search.png`（「同步密码」5 项命中按分区分组）、`r21-settings-locate.png`（点命中后切同步分区、搜索清空、服务器地址行强调色高亮 + 左缘条）、`r21-settings-diagnostics.png`（表格行回落齿轮图标）、`r21-settings-error.png`（清空同步密码后行内红字「请填写同步密码」+ 顶部提示） |
+| 工具链 | `cargo build --features tooling`（dev，36m22s 首次含 OpenSSL；增量 54s）产出 `orbit-rune.exe`，截图脚本 `appearance/sync/search/locate/diagnostics/error` 全部 exit 0 |
