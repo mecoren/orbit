@@ -2468,3 +2468,54 @@ Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo tes
 | 门禁 | `RUNE_PARITY_OK`（白名单补 `list_todo_tasks` / `list_todo_tasks_with_description` 两条后通过）/ `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4` |
 | 截图目检 | `r23-list-descriptions.png`（300 任务「今天」清单：每 4 条一个的描述图标 ≡ 出现在标题右侧元信息位；侧栏项目树与未分组计数正常） |
 | 工具链 | `cargo build --features tooling --bin orbit-rune` 增量 1m31s；截图脚本 exit 0 |
+
+
+## 三十五、R24 详情写局部 patch（2026-12-16，R23 之后）
+
+触发：§33.3 / §34.3 登记的「详情写局部 patch」——此前 `spawn_detail_write` 每次详情
+写成功都整量 `load_snapshot`（100k 库约 16 条查询 + 重读全部任务并重建全部投影与
+计数）；评论、提醒、标签、子任务、附件、关系每一次点击都付出整量快照成本。
+
+Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo test --lib`
+≥151 ×2；新增「局部 patch 与整量 load_snapshot 逐字段等价」用例逐步覆盖 15 类详情写；
+五门禁 0；每批独立 commit 进 main。
+
+### 35.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R24-1 局部投影 | `service.rs::Snapshot::patch_from_detail(&DetailData)`：任务行（TodoTask→TodoTaskListItem 同名字段）、标签（id 升序 + primary）、提醒（`(remind_at,id)` 升序 + reminder ids）、附件旗标、未完成子任务旗标、出边关联旗标、`recompute_counts` 计数；无法收敛（详情缺失/任务不在快照）返回 false | 等价性用例：标签/子任务/评论/提醒/开始+时长/状态/完成/重开/重复/删除提醒/删评论/删子任务/解绑标签/关系增删/附件增删逐步 patch 后与全新 `load_snapshot` 逐字段一致；temp 任务 id / 缺详情返回 false | 2h |
+| R24-2 写路径分流 | `spawn_detail_write` 改为写后仅 `load_detail` → `Msg::DetailPatched` → `apply_detail_patch`（成功则推进 `snapshot_gen` + `rebuild_rows`，失败回落 `reload`）；保留 `spawn_detail_write_full` 给新建标签 / 子任务转独立任务 / 完成（可能派生下一期）三类写 | 状态层用例：`apply_detail_patch` 原地改任务行/推进代次/`rebuild_rows` 后 `TaskRef` 投影生效、缺失任务返回 false 不动快照；编译覆盖 Msg 分流 | 1.5h |
+| R24-3 终验 | fmt/clippy、test ×2、五门禁、docs/CHANGELOG/README/台账、提交推送 | 全绿 | 1h |
+
+### 35.2 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 局部 patch | `src/service.rs::Snapshot::patch_from_detail` | 19 列任务行同名字段搬运；标签按 `label.id` 升序（`task_labels_projection` 的 `ORDER BY tl.task_id, l.id`）；提醒按 `(remind_at, id)`（投影 `ORDER BY task_id, remind_at`）；附件旗标 = 存活挂载非空；未完成子任务旗标 = 存在 `done == 0`；关联旗标只看 `relation.task_id == 当前任务`（与 `task_dependency_flags` 的 `GROUP BY task_id` 同口径）；计数走既有 `recompute_counts`（与装载循环同式） |
+| 写路径分流 | `src/state.rs::{spawn_detail_write, spawn_detail_write_full, apply_detail_patch}`、`service::Msg::DetailPatched` | 默认详情写只重载详情包并局部 patch 快照；`create_and_attach_label`（新增全局标签行）、`promote_subtask`（新增独立任务行）、`cycle_status` 的 done 分支（重复完成可能派生下一期）走整量快照；覆盖标记 `last_reload_started` 防自写 db-change 二次 reload |
+| 消息处理 | `src/state.rs::poll` `Msg::DetailPatched` | patch 成功：`apply_detail_data` → `rebuild_rows`（`snapshot_gen` 推进使 `base_refs` 失效重建）；失败：`apply_detail_data` 后 `reload()` 回落；保留 `reload_pending` 续跑 |
+| 测试 | `src/service.rs::detail_patch_matches_full_snapshot_reload`、`src/lib.rs::detail_patch_updates_snapshot_without_full_reload` | 149 → 151 passed；覆盖 15 类详情写等价性与状态层接入 |
+
+### 35.3 登记未做（不静默）
+
+- **`spawn_write`（非详情写 + `save_detail` 文本保存）仍整量快照**：这些写会改任务行文本/完成态/
+  重复派生/新建/删除/批量/项目等，牵涉新任务行与项目计数等全局派生，局部 patch 需按
+  写类型逐一建模（下一步可先覆盖 `save_detail` 的文本写与收藏/我的一天）。
+- 快照 `tasks` 顺序：SQL 在 `position` 相同时不保证稳定顺序；局部 patch 不改顺序（行表
+  排序由 `logic::build_rows` 负责），等价性用例按 id 对齐后比较。
+- **>100k keyset 分页**（核心已有 `list_todo_tasks_page`）、**交互到屏延迟（GPU present）**、
+  **条件块折叠动效**、**rune-kit vendor patch 四项**（输入框 boxed 面/开关 17×14/菜单
+  16+gap10/图标动效通用化）仍按 §31.4/§32.3/§33.3/§34.3 登记。
+- 20k/50k 内存基线：R23 起快照带 description、R24 局部 patch 不改内存结构；正式 release
+  复采按 `rune-gate` 阈值（220/260MB）复核。
+
+### 35.4 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（21.67s 增量；首轮暴露测试闭包多余 `mut` 已修；仅 vendored `wgpu-hal` 既有提示） |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **151 passed / 0 failed ×2**（149 → +2：`service::detail_patch_matches_full_snapshot_reload`、`lib::detail_patch_updates_snapshot_without_full_reload`；1.14s / 0.88s） |
+| 门禁 | 五门禁全 0（提交前复跑：`RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4`） |
+| 等价性覆盖 | 15 步详情写：挂标签 / 加子任务 / 完成子任务 / 加评论 / 加提醒 / 开始+时长 / 状态 doing / 加关系 / 删关系 / 加附件 / 删附件 / 完成 / 重开 / 设重复 / 删提醒 / 删评论 / 删子任务 / 解绑标签；每步对比计数 10 项 + tasks / task_by_id / task_labels / task_label_index / task_primary_label / task_reminders / reminder_task_ids / attachment_task_ids / open_subtask_task_ids / relation_task_ids / labels |

@@ -106,6 +106,26 @@
   macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
   19.2MB→≤18MB 的进一步压缩。
 
+### Rune R24：详情写局部 patch（2026-12-16）
+
+- **局部投影**：新增 `Snapshot::patch_from_detail(&DetailData)`——用写后重载的详情包
+  原地更新快照任务行（19 列同名字段）、标签投影（label id 升序 + primary）、提醒投影
+  （`(remind_at, id)` 升序 + `reminder_task_ids`）、附件旗标、未完成子任务旗标、出边
+  关联旗标，并用 `recompute_counts` 重算计数；详情缺失/任务不在快照时返回 false。
+- **写路径分流**：`spawn_detail_write` 写成功后只 `load_detail` → `Msg::DetailPatched`
+  → `apply_detail_patch`（推进 `snapshot_gen` + `rebuild_rows`；失败回落 `reload`）；
+  新建标签、子任务转独立任务、状态切完成（可能派生重复下一期）三类写保留整量快照
+  `spawn_detail_write_full`。评论/标签/子任务/提醒/附件/关系/开始时长/状态/重复等
+  详情写不再整量重查 16 条查询并重读全部任务。
+- **测试**：`detail_patch_matches_full_snapshot_reload` 逐步覆盖 15 类详情写，每步与全新
+  `load_snapshot` 逐字段（计数 10 项 + 任务行 + 全部投影）等价；
+  `detail_patch_updates_snapshot_without_full_reload` 覆盖状态层接入（代次推进、行表
+  重建后 TaskRef 投影生效、缺失任务返回 false 不动快照）；`cargo test --lib`
+  **151 passed ×2**；clippy 0、fmt 0、五门禁 0。
+- **登记未做**：`spawn_write` 写族（完成/收藏/我的一天/删除/新建/批量/项目）与
+  `save_detail` 文本保存仍整量快照；>100k keyset 分页、条件块折叠动效与 rune-kit
+  vendor patch 四项（docs/19 §35.3）。
+
 ### Rune R23：首屏快照描述对齐与侧栏项目树跨快照复用（2026-12-16）
 
 - **快照描述对齐（功能修复）**：`load_snapshot_with_limit` 从 `list_todo_tasks` 改为
