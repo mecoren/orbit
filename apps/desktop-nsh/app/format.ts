@@ -49,6 +49,32 @@ export function formatDateTime(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** 解析本地时区 `YYYY-MM-DD HH:mm`（与 GPUI 提醒编辑器同格式）；非法/溢出返回 null。 */
+export function parseLocalDateTime(raw: string): number | null {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const [year, month, day, hour, minute] = match.slice(1).map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
+  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day ||
+    date.getHours() !== hour ||
+    date.getMinutes() !== minute
+  ) {
+    return null;
+  }
+  return date.getTime();
+}
+
+/** 持续提醒间隔文案（分钟/小时，与 GPUI `format_constant_interval` 同口径）。 */
+export function formatConstantInterval(ms: number): string {
+  const minutes = Math.max(1, Math.round((ms ?? 0) / 60_000));
+  if (minutes % 60 === 0) return `每 ${minutes / 60} 小时`;
+  return `每 ${minutes} 分钟`;
+}
+
 export function isOverdue(due: number | null | undefined, today: number): boolean {
   return due != null && localDayZero(due) < today;
 }

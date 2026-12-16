@@ -1,6 +1,7 @@
 // 应用状态：全部经 OrbitCore.request 读写 orbit-core，UI 不直接碰数据库。
 import {
   appInfo,
+  Clipboard,
   computed,
   Notifications,
   Picker,
@@ -17,7 +18,10 @@ import type {
   BackupEntry,
   BackupPrefs,
   BackupPreview,
+  ChangelogVersion,
   CloudBackupEntry,
+  CloudUnusedScanResult,
+  CloudUnusedDeleteResult,
   Comment,
   CsvImportPreview,
   CsvImportStatus,
@@ -32,6 +36,7 @@ import type {
   HolidayMeta,
   Label,
   NotificationRow,
+  OrphanChunkGcResult,
   Project,
   ProjectReviewStatus,
   Reminder,
@@ -58,6 +63,20 @@ import { DAY, localDayZero, todayZeroMs } from "./format";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
+export type SettingsSectionKey =
+  | "appearance"
+  | "data"
+  | "todo"
+  | "calendar"
+  | "security"
+  | "sync"
+  | "backup"
+  | "shortcuts"
+  | "templates"
+  | "conflicts"
+  | "notifications"
+  | "diagnostics"
+  | "about";
 export type ViewKey =
   | "myday"
   | "today"
@@ -96,6 +115,7 @@ export const labelsByTask = signal<Record<number, Label[]>>({});
 export const todayZero = signal(todayZeroMs());
 
 export const view = signal<ViewKey>("today");
+export const settingsSection = signal<SettingsSectionKey>("appearance");
 export const layout = signal<LayoutKey>("list");
 export const activeProjectId = signal<number | null>(null);
 export const activeLabelId = signal<number | null>(null);
@@ -117,6 +137,9 @@ export const autoStartEnabled = signal(false);
 export const autoStartSupported = signal(true);
 export const autoStartBusy = signal(false);
 export const quickAddHotkeyRegistered = signal<boolean | null>(null);
+export const masterPasswordEnabled = signal(false);
+export const shortcutHelpOpen = signal(false);
+export const cloudUnused = signal<CloudUnusedScanResult | null>(null);
 
 export const trash = signal<Task[]>([]);
 export const trashRetentionDays = signal(30);
@@ -199,9 +222,20 @@ export async function boot() {
     applySnapshot(result as Snapshot);
     phase.set("ready");
     void loadSyncState();
+    void loadMasterStatus();
   } catch (err) {
     bootError.set(errText(err));
     phase.set("error");
+  }
+}
+
+/** 主密码状态（状态栏加密徽标 / 设置安全分区共用）。 */
+export async function loadMasterStatus() {
+  try {
+    const result = await request<{ hasPassword: boolean }>("master.has");
+    masterPasswordEnabled.set(result.hasPassword);
+  } catch {
+    masterPasswordEnabled.set(false);
   }
 }
 
@@ -214,6 +248,7 @@ export async function unlock() {
     applySnapshot(snapshot);
     phase.set("ready");
     void loadSyncState();
+    void loadMasterStatus();
   } catch (err) {
     unlockError.set(errText(err));
   }
@@ -267,6 +302,17 @@ export function selectView(
     detail.set(null);
   }
   if (next === "trash") void loadTrash();
+}
+
+/** 打开设置页并切到指定分区（状态栏版本徽标等入口复用）。 */
+export function openSettings(section: SettingsSectionKey = "appearance") {
+  settingsSection.set(section);
+  selectView("settings");
+}
+
+/** 切换任务列表视图并同步（供设置页「待办」与动作行菜单共用）。 */
+export function setLayoutMode(mode: LayoutKey) {
+  layout.set(mode);
 }
 
 export async function loadTrash() {
@@ -648,6 +694,29 @@ export async function deleteSubtask(subtask: Subtask) {
   await refresh();
 }
 
+export async function renameSubtask(subtask: Subtask, title: string) {
+  const text = title.trim();
+  if (!text) return;
+  try {
+    await request("subtask.update", { id: subtask.id, input: { title: text } });
+    await loadDetail(subtask.task_id);
+  } catch (err) {
+    showToast(`重命名子任务失败：${errText(err)}`);
+  }
+}
+
+/** 子任务提升为独立任务（core 同一事务删子任务行 + 建任务行）。 */
+export async function promoteSubtask(subtask: Subtask) {
+  try {
+    await request("subtask.promote", { id: subtask.id });
+    await loadDetail(subtask.task_id);
+    await refresh();
+    showToast("子任务已提升为任务");
+  } catch (err) {
+    showToast(`提升子任务失败：${errText(err)}`);
+  }
+}
+
 export async function addComment(taskId: number, content: string) {
   const text = content.trim();
   if (!text) return;
@@ -794,6 +863,30 @@ export async function snoozeReminder(taskId: number, reminder: Reminder, minutes
     showToast(`提醒已推迟 ${minutes} 分钟`);
   } catch (err) {
     showToast(`推迟提醒失败：${errText(err)}`);
+  }
+}
+
+/** 提醒编辑：core 无 update 路径，删旧铃+按新时刻/持续设置重建（同 GPUI/Tauri 口径）。 */
+export async function updateReminder(
+  taskId: number,
+  reminderId: number,
+  remindAt: number,
+  isConstant: boolean,
+  intervalMs: number,
+) {
+  try {
+    await request("reminder.delete", { id: reminderId });
+    await request("reminder.create", {
+      task_id: taskId,
+      remind_at: remindAt,
+      is_constant: isConstant ? 1 : 0,
+      constant_interval_ms: Math.max(60_000, Math.min(86_400_000, intervalMs)),
+    });
+    await loadDetail(taskId);
+    await refresh();
+    showToast("提醒已更新");
+  } catch (err) {
+    showToast(`更新提醒失败：${errText(err)}`);
   }
 }
 
@@ -1686,6 +1779,20 @@ function base64FromBytes(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+async function addAttachmentBytes(
+  taskId: number,
+  name: string,
+  mime: string,
+  bytes: Uint8Array,
+) {
+  await request("attachment.add", {
+    id: taskId,
+    name,
+    mime: mime || "application/octet-stream",
+    data_base64: base64FromBytes(bytes),
+  });
+}
+
 export async function addAttachment(taskId: number) {
   try {
     const files = await Picker.pickFiles({
@@ -1699,17 +1806,59 @@ export async function addAttachment(taskId: number) {
         continue;
       }
       const bytes = await picked.file.bytes();
-      await request("attachment.add", {
-        id: taskId,
-        name: picked.name,
-        mime: picked.type || "application/octet-stream",
-        data_base64: base64FromBytes(bytes),
-      });
+      await addAttachmentBytes(taskId, picked.name, picked.type, bytes);
     }
     await loadAttachments(taskId);
     await loadDetail(taskId);
   } catch (err) {
     showToast(`添加附件失败：${errText(err)}`);
+  }
+}
+
+/** 剪贴板图片直接挂为附件（详情面板按钮/快捷键同入口）。 */
+export async function pasteAttachment(taskId: number) {
+  try {
+    if (!(await Clipboard.hasImage())) {
+      showToast("剪贴板里没有图片");
+      return;
+    }
+    const image = await Clipboard.readImage();
+    if (image == null) {
+      showToast("剪贴板里没有图片");
+      return;
+    }
+    const response = await fetch(image.url);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length === 0) {
+      showToast("剪贴板图片为空");
+      return;
+    }
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
+      now.getHours(),
+    )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    await addAttachmentBytes(taskId, `粘贴图片-${stamp}.png`, "image/png", bytes);
+    await loadAttachments(taskId);
+    await loadDetail(taskId);
+    showToast("已粘贴图片附件");
+  } catch (err) {
+    showToast(`粘贴图片失败：${errText(err)}`);
+  }
+}
+
+/** 导出附件到 `<数据目录>/exports/`（重名原子覆盖；core 流式复制）。 */
+export async function exportAttachment(attachment: Attachment) {
+  try {
+    const result = await request<{ path: string; bytes: number }>("attachment.export", {
+      hash: attachment.hash,
+      name: attachment.original_name,
+    });
+    showToast(`已导出到 ${result.path}`);
+    return result.path;
+  } catch (err) {
+    showToast(`导出附件失败：${errText(err)}`);
+    return null;
   }
 }
 
@@ -1738,6 +1887,7 @@ export async function readAttachment(hash: string): Promise<string | null> {
 export async function initMasterPassword(password: string) {
   const snapshot = await request<Snapshot>("master.init", { password });
   applySnapshot(snapshot);
+  masterPasswordEnabled.set(true);
   showToast("主密码已设置，数据库已加密");
 }
 
@@ -1752,6 +1902,7 @@ export async function changeMasterPassword(oldPassword: string, newPassword: str
 export async function clearMasterPassword() {
   const snapshot = await request<Snapshot>("master.clear");
   applySnapshot(snapshot);
+  masterPasswordEnabled.set(false);
   showToast("主密码已清除，数据库恢复明文");
 }
 
@@ -2115,13 +2266,53 @@ export function taskHasFlag(kind: "attachments" | "openSubtasks" | "dependencies
   return taskFlagSets()[kind].has(taskId);
 }
 
+// ══════════════ 云端孤儿清理 ══════════════
+
+/** 扫描云端孤儿附件（只读；需同步配置与已解锁同步密钥）。 */
+export async function scanCloudUnused() {
+  try {
+    const result = await request<CloudUnusedScanResult>("maintenance.cloud.scan");
+    cloudUnused.set(result);
+    showToast(`云端孤儿扫描完成：${result.items.length} 项`);
+  } catch (err) {
+    showToast(`扫描云端孤儿失败：${errText(err)}`);
+  }
+}
+
+/** 清理选中的云端孤儿附件（携带扫描 epoch 防并发变更）。 */
+export async function cleanupCloudUnused(hashes: string[], epoch: number) {
+  if (hashes.length === 0) return;
+  try {
+    const result = await request<CloudUnusedDeleteResult>("maintenance.cloud.delete", {
+      hashes,
+      epoch,
+    });
+    await scanCloudUnused();
+    showToast(
+      `云端孤儿清理完成：删除 ${result.deleted_assets} 项（跳过引用 ${result.skipped_referenced}）`,
+    );
+  } catch (err) {
+    showToast(`清理云端孤儿失败：${errText(err)}`);
+  }
+}
+
+/** 回收云端孤儿数据分桶（清单无引用且 mtime 早于 24h）。 */
+export async function gcCloudOrphanChunks() {
+  try {
+    const result = await request<OrphanChunkGcResult>("maintenance.cloud.gc");
+    showToast(`云端分桶回收完成：${result.deleted_buckets} 个`);
+  } catch (err) {
+    showToast(`回收云端分桶失败：${errText(err)}`);
+  }
+}
+
 // ══════════════ 更新日志 ══════════════
 
-export const changelog = signal<unknown[]>([]);
+export const changelog = signal<ChangelogVersion[]>([]);
 
 export async function loadChangelog() {
   try {
-    changelog.set(await request<unknown[]>("changelog.versions"));
+    changelog.set(await request<ChangelogVersion[]>("changelog.versions"));
   } catch {
     // 关于页日志不可用不影响主流程
   }

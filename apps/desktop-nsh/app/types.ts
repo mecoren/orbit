@@ -478,3 +478,46 @@ export interface TaskFlags {
   dependencies: { task_id: number; relation_count: number }[];
   described: { task_id: number }[];
 }
+
+export interface CloudUnusedAttachment {
+  hash: string;
+  cipher_bytes: number;
+  last_modified: number;
+  kind: string;
+  original_name: string;
+  size_bytes: number;
+  is_local_cached: number;
+  is_uploaded: number;
+}
+
+export interface CloudUnusedScanResult {
+  items: CloudUnusedAttachment[];
+  epoch: number;
+  min_age_secs: number;
+}
+
+export interface CloudUnusedDeleteResult {
+  deleted_assets: number;
+  deleted_objects: number;
+  skipped_referenced: number;
+  local_rows_cleaned: number;
+  stale_manifest: boolean;
+  errors: string[];
+}
+
+export interface OrphanChunkGcResult {
+  deleted_buckets: number;
+  errors: string[];
+}
+
+export interface ChangelogEntry {
+  category: "feature" | "fix" | "refactor" | "chore" | string;
+  description: string;
+}
+
+export interface ChangelogVersion {
+  version: string;
+  date: string;
+  summary: string;
+  changes: ChangelogEntry[];
+}

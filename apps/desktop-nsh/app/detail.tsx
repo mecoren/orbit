@@ -50,14 +50,21 @@ import {
   deleteSubtask,
   deleteTask,
   duplicateTask,
+  exportAttachment,
   formatBytes,
+  pasteAttachment,
+  promoteSubtask,
+  renameSubtask,
+  updateReminder,
 } from "./store";
 import type { Label, Subtask, TaskDetail, Comment } from "./types";
 import {
+  formatConstantInterval,
   formatDateTime,
   formatDue,
   formatDueTime,
   isOverdue,
+  parseLocalDateTime,
   PRIORITY_COLOR,
   PRIORITY_LABEL,
   DAY,
@@ -78,33 +85,6 @@ function Meta(props: { label: string; value: string }) {
     <View class="flex-row items-center gap-[8px] px-[4px] h-[26px]">
       <Text class="w-[52px] text-[10px] text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-[11px] text-muted-foreground">{props.value}</Text>
-    </View>
-  );
-}
-
-function SubtaskRow(props: { subtask: Subtask }) {
-  return (
-    <View class="h-[30px] flex-row items-center gap-[8px] px-[4px] rounded-[8px] active:bg-muted">
-      <Checkbox
-        checked={props.subtask.done !== 0}
-        onChange={() => toggleSubtask(props.subtask)}
-        accessibilityLabel={`完成子任务 ${props.subtask.title}`}
-      />
-      <Text
-        class={
-          props.subtask.done !== 0
-            ? "flex-1 text-[12px] text-muted-foreground line-through"
-            : "flex-1 text-[12px] text-foreground"
-        }
-      >
-        {props.subtask.title}
-      </Text>
-      <IconButton
-        icon="Delete"
-        size="xs"
-        accessibilityLabel="删除子任务"
-        onPress={() => deleteSubtask(props.subtask)}
-      />
     </View>
   );
 }
@@ -158,6 +138,65 @@ export function DetailPanel() {
   /** 附件预览：图片走 `attachment.read` → data URL；其它类型只提示不支持。 */
   const preview = signal<{ name: string; url: string | null } | null>(null);
   const previewError = signal(false);
+  const editingSubtaskId = signal<number | null>(null);
+  const subtaskEditDraft = signal("");
+  const editingReminderId = signal<number | null>(null);
+  const reminderTimeDraft = signal("");
+  const reminderConstantDraft = signal(0);
+  const reminderIntervalDraft = signal(5);
+  const reminderError = signal("");
+  const customReminderDraft = signal("");
+  const customReminderConstant = signal(0);
+  const customReminderError = signal("");
+
+  const submitCustomReminder = () => {
+    const current = detail();
+    if (current == null) return;
+    const parsed = parseLocalDateTime(customReminderDraft());
+    if (parsed == null) {
+      customReminderError.set("提醒时间格式应为 YYYY-MM-DD HH:mm");
+      return;
+    }
+    customReminderError.set("");
+    customReminderDraft.set("");
+    void addReminder(current.id, parsed, customReminderConstant() === 1, 300_000);
+  };
+
+  const startReminderEdit = (reminder: { id: number; remind_at: number; is_constant?: number; constant_interval_ms?: number }) => {
+    editingReminderId.set(reminder.id);
+    reminderTimeDraft.set(formatDateTime(reminder.remind_at));
+    reminderConstantDraft.set(reminder.is_constant ?? 0);
+    reminderIntervalDraft.set(
+      Math.max(1, Math.round((reminder.constant_interval_ms ?? 300_000) / 60_000)),
+    );
+    reminderError.set("");
+  };
+
+  const saveReminderEdit = (reminderId: number) => {
+    const current = detail();
+    if (current == null) return;
+    const parsed = parseLocalDateTime(reminderTimeDraft());
+    if (parsed == null) {
+      reminderError.set("提醒时间格式应为 YYYY-MM-DD HH:mm");
+      return;
+    }
+    reminderError.set("");
+    editingReminderId.set(null);
+    void updateReminder(
+      current.id,
+      reminderId,
+      parsed,
+      reminderConstantDraft() === 1,
+      reminderIntervalDraft() * 60_000,
+    );
+  };
+
+  const saveSubtaskEdit = (subtask: Subtask) => {
+    const text = subtaskEditDraft().trim();
+    if (!text) return;
+    editingSubtaskId.set(null);
+    void renameSubtask(subtask, text);
+  };
 
   effect(() => {
     const current = detail();
@@ -457,41 +496,115 @@ export function DetailPanel() {
               <SmallTitle text="提醒" />
               <Each of={current().reminders} key={(reminder) => reminder.id}>
                 {(reminder) => (
-                  <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
-                    <Icon name="Schedule" size="xs" />
-                    <Text class="flex-1 text-[12px] text-foreground">
-                      {formatDateTime(reminder().remind_at)}
-                    </Text>
-                    <If when={reminder().is_constant === 1}>
-                      <Text class="text-[10px] text-primary">持续</Text>
-                    </If>
-                    <DropdownMenu
-                      trigger={
-                        <IconButton
-                          icon="Schedule"
-                          size="xs"
-                          accessibilityLabel="推迟提醒"
+                  <View class="flex-col">
+                    <View class="h-[30px] flex-row items-center gap-[6px] px-[4px]">
+                      <Icon name="Schedule" size="xs" />
+                      <Text class="flex-1 text-[12px] text-foreground">
+                        {formatDateTime(reminder().remind_at)}
+                      </Text>
+                      <If when={reminder().is_constant === 1}>
+                        <Text class="text-[10px] text-primary">持续</Text>
+                        <Text class="text-[10px] text-muted-foreground">
+                          {formatConstantInterval(reminder().constant_interval_ms ?? 300_000)}
+                        </Text>
+                      </If>
+                      <IconButton
+                        icon="Edit"
+                        size="xs"
+                        accessibilityLabel="编辑提醒"
+                        onPress={() => startReminderEdit(reminder())}
+                      />
+                      <DropdownMenu
+                        trigger={
+                          <IconButton
+                            icon="Schedule"
+                            size="xs"
+                            accessibilityLabel="推迟提醒"
+                          />
+                        }
+                      >
+                        <Each of={[10, 30, 60]} key={(minutes) => minutes}>
+                          {(minutes) => (
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                void snoozeReminder(current().id, reminder(), minutes())
+                              }
+                            >
+                              {`${minutes()} 分钟后`}
+                            </DropdownMenuItem>
+                          )}
+                        </Each>
+                      </DropdownMenu>
+                      <IconButton
+                        icon="Delete"
+                        size="xs"
+                        accessibilityLabel="删除提醒"
+                        onPress={() => void removeReminder(current().id, reminder().id)}
+                      />
+                    </View>
+                    <If when={editingReminderId() === reminder().id}>
+                      <View class="mb-[6px] flex-col gap-[6px] rounded-[6px] border border-border px-[6px] py-[6px]">
+                        <TextField
+                          size="sm"
+                          accessibilityLabel="提醒时间"
+                          value={reminderTimeDraft()}
+                          onChange={(e) => reminderTimeDraft.set(e.value)}
+                          onSubmit={() => saveReminderEdit(reminder().id)}
                         />
-                      }
-                    >
-                      <Each of={[10, 30, 60]} key={(minutes) => minutes}>
-                        {(minutes) => (
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              void snoozeReminder(current().id, reminder(), minutes())
+                        <View class="flex-row items-center gap-[8px] flex-wrap">
+                          <Checkbox
+                            checked={reminderConstantDraft() === 1}
+                            accessibilityLabel="持续提醒"
+                            onChange={(e) =>
+                              reminderConstantDraft.set(e.checked ? 1 : 0)
                             }
                           >
-                            {`${minutes()} 分钟后`}
-                          </DropdownMenuItem>
-                        )}
-                      </Each>
-                    </DropdownMenu>
-                    <IconButton
-                      icon="Delete"
-                      size="xs"
-                      accessibilityLabel="删除提醒"
-                      onPress={() => void removeReminder(current().id, reminder().id)}
-                    />
+                            持续提醒
+                          </Checkbox>
+                          <If when={reminderConstantDraft() === 1}>
+                            <DropdownMenu
+                              trigger={
+                                <Button size="xs" accessibilityLabel="提醒间隔">
+                                  {`间隔 ${reminderIntervalDraft()} 分钟`}
+                                </Button>
+                              }
+                            >
+                              <Each of={[1, 5, 10, 15, 30, 60]} key={(minutes) => minutes}>
+                                {(minutes) => (
+                                  <DropdownMenuItem
+                                    checked={reminderIntervalDraft() === minutes()}
+                                    onSelect={() => reminderIntervalDraft.set(minutes())}
+                                  >
+                                    {`${minutes()} 分钟`}
+                                  </DropdownMenuItem>
+                                )}
+                              </Each>
+                            </DropdownMenu>
+                          </If>
+                        </View>
+                        <If when={reminderError() !== ""}>
+                          <Text class="text-[10px] text-destructive">{reminderError()}</Text>
+                        </If>
+                        <View class="flex-row items-center gap-[6px]">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onPress={() => saveReminderEdit(reminder().id)}
+                          >
+                            保存提醒
+                          </Button>
+                          <Button
+                            size="sm"
+                            onPress={() => {
+                              editingReminderId.set(null);
+                              reminderError.set("");
+                            }}
+                          >
+                            取消编辑
+                          </Button>
+                        </View>
+                      </View>
+                    </If>
                   </View>
                 )}
               </Each>
@@ -523,15 +636,108 @@ export function DetailPanel() {
                   1 小时后（持续提醒）
                 </DropdownMenuItem>
               </DropdownMenu>
+              <View class="flex-row items-center gap-[6px] px-[4px]">
+                <View class="flex-1">
+                  <TextField
+                    size="sm"
+                    placeholder="YYYY-MM-DD HH:mm"
+                    accessibilityLabel="自定义提醒时间"
+                    value={customReminderDraft()}
+                    onChange={(e) => customReminderDraft.set(e.value)}
+                    onSubmit={submitCustomReminder}
+                  />
+                </View>
+                <Checkbox
+                  checked={customReminderConstant() === 1}
+                  accessibilityLabel="自定义提醒持续"
+                  onChange={(e) => customReminderConstant.set(e.checked ? 1 : 0)}
+                >
+                  持续
+                </Checkbox>
+                <IconButton
+                  icon="Add"
+                  accessibilityLabel="添加自定义提醒"
+                  onPress={submitCustomReminder}
+                />
+              </View>
+              <If when={customReminderError() !== ""}>
+                <Text class="px-[4px] text-[10px] text-destructive">{customReminderError()}</Text>
+              </If>
 
               <SmallTitle text="子任务" />
               <Each of={current().subtasks} key={(subtask) => subtask.id}>
-                {(subtask) => <SubtaskRow subtask={subtask()} />}
+                {(subtask) => (
+                  <View class="flex-col">
+                    <View class="h-[30px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] active:bg-muted">
+                      <Checkbox
+                        checked={subtask().done !== 0}
+                        onChange={() => toggleSubtask(subtask())}
+                        accessibilityLabel={`完成子任务 ${subtask().title}`}
+                      />
+                      <Text
+                        class={
+                          subtask().done !== 0
+                            ? "flex-1 text-[12px] text-muted-foreground line-through"
+                            : "flex-1 text-[12px] text-foreground"
+                        }
+                      >
+                        {subtask().title}
+                      </Text>
+                      <IconButton
+                        icon="Edit"
+                        size="xs"
+                        accessibilityLabel="重命名子任务"
+                        onPress={() => {
+                          subtaskEditDraft.set(subtask().title);
+                          editingSubtaskId.set(subtask().id);
+                        }}
+                      />
+                      <IconButton
+                        icon="Promote"
+                        size="xs"
+                        accessibilityLabel="提升为任务"
+                        onPress={() => void promoteSubtask(subtask())}
+                      />
+                      <IconButton
+                        icon="Delete"
+                        size="xs"
+                        accessibilityLabel="删除子任务"
+                        onPress={() => void deleteSubtask(subtask())}
+                      />
+                    </View>
+                    <If when={editingSubtaskId() === subtask().id}>
+                      <View class="min-h-[32px] flex-row items-center gap-[6px] px-[4px] pb-[4px]">
+                        <View class="flex-1">
+                          <TextField
+                            size="sm"
+                            accessibilityLabel="子任务标题"
+                            value={subtaskEditDraft()}
+                            onChange={(e) => subtaskEditDraft.set(e.value)}
+                            onSubmit={() => saveSubtaskEdit(subtask())}
+                          />
+                        </View>
+                        <IconButton
+                          icon="Check"
+                          size="xs"
+                          accessibilityLabel="保存子任务"
+                          onPress={() => saveSubtaskEdit(subtask())}
+                        />
+                        <IconButton
+                          icon="Close"
+                          size="xs"
+                          accessibilityLabel="取消重命名子任务"
+                          onPress={() => editingSubtaskId.set(null)}
+                        />
+                      </View>
+                    </If>
+                  </View>
+                )}
               </Each>
               <View class="flex-row items-center gap-[6px]">
                 <View class="flex-1">
                   <TextField
                     placeholder="添加子任务"
+                    accessibilityLabel="新子任务"
                     value={subtaskDraft()}
                     onChange={(e) => subtaskDraft.set(e.value)}
                     onSubmit={(e) => {
@@ -610,6 +816,12 @@ export function DetailPanel() {
                       {formatBytes(row().size_bytes)}
                     </Text>
                     <IconButton
+                      icon="Download"
+                      size="xs"
+                      accessibilityLabel={`导出附件 ${row().original_name}`}
+                      onPress={() => void exportAttachment(row())}
+                    />
+                    <IconButton
                       icon="Delete"
                       size="xs"
                       accessibilityLabel={`删除附件 ${row().original_name}`}
@@ -618,9 +830,12 @@ export function DetailPanel() {
                   </View>
                 )}
               </Each>
-              <View class="flex-row items-center gap-[6px] px-[4px]">
+              <View class="flex-row items-center gap-[6px] px-[4px] flex-wrap">
                 <Button size="sm" onPress={() => void addAttachment(current().id)}>
                   添加附件
+                </Button>
+                <Button size="sm" onPress={() => void pasteAttachment(current().id)}>
+                  粘贴图片
                 </Button>
                 <UiText textType="footnote2" tone="muted">
                   内容寻址 · 单文件 ≤ 20MB

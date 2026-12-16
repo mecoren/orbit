@@ -96,7 +96,6 @@ const TAURI_ONLY = new Map([
   ["todo_api::update_todo_project_sort_order", "NSH 项目排序走快照 sort_order，无拖拽"],
   ["trash_api::trash_meta", "NSH 只读保留档位（get_trash_retention_days）"],
   ["db_maintenance_api::db_maintenance_routine", "NSH 维护入口未接（docs/21 §9.1）"],
-  ["asset_api::export_task_attachment", "NSH 附件只支持列表/添加/删除/读取"],
   ["asset_api::add_task_attachment_from_path", "NSH Picker 只给字节（无路径），走 add_task_attachment"],
   // ——— 同步高级路径：NSH 只接配置/测试/立即同步/断开 ———
   ["cloud_sync_api::push_only", "NSH 手动/自动同步统一走 sync_now"],
@@ -237,6 +236,20 @@ const flowChecks = [
     file: "docs/21_nsh-desktop-plan.md",
     needle: "nsh-parity",
   },
+  {
+    label: "nsh.json 声明单实例",
+    file: "apps/desktop-nsh/nsh.json",
+    needle: '"singleInstance": true',
+  },
+  {
+    label: "NSH 性能探针脚本存在",
+    file: "apps/desktop-nsh/scripts/perf-probe.mjs",
+  },
+  {
+    label: "计划文档登记第 14 轮",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "第 14 轮",
+  },
 ];
 
 out("流程对标：");
@@ -245,6 +258,37 @@ for (const check of flowChecks) {
   const ok = text !== null && (check.needle === undefined || text.includes(check.needle));
   out(`  ${ok ? "ok  " : "FAIL"} ${check.label}（${check.file}）`);
   if (!ok) problems.push(`流程缺项：${check.label}（${check.file}）`);
+}
+
+// N13-O1 / 用户口径：nsh 壳层零 nsh-miuix 依赖（组件层只用 nsh 原生 + nsh/base）。
+const forbiddenUi = /nsh-miuix|\bMiuix[A-Z]/;
+const nshSourceRoots = [
+  path.join(ROOT, "apps/desktop-nsh/app"),
+  path.join(ROOT, "apps/desktop-nsh/App.tsx"),
+  path.join(ROOT, "apps/desktop-nsh/nsh.json"),
+];
+const collectSourceFiles = (target) => {
+  if (!existsSync(target)) return [];
+  if (statSync(target).isFile()) return [target];
+  return readdirSync(target).flatMap((entry) => {
+    if (entry === "node_modules" || entry === ".nsh" || entry === "target") return [];
+    return collectSourceFiles(path.join(target, entry));
+  });
+};
+const forbiddenHits = [];
+for (const root of nshSourceRoots) {
+  for (const file of collectSourceFiles(root)) {
+    if (!/\.(tsx?|json)$/.test(file)) continue;
+    const text = readFileSync(file, "utf8");
+    if (forbiddenUi.test(text)) {
+      forbiddenHits.push(path.relative(ROOT, file).replaceAll("\\", "/"));
+    }
+  }
+}
+const noMiuix = forbiddenHits.length === 0;
+out(`  ${noMiuix ? "ok  " : "FAIL"} 零 nsh-miuix 依赖（壳层组件只用 nsh / nsh-base）`);
+if (!noMiuix) {
+  problems.push(`禁止引入 nsh-miuix：命中 ${forbiddenHits.join(", ")}`);
 }
 
 if (problems.length > 0) {

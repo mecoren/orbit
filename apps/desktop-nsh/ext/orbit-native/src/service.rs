@@ -1238,6 +1238,33 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
             Ok(json!({"ok": true}))
         }
+        "attachment.export" => {
+            let pool = take_pool()?;
+            let hash = str_field(&body, "hash");
+            let raw_name = body
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("attachment");
+            let base = Path::new(raw_name)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("attachment");
+            let exports = service().data_dir.join("exports");
+            std::fs::create_dir_all(&exports)
+                .map_err(|error| format!("[export] 创建导出目录失败：{error}"))?;
+            let target = exports.join(base);
+            let attachments = service().data_dir.join("attachments");
+            let bytes = asset_api::export_task_attachment(
+                &pool,
+                &attachments.to_string_lossy(),
+                &hash,
+                &target,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!({"path": target.to_string_lossy(), "bytes": bytes}))
+        }
 
         // ─────────── 节假日 / 规划今天 / 周回顾 / 摘要 ───────────
         "holiday.list" => {
