@@ -522,6 +522,28 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 宿主边界沿用 §6 / §10.2 / §12 登记（无 WebDriver 点击到屏、签名 Release 跨版本升级、非 Windows 真机、
 NVDA/VoiceOver/Orca、175% DPI 矩阵）。
 
+## 12.2 2026-12-17 GPUI 第 38 轮增量（交互与数据一致性审计修复）
+
+> 详见 [`28_gpui-round38-interaction-defect-fixes.md`](28_gpui-round38-interaction-defect-fixes.md)。本轮不改变 §10/§13 评分口径，
+> 关闭两路只读审计（Tauri 功能面对照 / GPUI 布局·性能·UX 缺陷）确认的 P1/P2/P3 缺陷：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| 命令面板打开聚焦面板根而非输入框、Input 吞 ↑↓/Enter/Esc | `open()` 聚焦 `InputState` 句柄；注册 App 级拦截器处理导航/Esc 并在关闭/执行时释放 | `views/command_palette.rs`；check/clippy/fmt 0 |
+| CSV/恢复弹层点正文冒泡遮罩误关；设置浮层无 Esc | 卡片 `on_mouse_down`/`on_click` 双 `stop_propagation`；`SettingsPage::dismiss_overlay` 接根层 Esc（忙碌态不关） | `views/settings.rs`、`app.rs` |
+| 快加创建后标签/提醒 `?` 中断留草稿导致重复；缺添加钮/Esc/相对提醒；标签多合一 chip | 创建后标签/提醒容错且必清输入；尾部加「添加」钮、焦点 Esc 重置；提醒菜单前置相对截止档；标签独立 chip/关闭键 | `app.rs`、`app/todo_page.rs` |
+| 贪睡锚点 `remind_at+minutes` 产生过去时间立即再响；删除失败阻断新建 | 纯函数 `logic::snooze_remind_at` 取 `max(原时刻, now)+minutes`（含测试），两条路径统一；删失败忽略 | `logic.rs`、`app.rs`、`reminder.rs`、`service.rs`；`pure_logic` 141 |
+| 分诊/项目回顾不聚焦、无焦点陷阱/Esc、回顾每帧克隆行；规划今天低窗按钮裁切 | 分诊/回顾 render 聚焦 + `focus_trap` + Esc；回顾按引用遍历；根层 Esc 兜底；规划今天卡片可滚动 | `views/triage.rs`、`views/review.rs`、`views/plan_day.rs` |
+| Logbook 日头虚拟行高 30 vs 渲染 34；矩阵每帧累加行高；右栏行高/总高/扫描 | 新增 `LOGBOOK_DAY_HEIGHT=34`；`MatrixCache` 预计算总高；右栏行高 44、总高入缓存、无行也记已处理 | `ui/tokens.rs`、`app/queries.rs`、`app/cards.rs`、`app/matrix_view.rs`、`app/calendar_view.rs` |
+| 多选不随视图裁剪、Shift 区间并集、工具栏筛选越界、详情栏窄窗半透明 | 渲染期按可见任务 Rc 裁剪 + `selection_anchor` Shift 替换；筛选仅 `QuickView` 生效；进度分母取目标宽度 | `app.rs`、`app/navigation.rs`、`app/writes.rs`、`app/queries.rs`、`app/todo_page.rs` |
+| 逾期顺延首错中止且撤销含未成功行 | 逐条容错并提示失败数；撤销仅含成功改期快照 | `app.rs` |
+| 创建抽屉持续提醒固定全局默认间隔 | 新增 `reminder_interval_min` 与 1/5/10/15/30/60 分钟档菜单 | `views/create.rs` |
+| 容量偏紧 85% vs 80%；行时长原始分钟；Space 切完成而非打开详情 | 阈值 80%（补边界断言）；时长走 `format_minutes_short`；Space/Enter 同为打开详情 | `logic.rs`、`app/task_row.rs`；`pure_logic` 141 |
+
+继续登记：设置页浮层仍挂 `SettingsPage` 子树（非根级全窗模态）；逾期顺延取当前可见逾期集；
+宿主边界沿用 §6/§10.2/§12。校验：`pure_logic` **141 ×2**、`workflow` 3 ×2、`ui_behavior` 5 ×2、
+check/clippy/fmt 0、几何 ×2、五门禁与截图目检全绿。
+
 ## 13. 2026-12-16 终版量化评分与逐项判定依据（1–10 整数）
 
 > 本节是最终评分口径：三个核心维度 19 个细分项，统一按 §1.1 的 10–1 档规则与 §1.2 的可数锚点
