@@ -159,19 +159,19 @@
       "installerMB": 20
     },
     "measured": {
-      "startupMs_20k": 60,
-      "startupMs_50k": 109,
-      "wsMB_20k": 134.0,
-      "wsMB_50k": 163.7,
-      "privateMB_20k": 132.9,
+      "startupMs_20k": 84,
+      "startupMs_50k": 85,
+      "wsMB_20k": 129.4,
+      "wsMB_50k": 161.7,
+      "privateMB_20k": 128.3,
       "idleCpuS5s": 0.0,
-      "idleCpuS5s_50k": 0.188,
+      "idleCpuS5s_50k": 0.0,
       "exeMB": 69.6,
       "installerMB": 18.6
     },
     "measuredAt": "2026-12-17",
-    "$measuredSource": "R39 复采（Rune 2f4529ff + 8MiB 栈预留 build.rs；正式无 tooling release 72,959,488 B / sha256 前 16 f3733cbe9a937353，NSIS Orbit-Rune_0.1.4_x64-setup.exe 19,531,083 B；20k 探针为 tooling release 80,055,808 B，Mica 真实窗口 target/tmp/rune20k）：20k 暖启 87/60ms（基线取 60ms）、WS 134.0/128.9MB（取 134.0）、private 132.9/127.8MB（取 132.9）、idle 0.0×2；50k 启动/内存/idle 沿用 R20 读数未在本轮复采；交互按 R39 20k 两跑上界（idle 0.154 / tapBoard 8.038 / tapList 9.063 / scroll 5.830 / openTask 6.317ms）；present_probe 真实窗口 RUNE_PERF=1 OTLP：demo 13 样本 p50 25.27/p95 30.51ms，20k 两跑 p50 24.49/16.18、p95 31.98/28.23ms。",
-    "$knownIssues": "① idle 读数对后台负载敏感：20k run3 曾 1.938s/5s、50k run1 0.781s/5s，均为首次/外部扫描或并行构建窗口；稳态样本 20k 0.0×2、50k 0.188/0.0。② 12s→25s 口径变更只影响 idle，startup/内存窗口未动；R19 及以前读数与 R20 不可直接逐位对比。③ 探针默认 Mica 口径，`--opaque` 仅供截屏；opaque 可见桌面会自由提交 160Hz，其空闲读数不作为门禁口径。",
+    "$measuredSource": "R40 复采（Rune 2f4529ff + 8MiB 栈预留 build.rs；正式无 tooling release 72,974,336 B / sha256 前 16 23a04f56f5c1e51e，NSIS Orbit-Rune_0.1.4_x64-setup.exe 19,536,399 B；探针均为该正式 release，Mica 真实窗口）：20k（target/tmp/rune20k）两跑 启动 84/66ms、WS 129.4/128.0MB、private 128.3/127.7MB、idle 0.0×2（基线取首跑上界）；50k（target/tmp/rune50k，20k 夹具逐行复制到 50000 行唯一 uuid，与 docs/19 §9.8 同法，done 5558/44442）三跑 暖启 64/85ms、WS 161.7/161.0/161.3MB、private 161.4/160.7/161.3MB、idle 0.0×3；交互按 R39 20k 两跑上界（idle 0.154 / tapBoard 8.038 / tapList 9.063 / scroll 5.830 / openTask 6.317ms）；present_probe 真实窗口 RUNE_PERF=1 OTLP：demo 13 样本 p50 25.27/p95 30.51ms，20k 两跑 p50 24.49/16.18、p95 31.98/28.23ms（R40 仅加文案 helper 与 hover 回调，交互路径不变）。",
+    "$knownIssues": "① idle 读数对后台负载敏感：20k run3 曾 1.938s/5s、50k run1 0.781s/5s，均为首次/外部扫描或并行构建窗口；R40 稳态样本 20k 0.0×2、50k 0.0×3。② 12s→25s 口径变更只影响 idle，startup/内存窗口未动；R19 及以前读数与 R20 不可直接逐位对比。③ 探针默认 Mica 口径，`--opaque` 仅供截屏；opaque 可见桌面会自由提交 160Hz，其空闲读数不作为门禁口径。④ 50k 新库首启 run1 启动 2714ms 系新建 50MB DB 首次病毒扫描/页缓存冷启离群，暖启复采 64/85ms；50k 夹具为行复制（不含标签/附件关联），只用于启动/内存/空闲门禁。",
     "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径，不是可交互首帧；首帧见 docs/19 §25.5（20k 135–158ms、50k 暖机 347–352ms）。",
     "interaction": {
       "measuredAt": "2026-12-16",
