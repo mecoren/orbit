@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.core.io.createPlatformFileIO
+import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
@@ -276,10 +278,12 @@ fun QuickAddSheet(
         overlay.dismiss()
     }
 
+    // 对齐 Flutter `_QuickAddSheet`：无标题行/无预览胶囊，输入框 + 工具栏
+    // 两段；工具栏 42 图标钮、已选展开为「图标 + 值」胶囊、更多固定、发送 40。
     OrbitSheet(
-        title = "新建任务",
-        subtitle = "试试「明天 15:00 !3 #工作 @重要」",
+        title = null,
         onDismiss = overlay::dismiss,
+        contentPadding = DpSize(OrbitDimens.space16, OrbitDimens.space16),
     ) {
         OrbitTextField(
             value = draft.title,
@@ -291,34 +295,33 @@ fun QuickAddSheet(
             minLines = 1,
             maxLines = 4,
         )
-        // 只预览「从输入里解析到、且工具栏尚未显式选择」的值，避免与工具栏胶囊重复。
-        val parsedBits = buildList {
-            if (draft.dueDate == null) parsed.dueDate?.let { add(cn.wait.orbit.cmp.core.time.dueDateText(it, parsed.dueTime) ?: "") }
-            if (draft.priority == 0) parsed.priority?.let { add("P$it") }
-            if (draft.projectId == null) parsed.projectId?.let { pid -> state.repo.project(pid)?.let { add(it.title) } }
-            if (draft.repeatDays == 0 && parsed.repeatDays > 0) add(cn.wait.orbit.cmp.ui.components.repeatText(parsed.repeatDays))
-        }.filter { it.isNotBlank() }
-        if (parsedBits.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                parsedBits.forEach { OrbitChip(it, true, onClick = {}) }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
                 modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 enabled.forEach { id ->
                     QuickToolbarButton(id, draft, state, onClick = { handleAction(id) })
                 }
             }
-            OrbitIconButton(OrbitIconName.ellipsis, "更多操作", onClick = {
-                showHiddenActions(overlay, hidden) { picked ->
-                    handleAction(picked)
-                }
-            })
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        showHiddenActions(overlay, hidden) { picked -> handleAction(picked) }
+                    }
+                    .semantics { contentDescription = "更多操作" },
+                contentAlignment = Alignment.Center,
+            ) {
+                OrbitIcon(OrbitIconName.ellipsis, colors.iconText, size = 20.dp)
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -330,8 +333,8 @@ fun QuickAddSheet(
             ) {
                 OrbitIcon(
                     OrbitIconName.send,
-                    if (draft.title.isNotBlank()) Color.White else colors.deactivatedText,
-                    size = 18.dp,
+                    if (draft.title.isNotBlank()) colors.onAccent else colors.deactivatedText,
+                    size = 16.dp,
                 )
             }
         }
@@ -382,18 +385,27 @@ private fun QuickToolbarButton(
         else -> colors.iconText
     }
     if (value == null) {
-        OrbitIconButton(id.icon, id.label, onClick = onClick, tint = tone)
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = id.label },
+            contentAlignment = Alignment.Center,
+        ) {
+            OrbitIcon(id.icon, tone, size = 20.dp)
+        }
     } else {
         Row(
             modifier = Modifier
-                .height(40.dp)
+                .height(42.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(tone.copy(alpha = 0.12f))
                 .clickable(onClick = onClick)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OrbitIcon(id.icon, tone, size = 18.dp)
+            OrbitIcon(id.icon, tone, size = 20.dp)
             Spacer(Modifier.width(6.dp))
             Text(value, color = tone, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }

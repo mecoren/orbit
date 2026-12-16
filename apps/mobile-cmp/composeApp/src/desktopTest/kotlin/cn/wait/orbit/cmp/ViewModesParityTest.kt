@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -84,5 +86,33 @@ class ViewModesParityTest {
         assertEquals(before + 1, repo.activeTasks.count { it.favorite })
         mainClock.advanceTimeBy(4_000)
         waitForIdle()
+
+        // 矩阵视图档：列表上下文内复用四象限板面
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("矩阵").performClick()
+        waitForIdle()
+        listOf("重要且紧急", "重要不紧急", "不重要但紧急", "不重要不紧急").forEach { label ->
+            assertTrue(onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty(), "列表矩阵视图缺象限：$label")
+        }
+        assertEquals("MATRIX", repo.settings.taskViewMode)
+    }
+
+    @Test
+    fun searchScreenAlignsFlutterEmptyAndResult() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+        val repo = OrbitRepository(ViewsMemStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+        onNodeWithContentDescription("清单").performClick()
+        waitForIdle()
+        onNode(hasScrollAction()).performScrollToNode(hasText("搜索"))
+        onNodeWithText("搜索").performClick()
+        waitForIdle()
+        onNodeWithText("输入关键词，搜索任务、项目或评论").assertExists()
+        onNode(hasSetTextAction()).performTextInput("季度")
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+        onNodeWithText("任务").assertExists()
+        assertTrue(onAllNodesWithText("提交季度项目复盘").fetchSemanticsNodes().isNotEmpty())
     }
 }

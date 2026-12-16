@@ -486,18 +486,36 @@ fun OrbitEmptyState(
     title: String,
     hint: String? = null,
     modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
     Column(
         modifier = modifier.fillMaxWidth().padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        OrbitIcon(icon, colors.deactivatedText, size = 40.dp, strokeWidth = 1.5f)
+        // 对齐 Flutter EmptyState：56dp 图标（iconText 50%）、12 间距、14sp 居中
+        // 文案、可选 16 间距浅灰实心按钮。
+        OrbitIcon(icon, colors.iconText.copy(alpha = 0.5f), size = 56.dp, strokeWidth = 1.5f)
         Spacer(Modifier.height(12.dp))
-        Text(title, color = colors.secondaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            title,
+            color = colors.secondaryText,
+            fontSize = 14.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
         if (hint != null) {
             Spacer(Modifier.height(4.dp))
-            Text(hint, color = colors.deactivatedText, fontSize = 12.sp)
+            Text(
+                hint,
+                color = colors.deactivatedText,
+                fontSize = 12.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(16.dp))
+            OrbitTonalButton(actionLabel, onClick = onAction)
         }
     }
 }
@@ -638,10 +656,12 @@ fun OrbitInfoRow(
  */
 @Composable
 fun OrbitSheet(
-    title: String,
+    /** null = 无标题行（快速添加面板等与 Flutter 同款的纯内容弹层）。 */
+    title: String? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    contentPadding: DpSize = DpSize(OrbitDimens.space20, OrbitDimens.space16),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = OrbitTheme.colors
@@ -652,19 +672,21 @@ fun OrbitSheet(
         cornerRadius = OrbitShapes.radiusXl.dp,
         onDismissRequest = onDismiss,
         outsideMargin = DpSize(OrbitDimens.space16, 0.dp),
-        insideMargin = DpSize(OrbitDimens.space20, OrbitDimens.space16),
+        insideMargin = contentPadding,
         dragHandleColor = colors.iconText,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                if (subtitle != null) {
-                    Text(subtitle, color = colors.secondaryText, fontSize = 12.sp)
+        if (title != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    if (subtitle != null) {
+                        Text(subtitle, color = colors.secondaryText, fontSize = 12.sp)
+                    }
                 }
+                OrbitIconButton(OrbitIconName.x, "关闭", onClick = onDismiss, size = 18.dp)
             }
-            OrbitIconButton(OrbitIconName.x, "关闭", onClick = onDismiss, size = 18.dp)
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
         Column(
             modifier = Modifier
                 .heightIn(max = 620.dp)

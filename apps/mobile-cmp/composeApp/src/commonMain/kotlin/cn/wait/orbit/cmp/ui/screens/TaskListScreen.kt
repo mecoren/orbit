@@ -201,6 +201,14 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
             )
         }
         Box(modifier = Modifier.weight(1f)) {
+            if (viewMode == TaskViewMode.MATRIX) {
+                EisenhowerMatrixBoard(
+                    state = state,
+                    tasks = filtered,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                return@Box
+            }
             if (viewMode == TaskViewMode.BOARD) {
                 TaskBoardView(
                     state = state,

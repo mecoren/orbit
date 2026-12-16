@@ -80,9 +80,11 @@ class OrbitUiSmokeTest {
         // 弹层：快速添加（Miuix OverlayBottomSheet 原生遮罩/形变/拖拽柄）
         onNodeWithContentDescription("新建任务").performClick()
         waitForIdle()
-        onNodeWithText("新建任务").assertExists()
+        onNode(hasSetTextAction()).assertExists()
+        onNodeWithContentDescription("更多操作").assertExists()
         capture("01a-quick-add-sheet")
-        onNodeWithContentDescription("关闭").performClick()
+        // 快速添加无标题行（对齐 Flutter）：点遮罩关闭
+        onRoot().performTouchInput { click(Offset(200f, 60f)) }
         waitForIdle()
 
         // 清单：页头循迹 + 快捷视图 + 项目

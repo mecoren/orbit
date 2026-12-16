@@ -13,6 +13,7 @@ enum class TaskViewMode(val label: String) {
     LIST("列表"),
     BOARD("看板"),
     TABLE("表格"),
+    MATRIX("矩阵"),
 }
 
 @Serializable

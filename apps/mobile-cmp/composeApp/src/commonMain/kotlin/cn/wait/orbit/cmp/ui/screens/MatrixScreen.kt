@@ -73,52 +73,65 @@ private const val MATRIX_QUADRANT_LIMIT = 60
  */
 @Composable
 fun MatrixScreen(state: OrbitAppState) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        OrbitPageHeader(title = "四象限")
+        EisenhowerMatrixBoard(
+            state = state,
+            tasks = state.repo.activeTasks,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        )
+    }
+}
+
+/**
+ * 艾森豪威尔 2×2 板面（独立四象限页与任务列表「矩阵」视图档共用）：
+ * 四格等分可用高度、格内自滚、每象限上限 [MATRIX_QUADRANT_LIMIT] 条。
+ */
+@Composable
+fun EisenhowerMatrixBoard(
+    state: OrbitAppState,
+    tasks: List<Task>,
+    modifier: Modifier = Modifier,
+) {
     val overlay = LocalOverlay.current
     val today = todayLocal()
     val todayDay = today.epochDay()
-    val buckets = remember(state.repo.tasksRevision, todayDay) {
-        groupEisenhower(state.repo.activeTasks)
-    }
+    val buckets = remember(tasks, todayDay) { groupEisenhower(tasks) }
     val totals = buckets.mapValues { it.value.size }
     val visible = buckets.mapValues { (_, list) -> list.take(MATRIX_QUADRANT_LIMIT) }
     val now = Clock.System.now().toEpochMilliseconds()
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "四象限")
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = 8.dp,
-                    bottom = orbitBottomNavClearance(extra = 16.dp),
-                ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            for (row in EisenhowerQuadrant.entries.chunked(2)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    row.forEach { quadrant ->
-                        QuadrantCell(
-                            state = state,
-                            overlay = overlay,
-                            quadrant = quadrant,
-                            tasks = visible[quadrant].orEmpty(),
-                            total = totals[quadrant] ?: 0,
-                            today = today,
-                            todayDay = todayDay,
-                            now = now,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                        )
-                    }
+    Column(
+        modifier = modifier.padding(
+            start = 12.dp,
+            end = 12.dp,
+            top = 8.dp,
+            bottom = orbitBottomNavClearance(extra = 16.dp),
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        for (row in EisenhowerQuadrant.entries.chunked(2)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                row.forEach { quadrant ->
+                    QuadrantCell(
+                        state = state,
+                        overlay = overlay,
+                        quadrant = quadrant,
+                        tasks = visible[quadrant].orEmpty(),
+                        total = totals[quadrant] ?: 0,
+                        today = today,
+                        todayDay = todayDay,
+                        now = now,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                    )
                 }
             }
         }
