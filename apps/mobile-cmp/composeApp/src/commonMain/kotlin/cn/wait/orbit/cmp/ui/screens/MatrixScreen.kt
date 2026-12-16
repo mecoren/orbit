@@ -292,6 +292,8 @@ private fun QuadrantRow(
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            // 半屏宽格：截止文案先让位收缩，进度百分比不换行。
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                     if (reminder != null) {
@@ -304,7 +306,7 @@ private fun QuadrantRow(
                     }
                     if (pct in 1..99) {
                         if (dueLabel != null || reminder != null) Spacer(Modifier.width(4.dp))
-                        Text("$pct%", color = colors.secondaryText, fontSize = 11.sp)
+                        Text("$pct%", color = colors.secondaryText, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }
