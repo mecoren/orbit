@@ -56,10 +56,10 @@
 
 | 批次 | 提交 | 内容 | 验证 |
 | --- | --- | --- | --- |
-| S0 | 本批 | 基线复验 + 第 37 轮计划/审计入库 | 见 §1 |
-| S1 | 待施工 | 主路径工作流回归 + CI/门禁接线 | 待回填 |
-| S2 | 待施工 | 周回顾桶 / 详情菜单懒建 / 筛选条件 Rc | 待回填 |
-| S3 | 待施工 | 文档与对齐报告 | 待回填 |
+| S0 | `aaa0f2a1`（合并 `e091e467`） | 基线复验 + 第 37 轮计划/审计入库 | 见 §1 |
+| S1 | `077b69c9`（合并 `7785915d`） | 主路径工作流回归 `tests/workflow.rs`（3 例）+ CI 双平台步骤 + `parity-report` workflow 锚点（11→12 项） | `workflow` **3 passed ×2**；`parity-report` 12/12；fmt 0 |
+| S2 | `9ba8ca5a`（合并 `2f343a45`） | 周回顾桶 Rc 就地摘除 + 详情标签/提醒菜单惰性构建 + 保存筛选条件 Rc 缓存；新增纯逻辑用例 | `check`/`clippy`/`fmt` 0；`pure_logic` **139 passed**；`workflow` 3 passed |
+| S3 | 本批 | 回写 `docs/25` / `docs/22 §12` / `docs/README` / `AGENTS` / `CHANGELOG` / 账本；`parity-report` docs 校验纳入 25 | `parity-report` 12/12；文档链一致 |
 | S4 | 待施工 | 终验证据 | 待回填 |
 
 ## 5. 终验证据
