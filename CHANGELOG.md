@@ -25,6 +25,27 @@
 
 ## [Unreleased]
 
+### CMP 第二十轮：页头实时玻璃采样与 iOS 平台能力（2026-12-16）
+
+- **页头实时玻璃**：`OrbitPageHeader` 支持 `modifier/glass`，由 `LocalOrbitGlassSource`
+  驱动 SaltUI `Modifier.glass(GlassEffect.Blur)`（72% 底色 + 主题渐变）；新增
+  `OrbitGlassHeaderPage`（滚动内容进独立 GlassSource、页头作为源外后置兄弟节点，
+  避免 Haze 自采样抹掉页头）；35 处页头全部迁移，主滚动页内容顶部留白 +56/+58，
+  列表内容滚过页头下方实时模糊；Today 本地源 + TodayStrip overlay。
+- **iOS 平台实现**：`IosFileIO`（UIDocumentPicker 导入/导出）、`ReminderPlatform.ios`
+  （UNUserNotificationCenter 单次/持续/重排取消）、`DigestPlatform.ios`（每日
+  UNCalendarNotificationTrigger）、`BackupStore.ios`（Application Support/backups
+  原子写列表读删）、`BiometricVault.ios`（LAContext + Keychain ThisDeviceOnly）、
+  `WidgetPlatform.ios`（App Group 共享 UserDefaults 快照/勾选队列）；
+  iOSApp.swift 前台通知 delegate、Info.plist 用途说明、`iosApp/OrbitWidget` WidgetKit
+  扩展源码与 entitlements、README 更新、CI 壳文件断言。
+- **验证**：6 个 iosMain 实现经 `kotlinc-native -target ios_simulator_arm64 -produce library`
+  类型检查通过；`desktopTest **222/222 ×2**`；Debug **25,839,601 B** / Release
+  **3,979,266 B**；六门禁 0（ktlint 基线重建后 `KTLINT_OK`）；模拟器
+  `android-r20-header-glass.png` 目检。
+- **仍存边界**：Rust/FRB 桥为架构级替换，未接入（ADR 0014）；iOS 完整 framework 链接
+  与 Xcode 工程/Widget target 需 macOS 验证。
+
 ### CMP 第十八/十九轮：列表矩阵、搜索/空态/快速添加、设置主页与 ktlint（2026-12-16）
 
 - **列表矩阵视图档**：`TaskViewMode.MATRIX`；抽出共用 `EisenhowerMatrixBoard`，四象限页与

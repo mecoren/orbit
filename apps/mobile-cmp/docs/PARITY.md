@@ -204,16 +204,29 @@
 | ktlint 静态门禁 | ✅ | `scripts/ktlint-check.mjs` 按需下载 ktlint-cli 1.6.0 到 `.tools/`（gitignore），`scripts/ktlint-baseline.xml` 基线零新增检查全部 Kotlin 源集；`mobile-cmp.yml` 与 `mobile-cmp-release.yml` 接入；本机 `KTLINT_OK` |
 | 回归用例 | ✅ | `desktopTest **222/222 ×2**`（新增视图/搜索断言共 2 例）；`SettingsOpsUiTest`/`OrbitGlassTest`/`OrbitUiSmokeTest`/`QuickAddFlowTest` 同步新标签与弹层断言；模拟器截图 `android-r19-settings*.png`/`android-r19-quickadd.png` 目检 |
 
+## 一之十、第二十轮：页头实时玻璃采样与 iOS 平台能力（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 页头实时玻璃采样 | ✅ | `OrbitPageHeader` 加 `modifier/glass`：有 `LocalOrbitGlassSource` 时走 `OrbitSaltTheme` + SaltUI `Modifier.glass(GlassEffect.Blur)`（底色 72% + 主题渐变）；抽 `OrbitGlassHeaderPage`（滚动内容入独立 GlassSource，页头为源外后置兄弟，避开 Haze 自采样把页头抹掉的坑）；35 处页头全部迁移（Today 用本地源 + TodayStrip overlay，主滚动页 `contentPadding` 顶部 +56/+58 让内容滚过页头下方）；模拟器 `android-r20-header-glass.png` 目检 |
+| iOS 文件选择/导出 | ✅ | `IosFileIO.kt`：`UIDocumentPickerViewController(forOpeningContentTypes=UTTypeItem, asCopy=true)` 读 NSData → ByteArray；导出写 Caches 临时文件 + `forExportingURLs`；delegate 强引用防释放 |
+| iOS 提醒/摘要 | ✅ | `ReminderPlatform.ios.kt`：`UNUserNotificationCenter` 单次 TimeInterval 触发、持续提醒 ≥60s 重复、按 `orbit-reminder-` 前缀重排/取消；`DigestPlatform.ios.kt`：`UNCalendarNotificationTrigger` 每日重复（`orbit-digest`）；iOSApp.swift 注册前台 delegate |
+| iOS 自动备份 | ✅ | `BackupStore.ios.kt`：Application Support/backups，NSData atomically 写，列表按修改时间倒序，读/删 |
+| iOS 生物识别 | ✅ | `BiometricVault.ios.kt`：`LAContext` 闸门 + Keychain（`kSecClassGenericPassword`/WhenUnlockedThisDeviceOnly）存主密码；Info.plist 补 NSFaceIDUsageDescription/相册/相机 |
+| iOS 小组件 | 🟡 | `WidgetPlatform.ios.kt` 写/读 App Group `group.cn.wait.orbit.cmp` 共享 UserDefaults（快照 + 勾选队列）；新增 `iosApp/OrbitWidget` WidgetKit Swift 源码/Info.plist/entitlements 与主壳 `Orbit.entitlements`；需 macOS Xcode 添加 target 验证 |
+| iOS 验证口径 | 🟡 | 6 个 iosMain 实现经 `kotlinc-native -target ios_simulator_arm64 -produce library` 类型检查（5 个核心文件+桩编译通过，WidgetPlatform 的 suite API 单独 snippet 通过）；完整 framework 链接/真机运行仍需 macOS CI |
+| ktlint 基线 | ✅ | 因页头批量迁移行号漂移重建 `scripts/ktlint-baseline.xml`，门禁保持基线零新增；`KTLINT_OK` |
+
 ## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
-| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
-| 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
-| 弹层容器 / 实时玻璃 | 🟡 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏与 FAB 已按 ADR 0015 第十四轮更新接入 SaltUI 原生玻璃并通过模拟器验证；**页头实时玻璃采样尚未接入**（页头仍实色面、内容在其下方裁切滚动），留待下一专项 |
+| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | 🟡 | 第二十轮已实现 `IosFileIO`/`ReminderPlatform`/`DigestPlatform`/`BackupStore`/`BiometricVault` K/N 实际代码，并通过 `kotlinc-native -target ios_simulator_arm64 -produce library` 平台 API 类型检查；完整 framework 链接/Xcode 工程与真机验收需 macOS |
+| 桌面/iOS 生物识别 | 🟡 | iOS 已接 LAContext + Keychain（第二十轮，类型检查通过）；桌面无等价系统闸门（显式边界） |
+| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏/FAB 与页头均已走 SaltUI 原生玻璃（第二十轮 `OrbitGlassHeaderPage` 实时采样，内容滚过页头下方） |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
-| iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
+| iOS 小组件 / 磁贴 | 🟡 | `WidgetPlatform.ios` 已接 App Group 共享 UserDefaults 快照/勾选队列；新增 `iosApp/OrbitWidget` SwiftUI WidgetKit 源码与 entitlements；需 macOS Xcode 建 target 验证 |
 | ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
 | 导入进度 / 取消 | ✅ | 解析/映射/分批落库在后台任务（`ImportJob`），进度条 + 取消；20MB 字节预检；`CsvImportTest` 取消与分批用例 |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
@@ -235,7 +248,7 @@
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
 | SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十七轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列；**第十八/十九轮对齐列表矩阵档、搜索页、空态原语、快速添加面板、设置主页**；剩余：页头实时玻璃采样（需页面叠层改造）、设置子页与各弹层的细项复核、设置内联明文导出/导入/维护卡（当前经备份/诊断/存储清理入口承载） |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；**第二十轮对齐页头实时玻璃采样**；剩余：设置子页与各弹层的细项复核、设置内联明文导出/导入/维护卡（当前经备份/诊断/存储清理入口承载） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR（`GlassEffect.Blur`）+ 启动门控异步化；模拟器冷启动 1.42–3.09s 全成功（最终 6 次 1.69–3.09s 中位 2.57s）、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
 | ktlint / detekt | ✅ | ktlint 1.6.0 基线零新增门禁已接入（CI）；detekt 由 ktlint + `style-check.mjs` 覆盖替代 |
 
