@@ -196,7 +196,8 @@ class TaskQueryTest {
     fun countsAlignWithViews() {
         assertEquals(1, TaskQuery.countFor(QuickView.DONE, tasks))
         assertEquals(1, TaskQuery.countFor(QuickView.NO_DATE, tasks))
-        assertEquals(1, TaskQuery.countFor(QuickView.UPCOMING, tasks))
+        // 计划内含逾期/今天（全部有截止的未完成：#1 #2 #3 #4 #7），与列表匹配一致。
+        assertEquals(5, TaskQuery.countFor(QuickView.UPCOMING, tasks))
     }
 
     @Test

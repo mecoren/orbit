@@ -42,8 +42,9 @@ object TaskQuery {
             QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
             // 计划内：所有有截止日的未完成任务（含逾期与今天），按 先前/今天/明天/稍后 分组。
             QuickView.UPCOMING -> !task.done && task.dueDate != null
+            // 近 7 天 = 截止 <= 今天+6（含逾期，对齐 Flutter dueTo: weekEnd，不设下界）。
             QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null &&
-                task.dueDate in today..(today + 6)
+                task.dueDate <= today + 6
             QuickView.ALL -> true
             QuickView.OPEN -> !task.done
             QuickView.DONE -> task.done
@@ -188,9 +189,10 @@ object TaskQuery {
             when (view) {
                 QuickView.MY_DAY -> !task.done && task.myDayDate == today
                 QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
-                QuickView.UPCOMING -> !task.done && task.dueDate != null && task.dueDate > today
-                QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate in today..(today + 6)
-                QuickView.ALL -> true
+                // 计划内计数含逾期/今天（与列表匹配口径一致）；全部任务只计未完成。
+                QuickView.UPCOMING -> !task.done && task.dueDate != null
+                QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate <= today + 6
+                QuickView.ALL -> !task.done
                 QuickView.OPEN -> !task.done
                 QuickView.DONE -> task.status == TaskStatus.DONE
                 QuickView.FAVORITE -> !task.done && task.favorite
@@ -208,9 +210,9 @@ object TaskQuery {
                 val hit = when (view) {
                     QuickView.MY_DAY -> !task.done && task.myDayDate == today
                     QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
-                    QuickView.UPCOMING -> !task.done && task.dueDate != null && task.dueDate > today
-                    QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate in today..(today + 6)
-                    QuickView.ALL -> true
+                    QuickView.UPCOMING -> !task.done && task.dueDate != null
+                    QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate <= today + 6
+                    QuickView.ALL -> !task.done
                     QuickView.OPEN -> !task.done
                     QuickView.DONE -> task.status == TaskStatus.DONE
                     QuickView.FAVORITE -> !task.done && task.favorite
