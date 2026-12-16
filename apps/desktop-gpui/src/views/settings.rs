@@ -2124,6 +2124,25 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// 关闭设置页瞬态弹层（同步恢复 / CSV 导入预览）；返回是否消费本次 Esc。
+    ///
+    /// 根层 Esc 兜底调用；忙碌态（导入/恢复在途）不关闭，避免中断写入。
+    pub fn dismiss_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.recovery_open {
+            if !self.recovery_busy {
+                self.close_recovery(cx);
+            }
+            return true;
+        }
+        if self.csv_import_file.is_some() {
+            if self.csv_job.as_ref().is_none_or(|job| job.finished) {
+                self.cancel_csv_import(cx);
+            }
+            return true;
+        }
+        false
+    }
+
     /// 关闭 CSV 导入预览。
     fn cancel_csv_import(&mut self, cx: &mut Context<Self>) {
         self.csv_import_file = None;

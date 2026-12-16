@@ -4903,6 +4903,11 @@ impl Render for OrbitApp {
                             .update(cx, |view, cx| view.request_close(window, cx));
                     } else if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
                         this.reset_quick_add(window, cx);
+                    } else if this.page == Page::Settings
+                        && this
+                            .settings_view
+                            .update(cx, |page, cx| page.dismiss_overlay(cx))
+                    {
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search
