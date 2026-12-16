@@ -3,6 +3,7 @@
 //! 与 `apps/desktop-gpui/src/ui/` 同构：`tokens`（数值）、`icons`（lucide 子集）、
 //! `widgets`（按钮/行/胶囊/卡片）、`shell`（标题栏/侧栏/状态栏）。
 
+pub mod fold;
 pub mod icons;
 pub mod settings;
 pub mod tokens;
