@@ -89,7 +89,12 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
  * 操作条提供批量完成/删除（均带快照撤销）。
  */
 @Composable
-fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
+fun TaskListScreen(
+    state: OrbitAppState,
+    spec: TaskListSpec,
+    showViewMenu: Boolean = false,
+    onSelectView: ((QuickView) -> Unit)? = null,
+) {
     val overlay = LocalOverlay.current
     var options by remember(spec) {
         mutableStateOf(
@@ -154,6 +159,25 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                     },
                     onBack = if (state.canGoBack) ({ state.back() }) else null,
                     actions = {
+                        if (showViewMenu) {
+                            OrbitIconButton(OrbitIconName.layers, "视图菜单", onClick = {
+                                overlay.show {
+                                    OrbitSheet(title = "切换视图", onDismiss = overlay::dismiss) {
+                                        QuickView.entries.forEach { view ->
+                                            OrbitActionRow(
+                                                icon = view.icon,
+                                                title = view.label,
+                                                trailing = if (view == (spec.quickView ?: QuickView.TODAY)) "✓" else null,
+                                                onClick = {
+                                                    overlay.dismiss()
+                                                    onSelectView?.invoke(view)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            })
+                        }
                         OrbitIconButton(OrbitIconName.ellipsis, "列表选项", onClick = {
                             showListMenu(
                                 state, overlay, spec, options, { options = it },
@@ -230,7 +254,10 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                 if (selectionMode) {
                                     selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                                 } else {
-                                    showTaskActions(state, overlay, id)
+                                    showTaskActions(state, overlay, id, onEnterSelection = {
+                                        selectionMode = true
+                                        selectedIds = setOf(id)
+                                    })
                                 }
                             },
                             showProjectTitle = spec.projectId == null && boardGroup != BoardGroupBy.PROJECT,
@@ -252,7 +279,10 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                 if (selectionMode) {
                                     selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                                 } else {
-                                    showTaskActions(state, overlay, id)
+                                    showTaskActions(state, overlay, id, onEnterSelection = {
+                                        selectionMode = true
+                                        selectedIds = setOf(id)
+                                    })
                                 }
                             },
                         )
@@ -391,7 +421,10 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                         if (selectionMode) {
                                             selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
                                         } else {
-                                            showTaskActions(state, overlay, task.id)
+                                            showTaskActions(state, overlay, task.id, onEnterSelection = {
+                                                selectionMode = true
+                                                selectedIds = setOf(task.id)
+                                            })
                                         }
                                     },
                                     selectionMode = selectionMode,

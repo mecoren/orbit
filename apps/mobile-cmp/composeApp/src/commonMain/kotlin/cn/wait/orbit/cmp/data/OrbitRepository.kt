@@ -883,6 +883,54 @@ class OrbitRepository(
         return id2
     }
 
+    /** 完整表单编辑保存：沿用现有子任务/提醒 id 稳定复用，写一条编辑活动。 */
+    fun updateTaskFromForm(taskId: Long, draft: TaskDraft) {
+        val existing = task(taskId) ?: return
+        val today = todayLocal().epochDay()
+        val now = Clock.System.now().toEpochMilliseconds()
+        var next = data.nextId
+        val lines = draft.subtaskTitles.filter { it.isNotBlank() }
+        val newSubtasks = lines.mapIndexed { index, title ->
+            val old = existing.subtasks.getOrNull(index)
+            if (old != null && old.title == title) old.copy(position = index)
+            else Subtask(next++, title = title, position = index)
+        }
+        val reminders = when {
+            draft.reminderAt == null -> emptyList()
+            existing.reminders.any { it.remindAt == draft.reminderAt } -> existing.reminders
+            else -> existing.reminders + Reminder(next++, draft.reminderAt, title = draft.title)
+        }
+        val updated = existing.copy(
+            title = draft.title.trim(),
+            description = draft.description?.takeIf { it.isNotBlank() },
+            projectId = draft.projectId,
+            priority = draft.priority.coerceIn(0, 5),
+            status = draft.status,
+            doneAt = when {
+                draft.status == TaskStatus.DONE -> existing.doneAt ?: today
+                else -> null
+            },
+            dueDate = draft.dueDate,
+            dueTime = draft.dueTime,
+            startDate = draft.startDate,
+            durationMinutes = draft.durationMinutes,
+            percentDone = draft.percentDone.coerceIn(0, 100),
+            repeatDays = draft.repeatDays,
+            repeatWeekdays = draft.repeatWeekdays,
+            repeatMode = draft.repeatMode,
+            repeatAfter = draft.repeatAfter,
+            repeatFromDone = draft.repeatFromDone,
+            labelIds = draft.labelIds,
+            subtasks = newSubtasks,
+            reminders = reminders,
+            updatedAt = today,
+            activities = existing.activities + Activity(now, "edit", "编辑了任务", now),
+        )
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { if (it.id == taskId) updated else it }, nextId = next)
+        }
+    }
+
     // ── 子任务 / 评论 / 提醒 ───────────────────────────────
 
     fun addSubtask(taskId: Long, title: String, parentId: Long? = null) {

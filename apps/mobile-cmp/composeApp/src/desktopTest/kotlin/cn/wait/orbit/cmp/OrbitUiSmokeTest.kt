@@ -250,7 +250,7 @@ class OrbitUiSmokeTest {
         // 快速添加链路：FAB → NLP（日期/时刻/优先级）→ 创建 → 今天列表可见
         onNodeWithContentDescription("新建任务").performClick()
         waitForIdle()
-        onNode(hasSetTextAction()).performTextInput("今天 15:00 P3 开周会")
+        onNode(hasSetTextAction()).performTextInput("今天 15:00 !3 开周会")
         waitForIdle()
         onNodeWithContentDescription("创建任务").performClick()
         waitForIdle()

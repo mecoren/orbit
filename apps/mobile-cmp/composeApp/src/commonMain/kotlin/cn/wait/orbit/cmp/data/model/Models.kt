@@ -400,6 +400,8 @@ data class AppSettings(
     val taskViewMode: String = "LIST",
     /** 看板分组档（BoardGroupBy.name；对齐 Flutter todo_kanban_group_by）。 */
     val kanbanGroupBy: String = "STATUS",
+    /** 今天页签视图菜单选中档（QuickView.name；对齐 Flutter loadQuickView/saveQuickView 本机偏好）。 */
+    val todayQuickView: String = "TODAY",
     /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
 )

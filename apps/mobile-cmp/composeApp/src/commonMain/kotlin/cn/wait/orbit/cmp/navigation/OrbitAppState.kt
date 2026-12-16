@@ -129,7 +129,9 @@ class OrbitAppState(val repo: OrbitRepository) {
             else -> QuickAddDefaults()
         }
         return when (val screen = currentScreen) {
-            is Screen.Today -> viewDefaults(QuickView.TODAY)
+            is Screen.Today -> viewDefaults(
+                runCatching { QuickView.valueOf(repo.settings.todayQuickView) }.getOrDefault(QuickView.TODAY),
+            )
             is Screen.Calendar -> QuickAddDefaults(dueDate = calendarSelectedDay)
             is Screen.TaskList -> viewDefaults(screen.spec.quickView).copy(projectId = screen.spec.projectId)
             is Screen.ProjectEdit -> QuickAddDefaults(projectId = screen.projectId)

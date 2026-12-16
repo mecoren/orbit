@@ -98,11 +98,15 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var repeatDays by mutableStateOf(0)
     var repeatWeekdays by mutableStateOf(0)
     var repeatFromDone by mutableStateOf(false)
+    var repeatMode by mutableStateOf(0)
+    var repeatAfter by mutableStateOf(1)
     var subtasks by mutableStateOf("")
     var images by mutableStateOf(emptyList<PendingImage>())
     var myDay: Boolean = defaults.myDay
     val favorite: Boolean = defaults.favorite
     val applyViewDueHour: Boolean = defaults.applyViewDueHour
+    /** 非空 = 完整表单处于编辑态（保存走 updateTaskFromForm 而非创建）。 */
+    var editingTaskId: Long? = null
     var focusPending by mutableStateOf(true)
 }
 
@@ -612,11 +616,53 @@ fun showFullTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, seed: Qui
     openFullForm(state, overlay, form)
 }
 
+/** 长按菜单「编辑」：完整表单预填任务现有字段并保存回原任务。 */
+fun showEditTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Long) {
+    val task = state.repo.task(taskId) ?: return
+    val form = QuickAddDraft(
+        QuickAddDefaults(
+            dueDate = task.dueDate,
+            projectId = task.projectId,
+            myDay = task.myDayDate != null,
+            dueTime = task.dueTime,
+            favorite = task.favorite,
+        ),
+    ).also {
+        it.editingTaskId = taskId
+        it.title = task.title
+        it.description = task.description.orEmpty()
+        it.startDate = task.startDate
+        it.durationMinutes = task.durationMinutes
+        it.percentDone = task.percentDone
+        it.priority = task.priority
+        it.status = task.status
+        it.labelIds = task.labelIds
+        it.reminderAt = task.reminders.firstOrNull()?.remindAt
+        it.repeatDays = when (task.repeatMode) {
+            1 -> 1
+            2 -> 7
+            3 -> 30
+            else -> task.repeatDays
+        }
+        it.repeatWeekdays = task.repeatWeekdays
+        it.repeatFromDone = task.repeatFromDone
+        it.repeatMode = task.repeatMode
+        it.repeatAfter = task.repeatAfter
+        it.subtasks = task.subtasks.joinToString("\n") { s -> s.title }
+    }
+    openFullForm(state, overlay, form)
+}
+
 private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form: QuickAddDraft) {
     overlay.show {
         val colors = OrbitTheme.colors
         var saving by remember { mutableStateOf(false) }
-        OrbitSheet(title = "新建任务", subtitle = "完整字段", onDismiss = overlay::dismiss) {
+        val editing = form.editingTaskId != null
+        OrbitSheet(
+            title = if (editing) "编辑任务" else "新建任务",
+            subtitle = if (editing) null else "完整字段",
+            onDismiss = overlay::dismiss,
+        ) {
             OrbitTextField(form.title, { form.title = it }, "任务标题")
             Spacer(Modifier.height(12.dp))
             OrbitTextField(
@@ -701,6 +747,13 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 listOf(0 to "不重复", 1 to "每天", 7 to "每周", 30 to "每月").forEach { (days, label) ->
                     OrbitChip(label, form.repeatDays == days, onClick = {
                         form.repeatDays = days
+                        form.repeatMode = when (days) {
+                            1 -> 1
+                            7 -> 2
+                            30 -> 3
+                            else -> 0
+                        }
+                        form.repeatAfter = 1
                         if (days != 7) form.repeatWeekdays = 0
                     })
                 }
@@ -731,35 +784,42 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             )
             Spacer(Modifier.height(16.dp))
             OrbitPrimaryButton(
-                "创建任务",
+                if (editing) "保存修改" else "创建任务",
                 enabled = form.title.isNotBlank() && !saving,
                 onClick = {
                     if (saving) return@OrbitPrimaryButton
                     saving = true
-                    state.undoable("已创建任务") {
-                        val id = state.repo.createTask(
-                            TaskDraft(
-                                title = form.title.trim(),
-                                description = form.description.ifBlank { null },
-                                projectId = form.projectId,
-                                priority = form.priority,
-                                status = form.status,
-                                dueDate = form.dueDate,
-                                dueTime = form.dueTime,
-                                startDate = form.startDate,
-                                durationMinutes = form.durationMinutes,
-                                percentDone = form.percentDone,
-                                repeatDays = form.repeatDays,
-                                repeatWeekdays = form.repeatWeekdays,
-                                repeatFromDone = form.repeatFromDone,
-                                myDay = form.myDay,
-                                labelIds = form.labelIds,
-                                subtaskTitles = form.subtasks.lines().filter { it.isNotBlank() },
-                                reminderAt = form.reminderAt,
-                            ),
-                        )
-                        form.images.forEach { state.repo.addAttachment(id, it.fileName, it.mimeType, it.base64) }
-                        id
+                    val body = TaskDraft(
+                        title = form.title.trim(),
+                        description = form.description.ifBlank { null },
+                        projectId = form.projectId,
+                        priority = form.priority,
+                        status = form.status,
+                        dueDate = form.dueDate,
+                        dueTime = form.dueTime,
+                        startDate = form.startDate,
+                        durationMinutes = form.durationMinutes,
+                        percentDone = form.percentDone,
+                        repeatDays = form.repeatDays,
+                        repeatWeekdays = form.repeatWeekdays,
+                        repeatMode = form.repeatMode,
+                        repeatAfter = form.repeatAfter,
+                        repeatFromDone = form.repeatFromDone,
+                        myDay = form.myDay,
+                        favorite = form.favorite,
+                        labelIds = form.labelIds,
+                        subtaskTitles = form.subtasks.lines().filter { it.isNotBlank() },
+                        reminderAt = form.reminderAt,
+                    )
+                    val editId = form.editingTaskId
+                    if (editId != null) {
+                        state.undoable("已更新任务") { state.repo.updateTaskFromForm(editId, body) }
+                    } else {
+                        state.undoable("已创建任务") {
+                            val id = state.repo.createTask(body)
+                            form.images.forEach { state.repo.addAttachment(id, it.fileName, it.mimeType, it.base64) }
+                            id
+                        }
                     }
                     overlay.dismiss()
                 },

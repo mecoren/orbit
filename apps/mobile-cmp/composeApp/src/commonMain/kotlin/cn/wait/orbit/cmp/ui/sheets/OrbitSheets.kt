@@ -462,7 +462,12 @@ fun showReminderPicker(
 
 // ── 任务操作 ─────────────────────────────────────────────
 
-fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Long) {
+fun showTaskActions(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    taskId: Long,
+    onEnterSelection: (() -> Unit)? = null,
+) {
     overlay.show {
         val task = state.repo.task(taskId) ?: return@show
         OrbitSheet(title = task.title, onDismiss = overlay::dismiss) {
@@ -509,13 +514,72 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 },
                 trailing = Priority.label(task.priority),
             )
+            if (onEnterSelection != null) {
+                OrbitActionRow(
+                    icon = OrbitIconName.layers2,
+                    title = "多选",
+                    onClick = {
+                        overlay.dismiss()
+                        onEnterSelection()
+                    },
+                    trailing = null,
+                )
+            }
+            OrbitActionRow(
+                icon = OrbitIconName.pencil,
+                title = "编辑",
+                onClick = {
+                    overlay.dismiss()
+                    showEditTaskForm(state, overlay, taskId)
+                },
+                trailing = null,
+            )
             OrbitActionRow(
                 icon = OrbitIconName.calendar,
                 title = "截止日期",
                 onClick = {
                     overlay.dismiss()
-                    showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
-                        state.repo.setDue(taskId, day, time)
+                    val now = Clock.System.now().toEpochMilliseconds()
+                    overlay.show {
+                        OrbitSheet(title = "设置截止时间", onDismiss = overlay::dismiss) {
+                            cn.wait.orbit.cmp.data.QuickDateOptions.options(now).forEach { option ->
+                                OrbitActionRow(
+                                    icon = OrbitIconName.calendar,
+                                    title = option.label,
+                                    subtitle = option.hint,
+                                    onClick = {
+                                        overlay.dismiss()
+                                        val (day, minutes) =
+                                            cn.wait.orbit.cmp.core.time.millisToDayAndMinutes(option.ms)
+                                        state.repo.setDue(taskId, day, minutes)
+                                    },
+                                    trailing = null,
+                                )
+                            }
+                            OrbitActionRow(
+                                icon = OrbitIconName.calendarDays,
+                                title = "选择日期和时间",
+                                onClick = {
+                                    overlay.dismiss()
+                                    showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
+                                        state.repo.setDue(taskId, day, time)
+                                    }
+                                },
+                                trailing = null,
+                            )
+                            if (task.dueDate != null) {
+                                OrbitActionRow(
+                                    icon = OrbitIconName.x,
+                                    title = "清除截止",
+                                    danger = true,
+                                    onClick = {
+                                        overlay.dismiss()
+                                        state.repo.setDue(taskId, null, null)
+                                    },
+                                    trailing = null,
+                                )
+                            }
+                        }
                     }
                 },
                 trailing = dueDateText(task.dueDate, task.dueTime) ?: "未设置",
@@ -553,13 +617,28 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 },
                 trailing = "${task.reminders.size}",
             )
+            OrbitActionRow(
+                icon = OrbitIconName.messageCircle,
+                title = "添加评论",
+                onClick = {
+                    overlay.dismiss()
+                    showTextInputSheet(overlay, "添加评论", "", "写点什么…", multiline = true) { value ->
+                        if (value.isNotBlank()) {
+                            state.repo.addComment(taskId, value)
+                            state.showToast("已添加评论")
+                        }
+                    }
+                },
+                trailing = null,
+            )
             OrbitDivider()
             OrbitActionRow(
                 icon = OrbitIconName.layers2,
                 title = "复制任务",
                 onClick = {
                     overlay.dismiss()
-                    state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
+                    val copyId = state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
+                    if (copyId != null) state.openTask(copyId)
                 },
                 trailing = null,
             )
@@ -568,7 +647,13 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 title = "删除",
                 danger = true,
                 onClick = {
-                    showConfirm(overlay, "删除任务", "任务将移入回收站，可在 30 天内恢复。", "删除", true) {
+                    val days = state.repo.settings.trashRetentionDays
+                    val message = if (days <= 0) {
+                        "任务将移入回收站，回收站永久保留，可随时恢复。"
+                    } else {
+                        "任务将移入回收站，可在 $days 天内恢复。"
+                    }
+                    showConfirm(overlay, "删除任务", message, "删除", true) {
                         overlay.dismiss()
                         state.deleteTaskWithUndo(taskId)
                     }
