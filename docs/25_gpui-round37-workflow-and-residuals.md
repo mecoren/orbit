@@ -59,12 +59,38 @@
 | S0 | `aaa0f2a1`（合并 `e091e467`） | 基线复验 + 第 37 轮计划/审计入库 | 见 §1 |
 | S1 | `077b69c9`（合并 `7785915d`） | 主路径工作流回归 `tests/workflow.rs`（3 例）+ CI 双平台步骤 + `parity-report` workflow 锚点（11→12 项） | `workflow` **3 passed ×2**；`parity-report` 12/12；fmt 0 |
 | S2 | `9ba8ca5a`（合并 `2f343a45`） | 周回顾桶 Rc 就地摘除 + 详情标签/提醒菜单惰性构建 + 保存筛选条件 Rc 缓存；新增纯逻辑用例 | `check`/`clippy`/`fmt` 0；`pure_logic` **139 passed**；`workflow` 3 passed |
-| S3 | 本批 | 回写 `docs/25` / `docs/22 §12` / `docs/README` / `AGENTS` / `CHANGELOG` / 账本；`parity-report` docs 校验纳入 25 | `parity-report` 12/12；文档链一致 |
-| S4 | 待施工 | 终验证据 | 待回填 |
+| S3 | `032595db`（合并 `13159c78`） | 回写 `docs/25` / `docs/22 §12` / `docs/README` / `AGENTS` / `CHANGELOG` / 账本；`parity-report` docs 校验纳入 25 | `parity-report` 12/12；文档链一致 |
+| S4 | 本批 | 全量终验：静态/测试×2/门禁/几何/debug+release 构建/NSIS 安装包；证据见 §5 | 全部 exit 0；`workflow` 3 ×2、`pure_logic` 139 ×2、几何 ×2（debug+release）、`INSTALLER_OK` |
 
 ## 5. 终验证据
 
-待 S4 回填。
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check --bins --examples` | 退出码 0（4.57s） |
+| `build_gpui.bat clippy --lib -- -D warnings` | 退出码 0（4.81s） |
+| `cargo fmt --check` | 退出码 0 |
+| `build_gpui.bat test --test pure_logic -- --test-threads=1` ×2 | **139 passed / 0 failed**（1.21s / 1.27s；较第 36 轮 +1 条） |
+| `build_gpui.bat test --test workflow` ×2 | **3 passed / 0 failed**（0.68s / 0.70s） |
+| `build_gpui.bat test --features ui-test --test ui_behavior` | **5 passed / 0 failed**（0.03s） |
+| `node apps/desktop-gpui/scripts/parity-report.mjs` | `PARITY_REPORT_OK（12/12）`（复跑两遍；新增 workflow 锚点） |
+| `node perf-metrics/gpui-parity.mjs` | `GPUI_PARITY_OK`（131 项；Tauri 独有 30 白名单 30 / GPUI 独有 13 白名单 13） |
+| `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 / 顶层路由 5 / 共享键 20） |
+| `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK（10 项 × GPUI/Rune）` |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组 |
+| `node perf-metrics/gpui-gate.mjs --gate` | `GPUI_GATE_OK（12 项）`；20k 600ms/120MB · 50k 312.5ms/119.2MB · 100k 180MB/0.4ms · p95 0.49ms · 隐藏 91.8MB/46ms |
+| `node perf-metrics/oss-parity.mjs --gate` | 清单 129 条 / 直接依赖 130 条，通过 |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| `pnpm typecheck` | 退出码 0 |
+| debug 构建 | `build_gpui.bat build` 退出码 0（1m23s） |
+| debug 几何门禁 ×2 | `node scripts/check-geometry.mjs target/debug/orbit-gpui.exe`：`1280×832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
+| release 构建 | `build_gpui.bat build --release --locked` 退出码 0（12m05s）；`target/release/orbit-gpui.exe` **62,351,360 B**，sha256 `d3acdec0aa58e713…` |
+| release 几何门禁 ×2 | `node scripts/check-geometry.mjs target/release/orbit-gpui.exe` 两次全等：`1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34` |
+| NSIS 安装包 | `scripts/build-installer.ps1` → `INSTALLER_OK`：`Orbit-GPUI_0.1.4_x64-setup.exe` **14,489,745 B**（13.8MiB，低于 15MiB 门禁）；`AUTHENTICODE_SKIP`（本机无证书） |
+| 发版守护测试边界 | 未重跑 `release-workflow/release-consistency` vitest：本机 `node_modules` 缺 vitest 包文件（`pnpm exec vitest` 报 not found）；本轮未改版本清单或 release workflow，`parity-report` 的 version/release/installer/updater/engine 锚点均通过 |
+
+> 宿主边界与未做项：真实签名 Release 跨版本升级、mac/Linux 真机、NVDA/VoiceOver/Orca、175% DPI 矩阵仍见 §6；
+> 主路径工作流走 GPUI `service.rs` + `load_snapshot` 真数据库链路，不引入 WebDriver；
+> 官方 gpui 0.3.0 无全局 RTL 布局方向接口，滚动条方向开关默认 false 仅保留纯函数几何验证。
 
 ## 6. 宿主边界（不宣称完成）
 
