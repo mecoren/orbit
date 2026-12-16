@@ -2,8 +2,10 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -27,6 +29,8 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.ThemeMode
 import kotlinx.serialization.json.Json
 import org.junit.Test
+import java.io.File
+import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -81,6 +85,15 @@ class SettingsSubpagesParityTest {
         waitForIdle()
     }
 
+    /** 离屏截图落 `docs/screenshots/`（gitignore，仅本机验收证据）。 */
+    private fun ComposeUiTest.capture(name: String) {
+        val dir = File(System.getProperty("orbit.screenshotDir") ?: "../docs/screenshots")
+        dir.mkdirs()
+        val image = onRoot().captureToImage().toAwtImage()
+        ImageIO.write(image, "png", File(dir, "$name.png"))
+        assertTrue(File(dir, "$name.png").length() > 10_000, "截图 $name 应非空")
+    }
+
     @Test
     fun appearanceUsesFourDropdownPreferenceRows() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
         val repo = OrbitRepository(SubpagesStorage())
@@ -129,6 +142,7 @@ class SettingsSubpagesParityTest {
         onNodeWithText("#EF4444").performClick()
         waitForIdle()
         assertEquals("#EF4444", repo.settings.accentHex)
+        capture("20-r23-appearance")
     }
 
     @Test
@@ -150,6 +164,7 @@ class SettingsSubpagesParityTest {
         waitForIdle()
         assertTrue(repo.labels.any { it.title == "测试标签甲" }, "新建标签应落库")
         onAllNodesWithText("测试标签甲")[0].assertExists()
+        capture("21-r23-label-manager")
         // 行内色点改色入口打开标签颜色抽屉
         onAllNodesWithContentDescription("更换颜色")[0].performClick()
         waitForIdle()
@@ -212,6 +227,7 @@ class SettingsSubpagesParityTest {
         onNodeWithText("立即更新").assertExists()
         onNodeWithText("按年份范围获取").assertExists()
         onAllNodesWithText("更新该年")[0].assertExists()
+        capture("22-r23-holiday-cache")
     }
 
     @Test
@@ -268,6 +284,7 @@ class SettingsSubpagesParityTest {
         onAllNodesWithText("变更（", substring = true)[0].assertExists()
         // 0.1.4 为桌面稳定性修复版本：首条徽标为「修复」
         onAllNodesWithText("修复")[0].assertExists()
+        capture("23-r23-changelog-detail")
         back()
         back()
 
@@ -321,6 +338,7 @@ class SettingsSubpagesParityTest {
         }
         waitForIdle()
         assertEquals(manualCount + 1200, repo.data.tasks.size)
+        capture("24-r23-test-data")
 
         onNodeWithText("清除示例").performClick()
         waitForIdle()
