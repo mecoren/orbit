@@ -199,11 +199,78 @@ pub fn nav_row_ex<S: 'static>(
     draw_indicator: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
+    let key: String = key.into();
     let name: String = name.into();
+    let fg = if active { p.ink } else { p.muted };
+    let glyph = icon(ic, ICON_MD).color(fg).group_scale(1.1);
+    nav_row_shell(p, key, glyph, name, count, active, draw_indicator).on_press(on_press)
+}
+
+/// [`nav_row_ex`] 的 State 版：接入 Argus 同款图标一次性 hover 动效
+/// （`icon_motion`；`pose` 由调用点传 `State::icon_pose(key)`，静止时回落
+/// `group_scale` 微缩放）。动效播完自动停、零常驻帧开销。
+#[allow(clippy::too_many_arguments)] // 原语：key/图标/文案/计数/选中/指示条/姿态/动作。
+pub fn nav_row_motion_ex(
+    p: &Palette,
+    key: impl Into<String>,
+    ic: &'static Icon,
+    name: impl Into<String>,
+    count: Option<i64>,
+    active: bool,
+    draw_indicator: bool,
+    pose: Option<crate::icon_motion::Pose>,
+    on_press: impl Fn(&mut crate::state::State) + 'static,
+) -> El {
+    let key: String = key.into();
+    let motion_key = key.clone();
+    let name: String = name.into();
+    let fg = if active { p.ink } else { p.muted };
+    let glyph = icon(ic, ICON_MD).color(fg);
+    let glyph = match pose {
+        Some(pose) => glyph.transform_matrix(pose.matrix()),
+        None => glyph.group_scale(1.1),
+    };
+    nav_row_shell(p, key, glyph, name, count, active, draw_indicator)
+        .on_hover_change(
+            move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
+                if hovered {
+                    s.start_icon_play(&motion_key, crate::icon_motion::Motion::of(&motion_key));
+                    tx.request_poll();
+                }
+            },
+        )
+        .on_press(on_press)
+}
+
+/// State 版侧导航行（默认行内绘制指示条）。
+#[allow(clippy::too_many_arguments)] // 原语：key/图标/文案/计数/选中/姿态/动作。
+pub fn nav_row_motion(
+    p: &Palette,
+    key: impl Into<String>,
+    ic: &'static Icon,
+    name: impl Into<String>,
+    count: Option<i64>,
+    active: bool,
+    pose: Option<crate::icon_motion::Pose>,
+    on_press: impl Fn(&mut crate::state::State) + 'static,
+) -> El {
+    nav_row_motion_ex(p, key, ic, name, count, active, true, pose, on_press)
+}
+
+/// 侧导航行的公共壳（不含 on_press / hover 事件，由调用点按 State 形态挂）。
+fn nav_row_shell(
+    p: &Palette,
+    key: String,
+    glyph: El,
+    name: String,
+    count: Option<i64>,
+    active: bool,
+    draw_indicator: bool,
+) -> El {
     let bg = if active { p.hover_strong } else { NONE };
     let fg = if active { p.ink } else { p.muted };
     let mut r = row()
-        .key(key.into())
+        .key(key)
         .role("button")
         .label(name.clone())
         .focusable(true)
@@ -217,8 +284,7 @@ pub fn nav_row_ex<S: 'static>(
         .fill(bg)
         .hover_fill(if active { p.hover_strong } else { p.hover })
         .press_fill(p.press)
-        .hover_group()
-        .on_press(on_press);
+        .hover_group();
     if active && draw_indicator {
         // Argus 选中指示条（3×16 r2）；跨行滑移由 `sidebar_views_indicator` 统一绘制。
         r = r.child(
@@ -228,7 +294,7 @@ pub fn nav_row_ex<S: 'static>(
                 .fill(p.accent),
         );
     }
-    r = r.child(icon(ic, ICON_MD).color(fg).group_scale(1.1)).child(
+    r = r.child(glyph).child(
         text(name)
             .font(crate::theme::style(crate::theme::TEXT_UI))
             .color(fg)

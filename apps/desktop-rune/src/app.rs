@@ -1801,15 +1801,18 @@ fn sidebar(s: &State, p: &Palette) -> El {
     for q in QuickView::ALL {
         let active = quick_active.is_some_and(|index| QuickView::ALL[index] == q);
         let count = counts(q);
+        let key = format!("quick-{}", q.key());
+        let pose = s.icon_pose(&key);
         views = views.child(observe_sidebar_active(
-            widgets::nav_row_ex(
+            widgets::nav_row_motion_ex(
                 p,
-                format!("quick-{}", q.key()),
+                key,
                 quick_icon(q),
                 q.label(),
                 (count > 0).then_some(count),
                 active,
                 false,
+                pose,
                 move |s: &mut State| s.set_quick(q),
             ),
             active,
@@ -1821,8 +1824,9 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|snap| snap.review_due.len())
         .unwrap_or(0);
+    let review_pose = s.icon_pose("nav-review");
     views = views.child(observe_sidebar_active(
-        widgets::nav_row_ex(
+        widgets::nav_row_motion_ex(
             p,
             "nav-review",
             &icons::CLOCK,
@@ -1830,6 +1834,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
             (review_due > 0).then_some(review_due as i64),
             review_active,
             false,
+            review_pose,
             |s: &mut State| s.show_review(),
         ),
         review_active,
@@ -1990,40 +1995,44 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .gap(2.0)
                 .fill(p.background)
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                .child(widgets::nav_row(
+                .child(widgets::nav_row_motion(
                     p,
                     "footer-stats",
                     &icons::BAR_CHART_3,
                     "统计",
                     None,
                     s.page == Page::Stats,
+                    s.icon_pose("footer-stats"),
                     |s: &mut State| s.page = Page::Stats,
                 ))
-                .child(widgets::nav_row(
+                .child(widgets::nav_row_motion(
                     p,
                     "footer-trash",
                     &icons::TRASH_2,
                     "回收站",
                     None,
                     s.page == Page::Trash,
+                    s.icon_pose("footer-trash"),
                     |s: &mut State| s.open_trash(),
                 ))
-                .child(widgets::nav_row(
+                .child(widgets::nav_row_motion(
                     p,
                     "footer-settings",
                     &icons::SETTINGS,
                     "设置",
                     None,
                     s.page == Page::Settings,
+                    s.icon_pose("footer-settings"),
                     |s: &mut State| s.page = Page::Settings,
                 ))
-                .child(widgets::nav_row(
+                .child(widgets::nav_row_motion(
                     p,
                     "footer-about",
                     &icons::INFO,
                     "关于",
                     None,
                     s.page == Page::About,
+                    s.icon_pose("footer-about"),
                     |s: &mut State| s.page = Page::About,
                 )),
         );

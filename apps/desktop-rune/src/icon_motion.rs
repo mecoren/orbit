@@ -107,15 +107,18 @@ impl Motion {
     pub fn of(key: &str) -> Motion {
         match key {
             // 齿轮/十字准星/刷新这类「有对称角」的图标转回自身。
-            "settings" => Motion::Spin(-60.0),
+            "settings" | "footer-settings" => Motion::Spin(-60.0),
             "refresh" => Motion::Spin(-360.0),
-            "theme" => Motion::Swing(180.0),
+            "theme" | "set-appearance" => Motion::Swing(180.0),
             "pin" | "window-pin" => Motion::Swing(-18.0),
             "sidebar-toggle" => Motion::Nudge(-2.0, 0.0),
-            "sync" => Motion::Swing(12.0),
+            "sync" | "nav-review" | "set-sync" => Motion::Swing(12.0),
+            "footer-stats" | "set-data" => Motion::Swing(-40.0),
             "previous" | "next" | "chevron-left" | "chevron-right" => Motion::Nudge(2.0, 0.0),
             // Argus 其余会动的控件名（回收站摆动、上下箭头跟随、下载/眼睛轻浮）。
-            "trash" | "delete" => Motion::Swing(-14.0),
+            "trash" | "delete" | "footer-trash" => Motion::Swing(-14.0),
+            "set-notify" => Motion::Swing(18.0),
+            "set-keys" => Motion::Nudge(0.0, 1.0),
             "chevron-up" => Motion::Nudge(0.0, -2.0),
             "chevron-down" => Motion::Nudge(0.0, 2.0),
             "update" | "download" => Motion::Nudge(0.0, 2.0),
@@ -304,6 +307,11 @@ mod tests {
         assert_eq!(Motion::of("theme"), Motion::Swing(180.0));
         assert_eq!(Motion::of("window-pin"), Motion::Swing(-18.0));
         assert_eq!(Motion::of("previous"), Motion::Nudge(2.0, 0.0));
+        // 侧栏/页脚/设置分区轨控件名与主工具栏同表（Argus 全控件图标动效）。
+        assert_eq!(Motion::of("footer-settings"), Motion::Spin(-60.0));
+        assert_eq!(Motion::of("footer-trash"), Motion::Swing(-14.0));
+        assert_eq!(Motion::of("set-appearance"), Motion::Swing(180.0));
+        assert_eq!(Motion::of("set-keys"), Motion::Nudge(0.0, 1.0));
         assert_eq!(Motion::of("no-such-icon"), Motion::Pop);
         let coming = Motion::Enter.pose(0.0);
         assert!(coming.scale.0 < 0.7 && coming.alpha < 0.1);

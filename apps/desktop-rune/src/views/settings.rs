@@ -74,6 +74,11 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
 fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
     let item = |key: &'static str, name: &'static str, ic: &'static rune::Icon, idx: u8| {
         let on = active == idx;
+        let glyph = icon(ic, ICON_MD).color(if on { p.ink } else { p.muted });
+        let glyph = match s.icon_pose(key) {
+            Some(pose) => glyph.transform_matrix(pose.matrix()),
+            None => glyph.group_scale(1.1),
+        };
         row()
             .key(key)
             .role("button")
@@ -91,6 +96,14 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .fill(if on { p.layer_strong } else { NONE })
             .border(1.0, if on { p.stroke } else { NONE })
             .hover_fill(if on { p.layer_strong } else { p.hover })
+            .hover_group()
+            // Argus `section_rail`：只有非当前分区触发图标一次性动效。
+            .on_hover_change(move |s: &mut State, hovered: bool, tx: &mut rune::Tx| {
+                if hovered && !on {
+                    s.start_icon_play(key, crate::icon_motion::Motion::of(key));
+                    tx.request_poll();
+                }
+            })
             .on_press(move |s: &mut State| s.open_settings(idx))
             .child(if on {
                 el().absolute(0.0, 8.0)
@@ -101,7 +114,7 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             } else {
                 el()
             })
-            .child(icon(ic, ICON_MD).color(if on { p.ink } else { p.muted }))
+            .child(glyph)
             .child(
                 text(name)
                     .font(theme::style(theme::TEXT_UI))
@@ -109,7 +122,6 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
                     .grow(1.0),
             )
     };
-    let _ = s;
     // 搜索框：有内容才挂清空钮（空态不显示 ×，与 Argus 搜索框一致）。
     let mut search_input = TextInput::new(&s.settings_query)
         .placeholder("搜索设置")
