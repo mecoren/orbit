@@ -2636,3 +2636,36 @@ Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --li
 | `cargo test --lib --offline --config .cargo/local.toml` | **153 passed / 0 failed**（新增 remove/restore 等价性用例；3.68s） |
 | 定向复跑 | `remove_and_restore_patch_match_full_snapshot` **1 passed**（0.66s） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 三十九、R28 批量删除/撤销恢复局部 patch（2026-12-16）
+
+触发：R27 §38.2 登记的「批量删除、批量撤销仍整量快照」；本轮把 `batch_delete` 与
+`BatchUndo::Delete` 接入局部 patch，单任务路径复用 R26/R27 投影口径。
+
+Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --lib` 153；
+`RUNE_PARITY_OK`；批量摘行/批量 upsert 与整量 `load_snapshot` 等价；独立 commit。
+
+### 39.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 批量恢复消息 | `src/service.rs::Msg::TasksCreated(Vec<DetailData>)`、`src/state.rs::State::spawn_tasks_restore` | 写成功后逐个 `load_detail`，全部成功才发批量 upsert；任一详情失败 `Msg::Error` |
+| 批量 upsert | `src/state.rs::State::apply_details_upsert` | 先校验所有详情 `task.id == task_id` 且未删除，再逐个 `upsert_from_detail`，代际只推进一次 |
+| 批量删除 | `src/state.rs::batch_delete` | 改走 `spawn_task_remove(ids, …)`，写后统一摘行清投影 |
+| 批量撤销 | `src/state.rs::undo_field` 的 `BatchUndo::Delete` | 改走 `spawn_tasks_restore(ids, …)`，写后批量 upsert |
+| 测试 | `src/service.rs::remove_and_restore_patch_match_full_snapshot` | 扩展两条任务批量摘行/批量恢复，与整量快照计数/任务行/标签投影一致 |
+
+### 39.2 登记未做（不静默）
+
+- 彻底删除（purge）、项目增删改归档、应用排程、周回顾顺延/唤醒、快速添加仍整量快照。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows 实机验证仍按既有登记。
+
+### 39.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（10.48s 增量；仅 vendored 既有警告） |
+| `cargo test --lib --offline --config .cargo/local.toml` | **153 passed / 0 failed**（批量断言并入 remove/restore 用例；5.74s） |
+| 定向复跑 | `remove_and_restore_patch_match_full_snapshot` **1 passed**（0.61s） |
+| 门禁 | `RUNE_PARITY_OK` |

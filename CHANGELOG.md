@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R28：批量删除/撤销恢复局部 patch（2026-12-16）
+
+- **批量删除**：`batch_delete` 改走 `spawn_task_remove`，写后统一摘行清投影，不再整量 `load_snapshot`。
+- **批量撤销恢复**：`BatchUndo::Delete` 改走 `spawn_tasks_restore` + `apply_details_upsert`，写后逐个装载详情并校验后批量 upsert。
+- **验证**：remove/restore 用例扩展两条任务批量路径（153 passed）；`RUNE_PARITY_OK`；fmt/clippy 0。
+
 ### Rune R27：删除/恢复局部快照 patch（2026-12-16）
 
 - **删除摘行**：新增 `Snapshot::remove_tasks` / `spawn_task_remove` / `Msg::TasksRemoved`；单条删除与分诊删除写成功后只摘行并清理该任务投影，不再 `load_snapshot`。
