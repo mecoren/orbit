@@ -25,6 +25,25 @@
 
 ## [Unreleased]
 
+### GPUI 第 38 轮：交互与数据一致性缺陷审计修复（2026-12-17）
+
+- **命令面板**：打开聚焦真实输入框（原聚焦面板根导致按键进不了 InputState）；打开期间注册 App 级按键拦截器接管 ↑↓/Enter/Esc，关闭/执行/打开任务时释放订阅。
+- **弹层与焦点**：CSV 导入/同步恢复卡片补按下与点击 `stop_propagation`（点正文不再被遮罩关窗）；分诊/项目回顾打开即聚焦并加 `focus_trap`/Esc，根层 Esc 链覆盖分诊/回顾/设置浮层（`SettingsPage::dismiss_overlay`，忙碌态不关）；规划今天卡片可纵向滚动。
+- **快速添加**：创建成功后标签挂载/提醒创建改为容错且必清空输入（防失败重试重复建任务）；尾部补显式「添加」主钮、焦点 Esc 重置、提醒菜单前置相对截止档、NLP 标签逐项独立 chip 与关闭键。
+- **提醒**：贪睡锚点改 `max(remind_at, now) + minutes`（新增 `logic::snooze_remind_at` 纯函数与边界用例），站内/系统通知两条路径统一；删除旧行失败不阻断新建。
+- **列表与性能**：Logbook 日头虚拟行高对齐 34（`LOGBOOK_DAY_HEIGHT`）；矩阵四象限总高入缓存；日历右栏任务行高 44 与 `CalendarTaskRow` 一致、总高入缓存、选中日无行不再每帧全扫；列表行时长徽标走 `format_minutes_short`（90m→1h30m）、Space 与 Enter 同为打开详情。
+- **状态与筛选**：多选集合随可见任务变化裁剪，新增 `selection_anchor` 使 Shift 点击替换为锚点区间；工具栏状态/优先级/标签筛选仅快捷视图生效；详情栏开合进度分母改视口钳制目标宽度（窄窗不再永久半透明/偏移）。
+- **行为口径**：容量偏紧阈值 85%→80%（补 159/200、160/200 边界断言）；逾期一键顺延逐条容错并只对成功条目挂撤销、失败提示「N 条中 M 条失败」；新建抽屉持续提醒支持 1/5/10/15/30/60 分钟间隔档。
+- **验证**：check/clippy/fmt 0；`pure_logic` **141 passed**（新增贪睡锚点/容量边界/星期工具）、`workflow` 3、`ui_behavior` 5；parity/gpui-parity/ui-entry/cross-shell/audit-unbounded/gpui-gate/oss-parity/bump:check 全绿；日历五档与列表/新建/详情/日志截图目检无回归（详见 `docs/28`）。
+
+### GPUI 第 38 轮：日历五档 1:1 对齐与交互性能收口（2026-12-17）
+
+- **工具栏与口径**：日历外层工具栏对齐 Tauri（48 高标题 + 开始/截止二档 32 高分段 + 月/周/时间/年/议程五档图标切换 + 时间轴内嵌日/三日/周/两周跨度 + 议程/时间的今天与节假日按钮）；`CalendarDateField` 补开始/截止短标签与开始日期/截止日期全称；`calendar_go_today(keep_mode)` 按 Tauri 语义保留周/时间档。
+- **月/周视图**：卡头改「大号月份或周范围标题 + 相对日副标 + 上下翻页 + 回到今天（LocateFixed）+ 更新节假日（RefreshCw）」四图标动作（带 tooltip）；月历 6 行等分填满高度、休/班/工作日/今天/周末与选中描边对齐 Tauri；日格内改优先级色圆点行（≤4 枚 + N）；周头窄宽标题截断不挤掉动作钮。
+- **右栏与任务行**：月/周/年分栏改 50:50（间距 12）；头部标题/`N 条` 胶囊/「点击日期定位」对齐；日头实现选中左主色竖条 + 日期/星期/相对日/今天描边徽标/N 条；议程日头带休/班语义徽标与分隔线；空态按档位给「本月/本周/本年没有带{截止日期|开始日期}的任务」+ 引导；任务行抽 `calendar_task_row` 对齐 `CalendarTaskRow`（44 高、优先级竖条、标签 ≤2 +N、项目分隔点、提醒/描述/逾期 tooltip、行尾 HH:mm 或逾期红标）。
+- **年/议程/时间轴**：年视图重写为 `YearOverviewPanel`（大年份点击回月 + 干支生肖 + 春节/初一图例 + 上下年钳制 1901–2100；12 迷你月 3×4 等分、今天 85% 高度主色方块、周末蓝字、农历初一月标志）；议程首挂/换月自动定位今天或最近未来日并带休班徽标；时间轴跨度栏收口到工具栏，删卡内重复行。
+- **上游与验证**：稀疏索引核对 `gpui-kit 1.0.0` / `gpui 0.3.0` 为当日最新可达版本，本仓精确锁版与 `docs/20` 一致；`pure_logic` **141 passed ×2**（新增 `weekday_cn` 单测）、`workflow` 3 ×2、`ui_behavior` 5 ×2；check/clippy/fmt 0；`PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`GPUI_GATE_OK（12 项）`、`audit-unbounded` 0、`oss-parity` 通过、`VERSION_SYNC_OK: 0.1.4`；release exe 62,584,320 B，几何 ×2、20k 探针 3 轮启动中位 669ms（热缓存 578ms）/首帧中位 684ms（热缓存 587ms）/WS 118.6–119.5MB/稳态空闲 CPU 中位 0.078s(5s)，五档日历截图目检修复周头裁切（详见 `docs/27`）。
+
 ### Rune 第 38 轮：写路径局部快照收口与设置折叠动效（2026-12-16）
 
 - **重复任务完成/批量/撤销局部 patch（R35）**：新增 `Snapshot::patch_and_upsert_details` / `patch_and_remove_details`、`Msg::TaskCompleted` / `BatchCompleted`（携带完成/下一期详情包）/ `CompletionUndone` 与 `spawn_task_complete` / `spawn_batch_complete` / `spawn_completion_undo` / `spawn_tasks_create`；列表勾选、详情状态循环、看板跨列完成、批量完成、完成态新建重复任务、字段撤销全部局部收敛，删除 `spawn_write` 整量通道。

@@ -39,6 +39,8 @@ pub const ROW_COMPACT: f32 = 30.;
 pub const SETTINGS_ROW_HEIGHT: f32 = 68.;
 /// 分组标题行高。
 pub const GROUP_HEADER_HEIGHT: f32 = 30.;
+/// Logbook 完成日头高度：虚拟列表行高与渲染高度必须同值（曾 30 vs 34 漂移）。
+pub const LOGBOOK_DAY_HEIGHT: f32 = 34.;
 /// 快速添加行高。
 pub const QUICK_ADD_HEIGHT: f32 = 40.;
 /// 单元格水平内边距。

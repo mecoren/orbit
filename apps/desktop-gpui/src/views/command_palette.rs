@@ -14,8 +14,8 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle, SharedString,
-    Subscription, Window, div, px,
+    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle,
+    SharedString, Subscription, Window, div, px,
 };
 
 use crate::theme::{Palette, RADIUS_CARD};
@@ -292,6 +292,9 @@ pub struct CommandPalette {
     /// 结果区滚动句柄：↑↓ 移动高亮时必须把高亮行滚入可视区
     /// （Argus 列表惯例 `scroll_to_item`；否则超出可视区后高亮"消失"）。
     scroll: ScrollHandle,
+    /// 打开期间的 App 级按键拦截器（Input 自带 ↑↓/Enter/Esc 键绑定，
+    /// 焦点在输入框时根节点 on_key_down 收不到这些键，与 SearchOverlay 同口径）。
+    interceptor: Option<Subscription>,
 }
 
 impl CommandPalette {
@@ -305,6 +308,7 @@ impl CommandPalette {
             recent_tasks: Vec::new(),
             cursor: 0,
             scroll: ScrollHandle::new(),
+            interceptor: None,
         }
     }
 
@@ -320,17 +324,40 @@ impl CommandPalette {
         self.cursor = 0;
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
-        // 面板本身持有焦点句柄：键盘上下/回车/Esc 由面板根节点处理，
-        // 输入框在面板内，输入字母仍走 Input。
-        let handle = self.focus.clone();
+        // 焦点必须落在真实输入框上（否则键入字符到不了 InputState）；
+        // ↑↓/Enter/Esc 由 App 级拦截器先于 Input 键绑定处理（与 SearchOverlay 同口径），
+        // 卡片根节点仍保留 on_key_down 兜底。
+        let handle = self.input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
+        self.install_interceptor(cx);
         cx.notify();
+    }
+
+    /// 打开期间注册按键拦截器：焦点在输入框时也由面板接管导航键。
+    fn install_interceptor(&mut self, cx: &mut Context<Self>) {
+        if self.interceptor.is_some() {
+            return;
+        }
+        let this = cx.weak_entity();
+        self.interceptor = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+            let key = event.keystroke.key.as_str();
+            if !matches!(key, "escape" | "up" | "down" | "enter") {
+                return;
+            }
+            let handled = this
+                .update(&mut *cx, |this, cx| this.handle_key(key, cx))
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        }));
     }
 
     /// 关闭面板。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            self.interceptor = None;
             // P-P2-25：最近任务由宿主每次打开注入，关闭即释放。
             self.recent_tasks.clear();
             self.cursor = 0;
@@ -360,6 +387,7 @@ impl CommandPalette {
         self.recent.insert(0, command.id());
         self.recent.truncate(5);
         self.open = false;
+        self.interceptor = None;
         cx.emit(CommandEvent::Execute(command));
         cx.notify();
     }
@@ -367,6 +395,7 @@ impl CommandPalette {
     /// 打开最近任务（宿主负责打开详情；面板先关闭）。
     fn execute_task(&mut self, task_id: i64, cx: &mut Context<Self>) {
         self.open = false;
+        self.interceptor = None;
         cx.emit(CommandEvent::OpenTask(task_id));
         cx.notify();
     }

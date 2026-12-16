@@ -49,7 +49,10 @@ impl OrbitApp {
         );
         if details_target > 0. || details_width > 0.5 {
             // R2：开合进度驱动 24px 滑入/淡入；关闭期间保留绘制直到宽度归零。
-            let progress = if self.details_width > 0. {
+            // 分母取当前生效目标（视口钳制后的值），否则窄窗下拖宽过会永久半透明/错位。
+            let progress = if details_target > 0. {
+                (details_width / details_target).clamp(0., 1.)
+            } else if self.details_width > 0. {
                 (details_width / self.details_width).clamp(0., 1.)
             } else {
                 0.
@@ -420,7 +423,14 @@ impl OrbitApp {
                 ),
             )
             .child(self.quick_add_tools(&p, cx))
-            .child(widgets::kbd(&p, "Enter"))
+            .child(
+                widgets::button(&p, "qa-submit", "添加", ButtonKind::Primary)
+                    .h(px(24.))
+                    .px(px(8.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.submit_quick_add(window, cx)
+                    })),
+            )
     }
     /// 日历页顶部快捷添加栏（输入条 + 解析 chips；Tauri 日历页同入口）。
     pub(super) fn calendar_quick_add(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -516,23 +526,49 @@ impl OrbitApp {
             ));
         }
 
-        // 提醒（Tauri quick-add `kind="datetime"`：1h / 今晚 22:00 / 明天 09:00 / 下周一 09:00）
+        // 提醒（Tauri quick-add `kind="datetime"`：已选截止时先列相对截止档，
+        // 其后 1h / 今晚 22:00 / 明天 09:00 / 下周一 09:00）
         {
-            let mut items: Vec<OrbitMenuItem> = logic::quick_datetime_options(now)
+            let relative = logic::reminder_presets(self.qa_due, None, None);
+            let mut items: Vec<OrbitMenuItem> = relative
                 .into_iter()
-                .map(|option| {
+                .map(|(label, hint, value)| {
                     let entity = entity.clone();
-                    let value = option.value;
-                    OrbitMenuItem::new(option.label).hint(option.hint).on_click(
-                        move |_window, cx| {
+                    let mut item = OrbitMenuItem::new(label)
+                        .checked(self.qa_reminder == Some(value))
+                        .on_click(move |_window, cx| {
                             let _ = entity.update(cx, |this, cx| {
                                 this.qa_reminder = Some(value);
                                 cx.notify();
                             });
-                        },
-                    )
+                        });
+                    if let Some(hint) = hint {
+                        item = item.hint(hint);
+                    }
+                    item
                 })
                 .collect();
+            if !items.is_empty() {
+                items.push(OrbitMenuItem::separator());
+            }
+            items.extend(
+                logic::quick_datetime_options(now)
+                    .into_iter()
+                    .map(|option| {
+                        let entity = entity.clone();
+                        let value = option.value;
+                        let checked = self.qa_reminder == Some(value);
+                        OrbitMenuItem::new(option.label)
+                            .hint(option.hint)
+                            .checked(checked)
+                            .on_click(move |_window, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.qa_reminder = Some(value);
+                                    cx.notify();
+                                });
+                            })
+                    }),
+            );
             {
                 let entity = entity.clone();
                 items.push(OrbitMenuItem::new("不提醒").on_click(move |_window, cx| {

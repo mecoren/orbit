@@ -2124,6 +2124,25 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// 关闭设置页瞬态弹层（同步恢复 / CSV 导入预览）；返回是否消费本次 Esc。
+    ///
+    /// 根层 Esc 兜底调用；忙碌态（导入/恢复在途）不关闭，避免中断写入。
+    pub fn dismiss_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.recovery_open {
+            if !self.recovery_busy {
+                self.close_recovery(cx);
+            }
+            return true;
+        }
+        if self.csv_import_file.is_some() {
+            if self.csv_job.as_ref().is_none_or(|job| job.finished) {
+                self.cancel_csv_import(cx);
+            }
+            return true;
+        }
+        false
+    }
+
     /// 关闭 CSV 导入预览。
     fn cancel_csv_import(&mut self, cx: &mut Context<Self>) {
         self.csv_import_file = None;
@@ -10227,7 +10246,9 @@ impl SettingsPage {
             .bg(p.flyout)
             .track_scroll(&self.csv_import_scroll)
             .overflow_y_scroll()
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            // 卡片内按下/点击不再冒泡到遮罩（空 listener 不会吞事件，点正文会误关弹层）。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_XL))
@@ -10450,7 +10471,9 @@ impl SettingsPage {
             .bg(p.flyout)
             .track_scroll(&self.recovery_scroll)
             .overflow_y_scroll()
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            // 同上：恢复弹层卡片按下/点击不得冒泡到遮罩关闭。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_XL))

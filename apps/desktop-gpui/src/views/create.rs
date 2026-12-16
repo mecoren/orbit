@@ -131,6 +131,19 @@ fn relative_reminder_options(due: Option<i64>) -> Vec<(String, i64)> {
     options
 }
 
+/// 持续提醒间隔档位（分钟；与详情/设置同序）。
+const REMINDER_INTERVAL_CHOICES: [i64; 6] = [1, 5, 10, 15, 30, 60];
+
+/// 持续提醒间隔文案（每 N 分钟 / 每 N 小时）。
+fn format_reminder_interval(minutes: i64) -> String {
+    let minutes = minutes.max(1);
+    if minutes % 60 == 0 {
+        format!("每 {} 小时", minutes / 60)
+    } else {
+        format!("每 {} 分钟", minutes)
+    }
+}
+
 /// 预计时长输入解析：正整数分钟才有效（React `parseDurationMinutes` 简化口径）。
 fn parse_duration_minutes(value: &str) -> Option<i64> {
     let value = value.trim();
@@ -182,8 +195,10 @@ pub struct CreateDrawer {
     subtask_input: Entity<InputState>,
     /// 草稿提醒（绝对毫秒；None = 不提醒）。
     reminder_at: Option<i64>,
-    /// 草稿提醒是否开启「持续提醒」（到期未完成按默认间隔再提醒）。
+    /// 草稿提醒是否开启「持续提醒」（到期未完成按间隔再提醒）。
     reminder_constant: bool,
+    /// 持续提醒间隔（分钟；开启持续提醒时生效）。
+    reminder_interval_min: i64,
     /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
     date_picker: Entity<DatePicker>,
     picker_due: bool,
@@ -251,6 +266,7 @@ impl CreateDrawer {
             subtask_input,
             reminder_at: None,
             reminder_constant: false,
+            reminder_interval_min: 5,
             date_picker: date_picker.clone(),
             picker_due: true,
             project_id: None,
@@ -380,6 +396,7 @@ impl CreateDrawer {
         self.subtasks.clear();
         self.reminder_at = None;
         self.reminder_constant = false;
+        self.reminder_interval_min = 5;
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -561,7 +578,7 @@ impl CreateDrawer {
         let subtasks = self.subtasks.clone();
         let reminder_at = self.reminder_at;
         let reminder_constant = self.reminder_constant;
-        let constant_interval_ms = crate::settings::load().constant_interval_ms;
+        let constant_interval_ms = self.reminder_interval_min.max(1) * 60_000;
         let handle = self.handle.clone();
         let app = self.app.clone();
         self.submitting = true;
@@ -1599,7 +1616,8 @@ impl CreateDrawer {
             ));
             menu
         };
-        Self::info_cell(
+        let mut column = div().flex().flex_col().gap(px(SPACE_SM));
+        column = column.child(Self::info_cell(
             p,
             "icons/bell.svg",
             "提醒",
@@ -1613,7 +1631,43 @@ impl CreateDrawer {
                 menu,
                 cx,
             ),
-        )
+        ));
+        if self.reminder_constant {
+            let current_min = self.reminder_interval_min;
+            let interval_text = format_reminder_interval(current_min);
+            let interval_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
+                for choice in REMINDER_INTERVAL_CHOICES {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        OrbitMenuItem::new(format_reminder_interval(choice))
+                            .checked(current_min == choice)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.reminder_interval_min = choice;
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            };
+            column = column.child(Self::info_cell(
+                p,
+                "icons/clock.svg",
+                "提醒间隔",
+                Self::value_button(
+                    p,
+                    "create-reminder-interval",
+                    Some("icons/clock.svg"),
+                    p.muted,
+                    interval_text,
+                    p.ink,
+                    interval_menu,
+                    cx,
+                ),
+            ));
+        }
+        column.into_any_element()
     }
 
     fn render_confirm(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {

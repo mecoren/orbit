@@ -161,6 +161,21 @@ fn date_utils_day_key_is_stable() {
 }
 
 #[test]
+fn date_utils_weekday_cn_matches_local_day() {
+    use chrono::TimeZone as _;
+    // 2026-12-17 为星期四；周日为每周最后一位（日历右栏日头/议程日头共用）。
+    let dt = chrono::Local
+        .with_ymd_and_hms(2026, 12, 17, 12, 0, 0)
+        .single()
+        .unwrap();
+    assert_eq!(date_utils::weekday_cn(dt.timestamp_millis()), "星期四");
+    assert_eq!(
+        date_utils::weekday_cn(dt.timestamp_millis() + 3 * 86_400_000),
+        "星期日"
+    );
+}
+
+#[test]
 fn priority_labels_match_react_constants() {
     assert_eq!(
         state::PRIORITY_LABELS,
@@ -1633,6 +1648,8 @@ fn capacity_hint_matches_tauri_wording() {
     assert_eq!(format_minutes_short(-3), "0m");
     assert_eq!(capacity_status(100, None).0, CapacityLevel::Unknown);
     assert_eq!(capacity_status(100, Some(200)).0, CapacityLevel::Ok);
+    assert_eq!(capacity_status(159, Some(200)).0, CapacityLevel::Ok);
+    assert_eq!(capacity_status(160, Some(200)).0, CapacityLevel::Tight);
     assert_eq!(capacity_status(180, Some(200)).0, CapacityLevel::Tight);
     assert_eq!(capacity_status(200, Some(200)), (CapacityLevel::Over, 0));
     assert_eq!(capacity_status(230, Some(200)), (CapacityLevel::Over, 30));
@@ -3054,4 +3071,14 @@ fn settings_located_tint_fades_out_over_1_8_seconds() {
     assert!(located_tint(0.3) > located_tint(0.9));
     assert_eq!(located_tint(1.8), 0.);
     assert_eq!(located_tint(2.5), 0.);
+}
+
+#[test]
+fn snooze_anchors_at_max_of_original_and_now() {
+    // 原提醒未过期：锚定原时刻（连续推迟不雪球）。
+    assert_eq!(logic::snooze_remind_at(1_000, 10, 500), 601_000);
+    // 原提醒已过期：锚定 now，避免新时间仍在过去立即再响。
+    assert_eq!(logic::snooze_remind_at(1_000, 10, 2_000), 602_000);
+    // 恰好到点：仍按原时刻 = now。
+    assert_eq!(logic::snooze_remind_at(10_000, 30, 10_000), 1_810_000);
 }

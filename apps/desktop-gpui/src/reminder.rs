@@ -239,14 +239,15 @@ fn notify_system(
                 else {
                     return;
                 };
-                let next_at = row.remind_at + minutes * 60_000;
+                let next_at = crate::logic::snooze_remind_at(
+                    row.remind_at,
+                    minutes,
+                    crate::date_utils::now_ms(),
+                );
                 let snoozed = handle.block_on(async {
-                    if orbit_core::api::business_api::delete_todo_reminder(&pool, row.id)
-                        .await
-                        .is_err()
-                    {
-                        return false;
-                    }
+                    // 旧行可能已被续排引擎/完成清理删除：删除失败不阻断推迟新建（Tauri 同口径）。
+                    let _ =
+                        orbit_core::api::business_api::delete_todo_reminder(&pool, row.id).await;
                     orbit_core::api::business_api::create_todo_reminder(
                         &pool,
                         &orbit_core::models::business::TodoReminderCreateInput {

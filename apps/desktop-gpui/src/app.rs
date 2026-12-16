@@ -278,7 +278,7 @@ impl CalendarSubMode {
         match self {
             CalendarSubMode::Month => "月",
             CalendarSubMode::Week => "周",
-            CalendarSubMode::Timeline => "时间轴",
+            CalendarSubMode::Timeline => "时间",
             CalendarSubMode::Year => "年",
             CalendarSubMode::Agenda => "议程",
         }
@@ -302,10 +302,19 @@ impl CalendarDateField {
         }
     }
 
-    fn label(self) -> &'static str {
+    /// 工具栏二档短标签（Tauri `CalendarDateFieldToggle`：开始 / 截止）。
+    fn short_label(self) -> &'static str {
         match self {
-            CalendarDateField::Due => "按截止",
-            CalendarDateField::Start => "按开始",
+            CalendarDateField::Due => "截止",
+            CalendarDateField::Start => "开始",
+        }
+    }
+
+    /// 空态/提示用全称（Tauri `calendarDateFieldLabel`：截止日期 / 开始日期）。
+    fn full_label(self) -> &'static str {
+        match self {
+            CalendarDateField::Due => "截止日期",
+            CalendarDateField::Start => "开始日期",
         }
     }
 
@@ -389,6 +398,8 @@ struct MatrixCache {
     /// 四象限下标（Rc：render 每帧只克隆指针，不复制下标数组）。
     quadrants: [std::rc::Rc<Vec<usize>>; 4],
     sizes: [std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>; 4],
+    /// 四象限内容总高（建缓存时一次算好，render 每帧不再遍历累加）。
+    heights: [f32; 4],
 }
 
 /// 日历按日索引缓存（P2）：键 = 视图任务 Rc + 日期口径；月/周/年/议程共用。
@@ -409,6 +420,8 @@ struct CalendarPanelCache {
     sizes: std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>,
     total: usize,
     title: String,
+    /// 右栏内容总高（建缓存时一次算好，render 每帧不再累加）。
+    content_height: f32,
 }
 
 /// 日历右栏行模型：月份小节 / 日分组头 / 任务行（存任务下标，不克隆任务）。
@@ -859,14 +872,18 @@ pub struct OrbitApp {
     about_scroll: ScrollHandle,
     /// 日历月视图滚动句柄。
     calendar_month_scroll: ScrollHandle,
-    /// 日历年视图滚动句柄。
-    calendar_year_scroll: ScrollHandle,
+    /// 日历周视图滚动句柄（承载滚轮翻周 + 低窗口兜底滚动）。
+    calendar_week_scroll: ScrollHandle,
     /// 收起态侧栏图标轨道滚动句柄。
     rail_scroll: ScrollHandle,
     /// 四象限各格虚拟列表滚动句柄。
     matrix_scrolls: [VirtualListScrollHandle; 4],
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
+    /// 多选区间锚点（最近一次非 Shift 勾选/点击的行；Tauri anchorId 同口径）。
+    selection_anchor: Option<i64>,
+    /// 上次多选裁剪对应的可见任务集合（Rc 身份比较，避免每帧重建 id 集）。
+    selection_pruned_for: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
     /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
     undo_delete: Option<UndoEntry>,
     /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
@@ -885,6 +902,8 @@ pub struct OrbitApp {
     calendar_wheel_task: Option<Task<()>>,
     /// 尾随步数的目标视图。
     calendar_wheel_target: CalendarWheelTarget,
+    /// 议程档自动定位已处理月份（Tauri `VirtualGroupedList scrollToToday` 一次性语义）。
+    agenda_scrolled_month: std::cell::Cell<Option<i64>>,
     /// 日历日期口径（按截止/按开始）；持久化到 settings.json。
     calendar_date_field: CalendarDateField,
     /// 时间轴跨度（1/3/7/14 天，对标 React TIMELINE_SPANS）。
@@ -1053,9 +1072,9 @@ pub struct OrbitApp {
 /// 下标 + 行尾时刻，元信息（标签/提醒/描述/逾期）在渲染时按快照借用。
 enum AgendaRow {
     Header {
-        label: String,
+        /// 该日零点毫秒（日期头文案 / 休班徽标按日键查快照 holidays）。
+        day: i64,
         count: usize,
-        today: bool,
     },
     Task {
         /// 任务在缓存 `tasks` 中的下标（行渲染借用全量字段，不复制）。
@@ -1471,10 +1490,12 @@ impl OrbitApp {
             kanban_scroll: ScrollHandle::new(),
             about_scroll: ScrollHandle::new(),
             calendar_month_scroll: ScrollHandle::new(),
-            calendar_year_scroll: ScrollHandle::new(),
+            calendar_week_scroll: ScrollHandle::new(),
             rail_scroll: ScrollHandle::new(),
             matrix_scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             selected_ids: HashSet::new(),
+            selection_anchor: None,
+            selection_pruned_for: std::cell::RefCell::new(None),
             undo_delete: None,
             undo_stack: logic::UndoStack::new(30),
             self_events: std::cell::RefCell::new(HashMap::new()),
@@ -1485,6 +1506,7 @@ impl OrbitApp {
             calendar_wheel: crate::ui::wheel::WheelPager::default(),
             calendar_wheel_task: None,
             calendar_wheel_target: CalendarWheelTarget::Month,
+            agenda_scrolled_month: std::cell::Cell::new(None),
             calendar_date_field: CalendarDateField::from_key(&settings.calendar_date_field),
             calendar_span: 7,
             timeline_scroll,
@@ -3143,7 +3165,7 @@ impl OrbitApp {
         let handle = self.service.handle();
         let input = orbit_core::models::business::TodoReminderCreateInput {
             task_id: row.task_id,
-            remind_at: row.remind_at + minutes * 60_000,
+            remind_at: logic::snooze_remind_at(row.remind_at, minutes, self.now_ms()),
             is_constant: row.is_constant,
             constant_interval_ms: row.constant_interval_ms,
         };
@@ -3312,29 +3334,13 @@ impl OrbitApp {
                 chips.push((key, project.title.clone()));
             }
         }
-        if !parsed.label_ids.is_empty() {
-            let key = format!(
-                "label:{}",
-                parsed
-                    .label_ids
-                    .iter()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
-            let names: Vec<&str> = parsed
-                .label_ids
-                .iter()
-                .filter_map(|id| {
-                    snapshot
-                        .labels
-                        .iter()
-                        .find(|label| label.id == *id)
-                        .map(|label| label.title.as_str())
-                })
-                .collect();
-            if !names.is_empty() && !self.qa_dismissed.contains(&key) {
-                chips.push((key, names.join("、")));
+        for label_id in &parsed.label_ids {
+            let key = format!("label:{label_id}");
+            if self.qa_dismissed.contains(&key) {
+                continue;
+            }
+            if let Some(label) = snapshot.labels.iter().find(|label| label.id == *label_id) {
+                chips.push((key, label.title.clone()));
             }
         }
         if let Some(minutes) = parsed.duration_minutes {
@@ -3395,6 +3401,18 @@ impl OrbitApp {
             );
         }
         Some(row.into_any_element())
+    }
+
+    /// 重置快速添加：清空输入与快捷选项（创建成功与 Esc 同口径）。
+    fn reset_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_add
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.qa_due = None;
+        self.qa_priority = None;
+        self.qa_project = None;
+        self.qa_reminder = None;
+        self.qa_dismissed.clear();
+        cx.notify();
     }
 
     fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3488,20 +3506,12 @@ impl OrbitApp {
             Some(minutes) if !dismissed.contains(&format!("duration:{minutes}")) => Some(minutes),
             _ => None,
         };
-        let label_dismissed_key = format!(
-            "label:{}",
-            parsed
-                .label_ids
-                .iter()
-                .map(|id| id.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        let label_ids = if dismissed.contains(&label_dismissed_key) {
-            Vec::new()
-        } else {
-            parsed.label_ids.clone()
-        };
+        let label_ids: Vec<i64> = parsed
+            .label_ids
+            .iter()
+            .copied()
+            .filter(|id| !dismissed.contains(&format!("label:{id}")))
+            .collect();
 
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
@@ -3520,11 +3530,16 @@ impl OrbitApp {
                         view_favorite,
                     )
                     .await?;
+                    // 标签挂载：单个失败不阻断任务本身（Tauri 同口径）。
                     for label_id in label_ids {
-                        service::attach_label(&pool, task_id, label_id).await?;
+                        if let Err(error) = service::attach_label(&pool, task_id, label_id).await {
+                            log::warn!("quick add attach label failed: {error}");
+                        }
                     }
-                    if let Some(remind_at) = reminder_at {
-                        orbit_core::api::business_api::create_todo_reminder(
+                    // 提醒为独立实体：任务已创建成功，失败不回滚、不保留草稿（否则重试会重复建任务）。
+                    let mut reminder_failed = false;
+                    if let Some(remind_at) = reminder_at
+                        && let Err(error) = orbit_core::api::business_api::create_todo_reminder(
                             &pool,
                             &orbit_core::models::business::TodoReminderCreateInput {
                                 task_id,
@@ -3534,22 +3549,25 @@ impl OrbitApp {
                             },
                         )
                         .await
-                        .map_err(|error| error.to_string())?;
+                    {
+                        log::warn!("quick add reminder failed: {error}");
+                        reminder_failed = true;
                     }
-                    Ok::<i64, String>(task_id)
+                    Ok::<(i64, bool), String>((task_id, reminder_failed))
                 })
                 .await;
             match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(_) => {
+                Ok((_, reminder_failed)) => {
                     this.update_in(cx, |this, window, cx| {
-                        this.quick_add
-                            .update(cx, |state, cx| state.set_value("", window, cx));
-                        this.qa_due = None;
-                        this.qa_priority = None;
-                        this.qa_project = None;
-                        this.qa_reminder = None;
-                        this.qa_dismissed.clear();
+                        this.reset_quick_add(window, cx);
                         this.notice = Some("已添加任务".into());
+                        if reminder_failed {
+                            this.push_toast(
+                                "任务已创建，但提醒设置失败".to_string(),
+                                crate::ui::toast::ToastKind::Error,
+                                cx,
+                            );
+                        }
                         this.reload(cx);
                         cx.notify();
                     })
@@ -3958,7 +3976,6 @@ impl OrbitApp {
             self.push_toast("没有逾期任务可顺延", crate::ui::toast::ToastKind::Info, cx);
             return;
         }
-        let count = ids.len();
         let target_zero = if to_today {
             today_zero
         } else {
@@ -3981,39 +3998,63 @@ impl OrbitApp {
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
+                    // 逐条容错：失败不阻断后续，撤销只记成功改动的行（Tauri batch-actions 同口径）。
+                    let total = ids.len();
+                    let mut failed = 0usize;
+                    let mut changed: Vec<i64> = Vec::new();
                     for (id, due) in ids {
                         let target = logic::rollover_due(due, target_zero);
-                        service::set_task_due(&pool, id, Some(target)).await?;
+                        match service::set_task_due(&pool, id, Some(target)).await {
+                            Ok(()) => changed.push(id),
+                            Err(error) => {
+                                failed += 1;
+                                log::warn!("rollover overdue task {id} failed: {error}");
+                            }
+                        }
                     }
-                    Ok::<(), String>(())
+                    let changed_set: HashSet<i64> = changed.iter().copied().collect();
+                    let undo_patches: Vec<(i64, TodoTaskUpdateInput)> = undo_patches
+                        .into_iter()
+                        .filter(|(id, _)| changed_set.contains(id))
+                        .collect();
+                    (total, failed, changed.len(), undo_patches)
                 })
                 .await;
             this.update(cx, move |this, cx| {
-                match result.unwrap_or_else(|error| Err(error.to_string())) {
-                    Ok(()) => {
-                        this.push_toast(
-                            format!(
-                                "已顺延 {count} 条逾期任务到{}",
-                                if to_today { "今天" } else { "明天" }
-                            ),
-                            crate::ui::toast::ToastKind::Success,
-                            cx,
-                        );
-                        this.reload(cx);
-                        this.arm_undo_entry(
-                            UndoKind::BatchRestoreFields {
-                                patches: undo_patches,
-                                label: "顺延".to_string(),
-                                next_instances: Vec::new(),
-                            },
-                            cx,
-                        );
-                    }
-                    Err(error) => this.push_toast(
-                        format!("顺延失败：{error}"),
+                let Ok((total, failed, changed, undo_patches)) = result else {
+                    this.push_toast(
+                        "顺延失败，请稍后重试".to_string(),
                         crate::ui::toast::ToastKind::Error,
                         cx,
-                    ),
+                    );
+                    cx.notify();
+                    return;
+                };
+                if failed > 0 {
+                    this.push_toast(
+                        format!("顺延逾期：{total} 条中 {failed} 条失败"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    );
+                }
+                if changed > 0 {
+                    this.push_toast(
+                        format!(
+                            "已顺延 {changed} 条逾期任务到{}",
+                            if to_today { "今天" } else { "明天" }
+                        ),
+                        crate::ui::toast::ToastKind::Success,
+                        cx,
+                    );
+                    this.reload(cx);
+                    this.arm_undo_entry(
+                        UndoKind::BatchRestoreFields {
+                            patches: undo_patches,
+                            label: "顺延".to_string(),
+                            next_instances: Vec::new(),
+                        },
+                        cx,
+                    );
                 }
                 cx.notify();
             })
@@ -4027,7 +4068,7 @@ impl OrbitApp {
     /// 每列最多渲染的卡片数（React 看板 `BOARD_PAGE_LIMIT = 60`）。
     const KANBAN_PAGE_LIMIT: usize = 60;
 
-    /// 日历工具栏（密度条 + 标题 + 计数 + 上/今天/下）。
+    /// 日历卡片导航头（标题 + 计数 + 上/今天/下；密度条与外观动作在外层工具栏）。
     #[allow(clippy::too_many_arguments)]
     fn calendar_nav_header<P, T, N>(
         &self,
@@ -4037,7 +4078,7 @@ impl OrbitApp {
         prev: P,
         today: T,
         next: N,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement
     where
         P: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -4052,7 +4093,6 @@ impl OrbitApp {
             .px(px(12.))
             .border_b_1()
             .border_color(p.stroke)
-            .child(self.calendar_mode_bar(p, cx))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_SM))
@@ -4105,6 +4145,24 @@ impl Render for OrbitApp {
         // 减少动效：Argus 全局闸门。GPUI 用该开关自动跳过 AnimationExt 动画；
         // 自定义 motion::duration 也读同一开关（系统动画关闭/标记文件）。
         cx.set_reduce_motion(theme::reduced_motion());
+        // 多选集合随可见任务收敛：切项目/快捷视图/筛选/搜索后把已离场的 id 摘掉，
+        // 否则批量工具条计数虚高且普通点击会被「有选中」劫持打不开详情（Tauri 同口径）。
+        if !self.selected_ids.is_empty() {
+            let tasks = self.visible_tasks_shared();
+            let unchanged = self
+                .selection_pruned_for
+                .borrow()
+                .as_ref()
+                .is_some_and(|prev| std::rc::Rc::ptr_eq(prev, &tasks));
+            if !unchanged {
+                let live: HashSet<i64> = tasks.iter().map(|task| task.id).collect();
+                self.selected_ids.retain(|id| live.contains(id));
+                *self.selection_pruned_for.borrow_mut() = Some(tasks);
+                if self.selected_ids.is_empty() {
+                    self.selection_anchor = None;
+                }
+            }
+        }
         let probes = probe_env();
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
@@ -4813,6 +4871,8 @@ impl Render for OrbitApp {
                     let labels = this.label_manager_view.clone();
                     let filters = this.saved_filter_view.clone();
                     let create = this.create_view.clone();
+                    let triage = this.triage_view.clone();
+                    let review = this.review_view.clone();
                     if this.confirm.is_some() {
                         this.close_confirm(cx);
                     } else if this.picker_target.is_some() {
@@ -4822,6 +4882,10 @@ impl Render for OrbitApp {
                         this.close_comment(cx);
                     } else if this.edit_project.is_some() {
                         this.close_project_edit(cx);
+                    } else if triage.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        triage.unwrap().update(cx, |view, cx| view.close(cx));
+                    } else if review.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        review.unwrap().update(cx, |view, cx| view.close(cx));
                     } else if weekly.as_ref().is_some_and(|view| view.read(cx).is_open()) {
                         weekly.unwrap().update(cx, |view, cx| view.close(cx));
                     } else if plan_day
@@ -4837,6 +4901,13 @@ impl Render for OrbitApp {
                         create
                             .unwrap()
                             .update(cx, |view, cx| view.request_close(window, cx));
+                    } else if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
+                        this.reset_quick_add(window, cx);
+                    } else if this.page == Page::Settings
+                        && this
+                            .settings_view
+                            .update(cx, |page, cx| page.dismiss_overlay(cx))
+                    {
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search

@@ -1012,7 +1012,7 @@ impl OrbitApp {
             .items_center()
             .w_full()
             .gap(px(SPACE_MD))
-            .h(px(34.))
+            .h(px(LOGBOOK_DAY_HEIGHT))
             .px(px(SPACE_LG))
             .child(widgets::icon(icons::CIRCLE_CHECK, ICON_SM, p.ok))
             .child(tag.child(label.to_string()))

@@ -2038,6 +2038,14 @@ pub fn repeat_label(input: RepeatLabelInput) -> String {
     }
 }
 
+/// 提醒推迟锚点：`max(原 remind_at, now) + minutes`。
+///
+/// 锚点取原时间避免连续推迟雪球；但卡片可能很久后才被点击，用 now 兜底
+/// 防止新时间仍在过去导致下一轮轮询立刻再响（与 Tauri `reminder-snooze.ts` 同口径）。
+pub fn snooze_remind_at(remind_at: i64, minutes: i64, now_ms: i64) -> i64 {
+    remind_at.max(now_ms) + minutes * 60_000
+}
+
 /// 分钟 → 短文案（480→"8h"，510→"8h30m"，45→"45m"；负值归 0m）。
 ///
 /// 与 Tauri `shared/capacity.ts::formatMinutesShort` 同口径。
@@ -2063,7 +2071,7 @@ pub enum CapacityLevel {
     Over,
 }
 
-/// 容量判定：≥100% 即 over（排满也有风险）；≥85% 为 tight。
+/// 容量判定：≥100% 即 over（排满也有风险）；≥80% 为 tight（Tauri TIGHT_RATIO 同口径）。
 pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
     let Some(budget) = budget.filter(|value| *value > 0) else {
         return (CapacityLevel::Unknown, 0);
@@ -2071,7 +2079,7 @@ pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
     if load >= budget {
         return (CapacityLevel::Over, (load - budget).max(0));
     }
-    if load as f64 / budget as f64 >= 0.85 {
+    if load as f64 / budget as f64 >= 0.80 {
         (CapacityLevel::Tight, 0)
     } else {
         (CapacityLevel::Ok, 0)

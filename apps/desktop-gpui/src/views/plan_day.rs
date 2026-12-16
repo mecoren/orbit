@@ -77,6 +77,8 @@ pub struct PlanDayDialog {
     day_start_ms: i64,
     /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
     focus: FocusHandle,
+    /// 内容纵向滚动句柄：低窗口/大字号下按钮行不被裁切。
+    body_scroll: ScrollHandle,
     /// 已排槽位列表滚动句柄。
     slots_scroll: ScrollHandle,
     /// 未排入任务列表滚动句柄。
@@ -113,6 +115,7 @@ impl PlanDayDialog {
             prefs_loaded: false,
             day_start_ms: 0,
             focus: cx.focus_handle(),
+            body_scroll: ScrollHandle::new(),
             slots_scroll: ScrollHandle::new(),
             unscheduled_scroll: ScrollHandle::new(),
         }
@@ -128,6 +131,7 @@ impl PlanDayDialog {
     ) {
         self.pool = Some(pool);
         self.open = true;
+        self.body_scroll = ScrollHandle::new();
         self.day_start_ms = date_utils::start_of_day(now_ms);
         self.plan = None;
         self.message = None;
@@ -747,6 +751,8 @@ impl Render for PlanDayDialog {
                     .border_color(p.stroke)
                     .bg(p.flyout)
                     .p(px(SPACE_XXL))
+                    .track_scroll(&self.body_scroll)
+                    .overflow_y_scroll()
                     .role(Role::Dialog)
                     .aria_label("规划今天")
                     .on_click(|_, _, cx| cx.stop_propagation())

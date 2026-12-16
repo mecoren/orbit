@@ -212,6 +212,22 @@ pub fn calendar_group_label(day_ms: i64, now_ms: i64) -> String {
     format!("{} 月 {} 日 {}", date.month(), date.day(), weekday)
 }
 
+/// 中文星期全称（`星期一`…`星期日`），日历右栏日期头 / 议程日头用。
+pub fn weekday_cn(day_ms: i64) -> &'static str {
+    const WEEKDAYS: [&str; 7] = [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ];
+    local_date(day_ms)
+        .map(|date| WEEKDAYS[date.weekday().num_days_from_monday() as usize])
+        .unwrap_or("")
+}
+
 /// `MM-dd` 绝对日期（看板卡片截止胶囊等只放得下月日的位置）。
 pub fn format_mm_dd(ms: i64) -> String {
     Local
