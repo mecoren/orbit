@@ -392,6 +392,10 @@ data class AppSettings(
     val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),
     /** 项目默认视图档（projectId → TaskViewMode.name；缺失回落全局档）。 */
     val projectViewModes: Map<Long, String> = emptyMap(),
+    /** 列表页全局视图档（TaskViewMode.name；对齐 Flutter LocalPrefs todo_view_mode）。 */
+    val taskViewMode: String = "LIST",
+    /** 看板分组档（BoardGroupBy.name；对齐 Flutter todo_kanban_group_by）。 */
+    val kanbanGroupBy: String = "STATUS",
     /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
 )

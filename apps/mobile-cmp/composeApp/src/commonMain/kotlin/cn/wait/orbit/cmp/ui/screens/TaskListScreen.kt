@@ -103,10 +103,16 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
     var viewMode by remember(spec) {
         mutableStateOf(
-            spec.projectId?.let { state.repo.projectViewMode(it) } ?: spec.viewMode,
+            spec.projectId?.let { state.repo.projectViewMode(it) }
+                ?: runCatching { TaskViewMode.valueOf(state.repo.settings.taskViewMode) }.getOrDefault(spec.viewMode),
         )
     }
-    var boardGroup by remember { mutableStateOf(BoardGroupBy.STATUS) }
+    // 看板分组档持久化（对齐 Flutter `todo_kanban_group_by`；未知值回落按状态）。
+    var boardGroup by remember {
+        mutableStateOf(
+            runCatching { BoardGroupBy.valueOf(state.repo.settings.kanbanGroupBy) }.getOrDefault(BoardGroupBy.STATUS),
+        )
+    }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
     // 下拉刷新：本地库无远端可重拉，手势动画后重算当前快照（对齐 Flutter 列表页交互）。
@@ -154,10 +160,17 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                 viewMode = it
                                 spec.projectId?.let { projectId ->
                                     state.repo.setProjectViewMode(projectId, it)
+                                } ?: state.repo.updateSettings { settings ->
+                                    settings.copy(taskViewMode = it.name)
                                 }
                             },
                             boardGroup = boardGroup,
-                            onBoardGroup = { boardGroup = it },
+                            onBoardGroup = {
+                                boardGroup = it
+                                state.repo.updateSettings { settings ->
+                                    settings.copy(kanbanGroupBy = it.name)
+                                }
+                            },
                             onSelectMode = {
                                 selectionMode = true
                                 selectedIds = emptySet()
@@ -201,9 +214,13 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                     },
                     onLongPress = { id ->
-                        selectionMode = true
-                        selectedIds = setOf(id)
+                        if (selectionMode) {
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        } else {
+                            showTaskActions(state, overlay, id)
+                        }
                     },
+                    showProjectTitle = spec.projectId == null && boardGroup != BoardGroupBy.PROJECT,
                 )
                 return@Box
             }
@@ -219,8 +236,11 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                     },
                     onLongPress = { id ->
-                        selectionMode = true
-                        selectedIds = setOf(id)
+                        if (selectionMode) {
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        } else {
+                            showTaskActions(state, overlay, id)
+                        }
                     },
                 )
                 return@Box
@@ -358,8 +378,7 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                 if (selectionMode) {
                                     selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
                                 } else {
-                                    selectionMode = true
-                                    selectedIds = setOf(task.id)
+                                    showTaskActions(state, overlay, task.id)
                                 }
                             },
                             selectionMode = selectionMode,
