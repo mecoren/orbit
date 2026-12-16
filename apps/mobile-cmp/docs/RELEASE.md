@@ -144,7 +144,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（221 例）、`androidApp:assembleDebug/Release`、
+37.1）。验证：`desktopTest`（222 例）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
 Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.1`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。

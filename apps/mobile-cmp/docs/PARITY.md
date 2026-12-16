@@ -192,6 +192,18 @@
 | 长按操作菜单 | ✅ | 列表/看板/表格长按任务统一弹 `showTaskActions` 操作菜单（对齐 Flutter）；批量选择仍由 ⋮ 菜单「批量选择」进入，多选态行/卡点击切换选中 |
 | 回归用例 | ✅ | 新增 `ViewModesParityTest` 1 例（看板状态三列常驻、按截止日期五桶列头、表格五列头、视图/分组落库、表格星标行内开关 +1）；模拟器截图 `android-r17-board.png`/`android-r17-board-due.png`/`android-r17-table.png` 目检 |
 
+## 一之九、第十八/十九轮：列表矩阵、搜索/空态/快速添加、设置主页与 ktlint（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 列表「矩阵」视图档 | ✅ | `TaskViewMode.MATRIX`；抽出共用 `EisenhowerMatrixBoard`（四象限页与列表筛选上下文共用）；菜单/项目默认视图自动四档；`ViewModesParityTest` 补矩阵断言 |
+| 搜索页 1:1 | ✅ | 无副标页头、自动聚焦、清除按钮、300ms 防抖、占位/空态/无结果文案对齐；三路结果行 16 页边 + 22 图标 + 项目色名 + 截止短标 12（逾期红/主题蓝）+ 评论 message 图标；虚拟化列表保留 |
+| 空态原语 | ✅ | 56dp 图标（iconText 50%）、12 间距、14sp 居中文案、可选 16 间距 `OrbitTonalButton` 动作；全部页面空态同源 |
+| 快速添加面板 | ✅ | 无标题行/无预览胶囊（`OrbitSheet(title=null)` + `contentPadding`）；输入框 + 工具栏（42dp 图标钮、已选展开「图标+值」胶囊）+ 更多固定 42 + 发送 40（语义 `创建任务`）；`QuickAddFlowTest`/冒烟适配 |
+| 设置主页 1:1 | ✅ | 新增设置版式原语 `OrbitSettingsTitle/Card/Row/SwitchRow/Divider/Desc/Note/Actions`；按 Flutter 顺序重写：同步（引擎摘要/上次同步/云同步设置/冲突待处理/立即同步）、回收站（保留时间/查看/立即清理）、每日摘要（开关+时刻+口径注）、持续提醒默认间隔、安全（加密态+修改/清除主密码+指纹开关/无硬件注）、组织（标签/模板/编辑操作/外观/功能模块/通知历史/存储清理/诊断）、日历与节假日（自动更新+缓存）、数据安全（备份与恢复）、桌面小组件（刷新/磁贴）、关于（版本）；新增 lock/lock-open 图标 |
+| ktlint 静态门禁 | ✅ | `scripts/ktlint-check.mjs` 按需下载 ktlint-cli 1.6.0 到 `.tools/`（gitignore），`scripts/ktlint-baseline.xml` 基线零新增检查全部 Kotlin 源集；`mobile-cmp.yml` 与 `mobile-cmp-release.yml` 接入；本机 `KTLINT_OK` |
+| 回归用例 | ✅ | `desktopTest **222/222 ×2**`（新增视图/搜索断言共 2 例）；`SettingsOpsUiTest`/`OrbitGlassTest`/`OrbitUiSmokeTest`/`QuickAddFlowTest` 同步新标签与弹层断言；模拟器截图 `android-r19-settings*.png`/`android-r19-quickadd.png` 目检 |
+
 ## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
 | 项 | 状态 | 说明 |
@@ -202,7 +214,7 @@
 | 弹层容器 / 实时玻璃 | 🟡 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏与 FAB 已按 ADR 0015 第十四轮更新接入 SaltUI 原生玻璃并通过模拟器验证；**页头实时玻璃采样尚未接入**（页头仍实色面、内容在其下方裁切滚动），留待下一专项 |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
-| ktlint / detekt 静态分析 | 🟡 | 以 `style-check.mjs`（全源集 token/println/TODO/Material）+ `OrbitA11yTest` 替代；ktlint/detekt 仍因离线无插件缓存未接 |
+| ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
 | 导入进度 / 取消 | ✅ | 解析/映射/分批落库在后台任务（`ImportJob`），进度条 + 取消；20MB 字节预检；`CsvImportTest` 取消与分批用例 |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 | 日历月交互 | ✅ | 左右滑翻月（60dp 阈值）、长按日期新建（预填该日）、4+N 圆点、点圆点改期（今天/明天/下周/选日期，保留原时刻） |
@@ -223,9 +235,9 @@
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
 | SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮对齐原语、任务卡片行、今天页分段卡、清单快捷/功能行；第十六轮对齐侧栏项目卡/已归档/未分组独立卡、四象限 2×2 满视口版式；**第十七轮对齐看板五档分组/264 列宽/卡片信息层级与表格六列**；剩余：列表内「矩阵」视图档、日历/搜索/设置/空态/快速添加面板逐屏复核与页头实时玻璃采样 |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十七轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列；**第十八/十九轮对齐列表矩阵档、搜索页、空态原语、快速添加面板、设置主页**；剩余：页头实时玻璃采样（需页面叠层改造）、设置子页与各弹层的细项复核、设置内联明文导出/导入/维护卡（当前经备份/诊断/存储清理入口承载） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR（`GlassEffect.Blur`）+ 启动门控异步化；模拟器冷启动 1.42–3.09s 全成功（最终 6 次 1.69–3.09s 中位 2.57s）、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
-| ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
+| ktlint / detekt | ✅ | ktlint 1.6.0 基线零新增门禁已接入（CI）；detekt 由 ktlint + `style-check.mjs` 覆盖替代 |
 
 ## 三、交互与数据
 
@@ -259,7 +271,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 221/221（连跑两遍）
+./gradlew :composeApp:desktopTest        # 222/222（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -279,7 +291,7 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 221/221，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 222/222，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |

@@ -25,6 +25,26 @@
 
 ## [Unreleased]
 
+### CMP 第十八/十九轮：列表矩阵、搜索/空态/快速添加、设置主页与 ktlint（2026-12-16）
+
+- **列表矩阵视图档**：`TaskViewMode.MATRIX`；抽出共用 `EisenhowerMatrixBoard`，四象限页与
+  任务列表筛选上下文共用；列表 ⋮ 菜单与项目默认视图自动四档。
+- **搜索页对齐**：无副标页头、自动聚焦与清除钮、300ms 防抖、占位/空态/无结果文案对齐；
+  三路结果行 16 页边 + 22 图标 + 项目色名 + `dueShort` 截止短标（逾期红/主题蓝）+ 评论图标。
+- **空态原语**：`OrbitEmptyState` 改 56dp 图标（iconText 50%）+ 12 间距 + 14sp 居中文案 +
+  可选动作钮，对齐 Flutter `EmptyState`。
+- **快速添加面板**：`OrbitSheet` 支持无标题与自定义内边距；面板去掉标题/副标/预览胶囊，
+  改输入框 + 42dp 工具栏（已选展开胶囊）+ 固定更多 + 40 发送，对齐 Flutter。
+- **设置主页对齐**：新增 `OrbitSettingsTitle/Card/Row/SwitchRow/Divider/Desc/Note/Actions`
+  版式原语；按 Flutter 顺序重写同步（引擎摘要/立即同步/冲突角标）、回收站、每日摘要、
+  持续提醒、安全（lock 图标/加密态/主密码/指纹开关）、组织、日历与节假日、数据安全、
+  桌面小组件、关于；新增 lock/lock-open 图标。
+- **ktlint 门禁**：`scripts/ktlint-check.mjs`（按需下载 ktlint-cli 1.6.0、基线零新增）+
+  `scripts/ktlint-baseline.xml`（182 文件）；CI 两工作流接入；本机 `KTLINT_OK`。
+- **验证**：`desktopTest **222/222 ×2**`（0 skip/0 fail）；Debug **25,835,458 B** /
+  Release **3,979,266 B**；六门禁 0（含 ktlint）；模拟器截图
+  `android-r19-settings.png`/`android-r19-settings-bottom.png`/`android-r19-quickadd.png` 目检。
+
 ### CMP 第十七轮：看板五档分组与表格六列 1:1（2026-12-16）
 
 - **看板对齐 Flutter 现网**：`BoardGroupBy` 扩为五档（按项目/按状态/按优先级/按标签/按截止日期），
