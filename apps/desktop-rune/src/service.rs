@@ -57,6 +57,18 @@ pub async fn load_project_patch(pool: &SqlitePool) -> Result<ProjectPatch, Strin
     })
 }
 
+/// 标签域局部装载：口径与 `load_snapshot` 的标签表完全一致（1000 上限）。
+pub async fn load_labels(pool: &SqlitePool) -> Result<Vec<TodoLabel>, String> {
+    let filter = ListFilter {
+        page: 1,
+        page_size: 1000,
+        ..Default::default()
+    };
+    business_api::list_todo_labels(pool, &filter)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// 首屏快照：侧栏角标 + 全部任务 + 详情/看板/日历所需的只读投影。
 #[derive(Default, Clone)]
 pub struct Snapshot {
@@ -115,6 +127,11 @@ impl Snapshot {
         }
         self.archived_projects = patch.archived_projects;
         self.review_due = patch.review_due;
+    }
+
+    /// 标签域局部 patch：替换标签选择器数据源（新建标签写后只重载标签表）。
+    pub fn apply_labels(&mut self, labels: Vec<TodoLabel>) {
+        self.labels = labels;
     }
 
     /// 写路径乐观 patch 后重算侧栏/摘要计数（与 [`load_snapshot`] 同口径）。
@@ -466,6 +483,12 @@ pub enum Msg {
     TasksPatched(Vec<DetailData>),
     /// 项目域写路径（局部 patch）：写成功后只重载项目列表/归档/待回顾。
     ProjectsPatched(Box<ProjectPatch>),
+    /// 新建任务并可能新建项目/标签的局部 patch：详情包 + 可选的实体域重载。
+    TaskCreatedWithMeta {
+        detail: Box<DetailData>,
+        project_patch: Option<Box<ProjectPatch>>,
+        labels: Option<Vec<TodoLabel>>,
+    },
     /// 不改变首屏快照的写路径完成（如回收站彻底删除），只释放忙态。
     WriteFinished,
     /// 设置页数据装载完成。
@@ -4428,6 +4451,17 @@ mod tests {
                 .position(|project| project.id == first)
         );
         assert!(snapshot.projects.iter().any(|project| project.id == third));
+
+        let label = rt
+            .block_on(create_label(&pool, "新标签".to_string(), None))
+            .expect("label");
+        snapshot.apply_labels(rt.block_on(load_labels(&pool)).expect("labels"));
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh with label");
+        assert_eq!(
+            format!("{:?}", snapshot.labels),
+            format!("{:?}", fresh.labels)
+        );
+        assert!(snapshot.labels.iter().any(|row| row.id == label));
 
         rt.block_on(delete_project(&pool, first)).expect("delete");
         snapshot.apply_project_patch(

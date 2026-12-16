@@ -2541,6 +2541,60 @@ impl State {
         });
     }
 
+    /// 新建任务并可能新建项目/标签的局部 patch：写成功返回新任务 id，随后装载该任务
+    /// 详情包，并按需重载项目/标签实体域；状态层一次性应用，不重拉全部任务。
+    fn spawn_task_create_with_meta<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<i64, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(task_id) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let detail = match service::load_detail(&pool, task_id).await {
+                        Ok(data) => data,
+                        Err(e) => return Msg::Error(e),
+                    };
+                    let project_patch = match service::load_project_patch(&pool).await {
+                        Ok(patch) => Some(Box::new(patch)),
+                        Err(e) => return Msg::Error(e),
+                    };
+                    let labels = match service::load_labels(&pool).await {
+                        Ok(labels) => Some(labels),
+                        Err(e) => return Msg::Error(e),
+                    };
+                    Msg::TaskCreatedWithMeta {
+                        detail: Box::new(detail),
+                        project_patch,
+                        labels,
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     /// 删除/批量删除写路径（局部 patch）：写成功从快照摘除这些任务行并清理投影；
     /// 并发写非最后一次返回 `ReloadNeeded` 回落整量 reload。
     fn spawn_task_remove<F>(&mut self, ids: Vec<i64>, fut: F)
@@ -5037,7 +5091,8 @@ impl State {
         self.qa_priority = None;
         self.qa_project = None;
         self.qa_dismissed.clear();
-        // 未命中已有项目/标签时写路径会新建全局实体，快照局部 patch 覆盖不到，回落整量 reload。
+        // 未命中已有项目/标签时写路径会新建全局实体：随任务详情一起重载项目/标签域，
+        // 仍然局部收敛，不重拉全部任务。
         let creates_entity = (effective.project_id.is_none()
             && effective
                 .project_name
@@ -5049,7 +5104,7 @@ impl State {
                     .any(|(_, title)| title.eq_ignore_ascii_case(name.trim()))
             });
         if creates_entity {
-            self.spawn_write(async move {
+            self.spawn_task_create_with_meta(async move {
                 let project_id = match effective.project_id {
                     Some(id) => Some(id),
                     None => match effective.project_name {
@@ -5093,7 +5148,7 @@ impl State {
                 if let Some(remind_at) = effective.reminder {
                     service::create_reminder(&pool, task_id, remind_at).await?;
                 }
-                Ok(())
+                Ok(task_id)
             });
         } else {
             self.spawn_task_create(async move {
@@ -10605,6 +10660,36 @@ impl State {
                     }
                 } else {
                     // 快照未就绪：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::TaskCreatedWithMeta {
+                detail,
+                project_patch,
+                labels,
+            } => {
+                let mut patched = true;
+                if let Some(patch) = project_patch {
+                    patched &= self.apply_project_patch(*patch);
+                }
+                if let Some(labels) = labels {
+                    if let Some(snapshot) = self.snapshot.as_mut() {
+                        snapshot.apply_labels(labels);
+                    } else {
+                        patched = false;
+                    }
+                }
+                patched &= self.apply_detail_upsert(&detail);
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪或实体/详情不完整：回落整量 reload 收敛。
                     self.reload();
                 }
             }
