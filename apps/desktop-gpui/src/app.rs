@@ -3275,11 +3275,18 @@ impl OrbitApp {
         let (view_due, _, _) = self.view_create_defaults();
         // A22：chip 的取消键带解析值（改词后自动重新出现，不再按字段永久隐藏）。
         let mut chips: Vec<(String, String)> = Vec::new();
-        if let Some(due) = parsed.due_date.or(self.qa_due).or(view_due) {
-            let key = format!("due:{due}");
-            if !self.qa_dismissed.contains(&key) {
-                chips.push((key, date_utils::format_due_label(due, self.now_ms())));
-            }
+        if let Some((raw_due, due)) = state::resolve_quick_add_due(
+            self.selection.quick_view(),
+            parsed.due_date,
+            parsed.due_has_time,
+            self.qa_due,
+            view_due,
+            &self.qa_dismissed,
+        ) {
+            chips.push((
+                format!("due:{raw_due}"),
+                date_utils::format_due_label(due, self.now_ms()),
+            ));
         }
         let priority = if parsed.priority > 0 {
             Some(parsed.priority)
@@ -3440,11 +3447,15 @@ impl OrbitApp {
             Some(id) if !dismissed.contains(&format!("project:{id}")) => Some(id),
             _ => None,
         };
-        let due_value = parsed.due_date.or(self.qa_due).or(view_due);
-        let due_date = match due_value {
-            Some(due) if !dismissed.contains(&format!("due:{due}")) => Some(due),
-            _ => None,
-        };
+        let due_date = state::resolve_quick_add_due(
+            self.selection.quick_view(),
+            parsed.due_date,
+            parsed.due_has_time,
+            self.qa_due,
+            view_due,
+            &dismissed,
+        )
+        .map(|(_, due)| due);
         let priority_value = if parsed.priority > 0 {
             parsed.priority
         } else {

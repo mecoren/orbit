@@ -432,6 +432,48 @@ mod tests {
     }
 }
 
+/// 时间戳移到当日 18:00（保留本地日期、替换时刻），对齐 Tauri `atViewDueHour`。
+pub fn at_view_due_hour(ms: i64) -> i64 {
+    use chrono::{Datelike as _, Local, TimeZone as _};
+    let Some(local) = Local.timestamp_millis_opt(ms).single() else {
+        return ms;
+    };
+    Local
+        .with_ymd_and_hms(local.year(), local.month(), local.day(), 18, 0, 0)
+        .earliest()
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(ms)
+}
+
+/// 快速添加最终截止：NLP 显式值 > 手动选择 > 视图默认，按 `dismissed` 过滤取消项；
+/// 返回（取消键用的原始值, 最终写入值）。今日/计划内/近7天视图内日期型截止
+/// 统一归一到当日 18:00，仅 NLP 显式时刻（`parsed_has_time`）跳过归一。
+pub fn resolve_quick_add_due(
+    view: Option<QuickView>,
+    parsed_due: Option<i64>,
+    parsed_has_time: bool,
+    manual_due: Option<i64>,
+    view_due: Option<i64>,
+    dismissed: &std::collections::HashSet<String>,
+) -> Option<(i64, i64)> {
+    let allowed = |due: i64| !dismissed.contains(&format!("due:{due}"));
+    let parsed_due = parsed_due.filter(|due| allowed(*due));
+    let manual_due = manual_due.filter(|due| allowed(*due));
+    let view_due = view_due.filter(|due| allowed(*due));
+    let raw = parsed_due.or(manual_due).or(view_due)?;
+    let in_due_view = matches!(
+        view,
+        Some(QuickView::Today | QuickView::Planned | QuickView::Week)
+    );
+    let skip_view_hour = parsed_due.is_some() && parsed_has_time;
+    let resolved = if in_due_view && !skip_view_hour {
+        at_view_due_hour(raw)
+    } else {
+        raw
+    };
+    Some((raw, resolved))
+}
+
 /// 快捷视图新建默认值（截止 / 我的一天 / 收藏），对齐 Tauri
 /// `shared/view-create-defaults.ts`：MyDay 只加标记；Today/Planned 落今天 18:00
 /// （否则建完即从视图消失）；Week 落当周周五 18:00（周末落周日 18:00）；
@@ -445,7 +487,7 @@ pub fn quick_view_create_defaults(
     let midnight = crate::date_utils::start_of_day(now_ms);
     match view {
         QuickView::MyDay => (None, Some(midnight), false),
-        QuickView::Today | QuickView::Planned => (Some(midnight + 18 * 3_600_000), None, false),
+        QuickView::Today | QuickView::Planned => (Some(at_view_due_hour(midnight)), None, false),
         QuickView::Week => {
             let weekday = Local
                 .timestamp_millis_opt(midnight)
@@ -453,9 +495,8 @@ pub fn quick_view_create_defaults(
                 .map(|dt| dt.weekday().num_days_from_monday())
                 .unwrap_or(0);
             let offset = if weekday <= 4 { 4 } else { 6 };
-            let due =
-                crate::date_utils::start_of_week(midnight) + offset as i64 * day + 18 * 3_600_000;
-            (Some(due), None, false)
+            let day_ms = crate::date_utils::start_of_week(midnight) + offset as i64 * day;
+            (Some(at_view_due_hour(day_ms)), None, false)
         }
         QuickView::Favorite => (None, None, true),
         _ => (None, None, false),
