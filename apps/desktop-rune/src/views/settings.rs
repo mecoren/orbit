@@ -2257,8 +2257,9 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
             .child(local_list),
     );
 
-    // 云端备份（仅配置了云同步时显示）
-    if data.and_then(|d| d.sync_config.as_ref()).is_some() {
+    // 云端备份（仅配置了云同步时显示；展开/收起走折叠原语，避免瞬时出现/消失）
+    let has_sync = data.and_then(|d| d.sync_config.as_ref()).is_some();
+    let cloud_block = {
         let mut cloud_list = col().key("cloud-backup-list").w_full();
         if s.cloud_backups_loading {
             cloud_list = cloud_list.child(
@@ -2322,32 +2323,42 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 );
             }
         }
-        card = card.child(
-            col()
-                .key("cloud-backup-card")
-                .w_full()
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                .child(
-                    row()
-                        .w_full()
-                        .px(SPACE_XL)
-                        .py(SPACE_MD)
-                        .center_y()
-                        .child(
-                            text("云端备份")
-                                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                                .color(p.muted)
-                                .grow(1.0),
-                        )
-                        .child(action_button(p, "cloud-refresh", "刷新", false, |s| {
-                            s.refresh_cloud_backups()
-                        })),
-                )
-                .child(cloud_list),
-        );
-    }
+        col()
+            .key("cloud-backup-card")
+            .w_full()
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+            .child(
+                row()
+                    .w_full()
+                    .px(SPACE_XL)
+                    .py(SPACE_MD)
+                    .center_y()
+                    .child(
+                        text("云端备份")
+                            .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                            .color(p.muted)
+                            .grow(1.0),
+                    )
+                    .child(action_button(p, "cloud-refresh", "刷新", false, |s| {
+                        s.refresh_cloud_backups()
+                    })),
+            )
+            .child(cloud_list)
+    };
+    card = card.child(fold_block(
+        s,
+        "cloud-backup-card",
+        has_sync,
+        stagger_s(0),
+        cloud_block,
+    ));
 
-    if let Some(pending) = &s.pending_restore {
+    // 恢复确认：pending_restore 清除后仍用上一份预览播折叠收场（不然内容瞬灭只剩空白收缩）。
+    let restore_pending = s
+        .pending_restore
+        .as_ref()
+        .or(s.pending_restore_last.as_ref());
+    let restore_block = if let Some(pending) = restore_pending {
         let mismatch = if pending.preview.schema_mismatch {
             format!(
                 " · schema 不一致（备份 {} / 当前 {}），确认后强制导入",
@@ -2356,64 +2367,71 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
         } else {
             String::new()
         };
-        card = card.child(
-            col()
-                .key("restore-confirm")
-                .w_full()
-                .gap(SPACE_SM)
-                .px(SPACE_XL)
-                .py(SPACE_LG)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                .child(
-                    text(format!(
-                        "确认用「{}」覆盖当前数据？此操作不可撤销。",
-                        pending.label
-                    ))
-                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                    .color(p.danger),
-                )
-                .child(
-                    text(format!(
-                        "备份 v{} · {} · 任务 {}（存活 {} / 完成 {} / 墓碑 {}）{}",
-                        pending.preview.manifest.app_version,
-                        logic::format_local_datetime(pending.preview.manifest.created_at_ts * 1000),
-                        pending.preview.task_stats.total,
-                        pending.preview.task_stats.alive,
-                        pending.preview.task_stats.done,
-                        pending.preview.task_stats.deleted,
-                        mismatch
-                    ))
-                    .font(theme::style(theme::TEXT_CAPTION))
-                    .color(p.faint),
-                )
-                .child(
-                    row()
-                        .gap(SPACE_MD)
-                        .justify_end()
-                        .child(action_button(p, "restore-cancel", "取消", false, |s| {
-                            s.pending_restore = None
-                        }))
-                        .child(action_button(
-                            p,
-                            "restore-confirm",
-                            if s.restore_confirming {
-                                "恢复中…"
-                            } else {
-                                "确认恢复"
-                            },
-                            true,
-                            |s| {
-                                s.ask_danger(
-                                    "restore",
-                                    "恢复备份",
-                                    "将用备份内容覆盖本机现有数据；恢复前建议先导出当前数据。",
-                                    "确认恢复",
-                                )
-                            },
-                        )),
-                ),
-        );
-    }
+        col()
+            .key("restore-confirm-body")
+            .w_full()
+            .gap(SPACE_SM)
+            .px(SPACE_XL)
+            .py(SPACE_LG)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+            .child(
+                text(format!(
+                    "确认用「{}」覆盖当前数据？此操作不可撤销。",
+                    pending.label
+                ))
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.danger),
+            )
+            .child(
+                text(format!(
+                    "备份 v{} · {} · 任务 {}（存活 {} / 完成 {} / 墓碑 {}）{}",
+                    pending.preview.manifest.app_version,
+                    logic::format_local_datetime(pending.preview.manifest.created_at_ts * 1000),
+                    pending.preview.task_stats.total,
+                    pending.preview.task_stats.alive,
+                    pending.preview.task_stats.done,
+                    pending.preview.task_stats.deleted,
+                    mismatch
+                ))
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+            )
+            .child(
+                row()
+                    .gap(SPACE_MD)
+                    .justify_end()
+                    .child(action_button(p, "restore-cancel", "取消", false, |s| {
+                        s.pending_restore = None
+                    }))
+                    .child(action_button(
+                        p,
+                        "restore-confirm",
+                        if s.restore_confirming {
+                            "恢复中…"
+                        } else {
+                            "确认恢复"
+                        },
+                        true,
+                        |s| {
+                            s.ask_danger(
+                                "restore",
+                                "恢复备份",
+                                "将用备份内容覆盖本机现有数据；恢复前建议先导出当前数据。",
+                                "确认恢复",
+                            )
+                        },
+                    )),
+            )
+    } else {
+        col().key("restore-confirm-body").w_full()
+    };
+    card = card.child(fold_block(
+        s,
+        "restore-confirm",
+        s.pending_restore.is_some(),
+        stagger_s(1),
+        restore_block,
+    ));
     card
 }
 
@@ -2679,37 +2697,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
             list,
         ],
     );
-    if s.conflict_clear_confirm {
-        card = card.child(
-            row()
-                .w_full()
-                .gap(SPACE_MD)
-                .justify_end()
-                .px(SPACE_XL)
-                .py(SPACE_LG)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                .child(
-                    text("只删除本地留档，不影响业务数据")
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint)
-                        .grow(1.0),
-                )
-                .child(action_button(
-                    p,
-                    "conflict-clear-cancel",
-                    "取消",
-                    false,
-                    |s| s.conflict_clear_confirm = false,
-                ))
-                .child(action_button(
-                    p,
-                    "conflict-clear-confirm",
-                    "确认清空",
-                    true,
-                    |s| s.clear_conflicts(),
-                )),
-        );
-    } else {
+    if !s.conflict_clear_confirm {
         card = card.child(
             row()
                 .w_full()
@@ -2726,6 +2714,40 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
                 )),
         );
     }
+    let clear_confirm_block = row()
+        .w_full()
+        .gap(SPACE_MD)
+        .justify_end()
+        .px(SPACE_XL)
+        .py(SPACE_LG)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            text("只删除本地留档，不影响业务数据")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint)
+                .grow(1.0),
+        )
+        .child(action_button(
+            p,
+            "conflict-clear-cancel",
+            "取消",
+            false,
+            |s| s.conflict_clear_confirm = false,
+        ))
+        .child(action_button(
+            p,
+            "conflict-clear-confirm",
+            "确认清空",
+            true,
+            |s| s.clear_conflicts(),
+        ));
+    card = card.child(fold_block(
+        s,
+        "conflict-clear-confirm",
+        s.conflict_clear_confirm,
+        stagger_s(0),
+        clear_confirm_block,
+    ));
     card
 }
 
@@ -3343,7 +3365,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
 fn security_card(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let encrypted = s.encrypted;
-    let mut rows = vec![setting_row(
+    let base_row = setting_row(
         s,
         p,
         "数据库加密",
@@ -3355,9 +3377,9 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 "未加密（明文库）".to_string()
             },
         )),
-    )];
-    if encrypted {
-        rows.push(text_field_row(
+    );
+    let encrypted_rows = vec![
+        text_field_row(
             s,
             p,
             "当前密码",
@@ -3367,8 +3389,8 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.master_old)
                 .build(kit),
-        ));
-        rows.push(text_field_row(
+        ),
+        text_field_row(
             s,
             p,
             "新密码",
@@ -3378,8 +3400,8 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.master_new)
                 .build(kit),
-        ));
-        rows.push(text_field_row(
+        ),
+        text_field_row(
             s,
             p,
             "确认新密码",
@@ -3389,25 +3411,26 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.master_confirm)
                 .build(kit),
-        ));
-        rows.push(action_row(
+        ),
+        action_row(
             s,
             p,
             "修改主密码",
             "数据库密钥不变，仅重新包装",
             "修改",
             |s: &mut State| s.change_master_password(),
-        ));
-        rows.push(action_row(
+        ),
+        action_row(
             s,
             p,
             "清除主密码",
             "数据库迁移为明文，需重启应用",
             "清除",
             |s: &mut State| s.clear_master_password(),
-        ));
-    } else {
-        rows.push(text_field_row(
+        ),
+    ];
+    let plain_rows = vec![
+        text_field_row(
             s,
             p,
             "主密码",
@@ -3417,8 +3440,8 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.master_new)
                 .build(kit),
-        ));
-        rows.push(text_field_row(
+        ),
+        text_field_row(
             s,
             p,
             "确认主密码",
@@ -3428,17 +3451,41 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.master_confirm)
                 .build(kit),
-        ));
-        rows.push(action_row(
+        ),
+        action_row(
             s,
             p,
             "启用加密",
             "迁移为 SQLCipher 加密库，完成后需重启",
             "设置主密码",
             |s: &mut State| s.set_master_password(),
+        ),
+    ];
+    let body = col()
+        .key("settings-card-body")
+        .w_full()
+        .child(base_row.border_sides([0.0, 0.0, 1.0, 0.0], p.stroke))
+        .child(fold_block(
+            s,
+            "security-encrypted",
+            encrypted,
+            stagger_s(0),
+            settings_row_group(p, encrypted_rows),
+        ))
+        .child(fold_block(
+            s,
+            "security-plain",
+            !encrypted,
+            stagger_s(0),
+            settings_row_group(p, plain_rows),
         ));
-    }
-    settings_card(p, "安全", "主密码与数据库加密", rows)
+    widgets::card(p).w_full().child(
+        col()
+            .key("settings-card")
+            .w_full()
+            .child(card_header(p, "安全", "主密码与数据库加密"))
+            .child(body),
+    )
 }
 
 // ── 关于 ────────────────────────────────────────────────────────────────────
@@ -3448,13 +3495,13 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev ae4d6ab",
+        "dev 2f4529ff",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev ae4d6ab",
+        "dev 2f4529ff",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
@@ -3821,6 +3868,18 @@ fn about_card(s: &State, p: &Palette) -> El {
 // ── 原语 ────────────────────────────────────────────────────────────────────
 
 fn settings_card(p: &Palette, title: &'static str, desc: &'static str, rows: Vec<El>) -> El {
+    let body = settings_row_group(p, rows);
+    widgets::card(p).w_full().child(
+        col()
+            .key("settings-card")
+            .w_full()
+            .child(card_header(p, title, desc))
+            .child(body),
+    )
+}
+
+/// 把设置行竖排成一组（非末行补 1px 底部分隔线），供条件折叠块复用。
+fn settings_row_group(p: &Palette, rows: Vec<El>) -> El {
     let count = rows.len();
     let mut body = col().key("settings-card-body").w_full();
     for (i, row) in rows.into_iter().enumerate() {
@@ -3830,13 +3889,7 @@ fn settings_card(p: &Palette, title: &'static str, desc: &'static str, rows: Vec
             row.border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         });
     }
-    widgets::card(p).w_full().child(
-        col()
-            .key("settings-card")
-            .w_full()
-            .child(card_header(p, title, desc))
-            .child(body),
-    )
+    body
 }
 
 /// 深链定位高亮（Argus `located_colors` 同口径）：1.8 秒内从 12% 强调色

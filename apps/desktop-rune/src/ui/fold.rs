@@ -106,11 +106,12 @@ pub fn fold_slide(progress: f32) -> f32 {
 
 /// 条件块折叠包装：`open=false` 折叠完成后返回空元素；过渡期用实测高度裁剪并
 /// 淡入/滑入；展开稳定后返回普通容器（保留测量以支持后续折叠）。
-pub fn fold_block(s: &State, key: &'static str, open: bool, delay_s: f32, child: El) -> El {
+pub fn fold_block(s: &State, key: impl Into<String>, open: bool, delay_s: f32, child: El) -> El {
+    let key = key.into();
     let now = s.anim_t;
     let (progress, measured) = {
         let mut map = s.fold_animations.borrow_mut();
-        let entry = map.entry(key.to_string()).or_insert_with(|| {
+        let entry = map.entry(key.clone()).or_insert_with(|| {
             let progress = if open { 1.0 } else { 0.0 };
             FoldEntry {
                 open,
@@ -132,15 +133,15 @@ pub fn fold_block(s: &State, key: &'static str, open: bool, delay_s: f32, child:
         (progress, entry.measured)
     };
     if !open && progress <= 0.0 {
-        if let Some(entry) = s.fold_animations.borrow_mut().get_mut(key) {
+        if let Some(entry) = s.fold_animations.borrow_mut().get_mut(&key) {
             entry.rendered = false;
         }
         return el();
     }
-    if let Some(entry) = s.fold_animations.borrow_mut().get_mut(key) {
+    if let Some(entry) = s.fold_animations.borrow_mut().get_mut(&key) {
         entry.rendered = true;
     }
-    let measure_key = key.to_string();
+    let measure_key = key.clone();
     let inner = col()
         .key(format!("fold-inner-{key}"))
         .w_full()

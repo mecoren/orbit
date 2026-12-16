@@ -1058,6 +1058,8 @@ pub struct State {
     pub sync_ledger_error: Option<String>,
     pub backup_time_input: TextEdit,
     pub pending_restore: Option<PendingRestore>,
+    /// 上一份恢复预览：pending_restore 清空后仍供折叠收场渲染内容（不进业务判断）。
+    pub pending_restore_last: Option<PendingRestore>,
     pub restore_confirming: bool,
     pub conflict_pending_only: bool,
     pub conflict_expanded: Option<i64>,
@@ -1469,6 +1471,7 @@ impl Default for State {
             sync_ledger_error: None,
             backup_time_input: TextEdit::new(""),
             pending_restore: None,
+            pending_restore_last: None,
             restore_confirming: false,
             conflict_pending_only: true,
             conflict_expanded: None,
@@ -11272,6 +11275,7 @@ impl State {
                 self.busy = false;
             }
             Msg::RestorePreview(pending) => {
+                self.pending_restore_last = Some((*pending).clone());
                 self.pending_restore = Some(*pending);
                 self.restore_confirming = false;
                 self.busy = false;

@@ -2509,4 +2509,177 @@ mod tests {
         );
         assert!(!rt.state.tick_folds(), "折叠完成后静止");
     }
+
+    /// 冲突清空确认改用折叠原语：展开有中间高度，取消后高度收拢并卸载。
+    #[test]
+    fn settings_conflict_clear_confirm_folds_with_measured_height() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 9;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-fold-conflict-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("fold-conflict-clear-confirm").is_none());
+
+        rt.update(|s, _| {
+            s.anim_t = 10.0;
+            s.conflict_clear_confirm = true;
+        });
+        rt.frame(0.0);
+        let mut open_heights = Vec::new();
+        for index in 1..=24 {
+            let t = 10.0 + index as f64 * 0.016;
+            rt.update(|s, _| s.anim_t = t);
+            rt.frame(0.016);
+            if let Some((rect, _)) = rt.presented("fold-conflict-clear-confirm") {
+                open_heights.push(rect[3]);
+            }
+        }
+        let full = open_heights.iter().copied().fold(0.0f32, f32::max);
+        assert!(full > 20.0, "展开应量到真实高度：{open_heights:?}");
+        assert!(
+            open_heights
+                .iter()
+                .any(|height| *height > 0.5 && *height < full - 0.5),
+            "展开过程应有中间高度：{open_heights:?}"
+        );
+        assert!(!rt.state.tick_folds(), "展开完成且无其它过渡后不再续帧");
+
+        let close_start = 10.0 + 25.0 * 0.016;
+        rt.update(|s, _| {
+            s.anim_t = close_start;
+            s.conflict_clear_confirm = false;
+        });
+        let mut close_heights = Vec::new();
+        for index in 1..=20 {
+            let t = close_start + index as f64 * 0.016;
+            rt.update(|s, _| s.anim_t = t);
+            rt.frame(0.016);
+            if let Some((rect, _)) = rt.presented("fold-conflict-clear-confirm") {
+                close_heights.push(rect[3]);
+            }
+        }
+        assert!(
+            close_heights.iter().any(|height| *height < full - 0.5),
+            "折叠过程应有中间高度：{close_heights:?}"
+        );
+        assert!(
+            rt.find("fold-conflict-clear-confirm").is_none(),
+            "折叠归零后应卸载条件块"
+        );
+        assert!(!rt.state.tick_folds(), "折叠完成后静止");
+    }
+
+    /// 恢复确认：pending_restore 清空后仍用上一份预览播折叠收场，内容不瞬灭。
+    #[test]
+    fn settings_restore_confirm_folds_with_cached_preview() {
+        use crate::state::{PendingRestore, RestoreSource};
+        use orbit_core::api::full_sync_backup_api::{BackupPreview, TaskPreviewStats};
+        use orbit_core::full_sync_backup::manifest::BackupManifest;
+
+        let preview = |task_total: usize| BackupPreview {
+            manifest: BackupManifest::new(
+                "dev".to_string(),
+                None,
+                1,
+                std::collections::BTreeMap::new(),
+                1_700_000_000,
+                "0.1.4".to_string(),
+            ),
+            sample_tasks: Vec::new(),
+            task_stats: TaskPreviewStats {
+                total: task_total,
+                alive: task_total,
+                done: 0,
+                deleted: 0,
+            },
+            schema_mismatch: false,
+            current_schema_version: 1,
+        };
+        let pending = |task_total: usize| PendingRestore {
+            label: "backup.orfullsync".to_string(),
+            source: RestoreSource::Local(std::path::PathBuf::from("backup.orfullsync")),
+            preview: preview(task_total),
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 1;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-fold-restore-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.016);
+        assert!(rt.find("fold-restore-confirm").is_none());
+        assert!(
+            rt.state
+                .fold_animations
+                .borrow()
+                .contains_key("restore-confirm"),
+            "关闭态应先建立折叠槽位，后续展开才能播曲线"
+        );
+
+        rt.update(|s, _| {
+            s.anim_t = 10.0;
+            s.pending_restore_last = Some(pending(1));
+            s.pending_restore = Some(pending(1));
+        });
+        rt.frame(0.0);
+        let mut saw_mid_progress = false;
+        for index in 1..=24 {
+            let t = 10.0 + index as f64 * 0.016;
+            rt.update(|s, _| s.anim_t = t);
+            rt.frame(0.016);
+            if let Some(entry) = rt.state.fold_animations.borrow().get("restore-confirm") {
+                let progress = entry.progress_at(t);
+                if progress > 0.01 && progress < 0.99 {
+                    saw_mid_progress = true;
+                }
+            }
+        }
+        assert!(saw_mid_progress, "展开过程应有中间进度");
+        let entry = *rt
+            .state
+            .fold_animations
+            .borrow()
+            .get("restore-confirm")
+            .expect("fold entry");
+        assert!(entry.open, "恢复确认应处于展开态");
+        assert!(
+            entry.measured > 40.0,
+            "恢复确认应量到真实高度：{}",
+            entry.measured
+        );
+        assert!(rt.find("restore-confirm").is_some(), "展开态应有确认按钮");
+
+        let close_start = 10.0 + 25.0 * 0.016;
+        rt.update(|s, _| {
+            s.anim_t = close_start;
+            s.pending_restore = None;
+        });
+        let mut stayed_mounted = 0;
+        for index in 1..=20 {
+            let t = close_start + index as f64 * 0.016;
+            rt.update(|s, _| s.anim_t = t);
+            rt.frame(0.016);
+            if rt.find("fold-restore-confirm").is_some() && rt.find("restore-confirm").is_some() {
+                stayed_mounted += 1;
+            }
+        }
+        assert!(
+            stayed_mounted > 0,
+            "折叠期间应继续渲染缓存预览内容，不能先瞬灭"
+        );
+        assert!(
+            rt.find("fold-restore-confirm").is_none(),
+            "折叠归零后应卸载恢复确认块"
+        );
+        assert!(!rt.state.tick_folds(), "折叠完成后静止");
+    }
 }
