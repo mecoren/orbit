@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R29：快速添加局部快照 patch（2026-12-16）
+
+- **局部快速添加**：项目已存在且 `@标签` 全部已存在时改走 `spawn_task_create`，新任务只插快照，不再整量 `load_snapshot`。
+- **回落边界**：输入会新建项目或标签（全局实体变化）时仍走 `spawn_write` 整量 reload；保持既有 `ensure_label` 与提醒写入语义。
+- **验证**：`cargo test --lib` 153 passed；fmt/clippy 0；`RUNE_PARITY_OK`。
+
 ### Rune R28：批量删除/撤销恢复局部 patch（2026-12-16）
 
 - **批量删除**：`batch_delete` 改走 `spawn_task_remove`，写后统一摘行清投影，不再整量 `load_snapshot`。

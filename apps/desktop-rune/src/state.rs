@@ -4904,54 +4904,103 @@ impl State {
         self.qa_priority = None;
         self.qa_project = None;
         self.qa_dismissed.clear();
-        self.spawn_write(async move {
-            // `#项目` 未命中已有项目时先建项目（与 GPUI 的「新建项目」内联入口同语义）。
-            let project_id = match effective.project_id {
-                Some(id) => Some(id),
-                None => match effective.project_name {
-                    Some(name) if !name.trim().is_empty() => {
-                        Some(service::create_project(&pool, name.trim().to_string()).await?)
-                    }
-                    _ => None,
-                },
-            };
-            let mut input = orbit_core::models::business::TodoTaskCreateInput {
-                title,
-                due_date: effective.due,
-                priority: Some(effective.priority.clamp(0, 5)),
-                project_id,
-                duration_minutes: effective.duration,
-                // 视图默认标记（我的一天/收藏）静默附加，创建后不离开当前视图。
-                my_day_date: effective.my_day,
-                is_favorite: effective.favorite.then_some(1),
-                ..Default::default()
-            };
-            if let Some(rule) = effective.repeat {
-                let columns = logic::RepeatDraft::from_columns(
-                    rule.mode,
-                    rule.after,
-                    rule.weekdays,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                )
-                .columns();
-                input.repeat_mode = Some(columns.mode);
-                input.repeat_after = Some(columns.after);
-                input.repeat_weekdays = Some(columns.weekdays);
-            }
-            let task_id = service::create_task_input(&pool, input).await?;
-            for label in effective.labels {
-                let label_id = service::ensure_label(&pool, &label).await?;
-                service::toggle_task_label(&pool, task_id, label_id, false).await?;
-            }
-            if let Some(remind_at) = effective.reminder {
-                service::create_reminder(&pool, task_id, remind_at).await?;
-            }
-            Ok(())
-        });
+        // 未命中已有项目/标签时写路径会新建全局实体，快照局部 patch 覆盖不到，回落整量 reload。
+        let creates_entity = (effective.project_id.is_none()
+            && effective
+                .project_name
+                .as_ref()
+                .is_some_and(|name| !name.trim().is_empty()))
+            || effective.labels.iter().any(|name| {
+                !labels
+                    .iter()
+                    .any(|(_, title)| title.eq_ignore_ascii_case(name.trim()))
+            });
+        if creates_entity {
+            self.spawn_write(async move {
+                let project_id = match effective.project_id {
+                    Some(id) => Some(id),
+                    None => match effective.project_name {
+                        Some(name) if !name.trim().is_empty() => {
+                            Some(service::create_project(&pool, name.trim().to_string()).await?)
+                        }
+                        _ => None,
+                    },
+                };
+                let mut input = orbit_core::models::business::TodoTaskCreateInput {
+                    title,
+                    due_date: effective.due,
+                    priority: Some(effective.priority.clamp(0, 5)),
+                    project_id,
+                    duration_minutes: effective.duration,
+                    my_day_date: effective.my_day,
+                    is_favorite: effective.favorite.then_some(1),
+                    ..Default::default()
+                };
+                if let Some(rule) = effective.repeat {
+                    let columns = logic::RepeatDraft::from_columns(
+                        rule.mode,
+                        rule.after,
+                        rule.weekdays,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .columns();
+                    input.repeat_mode = Some(columns.mode);
+                    input.repeat_after = Some(columns.after);
+                    input.repeat_weekdays = Some(columns.weekdays);
+                }
+                let task_id = service::create_task_input(&pool, input).await?;
+                for label in effective.labels {
+                    let label_id = service::ensure_label(&pool, &label).await?;
+                    service::toggle_task_label(&pool, task_id, label_id, false).await?;
+                }
+                if let Some(remind_at) = effective.reminder {
+                    service::create_reminder(&pool, task_id, remind_at).await?;
+                }
+                Ok(())
+            });
+        } else {
+            self.spawn_task_create(async move {
+                let mut input = orbit_core::models::business::TodoTaskCreateInput {
+                    title,
+                    due_date: effective.due,
+                    priority: Some(effective.priority.clamp(0, 5)),
+                    project_id: effective.project_id,
+                    duration_minutes: effective.duration,
+                    my_day_date: effective.my_day,
+                    is_favorite: effective.favorite.then_some(1),
+                    ..Default::default()
+                };
+                if let Some(rule) = effective.repeat {
+                    let columns = logic::RepeatDraft::from_columns(
+                        rule.mode,
+                        rule.after,
+                        rule.weekdays,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .columns();
+                    input.repeat_mode = Some(columns.mode);
+                    input.repeat_after = Some(columns.after);
+                    input.repeat_weekdays = Some(columns.weekdays);
+                }
+                let task_id = service::create_task_input(&pool, input).await?;
+                for label in effective.labels {
+                    let label_id = service::ensure_label(&pool, &label).await?;
+                    service::toggle_task_label(&pool, task_id, label_id, false).await?;
+                }
+                if let Some(remind_at) = effective.reminder {
+                    service::create_reminder(&pool, task_id, remind_at).await?;
+                }
+                Ok(task_id)
+            });
+        }
     }
 
     /// 撤销刚删除的任务（详情/列表删除后的底部提示条）。
