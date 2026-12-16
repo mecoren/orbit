@@ -5747,8 +5747,47 @@ impl State {
         });
     }
 
+    /// 详情写路径（局部 patch + 标签域重载）：写成功后重载详情包与标签表，用于
+    /// 新建标签并挂到当前任务（全局标签表变化但任务行已在快照里）。
+    fn spawn_detail_write_with_labels<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    let detail = match service::load_detail(&pool, task_id).await {
+                        Ok(data) => data,
+                        Err(e) => return Msg::Error(e),
+                    };
+                    let labels = match service::load_labels(&pool).await {
+                        Ok(labels) => labels,
+                        Err(e) => return Msg::Error(e),
+                    };
+                    Msg::DetailPatchedWithLabels {
+                        data: Box::new(detail),
+                        labels,
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     /// 详情写路径（整量快照）：写成功后详情与首屏快照一起重载。
-    /// 用于会新增任务/全局实体的写（新建标签、子任务转独立任务、完成重复任务派生下一期）。
+    /// 用于会新增任务/全局实体的写（子任务转独立任务、完成重复任务派生下一期）。
     fn spawn_detail_write_full<F>(&mut self, fut: F)
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -5895,8 +5934,8 @@ impl State {
             return;
         };
         self.label_input = TextEdit::new("");
-        // 新建标签会新增全局标签行（snapshot.labels），走整量快照路径。
-        self.spawn_detail_write_full(async move {
+        // 新建标签只新增全局标签表行，任务行已在快照里；随详情包一起重载标签表。
+        self.spawn_detail_write_with_labels(async move {
             let palette = ["#3b82f6", "#f59e0b", "#ef4444", "#10b981", "#8b5cf6"];
             let color = palette[(task_id as usize) % palette.len()].to_string();
             let label_id = service::create_label(&pool, title, Some(color)).await?;
@@ -6574,12 +6613,18 @@ impl State {
             "done" => "pending",
             _ => "doing",
         };
-        if next == "done" {
-            // 完成重复任务可能派生下一期新任务行；走整量快照路径。
+        let repeat = self
+            .detail_data
+            .as_ref()
+            .and_then(|data| data.detail.as_ref())
+            .is_some_and(|detail| detail.task.repeat_mode != 0);
+        if next == "done" && repeat {
+            // 完成重复任务会派生下一期新任务行；走整量快照路径。
             self.spawn_detail_write_full(async move { service::complete(&pool, id).await });
         } else {
             self.spawn_detail_write(async move {
                 match next {
+                    "done" => service::complete(&pool, id).await,
                     "pending" => {
                         service::uncomplete(&pool, id).await?;
                         service::set_status(&pool, id, "pending".to_string()).await
@@ -10565,6 +10610,28 @@ impl State {
                     }
                 } else {
                     // 快照未就绪或任务行不在快照里：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::DetailPatchedWithLabels { data, labels } => {
+                let data = *data;
+                let mut patched = self.apply_detail_patch(&data);
+                if let Some(snapshot) = self.snapshot.as_mut() {
+                    snapshot.apply_labels(labels);
+                } else {
+                    patched = false;
+                }
+                self.apply_detail_data(data);
+                self.detail_loading = false;
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
                     self.reload();
                 }
             }

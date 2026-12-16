@@ -469,6 +469,11 @@ pub enum Msg {
     /// 详情写路径（局部 patch）：只重载了详情包；状态层用 `patch_from_detail`
     /// 原地更新快照该任务行与投影，不再整量重查快照。
     DetailPatched(Box<DetailData>),
+    /// 详情写路径（局部 patch）并新建标签：随详情包重载标签表。
+    DetailPatchedWithLabels {
+        data: Box<DetailData>,
+        labels: Vec<TodoLabel>,
+    },
     /// 单任务写路径（局部 patch，详情面板未打开/未选中该任务）：只更新快照该
     /// 任务行与投影；若响应到达时该任务详情已打开则顺带刷新详情包。
     TaskPatched(Box<DetailData>),

@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R34：详情新建标签与非重复完成局部 patch（2026-12-16）
+
+- **详情新建标签**：新增 `Msg::DetailPatchedWithLabels` / `spawn_detail_write_with_labels`，`create_and_attach_label` 写后同时重载详情包与标签表，不再整量 `load_snapshot`。
+- **非重复完成**：`cycle_status` 仅对 `repeat_mode != 0` 的重复任务保留整量路径，非重复任务完成改走 `spawn_detail_write(service::complete)` 局部 patch。
+- **验证**：`fmt` 0；`clippy --lib -- -D warnings` 0；`cargo test --lib -- --test-threads=1` **155 passed ×2**；`RUNE_PARITY_OK`。
+
 ### Rune R33：快速添加新建项目/标签局部 patch（2026-12-16）
 
 - **快速添加实体新建不再整量重载**：新增 `load_labels` / `Snapshot::apply_labels` 与 `Msg::TaskCreatedWithMeta`、`spawn_task_create_with_meta`；`submit_quick_add` 中会新建项目或 `@标签` 的分支写后装载任务详情 + 项目域 patch + 标签表，局部收敛快照。
