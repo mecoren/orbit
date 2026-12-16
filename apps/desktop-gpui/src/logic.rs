@@ -755,6 +755,15 @@ pub fn collect_weekly_review(tasks: &[TodoTaskListItem], now_ms: i64) -> WeeklyR
     buckets
 }
 
+/// 从单组回顾桶就地摘除已处置任务（N6：不再整桶 clone 后 filter 重建）。
+pub fn remove_review_task_ids(tasks: &mut Vec<TodoTaskListItem>, ids: &[i64]) {
+    if ids.is_empty() {
+        return;
+    }
+    let remove: HashSet<i64> = ids.iter().copied().collect();
+    tasks.retain(|task| !remove.contains(&task.id));
+}
+
 /// 下一条未完成任务的截止时刻（> now 的最小值）：逾期派生列表的强制重算边界
 /// （P15：不再按分钟桶每分钟重建）。
 pub fn next_overdue_boundary(tasks: &[TodoTaskListItem], now: i64) -> Option<i64> {

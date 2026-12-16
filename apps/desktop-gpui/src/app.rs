@@ -1095,13 +1095,15 @@ type TimelineCache = std::cell::RefCell<
 /// 标签映射缓存：snapshot_rev + 共享映射（行内标签 O(1)，不再逐行线性扫标签表）。
 type LabelMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
 
+/// 保存筛选器缓存条目：条件解析后共享一份 Rc，侧栏逐行克隆不再深拷贝条件。
+type SavedFilterEntry = (
+    i64,
+    String,
+    Option<std::rc::Rc<logic::SavedFilterConditions>>,
+);
+
 /// 侧栏/快速添加/统计的派生缓存类型（键 + 共享只读数据）。
-type SavedFilterCache = std::cell::RefCell<
-    Option<(
-        u64,
-        std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>>,
-    )>,
->;
+type SavedFilterCache = std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<SavedFilterEntry>>)>>;
 type ProjectScopeCache =
     std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, std::rc::Rc<HashSet<i64>>>>)>>;
 type ReviewDueCache = std::cell::RefCell<Option<(u64, i64, std::rc::Rc<HashSet<i64>>)>>;
@@ -2754,10 +2756,10 @@ impl OrbitApp {
         &mut self,
         id: i64,
         name: String,
-        conditions: logic::SavedFilterConditions,
+        conditions: std::rc::Rc<logic::SavedFilterConditions>,
         cx: &mut Context<Self>,
     ) {
-        self.active_filter = Some((id, name, std::rc::Rc::new(conditions)));
+        self.active_filter = Some((id, name, conditions));
         self.selection = Selection::QuickView(QuickView::All);
         self.page = Page::Todo;
         self.selected_task = None;

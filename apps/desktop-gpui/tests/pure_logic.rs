@@ -730,6 +730,61 @@ fn weekly_review_collects_overdue_undated_stalled() {
     );
 }
 
+/// N6：处置后在桶内就地摘除（不重建整桶），剩余任务保持原序。
+#[test]
+fn weekly_review_removes_handled_ids_in_place() {
+    use orbit_gpui::logic::{collect_weekly_review, remove_review_task_ids};
+
+    let day = 86_400_000i64;
+    let now = 1_700_000_000_000i64;
+    let make = |id: i64, due: Option<i64>, updated_at: i64| {
+        orbit_core::models::business::TodoTaskListItem {
+            id,
+            title: format!("任务 {id}"),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".into(),
+            done: 0,
+            done_at: None,
+            due_date: due,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1,
+            updated_at,
+        }
+    };
+    let mut buckets = collect_weekly_review(
+        &[
+            make(1, Some(now - day), now),
+            make(2, Some(now - day), now),
+            make(3, None, now - 8 * day),
+        ],
+        now,
+    );
+    let mut overdue = std::mem::take(&mut buckets.overdue);
+    remove_review_task_ids(&mut overdue, &[1]);
+    assert_eq!(
+        overdue.iter().map(|task| task.id).collect::<Vec<_>>(),
+        vec![2]
+    );
+
+    let mut stalled = std::mem::take(&mut buckets.stalled);
+    remove_review_task_ids(&mut stalled, &[]);
+    assert_eq!(
+        stalled.iter().map(|task| task.id).collect::<Vec<_>>(),
+        vec![3]
+    );
+    remove_review_task_ids(&mut stalled, &[3]);
+    assert!(stalled.is_empty());
+}
+
 #[test]
 fn about_lists_cover_gpui_dependencies() {
     use orbit_gpui::about_data::{COMPONENTS, LICENSES};
