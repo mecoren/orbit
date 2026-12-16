@@ -309,6 +309,8 @@ test("creates and applies a task template", async () => {
   await app.waitFor("text:全部任务");
   await app.press("text:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-templates");
+  await app.waitFor("text:新建模板", { timeout: 15000 });
 
   await pressInSettings(app, "text:新建模板");
   await app.waitFor("label:模板名称", { timeout: 15000 });
@@ -330,6 +332,8 @@ test("exports ICS to the data directory", async () => {
   await app.waitFor("text:全部任务");
   await app.press("text:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-data");
+  await app.waitFor("text:导出 ICS", { timeout: 15000 });
 
   await pressInSettings(app, "text:导出 ICS");
   await app.waitUntil(
@@ -343,6 +347,8 @@ test("saves a WebDAV sync configuration", async () => {
   await app.waitFor("text:全部任务");
   await app.press("text:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-sync");
+  await app.waitFor("label:服务器地址", { timeout: 15000 });
 
   await typeInSettings(app, "label:服务器地址", "https://example.com/dav");
   await typeInSettings(app, "label:用户名", "orbit");
@@ -369,6 +375,8 @@ test("initializes sync encryption and exports a local backup", async () => {
   await app.waitFor("text:全部任务");
   await app.press("text:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-sync");
+  await app.waitFor("label:同步密码", { timeout: 15000 });
 
   await typeInSettings(app, "label:同步密码", "test-password");
   await pressInSettings(app, "text:设置密码");
@@ -377,6 +385,8 @@ test("initializes sync encryption and exports a local backup", async () => {
     { timeout: 20000 },
   );
 
+  await app.press("id:settings-nav-backup");
+  await app.waitFor("text:导出本地备份", { timeout: 15000 });
   await pressInSettings(app, "text:导出本地备份");
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("备份已生成")),
@@ -446,6 +456,8 @@ test("renders sync conflict records from the bridge", async () => {
   });
   await app.waitFor("text:全部任务");
   await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-conflicts");
   await app.waitFor("text:同步冲突", { timeout: 15000 });
   expect(app.texts()).toContain("冲突任务 X");
 });
@@ -512,15 +524,253 @@ test("shows system integration settings and the shortcut reference", async () =>
   await app.press("text:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
 
+  // 设置页 1:1 几何：左导航 184 + 内容区最大 720。
+  const navLayout = app.layout("id:settings-nav");
+  expect(navLayout).not.toBeNull();
+  expect(Math.round(navLayout!.width)).toBe(184);
+  const contentLayout = app.layout("id:settings-content");
+  expect(contentLayout).not.toBeNull();
+  expect(Math.round(contentLayout!.width)).toBeLessThanOrEqual(720);
+  expect(Math.round(contentLayout!.width)).toBeGreaterThan(600);
+
+  // 13 分区导航常驻左侧（184 宽）；切到「数据」检查通用/系统集成分区。
+  for (const label of [
+    "外观",
+    "数据",
+    "待办",
+    "日历",
+    "安全",
+    "同步",
+    "备份",
+    "快捷键",
+    "模板",
+    "冲突记录",
+    "通知",
+    "诊断",
+    "关于",
+  ]) {
+    expect(app.texts()).toContain(label);
+  }
+  await app.press("id:settings-nav-data");
+  await app.waitFor("text:开机自启", { timeout: 15000 });
+  await app.waitFor("text:当前环境不支持开机自启", { timeout: 15000 });
+
   // 通用分区：开机自启、单实例、全局热键状态（无头环境显示不支持开机自启）。
   expect(app.texts()).toContain("通用");
-  expect(app.texts()).toContain("开机自启");
-  expect(app.texts()).toContain("当前环境不支持开机自启");
   expect(app.texts()).toContain("单实例");
   expect(app.texts()).toContain("全局热键");
   expect(app.texts()).toContain("Alt+Shift+O");
 
   // 快捷键分区：与设置页共用同一份速查表。
+  await app.press("id:settings-nav-shortcuts");
+  await app.waitFor("text:全局快速添加（唤起主窗并打开新建任务）", {
+    timeout: 15000,
+  });
   expect(app.texts()).toContain("快捷键");
-  expect(app.texts()).toContain("全局快速添加（唤起主窗并打开新建任务）");
+});
+
+test("renames and promotes a subtask from the detail panel", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `子任务任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  await app.type("label:新子任务", "子任务一");
+  await app.submit("label:新子任务");
+  await app.waitFor("text:子任务一", { timeout: 15000 });
+
+  // 行内重命名：编辑框回填原标题，提交后详情重载显示新标题。
+  await app.press("label:重命名子任务");
+  await app.waitFor("label:子任务标题", { timeout: 15000 });
+  await app.type("label:子任务标题", " 已改名");
+  await app.submit("label:子任务标题");
+  await app.waitFor("text:子任务一 已改名", { timeout: 15000 });
+
+  // 提升为独立任务：子任务行消失并提示。
+  await app.press("label:提升为任务");
+  await app.waitFor("text:子任务已提升为任务", { timeout: 15000 });
+});
+
+test("adds and edits a custom reminder with a constant interval", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `自定义提醒任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  const at = "2099-01-02 10:30";
+  await app.type("label:自定义提醒时间", at);
+  await app.press("label:添加自定义提醒");
+  await app.waitFor(`text:${at}`, { timeout: 15000 });
+
+  // 编辑提醒：改成持续提醒并选 10 分钟间隔（删旧建新）。
+  await app.press("label:编辑提醒");
+  await app.waitFor("text:保存提醒", { timeout: 15000 });
+  await app.press("label:持续提醒");
+  await app.press("label:提醒间隔");
+  await app.waitFor("text:10 分钟", { timeout: 15000 });
+  await app.press("text:10 分钟");
+  await app.press("text:保存提醒");
+  await app.waitFor("text:每 10 分钟", { timeout: 15000 });
+  expect(app.texts()).toContain("持续");
+  expect(app.texts()).toContain("2099-01-02 10:30");
+});
+
+test("exports an attachment to the exports folder", async () => {
+  const hash = "b".repeat(64);
+  const exportedPath = "D:/orbit-data/exports/doc.txt";
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "task.attachments") {
+            return JSON.stringify([
+              {
+                link_id: 2,
+                link_uuid: "export-link",
+                hash,
+                original_name: "doc.txt",
+                mime_type: "text/plain",
+                size_bytes: 3,
+                is_local_cached: 1,
+              },
+            ]);
+          }
+          if (route === "attachment.export") {
+            const payload = JSON.parse(body) as { hash: string; name: string };
+            expect(payload.hash).toBe(hash);
+            expect(payload.name).toBe("doc.txt");
+            return JSON.stringify({ path: exportedPath, bytes: 3 });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  const title = `导出附件任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.waitFor("text:doc.txt", { timeout: 15000 });
+
+  await app.press("label:导出附件 doc.txt");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes(`已导出到 ${exportedPath}`)),
+    { timeout: 15000 },
+  );
+});
+
+test("renders the centered titlebar search and filters tasks", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const layout = app.layout("id:titlebar-search");
+  expect(layout).not.toBeNull();
+  expect(layout!.width).toBeGreaterThanOrEqual(280);
+  expect(layout!.width).toBeLessThanOrEqual(480);
+  const center = layout!.x + layout!.width / 2;
+  expect(Math.abs(center - 640)).toBeLessThanOrEqual(2);
+
+  const title = `搜索目标 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.type("label:全局搜索", title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.clear("label:全局搜索");
+  await app.type("label:全局搜索", "不存在关键词xyz");
+  await app.waitFor("text:没有匹配的任务", { timeout: 15000 });
+});
+
+test("opens the shortcut help dialog with ?", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.keyboard.press("shift+/");
+  await app.waitFor("text:快捷键速查", { timeout: 15000 });
+  expect(app.texts()).toContain("Ctrl+F");
+  expect(app.texts()).toContain("打开本快捷键速查");
+  await app.press("text:关闭");
+});
+
+test("scans and cleans cloud orphan attachments", async () => {
+  const hash = "c".repeat(64);
+  let deleted: { hashes: string[]; epoch: number } | null = null;
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "maintenance.cloud.scan") {
+            return JSON.stringify({
+              items: [
+                {
+                  hash,
+                  cipher_bytes: 10,
+                  last_modified: 1,
+                  kind: "whole",
+                  original_name: "cloud.txt",
+                  size_bytes: 8,
+                  is_local_cached: 1,
+                  is_uploaded: 1,
+                },
+              ],
+              epoch: 7,
+              min_age_secs: 86400,
+            });
+          }
+          if (route === "maintenance.cloud.delete") {
+            deleted = JSON.parse(body) as { hashes: string[]; epoch: number };
+            return JSON.stringify({
+              deleted_assets: 1,
+              deleted_objects: 1,
+              skipped_referenced: 0,
+              local_rows_cleaned: 1,
+              stale_manifest: false,
+              errors: [],
+            });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-diagnostics");
+  await app.waitFor("text:云端孤儿附件", { timeout: 15000 });
+  await app.press("label:扫描云端孤儿");
+  await app.waitFor("text:1 个未引用云端对象", { timeout: 15000 });
+  await app.press("label:清理云端孤儿");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("云端孤儿清理完成")),
+    { timeout: 15000 },
+  );
+  expect(deleted).toEqual({ hashes: [hash], epoch: 7 });
+});
+
+test("shows the changelog in settings about", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-about");
+  await app.waitFor("text:更新日志", { timeout: 15000 });
+  await app.waitFor("text:v0.1.4", { timeout: 15000 });
+  expect(app.texts()).toContain("更新日志");
 });

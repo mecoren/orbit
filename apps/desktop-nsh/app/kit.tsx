@@ -275,6 +275,7 @@ export function SearchBar(props: {
   value?: string;
   placeholder?: string;
   accessibilityLabel?: string;
+  inputRef?: (ref: { focus(): void } | null) => void;
   onInput?: (value: string) => void;
   onChange?: (e: { value: string }) => void;
   onSearch?: (e: { value: string }) => void;
@@ -284,6 +285,7 @@ export function SearchBar(props: {
       <Icon name="Search" size="sm" />
       <View class="relative flex-1 min-w-0">
         <Input
+          ref={props.inputRef as never}
           value={props.value}
           accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
           submitBehavior="submit"

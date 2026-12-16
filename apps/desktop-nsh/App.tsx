@@ -1,8 +1,14 @@
 // Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全部由 nsh 原生原语 + nsh/base 组件承载。
-import { mount, Text, View, windowSize } from "nsh";
+import { effect, keymap, mount, Text, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
-import { NewLabelDialog, NewProjectDialog, NewTaskDialog, PlanDayDialog } from "./app/dialogs";
+import {
+  NewLabelDialog,
+  NewProjectDialog,
+  NewTaskDialog,
+  PlanDayDialog,
+  ShortcutHelpDialog,
+} from "./app/dialogs";
 import { DetailPanel } from "./app/detail";
 import {
   accentColor,
@@ -10,9 +16,11 @@ import {
   ensureBoot,
   fontWeightLevel,
   layout,
+  newTaskOpen,
   phase,
   dismissToast,
   selectedTaskId,
+  shortcutHelpOpen,
   startBackgroundServices,
   toast,
   uiScale,
@@ -21,6 +29,7 @@ import {
 import { readableOnColor } from "./app/format";
 import {
   BottomNav,
+  focusTitlebarSearch,
   railVisible,
   Sidebar,
   StatusBar,
@@ -138,6 +147,16 @@ const FONT_WEIGHT_CLASSES = [
 function App() {
   ensureBoot();
   startBackgroundServices();
+  effect(() => {
+    const offs = [
+      keymap.bind("mod+f", () => focusTitlebarSearch()),
+      keymap.bind("mod+n", () => newTaskOpen.set(true), { when: "notEditing" }),
+      keymap.bind("shift+/", () => shortcutHelpOpen.set(true), { when: "notEditing" }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  });
   return (
     <ThemeScope
       class={`w-full h-full flex-1 min-h-0 flex-col bg-background ${
@@ -186,6 +205,7 @@ function App() {
       <NewProjectDialog />
       <NewLabelDialog />
       <PlanDayDialog />
+      <ShortcutHelpDialog />
     </ThemeScope>
   );
 }

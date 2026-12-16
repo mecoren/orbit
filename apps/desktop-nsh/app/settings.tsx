@@ -31,6 +31,7 @@ import {
   autoStartSupported,
   backupPrefs,
   backups,
+  changelog,
   clearNotifications,
   createBackup,
   dataDir,
@@ -48,7 +49,9 @@ import {
   initSyncPassword,
   importBusy,
   loadAutoStart,
+  layout,
   loadBackups,
+  loadChangelog,
   loadNotifications,
   notifications,
   notifyEnabled,
@@ -73,6 +76,8 @@ import {
   setAutoStart,
   setFontSizeLevel,
   setFontWeightLevel,
+  setLayoutMode,
+  settingsSection,
   setNotifyEnabled,
   showDone,
   showToast,
@@ -91,7 +96,9 @@ import {
   labels,
 } from "./store";
 import type {
+  LayoutKey,
   SavedFilterConditions,
+  SettingsSectionKey,
   SyncConfigInput,
   TemplatePayload,
 } from "./store";
@@ -156,18 +163,6 @@ function AppearanceSection() {
             <Tab value="dark">深色</Tab>
           </TabRow>
         </View>
-        <PreferenceSwitch
-          title="折叠侧栏"
-          summary="只保留 48 宽的图标栏"
-          checked={sidebarCollapsed()}
-          onChange={(e) => sidebarCollapsed.set(e.checked)}
-        />
-        <PreferenceSwitch
-          title="显示已完成任务"
-          summary="列表底部显示已完成行"
-          checked={showDone()}
-          onChange={(e) => showDone.set(e.checked)}
-        />
         <DropdownMenu
           trigger={
             <Row title="字号" summary="全局文字五档（几何不缩放）">
@@ -239,6 +234,64 @@ function AppearanceSection() {
           />
         </View>
       </Card>
+    </View>
+  );
+}
+
+// ══════════════ 待办 ══════════════
+
+const LAYOUT_OPTIONS: { key: LayoutKey; label: string }[] = [
+  { key: "list", label: "列表" },
+  { key: "table", label: "表格" },
+  { key: "board", label: "看板" },
+  { key: "calendar", label: "日历" },
+  { key: "matrix", label: "四象限" },
+];
+
+function layoutLabel() {
+  return LAYOUT_OPTIONS.find((option) => option.key === layout())?.label ?? "列表";
+}
+
+export function TodoSection() {
+  return (
+    <View class="flex-col gap-[6px]">
+      <SmallTitle text="待办" />
+      <Card>
+        <DropdownMenu
+          trigger={
+            <Row title="默认视图" summary="任务列表的呈现方式">
+              <Text class="text-[11px] text-muted-foreground">{layoutLabel()}</Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={LAYOUT_OPTIONS} key={(option) => option.key}>
+            {(option) => (
+              <DropdownMenuItem
+                checked={layout() === option().key}
+                onSelect={() => setLayoutMode(option().key)}
+              >
+                {option().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
+        <PreferenceSwitch
+          title="折叠侧栏"
+          summary="只保留 48 宽的图标栏"
+          checked={sidebarCollapsed()}
+          onChange={(e) => sidebarCollapsed.set(e.checked)}
+        />
+        <PreferenceSwitch
+          title="显示已完成任务"
+          summary="列表底部显示已完成行"
+          checked={showDone()}
+          onChange={(e) => showDone.set(e.checked)}
+        />
+      </Card>
+      <LabelSection />
+      <ProjectSection />
+      <ReviewSection />
     </View>
   );
 }
@@ -1442,6 +1495,9 @@ function AboutSection() {
   const info = appInfo();
   const checking = signal(false);
   const updateText = signal("");
+  effect(() => {
+    void loadChangelog();
+  });
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="关于" />
@@ -1483,6 +1539,34 @@ function AboutSection() {
           </Button>
           <Text class="text-[11px] text-muted-foreground">{updateText()}</Text>
         </View>
+      </Card>
+      <SmallTitle text="更新日志" />
+      <Card>
+        <If when={changelog().length === 0}>
+          <View class="p-[12px]">
+            <UiText textType="body2" tone="muted">
+              更新日志加载中…
+            </UiText>
+          </View>
+        </If>
+        <Each of={changelog()} key={(entry) => entry.version}>
+          {(entry) => (
+            <View class="px-[12px] py-[10px] flex-col gap-[4px] border-b border-border">
+              <View class="flex-row items-center gap-[8px]">
+                <Text class="text-[13px] font-semibold text-foreground">
+                  {`v${entry().version}`}
+                </Text>
+                <Text class="text-[10px] text-muted-foreground">{entry().date}</Text>
+              </View>
+              <Text class="text-[11px] text-muted-foreground">{entry().summary}</Text>
+              <Each of={entry().changes} key={(change) => change.description}>
+                {(change) => (
+                  <Text class="text-[11px] text-foreground">{`· ${change().description}`}</Text>
+                )}
+              </Each>
+            </View>
+          )}
+        </Each>
       </Card>
     </View>
   );
@@ -1572,6 +1656,27 @@ export function ShortcutsSection() {
 
 // ══════════════ 设置页装配 ══════════════
 
+/** 13 分区（顺序/中文名对齐 GPUI `SettingsSection::ALL`）。 */
+const SETTINGS_SECTIONS: {
+  key: SettingsSectionKey;
+  label: string;
+  icon: string;
+}[] = [
+  { key: "appearance", label: "外观", icon: "Palette" },
+  { key: "data", label: "数据", icon: "Database" },
+  { key: "todo", label: "待办", icon: "ListTodo" },
+  { key: "calendar", label: "日历", icon: "Calendar" },
+  { key: "security", label: "安全", icon: "Shield" },
+  { key: "sync", label: "同步", icon: "Refresh" },
+  { key: "backup", label: "备份", icon: "Archive" },
+  { key: "shortcuts", label: "快捷键", icon: "Keyboard" },
+  { key: "templates", label: "模板", icon: "FileText" },
+  { key: "conflicts", label: "冲突记录", icon: "GitCompare" },
+  { key: "notifications", label: "通知", icon: "Bell" },
+  { key: "diagnostics", label: "诊断", icon: "Stethoscope" },
+  { key: "about", label: "关于", icon: "Info" },
+];
+
 // 设置页数据只在首次进入时拉一次（通知历史/备份列表）；动作成功后各自刷新。
 let settingsDataLoaded = false;
 
@@ -1582,29 +1687,93 @@ export function SettingsView() {
     void loadBackups();
   }
   return (
-    <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
-      <View class="p-[16px] flex-col gap-[14px] max-w-[860px]">
-        <AppearanceSection />
-        <GeneralSection />
-        <ShortcutsSection />
-        <SecuritySection />
-        <NotificationSection />
-        <SyncSection />
-        <SyncRecoverySection />
-        <ConflictSection />
-        <BackupSection />
-        <CloudBackupSection />
-        <DataSection />
-        <CalendarSection />
-        <DigestSection />
-        <ReviewSection />
-        <DiagnosticsSection />
-        <TemplateSection />
-        <FilterSection />
-        <LabelSection />
-        <ProjectSection />
-        <AboutSection />
+    <View class="flex-1 min-h-0 flex-row">
+      <View testID="settings-nav" class="w-[184px] h-full shrink-0 flex-col border-r border-border bg-background p-[8px] gap-[2px]">
+        <View class="px-[12px] pt-[8px] pb-[12px]">
+          <Text class="text-[13px] font-semibold text-foreground">设置</Text>
+        </View>
+        <Each of={SETTINGS_SECTIONS} key={(section) => section.key}>
+          {(section) => (
+            <View
+              class={
+                settingsSection() === section().key
+                  ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] bg-accent"
+                  : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] active:bg-muted"
+              }
+              testID={`settings-nav-${section().key}`}
+              accessibilityLabel={section().label}
+              onPress={() => settingsSection.set(section().key)}
+            >
+              <View class="w-[18px] shrink-0 items-center justify-center">
+                <Icon name={section().icon} size="sm" />
+              </View>
+              <Text
+                class={
+                  settingsSection() === section().key
+                    ? "flex-1 min-w-0 text-[13px] font-medium text-primary"
+                    : "flex-1 min-w-0 text-[13px] text-foreground"
+                }
+              >
+                {section().label}
+              </Text>
+            </View>
+          )}
+        </Each>
+        <View class="flex-1" />
+        <View class="px-[12px] py-[8px]">
+          <Text class="text-[10px] text-muted-foreground">改动自动保存 · 本地优先</Text>
+        </View>
       </View>
-    </ScrollArea>
+      <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
+        <View class="w-full flex-col items-center py-[20px]">
+          <View testID="settings-content" class="w-full max-w-[720px] px-[20px] flex-col gap-[16px]">
+            <If when={settingsSection() === "appearance"}>
+              <AppearanceSection />
+            </If>
+            <If when={settingsSection() === "data"}>
+              <GeneralSection />
+              <DataSection />
+            </If>
+            <If when={settingsSection() === "todo"}>
+              <TodoSection />
+            </If>
+            <If when={settingsSection() === "calendar"}>
+              <CalendarSection />
+            </If>
+            <If when={settingsSection() === "security"}>
+              <SecuritySection />
+            </If>
+            <If when={settingsSection() === "sync"}>
+              <SyncSection />
+              <SyncRecoverySection />
+            </If>
+            <If when={settingsSection() === "backup"}>
+              <BackupSection />
+              <CloudBackupSection />
+            </If>
+            <If when={settingsSection() === "shortcuts"}>
+              <ShortcutsSection />
+            </If>
+            <If when={settingsSection() === "templates"}>
+              <TemplateSection />
+              <FilterSection />
+            </If>
+            <If when={settingsSection() === "conflicts"}>
+              <ConflictSection />
+            </If>
+            <If when={settingsSection() === "notifications"}>
+              <NotificationSection />
+              <DigestSection />
+            </If>
+            <If when={settingsSection() === "diagnostics"}>
+              <DiagnosticsSection />
+            </If>
+            <If when={settingsSection() === "about"}>
+              <AboutSection />
+            </If>
+          </View>
+        </View>
+      </ScrollArea>
+    </View>
   );
 }

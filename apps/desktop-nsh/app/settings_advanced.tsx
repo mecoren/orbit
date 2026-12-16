@@ -14,10 +14,12 @@ import {
   changelog,
   changeMasterPassword,
   changeSyncPassword,
+  cleanupCloudUnused,
   cleanupUnusedAttachments,
   clearConflicts,
   clearMasterPassword,
   cloudBackups,
+  cloudUnused,
   conflicts,
   dataDir,
   diagnostics,
@@ -25,6 +27,7 @@ import {
   dismissConflict,
   exportSyncBundle,
   formatBytes,
+  gcCloudOrphanChunks,
   holidayMeta,
   holidays,
   importSyncBundle,
@@ -49,6 +52,7 @@ import {
   reviewDue,
   runMaintenance,
   saveDigestPrefs,
+  scanCloudUnused,
   setHolidayAuto,
   showToast,
   snoozeReview,
@@ -638,6 +642,42 @@ export function DiagnosticsSection() {
             }
           >
             清理
+          </Button>
+        </Row>
+        <Row
+          title="云端孤儿附件"
+          summary={
+            cloudUnused() == null
+              ? "需配置并解锁同步后扫描"
+              : cloudUnused()!.items.length > 0
+                ? `${cloudUnused()!.items.length} 个未引用云端对象`
+                : "没有未引用云端对象"
+          }
+        >
+          <Button size="sm" accessibilityLabel="扫描云端孤儿" onPress={() => void scanCloudUnused()}>
+            扫描
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            accessibilityLabel="清理云端孤儿"
+            disabled={cloudUnused() == null || cloudUnused()!.items.length === 0}
+            onPress={() => {
+              const scan = cloudUnused();
+              if (scan != null) {
+                void cleanupCloudUnused(
+                  scan.items.map((item) => item.hash),
+                  scan.epoch,
+                );
+              }
+            }}
+          >
+            清理
+          </Button>
+        </Row>
+        <Row title="云端孤儿分桶" summary="清单无引用且超过 24 小时的数据分桶">
+          <Button size="sm" accessibilityLabel="回收云端孤儿分桶" onPress={() => void gcCloudOrphanChunks()}>
+            回收分桶
           </Button>
         </Row>
         <View class="px-[16px] py-[10px] flex-col gap-[2px] border-t border-border">

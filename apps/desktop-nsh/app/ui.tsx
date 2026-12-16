@@ -23,6 +23,7 @@ import {
   activeFilterId,
   activeLabelId,
   activeProjectId,
+  appearanceMode,
   applySavedFilter,
   counts,
   createTask,
@@ -32,9 +33,11 @@ import {
   labels,
   labelsByTask,
   listRows,
+  masterPasswordEnabled,
   newLabelOpen,
   newProjectOpen,
   newTaskOpen,
+  openSettings,
   projectCount,
   projects,
   savedFilters,
@@ -43,7 +46,6 @@ import {
   selectTask,
   showDone,
   sidebarCollapsed,
-  searchOpen,
   searchQuery,
   layout,
   nextDue,
@@ -88,11 +90,29 @@ type Counts = {
   inbox: number;
 };
 
-/** 顶部 48 高自绘标题栏（系统标题栏已隐藏，caption 由 TitleBar 让位）；品牌块 184。 */
+let titlebarSearchInput: { focus(): void } | null = null;
+
+/** 聚焦标题栏搜索框（Ctrl+F 等快捷键入口）。 */
+export function focusTitlebarSearch() {
+  try {
+    titlebarSearchInput?.focus();
+  } catch {
+    // 输入框未挂载/无窗口环境
+  }
+}
+
+/** 标题栏搜索宽：280–480 随视口 34% 伸缩（GPUI chrome 同口径）。 */
+function titlebarSearchWidth(): number {
+  return Math.round(Math.max(280, Math.min(480, windowSize().width * 0.34)));
+}
+
+/** 顶部 48 高自绘标题栏（系统标题栏已隐藏，caption 由 TitleBar 让位）；品牌块 184 + 居中搜索。 */
 export function Titlebar() {
   const info = appInfo();
+  const searchWidth = titlebarSearchWidth();
+  const searchLeft = Math.round((windowSize().width - searchWidth) / 2);
   return (
-    <TitleBar class="h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-background">
+    <TitleBar class="relative h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-background">
       <View class="w-[184px] shrink-0 flex-row items-center gap-[8px]">
         <View class="w-[24px] h-[24px] rounded-[6px] bg-primary items-center justify-center">
           <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
@@ -101,6 +121,28 @@ export function Titlebar() {
         <Text class="text-[10px] text-muted-foreground">{info.version ?? ""}</Text>
       </View>
       <View class="flex-1" />
+      <If when={windowSize().width >= 840}>
+        <View
+          testID="titlebar-search"
+          class="absolute"
+          style={{
+            left: searchLeft,
+            top: 8,
+            width: searchWidth,
+          }}
+        >
+          <SearchBar
+            value={searchQuery()}
+            placeholder="搜索任务（Ctrl+F）"
+            accessibilityLabel="全局搜索"
+            inputRef={(ref) => {
+              titlebarSearchInput = ref;
+            }}
+            onChange={(e) => searchQuery.set(e.value)}
+            onSearch={(e) => searchQuery.set(e.value)}
+          />
+        </View>
+      </If>
     </TitleBar>
   );
 }
@@ -408,14 +450,6 @@ export function ViewHeader() {
             </If>
           </DropdownMenu>
           <IconButton
-            icon="Search"
-            accessibilityLabel="搜索"
-            onPress={() => {
-              searchOpen.update((v) => !v);
-              if (!searchOpen()) searchQuery.set("");
-            }}
-          />
-          <IconButton
             icon="Add"
             accessibilityLabel="新建任务"
             onPress={() => newTaskOpen.set(true)}
@@ -524,16 +558,6 @@ export function ViewHeader() {
             </DropdownMenu>
         </View>
       </View>
-      <If when={searchOpen()}>
-        <View class="px-[12px] pb-[8px]">
-          <SearchBar
-            value={searchQuery()}
-            placeholder="搜索标题与描述"
-            onChange={(e) => searchQuery.set(e.value)}
-            onSearch={(e) => searchQuery.set(e.value)}
-          />
-        </View>
-      </If>
       <Dialog
         open={confirmProjectDelete()}
         title="删除项目"
@@ -745,19 +769,61 @@ export function TaskList() {
   );
 }
 
-/** 底部状态栏：Argus 31 高，左侧版本胶囊与计数，右侧本地优先口径。 */
+/** 状态栏计数：Argus 标签 faint + 数值 muted，10px 单行。 */
+function StatusFigure(props: { label: string; value: string | number }) {
+  return (
+    <View class="flex-row items-center gap-[4px]">
+      <Text class="text-[10px] text-muted-foreground">{props.label}</Text>
+      <Text class="text-[10px] text-foreground">{props.value}</Text>
+    </View>
+  );
+}
+
+/** 底部状态栏：Argus 31 高，版本胶囊 + 计数 + 主题/加密徽标（对齐 GPUI）。 */
 export function StatusBar() {
   const info = appInfo();
+  const themeText = () => {
+    const mode = appearanceMode();
+    return mode === "dark" ? "深色" : mode === "light" ? "浅色" : "跟随系统";
+  };
   return (
-    <View class="h-[31px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] border-t border-border bg-background">
-      <View class="h-[20px] px-[6px] rounded-[4px] bg-muted items-center justify-center">
+    <View class="h-[31px] w-full shrink-0 flex-row items-center gap-[12px] px-[16px] border-t border-border bg-background">
+      <View
+        class="h-[20px] px-[8px] rounded-full border border-border items-center justify-center active:bg-muted"
+        role="button"
+        accessibilityLabel="版本与更新日志"
+        onPress={() => openSettings("about")}
+      >
         <Text class="text-[10px] text-muted-foreground">v{info.version ?? ""}</Text>
       </View>
-      <Text class="text-[10px] text-muted-foreground">
-        {counts().undone} 项未完成 · {counts().today} 项今天
-      </Text>
+      <StatusFigure label="任务" value={counts().all} />
+      <StatusFigure label="未完成" value={counts().undone} />
+      <StatusFigure label="已完成" value={counts().done} />
+      <StatusFigure label="今日" value={counts().today} />
       <View class="flex-1" />
-      <Text class="text-[10px] text-muted-foreground">本地优先 · 无账号 · 无遥测</Text>
+      <If when={windowSize().width >= 840}>
+        <View class="flex-row items-center gap-[12px]">
+          <Text class="text-[10px] text-muted-foreground">本地优先 · 无遥测</Text>
+          <Text class="text-[10px] text-muted-foreground">{themeText()}</Text>
+          <View
+            class={
+              masterPasswordEnabled()
+                ? "h-[20px] px-[8px] rounded-full border border-primary items-center justify-center"
+                : "h-[20px] px-[8px] rounded-full border border-border items-center justify-center"
+            }
+          >
+            <Text
+              class={
+                masterPasswordEnabled()
+                  ? "text-[10px] text-primary"
+                  : "text-[10px] text-muted-foreground"
+              }
+            >
+              {masterPasswordEnabled() ? "SQLCipher 加密" : "SQLite 明文"}
+            </Text>
+          </View>
+        </View>
+      </If>
     </View>
   );
 }

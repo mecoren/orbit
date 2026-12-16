@@ -29,11 +29,13 @@ import {
   parseTemplate,
   projects,
   selectTask,
+  shortcutHelpOpen,
   templates,
   todayZero,
   view,
 } from "./store";
 import { DAY, formatDueTime, PRIORITY_LABEL } from "./format";
+import { SHORTCUT_GROUPS, SHORTCUT_PLATFORM_NOTE } from "./shortcuts";
 
 export const PROJECT_COLORS = [
   "#3b82f6",
@@ -446,6 +448,41 @@ export function NewLabelDialog() {
           accessibilityLabel="标签颜色"
           onChange={(e) => color.set(e.value.slice(0, 7))}
         />
+      </View>
+    </Dialog>
+  );
+}
+
+/** 快捷键速查弹层（`?` 键与设置页共用同一份 SHORTCUT_GROUPS）。 */
+export function ShortcutHelpDialog() {
+  return (
+    <Dialog
+      open={shortcutHelpOpen()}
+      title="快捷键速查"
+      cancelText="关闭"
+      onOpenChange={(e) => shortcutHelpOpen.set(e.open)}
+    >
+      <View class="flex-col gap-[8px]">
+        <Each of={SHORTCUT_GROUPS} key={(group) => group.title}>
+          {(group) => (
+            <View class="flex-col gap-[4px]">
+              <Text class="text-[11px] font-semibold text-muted-foreground">
+                {group().title}
+              </Text>
+              <Each of={group().items} key={(item) => item.keys}>
+                {(item) => (
+                  <View class="h-[28px] flex-row items-center gap-[10px]">
+                    <View class="min-w-[132px] shrink-0 rounded-[4px] border border-border bg-muted px-[6px] py-[2px]">
+                      <Text class="text-[11px] text-foreground">{item().keys}</Text>
+                    </View>
+                    <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          )}
+        </Each>
+        <Text class="text-[10px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
       </View>
     </Dialog>
   );
