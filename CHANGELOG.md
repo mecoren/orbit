@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI 第 37 轮：主路径工作流回归与 P2 性能长尾（2026-12-16）
+
+- **主路径工作流回归**：新增 `apps/desktop-gpui/tests/workflow.rs`，真实临时库驱动 `service.rs` + `load_snapshot` 覆盖三条主路径——任务创建/完成/取消完成/删除/恢复/彻底删除、同步配置保存/读取/空凭据沿用、全量备份导出→改动库→导入恢复；CI Windows/Unix 双平台增加 workflow 步骤与失败日志上传，`parity-report` 增设 workflow 锚点（11→12 项）。
+- **性能长尾三处**：周回顾三组桶改 `Rc` 共享，处置时就地 `make_mut` + `retain` 摘除并 O(1) 计剩余（新增 `logic::remove_review_task_ids` 纯逻辑用例）；详情「+ 标签」与「添加提醒」菜单改 `menu_button_lazy` 点击时构建；保存筛选条件解析缓存改 `Rc<SavedFilterConditions>`，侧栏/rail 逐行克隆不再深拷贝。
+- **验证**：`check`/`clippy`/`fmt` 0；`workflow` **3 passed ×2**；`pure_logic` **139 passed**（新增周回顾就地摘除 1 条）；`ui_behavior` 5 passed；`parity-report` 12/12。
+
 ### GPUI 第 36 轮：滚动条 Argus 几何补齐与设置项级搜索（2026-12-16）
 
 - **滚动条原语补齐 Argus 能力**：`ui/scrollbar.rs` 移植 `frame_edge` 贴框轨道、`track_margin` 轨道内缩、`view` 跨视图重绘构造器与 RTL 镜像几何（纵向条贴左、横向拇指倒排）；抽出 `scrollbar_track` / `scrollbar_thumb` 纯函数并保留既有 `content`/`rail_below`/`glide_key` 扩展；官方 gpui 0.3.0 无全局布局方向接口，RTL 开关默认 false 并在代码注释登记等待上游。

@@ -356,7 +356,7 @@
 | P1-1 | Rune | 设置页 68px 单项卡、输入框 boxed、开关 17×14、菜单 16/gap10、图标动效、设置搜索/深链/字段错误/折叠（19 §31.4） | 按 Argus 基线逐项重构；能 vendor patch 的走 patch，不能的登记 | 设置页截图与 GPUI/Argus 并排无可见差异；6 项 P1 清零 | L → 🟡 2026-12-15 R21：68px 行（图标/说明/右置控件）、Argus 搜索、1.8s 定位高亮、字段级错误已落地并截图/无头验证（docs/19 §32，144 tests ×2，截图 `r21-settings-*`）；仍余 4 项 rune-kit 硬编码（input FieldMetrics / switch press_scale_xy / MenuMetrics / icon_motion 表，需 vendor patch）与条件块折叠动效（docs/19 §32.3） |
 | P1-2 | Rune | 看板列 60 上限、评论半虚拟化、侧栏项目树跨快照增量、详情写后全量快照（19 §31.4） | 虚拟化/增量投影/局部 patch | 20k/50k 滚动 p95 ≤2ms；详情写后查询数下降 | L → ✅ 2026-12-16 R22–R24：R22 看板列 60 上限与评论 30/600 分页改可变高 `virtual_rows` 窗口化关闭（docs/19 §33）；R23 侧栏项目树改输入指纹跨快照复用 + 修复首屏快照缺 description（docs/19 §34）；R24 详情写局部 patch（`Snapshot::patch_from_detail` + `Msg::DetailPatched`，默认详情写不再整量 load_snapshot，15 类写逐步等价性用例 + 状态层用例，docs/19 §35，151 tests ×2）；R25 单任务写局部 patch（收藏/我的一天/改期/开始/优先级/更换项目/文本保存/提醒/评论/单任务标签/分诊字段与非重复完成重开走 `Msg::TaskPatched`，docs/19 §36，151 tests ×2）；余新建/删除/恢复/批量/项目/应用排程等结构性写仍整量快照（登记在 §36.3） |
 | P1-3 | GPUI + Rune | 读屏只到 UIA 探针；NVDA/VoiceOver/Orca 未实机；175% DPI 未矩阵 | 装 NVDA/VoiceOver/Orca，补 175% 亮暗 × 关键页截图/几何断言 | 读屏能读勾选态/按钮名；175% 无溢出/错位 | M → 2026-12-15：GPUI 已有 175% 窗口夹取单测（1186×1243 → 1254×705）与 UIA 探针；读屏软件与 175% 截图矩阵需交互宿主（本机无 NVDA/显示缩放切换） |
-| P1-4 | GPUI + Rune | 无 Playwright 等价 e2e；Rune 交互门禁不含 GPU present | GPUI 用 `ui_behavior` + 脚本化 snap 补关键流程；Rune 补 `RUNE_PERF=1` 到屏幕延迟 | 新建/勾选/删除/同步/备份五条主路径可回归 | M → 2026-12-15：新增 Rune `workflow_create_complete_trash_restore_purge`（新建/完成/删除/恢复/彻底删除 + 快照计数，**1 passed**）；同步/备份仍由 core 集成测试覆盖；GPUI 无 WebDriver/Snap 等价链路，到屏延迟需 GPU present 探针 |
+| P1-4 | GPUI + Rune | 无 Playwright 等价 e2e；Rune 交互门禁不含 GPU present | GPUI 用 `ui_behavior` + 脚本化 snap 补关键流程；Rune 补 `RUNE_PERF=1` 到屏幕延迟 | 新建/勾选/删除/同步/备份五条主路径可回归 | M → 🟡 2026-12-16：Rune `workflow_create_complete_trash_restore_purge` 已入；GPUI 新增 `tests/workflow.rs` 三条主路径（创建/完成/取消完成/删除/恢复/彻底删除 + 同步配置凭据沿用 + 备份导出/改动/恢复），CI 双平台 + `parity-report` 锚点；UI 点击到屏仍无 WebDriver，到屏延迟需 GPU present 探针 |
 | P1-5 | Tauri | 20k/50k/100k、175%、暗色、a11y 缺少与两壳同口径的基线 | 用同一数据集/脚本补 Tauri 50k/100k 与 175% 读数 | 三壳同表可比的 50k/100k 数据 | M → 🟡 2026-12-15：release exe 16.3MB 已建，20k/50k/100k 已采（WS 359–369/366–367/363–380MB）；startup 9.9–16.6s 与 18ab 1.3–2.5s 差异大（冷启动/环境），暂不评分，待干净宿主复采；175%/暗色/a11y 仍未做 |
 | P2-1 | GPUI + Rune | exe 61.4MB/77.4MB；installer 13.6/19.2MB | GPUI 保持 thin LTO；Rune 已 strip，继续评估体积/帧时间取舍 | installer ≤15MB（GPUI）/≤18MB（Rune），性能不劣化 >10% | M → 2026-12-15 评估：GPUI 14.3MB 达标；Rune 已是 `strip=true` + NSIS `SOLID lzma`，19.2MB 距 18MB 差 1.2MB。`opt-level="s"`/`panic=abort` 会牵动帧时间或 unwind 语义，需单独 release A/B，本轮不静默改 |
 | P2-2 | GPUI + Rune | 上游锁版：gpui-kit 0.12/vendor 0.3.15；Rune pin `ae4d6ab` | 按 docs/20 / R14 流程单独批次升级，补 API 适配与回归 | check/clippy/fmt/test/几何/性能全绿 | L → 🟡 2026-12-15：用户要求采用最新 GPUI/GPUI Kit，`965e3311` 已升级 `gpui-kit =1.0.0` + 官方 `gpui 0.3.0`（vendor 退出构建链）；18aj 第 35 轮已恢复滚轮滑行/页面入场重锚、补引擎锁版门禁并复验 release；对话框 96% 缩放与任意子树绘制期变换属官方 API 边界，文档登记（见 `docs/20`、`docs/18aj`）。 |
@@ -466,7 +466,7 @@
 | P1-3 Rune 重采/到屏延迟 | 🟡 部分 | 20k/50k/100k 正式 release 重采、GPU present 探针仍待跑；R26/R27 不改快照内存结构 |
 | P1-4 GPUI 175%/读屏/API 边界 | 🟡 部分 | 175% 窗口夹取单测、UIA/IME 探针已有；NVDA/VoiceOver/Orca 与 175% 截图矩阵需宿主；官方 gpui 0.3.0 无任意子树绘制期变换已登记 |
 | P1-5 Tauri 干净复采/探针 | 🟡 部分 | 20k/50k/100k 内存已补；启动 9.9–16.6s 待干净宿主复采；175%/a11y/安装包体积未做 |
-| P1-6 三壳主路径 e2e | 🟡 部分 | Rune 新建/完成/删除/恢复/彻底删除 workflow 已入；GPUI 无 WebDriver，同步/备份桌面交互仍待补 |
+| P1-6 三壳主路径 e2e | 🟡 部分 | Rune 新建/完成/删除/恢复/彻底删除 workflow 已入；GPUI 新增 `tests/workflow.rs` 覆盖任务全生命周期 + 同步配置 + 备份导出/恢复（3 passed ×2，CI 双平台，parity-report 12/12），UI 点击到屏仍无 WebDriver |
 | P2-1 GPUI Windows Authenticode | ✅ 代码 | 安装器支持可选 PFX 签 exe/NSIS，缺证书跳过；release 工作流注入 `WINDOWS_CERTIFICATE` Secrets 并清理；真实证书需宿主 |
 | P2-2 Rune 附件/动态搜索 | 🟡 部分 | 本地未使用附件清单/清除 UI 已在 R20 落地；设置搜索仅静态目录，动态行未逐条索引 |
 | P2-3 文档/基线 | ✅ 关闭 | 本节整数评分与 12-16 基准回写；docs/23 数字带日期/脚本/基线来源 |
@@ -487,3 +487,18 @@
 
 P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击链路已以截图钩子 + 视觉定位 + 纯逻辑
 覆盖，同步/备份桌面交互主路径继续登记为宿主边界。`docs/18aj` 的 engine/release/平台键/公钥校验保持全绿。
+
+## 12. 2026-12-16 GPUI 第 37 轮增量（主路径工作流回归与 P2 性能长尾）
+
+> 详见 [`25_gpui-round37-workflow-and-residuals.md`](25_gpui-round37-workflow-and-residuals.md)。本轮不改变 §10 评分口径，
+> 关闭 GPUI 主路径工作流回归缺口与三处已登记 P2 性能长尾：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| GPUI 无主路径工作流回归（P1-4/P1-6） | 新增 `tests/workflow.rs`：真实临时库驱动 `service.rs` 与 `load_snapshot`，覆盖任务创建/完成/取消完成/删除/恢复/彻底删除、同步配置保存/读取/空凭据沿用、备份导出→改动库→导入恢复 | `workflow` **3 passed ×2**；CI Windows/Unix 双平台接步骤；`parity-report` 增设 workflow 锚点（11→**12 项**） |
+| 周回顾每次处置整桶 clone+filter（18x P12 / 18y N6） | 三组桶改 `Rc` 共享，处置时就地 `make_mut` + `retain` 摘除，剩余数 O(1) 求和；render 只克隆 Rc，结束即释放桶 | `logic::remove_review_task_ids` + 纯逻辑用例（`pure_logic` **139 passed**）；`views/weekly_review.rs` |
+| 详情标签/添加提醒菜单每帧急切构建（18y N7） | 新增 `menu_button_lazy`，标签与提醒菜单点击时才拼装条目；提醒相对档/快捷档与 Tauri 同口径不变 | `views/detail.rs`；check/clippy/fmt 0 |
+| 保存筛选条件每帧克隆（18x P14） | 解析缓存条目条件改 `Rc<SavedFilterConditions>`，侧栏/rail 逐行只克隆 Rc，应用时直接赋给 `active_filter` | `app.rs` / `app/queries.rs` / `app/menus.rs`；`pure_logic` 139 passed |
+
+宿主边界（不宣称完成）：GPUI 仍无 WebDriver 等价 UI 点击到屏链路；签名 Release 跨版本升级、
+非 Windows 真机、NVDA/VoiceOver/Orca 与 175% DPI 矩阵沿用 §6 / §10.2 登记。

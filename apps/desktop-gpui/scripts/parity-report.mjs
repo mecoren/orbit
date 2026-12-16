@@ -163,13 +163,16 @@ check("docs", "文档链：状态源可索引、上游策略在位", () => {
   assert(has(index, "18ad-gpui-parity-round29.md"), "docs/README 未索引 18ad");
   assert(has(index, "18aj-gpui-round35.md"), "docs/README 未索引 18aj");
   assert(has(index, "24_gpui-round36-gap-closure.md"), "docs/README 未索引 24（第 36 轮）");
+  assert(has(index, "25_gpui-round37-workflow-and-residuals.md"), "docs/README 未索引 25（第 37 轮）");
   assert(existsSync(path.join(ROOT, "docs/20_gpui上游维护与升级策略.md")), "缺少 docs/20");
   assert(existsSync(path.join(ROOT, "docs/24_gpui-round36-gap-closure.md")), "缺少 docs/24");
+  assert(existsSync(path.join(ROOT, "docs/25_gpui-round37-workflow-and-residuals.md")), "缺少 docs/25");
   const agents = read("AGENTS.md");
   assert(has(agents, "gpui-parity.mjs"), "AGENTS 未登记跨壳一致性门禁");
   assert(has(agents, "18aj-gpui-round35.md"), "AGENTS 当前状态源未登记 18aj");
   assert(has(agents, "24_gpui-round36-gap-closure.md"), "AGENTS 当前状态源未登记 24");
-  return "18ac/18ad/18aj/24 已索引；docs/20 与 AGENTS 门禁登记在位";
+  assert(has(agents, "25_gpui-round37-workflow-and-residuals.md"), "AGENTS 当前状态源未登记 25");
+  return "18ac/18ad/18aj/24/25 已索引；docs/20 与 AGENTS 门禁登记在位";
 });
 
 check("updater-keys", "更新清单平台键与 updater.rs 的查找键一致", () => {
