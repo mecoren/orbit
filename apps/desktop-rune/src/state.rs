@@ -2253,71 +2253,6 @@ impl State {
         }
     }
 
-    /// 写路径成功后重载快照。
-    fn spawn_write<F>(&mut self, fut: F)
-    where
-        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
-    {
-        let Some(pool) = self.pool.clone() else {
-            return;
-        };
-        let detail_id = if self.detail_open {
-            self.selected
-        } else {
-            None
-        };
-        if let (Some(rt), Some(tx), Some(w)) =
-            (self.rt.clone(), self.tx.clone(), self.waker.clone())
-        {
-            // 改后即同步：写成功后 2s 静默窗到期再推一次（连续编辑合并成一次上传）。
-            if self.sync_on_change
-                && self
-                    .settings_data
-                    .as_ref()
-                    .is_some_and(|data| data.sync_config.is_some())
-            {
-                self.sync_change_at = Some(self.anim_t + 2.0);
-            }
-            self.busy = true;
-            self.last_reload_started = Some(std::time::Instant::now());
-            // 写序号：并发写里只有最后一次的结果装载快照，其余触发一次合并重载。
-            let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
-            let generation = self.write_gen.clone();
-            service::kick(&rt, &tx, &w, async move {
-                match fut.await {
-                    Ok(()) => {
-                        let latest = generation.load(Ordering::SeqCst) == seq;
-                        if let Some(id) = detail_id {
-                            let detail = service::load_detail(&pool, id).await;
-                            if !latest {
-                                return match detail {
-                                    Ok(data) => Msg::DetailOnly(Box::new(data)),
-                                    Err(e) => Msg::Error(e),
-                                };
-                            }
-                            let snapshot = service::load_snapshot(&pool).await;
-                            return match (snapshot, detail) {
-                                (Ok(snapshot), Ok(data)) => Msg::DetailAndSnapshot {
-                                    data: Box::new(data),
-                                    snapshot: Box::new(snapshot),
-                                },
-                                (Err(e), _) | (_, Err(e)) => Msg::Error(e),
-                            };
-                        }
-                        if !latest {
-                            return Msg::ReloadNeeded;
-                        }
-                        match service::load_snapshot(&pool).await {
-                            Ok(snapshot) => Msg::Snapshot(Box::new(snapshot)),
-                            Err(e) => Msg::Error(e),
-                        }
-                    }
-                    Err(e) => Msg::Error(e),
-                }
-            });
-        }
-    }
-
     /// 装入快照并推进代际（派生缓存由此失效）。
     fn install_snapshot(&mut self, snapshot: Snapshot) {
         self.snapshot = Some(snapshot);
@@ -2494,6 +2429,213 @@ impl State {
                         }
                     }
                     Msg::TasksPatched(details)
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 完成任务写路径（局部 patch）：写成功后装载完成实例与可选下一期详情包，
+    /// 状态层一次 patch + upsert 收敛快照（重复任务完成不再整量 reload）。
+    fn spawn_task_complete<F>(&mut self, task_id: i64, toast_next: bool, fut: F)
+    where
+        F: std::future::Future<Output = Result<Option<i64>, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(next_id) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let detail = match service::load_detail(&pool, task_id).await {
+                        Ok(data) => data,
+                        Err(e) => return Msg::Error(e),
+                    };
+                    let next = match next_id {
+                        Some(id) => match service::load_detail(&pool, id).await {
+                            Ok(data) => Some(Box::new(data)),
+                            Err(e) => return Msg::Error(e),
+                        },
+                        None => None,
+                    };
+                    let next_due = next
+                        .as_ref()
+                        .and_then(|data| data.detail.as_ref())
+                        .and_then(|detail| detail.task.due_date);
+                    Msg::TaskCompleted {
+                        detail: Box::new(detail),
+                        next,
+                        next_due,
+                        next_instance: next_id,
+                        toast_next,
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 批量完成写路径（局部 patch）：写成功后装载全部完成实例与派生下一期详情包，
+    /// 状态层合并收敛快照，不再整量 reload。
+    fn spawn_batch_complete<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<Vec<(i64, Option<i64>)>, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(items) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let mut completed = Vec::with_capacity(items.len());
+                    let mut created = Vec::new();
+                    for (task_id, next) in &items {
+                        match service::load_detail(&pool, *task_id).await {
+                            Ok(data) => completed.push(data),
+                            Err(e) => return Msg::Error(e),
+                        }
+                        if let Some(next_id) = next {
+                            match service::load_detail(&pool, *next_id).await {
+                                Ok(data) => created.push(data),
+                                Err(e) => return Msg::Error(e),
+                            }
+                        }
+                    }
+                    Msg::BatchCompleted {
+                        items,
+                        completed,
+                        created,
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 完成撤销写路径（局部 patch）：写成功后只装载恢复的任务详情并摘除派生下一期。
+    fn spawn_completion_undo<F>(&mut self, restored_ids: Vec<i64>, removed_ids: Vec<i64>, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let mut restored = Vec::with_capacity(restored_ids.len());
+                    for id in restored_ids {
+                        match service::load_detail(&pool, id).await {
+                            Ok(data) => restored.push(data),
+                            Err(_) => return Msg::ReloadNeeded,
+                        }
+                    }
+                    Msg::CompletionUndone {
+                        restored,
+                        removed: removed_ids,
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 新建多任务写路径（局部 patch）：写成功返回新任务 id 列表，装载详情包后
+    /// 批量 upsert 回快照（完成态重复任务 = 完成实例 + 派生下一期）。
+    fn spawn_tasks_create<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<Vec<i64>, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(ids) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let mut details = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        match service::load_detail(&pool, id).await {
+                            Ok(data) => details.push(data),
+                            Err(e) => return Msg::Error(e),
+                        }
+                    }
+                    Msg::TasksCreated(details)
                 }
                 Err(e) => Msg::Error(e),
             }
@@ -2756,15 +2898,10 @@ impl State {
         if done {
             self.spawn_task_patch(id, async move { service::uncomplete(&pool, id).await });
         } else if repeating {
-            self.spawn(async move {
-                match service::complete_with_next(&pool, id).await {
-                    Ok((next_due, next_instance)) => Msg::CompletedNext {
-                        task_id: id,
-                        next_due,
-                        next_instance,
-                    },
-                    Err(error) => Msg::Error(error),
-                }
+            self.spawn_task_complete(id, true, async move {
+                service::complete_with_next(&pool, id)
+                    .await
+                    .map(|(_, next)| next)
             });
         } else {
             self.spawn_task_patch(id, async move { service::complete(&pool, id).await });
@@ -3359,7 +3496,7 @@ impl State {
         self.create_subtasks = TextEdit::new("");
         // 重复任务以完成态创建会由 core 派生下一期任务行，局部 patch 无法收敛，仍走整量 reload。
         if done && repeat.mode != 0 {
-            self.spawn_write(async move {
+            self.spawn_tasks_create(async move {
                 let id = service::create_task_input(&pool, input).await?;
                 for label in labels {
                     service::toggle_task_label(&pool, id, label, false).await?;
@@ -3377,8 +3514,12 @@ impl State {
                     )
                     .await?;
                 }
-                service::complete(&pool, id).await?;
-                Ok(())
+                let (_, next) = service::complete_with_next(&pool, id).await?;
+                let mut ids = vec![id];
+                if let Some(next_id) = next {
+                    ids.push(next_id);
+                }
+                Ok(ids)
             });
         } else {
             self.spawn_task_create(async move {
@@ -5253,7 +5394,9 @@ impl State {
                     task.done = i32::from(previous_done);
                     task.done_at = previous_done_at;
                 }
-                self.spawn_write(async move {
+                let restored_ids = vec![task_id];
+                let removed_ids: Vec<i64> = next_instance.into_iter().collect();
+                self.spawn_completion_undo(restored_ids, removed_ids, async move {
                     service::restore_completion(&pool, task_id, previous_done, previous_done_at)
                         .await?;
                     // 撤销「完成重复任务」时把推进生成的下一期一并软删，
@@ -5321,7 +5464,10 @@ impl State {
             }
             FieldUndo::Batch(batch) => match batch {
                 BatchUndo::Complete(items) => {
-                    self.spawn_write(async move {
+                    let restored_ids: Vec<i64> = items.iter().map(|item| item.task_id).collect();
+                    let removed_ids: Vec<i64> =
+                        items.iter().filter_map(|item| item.next_instance).collect();
+                    self.spawn_completion_undo(restored_ids, removed_ids, async move {
                         for item in items {
                             service::restore_completion(
                                 &pool,
@@ -5864,6 +6010,38 @@ impl State {
             return false;
         };
         if !snapshot.patch_tasks_from_details(details) {
+            return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 完成/撤销合并局部收敛：已有行 patch + 新建下一期 upsert。
+    pub(crate) fn apply_details_patch_upsert(
+        &mut self,
+        patched: &[service::DetailData],
+        upserted: &[service::DetailData],
+    ) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        if !snapshot.patch_and_upsert_details(patched, upserted) {
+            return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 完成撤销合并局部收敛：恢复行 patch + 派生下一期摘除。
+    pub(crate) fn apply_details_patch_remove(
+        &mut self,
+        patched: &[service::DetailData],
+        removed: &[i64],
+    ) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        if !snapshot.patch_and_remove_details(patched, removed) {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
@@ -6619,8 +6797,12 @@ impl State {
             .and_then(|data| data.detail.as_ref())
             .is_some_and(|detail| detail.task.repeat_mode != 0);
         if next == "done" && repeat {
-            // 完成重复任务会派生下一期新任务行；走整量快照路径。
-            self.spawn_detail_write_full(async move { service::complete(&pool, id).await });
+            // 重复任务完成：装载完成实例与派生下一期，局部 patch + upsert 收敛快照。
+            self.spawn_task_complete(id, false, async move {
+                service::complete_with_next(&pool, id)
+                    .await
+                    .map(|(_, next)| next)
+            });
         } else {
             self.spawn_detail_write(async move {
                 match next {
@@ -9363,14 +9545,14 @@ impl State {
         }
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn(async move {
+        self.spawn_batch_complete(async move {
             let mut next_items = Vec::new();
             for id in ids {
                 if let Ok((_, next_instance)) = service::complete_with_next(&pool, id).await {
                     next_items.push((id, next_instance));
                 }
             }
-            Msg::BatchCompleted { items: next_items }
+            Ok(next_items)
         });
     }
 
@@ -10037,7 +10219,11 @@ impl State {
                 if status == "done" {
                     let repeat = self.task(id).is_some_and(|task| task.repeat_mode != 0);
                     if repeat {
-                        self.spawn_write(async move { service::complete(&pool, id).await });
+                        self.spawn_task_complete(id, false, async move {
+                            service::complete_with_next(&pool, id)
+                                .await
+                                .map(|(_, next)| next)
+                        });
                     } else {
                         self.spawn_task_patch(
                             id,
@@ -10523,28 +10709,53 @@ impl State {
                 // 静止窗口退化成 60fps 整树重建（2026-12-14 审计定位）。
                 self.detail_loading = false;
             }
-            Msg::BatchCompleted { items } => {
+            Msg::BatchCompleted {
+                items,
+                completed,
+                created,
+            } => {
                 self.busy = false;
+                self.error = None;
                 // 回填批量完成撤销项的下一期 id（重复任务完成时推进生成）。
-                for (task_id, next) in items {
-                    let Some(next_id) = next else { continue };
+                for (task_id, next) in &items {
+                    let Some(next_id) = *next else { continue };
                     for entry in self.field_undo.iter_mut().rev() {
                         if let FieldUndo::Batch(BatchUndo::Complete(list)) = entry
-                            && let Some(item) = list.iter_mut().find(|item| item.task_id == task_id)
+                            && let Some(item) =
+                                list.iter_mut().find(|item| item.task_id == *task_id)
                         {
                             item.next_instance = Some(next_id);
                             break;
                         }
                     }
                 }
-                self.reload();
+                let patched = self.apply_details_patch_upsert(&completed, &created);
+                if let Some(selected) = self.selected
+                    && self.detail_open
+                    && let Some(data) = completed.iter().find(|data| data.task_id == selected)
+                {
+                    self.apply_detail_data(data.clone());
+                }
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    self.reload();
+                }
             }
-            Msg::CompletedNext {
-                task_id,
+            Msg::TaskCompleted {
+                detail,
+                next,
                 next_due,
                 next_instance,
+                toast_next,
             } => {
                 self.busy = false;
+                self.error = None;
+                let detail = *detail;
                 // 回填最近一条同任务 Done 撤销项的下一期 id（完成是异步的，
                 // push 撤销时还不知道 id）。
                 if let Some(next_id) = next_instance {
@@ -10554,21 +10765,58 @@ impl State {
                             next_instance: slot,
                             ..
                         } = entry
-                            && *undo_task == task_id
+                            && *undo_task == detail.task_id
                         {
                             *slot = Some(next_id);
                             break;
                         }
                     }
                 }
-                // 与其它写路径共用单飞重载：一次完成只落一次全量快照。
-                self.reload();
-                if let Some(due) = next_due {
+                let patched = match next.as_deref() {
+                    Some(next_data) => self.apply_details_patch_upsert(
+                        std::slice::from_ref(&detail),
+                        std::slice::from_ref(next_data),
+                    ),
+                    None => self.apply_detail_patch(&detail),
+                };
+                if self.detail_open && self.selected == Some(detail.task_id) {
+                    self.apply_detail_data(detail);
+                }
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    self.reload();
+                }
+                if toast_next && let Some(due) = next_due {
                     self.push_toast(
                         format!("已生成下一期：{}", logic::format_local_datetime(due)),
                         None,
                         ToastKind::Success,
                     );
+                }
+            }
+            Msg::CompletionUndone { restored, removed } => {
+                self.busy = false;
+                self.error = None;
+                let patched = self.apply_details_patch_remove(&restored, &removed);
+                if let Some(selected) = self.selected
+                    && self.detail_open
+                    && let Some(data) = restored.iter().find(|data| data.task_id == selected)
+                {
+                    self.apply_detail_data(data.clone());
+                }
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    self.reload();
                 }
             }
             Msg::Reloading => self.busy = true,

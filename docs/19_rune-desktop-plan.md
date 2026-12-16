@@ -2858,3 +2858,36 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` 155 �
 | `cargo clippy --lib --offline -- -D warnings` | 0（7.04s） |
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **155 passed / 0 failed**（2.91s / 2.98s） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十六、R35 重复任务完成/批量/撤销局部 patch（2026-12-16）
+
+触发：§45.2 登记的「重复任务完成派生下一期、批量完成含重复任务、完成态新建重复任务、
+完成撤销仍整量 reload」；本轮把完成写全部收口成局部快照 patch。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥156 ×2；
+`RUNE_PARITY_OK`；重复完成/批量/撤销局部 patch 与整量 `load_snapshot` 逐字段等价；独立 commit。
+
+### 46.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 快照合并收敛 | `src/service.rs::Snapshot::patch_and_upsert_details` / `patch_and_remove_details` | 完成写：已有行 patch + 下一期新行 upsert；撤销写：恢复行 patch + 下一期摘行。全部校验通过后应用、计数只重算一次 |
+| 完成消息 | `src/service.rs::Msg::TaskCompleted` / `BatchCompleted { items, completed, created }` / `CompletionUndone` | 携带完成实例与派生下一期 `DetailData`；`TaskCompleted.toast_next` 保留列表勾选的「已生成下一期」提示语义 |
+| 状态层写通道 | `src/state.rs::{spawn_task_complete, spawn_batch_complete, spawn_completion_undo, spawn_tasks_create}`、`apply_details_patch_upsert/remove` | 写后只 `load_detail` 完成行/下一期；复用写序号并发保护；`detail_open` 时顺带刷新详情包 |
+| 调用点 | `src/state.rs::{toggle_complete, cycle_status, move_board_task, batch_complete, submit_create, undo_field}` | 列表勾选、详情状态循环、看板跨列完成、批量完成、完成态新建重复任务、字段撤销 Done/批量撤销 Complete 全部走局部 patch；`spawn_write` 全量写通道删除 |
+| 测试 | `src/service.rs::repeat_completion_patch_matches_full_snapshot` | 单条重复完成（子任务克隆/提醒平移）、批量重复+普通混合完成、撤销恢复+摘除下一期，每步与整量 `load_snapshot` 计数/任务行/标签/提醒/旗标逐字段一致；缺详情/缺任务/重叠 id 拒绝局部收敛 |
+
+### 46.2 登记未做（不静默）
+
+- 子任务转独立任务、标签/筛选器/模板编辑器与项目删除撤销仍整量 reload（R36 处理）。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows
+  实机验证仍按既有登记。
+
+### 46.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（9.81s） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **156 passed / 0 failed**（11.55s / 13.63s；新增等价性用例 1 条） |
+| 门禁 | `RUNE_PARITY_OK` |
