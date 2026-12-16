@@ -3055,3 +3055,13 @@ fn settings_located_tint_fades_out_over_1_8_seconds() {
     assert_eq!(located_tint(1.8), 0.);
     assert_eq!(located_tint(2.5), 0.);
 }
+
+#[test]
+fn snooze_anchors_at_max_of_original_and_now() {
+    // 原提醒未过期：锚定原时刻（连续推迟不雪球）。
+    assert_eq!(logic::snooze_remind_at(1_000, 10, 500), 601_000);
+    // 原提醒已过期：锚定 now，避免新时间仍在过去立即再响。
+    assert_eq!(logic::snooze_remind_at(1_000, 10, 2_000), 602_000);
+    // 恰好到点：仍按原时刻 = now。
+    assert_eq!(logic::snooze_remind_at(10_000, 30, 10_000), 1_810_000);
+}

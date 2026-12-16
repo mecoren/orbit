@@ -3143,7 +3143,7 @@ impl OrbitApp {
         let handle = self.service.handle();
         let input = orbit_core::models::business::TodoReminderCreateInput {
             task_id: row.task_id,
-            remind_at: row.remind_at + minutes * 60_000,
+            remind_at: logic::snooze_remind_at(row.remind_at, minutes, self.now_ms()),
             is_constant: row.is_constant,
             constant_interval_ms: row.constant_interval_ms,
         };

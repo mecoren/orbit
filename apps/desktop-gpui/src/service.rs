@@ -726,9 +726,8 @@ pub async fn snooze_reminder(
     id: i64,
     input: TodoReminderCreateInput,
 ) -> Result<i64, String> {
-    business_api::delete_todo_reminder(pool, id)
-        .await
-        .map_err(|e| e.to_string())?;
+    // 旧行可能已被续排/完成清理删除；删除失败不阻断推迟新建（Tauri 同口径）。
+    let _ = business_api::delete_todo_reminder(pool, id).await;
     business_api::create_todo_reminder(pool, &input)
         .await
         .map(|row| row.id)
