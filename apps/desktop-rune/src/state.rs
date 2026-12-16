@@ -2493,6 +2493,51 @@ impl State {
         });
     }
 
+    /// 批量恢复/批量撤销删除写路径（局部 patch）：写成功后只装载这些任务详情包并
+    /// 批量 upsert 回快照；任一详情缺失由状态层回落整量 reload。
+    fn spawn_tasks_restore<F>(&mut self, task_ids: Vec<i64>, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let mut details = Vec::with_capacity(task_ids.len());
+                    for id in task_ids {
+                        match service::load_detail(&pool, id).await {
+                            Ok(data) => details.push(data),
+                            Err(e) => return Msg::Error(e),
+                        }
+                    }
+                    Msg::TasksCreated(details)
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     fn task(&self, id: i64) -> Option<&orbit_core::models::business::TodoTaskListItem> {
         let snapshot = self.snapshot.as_ref()?;
         snapshot
@@ -5101,7 +5146,8 @@ impl State {
                     });
                 }
                 BatchUndo::Delete(ids) => {
-                    self.spawn_write(async move {
+                    let restore_ids = ids.clone();
+                    self.spawn_tasks_restore(restore_ids, async move {
                         for id in ids {
                             service::restore_task(&pool, id).await?;
                         }
@@ -5510,6 +5556,28 @@ impl State {
         };
         if !snapshot.upsert_from_detail(data) {
             return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 批量恢复局部收敛：先校验全部详情包，再逐个 upsert 回快照并只推进一次代际。
+    pub(crate) fn apply_details_upsert(&mut self, details: &[service::DetailData]) -> bool {
+        let valid = details.iter().all(|data| {
+            data.detail
+                .as_ref()
+                .is_some_and(|detail| detail.task.id == data.task_id && detail.task.is_deleted == 0)
+        });
+        if !valid {
+            return false;
+        }
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        for data in details {
+            if !snapshot.upsert_from_detail(data) {
+                return false;
+            }
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         true
@@ -9123,7 +9191,8 @@ impl State {
         self.push_field_undo(FieldUndo::Batch(BatchUndo::Delete(ids.clone())));
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn_write(async move {
+        let remove_ids = ids.clone();
+        self.spawn_task_remove(remove_ids, async move {
             for id in ids {
                 service::delete_task(&pool, id).await?;
             }
@@ -10255,6 +10324,21 @@ impl State {
                     }
                 } else {
                     // 快照未就绪或任务行已不在快照：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::TasksCreated(details) => {
+                let patched = self.apply_details_upsert(&details);
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪或任一详情不完整：回落整量 reload 收敛。
                     self.reload();
                 }
             }

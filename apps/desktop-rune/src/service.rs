@@ -389,6 +389,8 @@ pub enum Msg {
     TaskCreated(Box<DetailData>),
     /// 删除/批量删除写路径（局部 patch）：写成功后从快照摘除这些任务行并清理投影。
     TasksRemoved(Vec<i64>),
+    /// 批量恢复写路径（局部 patch）：写成功后只装载这些任务详情包并 upsert 回快照。
+    TasksCreated(Vec<DetailData>),
     /// 设置页数据装载完成。
     Settings(Box<SettingsData>),
     /// 设置写路径：设置数据与首屏快照同时更新，附一行操作结果。
@@ -4118,6 +4120,38 @@ mod tests {
         for (id, index) in &snapshot.task_by_id {
             assert_eq!(snapshot.tasks[*index].id, *id);
         }
+
+        // 批量删除/恢复：两条一起摘行再批量 upsert，仍与整量快照等价。
+        rt.block_on(delete_task(&pool, first))
+            .expect("delete first");
+        rt.block_on(delete_task(&pool, second))
+            .expect("delete second");
+        assert!(snapshot.remove_tasks(&[first, second]));
+        assert_eq!(snapshot.all, 0);
+        assert!(snapshot.tasks.is_empty());
+        rt.block_on(restore_task(&pool, first))
+            .expect("restore first");
+        rt.block_on(restore_task(&pool, second))
+            .expect("restore second");
+        let details = [
+            rt.block_on(load_detail(&pool, first))
+                .expect("first detail"),
+            rt.block_on(load_detail(&pool, second))
+                .expect("second detail"),
+        ];
+        for detail in &details {
+            assert!(snapshot.upsert_from_detail(detail));
+        }
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh batch");
+        assert_eq!(snapshot.all, fresh.all);
+        assert_eq!(snapshot.undone, fresh.undone);
+        assert_eq!(snapshot.project_undone, fresh.project_undone);
+        assert_eq!(rows(&snapshot), rows(&fresh));
+        assert_eq!(
+            format!("{:?}", snapshot.task_labels),
+            format!("{:?}", fresh.task_labels)
+        );
+        assert_eq!(snapshot.task_by_id.len(), 2);
 
         assert!(!snapshot.remove_tasks(&[999_999]));
         assert!(!snapshot.remove_tasks(&[]));
