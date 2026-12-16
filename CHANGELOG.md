@@ -29,7 +29,7 @@
 
 - **滚动条原语补齐 Argus 能力**：`ui/scrollbar.rs` 移植 `frame_edge` 贴框轨道、`track_margin` 轨道内缩、`view` 跨视图重绘构造器与 RTL 镜像几何（纵向条贴左、横向拇指倒排）；抽出 `scrollbar_track` / `scrollbar_thumb` 纯函数并保留既有 `content`/`rail_below`/`glide_key` 扩展；官方 gpui 0.3.0 无全局布局方向接口，RTL 开关默认 false 并在代码注释登记等待上游。
 - **设置页对齐 Argus `section_search`**：`ui/settings.rs` 新增 13 分区设置目录 `SETTINGS_CATALOG` 与 `fold_search` / `parse_query` / `search_settings` 纯函数（大小写折叠、土耳其 İ/ı、多 token 跨分区、去空白紧凑匹配）；搜索框输入即跨分区过滤并展示按分区分组的结果页，点选切分区、清空搜索、滚动回顶并让目标行 1.8s 从左缘 3px 强调色条 + 12% 强调底缓出；`Esc` 经 App 级拦截器清空搜索，左侧导航不再因搜索被隐藏。
-- **验证**：`check`/`clippy`/`fmt` 0；`pure_logic` **138 passed ×2**（新增滚动条几何 2 条 + 设置搜索/目录/高亮衰减 4 条）；`ui_behavior` 5 passed；debug exe 几何门禁 `1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34`；截图 65-settings-search / 66-settings-located 目检通过；`parity-report` 11/11（新增 Argus 原语锚点校验）、`gpui-parity` / `ui-entry-parity` / `audit-unbounded` / `gpui-gate` / `oss-parity` 全绿。
+- **验证**：`check`/`clippy`/`fmt` 0；`pure_logic` **138 passed ×2**（新增滚动条几何 2 条 + 设置搜索/目录/高亮衰减 4 条）；`ui_behavior` 5 passed；debug/release exe 几何门禁均 `1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34`；截图 65-settings-search / 66-settings-located 目检通过；release `orbit-gpui.exe` 62,334,976 B + NSIS 安装包 14,486,680 B（`INSTALLER_OK`）；`parity-report` 11/11（新增 Argus 原语锚点校验）、`gpui-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `gpui-gate` / `oss-parity` / `typecheck` / 发版守护 15 passed 全绿。
 
 ### Rune R30：平台钥匙串自检工具（2026-12-16）
 
