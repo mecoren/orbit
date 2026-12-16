@@ -2807,3 +2807,99 @@ fn smooth_scroll_page_wheel_is_detected_and_scaled_to_viewport() {
     assert!(!is_page_scroll(ordinary));
     assert!(page_delta(ordinary, visible).is_none());
 }
+
+/// Argus 滚动条几何同口径：普通轨道、RTL 镜像与宽列表 `frame_edge` 贴框。
+#[test]
+fn scrollbar_track_matches_argus_geometry_and_frame_edge() {
+    use orbit_gpui::ui::scrollbar::{SIZE, scrollbar_track};
+
+    let viewport = gpui::Bounds::new(
+        gpui::point(gpui::px(40.), gpui::px(50.)),
+        gpui::size(gpui::px(200.), gpui::px(100.)),
+    );
+    let vertical = scrollbar_track(
+        false,
+        viewport,
+        gpui::Bounds::default(),
+        gpui::px(1.),
+        (gpui::px(3.), gpui::px(3.)),
+        false,
+        false,
+    );
+    assert_eq!(
+        vertical,
+        gpui::Bounds::new(
+            gpui::point(gpui::px(229.), gpui::px(54.)),
+            gpui::size(gpui::px(SIZE), gpui::px(92.)),
+        )
+    );
+    let horizontal_rtl = scrollbar_track(
+        true,
+        viewport,
+        gpui::Bounds::default(),
+        gpui::px(1.),
+        (gpui::px(3.), gpui::px(3.)),
+        false,
+        true,
+    );
+    assert_eq!(
+        horizontal_rtl,
+        gpui::Bounds::new(
+            gpui::point(gpui::px(44.), gpui::px(139.)),
+            gpui::size(gpui::px(192.), gpui::px(SIZE)),
+        )
+    );
+    // 纵向条在 RTL 下贴容器左缘（Argus `track(list, frame, true)` 同值）。
+    let vertical_rtl = scrollbar_track(
+        false,
+        viewport,
+        gpui::Bounds::default(),
+        gpui::px(0.),
+        (gpui::px(0.), gpui::px(0.)),
+        false,
+        true,
+    );
+    assert_eq!(vertical_rtl.left(), viewport.left());
+
+    // 宽列表：滚动器比容器宽（横向偏移）时纵向条仍贴外层容器右缘。
+    let frame = gpui::Bounds::new(
+        gpui::point(gpui::px(20.), gpui::px(40.)),
+        gpui::size(gpui::px(600.), gpui::px(320.)),
+    );
+    for x in [20., -100., -290.] {
+        let list = gpui::Bounds::new(
+            gpui::point(gpui::px(x), gpui::px(70.)),
+            gpui::size(gpui::px(900.), gpui::px(280.)),
+        );
+        let track = scrollbar_track(
+            false,
+            list,
+            frame,
+            gpui::px(0.),
+            (gpui::px(0.), gpui::px(0.)),
+            true,
+            false,
+        );
+        assert_eq!(track.top(), list.top());
+        assert_eq!(track.bottom(), frame.bottom() - gpui::px(SIZE));
+        assert_eq!(track.right(), frame.right());
+    }
+}
+
+#[test]
+fn scrollbar_thumb_mirrors_in_right_to_left_horizontal_track() {
+    use orbit_gpui::ui::scrollbar::scrollbar_thumb;
+
+    let track = gpui::Bounds::new(
+        gpui::point(gpui::px(44.), gpui::px(139.)),
+        gpui::size(gpui::px(192.), gpui::px(10.)),
+    );
+    let ltr = scrollbar_thumb(true, track, gpui::px(40.), 10., false);
+    assert_eq!(ltr.left(), track.left() + gpui::px(10.));
+    let rtl = scrollbar_thumb(true, track, gpui::px(40.), 10., true);
+    assert_eq!(rtl.left(), track.right() - gpui::px(10.) - gpui::px(40.));
+    assert_eq!(rtl.top(), track.top());
+    let vertical = scrollbar_thumb(false, track, gpui::px(40.), 10., true);
+    assert_eq!(vertical.left(), track.left());
+    assert_eq!(vertical.top(), track.top() + gpui::px(10.));
+}
