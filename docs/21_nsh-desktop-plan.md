@@ -538,3 +538,47 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - 图标改为描边路径（Canvas），与 GPUI 的 SVG 图标同语义；不引图标字体/第三方包。
 - nsh/base 为无样式原语，所有视觉仍取 `themes/orbit.json` 与 Argus 几何常量；
   Mica/系统强调色读取等平台能力边界维持 §6/§9.1 登记。
+
+---
+
+## 14. 第 14 轮：系统集成补齐、设置页 1:1 与详情/维护收口（2026-12-16）
+
+触发：用户要求全流程、全维度对齐 GPUI/Tauri/Argus：系统集成、功能缺口、设置页与标题栏
+1:1 几何、发版与对标门禁齐备，最终交付可直接构建/测试/打包的运行版本。基线沿用 nsh 0.9.0
+与第 13 轮纯 nsh/nsh-base 组件层，不引入任何第三方 UI 库。
+
+### 14.1 完成判据（Oracle）
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| N14-O1 | 类型/构建全绿 | `cd apps/desktop-nsh && nsh check .` 退出码 0 |
+| N14-O2 | 无头用例只增不减 | `node apps/desktop-nsh/scripts/test.mjs` 全绿，用例数 ≥21 且新增节点用例通过（连跑两遍） |
+| N14-O3 | 系统集成对齐 | `nsh.json` 声明 `singleInstance`；全局热键 `Alt+Shift+O`、单实例唤起、开机自启均有代码与设置入口 |
+| N14-O4 | 详情能力对齐 | 子任务重命名/提升、提醒自定义时间+编辑+持续间隔、附件粘贴图片/导出可用并有路由/用例 |
+| N14-O5 | 设置页与标题栏 1:1 | 设置页左导航 184 + 内容 720 + GPUI 13 分区；标题栏居中搜索 280–480 |
+| N14-O6 | 维护/帮助对齐 | 云端孤儿清理入口、更新日志列表、快捷键速查（设置页 + `?` 弹层）可用 |
+| N14-O7 | 发版/对标门禁 | `sync-version --check`、`bump --check`、`node perf-metrics/nsh-parity.mjs` 全绿；已接能力从白名单移除 |
+| N14-O8 | 可打包可启动 | `package-windows.mjs` + `smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK` |
+
+### 14.2 原子节点（每节点独立可验证，完成即提交 main）
+
+| 节点 | 交付 | 验收 | 预估 |
+| --- | --- | --- | --- |
+| N14-0 | 本轮审计与计划入库（本节） | 文档提交；基线 parity/version 通过 | 0.3h |
+| N14-1 | 系统集成：`singleInstance` + `secondInstance`/`reopen` 唤起、`GlobalShortcut` Alt+Shift+O 唤起并聚焦快速新建、设置页开机自启（`Application.launchAtLogin`/`setLaunchAtLogin`）、平台能力说明 | `nsh check` 0；新增设置页通用/快捷键用例 | 1.5h |
+| N14-2 | 详情：子任务行内重命名 + 提升为独立任务；提醒自定义 `YYYY-MM-DD HH:mm` 添加、行内编辑（删旧建新）、持续间隔选择/开关；附件从剪贴板粘贴图片、`attachment.export` 导出到 `exports/` | check 0；新增 3 用例（子任务、提醒、附件） | 2.5h |
+| N14-3 | 设置页 1:1：左导航 184 + 内容 720 + GPUI 13 分区（外观/数据/待办/日历/安全/同步/备份/快捷键/模板/冲突记录/通知/诊断/关于），保留全部既有管理/高级能力；新增快捷键速查分区 | check 0；既有用例更新后全绿；导航几何/分区切换用例 | 2.5h |
+| N14-4 | UI 收口：标题栏居中搜索 280–480（Ctrl+F 聚焦）、状态栏对齐 GPUI 计数/主题/加密徽标；云端孤儿附件清理 UI、关于页更新日志列表、`?` 快捷键帮助弹层 | check 0；新增标题栏/云端清理/更新日志用例 | 2.5h |
+| N14-5 | 性能与发版证据：新增 `scripts/perf-probe.mjs`（打包版启动落库耗时 + 内存采样口径），`nsh-parity` 白名单收缩，docs/08/AGENTS/CHANGELOG/本节回填 | `nsh-parity` → `NSH_PARITY_OK`；perf 脚本产出；版本门禁通过 | 1.5h |
+| N14-6 | 终验：check + test ×2 + parity + sync-version/bump + package + smoke + 文档回填 | 全部退出码 0；证据写入 §14.5 | 1.5h |
+
+### 14.3 施工记录
+
+（施工过程中逐节点回填提交号与验证输出。）
+
+### 14.4 诚实边界
+
+- 全局热键与开机自启由 nsh 0.9 原生 API 承担；无头测试不触达真实系统注册表/热键，
+  真实平台注册以打包版人工验证为准，代码路径保证失败可降级并提示。
+- Mica（`backdrop: "window"`）受 NSH Win32 后端支持范围限制，维持 §13.6 登记，不伪造视觉证据。
+- macOS/Linux 打包与签名仍依赖对应宿主/证书，沿用 §12.4 边界。
