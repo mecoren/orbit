@@ -15,3 +15,14 @@ actual fun platformRssBytes(): Long? {
     val runtime = Runtime.getRuntime()
     return runtime.totalMemory() - runtime.freeMemory()
 }
+
+private object DesktopPlatformInfoMarker
+
+actual fun isDebugBuild(): Boolean {
+    if (System.getProperty("orbit.debug") == "true") return true
+    // gradle run / 单元测试的类路径指向项目 build/ 目录；发布包是打包后的 jar/可执行体。
+    val path = runCatching {
+        DesktopPlatformInfoMarker::class.java.protectionDomain?.codeSource?.location?.path.orEmpty()
+    }.getOrDefault("")
+    return path.contains("/build/") || path.contains("\\build\\")
+}

@@ -10,6 +10,17 @@ import kotlinx.serialization.json.Json
  * 节假日数据源：NateScarlet/holiday-cn（国务院公告整理）。
  * 按年拉取并写入本地缓存，离线时使用内置 2025-2026 快照。
  */
+
+/**
+ * 「立即更新」应拉取的年份范围（对齐 Flutter core 自动更新口径）：
+ * 今年；12 月追加明年。此前弹层按钮文案写「更新今年与明年」却只拉一年，已修。
+ */
+fun holidayUpdateScopeYears(year: Int, month: Int): List<Int> =
+    buildList {
+        add(year)
+        if (month == 12) add(year + 1)
+    }
+
 class HolidayService {
     private val json = Json { ignoreUnknownKeys = true }
 

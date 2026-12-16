@@ -11,6 +11,8 @@ data class ChangelogEntry(
     val date: String,
     val summary: String,
     val changes: List<String>,
+    /** 与 changes 一一对应的类别键（feature/fix/refactor/chore），缺省按 chore 展示。 */
+    val categories: List<String> = emptyList(),
 )
 
 /** 组件来源（对齐 Flutter 开源页的来源筛选；按 CMP 技术栈分类）。 */
@@ -53,6 +55,7 @@ object AboutContent {
                 "桌面到期提醒卡停留 10 秒自动收，悬停/按住时暂停计时",
                 "冷启动 8s 兜底不再重弹用户刚关掉的窗口",
             ),
+            categories = listOf("fix", "fix", "fix", "fix"),
         ),
         ChangelogEntry(
             version = "0.1.3",
@@ -65,6 +68,7 @@ object AboutContent {
                 "sync push 快照误记已消费、v2 备份导出跳行/重复、ICS 往返退一天",
                 "增量迁移 0003：同步表 uuid 唯一索引与 FTS 活行谓词",
             ),
+            categories = listOf("feature", "feature", "fix", "fix", "refactor"),
         ),
         ChangelogEntry(
             version = "0.1.2",
@@ -76,6 +80,7 @@ object AboutContent {
                 "统计仪表盘、年热力图与四象限/看板/表格多视图",
                 "附件内容寻址、CSV/ICS 导入导出",
             ),
+            categories = listOf("feature", "feature", "feature", "feature"),
         ),
         ChangelogEntry(
             version = "0.1.1",
@@ -87,6 +92,7 @@ object AboutContent {
                 "日历月/周/议程/时间轴四档与农历/节假日",
                 "应用锁与生物识别（Android）",
             ),
+            categories = listOf("feature", "feature", "feature", "feature"),
         ),
         ChangelogEntry(
             version = "0.1.0",
@@ -97,6 +103,7 @@ object AboutContent {
                 "本地 SQLCipher 加密与云同步",
                 "桌面（Tauri）与移动（Flutter）双壳",
             ),
+            categories = listOf("feature", "feature", "feature"),
         ),
     )
 

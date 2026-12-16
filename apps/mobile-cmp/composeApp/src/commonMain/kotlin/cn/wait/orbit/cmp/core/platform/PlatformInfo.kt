@@ -13,3 +13,10 @@ expect fun platformMemoryText(): String
  * 是进程级 PSS 而非 JVM 堆）；桌面返回 JVM 已用堆；iOS 返回 null。
  */
 expect fun platformRssBytes(): Long?
+
+/**
+ * 是否为开发/调试构建（测试数据页入口与页面门禁；对齐 Flutter kDebugMode）。
+ * Android 取应用 debuggable 标志；桌面按开发运行类路径（build/ 目录）判定；
+ * iOS 取 Platform.isDebugBinary。
+ */
+expect fun isDebugBuild(): Boolean

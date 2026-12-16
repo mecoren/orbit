@@ -403,6 +403,10 @@ fun SettingsScreen(state: OrbitAppState) {
                         OrbitSettingsRow("存储清理", onClick = { state.navigate(Screen.StorageCleanup) })
                         OrbitSettingsDivider()
                         OrbitSettingsRow("诊断", onClick = { state.navigate(Screen.Diagnostics) })
+                        if (cn.wait.orbit.cmp.core.platform.isDebugBuild()) {
+                            OrbitSettingsDivider()
+                            OrbitSettingsRow("测试数据", onClick = { state.navigate(Screen.TestData) })
+                        }
                     }
                 }
             }
@@ -622,6 +626,7 @@ fun AppearanceScreen(state: OrbitAppState) {
         addAll(LabelPaletteHexes)
         add(CUSTOM_ACCENT)
     }
+    val accentLabels = accentOptions.map { if (it == CUSTOM_ACCENT) "自定义…" else it }
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "外观", onBack = { state.back() })
@@ -695,7 +700,7 @@ fun AppearanceScreen(state: OrbitAppState) {
                                 showSelectSheet(
                                     overlay,
                                     "强调色",
-                                    accentOptions,
+                                    accentLabels,
                                     accentOptions.indexOf(accentHex).coerceAtLeast(0),
                                 ) { index ->
                                     if (accentOptions[index] == CUSTOM_ACCENT) {
@@ -1283,7 +1288,7 @@ fun NavModulesScreen(state: OrbitAppState) {
     }
 }
 
-/** 关于：版本、检查更新、更新日志、开源组件/许可入口。 */
+/** 关于页（对齐 Flutter about_page.dart：品牌 + 内联检查更新 + 三组入口 + 端到端说明）。 */
 @Composable
 fun AboutScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
@@ -1293,173 +1298,213 @@ fun AboutScreen(state: OrbitAppState) {
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
     var downloadVersion by remember { mutableStateOf("") }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun startDownload(info: cn.wait.orbit.cmp.data.UpdateInfo) {
+        downloadProgress = 0f
+        downloadVersion = info.version
+        downloadJob = scope.launch {
+            try {
+                if (!cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.canInstallPackages()) {
+                    showConfirm(
+                        overlay,
+                        "需要安装权限",
+                        "系统尚未允许「循迹」安装应用。请在设置中开启「安装未知应用」，回到本页重新检查更新即可继续。",
+                        "去设置",
+                    ) {
+                        cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openInstallPermissionSettings()
+                    }
+                    downloadProgress = null
+                    return@launch
+                }
+                val path = withContext(Dispatchers.IO) {
+                    cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.downloadApk(
+                        info.apkUrl,
+                        info.version,
+                    ) { received, total ->
+                        downloadProgress = if (total > 0) {
+                            (received.toFloat() / total).coerceIn(0f, 1f)
+                        } else {
+                            null
+                        }
+                    }
+                }
+                downloadProgress = null
+                downloadJob = null
+                showConfirm(
+                    overlay,
+                    "下载完成",
+                    "${info.version} 安装包已就绪。安装过程由系统接管，本应用可能被系统关闭，数据不受影响。",
+                    "立即安装",
+                ) {
+                    scope.launch {
+                        val started = withContext(Dispatchers.IO) {
+                            cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.installApk(path)
+                        }
+                        if (started) {
+                            state.showToast("已调起系统安装器")
+                        } else {
+                            state.showToast("更新未能完成，可前往发布页手动下载安装包")
+                            cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                state.showToast("已取消下载")
+            } catch (e: Exception) {
+                state.showToast("更新未能完成，可前往发布页手动下载安装包")
+                cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
+            } finally {
+                downloadProgress = null
+                downloadJob = null
+            }
+        }
+    }
+
     OrbitGlassHeaderPage(
         header = {
-        OrbitPageHeader(title = "关于", onBack = { state.back() })
+            OrbitPageHeader(title = "关于", onBack = { state.back() })
         },
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(top = 56.dp + 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "brand") {
-                OrbitCardBox {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(colors.accent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("循", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.padding(top = 10.dp))
-                        Text("循迹 Orbit", color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} (${cn.wait.orbit.cmp.BuildInfo.VERSION_CODE}) · Compose Multiplatform",
-                            color = colors.secondaryText,
-                            fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.padding(top = 6.dp))
-                        Text(
-                            "本地优先的待办管理：项目 / 任务 / 子任务 / 标签 / 提醒，无账号、无遥测。",
-                            color = colors.secondaryText,
-                            fontSize = 12.sp,
-                        )
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(colors.accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("循", color = colors.onAccent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     }
-                }
-            }
-            item(key = "rows") {
-                OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                    OrbitActionRow(OrbitIconName.arrowUpDown, "检查更新", onClick = {
-                        if (checkingUpdate) return@OrbitActionRow
-                        checkingUpdate = true
-                        scope.launch {
-                            try {
-                                val info = withContext(Dispatchers.IO) {
-                                    cn.wait.orbit.cmp.data.UpdateService.checkLatest()
-                                }
-                                val current = cn.wait.orbit.cmp.BuildInfo.VERSION
-                                if (!cn.wait.orbit.cmp.data.UpdateService.isNewerVersion(info.version, current)) {
-                                    state.showToast("已是最新版本（$current）")
-                                    return@launch
-                                }
-                                showConfirm(
-                                    overlay,
-                                    "发现新版本 ${info.version}",
-                                    buildString {
-                                        append("当前 $current → ${info.version}。")
-                                        info.notes?.takeIf { it.isNotBlank() }?.let {
-                                            append("\n\n")
-                                            append(it.take(180))
-                                        }
-                                        append("\n\n下载完成后将调起系统安装器。")
-                                    },
-                                    "下载并安装",
-                                ) {
-                                    downloadProgress = 0f
-                                    downloadVersion = info.version
-                                    downloadJob = scope.launch {
-                                        try {
-                                            if (!cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.canInstallPackages()) {
-                                                showConfirm(
-                                                    overlay,
-                                                    "需要安装权限",
-                                                    "请允许「循迹」安装未知应用，返回本页后重新检查更新。",
-                                                    "去设置",
-                                                ) {
-                                                    cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openInstallPermissionSettings()
-                                                }
-                                                return@launch
+                    Spacer(Modifier.height(8.dp))
+                    Text("循迹", color = colors.titleText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Orbit · 本地优先的待办与知识库", color = colors.secondaryText, fontSize = 14.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION}+${cn.wait.orbit.cmp.BuildInfo.VERSION_CODE}",
+                        color = colors.secondaryText,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    OrbitTextButton(
+                        if (checkingUpdate) "检查中…" else "检查更新",
+                        enabled = !checkingUpdate,
+                        onClick = {
+                            if (checkingUpdate) return@OrbitTextButton
+                            checkingUpdate = true
+                            scope.launch {
+                                try {
+                                    val info = withContext(Dispatchers.IO) {
+                                        cn.wait.orbit.cmp.data.UpdateService.checkLatest()
+                                    }
+                                    val current = cn.wait.orbit.cmp.BuildInfo.VERSION
+                                    if (!cn.wait.orbit.cmp.data.UpdateService.isNewerVersion(info.version, current)) {
+                                        state.showToast("已是最新版本（$current）")
+                                        return@launch
+                                    }
+                                    val notes = info.notes?.trim().orEmpty()
+                                    val canInstall = cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.canInstallPackages()
+                                    showConfirm(
+                                        overlay,
+                                        "发现新版本 ${info.version}",
+                                        buildString {
+                                            info.pubDate?.takeIf { it.isNotBlank() }?.let {
+                                                append("发布于 $it\n\n")
                                             }
-                                            val path = withContext(Dispatchers.IO) {
-                                                cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.downloadApk(
-                                                    info.apkUrl,
-                                                    info.version,
-                                                ) { received, total ->
-                                                    downloadProgress = if (total > 0) {
-                                                        (received.toFloat() / total).coerceIn(0f, 1f)
-                                                    } else {
-                                                        null
-                                                    }
-                                                }
-                                            }
-                                            if (cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.installApk(path)) {
-                                                state.showToast("已调起系统安装器")
-                                            } else {
-                                                state.showToast("安装器启动失败，请到发布页手动安装")
-                                                cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
-                                            }
-                                        } catch (e: CancellationException) {
-                                            state.showToast("已取消下载")
-                                        } catch (e: Exception) {
-                                            state.showToast("更新失败：${e.message ?: "未知错误"}")
+                                            append(notes.ifEmpty { "前往发布页查看更新说明与下载。" })
+                                            if (canInstall) append("\n\n确认后在本应用内下载 APK 并调起系统安装器。")
+                                        },
+                                        if (canInstall) "下载并安装" else "打开发布页",
+                                    ) {
+                                        if (canInstall) {
+                                            startDownload(info)
+                                        } else {
                                             cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
-                                        } finally {
-                                            downloadProgress = null
-                                            downloadJob = null
                                         }
                                     }
+                                } catch (e: Exception) {
+                                    showConfirm(
+                                        overlay,
+                                        "检查更新失败",
+                                        "网络不可用或发布清单暂不可达，可前往发布页手动查看最新版本。",
+                                        "打开发布页",
+                                    ) {
+                                        cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(
+                                            cn.wait.orbit.cmp.data.UpdateService.RELEASES_PAGE_URL,
+                                        )
+                                    }
+                                } finally {
+                                    checkingUpdate = false
                                 }
-                            } catch (e: Exception) {
-                                showConfirm(
-                                    overlay,
-                                    "检查更新失败",
-                                    "网络不可用或发布清单暂不可达，可前往发布页手动查看。",
-                                    "打开发布页",
-                                ) {
-                                    cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(
-                                        cn.wait.orbit.cmp.data.UpdateService.RELEASES_PAGE_URL,
-                                    )
-                                }
-                            } finally {
-                                checkingUpdate = false
                             }
-                        }
-                    }, trailing = if (checkingUpdate) "检查中…" else "v${cn.wait.orbit.cmp.BuildInfo.VERSION}")
-                    OrbitDivider(Modifier.padding(start = 48.dp))
-                    OrbitActionRow(OrbitIconName.fileText, "更新日志", onClick = {
-                        state.navigate(Screen.Changelog)
-                    }, trailing = "v${cn.wait.orbit.cmp.BuildInfo.VERSION}")
-                    OrbitDivider(Modifier.padding(start = 48.dp))
-                    OrbitActionRow(OrbitIconName.layers2, "开源组件", onClick = {
-                        state.navigate(Screen.OssComponents)
-                    }, trailing = "${cn.wait.orbit.cmp.data.AboutContent.components.size} 项")
-                    OrbitDivider(Modifier.padding(start = 48.dp))
-                    OrbitActionRow(OrbitIconName.settings, "开源许可", onClick = {
-                        state.navigate(Screen.Licenses)
-                    }, trailing = null)
-                    OrbitDivider(Modifier.padding(start = 48.dp))
-                    OrbitActionRow(OrbitIconName.settings, "隐私说明", onClick = {
-                        state.showToast("数据仅存本机，无遥测与账号")
-                    }, trailing = null)
+                        },
+                    )
                 }
             }
             if (downloadProgress != null) {
                 item(key = "update-download") {
-                    OrbitCardBox {
-                        Text("正在下载 v$downloadVersion 安装包", color = colors.titleText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(8.dp))
-                        val progress = downloadProgress
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            progress = progress ?: 0f,
-                            height = 4.dp,
-                            colors = ProgressIndicatorDefaults.progressIndicatorColors(
-                                foregroundColor = colors.accent,
-                                backgroundColor = colors.divider,
-                            ),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (progress == null) "下载中…" else "已下载 ${(progress * 100).toInt()}%",
-                                color = colors.secondaryText,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f),
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        OrbitCardBox {
+                            Text("正在下载 v$downloadVersion 安装包", color = colors.titleText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(8.dp))
+                            val progress = downloadProgress
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                progress = progress ?: 0f,
+                                height = 4.dp,
+                                colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                                    foregroundColor = colors.accent,
+                                    backgroundColor = colors.divider,
+                                ),
                             )
-                            OrbitTonalButton("取消下载", onClick = { downloadJob?.cancel() })
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (progress == null) "下载中…" else "已下载 ${(progress * 100).toInt()}%",
+                                    color = colors.secondaryText,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OrbitTonalButton("取消下载", onClick = { downloadJob?.cancel() })
+                            }
                         }
                     }
+                }
+            }
+            item(key = "changelog-link") {
+                Column {
+                    OrbitSettingsTitle("更新日志")
+                    OrbitSettingsCard {
+                        OrbitSettingsRow("查看历史版本", onClick = { state.navigate(Screen.Changelog) })
+                    }
+                }
+            }
+            item(key = "oss-link") {
+                Column {
+                    OrbitSettingsTitle("开源组件")
+                    OrbitSettingsCard {
+                        OrbitSettingsRow("查看开源组件", onClick = { state.navigate(Screen.OssComponents) })
+                    }
+                }
+            }
+            item(key = "license-link") {
+                Column {
+                    OrbitSettingsTitle("开源许可")
+                    OrbitSettingsCard {
+                        OrbitSettingsRow("查看开源许可", onClick = { state.navigate(Screen.Licenses) })
+                    }
+                }
+            }
+            item(key = "footer") {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "数据经端到端同步加密，仅你持有密钥。",
+                        color = colors.accent.copy(alpha = 0.9f),
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
@@ -1490,10 +1535,7 @@ fun HolidayCacheScreen(state: OrbitAppState) {
     fun updateScope() {
         if (updating || rangeBusy || yearBusy != null) return
         updating = true
-        val years = buildList {
-            add(today.year)
-            if (today.month.number == 12) add(today.year + 1)
-        }
+        val years = cn.wait.orbit.cmp.data.holidayUpdateScopeYears(today.year, today.month.number)
         scope.launch {
             val outcome = withContext(Dispatchers.Default) {
                 runCatching {

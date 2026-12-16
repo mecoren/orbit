@@ -37,7 +37,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +80,7 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.SwitchDefaults
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -491,6 +496,7 @@ fun OrbitTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    danger: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
     Button(
@@ -499,7 +505,10 @@ fun OrbitTonalButton(
         enabled = enabled,
         minHeight = OrbitDimens.touchTarget,
         cornerRadius = OrbitShapes.radiusMedium.dp,
-        colors = ButtonDefaults.buttonColors(color = colors.surfaceSecondary, contentColor = colors.bodyText),
+        colors = ButtonDefaults.buttonColors(
+            color = colors.surfaceSecondary,
+            contentColor = if (danger) colors.destructive else colors.bodyText,
+        ),
         insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
     ) {
         Text(text, fontSize = 17.sp)
@@ -758,10 +767,19 @@ fun OrbitConfirmSheet(
     confirmLabel: String = "确认",
     cancelLabel: String? = "取消",
     destructive: Boolean = false,
+    /** 确认钮冷静期秒数（>0 时按钮倒计时「确认（3s）」并禁用，对齐 Flutter holdSeconds）。 */
+    holdSeconds: Int = 0,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    var remaining by remember(title, holdSeconds) { mutableStateOf(holdSeconds.coerceAtLeast(0)) }
+    LaunchedEffect(title, holdSeconds) {
+        while (remaining > 0) {
+            delay(1000)
+            remaining -= 1
+        }
+    }
     OrbitSheet(title = title, onDismiss = onDismiss) {
         Text(message, color = colors.secondaryText, fontSize = 14.sp)
         Spacer(Modifier.height(20.dp))
@@ -770,11 +788,12 @@ fun OrbitConfirmSheet(
                 OrbitTonalButton(cancelLabel, onClick = onDismiss, modifier = Modifier.weight(1f))
             }
             OrbitPrimaryButton(
-                confirmLabel,
+                if (remaining > 0) "$confirmLabel（${remaining}s）" else confirmLabel,
                 // 先收确认层再跑回调：回调里再 `dismiss()` 会弹掉下层弹层（如编辑
                 // 抽屉内确认删除 → 确认层与抽屉一起关闭），层栈语义下顺序敏感。
                 onClick = { onDismiss(); onConfirm() },
                 modifier = Modifier.weight(1f),
+                enabled = remaining <= 0,
                 danger = destructive,
             )
         }

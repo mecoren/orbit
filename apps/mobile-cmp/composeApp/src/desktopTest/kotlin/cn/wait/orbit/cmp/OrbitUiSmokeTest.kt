@@ -160,7 +160,8 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithText("云同步设置").performClick()
         waitForIdle()
-        onNodeWithText("S3 / OSS").assertExists()
+        // 云同步配置页：引擎下拉偏好行（对齐 Flutter 连接卡）
+        onNodeWithText("引擎").assertExists()
         capture("05b-sync-s3")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()

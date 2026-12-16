@@ -76,14 +76,17 @@ class SettingsOpsUiTest {
         scrollTo("版本")
         onNodeWithText("版本").performClick()
         waitForIdle()
-        onNodeWithText("更新日志").performClick()
+        // 关于页对齐 Flutter：分组标题「更新日志」+ 行「查看历史版本」
+        onNodeWithText("更新日志").assertExists()
+        onNodeWithText("查看历史版本").performClick()
         waitForIdle()
-        onNodeWithText("变更要点").assertDoesNotExist()
+        onNodeWithText("摘要").assertDoesNotExist()
         onNodeWithText("v0.1.4").assertExists()
         capture("15-changelog")
         onNodeWithText("v0.1.4").performClick()
         waitForIdle()
-        onNodeWithText("变更要点").assertExists()
+        onNodeWithText("摘要").assertExists()
+        onNodeWithText("信息").assertExists()
         capture("16-changelog-detail")
     }
 

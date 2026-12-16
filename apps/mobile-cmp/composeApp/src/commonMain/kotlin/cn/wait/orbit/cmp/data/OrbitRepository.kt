@@ -2274,6 +2274,192 @@ class OrbitRepository(
         persist()
     }
 
+    // ── 调试测试数据（对齐 Flutter test_data_page / core dev_seed_api）────
+
+    /**
+     * 生成示例数据（仅调试构建入口使用）：先清掉上一批 dev-seed 行再写入，
+     * 标题带「【示例】」前缀、uuid 以 `dev-seed-` 开头，与手工数据互不影响。
+     */
+    fun devSeedDemoData(taskCount: Int): DevSeedResult {
+        val started = Clock.System.now().toEpochMilliseconds()
+        val count = taskCount.coerceIn(1, 20_000)
+        val today = todayLocal().epochDay()
+        val cleared = devSeedClearInternal()
+        var nextId = if (data.nextId <= 0L) 1L else data.nextId
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val projectColors = listOf("#3B82F6", "#8B5CF6", "#F97316")
+        val labelColors = listOf("#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6", "#EC4899", "#14B8A6", "#6366F1")
+        val projects = (0 until 3).map { i ->
+            val id = nextId++
+            Project(
+                id = id,
+                uuid = "$DEV_SEED_PREFIX" + "project-$i",
+                title = "【示例】项目 ${i + 1}",
+                hexColor = projectColors[i],
+                sortOrder = i,
+                updatedAt = today,
+            )
+        }
+        val labels = (0 until 8).map { i ->
+            val id = nextId++
+            Label(
+                id = id,
+                title = "【示例】标签 ${i + 1}",
+                hexColor = labelColors[i],
+                uuid = "$DEV_SEED_PREFIX" + "label-$i",
+                updatedAt = today,
+            )
+        }
+        val tasks = ArrayList<Task>(count)
+        val relations = ArrayList<TaskRelation>()
+        val taskIds = ArrayList<Long>(count)
+        var subtaskCount = 0
+        var reminderCount = 0
+        var commentCount = 0
+        var labelLinkCount = 0
+        for (i in 0 until count) {
+            val id = nextId++
+            val cycle = i % 10
+            val due: Int? = when (cycle) {
+                0, 1 -> null
+                2 -> today - 3 - (i % 25)
+                3 -> today
+                4 -> today + 1 + (i % 30)
+                5 -> today - 1
+                6 -> today + 7
+                else -> today + (i % 30)
+            }
+            val done = cycle == 8 || (cycle == 9 && i % 3 == 0)
+            val status = when {
+                done -> TaskStatus.DONE
+                i % 7 == 0 -> TaskStatus.DOING
+                else -> TaskStatus.PENDING
+            }
+            val project = if (i % 5 == 0) null else projects[i % projects.size]
+            val taskLabelIds = if (i % 4 == 0) {
+                emptyList()
+            } else {
+                (0..(i % 3)).map { labels[(i + it) % labels.size].id }.distinct()
+            }
+            labelLinkCount += taskLabelIds.size
+            val subtasks = if (i % 4 == 1) {
+                (0 until 2 + (i % 2)).map { s ->
+                    Subtask(id = nextId++, title = "【示例】子任务 ${i + 1}-${s + 1}", done = s == 0 && i % 8 == 1, position = s)
+                }
+            } else {
+                emptyList()
+            }
+            subtaskCount += subtasks.size
+            val reminders = if (i % 5 == 2) {
+                listOf(Reminder(id = nextId++, remindAt = nowMs + (i % 24 + 1) * 3_600_000L, title = "【示例】提醒"))
+            } else {
+                emptyList()
+            }
+            reminderCount += reminders.size
+            val comments = if (i % 7 == 3) {
+                listOf(Comment(id = nextId++, content = "【示例】评论 $i", createdAt = nowMs))
+            } else {
+                emptyList()
+            }
+            commentCount += comments.size
+            tasks += Task(
+                id = id,
+                uuid = "$DEV_SEED_PREFIX" + "task-$i",
+                title = "【示例】任务 ${i + 1}",
+                description = if (i % 3 == 0) "示例任务描述 #$i" else null,
+                projectId = project?.id,
+                priority = i % 6,
+                status = status,
+                doneAt = if (done) today else null,
+                dueDate = due,
+                dueTime = if (cycle == 3) 9 * 60 else null,
+                favorite = i % 11 == 0,
+                myDayDate = if (i % 9 == 0) today else null,
+                durationMinutes = if (i % 6 == 0) 30 else null,
+                labelIds = taskLabelIds,
+                subtasks = subtasks,
+                comments = comments,
+                reminders = reminders,
+                createdAt = today,
+                updatedAt = today,
+            )
+            taskIds += id
+        }
+        for (k in 0 until count / 20) {
+            val a = taskIds[(k * 2) % count]
+            val b = taskIds[(k * 2 + 1) % count]
+            if (a != b) {
+                relations += TaskRelation(
+                    id = nextId++,
+                    uuid = "$DEV_SEED_PREFIX" + "relation-$k",
+                    taskId = a,
+                    otherTaskId = b,
+                    createdAt = today,
+                    updatedAt = today,
+                )
+            }
+        }
+        mutate { d ->
+            d.copy(
+                projects = d.projects + projects,
+                labels = d.labels + labels,
+                tasks = d.tasks + tasks,
+                relations = d.relations + relations,
+                nextId = nextId,
+            )
+        }
+        val created = DevSeedCounts(
+            projects = projects.size,
+            labels = labels.size,
+            tasks = tasks.size,
+            subtasks = subtaskCount,
+            reminders = reminderCount,
+            comments = commentCount,
+            taskLabels = labelLinkCount,
+            taskRelations = relations.size,
+        )
+        return DevSeedResult(
+            created = created,
+            cleared = cleared,
+            elapsedMs = Clock.System.now().toEpochMilliseconds() - started,
+        )
+    }
+
+    /** 清除全部 dev-seed 示例数据（物理删除；手工数据不受影响）。 */
+    fun devSeedClear(): DevSeedClearResult {
+        val started = Clock.System.now().toEpochMilliseconds()
+        val removed = devSeedClearInternal()
+        return DevSeedClearResult(removed = removed, elapsedMs = Clock.System.now().toEpochMilliseconds() - started)
+    }
+
+    private fun devSeedClearInternal(): DevSeedCounts {
+        val d = data
+        val removedTasks = d.tasks.filter { it.uuid.startsWith(DEV_SEED_PREFIX) }
+        val counts = DevSeedCounts(
+            projects = d.projects.count { it.uuid.startsWith(DEV_SEED_PREFIX) },
+            labels = d.labels.count { it.uuid.startsWith(DEV_SEED_PREFIX) },
+            tasks = removedTasks.size,
+            subtasks = removedTasks.sumOf { it.subtasks.size },
+            reminders = removedTasks.sumOf { it.reminders.size },
+            comments = removedTasks.sumOf { it.comments.size },
+            taskLabels = removedTasks.sumOf { it.labelIds.size },
+            taskRelations = d.relations.count { it.uuid.startsWith(DEV_SEED_PREFIX) },
+        )
+        if (counts.total > 0 || d.templates.any { it.uuid.startsWith(DEV_SEED_PREFIX) } || d.savedFilters.any { it.uuid.startsWith(DEV_SEED_PREFIX) }) {
+            mutate { data ->
+                data.copy(
+                    tasks = data.tasks.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    projects = data.projects.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    labels = data.labels.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    relations = data.relations.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    templates = data.templates.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    savedFilters = data.savedFilters.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                )
+            }
+        }
+        return counts
+    }
+
     companion object {
         /** 进程内最近创建的仓库（Android onStop / 桌面关窗 flush 用）。 */
         var active: OrbitRepository? = null
@@ -2296,3 +2482,31 @@ class OrbitRepository(
         fun isEncrypted(raw: String?): Boolean = EncryptedPayload.isEncrypted(raw)
     }
 }
+
+private const val DEV_SEED_PREFIX = "dev-seed-"
+
+/** 示例数据行数（对齐 Flutter DevSeedCounts）。 */
+data class DevSeedCounts(
+    val projects: Int = 0,
+    val labels: Int = 0,
+    val tasks: Int = 0,
+    val subtasks: Int = 0,
+    val reminders: Int = 0,
+    val comments: Int = 0,
+    val taskLabels: Int = 0,
+    val taskRelations: Int = 0,
+) {
+    val total: Int
+        get() = projects + labels + tasks + subtasks + reminders + comments + taskLabels + taskRelations
+}
+
+data class DevSeedResult(
+    val created: DevSeedCounts,
+    val cleared: DevSeedCounts,
+    val elapsedMs: Long,
+)
+
+data class DevSeedClearResult(
+    val removed: DevSeedCounts,
+    val elapsedMs: Long,
+)

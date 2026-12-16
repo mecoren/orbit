@@ -76,6 +76,7 @@ fun showConfirm(
     message: String,
     confirmLabel: String = "确认",
     destructive: Boolean = false,
+    holdSeconds: Int = 0,
     onConfirm: () -> Unit,
 ) {
     overlay.show {
@@ -84,6 +85,7 @@ fun showConfirm(
             message = message,
             confirmLabel = confirmLabel,
             destructive = destructive,
+            holdSeconds = holdSeconds,
             onConfirm = onConfirm,
             onDismiss = overlay::dismiss,
         )

@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.formatReminderAt
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.SyncConflict
@@ -37,81 +39,117 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
-import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
-import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
-import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsDesc
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
+import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.Text
-import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 private val conflictJson = Json { ignoreUnknownKeys = true }
 
 private data class DiffLine(val label: String, val winner: String, val loser: String)
 
+private data class DiffResult(val broken: Boolean, val lines: List<DiffLine>)
+
 /**
- * 同步冲突记录（对齐 Flutter sync_conflicts_page）。
+ * 同步冲突记录（对齐 Flutter sync_conflicts_page.dart）。
  *
  * 只展示真并发留档：胜方已写入当前数据；页面只能「恢复败方整体」或
  * 「忽略记录」，不做逐字段二选一。恢复后以新时间戳参加下一轮同步。
+ * 差异默认收起，按「查看差异（N）」就地展开；载荷损坏时禁用展开与恢复。
  */
 @Composable
 fun SyncConflictsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val overlay = LocalOverlay.current
     var showAll by remember { mutableStateOf(false) }
+    var expandedId by remember { mutableStateOf<Long?>(null) }
     val pending = state.repo.countConflicts("unresolved")
     val rows = state.repo.listConflicts(if (showAll) null else "unresolved", 200)
 
     OrbitGlassHeaderPage(
         header = {
-        OrbitPageHeader(
-            title = "冲突记录",
-            subtitle = "$pending 条待处理 · 本地留档不同步",
-            onBack = { state.back() },
-            actions = {
-                if (rows.isNotEmpty()) {
-                    OrbitIconButton(OrbitIconName.trash2, "清空冲突记录", onClick = {
-                        showConfirm(
-                            overlay,
-                            "清空冲突记录",
-                            "将删除全部本地冲突留档（不同步，不可恢复）。当前数据不会被回滚。",
-                            "清空",
-                            true,
-                        ) {
-                            state.showToast("已清空 ${state.repo.clearConflicts(null)} 条")
-                        }
-                    })
-                }
-            },
-        )
+            OrbitPageHeader(title = "冲突记录", onBack = { state.back() })
         },
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 56.dp + 16.dp, bottom = 32.dp),
         ) {
-            item(key = "filter") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OrbitChip("待处理", !showAll, onClick = { showAll = false })
-                    OrbitChip("全部", showAll, onClick = { showAll = true })
-                }
-            }
-            if (rows.isEmpty()) {
-                item(key = "empty") {
-                    OrbitEmptyState(
-                        OrbitIconName.layers2,
-                        "没有冲突记录",
-                        "同步时双方都改过同一条任务才会留档",
-                    )
-                }
-            }
-            rows.forEach { conflict ->
-                item(key = conflict.id) {
-                    ConflictCard(state, conflict)
+            item(key = "group") {
+                Column {
+                    OrbitSettingsTitle("冲突记录", subtitle = "待处理 $pending 条")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc(
+                            "多端同时改同一条数据时，本端会保留被覆盖的那一版。恢复后该版本会作为一次新的本端修改参与同步。本表仅存本机。",
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OrbitChip("待处理", !showAll, onClick = {
+                                showAll = false
+                                expandedId = null
+                            })
+                            Spacer(Modifier.width(8.dp))
+                            OrbitChip("全部", showAll, onClick = {
+                                showAll = true
+                                expandedId = null
+                            })
+                            Spacer(Modifier.weight(1f))
+                            OrbitTextButton(
+                                "清空",
+                                enabled = rows.isNotEmpty(),
+                                color = colors.destructive,
+                                onClick = {
+                                    showConfirm(
+                                        overlay,
+                                        "清空冲突记录？",
+                                        "将删除全部 ${rows.size} 条本地冲突记录，此操作不可撤销。记录仅存于本机，不影响任务数据与云同步。",
+                                        "清空",
+                                        true,
+                                    ) {
+                                        val n = state.repo.clearConflicts(null)
+                                        expandedId = null
+                                        state.showToast("已清空冲突记录（$n 条）")
+                                    }
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        if (rows.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "暂无冲突；多端并发修改同一记录后会在这里留档。",
+                                    color = colors.secondaryText,
+                                    fontSize = 12.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                                rows.forEach { conflict ->
+                                    ConflictRow(
+                                        state = state,
+                                        conflict = conflict,
+                                        expanded = expandedId == conflict.id,
+                                        onToggleExpand = {
+                                            expandedId = if (expandedId == conflict.id) null else conflict.id
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -119,92 +157,127 @@ fun SyncConflictsScreen(state: OrbitAppState) {
 }
 
 @Composable
-private fun ConflictCard(state: OrbitAppState, conflict: SyncConflict) {
+private fun ConflictRow(
+    state: OrbitAppState,
+    conflict: SyncConflict,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+) {
     val colors = OrbitTheme.colors
     val overlay = LocalOverlay.current
-    val diffs = remember(conflict.id) { diffLines(conflict) }
-    OrbitCardBox(padding = PaddingValues(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(colors.surfaceSecondary)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(tableLabel(conflict.tableName), color = colors.secondaryText, fontSize = 10.sp)
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                conflict.recordTitle,
-                color = colors.bodyText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
+    val diff = remember(conflict.id) { diffLines(conflict) }
+    val title = conflict.recordTitle.ifEmpty { conflict.recordUuid }
+    Box(modifier = Modifier.padding(top = 8.dp)) {
+        OrbitCardBox(
+            padding = PaddingValues(12.dp),
+            background = colors.surfaceSecondary,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OrbitIcon(OrbitIconName.triangleAlert, colors.warning, size = 22.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    title,
+                    color = colors.bodyText,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 when (conflict.resolution) {
-                    "restored" -> "已恢复"
-                    "dismissed" -> "已忽略"
-                    else -> "待处理"
-                },
-                color = if (conflict.resolution == "unresolved") colors.accent else colors.secondaryText,
-                fontSize = 11.sp,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "${if (conflict.winnerSide == "local") "本地" else "远端"}胜 · " +
-                "${if (conflict.decision == "lww") "更新时间较新者胜" else "同刻裁决"} · " +
-                formatReminderAt(conflict.createdAt),
-            color = colors.secondaryText,
-            fontSize = 11.sp,
-        )
-        if (diffs.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            diffs.forEach { diff ->
-                Column(Modifier.padding(vertical = 2.dp)) {
-                    Text(diff.label, color = colors.deactivatedText, fontSize = 10.sp)
-                    Text(
-                        "当前：${diff.winner}",
-                        color = colors.bodyText,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "被覆盖：${diff.loser}",
-                        color = colors.destructive,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    "restored" -> Text("已恢复", color = colors.success, fontSize = 11.sp)
+                    "dismissed" -> Text("已忽略", color = colors.secondaryText, fontSize = 11.sp)
                 }
             }
-        }
-        if (conflict.resolution == "unresolved") {
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OrbitTonalButton("忽略", onClick = {
-                    state.repo.dismissConflict(conflict.id)
-                    state.showToast("已忽略该冲突")
-                }, modifier = Modifier.weight(1f))
-                OrbitPrimaryButton("恢复败方版本", onClick = {
-                    showConfirm(
-                        overlay,
-                        "恢复败方版本",
-                        "将把「${conflict.recordTitle}」恢复为被覆盖的版本；下次同步以该版本为准。",
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "${tableLabel(conflict.tableName)} · " +
+                    "${if (conflict.loserSide == "local") "本端版本被他端覆盖" else "他端版本被本端丢弃"} · " +
+                    "${if (conflict.decision == "tie_version") "同毫秒按版本号裁决" else "按修改时间裁决"} · " +
+                    formatReminderAt(conflict.createdAt),
+                color = colors.secondaryText,
+                fontSize = 11.sp,
+            )
+            if (diff.broken) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "冲突载荷解析失败，无法比较字段差异或恢复；请保留此记录并联系支持。",
+                    color = colors.warning,
+                    fontSize = 11.sp,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OrbitTextButton(
+                    if (diff.broken) "载荷损坏" else if (expanded) "收起" else "查看差异（${diff.lines.size}）",
+                    enabled = !diff.broken,
+                    onClick = onToggleExpand,
+                )
+                Spacer(Modifier.weight(1f))
+                if (conflict.resolution == "unresolved") {
+                    OrbitTonalButton(
                         "恢复",
-                        false,
-                    ) {
-                        if (state.repo.restoreConflict(conflict.id)) {
-                            state.showToast("已恢复为败方版本")
-                        } else {
-                            state.showToast("原记录已不存在，无法恢复")
+                        enabled = !diff.broken,
+                        onClick = {
+                            showConfirm(
+                                overlay,
+                                "恢复为败方版本？",
+                                "将把「$title」的内容回放为被覆盖的那一版，并作为一次新的本端修改参与同步。当前内容会被覆盖，且不会另存副本。",
+                                "确认恢复",
+                            ) {
+                                if (state.repo.restoreConflict(conflict.id)) {
+                                    state.showToast("已恢复为败方版本；下次同步会以该版本为准")
+                                } else {
+                                    state.showToast("原记录已不存在，无法恢复")
+                                }
+                            }
+                        },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OrbitTextButton("忽略", onClick = {
+                        state.repo.dismissConflict(conflict.id)
+                    })
+                }
+            }
+            if (expanded && !diff.broken) {
+                Spacer(Modifier.height(4.dp))
+                val innerShape = RoundedCornerShape(10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(innerShape)
+                        .background(colors.background)
+                        .border(1.dp, colors.outline, innerShape)
+                        .padding(8.dp),
+                ) {
+                    if (diff.lines.isEmpty()) {
+                        Text(
+                            "两侧业务字段无可见差异（差异可能只存在于记录元数据）。",
+                            color = colors.secondaryText,
+                            fontSize = 11.sp,
+                        )
+                    } else {
+                        diff.lines.forEach { line ->
+                            Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                Text(line.label, color = colors.secondaryText, fontSize = 11.sp)
+                                Text(
+                                    "当前：${line.winner.take(120)}",
+                                    color = colors.bodyText,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "被覆盖：${line.loser.take(120)}",
+                                    color = colors.warning,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
-                }, modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -213,53 +286,62 @@ private fun ConflictCard(state: OrbitAppState, conflict: SyncConflict) {
 private fun tableLabel(table: String): String = when (table) {
     "task" -> "任务"
     "project" -> "项目"
+    "label" -> "标签"
+    "template" -> "模板"
+    "saved_filter" -> "筛选器"
     else -> table
 }
 
-private fun diffLines(conflict: SyncConflict): List<DiffLine> {
+private fun diffLines(conflict: SyncConflict): DiffResult {
     return when (conflict.tableName) {
         "task" -> {
             val winner = runCatching {
                 conflictJson.decodeFromString(Task.serializer(), conflict.winnerPayload)
-            }.getOrNull() ?: return emptyList()
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
             val loser = runCatching {
                 conflictJson.decodeFromString(Task.serializer(), conflict.loserPayload)
-            }.getOrNull() ?: return emptyList()
-            buildList {
-                if (winner.title != loser.title) add(DiffLine("标题", winner.title, loser.title))
-                if (winner.priority != loser.priority) {
-                    add(DiffLine("优先级", priorityLabel(winner.priority), priorityLabel(loser.priority)))
-                }
-                if (winner.status != loser.status) {
-                    add(DiffLine("状态", statusLabel(winner.status), statusLabel(loser.status)))
-                }
-                if (winner.dueDate != loser.dueDate) {
-                    add(DiffLine("截止", winner.dueDate?.toString() ?: "无", loser.dueDate?.toString() ?: "无"))
-                }
-                if (winner.description != loser.description) {
-                    add(DiffLine("描述", winner.description ?: "空", loser.description ?: "空"))
-                }
-                if (winner.favorite != loser.favorite) {
-                    add(DiffLine("收藏", if (winner.favorite) "是" else "否", if (loser.favorite) "是" else "否"))
-                }
-            }
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            DiffResult(
+                broken = false,
+                lines = buildList {
+                    if (winner.title != loser.title) add(DiffLine("标题", winner.title, loser.title))
+                    if (winner.priority != loser.priority) {
+                        add(DiffLine("优先级", priorityLabel(winner.priority), priorityLabel(loser.priority)))
+                    }
+                    if (winner.status != loser.status) {
+                        add(DiffLine("状态", statusLabel(winner.status), statusLabel(loser.status)))
+                    }
+                    if (winner.dueDate != loser.dueDate) {
+                        add(DiffLine("截止", winner.dueDate?.toString() ?: "无", loser.dueDate?.toString() ?: "无"))
+                    }
+                    if (winner.description != loser.description) {
+                        add(DiffLine("描述", winner.description ?: "空", loser.description ?: "空"))
+                    }
+                    if (winner.favorite != loser.favorite) {
+                        add(DiffLine("收藏", if (winner.favorite) "是" else "否", if (loser.favorite) "是" else "否"))
+                    }
+                },
+            )
         }
         "project" -> {
             val winner = runCatching {
                 conflictJson.decodeFromString(Project.serializer(), conflict.winnerPayload)
-            }.getOrNull() ?: return emptyList()
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
             val loser = runCatching {
                 conflictJson.decodeFromString(Project.serializer(), conflict.loserPayload)
-            }.getOrNull() ?: return emptyList()
-            buildList {
-                if (winner.title != loser.title) add(DiffLine("标题", winner.title, loser.title))
-                if (winner.hexColor != loser.hexColor) add(DiffLine("颜色", winner.hexColor, loser.hexColor))
-                if (winner.archived != loser.archived) {
-                    add(DiffLine("归档", if (winner.archived) "是" else "否", if (loser.archived) "是" else "否"))
-                }
-            }
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            DiffResult(
+                broken = false,
+                lines = buildList {
+                    if (winner.title != loser.title) add(DiffLine("标题", winner.title, loser.title))
+                    if (winner.hexColor != loser.hexColor) add(DiffLine("颜色", winner.hexColor, loser.hexColor))
+                    if (winner.archived != loser.archived) {
+                        add(DiffLine("归档", if (winner.archived) "是" else "否", if (loser.archived) "是" else "否"))
+                    }
+                },
+            )
         }
-        else -> emptyList()
+        else -> DiffResult(broken = false, lines = emptyList())
     }
 }
 

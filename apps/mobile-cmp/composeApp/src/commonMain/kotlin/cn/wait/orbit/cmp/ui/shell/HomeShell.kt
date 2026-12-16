@@ -185,6 +185,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                     is Screen.LicenseDetail -> LicenseDetailScreen(state, screen.spdx)
                     Screen.NotificationHistory -> NotificationHistoryScreen(state)
                     Screen.HolidayCache -> HolidayCacheScreen(state)
+                    Screen.TestData -> cn.wait.orbit.cmp.ui.screens.TestDataScreen(state)
                     Screen.SavedFilters -> SavedFiltersScreen(state)
                     Screen.Triage -> TriageScreen(state)
                     Screen.SyncSettings -> SyncSettingsScreen(state)
