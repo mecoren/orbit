@@ -68,4 +68,4 @@
 | N2 R35 重复完成局部 patch | ✅ 完成 | commit `7a3ddcfa` 合并 `60100ba1`；`cargo test --lib` 156 passed ×2；等价性用例覆盖单条/批量/撤销 |
 | N3 R36 子任务转出/实体域/项目撤销 | ✅ 完成 | commit `61cb3fdd` 合并 `2c7fa705`；157 passed ×2；`spawn_detail_write_full` 旧通道删除 |
 | N4 R37 设置折叠动效 | ✅ 完成 | commit `a119a724` 合并 `1c4c6403`；纯逻辑 3 + 无头 1 用例；161 passed ×2；clippy all-targets 修正 `fcba03c9` 合并 `1dea05a2` |
-| N5 终验与文档链 | ✅ 完成 | `docs/19 §49`、`docs/22 §13.6`、本文件、`CHANGELOG`、账本同步；check/clippy all-targets/fmt/test×2/rune-parity/rune-gate/ui-entry/cross-shell/audit/bump 全绿 |
+| N5 终验与文档链 | ✅ 完成 | `docs/19 §49`、`docs/22 §13.6`、本文件、`CHANGELOG`、账本同步；check/clippy all-targets/fmt/test×2/rune-parity/rune-gate/ui-entry/cross-shell/audit/bump 全绿；`cargo build --release --offline` 产出 `orbit-rune.exe` 77,995,008 B（8m43s，sha256 前 16 `6ba5b36d61a1e3d3`） |
