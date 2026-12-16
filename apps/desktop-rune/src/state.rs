@@ -2324,6 +2324,81 @@ impl State {
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
     }
 
+    /// 项目域写路径（局部 patch）：写成功后只重载项目列表/归档/待回顾，不重拉全部任务。
+    /// 与 `spawn_write` 共用写序号：并发写里只有最后一次能局部收敛，其余合并重载。
+    fn spawn_write_projects<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    match service::load_project_patch(&pool).await {
+                        Ok(patch) => Msg::ProjectsPatched(Box::new(patch)),
+                        Err(e) => Msg::Error(e),
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 不改变首屏快照的写路径（回收站彻底删除等）：只释放忙态与自写事件覆盖窗。
+    fn spawn_quiet_write<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    Msg::WriteFinished
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     /// 单任务写路径（局部 patch）：写成功后只重载该任务详情包 → 局部更新快照任务行
     /// 与投影，不再整量 `load_snapshot`（收藏/我的一天/改期/优先级/项目/文本/完成
     /// 非重复任务/提醒/评论/单任务标签等不新增任务行也不派生下一期的写）。
@@ -3474,7 +3549,7 @@ impl State {
         let review = self.project_review_interval;
         let edit = self.project_edit_id;
         self.project_editor_open = false;
-        self.spawn_write(async move {
+        self.spawn_write_projects(async move {
             let review_days = review.max(0);
             match edit {
                 Some(id) => {
@@ -3537,7 +3612,9 @@ impl State {
         // 单槽位：新的删除开始时立即提交上一笔（与彻底删除同口径）。
         if let Some((previous, _)) = self.pending_project_delete.take() {
             self.drop_project_undo_toasts();
-            self.spawn_write(async move { service::delete_project(&pool, previous).await });
+            self.spawn_write_projects(
+                async move { service::delete_project(&pool, previous).await },
+            );
         }
         self.project_editor_open = false;
         self.project_confirm_delete = false;
@@ -3593,7 +3670,7 @@ impl State {
         self.pending_project_delete = None;
         self.drop_project_undo_toasts();
         if let Some(pool) = self.pool.clone() {
-            self.spawn_write(async move { service::delete_project(&pool, id).await });
+            self.spawn_write_projects(async move { service::delete_project(&pool, id).await });
         }
         false
     }
@@ -3631,7 +3708,7 @@ impl State {
                     return;
                 };
                 let next = if archived { 0 } else { 1 };
-                s.spawn_write(async move {
+                s.spawn_write_projects(async move {
                     service::update_project(&pool, id, None, None, Some(next), None).await
                 });
             }
@@ -3987,14 +4064,16 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::mark_project_reviewed(&pool, id).await });
+        self.spawn_write_projects(async move { service::mark_project_reviewed(&pool, id).await });
     }
 
     pub fn snooze_project_review(&mut self, id: i64, days: i64) {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::snooze_project_review(&pool, id, days).await });
+        self.spawn_write_projects(
+            async move { service::snooze_project_review(&pool, id, days).await },
+        );
     }
 
     /// 周期档循环：关闭 → 每周 → 双周 → 每月 → 每季度 → 关闭。
@@ -4009,9 +4088,9 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(
-            async move { service::set_project_review_interval(&pool, id, next).await },
-        );
+        self.spawn_write_projects(async move {
+            service::set_project_review_interval(&pool, id, next).await
+        });
     }
 
     // ── 统计 ────────────────────────────────────────────────────────────────
@@ -5387,7 +5466,7 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::purge_ids(&pool, ids).await.map(|_| ()) });
+        self.spawn_quiet_write(async move { service::purge_ids(&pool, ids).await.map(|_| ()) });
     }
 
     fn drop_undo_toasts(&mut self) {
@@ -5671,6 +5750,16 @@ impl State {
         if !snapshot.upsert_from_detail(data) {
             return false;
         }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 项目域局部收敛：替换项目/归档/待回顾并推进代际；快照未就绪返回 false。
+    pub(crate) fn apply_project_patch(&mut self, patch: service::ProjectPatch) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        snapshot.apply_project_patch(patch);
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         true
     }
@@ -9797,7 +9886,7 @@ impl State {
         let nested = plan.kind != logic::ProjectDropKind::Reorder;
         let parent_uuid = plan.parent_uuid.clone();
         let order = plan.order.clone();
-        self.spawn_write(async move {
+        self.spawn_write_projects(async move {
             for (index, project_id) in order.iter().enumerate() {
                 let parent = if nested && *project_id == id {
                     Some(parent_uuid.clone())
@@ -10501,6 +10590,30 @@ impl State {
                     }
                 } else {
                     // 快照未就绪或任一任务行缺失：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::ProjectsPatched(patch) => {
+                let patched = self.apply_project_patch(*patch);
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::WriteFinished => {
+                self.busy = false;
+                self.error = None;
+                self.reload_in_flight = false;
+                if self.reload_pending {
+                    self.reload_pending = false;
                     self.reload();
                 }
             }

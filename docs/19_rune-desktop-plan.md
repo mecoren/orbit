@@ -2758,3 +2758,37 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥15
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **154 passed / 0 failed**（2.84s / 2.95s；新增批量 patch 等价性 1 条） |
 | 定向复跑 | `patch_tasks_from_details_match_full_snapshot` **1 passed** |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十三、R32 项目域与回收站彻底删除局部 patch（2026-12-16）
+
+触发：§42.2 登记的「项目增删改归档/项目回顾、彻底删除仍整量 reload」；项目写只影响
+项目列表/归档/待回顾三块，彻底删除只动物理回收站（已不在首屏快照）。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥155 ×2；
+`RUNE_PARITY_OK`；项目局部 patch 与整量 `load_snapshot` 逐字段等价；独立 commit。
+
+### 43.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 项目域快照 | `src/service.rs::ProjectPatch` / `Snapshot::apply_project_patch` / `load_project_patch` | 重载 `list_todo_projects(500)`、归档项目、待回顾项目并重建 `project_index`，口径与 `load_snapshot` 一致 |
+| 消息与状态层 | `src/service.rs::Msg::ProjectsPatched`、`src/state.rs::spawn_write_projects` / `apply_project_patch` | 项目编辑器新建/编辑/删除、归档、项目拖拽、回顾标记/暂缓/周期档循环走局部 patch；收敛失败回落整量 reload |
+| 彻底删除 | `src/service.rs::Msg::WriteFinished`、`src/state.rs::spawn_quiet_write` | 回收站彻底删除（单条/清空/撤销窗到期提交）不再重拉首屏快照，只释放忙态并保留自写事件 1s 覆盖窗 |
+| 测试 | `src/service.rs::project_patch_matches_full_snapshot` | 新建/改名/归档/删除/回顾节奏后与整量快照的项目、归档、待回顾、索引逐字段一致 |
+
+### 43.2 登记未做（不静默）
+
+- 快速添加新建项目/标签、完成重复任务派生下一期、批量完成含重复任务、详情写里的新建标签/
+  子任务转独立任务仍走整量 reload；项目删除撤销仍走整量 reload。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows
+  实机验证仍按既有登记。
+
+### 43.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（8.33s） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **155 passed / 0 failed**（3.64s / 3.81s；新增项目 patch 等价性 1 条） |
+| 定向复跑 | `project_patch_matches_full_snapshot` **1 passed** |
+| 门禁 | `RUNE_PARITY_OK` |
