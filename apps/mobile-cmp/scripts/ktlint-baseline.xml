@@ -14,6 +14,14 @@
         <error line="7" column="50" source="standard:function-signature" />
         <error line="7" column="68" source="standard:function-signature" />
     </file>
+    <file name="composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/ffi/OrbitCoreNative.android.kt">
+        <error line="18" column="29" source="standard:function-signature" />
+        <error line="18" column="41" source="standard:function-signature" />
+        <error line="18" column="56" source="standard:function-signature" />
+        <error line="22" column="21" source="standard:function-signature" />
+        <error line="22" column="33" source="standard:function-signature" />
+        <error line="22" column="48" source="standard:function-signature" />
+    </file>
     <file name="composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/io/AndroidFileIO.kt">
         <error line="35" column="30" source="standard:function-signature" />
         <error line="35" column="48" source="standard:function-signature" />
@@ -314,6 +322,17 @@
         <error line="47" column="22" source="standard:multiline-expression-wrapping" />
         <error line="47" column="30" source="standard:chain-method-continuation" />
         <error line="54" column="45" source="standard:function-signature" />
+    </file>
+    <file name="composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/ffi/OrbitCoreNative.kt">
+        <error line="13" column="14" source="standard:function-signature" />
+        <error line="13" column="26" source="standard:function-signature" />
+        <error line="13" column="41" source="standard:function-signature" />
+        <error line="24" column="40" source="standard:function-signature" />
+        <error line="27" column="44" source="standard:function-signature" />
+        <error line="30" column="36" source="standard:function-signature" />
+        <error line="33" column="19" source="standard:function-signature" />
+        <error line="33" column="34" source="standard:function-signature" />
+        <error line="33" column="52" source="standard:function-signature" />
     </file>
     <file name="composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/holiday/HolidayData.kt">
         <error line="8" column="36" source="standard:multiline-expression-wrapping" />
@@ -5715,6 +5734,14 @@
         <error line="6" column="50" source="standard:function-signature" />
         <error line="6" column="68" source="standard:function-signature" />
     </file>
+    <file name="composeApp/src/desktopMain/kotlin/cn/wait/orbit/cmp/core/ffi/OrbitCoreNative.desktop.kt">
+        <error line="18" column="29" source="standard:function-signature" />
+        <error line="18" column="41" source="standard:function-signature" />
+        <error line="18" column="56" source="standard:function-signature" />
+        <error line="22" column="21" source="standard:function-signature" />
+        <error line="22" column="33" source="standard:function-signature" />
+        <error line="22" column="48" source="standard:function-signature" />
+    </file>
     <file name="composeApp/src/desktopMain/kotlin/cn/wait/orbit/cmp/core/io/BackupStore.desktop.kt">
         <error line="7" column="36" source="standard:function-signature" />
         <error line="12" column="22" source="standard:function-signature" />
@@ -5867,6 +5894,9 @@
         <error line="47" column="42" source="standard:multiline-expression-wrapping" />
         <error line="47" column="42" source="standard:function-signature" />
     </file>
+    <file name="composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitCoreFfiProbeTest.kt">
+        <error line="21" column="1" source="standard:no-empty-first-line-in-class-body" />
+    </file>
     <file name="composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt">
         <error line="3" column="1" source="standard:import-ordering" />
         <error line="57" column="5" source="standard:blank-line-before-declaration" />
@@ -6009,6 +6039,12 @@
         <error line="6" column="32" source="standard:function-signature" />
         <error line="6" column="50" source="standard:function-signature" />
         <error line="6" column="68" source="standard:function-signature" />
+    </file>
+    <file name="composeApp/src/iosMain/kotlin/cn/wait/orbit/cmp/core/ffi/OrbitCoreNative.ios.kt">
+        <error line="5" column="21" source="standard:function-signature" />
+        <error line="5" column="33" source="standard:function-signature" />
+        <error line="5" column="48" source="standard:function-signature" />
+        <error line="5" column="59" source="standard:function-signature" />
     </file>
     <file name="composeApp/src/iosMain/kotlin/cn/wait/orbit/cmp/core/io/BackupStore.ios.kt">
         <error line="3" column="1" source="standard:import-ordering" />
