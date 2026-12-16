@@ -10227,7 +10227,9 @@ impl SettingsPage {
             .bg(p.flyout)
             .track_scroll(&self.csv_import_scroll)
             .overflow_y_scroll()
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            // 卡片内按下/点击不再冒泡到遮罩（空 listener 不会吞事件，点正文会误关弹层）。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_XL))
@@ -10450,7 +10452,9 @@ impl SettingsPage {
             .bg(p.flyout)
             .track_scroll(&self.recovery_scroll)
             .overflow_y_scroll()
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            // 同上：恢复弹层卡片按下/点击不得冒泡到遮罩关闭。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_XL))
