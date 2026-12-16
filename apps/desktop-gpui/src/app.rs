@@ -3520,11 +3520,16 @@ impl OrbitApp {
                         view_favorite,
                     )
                     .await?;
+                    // 标签挂载：单个失败不阻断任务本身（Tauri 同口径）。
                     for label_id in label_ids {
-                        service::attach_label(&pool, task_id, label_id).await?;
+                        if let Err(error) = service::attach_label(&pool, task_id, label_id).await {
+                            log::warn!("quick add attach label failed: {error}");
+                        }
                     }
-                    if let Some(remind_at) = reminder_at {
-                        orbit_core::api::business_api::create_todo_reminder(
+                    // 提醒为独立实体：任务已创建成功，失败不回滚、不保留草稿（否则重试会重复建任务）。
+                    let mut reminder_failed = false;
+                    if let Some(remind_at) = reminder_at
+                        && let Err(error) = orbit_core::api::business_api::create_todo_reminder(
                             &pool,
                             &orbit_core::models::business::TodoReminderCreateInput {
                                 task_id,
@@ -3534,13 +3539,15 @@ impl OrbitApp {
                             },
                         )
                         .await
-                        .map_err(|error| error.to_string())?;
+                    {
+                        log::warn!("quick add reminder failed: {error}");
+                        reminder_failed = true;
                     }
-                    Ok::<i64, String>(task_id)
+                    Ok::<(i64, bool), String>((task_id, reminder_failed))
                 })
                 .await;
             match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(_) => {
+                Ok((_, reminder_failed)) => {
                     this.update_in(cx, |this, window, cx| {
                         this.quick_add
                             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -3550,6 +3557,13 @@ impl OrbitApp {
                         this.qa_reminder = None;
                         this.qa_dismissed.clear();
                         this.notice = Some("已添加任务".into());
+                        if reminder_failed {
+                            this.push_toast(
+                                "任务已创建，但提醒设置失败".to_string(),
+                                crate::ui::toast::ToastKind::Error,
+                                cx,
+                            );
+                        }
                         this.reload(cx);
                         cx.notify();
                     })
