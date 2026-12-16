@@ -16,7 +16,7 @@
 | G38-2 | 既有测试只增不减且全绿 | `build_gpui.bat test --test pure_logic` ≥141 passed ×2；`workflow` 3 passed ×2；`ui_behavior` 5 passed ×2 |
 | G38-3 | 引擎锁版为互联网最新可达版本 | 稀疏索引查询 `gpui-kit` 最新 `1.0.0`、`gpui` 最新 `0.3.0`，与 `Cargo.toml` / `Cargo.lock` / `about_data` / `docs/20` 一致；`parity-report` engine 12/12 |
 | G38-4 | 日历五档 Tauri 1:1 + 交互收口 | 外层工具栏（标题/开始截止二档/五档图标密度/时间跨度内嵌/议程今天+节假日）、月周头部动作（上/下/回到今天/更新节假日）、月历填满高度与休班/周末/选中态、日格圆点行、右栏 50:50 + 日头/月节/空态、`CalendarTaskRow` 行版式、年视图 `YearOverviewPanel` 版式、议程日头与自动定位今天、时间轴跨度入工具栏 |
-| G38-5 | 体验/性能有证据 | 右栏虚拟列表缓存命中不重建；月历/年历填满高度无滚动条抖动；release 20k 探针启动 578ms / 首帧 587ms / WS 119.5MB / 稳态空闲 CPU 0.062s(5s)；五档截图目检通过（`docs/screenshots/gpui/2026-12-17-r38b/` 本机留存） |
+| G38-5 | 体验/性能有证据 | 右栏虚拟列表缓存命中不重建；月历/年历填满高度无滚动条抖动；release 20k 探针 3 轮启动 578/1346/669ms（中位 669ms）、首帧 587/1342/684ms（中位 684ms，首轮热缓存 578/587ms，次轮冷盘/Defender 扫描偏高）、WS 118.6–119.5MB、稳态空闲 CPU 中位 0.078s(5s)；五档截图目检通过（`docs/screenshots/gpui/2026-12-17-r38b/` 本机留存） |
 | G38-6 | 门禁与文档链全绿 | `parity-report`（12/12）、`gpui-parity`、`ui-entry-parity`、`audit-unbounded --gate`、`oss-parity --gate`、`gpui-gate --gate`、`cross-shell-geometry`、`bump:check`；本文件 + `docs/22` + `docs/README` + `AGENTS` + `CHANGELOG` + 账本一致 |
 | G38-7 | 可运行生产交付 | `build_gpui.bat build --release --locked` 成功；`check-geometry.mjs` ×2 通过（release exe）；debug/release 五档日历截图目检无回归 |
 
@@ -67,9 +67,9 @@
 | `build_gpui.bat test --test workflow` | **3 passed / 0 failed** ×2 |
 | `build_gpui.bat test --features ui-test --test ui_behavior` | **5 passed / 0 failed** ×2 |
 | 门禁 | `PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`audit-unbounded` 0、`[oss-parity] 通过`、`GPUI_GATE_OK（12 项）`、`CROSS_SHELL_GEOMETRY_OK（10 项）`、`VERSION_SYNC_OK: 0.1.4` |
-| release 构建 | `build_gpui.bat build --release --locked` 成功；`target/release/orbit-gpui.exe` **62,583,808 B** |
+| release 构建 | `build_gpui.bat build --release --locked` 成功（最终 HEAD `567cd809` 后重编，含并发提交 `66e69ace`）；`target/release/orbit-gpui.exe` **62,584,320 B** |
 | 几何门禁（release） | `check-geometry.mjs` ×2 均 OK：`window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
-| 性能探针（release，20k 数据） | `startup_ms=578`、`first_frame_ms=587`、`ws_mb=119.5`、`private_mb=114`、`idle_cpu_s=0.062`、`early_idle_cpu_s=0.125`、`scroll_cpu_s=1.812`（1 run，热缓存） |
+| 性能探针（release，20k 数据） | 3 轮（首轮热缓存 / 重建后首轮冷扫描 / 再跑热缓存）：`startup_ms=578/1346/669`（中位 669）、`first_frame_ms=587/1342/684`（中位 684）、`ws_mb=119.5/119/119`、`private_mb=114/113.9/113.9`、`idle_cpu_s=0.062/0.078/0.281`（中位 0.078）、`early_idle_cpu_s=0.125/0.094/0.078`、`scroll_cpu_s=1.812/1.938/2.328` |
 | 截图目检（本机 gitignore） | `docs/screenshots/gpui/2026-12-17-r38b/`：月/周/时间轴/年/议程五档 2264×1468 出帧；已修复周头按钮裁切并复采周/时间轴/议程；月历填满无溢出、年视图 3×4 等分完整、议程自动定位与节假日按钮可见 |
 
 ## 5. 边界与遗留
