@@ -35,6 +35,28 @@ pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
 /// 超过上限才截断并出提示条；100k 是已验收的大库档，不再以 50k 静默截断。
 pub const SNAPSHOT_TASK_LIMIT: usize = 100_000;
 
+/// 项目域局部装载：口径与 `load_snapshot` 的项目三块完全一致（500 上限/归档/待回顾）。
+pub async fn load_project_patch(pool: &SqlitePool) -> Result<ProjectPatch, String> {
+    let list_filter = ListFilter {
+        page: 1,
+        page_size: 500,
+        ..Default::default()
+    };
+    let (projects, archived_projects, review_due) = tokio::join!(
+        business_api::list_todo_projects(pool, &list_filter),
+        business_api::list_archived_todo_projects(pool),
+        orbit_core::api::project_review_api::list_projects_due_for_review(
+            pool,
+            chrono::Local::now().timestamp_millis(),
+        ),
+    );
+    Ok(ProjectPatch {
+        projects: projects.map_err(|e| e.to_string())?,
+        archived_projects: archived_projects.unwrap_or_default(),
+        review_due: review_due.unwrap_or_default(),
+    })
+}
+
 /// 首屏快照：侧栏角标 + 全部任务 + 详情/看板/日历所需的只读投影。
 #[derive(Default, Clone)]
 pub struct Snapshot {
@@ -75,7 +97,26 @@ pub struct Snapshot {
     pub review_due: Vec<orbit_core::api::project_review_api::ProjectReviewStatus>,
 }
 
+/// 项目域局部快照：项目增删改归档/回顾节奏写后只重载这三块，不重拉全部任务。
+#[derive(Default, Clone)]
+pub struct ProjectPatch {
+    pub projects: Vec<TodoProject>,
+    pub archived_projects: Vec<TodoProject>,
+    pub review_due: Vec<orbit_core::api::project_review_api::ProjectReviewStatus>,
+}
+
 impl Snapshot {
+    /// 项目域局部 patch：替换项目列表/归档列表/待回顾列表并重建 id→下标索引。
+    pub fn apply_project_patch(&mut self, patch: ProjectPatch) {
+        self.projects = patch.projects;
+        self.project_index.clear();
+        for (index, project) in self.projects.iter().enumerate() {
+            self.project_index.insert(project.id, index);
+        }
+        self.archived_projects = patch.archived_projects;
+        self.review_due = patch.review_due;
+    }
+
     /// 写路径乐观 patch 后重算侧栏/摘要计数（与 [`load_snapshot`] 同口径）。
     pub fn recompute_counts(&mut self) {
         let today_zero = local_today_zero();
@@ -423,6 +464,10 @@ pub enum Msg {
     TasksCreated(Vec<DetailData>),
     /// 批量单任务写路径（局部 patch）：写成功后只装载这些任务详情包并原地更新快照行与投影。
     TasksPatched(Vec<DetailData>),
+    /// 项目域写路径（局部 patch）：写成功后只重载项目列表/归档/待回顾。
+    ProjectsPatched(Box<ProjectPatch>),
+    /// 不改变首屏快照的写路径完成（如回收站彻底删除），只释放忙态。
+    WriteFinished,
     /// 设置页数据装载完成。
     Settings(Box<SettingsData>),
     /// 设置写路径：设置数据与首屏快照同时更新，附一行操作结果。
@@ -4283,6 +4328,119 @@ mod tests {
         let mut no_detail = details[0].clone();
         no_detail.detail = None;
         assert!(!snapshot.patch_tasks_from_details(&[no_detail]));
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 项目域局部 patch 与整量快照等价：新建/改名/归档/删除/回顾节奏写后，
+    /// 项目列表、归档列表、待回顾列表与 id→下标索引逐字段一致。
+    #[test]
+    fn project_patch_matches_full_snapshot() {
+        let dir = unique_dir("project-patch");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        let first = rt
+            .block_on(create_project_input(
+                &pool,
+                orbit_core::models::business::TodoProjectCreateInput {
+                    title: "项目一".to_string(),
+                    description: None,
+                    hex_color: Some("#3b82f6".to_string()),
+                    sort_order: None,
+                    parent_uuid: None,
+                },
+            ))
+            .expect("first project");
+        let second = rt
+            .block_on(create_project(&pool, "项目二".to_string()))
+            .expect("second project");
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        let project_rows = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .projects
+                .iter()
+                .map(|project| (project.id, format!("{project:?}")))
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        };
+        let archived_rows = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .archived_projects
+                .iter()
+                .map(|project| (project.id, format!("{project:?}")))
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        };
+        let review_rows = |snap: &Snapshot| {
+            let mut rows: Vec<String> = snap
+                .review_due
+                .iter()
+                .map(|row| format!("{row:?}"))
+                .collect();
+            rows.sort();
+            rows
+        };
+
+        rt.block_on(update_project(
+            &pool,
+            first,
+            Some("项目一改名".to_string()),
+            Some("#ef4444".to_string()),
+            None,
+            None,
+        ))
+        .expect("rename");
+        rt.block_on(set_project_review_interval(&pool, first, 7))
+            .expect("review");
+        rt.block_on(update_project(&pool, second, None, None, Some(1), None))
+            .expect("archive");
+        let third = rt
+            .block_on(create_project_input(
+                &pool,
+                orbit_core::models::business::TodoProjectCreateInput {
+                    title: "项目三".to_string(),
+                    description: None,
+                    hex_color: Some("#22c55e".to_string()),
+                    sort_order: None,
+                    parent_uuid: None,
+                },
+            ))
+            .expect("third project");
+        let patch = rt
+            .block_on(load_project_patch(&pool))
+            .expect("project patch");
+        snapshot.apply_project_patch(patch);
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh");
+        assert_eq!(project_rows(&snapshot), project_rows(&fresh));
+        assert_eq!(archived_rows(&snapshot), archived_rows(&fresh));
+        assert_eq!(review_rows(&snapshot), review_rows(&fresh));
+        assert_eq!(snapshot.project_index, fresh.project_index);
+        assert_eq!(
+            snapshot.project_index.get(&first).copied(),
+            snapshot
+                .projects
+                .iter()
+                .position(|project| project.id == first)
+        );
+        assert!(snapshot.projects.iter().any(|project| project.id == third));
+
+        rt.block_on(delete_project(&pool, first)).expect("delete");
+        snapshot.apply_project_patch(
+            rt.block_on(load_project_patch(&pool))
+                .expect("patch after delete"),
+        );
+        let fresh = rt
+            .block_on(load_snapshot(&pool))
+            .expect("fresh after delete");
+        assert_eq!(project_rows(&snapshot), project_rows(&fresh));
+        assert_eq!(archived_rows(&snapshot), archived_rows(&fresh));
+        assert_eq!(snapshot.project_index, fresh.project_index);
+        assert!(!snapshot.project_index.contains_key(&first));
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);

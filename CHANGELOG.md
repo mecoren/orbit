@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R32：项目域与回收站彻底删除局部 patch（2026-12-16）
+
+- **项目域局部 patch**：新增 `ProjectPatch` / `Snapshot::apply_project_patch` / `load_project_patch` 与 `Msg::ProjectsPatched`；项目新建/编辑/删除、归档、项目拖拽、回顾标记/暂缓/周期档循环写后只重载项目列表/归档/待回顾并重建索引，不再整量 `load_snapshot`。
+- **彻底删除不再重拉**：新增 `Msg::WriteFinished` / `spawn_quiet_write`，回收站单条/清空/撤销窗到期物理删除只释放忙态并保留自写事件覆盖窗。
+- **验证**：`fmt` 0；`clippy --lib -- -D warnings` 0；`cargo test --lib -- --test-threads=1` **155 passed ×2**（新增项目域局部 patch 等价性用例）；`RUNE_PARITY_OK`。
+
 ### Rune R31：批量/拖拽/周回顾/排程写局部 patch（2026-12-16）
 
 - **批量单任务局部 patch**：新增 `Snapshot::patch_tasks_from_details`、`Msg::TasksPatched`、`State::spawn_tasks_patch`；批量未完成/收藏/改期/优先级/项目/我的一天/标签及对应撤销、逾期顺延、周回顾批量顺延、规划今天应用排程写后只重载相关任务详情包并统一重算计数，不再整量 `load_snapshot`。
