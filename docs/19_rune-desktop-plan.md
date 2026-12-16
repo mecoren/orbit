@@ -2603,3 +2603,36 @@ Oracle：`cargo check` / `cargo fmt --check` / `cargo clippy --all-targets` 0；
 | `cargo test --lib --offline --config .cargo/local.toml` | **152 passed / 0 failed**（新增 1 条 upsert 等价性用例；1.19s） |
 | 定向复跑 | `upsert_from_detail_matches_full_snapshot_after_create` **1 passed**（0.11s） |
 | 门禁 | `RUNE_PARITY_OK`（121 项；Tauri 独有 40 白名单 40 / Rune 独有 12 白名单 12） |
+
+## 三十八、R27 删除/恢复局部 patch（2026-12-16）
+
+触发：R26 §37.2 登记的「删除/恢复/彻底删除仍整量快照」；本轮关闭单条删除、分诊删除、
+回收站恢复、删除撤销（`undo_delete`）四条路径，批量删除/批量撤销仍整量。
+
+Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --lib` ≥153；
+`RUNE_PARITY_OK`；删除/恢复后与整量 `load_snapshot` 逐字段等价；独立 commit。
+
+### 38.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 快照摘行 | `src/service.rs::Snapshot::remove_tasks` | 所有 id 命中才 `retain` 摘行、重建 `task_by_id`、清除标签/提醒/附件/子任务/关联投影，`recompute_counts` 重算；任一缺失或空列表返回 false |
+| 删除写通道 | `src/service.rs::Msg::TasksRemoved`、`src/state.rs::State::spawn_task_remove` | 写成功回任务 id 列表，`apply_detail_remove` 摘行；并发写序号非最后返回 `ReloadNeeded` |
+| 恢复写通道 | `src/state.rs::State::spawn_task_restore` | 写成功后 `load_detail` → `Msg::TaskCreated`，复用 R26 `upsert_from_detail` 插入快照 |
+| 调用点 | `src/state.rs::{delete_task, 分诊删除, restore_trash, undo_delete}` | 单条删除/分诊删除走 `spawn_task_remove`；回收站恢复/撤销删除走 `spawn_task_restore`；批量删除/批量撤销仍整量 reload |
+| 测试 | `src/service.rs::remove_and_restore_patch_match_full_snapshot` | 新建两条任务并挂标签/子任务/提醒；删除后摘行与整量快照计数/投影一致；恢复后 upsert 与整量快照一致；缺失/空 id 返回 false |
+
+### 38.2 登记未做（不静默）
+
+- 批量删除、批量撤销（`BatchUndo::Delete`）、彻底删除、项目增删改归档、应用排程、周回顾顺延/唤醒、快速添加仍整量快照。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows 实机验证仍按既有登记。
+
+### 38.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（13.60s 增量；仅 vendored 既有警告） |
+| `cargo test --lib --offline --config .cargo/local.toml` | **153 passed / 0 failed**（新增 remove/restore 等价性用例；3.68s） |
+| 定向复跑 | `remove_and_restore_patch_match_full_snapshot` **1 passed**（0.66s） |
+| 门禁 | `RUNE_PARITY_OK` |

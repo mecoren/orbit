@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R27：删除/恢复局部快照 patch（2026-12-16）
+
+- **删除摘行**：新增 `Snapshot::remove_tasks` / `spawn_task_remove` / `Msg::TasksRemoved`；单条删除与分诊删除写成功后只摘行并清理该任务投影，不再 `load_snapshot`。
+- **恢复 upsert**：回收站恢复与撤销删除走 `spawn_task_restore`，写后只重载任务详情并复用 R26 `upsert_from_detail` 插回快照。
+- **边界**：批量删除/批量撤销、彻底删除、项目/排程/周回顾/快速添加仍整量 reload；补删除/恢复与整量快照逐字段等价用例（153 passed）。
+
 ### Rune R26：新建任务局部快照 patch（2026-12-16）
 
 - **新建不再整量快照**：新增 `Snapshot::upsert_from_detail` 与 `spawn_task_create`；普通新建（含完成态非重复任务）写成功只重载新任务详情并插入快照，不再 `load_snapshot` 全量重查。

@@ -2418,6 +2418,81 @@ impl State {
         });
     }
 
+    /// 删除/批量删除写路径（局部 patch）：写成功从快照摘除这些任务行并清理投影；
+    /// 并发写非最后一次返回 `ReloadNeeded` 回落整量 reload。
+    fn spawn_task_remove<F>(&mut self, ids: Vec<i64>, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    Msg::TasksRemoved(ids)
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    /// 恢复/撤销删除写路径（局部 patch）：写成功后只装载该任务详情包并 upsert 回快照。
+    fn spawn_task_restore<F>(&mut self, task_id: i64, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    match service::load_detail(&pool, task_id).await {
+                        Ok(data) => Msg::TaskCreated(Box::new(data)),
+                        Err(e) => Msg::Error(e),
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     fn task(&self, id: i64) -> Option<&orbit_core::models::business::TodoTaskListItem> {
         let snapshot = self.snapshot.as_ref()?;
         snapshot
@@ -2525,7 +2600,10 @@ impl State {
             self.selected = None;
             self.detail_open = false;
         }
-        self.spawn_write(async move { service::delete_task(&pool, id).await });
+        self.spawn_task_remove(
+            vec![id],
+            async move { service::delete_task(&pool, id).await },
+        );
     }
 
     /// 右键「设置提醒」：预填任务截止（未过）或一小时后，避让已过时刻。
@@ -4354,7 +4432,10 @@ impl State {
         self.triage.handled += 1;
         // 删软删：底部撤销提示（与列表删除同通道），不进 Backspace 栈。
         self.last_deleted = Some((id, title));
-        self.spawn_write(async move { service::delete_task(&pool, id).await });
+        self.spawn_task_remove(
+            vec![id],
+            async move { service::delete_task(&pool, id).await },
+        );
     }
 
     /// 快速添加解析候选（项目/标签 id + 标题；量级 ≤ 数百，逐键克隆可接受）。
@@ -4836,7 +4917,7 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::restore_task(&pool, id).await });
+        self.spawn_task_restore(id, async move { service::restore_task(&pool, id).await });
     }
 
     /// 记录一条字段级撤销（30 条 LIFO，超出丢最旧）。
@@ -5038,7 +5119,7 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::restore_task(&pool, id).await });
+        self.spawn_task_restore(id, async move { service::restore_task(&pool, id).await });
         self.open_trash();
     }
 
@@ -5428,6 +5509,18 @@ impl State {
             return false;
         };
         if !snapshot.upsert_from_detail(data) {
+            return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 删除局部收敛：从快照摘除任务行并清理该任务投影。
+    pub(crate) fn apply_detail_remove(&mut self, ids: &[i64]) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        if !snapshot.remove_tasks(ids) {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
@@ -10147,6 +10240,21 @@ impl State {
                     }
                 } else {
                     // 快照未就绪或详情不完整：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::TasksRemoved(ids) => {
+                let removed = self.apply_detail_remove(&ids);
+                self.busy = false;
+                self.error = None;
+                if removed {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪或任务行已不在快照：回落整量 reload 收敛。
                     self.reload();
                 }
             }
