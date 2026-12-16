@@ -37,6 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -68,6 +71,14 @@ import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsActions
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsDesc
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsDivider
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsNote
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsRow
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsSwitchRow
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitSwitch
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
@@ -81,7 +92,7 @@ import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 
-/** 设置总页：外观 / 组织 / 数据 / 关于四组。 */
+/** 设置总页（对齐 Flutter `settings_screen.dart` 版式与分组顺序）。 */
 @Composable
 fun SettingsScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
@@ -90,199 +101,331 @@ fun SettingsScreen(state: OrbitAppState) {
     val scope = rememberCoroutineScope()
     val holidayService = remember { HolidayService() }
     var bioTick by remember { mutableStateOf(0) }
+    var syncing by remember { mutableStateOf(false) }
+    val syncConfig = settings.syncConfig
+    val trashCount = state.repo.trashTasks.size
+    val today = todayLocal()
+
     Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "设置", subtitle = "循迹 · 本地优先")
+        OrbitPageHeader(title = "设置")
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
                 top = 8.dp,
-                bottom = orbitBottomNavClearance(extra = 16.dp),
+                bottom = orbitBottomNavClearance(extra = 32.dp),
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "appearance-group") {
+            // 一、同步卡
+            item(key = "sync-group") {
                 Column {
-                    OrbitSectionLabel("外观与组织", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-                    OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                        OrbitActionRow(OrbitIconName.sun, "外观", subtitle = "主题、字号、字重、强调色", onClick = { state.navigate(Screen.Appearance) }, trailing = null)
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(OrbitIconName.tag, "标签管理", subtitle = "${state.repo.labels.size} 个标签", onClick = { state.navigate(Screen.Labels) }, trailing = null)
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(OrbitIconName.fileText, "任务模板", subtitle = "${state.repo.templates.size} 个模板", onClick = { state.navigate(Screen.Templates) }, trailing = null)
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(OrbitIconName.layoutGrid, "功能模块", subtitle = "底栏与「更多」的模块顺序", onClick = { state.navigate(Screen.NavModules) }, trailing = null)
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.arrowUpDown,
-                            "编辑操作",
-                            subtitle = "快速添加工具栏与「更多」的档位顺序",
-                            onClick = { state.navigate(Screen.QuickActions) },
-                            trailing = null,
+                    OrbitSettingsTitle("同步")
+                    OrbitSettingsCard {
+                        OrbitSettingsRow(
+                            title = syncEngineSummary(syncConfig),
+                            summary = if (syncConfig.lastSyncAt <= 0L) {
+                                if (syncConfig.serverUrl.isBlank()) "从未同步 · 请在设置里完成配置" else "从未同步"
+                            } else {
+                                "上次同步：${formatSyncTime(syncConfig.lastSyncAt)}"
+                            },
+                            onClick = null,
                         )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.barChart3,
-                            "诊断",
-                            subtitle = "本地存储规模与运行时读数（只读）",
-                            onClick = { state.navigate(Screen.Diagnostics) },
-                            trailing = null,
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("云同步设置", onClick = { state.navigate(Screen.SyncSettings) })
+                        OrbitSettingsDivider()
+                        val conflicts = state.repo.countConflicts("unresolved")
+                        OrbitSettingsRow(
+                            title = "冲突记录",
+                            onClick = { state.navigate(Screen.SyncConflicts) },
+                            trailing = if (conflicts > 0) {
+                                {
+                                    Text(
+                                        "待处理 $conflicts",
+                                        color = colors.warning,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.warning.copy(alpha = 0.18f))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.archive,
-                            "存储清理",
-                            subtitle = "通知历史 / 节假日缓存 / 自动备份",
-                            onClick = { state.navigate(Screen.StorageCleanup) },
-                            trailing = null,
+                        OrbitSettingsDivider()
+                        OrbitSettingsActions {
+                            OrbitPrimaryButton(
+                                if (syncing) "同步中…" else "立即同步",
+                                onClick = {
+                                    if (!syncing) {
+                                        syncing = true
+                                        scope.launch {
+                                            val msg = withContext(Dispatchers.Default) {
+                                                runCatching {
+                                                    cn.wait.orbit.cmp.data.CloudSyncService(state.repo)
+                                                        .sync(state.repo.settings.syncConfig)
+                                                }.getOrElse { it.message ?: "同步失败" }
+                                            }
+                                            syncing = false
+                                            state.showToast(msg)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !syncing && syncConfig.serverUrl.isNotBlank(),
+                            )
+                        }
+                    }
+                }
+            }
+            // 二、回收站卡
+            item(key = "trash-group") {
+                Column {
+                    OrbitSettingsTitle("回收站")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc("删除的任务进入回收站，超过保留时间后自动清除。保留时间为本机设置，不随云同步。")
+                        OrbitSettingsDivider()
+                        val retention = settings.trashRetentionDays
+                        OrbitSettingsRow(
+                            title = "保留时间",
+                            value = trashRetentionLabel(retention),
+                            onClick = {
+                                val options = listOf(7, 30, 90, 0)
+                                showSelectSheet(
+                                    overlay,
+                                    "回收站保留时间",
+                                    options.map { if (it == 0) "永久" else "$it 天" },
+                                    options.indexOf(retention).coerceAtLeast(0),
+                                ) { index ->
+                                    state.repo.updateSettings { it.copy(trashRetentionDays = options[index]) }
+                                }
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("查看回收站", onClick = { state.selectModule(NavModule.TRASH) }, value = if (trashCount > 0) "$trashCount 项" else null)
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow(
+                            title = "立即清理过期",
+                            summary = if (retention <= 0) "当前为永久保留，无需清理" else null,
+                            onClick = {
+                                if (retention <= 0) {
+                                    state.showToast("当前为永久保留，无需清理")
+                                } else {
+                                    showConfirm(overlay, "清理过期任务", "将彻底删除超过保留时间的回收站任务，无法恢复。", "清理", true) {
+                                        val count = state.repo.purgeExpired()
+                                        state.showToast(if (count > 0) "已清理 $count 项过期任务" else "没有过期任务")
+                                    }
+                                }
+                            },
                         )
                     }
                 }
             }
+            // 三、每日摘要提醒卡
+            item(key = "digest-group") {
+                Column {
+                    OrbitSettingsTitle("每日摘要提醒")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc("每天固定时刻一条汇总通知，回顾今天的待办与逾期；应用不在前台也会准时提醒。")
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "开启摘要提醒",
+                            checked = settings.digestEnabled,
+                            onCheckedChange = { enabled ->
+                                state.repo.updateSettings { it.copy(digestEnabled = enabled) }
+                                state.showToast(if (enabled) "已开启每日摘要" else "已关闭每日摘要")
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow(
+                            title = "提醒时刻",
+                            value = "${two(settings.digestHour)}:${two(settings.digestMinute)}",
+                            enabled = settings.digestEnabled,
+                            onClick = if (settings.digestEnabled) ({ showDigestEditor(state, overlay) }) else null,
+                        )
+                        OrbitSettingsNote("当前口径：${cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, today.epochDay())}")
+                        OrbitSettingsNote("提醒时刻为本机设置，不随云同步；同一天只提醒一次。", faint = true)
+                    }
+                }
+            }
+            // 四、持续提醒默认间隔卡
+            item(key = "constant-group") {
+                Column {
+                    OrbitSettingsTitle("持续提醒")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc(
+                            "新建提醒开启「持续提醒」时的初始间隔，到期未完成则按此节奏再提醒，直到完成。" +
+                                "本机设置，不随云同步；已有提醒的间隔在详情页单独调整。",
+                        )
+                        OrbitSettingsDivider()
+                        val intervalMs = cn.wait.orbit.cmp.data.ConstantInterval.normalize(settings.reminderIntervalMs)
+                        val currentMinutes = (intervalMs / 60_000L).toInt()
+                        val options = (
+                            cn.wait.orbit.cmp.data.ConstantInterval.PRESET_MINUTES +
+                                if (currentMinutes !in cn.wait.orbit.cmp.data.ConstantInterval.PRESET_MINUTES) {
+                                    listOf(currentMinutes)
+                                } else {
+                                    emptyList()
+                                }
+                            ).distinct().sorted()
+                        OrbitSettingsRow(
+                            title = "默认提醒间隔",
+                            value = cn.wait.orbit.cmp.data.ConstantInterval.label(intervalMs),
+                            onClick = {
+                                showSelectSheet(
+                                    overlay,
+                                    "默认提醒间隔",
+                                    options.map { cn.wait.orbit.cmp.data.ConstantInterval.label(it * 60_000L) },
+                                    options.indexOf(currentMinutes).coerceAtLeast(0),
+                                ) { index ->
+                                    state.repo.updateSettings {
+                                        it.copy(reminderIntervalMs = options[index] * 60_000L)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            // 五、安全卡
             item(key = "security-group") {
                 Column {
-                    OrbitSectionLabel("安全", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-                    OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                        OrbitActionRow(
-                            OrbitIconName.settings,
-                            "本机加密",
-                            subtitle = if (state.repo.encrypted) "已开启 · AES-256-GCM / PBKDF2 600k" else "未开启 · 数据以明文 JSON 保存",
+                    OrbitSettingsTitle("安全")
+                    OrbitSettingsCard {
+                        val encrypted = state.repo.encrypted
+                        OrbitSettingsRow(
+                            title = if (encrypted) "数据库已加密（本机）" else "数据库为明文",
+                            summary = if (encrypted) {
+                                "每次启动需输入主密码解锁；主密码只保护本机文件，云端数据由同步密码端到端加密。"
+                            } else {
+                                "本机文件未加密，任何能访问设备的进程都能直接读取待办数据。"
+                            },
+                            icon = if (encrypted) OrbitIconName.lock else OrbitIconName.lockOpen,
+                            iconTint = if (encrypted) colors.success else colors.secondaryText,
+                            value = if (encrypted) "已开启" else "开启",
                             onClick = {
                                 showMasterPasswordSheet(
-                                    state, overlay,
-                                    if (state.repo.encrypted) PasswordMode.CHANGE else PasswordMode.ENABLE,
+                                    state,
+                                    overlay,
+                                    if (encrypted) PasswordMode.CHANGE else PasswordMode.ENABLE,
                                 )
                             },
-                            trailing = if (state.repo.encrypted) "已开启" else "开启",
                         )
-                        if (state.repo.encrypted) {
-                            OrbitDivider(Modifier.padding(start = 48.dp))
+                        if (encrypted) {
+                            OrbitSettingsDivider()
+                            OrbitSettingsRow(
+                                title = "修改主密码",
+                                onClick = { showMasterPasswordSheet(state, overlay, PasswordMode.CHANGE) },
+                            )
+                            OrbitSettingsDivider()
+                            OrbitSettingsRow(
+                                title = "清除主密码…",
+                                titleColor = colors.destructive,
+                                onClick = { showMasterPasswordSheet(state, overlay, PasswordMode.DISABLE) },
+                            )
+                        }
+                        val bioAvailable = cn.wait.orbit.cmp.core.platform.BiometricVault.hardwareAvailable
+                        if (bioAvailable) {
                             val bioOn = remember(bioTick) {
                                 cn.wait.orbit.cmp.core.platform.BiometricVault.isEnabled()
                             }
-                            if (cn.wait.orbit.cmp.core.platform.BiometricVault.hardwareAvailable) {
-                                OrbitActionRow(
-                                    OrbitIconName.checkCircle2,
-                                    "指纹解锁",
-                                    subtitle = if (bioOn) "已开启 · 启动时可用指纹代替主密码" else "使用系统指纹快速解锁",
-                                    onClick = {
-                                        if (bioOn) {
-                                            showConfirm(overlay, "关闭指纹解锁", "关闭后启动时只能输入主密码。", "关闭", true) {
-                                                cn.wait.orbit.cmp.core.platform.BiometricVault.disable()
+                            OrbitSettingsDivider()
+                            OrbitSettingsSwitchRow(
+                                title = "指纹解锁",
+                                summary = if (bioOn) {
+                                    "开启后可在解锁页用指纹代替主密码（密钥链存于系统安全存储，不离开本机）。"
+                                } else if (encrypted) {
+                                    "用指纹代替主密码解锁加密库；密钥链存于系统安全存储，不参与云同步。"
+                                } else {
+                                    "明文库无需解锁，指纹解锁不可用；开启加密后即可启用。"
+                                },
+                                checked = bioOn,
+                                enabled = encrypted,
+                                onCheckedChange = { want ->
+                                    if (!want) {
+                                        showConfirm(overlay, "关闭指纹解锁", "关闭后启动时只能输入主密码。", "关闭", true) {
+                                            cn.wait.orbit.cmp.core.platform.BiometricVault.disable()
+                                            bioTick += 1
+                                            state.showToast("已关闭指纹解锁")
+                                        }
+                                    } else {
+                                        showTextInputSheet(overlay, "开启指纹解锁", "", "主密码", password = true) { password ->
+                                            if (!state.repo.verifyPassword(password)) {
+                                                state.showToast("主密码错误")
+                                            } else if (cn.wait.orbit.cmp.core.platform.BiometricVault.enable(password)) {
                                                 bioTick += 1
-                                                state.showToast("已关闭指纹解锁")
-                                            }
-                                        } else {
-                                            showTextInputSheet(overlay, "开启指纹解锁", "", "主密码", password = true) { password ->
-                                                if (!state.repo.verifyPassword(password)) {
-                                                    state.showToast("主密码错误")
-                                                } else if (cn.wait.orbit.cmp.core.platform.BiometricVault.enable(password)) {
-                                                    bioTick += 1
-                                                    state.showToast("已开启指纹解锁")
-                                                } else {
-                                                    state.showToast("此设备不支持指纹")
-                                                }
+                                                state.showToast("已开启指纹解锁")
+                                            } else {
+                                                state.showToast("此设备不支持指纹")
                                             }
                                         }
-                                    },
-                                    trailing = if (bioOn) "已开启" else "开启",
-                                )
-                                OrbitDivider(Modifier.padding(start = 48.dp))
-                            }
-                            OrbitActionRow(
-                                OrbitIconName.x,
-                                "关闭本机加密",
-                                subtitle = "需要主密码确认，数据回到明文",
-                                danger = true,
-                                onClick = { showMasterPasswordSheet(state, overlay, PasswordMode.DISABLE) },
-                                trailing = null,
+                                    }
+                                },
                             )
+                        } else {
+                            OrbitSettingsNote("本机未检测到指纹硬件，无法开启指纹解锁。", faint = true)
                         }
                     }
                 }
             }
-            item(key = "widget-group") {
+            // 六、组织卡
+            item(key = "org-group") {
                 Column {
-                    OrbitSectionLabel("桌面小组件", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-                    OrbitCardBox {
-                        Text(
-                            "在桌面添加「循迹」小组件，不进应用即可勾掉今天截止或逾期的任务；" +
-                                "勾选与完成语义一致（重复任务自动推进下一实例）。",
-                            color = colors.secondaryText,
-                            fontSize = 11.sp,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OrbitTonalButton(
-                                "刷新小组件",
-                                onClick = {
-                                    val snapshot = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
-                                        tasks = state.repo.activeTasks,
-                                        today = todayLocal().epochDay(),
-                                        now = kotlin.time.Clock.System.now().toEpochMilliseconds(),
-                                    )
-                                    cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
-                                    state.showToast("小组件已刷新")
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            OrbitTonalButton(
-                                "添加快捷磁贴",
-                                onClick = {
-                                    val ok = cn.wait.orbit.cmp.core.platform.WidgetPlatform.requestPinTile()
-                                    state.showToast(if (ok) "已请求添加磁贴" else "请到系统快捷设置里手动添加「今日待办」")
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "小组件：桌面长按空白处 → 小工具 → 循迹；" +
-                                "磁贴：下拉快捷设置面板编辑磁贴中添加「今日待办」。",
-                            color = colors.deactivatedText,
-                            fontSize = 10.sp,
-                        )
+                    OrbitSettingsTitle("组织")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc("标签用于跨项目归类任务；模板用于一键生成常用任务；编辑操作决定任务列表页底部快速添加面板显示哪些按钮。")
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("标签管理", onClick = { state.navigate(Screen.Labels) }, value = "${state.repo.labels.size}")
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("任务模板", onClick = { state.navigate(Screen.Templates) }, value = "${state.repo.templates.size}")
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("编辑操作", onClick = { state.navigate(Screen.QuickActions) })
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("外观设置", onClick = { state.navigate(Screen.Appearance) })
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("功能模块", onClick = { state.navigate(Screen.NavModules) })
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("通知历史", onClick = { state.navigate(Screen.NotificationHistory) })
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("存储清理", onClick = { state.navigate(Screen.StorageCleanup) })
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("诊断", onClick = { state.navigate(Screen.Diagnostics) })
                     }
                 }
             }
-            item(key = "data-group") {
+            // 七、日历与节假日卡
+            item(key = "calendar-group") {
                 Column {
-                    OrbitSectionLabel("数据", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-                    OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                        OrbitActionRow(
-                            OrbitIconName.settings,
-                            "云同步",
-                            subtitle = "WebDAV · 端到端加密（AES-256-GCM）",
-                            onClick = { state.navigate(Screen.SyncSettings) },
-                            trailing = if (state.repo.settings.syncConfig.lastSyncAt > 0) "已同步" else null,
+                    OrbitSettingsTitle("日历与节假日")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc(
+                            "日历里的放假/调休数据每月联网更新一次，跨月后下次启动即补更；" +
+                                "也可在日历页手动更新，或在缓存页按年份补写历史数据。",
                         )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.layers2,
-                            "冲突记录",
-                            subtitle = "同步并发修改的本地留档",
-                            onClick = { state.navigate(Screen.SyncConflicts) },
-                            trailing = state.repo.countConflicts("unresolved").takeIf { it > 0 }?.let { "$it 条" },
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "自动更新",
+                            summary = if (settings.holidayAutoEnabled) {
+                                "每月自动联网更新一次；关闭后仅保留手动更新与按年补写。"
+                            } else {
+                                "自动更新已关闭：需要时请在日历页手动更新，或在缓存页按年补写。"
+                            },
+                            checked = settings.holidayAutoEnabled,
+                            onCheckedChange = { value ->
+                                state.repo.updateSettings { it.copy(holidayAutoEnabled = value) }
+                                state.showToast(if (value) "已开启每月自动更新" else "已关闭每月自动更新")
+                            },
                         )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.fileText,
-                            "备份与恢复",
-                            subtitle = "JSON 全量 / CSV / ICS",
-                            onClick = { state.navigate(Screen.Backup) },
-                            trailing = null,
-                        )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.calendarCheck,
-                            "节假日数据",
-                            subtitle = "内置 2025–2026，可联网更新",
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow(
+                            title = "节假日数据缓存",
+                            value = "${state.repo.holidayYears().size} 年",
                             onClick = {
                                 overlay.show {
                                     OrbitSheet(title = "节假日数据", subtitle = "自动更新与按年缓存", onDismiss = overlay::dismiss) {
                                         val years = state.repo.holidayYears()
-                                        val today = cn.wait.orbit.cmp.core.time.todayLocal()
+                                        val now = cn.wait.orbit.cmp.core.time.todayLocal()
                                         var updating by remember { mutableStateOf<Int?>(null) }
                                         fun updateYear(year: Int) {
                                             if (updating != null) return
@@ -325,22 +468,22 @@ fun SettingsScreen(state: OrbitAppState) {
                                             fontSize = 12.sp,
                                         )
                                         Spacer(Modifier.height(8.dp))
-                                        cn.wait.orbit.cmp.ui.components.OrbitTonalButton(
-                                            if (updating == today.year || updating == today.year + 1) "更新中…" else "更新 ${today.year} 与 ${today.year + 1} 年",
+                                        OrbitTonalButton(
+                                            if (updating == now.year || updating == now.year + 1) "更新中…" else "更新 ${now.year} 与 ${now.year + 1} 年",
                                             onClick = {
-                                                updateYear(if (today.month.number == 12) today.year + 1 else today.year)
+                                                updateYear(if (now.month.number == 12) now.year + 1 else now.year)
                                             },
                                             modifier = Modifier.fillMaxWidth(),
                                             enabled = updating == null,
                                         )
                                         Spacer(Modifier.height(10.dp))
-                                        Text("按年份补更（2013 – ${today.year + 1}）", color = colors.bodyText, fontSize = 12.sp)
+                                        Text("按年份补更（2013 – ${now.year + 1}）", color = colors.bodyText, fontSize = 12.sp)
                                         Spacer(Modifier.height(6.dp))
                                         Row(
                                             modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            (2013..today.year + 1).forEach { year ->
+                                            (2013..now.year + 1).forEach { year ->
                                                 OrbitChip(
                                                     if (updating == year) "$year…" else "$year",
                                                     year in years,
@@ -357,92 +500,97 @@ fun SettingsScreen(state: OrbitAppState) {
                                     }
                                 }
                             },
-                            trailing = "${state.repo.holidayYears().size} 年",
-                        )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.archive,
-                            "回收站保留时间",
-                            subtitle = "到期自动清理",
-                            onClick = {
-                                val options = listOf(0, 7, 14, 30, 60, 90)
-                                showSelectSheet(
-                                    overlay,
-                                    "回收站保留时间",
-                                    options.map { if (it == 0) "永久保留" else "$it 天" },
-                                    options.indexOf(settings.trashRetentionDays).coerceAtLeast(0),
-                                ) { index ->
-                                    state.repo.updateSettings { it.copy(trashRetentionDays = options[index]) }
-                                }
-                            },
-                            trailing = if (settings.trashRetentionDays <= 0) "永久" else "${settings.trashRetentionDays} 天",
-                        )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.trash2,
-                            "立即清理过期任务",
-                            subtitle = if (settings.trashRetentionDays <= 0) "当前为永久保留，无需清理" else "按保留时间清理回收站",
-                            onClick = {
-                                val count = state.repo.purgeExpired()
-                                state.showToast(if (count > 0) "已清理 $count 项过期任务" else "没有过期任务")
-                            },
-                            trailing = null,
-                        )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.trash2,
-                            "清空回收站",
-                            subtitle = "${state.repo.trashTasks.size} 项待清理",
-                            onClick = {
-                                if (state.repo.trashTasks.isEmpty()) {
-                                    state.showToast("回收站已经是空的")
-                                } else {
-                                    showConfirm(overlay, "清空回收站", "将彻底删除 ${state.repo.trashTasks.size} 项任务，无法恢复。", "清空", true) {
-                                        val before = state.repo.data
-                                        val count = state.repo.emptyTrash()
-                                        state.showToast("已清空 $count 项", "撤销") { state.repo.restore(before) }
-                                    }
-                                }
-                            },
-                            trailing = null,
-                        )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            OrbitIconName.archive,
-                            "恢复示例数据",
-                            subtitle = "清空当前数据并重新生成演示内容",
-                            danger = true,
-                            onClick = {
-                                showConfirm(overlay, "恢复示例数据", "当前本机数据将被演示数据覆盖，此操作不可撤销。", "覆盖", true) {
-                                    state.repo.resetToSeed()
-                                    state.showToast("已恢复示例数据")
-                                }
-                            },
-                            trailing = null,
                         )
                     }
                 }
             }
+            // 八、数据安全卡
+            item(key = "data-safety-group") {
+                Column {
+                    OrbitSettingsTitle("数据安全")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc(
+                            "加密的全量备份可导出到本机或云端，换机/误删时可完整恢复；" +
+                                "与明文导出不同，备份包只有同一同步密码才能打开。",
+                        )
+                        OrbitSettingsDivider()
+                        OrbitSettingsRow("备份与恢复", onClick = { state.navigate(Screen.Backup) })
+                    }
+                }
+            }
+            // 九、桌面小组件卡
+            item(key = "widget-group") {
+                Column {
+                    OrbitSettingsTitle("桌面小组件")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc(
+                            "在桌面添加「循迹」小组件，不进应用即可勾掉今天截止或逾期的任务；" +
+                                "勾选与完成语义一致（重复任务自动推进下一实例）。",
+                        )
+                        OrbitSettingsActions {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OrbitTonalButton(
+                                    "刷新小组件",
+                                    onClick = {
+                                        val snapshot = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
+                                            tasks = state.repo.activeTasks,
+                                            today = today.epochDay(),
+                                            now = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+                                        )
+                                        cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
+                                        state.showToast("小组件已刷新")
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OrbitTonalButton(
+                                    "添加快捷磁贴",
+                                    onClick = {
+                                        val ok = cn.wait.orbit.cmp.core.platform.WidgetPlatform.requestPinTile()
+                                        state.showToast(if (ok) "已请求添加磁贴" else "请到系统快捷设置里手动添加「今日待办」")
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        OrbitSettingsNote(
+                            "小组件：桌面长按空白处 → 小工具 → 循迹。磁贴：下拉快捷设置面板编辑磁贴中添加「今日待办」（Android 13+ 支持一键添加）。",
+                            faint = true,
+                        )
+                    }
+                }
+            }
+            // 十、关于卡
             item(key = "about-group") {
                 Column {
-                    OrbitSectionLabel("关于", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-                    OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                        OrbitActionRow(OrbitIconName.settings, "关于循迹", subtitle = "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} · Compose Multiplatform", onClick = { state.navigate(Screen.About) }, trailing = null)
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(OrbitIconName.bell, "通知历史", subtitle = "查看提醒与通知记录", onClick = { state.navigate(Screen.NotificationHistory) }, trailing = null)
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(OrbitIconName.sun, "每日摘要", subtitle = if (state.repo.settings.digestEnabled) {
-                            "每天 ${two(state.repo.settings.digestHour)}:${two(state.repo.settings.digestMinute)} · " +
-                                cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay())
-                        } else {
-                            "关闭"
-                        }, onClick = { showDigestEditor(state, overlay) }, trailing = null)
+                    OrbitSettingsTitle("关于")
+                    OrbitSettingsCard {
+                        OrbitSettingsRow(
+                            title = "版本",
+                            value = cn.wait.orbit.cmp.BuildInfo.VERSION,
+                            onClick = { state.navigate(Screen.About) },
+                        )
                     }
                 }
             }
         }
     }
 }
+
+private fun syncEngineSummary(config: cn.wait.orbit.cmp.data.model.SyncConfig): String {
+    if (config.serverUrl.isBlank() && !config.isS3) return "未配置同步引擎"
+    if (config.isS3) return "S3 · ${config.bucket.ifEmpty { "-" }}"
+    val raw = config.serverUrl.substringAfter("://", config.serverUrl)
+    val host = raw.substringBefore('/').ifBlank { raw }
+    return "WebDAV · $host"
+}
+
+private fun formatSyncTime(epochMillis: Long): String {
+    val dt = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
+    return "${dt.month.number}月${dt.day}日 ${two(dt.hour)}:${two(dt.minute)}"
+}
+
+private fun trashRetentionLabel(days: Int): String =
+    if (days <= 0) "永久" else "$days 天"
 
 /** 每日摘要编辑器：任意时分（0–23 / 0–59）+ 正文预览 + 关闭入口（对齐 Flutter 设置卡）。 */
 private fun showDigestEditor(state: OrbitAppState, overlay: OrbitOverlayState) {

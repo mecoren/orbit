@@ -37,6 +37,8 @@ enum class OrbitIconName {
     link,
     listTodo,
     list,
+    lockOpen,
+    lock,
     messageCircle,
     moveRight,
     paperclip,
@@ -229,6 +231,14 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M8 5h13",
         "M8 12h13",
         "M8 19h13",
+    ),
+    OrbitIconName.lockOpen to listOf(
+        "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2z",
+        "M7 11V7a5 5 0 0 1 9.9-1",
+    ),
+    OrbitIconName.lock to listOf(
+        "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2z",
+        "M7 11V7a5 5 0 0 1 10 0v4",
     ),
     OrbitIconName.messageCircle to listOf(
         "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",

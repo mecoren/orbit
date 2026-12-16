@@ -73,8 +73,8 @@ class SettingsOpsUiTest {
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
 
-        scrollTo("关于循迹")
-        onNodeWithText("关于循迹").performClick()
+        scrollTo("版本")
+        onNodeWithText("版本").performClick()
         waitForIdle()
         onNodeWithText("更新日志").performClick()
         waitForIdle()

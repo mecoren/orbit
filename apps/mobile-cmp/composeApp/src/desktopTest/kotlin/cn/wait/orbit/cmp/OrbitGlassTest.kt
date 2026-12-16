@@ -163,9 +163,9 @@ class OrbitGlassTest {
         assertTrue(kotlin.math.abs(rootTitle.left - 16f) < 1.5f, "设置页标题 left 应 16，实际 ${rootTitle.left}")
 
         // 推入页有返回钮（48）：标题起点 = 16 + 48 = 64dp。
-        onNode(hasScrollAction()).performScrollToNode(hasText("外观"))
+        onNode(hasScrollAction()).performScrollToNode(hasText("外观设置"))
         waitForIdle()
-        onNodeWithText("外观").performClick()
+        onNodeWithText("外观设置").performClick()
         waitForIdle()
         val pushedTitle = onNodeWithText("外观").fetchSemanticsNode().boundsInRoot
         assertTrue(kotlin.math.abs(pushedTitle.left - 64f) < 1.5f, "外观页标题 left 应 64，实际 ${pushedTitle.left}")

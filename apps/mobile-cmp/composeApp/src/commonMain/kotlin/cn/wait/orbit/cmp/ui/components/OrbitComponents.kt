@@ -770,3 +770,152 @@ fun OrbitStatTile(label: String, value: String, modifier: Modifier = Modifier) {
         Text(value, color = colors.titleText, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
     }
 }
+
+
+// ══ 设置页版式原语（对齐 Flutter `orbit_settings_group.dart`）══
+// 分组标题 = 卡外 14sp 加粗中性灰（28×8 内边距）；卡体水平 12 外距零内边距；
+// 行件 16×14 内边距；行间分隔线左缩进 56 对齐行标题。
+
+@Composable
+fun OrbitSettingsTitle(text: String, modifier: Modifier = Modifier) {
+    val colors = OrbitTheme.colors
+    Text(
+        text,
+        color = colors.secondaryText,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier.padding(start = 28.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+fun OrbitSettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        OrbitCardBox(padding = PaddingValues(0.dp)) {
+            Column(content = content)
+        }
+    }
+}
+
+@Composable
+fun OrbitSettingsDivider() {
+    OrbitDivider(Modifier.padding(start = 56.dp))
+}
+
+@Composable
+fun OrbitSettingsDesc(text: String, faint: Boolean = false) {
+    val colors = OrbitTheme.colors
+    Text(
+        text,
+        color = colors.secondaryText.copy(alpha = if (faint) 0.7f else 1f),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+fun OrbitSettingsNote(text: String, faint: Boolean = false) {
+    val colors = OrbitTheme.colors
+    Text(
+        text,
+        color = colors.secondaryText.copy(alpha = if (faint) 0.7f else 1f),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp),
+    )
+}
+
+@Composable
+fun OrbitSettingsActions(content: @Composable () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)) {
+        content()
+    }
+}
+
+@Composable
+fun OrbitSettingsRow(
+    title: String,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    summary: String? = null,
+    value: String? = null,
+    titleColor: Color? = null,
+    enabled: Boolean = true,
+    icon: OrbitIconName? = null,
+    iconTint: Color? = null,
+    showChevron: Boolean = onClick != null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val colors = OrbitTheme.colors
+    val clickableModifier = if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(clickableModifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            OrbitIcon(icon, iconTint ?: colors.secondaryText, size = 22.dp)
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                color = titleColor ?: if (enabled) colors.titleText else colors.deactivatedText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            if (summary != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(summary, color = colors.secondaryText, fontSize = 12.sp)
+            }
+        }
+        if (value != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(value, color = colors.secondaryText, fontSize = 14.sp, maxLines = 1)
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+        if (showChevron) {
+            Spacer(Modifier.width(4.dp))
+            OrbitIcon(OrbitIconName.chevronRight, colors.iconText, size = 20.dp)
+        }
+    }
+}
+
+@Composable
+fun OrbitSettingsSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    summary: String? = null,
+    enabled: Boolean = true,
+) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                color = if (enabled) colors.titleText else colors.deactivatedText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            if (summary != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(summary, color = colors.secondaryText, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        OrbitSwitch(
+            checked = checked,
+            onCheckedChange = if (enabled) onCheckedChange else { _ -> },
+        )
+    }
+}
