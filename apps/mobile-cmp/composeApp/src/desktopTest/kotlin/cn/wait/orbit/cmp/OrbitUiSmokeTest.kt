@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -218,9 +219,13 @@ class OrbitUiSmokeTest {
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
 
-        // 筛选器空态 + 分诊入口
-        onNode(hasScrollAction()).performScrollToNode(hasText("收件箱分诊"))
-        onNodeWithText("收件箱分诊").performClick()
+        // 筛选器空态 + 分诊入口（侧栏未分组独立卡 → 列表 ⋮ 菜单「分诊未分组」）
+        onNode(hasScrollAction()).performScrollToNode(hasText("未分组"))
+        onNodeWithText("未分组").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("分诊未分组").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("收件箱分诊").assertExists()
         capture("10-triage")
@@ -228,6 +233,9 @@ class OrbitUiSmokeTest {
         waitForIdle()
         capture("11-triage-after-toast")
         onRoot().performTouchInput { click(Offset(28f, 28f)) }
+        waitForIdle()
+        // 分诊从列表菜单进入：退回列表页后再返回侧栏
+        onNodeWithContentDescription("返回").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("筛选器"))
         onNodeWithText("筛选器").performClick()

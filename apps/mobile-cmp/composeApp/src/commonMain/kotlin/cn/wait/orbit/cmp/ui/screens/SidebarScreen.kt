@@ -1,7 +1,10 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,17 +31,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import androidx.compose.ui.zIndex
+import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
-import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.number
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
@@ -53,26 +64,28 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
-import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
 import cn.wait.orbit.cmp.ui.components.OrbitCardSegment
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
-import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
-import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import kotlin.math.abs
+import kotlin.math.round
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
- * 清单首页：9 个快捷视图 + 功能入口 + 项目树 + 已归档入口。
+ * 清单首页：9 个快捷视图 + 4 个功能入口 + 项目树 + 已归档 + 未分组。
  *
- * 项目树口径对齐 Flutter：父在前、子紧随；有子项目的行渲染折叠箭头（会话内
- * 记忆，不落盘）。改层级有两个等价入口——行上横向拖动（右 = 移入上一可见项，
- * 左 = 移出上一层）与行尾 ⋮ 菜单的显式项；父级候选会排除自身与全部后代。
+ * 版式对齐 Flutter `sidebar_screen.dart`：快捷/功能/项目/已归档/未分组各自成卡
+ * （12 外缘 + 分段描边）；项目行 = 缩进 + 折叠箭头 + 彩色 Folder 图标 + 16/500
+ * 标题 + 待回顾琥珀点 + 计数徽标 + 拖拽把手，行上横向拖动改层级、把手垂直
+ * 拖动重排；新建项目为项目卡末段。未分组为独立单段卡；收件箱分诊入口在任务
+ * 列表 ⋮ 菜单（对齐 Flutter）。
  */
 @Composable
 fun SidebarScreen(state: OrbitAppState) {
@@ -92,8 +105,13 @@ fun SidebarScreen(state: OrbitAppState) {
     val counts = remember(activeTasks, today) {
         TaskQuery.countAll(quickViews, activeTasks, today.epochDay())
     }
-    val triageCount = remember(activeTasks) { activeTasks.count { it.projectId == null && !it.done } }
-    val reviewCount = remember(state.repo.tasksRevision, state.repo.projectsRevision) { state.repo.projectsDueForReview().size }
+    val ungroupedCount = remember(activeTasks) {
+        activeTasks.count { !it.done && it.projectId == null && !it.inTrash }
+    }
+    val reviewIds = remember(state.repo.tasksRevision, state.repo.projectsRevision) {
+        state.repo.projectsDueForReview().map { it.id }.toSet()
+    }
+    val trashCount = state.repo.trashTasks.size
 
     fun applyIndent(project: Project, moveRight: Boolean) {
         val plan = planProjectIndent(visibleProjects, project.id, moveRight) ?: run {
@@ -103,6 +121,17 @@ fun SidebarScreen(state: OrbitAppState) {
         if (plan.newParentId == project.parentId) return
         state.repo.moveProjectToParent(project.id, plan.newParentId)
         state.showToast(if (plan.nested) "已移入上一项" else "已移出上一层")
+    }
+
+    fun moveProjectBy(projectId: Long, delta: Int) {
+        val order = visibleProjects.map { it.project.id }.toMutableList()
+        val from = order.indexOf(projectId)
+        if (from < 0 || delta == 0) return
+        val to = (from + delta).coerceIn(0, order.lastIndex)
+        if (to == from) return
+        order.removeAt(from)
+        order.add(to, projectId)
+        state.repo.reorderProjects(order)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -160,95 +189,69 @@ fun SidebarScreen(state: OrbitAppState) {
                 }
             }
             item(key = "features") {
-                val featureCount = 6
+                // 对齐 Flutter 功能入口卡四行：搜索 / 筛选器 / 回顾 / 回收站
+                // （未分组在下方独立单段卡，分诊在任务列表 ⋮ 菜单）。
+                val featureCount = 4
                 Column {
-                    SidebarFeatureRow(
-                        icon = OrbitIconName.inbox,
-                        title = "未分组",
-                        badge = triageCount,
-                        edge = OrbitCardEdge.of(0, featureCount),
-                        onClick = {
-                            state.openTaskList(
-                                TaskListSpec(title = "未分组", ungrouped = true),
-                            )
-                        },
-                    )
                     SidebarFeatureRow(
                         icon = OrbitIconName.search,
                         title = "搜索",
                         badge = 0,
-                        edge = OrbitCardEdge.of(1, featureCount),
+                        edge = OrbitCardEdge.of(0, featureCount),
                         onClick = { state.selectModule(NavModule.SEARCH) },
                     )
                     SidebarFeatureRow(
                         icon = OrbitIconName.filter,
                         title = "筛选器",
                         badge = 0,
-                        edge = OrbitCardEdge.of(2, featureCount),
+                        edge = OrbitCardEdge.of(1, featureCount),
                         onClick = { state.navigate(Screen.SavedFilters) },
-                    )
-                    SidebarFeatureRow(
-                        icon = OrbitIconName.listTodo,
-                        title = "收件箱分诊",
-                        badge = 0,
-                        edge = OrbitCardEdge.of(3, featureCount),
-                        onClick = { state.navigate(Screen.Triage) },
                     )
                     SidebarFeatureRow(
                         icon = OrbitIconName.calendarCheck,
                         title = "回顾",
-                        badge = reviewCount,
-                        edge = OrbitCardEdge.of(4, featureCount),
+                        badge = reviewIds.size,
+                        edge = OrbitCardEdge.of(2, featureCount),
                         onClick = { state.navigate(Screen.ReviewCenter()) },
                     )
                     SidebarFeatureRow(
                         icon = OrbitIconName.trash2,
                         title = "回收站",
-                        badge = state.repo.trashTasks.size,
-                        edge = OrbitCardEdge.of(5, featureCount),
+                        badge = trashCount,
+                        edge = OrbitCardEdge.of(3, featureCount),
                         onClick = { state.selectModule(NavModule.TRASH) },
                     )
                 }
             }
             item(key = "project-label") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OrbitSectionLabel("项目", modifier = Modifier.weight(1f))
-                    Text(
-                        "新建",
-                        color = OrbitTheme.colors.accent,
-                        fontSize = 12.sp,
-                        modifier = Modifier.clickable { state.navigate(Screen.ProjectEdit(null)) },
-                    )
-                }
+                OrbitSectionLabel("项目", modifier = Modifier.padding(start = 4.dp))
             }
             item(key = "projects") {
-                OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                    if (projects.isEmpty()) {
-                        Text(
-                            "还没有项目，点击「新建」创建第一个。",
-                            color = OrbitTheme.colors.secondaryText,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    }
+                // 项目行 + 末尾「新建项目」共拼一张卡（对齐 Flutter projectCardCount）。
+                val projectCardCount = projects.size + 1
+                Column(modifier = Modifier.fillMaxWidth()) {
                     projects.forEachIndexed { index, node ->
                         val project = node.project
                         ProjectRow(
                             state = state,
                             project = project,
-                            indent = node.depth * 20,
+                            indent = node.depth * 14,
                             collapsed = project.id in collapsed,
                             hasChildren = node.hasChildren,
+                            count = state.repo.openCount(project.id),
+                            reviewDue = project.id in reviewIds,
+                            edge = OrbitCardEdge.of(index, projectCardCount),
                             onToggleCollapse = {
                                 collapsed = if (project.id in collapsed) collapsed - project.id else collapsed + project.id
                             },
                             onIndent = { moveRight -> applyIndent(project, moveRight) },
+                            onMoveBy = { delta -> moveProjectBy(project.id, delta) },
                             onClick = {
                                 state.openTaskList(
                                     TaskListSpec(title = project.title, projectId = project.id),
                                 )
                             },
-                            onMenu = {
+                            onLongPress = {
                                 showProjectActions(
                                     state,
                                     overlay,
@@ -259,48 +262,49 @@ fun SidebarScreen(state: OrbitAppState) {
                                 )
                             },
                         )
-                        if (index != projects.lastIndex) OrbitDivider(modifier = Modifier.padding(start = 48.dp))
                     }
-                    if (projects.isNotEmpty()) OrbitDivider(modifier = Modifier.padding(start = 48.dp))
-                    OrbitActionRow(
-                        icon = OrbitIconName.plus,
-                        title = "新建项目",
-                        onClick = { state.navigate(Screen.ProjectEdit(null)) },
-                        trailing = null,
-                    )
+                    OrbitCardSegment(edge = OrbitCardEdge.of(projects.size, projectCardCount)) {
+                        NewProjectRow(onClick = { state.navigate(Screen.ProjectEdit(null)) })
+                    }
                 }
             }
             if (archived.isNotEmpty()) {
+                item(key = "archived-label") {
+                    OrbitSectionLabel("已归档", modifier = Modifier.padding(start = 4.dp))
+                }
                 item(key = "archived") {
-                    OrbitCardBox(
-                        padding = PaddingValues(vertical = 4.dp),
-                    ) {
-                        OrbitActionRow(
-                            icon = OrbitIconName.archive,
-                            title = "已归档",
-                            onClick = {
-                                overlay.show {
-                                    OrbitSheet(title = "已归档项目", onDismiss = overlay::dismiss) {
-                                        archived.forEach { project ->
-                                            OrbitActionRow(
-                                                icon = OrbitIconName.folder,
-                                                title = project.title,
-                                                onClick = {
-                                                    state.repo.restoreProject(project.id)
-                                                    overlay.dismiss()
-                                                    state.showToast("已恢复项目")
-                                                },
-                                                trailing = "恢复",
-                                                iconTint = hexColor(project.hexColor),
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            trailing = "${archived.size}",
-                        )
+                    Column {
+                        archived.forEachIndexed { index, project ->
+                            OrbitCardSegment(edge = OrbitCardEdge.of(index, archived.size)) {
+                                ArchivedProjectRow(
+                                    project = project,
+                                    onClick = {
+                                        state.openTaskList(
+                                            TaskListSpec(title = project.title, projectId = project.id),
+                                        )
+                                    },
+                                    onRestore = {
+                                        state.repo.restoreProject(project.id)
+                                        state.showToast("已恢复项目")
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
+            }
+            item(key = "ungrouped") {
+                SidebarFeatureRow(
+                    icon = OrbitIconName.inbox,
+                    title = "未分组",
+                    badge = ungroupedCount,
+                    edge = OrbitCardEdge.SINGLE,
+                    onClick = {
+                        state.openTaskList(
+                            TaskListSpec(title = "未分组", ungrouped = true),
+                        )
+                    },
+                )
             }
         }
     }
@@ -404,77 +408,202 @@ private fun SidebarCountBadge(count: Int) {
 }
 
 @Composable
+private fun NewProjectRow(onClick: () -> Unit) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitIcon(OrbitIconName.plus, colors.secondaryText, size = 22.dp)
+        Spacer(Modifier.width(16.dp))
+        Text("新建项目", color = colors.secondaryText, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun ArchivedProjectRow(
+    project: Project,
+    onClick: () -> Unit,
+    onRestore: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    val tint = if (project.hexColor.isBlank()) OrbitTodoAccent else hexColor(project.hexColor)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitIcon(OrbitIconName.folder, tint, size = 22.dp)
+        Spacer(Modifier.width(16.dp))
+        Text(
+            project.title,
+            color = colors.secondaryText,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "恢复",
+            color = colors.accent,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onRestore)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ProjectRow(
     state: OrbitAppState,
     project: Project,
     indent: Int,
     collapsed: Boolean,
     hasChildren: Boolean,
+    count: Int,
+    reviewDue: Boolean,
+    edge: OrbitCardEdge,
     onToggleCollapse: () -> Unit,
     onIndent: (Boolean) -> Unit,
+    onMoveBy: (Int) -> Unit,
     onClick: () -> Unit,
-    onMenu: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
-    val reparentPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val reparentPx = with(density) { 48.dp.toPx() }
+    val rowPx = with(density) { 72.dp.toPx() }
+    val folderTint = if (project.hexColor.isBlank()) OrbitTodoAccent else hexColor(project.hexColor)
     var dragDx by remember(project.id) { mutableStateOf(0f) }
-    Row(
+    var dragDy by remember(project.id) { mutableStateOf(0f) }
+    var dragging by remember(project.id) { mutableStateOf(false) }
+
+    OrbitCardSegment(
+        edge = edge,
         modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(project.id) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragDx = 0f },
-                    onDragCancel = { dragDx = 0f },
-                    onHorizontalDrag = { change, amount ->
-                        change.consume()
-                        dragDx += amount
-                    },
-                    onDragEnd = {
-                        if (kotlin.math.abs(dragDx) >= reparentPx) onIndent(dragDx > 0)
-                        dragDx = 0f
-                    },
-                )
-            }
-            .clickable(onClick = onClick)
-            .padding(start = 8.dp + indent.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = dragDy
+                shadowElevation = if (dragging) with(density) { 6.dp.toPx() } else 0f
+            },
     ) {
-        // 折叠箭头：仅父节点渲染；叶子留等宽占位保持图标列对齐。
-        Box(
+        Row(
             modifier = Modifier
-                .size(20.dp)
-                .then(if (hasChildren) Modifier.clickable(onClick = onToggleCollapse) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (hasChildren) {
-                OrbitIcon(
-                    if (collapsed) OrbitIconName.chevronRight else OrbitIconName.chevronDown,
-                    colors.secondaryText,
-                    size = 14.dp,
+                .fillMaxWidth()
+                // 横向拖动改层级（右移内嵌上一可见行、左移提升一级），纵向滚动归 LazyColumn。
+                .pointerInput(project.id) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragDx = 0f },
+                        onDragCancel = { dragDx = 0f },
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            dragDx += amount
+                        },
+                        onDragEnd = {
+                            if (abs(dragDx) >= reparentPx) onIndent(dragDx > 0)
+                            dragDx = 0f
+                        },
+                    )
+                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    },
                 )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (indent > 0) Spacer(Modifier.width(indent.dp))
+            // 折叠箭头（有子项目才有；点击只切折叠态，不触发行导航）
+            if (hasChildren) {
+                Box(
+                    modifier = Modifier
+                        .width(30.dp)
+                        .height(48.dp)
+                        .clickable(onClick = onToggleCollapse),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OrbitIcon(
+                        if (collapsed) OrbitIconName.chevronRight else OrbitIconName.chevronDown,
+                        colors.secondaryText,
+                        size = 22.dp,
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(30.dp))
+            }
+            // 项目固定图标（folder）按项目自选色染色，无色回退 todoAccent
+            OrbitIcon(OrbitIconName.folder, folderTint, size = 22.dp)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                project.title,
+                color = colors.titleText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (reviewDue) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(OrbitMyDayAmber)
+                        .semantics { contentDescription = "待回顾" },
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            if (count > 0) {
+                SidebarCountBadge(count)
+                Spacer(Modifier.width(8.dp))
+            }
+            // 拖拽把手（仅把手可拖，行体点击/横向改层级不冲突）
+            Box(
+                modifier = Modifier
+                    .width(30.dp)
+                    .height(48.dp)
+                    .pointerInput(project.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                dragging = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                dragDy = 0f
+                            },
+                            onDragEnd = {
+                                val steps = if (rowPx > 0f) round(dragDy / rowPx).toInt() else 0
+                                dragging = false
+                                dragDy = 0f
+                                if (steps != 0) onMoveBy(steps)
+                            },
+                        ) { change, amount ->
+                            change.consume()
+                            dragDy += amount.y
+                        }
+                    }
+                    .semantics { contentDescription = "拖动排序" },
+                contentAlignment = Alignment.Center,
+            ) {
+                OrbitIcon(OrbitIconName.gripVertical, colors.secondaryText, size = 22.dp)
             }
         }
-        Spacer(Modifier.width(4.dp))
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(hexColor(project.hexColor)),
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            project.title,
-            color = colors.bodyText,
-            fontSize = 14.sp,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val count = state.repo.openCount(project.id)
-        if (count > 0) {
-            Text(count.toString(), color = colors.secondaryText, fontSize = 12.sp)
-        }
-        OrbitIconButton(OrbitIconName.ellipsis, "项目操作", onClick = onMenu, size = 16.dp)
     }
 }
 

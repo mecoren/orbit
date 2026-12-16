@@ -61,6 +61,7 @@ import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
@@ -686,6 +687,17 @@ private fun showListMenu(
                 title = "周回顾",
                 onClick = {
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(state, overlay) }
+                },
+                trailing = null,
+            )
+            // 收件箱分诊（对齐 Flutter 列表 ⋮ 菜单「分诊未分组」）：入口从侧栏
+            // 功能卡迁到此处，侧栏功能卡保持 Flutter 的四行结构。
+            OrbitActionRow(
+                icon = OrbitIconName.inbox,
+                title = "分诊未分组",
+                onClick = {
+                    overlay.dismiss()
+                    state.navigate(Screen.Triage)
                 },
                 trailing = null,
             )
