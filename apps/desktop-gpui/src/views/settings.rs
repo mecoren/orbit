@@ -37,8 +37,10 @@ use crate::service;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::settings::{
-    LABEL_WIDTH, ROW_HEIGHT, SECTION_TITLE_SIZE, card_footer, card_header, card_header_with_badge,
-    empty_row, info_row, label_cell, message_line, row_frame, section_subtitle, warning_line,
+    LABEL_WIDTH, LOCATED_DURATION_SECS, LocatedScope, ROW_HEIGHT, SECTION_TITLE_SIZE,
+    SETTINGS_SECTIONS, card_footer, card_header, card_header_with_badge, empty_row, info_row,
+    label_cell, located_tint, message_line, row_frame, search_settings, section_subtitle,
+    setting_meta, warning_line,
 };
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -344,8 +346,13 @@ pub struct SettingsPage {
     confirm_delete_theme: Option<String>,
     /// 当前选中的分区。
     section: SettingsSection,
-    /// 分区搜索框（只过滤左侧导航，不改变当前内容）。
+    /// 分区搜索框（Argus `section_search`：输入即跨分区检索设置项）。
     section_search: Entity<InputState>,
+    /// 深链定位中的设置项标题与起始时刻（1.8s 缓出高亮；Argus `located_tint`）。
+    located: Option<(String, std::time::Instant)>,
+    /// 截图/验收钩子（`ORBIT_START_SETTINGS_SEARCH` / `ORBIT_START_SETTINGS_LOCATE`）
+    /// 只在首帧消费一次；生产运行无环境变量即 no-op。
+    startup_hooks_pending: bool,
     /// 主内容区滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
     scroll: ScrollHandle,
     /// 云端孤儿附件清单滚动句柄。
@@ -662,6 +669,30 @@ impl SettingsPage {
             window,
             |_this, _, _event: &InputEvent, _window, cx| cx.notify(),
         );
+        // Esc：搜索非空时清空结果页（Argus `clear_section_search` 同口径）；
+        // Input 自身会消费 Esc，必须用 App 级拦截器才能先于焦点链拿到。
+        let search_interceptor = {
+            let entity = cx.weak_entity();
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                let handled = entity
+                    .update(cx, |this, cx| {
+                        if this.section_search.read(cx).value().trim().is_empty() {
+                            return false;
+                        }
+                        this.section_search
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if handled {
+                    cx.stop_propagation();
+                }
+            })
+        };
         let confirm_password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("再次输入新主密码")
@@ -796,6 +827,8 @@ impl SettingsPage {
             changelog_open: None,
             section_message: None,
             section_search,
+            located: None,
+            startup_hooks_pending: true,
             scroll: ScrollHandle::new(),
             cloud_unused_scroll: ScrollHandle::new(),
             backup_samples_scroll: ScrollHandle::new(),
@@ -868,7 +901,7 @@ impl SettingsPage {
             conflict_expanded: None,
             confirm_clear_conflicts: false,
             conflicts_pending_only: true,
-            subscriptions: vec![section_search_sub],
+            subscriptions: vec![section_search_sub, search_interceptor],
         };
         // 验收钩子（只读环境变量，与 ORBIT_START_* 同族）：
         // 让截图批采能展开同步账本/自定义主题编辑器。
@@ -994,11 +1027,203 @@ impl SettingsPage {
         self.section
     }
 
+    /// 清空设置搜索框（结果页「清空」按钮与 Esc 共用）。
+    fn clear_section_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.section_search
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// 深链定位设置项（Argus `locate_setting` 同口径）：切到分区、清空搜索，
+    /// 并让目标行在 1.8 秒内从强调色缓出回卡片色。
+    fn locate_setting(
+        &mut self,
+        section_index: u8,
+        title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(section) = SettingsSection::ALL.get(section_index as usize).copied() else {
+            return;
+        };
+        self.select_section(section, cx);
+        self.section_search
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.scroll
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)));
+        self.located = Some((title.to_string(), std::time::Instant::now()));
+        // 即使原本就在目标分区（select_section 不触发重绘），也要开帧动画。
+        cx.notify();
+    }
+
+    /// 设置搜索结果页（Argus `section_search` 同口径）：按分区分组列出命中项，
+    /// 点一行切到该分区并定位高亮目标行；空结果给清空入口。
+    fn search_results(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.section_search.read(cx).value().trim().to_string();
+        let hits = search_settings(&query);
+        let mut out = div().flex().flex_col().w_full().gap(px(SPACE_XL)).child(
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .gap(px(SPACE_MD))
+                .child(widgets::icon(icons::SEARCH, ICON_LG, p.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(SECTION_TITLE_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(format!("搜索设置「{query}」")),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(p.muted)
+                        .child(format!("{} 项匹配", hits.len())),
+                )
+                .child(
+                    widgets::button(p, "settings-search-clear", "清空", ButtonKind::Secondary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.clear_section_search(window, cx)
+                        })),
+                ),
+        );
+        if hits.is_empty() {
+            return out
+                .child(
+                    widgets::card(p).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .w_full()
+                            .py(px(SPACE_XXXL))
+                            .gap(px(SPACE_MD))
+                            .child(widgets::icon(icons::SEARCH, SPACE_XXXL, p.faint))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child(format!("没有找到与「{query}」匹配的设置")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child("换个关键词，或清空搜索回到当前分区"),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "settings-search-empty-clear",
+                                    "清空搜索",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, window, cx| {
+                                        this.clear_section_search(window, cx)
+                                    },
+                                )),
+                            ),
+                    ),
+                )
+                .into_any_element();
+        }
+        for section_index in 0..SETTINGS_SECTIONS.len() as u8 {
+            let titles: Vec<&'static str> = hits
+                .iter()
+                .filter(|(section, _)| *section == section_index)
+                .map(|(_, title)| *title)
+                .collect();
+            if titles.is_empty() {
+                continue;
+            }
+            let count = titles.len();
+            let mut body = div().flex().flex_col().w_full();
+            for (index, title) in titles.into_iter().enumerate() {
+                let (icon, description) = setting_meta(title);
+                let last = index + 1 == count;
+                let hit = row_frame(p, last)
+                    .id(SharedString::from(format!(
+                        "settings-hit-{section_index}-{title}"
+                    )))
+                    .role(Role::Button)
+                    .aria_label(title)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.locate_setting(section_index, title, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .w(px(ICON_XL))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(widgets::icon(icon, ICON_XL, p.ink)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child(title),
+                            )
+                            .when_some(description, |column, description| {
+                                column.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(crate::theme::font(FONT_XS))
+                                        .text_color(p.muted)
+                                        .child(description),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(SETTINGS_SECTIONS[section_index as usize]),
+                    );
+                body = body.child(hit);
+            }
+            out = out.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(SPACE_XS))
+                    .child(
+                        div()
+                            .px(px(SPACE_XS))
+                            .text_size(crate::theme::font(FONT_SM))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted)
+                            .child(SETTINGS_SECTIONS[section_index as usize]),
+                    )
+                    .child(widgets::card(p).child(body)),
+            );
+        }
+        out.into_any_element()
+    }
+
     /// 切分区。
     fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         if self.section != section {
             self.section = section;
             self.section_message = None;
+            self.located = None;
             if matches!(section, SettingsSection::Sync | SettingsSection::Backup) {
                 self.refresh_sync(cx);
                 if section == SettingsSection::Backup {
@@ -10530,6 +10755,25 @@ impl EventEmitter<SettingsEvent> for SettingsPage {}
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.startup_hooks_pending {
+            self.startup_hooks_pending = false;
+            if let Ok(query) = std::env::var("ORBIT_START_SETTINGS_SEARCH")
+                && !query.is_empty()
+            {
+                self.section_search
+                    .update(cx, |state, cx| state.set_value(&query, window, cx));
+            }
+            if let Ok(target) = std::env::var("ORBIT_START_SETTINGS_LOCATE")
+                && let Some((section_index, title)) = target.split_once(':')
+                && let Some(section) = section_index
+                    .parse::<u8>()
+                    .ok()
+                    .and_then(|index| SettingsSection::ALL.get(index as usize).copied())
+            {
+                self.section = section;
+                self.located = Some((title.to_string(), std::time::Instant::now()));
+            }
+        }
         // 异步回调里拿不到 Window：恢复浮层打开后的首帧在这里补焦点。
         if self.recovery_focus_pending && self.recovery_open {
             self.recovery_focus_pending = false;
@@ -10554,7 +10798,29 @@ impl Render for SettingsPage {
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
         let palette = Palette::current(cx);
-        let section_content = self.render_section(&palette, window, cx);
+        // 定位高亮 1.8s 缓出：render 期续帧，过期即清空目标（Argus tick_settings）。
+        if let Some((_, at)) = &self.located {
+            if at.elapsed().as_secs_f32() >= LOCATED_DURATION_SECS {
+                self.located = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
+        let query = self.section_search.read(cx).value().trim().to_string();
+        let located_target = self.located.as_ref().and_then(|(title, at)| {
+            let tint = located_tint(at.elapsed().as_secs_f32());
+            (tint > 0.001).then(|| (title.clone(), tint))
+        });
+        let _located_scope = LocatedScope::enter(
+            located_target
+                .as_ref()
+                .map(|(title, tint)| (title.as_str(), *tint)),
+        );
+        let section_content = if query.is_empty() {
+            self.render_section(&palette, window, cx)
+        } else {
+            self.search_results(&palette, cx)
+        };
         let error_banner = self
             .error
             .as_ref()
@@ -10598,34 +10864,26 @@ impl Render for SettingsPage {
                             .is_focused(window),
                     )),
             )
-            .children(
-                SettingsSection::ALL
-                    .iter()
-                    .filter(|section| {
-                        let query = self.section_search.read(cx).value().trim().to_lowercase();
-                        query.is_empty() || section.label().to_lowercase().contains(&query)
-                    })
-                    .map(|section| {
-                        let section = *section;
-                        let active = section == current;
-                        // 同步冲突未处理数徽标（进设置即预载，不必先点开分区）。
-                        let badge = (section == SettingsSection::SyncConflicts).then(|| {
-                            self.conflicts
-                                .iter()
-                                .filter(|conflict| conflict.resolution == "unresolved")
-                                .count()
-                        });
-                        nav_item(
-                            &palette,
-                            section,
-                            active,
-                            badge,
-                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.select_section(section, cx)
-                            }),
-                        )
+            .children(SettingsSection::ALL.iter().map(|section| {
+                let section = *section;
+                let active = section == current;
+                // 同步冲突未处理数徽标（进设置即预载，不必先点开分区）。
+                let badge = (section == SettingsSection::SyncConflicts).then(|| {
+                    self.conflicts
+                        .iter()
+                        .filter(|conflict| conflict.resolution == "unresolved")
+                        .count()
+                });
+                nav_item(
+                    &palette,
+                    section,
+                    active,
+                    badge,
+                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.select_section(section, cx)
                     }),
-            )
+                )
+            }))
             .child(div().flex_1())
             .child(
                 div()

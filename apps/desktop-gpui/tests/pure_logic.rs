@@ -2903,3 +2903,100 @@ fn scrollbar_thumb_mirrors_in_right_to_left_horizontal_track() {
     assert_eq!(vertical.left(), track.left());
     assert_eq!(vertical.top(), track.top() + gpui::px(10.));
 }
+
+/// Argus `section_search` 同口径：设置目录与折叠/多 token/紧凑匹配纯函数。
+#[test]
+fn settings_search_catalog_is_well_formed() {
+    use orbit_gpui::ui::settings::{SETTINGS_CATALOG, SETTINGS_SECTIONS};
+
+    assert_eq!(SETTINGS_SECTIONS.len(), 13);
+    assert!(
+        SETTINGS_CATALOG.len() >= 100,
+        "设置搜索目录覆盖不足：{}",
+        SETTINGS_CATALOG.len()
+    );
+    for (section, title) in SETTINGS_CATALOG {
+        assert!(
+            (*section as usize) < SETTINGS_SECTIONS.len(),
+            "分区越界：{section} {title}"
+        );
+        assert!(!title.trim().is_empty());
+    }
+    let mut seen = SETTINGS_CATALOG.to_vec();
+    seen.sort_unstable();
+    let before = seen.len();
+    seen.dedup();
+    assert_eq!(before, seen.len(), "设置目录存在重复 (分区, 标题)");
+}
+
+#[test]
+fn settings_search_matches_title_description_and_compact_queries() {
+    use orbit_gpui::ui::settings::{card_matches, parse_query, search_settings};
+
+    let terms =
+        |items: &[&str]| -> Vec<String> { items.iter().map(|item| (*item).to_owned()).collect() };
+    assert!(parse_query("").is_empty());
+    assert!(parse_query("   \t\n  ").is_empty());
+    assert!(search_settings("   ").is_empty());
+    assert!(card_matches(
+        &parse_query("   "),
+        "同步",
+        &terms(&["服务器"])
+    ));
+
+    // 标题与说明都参与命中，且大小写不敏感。
+    let card = terms(&["服务器", "服务器地址（含协议与端口）"]);
+    assert!(card_matches(&parse_query("服务器"), "同步", &card));
+    assert!(card_matches(
+        &parse_query("tls"),
+        "同步",
+        &terms(&["跳过 TLS 校验"])
+    ));
+    assert!(!card_matches(&parse_query("备份"), "同步", &card));
+
+    // 多个 token 可分别落在分区名与条目上。
+    let hits = search_settings("密码 同步");
+    assert!(hits.contains(&(5, "同步密码")));
+    assert!(hits.contains(&(5, "修改同步密码")));
+    assert!(!hits.contains(&(5, "服务器")));
+
+    // 分区名本身可命中该分区全部条目。
+    let hits = search_settings("备份");
+    assert!(hits.contains(&(6, "自动备份")));
+    assert!(hits.contains(&(6, "备份文件")));
+    // 具体条目精确命中（服务器地址来自说明）。
+    let hits = search_settings("服务器地址");
+    assert_eq!(hits, vec![(5, "服务器")]);
+
+    // 省略空格的混合输入（中英混排）也匹配带空格文案。
+    assert!(card_matches(
+        &parse_query("Mica支持"),
+        "诊断",
+        &terms(&["Mica 支持", "当前窗口材质能力"])
+    ));
+}
+
+#[test]
+fn settings_search_folds_turkish_dotted_i() {
+    use orbit_gpui::ui::settings::{card_matches, parse_query};
+
+    let terms =
+        |items: &[&str]| -> Vec<String> { items.iter().map(|item| (*item).to_owned()).collect() };
+    let card = terms(&["Ayrıcalıklı hizmet", "İşlem önceliklerini değiştirir."]);
+    assert!(card_matches(&parse_query("izin"), "İzinler", &card));
+    assert!(card_matches(&parse_query("işlem"), "İzinler", &card));
+    assert!(card_matches(&parse_query("AYRICALIKLI"), "İzinler", &card));
+}
+
+#[test]
+fn settings_located_tint_fades_out_over_1_8_seconds() {
+    use orbit_gpui::ui::settings::{LOCATED_DURATION_SECS, located_tint};
+
+    assert_eq!(LOCATED_DURATION_SECS, 1.8);
+    assert_eq!(located_tint(0.), 1.);
+    assert_eq!(located_tint(-1.), 1.);
+    assert!((located_tint(0.9) - 0.125).abs() < 1e-6, "中点 = 0.5^3");
+    assert!(located_tint(0.3) > located_tint(0.9));
+    assert_eq!(located_tint(1.8), 0.);
+    assert_eq!(located_tint(2.5), 0.);
+}
