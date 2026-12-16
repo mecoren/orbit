@@ -869,6 +869,10 @@ pub struct OrbitApp {
     matrix_scrolls: [VirtualListScrollHandle; 4],
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
+    /// 多选区间锚点（最近一次非 Shift 勾选/点击的行；Tauri anchorId 同口径）。
+    selection_anchor: Option<i64>,
+    /// 上次多选裁剪对应的可见任务集合（Rc 身份比较，避免每帧重建 id 集）。
+    selection_pruned_for: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
     /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
     undo_delete: Option<UndoEntry>,
     /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
@@ -1477,6 +1481,8 @@ impl OrbitApp {
             rail_scroll: ScrollHandle::new(),
             matrix_scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             selected_ids: HashSet::new(),
+            selection_anchor: None,
+            selection_pruned_for: std::cell::RefCell::new(None),
             undo_delete: None,
             undo_stack: logic::UndoStack::new(30),
             self_events: std::cell::RefCell::new(HashMap::new()),
@@ -4121,6 +4127,24 @@ impl Render for OrbitApp {
         // 减少动效：Argus 全局闸门。GPUI 用该开关自动跳过 AnimationExt 动画；
         // 自定义 motion::duration 也读同一开关（系统动画关闭/标记文件）。
         cx.set_reduce_motion(theme::reduced_motion());
+        // 多选集合随可见任务收敛：切项目/快捷视图/筛选/搜索后把已离场的 id 摘掉，
+        // 否则批量工具条计数虚高且普通点击会被「有选中」劫持打不开详情（Tauri 同口径）。
+        if !self.selected_ids.is_empty() {
+            let tasks = self.visible_tasks_shared();
+            let unchanged = self
+                .selection_pruned_for
+                .borrow()
+                .as_ref()
+                .is_some_and(|prev| std::rc::Rc::ptr_eq(prev, &tasks));
+            if !unchanged {
+                let live: HashSet<i64> = tasks.iter().map(|task| task.id).collect();
+                self.selected_ids.retain(|id| live.contains(id));
+                *self.selection_pruned_for.borrow_mut() = Some(tasks);
+                if self.selected_ids.is_empty() {
+                    self.selection_anchor = None;
+                }
+            }
+        }
         let probes = probe_env();
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。

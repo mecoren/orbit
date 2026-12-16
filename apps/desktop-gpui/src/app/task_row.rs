@@ -120,6 +120,7 @@ impl OrbitApp {
                     this.toggle_selected(id, cx);
                 } else {
                     this.selected_ids.clear();
+                    this.selection_anchor = Some(id);
                     this.select_task(id, window, cx);
                 }
             }))

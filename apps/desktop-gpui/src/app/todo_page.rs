@@ -49,7 +49,10 @@ impl OrbitApp {
         );
         if details_target > 0. || details_width > 0.5 {
             // R2：开合进度驱动 24px 滑入/淡入；关闭期间保留绘制直到宽度归零。
-            let progress = if self.details_width > 0. {
+            // 分母取当前生效目标（视口钳制后的值），否则窄窗下拖宽过会永久半透明/错位。
+            let progress = if details_target > 0. {
+                (details_width / details_target).clamp(0., 1.)
+            } else if self.details_width > 0. {
                 (details_width / self.details_width).clamp(0., 1.)
             } else {
                 0.

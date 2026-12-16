@@ -24,23 +24,31 @@ impl OrbitApp {
             self.toggle_selected(id, cx);
         } else {
             self.selected_ids.clear();
+            self.selection_anchor = Some(id);
             self.select_task(id, window, cx);
         }
         // 表格行多选/光标由 TableView 自持，点击后同步一次（列表视图无额外成本）。
         self.sync_views(cx);
     }
-    /// 多选：Shift+点击从上一次光标到当前行的区间。
+    /// 多选：Shift+点击从最近一次勾选锚点到当前行的区间（替换现有选区，可反复改选）。
     pub(super) fn select_range(&mut self, id: i64, cx: &mut Context<Self>) {
         let nav = self.nav_index();
-        let anchor = self.cursor.unwrap_or(id);
+        // 无有效选区时锚点回落到当前行（等价于只选中这一行）。
+        let anchor = if self.selected_ids.is_empty() {
+            id
+        } else {
+            self.selection_anchor.or(self.cursor).unwrap_or(id)
+        };
         let (Some(a), Some(b)) = (nav.order.get(&anchor).copied(), nav.order.get(&id).copied())
         else {
+            self.selected_ids.clear();
             self.selected_ids.insert(id);
             self.cursor = Some(id);
             cx.notify();
             return;
         };
         let (low, high) = if a <= b { (a, b) } else { (b, a) };
+        self.selected_ids.clear();
         for value in &nav.ids[low..=high] {
             self.selected_ids.insert(*value);
         }

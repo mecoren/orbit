@@ -307,9 +307,13 @@ impl OrbitApp {
         }
         // P13：保存筛选器 → 工具栏筛选 → 项目作用域合成单次过滤，
         // 最坏情况只克隆一份任务表（旧实现每级各克隆一次，50k 下 4 份）。
-        let has_toolbar_filters = self.status_filter != 0
-            || self.priority_filter.is_some()
-            || self.label_filter.is_some();
+        // 工具栏状态/优先级/标签筛选只在快捷视图（含保存筛选器视图）生效；
+        // 项目与未分组视图沿用无工具栏语义（Tauri task-filters 等价不变量）。
+        let toolbar_applies = matches!(self.selection, Selection::QuickView(_));
+        let has_toolbar_filters = toolbar_applies
+            && (self.status_filter != 0
+                || self.priority_filter.is_some()
+                || self.label_filter.is_some());
         let project_scope = match self.selection {
             Selection::Project(root) => Some(self.project_scope_ids(root)),
             _ => None,

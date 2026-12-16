@@ -161,6 +161,8 @@ impl OrbitApp {
         if !self.selected_ids.remove(&id) {
             self.selected_ids.insert(id);
         }
+        // Shift 区间选择的锚点：最近一次非 Shift 勾选/点击的行。
+        self.selection_anchor = Some(id);
         self.cursor = Some(id);
         cx.notify();
     }
