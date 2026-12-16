@@ -424,7 +424,14 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("提醒", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         OrbitIconButton(OrbitIconName.plus, "添加提醒", onClick = {
-                            showReminderPickerAdvanced(overlay, task.dueDate, task.dueTime) { at ->
+                            showReminderPickerAdvanced(
+                                overlay,
+                                task.dueDate,
+                                task.dueTime,
+                                task.startDate,
+                                task.startTime,
+                                task.durationMinutes,
+                            ) { at ->
                                 if (at != null) state.repo.addReminder(taskId, at)
                             }
                         }, size = 16.dp)

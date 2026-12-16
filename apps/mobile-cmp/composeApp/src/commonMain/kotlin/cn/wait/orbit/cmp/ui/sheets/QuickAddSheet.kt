@@ -49,6 +49,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.QuickActionId
 import cn.wait.orbit.cmp.data.QuickParse
+import cn.wait.orbit.cmp.data.ReminderPresets
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.navigation.OrbitAppState
@@ -246,7 +247,14 @@ fun QuickAddSheet(
                 draft.dueDate = day
                 draft.dueTime = time
             }
-            QuickActionId.REMINDER -> showReminderPickerAdvanced(overlay, draft.dueDate, draft.dueTime) { at ->
+            QuickActionId.REMINDER -> showReminderPickerAdvanced(
+                overlay,
+                draft.dueDate,
+                draft.dueTime,
+                draft.startDate,
+                null,
+                draft.durationMinutes,
+            ) { at ->
                 draft.reminderAt = at
             }
             QuickActionId.PRIORITY -> showPriorityPicker(overlay, draft.priority) { level ->
@@ -495,27 +503,27 @@ private fun showDraftLabelPicker(
     }
 }
 
-/** 提醒选择：相对档 + 具体日期时刻（自定义走月历）。 */
+/** 提醒选择：对齐 Flutter 的截止/开始/时长锚定快捷档 + 具体日期时刻 + 清除。 */
 fun showReminderPickerAdvanced(
     overlay: OrbitOverlayState,
     dueDate: Int?,
     dueTime: Int?,
+    startDate: Int? = null,
+    startTime: Int? = null,
+    durationMinutes: Int? = null,
     onPick: (Long?) -> Unit,
 ) {
     overlay.show {
         val now = Clock.System.now().toEpochMilliseconds()
         OrbitSheet(title = "提醒", onDismiss = overlay::dismiss) {
-            val rows = buildList {
-                add("1 小时后" to now + 60 * 60 * 1000L)
-                add("3 小时后" to now + 3 * 60 * 60 * 1000L)
-                add("明天此时" to now + 24 * 60 * 60 * 1000L)
-                add("1 周后" to now + 7 * 24 * 60 * 60 * 1000L)
-                dueDate?.let { day ->
-                    add(
-                        "截止时提醒" to epochDayStartMillis(day) + (dueTime ?: (9 * 60)).toLong() * 60_000L,
-                    )
-                }
-            }
+            val rows = ReminderPresets.presets(
+                dueDate = dueDate,
+                dueTime = dueTime,
+                startDate = startDate,
+                startTime = startTime,
+                durationMinutes = durationMinutes,
+                nowMs = now,
+            ).map { it.label to it.remindAt }
             rows.forEach { (label, at) ->
                 OrbitActionRow(icon = OrbitIconName.bell, title = label, onClick = {
                     overlay.dismiss()
@@ -659,7 +667,14 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 }
             })
             OrbitInfoRow(OrbitIconName.bell, "提醒", form.reminderAt?.let { formatReminderAt(it) }, onClick = {
-                showReminderPickerAdvanced(overlay, form.dueDate, form.dueTime) { at ->
+                showReminderPickerAdvanced(
+                    overlay,
+                    form.dueDate,
+                    form.dueTime,
+                    form.startDate,
+                    null,
+                    form.durationMinutes,
+                ) { at ->
                     form.reminderAt = at
                 }
             })

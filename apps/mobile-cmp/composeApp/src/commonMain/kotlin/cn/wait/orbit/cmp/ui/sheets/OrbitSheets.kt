@@ -429,20 +429,30 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
     }
 }
 
-fun showReminderPicker(overlay: OrbitOverlayState, onPick: (Long) -> Unit) {
+fun showReminderPicker(
+    overlay: OrbitOverlayState,
+    dueDate: Int? = null,
+    dueTime: Int? = null,
+    startDate: Int? = null,
+    startTime: Int? = null,
+    durationMinutes: Int? = null,
+    onPick: (Long) -> Unit,
+) {
     overlay.show {
         val now = Clock.System.now().toEpochMilliseconds()
         OrbitSheet(title = "添加提醒", onDismiss = overlay::dismiss) {
-            listOf(
-                "1 小时后" to now + 60 * 60 * 1000L,
-                "3 小时后" to now + 3 * 60 * 60 * 1000L,
-                "明天此时" to now + 24 * 60 * 60 * 1000L,
-                "1 周后" to now + 7 * 24 * 60 * 60 * 1000L,
-            ).forEach { (label, at) ->
+            cn.wait.orbit.cmp.data.ReminderPresets.presets(
+                dueDate = dueDate,
+                dueTime = dueTime,
+                startDate = startDate,
+                startTime = startTime,
+                durationMinutes = durationMinutes,
+                nowMs = now,
+            ).forEach { preset ->
                 OrbitActionRow(
                     icon = OrbitIconName.bell,
-                    title = label,
-                    onClick = { overlay.dismiss(); onPick(at) },
+                    title = preset.label,
+                    onClick = { overlay.dismiss(); onPick(preset.remindAt) },
                     trailing = null,
                 )
             }
@@ -532,7 +542,14 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 title = "提醒",
                 onClick = {
                     overlay.dismiss()
-                    showReminderPicker(overlay) { at -> state.repo.addReminder(taskId, at) }
+                    showReminderPicker(
+                        overlay,
+                        task.dueDate,
+                        task.dueTime,
+                        task.startDate,
+                        task.startTime,
+                        task.durationMinutes,
+                    ) { at -> state.repo.addReminder(taskId, at) }
                 },
                 trailing = "${task.reminders.size}",
             )
