@@ -585,6 +585,7 @@ class OrbitRepository(
             repeatMonthMode = draft.repeatMonthMode,
             repeatNthWeek = draft.repeatNthWeek,
             myDayDate = if (draft.myDay) today else null,
+            favorite = draft.favorite,
             labelIds = draft.labelIds,
             subtasks = subtasks,
             reminders = reminder?.let { listOf(it) } ?: emptyList(),

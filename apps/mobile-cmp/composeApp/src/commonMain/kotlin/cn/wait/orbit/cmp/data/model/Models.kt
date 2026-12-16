@@ -548,6 +548,7 @@ data class TaskDraft(
     /** 第 N 个星期：1..5，6=最后一个。 */
     val repeatNthWeek: Int = 0,
     val myDay: Boolean = false,
+    val favorite: Boolean = false,
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),
     val reminderAt: Long? = null,

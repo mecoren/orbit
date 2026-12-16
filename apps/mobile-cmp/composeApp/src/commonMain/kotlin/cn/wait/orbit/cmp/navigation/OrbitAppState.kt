@@ -6,9 +6,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.isoDayNumber
+import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.core.time.number
@@ -105,11 +108,30 @@ class OrbitAppState(val repo: OrbitRepository) {
     fun openTaskList(spec: TaskListSpec) = navigate(Screen.TaskList(spec))
 
     fun quickAddDefaults(): QuickAddDefaults {
-        val today = todayLocal().epochDay()
+        val today = todayLocal()
+        val todayDay = today.epochDay()
+        // 对齐 Flutter quickViewCreateDefaults：快捷视图内新建自动带视图标记，
+        // 防止任务创建后不满足过滤条件立刻从当前视图消失。
+        fun viewDefaults(view: QuickView?): QuickAddDefaults = when (view) {
+            QuickView.MY_DAY -> QuickAddDefaults(myDay = true)
+            QuickView.TODAY, QuickView.UPCOMING ->
+                QuickAddDefaults(dueDate = todayDay, dueTime = 18 * 60, applyViewDueHour = true)
+            QuickView.NEXT_7_DAYS -> {
+                // 周内（周一~周五）锚当周周五 18:00；周末锚周日 18:00。
+                val offset = if (today.dayOfWeek.isoDayNumber in 1..5) 4 else 6
+                QuickAddDefaults(
+                    dueDate = today.startOfWeek().epochDay() + offset,
+                    dueTime = 18 * 60,
+                    applyViewDueHour = true,
+                )
+            }
+            QuickView.FAVORITE -> QuickAddDefaults(favorite = true)
+            else -> QuickAddDefaults()
+        }
         return when (val screen = currentScreen) {
-            is Screen.Today -> QuickAddDefaults(dueDate = today, myDay = true)
+            is Screen.Today -> viewDefaults(QuickView.TODAY)
             is Screen.Calendar -> QuickAddDefaults(dueDate = calendarSelectedDay)
-            is Screen.TaskList -> QuickAddDefaults(projectId = screen.spec.projectId)
+            is Screen.TaskList -> viewDefaults(screen.spec.quickView).copy(projectId = screen.spec.projectId)
             is Screen.ProjectEdit -> QuickAddDefaults(projectId = screen.projectId)
             else -> QuickAddDefaults()
         }

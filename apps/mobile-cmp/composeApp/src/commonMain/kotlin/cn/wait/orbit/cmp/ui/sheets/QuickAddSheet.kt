@@ -43,6 +43,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.monthDayText
+import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
@@ -84,7 +85,7 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var title by mutableStateOf("")
     var description by mutableStateOf("")
     var dueDate by mutableStateOf(defaults.dueDate)
-    var dueTime by mutableStateOf<Int?>(null)
+    var dueTime by mutableStateOf(defaults.dueTime)
     var startDate by mutableStateOf<Int?>(null)
     var durationMinutes by mutableStateOf<Int?>(null)
     var percentDone by mutableStateOf(0)
@@ -99,6 +100,8 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var subtasks by mutableStateOf("")
     var images by mutableStateOf(emptyList<PendingImage>())
     var myDay: Boolean = defaults.myDay
+    val favorite: Boolean = defaults.favorite
+    val applyViewDueHour: Boolean = defaults.applyViewDueHour
     var focusPending by mutableStateOf(true)
 }
 
@@ -168,7 +171,14 @@ fun QuickAddSheet(
         }
     }
     val today = todayLocal()
-    val parsed = QuickParse.parse(draft.title, today, state.repo.projects, state.repo.labels)
+    val now = nowLocalDateTime()
+    val parsed = QuickParse.parse(
+        draft.title,
+        today,
+        state.repo.projects,
+        state.repo.labels,
+        nowMinutes = now.hour * 60 + now.minute,
+    )
     val (enabled, hidden) = state.repo.quickActions()
     val fileIO = remember { createPlatformFileIO() }
 
@@ -266,23 +276,32 @@ fun QuickAddSheet(
     fun submit() {
         if (draft.title.isBlank()) return
         val title = parsed.title.ifBlank { draft.title.trim() }
+        // 注入优先级对齐 Flutter：NLP 显式值 > 手动选择 > 本视图默认。
+        val parsedDueDate = parsed.dueDate
+        val dueDate = parsedDueDate ?: draft.dueDate
+        var dueTime = if (parsedDueDate != null) parsed.dueTime else draft.dueTime
+        if (draft.applyViewDueHour && dueDate != null && dueTime == null) dueTime = 18 * 60
+        val parsedRepeat = parsed.repeatMode != 0
         state.undoable("已创建任务") {
             val id = state.repo.createTask(
                 TaskDraft(
                     title = title,
                     description = draft.description.ifBlank { null },
-                    projectId = draft.projectId ?: parsed.projectId,
-                    priority = if (draft.priority != 0) draft.priority else (parsed.priority ?: 0),
-                    dueDate = draft.dueDate ?: parsed.dueDate,
-                    dueTime = draft.dueTime ?: parsed.dueTime,
-                    startDate = draft.startDate,
-                    durationMinutes = draft.durationMinutes ?: parsed.durationMinutes,
+                    projectId = parsed.projectId ?: draft.projectId,
+                    priority = if ((parsed.priority ?: 0) > 0) parsed.priority!! else draft.priority,
+                    dueDate = dueDate,
+                    dueTime = dueTime,
+                    startDate = draft.startDate ?: today.epochDay(),
+                    durationMinutes = parsed.durationMinutes ?: draft.durationMinutes,
                     percentDone = draft.percentDone,
-                    repeatDays = if (draft.repeatDays != 0) draft.repeatDays else parsed.repeatDays,
-                    repeatWeekdays = if (draft.repeatWeekdays != 0) draft.repeatWeekdays else parsed.repeatWeekdays,
+                    repeatDays = if (parsedRepeat) parsed.repeatDays else draft.repeatDays,
+                    repeatWeekdays = if (parsedRepeat) parsed.repeatWeekdays else draft.repeatWeekdays,
+                    repeatMode = if (parsedRepeat) parsed.repeatMode else 0,
+                    repeatAfter = if (parsedRepeat) parsed.repeatAfter else 1,
                     repeatFromDone = draft.repeatFromDone,
                     myDay = draft.myDay,
-                    labelIds = if (draft.labelIds.isEmpty()) parsed.labelIds else draft.labelIds,
+                    favorite = draft.favorite,
+                    labelIds = (parsed.labelIds + draft.labelIds).distinct(),
                     subtaskTitles = draft.subtasks.lines().filter { it.isNotBlank() },
                     reminderAt = draft.reminderAt,
                 ),

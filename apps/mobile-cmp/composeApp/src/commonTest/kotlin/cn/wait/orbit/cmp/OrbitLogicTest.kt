@@ -115,7 +115,7 @@ class QuickParseTest {
 
     @Test
     fun parsesTimePriorityProjectAndLabel() {
-        val parsed = QuickParse.parse("今天 15:00 P3 #工作 @重要 开周会", today, projects, labels)
+        val parsed = QuickParse.parse("今天 15:00 !3 #工作 @重要 开周会", today, projects, labels)
         assertEquals("开周会", parsed.title)
         assertEquals(today.epochDay(), parsed.dueDate)
         assertEquals(15 * 60, parsed.dueTime)

@@ -1,9 +1,11 @@
 package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.isoDayNumber
+import cn.wait.orbit.cmp.data.model.Label
+import cn.wait.orbit.cmp.data.model.Project
 import kotlinx.datetime.LocalDate
+import kotlin.math.roundToInt
 
 data class ParsedQuickInput(
     val title: String,
@@ -14,188 +16,334 @@ data class ParsedQuickInput(
     val labelIds: List<Long> = emptyList(),
     val repeatDays: Int = 0,
     val repeatWeekdays: Int = 0,
+    val repeatMode: Int = 0,
+    val repeatAfter: Int = 1,
     val durationMinutes: Int? = null,
 )
 
+private data class ParsedQuickRepeat(val mode: Int, val after: Int, val weekdays: Int)
+
 /**
- * 快速添加的自然语言解析（对齐 Flutter parse_quick_input 的常用子集）。
+ * 快速添加 NLP 规则解析器 v2（与 Flutter `parse_quick_input.dart` / 桌面
+ * `parse-quick-input.ts` 同源；共享向量 `parse-quick-input-vectors.json` 为真值）。
  *
- * 支持：今天/明天/后天/大后天、周X/下周/下周X、M月D日、P1-P5、
- * #项目名、@标签名、每天/每周/每月。命中片段从标题剥离，剩余文字
- * 去多余空格；只有触发词时回落「未命名任务」。
+ * 日期：今天/明天/后天/大后天、今晚/明晚（裸词只给日期）、周X/星期X/礼拜X、
+ * 下周X、M月d日/号；时刻：HH:mm（含全角冒号）、时段词+X点(半)、X点半/点钟、
+ * 今晚/明晚X点、纯时刻已过顺延明天；时长：N小时M分钟/N小时/N分钟/Nh/半小时；
+ * 重复：每天/每周X/每周/每月N号/每月；优先级 !1-!5；#项目 @标签（精确优先，
+ * 其次前缀，可多个去重）。命中片段剥离并收敛空白；仅触发词回落「未命名任务」。
+ * [nowMinutes] 为当日已过分钟数（0..1439），仅用于纯时刻/按天重复的已过顺延判断。
  */
 object QuickParse {
+
+    private val weekdayCn = mapOf(
+        "一" to 1, "二" to 2, "三" to 3, "四" to 4,
+        "五" to 5, "六" to 6, "日" to 0, "天" to 0,
+    )
+    private val relativeDays = mapOf("今天" to 0, "明天" to 1, "后天" to 2, "大后天" to 3)
+    private val pmParts = setOf("下午", "傍晚", "晚上")
+
+    private fun nextMondayDelta(now: LocalDate): Int {
+        val jsDay = now.dayOfWeek.isoDayNumber % 7
+        val delta = (8 - jsDay) % 7
+        return if (delta == 0) 7 else delta
+    }
+
+    private fun nextWeekWeekday(now: LocalDate, wd: Int): Int {
+        val posFromMonday = (wd + 6) % 7
+        return now.epochDay() + nextMondayDelta(now) + posFromMonday
+    }
+
+    /** 未来最近的 X 号（含今天；目标月无该日号则跳过，如 31 号跳过小月）；无效返回 null。 */
+    private fun nextMonthlyAnchor(now: LocalDate, dayOfMonth: Int): Int? {
+        val nowDay = now.epochDay()
+        for (add in 0 until 12) {
+            val total = now.year * 12 + now.month.ordinal + add
+            val year = Math.floorDiv(total, 12)
+            val month = Math.floorMod(total, 12) + 1
+            val cand = try {
+                LocalDate(year, month, dayOfMonth)
+            } catch (_: IllegalArgumentException) {
+                continue
+            }
+            if (cand.epochDay() >= nowDay) return cand.epochDay()
+        }
+        return null
+    }
 
     fun parse(
         input: String,
         today: LocalDate,
-        projects: List<cn.wait.orbit.cmp.data.model.Project>,
-        labels: List<cn.wait.orbit.cmp.data.model.Label>,
+        projects: List<Project>,
+        labels: List<Label>,
+        nowMinutes: Int = 0,
     ): ParsedQuickInput {
-        var text = " $input "
-        var due: Int? = null
-        var dueTime: Int? = null
-        var priority: Int? = null
+        val raw = input
+        val strips = mutableListOf<Pair<Int, Int>>()
+        var dueDate: Int? = null
+        var dueDateStart = -1
+        var priority = 0
         var projectId: Long? = null
-        var repeatDays = 0
         val labelIds = mutableListOf<Long>()
-
-        // 项目 / 标签
-        Regex("#([^\\s#@]+)").findAll(text).toList().forEach { match ->
-            val name = match.groupValues[1]
-            val project = projects.firstOrNull { it.title.equals(name, true) }
-            if (project != null) {
-                projectId = project.id
-                text = text.replace(match.value, " ")
-            }
-        }
-        Regex("@([^\\s#@]+)").findAll(text).toList().forEach { match ->
-            val name = match.groupValues[1]
-            val label = labels.firstOrNull { it.title.equals(name, true) }
-            if (label != null) {
-                labelIds += label.id
-                text = text.replace(match.value, " ")
-            }
-        }
-
-        // 优先级：Flutter 口径 !1-!5；P1-P5 保留为兼容别名
-        Regex("(?i)(?:P|!)([1-5])(?![0-9])").find(text)?.let { match ->
-            priority = match.groupValues[1].toInt()
-            text = text.replace(match.value, " ")
-        }
-
-        // 时长（半小时 / 30分钟 / 1.5小时）
         var duration: Int? = null
-        if (text.contains("半小时")) {
+        var repeat: ParsedQuickRepeat? = null
+        var repeatAnchor: Int? = null
+        var timeH: Int? = null
+        var timeM = 0
+        var timeStart = -1
+
+        fun setDueDate(start: Int, day: Int) {
+            if (start >= dueDateStart) {
+                dueDate = day
+                dueDateStart = start
+            }
+        }
+
+        fun setTime(start: Int, h: Int, m: Int) {
+            if (start >= timeStart) {
+                timeH = h
+                timeM = m
+                timeStart = start
+            }
+        }
+
+        fun overlaps(start: Int, end: Int): Boolean = strips.any { start < it.second && it.first < end }
+
+        fun take(regex: Regex, consume: (MatchResult) -> Boolean) {
+            for (m in regex.findAll(raw)) {
+                val start = m.range.first
+                val end = m.range.last + 1
+                if (overlaps(start, end)) continue
+                if (!consume(m)) continue
+                strips.add(start to end)
+            }
+        }
+
+        val nowDay = today.epochDay()
+        val jsDay = today.dayOfWeek.isoDayNumber % 7
+
+        // ---- 重复（先于 周X/M月d日：每周X 内含 周X，先到先得防拆词）----
+        take(Regex("每月(\\d{1,2})[日号]")) { m ->
+            val anchor = nextMonthlyAnchor(today, m.groupValues[1].toInt()) ?: return@take false
+            repeat = ParsedQuickRepeat(mode = 3, after = 1, weekdays = 0)
+            repeatAnchor = anchor
+            true
+        }
+        take(Regex("每周([一二三四五六日天])")) { m ->
+            val wd = weekdayCn[m.groupValues[1]] ?: return@take false
+            repeat = ParsedQuickRepeat(mode = 2, after = 1, weekdays = 1 shl ((wd + 6) % 7))
+            repeatAnchor = nowDay + (wd - jsDay + 7) % 7
+            true
+        }
+        take(Regex("(每天|每周|每月)")) { m ->
+            val word = m.groupValues[1]
+            // 「每月32号」整词已被上方 X号 形态拒绝时，裸词不得再吃掉 每月 前缀。
+            if (word == "每月" && Regex("^\\s*\\d{1,2}\\s*[日号]").containsMatchIn(raw.substring(m.range.last + 1))) {
+                return@take false
+            }
+            repeat = ParsedQuickRepeat(
+                mode = when (word) {
+                    "每天" -> 1
+                    "每周" -> 2
+                    else -> 3
+                },
+                after = 1,
+                weekdays = 0,
+            )
+            repeatAnchor = nowDay
+            true
+        }
+
+        // ---- 今晚/明晚X点（组合词：日期 + 晚间 12 小时制时刻），先于裸 今晚/明晚 ----
+        take(Regex("(今晚|明晚)\\s*(\\d{1,2})\\s*点(?:钟)?(半)?")) { m ->
+            val h = m.groupValues[2].toInt()
+            if (h < 1 || h > 12) return@take false
+            setDueDate(m.range.first, nowDay + if (m.groupValues[1] == "明晚") 1 else 0)
+            setTime(m.range.first, if (h < 12) h + 12 else 12, if (m.groups[3] != null) 30 else 0)
+            true
+        }
+        take(Regex("(今晚|明晚)")) { m ->
+            setDueDate(m.range.first, nowDay + if (m.groupValues[1] == "明晚") 1 else 0)
+            true
+        }
+
+        // ---- 相对日词（大后天 列在 后天 前，保证长词优先）----
+        take(Regex("(?:大后天|后天|明天|今天)")) { m ->
+            val token = m.value
+            relativeDays[token]?.let { setDueDate(m.range.first, nowDay + it) }
+            true
+        }
+        // ---- 下周X ----
+        take(Regex("(?:下周|下星期|下礼拜)([一二三四五六日天])")) { m ->
+            val wd = weekdayCn[m.groupValues[1]] ?: return@take false
+            setDueDate(m.range.first, nextWeekWeekday(today, wd))
+            true
+        }
+        // ---- 周X（未来最近，含今天）----
+        take(Regex("(?:周|星期|礼拜)([一二三四五六日天])")) { m ->
+            val wd = weekdayCn[m.groupValues[1]] ?: return@take false
+            val delta = (wd - jsDay + 7) % 7
+            setDueDate(m.range.first, nowDay + delta)
+            true
+        }
+        // ---- M月d日 / M月d号 ----
+        take(Regex("(\\d{1,2})月(\\d{1,2})[日号]")) { m ->
+            val month = m.groupValues[1].toInt()
+            val dayOfMonth = m.groupValues[2].toInt()
+            if (month !in 1..12 || dayOfMonth !in 1..31) return@take false
+            var cand = try {
+                LocalDate(today.year, month, dayOfMonth)
+            } catch (_: IllegalArgumentException) {
+                return@take false
+            }
+            if (cand.epochDay() < nowDay) {
+                cand = try {
+                    LocalDate(today.year + 1, month, dayOfMonth)
+                } catch (_: IllegalArgumentException) {
+                    return@take false
+                }
+            }
+            setDueDate(m.range.first, cand.epochDay())
+            true
+        }
+
+        // ---- 时刻：时段词 + X点(半)（越界词不识别保原文；中午 11/12/1/2 口语窗口）----
+        take(Regex("(凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)\\s*(\\d{1,2})\\s*点(?:钟)?(半)?")) { m ->
+            val part = m.groupValues[1]
+            val h = m.groupValues[2].toInt()
+            val halfMin = if (m.groups[3] != null) 30 else 0
+            if (part == "中午") {
+                when {
+                    h == 12 -> setTime(m.range.first, 12, halfMin)
+                    h == 1 || h == 2 -> setTime(m.range.first, h + 12, halfMin)
+                    h == 11 -> setTime(m.range.first, 11, halfMin)
+                    else -> return@take false
+                }
+                return@take true
+            }
+            if (h > 12) return@take false
+            if (part in pmParts) {
+                setTime(m.range.first, if (h < 12) h + 12 else 12, halfMin)
+            } else {
+                setTime(m.range.first, h, halfMin)
+            }
+            true
+        }
+        // ---- 时刻：X点半 / X点钟（裸数字必须带 半/钟 后缀，防「三点原因」枚举误伤）----
+        take(Regex("(\\d{1,2})\\s*点(?:钟|半)")) { m ->
+            val h = m.groupValues[1].toInt()
+            if (h > 23) return@take false
+            setTime(m.range.first, h, if (m.value.endsWith("半")) 30 else 0)
+            true
+        }
+        // ---- 时刻：HH:mm（前后不得粘连数字，防比分/时间戳误伤）----
+        take(Regex("(\\d{1,2})[:：](\\d{2})")) { m ->
+            val s = m.range.first
+            val e = m.range.last + 1
+            if (s > 0 && raw[s - 1] in '0'..'9') return@take false
+            if (e < raw.length && (raw[e] in '0'..'9' || raw[e] == ':' || raw[e] == '：')) return@take false
+            val h = m.groupValues[1].toInt()
+            val min = m.groupValues[2].toInt()
+            if (h > 23 || min > 59) return@take false
+            setTime(s, h, min)
+            true
+        }
+
+        // ---- 优先级 !1-!5（负向先行排除 !12 这类多位数的前缀误命中）----
+        take(Regex("!([1-5])(?!\\d)")) { m ->
+            priority = m.groupValues[1].toInt()
+            true
+        }
+        // ---- 项目 #名称（名称不含空白、#!@ 与常用标点；精确优先，其次前缀）----
+        val refPattern = "[^\\s#!@，。；、！？,.;;!?()（）\\[\\]【】\"“”]+"
+        take(Regex("#($refPattern)")) { m ->
+            val name = m.groupValues[1]
+            val hit = projects.firstOrNull { it.title == name }
+                ?: projects.firstOrNull { it.title.startsWith(name) }
+                ?: return@take false
+            projectId = hit.id
+            true
+        }
+        // ---- 标签 @名称（可多个，去重，按命中顺序）----
+        take(Regex("@($refPattern)")) { m ->
+            val name = m.groupValues[1]
+            val hit = labels.firstOrNull { it.title == name }
+                ?: labels.firstOrNull { it.title.startsWith(name) }
+                ?: return@take false
+            if (hit.id !in labelIds) labelIds.add(hit.id)
+            true
+        }
+
+        // ---- 时长（多 token 后者覆盖，与日期同口径）----
+        take(Regex("(\\d+)\\s*个?小时\\s*(\\d{1,2})\\s*分钟")) { m ->
+            duration = m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()
+            true
+        }
+        take(Regex("半\\s*个?小时")) { m ->
+            val start = m.range.first
+            val end = m.range.last + 1
+            if (start > 0 && raw[start - 1] in "0123456789一两几个") return@take false
+            if (end < raw.length && raw[end] in "后之以内") return@take false
             duration = 30
-            text = text.replace("半小时", " ")
-        } else {
-            Regex("(\\d+(?:\\.\\d+)?)\\s*(小时|h|分钟|min)", RegexOption.IGNORE_CASE).find(text)?.let { match ->
-                val value = match.groupValues[1].toDoubleOrNull()
-                if (value != null) {
-                    duration = (if (match.groupValues[2].lowercase().startsWith("h") || match.groupValues[2] == "小时") value * 60 else value).toInt()
-                    text = text.replace(match.value, " ")
-                }
+            true
+        }
+        take(Regex("(\\d+(?:\\.\\d+)?)\\s*(?:个?小时|分钟|[hH])")) { m ->
+            val end = m.range.last + 1
+            if (end < raw.length) {
+                val c = raw[end]
+                if (c in '0'..'9' || c in 'a'..'z' || c in 'A'..'Z') return@take false
+                if (c in "后之以内") return@take false
             }
+            val n = m.groupValues[1].toDouble()
+            val isHours = Regex("[hH]|小时").containsMatchIn(m.value)
+            duration = if (isHours) (n * 60).roundToInt() else n.roundToInt()
+            true
         }
 
-        // 重复：每周X → 7 天 + 星期掩码；再落每天/每周/每月
-        var weekdays = 0
-        Regex("每周([一二三四五六日天])").find(text)?.let { match ->
-            val char = match.groupValues[1]
-            val index = listOf("一", "二", "三", "四", "五", "六", "日", "天").indexOf(char)
-            weekdays = 1 shl (if (index == 7) 6 else index)
-            repeatDays = 7
-            text = text.replace(match.value, " ")
-        }
-        if (repeatDays == 0) {
-            listOf("每天" to 1, "每周" to 7, "每月" to 30).forEach { (word, days) ->
-                if (text.contains(word)) {
-                    repeatDays = days
-                    text = text.replace(word, " ")
-                }
+        // ---- 时刻与日期/重复锚点组合 ----
+        var finalDue = dueDate
+        if (finalDue == null && repeatAnchor != null) finalDue = repeatAnchor
+        var dueTimeResult: Int? = null
+        val tH = timeH
+        if (tH != null) {
+            val baseDue = finalDue ?: nowDay
+            finalDue = baseDue
+            val minutes = tH * 60 + timeM
+            val beforeNow = baseDue < nowDay || (baseDue == nowDay && minutes < nowMinutes)
+            // 已过顺延明天：仅无显式日期 token；按天重复同样顺延，周/月锚点保持序列对齐。
+            if (dueDate == null && beforeNow && (repeat == null || repeat?.mode == 1)) {
+                finalDue = baseDue + 1
             }
-        }
-
-        // 今晚/明晚 → 20:00（与 Flutter 口语档一致）
-        if (text.contains("今晚")) {
-            due = today.epochDay()
-            dueTime = 20 * 60
-            text = text.replace("今晚", " ")
-        } else if (text.contains("明晚")) {
-            due = today.epochDay() + 1
-            dueTime = 20 * 60
-            text = text.replace("明晚", " ")
-        } else {
-            // 上午/下午/晚上 X点
-            Regex("(上午|下午|晚上|中午|早上)(\\d{1,2})点").find(text)?.let { match ->
-                val hour = match.groupValues[2].toInt()
-                if (hour in 0..23) {
-                    dueTime = when (match.groupValues[1]) {
-                        "下午" -> (if (hour < 12) hour + 12 else hour) * 60
-                        "晚上" -> (if (hour < 12) hour + 12 else hour) * 60
-                        "中午" -> (if (hour < 12) hour + 12 else hour) * 60
-                        else -> hour * 60
-                    }
-                    text = text.replace(match.value, " ")
-                }
-            }
+            dueTimeResult = minutes
         }
 
-        // 时刻 HH:mm（命中即视为今天有时刻的截止）
-        Regex("(?<!\\d)([01]?\\d|2[0-3]):([0-5]\\d)(?!\\d)").find(text)?.let { match ->
-            dueTime = match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
-            text = text.replace(match.value, " ")
+        // ---- 剥离命中区间并收敛空白 ----
+        val buf = StringBuilder()
+        var cursor = 0
+        for ((start, end) in strips.sortedBy { it.first }) {
+            if (start < cursor) continue
+            buf.append(raw, cursor, start)
+            cursor = end
         }
-
-        // 绝对日期 M月D日
-        Regex("(\\d{1,2})月(\\d{1,2})日").find(text)?.let { match ->
-            val month = match.groupValues[1].toInt()
-            val day = match.groupValues[2].toInt()
-            if (month in 1..12 && day in 1..31) {
-                val thisYear = LocalDate(today.year, month, day)
-                due = if (thisYear >= today) thisYear.epochDay() else LocalDate(today.year + 1, month, day).epochDay()
-                text = text.replace(match.value, " ")
-            }
-        }
-
-        if (due == null) {
-            val weekdayNames = listOf("一", "二", "三", "四", "五", "六", "日")
-            var matched = false
-            Regex("下周([一二三四五六日天])?").find(text)?.let { match ->
-                val suffix = match.groupValues[1]
-                val nextMonday = today.startOfWeek().let { LocalDate.fromEpochDays((it.epochDay() + 7).toLong()) }
-                val offset = when (suffix) {
-                    "", "一" -> 0
-                    "二" -> 1
-                    "三" -> 2
-                    "四" -> 3
-                    "五" -> 4
-                    "六" -> 5
-                    else -> 6
-                }
-                due = LocalDate.fromEpochDays((nextMonday.epochDay() + offset).toLong()).epochDay()
-                text = text.replace(match.value, " ")
-                matched = true
-            }
-            if (!matched) {
-                Regex("(?:周|星期)([一二三四五六日天])").find(text)?.let { match ->
-                    val char = match.groupValues[1]
-                    val target = if (char == "天") 7 else weekdayNames.indexOf(char) + 1
-                    val delta = (target - today.dayOfWeek.isoDayNumber + 7) % 7
-                    due = today.epochDay() + delta
-                    text = text.replace(match.value, " ")
-                    matched = true
-                }
-            }
-            if (!matched) {
-                val relative = listOf(
-                    "大后天" to 3,
-                    "后天" to 2,
-                    "明天" to 1,
-                    "今天" to 0,
-                )
-                for ((word, offset) in relative) {
-                    if (text.contains(word)) {
-                        due = today.epochDay() + offset
-                        text = text.replace(word, " ")
-                        break
-                    }
-                }
-            }
-        }
-
-        if (dueTime != null && due == null) due = today.epochDay()
-        val title = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "未命名任务" }
+        buf.append(raw, cursor, raw.length)
+        val title = buf.toString().replace(Regex("\\s{2,}"), " ").trim().ifEmpty { "未命名任务" }
+        val mode = repeat?.mode ?: 0
         return ParsedQuickInput(
             title = title,
-            dueDate = due,
-            dueTime = dueTime,
-            priority = priority,
+            dueDate = finalDue,
+            dueTime = dueTimeResult,
+            priority = priority.takeIf { it > 0 },
             projectId = projectId,
-            labelIds = labelIds,
-            repeatDays = repeatDays,
-            repeatWeekdays = weekdays,
+            labelIds = labelIds.toList(),
+            repeatDays = when (mode) {
+                1 -> 1
+                2 -> 7
+                3 -> 30
+                else -> 0
+            },
+            repeatWeekdays = repeat?.weekdays ?: 0,
+            repeatMode = mode,
+            repeatAfter = repeat?.after ?: 1,
             durationMinutes = duration,
         )
     }
