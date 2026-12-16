@@ -65,11 +65,20 @@ import kotlin.time.Clock
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 
+/** 启动门控状态：磁盘读取与仓库反序列化在后台线程完成，主线程只负责首帧绘制。 */
+private sealed interface BootState {
+    data object Loading : BootState
+    data class Locked(val raw: String?) : BootState
+    data class Ready(val repo: OrbitRepository) : BootState
+    data class Failed(val message: String) : BootState
+}
+
 /**
  * 应用根装配：加密门控 → Orbit token + Miuix 主题 → Overlay 宿主 → 主壳。
  *
- * 明文库直接进入主壳；加密库先展示解锁门（PBKDF2 600k 在后台线程派生，
- * 错误密码给出可读提示）。UI 测试可注入 repository 绕过门控。
+ * 启动阶段整库读取/反序列化/种子构建全部在 `Dispatchers.Default` 完成（大库
+ * 不阻塞首帧，避免主线程 IO 触发 ANR）；明文库直接进入主壳；加密库先展示
+ * 解锁门（PBKDF2 600k 同样在后台线程派生）。UI 测试可注入 repository 绕过门控。
  */
 @Composable
 fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit.cmp.data.OrbitStorage? = null) {
@@ -78,21 +87,54 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
         return
     }
     val storage = remember(storageOverride) { storageOverride ?: createOrbitStorage() }
-    // 启动门控只读一次原文：加密判断与仓库构造共用，避免整库重复读取。
-    val raw = remember(storage) { runCatching { storage.read() }.getOrNull() }
-    val encrypted = remember(raw) { OrbitRepository.isEncrypted(raw) }
-    var unlockedRepo by remember { mutableStateOf<OrbitRepository?>(null) }
+    var boot by remember(storage) { mutableStateOf<BootState>(BootState.Loading) }
+    var unlockedRepo by remember(storage) { mutableStateOf<OrbitRepository?>(null) }
+    LaunchedEffect(storage) {
+        boot = withContext(Dispatchers.Default) {
+            // 启动门控只读一次原文：加密判断与仓库构造共用，避免整库重复读取。
+            val raw = runCatching { storage.read() }.getOrNull()
+            if (OrbitRepository.isEncrypted(raw)) {
+                BootState.Locked(raw)
+            } else {
+                runCatching { OrbitRepository(storage, initialRaw = raw, asyncPersist = true) }
+                    .fold({ BootState.Ready(it) }, { BootState.Failed(it.message ?: "数据加载失败") })
+            }
+        }
+    }
+    val active = unlockedRepo ?: (boot as? BootState.Ready)?.repo
+    if (active != null) {
+        OrbitRoot(active)
+        return
+    }
+    OrbitTheme(darkTheme = isSystemInDarkTheme()) {
+        when (val state = boot) {
+            BootState.Loading -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(OrbitTheme.colors.background),
+            )
+            is BootState.Locked -> LockedGate(storage, state.raw) { unlockedRepo = it }
+            is BootState.Failed -> Box(
+                modifier = Modifier.fillMaxSize().background(OrbitTheme.colors.background),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(state.message, color = OrbitTheme.colors.secondaryText, fontSize = 14.sp)
+            }
+            is BootState.Ready -> Unit
+        }
+    }
+}
+
+@Composable
+private fun LockedGate(
+    storage: cn.wait.orbit.cmp.data.OrbitStorage,
+    raw: String?,
+    onUnlocked: (OrbitRepository) -> Unit,
+) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val plainRepo = remember(storage, encrypted) {
-        if (encrypted) null else runCatching {
-            OrbitRepository(storage, initialRaw = raw, asyncPersist = true)
-        }.getOrNull()
-    }
-    val bioEnabled = remember(encrypted) { encrypted && BiometricVault.isEnabled() }
-    val active = unlockedRepo ?: plainRepo
-
+    val bioEnabled = remember { BiometricVault.isEnabled() }
     val submit: (String) -> Unit = { password ->
         if (password.isNotBlank() && !busy) {
             busy = true
@@ -109,7 +151,7 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
                     }
                 }
                 busy = false
-                result.onSuccess { unlockedRepo = it }
+                result.onSuccess(onUnlocked)
                     .onFailure {
                         error = if (it is cn.wait.orbit.cmp.data.WrongPasswordException) {
                             "主密码错误，请重试"
@@ -120,27 +162,20 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
             }
         }
     }
-
-    if (active != null) {
-        OrbitRoot(active)
-    } else {
-        OrbitTheme(darkTheme = isSystemInDarkTheme()) {
-            UnlockGate(
-                busy = busy,
-                error = error,
-                biometricEnabled = bioEnabled,
-                onSubmit = submit,
-                onBiometric = {
-                    BiometricVault.authenticate { ok ->
-                        if (ok) {
-                            val stored = BiometricVault.password()
-                            if (stored != null) submit(stored) else error = "指纹密钥已失效，请用主密码"
-                        }
-                    }
-                },
-            )
-        }
-    }
+    UnlockGate(
+        busy = busy,
+        error = error,
+        biometricEnabled = bioEnabled,
+        onSubmit = submit,
+        onBiometric = {
+            BiometricVault.authenticate { ok ->
+                if (ok) {
+                    val stored = BiometricVault.password()
+                    if (stored != null) submit(stored) else error = "指纹密钥已失效，请用主密码"
+                }
+            }
+        },
+    )
 }
 
 @Composable

@@ -30,8 +30,9 @@ class UnlockGateTest {
         OrbitRepository(storage).enableEncryption("master-123")
 
         setContent { OrbitApp(storageOverride = storage) }
-        waitForIdle()
-        onNodeWithText("循迹已加密").assertExists()
+        waitUntil("加密门已展示", 5_000) {
+            onAllNodesWithText("循迹已加密").fetchSemanticsNodes().isNotEmpty()
+        }
         onNode(hasSetTextAction()).performTextInput("master-123")
         onNodeWithText("解锁").performClick()
 
