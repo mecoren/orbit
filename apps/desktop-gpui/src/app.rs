@@ -3320,29 +3320,13 @@ impl OrbitApp {
                 chips.push((key, project.title.clone()));
             }
         }
-        if !parsed.label_ids.is_empty() {
-            let key = format!(
-                "label:{}",
-                parsed
-                    .label_ids
-                    .iter()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
-            let names: Vec<&str> = parsed
-                .label_ids
-                .iter()
-                .filter_map(|id| {
-                    snapshot
-                        .labels
-                        .iter()
-                        .find(|label| label.id == *id)
-                        .map(|label| label.title.as_str())
-                })
-                .collect();
-            if !names.is_empty() && !self.qa_dismissed.contains(&key) {
-                chips.push((key, names.join("、")));
+        for label_id in &parsed.label_ids {
+            let key = format!("label:{label_id}");
+            if self.qa_dismissed.contains(&key) {
+                continue;
+            }
+            if let Some(label) = snapshot.labels.iter().find(|label| label.id == *label_id) {
+                chips.push((key, label.title.clone()));
             }
         }
         if let Some(minutes) = parsed.duration_minutes {
@@ -3403,6 +3387,18 @@ impl OrbitApp {
             );
         }
         Some(row.into_any_element())
+    }
+
+    /// 重置快速添加：清空输入与快捷选项（创建成功与 Esc 同口径）。
+    fn reset_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_add
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.qa_due = None;
+        self.qa_priority = None;
+        self.qa_project = None;
+        self.qa_reminder = None;
+        self.qa_dismissed.clear();
+        cx.notify();
     }
 
     fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3496,20 +3492,12 @@ impl OrbitApp {
             Some(minutes) if !dismissed.contains(&format!("duration:{minutes}")) => Some(minutes),
             _ => None,
         };
-        let label_dismissed_key = format!(
-            "label:{}",
-            parsed
-                .label_ids
-                .iter()
-                .map(|id| id.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        let label_ids = if dismissed.contains(&label_dismissed_key) {
-            Vec::new()
-        } else {
-            parsed.label_ids.clone()
-        };
+        let label_ids: Vec<i64> = parsed
+            .label_ids
+            .iter()
+            .copied()
+            .filter(|id| !dismissed.contains(&format!("label:{id}")))
+            .collect();
 
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
@@ -3557,13 +3545,7 @@ impl OrbitApp {
             match result.unwrap_or_else(|error| Err(error.to_string())) {
                 Ok((_, reminder_failed)) => {
                     this.update_in(cx, |this, window, cx| {
-                        this.quick_add
-                            .update(cx, |state, cx| state.set_value("", window, cx));
-                        this.qa_due = None;
-                        this.qa_priority = None;
-                        this.qa_project = None;
-                        this.qa_reminder = None;
-                        this.qa_dismissed.clear();
+                        this.reset_quick_add(window, cx);
                         this.notice = Some("已添加任务".into());
                         if reminder_failed {
                             this.push_toast(
@@ -4883,6 +4865,8 @@ impl Render for OrbitApp {
                         create
                             .unwrap()
                             .update(cx, |view, cx| view.request_close(window, cx));
+                    } else if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
+                        this.reset_quick_add(window, cx);
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search
