@@ -5016,7 +5016,7 @@ mod tests {
         invalid.detail = None;
         assert!(!snapshot.patch_and_upsert_details(std::slice::from_ref(&invalid), &[]));
         assert!(!snapshot.patch_and_upsert_details(&[], &[invalid]));
-        assert!(!snapshot.patch_and_remove_details(&[completed.clone()], &[repeat_id]));
+        assert!(!snapshot.patch_and_remove_details(std::slice::from_ref(&completed), &[repeat_id]));
         assert!(!snapshot.patch_and_remove_details(&[], &[999_999]));
 
         rt.block_on(pool.close());
