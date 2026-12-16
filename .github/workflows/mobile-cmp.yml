@@ -130,4 +130,8 @@ jobs:
         run: |
           test -f iosApp/iosApp/iOSApp.swift
           test -f iosApp/iosApp/Info.plist
+          test -f iosApp/iosApp/Orbit.entitlements
+          test -f iosApp/OrbitWidget/OrbitWidget.swift
+          test -f iosApp/OrbitWidget/Info.plist
+          test -f iosApp/OrbitWidget/OrbitWidget.entitlements
           echo "IOS_SHELL_OK"
