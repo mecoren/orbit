@@ -69,6 +69,48 @@ pub async fn load_labels(pool: &SqlitePool) -> Result<Vec<TodoLabel>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 设置实体域局部快照：标签 / 模板 / 保存筛选器（含预解析条件）写后只重载
+/// 这三块，不重拉全部任务（编辑器写路径从整量快照转为域内 patch）。
+#[derive(Default, Clone)]
+pub struct MetaPatch {
+    pub labels: Vec<TodoLabel>,
+    pub templates: Vec<TodoTemplate>,
+    pub saved_filters: Vec<TodoSavedFilter>,
+    pub filter_conditions: HashMap<i64, Option<crate::logic::SavedFilterConditions>>,
+}
+
+/// 设置实体域局部装载：口径与 `load_snapshot` 的 labels/templates/saved_filters 一致。
+pub async fn load_meta_patch(pool: &SqlitePool) -> Result<MetaPatch, String> {
+    let label_filter = ListFilter {
+        page: 1,
+        page_size: 1000,
+        ..Default::default()
+    };
+    let (labels, templates, saved_filters) = tokio::join!(
+        business_api::list_todo_labels(pool, &label_filter),
+        orbit_core::api::template_api::list_templates(pool),
+        orbit_core::api::saved_filter_api::list_saved_filters(pool),
+    );
+    let labels = labels.map_err(|e| e.to_string())?;
+    let templates = templates.unwrap_or_default();
+    let saved_filters = saved_filters.unwrap_or_default();
+    let filter_conditions = saved_filters
+        .iter()
+        .map(|filter| {
+            (
+                filter.id,
+                crate::logic::parse_saved_filter_conditions(&filter.conditions),
+            )
+        })
+        .collect();
+    Ok(MetaPatch {
+        labels,
+        templates,
+        saved_filters,
+        filter_conditions,
+    })
+}
+
 /// 首屏快照：侧栏角标 + 全部任务 + 详情/看板/日历所需的只读投影。
 #[derive(Default, Clone)]
 pub struct Snapshot {
@@ -132,6 +174,14 @@ impl Snapshot {
     /// 标签域局部 patch：替换标签选择器数据源（新建标签写后只重载标签表）。
     pub fn apply_labels(&mut self, labels: Vec<TodoLabel>) {
         self.labels = labels;
+    }
+
+    /// 设置实体域局部 patch：标签 / 模板 / 保存筛选器（含预解析条件）一次替换。
+    pub fn apply_meta_patch(&mut self, patch: MetaPatch) {
+        self.labels = patch.labels;
+        self.templates = patch.templates;
+        self.saved_filters = patch.saved_filters;
+        self.filter_conditions = patch.filter_conditions;
     }
 
     /// 写路径乐观 patch 后重算侧栏/摘要计数（与 [`load_snapshot`] 同口径）。
@@ -570,15 +620,8 @@ pub enum Msg {
     Trash(Vec<orbit_core::models::business::TodoTask>),
     /// 详情关联数据装载完成。
     Detail(Box<DetailData>),
-    /// 详情写路径完成，但首屏快照已被更新的一次写覆盖：只更新详情。
-    DetailOnly(Box<DetailData>),
     /// 写已完成，快照装载被更新的一次写取代：触发一次合并重载。
     ReloadNeeded,
-    /// 详情写路径：详情包与首屏快照同时更新。
-    DetailAndSnapshot {
-        data: Box<DetailData>,
-        snapshot: Box<Snapshot>,
-    },
     /// 详情写路径（局部 patch）：只重载了详情包；状态层用 `patch_from_detail`
     /// 原地更新快照该任务行与投影，不再整量重查快照。
     DetailPatched(Box<DetailData>),
@@ -633,13 +676,13 @@ pub enum Msg {
     },
     /// 附件图片读取失败（云端未落地 / 非图片）：记入失败集，避免重试风暴。
     AttachmentImageFailed(String),
-    /// 编辑器写路径结果（标签 / 保存筛选器 / 模板）；成功时带重载后的快照。
+    /// 编辑器写路径结果（标签 / 保存筛选器 / 模板）；成功时带局部重载的设置实体域。
     EditorDone {
         /// 1 标签 / 2 筛选器 / 3 模板
         target: u8,
         ok: bool,
         message: String,
-        snapshot: Option<Box<Snapshot>>,
+        meta: Option<Box<MetaPatch>>,
     },
     /// 更新检查完成（`Ok(None)` = 已是最新版本）。
     UpdateChecked(Box<Result<Option<crate::updater::DesktopUpdate>, String>>),
@@ -1769,10 +1812,10 @@ pub async fn toggle_subtask(pool: &SqlitePool, id: i64, done: bool) -> Result<()
         .map_err(|e| e.to_string())
 }
 
-pub async fn promote_subtask(pool: &SqlitePool, id: i64) -> Result<(), String> {
+pub async fn promote_subtask(pool: &SqlitePool, id: i64) -> Result<i64, String> {
     orbit_core::api::todo_api::promote_todo_subtask(pool, id)
         .await
-        .map(|_| ())
+        .map(|created| created.id)
         .map_err(|e| e.to_string())
 }
 
@@ -4975,6 +5018,129 @@ mod tests {
         assert!(!snapshot.patch_and_upsert_details(&[], &[invalid]));
         assert!(!snapshot.patch_and_remove_details(&[completed.clone()], &[repeat_id]));
         assert!(!snapshot.patch_and_remove_details(&[], &[999_999]));
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 设置实体域局部 patch 与子任务转独立任务局部收敛与整量快照等价。
+    #[test]
+    fn meta_patch_and_promote_subtask_match_full_snapshot() {
+        let dir = unique_dir("meta-promote");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let project = rt
+            .block_on(create_project(&pool, "项目".to_string()))
+            .expect("project");
+        let parent = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "父任务".to_string(),
+                    project_id: Some(project),
+                    ..Default::default()
+                },
+            ))
+            .expect("parent");
+        rt.block_on(create_subtask(&pool, parent, "子任务甲".to_string()))
+            .expect("subtask");
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+
+        // 设置实体域：新建标签/筛选器/模板后 meta patch 与整量快照等价。
+        let label = rt
+            .block_on(create_label(
+                &pool,
+                "标签甲".to_string(),
+                Some("#3b82f6".to_string()),
+            ))
+            .expect("label");
+        rt.block_on(create_saved_filter(
+            &pool,
+            "筛选甲".to_string(),
+            r#"{"status":"pending"}"#.to_string(),
+        ))
+        .expect("filter");
+        rt.block_on(create_template(
+            &pool,
+            "模板甲".to_string(),
+            r#"{"title":"模板"}"#.to_string(),
+        ))
+        .expect("template");
+        snapshot.apply_meta_patch(rt.block_on(load_meta_patch(&pool)).expect("meta"));
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh meta");
+        assert_eq!(
+            format!("{:?}", snapshot.labels),
+            format!("{:?}", fresh.labels)
+        );
+        assert_eq!(
+            format!("{:?}", snapshot.templates),
+            format!("{:?}", fresh.templates)
+        );
+        assert_eq!(
+            format!("{:?}", snapshot.saved_filters),
+            format!("{:?}", fresh.saved_filters)
+        );
+        let conditions = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .filter_conditions
+                .iter()
+                .map(|(id, value)| (*id, format!("{value:?}")))
+                .collect();
+            rows.sort();
+            rows
+        };
+        assert_eq!(conditions(&snapshot), conditions(&fresh));
+        assert!(snapshot.labels.iter().any(|row| row.id == label));
+        assert_eq!(snapshot.all, fresh.all);
+        assert_eq!(snapshot.templates.len(), 1);
+        assert_eq!(snapshot.saved_filters.len(), 1);
+
+        // 子任务转独立任务：父任务详情 patch + 新任务详情 upsert 与整量快照等价。
+        let parent_detail = rt
+            .block_on(load_detail(&pool, parent))
+            .expect("parent detail");
+        let subtask_id = parent_detail
+            .detail
+            .as_ref()
+            .expect("detail")
+            .subtasks
+            .iter()
+            .find(|item| item.title == "子任务甲")
+            .expect("subtask row")
+            .id;
+        let new_id = rt
+            .block_on(promote_subtask(&pool, subtask_id))
+            .expect("promote");
+        let parent_after = rt
+            .block_on(load_detail(&pool, parent))
+            .expect("parent after");
+        let created = rt.block_on(load_detail(&pool, new_id)).expect("created");
+        assert!(snapshot.patch_and_upsert_details(
+            std::slice::from_ref(&parent_after),
+            std::slice::from_ref(&created),
+        ));
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh promote");
+        assert_eq!(snapshot.all, fresh.all);
+        assert_eq!(snapshot.undone, fresh.undone);
+        assert_eq!(snapshot.project_undone, fresh.project_undone);
+        let rows = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .tasks
+                .iter()
+                .map(|task| (task.id, format!("{task:?}")))
+                .collect();
+            rows.sort();
+            rows
+        };
+        assert_eq!(rows(&snapshot), rows(&fresh));
+        assert_eq!(
+            snapshot.open_subtask_task_ids, fresh.open_subtask_task_ids,
+            "parent open-subtask flag clears"
+        );
+        assert!(snapshot.task_by_id.contains_key(&new_id));
+        assert_eq!(snapshot.tasks[snapshot.task_by_id[&parent]].title, "父任务");
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);

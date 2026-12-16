@@ -2891,3 +2891,38 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥15
 | `cargo clippy --lib --offline -- -D warnings` | 0（9.81s） |
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **156 passed / 0 failed**（11.55s / 13.63s；新增等价性用例 1 条） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十七、R36 子任务转出/设置实体域/项目删除撤销局部 patch（2026-12-16）
+
+触发：§46.2 登记的「子任务转独立任务、标签/筛选器/模板编辑器与项目删除撤销仍整量
+reload」；本轮关闭最后的活动写路径整量快照，删除 `spawn_detail_write_full` 与
+`Msg::DetailAndSnapshot` / `DetailOnly` 旧通道。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥157 ×2；
+`RUNE_PARITY_OK`；三类局部 patch 与整量 `load_snapshot` 等价；独立 commit。
+
+### 47.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 设置实体域 patch | `src/service.rs::MetaPatch` / `load_meta_patch` / `Snapshot::apply_meta_patch` | 只重载标签（1000 上限）/模板/保存筛选器及预解析条件，口径与 `load_snapshot` 一致 |
+| 编辑器写路径 | `src/state.rs::spawn_editor_write`、`Msg::EditorDone { meta }` | 标签/筛选器/模板增删改成功后只应用实体域 patch；`applied=false` 时回落整量 reload |
+| 子任务转独立任务 | `src/service.rs::promote_subtask -> Result<i64, String>`、`src/state.rs::promote_subtask` | 写成功返回新任务 id；父任务详情（子任务摘除投影）+ 新任务详情经 `spawn_tasks_create` 批量 upsert 收敛，详情面板同步刷新 |
+| 项目删除撤销 | `src/state.rs::undo_project_delete` | 由整量 `reload()` 改走 `spawn_write_projects(async { Ok(()) })` 只重载项目域（DB 未删，行自然回来） |
+| 清理旧通道 | `src/state.rs` / `src/service.rs` | 删除 `spawn_detail_write_full`、`Msg::DetailAndSnapshot`、`Msg::DetailOnly` 与重复 arm；`Msg::TasksCreated` 顺带刷新打开中的详情包 |
+| 测试 | `src/service.rs::meta_patch_and_promote_subtask_match_full_snapshot` | 标签/筛选器/模板新建后 meta patch 与整量快照逐字段一致；子任务转出后父任务投影/新任务行/计数/旗标与整量快照一致 |
+
+### 47.2 登记未做（不静默）
+
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows
+  实机验证仍按既有登记；设置写路径（同步/备份/冲突等）与导入导出仍按各自语义 reload。
+- 设置页条件块折叠动效进入 R37（§48）。
+
+### 47.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（11.20s） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **157 passed / 0 failed**（3.68s / 3.67s；新增等价性用例 1 条） |
+| 门禁 | `RUNE_PARITY_OK` |

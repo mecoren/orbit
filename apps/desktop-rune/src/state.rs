@@ -3835,13 +3835,13 @@ impl State {
         );
     }
 
-    /// 项目删除撤销：窗口内取消挂起并重载快照（DB 未删，行自然回来）。
+    /// 项目删除撤销：窗口内取消挂起并局部重载项目域（DB 未删，行自然回来）。
     pub fn undo_project_delete(&mut self) {
         if self.pending_project_delete.take().is_none() {
             return;
         }
         self.drop_project_undo_toasts();
-        self.reload();
+        self.spawn_write_projects(async { Ok(()) });
         self.push_toast("已撤销删除", None, ToastKind::Success);
     }
 
@@ -5858,12 +5858,11 @@ impl State {
 
     // ── 详情关联写路径 ──────────────────────────────────────────────────────
 
-    /// 详情写路径：成功后同时重载详情包与首屏快照。
-    /// 详情写路径（局部 patch）：写成功后只重载详情包；`Msg::DetailPatched`
+    /// 详情写路径：成功后只重载详情包；`Msg::DetailPatched`
     /// 用 `Snapshot::patch_from_detail` 原地更新快照的任务行与只读投影，不再整量
     /// 重查首屏快照（100k 库下最贵的写后路径）。仅用于不会新增任务/全局实体的写：
-    /// 新建标签、子任务转独立任务、状态切到完成（可能派生重复下一期）走
-    /// [`Self::spawn_detail_write_full`]。
+    /// 新建标签走 `spawn_detail_write_with_labels`，子任务转独立任务与重复任务完成
+    /// 派生下一期走多任务局部收敛通道。
     fn spawn_detail_write<F>(&mut self, fut: F)
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -5925,44 +5924,6 @@ impl State {
                     Msg::DetailPatchedWithLabels {
                         data: Box::new(detail),
                         labels,
-                    }
-                }
-                Err(e) => Msg::Error(e),
-            }
-        });
-    }
-
-    /// 详情写路径（整量快照）：写成功后详情与首屏快照一起重载。
-    /// 用于会新增任务/全局实体的写（子任务转独立任务、完成重复任务派生下一期）。
-    fn spawn_detail_write_full<F>(&mut self, fut: F)
-    where
-        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
-    {
-        let Some(pool) = self.pool.clone() else {
-            return;
-        };
-        let Some(task_id) = self.selected else {
-            return;
-        };
-        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
-        else {
-            return;
-        };
-        self.busy = true;
-        // 覆盖标记与 spawn_write 同口径：成功后立即 load_snapshot，随后的 db-change
-        // 事件在 1s 内视为已覆盖，避免详情写一次触发两份全量 reload（2026-12-15 审计）。
-        self.last_reload_started = Some(std::time::Instant::now());
-        service::kick(&rt, &tx, &w, async move {
-            match fut.await {
-                Ok(()) => {
-                    let detail = service::load_detail(&pool, task_id).await;
-                    let snapshot = service::load_snapshot(&pool).await;
-                    match (detail, snapshot) {
-                        (Ok(data), Ok(snapshot)) => Msg::DetailAndSnapshot {
-                            data: Box::new(data),
-                            snapshot: Box::new(snapshot),
-                        },
-                        (Err(e), _) | (_, Err(e)) => Msg::Error(e),
                     }
                 }
                 Err(e) => Msg::Error(e),
@@ -6168,10 +6129,13 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        // 子任务转独立任务会新增一条任务行，局部 patch 无法补入，走整量快照路径。
-        self.spawn_detail_write_full(async move {
-            service::promote_subtask(&pool, id).await?;
-            Ok(())
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        // 父任务详情（子任务摘除投影）+ 新建独立任务详情一次 upsert 局部收敛。
+        self.spawn_tasks_create(async move {
+            let new_id = service::promote_subtask(&pool, id).await?;
+            Ok(vec![task_id, new_id])
         });
         self.push_toast("已转为独立任务", None, ToastKind::Success);
     }
@@ -8619,7 +8583,7 @@ impl State {
         });
     }
 
-    /// 编辑器写路径：成功后重载快照；结果回到对应弹层（标签/筛选器/模板）。
+    /// 编辑器写路径：成功后只重载设置实体域（标签/模板/保存筛选器）；结果回到对应弹层。
     fn spawn_editor_write<F>(&mut self, target: u8, success: &'static str, fut: F)
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -8632,29 +8596,29 @@ impl State {
             return;
         };
         self.busy = true;
-        // 同 spawn_write：本次写自带快照重拉，1s 内的 db-change 视为已覆盖。
+        // 本次写自带实体域重载，1s 内的 db-change 视为已覆盖。
         self.last_reload_started = Some(std::time::Instant::now());
         service::kick(&rt, &tx, &w, async move {
             match fut.await {
-                Ok(()) => match service::load_snapshot(&pool).await {
-                    Ok(snapshot) => Msg::EditorDone {
+                Ok(()) => match service::load_meta_patch(&pool).await {
+                    Ok(meta) => Msg::EditorDone {
                         target,
                         ok: true,
                         message: success.to_string(),
-                        snapshot: Some(Box::new(snapshot)),
+                        meta: Some(Box::new(meta)),
                     },
                     Err(e) => Msg::EditorDone {
                         target,
                         ok: false,
                         message: e,
-                        snapshot: None,
+                        meta: None,
                     },
                 },
                 Err(e) => Msg::EditorDone {
                     target,
                     ok: false,
                     message: e,
-                    snapshot: None,
+                    meta: None,
                 },
             }
         });
@@ -10663,11 +10627,10 @@ impl State {
                 }
             }
             Msg::ReloadNeeded => self.reload(),
-            Msg::DetailOnly(data) => {
+            Msg::Detail(data) => {
                 self.apply_detail_data(*data);
                 self.detail_loading = false;
                 self.busy = false;
-                self.reload();
             }
             Msg::DbChanged { at, relevant } => {
                 // 自写事件抑制：写路径在同一批次里自带快照重拉（spawn_write 写完
@@ -10825,24 +10788,6 @@ impl State {
                 self.trash = tasks;
                 self.busy = false;
             }
-            Msg::Detail(data) => {
-                self.apply_detail_data(*data);
-                self.detail_loading = false;
-                self.busy = false;
-            }
-            Msg::DetailAndSnapshot { data, snapshot } => {
-                self.apply_detail_data(*data);
-                self.install_snapshot(*snapshot);
-                self.detail_loading = false;
-                self.busy = false;
-                self.reload_in_flight = false;
-                self.error = None;
-                self.rebuild_rows();
-                if self.reload_pending {
-                    self.reload_pending = false;
-                    self.reload();
-                }
-            }
             Msg::DetailPatched(data) => {
                 let data = *data;
                 let patched = self.apply_detail_patch(&data);
@@ -10935,6 +10880,12 @@ impl State {
             }
             Msg::TasksCreated(details) => {
                 let patched = self.apply_details_upsert(&details);
+                if self.detail_open
+                    && let Some(selected) = self.selected
+                    && let Some(data) = details.iter().find(|data| data.task_id == selected)
+                {
+                    self.apply_detail_data(data.clone());
+                }
                 self.busy = false;
                 self.error = None;
                 if patched {
@@ -11199,11 +11150,24 @@ impl State {
                 target,
                 ok,
                 message,
-                snapshot,
+                meta,
             } => {
-                if let Some(snapshot) = snapshot {
-                    self.install_snapshot(*snapshot);
-                    self.rebuild_rows();
+                if let Some(meta) = meta {
+                    let applied = if let Some(snapshot) = self.snapshot.as_mut() {
+                        snapshot.apply_meta_patch(*meta);
+                        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+                        true
+                    } else {
+                        false
+                    };
+                    if applied {
+                        self.rebuild_rows();
+                    } else {
+                        self.reload();
+                    }
+                } else if ok {
+                    // 成功但未带实体域（不应发生）：回落整量 reload 收敛。
+                    self.reload();
                 }
                 self.busy = false;
                 match target {
