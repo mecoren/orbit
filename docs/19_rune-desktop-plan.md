@@ -2570,3 +2570,36 @@ Oracle：check/clippy/fmt 0；`cargo test --lib` 151 ×2；五门禁 0；每批�
 | `cargo fmt --all -- --check` | 0 |
 | `cargo test --lib --offline --config .cargo/local.toml` | **151 passed / 0 failed ×2**（R25 无新增用例，沿用 R24 等价性/状态层用例基线；1.07s / 0.94s） |
 | 门禁 | 五门禁全 0（`RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4`） |
+
+## 三十七、R26 新建任务局部 patch（2026-12-16）
+
+触发：R25 §36.3 登记的「结构性写仍整量快照」——新建抽屉提交后仍 `spawn_write` 整量
+`load_snapshot`；本轮先关闭其中不派生额外任务行的新建路径（普通新建，或完成态非重复任务）。
+
+Oracle：`cargo check` / `cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --lib`
+≥152 ×2；`RUNE_PARITY_OK`；新用例与整量快照逐字段等价；独立 commit。
+
+### 37.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 快照 upsert | `src/service.rs::Snapshot::upsert_from_detail` | 任务已存在复用原地 patch；不存在且 `detail.task.id == task_id`、`is_deleted == 0` 时插入 `tasks` 首位并重建 `task_by_id`；标签/提醒/附件/子任务/关联旗标复用详情投影，`recompute_counts` 全量重算 |
+| 新建写通道 | `src/service.rs::Msg::TaskCreated`、`src/state.rs::State::spawn_task_create` | 写成功回新任务 id，只 `load_detail` → `apply_detail_upsert` → `rebuild_rows`；并发写序号非最后返回 `ReloadNeeded` 回落整量 reload |
+| 调用点 | `src/state.rs::submit_create` | 普通新建走 `spawn_task_create`；完成态重复任务会派生下一期行，仍走 `spawn_write` 整量 reload |
+| 测试 | `src/service.rs::upsert_from_detail_matches_full_snapshot_after_create` | 空快照 + 项目/标签/子任务/提醒/截止任务，upsert 后与全新 `load_snapshot` 逐字段一致；id 不匹配/详情缺失返回 false |
+
+### 37.2 登记未做（不静默）
+
+- 快速添加仍整量 reload（可能新建项目/标签全局实体，需另建全局实体补丁链）。
+- 删除/恢复/彻底删除、批量操作、项目增删改归档、应用排程、周回顾顺延/唤醒等结构性写仍整量快照。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows 实机验证仍按既有登记。
+
+### 37.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（仅 vendored `rune`/`rune-render` 既有警告提示） |
+| `cargo test --lib --offline --config .cargo/local.toml` | **152 passed / 0 failed**（新增 1 条 upsert 等价性用例；1.19s） |
+| 定向复跑 | `upsert_from_detail_matches_full_snapshot_after_create` **1 passed**（0.11s） |
+| 门禁 | `RUNE_PARITY_OK`（121 项；Tauri 独有 40 白名单 40 / Rune 独有 12 白名单 12） |
