@@ -152,6 +152,36 @@ impl Snapshot {
         true
     }
 
+    /// 批量单任务写局部 patch：所有详情均对应快照里已存在的存活任务才收敛，
+    /// 任一缺失返回 false（调用方回落整量 reload）。投影逐任务更新、计数只重算一次。
+    pub fn patch_tasks_from_details(&mut self, details: &[DetailData]) -> bool {
+        if details.is_empty() {
+            return false;
+        }
+        let valid = details.iter().all(|data| {
+            data.detail.as_ref().is_some_and(|detail| {
+                detail.task.id == data.task_id
+                    && detail.task.is_deleted == 0
+                    && self.task_by_id.contains_key(&data.task_id)
+            })
+        });
+        if !valid {
+            return false;
+        }
+        for data in details {
+            let Some(detail) = data.detail.as_ref() else {
+                return false;
+            };
+            let Some(&index) = self.task_by_id.get(&data.task_id) else {
+                return false;
+            };
+            self.apply_detail_row(index, &detail.task);
+            self.apply_detail_projections(data, detail);
+        }
+        self.recompute_counts();
+        true
+    }
+
     /// 新建/恢复等新增任务行的局部收敛：任务已存在时等价 patch；不存在且存活时
     /// 把详情任务行插入快照首位并重建 id 索引。`detail.task.id` 与请求 task_id 不一致、
     /// 任务已删除或详情缺失时返回 false（调用方回落整量 reload）。
@@ -391,6 +421,8 @@ pub enum Msg {
     TasksRemoved(Vec<i64>),
     /// 批量恢复写路径（局部 patch）：写成功后只装载这些任务详情包并 upsert 回快照。
     TasksCreated(Vec<DetailData>),
+    /// 批量单任务写路径（局部 patch）：写成功后只装载这些任务详情包并原地更新快照行与投影。
+    TasksPatched(Vec<DetailData>),
     /// 设置页数据装载完成。
     Settings(Box<SettingsData>),
     /// 设置写路径：设置数据与首屏快照同时更新，附一行操作结果。
@@ -4155,6 +4187,102 @@ mod tests {
 
         assert!(!snapshot.remove_tasks(&[999_999]));
         assert!(!snapshot.remove_tasks(&[]));
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 批量单任务写局部 patch 与整量快照等价：多任务改期/优先级/项目/标签后，
+    /// 计数、任务行与投影逐字段一致；空集合或缺失任务拒绝局部收敛。
+    #[test]
+    fn patch_tasks_from_details_match_full_snapshot() {
+        let dir = unique_dir("batch-patch");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        let project = rt
+            .block_on(create_project(&pool, "项目".to_string()))
+            .expect("project");
+        let first = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "批量一".to_string(),
+                    project_id: Some(project),
+                    ..Default::default()
+                },
+            ))
+            .expect("first");
+        let second = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "批量二".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("second");
+        let label = rt
+            .block_on(create_label(&pool, "工作".to_string(), None))
+            .expect("label");
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        let rows = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .tasks
+                .iter()
+                .map(|task| (task.id, format!("{task:?}")))
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        };
+
+        let due = local_today_zero() + 18 * 3_600_000;
+        rt.block_on(set_due(&pool, first, Some(due)))
+            .expect("due first");
+        rt.block_on(set_due(&pool, second, Some(due)))
+            .expect("due second");
+        rt.block_on(set_priority(&pool, first, 4))
+            .expect("priority");
+        rt.block_on(set_project(&pool, second, Some(project)))
+            .expect("project");
+        rt.block_on(toggle_task_label(&pool, first, label, false))
+            .expect("label first");
+        rt.block_on(toggle_task_label(&pool, second, label, false))
+            .expect("label second");
+        let details = [
+            rt.block_on(load_detail(&pool, first))
+                .expect("first detail"),
+            rt.block_on(load_detail(&pool, second))
+                .expect("second detail"),
+        ];
+        assert!(snapshot.patch_tasks_from_details(&details));
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh");
+        assert_eq!(snapshot.all, fresh.all);
+        assert_eq!(snapshot.undone, fresh.undone);
+        assert_eq!(snapshot.planned, fresh.planned);
+        assert_eq!(snapshot.project_undone, fresh.project_undone);
+        assert_eq!(rows(&snapshot), rows(&fresh));
+        assert_eq!(snapshot.task_primary_label, fresh.task_primary_label);
+        let labels = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .task_labels
+                .iter()
+                .map(|(id, labels)| (*id, format!("{labels:?}")))
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        };
+        assert_eq!(labels(&snapshot), labels(&fresh));
+        assert_eq!(snapshot.task_label_index, fresh.task_label_index);
+        assert_eq!(snapshot.task_by_id.len(), 2);
+        assert!(!snapshot.patch_tasks_from_details(&[]));
+        let mut missing = details[0].clone();
+        missing.task_id = 999_999;
+        assert!(!snapshot.patch_tasks_from_details(&[missing]));
+        let mut no_detail = details[0].clone();
+        no_detail.detail = None;
+        assert!(!snapshot.patch_tasks_from_details(&[no_detail]));
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);

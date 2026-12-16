@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R31：批量/拖拽/周回顾/排程写局部 patch（2026-12-16）
+
+- **批量单任务局部 patch**：新增 `Snapshot::patch_tasks_from_details`、`Msg::TasksPatched`、`State::spawn_tasks_patch`；批量未完成/收藏/改期/优先级/项目/我的一天/标签及对应撤销、逾期顺延、周回顾批量顺延、规划今天应用排程写后只重载相关任务详情包并统一重算计数，不再整量 `load_snapshot`。
+- **单任务写接入**：周回顾单条顺延/唤醒、列表拖拽、看板列内排序、看板跨列（项目/优先级/截止/标签/非重复完成与状态）改走 `spawn_task_patch`；复制任务改走 `spawn_task_create`。
+- **验证**：`fmt` 0；`clippy --lib -- -D warnings` 0；`cargo test --lib -- --test-threads=1` **154 passed ×2**（新增批量局部 patch 与整量快照逐字段等价用例）；`RUNE_PARITY_OK`。
+
 ### GPUI 第 37 轮：主路径工作流回归与 P2 性能长尾（2026-12-16）
 
 - **主路径工作流回归**：新增 `apps/desktop-gpui/tests/workflow.rs`，真实临时库驱动 `service.rs` + `load_snapshot` 覆盖三条主路径——任务创建/完成/取消完成/删除/恢复/彻底删除、同步配置保存/读取/空凭据沿用、全量备份导出→改动库→导入恢复；CI Windows/Unix 双平台增加 workflow 步骤与失败日志上传，`parity-report` 增设 workflow 锚点（11→12 项）。

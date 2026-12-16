@@ -2721,3 +2721,40 @@ Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --li
 | `cargo run --offline --config .cargo/local.toml --example verify_keyring` | `KEYRING_OK: orbit.verify-keyring/selftest-11724` |
 | `cargo fmt --all -- --check` | 0 |
 | `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（9.03s 增量；仅 vendored 既有警告） |
+
+## 四十二、R31 批量/拖拽/周回顾/排程写局部 patch（2026-12-16）
+
+触发：§40.2 登记的「批量操作、拖拽、周回顾顺延/唤醒、应用排程仍整量 reload」；
+这些写都只修改快照里已存在任务行的字段/投影，不新增任务行也不派生重复下一期。
+本轮统一走批量单任务局部 patch，写后只重载相关任务详情包。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥154 ×2；
+`RUNE_PARITY_OK`；局部 patch 与整量 `load_snapshot` 逐字段等价；独立 commit。
+
+### 42.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 批量局部收敛 | `src/service.rs::Snapshot::patch_tasks_from_details` | 先校验全部详情对应快照已有存活任务，再逐任务更新行与标签/提醒/附件/子任务/关联投影，最后只 `recompute_counts` 一次；空集合/缺失/删除任务返回 false |
+| 批量消息与状态层 | `src/service.rs::Msg::TasksPatched`、`src/state.rs::State::spawn_tasks_patch` / `apply_details_patch` | 写成功校验写序号后逐个 `load_detail`；状态层收敛失败回落整量 reload |
+| 单任务写接入 | `src/state.rs` | 周回顾单条顺延/唤醒、任务列表拖拽、看板列内排序、看板跨列（项目/优先级/截止/标签/非重复完成与状态）走 `spawn_task_patch` |
+| 批量写接入 | `src/state.rs` | 逾期分组顺延、周回顾批量顺延、规划今天应用排程、批量未完成/收藏/改期/优先级/项目/我的一天/标签及对应批量撤销走 `spawn_tasks_patch` |
+| 复制任务 | `src/state.rs::duplicate_task` | 改走 `spawn_task_create`，写后只装载新任务详情包插入快照 |
+| 测试 | `src/service.rs::patch_tasks_from_details_match_full_snapshot` | 两任务改期/优先级/项目/标签后与整量 `load_snapshot` 的计数、任务行、标签投影逐字段一致；空表/缺失 id/无详情返回 false |
+
+### 42.2 登记未做（不静默）
+
+- 项目增删改归档/项目回顾、彻底删除（purge）、快速添加新建项目或标签、完成重复任务派生下一期、
+  批量完成含重复任务、详情写里的新建标签/子任务转独立任务仍走整量 reload。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows
+  实机验证仍按既有登记。
+
+### 42.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（10.06s；使用锁定 rev 缓存依赖） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **154 passed / 0 failed**（2.84s / 2.95s；新增批量 patch 等价性 1 条） |
+| 定向复跑 | `patch_tasks_from_details_match_full_snapshot` **1 passed** |
+| 门禁 | `RUNE_PARITY_OK` |
