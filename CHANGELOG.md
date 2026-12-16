@@ -25,6 +25,38 @@
 
 ## [Unreleased]
 
+### CMP 第十六轮：启动性能 P0、侧栏项目卡/未分组与四象限 1:1（2026-12-16）
+
+- **启动性能 P0（修 ANR/超时）**：定位到 `OrbitGlassPanel` 默认 `GlassEffect.Regular`
+  （SaltUI 折射玻璃 / HazeGlass）在软件 GPU 下首帧耗时 >15s，RenderThread 100% kernel
+  致输入焦点等待 5s 触发 ANR；改 `GlassEffect.Blur`（Haze 模糊档，保留采样/描边/高光）
+  后同模拟器冷启动 **4.33–9.41s + 1 次 timeout → 1.42–3.09s 全部成功**（最终构建 6 次
+  COLD 1.69–3.09s 中位 2.57s；Flutter 参考包 2.31–4.59s）；`OrbitGlassTest` 采样回归仍通过。
+- **启动门控异步化**：`OrbitApp` 的整库读取/解密反序列化/首启种子构建全部移到
+  `Dispatchers.Default`（`BootState` Loading/Locked/Ready/Failed），Loading 期只绘底色，
+  大库不阻塞首帧；加密解锁门沿用后台 PBKDF2；`UnlockGateTest` 用 `waitUntil` 适配。
+- **侧栏对齐 Flutter 现网**：功能卡收敛为 4 行（搜索/筛选器/回顾/回收站），分诊入口迁至
+  任务列表 ⋮ 菜单「分诊未分组」；「项目」段标题 + 分段卡（项目行 = 深度×14 缩进 +
+  折叠箭头 30×48 + 彩色 folder 22 + 标题 16/500 + 待回顾琥珀点 + 计数徽标 + 拖拽把手；
+  新建项目为卡末段）；把手拖拽垂直重排落 `sortOrder`（`reorderProjects`）；已归档段
+  （folder + 15sp 次要 + 恢复）与未分组独立单段卡；新增 `gripVertical` 图标。
+- **四象限 1:1**：改 2×2 常驻满视口（不整页滚动、格内 LazyColumn 自滚、每象限上限 60
+  与溢出提示）；四格等分剩余高度、页头去副标/说明菜单；卡头 16dp 语义色圆底白罗马数字 +
+  行动短语 13/600 着色 + 计数 12/600 + 1px 分隔线、空象限居中「没有任务」；行 = compact
+  方角勾选 + 标题 13/500 单行 + 次行（截止短标蓝/红 + 铃铛 + 进度%）+ 星标 32 热区；
+  点进详情/长按操作/勾选完成/星标收藏；`OrbitCheckbox` 增 `compact` 参数。
+- **发版收口**：`docs/RELEASE.md` 补灰度放量门槛表（Internal → Alpha → 1%…100%）、
+  回滚触发标准、三端回滚动作（Play Halt/Release 下架/`latest-cmp.json` 只升不降/数据备份/
+  热修复流程）与完整发布检查单；CI `mobile-cmp.yml` 增 `version-monotonic` 门禁并修正
+  JDK 25 步骤名称。
+- **验证**：`desktopTest **220/220 ×2**`（新增 `SidebarParityTest` 2 例、`MatrixParityTest`
+  2 例；0 skip / 0 failure）；`:androidApp:assembleDebug` **26,424,726 B** /
+  `assembleRelease` **3,962,882 B**；五门禁 0（`VERSION_SYNC_OK 0.1.4 (10)` /
+  `VERSION_MONOTONIC_OK 10` / `PARITY_OK` / style 通过 / `RELEASE_LOG_OK 0.1.4`）；
+  Pixel_9_Pro_XL 模拟器最终构建 6 次 COLD 冷启动 **1.69–3.09s**（中位 2.57s，全部成功）、
+  PSS 34.8MB；截图 `android-r16-sidebar.png`/`android-r16-matrix.png` 目检通过（矩阵
+  50% 换行缺陷已修为截止文案让位省略）。
+
 ### CMP 第十五轮：Flutter 现网 UI 1:1 对齐（原语、卡片任务行与侧栏，2026-12-16）
 
 - **参考包同机实拍**：在 Pixel_9_Pro_XL 模拟器构建运行 Flutter x86_64 release（38.1MB），

@@ -169,6 +169,18 @@
 | 回归与产物 | ✅ | `OrbitTaskRowTest` 2 例 + `OrbitGlassTest` 4 例 + `OrbitUiSmokeTest` 全绿；`desktopTest 216/216 ×2`；Debug/Release/desktop 产物可构建；五门禁 0；parity-check 新增 11 条第十五轮断言 |
 | 同机 A/B（模拟器） | 🟡 | 同一 Pixel_9_Pro_XL（软件 GPU）实测 CMP Release vs Flutter x86_64 release：PSS **31.5–40.8MB vs 90.1–97.3MB**、APK **3.95MB vs 38.1MB**（明显占优）；冷启动 CMP 成功轮次 2.05–3.17s，但 **6 次中 2 次 `am start -W` 超时（约 10.4s）**，Flutter 2.31–4.59s 全部成功（CMP 启动稳定性待查，见下轮） |
 
+## 一之七、第十六轮：启动性能 P0 + 侧栏项目卡/未分组 + 四象限 1:1（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 冷启动超时/ANR（P0） | ✅ | 根因实测：SaltUI `GlassEffect.Regular`（Haze 折射玻璃 HazeGlass）软件 GPU 首帧 >15s、RenderThread 100% kernel 致输入焦点超时 ANR；改 `GlassEffect.Blur`（Haze 模糊档，保留采样/边缘高光）后同机冷启动 **1.42–3.09s 全部成功**（异步门控后 6 次 1.42–2.46s；最终构建 6 次 COLD 1.69–3.09s 中位 2.57s；原 4.33–9.41s + 1 次 timeout 10.66s）；Flutter 参考包 2.31–4.59s；PSS 31.3–39.2MB（最终 34.8MB） |
+| 启动门控异步化 | ✅ | `OrbitApp` 读取/解密/反序列化/种子构建移到 `Dispatchers.Default`（`BootState`），Loading 期只绘底色；`UnlockGateTest` 改 `waitUntil` 适配；大库不阻塞首帧 |
+| 侧栏功能卡/未分组 | ✅ | 功能卡收敛为 4 行（搜索/筛选器/回顾/回收站）；分诊入口迁至任务列表 ⋮ 菜单「分诊未分组」；未分组为项目段后独立单段卡（inbox 图标 + 16/500 + 计数徽标 + 右箭头） |
+| 侧栏项目卡 | ✅ | 「项目」段标题 + 分段卡：项目行 = 深度×14 缩进 + 折叠箭头（22/30×48 热区，叶子等宽占位）+ 彩色 folder 22 + 标题 16/500 + 待回顾琥珀点 8 + 计数徽标 + 拖拽把手 30×48；新建项目为卡末段（+ 图标 + 15sp 次要）；已归档段 = folder 彩色 + 15sp 次要 + 恢复文字钮；行 16/12 内边距、横向拖动改层级保留、长按操作菜单 |
+| 项目垂直重排 | ✅ | 把手拖拽跟手位移并在松手后按行高折算步数，`OrbitRepository.reorderProjects` 回写可见序 `sortOrder`；`SidebarParityTest` 2 例（结构 + 重排落库） |
+| 四象限 1:1 | ✅ | 2×2 常驻四格等分剩余视口（不整页滚动、格内 LazyColumn 自滚、每象限上限 60 + 溢出提示）；卡头 16dp 圆底白罗马数字 + 行动短语 13/600 着色 + 计数 12/600（空态灰）+ 1px 分隔线；空象限居中「没有任务」12 次要；行 = compact 勾选（视觉 22/宽 44 热区）+ 标题 13/500 单行 + 次行（截止短标 11 蓝/红 + 铃铛 11 + 进度 11）+ 星标 32 热区；点进详情/长按菜单/勾选完成/星标收藏；`MatrixParityTest` 2 例（空矩阵 2×2 无整页滚动、勾选/星标） |
+| 发版收口 | ✅ | `RELEASE.md` 补灰度放量门槛表、回滚触发标准与三端动作（Play Halt/Release 下架/`latest-cmp.json` 只升不降/数据备份/热修复流程）、发布检查单对齐；CI `mobile-cmp.yml` 增 `version-monotonic` 门禁（fetch-depth 0）与 Java 25 文案 |
+
 ## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
 | 项 | 状态 | 说明 |
@@ -200,7 +212,8 @@
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
 | SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮已对齐原语（勾选/按钮/页头/底栏指示器）、任务卡片行、今天页分段卡、清单快捷/功能行；**矩阵/看板/表格/日历/搜索/设置/空态/快速添加面板、侧栏项目卡（folder 图标 + 计数徽标 + 拖拽把手）与未分组独立卡仍待逐屏复核** |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮对齐原语、任务卡片行、今天页分段卡、清单快捷/功能行；**第十六轮对齐侧栏项目卡/已归档/未分组独立卡、四象限 2×2 满视口版式**；剩余：看板（264 列宽与卡片信息层级）/表格（6 列权重）/日历/搜索/设置/空态/快速添加面板逐屏复核与页头实时玻璃采样 |
+| 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR（`GlassEffect.Blur`）+ 启动门控异步化；模拟器冷启动 1.42–3.09s 全成功（最终 6 次 1.69–3.09s 中位 2.57s）、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
 | ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
@@ -235,7 +248,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 216/216（连跑两遍）
+./gradlew :composeApp:desktopTest        # 220/220（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -255,12 +268,17 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 216/216，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 220/220，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十五轮在模拟器上运行 Flutter 参考包并逐屏对照，把 CMP 的勾选框、按钮、
+> 结论：第十六轮先关掉第十五轮 A/B 暴露的 P0 启动超时（SaltUI 折射玻璃在软件 GPU 下
+> 首帧 >15s 触发 ANR，切 Haze 模糊档后 1.42–2.46s 全成功；启动门控异步化），再把
+> 侧栏项目卡/已归档/未分组独立卡与四象限 2×2 满视口版式对齐 Flutter 现网源码；
+> 看板/表格/搜索/设置等页面的逐屏 1:1 与页头实时玻璃采样仍登记待续。
+>
+> 第十五轮在模拟器上运行 Flutter 参考包并逐屏对照，把 CMP 的勾选框、按钮、
 > 页头几何、底栏选中胶囊、任务卡片行/今天页分段卡与侧栏快捷行对齐到 Flutter 现网
 > 形态；矩阵/设置等剩余页面、侧栏项目卡与页头实时玻璃采样如实登记待续。
 >

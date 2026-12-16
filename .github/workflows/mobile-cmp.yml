@@ -29,8 +29,11 @@ jobs:
         working-directory: apps/mobile-cmp
     steps:
       - uses: actions/checkout@v4
+        with:
+          # versionCode 单调校验需要读取上一含 CMP 的祖先 tag。
+          fetch-depth: 0
 
-      - name: Setup Java 21
+      - name: Setup Java 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -52,6 +55,9 @@ jobs:
 
       - name: Version sync gate
         run: node scripts/sync-version.mjs --check
+
+      - name: versionCode 单调校验（对照上一含 CMP 的 tag）
+        run: node scripts/version-monotonic.mjs
 
       - name: Feature parity gate
         run: node scripts/parity-check.mjs
@@ -102,7 +108,7 @@ jobs:
         working-directory: apps/mobile-cmp
     steps:
       - uses: actions/checkout@v4
-      - name: Setup Java 21
+      - name: Setup Java 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
