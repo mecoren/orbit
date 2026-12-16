@@ -141,11 +141,14 @@ check("docs", "文档链：状态源可索引、上游策略在位", () => {
   assert(has(index, "18ac-gpui-parity-cycle-report.md"), "docs/README 未索引 18ac");
   assert(has(index, "18ad-gpui-parity-round29.md"), "docs/README 未索引 18ad");
   assert(has(index, "18aj-gpui-round35.md"), "docs/README 未索引 18aj");
+  assert(has(index, "24_gpui-round36-gap-closure.md"), "docs/README 未索引 24（第 36 轮）");
   assert(existsSync(path.join(ROOT, "docs/20_gpui上游维护与升级策略.md")), "缺少 docs/20");
+  assert(existsSync(path.join(ROOT, "docs/24_gpui-round36-gap-closure.md")), "缺少 docs/24");
   const agents = read("AGENTS.md");
   assert(has(agents, "gpui-parity.mjs"), "AGENTS 未登记跨壳一致性门禁");
   assert(has(agents, "18aj-gpui-round35.md"), "AGENTS 当前状态源未登记 18aj");
-  return "18ac/18ad/18aj 已索引；docs/20 与 AGENTS 门禁登记在位";
+  assert(has(agents, "24_gpui-round36-gap-closure.md"), "AGENTS 当前状态源未登记 24");
+  return "18ac/18ad/18aj/24 已索引；docs/20 与 AGENTS 门禁登记在位";
 });
 
 check("updater-keys", "更新清单平台键与 updater.rs 的查找键一致", () => {
@@ -197,6 +200,57 @@ check("ui-entry", "跨壳 UI 入口（设置分类 + 顶层路由）", () => {
   });
   assert(has(out, "UI_ENTRY_PARITY_OK"), `ui-entry-parity 未通过：${out.trim()}`);
   return out.trim();
+});
+
+check("argus-parity", "Argus 原语对齐：滚动条几何 + 设置搜索/定位高亮", () => {
+  const scrollbar = read("apps/desktop-gpui/src/ui/scrollbar.rs");
+  for (const anchor of [
+    "pub fn scrollbar_track",
+    "pub fn scrollbar_thumb",
+    "pub fn at_frame_edge",
+    "pub fn track_margin",
+    "right_to_left",
+  ]) {
+    assert(has(scrollbar, anchor), `scrollbar 原语缺 Argus 锚点：${anchor}`);
+  }
+  const uiSettings = read("apps/desktop-gpui/src/ui/settings.rs");
+  for (const anchor of [
+    "pub const SETTINGS_CATALOG",
+    "pub fn fold_search",
+    "pub fn search_settings",
+    "pub fn located_tint",
+    "pub const LOCATED_DURATION_SECS",
+    "pub struct LocatedScope",
+  ]) {
+    assert(has(uiSettings, anchor), `设置搜索原语缺锚点：${anchor}`);
+  }
+  const view = read("apps/desktop-gpui/src/views/settings.rs");
+  for (const anchor of [
+    "fn search_results",
+    "fn locate_setting",
+    "search_settings(",
+    "LocatedScope::enter",
+    "settings-hit-",
+    "ORBIT_START_SETTINGS_SEARCH",
+  ]) {
+    assert(has(view, anchor), `设置页缺搜索/定位锚点：${anchor}`);
+  }
+  const tests = read("apps/desktop-gpui/tests/pure_logic.rs");
+  for (const anchor of [
+    "scrollbar_track_matches_argus_geometry_and_frame_edge",
+    "scrollbar_thumb_mirrors_in_right_to_left_horizontal_track",
+    "settings_search_catalog_is_well_formed",
+    "settings_search_matches_title_description_and_compact_queries",
+    "settings_located_tint_fades_out_over_1_8_seconds",
+  ]) {
+    assert(has(tests, anchor), `pure_logic 缺回归用例：${anchor}`);
+  }
+  const capture = read("apps/desktop-gpui/scripts/capture-screens.ps1");
+  assert(
+    has(capture, "65-settings-search") && has(capture, "66-settings-located"),
+    "截图脚本缺设置搜索/定位场景",
+  );
+  return "滚动条 RTL/贴框/轨道内缩 + 设置目录/搜索/定位高亮/纯逻辑/截图锚点齐备";
 });
 
 check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致、无 vendor patch", () => {
