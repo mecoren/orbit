@@ -506,6 +506,22 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 宿主边界（不宣称完成）：GPUI 仍无 WebDriver 等价 UI 点击到屏链路；签名 Release 跨版本升级、
 非 Windows 真机、NVDA/VoiceOver/Orca 与 175% DPI 矩阵沿用 §6 / §10.2 登记。
 
+## 12.1 2026-12-17 GPUI 第 38 轮增量（日历五档 1:1 对齐）
+
+> 详见 [`27_gpui-round38-calendar-parity.md`](27_gpui-round38-calendar-parity.md)。本轮不改变 §10/§13 评分口径，
+> 收口日历视图与 Tauri `calendar-view.tsx` / `month-calendar.tsx` / `year-overview.tsx` 的版式与交互差距：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| 日历工具栏在半宽卡头内被裁切、缺时间轴跨度内嵌与议程今天/节假日入口 | 新增全宽 `calendar_toolbar`（18px 标题 + 32 高分段）：开始/截止二档、五档图标密度、时间轴跨度嵌入「时间」与「年」之间、议程/时间档今天与议程节假日；`calendar_go_today(keep_mode)` 对齐 Tauri | `app/calendar_view.rs`；截图 `06/08/10` 目检；check/clippy/fmt 0 |
+| 月/周卡头旧版、月历固定 80 高不填满、选中/休班/周末配色漂移 | 月/周头部改大标题 + 相对日 + 上下翻页 + 回到今天 + 更新节假日四 32px 图标钮（tooltip）；月历 6 行 flex 填满、选中主色描边、休/班/工作日/周末色对齐；日格改优先级圆点行（≤4 + N）；周头窄窗截断不挤动作 | 截图 `06/07` 目检；`calendar_day_dots` |
+| 右栏固定 348、日头旧版、空态泛化、任务行信息不足 | 右栏 `flex_1` 50:50；头部标题/`N 条`/「点击日期定位」；`DayHeaderRow` 1:1（选中左主色竖条、日期/星期/相对日/今天徽标/N 条）；议程日头休/班徽标与分隔线；空态按档位文案 + 引导；`calendar_task_row` 对齐 `CalendarTaskRow`（44 高、标签 ≤2 +N、项目分隔点、提醒/描述/逾期 tooltip、行尾时刻/逾期红标） | 截图 `06/10` 目检；`pure_logic` 141 ×2 |
+| 年视图为 42 格补位卡网格，缺 `YearOverviewPanel` 版式 | 重写：大年份点击回月 + 干支生肖 + 春节/初一图例 + 上下年钳制；12 迷你月 3×4 等分、仅本月日期、今天主色方块、周末蓝字、农历初一月底杠 | 截图 `09` 目检 |
+| 议程不自动定位今天；时间轴跨度栏卡内重复；周标题窄宽挤压 | 议程 `scrollToToday` 一次性定位 + 进档复位；删时间轴卡内跨度栏；`ScrollStrategy::Top` 对齐选中日；周头 `flex_1+truncate` 与动作组 `flex_shrink_0` | 截图 `07/08/10` 目检；`pure_logic` 141 |
+
+宿主边界沿用 §6 / §10.2 / §12 登记（无 WebDriver 点击到屏、签名 Release 跨版本升级、非 Windows 真机、
+NVDA/VoiceOver/Orca、175% DPI 矩阵）。
+
 ## 13. 2026-12-16 终版量化评分与逐项判定依据（1–10 整数）
 
 > 本节是最终评分口径：三个核心维度 19 个细分项，统一按 §1.1 的 10–1 档规则与 §1.2 的可数锚点

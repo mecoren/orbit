@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI 第 38 轮：日历五档 1:1 对齐与交互性能收口（2026-12-17）
+
+- **工具栏与口径**：日历外层工具栏对齐 Tauri（48 高标题 + 开始/截止二档 32 高分段 + 月/周/时间/年/议程五档图标切换 + 时间轴内嵌日/三日/周/两周跨度 + 议程/时间的今天与节假日按钮）；`CalendarDateField` 补开始/截止短标签与开始日期/截止日期全称；`calendar_go_today(keep_mode)` 按 Tauri 语义保留周/时间档。
+- **月/周视图**：卡头改「大号月份或周范围标题 + 相对日副标 + 上下翻页 + 回到今天（LocateFixed）+ 更新节假日（RefreshCw）」四图标动作（带 tooltip）；月历 6 行等分填满高度、休/班/工作日/今天/周末与选中描边对齐 Tauri；日格内改优先级色圆点行（≤4 枚 + N）；周头窄宽标题截断不挤掉动作钮。
+- **右栏与任务行**：月/周/年分栏改 50:50（间距 12）；头部标题/`N 条` 胶囊/「点击日期定位」对齐；日头实现选中左主色竖条 + 日期/星期/相对日/今天描边徽标/N 条；议程日头带休/班语义徽标与分隔线；空态按档位给「本月/本周/本年没有带{截止日期|开始日期}的任务」+ 引导；任务行抽 `calendar_task_row` 对齐 `CalendarTaskRow`（44 高、优先级竖条、标签 ≤2 +N、项目分隔点、提醒/描述/逾期 tooltip、行尾 HH:mm 或逾期红标）。
+- **年/议程/时间轴**：年视图重写为 `YearOverviewPanel`（大年份点击回月 + 干支生肖 + 春节/初一图例 + 上下年钳制 1901–2100；12 迷你月 3×4 等分、今天 85% 高度主色方块、周末蓝字、农历初一月标志）；议程首挂/换月自动定位今天或最近未来日并带休班徽标；时间轴跨度栏收口到工具栏，删卡内重复行。
+- **上游与验证**：稀疏索引核对 `gpui-kit 1.0.0` / `gpui 0.3.0` 为当日最新可达版本，本仓精确锁版与 `docs/20` 一致；`pure_logic` **141 passed ×2**（新增 `weekday_cn` 单测）、`workflow` 3 ×2、`ui_behavior` 5 ×2；check/clippy/fmt 0；`PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`GPUI_GATE_OK（12 项）`、`audit-unbounded` 0、`oss-parity` 通过、`VERSION_SYNC_OK: 0.1.4`；release exe 62,583,808 B，几何 ×2、20k 探针启动 578ms/首帧 587ms/WS 119.5MB/空闲 CPU 0.062s(5s)，五档日历截图目检修复周头裁切（详见 `docs/27`）。
+
 ### Rune 第 38 轮：写路径局部快照收口与设置折叠动效（2026-12-16）
 
 - **重复任务完成/批量/撤销局部 patch（R35）**：新增 `Snapshot::patch_and_upsert_details` / `patch_and_remove_details`、`Msg::TaskCompleted` / `BatchCompleted`（携带完成/下一期详情包）/ `CompletionUndone` 与 `spawn_task_complete` / `spawn_batch_complete` / `spawn_completion_undo` / `spawn_tasks_create`；列表勾选、详情状态循环、看板跨列完成、批量完成、完成态新建重复任务、字段撤销全部局部收敛，删除 `spawn_write` 整量通道。
