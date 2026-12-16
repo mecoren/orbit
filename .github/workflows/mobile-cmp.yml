@@ -65,6 +65,9 @@ jobs:
       - name: UI token audit
         run: node scripts/style-check.mjs
 
+      - name: ktlint 静态门禁（基线零新增）
+        run: node scripts/ktlint-check.mjs
+
       - name: Release log gate（CHANGELOG + core 版本日志同源，日常也拦）
         run: node scripts/release-log-check.mjs
 
