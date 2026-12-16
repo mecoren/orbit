@@ -45,6 +45,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 private val conflictJson = Json { ignoreUnknownKeys = true }
 
@@ -64,7 +65,8 @@ fun SyncConflictsScreen(state: OrbitAppState) {
     val pending = state.repo.countConflicts("unresolved")
     val rows = state.repo.listConflicts(if (showAll) null else "unresolved", 200)
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "冲突记录",
             subtitle = "$pending 条待处理 · 本地留档不同步",
@@ -85,9 +87,11 @@ fun SyncConflictsScreen(state: OrbitAppState) {
                 }
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "filter") {

@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.Instant
@@ -91,6 +92,7 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 设置总页（对齐 Flutter `settings_screen.dart` 版式与分组顺序）。 */
 @Composable
@@ -106,12 +108,17 @@ fun SettingsScreen(state: OrbitAppState) {
     val trashCount = state.repo.trashTasks.size
     val today = todayLocal()
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "设置")
+    OrbitGlassHeaderPage(
+        header = {
+        OrbitPageHeader(
+            title = "设置",
+        )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = 8.dp,
+                top = 56.dp + 8.dp,
                 bottom = orbitBottomNavClearance(extra = 32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -665,11 +672,14 @@ private fun showDigestEditor(state: OrbitAppState, overlay: OrbitOverlayState) {
 fun AppearanceScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val settings = state.repo.settings
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(title = "外观", onBack = { state.back() })
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "theme") {
@@ -799,7 +809,8 @@ private fun Color.toHexString(): String {
 fun LabelManagerScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "标签管理",
             subtitle = "${state.repo.labels.size} 个标签",
@@ -808,9 +819,11 @@ fun LabelManagerScreen(state: OrbitAppState) {
                 OrbitIconButton(OrbitIconName.plus, "新建标签", onClick = { showLabelEditor(state, overlay, null) })
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.repo.labels.isEmpty()) {
@@ -886,7 +899,8 @@ private fun showLabelEditor(
 fun TemplateManagerScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "任务模板",
             subtitle = "${state.repo.templates.size} 个模板 · 点击套用 / 铅笔编辑",
@@ -895,9 +909,11 @@ fun TemplateManagerScreen(state: OrbitAppState) {
                 OrbitIconButton(OrbitIconName.plus, "新建模板", onClick = { showTemplateEditor(state, overlay) })
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.repo.templates.isEmpty()) {
@@ -1027,15 +1043,18 @@ fun NavModulesScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val enabled = state.repo.settings.enabledModules
     val disabled = NavModule.entries.filter { it !in enabled }
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "功能模块",
             subtitle = "底栏显示前 ${minOf(4, enabled.size)} 个 · 其余进「更多」",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "enabled-label") { OrbitSectionLabel("已启用 ${enabled.size}") }
@@ -1108,11 +1127,14 @@ fun AboutScreen(state: OrbitAppState) {
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
     var downloadVersion by remember { mutableStateOf("") }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(title = "关于", onBack = { state.back() })
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "brand") {
@@ -1304,7 +1326,8 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
         "boot_skip" to "跳过",
     )
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "通知历史",
             subtitle = "$total 条本地记录 · 不同步",
@@ -1320,9 +1343,11 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                 }
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "switch") {
@@ -1578,15 +1603,18 @@ fun QuickActionsScreen(state: OrbitAppState) {
         state.repo.setQuickActions(on, off)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "编辑操作",
             subtitle = "快速添加工具栏 · 点开即见 ${enabled.size} 档",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "preview") {

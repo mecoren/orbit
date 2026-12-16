@@ -63,6 +63,7 @@ import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /**
  * 全局搜索（对齐 Flutter `search_screen.dart`）：输入框自动聚焦 + 300ms 防抖，
@@ -85,8 +86,12 @@ fun SearchScreen(state: OrbitAppState) {
         }
     }
     val result = remember(debounced, state.repo.tasksRevision, state.repo.projectsRevision) { state.repo.search(debounced) }
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "搜索")
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(title = "搜索")
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
             OrbitTextField(
                 value = query,
@@ -193,6 +198,7 @@ fun SearchScreen(state: OrbitAppState) {
                 }
             }
         }
+        }
     }
 }
 
@@ -274,28 +280,32 @@ fun TrashScreen(state: OrbitAppState) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(
             title = "回收站",
             subtitle = "${tasks.size} 项 · " + if (retention <= 0) "永久保留" else "保留 $retention 天",
             actions = {
-                if (tasks.isNotEmpty()) {
-                    cn.wait.orbit.cmp.ui.components.OrbitTextButton("清空", onClick = {
-                        cn.wait.orbit.cmp.ui.sheets.showConfirm(
-                            overlay,
-                            "清空回收站",
-                            "将彻底删除 ${tasks.size} 项任务，无法恢复。",
-                            "清空",
-                            true,
-                        ) {
-                            val before = state.repo.data
-                            val count = state.repo.emptyTrash()
-                            state.showToast("已清空 $count 项", "撤销") { state.repo.restore(before) }
-                        }
-                    })
-                }
+            if (tasks.isNotEmpty()) {
+            cn.wait.orbit.cmp.ui.components.OrbitTextButton("清空", onClick = {
+            cn.wait.orbit.cmp.ui.sheets.showConfirm(
+            overlay,
+            "清空回收站",
+            "将彻底删除 ${tasks.size} 项任务，无法恢复。",
+            "清空",
+            true,
+            ) {
+            val before = state.repo.data
+            val count = state.repo.emptyTrash()
+            state.showToast("已清空 $count 项", "撤销") { state.repo.restore(before) }
+            }
+            })
+            }
             },
-        )
+            )
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         if (tasks.isEmpty()) {
             OrbitEmptyState(
                 icon = OrbitIconName.archive,
@@ -368,6 +378,7 @@ fun TrashScreen(state: OrbitAppState) {
                     }
                 }
             }
+        }
         }
     }
 }

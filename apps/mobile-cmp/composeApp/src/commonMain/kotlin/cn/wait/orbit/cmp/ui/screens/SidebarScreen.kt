@@ -77,6 +77,7 @@ import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import kotlin.math.abs
 import kotlin.math.round
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /**
  * 清单首页：9 个快捷视图 + 4 个功能入口 + 项目树 + 已归档 + 未分组。
@@ -134,7 +135,8 @@ fun SidebarScreen(state: OrbitAppState) {
         state.repo.reorderProjects(order)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "循迹",
             subtitle = "${today.month.number}月${today.day}日 ${today.weekdayText()}",
@@ -157,13 +159,15 @@ fun SidebarScreen(state: OrbitAppState) {
                 }, tint = OrbitTheme.colors.titleText, compact = true)
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 // 卡片外缘左右 12（对齐 Flutter 侧栏卡片边距）。
                 start = 12.dp,
                 end = 12.dp,
-                top = 8.dp,
+                top = 56.dp + 8.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),

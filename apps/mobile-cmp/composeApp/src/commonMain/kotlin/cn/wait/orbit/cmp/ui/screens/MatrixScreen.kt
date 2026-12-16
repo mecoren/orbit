@@ -56,6 +56,7 @@ import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.time.Clock
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 每象限最多渲染条数（对齐 Flutter 窗口化口径 `kBoardPageLimit`）。 */
 private const val MATRIX_QUADRANT_LIMIT = 60
@@ -73,8 +74,12 @@ private const val MATRIX_QUADRANT_LIMIT = 60
  */
 @Composable
 fun MatrixScreen(state: OrbitAppState) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "四象限")
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(title = "四象限")
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         EisenhowerMatrixBoard(
             state = state,
             tasks = state.repo.activeTasks,
@@ -82,6 +87,7 @@ fun MatrixScreen(state: OrbitAppState) {
                 .fillMaxWidth()
                 .weight(1f),
         )
+        }
     }
 }
 

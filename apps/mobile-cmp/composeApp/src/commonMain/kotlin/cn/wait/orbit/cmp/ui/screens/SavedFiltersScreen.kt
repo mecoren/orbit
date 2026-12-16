@@ -59,6 +59,7 @@ import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 保存筛选器：列表 + 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
 @Composable
@@ -72,7 +73,8 @@ fun SavedFiltersScreen(state: OrbitAppState) {
 
     val overlay = LocalOverlay.current
     val filters = state.repo.savedFilters
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "筛选器",
             subtitle = "${filters.size} 个已保存",
@@ -81,12 +83,14 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                 OrbitIconButton(OrbitIconName.plus, "新建筛选器", onClick = { showFilterEditor(state, overlay, null) })
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 16.dp,
+                top = 56.dp + 16.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
