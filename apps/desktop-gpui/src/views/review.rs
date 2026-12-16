@@ -9,9 +9,11 @@
 //! 3. **不做批量**：回顾是逐个项目的决定，批量「全部标记已回顾」会让周期失去意义。
 
 use gpui_kit::ScrollHandle;
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, SharedString, Window, div, px,
+    AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, Role, SharedString, Window, div, px,
 };
 use orbit_core::api::project_review_api::{self, ProjectReviewStatus};
 use sqlx::SqlitePool;
@@ -59,11 +61,12 @@ pub struct ReviewCenter {
     editing_interval: Option<i64>,
     /// 列表滚动句柄（自绘滚动条 + 滑行）。
     scroll: ScrollHandle,
+    /// 弹层焦点句柄（打开即聚焦 + Tab 圈定 + Esc 关闭）。
+    focus: FocusHandle,
 }
 
 impl ReviewCenter {
     pub fn new(service: Handle, cx: &mut Context<Self>) -> Self {
-        let _ = cx;
         Self {
             service,
             pool: None,
@@ -73,6 +76,7 @@ impl ReviewCenter {
             message: None,
             editing_interval: None,
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
         }
     }
 
@@ -83,6 +87,10 @@ impl ReviewCenter {
         self.editing_interval = None;
         self.message = None;
         self.refresh(cx);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     /// 关闭弹层。
@@ -232,10 +240,20 @@ impl ReviewCenter {
 
 impl EventEmitter<ReviewEvent> for ReviewCenter {}
 
+impl Focusable for ReviewCenter {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for ReviewCenter {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
+        }
+        // 打开即聚焦弹层并圈定 Tab，避免 Esc/键盘事件落到背后的列表。
+        if !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
         }
         let p = Palette::current(cx);
 
@@ -261,8 +279,8 @@ impl Render for ReviewCenter {
                     }),
             );
         } else {
-            for row in self.rows.clone() {
-                list = list.child(self.render_row(&p, &row, cx));
+            for row in &self.rows {
+                list = list.child(self.render_row(&p, row, cx));
             }
         }
 
@@ -278,6 +296,16 @@ impl Render for ReviewCenter {
             .child(
                 div()
                     .id("review-card")
+                    .track_focus(&self.focus)
+                    .focus_trap("review-dialog", &self.focus)
+                    .role(Role::Dialog)
+                    .aria_label("项目回顾")
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.close(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .w(px(SHEET_WIDTH))
                     .flex()
                     .flex_col()

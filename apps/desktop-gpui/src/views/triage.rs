@@ -10,6 +10,7 @@
 //!    排期走 due_date = 当日 18:00（与视图创建默认同口径）。
 
 use gpui_kit::ScrollHandle;
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -138,6 +139,10 @@ impl TriageDialog {
     }
 
     /// 关闭。
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
@@ -535,9 +540,13 @@ impl Focusable for TriageDialog {
 }
 
 impl Render for TriageDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
+        }
+        // 打开即把焦点移入弹层：否则根节点 on_key_down 收不到 1-9/T/M/N/P/D/Enter/Backspace/Esc。
+        if !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
         }
         let p = Palette::current(cx);
 
@@ -899,6 +908,7 @@ impl Render for TriageDialog {
             .child(
                 div()
                     .id("triage-card")
+                    .focus_trap("triage-dialog", &self.focus)
                     .w(px(SHEET_WIDTH))
                     .flex()
                     .flex_col()

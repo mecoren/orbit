@@ -4827,6 +4827,8 @@ impl Render for OrbitApp {
                     let labels = this.label_manager_view.clone();
                     let filters = this.saved_filter_view.clone();
                     let create = this.create_view.clone();
+                    let triage = this.triage_view.clone();
+                    let review = this.review_view.clone();
                     if this.confirm.is_some() {
                         this.close_confirm(cx);
                     } else if this.picker_target.is_some() {
@@ -4836,6 +4838,10 @@ impl Render for OrbitApp {
                         this.close_comment(cx);
                     } else if this.edit_project.is_some() {
                         this.close_project_edit(cx);
+                    } else if triage.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        triage.unwrap().update(cx, |view, cx| view.close(cx));
+                    } else if review.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        review.unwrap().update(cx, |view, cx| view.close(cx));
                     } else if weekly.as_ref().is_some_and(|view| view.read(cx).is_open()) {
                         weekly.unwrap().update(cx, |view, cx| view.close(cx));
                     } else if plan_day
