@@ -708,6 +708,8 @@ class OrbitRepository(
                 doneAt = null,
                 percentDone = 0,
                 dueDate = nextDue,
+                // 开始日期按 due 差值同步平移（对齐 core NextInstancePlan.delta_ms）。
+                startDate = task.startDate?.let { it + dayShift },
                 repeatEndParam = if (task.repeatEndType == RepeatEnd.AFTER_COUNT) {
                     (task.repeatEndParam - 1).coerceAtLeast(0)
                 } else {
