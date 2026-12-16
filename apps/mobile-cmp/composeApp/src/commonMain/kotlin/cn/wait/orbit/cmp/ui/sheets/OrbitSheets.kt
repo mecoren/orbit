@@ -403,9 +403,10 @@ fun showProjectPicker(state: OrbitAppState, overlay: OrbitOverlayState, current:
 fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Long) {
     overlay.show {
         val task = state.repo.task(taskId) ?: return@show
+        var newLabel by remember { mutableStateOf("") }
         OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
             if (state.repo.labels.isEmpty()) {
-                Text("还没有标签，可在「设置 → 标签管理」新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
+                Text("还没有标签，可在下方直接新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
             }
             state.repo.labels.forEach { label ->
                 val checked = label.id in task.labelIds
@@ -423,6 +424,19 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                     if (checked) OrbitIcon(OrbitIconName.check, OrbitTheme.colors.accent, size = 18.dp)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            OrbitTextField(newLabel, { newLabel = it }, "新建标签…")
+            Spacer(Modifier.height(6.dp))
+            OrbitTonalButton(
+                "新建并选中",
+                enabled = newLabel.isNotBlank(),
+                onClick = {
+                    val id = state.repo.createLabel(newLabel.trim(), "#3B82F6")
+                    state.repo.toggleLabel(taskId, id)
+                    newLabel = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(12.dp))
             OrbitPrimaryButton("完成", onClick = overlay::dismiss, modifier = Modifier.fillMaxWidth())
         }

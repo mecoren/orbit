@@ -95,6 +95,8 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var projectId by mutableStateOf(defaults.projectId)
     var labelIds by mutableStateOf(emptyList<Long>())
     var reminderAt by mutableStateOf<Long?>(null)
+    var reminderConstant by mutableStateOf(false)
+    var reminderIntervalMs by mutableStateOf<Long?>(null)
     var repeatDays by mutableStateOf(0)
     var repeatWeekdays by mutableStateOf(0)
     var repeatFromDone by mutableStateOf(false)
@@ -486,10 +488,11 @@ private fun showDraftLabelPicker(
     draft: QuickAddDraft,
 ) {
     overlay.show {
+        var newLabel by remember { mutableStateOf("") }
         val selected = draft.labelIds.toSet()
         OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
             if (state.repo.labels.isEmpty()) {
-                Text("还没有标签，可在「设置 → 标签管理」新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
+                Text("还没有标签，可在下方直接新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
             }
             state.repo.labels.forEach { label ->
                 OrbitActionRow(
@@ -501,6 +504,19 @@ private fun showDraftLabelPicker(
                     trailing = if (label.id in selected) "✓" else null,
                 )
             }
+            Spacer(Modifier.height(10.dp))
+            OrbitTextField(newLabel, { newLabel = it }, "新建标签…")
+            Spacer(Modifier.height(6.dp))
+            OrbitTonalButton(
+                "新建并选中",
+                enabled = newLabel.isNotBlank(),
+                onClick = {
+                    val id = state.repo.createLabel(newLabel.trim(), "#3B82F6")
+                    draft.labelIds = draft.labelIds + id
+                    newLabel = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(12.dp))
             OrbitPrimaryButton("完成", onClick = overlay::dismiss, modifier = Modifier.fillMaxWidth())
         }
@@ -600,13 +616,15 @@ fun showFullTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, seed: Qui
         it.description = seed.description
         it.dueDate = seed.dueDate
         it.dueTime = seed.dueTime
-        it.startDate = seed.startDate
+        it.startDate = seed.startDate ?: todayLocal().epochDay()
         it.durationMinutes = seed.durationMinutes
         it.percentDone = seed.percentDone
         it.priority = seed.priority
         it.projectId = seed.projectId
         it.labelIds = seed.labelIds
         it.reminderAt = seed.reminderAt
+        it.reminderConstant = seed.reminderConstant
+        it.reminderIntervalMs = seed.reminderIntervalMs
         it.repeatDays = seed.repeatDays
         it.repeatWeekdays = seed.repeatWeekdays
         it.repeatFromDone = seed.repeatFromDone
@@ -638,6 +656,8 @@ fun showEditTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, taskId: L
         it.status = task.status
         it.labelIds = task.labelIds
         it.reminderAt = task.reminders.firstOrNull()?.remindAt
+        it.reminderConstant = task.reminders.firstOrNull()?.isConstant ?: false
+        it.reminderIntervalMs = task.reminders.firstOrNull()?.intervalMs
         it.repeatDays = when (task.repeatMode) {
             1 -> 1
             2 -> 7
@@ -722,8 +742,36 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     form.durationMinutes,
                 ) { at ->
                     form.reminderAt = at
+                    if (at == null) form.reminderConstant = false
                 }
             })
+            if (form.reminderAt != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OrbitChip("持续提醒", form.reminderConstant, onClick = {
+                        form.reminderConstant = !form.reminderConstant
+                        if (form.reminderConstant && form.reminderIntervalMs == null) {
+                            form.reminderIntervalMs = cn.wait.orbit.cmp.data.ConstantInterval.DEFAULT_MS
+                        }
+                    })
+                }
+                if (form.reminderConstant) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    ) {
+                        cn.wait.orbit.cmp.data.ConstantInterval.PRESET_MINUTES.forEach { minutes ->
+                            val ms = minutes * 60_000L
+                            OrbitChip(
+                                if (minutes % 60 == 0) "每 ${minutes / 60} 小时" else "每 $minutes 分钟",
+                                form.reminderIntervalMs == ms,
+                                onClick = { form.reminderIntervalMs = ms },
+                            )
+                        }
+                    }
+                }
+            }
             OrbitInfoRow(OrbitIconName.tag, "标签", if (form.labelIds.isEmpty()) null else "${form.labelIds.size} 个", onClick = {
                 showDraftLabelPicker(state, overlay, form)
             })
@@ -731,10 +779,10 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             Text("预计时长", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                listOf(null to "无", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h").forEach { (minutes, label) ->
+                listOf(null to "无", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h", 90 to "1.5h", 120 to "2h", 180 to "3h").forEach { (minutes, label) ->
                     OrbitChip(label, form.durationMinutes == minutes, onClick = { form.durationMinutes = minutes })
                 }
-                OrbitChip("自定义…", form.durationMinutes != null && form.durationMinutes !in listOf(15, 30, 60, 120), onClick = {
+                OrbitChip("自定义…", form.durationMinutes != null && form.durationMinutes !in listOf(15, 30, 45, 60, 90, 120, 180), onClick = {
                     showDurationPicker(overlay, form.durationMinutes ?: 45) { minutes ->
                         form.durationMinutes = minutes
                     }
@@ -810,6 +858,12 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                         labelIds = form.labelIds,
                         subtaskTitles = form.subtasks.lines().filter { it.isNotBlank() },
                         reminderAt = form.reminderAt,
+                        reminderConstant = form.reminderConstant,
+                        reminderIntervalMs = if (form.reminderConstant) {
+                            cn.wait.orbit.cmp.data.ConstantInterval.normalize(form.reminderIntervalMs)
+                        } else {
+                            form.reminderIntervalMs
+                        },
                     )
                     val editId = form.editingTaskId
                     if (editId != null) {
@@ -862,12 +916,12 @@ fun showDurationPicker(
     onPick: (Int) -> Unit,
 ) {
     overlay.show {
-        var minutes by remember { mutableStateOf(current.coerceIn(1, 480)) }
+        var minutes by remember { mutableStateOf(current.coerceIn(1, 10080)) }
         OrbitSheet(title = "预计时长", onDismiss = overlay::dismiss) {
             NumberPicker(
                 value = minutes,
                 onValueChange = { minutes = it },
-                range = 1..480,
+                range = 1..10080,
                 label = { if (it % 60 == 0) "${it / 60} 小时" else "$it 分钟" },
                 visibleItemCount = 3,
                 itemHeight = 40.dp,

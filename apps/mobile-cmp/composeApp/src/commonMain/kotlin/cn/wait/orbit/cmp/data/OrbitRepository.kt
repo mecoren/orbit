@@ -560,7 +560,15 @@ class OrbitRepository(
         val subtasks = draft.subtaskTitles.filter { it.isNotBlank() }.mapIndexed { index, text ->
             Subtask(next++, text, position = index)
         }
-        val reminder = draft.reminderAt?.let { Reminder(next++, it, title = draft.title) }
+        val reminder = draft.reminderAt?.let {
+            Reminder(
+                id = next++,
+                remindAt = it,
+                intervalMs = draft.reminderIntervalMs,
+                isConstant = draft.reminderConstant,
+                title = draft.title,
+            )
+        }
         val task = Task(
             id = taskId,
             uuid = "task-$taskId-$now",
@@ -897,8 +905,30 @@ class OrbitRepository(
         }
         val reminders = when {
             draft.reminderAt == null -> emptyList()
-            existing.reminders.any { it.remindAt == draft.reminderAt } -> existing.reminders
-            else -> existing.reminders + Reminder(next++, draft.reminderAt, title = draft.title)
+            else -> {
+                val idx = existing.reminders.indexOfFirst { it.remindAt == draft.reminderAt }
+                if (idx >= 0) {
+                    existing.reminders.mapIndexed { i, r ->
+                        if (i == idx) {
+                            r.copy(
+                                isConstant = draft.reminderConstant,
+                                intervalMs = draft.reminderIntervalMs ?: r.intervalMs,
+                                notified = false,
+                            )
+                        } else {
+                            r
+                        }
+                    }
+                } else {
+                    existing.reminders + Reminder(
+                        id = next++,
+                        remindAt = draft.reminderAt,
+                        intervalMs = draft.reminderIntervalMs,
+                        isConstant = draft.reminderConstant,
+                        title = draft.title,
+                    )
+                }
+            }
         }
         val updated = existing.copy(
             title = draft.title.trim(),

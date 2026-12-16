@@ -554,6 +554,9 @@ data class TaskDraft(
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),
     val reminderAt: Long? = null,
+    /** 持续提醒开关与间隔（毫秒；仅 reminderAt 非空时生效）。 */
+    val reminderConstant: Boolean = false,
+    val reminderIntervalMs: Long? = null,
 )
 
 fun statusLabel(status: TaskStatus): String = when (status) {
