@@ -12,7 +12,7 @@ use crate::theme::Palette;
 use crate::ui::smooth_scroll;
 
 /// The gutter (`--scrollbar-size`).
-pub(crate) const SIZE: f32 = 10.;
+pub const SIZE: f32 = 10.;
 /// The shortest thumb: Blink gives an auto-sized custom thumb the platform
 /// scrollbar's thickness, 17 px on Windows.
 const MIN_THUMB: f32 = 17.;
@@ -43,18 +43,25 @@ struct Geometry {
     thumb: Bounds<Pixels>,
     visible: Pixels,
     max: Pixels,
+    /// 水平条在从右到左界面里镜像：内容与拇指都从右往左排（Argus
+    /// `Geometry::reversed` 同口径）。
+    reversed: bool,
 }
 
 impl Geometry {
     fn along(&self, point: Point<Pixels>) -> Pixels {
         match self.axis {
             Axis::Vertical => point.y,
+            Axis::Horizontal if self.reversed => self.track.left() + self.track.right() - point.x,
             Axis::Horizontal => point.x,
         }
     }
 
     fn start(&self, bounds: Bounds<Pixels>) -> Pixels {
-        self.along(bounds.origin)
+        match self.axis {
+            Axis::Horizontal if self.reversed => self.along(point(bounds.right(), bounds.top())),
+            _ => self.along(bounds.origin),
+        }
     }
 
     fn length(&self, bounds: Bounds<Pixels>) -> Pixels {
@@ -92,6 +99,13 @@ pub(crate) struct Scrollbar {
     content: Option<Pixels>,
     /// 与 `wheel_glide` 共享的滑行 key；设置了才让轨道翻页/连翻走滑行曲线。
     glide_key: Option<u64>,
+    /// 轨道贴外层容器边缘，而不是跟随滚动器自身（宽列表/表格横向滚动时
+    /// 让纵向条始终贴容器右缘；Argus `Scrollbar::at_frame_edge` 同口径）。
+    frame_edge: bool,
+    /// 从右到左界面镜像开关。官方 gpui 0.3.0 尚无全局 RTL 接口（Argus 走
+    /// vendor `is_right_to_left_interface`），默认 false；几何与纯函数已按
+    /// Argus 口径实现并可用无头用例验证，待上游提供布局方向后接线。
+    right_to_left: bool,
     dark: bool,
 }
 
@@ -111,7 +125,7 @@ pub(crate) fn scrolled(
         .relative()
         .child(wheel_glide(handle, handle, view, key))
         .child(scroller)
-        .child(scrollbar(bar_id, handle, dark).glide_key(key))
+        .child(scrollbar(bar_id, handle, dark).view(view).glide_key(key))
 }
 
 /// 横向普通滚动容器（看板板面等）的自绘滚动条外壳，其余同 [`scrolled`]。
@@ -127,7 +141,12 @@ pub(crate) fn scrolled_horizontal(
         .relative()
         .child(wheel_glide(handle, handle, view, key))
         .child(scroller)
-        .child(scrollbar(bar_id, handle, dark).horizontal().glide_key(key))
+        .child(
+            scrollbar(bar_id, handle, dark)
+                .horizontal()
+                .view(view)
+                .glide_key(key),
+        )
 }
 
 /// 只推进已有滑行目标、不接管滚轮事件的动画驱动。
@@ -160,6 +179,8 @@ pub(crate) fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, dark: b
         rail_below: None,
         content: None,
         glide_key: None,
+        frame_edge: false,
+        right_to_left: false,
         dark,
     }
 }
@@ -189,7 +210,27 @@ impl Scrollbar {
         self
     }
 
-    fn geometry(&self) -> Option<Geometry> {
+    /// 轨道两端内缩（Argus `track_margin`：`::-webkit-scrollbar-track { margin: N 0 }`）。
+    #[allow(dead_code)] // Argus 原语等价能力；当前消费点走默认零内缩，保留待贴边容器接入。
+    pub fn track_margin(mut self, margin: f32) -> Self {
+        self.margin = (px(margin), px(margin));
+        self
+    }
+
+    /// 轨道贴外层容器边缘（Argus `at_frame_edge`；滚动器宽于/高于容器时用）。
+    #[allow(dead_code)] // Argus 原语等价能力；表格/看板当前滚动器与容器同宽同高，无消费点。
+    pub fn at_frame_edge(mut self) -> Self {
+        self.frame_edge = true;
+        self
+    }
+
+    /// 由别的视图绘制该滚动条时指定滚动器视图（Argus `view` 同口径）。
+    pub fn view(mut self, view: EntityId) -> Self {
+        self.view = Some(view);
+        self
+    }
+
+    fn geometry(&self, frame: Bounds<Pixels>) -> Option<Geometry> {
         let viewport = self.handle.bounds();
         let border = self.border;
         let offset = self.handle.offset();
@@ -223,25 +264,23 @@ impl Scrollbar {
             return None;
         }
         let visible = length - border * 2.;
-        let track = match self.axis {
-            Axis::Vertical => Bounds::new(
-                point(
-                    viewport.right() - border - px(SIZE),
-                    viewport.top() + border + self.margin.0,
-                ),
-                size(px(SIZE), visible - self.margin.0 - self.margin.1),
-            ),
-            Axis::Horizontal => Bounds::new(
-                point(
-                    viewport.left() + border + self.margin.0,
-                    match &self.rail_below {
-                        Some(above) => above.bounds().bottom(),
-                        None => viewport.bottom() - border - px(SIZE),
-                    },
-                ),
-                size(visible - self.margin.0 - self.margin.1, px(SIZE)),
-            ),
-        };
+        // 右到左界面纵向条在容器左侧，横向拇指镜像（Argus 同口径）。
+        let right_to_left = self.right_to_left;
+        let mut track = scrollbar_track(
+            matches!(self.axis, Axis::Horizontal),
+            viewport,
+            frame,
+            border,
+            self.margin,
+            self.frame_edge,
+            right_to_left,
+        );
+        if let Some(above) = &self.rail_below
+            && matches!(self.axis, Axis::Horizontal)
+        {
+            // 看板/表格的横向独立轨道贴在滚动器的下沿（GPUI 扩展，Argus 无）。
+            track.origin.y = above.bounds().bottom();
+        }
         let track_length = f32::from(match self.axis {
             Axis::Vertical => track.size.height,
             Axis::Horizontal => track.size.width,
@@ -265,23 +304,88 @@ impl Scrollbar {
         } else {
             position.trunc()
         };
-        let thumb = match self.axis {
-            Axis::Vertical => Bounds::new(
-                point(track.left(), track.top() + px(position)),
-                size(px(SIZE), px(thumb_length)),
-            ),
-            Axis::Horizontal => Bounds::new(
-                point(track.left() + px(position), track.top()),
-                size(px(thumb_length), px(SIZE)),
-            ),
-        };
+        let thumb = scrollbar_thumb(
+            matches!(self.axis, Axis::Horizontal),
+            track,
+            px(thumb_length),
+            position,
+            right_to_left,
+        );
         Some(Geometry {
             axis: self.axis,
             track,
             thumb,
             visible,
             max,
+            reversed: right_to_left && matches!(self.axis, Axis::Horizontal),
         })
+    }
+}
+
+/// 滚动条轨道矩形（Argus `Scrollbar::track` 同口径，纯函数便于无头断言）。
+///
+/// `viewport` 是滚动器可视区，`frame` 是外层容器（仅 `frame_edge` 时使用）；
+/// `right_to_left` 时纵向条贴左侧、横向拇指从右往左排。
+#[allow(clippy::too_many_arguments)]
+pub fn scrollbar_track(
+    horizontal: bool,
+    viewport: Bounds<Pixels>,
+    frame: Bounds<Pixels>,
+    border: Pixels,
+    margin: (Pixels, Pixels),
+    frame_edge: bool,
+    right_to_left: bool,
+) -> Bounds<Pixels> {
+    let edge = if frame_edge { frame } else { viewport };
+    let span = |length: Pixels| length - border * 2. - margin.0 - margin.1;
+    if horizontal {
+        Bounds::new(
+            point(
+                viewport.left() + border + margin.0,
+                edge.bottom() - border - px(SIZE),
+            ),
+            size(span(viewport.size.width), px(SIZE)),
+        )
+    } else {
+        Bounds::new(
+            point(
+                if right_to_left {
+                    edge.left() + border
+                } else {
+                    edge.right() - border - px(SIZE)
+                },
+                viewport.top() + border + margin.0,
+            ),
+            size(px(SIZE), span(viewport.size.height)),
+        )
+    }
+}
+
+/// 拇指矩形（Argus `Scrollbar::geometry` 同口径）：水平 RTL 时从轨道右缘倒排。
+pub fn scrollbar_thumb(
+    horizontal: bool,
+    track: Bounds<Pixels>,
+    thumb_length: Pixels,
+    position: f32,
+    right_to_left: bool,
+) -> Bounds<Pixels> {
+    if horizontal {
+        Bounds::new(
+            point(
+                if right_to_left {
+                    track.right() - px(position) - thumb_length
+                } else {
+                    track.left() + px(position)
+                },
+                track.top(),
+            ),
+            size(thumb_length, px(SIZE)),
+        )
+    } else {
+        Bounds::new(
+            point(track.left(), track.top() + px(position)),
+            size(px(SIZE), thumb_length),
+        )
     }
 }
 
@@ -317,8 +421,13 @@ impl Element for Scrollbar {
         };
         style.inset.top = px(0.).into();
         style.inset.left = px(0.).into();
-        style.size.width = px(0.).into();
-        style.size.height = px(0.).into();
+        if self.frame_edge {
+            style.inset.right = px(0.).into();
+            style.inset.bottom = px(0.).into();
+        } else {
+            style.size.width = px(0.).into();
+            style.size.height = px(0.).into();
+        }
         (window.request_layout(style, None, cx), ())
     }
 
@@ -326,7 +435,7 @@ impl Element for Scrollbar {
         &mut self,
         id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
         window: &mut Window,
         _: &mut App,
@@ -335,7 +444,7 @@ impl Element for Scrollbar {
             let state = state.unwrap_or_default();
             (state.clone(), state)
         });
-        let Some(geometry) = self.geometry() else {
+        let Some(geometry) = self.geometry(bounds) else {
             // Nothing to scroll: a held thumb or track lets go.
             *state.borrow_mut() = BarState::default();
             return None;
