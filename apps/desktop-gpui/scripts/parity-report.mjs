@@ -56,6 +56,7 @@ check("ci-gpui", "CI：gpui-shell 双平台 job 与门禁步骤", () => {
     "build_gpui.bat clippy --lib -- -D warnings",
     "build_gpui.bat test --test pure_logic",
     "build_gpui.bat test --features ui-test --test ui_behavior",
+    "build_gpui.bat test --test workflow",
     "cargo fmt --check",
   ]) {
     assert(has(ci, step), `gpui-shell 缺少步骤：${step}`);
@@ -69,7 +70,27 @@ check("ci-gpui", "CI：gpui-shell 双平台 job 与门禁步骤", () => {
     has(ci, "apps/desktop-gpui/scripts/parity-report.mjs"),
     "perf-gate 未接本对齐度报告",
   );
-  return "job ×2 + check/clippy/fmt/pure_logic/ui_behavior + parity ×2";
+  return "job ×2 + check/clippy/fmt/pure_logic/ui_behavior/workflow + parity ×2";
+});
+
+check("workflow", "主路径工作流：任务全生命周期 + 同步配置 + 备份恢复", () => {
+  const file = "apps/desktop-gpui/tests/workflow.rs";
+  assert(existsSync(path.join(ROOT, file)), `缺少 ${file}`);
+  const workflow = read(file);
+  for (const test of [
+    "workflow_create_complete_trash_restore_purge",
+    "workflow_sync_config_roundtrip_preserves_credentials",
+    "workflow_backup_export_and_restore_roundtrip",
+  ]) {
+    assert(has(workflow, test), `workflow.rs 缺少用例：${test}`);
+  }
+  for (const anchor of ["service::create_task", "service::delete_task", "service::restore_task", "service::purge_task", "service::load_snapshot"]) {
+    assert(has(workflow, anchor), `workflow.rs 未走 GPUI 服务层：${anchor}`);
+  }
+  const ci = read(".github/workflows/ci.yml");
+  assert(has(ci, "build_gpui.bat test --test workflow"), "CI Windows 未接 workflow 测试");
+  assert(has(ci, "cargo test --test workflow"), "CI Unix 未接 workflow 测试");
+  return "3 用例（任务生命周期/同步配置/备份恢复）+ CI 双平台步骤";
 });
 
 check("release", "发布链：三平台 GPUI 资产 + latest-gpui.json + 安装冒烟", () => {
