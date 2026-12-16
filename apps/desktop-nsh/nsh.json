@@ -13,6 +13,7 @@
   "theme": "./themes/orbit.json",
   "nsh": ">=0.9",
   "appearance": "system",
+  "singleInstance": true,
   "updater": {
     "url": "https://github.com/mecoren/orbit/releases/latest/download/latest-nsh.json"
   },

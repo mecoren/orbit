@@ -191,7 +191,18 @@ function App() {
 }
 
 mount(() => (
-  <Window id="main">
+  <Window
+    id="main"
+    closeOnPress={false}
+    onClosePress={() => {
+      // 关闭主窗收进托盘（与 GPUI/Tauri 驻留口径一致）；托盘「退出」走 Application.quit。
+      try {
+        Window.get("main")?.hide();
+      } catch {
+        // 无窗口环境
+      }
+    }}
+  >
     <App />
   </Window>
 ));

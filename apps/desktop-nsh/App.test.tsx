@@ -505,3 +505,22 @@ test("opens the plan-today preview", async () => {
     true,
   );
 });
+
+test("shows system integration settings and the shortcut reference", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  // 通用分区：开机自启、单实例、全局热键状态（无头环境显示不支持开机自启）。
+  expect(app.texts()).toContain("通用");
+  expect(app.texts()).toContain("开机自启");
+  expect(app.texts()).toContain("当前环境不支持开机自启");
+  expect(app.texts()).toContain("单实例");
+  expect(app.texts()).toContain("全局热键");
+  expect(app.texts()).toContain("Alt+Shift+O");
+
+  // 快捷键分区：与设置页共用同一份速查表。
+  expect(app.texts()).toContain("快捷键");
+  expect(app.texts()).toContain("全局快速添加（唤起主窗并打开新建任务）");
+});

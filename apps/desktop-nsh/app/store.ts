@@ -9,7 +9,7 @@ import {
   signal,
   Storage,
 } from "nsh";
-import { Application, currentWindow, Tray } from "nsh/desktop";
+import { Application, currentWindow, GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { OrbitCore } from "orbit-native";
 import type {
   ActivityRow,
@@ -112,6 +112,11 @@ export const newProjectOpen = signal(false);
 export const newLabelOpen = signal(false);
 export const unlockPassword = signal("");
 export const unlockError = signal("");
+/** 系统集成状态：开机自启真值以系统注册项为准，热键 null = 尚未注册/非桌面。 */
+export const autoStartEnabled = signal(false);
+export const autoStartSupported = signal(true);
+export const autoStartBusy = signal(false);
+export const quickAddHotkeyRegistered = signal<boolean | null>(null);
 
 export const trash = signal<Task[]>([]);
 export const trashRetentionDays = signal(30);
@@ -1502,6 +1507,96 @@ export async function pollReminders() {
 }
 
 let backgroundStarted = false;
+
+/** 唤起主窗：隐藏驻留/最小化时恢复并聚焦；无窗口环境静默跳过。 */
+export function focusMainWindow() {
+  try {
+    const win = Window.get("main");
+    if (win != null) {
+      win.show();
+      win.focus();
+    } else {
+      currentWindow().focus();
+    }
+  } catch {
+    // 测试/无窗口环境
+  }
+}
+
+/** 全局快速添加：唤起主窗并打开新建任务弹层（Alt+Shift+O / 托盘同入口）。 */
+export function openQuickAdd() {
+  focusMainWindow();
+  newTaskOpen.set(true);
+}
+
+/** 开机自启状态真值以系统为准（nsh Application.launchAtLogin）。 */
+export async function loadAutoStart() {
+  if (!platform.desktop) {
+    autoStartSupported.set(false);
+    autoStartEnabled.set(false);
+    return;
+  }
+  try {
+    const enabled = await Application.launchAtLogin();
+    autoStartSupported.set(true);
+    autoStartEnabled.set(enabled);
+  } catch {
+    autoStartSupported.set(false);
+    autoStartEnabled.set(false);
+  }
+}
+
+/** 切换开机自启：写系统注册项后回读真值；回读失败不假装已核实。 */
+export async function setAutoStart(enabled: boolean) {
+  if (autoStartBusy() || !autoStartSupported()) return;
+  autoStartBusy.set(true);
+  try {
+    await Application.setLaunchAtLogin(enabled);
+    let verified: boolean | null = null;
+    try {
+      verified = await Application.launchAtLogin();
+    } catch {
+      verified = null;
+    }
+    if (verified == null) {
+      autoStartEnabled.set(enabled);
+      showToast("已提交，但未能回读系统状态，请到系统设置确认");
+    } else {
+      autoStartEnabled.set(verified);
+      showToast(verified ? "已开启开机自启动" : "已关闭开机自启动");
+    }
+  } catch (err) {
+    showToast(`设置开机自启动失败：${errText(err)}`);
+  } finally {
+    autoStartBusy.set(false);
+  }
+}
+
+let systemIntegrationStarted = false;
+/** 单实例唤起 / reopen / 全局热键与托盘退出模式（仅桌面平台）。 */
+function startSystemIntegration() {
+  if (systemIntegrationStarted) return;
+  systemIntegrationStarted = true;
+  if (!platform.desktop) return;
+  try {
+    Application.setQuitMode("explicit");
+    Application.on("reopen", () => focusMainWindow());
+    Application.on("secondInstance", (launch) => {
+      focusMainWindow();
+      if (launch.args.includes("--quick-add")) newTaskOpen.set(true);
+    });
+  } catch (err) {
+    console.warn("单实例事件接线失败", err);
+  }
+  try {
+    void GlobalShortcut.register("alt+shift+o", () => openQuickAdd())
+      .then((ok) => quickAddHotkeyRegistered.set(ok))
+      .catch(() => quickAddHotkeyRegistered.set(false));
+  } catch {
+    quickAddHotkeyRegistered.set(false);
+  }
+}
+
 /** 启动托盘、通知点击路由与两个周期任务（提醒 20s / 自动同步 60s）。 */
 export function startBackgroundServices() {
   if (backgroundStarted) return;
@@ -1509,30 +1604,18 @@ export function startBackgroundServices() {
   // 托盘与周期调度只在桌面平台启用：无头测试（默认 iOS 平台）不装 20s/60s
   // 计时器，避免测试框架等待「app quiet」时被长期 pending 的 timer 拖慢。
   if (platform.desktop) {
+    startSystemIntegration();
     try {
       Tray.set({
         tooltip: "Orbit",
         menu: [
           {
             label: "显示 Orbit",
-            onSelect: () => {
-              try {
-                currentWindow().focus();
-              } catch {
-                // 测试/无窗口环境
-              }
-            },
+            onSelect: () => focusMainWindow(),
           },
           {
-            label: "新建任务",
-            onSelect: () => {
-              try {
-                currentWindow().focus();
-              } catch {
-                // 同上
-              }
-              newTaskOpen.set(true);
-            },
+            label: "快速添加任务",
+            onSelect: () => openQuickAdd(),
           },
           { type: "separator" },
           { label: "退出", onSelect: () => Application.quit() },
@@ -1547,11 +1630,7 @@ export function startBackgroundServices() {
       Notifications.on("press", (press) => {
         const match = /^task:(\d+)/.exec(press.id);
         if (match) {
-          try {
-            currentWindow().focus();
-          } catch {
-            // 无窗口环境
-          }
+          focusMainWindow();
           void selectTask(Number(match[1]));
         }
       });

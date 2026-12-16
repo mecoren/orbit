@@ -26,6 +26,9 @@ import {
   applySavedFilter,
   applyTemplate,
   archivedProjects,
+  autoStartBusy,
+  autoStartEnabled,
+  autoStartSupported,
   backupPrefs,
   backups,
   clearNotifications,
@@ -44,10 +47,12 @@ import {
   fontWeightLevel,
   initSyncPassword,
   importBusy,
+  loadAutoStart,
   loadBackups,
   loadNotifications,
   notifications,
   notifyEnabled,
+  quickAddHotkeyRegistered,
   parseFilterConditions,
   parseTemplate,
   pickCsvFile,
@@ -65,6 +70,7 @@ import {
   savedFilters,
   setAccentColor,
   setAppearance,
+  setAutoStart,
   setFontSizeLevel,
   setFontWeightLevel,
   setNotifyEnabled,
@@ -100,6 +106,7 @@ import type {
 } from "./types";
 import { formatDateTime, PRIORITY_LABEL } from "./format";
 import { PROJECT_COLORS } from "./dialogs";
+import { SHORTCUT_GROUPS, SHORTCUT_PLATFORM_NOTE } from "./shortcuts";
 import {
   CalendarSection,
   CloudBackupSection,
@@ -1481,6 +1488,88 @@ function AboutSection() {
   );
 }
 
+// ══════════════ 通用 / 系统集成 ══════════════
+
+export function GeneralSection() {
+  effect(() => {
+    void loadAutoStart();
+  });
+  const hotkeyText = () => {
+    const state = quickAddHotkeyRegistered();
+    if (state === true) return "已注册（任意应用前台可用）";
+    if (state === false) return "未注册（可能被其他应用占用）";
+    return "桌面环境由 nsh 原生注册";
+  };
+  return (
+    <View class="flex-col gap-[6px]">
+      <SmallTitle text="通用" />
+      <Card>
+        <PreferenceSwitch
+          title="开机自启"
+          summary={
+            autoStartSupported()
+              ? "登录系统后自动运行（由系统启动项管理）"
+              : "当前环境不支持开机自启"
+          }
+          checked={autoStartEnabled()}
+          disabled={autoStartBusy() || !autoStartSupported()}
+          onChange={(e) => void setAutoStart(e.checked)}
+        />
+        <Row title="单实例" summary="同一会话只运行一个实例，再次启动唤起已有主窗">
+          <Text class="text-[11px] text-muted-foreground">已启用</Text>
+        </Row>
+        <Row title="全局热键" summary={hotkeyText()}>
+          <Text class="text-[11px] text-muted-foreground">Alt+Shift+O</Text>
+        </Row>
+        <View class="px-[16px] pb-[12px] pt-[4px] flex-col gap-[2px]">
+          <Text class="text-[11px] text-muted-foreground">
+            关闭主窗时驻留系统托盘；托盘菜单可显示主窗、快速添加任务或退出。
+          </Text>
+          <Text class="text-[11px] text-muted-foreground">
+            全局热键由 nsh 原生注册；注册被占用/平台不支持时静默降级，托盘入口仍可用。
+          </Text>
+        </View>
+      </Card>
+    </View>
+  );
+}
+
+// ══════════════ 快捷键 ══════════════
+
+export function ShortcutsSection() {
+  return (
+    <View class="flex-col gap-[6px]">
+      <SmallTitle text="快捷键" />
+      <Card>
+        <Each of={SHORTCUT_GROUPS} key={(group) => group.title}>
+          {(group) => (
+            <View class="flex-col">
+              <View class="h-[30px] flex-row items-center px-[16px]">
+                <Text class="text-[11px] font-semibold text-muted-foreground">
+                  {group().title}
+                </Text>
+              </View>
+              <Each of={group().items} key={(item) => item.keys}>
+                {(item) => (
+                  <View class="h-[38px] flex-row items-center gap-[12px] px-[16px] border-t border-border">
+                    <View class="min-w-[132px] shrink-0 rounded-[4px] border border-border bg-muted px-[6px] py-[2px]">
+                      <Text class="text-[11px] text-foreground">{item().keys}</Text>
+                    </View>
+                    <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          )}
+        </Each>
+        <View class="px-[16px] py-[10px] border-t border-border">
+          <Text class="text-[11px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
+        </View>
+      </Card>
+    </View>
+  );
+}
+
 // ══════════════ 设置页装配 ══════════════
 
 // 设置页数据只在首次进入时拉一次（通知历史/备份列表）；动作成功后各自刷新。
@@ -1496,6 +1585,8 @@ export function SettingsView() {
     <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
       <View class="p-[16px] flex-col gap-[14px] max-w-[860px]">
         <AppearanceSection />
+        <GeneralSection />
+        <ShortcutsSection />
         <SecuritySection />
         <NotificationSection />
         <SyncSection />
