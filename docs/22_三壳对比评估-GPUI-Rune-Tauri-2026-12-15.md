@@ -447,8 +447,11 @@
 |---|---:|---:|---:|---|
 | UI 表现力（6 项） | 8.83 | 8.83 | 7.83 | GPUI 全面对齐、局部超越；Rune 主体对齐、未全面 |
 | 功能覆盖（7 项） | 9.57 | 8.43 | 8.14 | GPUI 待办功能对齐、发行闭环未完成；Rune 核心对齐、长尾有差距 |
-| 运行时性能（6 项） | 6.50 | 9.00 | 8.67 | GPUI/Rune 全面超越；GPUI 胜在大库内存，Rune 胜在首帧滚动 |
-| 加权参考（30/40/30） | 8.43 | 8.72 | 8.21 | 仅参考，不替代发行边界 |
+| 运行时性能（6 项） | 6.50 | 9.17 | 8.67 | GPUI/Rune 全面超越；GPUI 胜在大库内存，Rune 胜在首帧滚动 |
+| 加权参考（30/40/30） | 8.43 | 8.77 | 8.21 | 仅参考，不替代发行边界 |
+
+> 逐项整数分见 §13.1：严格按 §1.2 阈值落档，GPUI 的 P4=10（0.016–0.047s/5s ≤ 0.05s）
+> 使性能均分由 9.00 修订为 9.17；其余均分不变。
 
 12-16 关键证据变化：GPUI 官方 gpui 0.3.0 复采 20k 首帧 497–631ms（中位 595ms，P1 由高档降至 8）、
 20k 12s WS 98.3–103.7MB、exe 59.2MiB/installer 13.8MiB；Rune R21–R27 关闭设置页版式/搜索/定位/字段错误、
@@ -461,7 +464,7 @@
 | P0-1 GPUI 签名升级 | ⛔ 宿主边界 | `latest-gpui.json`/验签链/发布作业均在；无私钥与公开 Release，不能伪造 vN-1→vN 实跑 |
 | P0-2 Rune 非 Win CEK 实机 | ⛔ 宿主边界 | keyring 已按平台启用；新增 `examples/verify_keyring.rs`（Windows 实跑 `KEYRING_OK`），macOS Keychain/Linux Secret Service 需对应宿主执行 |
 | P0-3 GPUI/Rune mac/Linux 真机 smoke | ⛔ 宿主边界 | 安装/IME/读屏/托盘/175% 矩阵需交互宿主；CI/打包脚本已接线 |
-| P1-1 Rune >100k / 结构性写 | 🟡 部分 | R26–R29 关闭新建/删除/恢复/批量删除/批量撤销/快速添加局部 patch；>100k keyset、项目/排程/周回顾/彻底删除仍整量 |
+| P1-1 Rune >100k / 结构性写 | 🟡 部分 | R26–R32 关闭新建/删除/恢复/批量删除/批量撤销/快速添加、批量字段写/拖拽/周回顾/排程、项目域与彻底删除局部 patch（见 §13.4）；>100k keyset、快速添加新建项目/标签、完成重复任务派生下一期仍整量 |
 | P1-2 Rune 原语 vendor patch / 折叠动效 | 🟡 部分 | 设置 68px 行/搜索/定位/字段错误已落地；4 项 rune-kit 硬编码需上游 patch，条件块折叠未做 |
 | P1-3 Rune 重采/到屏延迟 | 🟡 部分 | 20k/50k/100k 正式 release 重采、GPU present 探针仍待跑；R26/R27 不改快照内存结构 |
 | P1-4 GPUI 175%/读屏/API 边界 | 🟡 部分 | 175% 窗口夹取单测、UIA/IME 探针已有；NVDA/VoiceOver/Orca 与 175% 截图矩阵需宿主；官方 gpui 0.3.0 无任意子树绘制期变换已登记 |
@@ -502,3 +505,101 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 
 宿主边界（不宣称完成）：GPUI 仍无 WebDriver 等价 UI 点击到屏链路；签名 Release 跨版本升级、
 非 Windows 真机、NVDA/VoiceOver/Orca 与 175% DPI 矩阵沿用 §6 / §10.2 登记。
+
+## 13. 2026-12-16 终版量化评分与逐项判定依据（1–10 整数）
+
+> 本节是最终评分口径：三个核心维度 19 个细分项，统一按 §1.1 的 10–1 档规则与 §1.2 的可数锚点
+> 逐项落整数档；维度内等权求均分。证据等级沿用 §0（**A** 本机同口径实测/可复跑脚本，
+> **B** 仓库审计/门禁输出，**C** 官方文档/架构能力推断）。分数只按锚点落档，不做主观加减。
+
+### 13.1 统一 1–10 分判定规则（全部 19 项共用）
+
+| 分值 | 判定规则（必须同时满足证据等级） |
+|---:|---|
+| 10 | 本机同口径实测达到或优于参考基线一个档位，无已知功能/平台/交付缺口；A 级证据 |
+| 9 | 主路径全面对齐，仅剩 1 项已登记 P2 或宿主边界；A/B 级证据 |
+| 8 | 主路径对齐，存在 2–3 项 P2，或 1 项 P1 且有明确绕行；A/B 级证据 |
+| 7 | 主路径可用，但存在 1 项关键缺口（如签名更新未实跑、>50k 截断）或关键指标缺失 |
+| 6 | 只覆盖部分主路径，关键场景需要回退到其他壳/其他路径 |
+| 5 | 功能基线可用，但差距明显，不能作为主壳 |
+| 4 | 大量主路径缺失，仅能演示 |
+| 3 | 原型级，核心链路未闭环 |
+| 2 | 零星能力 |
+| 1 | 未实现/不可用 |
+
+### 13.2 逐项整数评分总表
+
+| # | 维度 | 细分项 | Tauri | GPUI | Rune | 证据 | 判定依据（本仓实测/仓库证据） |
+|---|---|---|---:|---:|---:|---|---|
+| U1 | UI | 几何/像素一致性 | 9 | 9 | 8 | A/B | Tauri 是 1280×832 规格源；GPUI 10 项几何门禁 + 64 场景 150% DPI（`docs/18ai §5`、`docs/25 §5`）；Rune 10 项跨壳几何同值但设置卡/输入框残留（`docs/19 §31.4`） |
+| U2 | UI | 原语/组件完整度 | 9 | 9 | 8 | B | Tauri shadcn/Radix 约 276 文件；GPUI `ui/` + gpui-kit 34 轮收口；Rune rune-kit 硬编码 4 项 P2（输入框/开关/菜单/图标动效） |
+| U3 | UI | 动效/交互反馈 | 8 | 9 | 7 | A/B | Tauri CSS/Radix 统一但 Web 长任务可打断；GPUI 167ms 双向遮罩、首帧重锚、确认 Enter 焦点安全（`docs/18ai`）；Rune 开关非等比/图标动效窄/折叠动效缺 |
+| U4 | UI | 主题/DPI/字体 | 9 | 8 | 8 | B/C | 三壳均亮暗 + 字体档位 + 20 个共享偏好键（`ui-entry-parity`）；GPUI 有 150% 64 场景，175% 未验；Rune 非 Win 主题/凭据边界未实机 |
+| U5 | UI | 复杂视图表现力 | 9 | 9 | 9 | A/B | Tauri 28 个视图/面板；GPUI 20 个视图文件覆盖列表/看板/日历/矩阵/统计/详情/周回顾/规划今天；Rune 14 视图 + 月周日时间轴年五档日历/看板五维分组 |
+| U6 | UI | 文本/IME/无障碍 | 9 | 9 | 7 | A/B/C | Tauri 依赖 WebView2 平台 IME/可访问性（无本仓探针，C 级）；GPUI Windows UIA 20 复选框 + IME「你好」（`docs/18ab §6`）；Rune UIA 探针有但脚本化 IME 不稳定、无读屏实机 |
+| F1 | 功能 | 业务命令覆盖 | 10 | 9 | 9 | A | Tauri 186 命令/32 模块；`gpui-parity` 131 项、Tauri 独有 30 全白名单、P0=0；`rune-parity` 121 项、Tauri 独有 40 全白名单、Rune 独有 12 全白名单 |
+| F2 | 功能 | 页面/入口覆盖 | 10 | 9 | 9 | A | `ui-entry-parity`：Tauri 13 设置类/5 顶层路由 → GPUI/Rune 13/5/20 键全 OK；Rune 设置搜索动态行/条件块折叠仍浅 |
+| F3 | 功能 | 系统集成 | 10 | 9 | 8 | B | Tauri 插件全（tray/notification/global-shortcut/single-instance/autostart/window-state）；GPUI 同六项 Windows 已验证；Rune 托盘/热键/通知/单实例/文件对话框有，mac/Linux 未真机 |
+| F4 | 功能 | 发布/更新/安装 | 10 | 7 | 8 | B/C | Tauri 三平台六键 + 签名更新参考实现；GPUI NSIS 14.5MB + `latest-gpui.json` + 验签链在，但真实签名 vN-1→vN 升级未跑；Rune 19.2MB + `latest-rune.json` + 三平台 release 作业，同样未跑真实签名升级 |
+| F5 | 功能 | 数据安全/配置 | 9 | 9 | 8 | B | 三壳共用 core SQLCipher/PBKDF2 600k/AES-256-GCM；Tauri 系统凭据库为基线；GPUI 共享偏好原子写 + `updated_at` 防倒流；Rune keyring 已按平台开启但非 Windows 实机未验（`verify_keyring` 仅 Windows 实跑） |
+| F6 | 功能 | 平台覆盖 | 9 | 7 | 7 | B/C | Tauri 三平台发版作业；GPUI 与 Rune Windows 本机实测 + 三平台脚本/CI 接线，mac/Linux 安装/IME/读屏/托盘未真机 |
+| F7 | 功能 | 测试/自动化 | 9 | 9 | 8 | A | Tauri 839 vitest + 86 Playwright；GPUI `pure_logic` 139 + `workflow` 3 + `ui_behavior` 5 + 几何/对齐门禁；Rune `cargo test --lib` 155 + workflow + 五门禁，交互探针不含 GPU present |
+| P1 | 性能 | 20k 启动/首帧 | 5 | 8 | 9 | A | 锚点 ≤2500/≤700/≤350ms：Tauri 1309–2464ms（5）；GPUI 497–631ms（8）；Rune 135–158ms（9） |
+| P2 | 性能 | 20k 稳态内存 | 5 | 9 | 9 | A | 锚点 ≤500/≤130/≤100MB：Tauri 359–472MB（5）；GPUI 98–120MB（9）；Rune 124.8–125.2MB（9） |
+| P3 | 性能 | 滚动/渲染 p95 | 6 | 10 | 9 | A/B | Tauri 无同口径 p95（按 60fps 预算及缺失读数落 6）；GPUI render p95 0.43–0.49ms clean 窗（10，全样本 0.43–0.51ms）；Rune at-rest 0.126–0.357ms（9，无 GPU present 到屏口径） |
+| P4 | 性能 | 空闲 CPU | 8 | 10 | 9 | A | 锚点 ≤0.5/≤0.05/≤0.2s/5s：Tauri 0.27–0.43（8）；GPUI 0.016–0.047（10）；Rune 0–0.188（9，离群样本已排除） |
+| P5 | 性能 | 安装包体积 | 8 | 9 | 8 | A/C | 锚点 ≤15/≤20MB：Tauri 本机无签名安装包读数（C 级按共享 WebView 架构落 8）；GPUI 14.5MB（9）；Rune 19.2MB（8） |
+| P6 | 性能 | 大数据扩展 | 7 | 9 | 8 | A/B | Tauri 20k A/B + 12-15 补测 50k/100k，但启动 9.9–16.6s 口径待复采（7）；GPUI 100k 已验证 172–181MB >150MB（9）；Rune 100k 快照 98,001 条不截断但无 100k 首帧读数（8） |
+| **均分** | **UI 表现力** | 6 项等权 | **8.83** | **8.83** | **7.83** | | 53/6、53/6、47/6 |
+| **均分** | **功能覆盖** | 7 项等权 | **9.57** | **8.43** | **8.14** | | 67/7、59/7、57/7 |
+| **均分** | **运行时性能** | 6 项等权 | **6.50** | **9.17** | **8.67** | | 39/6、55/6、52/6 |
+| **参考总分** | **30/40/30 加权** | **仅参考** | **8.43** | **8.77** | **8.21** | | 不替代发行边界 |
+
+### 13.3 官方文档特性与项目实测的交叉印证
+
+- **Tauri 2（<https://v2.tauri.app/>）**：官方定位「用 Web 前端构建跨平台桌面/移动应用」，
+  由系统 WebView（Windows WebView2 / macOS WKWebView / Linux WebKitGTK）渲染，生态提供
+  tray/notification/global-shortcut/autostart 插件、NSIS/MSI/DMG/AppImage/deb 打包目标与
+  签名 updater。本项目实测印证了其「跨平台交付与更新链最完整」的优势（F4/F6/F7），也印证
+  其架构成本：20k 稳态进程树 359–472MB、空闲 CPU 0.27–0.43s/5s、启动 1309–2464ms（P1/P2/P4），
+  以及无同口径 render p95 读数（P3）。
+- **GPUI 0.3.0 + gpui-kit 1.0.0（<https://gpui.rs/>、<https://github.com/zed-industries/gpui>）**：
+  官方定位为 Zed 的 GPU 加速 Rust UI 框架，无 WebView、单进程、原生布局与绘制。本项目实测
+  20k 首帧 497–631ms、12s 稳态 98–120MB、render p95 0.43–0.49ms、100k 可开（P1/P2/P3/P6）；
+  同时官方 API 边界也在本项目登记：0.3.0 无全局 RTL 布局方向接口、无任意子树绘制期变换
+  （`docs/20`），对应 U1 的 175% 矩阵与部分动效近似实现留档。
+- **Rune + Rune Kit（<https://github.com/anomalyco/rune>，本项目 pin `ae4d6ab`）**：
+  官方定位为 Rust 原生 GPU UI 与组件套件，当前为 pre-release（`docs/19 §1.1`）。
+  本项目实测首帧 135–158ms、20k 稳态 124.8–125.2MB、滚动 at-rest p95 0.126–0.357ms，
+  性能方向全面超越 Tauri（P1/P2/P3）；但 rune-kit 对输入框/开关/菜单/图标动效存在硬编码
+  度量（需 vendor patch），AccessKit/UIA 与 IME 仍处半自动探针阶段（U2/U3/U6），
+  且非 Windows 凭据库/真机未验收（F5/F6）。
+
+### 13.4 分维度结论与最优适用场景
+
+| 维度 | GPUI 对 Tauri | Rune 对 Tauri | 结论 |
+|---|---|---|---|
+| UI 表现力 | **全面对齐 + 局部超越**（8.83 vs 8.83；U3 交互细节/原生渲染领先，差距在 175%/读屏宿主边界） | **主体对齐、未全面**（7.83；几何/视图/设置分区齐全，原语硬编码与折叠/搜索长尾未清） | GPUI 可作为 Windows 高保真并行壳；Rune 需继续清原语长尾 |
+| 功能覆盖 | **待办功能面基本全面对齐、发行闭环未完成**（8.43 vs 9.57；F1/F2/F7 对齐，F4/F6 缺口为签名升级与 mac/Linux 真机） | **核心业务对齐、长尾有差距**（8.14；F1/F2/F5 核心对齐，F4/F6 平台/发布与 >100k 分页未闭环） | 唯一发行壳仍以 Tauri 为准；GPUI 适合 Windows 并行主壳；Rune 适合技术预览/极速并行壳 |
+| 运行时性能 | **全面超越**（9.17 vs 6.50；20k 首帧/内存/空闲 CPU/100k 均显著优于 WebView 架构） | **全面超越**（8.67 vs 6.50；首帧与滚动更优，内存/100k 略逊 GPUI） | GPUI 胜在大库/内存，Rune 胜在首帧/滚动；两者均不适合以「包体最小」作为唯一卖点 |
+
+**最优适用场景（结合本项目）**：
+
+| 场景 | 首选 | 理由 |
+|---|---|---|
+| 跨平台正式发行、签名自动更新、macOS/Linux 同步交付 | **Tauri** | 三平台发布/更新链/插件生态完整，是本仓发版参考实现；本机 20k 内存 359–472MB 是可接受代价 |
+| Windows 单平台日常主壳、10 万级大库、低内存 | **GPUI** | 100k 验证 172–181MB、20k 98–120MB、render p95 0.43–0.49ms；功能面 P0=0 |
+| Windows 极速首帧/滚动、内部试用/技术预览 | **Rune** | 20k 首帧 135–158ms、滚动 p95 0.126–0.357ms；但 >100k、原语硬编码、非 Win 凭据/真机未闭环 |
+| 双壳并行/渐进替换 | **Tauri + GPUI** | Tauri 保跨平台与签名更新，GPUI 做 Windows 高性能壳；共用 core/数据目录 |
+| 唯一发行壳 | **暂不建议 GPUI 或 Rune** | 签名升级与 mac/Linux 真机未验收；Rune 另有 >100k/原语硬编码长尾 |
+
+### 13.5 本轮优化计划执行（Rune R31–R32）
+
+| 计划项 | 状态 | 落地/证据 |
+|---|---|---|
+| Rune 结构性写局部 patch（批量/拖拽/周回顾/排程/复制） | ✅ R31 | `Snapshot::patch_tasks_from_details`、`Msg::TasksPatched`、`spawn_tasks_patch`；`cargo test --lib` **154 passed ×2**（新增批量等价性用例），`fmt`/`clippy --lib` 0，`RUNE_PARITY_OK`；commit `52560a25` 合并 `1aac6cc7` |
+| Rune 项目域/彻底删除局部 patch | ✅ R32 | `ProjectPatch`/`ProjectsPatched`/`spawn_write_projects`、`WriteFinished`/`spawn_quiet_write`；`cargo test --lib` **155 passed ×2**（新增项目域等价性用例），`fmt`/`clippy --lib` 0，`RUNE_PARITY_OK`；commit `58be2436` 合并 `dd458e24` |
+| Rune >100k keyset 分页、快速添加新建实体、重复任务派生写 | 🟡 登记 | 当前 100k 快照上限与截断提示已验收；>100k/派生写仍整量 reload，保留 §10.2 边界 |
+| 宿主边界（签名升级/非 Win 真机/读屏/175% DPI） | ⛔ 宿主边界 | 无私钥/无公开 Release/无 mac/Linux 交互宿主/NVDA；保留可复跑命令与文档登记，不伪造完成 |
+
+> 最终判定一句话：**UI 表现力 GPUI 全面对齐并局部超越、Rune 主体对齐未全面；功能覆盖 GPUI 待办对齐但发行闭环未完成、Rune 核心对齐长尾有差距；运行时性能 GPUI/Rune 均全面超越 Tauri（GPUI 胜大库内存、Rune 胜首帧滚动）；Tauri 仍是跨平台发行主壳，GPUI 是 Windows 高性能并行壳，Rune 是预览/极速并行壳。**
