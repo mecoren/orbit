@@ -342,6 +342,8 @@ fun OrbitCheckbox(
     priority: Int = 0,
     enabled: Boolean = true,
     size: Dp = OrbitDimens.taskCheckboxSize,
+    /** 密集行（四象限格内）：高仅取视觉边长、宽保留 44dp 热区（对齐 Flutter 矩阵行）。 */
+    compact: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
     val ring = Priority.ringColor(priority)?.let(::hexColor)
@@ -358,11 +360,12 @@ fun OrbitCheckbox(
         animationSpec = tween(durationMillis = 120),
         label = "orbitCheckboxBorder",
     )
-    val target = if (size < 48.dp) 48.dp else size
+    val targetW = if (compact) 44.dp else if (size < 48.dp) 48.dp else size
+    val targetH = if (compact) size else if (size < 48.dp) 48.dp else size
     val shape = RoundedCornerShape(4.dp)
     Box(
         modifier = modifier
-            .size(target)
+            .size(width = targetW, height = targetH)
             .toggleable(
                 value = checked,
                 enabled = enabled,

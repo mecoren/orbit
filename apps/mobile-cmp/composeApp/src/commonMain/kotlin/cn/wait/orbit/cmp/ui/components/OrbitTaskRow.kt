@@ -310,7 +310,7 @@ private fun RowStateToggle(
 }
 
 /** 截止短标签（对齐 Flutter `formatDueShort`）：今天/明天/昨天/同年 M月D日，带时刻补 HH:mm。 */
-private fun dueShortText(task: Task, today: LocalDate): String? {
+internal fun dueShortText(task: Task, today: LocalDate): String? {
     val day = task.dueDate ?: return null
     val date = dateFromEpochDay(day)
     val diff = day - today.epochDay()
