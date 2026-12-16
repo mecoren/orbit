@@ -476,10 +476,14 @@ data class TaskFilterConditions(
     val keyword: String = "",
     val statuses: Set<TaskStatus> = emptySet(),
     val priorities: Set<Int> = emptySet(),
+    /** 优先级下限（0 = 不限；1..5 = Pn 及以上，对齐 Flutter `priority_min`）。 */
+    val priorityMin: Int = 0,
     val projectIds: Set<Long> = emptySet(),
     val labelIds: Set<Long> = emptySet(),
     val favoriteOnly: Boolean = false,
     val myDayOnly: Boolean = false,
+    /** 仅已逾期（未完成且截止日 < 今天，对齐 Flutter `due_overdue`）。 */
+    val dueOverdue: Boolean = false,
     val dueWithinDays: Int? = null,
     /** 绝对日期区间（本地零点毫秒；due_from 含 / due_until 不含，对齐 Flutter）。 */
     val dueFromMs: Long? = null,
@@ -489,6 +493,8 @@ data class TaskFilterConditions(
     val includeNoDate: Boolean = true,
     val hasReminder: Boolean = false,
     val hasAttachment: Boolean = false,
+    /** 未完成子任务三态：null 不限 / true 仅有 / false 仅无（对齐 Flutter `has_open_subtask`）。 */
+    val hasOpenSubtask: Boolean? = null,
 )
 
 /** 列表筛选规范：快捷视图 / 项目 / 未分组三目标互斥（对齐 Flutter parseQuery）。 */

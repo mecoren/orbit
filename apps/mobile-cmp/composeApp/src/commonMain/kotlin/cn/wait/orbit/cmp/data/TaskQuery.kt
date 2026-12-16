@@ -9,6 +9,7 @@ import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
 import cn.wait.orbit.cmp.data.model.baseDirection
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -150,17 +151,23 @@ object TaskQuery {
         if (c.keyword.isNotBlank() && !task.title.contains(c.keyword, true) &&
             task.description?.contains(c.keyword, true) != true) return false
         if (c.statuses.isNotEmpty() && task.status !in c.statuses) return false
+        if (c.priorityMin > 0 && task.priority < c.priorityMin) return false
         if (c.priorities.isNotEmpty() && task.priority !in c.priorities) return false
+        if (c.dueOverdue && (task.dueDate == null || task.dueDate >= today || task.done)) return false
         if (c.projectIds.isNotEmpty() && task.projectId !in c.projectIds) return false
         if (c.labelIds.isNotEmpty() && task.labelIds.none(c.labelIds::contains)) return false
         if (c.favoriteOnly && !task.favorite) return false
         if (c.myDayOnly && task.myDayDate != today) return false
         if (c.hasReminder && task.reminders.isEmpty()) return false
         if (c.hasAttachment && task.attachments.isEmpty()) return false
+        c.hasOpenSubtask?.let { want ->
+            if (task.subtasks.any { !it.done } != want) return false
+        }
         val days = c.dueWithinDays
         if (days != null) {
+            // Flutter due_within_days：today <= due < today+days（左闭右开，不含逾期）。
             val due = task.dueDate ?: return false
-            if (due > today + days) return false
+            if (due < today || due >= today + days) return false
         }
         // 绝对日期区间：due_from 含 / due_until 不含；created/done 为下限（对齐 Flutter）。
         c.dueFromMs?.let { from ->
@@ -182,6 +189,21 @@ object TaskQuery {
         if (!c.includeNoDate && task.dueDate == null && c.dueWithinDays != null) return false
         return true
     }
+
+    /**
+     * 列表当前筛选态 → 保存筛选器条件（「保存为筛选器」预填）。
+     * 携带当前快捷视图语义（收藏/我的一天）、关键字、状态/优先级/标签筛选与所属项目。
+     */
+    fun savedConditionsFromList(spec: TaskListSpec, options: TaskListOptions): TaskFilterConditions =
+        TaskFilterConditions(
+            keyword = options.keyword,
+            statuses = options.statusFilter,
+            priorities = options.priorityFilter,
+            labelIds = options.labelFilter,
+            projectIds = spec.projectId?.let { setOf(it) } ?: emptySet(),
+            favoriteOnly = spec.quickView == QuickView.FAVORITE,
+            myDayOnly = spec.quickView == QuickView.MY_DAY,
+        )
 
     fun countFor(view: QuickView, tasks: List<Task>, today: Int = todayLocal().epochDay()): Int {
         return tasks.count { task ->

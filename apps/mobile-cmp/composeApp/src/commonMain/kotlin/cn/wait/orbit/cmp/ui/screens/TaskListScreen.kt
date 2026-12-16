@@ -745,16 +745,7 @@ private fun showListMenu(
                         if (name.isNotBlank()) {
                             state.repo.createSavedFilter(
                                 name,
-                                TaskFilterConditions(
-                                    keyword = options.keyword,
-                                    priorities = options.priorityFilter,
-                                    labelIds = options.labelFilter,
-                                    statuses = if (options.hideCompleted) {
-                                        setOf(cn.wait.orbit.cmp.data.model.TaskStatus.PENDING, cn.wait.orbit.cmp.data.model.TaskStatus.DOING)
-                                    } else {
-                                        emptySet()
-                                    },
-                                ),
+                                TaskQuery.savedConditionsFromList(spec, options),
                             )
                             state.showToast("已保存筛选器「$name」")
                         }
