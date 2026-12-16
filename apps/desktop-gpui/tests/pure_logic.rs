@@ -161,6 +161,21 @@ fn date_utils_day_key_is_stable() {
 }
 
 #[test]
+fn date_utils_weekday_cn_matches_local_day() {
+    use chrono::TimeZone as _;
+    // 2026-12-17 为星期四；周日为每周最后一位（日历右栏日头/议程日头共用）。
+    let dt = chrono::Local
+        .with_ymd_and_hms(2026, 12, 17, 12, 0, 0)
+        .single()
+        .unwrap();
+    assert_eq!(date_utils::weekday_cn(dt.timestamp_millis()), "星期四");
+    assert_eq!(
+        date_utils::weekday_cn(dt.timestamp_millis() + 3 * 86_400_000),
+        "星期日"
+    );
+}
+
+#[test]
 fn priority_labels_match_react_constants() {
     assert_eq!(
         state::PRIORITY_LABELS,
