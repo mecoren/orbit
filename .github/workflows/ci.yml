@@ -281,6 +281,21 @@ jobs:
           path: apps/desktop-gpui/ui-behavior.log
           if-no-files-found: ignore
 
+      # 主路径工作流：真实临时库驱动 service.rs（任务全生命周期 + 同步配置 + 备份恢复）。
+      - name: 主路径工作流测试
+        shell: pwsh
+        run: |
+          build_gpui.bat test --test workflow 2>&1 | Tee-Object -FilePath workflow.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传工作流测试日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-workflow-${{ runner.os }}
+          path: apps/desktop-gpui/workflow.log
+          if-no-files-found: ignore
+
   # 非 Windows 运行时（自启/热键/托盘/钥匙串/更新）靠三平台编译与纯逻辑测试兜底；
   # 交互桌面能力（几何/截图）仍只在本机 Windows 验收。
   gpui-shell-unix:
@@ -354,6 +369,21 @@ jobs:
         with:
           name: gpui-ui-behavior-${{ runner.os }}
           path: apps/desktop-gpui/ui-behavior.log
+          if-no-files-found: ignore
+
+      # 主路径工作流：真实临时库驱动 service.rs（任务全生命周期 + 同步配置 + 备份恢复）。
+      - name: 主路径工作流测试
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --test workflow -- --nocapture 2>&1 | tee workflow.log
+
+      - name: 上传工作流测试日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-workflow-${{ runner.os }}
+          path: apps/desktop-gpui/workflow.log
           if-no-files-found: ignore
 
 

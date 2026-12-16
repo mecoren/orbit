@@ -1,0 +1,303 @@
+//! GPUI 主路径工作流回归（无 WebDriver）：真实临时库 + `service.rs` 包装层。
+//!
+//! 覆盖 docs/22 P1-4/P1-6 登记的三条桌面主路径：
+//! 1. 任务全生命周期：创建 → 完成 → 取消完成 → 删除 → 恢复 → 彻底删除；
+//! 2. 同步配置：保存 → 读取 → 空密码/空令牌沿用已存凭据；
+//! 3. 全量备份：导出 → 改动库 → 导入恢复（数据回到备份时点）。
+//!
+//! 口径与 Tauri Playwright 冒烟/Rune workflow 用例一致：走壳层 `service::*`
+//! 与 `load_snapshot` 真值收敛，不依赖渲染窗口或交互桌面。
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use orbit_core::db::lifecycle;
+use orbit_core::db::pool::init_pool_unencrypted;
+use orbit_core::models::sync_config::SyncConfigSaveInput;
+use orbit_core::sync_crypto::SyncCryptoService;
+use orbit_gpui::service;
+use sqlx::SqlitePool;
+use tokio::runtime::Runtime;
+
+/// 测试临时目录：Drop 时清理，避免失败路径残留夹具。
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-gpui-workflow-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create workflow temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
+async fn open_plaintext(dir: &TempDir) -> SqlitePool {
+    let db = lifecycle::db_path(dir.path());
+    init_pool_unencrypted(&db)
+        .await
+        .expect("init plaintext pool")
+}
+
+fn find_task_id(snapshot: &service::Snapshot, title: &str) -> i64 {
+    snapshot
+        .tasks
+        .iter()
+        .find(|task| task.title == title)
+        .unwrap_or_else(|| panic!("快照缺少任务：{title}"))
+        .id
+}
+
+/// 主路径 1：创建 → 完成 → 取消完成 → 软删 → 回收站恢复 → 删除 → 彻底删除。
+#[test]
+fn workflow_create_complete_trash_restore_purge() {
+    let dir = TempDir::new("lifecycle");
+    let rt = runtime();
+    rt.block_on(async {
+        let pool = open_plaintext(&dir).await;
+        let due = service::local_today_zero() + 3_600_000;
+
+        service::create_task(&pool, "流程-完成".to_string(), None, Some(due), Some(2))
+            .await
+            .expect("create completed candidate");
+        service::create_task(&pool, "流程-删除".to_string(), None, None, None)
+            .await
+            .expect("create trash candidate");
+
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        assert_eq!((snapshot.all, snapshot.undone, snapshot.done), (2, 2, 0));
+        let completed_id = find_task_id(&snapshot, "流程-完成");
+        let trashed_id = find_task_id(&snapshot, "流程-删除");
+
+        // 完成：普通任务不派生下一期，快照计数与行状态同步收敛。
+        let result = service::complete_task(&pool, completed_id)
+            .await
+            .expect("complete task");
+        assert!(result.next_instance.is_none(), "普通任务不应派生下一期");
+        assert_eq!(result.task.done, 1);
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        assert_eq!((snapshot.all, snapshot.undone, snapshot.done), (2, 1, 1));
+        let completed = snapshot
+            .tasks
+            .iter()
+            .find(|task| task.id == completed_id)
+            .expect("completed row");
+        assert_eq!(completed.done, 1);
+        assert!(completed.done_at.is_some());
+
+        // 取消完成：回到未完成，done_at 清空。
+        service::uncomplete_task(&pool, completed_id)
+            .await
+            .expect("uncomplete task");
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        assert_eq!((snapshot.all, snapshot.undone, snapshot.done), (2, 2, 0));
+        let restored_pending = snapshot
+            .tasks
+            .iter()
+            .find(|task| task.id == completed_id)
+            .expect("pending row");
+        assert_eq!(restored_pending.done, 0);
+        assert!(restored_pending.done_at.is_none());
+
+        // 软删：列表摘行、回收站可见。
+        service::delete_task(&pool, trashed_id)
+            .await
+            .expect("soft delete");
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        assert_eq!(snapshot.all, 1, "软删任务应从列表摘除");
+        let trash = service::load_trash(&pool).await.expect("trash");
+        assert_eq!(
+            trash.iter().map(|task| task.id).collect::<Vec<_>>(),
+            vec![trashed_id]
+        );
+
+        // 恢复：从回收站回到列表。
+        service::restore_task(&pool, trashed_id)
+            .await
+            .expect("restore");
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        assert_eq!(snapshot.all, 2);
+        assert!(snapshot.tasks.iter().any(|task| task.id == trashed_id));
+
+        // 再次删除并彻底清除：回收站清空、列表只剩另一条。
+        service::delete_task(&pool, trashed_id)
+            .await
+            .expect("soft delete again");
+        service::purge_task(&pool, trashed_id).await.expect("purge");
+        assert!(
+            service::load_trash(&pool).await.expect("trash").is_empty(),
+            "彻底删除后回收站应为空"
+        );
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        assert_eq!(snapshot.all, 1);
+        assert_eq!(snapshot.tasks[0].id, completed_id);
+
+        pool.close().await;
+    });
+}
+
+/// 主路径 2：同步配置保存/读取；空凭据字段沿用既有记录（设置页留空语义）。
+#[test]
+fn workflow_sync_config_roundtrip_preserves_credentials() {
+    let dir = TempDir::new("sync-config");
+    let rt = runtime();
+    rt.block_on(async {
+        let pool = open_plaintext(&dir).await;
+        let input = |endpoint: &str| SyncConfigSaveInput {
+            id: None,
+            protocol: "webdav".to_string(),
+            endpoint: endpoint.to_string(),
+            bucket: String::new(),
+            region: String::new(),
+            path: "/orbit".to_string(),
+            device_id: "workflow-device".to_string(),
+            credential: "workflow-secret".to_string(),
+            encryption_key_id: String::new(),
+            merge_strategy: "lww".to_string(),
+            sync_mode: "incremental".to_string(),
+            max_update_age_hours: 0,
+            is_encrypted: 1,
+            is_active: 1,
+            is_auto_sync: 0,
+            sync_interval: 0,
+            sync_on_change: 0,
+            concurrent_reqs: 4,
+            timeout: 30,
+            skip_tls_verify: 0,
+            session_token: "workflow-session".to_string(),
+            targets: "[]".to_string(),
+            local_path: None,
+            schedule_type: "manual".to_string(),
+            schedule_time: None,
+            schedule_weekday: None,
+            sync_scope: "all".to_string(),
+            full_sync_interval: 0,
+            history_keep_count: 20,
+            notify_progress: 1,
+        };
+
+        let saved = service::save_sync_config(&pool, input("https://dav.example.com"))
+            .await
+            .expect("save sync config");
+        assert!(saved.id > 0);
+        assert_eq!(saved.credential, "workflow-secret");
+        let active = service::sync_config_record(&pool)
+            .await
+            .expect("read sync config")
+            .expect("active config exists");
+        assert_eq!(active.endpoint, "https://dav.example.com");
+        assert_eq!(active.session_token, "workflow-session");
+
+        // 设置页留空密码/令牌保存：沿用既有凭据，只更新其它字段。
+        let mut update = input("https://dav2.example.com");
+        update.credential.clear();
+        update.session_token.clear();
+        let updated = service::save_sync_config(&pool, update)
+            .await
+            .expect("update sync config");
+        assert_eq!(updated.id, saved.id, "应更新既有激活配置而非新建");
+        assert_eq!(updated.endpoint, "https://dav2.example.com");
+        assert_eq!(updated.credential, "workflow-secret");
+        assert_eq!(updated.session_token, "workflow-session");
+        assert_eq!(
+            service::sync_config_record(&pool)
+                .await
+                .expect("read updated")
+                .expect("active config")
+                .endpoint,
+            "https://dav2.example.com"
+        );
+
+        pool.close().await;
+    });
+}
+
+/// 主路径 3：设置同步密码 → 导出全量备份 → 改动库 → 导入恢复回到备份时点。
+#[test]
+fn workflow_backup_export_and_restore_roundtrip() {
+    let dir = TempDir::new("backup");
+    let rt = runtime();
+    rt.block_on(async {
+        let pool = open_plaintext(&dir).await;
+        service::create_task(
+            &pool,
+            "备份-保留".to_string(),
+            None,
+            Some(service::local_today_zero() + 3_600_000),
+            Some(1),
+        )
+        .await
+        .expect("seed backup task 1");
+        service::create_task(&pool, "备份-第二".to_string(), None, None, None)
+            .await
+            .expect("seed backup task 2");
+
+        let crypto = SyncCryptoService::new(dir.path());
+        service::sync_crypto_init(&crypto, "workflow-backup-pw").expect("init sync crypto");
+        assert_eq!(service::sync_crypto_status(&crypto), (true, true));
+
+        let (path, size) = service::backup_export(&pool, dir.path(), &crypto, false)
+            .await
+            .expect("export backup");
+        let backup_path = PathBuf::from(&path);
+        assert!(size > 0 && backup_path.exists(), "备份文件应落盘：{path}");
+        let listed = service::backup_list(dir.path())
+            .await
+            .expect("list backups");
+        assert!(!listed.is_empty(), "备份列表应包含刚导出的文件");
+
+        // 改动库：删一条、加一条，再导入备份应完整回到备份时点。
+        let snapshot = service::load_snapshot(&pool).await.expect("snapshot");
+        let keep_id = find_task_id(&snapshot, "备份-保留");
+        service::delete_task(&pool, keep_id)
+            .await
+            .expect("mutate delete");
+        service::create_task(&pool, "备份-脏数据".to_string(), None, None, None)
+            .await
+            .expect("mutate create");
+        assert_eq!(service::load_snapshot(&pool).await.expect("mutated").all, 2);
+
+        let (success, errors) = service::backup_import(&pool, &crypto, &backup_path, false)
+            .await
+            .expect("import backup");
+        assert!(success > 0, "导入应至少成功恢复一张表");
+        assert_eq!(errors, 0, "导入不应有失败表");
+
+        let restored = service::load_snapshot(&pool).await.expect("restored");
+        let titles: Vec<&str> = restored
+            .tasks
+            .iter()
+            .map(|task| task.title.as_str())
+            .collect();
+        assert_eq!(restored.all, 2, "恢复后任务数应回到备份时点");
+        assert!(titles.contains(&"备份-保留"));
+        assert!(titles.contains(&"备份-第二"));
+        assert!(!titles.contains(&"备份-脏数据"), "备份后的脏数据应被覆盖");
+
+        pool.close().await;
+    });
+}
