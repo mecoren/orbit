@@ -3962,7 +3962,6 @@ impl OrbitApp {
             self.push_toast("没有逾期任务可顺延", crate::ui::toast::ToastKind::Info, cx);
             return;
         }
-        let count = ids.len();
         let target_zero = if to_today {
             today_zero
         } else {
@@ -3985,39 +3984,63 @@ impl OrbitApp {
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
+                    // 逐条容错：失败不阻断后续，撤销只记成功改动的行（Tauri batch-actions 同口径）。
+                    let total = ids.len();
+                    let mut failed = 0usize;
+                    let mut changed: Vec<i64> = Vec::new();
                     for (id, due) in ids {
                         let target = logic::rollover_due(due, target_zero);
-                        service::set_task_due(&pool, id, Some(target)).await?;
+                        match service::set_task_due(&pool, id, Some(target)).await {
+                            Ok(()) => changed.push(id),
+                            Err(error) => {
+                                failed += 1;
+                                log::warn!("rollover overdue task {id} failed: {error}");
+                            }
+                        }
                     }
-                    Ok::<(), String>(())
+                    let changed_set: HashSet<i64> = changed.iter().copied().collect();
+                    let undo_patches: Vec<(i64, TodoTaskUpdateInput)> = undo_patches
+                        .into_iter()
+                        .filter(|(id, _)| changed_set.contains(id))
+                        .collect();
+                    (total, failed, changed.len(), undo_patches)
                 })
                 .await;
             this.update(cx, move |this, cx| {
-                match result.unwrap_or_else(|error| Err(error.to_string())) {
-                    Ok(()) => {
-                        this.push_toast(
-                            format!(
-                                "已顺延 {count} 条逾期任务到{}",
-                                if to_today { "今天" } else { "明天" }
-                            ),
-                            crate::ui::toast::ToastKind::Success,
-                            cx,
-                        );
-                        this.reload(cx);
-                        this.arm_undo_entry(
-                            UndoKind::BatchRestoreFields {
-                                patches: undo_patches,
-                                label: "顺延".to_string(),
-                                next_instances: Vec::new(),
-                            },
-                            cx,
-                        );
-                    }
-                    Err(error) => this.push_toast(
-                        format!("顺延失败：{error}"),
+                let Ok((total, failed, changed, undo_patches)) = result else {
+                    this.push_toast(
+                        "顺延失败，请稍后重试".to_string(),
                         crate::ui::toast::ToastKind::Error,
                         cx,
-                    ),
+                    );
+                    cx.notify();
+                    return;
+                };
+                if failed > 0 {
+                    this.push_toast(
+                        format!("顺延逾期：{total} 条中 {failed} 条失败"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    );
+                }
+                if changed > 0 {
+                    this.push_toast(
+                        format!(
+                            "已顺延 {changed} 条逾期任务到{}",
+                            if to_today { "今天" } else { "明天" }
+                        ),
+                        crate::ui::toast::ToastKind::Success,
+                        cx,
+                    );
+                    this.reload(cx);
+                    this.arm_undo_entry(
+                        UndoKind::BatchRestoreFields {
+                            patches: undo_patches,
+                            label: "顺延".to_string(),
+                            next_instances: Vec::new(),
+                        },
+                        cx,
+                    );
                 }
                 cx.notify();
             })
