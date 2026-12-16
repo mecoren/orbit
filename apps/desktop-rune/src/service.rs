@@ -177,6 +177,32 @@ impl Snapshot {
         true
     }
 
+    /// 删除/批量删除的局部收敛：所有 id 均在快照里才摘行并清理该任务的投影映射，
+    /// 任一缺失返回 false（调用方回落整量 reload，避免半摘行）。
+    pub fn remove_tasks(&mut self, ids: &[i64]) -> bool {
+        if ids.is_empty() || ids.iter().any(|id| !self.task_by_id.contains_key(id)) {
+            return false;
+        }
+        let set: HashSet<i64> = ids.iter().copied().collect();
+        self.tasks.retain(|task| !set.contains(&task.id));
+        self.task_by_id.clear();
+        for (index, task) in self.tasks.iter().enumerate() {
+            self.task_by_id.insert(task.id, index);
+        }
+        for id in &set {
+            self.task_labels.remove(id);
+            self.task_label_index.remove(id);
+            self.task_primary_label.remove(id);
+            self.task_reminders.remove(id);
+            self.reminder_task_ids.remove(id);
+            self.attachment_task_ids.remove(id);
+            self.open_subtask_task_ids.remove(id);
+            self.relation_task_ids.remove(id);
+        }
+        self.recompute_counts();
+        true
+    }
+
     fn apply_detail_row(&mut self, index: usize, source: &orbit_core::models::business::TodoTask) {
         let row = &mut self.tasks[index];
         row.title = source.title.clone();
@@ -361,6 +387,8 @@ pub enum Msg {
     /// 新建任务写路径（局部 patch）：写成功后只装载新任务详情包并插入快照，
     /// 不再整量 `load_snapshot`。
     TaskCreated(Box<DetailData>),
+    /// 删除/批量删除写路径（局部 patch）：写成功后从快照摘除这些任务行并清理投影。
+    TasksRemoved(Vec<i64>),
     /// 设置页数据装载完成。
     Settings(Box<SettingsData>),
     /// 设置写路径：设置数据与首屏快照同时更新，附一行操作结果。
@@ -3992,6 +4020,107 @@ mod tests {
         let mut missing = detail.clone();
         missing.detail = None;
         assert!(!empty.upsert_from_detail(&missing));
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 删除/恢复局部 patch 与整量 `load_snapshot` 等价：摘行后计数/投影清理，
+    /// 恢复 upsert 后重算计数与任务行；缺失 id 拒绝局部收敛。
+    #[test]
+    fn remove_and_restore_patch_match_full_snapshot() {
+        let dir = unique_dir("remove-restore");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        let project = rt
+            .block_on(create_project(&pool, "项目".to_string()))
+            .expect("project");
+        let first = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "摘除任务".to_string(),
+                    project_id: Some(project),
+                    due_date: Some(1_700_000_000_000),
+                    ..Default::default()
+                },
+            ))
+            .expect("first");
+        let second = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "保留任务".to_string(),
+                    project_id: Some(project),
+                    ..Default::default()
+                },
+            ))
+            .expect("second");
+        let label = rt
+            .block_on(create_label(&pool, "工作".to_string(), None))
+            .expect("label");
+        rt.block_on(toggle_task_label(&pool, first, label, false))
+            .expect("label attach");
+        rt.block_on(create_subtask(&pool, first, "子任务".to_string()))
+            .expect("subtask");
+        rt.block_on(create_reminder(&pool, first, 1_700_000_100_000))
+            .expect("reminder");
+
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        let rows = |snap: &Snapshot| {
+            let mut rows: Vec<(i64, String)> = snap
+                .tasks
+                .iter()
+                .map(|task| (task.id, format!("{task:?}")))
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        };
+        rt.block_on(delete_task(&pool, first)).expect("delete");
+        assert!(snapshot.remove_tasks(&[first]));
+        let fresh = rt
+            .block_on(load_snapshot(&pool))
+            .expect("fresh after delete");
+        assert_eq!(snapshot.all, fresh.all);
+        assert_eq!(snapshot.undone, fresh.undone);
+        assert_eq!(snapshot.planned, fresh.planned);
+        assert_eq!(snapshot.project_undone, fresh.project_undone);
+        assert_eq!(rows(&snapshot), rows(&fresh));
+        assert!(!snapshot.task_labels.contains_key(&first));
+        assert!(!snapshot.task_reminders.contains_key(&first));
+        assert!(!snapshot.open_subtask_task_ids.contains(&first));
+        assert_eq!(snapshot.task_by_id.len(), 1);
+        assert_eq!(snapshot.task_by_id.get(&second), Some(&0));
+
+        rt.block_on(restore_task(&pool, first)).expect("restore");
+        let detail = rt.block_on(load_detail(&pool, first)).expect("detail");
+        assert!(snapshot.upsert_from_detail(&detail));
+        let fresh = rt
+            .block_on(load_snapshot(&pool))
+            .expect("fresh after restore");
+        assert_eq!(snapshot.all, fresh.all);
+        assert_eq!(snapshot.undone, fresh.undone);
+        assert_eq!(snapshot.planned, fresh.planned);
+        assert_eq!(snapshot.project_undone, fresh.project_undone);
+        assert_eq!(rows(&snapshot), rows(&fresh));
+        assert_eq!(
+            format!("{:?}", snapshot.task_labels),
+            format!("{:?}", fresh.task_labels)
+        );
+        assert_eq!(
+            format!("{:?}", snapshot.task_reminders),
+            format!("{:?}", fresh.task_reminders)
+        );
+        assert_eq!(snapshot.open_subtask_task_ids, fresh.open_subtask_task_ids);
+        assert_eq!(snapshot.task_by_id.len(), 2);
+        for (id, index) in &snapshot.task_by_id {
+            assert_eq!(snapshot.tasks[*index].id, *id);
+        }
+
+        assert!(!snapshot.remove_tasks(&[999_999]));
+        assert!(!snapshot.remove_tasks(&[]));
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
