@@ -2669,3 +2669,34 @@ Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --li
 | `cargo test --lib --offline --config .cargo/local.toml` | **153 passed / 0 failed**（批量断言并入 remove/restore 用例；5.74s） |
 | 定向复跑 | `remove_and_restore_patch_match_full_snapshot` **1 passed**（0.61s） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十、R29 快速添加局部 patch（2026-12-16）
+
+触发：R26–R28 已关闭新建/删除/恢复/批量删除；快速添加在未新建项目/标签时仍走
+`spawn_write` 整量 reload。本轮让「项目已存在且标签全部已存在」的快速添加走
+`spawn_task_create` 局部插入；会新建项目/标签的输入仍整量 reload。
+
+Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --lib` 153；
+`RUNE_PARITY_OK`；独立 commit。
+
+### 40.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 可局部判定 | `src/state.rs::submit_quick_add` | `creates_entity`：`project_id` 为空且 `project_name` 非空，或任一 `@标签` 不在当前候选表；命中则回落整量 reload |
+| 局部写 | `src/state.rs::submit_quick_add` | 不新建项目/标签时用 `spawn_task_create`；`ensure_label` 命中的已有标签/提醒仍随写入，随后只 upsert 新任务详情 |
+| 整量写 | 同上 | 新建项目/标签、项目/标签全局实体变化的快速添加仍走 `spawn_write` |
+
+### 40.2 登记未做（不静默）
+
+- 彻底删除（purge）、项目增删改归档、应用排程、周回顾顺延/唤醒仍整量快照。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows 实机验证仍按既有登记。
+
+### 40.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（8.07s 增量；仅 vendored 既有警告） |
+| `cargo test --lib --offline --config .cargo/local.toml` | **153 passed / 0 failed**（1.03s） |
+| 门禁 | `RUNE_PARITY_OK` |
