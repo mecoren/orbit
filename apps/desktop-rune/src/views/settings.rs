@@ -695,8 +695,8 @@ fn calendar_card(s: &State, p: &Palette) -> El {
     let last_update = s
         .settings_data
         .as_ref()
-        .map(|d| logic::format_local_datetime(d.holiday_last_update_ms))
-        .unwrap_or_else(|| "从未".to_string());
+        .map(|d| logic::holiday_status_text(d.holiday_last_update_ms, d.holiday_failure_count))
+        .unwrap_or_else(|| "尚未成功更新过".to_string());
     settings_card(
         p,
         "日历",

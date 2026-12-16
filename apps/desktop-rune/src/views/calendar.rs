@@ -83,11 +83,13 @@ fn header(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|data| data.holiday_auto)
         .unwrap_or(true);
-    let holiday_last = s
+    let holiday_status = s
         .settings_data
         .as_ref()
-        .map(|data| logic::format_local_datetime(data.holiday_last_update_ms))
-        .unwrap_or_else(|| "从未".to_string());
+        .map(|data| {
+            logic::holiday_status_text(data.holiday_last_update_ms, data.holiday_failure_count)
+        })
+        .unwrap_or_else(|| "尚未成功更新过".to_string());
     bar = bar.child(
         widgets::icon_button_small(
             p,
@@ -98,7 +100,7 @@ fn header(s: &State, p: &Palette) -> El {
             |s: &mut State| s.refresh_holidays(),
         )
         .help(format!(
-            "更新节假日数据 · 上次成功 {holiday_last} · {}",
+            "更新节假日数据 · {holiday_status} · {}",
             if holiday_auto {
                 "每月自动更新"
             } else {
