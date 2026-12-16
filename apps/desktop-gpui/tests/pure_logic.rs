@@ -1633,6 +1633,8 @@ fn capacity_hint_matches_tauri_wording() {
     assert_eq!(format_minutes_short(-3), "0m");
     assert_eq!(capacity_status(100, None).0, CapacityLevel::Unknown);
     assert_eq!(capacity_status(100, Some(200)).0, CapacityLevel::Ok);
+    assert_eq!(capacity_status(159, Some(200)).0, CapacityLevel::Ok);
+    assert_eq!(capacity_status(160, Some(200)).0, CapacityLevel::Tight);
     assert_eq!(capacity_status(180, Some(200)).0, CapacityLevel::Tight);
     assert_eq!(capacity_status(200, Some(200)), (CapacityLevel::Over, 0));
     assert_eq!(capacity_status(230, Some(200)), (CapacityLevel::Over, 30));

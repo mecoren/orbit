@@ -2071,7 +2071,7 @@ pub enum CapacityLevel {
     Over,
 }
 
-/// 容量判定：≥100% 即 over（排满也有风险）；≥85% 为 tight。
+/// 容量判定：≥100% 即 over（排满也有风险）；≥80% 为 tight（Tauri TIGHT_RATIO 同口径）。
 pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
     let Some(budget) = budget.filter(|value| *value > 0) else {
         return (CapacityLevel::Unknown, 0);
@@ -2079,7 +2079,7 @@ pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
     if load >= budget {
         return (CapacityLevel::Over, (load - budget).max(0));
     }
-    if load as f64 / budget as f64 >= 0.85 {
+    if load as f64 / budget as f64 >= 0.80 {
         (CapacityLevel::Tight, 0)
     } else {
         (CapacityLevel::Ok, 0)
