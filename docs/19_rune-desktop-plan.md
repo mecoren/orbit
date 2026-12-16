@@ -3076,3 +3076,40 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥16
   跨版本升级仍按既有宿主边界登记。
 - 透明窗栈深偏高已用 `build.rs` `/STACK:8388608` 加固；若上游后续 rev 修复可再去除。
 
+## 五十一、R40 节假日账本文案修正、导航图标动效通用化与 50k 复采（2026-12-17）
+
+触发：R39 之后继续按 Tauri 基准收口本机可闭环项——节假日「从未更新」显示 1970 的文案缺陷、
+Argus `icon_motion` 通用化登记项（docs/22 §13.7 长尾）与 R39 登记的 50k 性能未复采。
+
+Oracle：`cargo test --lib` ≥164 ×2；fmt / clippy --all-targets 0；七门禁 0；release 重建成功与
+20k/50k `perf_probe.py` 复采写入基线；两功能各自独立 commit。
+
+### 51.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 节假日账本文案 | `src/logic.rs::holiday_status_text`、`src/service.rs::SettingsData` | 对齐 Tauri `holiday-meta.ts`：`last_update_ms<=0` 显示「尚未成功更新过」（原 0 被格式化成 `1970-01-01 08:00`）；`failure_count>0` 附「连续失败 N 次」；`SettingsData` 补 `holiday_failure_count`；设置「日历」上次更新与日历页节假日更新 tooltip 共用 |
+| 图标动效通用化 | `src/ui/widgets.rs::{nav_row_motion, nav_row_motion_ex, nav_row_shell}`、`src/app.rs`、`src/views/settings.rs::nav`、`src/icon_motion.rs` | State 版导航行 hover 触发 `Motion::of` 一次性动作（`icon_pose` 由调用点传入，`on_hover_change` → `start_icon_play` + `request_poll`，播完回落既有 `group_scale(1.1)`）；覆盖侧栏 8 快捷视图 / 回顾 / 页脚四入口与设置分区轨 13 项；设置当前分区不触发（Argus `section_rail` 同口径）；`Motion::of` 补 `footer-*`/`nav-review`/`set-*` 控件名映射 |
+| 测试 | `src/logic.rs`、`src/icon_motion.rs` | `holiday_status_text_handles_never_and_failures`；`icons_get_the_motion_their_shape_asks_for` 增补侧栏/设置控件名映射断言；全量 **164 passed** |
+| 50k 夹具与复采 | `target/tmp/rune50k`（gitignored）、`perf-metrics/baselines.json#rune` | 20k 夹具逐行复制到 50000 行唯一 uuid（同 §9.8 法；done 5558/44442）；正式 release ×3：暖启 64/85ms、WS 161.0–161.7MB、private 160.7–161.4MB、idle 0.0×3；新库首启 2714ms 为杀软冷扫离群并登记 |
+
+### 51.2 验证证据（2026-12-17 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（本壳 0 warning；仅 path 依赖 `rune` 既有 dead-code 提示） |
+| `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` ×2 | **164 passed / 0 failed**（7.68s / 7.33s） |
+| `cargo build --release --offline --config .cargo/local.toml --bin orbit-rune` | 0（10m00s）；`target/release/orbit-rune.exe` **72,974,336 B**，sha256 前 16 `23a04f56f5c1e51e` |
+| NSIS 安装包（`scripts/build-installer.ps1`） | `Orbit-Rune_0.1.4_x64-setup.exe` **19,536,399 B** |
+| 20k `perf_probe.py` ×2（正式 release，Mica） | 启动 84/66ms、WS 129.4/128.0MB、private 128.3/127.7MB、idle 0.0s/5s ×2 |
+| 50k `perf_probe.py` ×3（正式 release，Mica） | 暖启 64/85ms（新库首启 2714ms 离群）、WS 161.7/161.0/161.3MB、private 161.4/160.7/161.3MB、idle 0.0s/5s ×3 |
+| 门禁 | `RUNE_PARITY_OK` / `RUNE_GATE_OK（14 项）` / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` / `audit-unbounded` 0 / `oss-parity` 通过 / `VERSION_SYNC_OK: 0.1.4` |
+| 截图目检（gitignored `docs/screenshots/rune/r40-*.png`） | 表格 / 四象限 / 日历 / 统计 / 回收站 / 项目回顾 / 设置各分区 / 新建抽屉 + 原 r39 列表 / 看板 / 详情；核对发现「上次更新 1970-01-01 08:00」缺陷并修复 |
+
+### 51.3 登记未做（不静默）
+
+- rune-kit 硬编码三项长期边界：输入框 boxed 面、开关 17×14 非等比按压（`press_scale_xy` 需把按压归属挪到拇指）、菜单行 icon 16/gap10（新 rev 仍 14/8）。
+- 图标动效已覆盖侧栏 / 页脚 / 设置分区轨；内容区小图标钮 / 开关 / 详情开关仍未接入 Argus 同表（后续批次，不影响主路径）。
+- >100k keyset 分页、设置搜索动态行、非 Windows 实机 / 读屏 / 175% DPI 矩阵、真实签名跨版本升级仍按既有宿主边界登记。
+

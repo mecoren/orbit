@@ -42,6 +42,24 @@ rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
 
+## 功能面（R40，2026-12-17）
+
+- **节假日账本文案修正**：新增 `logic::holiday_status_text`（对齐 Tauri `holiday-meta.ts`）——
+  `last_update_ms <= 0` 显示「尚未成功更新过」而不是把 0 渲染成 `1970-01-01 08:00`；
+  `failure_count > 0` 附「连续失败 N 次」；`SettingsData` 补 `holiday_failure_count`，
+  设置「日历」上次更新与日历页节假日刷新 tooltip 共用同一文案。
+- **图标一次性 hover 动效通用化**：新增 State 版 `nav_row_motion` / `nav_row_motion_ex`
+  （Argus `icon_motion` 同表：旋转/摆动/位移/鼓动；hover 触发一次、播完自动停零常驻帧、
+  静止回落既有 `group_scale(1.1)`）；侧栏 8 快捷视图、回顾、页脚统计/回收站/设置/关于与
+  设置分区轨 13 项全部接入，设置当前分区不触发（Argus `section_rail` 同口径）。
+- **20k/50k 性能复采**：正式无 tooling release 复测 20k ×2（启动 84/66ms、WS
+  129.4/128.0MB、private 128.3/127.7MB、idle 0.0×2）与 50k 行复制夹具 ×3（暖启 64/85ms、
+  WS 161.0–161.7MB、private 160.7–161.4MB、idle 0.0×3；新库首启 2714ms 为杀软冷扫离群）；
+  `baselines.json#rune` 同步。
+- **验证**：`cargo test --lib` **164 passed ×2**、fmt / clippy --all-targets 0、七门禁 0；
+  release 重建 **72,974,336 B**（sha256 前 16 `23a04f56f5c1e51e`）+ NSIS **19,536,399 B**；
+  截图 `r40-*` 补齐全视图与设置分区目检（详见 docs/19 §51）。
+
 ## 功能面（R39，2026-12-17）
 
 - **上游追新 2f4529ff**：Rune/Rune Kit 由 `ae4d6ab` 追到上游最新 dev（+705 提交），

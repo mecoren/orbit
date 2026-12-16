@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### Rune 第 40 轮：节假日账本文案修正、导航图标动效通用化与 50k 性能复采（2026-12-17）
+
+- **节假日文案修正**：新增 `logic::holiday_status_text`（对齐 Tauri `holiday-meta.ts`）——`last_update_ms<=0` 显示「尚未成功更新过」（修复 0 被格式化为 `1970-01-01 08:00`），失败次数 >0 附「连续失败 N 次」；`SettingsData` 补 `holiday_failure_count`，设置「日历」上次更新与日历页节假日刷新 tooltip 共用。
+- **导航图标一次性动效**：新增 State 版 `nav_row_motion` / `nav_row_motion_ex`（Argus `icon_motion` 同表；hover 播一次、播完自动停、静止回落 `group_scale`）；侧栏 8 快捷视图、回顾、页脚四入口与设置分区轨 13 项接入；设置当前分区不触发（`section_rail` 同口径）；`Motion::of` 补对应控件名映射。
+- **20k/50k 性能复采**：正式无 tooling release 20k ×2（启动 84/66ms、WS 129.4/128.0MB、private 128.3/127.7MB、idle 0.0×2）与 50k 行复制夹具 ×3（暖启 64/85ms、WS 161.0–161.7MB、private 160.7–161.4MB、idle 0.0×3；新库首启 2714ms 为杀软冷扫离群）；`perf-metrics/baselines.json#rune` 同步，`RUNE_GATE_OK（14 项）`。
+- **回归与产物**：`cargo test --lib` **164 passed ×2**、fmt / clippy --all-targets 0、七门禁 0；release 重建 **72,974,336 B**（sha256 前 16 `23a04f56f5c1e51e`）、NSIS **19,536,399 B**；截图 `r40-*` 全视图/设置分区目检（详见 `docs/19 §51`）。
+
 ### Rune 第 39 轮：上游追新 2f4529ff、设置折叠补全与到屏探针（2026-12-17）
 
 - **上游追新**：Rune / Rune Kit 由 `ae4d6ab` 追到最新 dev `2f4529ff`（+705 提交；该 rev 退役 wgpu/winit/parley 等 vendor fork，改为自研 DirectX 12 + DirectComposition + 原生 Win32 窗口后端）；`Cargo.toml` 只保留两处 git rev 与 `cc` 补丁，`Cargo.lock` 同步 39 个 rune git 源（479 包），零 API 漂移。

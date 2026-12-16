@@ -631,3 +631,16 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 | 20k 读数需新 rev 复采 | `perf_interact` 20k ×2 + `perf_probe.py` 20k ×2（Mica，tooling release）；`baselines.json#rune` 20k 与交互字段回写；50k 沿用 R20 读数（未重播） | 20k 启动 87/60ms、WS 134.0/128.9MB、private 132.9/127.8MB、idle 0.0×2；交互 update p95 idle 0.154 / tapBoard 8.038 / tapList 9.063 / scroll 5.830 / openTask 6.317ms（两跑上界） |
 | 长尾（保持登记） | 输入框 boxed 面、开关 17×14（新 rev `press_scale_xy` 可用但需改按压归属）、菜单 icon16/gap10、图标动效通用化、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §50.4` |
 
+### 13.8 2026-12-17 第 40 轮增量（节假日文案 + 导航图标动效 + 50k 复采）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §51 与 [`docs/23`](23_桌面三壳性能统一基准表-2026-12-15.md)。评分口径不变；
+> 本轮关闭节假日账本 1970 文案缺陷与导航图标动效长尾，并补 R39 登记的 50k 性能复采：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| 节假日从未更新显示 `1970-01-01 08:00` | 新增 `logic::holiday_status_text`（`last_update_ms<=0` → 「尚未成功更新过」；`failure_count>0` 附「连续失败 N 次」）；`SettingsData` 补 `holiday_failure_count`；设置「日历」与日历页 tooltip 共用 | `holiday_status_text_handles_never_and_failures`；`cargo test --lib` **164 passed ×2**、fmt/clippy all-targets 0 |
+| Argus `icon_motion` 只接标题栏工具栏 | 新增 State 版 `nav_row_motion` / `nav_row_motion_ex`（hover 播一次、播完零续帧、静止回落 `group_scale`）；侧栏 8 快捷视图 + 回顾 + 页脚四入口 + 设置分区轨 13 项接入；当前设置分区不触发（`section_rail` 同口径） | `icons_get_the_motion_their_shape_asks_for` 映射断言；全量 164 passed |
+| 50k 启动/内存/空闲沿用 R20 旧读数（R39 未复采） | `rune50k` 20k 夹具行复制至 50000 行唯一 uuid（done 5558/44442）；正式 release ×3 复采；20k ×2 一并复验；`baselines.json#rune` 20k/50k 与体积字段更新 | 50k 暖启 64/85ms（新库首启 2714ms 离群）、WS 161.0–161.7MB、private 160.7–161.4MB、idle 0.0×3；20k 84/66ms、WS 129.4/128.0MB、private 128.3/127.7MB；`RUNE_GATE_OK（14 项）` |
+| 交付产物刷新 | `cargo build --release` 重建 + NSIS 重打；截图 `r40-*` 补齐全视图/设置分区目检 | release **72,974,336 B**（sha256 前 16 `23a04f56f5c1e51e`）；NSIS **19,536,399 B**；七门禁 0 |
+| 长尾（保持登记） | 输入框 boxed 面、开关 17×14、菜单 icon16/gap10、内容区图标钮动效、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §51.3` |
+
