@@ -23,11 +23,12 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=861363b…`，2026-12-13 上游 dev），
-> 干净机器 `cargo build` 按 lock 解析；本机弱网可用 `.cargo/local.toml` 指向
-> **同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 861363b`，再把 `local.toml` 的 path 指到
-> `<dir>/crates/rune` 与 `<dir>/vendor/*`；Windows 上还需复用已有 OpenSSL
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=2f4529ff…`，2026-12-16 上游 dev；
+> 该版已退役 wgpu/winit/parley fork，Windows 直连原生 DX12/Win32 后端，不再需要
+> `[patch.crates-io]` 的 vendor 补丁），干净机器 `cargo build` 按 lock 解析；本机弱网可用
+> `.cargo/local.toml` 指向**同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
+> `git -C <rune> worktree add <dir> 2f4529ff`，再把 `local.toml` 的 path 指到
+> `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
 > 否则 `openssl-src` 会因 MSYS perl 受限失败。
 
@@ -39,14 +40,23 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 [patch."https://github.com/anomalyco/rune"]
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
-
-[patch.crates-io]
-winit = { path = "<rune>/vendor/winit" }
-sctk-adwaita = { path = "<rune>/vendor/sctk-adwaita" }
-parley_engine = { path = "<rune>/vendor/parley_engine" }
-wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
-naga = { path = "<rune>/vendor/naga" }
 ```
+
+## 功能面（R39，2026-12-17）
+
+- **上游追新 2f4529ff**：Rune/Rune Kit 由 `ae4d6ab` 追到上游最新 dev（+705 提交），
+  移除 `winit`/`sctk-adwaita`/`parley_engine`/`wgpu-hal`/`naga` 五条 patch 与对应
+  lock 依赖图（总包数 479，较旧图减少约 2450 行 lock）；零 API 漂移，仅依赖升级。
+- **设置条件折叠补齐**：`fold_block` 支持动态键；云端备份区、恢复确认、冲突清空确认、
+  安全加密/明文字段组全部接入 300/200ms `ease_move` 折叠动效；`pending_restore_last`
+  缓存上一份预览让清空后的折叠收场不瞬灭；新增 2 条无头用例。
+- **透明窗栈预留**：新增 `build.rs` 对 Windows 目标传 `/STACK:8388608`；2f4529ff 透明窗
+  （Mica/DirectComposition）完整应用启动栈深实测超 1 MiB（默认 PE 预留会在首帧前
+  `STATUS_STACK_OVERFLOW`，不透明窗不受影响），8 MiB 按需提交、真实窗口 Mica 稳定。
+- **输入到呈现探针**：新增 `scripts/present_probe.py`（真实窗口 `RUNE_PERF=1` + 本地
+  OTLP collector + `--window-script`），采集 `rune.input_to_present_ms`。
+- **验证**：`cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib`
+  **163 passed ×2**、五门禁 0（详见 docs/19 §50）。
 
 ## 功能面（R25，2026-12-16）
 

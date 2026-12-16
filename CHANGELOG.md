@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### Rune 第 39 轮：上游追新 2f4529ff、设置折叠补全与到屏探针（2026-12-17）
+
+- **上游追新**：Rune / Rune Kit 由 `ae4d6ab` 追到最新 dev `2f4529ff`（+705 提交；该 rev 退役 wgpu/winit/parley 等 vendor fork，改为自研 DirectX 12 + DirectComposition + 原生 Win32 窗口后端）；`Cargo.toml` 只保留两处 git rev 与 `cc` 补丁，`Cargo.lock` 同步 39 个 rune git 源（479 包），零 API 漂移。
+- **透明窗栈预留**：新增 `build.rs` 对 Windows bins/examples 传 `/STACK:8388608`——2f4529ff 透明窗（Mica/DirectComposition）完整应用启动栈深实测超 1 MiB，默认 PE 1 MiB 栈在首帧前 `STATUS_STACK_OVERFLOW`（不透明窗不受影响），8 MiB 下真实窗口稳定。
+- **设置条件折叠补齐**：`fold_block` key 泛化；云端备份区、恢复确认（`pending_restore_last` 缓存上一份预览，清空后仍播 200ms 折叠收场）、冲突清空确认、安全加密/明文条件组全部接入折叠动效；新增 2 条无头用例。
+- **输入到呈现探针**：新增 `scripts/present_probe.py`（`RUNE_PERF=1` 本地 OTLP collector + `--window-script` 真实窗口回放，采集 `rune.input_to_present_ms`）；demo 13 样本 p50 25.27/p95 30.51ms，20k 两跑 p50 24.49/16.18、p95 31.98/28.23ms。
+- **性能复采与基线**：20k `perf_interact` ×2（update p95：idle 0.154、tapBoard 8.038、tapList 9.063、scroll 5.830、openTask 6.317ms）与 `perf_probe.py` ×2（启动 87/60ms、WS 134.0/128.9MB、private 132.9/127.8MB、idle 0.0×2）；`perf-metrics/baselines.json#rune` 对应字段与交互段更新。
+- **交付产物**：正式（无 tooling）release `orbit-rune.exe` **72,959,488 B**（sha256 前 16 `f3733cbe9a937353`），NSIS `Orbit-Rune_0.1.4_x64-setup.exe` **19,531,083 B**；截图 `r39-list/board/detail/settings-data/settings-security.png` 目检通过；`cargo test --lib` **163 passed ×2**、五门禁 0。
+
 ### CMP 第二十二轮：纯 Miuix 技术栈收敛、设置数据操作 1:1 与发版治理（2026-12-17）
 
 - **依赖收敛（去 SaltUI）**：按「100% Compose Multiplatform + Miuix UI、禁止其他 UI 组件库」约束移除 SaltUI 3.1.0、`OrbitSaltTheme` 主题桥与全部 `com.moriafly.*` 引用；接入 Miuix 官方稳定模块 `miuix-blur 0.9.4`（ADR 0018）；`parity-check` / `release-readiness` 把 SaltUI 列为禁用依赖。

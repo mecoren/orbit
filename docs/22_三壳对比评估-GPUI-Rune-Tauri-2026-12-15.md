@@ -616,3 +616,18 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 | 设置条件块仅有瞬时条件渲染（`docs/19 §32.3`） | 新增 `ui/fold.rs`：Argus `folding` 同参（300/200ms `ease_move`、24ms 阶梯上限 120ms、8px 滑入与淡入、`on_layout_tx` 实测高度、`tick_folds` 续帧、收敛零开销）；同步恢复/升级确认/重加密确认/模板编辑器四处接入 | 3 条纯逻辑 + 1 条无头 Runtime 展开/折叠中间高度与卸载用例；`cargo test --lib` **161 passed ×2**（R37） |
 | Rune 上游 pin `ae4d6ab` vs 当日 HEAD `b7b1a11b` | codeload 直连 900s 超时仅收 39.6MB/106MB、gh-proxy 47MB 截断；保留已验证 `ae4d6ab` pin 并登记追新流程，不把半包带入构建 | `docs/19 §49.1`；`node perf-metrics/rune-parity.mjs` / `rune-gate.mjs --gate` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `VERSION_SYNC_OK` 全绿 |
 | 剩余长尾 | 设置其余条件面板接入折叠原语；>100k keyset 分页、GPU present 延迟、rune-kit vendor patch 四项、非 Windows/读屏/175%/签名升级仍登记 | 不宣称完成，保留可复跑阻断证据 |
+
+### 13.7 2026-12-17 第 39 轮增量（Rune 追新 2f4529ff + 折叠补全 + 到屏读数）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §50。评分口径不变；本轮完成 R38 未竟的上游追新，
+> 关闭条件面板折叠余项、补真实窗口 input→present 读数，并修正新 rev 透明窗栈深回归：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| Rune pin `ae4d6ab` 落后上游（R38 抓取失败） | 本机完整上游源码树 `refproj/rune` 检出新 dev `2f4529ff`（+705 提交；退役 wgpu/winit/parley fork，原生 DX12/DirectComposition/Win32 后端）；`Cargo.toml` 保留 2 个 git rev、删除 5 条 vendor patch；`Cargo.lock` 39 个 rune git 源（479 包） | `cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib` **163 passed ×2**、`RUNE_PARITY_OK`、`RUNE_GATE_OK` |
+| 透明窗（Mica/DComp）启动栈深 >1MiB（默认 1MiB 栈在首帧前 `STATUS_STACK_OVERFLOW`） | 新增 `build.rs` 对 Windows bins/examples 传 `/STACK:8388608`（按需提交）；不透明窗不受影响；8MiB 下 Mica 真实窗口稳定 | 真实窗口启动 + 脚本回放 `rune-script-done 7.68`；`present_probe` 13 样本采集成功 |
+| 设置其余条件面板仍瞬时条件渲染 | `fold_block` key 泛化；云端备份区/恢复确认（`pending_restore_last` 缓存）/冲突清空确认/安全加密-明文条件组全部接入折叠原语；补 2 条无头用例 | `settings_conflict_clear_confirm_folds_with_measured_height`、`settings_restore_confirm_folds_with_cached_preview`；163 passed |
+| GPU present 交互到屏延迟「未测」 | 新增 `scripts/present_probe.py`（`RUNE_PERF=1` + 本地 OTLP collector + `--window-script`），采集 `rune.input_to_present_ms`（queue_wait/update/encode/present_wait） | demo 120：13 样本 p50 25.27 / p95 30.51ms；20k 两跑：p50 24.49/16.18、p95 31.98/28.23、max 39.1/38.8ms（单样本含 60Hz present 等待） |
+| 20k 读数需新 rev 复采 | `perf_interact` 20k ×2 + `perf_probe.py` 20k ×2（Mica，tooling release）；`baselines.json#rune` 20k 与交互字段回写；50k 沿用 R20 读数（未重播） | 20k 启动 87/60ms、WS 134.0/128.9MB、private 132.9/127.8MB、idle 0.0×2；交互 update p95 idle 0.154 / tapBoard 8.038 / tapList 9.063 / scroll 5.830 / openTask 6.317ms（两跑上界） |
+| 长尾（保持登记） | 输入框 boxed 面、开关 17×14（新 rev `press_scale_xy` 可用但需改按压归属）、菜单 icon16/gap10、图标动效通用化、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §50.4` |
+

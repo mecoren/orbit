@@ -3006,3 +3006,73 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥16
 - 既有边界：>100k keyset 分页、GPU present 交互到屏延迟、rune-kit vendor patch 四项
   （输入框 boxed 面/开关 17×14/菜单 16+gap10/图标动效通用化）、非 Windows 实机/读屏/175%
   矩阵、真实签名跨版本升级（宿主边界，保留可复跑命令与登记）。
+
+## 五十、第 39 轮：上游追新 2f4529ff 与设置折叠补全（2026-12-17）
+
+触发：用户要求以最新 Rune / Rune Kit 完成端到端交付。R38 登记的追新受网络阻断；
+本轮本机 `C:/Develop/project/00_AI/refproj/rune` 完整检出上游 dev `2f4529ff`
+（2026-12-17 01:27 +1100，较 `ae4d6ab` 前进 705 提交），按 R17 的本地源码树流程完成
+升级与全量复验，并关闭 R38 登记的条件面板折叠缺口。
+
+### 50.1 依赖追新与透明窗栈预留
+
+- **版本**：`Cargo.toml` 的 Rune / Rune Kit rev `ae4d6ab` → `2f4529ffe61e1a2f8a417e4c7183c9fbe53792b0`（提交 `0b29f30`）。
+- **上游结构变化**：该 rev 已退役 `wgpu` / `winit` / `parley_engine` / `sctk-adwaita` /
+  `naga` 五个 vendor fork（commit 集含 direct DX12 + DirectComposition + 原生 Win32/Wayland
+  /X11 后端、`rune-layout` 接替 taffy、新 `rune-kit` 控件面），因此删除 `Cargo.toml` 的
+  五条 `[patch.crates-io]`，只保留 `rune` / `rune-kit` 两处 git rev 与既有 `cc` 长路径补丁；
+  `Cargo.lock` 同步 **39 个 rune git 源条目**，总包数 479（较旧依赖图 -2451 / +242 行）。
+- **零 API 漂移**：现有壳代码无需改动即编译通过，`cargo check --all-targets` 0、clippy 0、
+  `--snap` 出帧正常、全量单测通过。
+- **透明窗栈预留（新增 `build.rs`）**：实测 `2f4529ff` 在**透明窗 + Mica / DirectComposition**
+  启动路径（`app.run()` 内、`on_ready` 与首个 `app::view` 之前）栈深度超过 Windows 默认
+  1 MiB 主线程栈，首个视图前触发 `STATUS_STACK_OVERFLOW`；不透明窗
+  （`ORBIT_OPAQUE_WINDOW=1`）同代码稳定。`build.rs` 对 Windows 目标输出
+  `/STACK:8388608`（bins + examples，预留按需提交，几乎无常驻内存代价）；8 MiB 下 Mica
+  真实窗口启动稳定，present_probe 可完整回放脚本。
+
+### 50.2 实现落点：设置条件折叠补齐
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 动态折叠键 | `src/ui/fold.rs` | `fold_block` key 从 `&'static str` 泛化为 `impl Into<String>`，供调用点按需复用 |
+| 恢复预览缓存 | `src/state.rs` | 新增 `pending_restore_last`；`Msg::RestorePreview` 同步缓存，`pending_restore` 清空后折叠收场仍能渲染上一份预览 |
+| 云端备份区 | `src/views/settings.rs::data_card` | 按 `sync_config.is_some()` 走 `fold_block("cloud-backup-card")`，不再瞬时出现/消失 |
+| 恢复确认 | `src/views/settings.rs::data_card` | `fold_block("restore-confirm")` + 缓存预览；展开/取消 300/200ms `ease_move` |
+| 冲突清空确认 | `src/views/settings.rs::conflicts_card` | `fold_block("conflict-clear-confirm")`，普通清空按钮与确认块切换带折叠 |
+| 安全条件组 | `src/views/settings.rs::security_card` | `security-encrypted` / `security-plain` 两组行 + `settings_row_group` 分隔线复用 |
+| 无头回归 | `src/lib.rs` | `settings_conflict_clear_confirm_folds_with_measured_height`、`settings_restore_confirm_folds_with_cached_preview` 两条用例（全量 161 → **163**） |
+| 输入到呈现探针 | `scripts/present_probe.py` | 本地 OTLP/HTTP collector（`127.0.0.1:27686`）+ `RUNE_PERF=1` + `--window-script` 真实窗口回放，解析 `ui.interaction` 的 `rune.input_to_present_ms`（含 queue/update/encode/present_wait） |
+
+### 50.3 验证证据（2026-12-17 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0（首编 21m17s 含新 Rune 依赖图；增量 5s） |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（本壳 0 warning；仅 path 依赖 `rune`/`rune-gpu` 既有 dead-code 提示） |
+| `cargo fmt -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` ×2 | **163 passed / 0 failed**（8.68s / 4.58s） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK` |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
+| `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK（13 分区 / 5 路由 / 20 共享键）` |
+| `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK（10 项 × GPUI/Rune）` |
+| `node perf-metrics/oss-parity.mjs --gate` | 通过（清单与直接依赖一致） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| 截图（`docs/screenshots/rune/`，本机 gitignore） | `r39-list.png`、`r39-board.png`、`r39-detail.png`、`r39-settings-data.png`、`r39-settings-security.png`（120 任务 demo，1280×832，`--snap --settle`；目检卡片/列表/看板/详情/安全与数据分区无布局回归） |
+| 交互帧探针（20k，`perf_interact` ×2） | update p95：idle **0.154/0.112ms**、tap-board **8.038/7.886ms**、tap-list **9.063/8.970ms**、scroll **5.344/5.830ms**、open-task **6.317/5.377ms**；GPU p50 0.35–0.67ms；`baselines.json#rune.interaction` 按两跑上界更新（`RUNE_GATE_OK`） |
+| 20k 启动/内存/空闲（`perf_probe.py --runs 2`，tooling release，Mica） | 启动 **87 / 60ms**、WS **134.0 / 128.9MB**、private **132.9 / 127.8MB**、idle **0.0s/5s ×2**；基线 `baselines.json#rune` 20k 字段按复采更新 |
+| 交互到屏延迟（`scripts/present_probe.py`，RUNE_PERF=1 OTLP） | demo 120：13 样本 p50 **25.27ms** / p95 **30.51ms** / max 35.5ms；20k 两跑：p50 **24.49 / 16.18ms**、p95 **31.98 / 28.23ms**、max 39.1 / 38.8ms；`rune-script-done 7.68` 无脚本错误（涵盖 queue_wait/update/encode/present_wait，到屏口径只需采样一次，不再沿用「未测」） |
+| 真实窗口稳定 | 8 MiB 栈预留下透明 Mica 窗口在 demo/20k 数据下启动并保持存活（窗口标题「循迹」可见），不透明窗同样稳定；脚本化输入 7.68s 正常结束 |
+| 正式 release（无 tooling） | 0（7m35s）；`target/release/orbit-rune.exe` **72,959,488 B（69.6MiB）**，sha256 前 16 `f3733cbe9a937353`，PE StackReserve 8,388,608；真实 Mica 窗口 20k 启动 8s 存活；NSIS `Orbit-Rune_0.1.4_x64-setup.exe` **19,531,083 B（18.6MiB）** |
+
+### 50.4 登记未做（不静默）
+
+- 50k 数据集本轮未复采；`baselines.json` 50k 启动/内存/空闲沿用
+  R20 读数，20k 与交互/到屏读数已按 R39 更新。
+- rune-kit 硬编码四项长期边界不变：输入框 boxed 面、开关 17×14 非等比按压（新 rev 有
+  `press_scale_xy` API 但需把按压挂到拇指节点，留待交互改造）、菜单行 icon 16/gap10
+  （新 rev 仍 14/8）、图标动效通用化。
+- >100k keyset 分页、设置搜索动态行、非 Windows 实机/读屏/175% DPI 矩阵、真实签名
+  跨版本升级仍按既有宿主边界登记。
+- 透明窗栈深偏高已用 `build.rs` `/STACK:8388608` 加固；若上游后续 rev 修复可再去除。
+
