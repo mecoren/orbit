@@ -25,6 +25,24 @@
 
 ## [Unreleased]
 
+### CMP 第十七轮：看板五档分组与表格六列 1:1（2026-12-16）
+
+- **看板对齐 Flutter 现网**：`BoardGroupBy` 扩为五档（按项目/按状态/按优先级/按标签/按截止日期），
+  状态三列与优先级 P5–P0 六列常驻（含空列）、截止五桶按优先级板着色、标签按最小有效
+  label id 单归属 + 未贴标签列；列宽 264 / 页边 12；列头色点 8 + 13/600 标题 + 12 总数；
+  卡片圆角 14 + 1px 描边（选中强调色）+ compact 勾选 + 14/1.3 两行标题 + 已收藏星标 +
+  脚注（日历+截止短标 / 铃铛+HH:mm / 进度% / 标签色点≤4）+ 非项目分组项目名；
+  空列「暂无任务」、每列 60 条窗口与溢出提示、多选态选集指示。
+- **表格对齐 Flutter 现网**：六列（完成 / 标题含星标+我的一天 32dp 开关与进度 / 项目 /
+  标签色点≤2 / 截止+铃铛 / 时长），表头 32、行高 56、水平 12、底部 divider、选中 10%
+  强调底；未设值显示「—」；表头「标题」内 64dp 占位与行内双开关同宽，列与数据行对齐。
+- **交互与持久化**：`AppSettings.taskViewMode`/`kanbanGroupBy` 持久化（默认 LIST/STATUS），
+  列表页切换即落库；列表/看板/表格长按统一弹任务操作菜单（对齐 Flutter），批量选择仍走
+  ⋮ 菜单；新增 `sunrise` lucide 图标（我的一天）。
+- **验证**：`:composeApp:desktopTest` **221/221 ×2**（新增 `ViewModesParityTest` 1 例，
+  连跑两遍 0 skipped/0 failures/0 errors）；Debug **26,444,952 B** / Release **3,962,882 B**；
+  五门禁 0；模拟器截图 `android-r17-board.png`/`android-r17-board-due.png`/`android-r17-table.png` 目检。
+
 ### CMP 第十六轮：启动性能 P0、侧栏项目卡/未分组与四象限 1:1（2026-12-16）
 
 - **启动性能 P0（修 ANR/超时）**：定位到 `OrbitGlassPanel` 默认 `GlassEffect.Regular`

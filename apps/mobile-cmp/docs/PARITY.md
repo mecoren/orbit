@@ -181,6 +181,17 @@
 | 四象限 1:1 | ✅ | 2×2 常驻四格等分剩余视口（不整页滚动、格内 LazyColumn 自滚、每象限上限 60 + 溢出提示）；卡头 16dp 圆底白罗马数字 + 行动短语 13/600 着色 + 计数 12/600（空态灰）+ 1px 分隔线；空象限居中「没有任务」12 次要；行 = compact 勾选（视觉 22/宽 44 热区）+ 标题 13/500 单行 + 次行（截止短标 11 蓝/红 + 铃铛 11 + 进度 11）+ 星标 32 热区；点进详情/长按菜单/勾选完成/星标收藏；`MatrixParityTest` 2 例（空矩阵 2×2 无整页滚动、勾选/星标） |
 | 发版收口 | ✅ | `RELEASE.md` 补灰度放量门槛表、回滚触发标准与三端动作（Play Halt/Release 下架/`latest-cmp.json` 只升不降/数据备份/热修复流程）、发布检查单对齐；CI `mobile-cmp.yml` 增 `version-monotonic` 门禁（fetch-depth 0）与 Java 25 文案 |
 
+## 一之八、第十七轮：看板五档分组与表格六列 1:1（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 看板五档分组 | ✅ | 新增 `BoardGroupBy`=PROJECT/STATUS/PRIORITY/LABEL/DUE（顺序与文案对齐 Flutter）；状态三列常驻、优先级 P5–P0 六列常驻、截止五桶（逾期/今天/本周/以后/无截止日期，颜色取优先级板）、标签有任务各列按标题排序 + 未贴标签（任务按最小有效 label id 单归属）、项目有任务才成列 + 未分组 |
+| 看板版式 | ✅ | 列宽 264 / 列间距 12 / 页边 12；列头色点 8 + 标题 13/600 + 总数 12；卡片圆角 14、1px 描边（选中强调色）、内边距 12、compact 勾选 + 标题 14/1.3 两行 + 星标仅已收藏、脚注（日历 12 + 截止短标 / 铃铛 12 + HH:mm / 进度% / 标签色点≤4）/ 非项目分组项目名 11；空列「暂无任务」12sp 70%；每列 60 条窗口 + 「还有 N 条（进入列表查看全部）」；多选态勾选位换选集图标 |
+| 表格六列 | ✅ | 表头 32 / 行高 56 / 水平 12 / 底部 divider / 选中 10% 强调底；列 = 勾选(48) + 标题 flex4（星标/我的一天 32dp 行内开关 + 标题 13 + 进度%）+ 项目 flex2 + 标签 36（色点≤2 或 —）+ 截止 76（短标 + 铃铛 11）+ 时长 44（m/h 或 —）；表头「标题」内前 64dp 占位与行内双开关同宽，五列与数据行逐像素对齐 |
+| 视图/分组持久化 | ✅ | `AppSettings.taskViewMode`（LIST/BOARD/TABLE）与 `kanbanGroupBy`（默认 STATUS）落库，列表页切换即 `updateSettings`；未知值回落默认 |
+| 长按操作菜单 | ✅ | 列表/看板/表格长按任务统一弹 `showTaskActions` 操作菜单（对齐 Flutter）；批量选择仍由 ⋮ 菜单「批量选择」进入，多选态行/卡点击切换选中 |
+| 回归用例 | ✅ | 新增 `ViewModesParityTest` 1 例（看板状态三列常驻、按截止日期五桶列头、表格五列头、视图/分组落库、表格星标行内开关 +1）；模拟器截图 `android-r17-board.png`/`android-r17-board-due.png`/`android-r17-table.png` 目检 |
+
 ## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
 | 项 | 状态 | 说明 |
@@ -212,7 +223,7 @@
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
 | SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮对齐原语、任务卡片行、今天页分段卡、清单快捷/功能行；**第十六轮对齐侧栏项目卡/已归档/未分组独立卡、四象限 2×2 满视口版式**；剩余：看板（264 列宽与卡片信息层级）/表格（6 列权重）/日历/搜索/设置/空态/快速添加面板逐屏复核与页头实时玻璃采样 |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮对齐原语、任务卡片行、今天页分段卡、清单快捷/功能行；第十六轮对齐侧栏项目卡/已归档/未分组独立卡、四象限 2×2 满视口版式；**第十七轮对齐看板五档分组/264 列宽/卡片信息层级与表格六列**；剩余：列表内「矩阵」视图档、日历/搜索/设置/空态/快速添加面板逐屏复核与页头实时玻璃采样 |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR（`GlassEffect.Blur`）+ 启动门控异步化；模拟器冷启动 1.42–3.09s 全成功（最终 6 次 1.69–3.09s 中位 2.57s）、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
 | ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
@@ -248,7 +259,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 220/220（连跑两遍）
+./gradlew :composeApp:desktopTest        # 221/221（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -268,7 +279,7 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 220/220，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 221/221，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
