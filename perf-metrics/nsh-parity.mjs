@@ -242,6 +242,11 @@ const flowChecks = [
     needle: '"singleInstance": true',
   },
   {
+    label: "nsh.json 配置 updater.publicKey（应用内更新验签）",
+    file: "apps/desktop-nsh/nsh.json",
+    needle: '"publicKey"',
+  },
+  {
     label: "NSH 性能探针脚本存在",
     file: "apps/desktop-nsh/scripts/perf-probe.mjs",
   },

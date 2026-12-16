@@ -15,7 +15,8 @@
   "appearance": "system",
   "singleInstance": true,
   "updater": {
-    "url": "https://github.com/mecoren/orbit/releases/latest/download/latest-nsh.json"
+    "url": "https://github.com/mecoren/orbit/releases/latest/download/latest-nsh.json",
+    "publicKey": "0PKAXlHUqi9GW7MDEAm2pxiAi5WBQ2BmQhGhF6fNC9c="
   },
   "capabilities": {
     "windows": true,

@@ -161,15 +161,19 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 
 ## NSH 桌面壳（apps/desktop-nsh）
 
-- **独立 nsh 应用目录**（不是 Cargo workspace）：Native Shell `nsh` 0.9 + `nsh-miuix` 0.1.5，
-  TSX 应用 + `ext/orbit-native`（nshm）；壳层只做 JSON 路由转发，业务全部在 `orbit-core`。
+- **独立 nsh 应用目录**（不是 Cargo workspace）：Native Shell `nsh` 0.9 + **纯 nsh / nsh-base**
+  （`app/kit.tsx` 组件层，零 `nsh-miuix` / 第三方 UI 库），TSX 应用 + `ext/orbit-native`（nshm）；
+  壳层只做 JSON 路由转发，业务全部在 `orbit-core`。
 - 构建/验收：`nsh check apps/desktop-nsh`、`node apps/desktop-nsh/scripts/test.mjs`（临时库无头）、
-  `nsh run apps/desktop-nsh --target windows`、`nsh package apps/desktop-nsh --target windows`。
+  `nsh run apps/desktop-nsh --target windows`、`nsh package apps/desktop-nsh --target windows`；
+  打包版 `node apps/desktop-nsh/scripts/smoke-packaged.mjs`（boot 真落库冒烟）与
+  `node apps/desktop-nsh/scripts/perf-probe.mjs`（启动耗时 + 内存/CPU 采样）。
   宿主程序 `nsh-windows-host.exe` / `nsh-windows-app.exe` 需与 `nsh.exe` 同目录
   （本机用 `cargo install nsh-windows-host / nsh-windows-app --version 0.9.0` 自建）。
-- **口径**：信息架构与功能面取 Tauri 桌面版；布局几何取 GPUI 壳（Argus 基线）；
-  视觉表面按 nsh-miuix（HyperOS 4）设计语言；数据目录/主密码/设备标识与其它壳共用。
-- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口）。
+- **口径**：信息架构与功能面取 Tauri 桌面版；布局几何与视觉表面取 GPUI 壳（Argus 基线）；
+  系统集成走 nsh 0.9 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、
+  `Tray`、`updater`）；数据目录/主密码/设备标识与其它壳共用。
+- 当前状态源：`docs/21_nsh-desktop-plan.md`（§9 功能/流程对标、§13 去 miuix 记录、§14 第 14 轮）。
   版本真值仍只取 `apps/desktop/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
 
 ## 版本发布与更新流程（改版本号时自动执行）

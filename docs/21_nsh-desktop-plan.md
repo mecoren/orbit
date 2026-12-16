@@ -105,7 +105,7 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 - 子任务：`subtask.create` / `subtask.update` / `subtask.toggle` / `subtask.delete` / `subtask.promote`
 - 评论：`comment.create` / `comment.delete`
 - 提醒：`reminder.create` / `reminder.delete` / `reminder.poll` / `reminder.snooze`
-- 附件：`attachment.add` / `attachment.remove` / `attachment.read` / `task.attachments`
+- 附件：`attachment.add` / `attachment.remove` / `attachment.read` / `attachment.export` / `task.attachments`
 - 项目/标签：`project.create` / `project.update` / `project.delete` /
   `label.create` / `label.update` / `label.delete` / `task.label.add` / `task.label.remove`
 - 模板/筛选器：`template.create` / `template.update` / `template.delete` /
@@ -194,12 +194,12 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 | 域 | Tauri 能力 | NSH 状态 | 证据 / 缺口 |
 | --- | --- | --- | --- |
 | 壳层 | 自绘标题栏 48、侧栏三档、窗口控制、Mica | ✅ 布局 + 隐藏系统标题栏 + `TitleBar` 让位 caption + 官方三档响应式（≥1200 展开 / 840–1199 图标栏 / <840 底部 NavigationBar） | 无 Mica（Win32 后端不提供），背景为主题实色 |
-| 壳层 | 全局快捷键 / 托盘 / 单实例 / 自启动 | ◐ | 托盘（显示/新建/退出）已接 `Tray.set`；全局快捷键/单实例/自启动未接 |
+| 壳层 | 全局快捷键 / 托盘 / 单实例 / 自启动 | ✅ | `singleInstance` + `secondInstance`/`reopen` 唤起；`GlobalShortcut` `Alt+Shift+O` 唤起并开快速添加；开机自启 `Application.launchAtLogin`/`setLaunchAtLogin`（设置「数据·通用」）；托盘（显示/快速添加/退出）+ 关窗驻留；真实系统注册需桌面宿主复核（§14.4） |
 | 任务 | 任务 CRUD、完成引擎（重复推进） | ✅ | `task.create/update/complete/uncomplete/delete/duplicate/position` |
-| 任务 | 子任务树、评论、标签关联、收藏、我的一天 | ✅ | 详情面板读写；`subtask.*`/`comment.*`/`task.label.*` |
-| 任务 | 提醒（多档/持续/到期调度） | ✅ | 详情/新建可编辑（含持续提醒）、删除、**推迟 10/30/60 分钟**（`reminder.snooze`）；20s 轮询 `list_due_reminders → advance_fired_reminder` + 系统通知 + 通知历史 |
+| 任务 | 子任务树、评论、标签关联、收藏、我的一天 | ✅ | 详情面板读写；`subtask.*`（含行内重命名/提升为任务）/`comment.*`/`task.label.*` |
+| 任务 | 提醒（多档/持续/到期调度） | ✅ | 详情/新建可编辑（自定义 `YYYY-MM-DD HH:mm`、编辑时刻、持续开关与 1/5/10/15/30/60 分钟间隔、删除、**推迟 10/30/60 分钟**）；20s 轮询 + 系统通知 + 通知历史 |
 | 任务 | 重复规则编辑（weekly/monthly/end） | ✅ | 详情可切每天/每周/每月/每年；结束条件（永不/按日期/按次数，`repeat_end_type/param`）编辑已接 |
-| 任务 | 附件（内容寻址/预览/粘贴） | ◐ | 添加/列表/删除/读取 + **图片预览**（`attachment.read` → `data:` URL）；粘贴附件未接 |
+| 任务 | 附件（内容寻址/预览/粘贴） | ✅ | 添加/列表/删除/读取 + **图片预览**（`attachment.read` → `data:` URL）+ **剪贴板图片粘贴** + **导出到 `exports/`**（`attachment.export`）；拖放/系统保存对话框未接 |
 | 任务 | 模板 / 保存筛选器 | ✅ | 设置页模板 CRUD + 套用（标题/优先级/截止偏移/子任务）、筛选器 7 键编辑 + 页头套用 |
 | 视图 | 列表（分组/排序/搜索/快速添加） | ✅ | 分组逾期/今天/之后/无日期；内存搜索；快速添加 |
 | 视图 | 表格 / 看板 / 日历 / 四象限 | ✅ 首版 | 表格四列；看板按状态三列；日历月网格；四象限 2×2 |
@@ -208,11 +208,11 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 | 项目 | 项目创建/归档/删除/颜色/父子文件夹 | ✅ | 创建/编辑（标题+颜色）/归档/恢复/删除；父子拖拽未接 |
 | 标签 | 标签创建/改名/删除/应用到任务 | ✅ | 设置页改名/改色/删除 + 详情挂载 |
 | 主密码 | 加密库解锁 | ✅ | 启动检测 `master_auth.json` → 解锁页 → SQLCipher |
-| 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | ◐ | 同步：配置/加密会话/测试连接/立即同步/历史/断开；备份：导出（本地/云端副本）/列表/预览/恢复/删除/偏好。KeyMismatch/rekey/云端备份列表/后台调度未接 |
+| 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | ◐ | 同步：配置/加密会话/测试连接/立即同步/历史/断开/冲突恢复/重加密；备份：导出（本地/云端副本）/列表/预览/恢复/删除/偏好 + 云端备份列表/预览/恢复；**云端孤儿附件扫描/清理与分桶回收 UI 已接**；后台自动备份调度器未接 |
 | 导入导出 | CSV / ICS / 明文导出 | ✅ | CSV/ICS 预览（4 预设）+ 可取消导入作业；ICS / 明文 JSON / 明文 CSV 导出落 `<数据目录>/exports/` |
-| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ◐ | 主题 `TabRow`、界面缩放 `SliderPreference`（80–110% `globalScale`）、强调色 `ColorPalette`、通知/同步/备份/数据/模板/筛选器/标签/项目/关于与更新；字号/字重独立档位未接（用统一缩放替代） |
-| 系统 | 通知/通知历史/角标/小组件 | ◐ | 系统通知（授权开关）+ 通知历史 + 托盘已接；角标/小组件未接 |
-| 更新 | 应用内检查更新 / 签名更新链 | ◐ | `latest-nsh.json` 发布链与 release 作业已接、关于页有「检查更新」；`nsh.json` 现为 `updater.github` 占位，启用需切 `url: …/latest-nsh.json` + `updater.publicKey` + `NSH_UPDATER_SECRET` |
+| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ✅ | 左导航 184 + 内容最大 720 + GPUI 13 分区（外观/数据/待办/日历/安全/同步/备份/快捷键/模板/冲突记录/通知/诊断/关于）；字号/字重五档、强调色 `ColorPalette`、快捷键速查、更新日志、开机自启/维护均在设置页 |
+| 系统 | 通知/通知历史/角标/小组件 | ◐ | 系统通知（授权开关）+ 通知历史 + 托盘 + 单实例/全局热键/开机自启已接；角标/小组件未接 |
+| 更新 | 应用内检查更新 / 签名更新链 | ◐ | `latest-nsh.json` 发布链、release 作业与关于页「检查更新」已接；`nsh.json` 已配 `url` + bootstrap `updater.publicKey`（`nsh package` 通过）；`NSH_UPDATER_SECRET` 未配置前清单未签名、应用内安装不可用（外部密钥边界，§14.4） |
 
 ### 9.2 发版流程对照
 
@@ -574,7 +574,14 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 
 ### 14.3 施工记录
 
-（施工过程中逐节点回填提交号与验证输出。）
+| 节点 | 落地内容 | 提交 |
+| --- | --- | --- |
+| N14-0 | 第 14 轮审计与 Oracle/原子节点计划入库 | `d5a065a5` |
+| N14-1 | `nsh.json` 启用 `singleInstance`；`Application.setQuitMode("explicit")` + `secondInstance`/`reopen` 唤起主窗；`GlobalShortcut.register("alt+shift+o", openQuickAdd)`；设置页「通用」分区（开机自启 `launchAtLogin`/`setLaunchAtLogin` 写系统真值并回读、单实例/热键状态、托盘驻留说明）；关窗收进托盘、托盘「快速添加任务」；快捷键速查表 `app/shortcuts.ts` | `27313fc4` |
+| N14-2 | 子任务行内重命名（`subtask.update`）+ 提升为独立任务（`subtask.promote`）；提醒自定义 `YYYY-MM-DD HH:mm` 添加、行内编辑时刻/持续开关/间隔档位（1/5/10/15/30/60 分钟，删旧建新）；附件剪贴板图片粘贴（`Clipboard.hasImage/readImage`）与导出（新增 `attachment.export` 路由路由到 `asset_api::export_task_attachment` 写 `<数据目录>/exports/`）；`parseLocalDateTime`/`formatConstantInterval` 纯函数 | `803c51aa` |
+| N14-3 | 设置页 1:1 重构：左导航 184（`SETTINGS_SECTIONS` 13 分区，顺序/名称对齐 GPUI）+ 内容区最大 720（py20/px20/gap16）；原全部分区按语义归位（通用+数据、待办含视图/侧栏/完成/标签/项目/回顾、同步含密钥恢复、备份含云端、模板含筛选器、通知含摘要、诊断含维护、关于含更新日志）；新增「快捷键」分区 | `1df2c1a9` |
+| N14-4 | 标题栏居中搜索 280–480（视口 34%，≥840 显示）；`Ctrl+F` 聚焦搜索、`Ctrl+N` 新建、`?` 快捷键帮助弹层；状态栏对齐 GPUI（版本胶囊进关于/更新日志、任务/未完成/已完成/今日计数、主题与 SQLCipher/SQLite 徽标）；云端孤儿附件扫描/清理与分桶回收 UI；关于页更新日志列表 | `1df2c1a9` |
+| N14-5 | `nsh-parity` 移除已落地的 `export_task_attachment` 白名单项，新增 `singleInstance`/性能探针/第 14 轮登记与零 nsh-miuix 依赖硬门禁；新增 `scripts/perf-probe.mjs`；同步 docs/08、AGENTS.md、README、CHANGELOG | 见下条文档提交 |
 
 ### 14.4 诚实边界
 
@@ -582,3 +589,22 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   真实平台注册以打包版人工验证为准，代码路径保证失败可降级并提示。
 - Mica（`backdrop: "window"`）受 NSH Win32 后端支持范围限制，维持 §13.6 登记，不伪造视觉证据。
 - macOS/Linux 打包与签名仍依赖对应宿主/证书，沿用 §12.4 边界。
+- 应用内更新：`nsh.json` 的 `updater.publicKey` 已配置 bootstrap 密钥公钥（第 14 轮补齐，
+  否则 `nsh package` 拒绝自定义更新源）；私钥不入库（本机 `apps/desktop-nsh/.nsh/keys/orbit.secret`），
+  GitHub Secret `NSH_UPDATER_SECRET` 未配置前 CI 清单仍未签名，应用内安装保持不可用——
+  属外部密钥配置边界，已在 docs/08 §3.4 写明配置动作与轮换风险。
+
+### 14.5 终验记录（2026-12-16）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 类型/构建 | `cd apps/desktop-nsh && nsh check .` | `✓ checked orbit-native (2.5s)` / `✓ built the Rust crate orbit-native (3.3s)`，**EXIT=0**（须在应用目录内跑；仓库根会命中根工具链 1.96 而报 nsh-core 需 1.97） |
+| TS 独立校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0（多轮） |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **29 tests: 29 passed, 0 failed**（43.3s / 34.6s，**连跑两遍**，EXIT=0；21→29 新增 8 例） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 117 项；Tauri 独有 44（白名单 44）；NSH 独有 8（白名单 8）；流程 19 项 + 零 nsh-miuix 依赖全 ok；`NSH_PARITY_OK` |
+| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` / `node scripts/bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | `✓ built the release runner for Windows (32m 3s)` / `✓ packaged .nsh\out\Orbit and .nsh\out\Orbit.zip`，产出 `Orbit.exe`、`Orbit-0.1.4-windows-x86_64.zip`（18,136,049 B）、`Orbit.iss`（本机未装 Inno Setup 6，未编译安装器），**EXIT=0** |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=29940 booted=true`（临时数据目录启动并真实落库 `orbit.db` + `settings.json`） |
+| 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=797`，`idleRssMB=75.7`，`steadyRssMB=75.6`，`cpuSecAfter4s=0.47`；`ORBIT_NSH_PERF_OK` |
+| 组件纯净度 | `nsh-parity` 源码扫描 + grep | 壳层源文件零 `nsh-miuix` / `Miuix*` 引用；组件只用 nsh 原生 + `nsh/base` |
+| 更新链 | `nsh.json` updater | `url` 指向 `latest-nsh.json` + bootstrap `publicKey`；`NSH_UPDATER_SECRET` 未入库（外部密钥项，见 §14.4/docs/08） |

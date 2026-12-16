@@ -33,6 +33,15 @@
 - **上游追新评估**：当日上游 HEAD `b7b1a11b` 源包抓取两次失败（直连 codeload 900s 仅 39.6MB/106MB、gh-proxy 47MB 截断），保留已验证 `ae4d6ab` pin 并登记追新流程（`docs/19 §49.1`）。
 - **验证**：`cargo check --all-targets --offline` 0；`cargo clippy --all-targets --offline -- -D warnings` 0；`fmt --check` 0；`cargo test --lib --offline -- --test-threads=1` **161 passed ×2**；`RUNE_PARITY_OK`、`RUNE_GATE_OK（14 项）`、`CROSS_SHELL_GEOMETRY_OK（10 项）`、`UI_ENTRY_PARITY_OK`、`audit-unbounded` 0、`VERSION_SYNC_OK: 0.1.4`。
 
+### NSH 第 14 轮：系统集成、设置页 1:1 与详情/维护收口（2026-12-16）
+
+- **系统集成**：`nsh.json` 启用 `singleInstance`，`Application.on("secondInstance"/"reopen")` 唤起主窗；`GlobalShortcut` 注册 `Alt+Shift+O` 唤起并打开快速添加；设置页新增「通用」分区（开机自启走 `Application.launchAtLogin`/`setLaunchAtLogin` 写系统真值并回读，单实例/全局热键状态、托盘驻留说明）；关窗收进托盘、托盘「退出」显式退出。
+- **详情能力**：子任务支持行内重命名与提升为独立任务；提醒支持自定义 `YYYY-MM-DD HH:mm` 添加、行内编辑改时刻/持续开关/间隔（删旧建新，间隔 1/5/10/15/30/60 分钟）、持续间隔文案；附件支持剪贴板图片粘贴（`Clipboard.readImage` → 内容寻址）与导出到 `<数据目录>/exports/`（新路由 `attachment.export`，`asset_api::export_task_attachment`）。
+- **设置页 1:1**：左导航 184 + 内容区最大 720 + GPUI 13 分区（外观/数据/待办/日历/安全/同步/备份/快捷键/模板/冲突记录/通知/诊断/关于），保留全部既有管理/高级能力；新增快捷键速查分区与 `?` 帮助弹层、`Ctrl+F` 聚焦标题栏搜索、`Ctrl+N` 新建任务；关于页展示 core 同源更新日志。
+- **界面与维护**：标题栏居中搜索（280–480，视口 34%）；状态栏对齐 GPUI（版本胶囊可进更新日志、任务/未完成/已完成/今日计数、主题与 SQLCipher/SQLite 徽标）；诊断分区补齐云端孤儿附件扫描/清理与孤儿分桶回收入口。
+- **发版与更新链**：`nsh.json` 的 `updater` 使用 `latest-nsh.json` 并补齐 bootstrap `publicKey`（否则 `nsh package` 拒绝自定义更新源），打包/启动冒烟/性能采样脚本齐备；私钥不入库，配置 `NSH_UPDATER_SECRET` 后签发可校验清单（详见 docs/08 §3.4 与 docs/21 §14.4）。
+- **门禁与证据**：`nsh-parity` 白名单收缩（`export_task_attachment` 落地移除）并新增单实例声明、updater 公钥、零 miuix 依赖、性能探针与第 14 轮登记检查；新增 `scripts/perf-probe.mjs` 采样打包版启动耗时/内存/CPU；`docs/08` 更新 NSH 更新通道现状。
+
 ### Rune R34：详情新建标签与非重复完成局部 patch（2026-12-16）
 
 - **详情新建标签**：新增 `Msg::DetailPatchedWithLabels` / `spawn_detail_write_with_labels`，`create_and_attach_label` 写后同时重载详情包与标签表，不再整量 `load_snapshot`。
