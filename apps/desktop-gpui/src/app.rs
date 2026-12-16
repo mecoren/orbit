@@ -278,7 +278,7 @@ impl CalendarSubMode {
         match self {
             CalendarSubMode::Month => "月",
             CalendarSubMode::Week => "周",
-            CalendarSubMode::Timeline => "时间轴",
+            CalendarSubMode::Timeline => "时间",
             CalendarSubMode::Year => "年",
             CalendarSubMode::Agenda => "议程",
         }
@@ -302,10 +302,19 @@ impl CalendarDateField {
         }
     }
 
-    fn label(self) -> &'static str {
+    /// 工具栏二档短标签（Tauri `CalendarDateFieldToggle`：开始 / 截止）。
+    fn short_label(self) -> &'static str {
         match self {
-            CalendarDateField::Due => "按截止",
-            CalendarDateField::Start => "按开始",
+            CalendarDateField::Due => "截止",
+            CalendarDateField::Start => "开始",
+        }
+    }
+
+    /// 空态/提示用全称（Tauri `calendarDateFieldLabel`：截止日期 / 开始日期）。
+    fn full_label(self) -> &'static str {
+        match self {
+            CalendarDateField::Due => "截止日期",
+            CalendarDateField::Start => "开始日期",
         }
     }
 
@@ -411,6 +420,8 @@ struct CalendarPanelCache {
     sizes: std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>,
     total: usize,
     title: String,
+    /// 右栏内容总高（建缓存时一次算好，render 每帧不再累加）。
+    content_height: f32,
 }
 
 /// 日历右栏行模型：月份小节 / 日分组头 / 任务行（存任务下标，不克隆任务）。
@@ -861,8 +872,8 @@ pub struct OrbitApp {
     about_scroll: ScrollHandle,
     /// 日历月视图滚动句柄。
     calendar_month_scroll: ScrollHandle,
-    /// 日历年视图滚动句柄。
-    calendar_year_scroll: ScrollHandle,
+    /// 日历周视图滚动句柄（承载滚轮翻周 + 低窗口兜底滚动）。
+    calendar_week_scroll: ScrollHandle,
     /// 收起态侧栏图标轨道滚动句柄。
     rail_scroll: ScrollHandle,
     /// 四象限各格虚拟列表滚动句柄。
@@ -1059,9 +1070,9 @@ pub struct OrbitApp {
 /// 下标 + 行尾时刻，元信息（标签/提醒/描述/逾期）在渲染时按快照借用。
 enum AgendaRow {
     Header {
-        label: String,
+        /// 该日零点毫秒（日期头文案 / 休班徽标按日键查快照 holidays）。
+        day: i64,
         count: usize,
-        today: bool,
     },
     Task {
         /// 任务在缓存 `tasks` 中的下标（行渲染借用全量字段，不复制）。
@@ -1477,7 +1488,7 @@ impl OrbitApp {
             kanban_scroll: ScrollHandle::new(),
             about_scroll: ScrollHandle::new(),
             calendar_month_scroll: ScrollHandle::new(),
-            calendar_year_scroll: ScrollHandle::new(),
+            calendar_week_scroll: ScrollHandle::new(),
             rail_scroll: ScrollHandle::new(),
             matrix_scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             selected_ids: HashSet::new(),
@@ -4054,7 +4065,7 @@ impl OrbitApp {
     /// 每列最多渲染的卡片数（React 看板 `BOARD_PAGE_LIMIT = 60`）。
     const KANBAN_PAGE_LIMIT: usize = 60;
 
-    /// 日历工具栏（密度条 + 标题 + 计数 + 上/今天/下）。
+    /// 日历卡片导航头（标题 + 计数 + 上/今天/下；密度条与外观动作在外层工具栏）。
     #[allow(clippy::too_many_arguments)]
     fn calendar_nav_header<P, T, N>(
         &self,
@@ -4064,7 +4075,7 @@ impl OrbitApp {
         prev: P,
         today: T,
         next: N,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement
     where
         P: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -4079,7 +4090,6 @@ impl OrbitApp {
             .px(px(12.))
             .border_b_1()
             .border_color(p.stroke)
-            .child(self.calendar_mode_bar(p, cx))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_SM))
