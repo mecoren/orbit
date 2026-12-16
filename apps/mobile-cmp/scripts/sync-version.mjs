@@ -13,7 +13,11 @@ const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'ut
 const version = pkg.version;
 const pubspec = readFileSync(join(repo, 'apps/mobile/pubspec.yaml'), 'utf8');
 const buildMatch = pubspec.match(/^version:\s*\S+\+(\d+)/m);
-const versionCode = buildMatch ? Number(buildMatch[1]) : 1;
+if (!buildMatch || Number(buildMatch[1]) <= 0) {
+  console.error('VERSION_SYNC_FAIL：apps/mobile/pubspec.yaml 缺少 `version: X.Y.Z+N`（N > 0）');
+  process.exit(1);
+}
+const versionCode = Number(buildMatch[1]);
 
 const androidPath = join(appRoot, 'androidApp/build.gradle.kts');
 const desktopPath = join(appRoot, 'desktopApp/build.gradle.kts');

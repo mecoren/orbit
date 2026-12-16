@@ -10,12 +10,16 @@
    ```bash
    node apps/mobile-cmp/scripts/sync-version.mjs
    ```
-   写入：`composeApp/build.gradle.kts` 的 `versionName` / `versionCode` / `packageVersion`。
+   写入：`androidApp/build.gradle.kts` 的 `versionName` / `versionCode`、`desktopApp/build.gradle.kts`
+   的 `packageVersion` 与 `composeApp/.../BuildInfo.kt`（`VERSION` / `VERSION_CODE`）。
+   `+build` 缺失或非正数时脚本直接失败，不再静默回落 `1`。
    只校验不写入：`node apps/mobile-cmp/scripts/sync-version.mjs --check`（CI 必跑）。
 2. **提炼变更**：`git log <上一 tag>..HEAD --oneline`，按功能合并，忽略 docs/chore 噪声。
-3. **两份日志**：`CHANGELOG.md`（`[Unreleased]` 归档为本版）＋
-   `crates/orbit-core/src/models/changelog/data.rs`（`ALL_VERSIONS` 头部同版本条目）。
-   CMP 端关于页版本号来自构建期常量，不另写死。
+3. **三处日志同版本**：`CHANGELOG.md`（`[Unreleased]` 归档为本版）＋
+   `crates/orbit-core/src/models/changelog/data.rs`（`ALL_VERSIONS` 头部同版本条目）＋
+   `composeApp/.../AboutContent.kt` 的 `changelog` **首条**（CMP 关于页日志数据源，与 core
+   同版本口径；`release-log-check.mjs` 与 `release-consistency.test.ts` 双门禁校验）。
+   CMP 关于页显示的当前版本号来自 `BuildInfo` 构建期常量，不在 UI 里写死。
 4. **本地等价检查**
    ```bash
    cd apps/mobile-cmp
@@ -32,10 +36,10 @@
 
 | Job | 内容 | 失败即拦停 |
 | --- | --- | --- |
-| mobile-cmp / build-test | `desktopTest`（227 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
+| mobile-cmp / build-test | `desktopTest`（≥236 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
-| mobile-cmp / build-test | `parity-check.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs` | 功能面/依赖唯一性（仅 Compose + Miuix）/样式/静态风格/日志同源 |
-| mobile-cmp / build-test | `release-readiness.mjs`（含 `--self-test` 校验） | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档缺项即拦停 |
+| mobile-cmp / build-test | `parity-check.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix）/样式/静态风格/日志同源 |
+| mobile-cmp / build-test | `release-readiness.mjs`（CI 含 `--self-test` 负向自检） | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档缺项即拦停 |
 | mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传 | 汇总 7 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |
 | 上传产物 | `androidApp-debug.apk` | 供真机验收 |
@@ -92,8 +96,9 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 ### 4.3 回滚动作（按端）
 
 1. **Google Play**：Play Console → Release → Production → **Halt rollout**（立即停量）→
-   在 Releases 里把上一稳定版重新设为 100% 发布（平台不支持降级；不要复用 versionCode）。
-   修正后必须用更高 versionCode 重新走 4.1 灰度，不能直接跳 100%。
+   在 Releases 里只能暂停已发布档位，**平台不支持 versionCode 降级**（不要尝试把上一稳定版
+   重新设为 100%）。修正后必须递增 versionCode 重新走 4.1 灰度，不能直接跳 100%；已升级用户
+   通过修复版升级，未升级用户暂停期间不会被投放坏版本。
 2. **GitHub Release / 应用内更新**：
    - 在坏版本 Release 说明前加 `[withdrawn]`，从资产撤下安装包（或移动到 `withdrawn/`），
      并删除/替换该 Release 的 `latest-cmp.json`：
@@ -101,9 +106,13 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
    - 不要将 `latest-cmp.json` 指回旧版本：`UpdateService` 只升不降，已升级用户不会降级；
      正确做法是发布的修复版（更高 versionCode）并更新 `latest-cmp.json`：
      `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`
-   - 已安装坏版本的用户：导出备份后手动安装上一稳定版 APK（系统安装器允许覆盖同签名旧版）。
-3. **桌面 MSI/DMG/DEB**：在 Release 标注 `[withdrawn]`，资产保留上一稳定版包（同签名）；
-   本端不写 updater 清单，用户从 Release 页面下载上一版安装包覆盖安装。
+   - 已安装坏版本的用户：先导出备份；Android 系统安装器**拒绝 versionCode 降级**
+     （`INSTALL_FAILED_VERSION_DOWNGRADE`），普通用户只能等更高 versionCode 修复版；
+     高级用户/测试机可卸载后重装上一稳定版（会丢本机数据，须先导出备份/同步），
+     或用 `adb install -d`（仅调试场景）。
+3. **桌面 MSI/DMG/DEB**：在 Release 标注 `[withdrawn]`，资产保留上一稳定版包；桌面包
+   **未签名/未公证**（完整性与来源以 Release 的 `SHA256SUMS.cmp-*` 为准），本端不写 updater
+   清单，用户从 Release 页面下载上一版安装包手动覆盖安装。
 4. **数据**：回滚前先提醒导出 JSON 或 `.orfullsync` 全量备份。`OrbitData` 反序列化
    保持 `ignoreUnknownKeys` 读旧兼容，但旧版写回会丢弃未知字段——回滚安装包只作最后手段，
    优先热修复；同步冲突页可恢复被覆盖的本地版本。
