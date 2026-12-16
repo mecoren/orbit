@@ -473,3 +473,17 @@
 
 > 宿主边界不是代码缺陷：本轮只关闭「本机可验证」项，签名升级、非 Windows 真机与读屏软件验收
 > 保留为可复跑阻断证据，不写成已完成。
+
+## 11. 2026-12-16 GPUI 第 36 轮增量（Argus 原语与设置搜索收口）
+
+> 详见 [`24_gpui-round36-gap-closure.md`](24_gpui-round36-gap-closure.md)。本轮不改变 §10 评分口径，
+> 只关闭两项本机可验证的 Argus 1:1 缺口并补强常态化门禁：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| 自绘滚动条缺 Argus `frame_edge`/`track_margin`/`view` 与 RTL 几何 | 移植构造器与纯函数几何 `scrollbar_track`/`scrollbar_thumb`；官方 gpui 0.3.0 无全局 RTL 接口，方向开关默认 false 登记边界 | `ui/scrollbar.rs`；`pure_logic` 新增 2 条几何用例（Argus 宽列表贴框与 RTL 镜像）；`pure_logic` **138 passed ×2** |
+| 设置搜索仅过滤左侧分区名，缺 Argus `section_search` 条目级检索与定位 | 新增 13 分区设置目录、`fold_search`/`parse_query`/`search_settings`；搜索非空展示按分区分组结果页，点选切分区/清空/回顶 + 1.8s 缓出高亮；Esc 清空；左侧导航保持全分区 | `ui/settings.rs` / `views/settings.rs`；`pure_logic` 新增 4 条搜索/目录/高亮用例；截图 `65-settings-search` / `66-settings-located` 目检；debug exe 几何门禁 9 项全等 |
+| 对齐度门禁未覆盖新原语/搜索锚点 | `parity-report.mjs` 新增 `argus-parity` 校验（滚动条/设置目录/搜索/定位/纯逻辑/截图场景锚点），10 项 → **11 项** | `PARITY_REPORT_OK（11/11）`；`docs` 校验同步索引 `docs/24` |
+
+P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击链路已以截图钩子 + 视觉定位 + 纯逻辑
+覆盖，同步/备份桌面交互主路径继续登记为宿主边界。`docs/18aj` 的 engine/release/平台键/公钥校验保持全绿。
