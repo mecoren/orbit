@@ -14,11 +14,59 @@ param(
     [string]$Version = "",
     [string]$Exe = "target/release/orbit-gpui.exe",
     [string]$OutDir = "target/release",
+    [string]$PfxPath = "",
+    [string]$PfxPassword = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com",
+    [switch]$RequireAuthenticode,
     [switch]$Replace
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
+
+# Authenticode 证书从显式参数或环境变量读取（CI 用 Secrets 注入；未配置时保持
+# 现有未签名 + updater minisign 交付路径，不阻断构建）。
+if (-not $PfxPath) { $PfxPath = $env:ORBIT_WINDOWS_PFX_PATH }
+if (-not $PfxPassword) { $PfxPassword = $env:ORBIT_WINDOWS_PFX_PASSWORD }
+if (-not $TimestampUrl -and $env:ORBIT_WINDOWS_TIMESTAMP_URL) {
+    $TimestampUrl = $env:ORBIT_WINDOWS_TIMESTAMP_URL
+}
+
+function Find-SignTool {
+    $Cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($Cmd) { return $Cmd.Source }
+    $Roots = @(
+        "${env:ProgramFiles(x86)}\Windows Kits\10\bin",
+        "$env:ProgramFiles\Windows Kits\10\bin"
+    )
+    foreach ($Dir in $Roots) {
+        if (-not (Test-Path $Dir)) { continue }
+        $Found = Get-ChildItem $Dir -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "x64\signtool.exe" } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+        if ($Found) { return $Found }
+    }
+    return $null
+}
+
+function Invoke-AuthenticodeSign {
+    param([string]$Path)
+    $SignTool = Find-SignTool
+    if (-not $SignTool) {
+        throw "未找到 signtool.exe（安装 Windows SDK 或加入 PATH）"
+    }
+    $SignArgs = @("sign", "/fd", "SHA256", "/f", $PfxPath)
+    if ($PfxPassword) { $SignArgs += @("/p", $PfxPassword) }
+    if ($TimestampUrl) { $SignArgs += @("/tr", $TimestampUrl, "/td", "SHA256") }
+    $SignArgs += $Path
+    & $SignTool @SignArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool 失败（exit $LASTEXITCODE）：$Path"
+    }
+    Write-Host "AUTHENTICODE_OK: $Path"
+}
 
 if (-not $Version) {
     $Pkg = Get-Content (Join-Path $Root "../../apps/desktop/package.json") -Raw | ConvertFrom-Json
@@ -31,6 +79,18 @@ if (-not (Test-Path $ExeFull)) {
 }
 
 $ExePath = (Resolve-Path $ExeFull).Path
+if ($PfxPath) {
+    if (-not (Test-Path $PfxPath)) {
+        throw "Authenticode 证书不存在：$PfxPath"
+    }
+    $PfxPath = (Resolve-Path $PfxPath).Path
+    Write-Host "authsign: $PfxPath"
+    Invoke-AuthenticodeSign $ExePath
+} elseif ($RequireAuthenticode) {
+    throw "要求 Authenticode 签名但未提供 -PfxPath / ORBIT_WINDOWS_PFX_PATH"
+} else {
+    Write-Host "AUTHENTICODE_SKIP: 未配置证书（保持仅 updater minisign 签名）"
+}
 # -OutDir 与 -Exe 同口径：支持相对 apps/desktop-gpui 或绝对路径。
 # （Join-Path 不会识别已 root 的第二个参数，会拼出 `$Root\D:\...`。）
 $OutDirPath = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
@@ -82,5 +142,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 if (-not (Test-Path $OutPath)) {
     throw "安装包未生成：$OutPath"
+}
+if ($PfxPath) {
+    Invoke-AuthenticodeSign $OutPath
 }
 Write-Host "INSTALLER_OK: $OutPath ($((Get-Item $OutPath).Length) bytes)"

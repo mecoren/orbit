@@ -377,9 +377,31 @@ jobs:
       - name: 安装 NSIS
         run: choco install nsis -y --no-progress
 
+      # Windows Authenticode 为可选路径：仓库默认无证书，缺 Secrets 时跳过；
+      # 有证书时同时签内层 exe 与 NSIS 安装包（updater minisign 仍独立执行）。
+      - name: 配置 Windows Authenticode 证书（可选）
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE) {
+            Write-Host "AUTHENTICODE_SKIP: WINDOWS_CERTIFICATE 未配置"
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "orbit-windows.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          "ORBIT_WINDOWS_PFX_PATH=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ORBIT_WINDOWS_PFX_PASSWORD=$($env.WINDOWS_CERTIFICATE_PASSWORD)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: 构建安装包
         working-directory: apps/desktop-gpui
         run: powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Exe target/release/orbit-gpui.exe -OutDir target/release
+
+      - name: 清理 Windows 签名证书
+        if: always()
+        shell: pwsh
+        run: Remove-Item (Join-Path $env:RUNNER_TEMP "orbit-windows.pfx") -ErrorAction SilentlyContinue
 
       # 硬门禁：覆盖 install → /UPDATE 覆盖升级 → uninstall 三条路径。
       # runner 无交互桌面，/UPDATE 由 ORBIT_INSTALL_SMOKE=1 禁止拉起应用。
