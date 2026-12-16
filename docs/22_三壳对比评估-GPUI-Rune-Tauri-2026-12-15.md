@@ -599,7 +599,7 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 |---|---|---|
 | Rune 结构性写局部 patch（批量/拖拽/周回顾/排程/复制） | ✅ R31 | `Snapshot::patch_tasks_from_details`、`Msg::TasksPatched`、`spawn_tasks_patch`；`cargo test --lib` **154 passed ×2**（新增批量等价性用例），`fmt`/`clippy --lib` 0，`RUNE_PARITY_OK`；commit `52560a25` 合并 `1aac6cc7` |
 | Rune 项目域/彻底删除局部 patch | ✅ R32 | `ProjectPatch`/`ProjectsPatched`/`spawn_write_projects`、`WriteFinished`/`spawn_quiet_write`；`cargo test --lib` **155 passed ×2**（新增项目域等价性用例），`fmt`/`clippy --lib` 0，`RUNE_PARITY_OK`；commit `58be2436` 合并 `dd458e24` |
-| Rune >100k keyset 分页、快速添加新建实体、重复任务派生写 | 🟡 登记 | R33 已关闭快速添加新建项目/标签局部 patch（`TaskCreatedWithMeta`/`load_labels`，`cargo test --lib` 155 passed ×2）；>100k/重复任务派生写仍整量 reload，保留 §10.2 边界 |
+| Rune >100k keyset 分页、快速添加新建实体、重复任务派生写 | 🟡 登记 | R33 已关闭快速添加新建项目/标签局部 patch（`TaskCreatedWithMeta`/`load_labels`），R34 关闭详情新建标签与非重复完成整量路径（`DetailPatchedWithLabels`/`spawn_detail_write`；`cargo test --lib` 155 passed ×2）；>100k/重复任务派生写仍整量 reload，保留 §10.2 边界 |
 | 宿主边界（签名升级/非 Win 真机/读屏/175% DPI） | ⛔ 宿主边界 | 无私钥/无公开 Release/无 mac/Linux 交互宿主/NVDA；保留可复跑命令与文档登记，不伪造完成 |
 
 > 最终判定一句话：**UI 表现力 GPUI 全面对齐并局部超越、Rune 主体对齐未全面；功能覆盖 GPUI 待办对齐但发行闭环未完成、Rune 核心对齐长尾有差距；运行时性能 GPUI/Rune 均全面超越 Tauri（GPUI 胜大库内存、Rune 胜首帧滚动）；Tauri 仍是跨平台发行主壳，GPUI 是 Windows 高性能并行壳，Rune 是预览/极速并行壳。**

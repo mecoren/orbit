@@ -2826,3 +2826,35 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥15
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **155 passed / 0 failed**（3.43s / 3.54s） |
 | 定向复跑 | `project_patch_matches_full_snapshot` **1 passed** |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十五、R34 详情新建标签与非重复完成局部 patch（2026-12-16）
+
+触发：§44.2 登记的「详情写里的新建标签、状态切到完成仍整量 reload」；新建标签只
+新增标签表行，非重复任务完成不派生下一期，均可随详情包局部收敛。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` 155 ×2；
+`RUNE_PARITY_OK`；独立 commit。
+
+### 45.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 详情兼标签消息 | `src/service.rs::Msg::DetailPatchedWithLabels`、`src/state.rs::spawn_detail_write_with_labels` | 写成功后装载详情包与标签表，状态层同时 `patch_from_detail` 与 `apply_labels` |
+| 详情新建标签 | `src/state.rs::create_and_attach_label` | 改走 `spawn_detail_write_with_labels`，不再重拉首屏快照 |
+| 非重复完成 | `src/state.rs::cycle_status` | 仅重复任务完成（`repeat_mode != 0`）走整量路径；非重复完成走 `spawn_detail_write(service::complete)` |
+
+### 45.2 登记未做（不静默）
+
+- 子任务转独立任务、重复任务完成派生下一期、批量完成含重复任务仍走整量 reload；
+  项目删除撤销仍走整量 reload。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows
+  实机验证仍按既有登记。
+
+### 45.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（7.04s） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **155 passed / 0 failed**（2.91s / 2.98s） |
+| 门禁 | `RUNE_PARITY_OK` |
