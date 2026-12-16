@@ -2377,6 +2377,54 @@ impl State {
         });
     }
 
+    /// 批量单任务写路径（局部 patch）：写成功后只重载这些任务的详情包 → 原地更新
+    /// 快照行与投影（批量字段写/拖拽/周回顾顺延/排程等不新增任务行也不派生下一期的写）。
+    ///
+    /// 与 `spawn_write` 共用写序号：并发写里只有最后一次能局部收敛，其余返回
+    /// `ReloadNeeded` 触发一次合并整量 reload，避免旧写覆盖新值。
+    fn spawn_tasks_patch<F>(&mut self, task_ids: Vec<i64>, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    let mut details = Vec::with_capacity(task_ids.len());
+                    for id in task_ids {
+                        match service::load_detail(&pool, id).await {
+                            Ok(data) => details.push(data),
+                            Err(e) => return Msg::Error(e),
+                        }
+                    }
+                    Msg::TasksPatched(details)
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     /// 新建任务写路径（局部 patch）：写成功返回新任务 id，只装载该任务详情包 →
     /// 插入快照任务行并重建 id 索引；并发写序号校验同 `spawn_task_patch`。
     fn spawn_task_create<F>(&mut self, fut: F)
@@ -2850,7 +2898,8 @@ impl State {
             None,
             ToastKind::Success,
         );
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::set_due(&pool, id, Some(due)).await?;
             }
@@ -4119,7 +4168,10 @@ impl State {
             return;
         };
         self.weekly_review.handled.insert(id);
-        self.spawn_write(async move { service::set_due(&pool, id, Some(due)).await });
+        self.spawn_task_patch(
+            id,
+            async move { service::set_due(&pool, id, Some(due)).await },
+        );
     }
 
     pub fn weekly_review_bulk(&mut self, preset: u8) {
@@ -4146,7 +4198,8 @@ impl State {
             "今天"
         };
         self.weekly_review.message = Some(format!("已把 {} 条顺延到{label}", ids.len()));
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::set_due(&pool, id, Some(due)).await?;
             }
@@ -4159,7 +4212,7 @@ impl State {
             return;
         };
         self.weekly_review.handled.insert(id);
-        self.spawn_write(async move { service::touch_task(&pool, id).await });
+        self.spawn_task_patch(id, async move { service::touch_task(&pool, id).await });
     }
 
     pub fn open_plan_day(&mut self) {
@@ -4286,9 +4339,10 @@ impl State {
             return;
         }
         let count = slots.len();
+        let task_ids: Vec<i64> = slots.iter().map(|slot| slot.task_id).collect();
         let day_start = plan.day_start_ms;
         self.plan_day = PlanDayState::default();
-        self.spawn_write(async move {
+        self.spawn_tasks_patch(task_ids, async move {
             service::apply_day_plan(&pool, day_start, &slots).await?;
             Ok(())
         });
@@ -5152,7 +5206,8 @@ impl State {
                     });
                 }
                 BatchUndo::Favorite(items) => {
-                    self.spawn_write(async move {
+                    let patch_ids: Vec<i64> = items.iter().map(|(id, _)| *id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
                         for (id, previous) in items {
                             service::set_favorite(&pool, id, previous).await?;
                         }
@@ -5160,7 +5215,8 @@ impl State {
                     });
                 }
                 BatchUndo::Due(items) => {
-                    self.spawn_write(async move {
+                    let patch_ids: Vec<i64> = items.iter().map(|(id, _)| *id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
                         for (id, previous) in items {
                             service::set_due(&pool, id, previous).await?;
                         }
@@ -5168,7 +5224,8 @@ impl State {
                     });
                 }
                 BatchUndo::Priority(items) => {
-                    self.spawn_write(async move {
+                    let patch_ids: Vec<i64> = items.iter().map(|(id, _)| *id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
                         for (id, previous) in items {
                             service::set_priority(&pool, id, previous).await?;
                         }
@@ -5176,7 +5233,8 @@ impl State {
                     });
                 }
                 BatchUndo::Project(items) => {
-                    self.spawn_write(async move {
+                    let patch_ids: Vec<i64> = items.iter().map(|(id, _)| *id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
                         for (id, previous) in items {
                             service::set_project(&pool, id, previous).await?;
                         }
@@ -5184,7 +5242,14 @@ impl State {
                     });
                 }
                 BatchUndo::Labels { added, removed } => {
-                    self.spawn_write(async move {
+                    let mut patch_ids: Vec<i64> = added
+                        .iter()
+                        .chain(removed.iter())
+                        .map(|(task_id, _)| *task_id)
+                        .collect();
+                    patch_ids.sort_unstable();
+                    patch_ids.dedup();
+                    self.spawn_tasks_patch(patch_ids, async move {
                         for (task_id, label_id) in added {
                             service::toggle_task_label(&pool, task_id, label_id, true).await?;
                         }
@@ -5604,6 +5669,18 @@ impl State {
             return false;
         };
         if !snapshot.upsert_from_detail(data) {
+            return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 批量单任务写局部收敛：先校验全部详情包，再逐个原地更新快照行与投影并只推进一次代际。
+    pub(crate) fn apply_details_patch(&mut self, details: &[service::DetailData]) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        if !snapshot.patch_tasks_from_details(details) {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
@@ -6382,7 +6459,7 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::duplicate_task(&pool, id).await.map(|_| ()) });
+        self.spawn_task_create(async move { service::duplicate_task(&pool, id).await });
     }
 
     pub fn add_attachments(&mut self, paths: &[std::path::PathBuf]) {
@@ -9040,7 +9117,8 @@ impl State {
             }));
         }
         self.push_toast("已更新标签", None, ToastKind::Success);
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 for label_id in &added {
                     service::toggle_task_label(&pool, id, *label_id, false).await?;
@@ -9132,7 +9210,8 @@ impl State {
         }
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::restore_completion(&pool, id, false, None).await?;
             }
@@ -9157,7 +9236,8 @@ impl State {
         }
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::set_favorite(&pool, id, favorite).await?;
             }
@@ -9221,7 +9301,8 @@ impl State {
         if !previous.is_empty() {
             self.push_field_undo(FieldUndo::Batch(BatchUndo::Due(previous)));
         }
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for (id, due) in planned {
                 service::set_due(&pool, id, due).await?;
             }
@@ -9266,7 +9347,8 @@ impl State {
         }
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::set_priority(&pool, id, priority).await?;
             }
@@ -9291,7 +9373,8 @@ impl State {
         }
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::set_project(&pool, id, project_id).await?;
             }
@@ -9362,7 +9445,8 @@ impl State {
         };
         self.multi.clear();
         self.multi_mode = false;
-        self.spawn_write(async move {
+        let patch_ids = ids.clone();
+        self.spawn_tasks_patch(patch_ids, async move {
             for id in ids {
                 service::set_my_day(&pool, id, true).await?;
             }
@@ -9616,9 +9700,9 @@ impl State {
             task.position = new_position;
         }
         self.rebuild_rows();
-        self.spawn_write(
-            async move { service::update_task_position(&pool, id, new_position).await },
-        );
+        self.spawn_task_patch(id, async move {
+            service::update_task_position(&pool, id, new_position).await
+        });
     }
 
     /// 看板列「在列表中查看」出口（Tauri `onOpenColumnInList` 同口径：
@@ -9684,9 +9768,9 @@ impl State {
             task.position = new_position;
         }
         self.rebuild_rows();
-        self.spawn_write(
-            async move { service::update_task_position(&pool, id, new_position).await },
-        );
+        self.spawn_task_patch(id, async move {
+            service::update_task_position(&pool, id, new_position).await
+        });
     }
 
     /// 侧栏项目拖拽：记录被拖 id 与纵向行数（行高 30 + gap 2）。
@@ -9743,7 +9827,10 @@ impl State {
                 let project = (value != "none")
                     .then(|| value.parse::<i64>().ok())
                     .flatten();
-                self.spawn_write(async move { service::set_project(&pool, id, project).await });
+                self.spawn_task_patch(
+                    id,
+                    async move { service::set_project(&pool, id, project).await },
+                );
             }
             BoardGroup::Priority => {
                 let value = target
@@ -9751,15 +9838,26 @@ impl State {
                     .and_then(|value| value.parse::<i32>().ok())
                     .unwrap_or(0)
                     .clamp(0, 5);
-                self.spawn_write(async move { service::set_priority(&pool, id, value).await });
+                self.spawn_task_patch(
+                    id,
+                    async move { service::set_priority(&pool, id, value).await },
+                );
             }
             BoardGroup::Status => {
                 let status = target.strip_prefix("status:").unwrap_or("pending");
                 if status == "done" {
-                    self.spawn_write(async move { service::complete(&pool, id).await });
+                    let repeat = self.task(id).is_some_and(|task| task.repeat_mode != 0);
+                    if repeat {
+                        self.spawn_write(async move { service::complete(&pool, id).await });
+                    } else {
+                        self.spawn_task_patch(
+                            id,
+                            async move { service::complete(&pool, id).await },
+                        );
+                    }
                 } else {
                     let status = status.to_string();
-                    self.spawn_write(async move {
+                    self.spawn_task_patch(id, async move {
                         if status == "pending" {
                             service::uncomplete(&pool, id).await?;
                         }
@@ -9776,7 +9874,7 @@ impl State {
                     "later" => Some(today + 14 * 86_400_000 + 18 * 3_600_000),
                     _ => None,
                 };
-                self.spawn_write(async move { service::set_due(&pool, id, due).await });
+                self.spawn_task_patch(id, async move { service::set_due(&pool, id, due).await });
             }
             BoardGroup::Label => {
                 let target = target.strip_prefix("label:").unwrap_or("none");
@@ -9790,7 +9888,7 @@ impl State {
                 if current == target {
                     return;
                 }
-                self.spawn_write(async move {
+                self.spawn_task_patch(id, async move {
                     if let Some(old) = current {
                         service::toggle_task_label(&pool, id, old, true).await?;
                     }
@@ -10388,6 +10486,21 @@ impl State {
                     }
                 } else {
                     // 快照未就绪或任一详情不完整：回落整量 reload 收敛。
+                    self.reload();
+                }
+            }
+            Msg::TasksPatched(details) => {
+                let patched = self.apply_details_patch(&details);
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪或任一任务行缺失：回落整量 reload 收敛。
                     self.reload();
                 }
             }
