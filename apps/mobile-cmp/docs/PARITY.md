@@ -202,7 +202,7 @@
 | 快速添加面板 | ✅ | 无标题行/无预览胶囊（`OrbitSheet(title=null)` + `contentPadding`）；输入框 + 工具栏（42dp 图标钮、已选展开「图标+值」胶囊）+ 更多固定 42 + 发送 40（语义 `创建任务`）；`QuickAddFlowTest`/冒烟适配 |
 | 设置主页 1:1 | ✅ | 新增设置版式原语 `OrbitSettingsTitle/Card/Row/SwitchRow/Divider/Desc/Note/Actions`；按 Flutter 顺序重写：同步（引擎摘要/上次同步/云同步设置/冲突待处理/立即同步）、回收站（保留时间/查看/立即清理）、每日摘要（开关+时刻+口径注）、持续提醒默认间隔、安全（加密态+修改/清除主密码+指纹开关/无硬件注）、组织（标签/模板/编辑操作/外观/功能模块/通知历史/存储清理/诊断）、日历与节假日（自动更新+缓存）、数据安全（备份与恢复）、桌面小组件（刷新/磁贴）、关于（版本）；新增 lock/lock-open 图标 |
 | ktlint 静态门禁 | ✅ | `scripts/ktlint-check.mjs` 按需下载 ktlint-cli 1.6.0 到 `.tools/`（gitignore），`scripts/ktlint-baseline.xml` 基线零新增检查全部 Kotlin 源集；`mobile-cmp.yml` 与 `mobile-cmp-release.yml` 接入；本机 `KTLINT_OK` |
-| 回归用例 | ✅ | `desktopTest **222/222 ×2**`（新增视图/搜索断言共 2 例）；`SettingsOpsUiTest`/`OrbitGlassTest`/`OrbitUiSmokeTest`/`QuickAddFlowTest` 同步新标签与弹层断言；模拟器截图 `android-r19-settings*.png`/`android-r19-quickadd.png` 目检 |
+| 回归用例 | ✅ | `desktopTest **223/223 ×2**`（新增视图/搜索断言共 2 例）；`SettingsOpsUiTest`/`OrbitGlassTest`/`OrbitUiSmokeTest`/`QuickAddFlowTest` 同步新标签与弹层断言；模拟器截图 `android-r19-settings*.png`/`android-r19-quickadd.png` 目检 |
 
 ## 一之十、第二十轮：页头实时玻璃采样与 iOS 平台能力（2026-12-16）
 
@@ -216,6 +216,16 @@
 | iOS 小组件 | 🟡 | `WidgetPlatform.ios.kt` 写/读 App Group `group.cn.wait.orbit.cmp` 共享 UserDefaults（快照 + 勾选队列）；新增 `iosApp/OrbitWidget` WidgetKit Swift 源码/Info.plist/entitlements 与主壳 `Orbit.entitlements`；需 macOS Xcode 添加 target 验证 |
 | iOS 验证口径 | 🟡 | 6 个 iosMain 实现经 `kotlinc-native -target ios_simulator_arm64 -produce library` 类型检查（5 个核心文件+桩编译通过，WidgetPlatform 的 suite API 单独 snippet 通过）；完整 framework 链接/真机运行仍需 macOS CI |
 | ktlint 基线 | ✅ | 因页头批量迁移行号漂移重建 `scripts/ktlint-baseline.xml`，门禁保持基线零新增；`KTLINT_OK` |
+
+## 一之十一、第二十一轮：Rust FFI 探针（orbit-cmp-ffi）（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| FFI 层选型与命名 | ✅ | 新增 ADR 0017：crate `crates/orbit-cmp-ffi`（lib `orbit_cmp_ffi`、C 符号前缀 `orbit_cmp_ffi_`，命名对齐 `orbit-flutter`；不叫 `orbit-cmp`/`orbit-cmpffi`）；采用 JSON-over-JNI + C ABI 双入口，不使用 FRB（Dart 专属）与 UniFFI（KMP 不统一 + codegen 锁） |
+| Rust 探针 crate | ✅ | `crates/orbit-cmp-ffi`：`dispatch(op,payload)` JSON 协议实现 `ping`/`init`（明文库初始化，对齐 Flutter `db_init_plaintext`）/`create_task`/`get_task`/`list_tasks`（全部委托 `orbit_core::api::business_api`）；JNI 导出 `Java_cn_wait_orbit_cmp_core_ffi_OrbitCoreNativeJni_nativeCall`；C ABI `orbit_cmp_ffi_call/free`（iOS staticlib 预留）；3 个 Rust 单测（ping/unknown/init-create-get-list 往返） |
+| Kotlin FFI 端口 | ✅ | commonMain `OrbitCoreNative`（expect）+ `OrbitCoreProbe`；androidMain/desktopMain 共用 JNI actual（`ORBIT_CMP_FFI_LIB` 可指绝对路径，默认 `System.loadLibrary("orbit_cmp_ffi")`）；iosMain 探针阶段返回 `[ios_ffi_pending]`；desktopTest `OrbitCoreFfiProbeTest`（无 `ORBIT_CMP_FFI_LIB` 时跳过） |
+| 构建矩阵 | ✅ | `scripts/build-ffi.mjs`：Android x86_64 `.so` **24,361,696 B** ELF Android 26（NDK r29，含 3 符号）；桌面 Windows `orbit_cmp_ffi.dll` **11,262,976 B**（首编 22m49s，含 JNI/C 符号）；Rust 单测 3/3；Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s） |
+| 迁移边界 | 🟡 | Kotlin `OrbitRepository` 仍为主路径（既有测试口径不动）；后续按域扩展 ops 后逐域切换：todo 全量 → 同步/备份 → 加密/迁移；iOS cinterop 需 macOS 验证 |
 
 ## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
@@ -284,7 +294,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 222/222（连跑两遍）
+./gradlew :composeApp:desktopTest        # 223/223（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -304,7 +314,7 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 222/222，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 223/223，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |

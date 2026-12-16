@@ -25,6 +25,27 @@
 
 ## [Unreleased]
 
+### CMP 第二十一轮：Rust FFI 探针 orbit-cmp-ffi 与构建矩阵（2026-12-16）
+
+- **FFI 选型（ADR 0017）**：新增 `crates/orbit-cmp-ffi`（lib `orbit_cmp_ffi`，C 符号前缀
+  `orbit_cmp_ffi_`，命名对齐 `orbit-flutter`；不叫 `orbit-cmp`/`orbit-cmpffi`）；采用
+  **JSON-over-JNI + C ABI**：Android 与桌面 JVM 共用 JNI 符号
+  `Java_cn_wait_orbit_cmp_core_ffi_OrbitCoreNativeJni_nativeCall`，iOS 走 staticlib
+  `orbit_cmp_ffi_call/free` 供 cinterop；不采用 FRB（Dart 专属）与 UniFFI（KMP 不统一）。
+- **Rust 探针**：`dispatch(op, payload)` 实现 `ping` / `init`（明文库初始化）/
+  `create_task` / `get_task` / `list_tasks`（全部委托 `orbit-core::api::business_api`）；
+  Rust 单测 3 例；桌面/Android 共用。
+- **Kotlin 端口**：commonMain `OrbitCoreNative`（expect）+ `OrbitCoreProbe`；
+  androidMain/desktopMain JNI actual（`ORBIT_CMP_FFI_LIB` 覆盖绝对路径）；iosMain 探针
+  占位；desktopTest `OrbitCoreFfiProbeTest`（无原生库时跳过）。
+- **构建脚本**：`apps/mobile-cmp/scripts/build-ffi.mjs`（NDK clang 交叉 + 桌面宿主构建，
+  产物落 build/ffi，不入库）；Android x86_64 `.so` **24,361,696 B**（ELF Android 26/NDK r29）
+  与 Windows DLL **11,262,976 B**（首编 22m49s，含 vendored OpenSSL）均含 JNI/C 符号；
+  Rust 单测 **3/3**，Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s）。
+- **验证**：`desktopTest **223/223 ×2**`（新增探针单测；0 skip/0 fail）；Debug **25,839,601 B** /
+  Release **3,979,266 B**；六门禁 0（`VERSION_SYNC_OK` / `VERSION_MONOTONIC_OK` / `PARITY_OK` /
+  style / `RELEASE_LOG_OK` / `KTLINT_OK`）。
+
 ### CMP 第二十轮：页头实时玻璃采样与 iOS 平台能力（2026-12-16）
 
 - **页头实时玻璃**：`OrbitPageHeader` 支持 `modifier/glass`，由 `LocalOrbitGlassSource`

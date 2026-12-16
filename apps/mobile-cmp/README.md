@@ -125,6 +125,20 @@ JDK 25 启动 Gradle（Android 单编可用 21，但 CI 统一 25）。
   `iOSApp.swift` 前台通知 delegate；iOS 实际实现经 `kotlinc-native ios_simulator_arm64`
   类型检查通过。Rust/FRB 桥仍为架构边界（ADR 0014）。
 
+## Rust FFI 探针（第二十一轮）
+
+数据层仍以 Kotlin `OrbitRepository` 为主路径；`crates/orbit-cmp-ffi` 是通往 `orbit-core`
+的 FFI 桥探针（ADR 0017：`orbit-cmp-ffi`，JSON-over-JNI + C ABI；Android 与桌面 JVM
+共用 JNI 符号，iOS 预留 `orbit_cmp_ffi_call/free`）：
+
+```bash
+# 构建原生库（JDK/NDK；产物落 build/ffi，不入库）
+node scripts/build-ffi.mjs --android x86_64-linux-android
+node scripts/build-ffi.mjs --desktop
+# 桌面 JVM 探针单测（需 ORBIT_CMP_FFI_LIB 指向动态库；未设置时自动跳过）
+ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desktopTest --tests "cn.wait.orbit.cmp.OrbitCoreFfiProbeTest"
+```
+
 ## 性能设计
 
 - 列表全部 `LazyColumn` + 稳定 key；统计热力图用 Canvas 单节点绘制（不给 371 个格子建组合节点）。
@@ -156,7 +170,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 第十七轮看板/表格 | `ViewModesParityTest` 1 例（看板状态三列常驻、按截止日期五桶、表格五列头、视图/分组持久化落库、表格星标 +1）；模拟器截图 `android-r17-board.png`/`android-r17-board-due.png`/`android-r17-table.png` 目检（修复表头 64dp 占位与行同宽对齐问题）；`desktopTest **221/221 ×2**` |
 | 第十八/十九轮 | `ViewModesParityTest` 补列表矩阵与搜索链路；搜索/空态/快速添加/设置主页对齐 Flutter（`android-r19-settings*.png`/`android-r19-quickadd.png` 目检）；ktlint 1.6.0 门禁接入（`KTLINT_OK`，基线 182 文件）；`desktopTest **222/222 ×2**`，Debug **25,835,458 B** / Release **3,979,266 B** |
 | 第二十轮页头玻璃/iOS | 35 处页头迁 `OrbitGlassHeaderPage`（源与页头兄弟节点，Haze 实时采样；模拟器 `android-r20-header-glass.png` 侧栏滚动目检）；iOS 6 个平台实际文件经 `kotlinc-native -target ios_simulator_arm64 -produce library` 类型检查通过；新增 WidgetKit Swift 扩展源码/entitlements/前台通知 delegate；`desktopTest **222/222 ×2**`，Debug **25,839,601 B** / Release **3,979,266 B**，`KTLINT_OK`（基线重建） |
-| 单测 | `:composeApp:desktopTest` **222/222 通过 ×2**（第十四至十九轮新增 `OrbitGlassTest` 4 例 + `OrbitTaskRowTest` 2 例 + `SidebarParityTest` 2 例 + `MatrixParityTest` 2 例 + `ViewModesParityTest` 2 例；前序覆盖删除墓碑/摘要正文/搜索排序/日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 第二十一轮 Rust FFI 探针 | `crates/orbit-cmp-ffi`（JSON-over-JNI + C ABI）Rust 单测 **3/3**；Android x86_64 `.so` **24,361,696 B**（ELF Android 26/NDK r29）+ Windows DLL **11,262,976 B** 均含 JNI/C 符号；Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s）；`desktopTest **223/223 ×2**`，Debug **25,839,601 B** / Release **3,979,266 B**；六门禁 0 |
+| 单测 | `:composeApp:desktopTest` **223/223 通过 ×2**（第十四至二十一轮新增 `OrbitGlassTest` 4 例 + `OrbitTaskRowTest` 2 例 + `SidebarParityTest` 2 例 + `MatrixParityTest` 2 例 + `ViewModesParityTest` 2 例；前序覆盖删除墓碑/摘要正文/搜索排序/日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 第十轮功能 | 项目树折叠/横滑改层级（`ProjectTreeTest`）、年视图横向翻年/干支生肖、时间轴车道/项目色、模板编辑/备注/子任务、日历横滑翻月/长按新建/圆点改期、图片拍照与待挂图管理、同步调度/超时/TLS/断开、自动备份云镜像、节假日按年补更、回收站滑动恢复/彻底删除 |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
