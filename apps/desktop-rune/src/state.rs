@@ -2377,6 +2377,47 @@ impl State {
         });
     }
 
+    /// 新建任务写路径（局部 patch）：写成功返回新任务 id，只装载该任务详情包 →
+    /// 插入快照任务行并重建 id 索引；并发写序号校验同 `spawn_task_patch`。
+    fn spawn_task_create<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<i64, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(task_id) => {
+                    if generation.load(Ordering::SeqCst) != seq {
+                        return Msg::ReloadNeeded;
+                    }
+                    match service::load_detail(&pool, task_id).await {
+                        Ok(data) => Msg::TaskCreated(Box::new(data)),
+                        Err(e) => Msg::Error(e),
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
     fn task(&self, id: i64) -> Option<&orbit_core::models::business::TodoTaskListItem> {
         let snapshot = self.snapshot.as_ref()?;
         snapshot
@@ -3015,29 +3056,54 @@ impl State {
         self.create_open = false;
         self.create_title = TextEdit::new("");
         self.create_subtasks = TextEdit::new("");
-        self.spawn_write(async move {
-            let id = service::create_task_input(&pool, input).await?;
-            for label in labels {
-                service::toggle_task_label(&pool, id, label, false).await?;
-            }
-            for subtask in subtasks {
-                service::create_subtask(&pool, id, subtask).await?;
-            }
-            if let Some(at) = remind_at {
-                service::create_reminder_full(
-                    &pool,
-                    id,
-                    at,
-                    reminder_constant,
-                    reminder_interval_min,
-                )
-                .await?;
-            }
-            if done {
+        // 重复任务以完成态创建会由 core 派生下一期任务行，局部 patch 无法收敛，仍走整量 reload。
+        if done && repeat.mode != 0 {
+            self.spawn_write(async move {
+                let id = service::create_task_input(&pool, input).await?;
+                for label in labels {
+                    service::toggle_task_label(&pool, id, label, false).await?;
+                }
+                for subtask in subtasks {
+                    service::create_subtask(&pool, id, subtask).await?;
+                }
+                if let Some(at) = remind_at {
+                    service::create_reminder_full(
+                        &pool,
+                        id,
+                        at,
+                        reminder_constant,
+                        reminder_interval_min,
+                    )
+                    .await?;
+                }
                 service::complete(&pool, id).await?;
-            }
-            Ok(())
-        });
+                Ok(())
+            });
+        } else {
+            self.spawn_task_create(async move {
+                let id = service::create_task_input(&pool, input).await?;
+                for label in labels {
+                    service::toggle_task_label(&pool, id, label, false).await?;
+                }
+                for subtask in subtasks {
+                    service::create_subtask(&pool, id, subtask).await?;
+                }
+                if let Some(at) = remind_at {
+                    service::create_reminder_full(
+                        &pool,
+                        id,
+                        at,
+                        reminder_constant,
+                        reminder_interval_min,
+                    )
+                    .await?;
+                }
+                if done {
+                    service::complete(&pool, id).await?;
+                }
+                Ok(id)
+            });
+        }
     }
 
     /// 新建抽屉提醒档位：不提醒 / 截止时 / 提前 1 小时 / 提前 1 天 / 1 小时后 /
@@ -5350,6 +5416,18 @@ impl State {
             return false;
         };
         if !snapshot.patch_from_detail(data) {
+            return false;
+        }
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        true
+    }
+
+    /// 新建任务局部收敛：把详情任务行插入快照（或更新已存在行）并推进代际。
+    pub(crate) fn apply_detail_upsert(&mut self, data: &service::DetailData) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        if !snapshot.upsert_from_detail(data) {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
@@ -10053,6 +10131,22 @@ impl State {
                         self.reload();
                     }
                 } else {
+                    self.reload();
+                }
+            }
+            Msg::TaskCreated(data) => {
+                let data = *data;
+                let patched = self.apply_detail_upsert(&data);
+                self.busy = false;
+                self.error = None;
+                if patched {
+                    self.rebuild_rows();
+                    if self.reload_pending {
+                        self.reload_pending = false;
+                        self.reload();
+                    }
+                } else {
+                    // 快照未就绪或详情不完整：回落整量 reload 收敛。
                     self.reload();
                 }
             }

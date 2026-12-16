@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune R26：新建任务局部快照 patch（2026-12-16）
+
+- **新建不再整量快照**：新增 `Snapshot::upsert_from_detail` 与 `spawn_task_create`；普通新建（含完成态非重复任务）写成功只重载新任务详情并插入快照，不再 `load_snapshot` 全量重查。
+- **并发与回落**：沿用写序号，非最后一次写返回 `ReloadNeeded`；详情缺失/任务 id 不匹配回落整量 reload。完成态重复任务仍整量 reload（会派生下一期任务行）。
+- **验证**：Rune `cargo test --lib` 152 passed（新增 upsert 与整量快照逐字段等价用例）；`RUNE_PARITY_OK`；fmt 0。
+
 ### CMP 第十五轮：Flutter 现网 UI 1:1 对齐（原语、卡片任务行与侧栏，2026-12-16）
 
 - **参考包同机实拍**：在 Pixel_9_Pro_XL 模拟器构建运行 Flutter x86_64 release（38.1MB），

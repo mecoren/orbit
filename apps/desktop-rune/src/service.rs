@@ -146,28 +146,64 @@ impl Snapshot {
         let Some(&index) = self.task_by_id.get(&data.task_id) else {
             return false;
         };
+        self.apply_detail_row(index, &detail.task);
+        self.apply_detail_projections(data, detail);
+        self.recompute_counts();
+        true
+    }
+
+    /// 新建/恢复等新增任务行的局部收敛：任务已存在时等价 patch；不存在且存活时
+    /// 把详情任务行插入快照首位并重建 id 索引。`detail.task.id` 与请求 task_id 不一致、
+    /// 任务已删除或详情缺失时返回 false（调用方回落整量 reload）。
+    pub fn upsert_from_detail(&mut self, data: &DetailData) -> bool {
+        let Some(detail) = data.detail.as_ref() else {
+            return false;
+        };
         let source = &detail.task;
-        {
-            let row = &mut self.tasks[index];
-            row.title = source.title.clone();
-            row.description = source.description.clone();
-            row.project_id = source.project_id;
-            row.priority = source.priority;
-            row.status = source.status.clone();
-            row.done = source.done;
-            row.done_at = source.done_at;
-            row.due_date = source.due_date;
-            row.start_date = source.start_date;
-            row.repeat_mode = source.repeat_mode;
-            row.percent_done = source.percent_done;
-            row.position = source.position;
-            row.is_favorite = source.is_favorite;
-            row.my_day_date = source.my_day_date;
-            row.duration_minutes = source.duration_minutes;
-            row.is_deleted = source.is_deleted;
-            row.created_at = source.created_at;
-            row.updated_at = source.updated_at;
+        if source.id != data.task_id || source.is_deleted != 0 {
+            return false;
         }
+        if let Some(&index) = self.task_by_id.get(&data.task_id) {
+            self.apply_detail_row(index, source);
+        } else {
+            self.tasks.insert(0, task_list_item_from_detail(source));
+            self.task_by_id.clear();
+            for (index, task) in self.tasks.iter().enumerate() {
+                self.task_by_id.insert(task.id, index);
+            }
+        }
+        self.apply_detail_projections(data, detail);
+        self.recompute_counts();
+        true
+    }
+
+    fn apply_detail_row(&mut self, index: usize, source: &orbit_core::models::business::TodoTask) {
+        let row = &mut self.tasks[index];
+        row.title = source.title.clone();
+        row.description = source.description.clone();
+        row.project_id = source.project_id;
+        row.priority = source.priority;
+        row.status = source.status.clone();
+        row.done = source.done;
+        row.done_at = source.done_at;
+        row.due_date = source.due_date;
+        row.start_date = source.start_date;
+        row.repeat_mode = source.repeat_mode;
+        row.percent_done = source.percent_done;
+        row.position = source.position;
+        row.is_favorite = source.is_favorite;
+        row.my_day_date = source.my_day_date;
+        row.duration_minutes = source.duration_minutes;
+        row.is_deleted = source.is_deleted;
+        row.created_at = source.created_at;
+        row.updated_at = source.updated_at;
+    }
+
+    fn apply_detail_projections(
+        &mut self,
+        data: &DetailData,
+        detail: &orbit_core::api::todo_api::TodoTaskDetail,
+    ) {
         // 标签投影：按 label id 升序，首标签为 task_primary_label（与装载同序）。
         let mut labels: Vec<_> = detail.labels.iter().collect();
         labels.sort_by_key(|item| item.label.id);
@@ -229,8 +265,31 @@ impl Snapshot {
         } else {
             self.relation_task_ids.remove(&data.task_id);
         }
-        self.recompute_counts();
-        true
+    }
+}
+
+/// 详情全列任务 → 首屏快照瘦行（字段同口径搬运，仅保留列表/投影消费列）。
+fn task_list_item_from_detail(source: &orbit_core::models::business::TodoTask) -> TodoTaskListItem {
+    TodoTaskListItem {
+        id: source.id,
+        title: source.title.clone(),
+        description: source.description.clone(),
+        project_id: source.project_id,
+        priority: source.priority,
+        status: source.status.clone(),
+        done: source.done,
+        done_at: source.done_at,
+        due_date: source.due_date,
+        start_date: source.start_date,
+        repeat_mode: source.repeat_mode,
+        percent_done: source.percent_done,
+        position: source.position,
+        is_favorite: source.is_favorite,
+        my_day_date: source.my_day_date,
+        duration_minutes: source.duration_minutes,
+        is_deleted: source.is_deleted,
+        created_at: source.created_at,
+        updated_at: source.updated_at,
     }
 }
 
@@ -299,6 +358,9 @@ pub enum Msg {
     /// 单任务写路径（局部 patch，详情面板未打开/未选中该任务）：只更新快照该
     /// 任务行与投影；若响应到达时该任务详情已打开则顺带刷新详情包。
     TaskPatched(Box<DetailData>),
+    /// 新建任务写路径（局部 patch）：写成功后只装载新任务详情包并插入快照，
+    /// 不再整量 `load_snapshot`。
+    TaskCreated(Box<DetailData>),
     /// 设置页数据装载完成。
     Settings(Box<SettingsData>),
     /// 设置写路径：设置数据与首屏快照同时更新，附一行操作结果。
@@ -3862,6 +3924,74 @@ mod tests {
         missing.task_id = task.id;
         missing.detail = None;
         assert!(!snapshot.patch_from_detail(&missing));
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 新建任务局部 patch：详情包插入空快照后，与整量 `load_snapshot` 的计数、任务行与
+    /// 标签/提醒/子任务投影逐字段一致；任务 id 不匹配或已删除时拒绝局部收敛。
+    #[test]
+    fn upsert_from_detail_matches_full_snapshot_after_create() {
+        let dir = unique_dir("upsert-detail");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        let project = rt
+            .block_on(create_project(&pool, "项目".to_string()))
+            .expect("project");
+        let mut empty = rt.block_on(load_snapshot(&pool)).expect("empty snapshot");
+        let task_id = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "局部新建".to_string(),
+                    description: Some("描述".to_string()),
+                    project_id: Some(project),
+                    priority: Some(3),
+                    due_date: Some(1_700_000_000_000),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let label = rt
+            .block_on(create_label(&pool, "工作".to_string(), None))
+            .expect("label");
+        rt.block_on(toggle_task_label(&pool, task_id, label, false))
+            .expect("label attach");
+        rt.block_on(create_subtask(&pool, task_id, "子任务".to_string()))
+            .expect("subtask");
+        rt.block_on(create_reminder(&pool, task_id, 1_700_000_100_000))
+            .expect("reminder");
+
+        let detail = rt.block_on(load_detail(&pool, task_id)).expect("detail");
+        let mut patched = empty.clone();
+        assert!(patched.upsert_from_detail(&detail));
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh snapshot");
+
+        assert_eq!(patched.all, fresh.all);
+        assert_eq!(patched.undone, fresh.undone);
+        assert_eq!(patched.planned, fresh.planned);
+        assert_eq!(patched.project_undone, fresh.project_undone);
+        assert_eq!(format!("{:?}", patched.tasks), format!("{:?}", fresh.tasks));
+        assert_eq!(
+            format!("{:?}", patched.task_labels),
+            format!("{:?}", fresh.task_labels)
+        );
+        assert_eq!(
+            format!("{:?}", patched.task_reminders),
+            format!("{:?}", fresh.task_reminders)
+        );
+        assert_eq!(patched.open_subtask_task_ids, fresh.open_subtask_task_ids);
+        assert_eq!(patched.task_by_id.get(&task_id), Some(&0));
+
+        let mut mismatch = detail.clone();
+        mismatch.task_id = 999_999;
+        assert!(!empty.upsert_from_detail(&mismatch));
+        let mut missing = detail.clone();
+        missing.detail = None;
+        assert!(!empty.upsert_from_detail(&missing));
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
