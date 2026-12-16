@@ -71,6 +71,18 @@ jobs:
       - name: Release log gate（CHANGELOG + core 版本日志同源，日常也拦）
         run: node scripts/release-log-check.mjs
 
+      - name: Release readiness gate（版本/签名/三端发布/文档/依赖唯一性）
+        run: node scripts/release-readiness.mjs
+
+      - name: 对齐度与发版检查报告（汇总静态门禁 + PARITY 差距）
+        run: node scripts/parity-report.mjs --out build/parity-report.md
+
+      - name: Upload parity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-cmp-parity-report
+          path: apps/mobile-cmp/build/parity-report.md
+
       - name: Unit tests（纯逻辑 + 仓库 + 离屏 UI + 性能探针）
         run: |
           chmod +x gradlew

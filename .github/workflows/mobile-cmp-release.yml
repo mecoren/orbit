@@ -59,6 +59,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/ktlint-check.mjs
       - name: Release log check（CHANGELOG + core 版本日志同源）
         run: node apps/mobile-cmp/scripts/release-log-check.mjs
+      - name: Release readiness gate（版本/签名/三端发布/文档/依赖唯一性）
+        run: node apps/mobile-cmp/scripts/release-readiness.mjs
 
   test:
     needs: verify-version
