@@ -35,7 +35,7 @@ apps/mobile-cmp/
 │   │   ├── data/                  DTO、仓库、同步、筛选/分组/统计、种子
 │   │   ├── navigation/            页面清单 + 每模块独立页面栈
 │   │   └── ui/                    shell / screens / sheets / components
-│   ├── src/commonTest/            40 个纯逻辑/仓库/加密/同步/导入单测文件
+│   ├── src/commonTest/            41 个纯逻辑/仓库/加密/同步/导入单测文件
 │   ├── src/androidMain/           SAF、闹钟调度、SharedPreferences
 │   ├── src/desktopMain/           文件对话框、CIO、文件持久化
 │   └── src/iosMain/               NSUserDefaults、Darwin、Apple crypto provider
@@ -52,7 +52,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，200 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，236 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -148,6 +148,24 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；`OrbitGlassTest`、`MaintenanceTest` 3 例、
   `SettingsDataCardsTest` 全绿；截图 `19-settings-data-cards.png` / `probe-miuix-glass.png`。
 
+## 设置子页逐屏 1:1、弹层层栈与调试测试数据页（第二十三轮）
+
+- **设置原语**：`OrbitSettingsTitle` 支持 subtitle/trailing；新增 `OrbitDropdownPreferenceRow`（行内当前值 +
+  上下双箭头 + 摘要，点击经 Miuix `OverlayBottomSheet` 选择）；`OrbitColorSwatches`（36dp 色点/48 热区）；
+  `OrbitConfirmSheet` 支持 `holdSeconds` 倒计时（「确认（3s）」禁用态）。
+- **设置子页**：外观四行下拉偏好（10 色板 + 当前色补项 + 自定义取色弹层）、标签管理（行内色点改色/编辑/删除 +
+  底部新建）、任务模板（点击编辑 + 不预填下拉 + 可空优先级）、通知历史（提醒设置/历史记录两组 + 类型下拉 +
+  组标题尾随清空）、节假日缓存独立页（概览/按年/范围补写/单年更新，修复「更新今年与明年」只更一年）、诊断/存储清理、
+  同步冲突（差异默认收起/载荷损坏态）、云同步配置（连接/调度/同步密码设置分组）、关于/更新日志（分类徽标）/
+  开源组件（来源/排序下拉）/许可。
+- **弹层层栈（P0 修复）**：`OrbitOverlayState` 单槽改层栈；快速添加上弹日期/提醒/优先级/标签/项目/模板/图片
+  选择器不再销毁草稿，收层后焦点回输入框；确认弹层与选择器先收本层再回调；完整表单补传 `status`；
+  日历周档/时间轴档翻页修复（49 天跳转 / 误走 `shiftMonth`）。
+- **调试测试数据页**：仅 `isDebugBuild()` 显示入口（Android debuggable / 桌面 build 类路径 / iOS isDebugBinary）；
+  三档 300/1200/5,000、两步确认 + 3 秒冷静期、`dev-seed-` 前缀幂等生成/清理、结果统计。
+- **终验（2026-12-17）**：`desktopTest` **236/236 ×2**（0 fail / 0 skip）；Debug APK **17,752,182 B** /
+  Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；七门禁 + `parity-report` 全 0。
+
 ## Rust FFI 探针（第二十一轮）
 
 数据层仍以 Kotlin `OrbitRepository` 为主路径；`crates/orbit-cmp-ffi` 是通往 `orbit-core`
@@ -183,11 +201,12 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-17 第二十二轮复核，本机）
+## 验证记录（2026-12-17 第二十三轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3；JDK 25） |
+| 第二十三轮设置子页 + 弹层层栈 + 测试数据页 | `DevSeedAndHolidayTest` 3 例 + `SettingsSubpagesParityTest` 6 例全绿；`desktopTest` **236/236 ×2**（2m55s / 3m24s，0 fail / 0 skip）；Debug **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；`sync-version` / `version-monotonic` / `parity-check` / `style-check`（35/95 文件 0 裸 hex）/ `ktlint`（基线随新源集重建后 `KTLINT_OK`）/ `release-log` / `release-readiness --self-test` / `parity-report` 全 0 |
 | 第二十二轮纯 Miuix + 设置数据卡 + 发版门禁 | 依赖仅 Compose + Miuix（`miuix-ui` + `miuix-blur 0.9.4`，SaltUI 清零）；`OrbitGlassTest` 4 例 + `MaintenanceTest` 3 例 + `SettingsDataCardsTest` 全绿；`desktopTest` **227/227 ×2**；Debug **18,384,209 B** / Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；`release-readiness --self-test` 负向检出 2 项、`parity-report` 7/7 通过；截图 `19-settings-data-cards.png`/`probe-miuix-glass.png` |
 | 历史：第十四轮玻璃壳层（第二十二轮已迁 Miuix） | `OrbitGlass.kt` 接 SaltUI `GlassSource`/`Modifier.glass`（Haze）；底栏/FAB 玻璃实时采样，内容铺底；`OrbitGlassTest` 3 例（栏区像素标准差 > 8、底栏/FAB 几何、OS4 页头居中）；模拟器截图 `android-round14-today-final.png`/`android-round14-sidebar.png`/`android-round14-stats.png` 复核 |
 | 第十五轮 UI 对齐 | Flutter 参考包 x86_64 release 38.1MB 在同模拟器运行并截图（`flutter-round15-*.png`）；`OrbitTaskRowTest` 2 例（卡片分段枚举、右列截止短标签+双开关回调）；`OrbitGlassTest` 4 例（含非 OS4 页头 16/64 起点）；`01-today`/`02-sidebar`/`android-round15-today.png` 目检通过 |
@@ -196,7 +215,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | 第十八/十九轮 | `ViewModesParityTest` 补列表矩阵与搜索链路；搜索/空态/快速添加/设置主页对齐 Flutter（`android-r19-settings*.png`/`android-r19-quickadd.png` 目检）；ktlint 1.6.0 门禁接入（`KTLINT_OK`，基线 182 文件）；`desktopTest **222/222 ×2**`，Debug **25,835,458 B** / Release **3,979,266 B** |
 | 第二十轮页头玻璃/iOS | 35 处页头迁 `OrbitGlassHeaderPage`（源与页头兄弟节点，Haze 实时采样；模拟器 `android-r20-header-glass.png` 侧栏滚动目检）；iOS 6 个平台实际文件经 `kotlinc-native -target ios_simulator_arm64 -produce library` 类型检查通过；新增 WidgetKit Swift 扩展源码/entitlements/前台通知 delegate；`desktopTest **222/222 ×2**`，Debug **25,839,601 B** / Release **3,979,266 B**，`KTLINT_OK`（基线重建） |
 | 第二十一轮 Rust FFI 探针 | `crates/orbit-cmp-ffi`（JSON-over-JNI + C ABI）Rust 单测 **3/3**；Android x86_64 `.so` **24,361,696 B**（ELF Android 26/NDK r29）+ Windows DLL **11,262,976 B** 均含 JNI/C 符号；Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s）；`desktopTest **223/223 ×2**`，Debug **25,839,601 B** / Release **3,979,266 B**；六门禁 0 |
-| 单测 | `:composeApp:desktopTest` **227/227 通过 ×2**（第十四至二十二轮新增 `OrbitGlassTest` 4 例 + `OrbitTaskRowTest` 2 例 + `SidebarParityTest` 2 例 + `MatrixParityTest` 2 例 + `ViewModesParityTest` 2 例 + `MaintenanceTest` 3 例 + `SettingsDataCardsTest` 1 例；前序覆盖删除墓碑/摘要正文/搜索排序/日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 单测 | `:composeApp:desktopTest` **236/236 通过 ×2**（第十四至二十三轮新增 `OrbitGlassTest` 4 例 + `OrbitTaskRowTest` 2 例 + `SidebarParityTest` 2 例 + `MatrixParityTest` 2 例 + `ViewModesParityTest` 2 例 + `MaintenanceTest` 3 例 + `SettingsDataCardsTest` 1 例 + `DevSeedAndHolidayTest` 3 例 + `SettingsSubpagesParityTest` 6 例；前序覆盖删除墓碑/摘要正文/搜索排序/日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 第十轮功能 | 项目树折叠/横滑改层级（`ProjectTreeTest`）、年视图横向翻年/干支生肖、时间轴车道/项目色、模板编辑/备注/子任务、日历横滑翻月/长按新建/圆点改期、图片拍照与待挂图管理、同步调度/超时/TLS/断开、自动备份云镜像、节假日按年补更、回收站滑动恢复/彻底删除 |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
@@ -204,7 +223,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
 | 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate` 通过：Release 冷启动 p50 **5.5s** / P95 **6.8s** / PSS **37.3MB**（无头 swiftshader，绝对值不外推）；jank 在 software-gpu 环境自动 SKIP |
-| UI token/a11y | `scripts/style-check.mjs`：34/94 文件，0 裸 hex / 6 白 / 1 黑 / 0 裸 Duration / 0 println / 0 TODO / 0 Material；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
+| UI token/a11y | `scripts/style-check.mjs`：35/95 文件，0 裸 hex / 5 白 / 1 黑 / 0 裸 Duration / 0 println / 0 TODO / 0 Material；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |

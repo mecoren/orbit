@@ -210,6 +210,28 @@ check('设置三卡接入且位于关于卡之前', settingsOrder.every((i) => i
 check('存储维护单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/MaintenanceTest.kt')) && existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsDataCardsTest.kt')));
 check('第二十二轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round22.md')));
 
+// 第二十三轮：设置子页逐屏 1:1 + 弹层层栈 + 调试测试数据页
+const r23HolidayService = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HolidayService.kt');
+const r23Overlay = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt');
+const r23Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r23Screens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/Screens.kt');
+const r23About = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/AboutScreens.kt');
+const r23Ops = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/OpsScreens.kt');
+const r23Conflicts = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncConflictsScreen.kt');
+const r23TestData = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TestDataScreen.kt');
+const r23PlatformInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/PlatformInfo.kt');
+check('外观页四行下拉偏好', ['OrbitDropdownPreferenceRow(', '主题模式', '亮暗随系统或手动指定', '全文文本缩放档位', '标题与正文的笔画粗细', 'Fab、载入指示与链接', '自定义…', 'LabelPaletteHexes'].every((t) => settingsScreenSource.includes(t)));
+check('标签/模板管理分组卡与行内操作', ['fun LabelManagerScreen', 'fun LabelRow', '更换颜色', '新建标签', 'fun TemplateManagerScreen', 'fun TemplateRow', '不预填'].every((t) => settingsScreenSource.includes(t)));
+check('节假日缓存独立页与更新范围修复', r23Screens.includes('data object HolidayCache') && settingsScreenSource.includes('fun HolidayCacheScreen') && r23HolidayService.includes('fun holidayUpdateScopeYears') && ['缓存概览', '立即更新', '按年份范围获取', '更新该年', '每月自动更新'].every((t) => settingsScreenSource.includes(t)));
+check('通知历史分组与下拉偏好', ['提醒设置', '历史记录', 'OrbitDropdownPreferenceRow(', 'formatMonthDayTime'].every((t) => settingsScreenSource.includes(t)));
+check('弹层层栈（嵌套选择器保草稿）', r23Overlay.includes('class OrbitOverlayState') && r23Overlay.includes('layerEntries') && r23Overlay.includes('fun clear()'));
+check('确认弹层冷静期 holdSeconds', orbitComponentsSource.includes('holdSeconds') && r23Sheets.includes('holdSeconds'));
+check('测试数据页（仅 debug）', r23TestData.includes('fun TestDataScreen') && ['生成规模', '一键生成', '清除示例', '生成示例数据（第 1 步 / 共 2 步）'].every((t) => r23TestData.includes(t)) && repoSource.includes('fun devSeedDemoData') && repoSource.includes('fun devSeedClear') && r23PlatformInfo.includes('expect fun isDebugBuild'));
+check('关于/日志/开源版式', ['ChangelogCategoryBadge', 'OrbitCardSegment', '筛选与排序', '基础信息'].every((t) => r23About.includes(t)) && ['查看历史版本', '查看开源组件', '查看开源许可'].every((t) => settingsScreenSource.includes(t)));
+check('诊断/存储/冲突版式', ['采样场景', 'OrbitDropdownPreferenceRow('].every((t) => r23Ops.includes(t)) && r23Conflicts.includes('查看差异') && r23Conflicts.includes('载荷损坏'));
+check('设置子页回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsSubpagesParityTest.kt')) && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DevSeedAndHolidayTest.kt')));
+check('第二十三轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round23.md')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

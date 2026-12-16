@@ -201,8 +201,7 @@ private fun parseHexColor(raw: String): Color? {
     var s = raw.trim().removePrefix("#")
     if (s.length == 3) s = s.map { "$it$it" }.joinToString("")
     if (s.length != 6 || s.any { it.digitToIntOrNull(16) == null }) return null
-    val v = s.toLongOrNull(16) ?: return null
-    return Color(0xFF000000 or v)
+    return hexColor(s)
 }
 
 /**

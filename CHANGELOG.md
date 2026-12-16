@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### CMP 第二十三轮：设置子页逐屏 1:1、弹层层栈与调试测试数据页（2026-12-17）
+
+- **设置原语**：`OrbitSettingsTitle` 支持 subtitle/trailing；新增 `OrbitDropdownPreferenceRow`（行内当前值 + 上下双箭头 + 摘要，点击经 Miuix `OverlayBottomSheet` 选择）、`OrbitColorSwatches`（36dp 色点/48 热区/2px 选中描边）；`OrbitTextButton` 支持 enabled/color、`OrbitTonalButton` 支持 danger、`OrbitConfirmSheet` 支持 `holdSeconds` 倒计时确认钮（「确认（3s）」禁用态）。
+- **设置子页 1:1**：外观改四行下拉偏好（主题模式/字号/字重/强调色，10 色板 + 当前色补项 + 「自定义…」取色弹层 HEX 双向同步）；标签管理改分组卡 + 行内色点改色/编辑/删除 + 底部新建；任务模板改卡片点击编辑 + 不预填下拉（`TaskTemplate.priority` 可空）；通知历史改「提醒设置 / 历史记录」两组 + 类型下拉偏好 + 标题尾随清空；新增节假日数据缓存独立页（概览/按年/范围补写/单年更新，修复「更新今年与明年」只更一年）；诊断/存储清理/同步冲突/云同步配置/关于/更新日志（分类徽标）/开源组件（来源/排序下拉）/许可版式对齐 Flutter。
+- **弹层层栈（P0 修复）**：`OrbitOverlayState` 单槽改层栈（`show` 压层 / `dismiss` 弹顶层 / `clear`）；快速添加面板上弹日期/提醒/优先级/标签/项目/模板/图片选择器不再销毁草稿，收层后焦点回输入框；确认弹层与选择器改为先收本层再回调；任务/批量菜单/规划今天/周回顾/筛选器编辑先收菜单再开选择器；完整表单补传 `status`；日历周档/时间轴翻页修复（49 天跳转 / 误走 `shiftMonth`）。
+- **调试测试数据页（仅 debug）**：`isDebugBuild` 四端 expect/actual 门禁；三档 300/1200/5,000、两步确认 + 3 秒冷静期、`dev-seed-` 前缀幂等生成/清理（`devSeedDemoData/devSeedClear`）、生成/清理结果统计。
+- **回归与产物**：新增 `DevSeedAndHolidayTest` 3 例 + `SettingsSubpagesParityTest` 6 例；`desktopTest` **236/236 ×2**（0 fail / 0 skip）；Debug APK **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；`parity-check`（新增第二十三轮 11 条断言）/`style-check`/`ktlint`（基线随新源集重建）/`release-log`/`release-readiness`/`parity-report` 全 0；`PARITY.md`/`README.md`/`PLAN-2026-12-17-round23.md` 与对标报告回写。
+
 ### Rune 第 40 轮：节假日账本文案修正、导航图标动效通用化与 50k 性能复采（2026-12-17）
 
 - **节假日文案修正**：新增 `logic::holiday_status_text`（对齐 Tauri `holiday-meta.ts`）——`last_update_ms<=0` 显示「尚未成功更新过」（修复 0 被格式化为 `1970-01-01 08:00`），失败次数 >0 附「连续失败 N 次」；`SettingsData` 补 `holiday_failure_count`，设置「日历」上次更新与日历页节假日刷新 tooltip 共用。

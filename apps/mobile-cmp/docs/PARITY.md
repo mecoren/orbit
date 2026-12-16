@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-17（第二十二轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-17（第二十三轮）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮按用户「纯 Compose + Miuix」约束移除（ADR 0018）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
@@ -243,7 +243,28 @@
 | 回归与产物 | ✅ | `desktopTest` **227/227 ×2**（0 fail/0 skip）；Debug APK **18,384,209 B** / Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；Android Debug 冷启动 3 次 COLD 2.996–3.783s；离屏截图 `19-settings-data-cards.png` |
 | 发版治理 | ✅ | `release-readiness.mjs`（`--self-test` 负向检出 2 项）+ `parity-report.mjs`（7/7 门禁 + PARITY 差距）接入 CI 与 release workflow；报告 `docs/对齐报告-CMP-2026-12-17.md` |
 
-## 二、差距与平台边界（第二十二轮复核 2026-12-17）
+## 一之十三、第二十三轮：设置子页逐屏 1:1（原语收口）+ 弹层层栈 + 调试测试数据页（2026-12-17）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 设置原语补齐 | ✅ | `OrbitSettingsTitle(title, subtitle, trailing)`、`OrbitDropdownPreferenceRow`（行内当前值 + 上下双箭头 + 摘要，点击经 Miuix `OverlayBottomSheet` 选择）、`OrbitColorSwatches`（36dp 色点/48 热区/2px 选中描边+白勾）、`colorToHex`、`OrbitTextButton` 支持 enabled/color、`OrbitTonalButton` 支持 danger、`OrbitConfirmSheet` 支持 `holdSeconds` 倒计时（「确认（3s）」禁用态） |
+| 外观页 1:1 | ✅ | 四行下拉偏好（主题模式/字号/字重/强调色）+ 摘要/当前值/上下箭头；字号小/标准/大、字重常规/适中/加粗；10 色标签板 + 当前色补项 + 「自定义…」取色弹层（HEX 输入 + Miuix ColorPicker 双向同步）、切换 toast 与底部说明；移除「恢复默认外观」 |
+| 标签管理 1:1 | ✅ | 分组卡（标题+数量+说明）+ 行内色点改色（48 热区，标签颜色抽屉）/编辑/删除（行内图标钮）+ 底部「新建标签」；10 色板、确认文案与 toast 对齐；`标签颜色` 抽屉 |
+| 模板管理 1:1 | ✅ | 分组卡 + 卡片点击编辑 + 底部「新建模板」；优先级/截止偏移改下拉偏好（含「不预填」，`TaskTemplate.priority` 可空，套用不写脏值）；校验仅要求名称；删除确认/提示文案对齐；`TaskTemplate.uuid/dev-seed` 兼容 |
+| 通知历史 1:1 | ✅ | 页头无副标/动作；「提醒设置 / 历史记录」两组；类型改下拉偏好；「清空」置组标题尾随（空态禁用）；「加载更多」文字钮；空态 `暂无通知历史`；时间 `MM-dd HH:mm`（`formatMonthDayTime`） |
+| 节假日数据缓存独立页 | ✅ | 新 `Screen.HolidayCache` 页：缓存概览（总条数/放假/补班/覆盖年份/上次成功更新）+ 每月自动更新开关 + 立即更新 + 按年份范围获取（可取消进度弹层）+ 按年分组每日 休/班 徽标行 + 单年「更新该年」；**修复旧弹层「更新今年与明年」只更一年**（`holidayUpdateScopeYears`：今年 / 12 月追加明年） |
+| 诊断 / 存储清理 1:1 | ✅ | 诊断页：设置分组卡 + 采样场景下拉偏好 + 页头刷新文字按钮 + 平台/进程内存/峰值/版本/加密与存储读数；存储清理：设置行（通知历史/节假日缓存/自动备份清空）+ 二次确认 + 目录注记（保留 CMP 缓存语义，附件内嵌 JSON 无孤儿对象） |
+| 同步冲突 1:1 | ✅ | 分组说明/标题「冲突记录」+「待处理 N 条」/筛选芯片 + 标题尾随清空；行含警告图标/表标签/裁决说明；差异默认收起（查看差异（N）/收起）、载荷损坏态禁用展开与恢复；恢复/清空确认与 toast 文案对齐 Flutter |
+| 云同步配置版式 | ✅ | 标题「云同步配置」；「云同步连接」（卡片说明 + 引擎下拉偏好 WebDAV / S3 / OSS + 字段）/「同步调度」（定时同步/同步间隔/修改后立即同步/跳过 TLS 验证开关行 + 超时 + 断开）/「同步密码（端到端加密）」设置分组；保留 CMP 引擎语义（S3/OSS 单文件同步、无 Rust 密钥包与云账本） |
+| 关于 / 更新日志 / 开源族 1:1 | ✅ | 关于：品牌区（循迹/版本+build/内联检查更新）+ 更新日志/开源组件/开源许可三组 + 端到端脚注；更新检查补发布日/完整说明/桌面回退发布页/下载完成二次确认；更新日志列表分段行（摘要/日期/N 项更新）+ 详情标题卡/信息/摘要/变更分类徽标（新增/修复/优化/其他）；开源组件筛选与排序下拉 + 分段行 + 详情基础信息/说明/链接；许可列表/详情分段与「许可详情」版式 |
+| 弹层层栈（P0 修复） | ✅ | `OrbitOverlayState` 单槽改层栈（`show` 压层 / `dismiss` 弹栈顶层 / `clear` / `layerEntries`）；快速添加面板上弹日期/提醒/优先级/标签/项目/模板/图片选择器不再销毁草稿，收层后焦点回输入框；确认弹层与选择器改为先收本层再回调；任务/批量菜单/规划今天/周回顾/筛选器编辑先收菜单再开选择器 |
+| 完整表单状态字段（P0 修复） | ✅ | `TaskDraft` 补传 `status`（此前完整表单选中的状态被静默丢弃） |
+| 日历周/时间轴翻页（P0 修复） | ✅ | 周档 `shift(-7)` 曾被再乘 7 跳 49 天、时间轴档误走 `shiftMonth`；箭头改 `shift(±1)`/`shiftMonth(±1)` |
+| 调试测试数据页 | ✅ | `TestDataScreen` + `Screen.TestData`（仅 `isDebugBuild()` 显示设置入口与页面）：三档 300/1200/5,000、两步确认 + 3 秒冷静期、生成/清除结果统计；`OrbitRepository.devSeedDemoData/devSeedClear`（`dev-seed-` 前缀/`【示例】`标题、幂等清旧、手工数据不受影响）；`isDebugBuild` expect/actual 四端 |
+| 回归用例 | ✅ | 新增 `DevSeedAndHolidayTest` 3 例（幂等生成/清理保留手工行、节假日更新范围、模板不预填）、`SettingsSubpagesParityTest` 6 例（外观四下拉/标签与模板/通知历史与节假日/诊断与存储/关于日志开源/测试数据两步确认）；`SettingsOpsUiTest`/`OrbitUiSmokeTest`/`OrbitGlassTest` 同步新文案 |
+| 终验与门禁 | ✅ | `desktopTest **236/236 ×2**`（0 fail/0 skip）；Debug APK **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；七门禁 + `parity-report` 全 0；ktlint 基线随新源集重建后 `KTLINT_OK` |
+
+## 二、差距与平台边界（第二十三轮复核 2026-12-17）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
@@ -276,7 +297,9 @@
 | 纯 Miuix 依赖边界 | ✅ | 第二十二轮移除 SaltUI（依赖/主题桥/Switcher 全清）；仅 Compose 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur`）；开关 Miuix `Switch`、玻璃 `textureBlur`、弹层 Miuix `OverlayBottomSheet`；`parity-check` / `release-readiness` 禁用 SaltUI 断言 |
 | 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
 | 发版就绪 / 对标报告（第二十二轮） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；**第二十二轮补齐设置主页明文导出/导入/维护卡**；剩余：设置子页与各弹层细项复核 |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；**第二十三轮对齐设置子页：外观/标签管理/任务模板/通知历史/节假日缓存页/诊断/存储清理/同步冲突/云同步配置/关于/更新日志/开源组件/许可 + 调试测试数据页**；剩余：备份页恢复预览与 5s 冷静期确认、自动备份排期下拉、同步密钥包/账本/云端清理、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |
+| 弹层层栈 | ✅ | 第二十三轮 `OrbitOverlayState` 层栈化：嵌套选择器保留父面板与草稿（图片/日期/优先级/标签/项目/模板回调不重开面板、收层后恢复输入焦点）；确认/选择先收本层再回调；`holdSeconds` 冷静期确认钮 |
+| 调试测试数据页 | ✅ | 仅 debug 构建入口 + 页面（`isDebugBuild` 四端 expect/actual）；三档 300/1200/5,000 + 两步确认（3s 冷静期）+ 结果统计；dev-seed 前缀幂等生成/清理（`DevSeedAndHolidayTest` 3 例） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR + 启动门控异步化；第二十二轮玻璃改 Miuix `miuix-blur`（API<33 实色回退）；Android Debug 3 次 COLD 2.996–3.783s 全部 ok、无 FATAL；历史 Release 6 次 COLD 1.69–3.09s 中位 2.57s、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
 | ktlint / detekt | ✅ | ktlint 1.6.0 基线零新增门禁已接入（CI）；detekt 由 ktlint + `style-check.mjs` 覆盖替代 |
 
@@ -313,10 +336,10 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest --rerun-tasks  # 227/227 ×2（0 fail / 0 skip）
-./gradlew :androidApp:assembleDebug      # Debug APK 18,384,209 B（去 SaltUI 后缩小 ~29%）
-./gradlew :androidApp:assembleRelease    # Release APK 3,602,835 B（未签名；签名走发版密钥）
-./gradlew :desktopApp:createDistributable # app 目录 126MB（runtime JDK 25）
+./gradlew :composeApp:desktopTest --rerun-tasks  # 236/236 ×2（0 fail / 0 skip）
+./gradlew :androidApp:assembleDebug      # Debug APK 17,752,182 B
+./gradlew :androidApp:assembleRelease    # Release APK 3,635,603 B（未签名；签名走发版密钥）
+./gradlew :desktopApp:createDistributable # app 目录成功产出（runtime JDK 25）
 ./gradlew :desktopApp:packageMsi         # MSI 67,689,162 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
@@ -339,11 +362,19 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖逐项 `PASS` |
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact） | 每轮收尾 + CI | 汇总 7 项静态门禁 + PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **227/227**，连跑两遍） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮 Debug **18,384,209 B** / Release **3,602,835 B** / MSI **67,689,162 B** |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **236/236**，连跑两遍） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮 Debug **17,752,182 B** / Release **3,635,603 B** |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
+> 结论：第二十三轮按 Flutter 现网源码逐页复核设置子页并把视觉/交互语言统一到设置分组原语：外观（四行下拉偏好 +
+> 10 色板 + 自定义取色弹层）、标签管理（行内色点改色/编辑/删除）、任务模板（点击编辑 + 不预填下拉 + 可空优先级）、
+> 通知历史（两组 + 类型下拉 + 标题尾随清空）、节假日缓存独立页（概览/按年/范围补写/单年更新，修复只更一年缺陷）、
+> 诊断/存储清理/同步冲突/云同步配置/关于/更新日志/开源组件/许可；修复弹层单槽丢草稿（层栈化 + 选择器先收本层再回调 +
+> 快速添加收层恢复焦点）、完整表单状态丢弃、日历周/时间轴翻页；补齐调试测试数据页（dev-seed 前缀幂等生成/清理、
+> 两步确认 3s 冷静期、`isDebugBuild` 四端）。终验 **236/236 ×2**、Debug/Release APK 与 desktop app 构建成功、
+> 七门禁 + 对标报告 0。
+>
 > 结论：第二十二轮按用户「100% Compose Multiplatform + Miuix UI、禁止其他 UI 组件库」约束移除
 > SaltUI（依赖/主题桥/Switcher 全清），玻璃改 Miuix 官方 `miuix-blur` 原生背景模糊、开关改 Miuix
 > `Switch`，Android 以 `overrideLibrary` 保留 minSdk 26 并在低版本安全回退实色；设置主页补齐
