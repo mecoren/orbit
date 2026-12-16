@@ -65,6 +65,20 @@ object AttachmentLimits {
         currentCount < MAX_PER_TASK && currentBytes + incomingBytes <= MAX_BYTES_PER_TASK
 }
 
+/** 本机存储维护结果（设置页就地展示；字段均来自真实扫描/落盘）。 */
+data class StorageMaintenanceResult(
+    val bytesBefore: Int,
+    val bytesAfter: Int,
+    val notificationRowsPruned: Int,
+    val syncHistoryRowsPruned: Int,
+    val conflictRowsPruned: Int,
+    val persisted: Boolean,
+    val error: String? = null,
+) {
+    val reclaimedBytes: Int get() = (bytesBefore - bytesAfter).coerceAtLeast(0)
+    val prunedRows: Int get() = notificationRowsPruned + syncHistoryRowsPruned + conflictRowsPruned
+}
+
 class RepositoryLockedException : Exception("仓库已加密，需要主密码")
 class WrongPasswordException : Exception("主密码错误")
 class SyncLockedException : Exception("同步密码未解锁")
@@ -1694,6 +1708,52 @@ class OrbitRepository(
                 if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
             })
         }
+    }
+
+    // ── 本机存储维护（设置主页「数据库维护」卡） ──────────
+
+    /**
+     * 本机存储维护（CMP JSON 快照等价于 Flutter `dbMaintenance`）：
+     * - 裁剪超出上限的本地留档（通知历史 500 / 同步历史 20 / 冲突留档 500），
+     *   这些表/偏好不参与云同步，不改动任务、项目、标签、筛选器等业务数据；
+     * - 按当前格式紧凑重写一次整库快照（原子落盘，加密库仍走信封），
+     *   清除旧数据可能遗留的未知字段/空白并量化前后明文字节数。
+     *
+     * 不经过 `mutate`：不递增本地业务写序号、不触发提醒重排，也不发同步回环。
+     */
+    fun maintainStorage(): StorageMaintenanceResult {
+        val before = data
+        val bytesBefore = json.encodeToString(OrbitData.serializer(), before).encodeToByteArray().size
+        val notifications = before.notificationLog.take(NOTIFICATION_LOG_LIMIT)
+        val history = before.settings.syncHistory.take(20)
+        val conflicts = before.syncConflicts.take(CONFLICT_LIMIT)
+        val next = if (
+            notifications.size == before.notificationLog.size &&
+            history.size == before.settings.syncHistory.size &&
+            conflicts.size == before.syncConflicts.size
+        ) {
+            before
+        } else {
+            before.copy(
+                notificationLog = notifications,
+                syncConflicts = conflicts,
+                settings = before.settings.copy(syncHistory = history),
+            )
+        }
+        val bytesAfter = json.encodeToString(OrbitData.serializer(), next).encodeToByteArray().size
+        if (next !== before) data = next
+        // 即使无需裁剪也重写一次：规范化格式、回收历史未知字段/空白占用的空间。
+        persist()
+        val error = lastPersistError
+        return StorageMaintenanceResult(
+            bytesBefore = bytesBefore,
+            bytesAfter = bytesAfter,
+            notificationRowsPruned = before.notificationLog.size - notifications.size,
+            syncHistoryRowsPruned = before.settings.syncHistory.size - history.size,
+            conflictRowsPruned = before.syncConflicts.size - conflicts.size,
+            persisted = error == null,
+            error = error,
+        )
     }
 
     // ── 导入 / 导出 / 备份 ────────────────────────────────

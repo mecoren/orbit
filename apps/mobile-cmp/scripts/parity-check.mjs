@@ -200,6 +200,16 @@ check('侧栏快捷行/功能行对齐 Flutter', sidebarSource.includes('Sidebar
 check('快捷视图标签/图标对齐', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('NEXT_7_DAYS("近7天", OrbitIconName.calendarRange)'));
 check('任务行回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitTaskRowTest.kt')));
 
+// 第二十二轮：设置主页数据导出（明文）/ 数据库维护 / 导入文件（迁移）1:1
+const settingsDataCards = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsDataCards.kt');
+check('设置数据导出卡（明文）', settingsDataCards.includes('fun SettingsPlaintextExportCard') && ['数据导出（明文）', '导出 JSON', '导出 CSV', '导出日历（ICS）', '导出明文数据', '排除已删除条目'].every((t) => settingsDataCards.includes(t)));
+check('设置数据库维护卡', settingsDataCards.includes('fun SettingsMaintenanceCard') && ['数据库维护', '立即维护', '快照已重写'].every((t) => settingsDataCards.includes(t)) && repoSource.includes('fun maintainStorage') && repoSource.includes('data class StorageMaintenanceResult'));
+check('设置导入迁移卡', settingsDataCards.includes('fun SettingsImportCard') && ['导入文件（迁移）', '选择文件并预览导入', 'CsvImportPreviewSheet'].every((t) => settingsDataCards.includes(t)));
+const settingsOrder = ['SettingsPlaintextExportCard', 'SettingsMaintenanceCard', 'SettingsImportCard', 'about-group'].map((t) => settingsScreenSource.indexOf(t));
+check('设置三卡接入且位于关于卡之前', settingsOrder.every((i) => i >= 0) && settingsOrder.every((v, i, arr) => i === 0 || v > arr[i - 1]));
+check('存储维护单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/MaintenanceTest.kt')) && existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsDataCardsTest.kt')));
+check('第二十二轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round22.md')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

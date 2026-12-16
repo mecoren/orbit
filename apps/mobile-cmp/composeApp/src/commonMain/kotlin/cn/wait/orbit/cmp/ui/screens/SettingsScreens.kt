@@ -566,7 +566,19 @@ fun SettingsScreen(state: OrbitAppState) {
                     }
                 }
             }
-            // 十、关于卡
+            // 十、数据导出（明文）卡（对齐 Flutter 设置页）
+            item(key = "plaintext-export-group") {
+                SettingsPlaintextExportCard(state)
+            }
+            // 十一、数据库维护卡（CMP JSON 快照等价语义）
+            item(key = "maintenance-group") {
+                SettingsMaintenanceCard(state)
+            }
+            // 十二、导入文件（迁移）卡
+            item(key = "import-group") {
+                SettingsImportCard(state)
+            }
+            // 十三、关于卡
             item(key = "about-group") {
                 Column {
                     OrbitSettingsTitle("关于")
