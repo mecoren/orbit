@@ -679,6 +679,7 @@ private fun showProjectActions(
                 danger = true,
                 onClick = {
                     if (state.repo.openCount(project.id) > 0) {
+                        overlay.dismiss()
                         showConfirm(
                             overlay,
                             "无法删除",
@@ -687,6 +688,7 @@ private fun showProjectActions(
                             false,
                         ) {}
                     } else {
+                        overlay.dismiss()
                         showConfirm(overlay, "删除项目", "项目将被删除，任务会移出项目（不会删除）。", "删除", true) {
                             val before = state.repo.data
                             if (state.repo.deleteProject(project.id)) {

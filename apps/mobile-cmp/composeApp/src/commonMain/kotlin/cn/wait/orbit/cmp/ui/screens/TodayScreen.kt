@@ -87,6 +87,7 @@ fun TodayScreen(state: OrbitAppState) {
         overlay.show {
             OrbitSheet(title = "今天", onDismiss = overlay::dismiss) {
                 OrbitActionRow(OrbitIconName.calendarCheck, "规划今天", onClick = {
+                    overlay.dismiss()
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
                 }, trailing = null)
                 OrbitActionRow(OrbitIconName.sun, "我的一天", onClick = {

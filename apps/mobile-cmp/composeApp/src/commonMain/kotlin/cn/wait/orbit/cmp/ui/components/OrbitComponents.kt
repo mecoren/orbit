@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -92,6 +93,12 @@ fun hexColor(hex: String): Color {
     val clean = hex.removePrefix("#")
     val value = clean.toLongOrNull(16) ?: 0x9CA3AF
     return Color(0xFF000000 or value)
+}
+
+/** Compose Color → 十六进制色值（#RRGGBB，大写）。 */
+fun colorToHex(color: Color): String {
+    val rgb = color.toArgb() and 0xFFFFFF
+    return "#" + rgb.toString(16).padStart(6, '0').uppercase()
 }
 
 /** 非 OS4 页头高度（内容让位 / 叠层布局共用）。 */
@@ -753,7 +760,9 @@ fun OrbitConfirmSheet(
             }
             OrbitPrimaryButton(
                 confirmLabel,
-                onClick = { onConfirm(); onDismiss() },
+                // 先收确认层再跑回调：回调里再 `dismiss()` 会弹掉下层弹层（如编辑
+                // 抽屉内确认删除 → 确认层与抽屉一起关闭），层栈语义下顺序敏感。
+                onClick = { onDismiss(); onConfirm() },
                 modifier = Modifier.weight(1f),
                 danger = destructive,
             )
@@ -813,15 +822,54 @@ fun OrbitStatTile(label: String, value: String, modifier: Modifier = Modifier) {
 // 行件 16×14 内边距；行间分隔线左缩进 56 对齐行标题。
 
 @Composable
-fun OrbitSettingsTitle(text: String, modifier: Modifier = Modifier) {
+fun OrbitSettingsTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     val colors = OrbitTheme.colors
-    Text(
-        text,
-        color = colors.secondaryText,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = modifier.padding(start = 28.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
-    )
+    if (subtitle == null && trailing == null) {
+        Text(
+            text,
+            color = colors.secondaryText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = modifier.padding(start = 28.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
+        )
+        return
+    }
+    Row(
+        modifier = modifier.fillMaxWidth().padding(start = 28.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text,
+                color = colors.secondaryText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (subtitle != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    subtitle,
+                    color = colors.secondaryText,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+    }
 }
 
 @Composable
@@ -954,6 +1002,37 @@ fun OrbitSettingsSwitchRow(
             onCheckedChange = if (enabled) onCheckedChange else { _ -> },
         )
     }
+}
+
+/**
+ * 下拉偏好行（对齐 Flutter `OrbitDropdownPreference`）：行内常驻当前值 + 上下双箭头，
+ * 点击由调用方弹出选择弹层（Miuix `OverlayBottomSheet`）。设置/配置页档位选择统一用它。
+ */
+@Composable
+fun OrbitDropdownPreferenceRow(
+    title: String,
+    value: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    summary: String? = null,
+    enabled: Boolean = true,
+) {
+    OrbitSettingsRow(
+        title = title,
+        summary = summary,
+        value = value,
+        enabled = enabled,
+        onClick = if (enabled) onClick else null,
+        showChevron = false,
+        modifier = modifier,
+        trailing = {
+            OrbitIcon(
+                OrbitIconName.arrowUpDown,
+                if (enabled) OrbitTheme.colors.iconText else OrbitTheme.colors.deactivatedText,
+                size = 18.dp,
+            )
+        },
+    )
 }
 
 

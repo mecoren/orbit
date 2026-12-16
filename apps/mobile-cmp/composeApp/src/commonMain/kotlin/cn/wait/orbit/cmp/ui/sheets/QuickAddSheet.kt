@@ -118,13 +118,12 @@ fun showQuickAdd(
     openQuickAdd(state, overlay, draft)
 }
 
-/** 用同一草稿重开面板（选择器回调完成后调用）。 */
+/** 用同一草稿重开面板（保留给关卡/模板等入口复用草稿状态）。 */
 fun openQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState, draft: QuickAddDraft) {
-    // 每次重开都重新请求焦点：工具栏弹层替换 Overlay 单槽内容后，
-    // 旧输入框已随面板销毁；不重设会让 IME 收起后不再弹回。
+    // 每次重开都重新请求焦点（备用入口直达时首帧尚未放置输入框）。
     draft.focusPending = true
     overlay.show {
-        QuickAddSheet(state, overlay, draft) { openQuickAdd(state, overlay, draft) }
+        QuickAddSheet(state, overlay, draft)
     }
 }
 
@@ -133,7 +132,6 @@ fun QuickAddSheet(
     state: OrbitAppState,
     overlay: OrbitOverlayState,
     draft: QuickAddDraft,
-    reopen: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
     val focus = remember { FocusRequester() }
@@ -143,6 +141,24 @@ fun QuickAddSheet(
             draft.focusPending = false
             // Miuix OverlayBottomSheet 的进场由弹层宿主在后续帧挂载；
             // 首帧 requestFocus 会落在未放置的节点上，按帧重试到真正获焦。
+            repeat(4) {
+                if (!focused) {
+                    withFrameNanos { }
+                    focus.requestFocus()
+                }
+            }
+        }
+    }
+    // 层栈：选择器压在面板之上时面板保持组合，选择器收层后把焦点要回输入框
+    // （IME 不因可选弹层开合而收起或失焦）。
+    val overlayDepth = overlay.depth
+    val myDepth = remember { overlayDepth }
+    var covered by remember { mutableStateOf(false) }
+    LaunchedEffect(overlayDepth) {
+        if (overlayDepth > myDepth) {
+            covered = true
+        } else if (overlayDepth == myDepth && covered) {
+            covered = false
             repeat(4) {
                 if (!focused) {
                     withFrameNanos { }
@@ -205,7 +221,7 @@ fun QuickAddSheet(
                         danger = true,
                         onClick = {
                             draft.images = emptyList()
-                            reopen()
+                            overlay.dismiss()
                         },
                         trailing = null,
                     )
@@ -219,20 +235,16 @@ fun QuickAddSheet(
             QuickActionId.DUE -> showDatePicker(overlay, draft.dueDate, draft.dueTime) { day, time ->
                 draft.dueDate = day
                 draft.dueTime = time
-                reopen()
             }
             QuickActionId.REMINDER -> showReminderPickerAdvanced(overlay, draft.dueDate, draft.dueTime) { at ->
                 draft.reminderAt = at
-                reopen()
             }
             QuickActionId.PRIORITY -> showPriorityPicker(overlay, draft.priority) { level ->
                 draft.priority = level
-                reopen()
             }
-            QuickActionId.LABEL -> showDraftLabelPicker(state, overlay, draft) { reopen() }
+            QuickActionId.LABEL -> showDraftLabelPicker(state, overlay, draft)
             QuickActionId.PROJECT -> showProjectPicker(state, overlay, draft.projectId) { pid ->
                 draft.projectId = pid
-                reopen()
             }
             QuickActionId.IMAGE -> showImageActions()
             QuickActionId.TEMPLATE -> showTemplatePicker(state, overlay) { template ->
@@ -242,9 +254,11 @@ fun QuickAddSheet(
                 draft.labelIds = template.labelIds
                 draft.dueDate = template.dueOffsetDays?.let { today.epochDay() + it } ?: draft.dueDate
                 draft.subtasks = template.subtaskTitles.joinToString("\n")
-                reopen()
             }
-            QuickActionId.FULLSCREEN -> showFullTaskForm(state, overlay, draft)
+            QuickActionId.FULLSCREEN -> {
+                overlay.dismiss()
+                showFullTaskForm(state, overlay, draft)
+            }
         }
     }
 
@@ -424,18 +438,20 @@ private fun showHiddenActions(
                 Text("所有操作都在工具栏上了", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
             }
             hidden.forEach { id ->
-                OrbitActionRow(icon = id.icon, title = id.label, onClick = { onPick(id) }, trailing = null)
+                OrbitActionRow(icon = id.icon, title = id.label, onClick = {
+                    overlay.dismiss()
+                    onPick(id)
+                }, trailing = null)
             }
         }
     }
 }
 
-/** 草稿标签多选（点行即勾选，完成回面板）。 */
+/** 草稿标签多选（点行即勾选，完成收层回面板）。 */
 private fun showDraftLabelPicker(
     state: OrbitAppState,
     overlay: OrbitOverlayState,
     draft: QuickAddDraft,
-    onDone: () -> Unit,
 ) {
     overlay.show {
         val selected = draft.labelIds.toSet()
@@ -454,7 +470,7 @@ private fun showDraftLabelPicker(
                 )
             }
             Spacer(Modifier.height(12.dp))
-            OrbitPrimaryButton("完成", onClick = onDone, modifier = Modifier.fillMaxWidth())
+            OrbitPrimaryButton("完成", onClick = overlay::dismiss, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -481,7 +497,10 @@ fun showReminderPickerAdvanced(
                 }
             }
             rows.forEach { (label, at) ->
-                OrbitActionRow(icon = OrbitIconName.bell, title = label, onClick = { onPick(at) }, trailing = null)
+                OrbitActionRow(icon = OrbitIconName.bell, title = label, onClick = {
+                    overlay.dismiss()
+                    onPick(at)
+                }, trailing = null)
             }
             OrbitActionRow(
                 icon = OrbitIconName.calendar,
@@ -493,6 +512,8 @@ fun showReminderPickerAdvanced(
                                 epochDayStartMillis(it) + (time ?: (9 * 60)).toLong() * 60_000L
                             },
                         )
+                        // 日期层已先自关；这里再弹出提醒层，回到调用方（快速添加 / 详情）。
+                        overlay.dismiss()
                     }
                 },
                 trailing = null,
@@ -501,7 +522,10 @@ fun showReminderPickerAdvanced(
                 icon = OrbitIconName.x,
                 title = "清除提醒",
                 danger = true,
-                onClick = { onPick(null) },
+                onClick = {
+                    overlay.dismiss()
+                    onPick(null)
+                },
                 trailing = null,
             )
         }
@@ -523,7 +547,10 @@ private fun showTemplatePicker(
                     icon = OrbitIconName.layers2,
                     title = template.name,
                     subtitle = template.title,
-                    onClick = { onPick(template) },
+                    onClick = {
+                        overlay.dismiss()
+                        onPick(template)
+                    },
                     trailing = null,
                 )
             }
@@ -575,10 +602,10 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             Spacer(Modifier.height(12.dp))
             OrbitSectionLabel("字段")
             OrbitInfoRow(OrbitIconName.folder, "项目", state.repo.project(form.projectId)?.title, onClick = {
-                showProjectPicker(state, overlay, form.projectId) { form.projectId = it; openFullForm(state, overlay, form) }
+                showProjectPicker(state, overlay, form.projectId) { form.projectId = it }
             })
             OrbitInfoRow(OrbitIconName.flag, "优先级", if (form.priority == 0) "无" else "P${form.priority} ${cn.wait.orbit.cmp.data.Priority.label(form.priority)}", onClick = {
-                showPriorityPicker(overlay, form.priority) { form.priority = it; openFullForm(state, overlay, form) }
+                showPriorityPicker(overlay, form.priority) { form.priority = it }
             })
             OrbitInfoRow(
                 OrbitIconName.checkCircle2,
@@ -597,27 +624,27 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                         statuses.indexOf(form.status).coerceAtLeast(0),
                     ) { index ->
                         form.status = statuses[index]
-                        openFullForm(state, overlay, form)
                     }
                 },
             )
             OrbitInfoRow(OrbitIconName.calendar, "开始日期", form.startDate?.let { cn.wait.orbit.cmp.core.time.dateFromEpochDay(it).monthDayText() }, onClick = {
                 showDatePicker(overlay, form.startDate, null) { day, _ ->
-                    form.startDate = day; openFullForm(state, overlay, form)
+                    form.startDate = day
                 }
             })
             OrbitInfoRow(OrbitIconName.calendarCheck, "截止日期", cn.wait.orbit.cmp.core.time.dueDateText(form.dueDate, form.dueTime), onClick = {
                 showDatePicker(overlay, form.dueDate, form.dueTime) { day, time ->
-                    form.dueDate = day; form.dueTime = time; openFullForm(state, overlay, form)
+                    form.dueDate = day
+                    form.dueTime = time
                 }
             })
             OrbitInfoRow(OrbitIconName.bell, "提醒", form.reminderAt?.let { formatReminderAt(it) }, onClick = {
                 showReminderPickerAdvanced(overlay, form.dueDate, form.dueTime) { at ->
-                    form.reminderAt = at; openFullForm(state, overlay, form)
+                    form.reminderAt = at
                 }
             })
             OrbitInfoRow(OrbitIconName.tag, "标签", if (form.labelIds.isEmpty()) null else "${form.labelIds.size} 个", onClick = {
-                showDraftLabelPicker(state, overlay, form) { openFullForm(state, overlay, form) }
+                showDraftLabelPicker(state, overlay, form)
             })
             Spacer(Modifier.height(8.dp))
             Text("预计时长", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -629,7 +656,6 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 OrbitChip("自定义…", form.durationMinutes != null && form.durationMinutes !in listOf(15, 30, 60, 120), onClick = {
                     showDurationPicker(overlay, form.durationMinutes ?: 45) { minutes ->
                         form.durationMinutes = minutes
-                        openFullForm(state, overlay, form)
                     }
                 })
             }
@@ -682,6 +708,7 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                                 description = form.description.ifBlank { null },
                                 projectId = form.projectId,
                                 priority = form.priority,
+                                status = form.status,
                                 dueDate = form.dueDate,
                                 dueTime = form.dueTime,
                                 startDate = form.startDate,
@@ -754,7 +781,10 @@ fun showDurationPicker(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
-                OrbitPrimaryButton("确定", onClick = { onPick(minutes); overlay.dismiss() }, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton("确定", onClick = {
+                    overlay.dismiss()
+                    onPick(minutes)
+                }, modifier = Modifier.weight(1f))
             }
         }
     }

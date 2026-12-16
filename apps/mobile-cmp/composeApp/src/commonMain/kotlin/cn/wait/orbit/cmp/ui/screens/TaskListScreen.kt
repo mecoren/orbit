@@ -711,6 +711,7 @@ private fun showListMenu(
                 icon = OrbitIconName.calendarCheck,
                 title = "规划今天",
                 onClick = {
+                    overlay.dismiss()
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
                 },
                 trailing = null,
@@ -719,6 +720,7 @@ private fun showListMenu(
                 icon = OrbitIconName.calendarCheck,
                 title = "周回顾",
                 onClick = {
+                    overlay.dismiss()
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(state, overlay) }
                 },
                 trailing = null,

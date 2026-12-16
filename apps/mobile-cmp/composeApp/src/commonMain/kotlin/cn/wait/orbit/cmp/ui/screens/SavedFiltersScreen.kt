@@ -134,6 +134,7 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                 overlay.show {
                                     OrbitSheet(title = filter.name, onDismiss = overlay::dismiss) {
                                         OrbitActionRow(OrbitIconName.pencil, "编辑", onClick = {
+                                            overlay.dismiss()
                                             showFilterEditor(state, overlay, filter)
                                         }, trailing = null)
                                         OrbitActionRow(OrbitIconName.layers2, "应用", onClick = {

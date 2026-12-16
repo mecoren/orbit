@@ -333,7 +333,11 @@ fun CalendarScreen(state: OrbitAppState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OrbitIconButton(OrbitIconName.chevronLeft, "上一页", onClick = {
-                        if (viewMode == CalendarViewMode.WEEK) shift(-7) else shiftMonth(-1)
+                        if (viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.TIMELINE) {
+                            shift(-1)
+                        } else {
+                            shiftMonth(-1)
+                        }
                     })
                     Row(
                         modifier = Modifier
@@ -368,7 +372,11 @@ fun CalendarScreen(state: OrbitAppState) {
                         )
                     }
                     OrbitIconButton(OrbitIconName.chevronRight, "下一页", onClick = {
-                        if (viewMode == CalendarViewMode.WEEK) shift(7) else shiftMonth(1)
+                        if (viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.TIMELINE) {
+                            shift(1)
+                        } else {
+                            shiftMonth(1)
+                        }
                     })
                 }
             },

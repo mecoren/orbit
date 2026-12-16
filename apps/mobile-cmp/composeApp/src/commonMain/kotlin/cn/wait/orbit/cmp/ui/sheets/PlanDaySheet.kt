@@ -232,8 +232,9 @@ fun PlanPrefsSheet(
     var draft by remember { mutableStateOf(state.repo.dayPlanPrefs()) }
     var expanded by remember { mutableStateOf<String?>(null) }
 
+    // 层栈：排程作息压在「规划今天」之上，收层即回到下方仍保活的规划面板。
     fun backToPlan() {
-        overlay.show { PlanDaySheet(state, overlay, nowOverride) }
+        overlay.dismiss()
     }
 
     OrbitSheet(
