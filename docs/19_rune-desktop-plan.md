@@ -2519,3 +2519,54 @@ Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo tes
 | `cargo test --lib --offline --config .cargo/local.toml` | **151 passed / 0 failed ×2**（149 → +2：`service::detail_patch_matches_full_snapshot_reload`、`lib::detail_patch_updates_snapshot_without_full_reload`；1.14s / 0.88s） |
 | 门禁 | 五门禁全 0（提交前复跑：`RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4`） |
 | 等价性覆盖 | 15 步详情写：挂标签 / 加子任务 / 完成子任务 / 加评论 / 加提醒 / 开始+时长 / 状态 doing / 加关系 / 删关系 / 加附件 / 删附件 / 完成 / 重开 / 设重复 / 删提醒 / 删评论 / 删子任务 / 解绑标签；每步对比计数 10 项 + tasks / task_by_id / task_labels / task_label_index / task_primary_label / task_reminders / reminder_task_ids / attachment_task_ids / open_subtask_task_ids / relation_task_ids / labels |
+
+
+## 三十六、R25 单任务写局部 patch（2026-12-16，R24 之后）
+
+触发：§35.3 登记——`spawn_write` 族里「不新增/不删除任务行」的单任务字段写（收藏 /
+我的一天 / 改期 / 开始 / 优先级 / 更换项目 / 详情文本保存 / 非重复任务完成与重开 /
+提醒 / 评论 / 单任务标签 / 分诊字段与撤销）此前写成功仍整量 `load_snapshot`；本轮把它们
+切到「写后只 reload 该任务详情包 → 局部 patch 快照」，与 R24 的详情写共用同一投影口径。
+
+Oracle：check/clippy/fmt 0；`cargo test --lib` 151 ×2；五门禁 0；每批独立 commit。
+
+### 36.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R25-1 单任务写路径 | `state.rs::spawn_task_patch(task_id, fut)`：写后只 `load_detail` → `Msg::TaskPatched`；与 `spawn_write` 共用 `write_gen` 写序号（并发写非最后一次返回 `ReloadNeeded`，由合并 reload 收敛）；`detail_active` 时与详情写同走 `Msg::DetailPatched` | 编译覆盖 Msg 分流；投影口径复用 R24 等价性用例 | 1h |
+| R25-2 调用点收敛 | 完成（非重复）/ 重开 / 收藏 / 我的一天 / 截止 / 开始 / 优先级 / 更换项目 / 详情「排程」`update_task` / 新建提醒 / 评论 / 单任务标签 / 详情文本保存 / 分诊设置项目·顺延·清日期·优先级循环·撤销回溯 全切 `spawn_task_patch`；重复任务完成仍 `complete_with_next` + 整量 reload | 静态核对调用点；`cargo check/clippy --all-targets` 0 | 0.5h |
+| R25-3 终验 | fmt/clippy、test ×2、五门禁、docs/CHANGELOG/README/台账、提交推送 | 全绿 | 1h |
+
+### 36.2 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 单任务写 | `src/state.rs::spawn_task_patch` | 与 `spawn_write` 同口径：2s 同步静默窗、`busy`、`last_reload_started`、`write_gen` 写序号；`detail_active`（响应当前选中）走 `Msg::DetailPatched`，否则 `Msg::TaskPatched` |
+| 消息处理 | `src/state.rs::poll` `Msg::TaskPatched` | `apply_detail_patch` 成功 → `rebuild_rows`（`snapshot_gen` 推进使 `base_refs` 失效重建）；失败回落 `reload`；响应到达时该任务详情恰好打开则同步 `apply_detail_data`（其 `selected` 守卫防串任务） |
+| 重复完成分流 | `state.rs::toggle_complete` | 重复任务（`repeat_mode != 0`）完成仍 `complete_with_next` + `Msg::CompletedNext` 整量 reload——完成会派生下一期新任务行，局部 patch 无法收敛；非重复完成/重开走 patch |
+| 计数/投影 | 复用 R24 `Snapshot::patch_from_detail` | `recompute_counts` 全量重算项目未完成 / 未分组 / 今天 / 本周 / 收藏 / 我的一天 / 计划，`set_project`、完成、收藏等写不会留旧计数 |
+
+### 36.3 登记未做（不静默）
+
+- **结构性写仍整量快照**：新建任务 / 子任务转独立任务 / 复制任务 / 删除与恢复 / 彻底删除 /
+  批量操作（批量改期、批量撤销、周回顾批量顺延）/ 项目增删改与归档 / 应用排程 / 快速添加
+  （可能新建项目与标签）/ 周回顾单条顺延与唤醒 `touch_task`——会新增或删除任务行、或一次
+  改多行，局部 patch 需按写类型建模；下一轮可先收单条 `weekly_review_set_due` /
+  `weekly_review_wake`。
+- 快照 `tasks` 顺序：SQL 在 `position` 相同时不保证稳定顺序；局部 patch 不改顺序（行表
+  排序由 `logic::build_rows` 负责）。
+- **>100k keyset 分页**（核心已有 `list_todo_tasks_page`）、**交互到屏延迟（GPU present）**、
+  **条件块折叠动效**、**rune-kit vendor patch 四项**（输入框 boxed 面/开关 17×14/菜单
+  16+gap10/图标动效通用化）仍按 §31.4/§32.3/§33.3/§34.3/§35.3 登记。
+- 20k/50k 内存基线：R25 不改快照结构；正式 release 复采按 `rune-gate` 阈值（220/260MB）复核。
+
+### 36.4 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0（20m44s：路径补丁后首轮全量重建） |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（18.75s 增量；仅 vendored `wgpu-hal` 既有 2 条） |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **151 passed / 0 failed ×2**（R25 无新增用例，沿用 R24 等价性/状态层用例基线；1.07s / 0.94s） |
+| 门禁 | 五门禁全 0（`RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4`） |

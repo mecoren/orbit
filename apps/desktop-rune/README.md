@@ -48,6 +48,18 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
+## 功能面（R25，2026-12-16）
+
+- **单任务写局部 patch**：新增 `spawn_task_patch(task_id, fut)`——写成功后只重载该任务
+  详情包，走 `Msg::TaskPatched` 局部更新快照任务行与投影（复用 R24
+  `Snapshot::patch_from_detail` 与 `recompute_counts`），不再整量 `load_snapshot`。
+  覆盖收藏 / 我的一天 / 截止 / 开始 / 优先级 / 更换项目 / 详情文本保存 / 非重复任务
+  完成与重开 / 提醒 / 评论 / 单任务标签 / 分诊字段与撤销；详情打开时走
+  `Msg::DetailPatched`。重复任务完成仍整量快照（会派生下一期新任务行），删除 / 新建 /
+  批量 / 项目 / 恢复等结构性写保持原路径。
+- **验证**：`cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib`
+  **151 passed ×2**（沿用 R24 等价性/状态层用例）、五门禁 0。
+
 ## 功能面（R24，2026-12-16）
 
 - **详情写局部 patch**：新增 `Snapshot::patch_from_detail`，详情写成功后只重载详情包，

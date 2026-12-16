@@ -134,6 +134,21 @@
   macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
   19.2MB→≤18MB 的进一步压缩。
 
+### Rune R25：单任务写局部 patch（2026-12-16）
+
+- **单任务写路径**：新增 `State::spawn_task_patch(task_id, fut)`——写成功后只重载该任务
+  详情包（`Msg::TaskPatched`），复用 `Snapshot::patch_from_detail` 原地更新快照任务行、
+  标签/提醒/附件/子任务/关联投影并用 `recompute_counts` 重算计数；与 `spawn_write`
+  共用 `write_gen` 写序号，并发写非最后一次返回 `ReloadNeeded` 由合并 reload 收敛；
+  详情打开时走既有 `Msg::DetailPatched`。
+- **调用点收敛**：收藏 / 我的一天 / 截止 / 开始 / 优先级 / 更换项目 / 详情「排程」
+  `update_task` / 提醒 / 评论 / 单任务标签 / 详情文本保存 / 非重复任务完成与重开 /
+  分诊设置项目·顺延·清日期·优先级循环·撤销回溯 全部改走局部 patch；重复任务完成仍
+  `complete_with_next` + 整量快照（会派生下一期新任务行），删除 / 新建 / 批量 / 项目 /
+  恢复 / 应用排程等结构性写保持原路径（docs/19 §36.3）。
+- **验证**：`cargo check --all-targets` 0、clippy 0（仅 vendored `wgpu-hal` 既有提示）、
+  fmt 0、`cargo test --lib` **151 passed ×2**、五门禁 0。
+
 ### Rune R24：详情写局部 patch（2026-12-16）
 
 - **局部投影**：新增 `Snapshot::patch_from_detail(&DetailData)`——用写后重载的详情包
