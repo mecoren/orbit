@@ -71,19 +71,21 @@ if (existsSync(flutterNav)) {
   }
 }
 
-// 4. UI 依赖唯一性：只允许 Compose + Miuix + SaltUI（禁止 Material3/shadcn/其他组件库）
+// 4. UI 依赖唯一性：只允许 Compose + Miuix（含官方 miuix-blur；禁止 Material3/SaltUI/shadcn/其他组件库）
 const gradle = read('composeApp/build.gradle.kts');
 const androidGradle = read('androidApp/build.gradle.kts');
 const desktopGradle = read('desktopApp/build.gradle.kts');
 const catalog = read('gradle/libs.versions.toml');
-const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
+const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter', 'salt-ui', 'io.github.moriafly', 'saltui'];
 for (const f of forbidden) {
-  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix + SaltUI');
+  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
 }
 check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
-check('SaltUI 依赖存在', catalog.includes('io.github.moriafly:salt-ui') && gradle.includes('libs.salt.ui'));
-check('SaltUI 主题桥存在', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt').includes('SaltTheme'));
-// SaltUI 使用 ART 内部 API：Google Play 要求关闭依赖元数据上报。
+check('Miuix 原生模糊模块存在', catalog.includes('top.yukonga.miuix.kmp:miuix-blur') && gradle.includes('libs.miuix.blur'));
+const themeSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
+check('主题层仅依赖 Miuix', themeSource.includes('MiuixTheme') && !themeSource.includes('Salt'));
+const uiSources = [gradle, catalog, read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt'), read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt')].join(String.fromCharCode(10));
+check('源码无 SaltUI/Haze 残留', !/moriafly|SaltUI|SaltTheme|GlassEffect|Haze/.test(uiSources));
 check('Google Play 依赖上报关闭', androidGradle.includes('includeInApk = false') && androidGradle.includes('includeInBundle = false'));
 check('KMP 库使用 AGP 9 android DSL', gradle.includes('    android {') && !gradle.includes('com.android.application'));
 check('Android 应用壳独立', existsSync(join(appRoot, 'androidApp/build.gradle.kts')));
@@ -163,11 +165,11 @@ for (const token of ['VIBRATE', 'MY_PACKAGE_REPLACED', 'QUICKBOOT_POWERON', 'and
 }
 check('第九轮实施计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-14-round9.md')));
 
-// 第十四轮：SaltUI 原生玻璃 + 壳层 1:1 几何 + OS4 清单页头
+// 第十四/二十二轮：Miuix 原生玻璃（miuix-blur）+ 壳层 1:1 几何 + OS4 清单页头
 const glassSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt');
-check('SaltUI 原生玻璃底座', glassSource.includes('Modifier.glass') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
+check('Miuix 原生玻璃底座', glassSource.includes('textureBlur') && glassSource.includes('LayerBackdrop') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
 const homeShellSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
-check('主壳接线玻璃采样源', homeShellSource.includes('rememberGlassSource') && homeShellSource.includes('glassSource(glassSource)') && homeShellSource.includes('OrbitGlassPanel'));
+check('主壳接线玻璃采样源', homeShellSource.includes('rememberOrbitGlassSource') && homeShellSource.includes('layerBackdrop(glassSource)') && homeShellSource.includes('OrbitGlassPanel'));
 check('底栏改用自绘玻璃（移除实色 FloatingNavigationBar）', !homeShellSource.includes('FloatingNavigationBar'));
 const orbitDimensSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
 for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 12.dp', 'bottomNavTopGap = 8.dp', 'bottomNavBottomGap = 12.dp', 'bottomNavMaxWidth = 520.dp']) {
@@ -177,13 +179,14 @@ check('玻璃 FAB', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/
 check('带壳页面滚动尾部净空', todayScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
 check('OS4 居中页头', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt').includes('os4: Boolean') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
 check('今天页头视图菜单标题', todayScreen.includes('openViewOptions') && todayScreen.includes('OrbitIconName.chevronDown'));
-check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('saltGlassSamplesContentBehindBar'));
+check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('miuixBlurGlassSamplesContentBehindBar'));
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
 
 // 第十五轮：Flutter 现网 UI 1:1 对齐（原语几何 + 卡片任务行 + 侧栏列表 + 底栏选中胶囊）
 const orbitComponentsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
 check('勾选框方角自绘（对齐 Flutter OrbitCheckbox）', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('RoundedCornerShape(4.dp)') && !orbitComponentsSource.includes('top.yukonga.miuix.kmp.basic.Checkbox'));
 check('按钮几何 48/14/17sp（对齐 Flutter OrbitButton）', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
+check('开关使用 Miuix 原生 Switch', orbitComponentsSource.includes('fun OrbitSwitch') && orbitComponentsSource.includes('SwitchDefaults.switchColors') && !orbitComponentsSource.includes('Switcher('));
 check('页头 16 留白 + 主题色渐变', orbitComponentsSource.includes('.padding(horizontal = 16.dp)') && orbitComponentsSource.includes('headerTint'));
 check('底栏选中胶囊（对齐 MiuixGlassNavigationBar）', orbitDimensSource.includes('val navIndicator: Color') && homeShellSource.includes('orbitBottomNavIndicator') && homeShellSource.includes('colors.navIndicator'));
 const cardSegmentSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');

@@ -43,8 +43,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.navigation.ToastState
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.GlassSource
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.anim.folmeSpring
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
@@ -147,17 +146,17 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
 /**
  * 悬浮主钮（56dp 圆钮；长按套用模板）。
  *
- * 传入 [glassSource] 时走 SaltUI 原生玻璃（Flutter 端 OS4 玻璃 FAB 的对位），
+ * 传入 [glassSource] 时走 Miuix `miuix-blur` 原生玻璃（Flutter 端 OS4 玻璃 FAB 的对位），
  * 图标转主题强调色并加一圈描边保证白底可辨识；无采样源时回落实心强调色，
  * 测试壳与独立页面不依赖壳层接线。
  */
-@OptIn(ExperimentalFoundationApi::class, UnstableSaltUiApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OrbitFab(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    glassSource: GlassSource? = null,
+    glassSource: LayerBackdrop? = null,
 ) {
     val colors = OrbitTheme.colors
     if (glassSource != null) {

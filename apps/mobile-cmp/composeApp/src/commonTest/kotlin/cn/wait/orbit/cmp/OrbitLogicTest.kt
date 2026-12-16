@@ -357,7 +357,8 @@ class RepositoryTest {
         assertTrue(data.tasks.size > 100)
         assertTrue(data.projects.size >= 4)
         assertTrue(data.labels.size >= 4)
-        val today = LocalDate(2026, 12, 13).epochDay()
+        // 种子数据按 todayLocal() 生成；断言基准必须同为当天，写死日期会随日历翻篇假红。
+        val today = todayLocal().epochDay()
         assertTrue(data.tasks.any { it.dueDate == today })
         assertTrue(data.tasks.any { it.dueDate != null && it.dueDate < today })
         assertTrue(data.tasks.any { it.dueDate != null && it.dueDate > today })

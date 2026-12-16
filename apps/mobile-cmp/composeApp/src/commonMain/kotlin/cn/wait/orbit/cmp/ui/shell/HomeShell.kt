@@ -56,6 +56,7 @@ import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOrbitGlassSource
+import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitGlassPanel
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
@@ -98,10 +99,8 @@ import cn.wait.orbit.cmp.ui.screens.TrashScreen
 import cn.wait.orbit.cmp.ui.screens.YearOverviewScreen
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showTemplatesForQuickAdd
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.GlassSource
-import com.moriafly.salt.ui.material.glassSource
-import com.moriafly.salt.ui.material.rememberGlassSource
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
@@ -123,7 +122,6 @@ fun HomeShell(state: OrbitAppState) {
     }
 }
 
-@OptIn(UnstableSaltUiApi::class)
 @Composable
 private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
     val overlay = LocalOverlay.current
@@ -131,8 +129,8 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
     // 底栏/FAB 只留模块根页与页签栈内页面；设置子页与详情全屏（对齐 Flutter 根级推入）。
     val showChrome = current.showsModuleChrome()
     val colors = OrbitTheme.colors
-    // SaltUI 原生玻璃采样源：页面内容在底层，底栏/FAB 作为兄弟节点采样并模糊。
-    val glassSource = rememberGlassSource()
+    // Miuix 原生玻璃采样源：页面内容在底层，底栏/FAB 作为兄弟节点采样并模糊。
+    val glassSource = rememberOrbitGlassSource()
     val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     // 手机端带壳页面：底部系统手势区交给悬浮底栏自己让位，页面内容铺到屏底，
     // 这样列表行才能滑到玻璃栏背后被采样（对齐 Flutter extendBody）。
@@ -159,7 +157,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
-                        .then(if (showChrome) Modifier.glassSource(glassSource) else Modifier),
+                        .then(if (showChrome) Modifier.layerBackdrop(glassSource) else Modifier),
                 ) {
                     when (val screen = current) {
                     Screen.Today -> TodayScreen(state)
@@ -241,15 +239,14 @@ private fun Screen.showsModuleChrome(): Boolean = when (this) {
  * 悬浮玻璃底栏（1:1 对齐 Flutter `OrbitBottomNav` 几何）。
  *
  * 高度 54、左右 12、上 8、下 12 + 系统手势区、宽屏 520 封顶居中；纯图标
- * （24dp，选中主题色），角标 9sp 99+；卡面走 SaltUI 原生玻璃。内容铺到屏底
+ * （24dp，选中主题色），角标 9sp 99+；卡面走 Miuix `miuix-blur` 原生玻璃。内容铺到屏底
  * 且被本栏覆盖，因此列表滚到栏后时能看到实时模糊（与 Flutter OS4 同观感）。
  */
-@OptIn(UnstableSaltUiApi::class)
 @Composable
 private fun OrbitBottomNav(
     state: OrbitAppState,
     onMore: () -> Unit,
-    glassSource: GlassSource,
+    glassSource: LayerBackdrop,
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors

@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
-import cn.wait.orbit.cmp.core.theme.OrbitSaltTheme
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -73,13 +72,9 @@ import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
-import com.moriafly.salt.ui.Switcher
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.GlassEffect
-import com.moriafly.salt.ui.material.glass
-import com.moriafly.salt.ui.material.glassSource
-import com.moriafly.salt.ui.material.rememberGlassSource
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -89,6 +84,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 
 /** 十六进制色值（#RRGGBB）→ Compose Color。 */
@@ -101,7 +97,6 @@ fun hexColor(hex: String): Color {
 /** 非 OS4 页头高度（内容让位 / 叠层布局共用）。 */
 val OrbitPageHeaderHeight: Dp = 56.dp
 
-@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun OrbitPageHeader(
     title: String,
@@ -113,15 +108,14 @@ fun OrbitPageHeader(
     os4: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier,
-    /** 有玻璃采样源时启用 Haze 模糊（内容从页头下方滚过时实时采样）。 */
+    /** 有玻璃采样源时启用 Miuix 原生背景模糊（内容从页头下方滚过时实时采样）。 */
     glass: Boolean = true,
 ) {
     val colors = OrbitTheme.colors
     val dark = LocalOrbitDark.current
     val glassSource = LocalOrbitGlassSource.current
-    // 页头玻璃质感：无内容滚过时 Flutter 的层 A（模糊）与底色叠加等价于
-    // 底色本身，层 B 的主题色渐变（顶强底弱，亮 8% / 暗 10%）才是常驻观感；
-    // 这里先以 opaque 底色 + 同值渐变还原静止态（内容采样玻璃留待下一专项）。
+    // 页头玻璃质感：模糊层（有采样源时走 Miuix textureBlur）+ 72% 底色，
+    // 再叠主题色渐变（顶强底弱，亮 8% / 暗 10%，对齐 Flutter 页头）。
     val headerTint = Brush.verticalGradient(
         listOf(
             colors.accent.copy(alpha = if (dark) 0.10f else 0.08f),
@@ -243,17 +237,14 @@ fun OrbitPageHeader(
     }
     val source = glassSource
     if (glass && source != null) {
-        // 实时玻璃页头：Haze 模糊采样页面内容 + 底色 72% 压底 + 主题色渐变
-        OrbitSaltTheme {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .glass(source = source, shape = RoundedCornerShape(0.dp), effect = GlassEffect.Blur)
-                    .background(colors.background.copy(alpha = 0.72f))
-                    .background(headerTint),
-                content = headerContent,
-            )
-        }
+        // 实时玻璃页头：Miuix 原生背景模糊采样页面内容 + 底色 72% 压底 + 主题色渐变。
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .orbitHeaderGlass(source = source, tint = colors.background.copy(alpha = 0.72f))
+                .background(headerTint),
+            content = headerContent,
+        )
     } else {
         Column(
             modifier = modifier
@@ -468,11 +459,23 @@ fun OrbitSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // SaltUI 开关：未选中圆环在选中时形变为竖条，拖动/回弹由库内 folme 弹簧驱动。
-    OrbitSaltTheme {
-        @OptIn(UnstableSaltUiApi::class)
-        Switcher(state = checked, onChange = onCheckedChange, modifier = modifier)
-    }
+    // Miuix 原生 Switch：胶囊轨道 + 可拖拽弹簧滑块，颜色从 Orbit token 派生。
+    val colors = OrbitTheme.colors
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        colors = SwitchDefaults.switchColors(
+            checkedThumbColor = colors.onAccent,
+            uncheckedThumbColor = colors.surface,
+            disabledCheckedThumbColor = colors.surface,
+            disabledUncheckedThumbColor = colors.deactivatedText,
+            checkedTrackColor = colors.accent,
+            uncheckedTrackColor = colors.secondaryText.copy(alpha = 0.38f),
+            disabledCheckedTrackColor = colors.deactivatedText,
+            disabledUncheckedTrackColor = colors.surfaceSecondary,
+        ),
+    )
 }
 
 @Composable
@@ -955,11 +958,10 @@ fun OrbitSettingsSwitchRow(
 
 
 /**
- * 实时玻璃页头页：滚动内容放入独立 GlassSource，页头作为源之外的后置兄弟节点
- * 采样（Haze 要求源与消费方是兄弟，不能是祖先/后代）。内容顶部留白由调用方在
- * contentPadding / Modifier 里加 [OrbitPageHeaderHeight]（56dp）。
+ * 实时玻璃页头页：滚动内容用 `layerBackdrop` 录进独立采样源，页头作为源之外的
+ * 后置兄弟节点采样（Miuix blur 要求源与消费方是兄弟，不能是祖先/后代）。内容
+ * 顶部留白由调用方在 contentPadding / Modifier 里加 [OrbitPageHeaderHeight]（56dp）。
  */
-@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun OrbitGlassHeaderPage(
     header: @Composable () -> Unit,
@@ -967,9 +969,9 @@ fun OrbitGlassHeaderPage(
     overlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    val source = rememberGlassSource()
+    val source = rememberOrbitGlassSource()
     Box(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize().glassSource(source)) { content() }
+        Box(modifier = Modifier.fillMaxSize().layerBackdrop(source)) { content() }
         overlay()
         CompositionLocalProvider(LocalOrbitGlassSource provides source) {
             Box(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) { header() }

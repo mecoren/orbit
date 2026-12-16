@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,13 +60,10 @@ import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 
 import androidx.compose.runtime.CompositionLocalProvider
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.glassSource
-import com.moriafly.salt.ui.material.rememberGlassSource
 import cn.wait.orbit.cmp.ui.components.LocalOrbitGlassSource
+import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
 
 /** 今天视图：逾期 + 今天两段，页头进度线按今日完成比例。 */
-@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun TodayScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
@@ -120,11 +118,11 @@ fun TodayScreen(state: OrbitAppState) {
     val stripVisible = doneToday.isNotEmpty() ||
         state.repo.settings.capacityBudgetMinutes != null ||
         cn.wait.orbit.cmp.data.todayLoadMinutes(state.repo.activeTasks, todayDay) > 0
-    val headerGlass = rememberGlassSource()
+    val headerGlass = rememberOrbitGlassSource()
     Box(modifier = Modifier.fillMaxSize()) {
-        // 采样源只包滚动内容：页头必须是源之外的后置兄弟节点（Haze 口径），
+        // 采样源只包滚动内容：页头必须是源之外的后置兄弟节点（Miuix blur 口径），
         // 否则自采样会把页头内容抹掉。
-        Box(modifier = Modifier.fillMaxSize().glassSource(headerGlass)) {
+        Box(modifier = Modifier.fillMaxSize().layerBackdrop(headerGlass)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
