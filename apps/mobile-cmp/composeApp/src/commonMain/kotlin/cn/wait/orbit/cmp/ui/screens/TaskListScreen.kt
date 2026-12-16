@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -62,6 +63,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
+import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
@@ -237,19 +239,19 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    // 卡片列表左右 12 留白（对齐 Flutter cardListPadding）。
+                    start = 12.dp,
+                    end = 12.dp,
                     top = 4.dp,
                     bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
                 ),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 groups.forEach { group ->
                     val collapsed = group.title in collapsedGroups
                     item(key = "h-${group.title}") {
                         Row(
                             modifier = Modifier
-                                .padding(top = 12.dp, bottom = 4.dp)
+                                .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)
                                 .clickable {
                                     collapsedGroups = if (collapsed) {
                                         collapsedGroups - group.title
@@ -291,10 +293,11 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         }
                     }
                     if (collapsed) return@forEach
-                    items(group.tasks, key = { it.id }) { task ->
+                    itemsIndexed(group.tasks, key = { _, task -> task.id }) { index, task ->
                         SwipeableTaskRow(
                             state = state,
                             task = task,
+                            edge = OrbitCardEdge.of(index, group.tasks.size),
                             showDetail = state.repo.settings.showDetail,
                             showTags = state.repo.settings.showTags,
                             modifier = if (draggingId == task.id) {
@@ -363,6 +366,7 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                             showProject = spec.projectId == null && state.repo.settings.showProject,
                         )
                     }
+                    item(key = "gap-${group.title}") { Spacer(Modifier.height(12.dp)) }
                 }
                 if (groups.isEmpty()) {
                     item(key = "empty") {

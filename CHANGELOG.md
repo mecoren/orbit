@@ -25,6 +25,34 @@
 
 ## [Unreleased]
 
+### CMP 第十五轮：Flutter 现网 UI 1:1 对齐（原语、卡片任务行与侧栏，2026-12-16）
+
+- **参考包同机实拍**：在 Pixel_9_Pro_XL 模拟器构建运行 Flutter x86_64 release（38.1MB），
+  截取今天/侧栏/四象限/快速添加等界面，与 CMP 逐屏对照后整改（`flutter-round15-*.png`）。
+- **原语对齐**：`OrbitCheckbox` 改方角自绘（22dp、4dp 圆角、2dp 描边、优先级描边色、
+  完成灰底白勾、48 热区、120ms 动画；详情标题 28dp）；主/次/文字按钮统一 Miuix Button
+  48 高 / 14 圆角 / 16×12 内边距 / 17sp、次级去描边；非 OS4 页头改左右 16 留白
+  （返回 48、标题起点 16/64）并叠加主题色 8%/10% 渐变层。
+- **底栏选中胶囊**：自绘底栏内容左右 8、槽宽 (W-16)/N、选中胶囊两侧探 5/上下 3、
+  亮 6% 黑/暗 12% 白、220ms 快速缓动与按压 0.6 透明（对齐 `MiuixGlassNavigationBar`）。
+- **卡片列表**：新增 `OrbitCardEdge`/`OrbitCardSegment`（填充 + 1dp 描边 + 段间 divider，
+  四角圆弧与 Flutter painter 同笔法）；`TaskRow` 重写为左列标题 16/500 单行 + Wrap
+  （标签色点 ≤3/项目色名/重复/提醒/时长/进度/关联图标），右列截止短标签（今天/明天/昨天/
+  M月d日 + HH:mm，主题蓝/逾期红/完成灰）+ 我的一天/收藏 32dp 开关；今天页拼成
+  「逾期头行（警示+计数+顺延）→ 逾期行 → 今天分隔行 → 今天行」一张卡，任务列表按组切段。
+- **侧栏对齐**：快捷视图九行拼卡（彩色线性图标 22 + 16/500 标题 + 灰底计数徽标 + 22 右箭头）、
+  功能行同款（保留未分组/收件箱分诊入口）；OS4 页头左云图标、右深色设置图标；新增
+  link/triangle-alert/cloud/calendar-range/calendar-x 五枚 lucide 图标；快捷视图「近7天」。
+- **验证**：`:composeApp:desktopTest` **216/216 ×2**（新增 `OrbitTaskRowTest` 2 例，
+  `OrbitGlassTest` 扩到 4 例）；Debug **25,821,666 B** / Release **3,946,498 B**；
+  `desktopApp:createDistributable` 成功；五门禁 0（parity 新增 11 条断言）；模拟器
+  `android-round15-today.png`/sidebar 截图目检（修复了一处卡片末段描边弧线画成斜边与
+  段数少算 1 的缺陷）。
+- **同机 A/B（模拟器，软件 GPU）**：CMP Release PSS **31.5–40.8MB**、APK **3.95MB**，Flutter
+  参考包 **90.1–97.3MB**、**38.1MB**；冷启动 CMP 成功轮次 2.05–3.17s（6 次中 2 次
+  `am start -W` 超时约 10.4s），Flutter 2.31–4.59s 全部成功——内存/体积明显占优，
+  启动稳定性列为下一轮性能专项。
+
 ### CMP 第十四轮：SaltUI 原生玻璃壳层、底栏/FAB 几何与页头对齐（2026-12-15）
 
 - **原生玻璃壳层**：新增 `OrbitGlass.kt`，以 SaltUI 3.1.0 的 `rememberGlassSource` /
@@ -105,6 +133,41 @@
 - **未闭环（不宣称完成）**：GPUI 真实签名跨版本升级（无私钥/无 GPUI Release）、
   macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
   19.2MB→≤18MB 的进一步压缩。
+
+### Rune R25：单任务写局部 patch（2026-12-16）
+
+- **单任务写路径**：新增 `State::spawn_task_patch(task_id, fut)`——写成功后只重载该任务
+  详情包（`Msg::TaskPatched`），复用 `Snapshot::patch_from_detail` 原地更新快照任务行、
+  标签/提醒/附件/子任务/关联投影并用 `recompute_counts` 重算计数；与 `spawn_write`
+  共用 `write_gen` 写序号，并发写非最后一次返回 `ReloadNeeded` 由合并 reload 收敛；
+  详情打开时走既有 `Msg::DetailPatched`。
+- **调用点收敛**：收藏 / 我的一天 / 截止 / 开始 / 优先级 / 更换项目 / 详情「排程」
+  `update_task` / 提醒 / 评论 / 单任务标签 / 详情文本保存 / 非重复任务完成与重开 /
+  分诊设置项目·顺延·清日期·优先级循环·撤销回溯 全部改走局部 patch；重复任务完成仍
+  `complete_with_next` + 整量快照（会派生下一期新任务行），删除 / 新建 / 批量 / 项目 /
+  恢复 / 应用排程等结构性写保持原路径（docs/19 §36.3）。
+- **验证**：`cargo check --all-targets` 0、clippy 0（仅 vendored `wgpu-hal` 既有提示）、
+  fmt 0、`cargo test --lib` **151 passed ×2**、五门禁 0。
+
+### Rune R24：详情写局部 patch（2026-12-16）
+
+- **局部投影**：新增 `Snapshot::patch_from_detail(&DetailData)`——用写后重载的详情包
+  原地更新快照任务行（19 列同名字段）、标签投影（label id 升序 + primary）、提醒投影
+  （`(remind_at, id)` 升序 + `reminder_task_ids`）、附件旗标、未完成子任务旗标、出边
+  关联旗标，并用 `recompute_counts` 重算计数；详情缺失/任务不在快照时返回 false。
+- **写路径分流**：`spawn_detail_write` 写成功后只 `load_detail` → `Msg::DetailPatched`
+  → `apply_detail_patch`（推进 `snapshot_gen` + `rebuild_rows`；失败回落 `reload`）；
+  新建标签、子任务转独立任务、状态切完成（可能派生重复下一期）三类写保留整量快照
+  `spawn_detail_write_full`。评论/标签/子任务/提醒/附件/关系/开始时长/状态/重复等
+  详情写不再整量重查 16 条查询并重读全部任务。
+- **测试**：`detail_patch_matches_full_snapshot_reload` 逐步覆盖 15 类详情写，每步与全新
+  `load_snapshot` 逐字段（计数 10 项 + 任务行 + 全部投影）等价；
+  `detail_patch_updates_snapshot_without_full_reload` 覆盖状态层接入（代次推进、行表
+  重建后 TaskRef 投影生效、缺失任务返回 false 不动快照）；`cargo test --lib`
+  **151 passed ×2**；clippy 0、fmt 0、五门禁 0。
+- **登记未做**：`spawn_write` 写族（完成/收藏/我的一天/删除/新建/批量/项目）与
+  `save_detail` 文本保存仍整量快照；>100k keyset 分页、条件块折叠动效与 rune-kit
+  vendor patch 四项（docs/19 §35.3）。
 
 ### Rune R23：首屏快照描述对齐与侧栏项目树跨快照复用（2026-12-16）
 

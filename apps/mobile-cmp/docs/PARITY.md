@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十四轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-16（第十五轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -153,7 +153,23 @@
 | 模拟器实测 | ✅ | Pixel_9_Pro_XL（Android 15/API 35）：今天页、统计滚动页截图；底栏 54+12+手势区、FAB 位于栏上方，统计卡片滚入栏后被模糊采样 |
 | 构建与门禁 | ✅ | `desktopTest **213/213 ×2**`；Debug **26,398,644 B** / Release **3,946,498 B**；`:desktopApp:createDistributable` 成功（app 目录 139MB）；parity（新增 14 条 Glass/OS4 断言）/ style（0 裸 hex / 7 白 / 1 黑）/ version / release-log / version-monotonic 全 0 |
 
-## 二、差距与平台边界（第十四轮复核 2026-12-15）
+## 一之六、第十五轮：Flutter 现网 UI 1:1 对齐（一）（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 参考包同机实拍 | ✅ | 同一模拟器构建并运行 Flutter x86_64 release（38.1MB），截取今天/侧栏/四象限/快速添加等参考图（`docs/screenshots/flutter-round15-*.png`，本机留存）；按源码逐值整改 |
+| 勾选框 | ✅ | `OrbitCheckbox` 改为自绘方角（对齐 Flutter 2026-11-09 版）：22dp 视觉、4dp 圆角、2dp 描边、优先级着描边色、完成弱化灰底白勾、48dp 热区、120ms 底色/勾形缩放；详情标题 28dp |
+| 按钮 | ✅ | 主/次/文字按钮统一 Miuix `Button`：48 最小高 / 14 圆角 / 水平 16 垂直 12 内边距 / 17sp；次级去描边（对齐 Flutter `OrbitButton` + `MiuixButton`） |
+| 页头几何/质感 | ✅ | 非 OS4 页头左右 16、返回钮 48、标题起点 16/64；叠加主题色 8%/10% 渐变层（静止态对齐 Flutter 层 B）；OS4 页头保持居中 |
+| 底栏选中胶囊 | ✅ | 自绘底栏内容左右 8、槽宽 (W-16)/N、选中胶囊向两侧探 5 / 上下 3、亮 6% 黑 / 暗 12% 白、220ms 快速缓动、按压 0.6 透明；`OrbitGlassTest` 几何断言同步更新 |
+| 卡片原语 + 任务行 | ✅ | 新增 `OrbitCardEdge` / `OrbitCardSegment`（FIRST/MIDDLE/LAST/SINGLE 填充 + 1dp 描边 + 段间 divider，四角弧线对齐 Flutter painter）；`TaskRow` 重写：左列标题 16/500 单行 + Wrap（标签色点 ≤3、项目色名、重复/提醒/时长/进度/关联图标），右列截止短标签（今天/明天/昨天/M月d日 + HH:mm，蓝/红/灰）+ 我的一天/收藏 32dp 开关；行高 ≥48、16×8 内边距 |
+| 列表接入 | ✅ | 今天页：逾期头行（警示图标 + 逾期计数 + 顺延）→ 逾期行 →「今天」分隔行 → 今天行拼一张卡（12 外边距）；已完成卡独立；任务列表按组切段；多选态仍卡片化并保留底部操作条净空 |
+| 侧栏 | ✅ | 快捷视图 9 行拼卡：彩色线性图标 22（无淡色底块）+ 16/500 标题 + 灰底计数徽标 + 22 右箭头，语义色/图标对齐 Flutter `QuickViewMeta`；功能卡 6 行同款（保留 CMP 的未分组/收件箱分诊入口）；OS4 页头左云图标、右深色设置图标；快捷视图文案「近7天」 |
+| 图标集 | ✅ | 新增 link / triangle-alert / cloud / calendar-range / calendar-x 五枚 lucide 图标（`fetch-icons.mjs` + `gen-icons.mjs` 可复现，共 50 枚） |
+| 回归与产物 | ✅ | `OrbitTaskRowTest` 2 例 + `OrbitGlassTest` 4 例 + `OrbitUiSmokeTest` 全绿；`desktopTest 216/216 ×2`；Debug/Release/desktop 产物可构建；五门禁 0；parity-check 新增 11 条第十五轮断言 |
+| 同机 A/B（模拟器） | 🟡 | 同一 Pixel_9_Pro_XL（软件 GPU）实测 CMP Release vs Flutter x86_64 release：PSS **31.5–40.8MB vs 90.1–97.3MB**、APK **3.95MB vs 38.1MB**（明显占优）；冷启动 CMP 成功轮次 2.05–3.17s，但 **6 次中 2 次 `am start -W` 超时（约 10.4s）**，Flutter 2.31–4.59s 全部成功（CMP 启动稳定性待查，见下轮） |
+
+## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
@@ -184,6 +200,7 @@
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
 | SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮已对齐原语（勾选/按钮/页头/底栏指示器）、任务卡片行、今天页分段卡、清单快捷/功能行；**矩阵/看板/表格/日历/搜索/设置/空态/快速添加面板、侧栏项目卡（folder 图标 + 计数徽标 + 拖拽把手）与未分组独立卡仍待逐屏复核** |
 | ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
@@ -218,7 +235,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 213/213（连跑两遍）
+./gradlew :composeApp:desktopTest        # 216/216（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -238,12 +255,16 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 213/213，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 216/216，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十四轮用 SaltUI 3.1.0 原生玻璃落地底栏/FAB 实时采样（底栏几何按 Flutter
+> 结论：第十五轮在模拟器上运行 Flutter 参考包并逐屏对照，把 CMP 的勾选框、按钮、
+> 页头几何、底栏选中胶囊、任务卡片行/今天页分段卡与侧栏快捷行对齐到 Flutter 现网
+> 形态；矩阵/设置等剩余页面、侧栏项目卡与页头实时玻璃采样如实登记待续。
+>
+> 第十四轮用 SaltUI 3.1.0 原生玻璃落地底栏/FAB 实时采样（底栏几何按 Flutter
 > 逐值对齐、内容铺底 + 全页净空），并补齐清单根页 OS4 居中页头与今天页头视图菜单；
 > 页头实时玻璃采样与 iOS/平台边界仍显式登记，余下为平台边界与商店账号动作。
 >

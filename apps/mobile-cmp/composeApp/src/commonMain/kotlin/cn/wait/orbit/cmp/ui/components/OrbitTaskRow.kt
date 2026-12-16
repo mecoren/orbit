@@ -1,0 +1,339 @@
+package cn.wait.orbit.cmp.ui.components
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
+import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
+import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.formatReminderClock
+import cn.wait.orbit.cmp.core.time.number
+import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
+import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.model.Task
+import kotlinx.datetime.LocalDate
+import top.yukonga.miuix.kmp.basic.Text
+import kotlin.time.Clock
+
+/**
+ * 任务行（1:1 对齐 Flutter `TodoTaskTile` 2026-12 版）：
+ *
+ * - 卡片行：`edge` 非 NONE 时由 [OrbitCardSegment] 画 surface 卡面/描边/段间
+ *   divider（外层列表负责按组切段）；NONE 时是卡外扁平行，仅画下沿 1px 分隔线；
+ * - 左侧 22dp 方角勾选框（描边承载优先级）→ 12dp → 标题 16sp/500（单行省略，
+ *   完成态划线置灰）+ 次行 Wrap（标签色点 ≤3 + 项目色名 + 被动元信息图标）；
+ * - 右列：截止短标签（今天/明天/昨天/M月d日 + HH:mm，未来主题蓝、逾期红、完成灰）
+ *   + 我的一天 / 收藏两枚 32dp 可写开关（未激活弱化灰、激活语义色）；
+ * - 最小行高 48、水平 16 / 垂直 8 内边距。
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun TaskRow(
+    task: Task,
+    repo: OrbitRepository,
+    onToggle: () -> Unit,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    showProject: Boolean = true,
+    showDetail: Boolean = true,
+    showTags: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    edge: OrbitCardEdge = OrbitCardEdge.NONE,
+    onToggleFavorite: (() -> Unit)? = null,
+    onToggleMyDay: (() -> Unit)? = null,
+) {
+    val colors = OrbitTheme.colors
+    val today = todayLocal()
+    val todayDay = today.epochDay()
+    val done = task.done
+    val muted = colors.deactivatedText
+    val overdue = !done && task.dueDate != null && task.dueDate < todayDay
+    val project = repo.project(task.projectId)
+    val labels = if (showDetail && showTags) repo.labelsOf(task) else emptyList()
+    val dueText = dueShortText(task, today)
+    val hasSubtitle = showDetail && (
+        (showTags && labels.isNotEmpty()) ||
+            (showProject && project != null && task.projectId != null)
+        )
+    val openSubtasks = task.subtasks.count { !it.done }
+    val now = Clock.System.now().toEpochMilliseconds()
+    val reminder = task.reminders.minWithOrNull(
+        compareBy<cn.wait.orbit.cmp.data.model.Reminder> { if (it.notified) 1 else 0 }
+            .thenBy { it.remindAt },
+    )
+    val reminderFired = reminder != null && !reminder.notified && reminder.remindAt <= now
+    val metaColor = if (done) muted else colors.secondaryText
+    val relationCount = repo.relationCount(task.id)
+    val showMeta = showDetail && (
+        task.repeatMode > 0 || reminder != null ||
+            (task.durationMinutes ?: 0) > 0 || task.percentDone in 1..99 || relationCount > 0
+        )
+    val togglesAvailable = !selectionMode && (onToggleFavorite != null || onToggleMyDay != null)
+    val baseModifier = modifier
+        .fillMaxWidth()
+        .then(
+            if (edge == OrbitCardEdge.NONE) {
+                // 卡外扁平行（搜索/分诊/日历等复用）：仅画下沿 1px 分隔线。
+                Modifier.drawBehind {
+                    val y = size.height - 0.5f
+                    drawLine(colors.divider, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                }
+            } else {
+                Modifier
+            },
+        )
+
+    OrbitCardSegment(edge = edge, modifier = baseModifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .combinedClickable(
+                    onClick = if (selectionMode) onToggle else onOpen,
+                    onLongClick = onLongPress,
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OrbitCheckbox(
+                checked = if (selectionMode) selected else task.done,
+                onClick = onToggle,
+                priority = task.priority,
+                enabled = true,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = task.title,
+                    color = if (done) muted else colors.titleText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    textDecoration = if (done) TextDecoration.LineThrough else null,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hasSubtitle || showMeta) {
+                    FlowRow(
+                        modifier = Modifier.padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        labels.take(3).forEach { label ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .drawBehind {
+                                            drawCircle(
+                                                color = if (done) muted else hexColor(label.hexColor),
+                                            )
+                                        },
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    label.title,
+                                    color = metaColor,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (labels.size > 3) {
+                            Text("+${labels.size - 3}", color = metaColor, fontSize = 12.sp)
+                        }
+                        if (showProject && project != null && task.projectId != null) {
+                            Text(
+                                project.title,
+                                color = if (done) muted else hexColor(project.hexColor),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        if (showDetail) {
+                            if (task.repeatMode > 0) {
+                                OrbitIcon(
+                                    OrbitIconName.repeat,
+                                    if (done) muted else colors.iconText,
+                                    size = 12.dp,
+                                )
+                            }
+                            if (reminder != null) {
+                                val reminderColor = when {
+                                    done -> muted
+                                    reminderFired -> colors.destructive
+                                    else -> colors.secondaryText
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OrbitIcon(OrbitIconName.bell, reminderColor, size = 12.dp)
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        formatReminderClock(reminder.remindAt),
+                                        color = reminderColor,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                            val durationText = formatDurationMinutes(task.durationMinutes)
+                            if (durationText != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OrbitIcon(OrbitIconName.clock, metaColor, size = 12.dp)
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(durationText, color = metaColor, fontSize = 12.sp)
+                                }
+                            }
+                            if (task.percentDone in 1..99) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OrbitIcon(OrbitIconName.squareCheck, metaColor, size = 12.dp)
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("${task.percentDone}%", color = metaColor, fontSize = 12.sp)
+                                }
+                            }
+                            if (relationCount > 0) {
+                                OrbitIcon(OrbitIconName.link, metaColor, size = 12.dp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (dueText != null || togglesAvailable) {
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    if (dueText != null) {
+                        Text(
+                            text = dueText,
+                            color = when {
+                                done -> muted
+                                overdue -> colors.destructive
+                                else -> colors.accent
+                            },
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    if (togglesAvailable) {
+                        Row(
+                            modifier = Modifier.padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (onToggleMyDay != null) {
+                                val active = task.myDayDate == todayDay
+                                RowStateToggle(
+                                    icon = OrbitIconName.sun,
+                                    active = active,
+                                    activeColor = if (done) muted else OrbitMyDayAmber,
+                                    inactiveColor = muted,
+                                    description = if (active) "移出我的一天" else "加入我的一天",
+                                    onClick = onToggleMyDay,
+                                )
+                            }
+                            if (onToggleFavorite != null) {
+                                if (onToggleMyDay != null) Spacer(Modifier.width(4.dp))
+                                val active = task.favorite
+                                RowStateToggle(
+                                    icon = OrbitIconName.star,
+                                    active = active,
+                                    activeColor = if (done) muted else OrbitStarYellow,
+                                    inactiveColor = muted,
+                                    description = if (active) "取消收藏" else "收藏",
+                                    onClick = onToggleFavorite,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            trailing?.invoke()
+        }
+    }
+}
+
+@Composable
+private fun RowStateToggle(
+    icon: OrbitIconName,
+    active: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        OrbitIcon(icon, if (active) activeColor else inactiveColor, size = 12.dp)
+    }
+}
+
+/** 截止短标签（对齐 Flutter `formatDueShort`）：今天/明天/昨天/同年 M月D日，带时刻补 HH:mm。 */
+private fun dueShortText(task: Task, today: LocalDate): String? {
+    val day = task.dueDate ?: return null
+    val date = dateFromEpochDay(day)
+    val diff = day - today.epochDay()
+    val base = when (diff) {
+        0 -> "今天"
+        1 -> "明天"
+        -1 -> "昨天"
+        else -> if (date.year == today.year) {
+            "${date.month.number}月${date.day}日"
+        } else {
+            "${date.year}年${date.month.number}月${date.day}日"
+        }
+    }
+    return if (task.dueTime != null) "$base ${formatClock(task.dueTime)}" else base
+}
+
+private fun formatClock(minutes: Int): String =
+    "${(minutes / 60).toString().padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}"
+
+private fun formatDurationMinutes(minutes: Int?): String? {
+    if (minutes == null || minutes <= 0) return null
+    if (minutes < 60) return "${minutes}m"
+    val h = minutes / 60
+    val rest = minutes % 60
+    return if (rest == 0) "${h}h" else "${h}h${rest}m"
+}

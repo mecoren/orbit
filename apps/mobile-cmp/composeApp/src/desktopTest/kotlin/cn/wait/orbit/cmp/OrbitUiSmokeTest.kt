@@ -70,7 +70,8 @@ class OrbitUiSmokeTest {
 
         // 今天：页头 + 逾期/今天分段 + 种子任务
         onAllNodesWithText("今天")[0].assertExists()
-        onAllNodesWithText("逾期")[0].assertExists()
+        // 逾期卡头行文案为「逾期 · N」（对齐 Flutter `_overdueHeadRow`）。
+        onNodeWithText("逾期", substring = true).assertExists()
         onAllNodesWithText("写移动端对齐方案")[0].assertExists()
         onNodeWithText("每日容量").assertExists()
         capture("01-today")

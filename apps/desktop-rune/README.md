@@ -48,6 +48,30 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
+## 功能面（R25，2026-12-16）
+
+- **单任务写局部 patch**：新增 `spawn_task_patch(task_id, fut)`——写成功后只重载该任务
+  详情包，走 `Msg::TaskPatched` 局部更新快照任务行与投影（复用 R24
+  `Snapshot::patch_from_detail` 与 `recompute_counts`），不再整量 `load_snapshot`。
+  覆盖收藏 / 我的一天 / 截止 / 开始 / 优先级 / 更换项目 / 详情文本保存 / 非重复任务
+  完成与重开 / 提醒 / 评论 / 单任务标签 / 分诊字段与撤销；详情打开时走
+  `Msg::DetailPatched`。重复任务完成仍整量快照（会派生下一期新任务行），删除 / 新建 /
+  批量 / 项目 / 恢复等结构性写保持原路径。
+- **验证**：`cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib`
+  **151 passed ×2**（沿用 R24 等价性/状态层用例）、五门禁 0。
+
+## 功能面（R24，2026-12-16）
+
+- **详情写局部 patch**：新增 `Snapshot::patch_from_detail`，详情写成功后只重载详情包，
+  原地更新快照任务行（19 列）与标签/提醒/附件/未完成子任务/出边关联投影并用
+  `recompute_counts` 重算计数；`spawn_detail_write` 走 `Msg::DetailPatched` 局部收敛
+  （失败回落整量 reload）。新建标签、子任务转独立任务、状态切完成三类写保留整量快照
+  路径。评论/标签/子任务/提醒/附件/关系/开始时长/状态/重复等详情写不再整量重查快照。
+- **验证**：`detail_patch_matches_full_snapshot_reload` 逐步覆盖 15 类详情写与全新
+  `load_snapshot` 逐字段等价；`detail_patch_updates_snapshot_without_full_reload`
+  覆盖状态层代次推进与投影失效；`cargo test --lib` **151 passed ×2**，clippy 0、
+  fmt 0、五门禁 0。
+
 ## 功能面（R23，2026-12-16）
 
 - **首屏快照描述对齐**：`load_snapshot_with_limit` 改走

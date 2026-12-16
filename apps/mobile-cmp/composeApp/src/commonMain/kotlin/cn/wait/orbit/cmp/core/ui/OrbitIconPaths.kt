@@ -9,6 +9,8 @@ enum class OrbitIconName {
     bell,
     calendarCheck,
     calendarDays,
+    calendarRange,
+    calendarX,
     calendar,
     checkCircle2,
     check,
@@ -18,6 +20,7 @@ enum class OrbitIconName {
     circleDot,
     circle,
     clock,
+    cloud,
     ellipsis,
     fileText,
     filter,
@@ -30,6 +33,7 @@ enum class OrbitIconName {
     layers2,
     layers,
     layoutGrid,
+    link,
     listTodo,
     list,
     messageCircle,
@@ -46,6 +50,7 @@ enum class OrbitIconName {
     sun,
     tag,
     trash2,
+    triangleAlert,
     trophy,
     x,
 }
@@ -91,6 +96,24 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M12 17h.01",
         "M16 17h.01",
     ),
+    OrbitIconName.calendarRange to listOf(
+        "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z",
+        "M16 2v3",
+        "M3 9h18",
+        "M8 2v3",
+        "M17 13h-6",
+        "M13 17H7",
+        "M7 13h.01",
+        "M17 17h.01",
+    ),
+    OrbitIconName.calendarX to listOf(
+        "M8 2v3",
+        "M16 2v3",
+        "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z",
+        "M3 9h18",
+        "m14 13-4 4",
+        "m10 13 4 4",
+    ),
     OrbitIconName.calendar to listOf(
         "M8 2v3",
         "M16 2v3",
@@ -123,6 +146,9 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
     OrbitIconName.clock to listOf(
         "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
         "M12 6v6l4 2",
+    ),
+    OrbitIconName.cloud to listOf(
+        "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9",
     ),
     OrbitIconName.ellipsis to listOf(
         "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
@@ -174,6 +200,11 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z",
         "M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z",
     ),
+    OrbitIconName.link to listOf(
+        "m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13",
+        "m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11",
+        "m9 15 6-6",
+    ),
     OrbitIconName.listTodo to listOf(
         "M13 5h8",
         "M13 12h8",
@@ -218,8 +249,8 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0",
     ),
     OrbitIconName.send to listOf(
-        "m22 2-7 20-4-9-9-4Z",
-        "M22 2 11 13",
+        "M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z",
+        "M20.7 3.3 9.34 14.66",
     ),
     OrbitIconName.settings to listOf(
         "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
@@ -253,6 +284,11 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
         "M3 6h18",
         "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+    ),
+    OrbitIconName.triangleAlert to listOf(
+        "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+        "M12 9v4",
+        "M12 17h.01",
     ),
     OrbitIconName.trophy to listOf(
         "M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2",

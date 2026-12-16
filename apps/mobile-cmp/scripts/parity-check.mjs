@@ -59,7 +59,7 @@ for (const [name, path] of Object.entries(infrastructure)) {
 const models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
 const modules = ['视图', '清单', '日历', '四象限', '统计', '搜索', '回收站', '设置'];
 for (const m of modules) check(`导航模块：${m}`, models.includes(`"${m}"`));
-const quickViews = ['我的一天', '今天', '计划内', '近 7 天', '全部任务', '未完成', '已完成', '收藏', '无日期'];
+const quickViews = ['我的一天', '今天', '计划内', '近7天', '全部任务', '未完成', '已完成', '收藏', '无日期'];
 for (const q of quickViews) check(`快捷视图：${q}`, models.includes(`"${q}"`));
 
 // 3. Flutter 侧模块池仍存在这些中文模块名（防止参照漂移）
@@ -179,6 +179,23 @@ check('OS4 居中页头', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/c
 check('今天页头视图菜单标题', todayScreen.includes('openViewOptions') && todayScreen.includes('OrbitIconName.chevronDown'));
 check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('saltGlassSamplesContentBehindBar'));
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
+
+// 第十五轮：Flutter 现网 UI 1:1 对齐（原语几何 + 卡片任务行 + 侧栏列表 + 底栏选中胶囊）
+const orbitComponentsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+check('勾选框方角自绘（对齐 Flutter OrbitCheckbox）', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('RoundedCornerShape(4.dp)') && !orbitComponentsSource.includes('top.yukonga.miuix.kmp.basic.Checkbox'));
+check('按钮几何 48/14/17sp（对齐 Flutter OrbitButton）', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
+check('页头 16 留白 + 主题色渐变', orbitComponentsSource.includes('.padding(horizontal = 16.dp)') && orbitComponentsSource.includes('headerTint'));
+check('底栏选中胶囊（对齐 MiuixGlassNavigationBar）', orbitDimensSource.includes('val navIndicator: Color') && homeShellSource.includes('orbitBottomNavIndicator') && homeShellSource.includes('colors.navIndicator'));
+const cardSegmentSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');
+check('卡片分段原语', cardSegmentSource.includes('enum class OrbitCardEdge') && cardSegmentSource.includes('fun OrbitCardSegment') && cardSegmentSource.includes('OrbitCardEdge.SINGLE'));
+const taskRowSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt');
+check('任务行卡片化 + 右列开关/日期', taskRowSource.includes('OrbitCardSegment(') && taskRowSource.includes('dueShortText') && taskRowSource.includes('onToggleFavorite') && taskRowSource.includes('onToggleMyDay') && taskRowSource.includes('FlowRow'));
+check('今天页逾期卡头/今天分隔/分段', todayScreen.includes('TodayOverdueHead') && todayScreen.includes('TodayRestDivider') && todayScreen.includes('OrbitCardEdge.of'));
+check('列表页卡片分段', taskListScreen.includes('OrbitCardEdge.of(index, group.tasks.size)') && taskListScreen.includes('start = 12.dp'));
+const sidebarSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
+check('侧栏快捷行/功能行对齐 Flutter', sidebarSource.includes('SidebarCountBadge') && sidebarSource.includes('SidebarFeatureRow') && sidebarSource.includes('OrbitCardEdge.of(index, quickViews.size)'));
+check('快捷视图标签/图标对齐', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('NEXT_7_DAYS("近7天", OrbitIconName.calendarRange)'));
+check('任务行回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitTaskRowTest.kt')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));

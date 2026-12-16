@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,11 +24,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.number
@@ -39,6 +43,8 @@ import cn.wait.orbit.cmp.data.model.SortKey
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
+import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
+import cn.wait.orbit.cmp.ui.components.OrbitCardSegment
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
@@ -160,74 +166,91 @@ fun TodayScreen(state: OrbitAppState) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
+                // 卡片列表左右 12 留白（对齐 Flutter cardListPadding）。
+                start = 12.dp,
+                end = 12.dp,
+                top = 4.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (overdue.isNotEmpty()) {
-                item(key = "overdue-label") {
-                    Row(modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-                        Text("逾期", color = OrbitTheme.colors.destructive, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "全部顺延",
-                            color = OrbitTheme.colors.accent,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(OrbitTheme.colors.accent.copy(alpha = 0.10f))
-                                .clickable {
-                                    state.undoable("已顺延 ${overdue.size} 项") {
-                                        state.repo.postponeOverdue(overdue.map { it.id })
-                                    }
+            // 对齐 Flutter 标准列表（今天页）：逾期头行 + 逾期行 + 「今天」分隔行 +
+            // 今天行拼成同一张分段卡；卡片与外层保持 12 留白，段间 1px divider。
+            // 卡内段数 = 逾期头行（有逾期时）+ 逾期行 +「今天」分隔行（两段都有时）+ 今天行。
+            val cardRows = (if (overdue.isNotEmpty()) 1 else 0) + overdue.size +
+                (if (overdue.isNotEmpty() && todayTasks.isNotEmpty()) 1 else 0) + todayTasks.size
+            if (cardRows > 0) {
+                var cursor = 0
+                if (overdue.isNotEmpty()) {
+                    item(key = "overdue-head") {
+                        TodayOverdueHead(
+                            edge = OrbitCardEdge.of(0, cardRows),
+                            count = overdue.size,
+                            onPostpone = {
+                                state.undoable("已顺延 ${overdue.size} 项") {
+                                    state.repo.postponeOverdue(overdue.map { it.id })
                                 }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            },
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("${overdue.size}", color = OrbitTheme.colors.destructive, fontSize = 12.sp)
+                    }
+                    val startIndex = 1
+                    itemsIndexed(overdue, key = { _, task -> "o-${task.id}" }) { i, task ->
+                        SwipeableTaskRow(
+                            state = state,
+                            task = task,
+                            edge = OrbitCardEdge.of(startIndex + i, cardRows),
+                            showDetail = state.repo.settings.showDetail,
+                            showTags = state.repo.settings.showTags,
+                            showProject = state.repo.settings.showProject,
+                            onOpen = { state.openTask(task.id) },
+                            onLongPress = { showTaskActions(state, overlay, task.id) },
+                        )
+                    }
+                    cursor = startIndex + overdue.size
+                    if (todayTasks.isNotEmpty()) {
+                        val dividerIndex = cursor
+                        item(key = "today-divider") {
+                            TodayRestDivider(edge = OrbitCardEdge.of(dividerIndex, cardRows), label = "今天")
+                        }
+                        cursor = dividerIndex + 1
                     }
                 }
-                items(overdue, key = { "o-${it.id}" }) { task ->
-                    SwipeableTaskRow(
-                        state = state,
-                        task = task,
-                        onOpen = { state.openTask(task.id) },
-                        onLongPress = { showTaskActions(state, overlay, task.id) },
-                    )
-                }
-            }
-            if (todayTasks.isNotEmpty()) {
-                item(key = "today-label") {
-                    Row(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) {
-                        Text("今天", color = OrbitTheme.colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
-                        Text("${todayTasks.size}", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
+                if (todayTasks.isNotEmpty()) {
+                    val startIndex = cursor
+                    itemsIndexed(todayTasks, key = { _, task -> "t-${task.id}" }) { i, task ->
+                        SwipeableTaskRow(
+                            state = state,
+                            task = task,
+                            edge = OrbitCardEdge.of(startIndex + i, cardRows),
+                            showDetail = state.repo.settings.showDetail,
+                            showTags = state.repo.settings.showTags,
+                            showProject = state.repo.settings.showProject,
+                            onOpen = { state.openTask(task.id) },
+                            onLongPress = { showTaskActions(state, overlay, task.id) },
+                        )
                     }
                 }
-                items(todayTasks, key = { "t-${it.id}" }) { task ->
-                    SwipeableTaskRow(
-                        state = state,
-                        task = task,
-                        onOpen = { state.openTask(task.id) },
-                        onLongPress = { showTaskActions(state, overlay, task.id) },
-                    )
-                }
+                item(key = "today-gap") { Spacer(Modifier.height(12.dp)) }
             }
             if (doneToday.isNotEmpty() && !state.repo.settings.hideCompleted) {
                 item(key = "done-label") {
-                    OrbitSectionLabel("已完成 ${doneToday.size}", modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                    OrbitSectionLabel(
+                        "已完成 ${doneToday.size}",
+                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
+                    )
                 }
-                items(doneToday, key = { "d-${it.id}" }) { task ->
+                itemsIndexed(doneToday, key = { _, task -> "d-${task.id}" }) { i, task ->
                     SwipeableTaskRow(
                         state = state,
                         task = task,
+                        edge = OrbitCardEdge.of(i, doneToday.size),
+                        showDetail = state.repo.settings.showDetail,
+                        showTags = state.repo.settings.showTags,
+                        showProject = state.repo.settings.showProject,
                         onOpen = { state.openTask(task.id) },
                         onLongPress = { showTaskActions(state, overlay, task.id) },
                     )
                 }
+                item(key = "done-gap") { Spacer(Modifier.height(12.dp)) }
             }
             if (overdue.isEmpty() && todayTasks.isEmpty()) {
                 item(key = "empty") {
@@ -238,6 +261,56 @@ fun TodayScreen(state: OrbitAppState) {
                     )
                 }
             }
+        }
+    }
+}
+
+/** 逾期卡头行（卡内首段，对齐 Flutter `_overdueHeadRow`）：警示图标 + 逾期计数 + 顺延。 */
+@Composable
+private fun TodayOverdueHead(
+    edge: OrbitCardEdge,
+    count: Int,
+    onPostpone: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    OrbitCardSegment(edge = edge) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OrbitIcon(OrbitIconName.triangleAlert, OrbitOverdueRed, size = 18.dp)
+            Spacer(Modifier.width(4.dp))
+            Text("逾期 · $count", color = OrbitOverdueRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text(
+                "顺延",
+                color = colors.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onPostpone)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** 卡内「今天」分隔行（卡内中段，对齐 Flutter `_restDividerRow`）。 */
+@Composable
+private fun TodayRestDivider(edge: OrbitCardEdge, label: String) {
+    OrbitCardSegment(edge = edge) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 32.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
         }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,8 @@ import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
+import cn.wait.orbit.cmp.ui.components.OrbitCardSegment
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
@@ -112,7 +115,7 @@ fun SidebarScreen(state: OrbitAppState) {
             leading = {
                 val syncConfig = state.repo.settings.syncConfig
                 OrbitIconButton(
-                    OrbitIconName.repeat,
+                    OrbitIconName.cloud,
                     if (syncConfig.lastError != null) "云同步（最近同步失败）" else "云同步",
                     tint = if (syncConfig.lastError != null) OrbitTheme.colors.destructive else OrbitTheme.colors.secondaryText,
                     compact = true,
@@ -122,25 +125,27 @@ fun SidebarScreen(state: OrbitAppState) {
             actions = {
                 OrbitIconButton(OrbitIconName.settings, "设置", onClick = {
                     state.selectModule(NavModule.SETTINGS)
-                }, compact = true)
+                }, tint = OrbitTheme.colors.titleText, compact = true)
             },
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
+                // 卡片外缘左右 12（对齐 Flutter 侧栏卡片边距）。
+                start = 12.dp,
+                end = 12.dp,
                 top = 8.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "quick-views") {
-                OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
+                Column {
                     quickViews.forEachIndexed { index, view ->
                         QuickViewRow(
                             view = view,
                             count = counts[view] ?: 0,
+                            edge = OrbitCardEdge.of(index, quickViews.size),
                             onClick = {
                                 state.openTaskList(
                                     TaskListSpec(
@@ -151,60 +156,57 @@ fun SidebarScreen(state: OrbitAppState) {
                                 )
                             },
                         )
-                        if (index != quickViews.lastIndex) OrbitDivider(modifier = Modifier.padding(start = 52.dp))
                     }
                 }
             }
             item(key = "features") {
-                OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                    OrbitActionRow(
+                val featureCount = 6
+                Column {
+                    SidebarFeatureRow(
                         icon = OrbitIconName.inbox,
                         title = "未分组",
-                        subtitle = "$triageCount 项待归入项目",
+                        badge = triageCount,
+                        edge = OrbitCardEdge.of(0, featureCount),
                         onClick = {
                             state.openTaskList(
                                 TaskListSpec(title = "未分组", ungrouped = true),
                             )
                         },
-                        trailing = null,
                     )
-                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
-                    OrbitActionRow(
+                    SidebarFeatureRow(
                         icon = OrbitIconName.search,
                         title = "搜索",
+                        badge = 0,
+                        edge = OrbitCardEdge.of(1, featureCount),
                         onClick = { state.selectModule(NavModule.SEARCH) },
-                        trailing = null,
                     )
-                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
-                    OrbitActionRow(
+                    SidebarFeatureRow(
                         icon = OrbitIconName.filter,
                         title = "筛选器",
-                        subtitle = "${state.repo.savedFilters.size} 个已保存",
+                        badge = 0,
+                        edge = OrbitCardEdge.of(2, featureCount),
                         onClick = { state.navigate(Screen.SavedFilters) },
-                        trailing = null,
                     )
-                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
-                    OrbitActionRow(
+                    SidebarFeatureRow(
                         icon = OrbitIconName.listTodo,
                         title = "收件箱分诊",
-                        subtitle = "$triageCount 项待分诊",
+                        badge = 0,
+                        edge = OrbitCardEdge.of(3, featureCount),
                         onClick = { state.navigate(Screen.Triage) },
-                        trailing = null,
                     )
-                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
-                    OrbitActionRow(
+                    SidebarFeatureRow(
                         icon = OrbitIconName.calendarCheck,
-                        title = "项目回顾",
-                        subtitle = if (reviewCount == 0) null else "$reviewCount 个项目待回顾",
+                        title = "回顾",
+                        badge = reviewCount,
+                        edge = OrbitCardEdge.of(4, featureCount),
                         onClick = { state.navigate(Screen.ReviewCenter()) },
-                        trailing = null,
                     )
-                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
-                    OrbitActionRow(
-                        icon = OrbitIconName.archive,
+                    SidebarFeatureRow(
+                        icon = OrbitIconName.trash2,
                         title = "回收站",
+                        badge = state.repo.trashTasks.size,
+                        edge = OrbitCardEdge.of(5, featureCount),
                         onClick = { state.selectModule(NavModule.TRASH) },
-                        trailing = "${state.repo.trashTasks.size}",
                     )
                 }
             }
@@ -305,42 +307,99 @@ fun SidebarScreen(state: OrbitAppState) {
 }
 
 @Composable
-private fun QuickViewRow(view: QuickView, count: Int, onClick: () -> Unit) {
+private fun QuickViewRow(
+    view: QuickView,
+    count: Int,
+    edge: OrbitCardEdge,
+    onClick: () -> Unit,
+) {
     val colors = OrbitTheme.colors
+    // 语义色对齐 Flutter QuickViewMeta.colorHex。
     val tint = when (view) {
         QuickView.MY_DAY -> hexColor("#F59E0B")
-        QuickView.TODAY -> colors.accent
+        QuickView.TODAY -> hexColor("#EF4444")
         QuickView.UPCOMING -> hexColor("#3B82F6")
-        QuickView.NEXT_7_DAYS -> hexColor("#8B5CF6")
-        QuickView.ALL -> colors.secondaryText
-        QuickView.OPEN -> hexColor("#6B7280")
-        QuickView.DONE -> colors.success
-        QuickView.FAVORITE -> hexColor("#FACC15")
-        QuickView.NO_DATE -> hexColor("#9CA3AF")
+        QuickView.NEXT_7_DAYS -> hexColor("#F59E0B")
+        QuickView.ALL -> hexColor("#3B82F6")
+        QuickView.OPEN -> hexColor("#F59E0B")
+        QuickView.DONE -> hexColor("#22C55E")
+        QuickView.FAVORITE -> hexColor("#8B5CF6")
+        QuickView.NO_DATE -> hexColor("#6B7280")
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
+    // 对齐 Flutter 侧栏快捷行：彩色线性图标（22，无底色块）+ 16sp/500 标题 +
+    // 计数灰底徽标 + 22 右箭头；九行共拼一张分段卡。
+    OrbitCardSegment(edge = edge) {
+        Row(
             modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(tint.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            OrbitIcon(view.icon, tint, size = 16.dp)
+            OrbitIcon(view.icon, tint, size = 22.dp)
+            Spacer(Modifier.width(16.dp))
+            Text(
+                view.label,
+                color = colors.titleText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            SidebarCountBadge(count)
+            Spacer(Modifier.width(4.dp))
+            OrbitIcon(OrbitIconName.chevronRight, colors.secondaryText, size = 22.dp)
         }
-        Spacer(Modifier.width(12.dp))
-        Text(view.label, color = colors.bodyText, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        if (count > 0) {
-            Text(count.toString(), color = colors.secondaryText, fontSize = 12.sp)
+    }
+}
+
+/** 侧栏功能入口行（对齐 Flutter 侧栏功能卡）：22 次要色图标 + 16sp/500 标题 + 可选计数徽标 + 22 右箭头。 */
+@Composable
+private fun SidebarFeatureRow(
+    icon: OrbitIconName,
+    title: String,
+    badge: Int,
+    edge: OrbitCardEdge,
+    onClick: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    OrbitCardSegment(edge = edge) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OrbitIcon(icon, colors.secondaryText, size = 22.dp)
+            Spacer(Modifier.width(16.dp))
+            Text(
+                title,
+                color = colors.titleText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            SidebarCountBadge(badge)
+            Spacer(Modifier.width(4.dp))
+            OrbitIcon(OrbitIconName.chevronRight, colors.secondaryText, size = 22.dp)
         }
-        Spacer(Modifier.width(6.dp))
-        OrbitIcon(OrbitIconName.chevronRight, colors.deactivatedText, size = 14.dp)
+    }
+}
+
+/** 侧栏计数徽标（对齐 Flutter CountBadge）：仅 >0 显示，灰底圆角 10、12sp 次要色。 */
+@Composable
+private fun SidebarCountBadge(count: Int) {
+    if (count <= 0) return
+    val colors = OrbitTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceSecondary)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(count.toString(), color = colors.secondaryText, fontSize = 12.sp, maxLines = 1)
     }
 }
 
