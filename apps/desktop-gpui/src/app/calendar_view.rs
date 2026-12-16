@@ -355,6 +355,9 @@ impl OrbitApp {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.calendar_sub_mode = mode;
                         this.calendar_panel_scrolled_day.set(None);
+                        if mode == CalendarSubMode::Agenda {
+                            this.agenda_scrolled_month.set(None);
+                        }
                         if mode == CalendarSubMode::Timeline {
                             this.scroll_timeline_to_initial(cx);
                         }
@@ -457,6 +460,7 @@ impl OrbitApp {
         }));
         div()
             .flex()
+            .flex_shrink_0()
             .items_center()
             .gap(px(4.))
             .child(prev_btn)
@@ -849,11 +853,16 @@ impl OrbitApp {
             .child(
                 div()
                     .flex()
+                    .flex_1()
+                    .min_w_0()
                     .items_baseline()
                     .gap(px(8.))
                     .px(px(4.))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_size(crate::theme::font(24.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.ink)
@@ -861,12 +870,12 @@ impl OrbitApp {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(crate::theme::font(12.))
                             .text_color(p.muted)
                             .child(relative),
                     ),
             )
-            .child(div().flex_1())
             .child(actions);
 
         let weekend_color = if p.dark {
@@ -1100,50 +1109,6 @@ impl OrbitApp {
             }),
             cx,
         );
-
-        // 跨度档：日 / 三日 / 周 / 两周（对标 calendar-view 的 TIMELINE_SPANS）。
-        let mut span_bar = div().flex().items_center().gap(px(4.));
-        for (span, label) in [(1i64, "日"), (3, "三日"), (7, "周"), (14, "两周")] {
-            let active = self.calendar_span == span;
-            span_bar = span_bar.child(
-                div()
-                    .id(SharedString::from(format!("cal-span-{span}")))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(22.))
-                    .px(px(9.))
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(if active { p.accent } else { p.stroke })
-                    .bg(if active { p.accent } else { p.card() })
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(if active { p.on_accent } else { p.muted })
-                    .cursor_pointer()
-                    .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.calendar_span = span;
-                        this.timeline_preview = None;
-                        this.timeline_drag_origin = None;
-                        cx.notify();
-                    })),
-            );
-        }
-        let span_bar = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(34.))
-            .px(px(12.))
-            .border_b_1()
-            .border_color(p.stroke)
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.faint)
-                    .child("跨度"),
-            )
-            .child(span_bar);
 
         let now_minutes = Local
             .timestamp_millis_opt(self.now_ms())
@@ -1426,7 +1391,6 @@ impl OrbitApp {
                 }),
             )
             .child(header)
-            .child(span_bar)
             .child(day_header)
             .child(scroll);
 
@@ -2148,6 +2112,25 @@ impl OrbitApp {
         let agenda_cache = self.agenda_cache.borrow();
         let agenda_cache = agenda_cache.as_ref().expect("议程缓存已建立");
         let total = agenda_cache.total;
+        // 议程首挂/换月自动定位到「今天或最近未来日」（Tauri scrollToToday 同口径）。
+        if total > 0 && self.agenda_scrolled_month.get() != Some(month) {
+            let today = date_utils::start_of_day(self.now_ms());
+            let target = agenda_cache
+                .rows
+                .iter()
+                .position(|row| matches!(row, AgendaRow::Header { day, .. } if *day >= today))
+                .or_else(|| {
+                    agenda_cache
+                        .rows
+                        .iter()
+                        .rposition(|row| matches!(row, AgendaRow::Header { .. }))
+                });
+            if let Some(index) = target {
+                self.agenda_scroll
+                    .scroll_to_item(index, ScrollStrategy::Top);
+            }
+            self.agenda_scrolled_month.set(Some(month));
+        }
         let header = self.calendar_nav_header(
             &p,
             format!("{}年{}月", first.year(), first.month()),
@@ -2892,7 +2875,7 @@ impl OrbitApp {
                 |row| matches!(row, CalendarPanelRow::Day { day, .. } if *day == selected),
             ) {
                 self.calendar_panel_scroll
-                    .scroll_to_item(index, ScrollStrategy::Nearest);
+                    .scroll_to_item(index, ScrollStrategy::Top);
             }
             self.calendar_panel_scrolled_day.set(Some(selected));
         }

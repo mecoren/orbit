@@ -902,6 +902,8 @@ pub struct OrbitApp {
     calendar_wheel_task: Option<Task<()>>,
     /// 尾随步数的目标视图。
     calendar_wheel_target: CalendarWheelTarget,
+    /// 议程档自动定位已处理月份（Tauri `VirtualGroupedList scrollToToday` 一次性语义）。
+    agenda_scrolled_month: std::cell::Cell<Option<i64>>,
     /// 日历日期口径（按截止/按开始）；持久化到 settings.json。
     calendar_date_field: CalendarDateField,
     /// 时间轴跨度（1/3/7/14 天，对标 React TIMELINE_SPANS）。
@@ -1504,6 +1506,7 @@ impl OrbitApp {
             calendar_wheel: crate::ui::wheel::WheelPager::default(),
             calendar_wheel_task: None,
             calendar_wheel_target: CalendarWheelTarget::Month,
+            agenda_scrolled_month: std::cell::Cell::new(None),
             calendar_date_field: CalendarDateField::from_key(&settings.calendar_date_field),
             calendar_span: 7,
             timeline_scroll,
