@@ -2926,3 +2926,38 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥15
 | `cargo clippy --lib --offline -- -D warnings` | 0（11.20s） |
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **157 passed / 0 failed**（3.68s / 3.67s；新增等价性用例 1 条） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十八、R37 设置条件块折叠动效（2026-12-16）
+
+触发：§32.3 / §47.2 登记的「设置页条件块折叠动效」——Rune 设置页条件块此前为瞬时
+条件渲染。本轮按 Argus `section_rail::folding` 参数实现可复用折叠原语并接入设置页。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥161 ×2；
+`RUNE_PARITY_OK`；展开/折叠过程高度中间帧与静止卸载各有纯逻辑/无头断言；独立 commit。
+
+### 48.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 折叠原语 | `src/ui/fold.rs` | `fold_block(s, key, open, delay, child)`：300ms 展开 / 200ms 折叠（`ease_move` cubic-bezier(0.33,0,0.1,1)）、24ms 阶梯上限 120ms、内容 `opacity=((p-0.2)/0.8).clamp(0,1)`、纵向滑入 `(p-1)*8px`，与 Argus `folding` 逐项同参 |
+| 高度测量与动画 | `src/ui/fold.rs::FoldEntry`、`src/state.rs` | 过渡期内容绝对定位按固有高度布局，`on_layout_tx` 写回 `measured`；外容器 `.h(measured*progress).clip_y()`；`State::fold_animations`（bounded 键集，切分区清空）+ `tick_folds` 接入 `poll`，收敛后零续帧；首屏首次出现即展开态不播入场 |
+| 设置页接入 | `src/views/settings.rs` | 同步 KeyMismatch 恢复块、同步升级 v2 确认块、以本机为准重加密确认块、模板内联编辑器四处条件块接入（展开按 rank 阶梯 0/24/48ms） |
+| 测试 | `src/ui/fold.rs` 3 条纯逻辑单测 + `src/lib.rs::settings_conditional_block_folds_with_measured_height` | 曲线/时长/阶梯/反转、淡入与滑入公式、续帧收敛条件；无头 Runtime 实测展开高度 0→实测值中间帧、折叠中间高度、归零卸载、静止 `tick_folds=false` |
+
+### 48.2 登记未做（不静默）
+
+- 其余条件面板（备份卡片云端备份区 / 恢复确认 / 冲突清空确认 / 安全分区条件字段）
+  仍为条件渲染；原语已具备，可逐块接入不改骨架。
+- >100k keyset 分页、交互到屏延迟、rune-kit vendor patch 四项（输入框 boxed 面/开关
+  17×14/菜单 16+gap10/图标动效通用化）、非 Windows 实机验证仍按既有登记。
+- 上游追新：当日 GitHub codeload 源包两次抓取失败（gh-proxy 47MB 截断；直连 900s 超时仅
+  39.6MB/106MB，见 §49），保留已全测验证的 `ae4d6ab` pin，不把半包带入构建。
+
+### 48.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（6.50s） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **161 passed / 0 failed**（4.94s / 4.04s；新增 4 条折叠用例） |
+| 门禁 | `RUNE_PARITY_OK` |

@@ -2429,4 +2429,84 @@ mod tests {
         assert!(rt.find("rail-scroll").is_some(), "rail scroll");
         assert!(rt.find("rail-project-6").is_some(), "第 6 个项目应可达");
     }
+
+    /// 设置条件块折叠动效：展开时高度由 0 平滑长到实测高度（300ms 曲线），
+    /// 折叠时收到 0 并卸载；静止后 poll 不再续帧。
+    #[test]
+    fn settings_conditional_block_folds_with_measured_height() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 5;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-fold-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(
+            rt.find("fold-sync-upgrade-confirm").is_none(),
+            "关闭态不应挂载条件块"
+        );
+
+        rt.update(|s, _| {
+            s.anim_t = 10.0;
+            s.sync_upgrade_confirm = true;
+        });
+        rt.frame(0.0);
+        let mut open_heights = Vec::new();
+        for index in 1..=24 {
+            let t = 10.0 + index as f64 * 0.016;
+            rt.update(|s, _| s.anim_t = t);
+            rt.frame(0.016);
+            if let Some((rect, _)) = rt.presented("fold-sync-upgrade-confirm") {
+                open_heights.push(rect[3]);
+            }
+        }
+        let full = open_heights.iter().copied().fold(0.0f32, f32::max);
+        assert!(full > 20.0, "展开应量到真实内容高度：{open_heights:?}");
+        assert!(
+            open_heights
+                .iter()
+                .any(|height| *height > 0.5 && *height < full - 0.5),
+            "展开过程应有中间高度：{open_heights:?}"
+        );
+        let entry = *rt
+            .state
+            .fold_animations
+            .borrow()
+            .get("sync-upgrade-confirm")
+            .expect("fold entry");
+        assert!(
+            (entry.measured - full).abs() < 2.0,
+            "实测高度应与最终高度一致：{} vs {full}",
+            entry.measured
+        );
+        assert!(entry.open);
+        assert!(!rt.state.tick_folds(), "展开完成且无其它过渡后不再续帧");
+
+        let close_start = 10.0 + 25.0 * 0.016;
+        rt.update(|s, _| {
+            s.anim_t = close_start;
+            s.sync_upgrade_confirm = false;
+        });
+        let mut close_heights = Vec::new();
+        for index in 1..=20 {
+            let t = close_start + index as f64 * 0.016;
+            rt.update(|s, _| s.anim_t = t);
+            rt.frame(0.016);
+            if let Some((rect, _)) = rt.presented("fold-sync-upgrade-confirm") {
+                close_heights.push(rect[3]);
+            }
+        }
+        assert!(
+            close_heights.iter().any(|height| *height < full - 0.5),
+            "折叠过程应有中间高度：{close_heights:?}"
+        );
+        assert!(
+            rt.find("fold-sync-upgrade-confirm").is_none(),
+            "折叠归零后应卸载条件块"
+        );
+        assert!(!rt.state.tick_folds(), "折叠完成后静止");
+    }
 }

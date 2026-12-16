@@ -11,6 +11,7 @@ use rune_kit::TextInput;
 use crate::logic;
 use crate::state::{self, State, ThemeMode};
 use crate::theme::{self, Palette};
+use crate::ui::fold::{fold_block, stagger_s};
 use crate::ui::icons;
 use crate::ui::settings::{card_header, label_cell_ex, row_frame};
 use crate::ui::tokens::*;
@@ -1462,7 +1463,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     );
     // KeyMismatch 恢复：重输密码无效（密码本身正确，是本机与云端 Data Key 不同），
     // 唯一出口是导入正确密钥包或以本机为准重加密云端。
-    if s.sync_key_mismatch {
+    let recovery_block = {
         let mut recovery = col()
             .key("sync-recovery")
             .w_full()
@@ -1593,88 +1594,101 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                     |s: &mut State| s.sync_rekey_confirm = true,
                 ))
             });
-        card = card.child(recovery);
-    }
-    if s.sync_upgrade_confirm {
-        card = card.child(
-            col()
-                .key("sync-upgrade-confirm")
-                .w_full()
-                .gap(SPACE_SM)
-                .px(SPACE_XL)
-                .py(SPACE_LG)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                .child(
-                    text("升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。")
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.danger),
-                )
-                .child(
-                    row()
-                        .gap(SPACE_MD)
-                        .justify_end()
-                        .child(action_button(p, "sync-upgrade-cancel", "取消", false, |s| {
-                            s.sync_upgrade_confirm = false
-                        }))
-                        .child(action_button(
-                            p,
-                            "sync-upgrade-confirm",
+        recovery
+    };
+    card = card.child(fold_block(
+        s,
+        "sync-recovery",
+        s.sync_key_mismatch,
+        stagger_s(0),
+        recovery_block,
+    ));
+    let upgrade_block = col()
+        .key("sync-upgrade-confirm")
+        .w_full()
+        .gap(SPACE_SM)
+        .px(SPACE_XL)
+        .py(SPACE_LG)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            text("升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.danger),
+        )
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(action_button(p, "sync-upgrade-cancel", "取消", false, |s| {
+                    s.sync_upgrade_confirm = false
+                }))
+                .child(action_button(
+                    p,
+                    "sync-upgrade-confirm",
+                    "确认升级",
+                    true,
+                    |s: &mut State| {
+                        s.ask_danger(
+                            "upgrade",
+                            "升级同步密钥 v2",
+                            "升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。",
                             "确认升级",
-                            true,
-                            |s: &mut State| {
-                                s.ask_danger(
-                                    "upgrade",
-                                    "升级同步密钥 v2",
-                                    "升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。",
-                                    "确认升级",
-                                )
-                            },
-                        )),
-                ),
+                        )
+                    },
+                )),
         );
-    }
-    if s.sync_rekey_confirm && !s.sync_key_mismatch {
-        card = card.child(
-            col()
-                .key("sync-rekey-confirm-card")
-                .w_full()
-                .gap(SPACE_SM)
-                .px(SPACE_XL)
-                .py(SPACE_LG)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                .child(
-                    text("将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。")
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.danger),
-                )
-                .child(
-                    row()
-                        .gap(SPACE_MD)
-                        .justify_end()
-                        .child(action_button(
-                            p,
-                            "sync-rekey-cancel",
-                            "取消",
-                            false,
-                            |s| s.sync_rekey_confirm = false,
-                        ))
-                        .child(action_button(
-                            p,
-                            "sync-rekey-confirm",
+    card = card.child(fold_block(
+        s,
+        "sync-upgrade-confirm",
+        s.sync_upgrade_confirm,
+        stagger_s(1),
+        upgrade_block,
+    ));
+    let rekey_block = col()
+        .key("sync-rekey-confirm-card")
+        .w_full()
+        .gap(SPACE_SM)
+        .px(SPACE_XL)
+        .py(SPACE_LG)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            text("将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.danger),
+        )
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(action_button(
+                    p,
+                    "sync-rekey-cancel",
+                    "取消",
+                    false,
+                    |s| s.sync_rekey_confirm = false,
+                ))
+                .child(action_button(
+                    p,
+                    "sync-rekey-confirm",
+                    "确认重置云端",
+                    false,
+                    |s: &mut State| {
+                        s.ask_danger(
+                            "rekey",
+                            "以本机为准重置云端",
+                            "将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。",
                             "确认重置云端",
-                            false,
-                            |s: &mut State| {
-                                s.ask_danger(
-                                    "rekey",
-                                    "以本机为准重置云端",
-                                    "将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。",
-                                    "确认重置云端",
-                                )
-                            },
-                        )),
-                ),
+                        )
+                    },
+                )),
         );
-    }
+    card = card.child(fold_block(
+        s,
+        "sync-rekey-confirm",
+        s.sync_rekey_confirm && !s.sync_key_mismatch,
+        stagger_s(2),
+        rekey_block,
+    ));
     card.child(
         col()
             .key("sync-history-card")
@@ -2854,9 +2868,13 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State| s.open_template_editor(None),
             )),
     );
-    if s.template_editor.open {
-        card = card.child(template_editor(p, s, kit));
-    }
+    card = card.child(fold_block(
+        s,
+        "template-editor",
+        s.template_editor.open,
+        stagger_s(0),
+        template_editor(p, s, kit),
+    ));
     card
 }
 

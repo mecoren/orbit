@@ -973,6 +973,10 @@ pub struct State {
     pub settings_query: TextEdit,
     /// 深链定位高亮：`(设置项标题, anim_t 起始秒)`，1.8 秒内从强调色缓出回卡片色。
     pub settings_located: Option<(String, f64)>,
+    /// 设置条件块折叠动效（key → 过渡/实测高度；Argus `folding` 同口径）。
+    // bounded: 固定设置条件块键集合（分区级 < 16 键），切分区时清空
+    pub fold_animations:
+        std::cell::RefCell<std::collections::HashMap<String, crate::ui::fold::FoldEntry>>,
     /// 字段级校验错误：`(设置项标题, 错误文案)`。仅当顶部提示仍是同一错误时展示在行内。
     pub settings_error: Option<(String, String)>,
     /// 关于页更新日志：选中的版本（None = 版本列表；Some = 原地详情）。
@@ -1405,6 +1409,7 @@ impl Default for State {
             settings_message: None,
             settings_query: TextEdit::new(""),
             settings_located: None,
+            fold_animations: std::cell::RefCell::new(std::collections::HashMap::new()),
             settings_error: None,
             about_version: None,
             export_exclude_deleted: true,
@@ -7086,6 +7091,7 @@ impl State {
         self.settings_message = None;
         self.settings_query = TextEdit::new("");
         self.settings_located = None;
+        self.fold_animations.borrow_mut().clear();
         self.settings_error = None;
         self.load_settings();
         if self.settings_section == 1 {
@@ -7136,6 +7142,11 @@ impl State {
             return false;
         }
         true
+    }
+
+    /// 设置条件块折叠动效续帧：任一过渡未收敛返回 true；静止零请求。
+    pub fn tick_folds(&mut self) -> bool {
+        crate::ui::fold::fold_animating(&self.fold_animations.borrow(), self.anim_t)
     }
 
     /// 行内字段级错误：仅当顶部提示仍是同一错误时返回（提示被成功消息替换即消失）。
@@ -12228,6 +12239,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     }
     // 设置定位高亮：1.8 秒缓出期间续帧，走完自动停。
     if s.tick_settings_located() {
+        tx.request_poll();
+        changed = true;
+    }
+    // 设置条件块折叠动效：过渡期续帧，收敛后静止。
+    if s.tick_folds() {
         tx.request_poll();
         changed = true;
     }
