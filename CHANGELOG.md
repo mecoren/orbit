@@ -25,6 +25,11 @@
 
 ## [Unreleased]
 
+### Rune R33：快速添加新建项目/标签局部 patch（2026-12-16）
+
+- **快速添加实体新建不再整量重载**：新增 `load_labels` / `Snapshot::apply_labels` 与 `Msg::TaskCreatedWithMeta`、`spawn_task_create_with_meta`；`submit_quick_add` 中会新建项目或 `@标签` 的分支写后装载任务详情 + 项目域 patch + 标签表，局部收敛快照。
+- **验证**：`fmt` 0；`clippy --lib -- -D warnings` 0；`cargo test --lib -- --test-threads=1` **155 passed ×2**；`RUNE_PARITY_OK`。
+
 ### 文档：三壳 1–10 整数评分表与官方文档依据补全（2026-12-16）
 
 - `docs/22 §13` 新增终版量化评分：UI 表现力 6 项 / 功能覆盖 7 项 / 运行时性能 6 项共 19 个细分项，逐项整数分与 §1.2 阈值锚点一一对应；按严格阈值重算 GPUI 性能均分 9.17、加权总分 8.77（Tauri 6.50/8.43，Rune 8.67/8.21）。

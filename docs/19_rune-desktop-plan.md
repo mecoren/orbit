@@ -2792,3 +2792,37 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥15
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **155 passed / 0 failed**（3.64s / 3.81s；新增项目 patch 等价性 1 条） |
 | 定向复跑 | `project_patch_matches_full_snapshot` **1 passed** |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十四、R33 快速添加新建项目/标签局部 patch（2026-12-16）
+
+触发：§43.2 登记的「快速添加新建项目/标签仍整量 reload」；快速添加写路径会新建
+项目/标签全局实体，可随任务详情一起局部重载项目/标签域，不必重拉全部任务。
+
+Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥155 ×2；
+`RUNE_PARITY_OK`；标签/项目域局部 patch 与整量快照等价；独立 commit。
+
+### 44.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 标签域局部装载 | `src/service.rs::load_labels` / `Snapshot::apply_labels` | 与 `load_snapshot` 同口径重载标签表（1000 上限） |
+| 新建兼实体消息 | `src/service.rs::Msg::TaskCreatedWithMeta`、`src/state.rs::spawn_task_create_with_meta` | 写成功返回新任务 id 后装载详情 + 项目域 patch + 标签表，一次消息交给状态层收敛 |
+| 快速添加接入 | `src/state.rs::submit_quick_add` | 会新建项目或 `@标签` 的分支改走 `spawn_task_create_with_meta`，写后不再整量 `load_snapshot` |
+| 测试 | `src/service.rs::project_patch_matches_full_snapshot` | 扩展标签新建后 `apply_labels` 与整量快照标签表一致 |
+
+### 44.2 登记未做（不静默）
+
+- 完成重复任务派生下一期、批量完成含重复任务、详情写里的新建标签/子任务转独立任务仍走整量
+  reload；项目删除撤销仍走整量 reload。
+- >100k keyset 分页、交互到屏延迟、条件块折叠动效、rune-kit vendor patch 四项、非 Windows
+  实机验证仍按既有登记。
+
+### 44.3 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --lib --offline -- -D warnings` | 0（9.63s） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **155 passed / 0 failed**（3.43s / 3.54s） |
+| 定向复跑 | `project_patch_matches_full_snapshot` **1 passed** |
+| 门禁 | `RUNE_PARITY_OK` |
