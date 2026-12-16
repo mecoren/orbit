@@ -1,6 +1,8 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-16（第十五轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-17（第二十二轮）。
+>
+> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮按用户「纯 Compose + Miuix」约束移除（ADR 0018）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -227,14 +229,28 @@
 | 构建矩阵 | ✅ | `scripts/build-ffi.mjs`：Android x86_64 `.so` **24,361,696 B** ELF Android 26（NDK r29，含 3 符号）；桌面 Windows `orbit_cmp_ffi.dll` **11,262,976 B**（首编 22m49s，含 JNI/C 符号）；Rust 单测 3/3；Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s） |
 | 迁移边界 | 🟡 | Kotlin `OrbitRepository` 仍为主路径（既有测试口径不动）；后续按域扩展 ops 后逐域切换：todo 全量 → 同步/备份 → 加密/迁移；iOS cinterop 需 macOS 验证 |
 
-## 二、差距与平台边界（第十五轮复核 2026-12-16）
+## 一之十二、第二十二轮：纯 Miuix 技术栈收敛 + 设置数据操作 1:1 + 发版治理（2026-12-17）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖合规（去 SaltUI） | ✅ | 删除 `salt-ui`、`OrbitSaltTheme` 与全部 `com.moriafly.*` 引用；依赖仅 Compose 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur 0.9.4`）；ADR 0018；parity-check / release-readiness 禁用 SaltUI 断言 |
+| 玻璃迁 Miuix 原生 | ✅ | `OrbitGlass.kt` 改 `LayerBackdrop` + `Modifier.layerBackdrop` + `Modifier.textureBlur`（20dp 高斯 + 半透明表面混合）；底栏/FAB/35 处页头（Today 本地源）接通；runtime shader 不可用回退实色；`OrbitGlassTest.miuixBlurGlassSamplesContentBehindBar` SD>8 |
+| 开关迁 Miuix 原生 | ✅ | `OrbitSwitch` → Miuix `Switch` + `SwitchDefaults.switchColors`（Orbit token 派生）；11 处调用点零改动；删除 `Switcher` |
+| Android minSdk 26 保障 | ✅ | `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"`；API<33 由库内 `isRuntimeShaderSupported()` 跳过模糊 + 实色回退；合并清单与 APK badging 复核 minSdk 26；Debug/Release 构建成功 |
+| 设置主页明文导出 | ✅ | `SettingsPlaintextExportCard`：JSON/CSV/ICS 三按钮、明文风险二次确认弹层（含「排除已删除条目」开关）、后台生成 + `PlatformFileIO` 导出 |
+| 设置主页数据库维护 | ✅ | `SettingsMaintenanceCard` + `OrbitRepository.maintainStorage()`：裁剪通知历史(500)/同步历史(20)/冲突留档(500) + 规范重写快照；不改任务/同步数据；`MaintenanceTest` 3 例 + 卡内结果注记 |
+| 设置主页导入迁移 | ✅ | `SettingsImportCard`：Orbit/Todoist/TickTick/ICS 四档 + 文件选择 + 后台解析预览 + 复用 `CsvImportPreviewSheet`（进度/取消） |
+| 回归与产物 | ✅ | `desktopTest` **227/227 ×2**（0 fail/0 skip）；Debug APK **18,384,209 B** / Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；Android Debug 冷启动 3 次 COLD 2.996–3.783s；离屏截图 `19-settings-data-cards.png` |
+| 发版治理 | ✅ | `release-readiness.mjs`（`--self-test` 负向检出 2 项）+ `parity-report.mjs`（7/7 门禁 + PARITY 差距）接入 CI 与 release workflow；报告 `docs/对齐报告-CMP-2026-12-17.md` |
+
+## 二、差距与平台边界（第二十二轮复核 2026-12-17）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | 🟡 | 第二十轮已实现 `IosFileIO`/`ReminderPlatform`/`DigestPlatform`/`BackupStore`/`BiometricVault` K/N 实际代码，并通过 `kotlinc-native -target ios_simulator_arm64 -produce library` 平台 API 类型检查；完整 framework 链接/Xcode 工程与真机验收需 macOS |
 | 桌面/iOS 生物识别 | 🟡 | iOS 已接 LAContext + Keychain（第二十轮，类型检查通过）；桌面无等价系统闸门（显式边界） |
-| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏/FAB 与页头均已走 SaltUI 原生玻璃（第二十轮 `OrbitGlassHeaderPage` 实时采样，内容滚过页头下方） |
+| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏/FAB 与 35 处页头走 Miuix 官方 `miuix-blur`（`LayerBackdrop` + `Modifier.textureBlur`，第二十二轮替换 SaltUI；API<33 / 无 runtime shader 回退实色面，ADR 0018） |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | 🟡 | `WidgetPlatform.ios` 已接 App Group 共享 UserDefaults 快照/勾选队列；新增 `iosApp/OrbitWidget` SwiftUI WidgetKit 源码与 entitlements；需 macOS Xcode 建 target 验证 |
 | ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
@@ -257,9 +273,11 @@
 | 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
-| SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；**第二十轮对齐页头实时玻璃采样**；剩余：设置子页与各弹层的细项复核、设置内联明文导出/导入/维护卡（当前经备份/诊断/存储清理入口承载） |
-| 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR（`GlassEffect.Blur`）+ 启动门控异步化；模拟器冷启动 1.42–3.09s 全成功（最终 6 次 1.69–3.09s 中位 2.57s）、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
+| 纯 Miuix 依赖边界 | ✅ | 第二十二轮移除 SaltUI（依赖/主题桥/Switcher 全清）；仅 Compose 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur`）；开关 Miuix `Switch`、玻璃 `textureBlur`、弹层 Miuix `OverlayBottomSheet`；`parity-check` / `release-readiness` 禁用 SaltUI 断言 |
+| 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
+| 发版就绪 / 对标报告（第二十二轮） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；**第二十二轮补齐设置主页明文导出/导入/维护卡**；剩余：设置子页与各弹层细项复核 |
+| 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR + 启动门控异步化；第二十二轮玻璃改 Miuix `miuix-blur`（API<33 实色回退）；Android Debug 3 次 COLD 2.996–3.783s 全部 ok、无 FATAL；历史 Release 6 次 COLD 1.69–3.09s 中位 2.57s、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
 | ktlint / detekt | ✅ | ktlint 1.6.0 基线零新增门禁已接入（CI）；detekt 由 ktlint + `style-check.mjs` 覆盖替代 |
 
 ## 三、交互与数据
@@ -282,43 +300,57 @@
 | 环节 | 状态 |
 | --- | --- |
 | 版本单一来源 + sync-version | ✅ `apps/desktop/package.json` → androidApp/desktopApp |
-| CI：版本门禁 + 对标门禁 + 单测 + APK + 日志同源 | ✅ `.github/workflows/mobile-cmp.yml` |
+| CI：版本门禁 + 对标门禁 + 单测 + APK + 日志同源 | ✅ `.github/workflows/mobile-cmp.yml`；第二十二轮起含 `release-readiness` 与 `parity-report` artifact |
 | Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml`：等主链 Release 就绪后 `gh release upload`，挂载 `latest-cmp.json` 与 `SHA256SUMS.cmp-*`；非 tag 禁正式发布 |
 | 签名密钥环境变量注入 | ✅ 仓库不存密钥 |
 | MSI/DMG/DEB | ✅ 配置完成；Windows MSI 本机产出 |
 | iOS framework CI | ✅ macOS job：debug + release framework 链接 + iOS shell 文件断言（本机未跑） |
+| 常态化对标报告 | ✅ `scripts/parity-report.mjs` 生成 `docs/对齐报告-CMP-YYYY-MM-DD.md`；CI 上传 `orbit-cmp-parity-report` artifact |
 | 灰度 / 回滚 | 🟡 文档定义，需商店账号执行 |
 
 ## 五、验证命令
 
 ```bash
 cd apps/mobile-cmp
-# 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 223/223（连跑两遍）
-./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
-./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
-./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
+# 桌面任务与 CI 统一 JDK 25（项目口径）
+./gradlew :composeApp:desktopTest --rerun-tasks  # 227/227 ×2（0 fail / 0 skip）
+./gradlew :androidApp:assembleDebug      # Debug APK 18,384,209 B（去 SaltUI 后缩小 ~29%）
+./gradlew :androidApp:assembleRelease    # Release APK 3,602,835 B（未签名；签名走发版密钥）
+./gradlew :desktopApp:createDistributable # app 目录 126MB（runtime JDK 25）
+./gradlew :desktopApp:packageMsi         # MSI 67,689,162 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
-node scripts/version-monotonic.mjs      # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
-node scripts/parity-check.mjs            # PARITY_OK
+node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
+node scripts/parity-check.mjs            # PARITY_OK（纯 Miuix 断言）
 node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
-node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
+node scripts/ktlint-check.mjs            # KTLINT_OK（基线零新增）
+node scripts/release-log-check.mjs       # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
+node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（负向自检通过）
+node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-17.md
 ```
 
 ## 六、常态化对齐度校验机制
 
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
-| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（Miuix+SaltUI）/SaltUI 主题桥/Google Play 上报关闭/版本/新功能逐项 `PASS` |
+| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix，禁用 SaltUI）/Miuix 原生玻璃与 Switch/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
+| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖逐项 `PASS` |
+| 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact） | 每轮收尾 + CI | 汇总 7 项静态门禁 + PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 223/223，连跑两遍） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **227/227**，连跑两遍） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮 Debug **18,384,209 B** / Release **3,602,835 B** / MSI **67,689,162 B** |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
+> 结论：第二十二轮按用户「100% Compose Multiplatform + Miuix UI、禁止其他 UI 组件库」约束移除
+> SaltUI（依赖/主题桥/Switcher 全清），玻璃改 Miuix 官方 `miuix-blur` 原生背景模糊、开关改 Miuix
+> `Switch`，Android 以 `overrideLibrary` 保留 minSdk 26 并在低版本安全回退实色；设置主页补齐
+> Flutter 同等明文导出（JSON/CSV/ICS + 明文确认 + 排除回收站）、数据库维护（仅裁剪本地留档并
+> 规范重写快照）与导入迁移（四档预设 + 后台预览）；新增 `release-readiness` 与 `parity-report`
+> 常态门禁。终验 **227/227 ×2**、Debug/Release APK、desktop app/MSI 构建成功、全部静态门禁 0。
+>
 > 结论：第十六轮先关掉第十五轮 A/B 暴露的 P0 启动超时（SaltUI 折射玻璃在软件 GPU 下
 > 首帧 >15s 触发 ANR，切 Haze 模糊档后 1.42–2.46s 全成功；启动门控异步化），再把
 > 侧栏项目卡/已归档/未分组独立卡与四象限 2×2 满视口版式对齐 Flutter 现网源码；

@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### CMP 第二十二轮：纯 Miuix 技术栈收敛、设置数据操作 1:1 与发版治理（2026-12-17）
+
+- **依赖收敛（去 SaltUI）**：按「100% Compose Multiplatform + Miuix UI、禁止其他 UI 组件库」约束移除 SaltUI 3.1.0、`OrbitSaltTheme` 主题桥与全部 `com.moriafly.*` 引用；接入 Miuix 官方稳定模块 `miuix-blur 0.9.4`（ADR 0018）；`parity-check` / `release-readiness` 把 SaltUI 列为禁用依赖。
+- **Miuix 原生玻璃与开关**：底栏/FAB/35 处页头改用 `LayerBackdrop` + `Modifier.layerBackdrop` + `Modifier.textureBlur`（20dp 高斯 + 表面混合，采样源与消费方保持兄弟节点）；`OrbitSwitch` 改 Miuix `Switch`（Orbit token 派生，11 处调用点零改动）；Android 用 `tools:overrideLibrary` 保留 minSdk 26，API<33 自动跳过模糊并回退实色面（`OrbitGlassTest` 像素采样 SD>8 通过）。
+- **设置主页数据操作 1:1**：新增内联「数据导出（明文）」（JSON/CSV/ICS + 明文风险确认弹层 + 排除已删除开关）、「数据库维护」（`OrbitRepository.maintainStorage()` 裁剪通知历史 500/同步历史 20/冲突留档 500 并规范重写快照，不改任务与同步状态，卡内显示量化结果）、「导入文件（迁移）」（Orbit/Todoist/TickTick/ICS 四档 + 后台解析预览 + 复用 `CsvImportPreviewSheet`）。
+- **发版治理**：新增 `release-readiness.mjs`（版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖，自带 `--self-test` 负向自检）与 `parity-report.mjs`（汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact），接入 `mobile-cmp.yml` 与 `mobile-cmp-release.yml`；输出 `docs/对齐报告-CMP-2026-12-17.md`。
+- **回归与产物**：`desktopTest` **227/227 ×2**（0 fail/0 skip，新增 `MaintenanceTest` 3 例 + `SettingsDataCardsTest` 1 例）；Debug APK **18,384,209 B** / Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；Android Debug 冷启动 3 次 COLD 2.996–3.783s 全成功；`parity/style/ktlint/release-log/release-readiness/parity-report` 全 0；修复日期写死导致的种子测试假红。
+
 ### Rune 第 38 轮：写路径局部快照收口与设置折叠动效（2026-12-16）
 
 - **重复任务完成/批量/撤销局部 patch（R35）**：新增 `Snapshot::patch_and_upsert_details` / `patch_and_remove_details`、`Msg::TaskCompleted` / `BatchCompleted`（携带完成/下一期详情包）/ `CompletionUndone` 与 `spawn_task_complete` / `spawn_batch_complete` / `spawn_completion_undo` / `spawn_tasks_create`；列表勾选、详情状态循环、看板跨列完成、批量完成、完成态新建重复任务、字段撤销全部局部收敛，删除 `spawn_write` 整量通道。

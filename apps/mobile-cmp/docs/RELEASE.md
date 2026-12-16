@@ -32,9 +32,11 @@
 
 | Job | 内容 | 失败即拦停 |
 | --- | --- | --- |
-| mobile-cmp / build-test | `desktopTest`（200 例：纯逻辑/仓库/同步/UI） | 版本漂移、逻辑回归 |
+| mobile-cmp / build-test | `desktopTest`（227 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
-| mobile-cmp / build-test | `parity-check.mjs` | NavModule/QuickView 功能面被删 |
+| mobile-cmp / build-test | `parity-check.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs` | 功能面/依赖唯一性（仅 Compose + Miuix）/样式/静态风格/日志同源 |
+| mobile-cmp / build-test | `release-readiness.mjs`（含 `--self-test` 校验） | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档缺项即拦停 |
+| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传 | 汇总 7 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |
 | 上传产物 | `androidApp-debug.apk` | 供真机验收 |
 
@@ -63,7 +65,7 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 
 | 阶段 | 对象 | 停留 | 进入条件 | 退出门槛（任一不达标即停） |
 | --- | --- | --- | --- | --- |
-| Internal testing | 内部 ≤10 人 | ≥1 天 | tag 构建完成 + 签名四件校验 + `VERSION_MONOTONIC_OK` + `desktopTest` 全绿 + `parity/style/release-log` 全 0 | 今天/清单/日历/统计/搜索/详情/快速添加/同步/恢复备份主路径无 P0/P1 |
+| Internal testing | 内部 ≤10 人 | ≥1 天 | tag 构建完成 + 签名四件校验 + `VERSION_MONOTONIC_OK` + `desktopTest` 全绿 + `parity/style/ktlint/release-log/release-readiness` 全 0 | 今天/清单/日历/统计/搜索/详情/快速添加/同步/恢复备份主路径无 P0/P1 |
 | Closed testing（Alpha） | 10–50 人 | ≥48h | Internal 通过 | crash-free sessions ≥ 99.5%、ANR ≤ 0.5%、冷启动 p50 ≤ 1.5s（中端真机）、无数据损坏反馈 |
 | Production 1% → 5% → 20% → 50% → 100% | 全量分档 | 每档 ≥24h | 上档全部指标达标 | crash-free sessions ≥ 99.5%、ANR ≤ 0.5%、无同步/备份兼容投诉 |
 | 桌面 MSI/DMG/DEB | GitHub Release | 与 Android 同批 | `desktop-unix`/`desktop` 作业成功 + `SHA256SUMS.cmp-*` 齐全 | 安装/升级/卸载冒烟通过 |
@@ -115,7 +117,7 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 ## 5. 发布检查单
 
 - [ ] `sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过
-- [ ] `desktopTest` 全绿（连跑两遍）；`parity-check` / `style-check` / `release-log-check` 全 0
+- [ ] `desktopTest` 全绿（连跑两遍）；`parity-check` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` 全 0；`parity-report` 生成并归档
 - [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功，`apksigner verify` 通过
 - [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
       侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）
@@ -128,12 +130,16 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.4 + SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur 0.9.4`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
 
-> **JDK 25**：SaltUI 3.1.0 的桌面产物编译为 Java 25 字节码（class 69），
-> `desktopTest`、`desktopApp:*` 与 CI 必须用 JDK 25；Android 单编仍可运行在 21。
-> SaltUI 使用 ART 内部 API（AndroidHiddenApiBypass），`androidApp` 已关闭
-> `dependenciesInfo` 上报以满足 Google Play 上架要求。
+> **纯 Miuix 技术栈（ADR 0018）**：第二十二轮已移除 SaltUI 与 `OrbitSaltTheme`；依赖只允许
+> Compose Multiplatform + Miuix（`miuix-ui` / `miuix-blur` 及传递的 `miuix-shader`/`miuix-squircle`）。
+> 玻璃走 `LayerBackdrop` + `Modifier.textureBlur`，开关走 Miuix `Switch`。
+> **Android minSdk 26**：`miuix-blur-android` 清单声明 33（AGSL 需求），本端用
+> `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 保留 26；API<33 库内
+> `isRuntimeShaderSupported()` 返回 false，`OrbitGlass` 提前铺实色回退面，不触发 API 33 调用。
+> **JDK 25**：单测、桌面打包与 CI 统一用 JDK 25（项目口径；Android 单编仍可用 21）；
+> `androidApp` 继续关闭 `dependenciesInfo` 上报（Google Play 上架硬化口径）。
 
 AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 
@@ -144,7 +150,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（223 例）、`androidApp:assembleDebug/Release`、
+37.1）。验证：`desktopTest`（227 例 ×2）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
 Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.1`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
@@ -155,4 +161,6 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
 
 **MSI 中文控制台注意**：jpackage 解析 WiX `light.exe -?` 的中文输出会乱码并报
 "version ?? required 3.0"。用 `chcp 65001` 的批处理调用 jpackage 即可（本机已验证，
-产物 `Orbit CMP-0.1.4.msi`）。CI 的 windows runner 为 en-US，不受影响。
+产物 `Orbit CMP-0.1.4.msi` 67,689,162 B）。本机若提示找不到 WiX：把
+`%GRADLE_USER_HOME%/compose-jb/wix311.zip` 解压到同级 `wix311/` 并设 `WIX_PATH` 指向该目录
+（或加入 PATH）。CI 的 windows runner 为 en-US，不受影响。
