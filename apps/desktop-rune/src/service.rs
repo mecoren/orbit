@@ -240,6 +240,119 @@ impl Snapshot {
         true
     }
 
+    /// 完成写合并局部收敛：`patched` 为快照已有任务（完成实例），`upserted` 为
+    /// 派生/新建任务（重复下一期）。全部校验通过才应用，计数只重算一次。
+    pub fn patch_and_upsert_details(
+        &mut self,
+        patched: &[DetailData],
+        upserted: &[DetailData],
+    ) -> bool {
+        if patched.is_empty() && upserted.is_empty() {
+            return false;
+        }
+        let valid_patched = patched.iter().all(|data| {
+            data.detail.as_ref().is_some_and(|detail| {
+                detail.task.id == data.task_id
+                    && detail.task.is_deleted == 0
+                    && self.task_by_id.contains_key(&data.task_id)
+            })
+        });
+        let valid_upserted = upserted.iter().all(|data| {
+            data.detail
+                .as_ref()
+                .is_some_and(|detail| detail.task.id == data.task_id && detail.task.is_deleted == 0)
+        });
+        if !valid_patched || !valid_upserted {
+            return false;
+        }
+        for data in patched {
+            let Some(detail) = data.detail.as_ref() else {
+                return false;
+            };
+            let Some(&index) = self.task_by_id.get(&data.task_id) else {
+                return false;
+            };
+            self.apply_detail_row(index, &detail.task);
+            self.apply_detail_projections(data, detail);
+        }
+        for data in upserted {
+            let Some(detail) = data.detail.as_ref() else {
+                return false;
+            };
+            if let Some(&index) = self.task_by_id.get(&data.task_id) {
+                self.apply_detail_row(index, &detail.task);
+            } else {
+                self.tasks
+                    .insert(0, task_list_item_from_detail(&detail.task));
+                self.task_by_id.clear();
+                for (index, task) in self.tasks.iter().enumerate() {
+                    self.task_by_id.insert(task.id, index);
+                }
+            }
+            self.apply_detail_projections(data, detail);
+        }
+        self.recompute_counts();
+        true
+    }
+
+    /// 完成撤销局部收敛：恢复 `patched` 任务行并摘除派生下一期 `removed` 行；
+    /// 校验全部命中后才应用，计数只重算一次。
+    pub fn patch_and_remove_details(&mut self, patched: &[DetailData], removed: &[i64]) -> bool {
+        if patched.is_empty() && removed.is_empty() {
+            return false;
+        }
+        let valid_patched = patched.iter().all(|data| {
+            data.detail.as_ref().is_some_and(|detail| {
+                detail.task.id == data.task_id
+                    && detail.task.is_deleted == 0
+                    && self.task_by_id.contains_key(&data.task_id)
+            })
+        });
+        if !valid_patched || removed.iter().any(|id| !self.task_by_id.contains_key(id)) {
+            return false;
+        }
+        let removed_set: HashSet<i64> = removed.iter().copied().collect();
+        if patched
+            .iter()
+            .any(|data| removed_set.contains(&data.task_id))
+        {
+            return false;
+        }
+        let mut index_changed = false;
+        for data in patched {
+            let Some(detail) = data.detail.as_ref() else {
+                return false;
+            };
+            let Some(&index) = self.task_by_id.get(&data.task_id) else {
+                return false;
+            };
+            self.apply_detail_row(index, &detail.task);
+            self.apply_detail_projections(data, detail);
+        }
+        if !removed_set.is_empty() {
+            self.tasks.retain(|task| !removed_set.contains(&task.id));
+            index_changed = true;
+            for id in &removed_set {
+                self.task_labels.remove(id);
+                self.task_label_index.remove(id);
+                self.task_primary_label.remove(id);
+                self.task_reminders.remove(id);
+                self.reminder_task_ids.remove(id);
+                self.attachment_task_ids.remove(id);
+                self.open_subtask_task_ids.remove(id);
+                self.relation_task_ids.remove(id);
+            }
+        }
+        if index_changed {
+            self.task_by_id.clear();
+            for (index, task) in self.tasks.iter().enumerate() {
+                self.task_by_id.insert(task.id, index);
+            }
+        }
+        self.recompute_counts();
+        true
+    }
+
     /// 新建/恢复等新增任务行的局部收敛：任务已存在时等价 patch；不存在且存活时
     /// 把详情任务行插入快照首位并重建 id 索引。`detail.task.id` 与请求 task_id 不一致、
     /// 任务已删除或详情缺失时返回 false（调用方回落整量 reload）。
@@ -570,15 +683,25 @@ pub enum Msg {
     PlanPrefs(Box<orbit_core::api::day_planner_api::DayPlanPrefs>),
     /// 统计聚合装载完成。
     Stats(Box<Result<orbit_core::api::stats_api::StatsAggregate, String>>),
-    /// 完成任务（重复任务带下一期截止时间与实例 id，供 Ctrl+Z 回收）。
-    CompletedNext {
-        task_id: i64,
+    /// 完成任务局部 patch：完成实例 + 可选派生下一期实例；下一期截止时间与 id
+    /// 供 Ctrl+Z 回收，`toast_next` 决定是否提示「已生成下一期」（列表勾选口径）。
+    TaskCompleted {
+        detail: Box<DetailData>,
+        next: Option<Box<DetailData>>,
         next_due: Option<i64>,
         next_instance: Option<i64>,
+        toast_next: bool,
     },
-    /// 批量完成：逐任务下一期 id（供批量撤销回填回收）。
+    /// 批量完成局部 patch：逐任务下一期 id + 完成/派生实例详情包。
     BatchCompleted {
         items: Vec<(i64, Option<i64>)>,
+        completed: Vec<DetailData>,
+        created: Vec<DetailData>,
+    },
+    /// 完成/批量完成撤销局部 patch：恢复原任务并摘除派生下一期。
+    CompletionUndone {
+        restored: Vec<DetailData>,
+        removed: Vec<i64>,
     },
     /// 退出前同步完成（成功/失败/超时都继续退出，失败原因只进日志）。
     ExitSyncDone(Result<String, String>),
@@ -4642,6 +4765,216 @@ mod tests {
         let poll = rt.block_on(poll_notifications(&pool)).expect("poll");
         assert_eq!(poll.reminders.len(), 1);
         assert_eq!(poll.reminders[0].title, "设置面");
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 重复任务完成/批量完成/撤销局部 patch 与整量 `load_snapshot` 逐字段等价：
+    /// 完成行 + 派生下一期（子任务克隆/提醒平移）一次收敛，撤销恢复原任务并摘除下一期。
+    #[test]
+    fn repeat_completion_patch_matches_full_snapshot() {
+        let dir = unique_dir("repeat-complete");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let due = local_today_zero() + 3 * 86_400_000;
+        let check = |snap: &Snapshot, fresh: &Snapshot, step: &str| {
+            assert_eq!(snap.all, fresh.all, "{step}: all");
+            assert_eq!(snap.undone, fresh.undone, "{step}: undone");
+            assert_eq!(snap.done, fresh.done, "{step}: done");
+            assert_eq!(snap.today, fresh.today, "{step}: today");
+            assert_eq!(snap.week, fresh.week, "{step}: week");
+            assert_eq!(snap.favorite, fresh.favorite, "{step}: favorite");
+            assert_eq!(snap.myday, fresh.myday, "{step}: myday");
+            assert_eq!(snap.planned, fresh.planned, "{step}: planned");
+            assert_eq!(
+                snap.project_undone, fresh.project_undone,
+                "{step}: project_undone"
+            );
+            let rows = |snapshot: &Snapshot| {
+                let mut rows: Vec<(i64, String)> = snapshot
+                    .tasks
+                    .iter()
+                    .map(|task| (task.id, format!("{task:?}")))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            assert_eq!(rows(snap), rows(fresh), "{step}: tasks");
+            let labels = |snapshot: &Snapshot| {
+                let mut rows: Vec<(i64, String)> = snapshot
+                    .task_labels
+                    .iter()
+                    .map(|(id, labels)| (*id, format!("{labels:?}")))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            assert_eq!(labels(snap), labels(fresh), "{step}: task_labels");
+            assert_eq!(
+                snap.task_label_index, fresh.task_label_index,
+                "{step}: task_label_index"
+            );
+            assert_eq!(
+                snap.task_primary_label, fresh.task_primary_label,
+                "{step}: task_primary_label"
+            );
+            let reminders = |snapshot: &Snapshot| {
+                let mut rows: Vec<(i64, String)> = snapshot
+                    .task_reminders
+                    .iter()
+                    .map(|(id, rows)| (*id, format!("{rows:?}")))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            assert_eq!(reminders(snap), reminders(fresh), "{step}: task_reminders");
+            assert_eq!(
+                snap.reminder_task_ids, fresh.reminder_task_ids,
+                "{step}: reminder_task_ids"
+            );
+            assert_eq!(
+                snap.open_subtask_task_ids, fresh.open_subtask_task_ids,
+                "{step}: open_subtask_task_ids"
+            );
+            assert_eq!(
+                snap.attachment_task_ids, fresh.attachment_task_ids,
+                "{step}: attachment_task_ids"
+            );
+            assert_eq!(
+                snap.relation_task_ids, fresh.relation_task_ids,
+                "{step}: relation_task_ids"
+            );
+            for (id, index) in &snap.task_by_id {
+                assert_eq!(snap.tasks[*index].id, *id, "{step}: task_by_id index");
+            }
+        };
+
+        let repeat_id = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "每周任务".to_string(),
+                    due_date: Some(due),
+                    repeat_mode: Some(orbit_core::api::todo_api::REPEAT_MODE_WEEKLY),
+                    repeat_after: Some(1),
+                    ..Default::default()
+                },
+            ))
+            .expect("repeat task");
+        let plain_id = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "普通任务".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("plain task");
+        let label = rt
+            .block_on(create_label(
+                &pool,
+                "标签".to_string(),
+                Some("#3b82f6".to_string()),
+            ))
+            .expect("label");
+        rt.block_on(toggle_task_label(&pool, repeat_id, label, false))
+            .expect("label attach");
+        rt.block_on(create_subtask(&pool, repeat_id, "子任务".to_string()))
+            .expect("subtask");
+        rt.block_on(create_reminder(&pool, repeat_id, due - 3_600_000))
+            .expect("reminder");
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+
+        // 单条重复任务完成：局部 patch + upsert 新实例与整量快照等价。
+        let (_, next_id) = rt
+            .block_on(complete_with_next(&pool, repeat_id))
+            .expect("complete repeat");
+        let next_id = next_id.expect("next instance");
+        let completed = rt
+            .block_on(load_detail(&pool, repeat_id))
+            .expect("detail done");
+        let next = rt
+            .block_on(load_detail(&pool, next_id))
+            .expect("detail next");
+        assert!(snapshot.patch_and_upsert_details(
+            std::slice::from_ref(&completed),
+            std::slice::from_ref(&next),
+        ));
+        let fresh = rt
+            .block_on(load_snapshot(&pool))
+            .expect("fresh after repeat");
+        check(&snapshot, &fresh, "single repeat");
+        assert!(!snapshot.reminder_task_ids.contains(&repeat_id));
+        assert!(snapshot.reminder_task_ids.contains(&next_id));
+
+        // 批量完成（重复 + 普通混合）：一次 patch + upsert 与整量快照等价。
+        let repeat2 = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "每周任务二".to_string(),
+                    due_date: Some(due),
+                    repeat_mode: Some(orbit_core::api::todo_api::REPEAT_MODE_WEEKLY),
+                    repeat_after: Some(1),
+                    ..Default::default()
+                },
+            ))
+            .expect("repeat2");
+        snapshot = rt.block_on(load_snapshot(&pool)).expect("fresh baseline");
+        let (_, next2) = rt
+            .block_on(complete_with_next(&pool, repeat2))
+            .expect("complete repeat2");
+        let next2 = next2.expect("next2 instance");
+        let (_, plain_next) = rt
+            .block_on(complete_with_next(&pool, plain_id))
+            .expect("complete plain");
+        assert!(plain_next.is_none());
+        let d_repeat2 = rt
+            .block_on(load_detail(&pool, repeat2))
+            .expect("detail repeat2");
+        let d_plain = rt
+            .block_on(load_detail(&pool, plain_id))
+            .expect("detail plain");
+        let d_next2 = rt
+            .block_on(load_detail(&pool, next2))
+            .expect("detail next2");
+        assert!(snapshot.patch_and_upsert_details(
+            &[d_repeat2.clone(), d_plain.clone()],
+            std::slice::from_ref(&d_next2),
+        ));
+        let fresh = rt
+            .block_on(load_snapshot(&pool))
+            .expect("fresh after batch");
+        check(&snapshot, &fresh, "batch repeat");
+
+        // 撤销：恢复两个完成实例并摘除派生下一期，等价于整量快照。
+        rt.block_on(restore_completion(&pool, plain_id, false, None))
+            .expect("restore plain");
+        rt.block_on(restore_completion(&pool, repeat2, false, None))
+            .expect("restore repeat2");
+        rt.block_on(business_api::delete_todo_task(&pool, next2))
+            .expect("delete next2");
+        let r_plain = rt
+            .block_on(load_detail(&pool, plain_id))
+            .expect("detail plain undone");
+        let r_repeat2 = rt
+            .block_on(load_detail(&pool, repeat2))
+            .expect("detail repeat2 undone");
+        assert!(snapshot.patch_and_remove_details(&[r_plain, r_repeat2], &[next2]));
+        let fresh = rt.block_on(load_snapshot(&pool)).expect("fresh after undo");
+        check(&snapshot, &fresh, "completion undo");
+        assert!(!snapshot.task_by_id.contains_key(&next2));
+
+        // 校验拒绝：缺详情/缺任务/重叠 id 不局部收敛（调用方回落整量 reload）。
+        let mut invalid = completed.clone();
+        invalid.detail = None;
+        assert!(!snapshot.patch_and_upsert_details(std::slice::from_ref(&invalid), &[]));
+        assert!(!snapshot.patch_and_upsert_details(&[], &[invalid]));
+        assert!(!snapshot.patch_and_remove_details(&[completed.clone()], &[repeat_id]));
+        assert!(!snapshot.patch_and_remove_details(&[], &[999_999]));
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
