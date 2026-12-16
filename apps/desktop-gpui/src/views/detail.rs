@@ -178,6 +178,77 @@ fn hm_text(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// 「添加提醒」菜单条目（N7：点击时构建，渲染帧不再急切拼装）。
+fn reminder_menu_items(
+    entity: Entity<DetailDrawer>,
+    task: &orbit_core::models::business::TodoTask,
+    palette: &Palette,
+) -> Vec<OrbitMenuItem> {
+    let now_ms = chrono::Local::now().timestamp_millis();
+    // 相对档（Tauri buildReminderDueOptions + reminderEndMs 同口径）：
+    // 结束时刻置组首，其后截止当天 09:00 / 截止前 1h·30m·15m，同刻去重。
+    let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
+    if let Some(due) = task.due_date {
+        let day9 = local_hm_on(due, 9, 0);
+        relative.push(("截止当天 09:00".to_string(), Some(hm_text(day9)), day9));
+        for (label, minutes) in [
+            ("截止前 1 小时", 60i64),
+            ("截止前 30 分钟", 30),
+            ("截止前 15 分钟", 15),
+        ] {
+            let at = due - minutes * 60_000;
+            relative.push((label.to_string(), Some(hm_text(at)), at));
+        }
+    }
+    if let Some(end) = reminder_end_ms(task) {
+        relative.insert(0, ("结束时".to_string(), Some(hm_text(end)), end));
+    }
+    let mut seen: Vec<i64> = Vec::new();
+    let relative: Vec<(String, Option<String>, i64)> = relative
+        .into_iter()
+        .filter(|(_, _, at)| {
+            if seen.contains(at) {
+                false
+            } else {
+                seen.push(*at);
+                true
+            }
+        })
+        .collect();
+    let mut items: Vec<OrbitMenuItem> = relative
+        .into_iter()
+        .map(|(label, hint, at)| {
+            let entity = entity.clone();
+            let mut item = OrbitMenuItem::new(label)
+                .icon("icons/bell.svg", palette.muted)
+                .on_click(move |_window, cx| {
+                    entity.update(cx, |this, cx| this.add_reminder(at, cx));
+                });
+            if let Some(hint) = hint {
+                item = item.hint(hint);
+            }
+            item
+        })
+        .collect();
+    if !items.is_empty() {
+        items.push(OrbitMenuItem::separator());
+    }
+    let options = [
+        ("1 小时后", now_ms + 3_600_000),
+        ("今晚 18:00", local_at(0, 18, 0)),
+        ("明天 09:00", local_at(1, 9, 0)),
+    ];
+    items.extend(options.into_iter().map(|(label, at)| {
+        let entity = entity.clone();
+        OrbitMenuItem::new(label)
+            .icon("icons/bell.svg", palette.muted)
+            .on_click(move |_window, cx| {
+                entity.update(cx, |this, cx| this.add_reminder(at, cx));
+            })
+    }));
+    items
+}
+
 /// 解析 `YYYY-MM-DD HH:mm`（本地时区）为绝对毫秒。
 fn parse_local_minute(raw: &str) -> Option<i64> {
     use chrono::{NaiveDateTime, TimeZone as _};
@@ -2814,6 +2885,14 @@ impl DetailDrawer {
         items: Vec<OrbitMenuItem>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        Self::menu_button_lazy(button, move || items.clone(), cx)
+    }
+
+    /// 菜单条目惰性构建：渲染帧只挂回调，点击时才拼装（N7）。
+    fn menu_button_lazy<F>(button: Button, builder: F, cx: &mut Context<Self>) -> AnyElement
+    where
+        F: Fn() -> Vec<OrbitMenuItem> + 'static,
+    {
         let trigger_bounds = orbit_menu::trigger_bounds();
         let slot = trigger_bounds.clone();
         button
@@ -2821,7 +2900,7 @@ impl DetailDrawer {
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
                     orbit_menu::trigger_anchor(&trigger_bounds, window),
-                    items.clone(),
+                    builder(),
                     window,
                     cx,
                 );
@@ -3759,7 +3838,6 @@ impl DetailDrawer {
                 )
             })
             .collect();
-        let attached_label_ids: Vec<i64> = detail.labels.iter().map(|item| item.label.id).collect();
 
         let mut section =
             div()
@@ -3806,42 +3884,45 @@ impl DetailDrawer {
         }
         {
             let entity = cx.entity();
-            let mut menu = MenuItems::default();
-            // 菜单项回调要求 'static：逐项克隆标签（小结构），不整表克隆。
-            for label in all_labels.iter().cloned() {
-                let entity = entity.clone();
-                let attached = attached_label_ids.contains(&label.id);
-                let task_label_id = detail
-                    .labels
-                    .iter()
-                    .find(|item| item.label.id == label.id)
-                    .map(|item| item.task_label_id);
-                menu = menu.item(
-                    OrbitMenuItem::new(label.title.clone())
-                        .icon(
-                            "icons/circle.svg",
-                            project_color(&label.hex_color, hsla(0x000000).opacity(0.4)),
-                        )
-                        .checked(attached)
-                        .on_click(move |_window, cx| {
-                            entity.update(cx, |this, cx| {
-                                if let Some(task_label_id) = task_label_id {
-                                    this.detach_label(task_label_id, cx);
-                                } else {
-                                    this.attach_label(label.id, cx);
-                                }
-                            });
-                        }),
-                );
-            }
-            chips = chips.child(Self::menu_button(
+            let labels_for_menu = all_labels.clone();
+            let detail_for_menu = detail.clone();
+            // N7：标签菜单点击时才构建（此前每帧遍历全部标签并克隆条目）。
+            chips = chips.child(Self::menu_button_lazy(
                 Button::new("detail-add-label")
                     .outline()
                     .h(px(24.))
                     .px(px(SPACE_SM))
                     .text_size(crate::theme::font(FONT_XS))
                     .label("+ 标签"),
-                menu.into_vec(),
+                move || {
+                    let mut menu = MenuItems::default();
+                    for label in labels_for_menu.iter().cloned() {
+                        let entity = entity.clone();
+                        let task_label_id = detail_for_menu
+                            .labels
+                            .iter()
+                            .find(|item| item.label.id == label.id)
+                            .map(|item| item.task_label_id);
+                        menu = menu.item(
+                            OrbitMenuItem::new(label.title.clone())
+                                .icon(
+                                    "icons/circle.svg",
+                                    project_color(&label.hex_color, hsla(0x000000).opacity(0.4)),
+                                )
+                                .checked(task_label_id.is_some())
+                                .on_click(move |_window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        if let Some(task_label_id) = task_label_id {
+                                            this.detach_label(task_label_id, cx);
+                                        } else {
+                                            this.attach_label(label.id, cx);
+                                        }
+                                    });
+                                }),
+                        );
+                    }
+                    menu.into_vec()
+                },
                 cx,
             ));
         }
@@ -3886,7 +3967,6 @@ impl DetailDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = *p;
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
         };
@@ -3899,77 +3979,20 @@ impl DetailDrawer {
         // 间隔档都在行内改；删除走行内二次确认（与附件行同款）。
         let reminder_menu = {
             let entity = cx.entity();
-            // 相对档（Tauri buildReminderDueOptions + reminderEndMs 同口径）：
-            // 结束时刻置组首，其后截止当天 09:00 / 截止前 1h·30m·15m，同刻去重。
-            let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
-            if let Some(due) = detail.task.due_date {
-                let day9 = local_hm_on(due, 9, 0);
-                relative.push(("截止当天 09:00".to_string(), Some(hm_text(day9)), day9));
-                for (label, minutes) in [
-                    ("截止前 1 小时", 60i64),
-                    ("截止前 30 分钟", 30),
-                    ("截止前 15 分钟", 15),
-                ] {
-                    let at = due - minutes * 60_000;
-                    relative.push((label.to_string(), Some(hm_text(at)), at));
-                }
-            }
-            if let Some(end) = reminder_end_ms(&detail.task) {
-                relative.insert(0, ("结束时".to_string(), Some(hm_text(end)), end));
-            }
-            let mut seen: Vec<i64> = Vec::new();
-            let relative: Vec<(String, Option<String>, i64)> = relative
-                .into_iter()
-                .filter(|(_, _, at)| {
-                    if seen.contains(at) {
-                        false
-                    } else {
-                        seen.push(*at);
-                        true
-                    }
-                })
-                .collect();
-            let mut items: Vec<OrbitMenuItem> = relative
-                .into_iter()
-                .map(|(label, hint, at)| {
-                    let entity = entity.clone();
-                    let mut item = OrbitMenuItem::new(label)
-                        .icon("icons/bell.svg", palette.muted)
-                        .on_click(move |_window, cx| {
-                            entity.update(cx, |this, cx| this.add_reminder(at, cx));
-                        });
-                    if let Some(hint) = hint {
-                        item = item.hint(hint);
-                    }
-                    item
-                })
-                .collect();
-            if !items.is_empty() {
-                items.push(OrbitMenuItem::separator());
-            }
-            let options = [
-                ("1 小时后", now_ms + 3_600_000),
-                ("今晚 18:00", local_at(0, 18, 0)),
-                ("明天 09:00", local_at(1, 9, 0)),
-            ];
-            items.extend(options.into_iter().map(|(label, at)| {
-                let entity = entity.clone();
-                OrbitMenuItem::new(label)
-                    .icon("icons/bell.svg", palette.muted)
-                    .on_click(move |_window, cx| {
-                        entity.update(cx, |this, cx| this.add_reminder(at, cx));
-                    })
-            }));
+            let detail_for_menu = detail.clone();
+            let menu_palette = *p;
             crate::ui::tooltip::trigger(
                 "tip-add-reminder",
                 "添加提醒",
-                Self::menu_button(
+                Self::menu_button_lazy(
                     Button::new("add-reminder")
                         .ghost()
                         .compact()
                         .rounded(px(theme::RADIUS))
                         .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted)),
-                    items,
+                    move || {
+                        reminder_menu_items(entity.clone(), &detail_for_menu.task, &menu_palette)
+                    },
                     cx,
                 ),
                 cx,

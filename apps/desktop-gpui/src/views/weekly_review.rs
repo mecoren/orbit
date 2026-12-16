@@ -9,8 +9,6 @@
 //! 只渲染与收集交互；写路径走 core `business_api::update_todo_task`，
 //! 成功后 emit [`WeeklyReviewEvent::Changed`] 让宿主 reload。
 
-use std::collections::HashSet;
-
 use chrono::{Datelike, Local, Weekday};
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::base::VirtualListScrollHandle;
@@ -139,6 +137,42 @@ pub enum WeeklyReviewEvent {
     Closed,
 }
 
+/// 三组桶的共享只读视图：`Rc` 让 render 只克隆指针；处置时就地 `make_mut`
+/// + `retain` 摘除已处理任务，不再每次动作整桶 clone+filter（N6）。
+struct ReviewBuckets {
+    overdue: std::rc::Rc<Vec<TodoTaskListItem>>,
+    undated: std::rc::Rc<Vec<TodoTaskListItem>>,
+    stalled: std::rc::Rc<Vec<TodoTaskListItem>>,
+}
+
+impl ReviewBuckets {
+    fn new(raw: logic::WeeklyReviewBuckets) -> Self {
+        Self {
+            overdue: std::rc::Rc::new(raw.overdue),
+            undated: std::rc::Rc::new(raw.undated),
+            stalled: std::rc::Rc::new(raw.stalled),
+        }
+    }
+
+    fn list(&self, step: Step) -> std::rc::Rc<Vec<TodoTaskListItem>> {
+        match step {
+            Step::Overdue => self.overdue.clone(),
+            Step::Undated => self.undated.clone(),
+            Step::Stalled => self.stalled.clone(),
+        }
+    }
+
+    fn total_len(&self) -> usize {
+        self.overdue.len() + self.undated.len() + self.stalled.len()
+    }
+
+    fn remove(&mut self, ids: &[i64]) {
+        for bucket in [&mut self.overdue, &mut self.undated, &mut self.stalled] {
+            logic::remove_review_task_ids(std::rc::Rc::make_mut(bucket), ids);
+        }
+    }
+}
+
 pub struct WeeklyReviewDialog {
     service: Handle,
     pool: Option<SqlitePool>,
@@ -149,13 +183,9 @@ pub struct WeeklyReviewDialog {
     project_id: Option<i64>,
     step: Step,
     /// 打开时一次归集的三步桶（P11：不再持有整份快照副本；只存三组子集）。
-    buckets: Option<logic::WeeklyReviewBuckets>,
-    /// 当前步骤可见列表缓存：键 = (步骤序号, 已处置数)。
-    current_cache: Option<(usize, usize, std::rc::Rc<Vec<TodoTaskListItem>>)>,
+    buckets: Option<ReviewBuckets>,
     /// 剩余条数：只在打开/处置时重算，render 不再每帧扫三桶（N6）。
     remaining_cache: usize,
-    /// 已处置（处理或跳过）的任务 id。
-    handled: HashSet<i64>,
     busy: bool,
     message: Option<SharedString>,
     /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
@@ -174,9 +204,7 @@ impl WeeklyReviewDialog {
             project_id: None,
             step: Step::Overdue,
             buckets: None,
-            current_cache: None,
             remaining_cache: 0,
-            handled: HashSet::new(),
             busy: false,
             message: None,
             focus: cx.focus_handle(),
@@ -211,11 +239,9 @@ impl WeeklyReviewDialog {
 
     fn open_inner(&mut self, buckets: logic::WeeklyReviewBuckets, cx: &mut Context<Self>) {
         // P11：调用方按快照直接归集三组子集，弹层不再持有整份任务副本。
-        self.remaining_cache =
-            buckets.overdue.len() + buckets.undated.len() + buckets.stalled.len();
+        let buckets = ReviewBuckets::new(buckets);
+        self.remaining_cache = buckets.total_len();
         self.buckets = Some(buckets);
-        self.current_cache = None;
-        self.handled.clear();
         self.step = Step::Overdue;
         self.busy = false;
         self.message = None;
@@ -228,9 +254,7 @@ impl WeeklyReviewDialog {
             self.open = false;
             // P11：关闭即释放桶/可见列表，不在后台占用任务副本。
             self.buckets = None;
-            self.current_cache = None;
             self.remaining_cache = 0;
-            self.handled.clear();
             self.pool = None;
             cx.emit(WeeklyReviewEvent::Closed);
             cx.notify();
@@ -241,44 +265,16 @@ impl WeeklyReviewDialog {
         self.open
     }
 
-    /// 当前步骤可见列表（按 (步骤, 已处置数) 缓存，虚拟列表只读共享引用）。
-    fn current_list_shared(&mut self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
-        let key = (self.step.index(), self.handled.len());
-        if let Some((step, handled, list)) = &self.current_cache
-            && *step == key.0
-            && *handled == key.1
-        {
-            return list.clone();
-        }
-        let buckets = self.buckets.as_ref().expect("周回顾桶在打开时建立");
-        let list: Vec<TodoTaskListItem> = match self.step {
-            Step::Overdue => buckets.overdue.clone(),
-            Step::Undated => buckets.undated.clone(),
-            Step::Stalled => buckets.stalled.clone(),
-        }
-        .into_iter()
-        .filter(|task| !self.handled.contains(&task.id))
-        .collect();
-        let list = std::rc::Rc::new(list);
-        self.current_cache = Some((key.0, key.1, list.clone()));
-        list
+    /// 当前步骤可见列表：直接共享桶的 Rc，render 零拷贝（处置时已就地摘除）。
+    fn current_list_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
+        self.buckets
+            .as_ref()
+            .expect("周回顾桶在打开时建立")
+            .list(self.step)
     }
 
     fn remaining(&self) -> usize {
         self.remaining_cache
-    }
-
-    /// 处置后重算剩余条数（每次动作一次，不在 render 每帧扫桶）。
-    fn refresh_remaining(&mut self) {
-        // 弹层已关闭时异步回调仍可能落这里：没有桶就归零，不 panic。
-        let remaining = self.buckets.as_ref().map_or(0, |buckets| {
-            [&buckets.overdue, &buckets.undated, &buckets.stalled]
-                .into_iter()
-                .flatten()
-                .filter(|task| !self.handled.contains(&task.id))
-                .count()
-        });
-        self.remaining_cache = remaining;
     }
 
     /// 本地「今天 + 18:00」等排期目标（与 Tauri `presetDueMs` 同口径）。
@@ -300,12 +296,14 @@ impl WeeklyReviewDialog {
     }
 
     fn mark_handled(&mut self, ids: &[i64], label: &str, cx: &mut Context<Self>) {
-        for id in ids {
-            self.handled.insert(*id);
-        }
         if !ids.is_empty() {
+            if let Some(buckets) = self.buckets.as_mut() {
+                buckets.remove(ids);
+                self.remaining_cache = buckets.total_len();
+            } else {
+                self.remaining_cache = 0;
+            }
             self.message = Some(format!("{label} {}", ids.len()).into());
-            self.refresh_remaining();
         }
         cx.emit(WeeklyReviewEvent::Changed);
         cx.notify();
@@ -434,7 +432,8 @@ impl WeeklyReviewDialog {
             }
             None => {
                 self.open = false;
-                self.handled.clear();
+                self.buckets = None;
+                self.remaining_cache = 0;
                 self.message = Some("周回顾完成：清单已收拢".into());
                 if let Some(project_id) = self.project_id.take() {
                     self.mark_project_reviewed(project_id, cx);

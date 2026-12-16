@@ -35,7 +35,7 @@ impl OrbitApp {
         &mut self,
         id: i64,
         name: String,
-        conditions: Option<logic::SavedFilterConditions>,
+        conditions: Option<std::rc::Rc<logic::SavedFilterConditions>>,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -64,7 +64,11 @@ impl OrbitApp {
             menu = menu.item(
                 OrbitMenuItem::new("以该条件另存…").on_click(move |window, cx| {
                     let _ = save_as.update(cx, |app, cx| {
-                        app.open_saved_filter_with_conditions(conditions.clone(), window, cx)
+                        app.open_saved_filter_with_conditions(
+                            conditions.as_ref().clone(),
+                            window,
+                            cx,
+                        )
                     });
                 }),
             );

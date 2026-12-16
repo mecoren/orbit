@@ -714,15 +714,13 @@ impl OrbitApp {
         }
     }
     /// 保存筛选器条件（snapshot_rev 键一次解析；侧栏与 rail 共用）。
-    pub(super) fn parsed_saved_filters(
-        &self,
-    ) -> std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>> {
+    pub(super) fn parsed_saved_filters(&self) -> std::rc::Rc<Vec<SavedFilterEntry>> {
         if let Some((rev, list)) = self.saved_filter_cache.borrow().as_ref()
             && *rev == self.snapshot_rev
         {
             return list.clone();
         }
-        let list: Vec<(i64, String, Option<logic::SavedFilterConditions>)> = self
+        let list: Vec<SavedFilterEntry> = self
             .snapshot
             .as_ref()
             .map(|snapshot| {
@@ -733,7 +731,8 @@ impl OrbitApp {
                         (
                             filter.id,
                             filter.name.clone(),
-                            logic::parse_saved_filter_conditions(&filter.conditions),
+                            logic::parse_saved_filter_conditions(&filter.conditions)
+                                .map(std::rc::Rc::new),
                         )
                     })
                     .collect()
