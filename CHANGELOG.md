@@ -111,6 +111,118 @@
 - **并发与回落**：沿用写序号，非最后一次写返回 `ReloadNeeded`；详情缺失/任务 id 不匹配回落整量 reload。完成态重复任务仍整量 reload（会派生下一期任务行）。
 - **验证**：Rune `cargo test --lib` 152 passed（新增 upsert 与整量快照逐字段等价用例）；`RUNE_PARITY_OK`；fmt 0。
 
+### CMP 第二十一轮：Rust FFI 探针 orbit-cmp-ffi 与构建矩阵（2026-12-16）
+
+- **FFI 选型（ADR 0017）**：新增 `crates/orbit-cmp-ffi`（lib `orbit_cmp_ffi`，C 符号前缀
+  `orbit_cmp_ffi_`，命名对齐 `orbit-flutter`；不叫 `orbit-cmp`/`orbit-cmpffi`）；采用
+  **JSON-over-JNI + C ABI**：Android 与桌面 JVM 共用 JNI 符号
+  `Java_cn_wait_orbit_cmp_core_ffi_OrbitCoreNativeJni_nativeCall`，iOS 走 staticlib
+  `orbit_cmp_ffi_call/free` 供 cinterop；不采用 FRB（Dart 专属）与 UniFFI（KMP 不统一）。
+- **Rust 探针**：`dispatch(op, payload)` 实现 `ping` / `init`（明文库初始化）/
+  `create_task` / `get_task` / `list_tasks`（全部委托 `orbit-core::api::business_api`）；
+  Rust 单测 3 例；桌面/Android 共用。
+- **Kotlin 端口**：commonMain `OrbitCoreNative`（expect）+ `OrbitCoreProbe`；
+  androidMain/desktopMain JNI actual（`ORBIT_CMP_FFI_LIB` 覆盖绝对路径）；iosMain 探针
+  占位；desktopTest `OrbitCoreFfiProbeTest`（无原生库时跳过）。
+- **构建脚本**：`apps/mobile-cmp/scripts/build-ffi.mjs`（NDK clang 交叉 + 桌面宿主构建，
+  产物落 build/ffi，不入库）；Android x86_64 `.so` **24,361,696 B**（ELF Android 26/NDK r29）
+  与 Windows DLL **11,262,976 B**（首编 22m49s，含 vendored OpenSSL）均含 JNI/C 符号；
+  Rust 单测 **3/3**，Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s）。
+- **验证**：`desktopTest **223/223 ×2**`（新增探针单测；0 skip/0 fail）；Debug **25,839,601 B** /
+  Release **3,979,266 B**；六门禁 0（`VERSION_SYNC_OK` / `VERSION_MONOTONIC_OK` / `PARITY_OK` /
+  style / `RELEASE_LOG_OK` / `KTLINT_OK`）。
+
+### CMP 第二十轮：页头实时玻璃采样与 iOS 平台能力（2026-12-16）
+
+- **页头实时玻璃**：`OrbitPageHeader` 支持 `modifier/glass`，由 `LocalOrbitGlassSource`
+  驱动 SaltUI `Modifier.glass(GlassEffect.Blur)`（72% 底色 + 主题渐变）；新增
+  `OrbitGlassHeaderPage`（滚动内容进独立 GlassSource、页头作为源外后置兄弟节点，
+  避免 Haze 自采样抹掉页头）；35 处页头全部迁移，主滚动页内容顶部留白 +56/+58，
+  列表内容滚过页头下方实时模糊；Today 本地源 + TodayStrip overlay。
+- **iOS 平台实现**：`IosFileIO`（UIDocumentPicker 导入/导出）、`ReminderPlatform.ios`
+  （UNUserNotificationCenter 单次/持续/重排取消）、`DigestPlatform.ios`（每日
+  UNCalendarNotificationTrigger）、`BackupStore.ios`（Application Support/backups
+  原子写列表读删）、`BiometricVault.ios`（LAContext + Keychain ThisDeviceOnly）、
+  `WidgetPlatform.ios`（App Group 共享 UserDefaults 快照/勾选队列）；
+  iOSApp.swift 前台通知 delegate、Info.plist 用途说明、`iosApp/OrbitWidget` WidgetKit
+  扩展源码与 entitlements、README 更新、CI 壳文件断言。
+- **验证**：6 个 iosMain 实现经 `kotlinc-native -target ios_simulator_arm64 -produce library`
+  类型检查通过；`desktopTest **222/222 ×2**`；Debug **25,839,601 B** / Release
+  **3,979,266 B**；六门禁 0（ktlint 基线重建后 `KTLINT_OK`）；模拟器
+  `android-r20-header-glass.png` 目检。
+- **仍存边界**：Rust/FRB 桥为架构级替换，未接入（ADR 0014）；iOS 完整 framework 链接
+  与 Xcode 工程/Widget target 需 macOS 验证。
+
+### CMP 第十八/十九轮：列表矩阵、搜索/空态/快速添加、设置主页与 ktlint（2026-12-16）
+
+- **列表矩阵视图档**：`TaskViewMode.MATRIX`；抽出共用 `EisenhowerMatrixBoard`，四象限页与
+  任务列表筛选上下文共用；列表 ⋮ 菜单与项目默认视图自动四档。
+- **搜索页对齐**：无副标页头、自动聚焦与清除钮、300ms 防抖、占位/空态/无结果文案对齐；
+  三路结果行 16 页边 + 22 图标 + 项目色名 + `dueShort` 截止短标（逾期红/主题蓝）+ 评论图标。
+- **空态原语**：`OrbitEmptyState` 改 56dp 图标（iconText 50%）+ 12 间距 + 14sp 居中文案 +
+  可选动作钮，对齐 Flutter `EmptyState`。
+- **快速添加面板**：`OrbitSheet` 支持无标题与自定义内边距；面板去掉标题/副标/预览胶囊，
+  改输入框 + 42dp 工具栏（已选展开胶囊）+ 固定更多 + 40 发送，对齐 Flutter。
+- **设置主页对齐**：新增 `OrbitSettingsTitle/Card/Row/SwitchRow/Divider/Desc/Note/Actions`
+  版式原语；按 Flutter 顺序重写同步（引擎摘要/立即同步/冲突角标）、回收站、每日摘要、
+  持续提醒、安全（lock 图标/加密态/主密码/指纹开关）、组织、日历与节假日、数据安全、
+  桌面小组件、关于；新增 lock/lock-open 图标。
+- **ktlint 门禁**：`scripts/ktlint-check.mjs`（按需下载 ktlint-cli 1.6.0、基线零新增）+
+  `scripts/ktlint-baseline.xml`（182 文件）；CI 两工作流接入；本机 `KTLINT_OK`。
+- **验证**：`desktopTest **222/222 ×2**`（0 skip/0 fail）；Debug **25,835,458 B** /
+  Release **3,979,266 B**；六门禁 0（含 ktlint）；模拟器截图
+  `android-r19-settings.png`/`android-r19-settings-bottom.png`/`android-r19-quickadd.png` 目检。
+
+### CMP 第十七轮：看板五档分组与表格六列 1:1（2026-12-16）
+
+- **看板对齐 Flutter 现网**：`BoardGroupBy` 扩为五档（按项目/按状态/按优先级/按标签/按截止日期），
+  状态三列与优先级 P5–P0 六列常驻（含空列）、截止五桶按优先级板着色、标签按最小有效
+  label id 单归属 + 未贴标签列；列宽 264 / 页边 12；列头色点 8 + 13/600 标题 + 12 总数；
+  卡片圆角 14 + 1px 描边（选中强调色）+ compact 勾选 + 14/1.3 两行标题 + 已收藏星标 +
+  脚注（日历+截止短标 / 铃铛+HH:mm / 进度% / 标签色点≤4）+ 非项目分组项目名；
+  空列「暂无任务」、每列 60 条窗口与溢出提示、多选态选集指示。
+- **表格对齐 Flutter 现网**：六列（完成 / 标题含星标+我的一天 32dp 开关与进度 / 项目 /
+  标签色点≤2 / 截止+铃铛 / 时长），表头 32、行高 56、水平 12、底部 divider、选中 10%
+  强调底；未设值显示「—」；表头「标题」内 64dp 占位与行内双开关同宽，列与数据行对齐。
+- **交互与持久化**：`AppSettings.taskViewMode`/`kanbanGroupBy` 持久化（默认 LIST/STATUS），
+  列表页切换即落库；列表/看板/表格长按统一弹任务操作菜单（对齐 Flutter），批量选择仍走
+  ⋮ 菜单；新增 `sunrise` lucide 图标（我的一天）。
+- **验证**：`:composeApp:desktopTest` **221/221 ×2**（新增 `ViewModesParityTest` 1 例，
+  连跑两遍 0 skipped/0 failures/0 errors）；Debug **26,444,952 B** / Release **3,962,882 B**；
+  五门禁 0；模拟器截图 `android-r17-board.png`/`android-r17-board-due.png`/`android-r17-table.png` 目检。
+
+### CMP 第十六轮：启动性能 P0、侧栏项目卡/未分组与四象限 1:1（2026-12-16）
+
+- **启动性能 P0（修 ANR/超时）**：定位到 `OrbitGlassPanel` 默认 `GlassEffect.Regular`
+  （SaltUI 折射玻璃 / HazeGlass）在软件 GPU 下首帧耗时 >15s，RenderThread 100% kernel
+  致输入焦点等待 5s 触发 ANR；改 `GlassEffect.Blur`（Haze 模糊档，保留采样/描边/高光）
+  后同模拟器冷启动 **4.33–9.41s + 1 次 timeout → 1.42–3.09s 全部成功**（最终构建 6 次
+  COLD 1.69–3.09s 中位 2.57s；Flutter 参考包 2.31–4.59s）；`OrbitGlassTest` 采样回归仍通过。
+- **启动门控异步化**：`OrbitApp` 的整库读取/解密反序列化/首启种子构建全部移到
+  `Dispatchers.Default`（`BootState` Loading/Locked/Ready/Failed），Loading 期只绘底色，
+  大库不阻塞首帧；加密解锁门沿用后台 PBKDF2；`UnlockGateTest` 用 `waitUntil` 适配。
+- **侧栏对齐 Flutter 现网**：功能卡收敛为 4 行（搜索/筛选器/回顾/回收站），分诊入口迁至
+  任务列表 ⋮ 菜单「分诊未分组」；「项目」段标题 + 分段卡（项目行 = 深度×14 缩进 +
+  折叠箭头 30×48 + 彩色 folder 22 + 标题 16/500 + 待回顾琥珀点 + 计数徽标 + 拖拽把手；
+  新建项目为卡末段）；把手拖拽垂直重排落 `sortOrder`（`reorderProjects`）；已归档段
+  （folder + 15sp 次要 + 恢复）与未分组独立单段卡；新增 `gripVertical` 图标。
+- **四象限 1:1**：改 2×2 常驻满视口（不整页滚动、格内 LazyColumn 自滚、每象限上限 60
+  与溢出提示）；四格等分剩余高度、页头去副标/说明菜单；卡头 16dp 语义色圆底白罗马数字 +
+  行动短语 13/600 着色 + 计数 12/600 + 1px 分隔线、空象限居中「没有任务」；行 = compact
+  方角勾选 + 标题 13/500 单行 + 次行（截止短标蓝/红 + 铃铛 + 进度%）+ 星标 32 热区；
+  点进详情/长按操作/勾选完成/星标收藏；`OrbitCheckbox` 增 `compact` 参数。
+- **发版收口**：`docs/RELEASE.md` 补灰度放量门槛表（Internal → Alpha → 1%…100%）、
+  回滚触发标准、三端回滚动作（Play Halt/Release 下架/`latest-cmp.json` 只升不降/数据备份/
+  热修复流程）与完整发布检查单；CI `mobile-cmp.yml` 增 `version-monotonic` 门禁并修正
+  JDK 25 步骤名称。
+- **验证**：`desktopTest **220/220 ×2**`（新增 `SidebarParityTest` 2 例、`MatrixParityTest`
+  2 例；0 skip / 0 failure）；`:androidApp:assembleDebug` **26,424,726 B** /
+  `assembleRelease` **3,962,882 B**；五门禁 0（`VERSION_SYNC_OK 0.1.4 (10)` /
+  `VERSION_MONOTONIC_OK 10` / `PARITY_OK` / style 通过 / `RELEASE_LOG_OK 0.1.4`）；
+  Pixel_9_Pro_XL 模拟器最终构建 6 次 COLD 冷启动 **1.69–3.09s**（中位 2.57s，全部成功）、
+  PSS 34.8MB；截图 `android-r16-sidebar.png`/`android-r16-matrix.png` 目检通过（矩阵
+  50% 换行缺陷已修为截止文案让位省略）。
+
 ### CMP 第十五轮：Flutter 现网 UI 1:1 对齐（原语、卡片任务行与侧栏，2026-12-16）
 
 - **参考包同机实拍**：在 Pixel_9_Pro_XL 模拟器构建运行 Flutter x86_64 release（38.1MB），

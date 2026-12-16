@@ -106,7 +106,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18aj_GPUI第35轮收口.md](18aj-gpui-round35.md) | 2026-12-15：第 35 轮——gpui-kit 1.0.0 + 官方 gpui 0.3.0 升级收口：应用层恢复滚轮平滑滑行/整页滚轮/滚动条翻页缓动、页面入场首帧 paint 重锚、Mica 遮罩淡变、对话框阴影与描边；cargo audit serde_json 升级、发版文档/对齐门禁补强与全量终验 |
 | [19_Rune桌面壳计划.md](19_rune-desktop-plan.md) | 2026-12-11：`apps/desktop-rune` 用 Rune + Rune Kit 复刻桌面端——完成判据 R-O1–R-O8、架构决策 R1–R11、P0–P8 阶段计划、R2 全量端口与 R3 收口批（保存筛选器/标签/模板/数据/冲突/热键/通知/看板拖拽/表格列显隐）、R4 四路审计增量批（事件泵/调度器/keyring/应用内菜单/滚动条/新建抽屉/项目树/键盘/回顾中心/轻提示栈）、功能面/几何/色板基线、依赖源兜底与差异登记 |
 | [20_GPUI上游维护与升级策略.md](20_gpui上游维护与升级策略.md) | 2026-12-12 起：GPUI 锁版与升级十步；2026-12-15 更新为 gpui-kit 1.0.0 + 官方 gpui 0.3.0（vendor 补丁集退出构建链、行为差异与 API 边界、安全响应与回滚取证） |
-| [21_NSH桌面壳计划.md](21_nsh-desktop-plan.md) | 2026-12-12：`apps/desktop-nsh` 用 Native Shell 0.9 + nsh-miuix 0.1.5 复刻桌面端——完成判据 N-O1–N-O8、数据桥 JSON 路由、布局映射、功能对照与差异登记 |
+| [21_NSH桌面壳计划.md](21_nsh-desktop-plan.md) | 2026-12-12：`apps/desktop-nsh` 用 Native Shell 0.9 + `nsh/base` 原语层复刻桌面端（2026-12-15 第 13 轮已全量移除 `nsh-miuix`）——完成判据 N-O1–N-O8、数据桥 JSON 路由、布局映射、功能对照与差异登记 |
 | [22_三壳对比评估-GPUI-Rune-Tauri-2026-12-15.md](22_三壳对比评估-GPUI-Rune-Tauri-2026-12-15.md) | 2026-12-15/16：GPUI / Rune / Tauri 三维量化对比（UI 表现力 / 功能覆盖 / 运行时性能），19 个细分项、1–10 整数评分与逐项锚点、实测/官方文档依据、分维度对齐判定、P0–P2 计划与 Rune R31–R32 优化执行记录 |
 | [23_桌面三壳性能统一基准表-2026-12-15.md](23_桌面三壳性能统一基准表-2026-12-15.md) | 2026-12-15：三壳同一页性能基准（20k/50k/100k 启动、WS/private、空闲 CPU、滚动 p95、包体），含数据集、复跑命令、基线/门禁位置与 N/A 边界 |
 | [24_GPUI第36轮缺口收口.md](24_gpui-round36-gap-closure.md) | 2026-12-16：第 36 轮——自绘滚动条补齐 Argus 贴框轨道/轨道内缩/RTL 几何纯函数与单测；设置页对齐 Argus `section_search` 设置项级搜索、结果页、点击定位与 1.8s 缓出高亮；对齐度门禁增原语/搜索锚点 |
@@ -135,6 +135,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [0014](adr/0014-cmp-kotlin-repository-boundary.md) | CMP 壳数据层的 Rust 核心边界 |
 | [0015](adr/0015-cmp-opaque-surface.md) | CMP 壳暂不接 OS4 实时玻璃 |
 | [0016](adr/0016-cmp-miuix-native-overlay.md) | CMP 弹层迁 Miuix 原生 OverlayBottomSheet |
+| [0017](adr/0017-cmp-ffi-json-jni.md) | CMP 端 FFI 层选型与命名（orbit-cmp-ffi，JSON-over-JNI + C ABI） |
 
 > 0008 / 0009 为历史预留号，实际缺号（见 ADR 0010 编号说明），补建会造成二次混淆，故从 0011 顺延。
 

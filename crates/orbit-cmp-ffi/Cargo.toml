@@ -1,0 +1,33 @@
+# =============================================================================
+# orbit-cmp-ffi — Compose Multiplatform 移动端 FFI 探针/桥接层
+# 职责：把 orbit-core 包装为跨平台 C ABI + JNI 入口（JSON 入/出），不含业务。
+# 命名对齐 orbit-flutter（crate 目录 kebab-case、lib snake_case）：
+#   crate: orbit-cmp-ffi / lib: orbit_cmp_ffi / C 符号前缀: orbit_cmp_ffi_
+# 平台矩阵：
+#   - Android / 桌面 JVM：JNI 导出（Java_cn_wait_orbit_cmp_core_ffi_OrbitCoreNativeJni_nativeCall）
+#   - iOS：staticlib C ABI（orbit_cmp_ffi_call / orbit_cmp_ffi_free），待 cinterop 接入
+# =============================================================================
+[package]
+name = "orbit-cmp-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "orbit_cmp_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+orbit-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+once_cell.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+parking_lot = "0.12"
+# JNI 入口（Android + 桌面 JVM 共用同一导出符号；iOS 走 C ABI 不编译此模块）
+jni = "0.21"
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

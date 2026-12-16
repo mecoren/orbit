@@ -170,10 +170,9 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
   `node apps/desktop-nsh/scripts/perf-probe.mjs`（启动耗时 + 内存/CPU 采样）。
   宿主程序 `nsh-windows-host.exe` / `nsh-windows-app.exe` 需与 `nsh.exe` 同目录
   （本机用 `cargo install nsh-windows-host / nsh-windows-app --version 0.9.0` 自建）。
-- **口径**：信息架构与功能面取 Tauri 桌面版；布局几何与视觉表面取 GPUI 壳（Argus 基线）；
-  系统集成走 nsh 0.9 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、
-  `Tray`、`updater`）；数据目录/主密码/设备标识与其它壳共用。
-- 当前状态源：`docs/21_nsh-desktop-plan.md`（§9 功能/流程对标、§13 去 miuix 记录、§14 第 14 轮）。
+- **口径**：信息架构与功能面取 Tauri 桌面版；布局几何与视觉表面取 GPUI 壳（Argus 基线）1:1；
+  组件层只用 nsh 原生 View/Text/Scroll/Canvas 与 `nsh/base`（零第三方 UI 库，2026-12-15 已移除 `nsh-miuix`，见 `docs/21` §13）；系统集成走 nsh 0.9 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、`Tray`、`updater`）；数据目录/主密码/设备标识与其它壳共用。
+- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口、§13 去 miuix 记录、§14 第 14 轮）。
   版本真值仍只取 `apps/desktop/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
 
 ## 版本发布与更新流程（改版本号时自动执行）

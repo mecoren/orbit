@@ -169,17 +169,75 @@
 | 回归与产物 | ✅ | `OrbitTaskRowTest` 2 例 + `OrbitGlassTest` 4 例 + `OrbitUiSmokeTest` 全绿；`desktopTest 216/216 ×2`；Debug/Release/desktop 产物可构建；五门禁 0；parity-check 新增 11 条第十五轮断言 |
 | 同机 A/B（模拟器） | 🟡 | 同一 Pixel_9_Pro_XL（软件 GPU）实测 CMP Release vs Flutter x86_64 release：PSS **31.5–40.8MB vs 90.1–97.3MB**、APK **3.95MB vs 38.1MB**（明显占优）；冷启动 CMP 成功轮次 2.05–3.17s，但 **6 次中 2 次 `am start -W` 超时（约 10.4s）**，Flutter 2.31–4.59s 全部成功（CMP 启动稳定性待查，见下轮） |
 
+## 一之七、第十六轮：启动性能 P0 + 侧栏项目卡/未分组 + 四象限 1:1（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 冷启动超时/ANR（P0） | ✅ | 根因实测：SaltUI `GlassEffect.Regular`（Haze 折射玻璃 HazeGlass）软件 GPU 首帧 >15s、RenderThread 100% kernel 致输入焦点超时 ANR；改 `GlassEffect.Blur`（Haze 模糊档，保留采样/边缘高光）后同机冷启动 **1.42–3.09s 全部成功**（异步门控后 6 次 1.42–2.46s；最终构建 6 次 COLD 1.69–3.09s 中位 2.57s；原 4.33–9.41s + 1 次 timeout 10.66s）；Flutter 参考包 2.31–4.59s；PSS 31.3–39.2MB（最终 34.8MB） |
+| 启动门控异步化 | ✅ | `OrbitApp` 读取/解密/反序列化/种子构建移到 `Dispatchers.Default`（`BootState`），Loading 期只绘底色；`UnlockGateTest` 改 `waitUntil` 适配；大库不阻塞首帧 |
+| 侧栏功能卡/未分组 | ✅ | 功能卡收敛为 4 行（搜索/筛选器/回顾/回收站）；分诊入口迁至任务列表 ⋮ 菜单「分诊未分组」；未分组为项目段后独立单段卡（inbox 图标 + 16/500 + 计数徽标 + 右箭头） |
+| 侧栏项目卡 | ✅ | 「项目」段标题 + 分段卡：项目行 = 深度×14 缩进 + 折叠箭头（22/30×48 热区，叶子等宽占位）+ 彩色 folder 22 + 标题 16/500 + 待回顾琥珀点 8 + 计数徽标 + 拖拽把手 30×48；新建项目为卡末段（+ 图标 + 15sp 次要）；已归档段 = folder 彩色 + 15sp 次要 + 恢复文字钮；行 16/12 内边距、横向拖动改层级保留、长按操作菜单 |
+| 项目垂直重排 | ✅ | 把手拖拽跟手位移并在松手后按行高折算步数，`OrbitRepository.reorderProjects` 回写可见序 `sortOrder`；`SidebarParityTest` 2 例（结构 + 重排落库） |
+| 四象限 1:1 | ✅ | 2×2 常驻四格等分剩余视口（不整页滚动、格内 LazyColumn 自滚、每象限上限 60 + 溢出提示）；卡头 16dp 圆底白罗马数字 + 行动短语 13/600 着色 + 计数 12/600（空态灰）+ 1px 分隔线；空象限居中「没有任务」12 次要；行 = compact 勾选（视觉 22/宽 44 热区）+ 标题 13/500 单行 + 次行（截止短标 11 蓝/红 + 铃铛 11 + 进度 11）+ 星标 32 热区；点进详情/长按菜单/勾选完成/星标收藏；`MatrixParityTest` 2 例（空矩阵 2×2 无整页滚动、勾选/星标） |
+| 发版收口 | ✅ | `RELEASE.md` 补灰度放量门槛表、回滚触发标准与三端动作（Play Halt/Release 下架/`latest-cmp.json` 只升不降/数据备份/热修复流程）、发布检查单对齐；CI `mobile-cmp.yml` 增 `version-monotonic` 门禁（fetch-depth 0）与 Java 25 文案 |
+
+## 一之八、第十七轮：看板五档分组与表格六列 1:1（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 看板五档分组 | ✅ | 新增 `BoardGroupBy`=PROJECT/STATUS/PRIORITY/LABEL/DUE（顺序与文案对齐 Flutter）；状态三列常驻、优先级 P5–P0 六列常驻、截止五桶（逾期/今天/本周/以后/无截止日期，颜色取优先级板）、标签有任务各列按标题排序 + 未贴标签（任务按最小有效 label id 单归属）、项目有任务才成列 + 未分组 |
+| 看板版式 | ✅ | 列宽 264 / 列间距 12 / 页边 12；列头色点 8 + 标题 13/600 + 总数 12；卡片圆角 14、1px 描边（选中强调色）、内边距 12、compact 勾选 + 标题 14/1.3 两行 + 星标仅已收藏、脚注（日历 12 + 截止短标 / 铃铛 12 + HH:mm / 进度% / 标签色点≤4）/ 非项目分组项目名 11；空列「暂无任务」12sp 70%；每列 60 条窗口 + 「还有 N 条（进入列表查看全部）」；多选态勾选位换选集图标 |
+| 表格六列 | ✅ | 表头 32 / 行高 56 / 水平 12 / 底部 divider / 选中 10% 强调底；列 = 勾选(48) + 标题 flex4（星标/我的一天 32dp 行内开关 + 标题 13 + 进度%）+ 项目 flex2 + 标签 36（色点≤2 或 —）+ 截止 76（短标 + 铃铛 11）+ 时长 44（m/h 或 —）；表头「标题」内前 64dp 占位与行内双开关同宽，五列与数据行逐像素对齐 |
+| 视图/分组持久化 | ✅ | `AppSettings.taskViewMode`（LIST/BOARD/TABLE）与 `kanbanGroupBy`（默认 STATUS）落库，列表页切换即 `updateSettings`；未知值回落默认 |
+| 长按操作菜单 | ✅ | 列表/看板/表格长按任务统一弹 `showTaskActions` 操作菜单（对齐 Flutter）；批量选择仍由 ⋮ 菜单「批量选择」进入，多选态行/卡点击切换选中 |
+| 回归用例 | ✅ | 新增 `ViewModesParityTest` 1 例（看板状态三列常驻、按截止日期五桶列头、表格五列头、视图/分组落库、表格星标行内开关 +1）；模拟器截图 `android-r17-board.png`/`android-r17-board-due.png`/`android-r17-table.png` 目检 |
+
+## 一之九、第十八/十九轮：列表矩阵、搜索/空态/快速添加、设置主页与 ktlint（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 列表「矩阵」视图档 | ✅ | `TaskViewMode.MATRIX`；抽出共用 `EisenhowerMatrixBoard`（四象限页与列表筛选上下文共用）；菜单/项目默认视图自动四档；`ViewModesParityTest` 补矩阵断言 |
+| 搜索页 1:1 | ✅ | 无副标页头、自动聚焦、清除按钮、300ms 防抖、占位/空态/无结果文案对齐；三路结果行 16 页边 + 22 图标 + 项目色名 + 截止短标 12（逾期红/主题蓝）+ 评论 message 图标；虚拟化列表保留 |
+| 空态原语 | ✅ | 56dp 图标（iconText 50%）、12 间距、14sp 居中文案、可选 16 间距 `OrbitTonalButton` 动作；全部页面空态同源 |
+| 快速添加面板 | ✅ | 无标题行/无预览胶囊（`OrbitSheet(title=null)` + `contentPadding`）；输入框 + 工具栏（42dp 图标钮、已选展开「图标+值」胶囊）+ 更多固定 42 + 发送 40（语义 `创建任务`）；`QuickAddFlowTest`/冒烟适配 |
+| 设置主页 1:1 | ✅ | 新增设置版式原语 `OrbitSettingsTitle/Card/Row/SwitchRow/Divider/Desc/Note/Actions`；按 Flutter 顺序重写：同步（引擎摘要/上次同步/云同步设置/冲突待处理/立即同步）、回收站（保留时间/查看/立即清理）、每日摘要（开关+时刻+口径注）、持续提醒默认间隔、安全（加密态+修改/清除主密码+指纹开关/无硬件注）、组织（标签/模板/编辑操作/外观/功能模块/通知历史/存储清理/诊断）、日历与节假日（自动更新+缓存）、数据安全（备份与恢复）、桌面小组件（刷新/磁贴）、关于（版本）；新增 lock/lock-open 图标 |
+| ktlint 静态门禁 | ✅ | `scripts/ktlint-check.mjs` 按需下载 ktlint-cli 1.6.0 到 `.tools/`（gitignore），`scripts/ktlint-baseline.xml` 基线零新增检查全部 Kotlin 源集；`mobile-cmp.yml` 与 `mobile-cmp-release.yml` 接入；本机 `KTLINT_OK` |
+| 回归用例 | ✅ | `desktopTest **223/223 ×2**`（新增视图/搜索断言共 2 例）；`SettingsOpsUiTest`/`OrbitGlassTest`/`OrbitUiSmokeTest`/`QuickAddFlowTest` 同步新标签与弹层断言；模拟器截图 `android-r19-settings*.png`/`android-r19-quickadd.png` 目检 |
+
+## 一之十、第二十轮：页头实时玻璃采样与 iOS 平台能力（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 页头实时玻璃采样 | ✅ | `OrbitPageHeader` 加 `modifier/glass`：有 `LocalOrbitGlassSource` 时走 `OrbitSaltTheme` + SaltUI `Modifier.glass(GlassEffect.Blur)`（底色 72% + 主题渐变）；抽 `OrbitGlassHeaderPage`（滚动内容入独立 GlassSource，页头为源外后置兄弟，避开 Haze 自采样把页头抹掉的坑）；35 处页头全部迁移（Today 用本地源 + TodayStrip overlay，主滚动页 `contentPadding` 顶部 +56/+58 让内容滚过页头下方）；模拟器 `android-r20-header-glass.png` 目检 |
+| iOS 文件选择/导出 | ✅ | `IosFileIO.kt`：`UIDocumentPickerViewController(forOpeningContentTypes=UTTypeItem, asCopy=true)` 读 NSData → ByteArray；导出写 Caches 临时文件 + `forExportingURLs`；delegate 强引用防释放 |
+| iOS 提醒/摘要 | ✅ | `ReminderPlatform.ios.kt`：`UNUserNotificationCenter` 单次 TimeInterval 触发、持续提醒 ≥60s 重复、按 `orbit-reminder-` 前缀重排/取消；`DigestPlatform.ios.kt`：`UNCalendarNotificationTrigger` 每日重复（`orbit-digest`）；iOSApp.swift 注册前台 delegate |
+| iOS 自动备份 | ✅ | `BackupStore.ios.kt`：Application Support/backups，NSData atomically 写，列表按修改时间倒序，读/删 |
+| iOS 生物识别 | ✅ | `BiometricVault.ios.kt`：`LAContext` 闸门 + Keychain（`kSecClassGenericPassword`/WhenUnlockedThisDeviceOnly）存主密码；Info.plist 补 NSFaceIDUsageDescription/相册/相机 |
+| iOS 小组件 | 🟡 | `WidgetPlatform.ios.kt` 写/读 App Group `group.cn.wait.orbit.cmp` 共享 UserDefaults（快照 + 勾选队列）；新增 `iosApp/OrbitWidget` WidgetKit Swift 源码/Info.plist/entitlements 与主壳 `Orbit.entitlements`；需 macOS Xcode 添加 target 验证 |
+| iOS 验证口径 | 🟡 | 6 个 iosMain 实现经 `kotlinc-native -target ios_simulator_arm64 -produce library` 类型检查（5 个核心文件+桩编译通过，WidgetPlatform 的 suite API 单独 snippet 通过）；完整 framework 链接/真机运行仍需 macOS CI |
+| ktlint 基线 | ✅ | 因页头批量迁移行号漂移重建 `scripts/ktlint-baseline.xml`，门禁保持基线零新增；`KTLINT_OK` |
+
+## 一之十一、第二十一轮：Rust FFI 探针（orbit-cmp-ffi）（2026-12-16）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| FFI 层选型与命名 | ✅ | 新增 ADR 0017：crate `crates/orbit-cmp-ffi`（lib `orbit_cmp_ffi`、C 符号前缀 `orbit_cmp_ffi_`，命名对齐 `orbit-flutter`；不叫 `orbit-cmp`/`orbit-cmpffi`）；采用 JSON-over-JNI + C ABI 双入口，不使用 FRB（Dart 专属）与 UniFFI（KMP 不统一 + codegen 锁） |
+| Rust 探针 crate | ✅ | `crates/orbit-cmp-ffi`：`dispatch(op,payload)` JSON 协议实现 `ping`/`init`（明文库初始化，对齐 Flutter `db_init_plaintext`）/`create_task`/`get_task`/`list_tasks`（全部委托 `orbit_core::api::business_api`）；JNI 导出 `Java_cn_wait_orbit_cmp_core_ffi_OrbitCoreNativeJni_nativeCall`；C ABI `orbit_cmp_ffi_call/free`（iOS staticlib 预留）；3 个 Rust 单测（ping/unknown/init-create-get-list 往返） |
+| Kotlin FFI 端口 | ✅ | commonMain `OrbitCoreNative`（expect）+ `OrbitCoreProbe`；androidMain/desktopMain 共用 JNI actual（`ORBIT_CMP_FFI_LIB` 可指绝对路径，默认 `System.loadLibrary("orbit_cmp_ffi")`）；iosMain 探针阶段返回 `[ios_ffi_pending]`；desktopTest `OrbitCoreFfiProbeTest`（无 `ORBIT_CMP_FFI_LIB` 时跳过） |
+| 构建矩阵 | ✅ | `scripts/build-ffi.mjs`：Android x86_64 `.so` **24,361,696 B** ELF Android 26（NDK r29，含 3 符号）；桌面 Windows `orbit_cmp_ffi.dll` **11,262,976 B**（首编 22m49s，含 JNI/C 符号）；Rust 单测 3/3；Kotlin `OrbitCoreFfiProbeTest` 挂 `ORBIT_CMP_FFI_LIB` 实跑通过（1.24s） |
+| 迁移边界 | 🟡 | Kotlin `OrbitRepository` 仍为主路径（既有测试口径不动）；后续按域扩展 ops 后逐域切换：todo 全量 → 同步/备份 → 加密/迁移；iOS cinterop 需 macOS 验证 |
+
 ## 二、差距与平台边界（第十五轮复核 2026-12-16）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
-| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
-| 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
-| 弹层容器 / 实时玻璃 | 🟡 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏与 FAB 已按 ADR 0015 第十四轮更新接入 SaltUI 原生玻璃并通过模拟器验证；**页头实时玻璃采样尚未接入**（页头仍实色面、内容在其下方裁切滚动），留待下一专项 |
+| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | 🟡 | 第二十轮已实现 `IosFileIO`/`ReminderPlatform`/`DigestPlatform`/`BackupStore`/`BiometricVault` K/N 实际代码，并通过 `kotlinc-native -target ios_simulator_arm64 -produce library` 平台 API 类型检查；完整 framework 链接/Xcode 工程与真机验收需 macOS |
+| 桌面/iOS 生物识别 | 🟡 | iOS 已接 LAContext + Keychain（第二十轮，类型检查通过）；桌面无等价系统闸门（显式边界） |
+| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏/FAB 与页头均已走 SaltUI 原生玻璃（第二十轮 `OrbitGlassHeaderPage` 实时采样，内容滚过页头下方） |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
-| iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
-| ktlint / detekt 静态分析 | 🟡 | 以 `style-check.mjs`（全源集 token/println/TODO/Material）+ `OrbitA11yTest` 替代；ktlint/detekt 仍因离线无插件缓存未接 |
+| iOS 小组件 / 磁贴 | 🟡 | `WidgetPlatform.ios` 已接 App Group 共享 UserDefaults 快照/勾选队列；新增 `iosApp/OrbitWidget` SwiftUI WidgetKit 源码与 entitlements；需 macOS Xcode 建 target 验证 |
+| ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
 | 导入进度 / 取消 | ✅ | 解析/映射/分批落库在后台任务（`ImportJob`），进度条 + 取消；20MB 字节预检；`CsvImportTest` 取消与分批用例 |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 | 日历月交互 | ✅ | 左右滑翻月（60dp 阈值）、长按日期新建（预填该日）、4+N 圆点、点圆点改期（今天/明天/下周/选日期，保留原时刻） |
@@ -200,8 +258,9 @@
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
 | SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五轮已对齐原语（勾选/按钮/页头/底栏指示器）、任务卡片行、今天页分段卡、清单快捷/功能行；**矩阵/看板/表格/日历/搜索/设置/空态/快速添加面板、侧栏项目卡（folder 图标 + 计数徽标 + 拖拽把手）与未分组独立卡仍待逐屏复核** |
-| ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；**第二十轮对齐页头实时玻璃采样**；剩余：设置子页与各弹层的细项复核、设置内联明文导出/导入/维护卡（当前经备份/诊断/存储清理入口承载） |
+| 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR（`GlassEffect.Blur`）+ 启动门控异步化；模拟器冷启动 1.42–3.09s 全成功（最终 6 次 1.69–3.09s 中位 2.57s）、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
+| ktlint / detekt | ✅ | ktlint 1.6.0 基线零新增门禁已接入（CI）；detekt 由 ktlint + `style-check.mjs` 覆盖替代 |
 
 ## 三、交互与数据
 
@@ -235,7 +294,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 216/216（连跑两遍）
+./gradlew :composeApp:desktopTest        # 223/223（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -255,12 +314,17 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 216/216，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 223/223，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十五轮在模拟器上运行 Flutter 参考包并逐屏对照，把 CMP 的勾选框、按钮、
+> 结论：第十六轮先关掉第十五轮 A/B 暴露的 P0 启动超时（SaltUI 折射玻璃在软件 GPU 下
+> 首帧 >15s 触发 ANR，切 Haze 模糊档后 1.42–2.46s 全成功；启动门控异步化），再把
+> 侧栏项目卡/已归档/未分组独立卡与四象限 2×2 满视口版式对齐 Flutter 现网源码；
+> 看板/表格/搜索/设置等页面的逐屏 1:1 与页头实时玻璃采样仍登记待续。
+>
+> 第十五轮在模拟器上运行 Flutter 参考包并逐屏对照，把 CMP 的勾选框、按钮、
 > 页头几何、底栏选中胶囊、任务卡片行/今天页分段卡与侧栏快捷行对齐到 Flutter 现网
 > 形态；矩阵/设置等剩余页面、侧栏项目卡与页头实时玻璃采样如实登记待续。
 >

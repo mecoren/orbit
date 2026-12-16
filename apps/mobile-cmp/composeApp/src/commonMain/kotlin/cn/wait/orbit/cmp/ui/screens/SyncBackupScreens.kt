@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.crypto.EncryptedPayload
 import cn.wait.orbit.cmp.core.io.createPlatformFileIO
 import cn.wait.orbit.cmp.core.io.BackupStore
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -96,15 +97,18 @@ fun SyncSettingsScreen(state: OrbitAppState) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "云同步",
             subtitle = if (config.isS3) "S3 / OSS · AES-256-GCM 端到端加密" else "WebDAV · AES-256-GCM 端到端加密",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "fields") {
@@ -468,11 +472,14 @@ fun BackupScreen(state: OrbitAppState) {
     var backupRefresh by remember { mutableStateOf(0) }
     var includeDeleted by remember { mutableStateOf(true) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(title = "备份与恢复", subtitle = "本机文件 · 含附件 base64", onBack = { state.back() })
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "export") {

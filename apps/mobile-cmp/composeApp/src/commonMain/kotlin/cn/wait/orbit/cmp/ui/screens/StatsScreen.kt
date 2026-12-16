@@ -49,6 +49,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
@@ -68,6 +69,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitStatTile
 import cn.wait.orbit.cmp.ui.components.hexColor
 import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
 @Composable
@@ -81,11 +83,14 @@ fun StatsScreen(state: OrbitAppState) {
         StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "统计",
             subtitle = "完成率 ${summary.completionRate}% · 共 ${summary.total} 项",
         )
+        },
+    ) {
         PullToRefresh(
             isRefreshing = refreshing,
             onRefresh = {
@@ -103,7 +108,7 @@ fun StatsScreen(state: OrbitAppState) {
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
+                top = 56.dp + 8.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),

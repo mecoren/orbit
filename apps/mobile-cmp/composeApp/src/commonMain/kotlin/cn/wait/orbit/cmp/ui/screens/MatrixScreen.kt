@@ -1,7 +1,10 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,8 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,79 +24,120 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
+import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.EisenhowerQuadrant
-import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.groupEisenhower
+import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
-import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
-import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
-import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.dueShortText
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
+import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
+import kotlin.time.Clock
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
+
+/** 每象限最多渲染条数（对齐 Flutter 窗口化口径 `kBoardPageLimit`）。 */
+private const val MATRIX_QUADRANT_LIMIT = 60
 
 /**
- * 四象限：重要 = 优先级 ≥ 高(3)，紧急 = 截止 ≤ 今天（含逾期）。
- * 2×2 卡片，颜色与 Flutter 象限口径一致（红/琥珀/蓝/绿）。
+ * 四象限（对齐 Flutter `matrix_screen.dart` + `matrix_view.dart` 2026-12 版）：
+ *
+ * - 整幅 2×2 恒在同屏、四格等分剩余高度，**不做整页滚动**；每格任务列格内自滚；
+ * - 轴口径：重要 = 优先级 ≥ 高(3)，紧急 = 截止 ≤ 今天（含逾期）；已完成不入桶；
+ * - 象限卡：16dp 着色圆底白罗马数字徽标 + 行动短语 13/600 同色 + 计数 12/600
+ *   （空态灰）+ 1px 分隔线 + 空象限居中「没有任务」；
+ * - 行：22 方角勾选（优先级着描边）+ 标题 13/500 单行 + 次行（截止短标 11
+ *   蓝/红 + 提醒铃铛 11 + 进度 11）+ 星标 32dp 热区；点行进详情、长按弹操作、
+ *   勾选完成、星标收藏。
  */
 @Composable
 fun MatrixScreen(state: OrbitAppState) {
-    val overlay = LocalOverlay.current
-    val tasks = state.repo.activeTasks
-    val grouped = remember(tasks) { groupEisenhower(tasks) }
-    val open = remember(tasks) { tasks.count { !it.done } }
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
-            title = "四象限",
-            subtitle = "$open 项未完成 · 按重要/紧急自动分组",
-            actions = {
-                OrbitIconButton(OrbitIconName.ellipsis, "说明", onClick = {
-                    overlay.show {
-                        cn.wait.orbit.cmp.ui.components.OrbitSheet(title = "四象限规则", onDismiss = overlay::dismiss) {
-                            Text(
-                                "重要 = 优先级「高」及以上；紧急 = 截止日期在今天（含逾期）。已完成任务不进入象限。",
-                                color = OrbitTheme.colors.secondaryText,
-                                fontSize = 14.sp,
-                            )
-                        }
-                    }
-                })
-            },
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(title = "四象限")
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
+        EisenhowerMatrixBoard(
+            state = state,
+            tasks = state.repo.activeTasks,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
-                bottom = orbitBottomNavClearance(extra = 16.dp),
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val quadrants = EisenhowerQuadrant.entries
-            for (row in quadrants.chunked(2)) {
-                item(key = "row-${row.first().name}") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { quadrant ->
-                            QuadrantCard(
-                                state = state,
-                                quadrant = quadrant,
-                                tasks = grouped[quadrant].orEmpty(),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+        }
+    }
+}
+
+/**
+ * 艾森豪威尔 2×2 板面（独立四象限页与任务列表「矩阵」视图档共用）：
+ * 四格等分可用高度、格内自滚、每象限上限 [MATRIX_QUADRANT_LIMIT] 条。
+ */
+@Composable
+fun EisenhowerMatrixBoard(
+    state: OrbitAppState,
+    tasks: List<Task>,
+    modifier: Modifier = Modifier,
+) {
+    val overlay = LocalOverlay.current
+    val today = todayLocal()
+    val todayDay = today.epochDay()
+    val buckets = remember(tasks, todayDay) { groupEisenhower(tasks) }
+    val totals = buckets.mapValues { it.value.size }
+    val visible = buckets.mapValues { (_, list) -> list.take(MATRIX_QUADRANT_LIMIT) }
+    val now = Clock.System.now().toEpochMilliseconds()
+    Column(
+        modifier = modifier.padding(
+            start = 12.dp,
+            end = 12.dp,
+            top = 8.dp,
+            bottom = orbitBottomNavClearance(extra = 16.dp),
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        for (row in EisenhowerQuadrant.entries.chunked(2)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                row.forEach { quadrant ->
+                    QuadrantCell(
+                        state = state,
+                        overlay = overlay,
+                        quadrant = quadrant,
+                        tasks = visible[quadrant].orEmpty(),
+                        total = totals[quadrant] ?: 0,
+                        today = today,
+                        todayDay = todayDay,
+                        now = now,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                    )
                 }
             }
         }
@@ -101,66 +145,101 @@ fun MatrixScreen(state: OrbitAppState) {
 }
 
 @Composable
-private fun QuadrantCard(
+private fun QuadrantCell(
     state: OrbitAppState,
+    overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
     quadrant: EisenhowerQuadrant,
     tasks: List<Task>,
+    total: Int,
+    today: LocalDate,
+    todayDay: Int,
+    now: Long,
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors
-    val overlay = LocalOverlay.current
     val accent = hexColor(quadrant.accentHex)
-    OrbitCardBox(modifier = modifier.heightIn(min = 220.dp), padding = PaddingValues(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(3.dp).heightIn(min = 14.dp).clip(CircleShape).background(accent))
+    Column(
+        modifier = modifier
+            .clip(OrbitShapes.medium)
+            .background(colors.surface)
+            .border(1.dp, colors.outline, OrbitShapes.medium),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    romanNumeral(quadrant),
+                    color = colors.onAccent,
+                    fontSize = 9.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Spacer(Modifier.width(6.dp))
             Text(
                 quadrant.label,
-                color = colors.titleText,
+                color = accent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(tasks.size.toString(), color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.padding(top = 6.dp))
-        if (tasks.isEmpty()) {
+            Spacer(Modifier.width(4.dp))
             Text(
-                "没有任务",
-                color = colors.deactivatedText,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(vertical = 12.dp),
+                total.toString(),
+                color = if (total == 0) colors.secondaryText else accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
             )
-        } else {
-            // 象限内独立滚动：第 5 项起不再被 “+N” 折叠，四象限高度仍保持稳定。
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 280.dp),
-            ) {
-                items(tasks, key = { it.id }) { task ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(OrbitShapesSmall)
-                            .clickable { state.openTask(task.id) }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OrbitCheckbox(
-                            checked = false,
-                            onClick = { state.completeTaskWithUndo(task.id) },
-                            priority = task.priority,
+        }
+        OrbitDivider()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            if (tasks.isEmpty()) {
+                Text(
+                    "没有任务",
+                    color = colors.secondaryText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                ) {
+                    items(tasks, key = { it.id }) { task ->
+                        QuadrantRow(
+                            state = state,
+                            overlay = overlay,
+                            task = task,
+                            today = today,
+                            todayDay = todayDay,
+                            now = now,
                         )
-                        Text(
-                            task.title,
-                            color = colors.bodyText,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                    }
+                    if (total > tasks.size) {
+                        item {
+                            Text(
+                                "还有 ${total - tasks.size} 条（进入列表查看全部）",
+                                color = colors.secondaryText.copy(alpha = 0.7f),
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -168,4 +247,115 @@ private fun QuadrantCard(
     }
 }
 
-private val OrbitShapesSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+/** 象限格内紧凑任务行（对齐 Flutter `_QuadrantRow`）：勾选 + 标题/次行 + 星标。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuadrantRow(
+    state: OrbitAppState,
+    overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
+    task: Task,
+    today: LocalDate,
+    todayDay: Int,
+    now: Long,
+) {
+    val colors = OrbitTheme.colors
+    val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
+    val dueLabel = dueShortText(task, today)
+    val reminder: Reminder? = task.reminders.minWithOrNull(
+        compareBy<Reminder> { if (it.notified) 1 else 0 }.thenBy { it.remindAt },
+    )
+    val reminderFired = reminder != null && !reminder.notified && reminder.remindAt <= now
+    val pct = task.percentDone
+    val showMeta = dueLabel != null || reminder != null || pct in 1..99
+    val muted = colors.deactivatedText
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { state.openTask(task.id) },
+                onLongClick = { showTaskActions(state, overlay, task.id) },
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        OrbitCheckbox(
+            checked = task.done,
+            onClick = { state.completeTaskWithUndo(task.id) },
+            priority = task.priority,
+            compact = true,
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 0.dp),
+        ) {
+            Text(
+                task.title,
+                color = if (task.done) colors.secondaryText else colors.titleText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textDecoration = if (task.done) TextDecoration.LineThrough else null,
+            )
+            if (showMeta) {
+                Row(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (dueLabel != null) {
+                        Text(
+                            dueLabel,
+                            color = if (overdue) OrbitOverdueRed else colors.accent,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // 半屏宽格：截止文案先让位收缩，进度百分比不换行。
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (reminder != null) {
+                        if (dueLabel != null) Spacer(Modifier.width(4.dp))
+                        OrbitIcon(
+                            OrbitIconName.bell,
+                            if (reminderFired) OrbitOverdueRed else colors.secondaryText,
+                            size = 11.dp,
+                        )
+                    }
+                    if (pct in 1..99) {
+                        if (dueLabel != null || reminder != null) Spacer(Modifier.width(4.dp))
+                        Text("$pct%", color = colors.secondaryText, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+        // 星标行内开关（32dp 热区；对齐 Flutter `_QuadrantRow` onToggleFavorite）
+        val favorite = task.favorite
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button) {
+                    state.undoable(if (favorite) "已取消收藏" else "已收藏") {
+                        state.repo.toggleFavorite(task.id)
+                    }
+                }
+                .semantics { contentDescription = if (favorite) "取消收藏" else "收藏" },
+            contentAlignment = Alignment.Center,
+        ) {
+            OrbitIcon(
+                OrbitIconName.star,
+                if (favorite) (if (task.done) muted else OrbitStarYellow) else muted,
+                size = 12.dp,
+            )
+        }
+    }
+}
+
+private fun romanNumeral(quadrant: EisenhowerQuadrant): String = when (quadrant) {
+    EisenhowerQuadrant.URGENT_IMPORTANT -> "Ⅰ"
+    EisenhowerQuadrant.IMPORTANT_NOT_URGENT -> "Ⅱ"
+    EisenhowerQuadrant.URGENT_NOT_IMPORTANT -> "Ⅲ"
+    EisenhowerQuadrant.NEITHER -> "Ⅳ"
+}

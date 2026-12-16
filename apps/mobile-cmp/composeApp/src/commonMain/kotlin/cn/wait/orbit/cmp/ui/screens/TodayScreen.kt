@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +58,14 @@ import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.moriafly.salt.ui.UnstableSaltUiApi
+import com.moriafly.salt.ui.material.glassSource
+import com.moriafly.salt.ui.material.rememberGlassSource
+import cn.wait.orbit.cmp.ui.components.LocalOrbitGlassSource
+
 /** 今天视图：逾期 + 今天两段，页头进度线按今日完成比例。 */
+@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun TodayScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
@@ -109,67 +117,22 @@ fun TodayScreen(state: OrbitAppState) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
-            title = "今天",
-            titleWidget = {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = openViewOptions),
-                ) {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(
-                            "今天",
-                            color = OrbitTheme.colors.titleText,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        OrbitIcon(
-                            OrbitIconName.chevronDown,
-                            OrbitTheme.colors.secondaryText,
-                            size = 16.dp,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "${overdue.size + todayTasks.size}",
-                            color = OrbitTheme.colors.secondaryText,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    Text(
-                        "${today.month.number}月${today.day}日 ${today.weekdayText()}",
-                        color = OrbitTheme.colors.secondaryText,
-                        fontSize = 11.sp,
-                        lineHeight = 13.2.sp,
-                    )
-                }
-            },
-            progress = progress,
-            actions = {
-                OrbitIconButton(OrbitIconName.ellipsis, "视图选项", onClick = openViewOptions)
-            },
-        )
-        TodayStrip(
-            tasks = state.repo.activeTasks,
-            budgetMinutes = state.repo.settings.capacityBudgetMinutes,
-            onTapBudget = {
-                val current = state.repo.settings.capacityBudgetMinutes
-                showTextInputSheet(overlay, "每日容量", current?.toString() ?: "", "分钟（留空清除）") { value ->
-                    val minutes = value.trim().toIntOrNull()?.takeIf { it > 0 }
-                    state.repo.updateSettings { it.copy(capacityBudgetMinutes = minutes) }
-                    state.showToast(if (minutes == null) "已清除每日容量" else "每日容量：$minutes 分钟")
-                }
-            },
-        )
+    val stripVisible = doneToday.isNotEmpty() ||
+        state.repo.settings.capacityBudgetMinutes != null ||
+        cn.wait.orbit.cmp.data.todayLoadMinutes(state.repo.activeTasks, todayDay) > 0
+    val headerGlass = rememberGlassSource()
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 采样源只包滚动内容：页头必须是源之外的后置兄弟节点（Haze 口径），
+        // 否则自采样会把页头内容抹掉。
+        Box(modifier = Modifier.fillMaxSize().glassSource(headerGlass)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                // 卡片列表左右 12 留白（对齐 Flutter cardListPadding）。
+                // 卡片列表左右 12 留白（对齐 Flutter cardListPadding）；
+                // 顶部让位页头（56 + 进度线 2）与今日条，滚动时内容穿过页头下方。
                 start = 12.dp,
                 end = 12.dp,
-                top = 4.dp,
+                top = 58.dp + 4.dp + (if (stripVisible) 40.dp else 0.dp),
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
         ) {
@@ -261,6 +224,67 @@ fun TodayScreen(state: OrbitAppState) {
                     )
                 }
             }
+        }
+        }
+        TodayStrip(
+            tasks = state.repo.activeTasks,
+            budgetMinutes = state.repo.settings.capacityBudgetMinutes,
+            onTapBudget = {
+                val current = state.repo.settings.capacityBudgetMinutes
+                showTextInputSheet(overlay, "每日容量", current?.toString() ?: "", "分钟（留空清除）") { value ->
+                    val minutes = value.trim().toIntOrNull()?.takeIf { it > 0 }
+                    state.repo.updateSettings { it.copy(capacityBudgetMinutes = minutes) }
+                    state.showToast(if (minutes == null) "已清除每日容量" else "每日容量：$minutes 分钟")
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 58.dp)
+                .zIndex(1f),
+        )
+        CompositionLocalProvider(LocalOrbitGlassSource provides headerGlass) {
+            OrbitPageHeader(
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(1f),
+                title = "今天",
+                titleWidget = {
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = openViewOptions),
+                    ) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(
+                                "今天",
+                                color = OrbitTheme.colors.titleText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            OrbitIcon(
+                                OrbitIconName.chevronDown,
+                                OrbitTheme.colors.secondaryText,
+                                size = 16.dp,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${overdue.size + todayTasks.size}",
+                                color = OrbitTheme.colors.secondaryText,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        Text(
+                            "${today.month.number}月${today.day}日 ${today.weekdayText()}",
+                            color = OrbitTheme.colors.secondaryText,
+                            fontSize = 11.sp,
+                            lineHeight = 13.2.sp,
+                        )
+                    }
+                },
+                progress = progress,
+                actions = {
+                    OrbitIconButton(OrbitIconName.ellipsis, "视图选项", onClick = openViewOptions)
+                },
+            )
         }
     }
 }

@@ -39,7 +39,7 @@ fun OrbitGlassPanel(
     source: GlassSource,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
-    effect: GlassEffect = GlassEffect.Regular(),
+    effect: GlassEffect = GlassEffect.Blur,
     content: @Composable BoxScope.() -> Unit,
 ) {
     OrbitSaltTheme {

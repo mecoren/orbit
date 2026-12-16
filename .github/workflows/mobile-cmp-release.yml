@@ -55,6 +55,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/parity-check.mjs
       - name: UI token audit
         run: node apps/mobile-cmp/scripts/style-check.mjs
+      - name: ktlint 静态门禁（基线零新增）
+        run: node apps/mobile-cmp/scripts/ktlint-check.mjs
       - name: Release log check（CHANGELOG + core 版本日志同源）
         run: node apps/mobile-cmp/scripts/release-log-check.mjs
 

@@ -46,6 +46,7 @@ import cn.wait.orbit.cmp.ui.sheets.showDatePicker
 import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
 import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 分诊撤销快照：整库快照 + 四项计数 + 跳过集合（对齐 Flutter 历史栈）。 */
 private data class TriageSnapshot(
@@ -96,17 +97,21 @@ fun TriageScreen(state: OrbitAppState) {
         skippedIds = last.skippedIds
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(
             title = "收件箱分诊",
             subtitle = if (current == null) "已清空" else "剩余 ${inbox.size} 项 · 归入项目 / 定优先级 / 改日期",
             onBack = { state.back() },
             actions = {
-                if (history.isNotEmpty()) {
-                    OrbitTextButton("撤销", onClick = { undoLast() })
-                }
+            if (history.isNotEmpty()) {
+            OrbitTextButton("撤销", onClick = { undoLast() })
+            }
             },
-        )
+            )
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         if (current == null) {
             OrbitEmptyState(
                 icon = OrbitIconName.checkCircle2,
@@ -265,6 +270,7 @@ fun TriageScreen(state: OrbitAppState) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
         }
     }
 }

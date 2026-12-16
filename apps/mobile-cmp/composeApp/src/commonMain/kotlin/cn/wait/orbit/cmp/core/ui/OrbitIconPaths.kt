@@ -29,6 +29,7 @@ enum class OrbitIconName {
     folderClosed,
     folderOpen,
     folder,
+    gripVertical,
     inbox,
     layers2,
     layers,
@@ -36,6 +37,8 @@ enum class OrbitIconName {
     link,
     listTodo,
     list,
+    lockOpen,
+    lock,
     messageCircle,
     moveRight,
     paperclip,
@@ -48,6 +51,7 @@ enum class OrbitIconName {
     squareCheck,
     star,
     sun,
+    sunrise,
     tag,
     trash2,
     triangleAlert,
@@ -181,6 +185,14 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
     OrbitIconName.folder to listOf(
         "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
     ),
+    OrbitIconName.gripVertical to listOf(
+        "M8 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+        "M8 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+        "M8 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+        "M14 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+        "M14 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+        "M14 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    ),
     OrbitIconName.inbox to listOf(
         "M22L12L16L12L14L15L10L15L8L12L2L12",
         "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11",
@@ -219,6 +231,14 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M8 5h13",
         "M8 12h13",
         "M8 19h13",
+    ),
+    OrbitIconName.lockOpen to listOf(
+        "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2z",
+        "M7 11V7a5 5 0 0 1 9.9-1",
+    ),
+    OrbitIconName.lock to listOf(
+        "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2z",
+        "M7 11V7a5 5 0 0 1 10 0v4",
     ),
     OrbitIconName.messageCircle to listOf(
         "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
@@ -273,6 +293,16 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M20 12h2",
         "m6.34 17.66-1.41 1.41",
         "m19.07 4.93-1.41 1.41",
+    ),
+    OrbitIconName.sunrise to listOf(
+        "M12 3v6",
+        "M16 17a4 4 0 0 0-8 0",
+        "m19.07 9.93-1.41 1.41",
+        "M2 17h2",
+        "M20 17h2",
+        "M22 21H2",
+        "m4.93 9.93 1.41 1.41",
+        "m9 6 3-3 3 3",
     ),
     OrbitIconName.tag to listOf(
         "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z",

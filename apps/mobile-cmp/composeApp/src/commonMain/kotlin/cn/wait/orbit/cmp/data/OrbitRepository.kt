@@ -1194,6 +1194,24 @@ class OrbitRepository(
         updateProject(id) { it.copy(parentId = parentId) }
     }
 
+    /**
+     * 侧栏可见项目的垂直重排：按给定可见顺序回写 sortOrder。
+     * 折叠隐藏的后代不在列表内，保留原编号（对齐 Flutter `_reorderProjects`）。
+     */
+    fun reorderProjects(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        val order = orderedIds.withIndex().associate { it.value to it.index }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(
+                projects = d.projects.map { p ->
+                    val index = order[p.id] ?: return@map p
+                    if (p.sortOrder == index) p else p.copy(sortOrder = index, updatedAt = today)
+                },
+            )
+        }
+    }
+
     fun markProjectReviewed(id: Long) {
         val today = todayLocal().epochDay()
         updateProject(id) { it.copy(reviewLastAt = today, reviewSnoozeUntil = null) }

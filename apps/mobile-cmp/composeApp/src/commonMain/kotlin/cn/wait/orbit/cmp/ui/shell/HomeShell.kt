@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -54,6 +55,7 @@ import cn.wait.orbit.cmp.core.ui.orbitIconVector
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.ui.components.LocalOrbitGlassSource
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitGlassPanel
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance

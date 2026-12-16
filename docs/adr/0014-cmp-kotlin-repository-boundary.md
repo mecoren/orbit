@@ -34,6 +34,7 @@ Flutter 移动端通过 `flutter_rust_bridge` 直接调用 `orbit-core`，业务
    - `docs/PARITY.md` 的「Rust 核心 ⛔」保持可见，不因功能页面补齐而删除。
 3. **长期路线**：单独立项评估 UniFFI（Kotlin Multiplatform 绑定）或 JNI + `jni` crate；
    评估通过前，CMP 不进入「与 Flutter 共享 Rust 核心」的完成态。
+   后续：[ADR 0017](0017-cmp-ffi-json-jni.md) 已选定 `orbit-cmp-ffi`（JSON-over-JNI + C ABI）并落地探针。
 
 ## 后果
 

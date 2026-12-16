@@ -44,6 +44,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> "${bytes / (1024L * 1024L)}.${(bytes % (1024L * 1024L)) * 10 / (1024L * 1024L)}MB"
@@ -84,15 +85,18 @@ fun DiagnosticsScreen(state: OrbitAppState) {
     }
     LaunchedEffect(Unit) { sample() }
 
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "诊断",
             subtitle = "本地存储与运行时读数 · 只读",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "storage") {
@@ -177,15 +181,18 @@ fun StorageCleanupScreen(state: OrbitAppState) {
     val logCount = state.repo.data.notificationLog.size
     val holidayDays = state.repo.data.holidays.size
 
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "存储清理",
             subtitle = "只清理本机可再生缓存",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "summary") {

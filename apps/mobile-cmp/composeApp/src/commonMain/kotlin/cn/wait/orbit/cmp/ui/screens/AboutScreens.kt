@@ -42,20 +42,24 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 更新日志列表（版本 → 明细）。 */
 @Composable
 fun ChangelogScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "更新日志",
             subtitle = "当前 ${BuildInfo.VERSION} · 共 ${AboutContent.changelog.size} 个版本",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(AboutContent.changelog, key = { it.version }) { entry ->
@@ -87,15 +91,18 @@ fun ChangelogScreen(state: OrbitAppState) {
 fun ChangelogDetailScreen(state: OrbitAppState, version: String) {
     val colors = OrbitTheme.colors
     val entry = AboutContent.changelog.firstOrNull { it.version == version }
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "v$version",
             subtitle = entry?.date ?: "未知版本",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (entry == null) {
@@ -131,12 +138,16 @@ fun OssComponentsScreen(state: OrbitAppState) {
     val filtered = remember(query, source, sort) {
         AboutContent.filteredComponents(source, query, sort)
     }
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(
             title = "开源组件",
             subtitle = "构建直接依赖 ${filtered.size}/${AboutContent.components.size} 项",
             onBack = { state.back() },
-        )
+            )
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
             OrbitTextField(
                 value = query,
@@ -189,6 +200,7 @@ fun OssComponentsScreen(state: OrbitAppState) {
                 }
             }
         }
+        }
     }
 }
 
@@ -196,11 +208,14 @@ fun OssComponentsScreen(state: OrbitAppState) {
 fun OssDetailScreen(state: OrbitAppState, name: String) {
     val colors = OrbitTheme.colors
     val component = AboutContent.components.firstOrNull { it.name == name }
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(title = "组件详情", subtitle = name, onBack = { state.back() })
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (component == null) {
@@ -236,11 +251,14 @@ fun OssDetailScreen(state: OrbitAppState, name: String) {
 @Composable
 fun LicenseListScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(title = "开源许可", onBack = { state.back() })
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(AboutContent.licenses, key = { it.spdx }) { license ->
@@ -259,11 +277,14 @@ fun LicenseListScreen(state: OrbitAppState) {
 fun LicenseDetailScreen(state: OrbitAppState, spdx: String) {
     val colors = OrbitTheme.colors
     val license = AboutContent.licenses.firstOrNull { it.spdx == spdx }
-    Column(Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(title = license?.name ?: "许可", subtitle = spdx, onBack = { state.back() })
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
         ) {
             item {
                 OrbitCardBox {

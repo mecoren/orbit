@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
@@ -78,6 +79,7 @@ import cn.wait.orbit.cmp.core.time.number
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 private enum class CalendarViewMode(val label: String) {
     MONTH("月历"),
@@ -319,9 +321,10 @@ fun CalendarScreen(state: OrbitAppState) {
     val weekStartDate = dateFromEpochDay(weekStart)
     val weekEndDate = dateFromEpochDay(weekEnd)
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        val scope = rememberCoroutineScope()
-        val today = todayLocal()
+    val scope = rememberCoroutineScope()
+    val today = todayLocal()
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "日历",
             titleWidget = {
@@ -406,12 +409,14 @@ fun CalendarScreen(state: OrbitAppState) {
                 })
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = 4.dp,
+                top = 56.dp + 4.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -717,27 +722,31 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
     val safeYear = year.coerceIn(YEAR_MIN, YEAR_MAX)
     val pager = rememberPagerState(initialPage = safeYear - YEAR_MIN) { YEAR_MAX - YEAR_MIN + 1 }
     val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
+    OrbitGlassHeaderPage(
+        header = {
+            OrbitPageHeader(
             title = "年视图",
             subtitle = "左右滑动翻年 · 点击日期回到月历",
             onBack = { state.back() },
             actions = {
-                OrbitIconButton(OrbitIconName.chevronLeft, "上一年", onClick = {
-                    scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
-                })
-                OrbitIconButton(OrbitIconName.chevronRight, "下一年", onClick = {
-                    scope.launch {
-                        pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(YEAR_MAX - YEAR_MIN))
-                    }
-                })
-                OrbitIconButton(OrbitIconName.calendarCheck, "回到今年", onClick = {
-                    scope.launch {
-                        pager.animateScrollToPage(today.year.coerceIn(YEAR_MIN, YEAR_MAX) - YEAR_MIN)
-                    }
-                })
+            OrbitIconButton(OrbitIconName.chevronLeft, "上一年", onClick = {
+            scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+            })
+            OrbitIconButton(OrbitIconName.chevronRight, "下一年", onClick = {
+            scope.launch {
+            pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(YEAR_MAX - YEAR_MIN))
+            }
+            })
+            OrbitIconButton(OrbitIconName.calendarCheck, "回到今年", onClick = {
+            scope.launch {
+            pager.animateScrollToPage(today.year.coerceIn(YEAR_MIN, YEAR_MAX) - YEAR_MIN)
+            }
+            })
             },
-        )
+            )
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
             val shownYear = YEAR_MIN + page
             LazyColumn(
@@ -767,6 +776,7 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
                     }
                 }
             }
+        }
         }
     }
 }

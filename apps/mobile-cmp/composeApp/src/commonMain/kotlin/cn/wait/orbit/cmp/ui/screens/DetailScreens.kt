@@ -92,6 +92,7 @@ import cn.wait.orbit.cmp.ui.sheets.showRepeatEditor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 任务详情：标题、信息、描述、标签、子任务、提醒、评论、活动。 */
 @Composable
@@ -104,7 +105,8 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
     var showAllActivity by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        OrbitGlassHeaderPage(
+            header = {
             OrbitPageHeader(
                 title = "任务详情",
             subtitle = project?.title,
@@ -113,9 +115,11 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                 OrbitIconButton(OrbitIconName.ellipsis, "任务操作", onClick = { showTaskActions(state, overlay, taskId) })
             },
         )
+            },
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "title") {
@@ -841,7 +845,8 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
         state.back()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = if (existing == null) "新建项目" else "编辑项目",
             onBack = { state.back() },
@@ -849,12 +854,14 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
                 OrbitIconButton(OrbitIconName.check, "保存", onClick = { save() }, tint = colors.accent)
             },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 16.dp,
+                top = 56.dp + 16.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -975,18 +982,21 @@ fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
     val colors = OrbitTheme.colors
     val overlay = LocalOverlay.current
     val due = state.repo.projectsDueForReview()
-    Column(modifier = Modifier.fillMaxSize()) {
+    OrbitGlassHeaderPage(
+        header = {
         OrbitPageHeader(
             title = "项目回顾",
             subtitle = "${due.size} 个项目到期",
             onBack = { state.back() },
         )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 16.dp,
+                top = 56.dp + 16.dp,
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),

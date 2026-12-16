@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -79,9 +80,11 @@ class OrbitUiSmokeTest {
         // 弹层：快速添加（Miuix OverlayBottomSheet 原生遮罩/形变/拖拽柄）
         onNodeWithContentDescription("新建任务").performClick()
         waitForIdle()
-        onNodeWithText("新建任务").assertExists()
+        onNode(hasSetTextAction()).assertExists()
+        onNodeWithContentDescription("更多操作").assertExists()
         capture("01a-quick-add-sheet")
-        onNodeWithContentDescription("关闭").performClick()
+        // 快速添加无标题行（对齐 Flutter）：点遮罩关闭
+        onRoot().performTouchInput { click(Offset(200f, 60f)) }
         waitForIdle()
 
         // 清单：页头循迹 + 快捷视图 + 项目
@@ -140,7 +143,7 @@ class OrbitUiSmokeTest {
         onNode(hasScrollAction()).performScrollToNode(hasText("备份与恢复"))
         waitForIdle()
         // 悬浮玻璃底栏覆盖屏幕底部：继续把下一行滚入视口，目标行才不被底栏挡住点击。
-        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据"))
+        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据缓存"))
         waitForIdle()
         onNodeWithText("备份与恢复").performClick()
         waitForIdle()
@@ -153,18 +156,16 @@ class OrbitUiSmokeTest {
         capture("05a-backup-auto")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("云同步"))
+        onNode(hasScrollAction()).performScrollToNode(hasText("云同步设置"))
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据"))
-        waitForIdle()
-        onNodeWithText("云同步").performClick()
+        onNodeWithText("云同步设置").performClick()
         waitForIdle()
         onNodeWithText("S3 / OSS").assertExists()
         capture("05b-sync-s3")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("外观"))
-        onNodeWithText("外观").performClick()
+        onNode(hasScrollAction()).performScrollToNode(hasText("外观设置"))
+        onNodeWithText("外观设置").performClick()
         waitForIdle()
         onNodeWithText("外观").assertExists()
         capture("05-appearance")
@@ -213,14 +214,19 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithText("表格").performClick()
         waitForIdle()
-        onNodeWithText("优先级").assertExists()
+        onNodeWithText("标题").assertExists()
+        onNodeWithText("时长").assertExists()
         capture("09-table")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
 
-        // 筛选器空态 + 分诊入口
-        onNode(hasScrollAction()).performScrollToNode(hasText("收件箱分诊"))
-        onNodeWithText("收件箱分诊").performClick()
+        // 筛选器空态 + 分诊入口（侧栏未分组独立卡 → 列表 ⋮ 菜单「分诊未分组」）
+        onNode(hasScrollAction()).performScrollToNode(hasText("未分组"))
+        onNodeWithText("未分组").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("分诊未分组").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("收件箱分诊").assertExists()
         capture("10-triage")
@@ -228,6 +234,9 @@ class OrbitUiSmokeTest {
         waitForIdle()
         capture("11-triage-after-toast")
         onRoot().performTouchInput { click(Offset(28f, 28f)) }
+        waitForIdle()
+        // 分诊从列表菜单进入：退回列表页后再返回侧栏
+        onNodeWithContentDescription("返回").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("筛选器"))
         onNodeWithText("筛选器").performClick()

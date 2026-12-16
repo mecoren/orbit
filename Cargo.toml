@@ -12,6 +12,7 @@ resolver = "2"
 members = [
     "crates/orbit-core",
     "crates/orbit-flutter",
+    "crates/orbit-cmp-ffi",
 ]
 
 [workspace.package]

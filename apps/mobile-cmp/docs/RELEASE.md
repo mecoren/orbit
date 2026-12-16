@@ -57,32 +57,74 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 `apksigner verify --print-certs` 复核签名。
 **轮换密钥等价于所有用户重装**（与桌面 updater 同性质），改动前先评估。
 
-## 4. 分阶段灰度（Google Play）
+## 4. 灰度发布与回滚（Google Play + 桌面 + GitHub Release）
 
-1. **Internal testing**：上传 AAB → 内部测试轨道，真机验证今天/清单/日历/统计/搜索/详情/快速添加主路径。
-2. **Closed testing（Alpha）**：10–50 人，观察 48h：崩溃率 < 0.5%、ANR < 0.1%、启动 < 1s（中端机）。
-3. **Production 分阶段**：1% → 5% → 20% → 50% → 100%，每档观察 24h；指标异常立即暂停。
-4. **桌面端**：MSI/DMG/DEB 上传 GitHub Release。CMP Android 端接**手动检查更新**（设置 → 关于与更新）：读自有 `latest-cmp.json`，不轮询、不上报设备标识；下载 APK 后交系统安装器。
-   本机 `createDistributable` 会因 Compose 插件下载 WiX 3.11 中断而失败（`~/.gradle/compose-jb/wix311.zip`
-   不完整），属环境网络问题；CI 的 windows runner 预置/可重复下载 WiX，按 `mobile-cmp-release.yml` 构建。
-   若本机需要出 MSI，先完整下载 WiX 或安装 WiX Toolset 后重跑。
+### 4.1 放量节奏与退出门槛
 
-**回滚预案**
+| 阶段 | 对象 | 停留 | 进入条件 | 退出门槛（任一不达标即停） |
+| --- | --- | --- | --- | --- |
+| Internal testing | 内部 ≤10 人 | ≥1 天 | tag 构建完成 + 签名四件校验 + `VERSION_MONOTONIC_OK` + `desktopTest` 全绿 + `parity/style/release-log` 全 0 | 今天/清单/日历/统计/搜索/详情/快速添加/同步/恢复备份主路径无 P0/P1 |
+| Closed testing（Alpha） | 10–50 人 | ≥48h | Internal 通过 | crash-free sessions ≥ 99.5%、ANR ≤ 0.5%、冷启动 p50 ≤ 1.5s（中端真机）、无数据损坏反馈 |
+| Production 1% → 5% → 20% → 50% → 100% | 全量分档 | 每档 ≥24h | 上档全部指标达标 | crash-free sessions ≥ 99.5%、ANR ≤ 0.5%、无同步/备份兼容投诉 |
+| 桌面 MSI/DMG/DEB | GitHub Release | 与 Android 同批 | `desktop-unix`/`desktop` 作业成功 + `SHA256SUMS.cmp-*` 齐全 | 安装/升级/卸载冒烟通过 |
 
-- Play：Halt rollout → 将上次稳定版从「已发布」重新提为 100%（不要回滚版本号）。
-- 桌面：Release 标注 `(withdrawn)`，把 `latest` 指回上一版；本端不写 updater 清单。
-- CMP 产物：`mobile-cmp-release.yml` 上传 AAB/APK/MSI 与校验和；tag `vX.Y.Z` 与清单校验，
-  正式发布（非 dry-run）缺签名或未跑测试会直接失败。
-- 数据：本端只做只读兼容升级；若 schema 变更，必须在 `OrbitData` 上保 `ignoreUnknownKeys` 并提供迁移函数。
+**观测口径**：Play Console Android vitals（崩溃、ANR、启动时间）；有设备时跑
+`node perf-metrics/cmp-mobile.mjs --gate --record` 采冷启动 p50/p95、TOTAL PSS 与 jank
+（无设备退出码 2 是 SKIP，不读成通过）；每档结束把 Android vitals 与性能读数写进
+CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
+
+**桌面端**：MSI/DMG/DEB 上传 GitHub Release。CMP Android 端接**手动检查更新**（设置 → 关于与更新）：读自有 `latest-cmp.json`，不轮询、不上报设备标识；下载 APK 后交系统安装器。
+本机 `createDistributable` 会因 Compose 插件下载 WiX 3.11 中断而失败（`~/.gradle/compose-jb/wix311.zip`
+不完整），属环境网络问题；CI 的 windows runner 预置/可重复下载 WiX，按 `mobile-cmp-release.yml` 构建。
+若本机需要出 MSI，先完整下载 WiX 或安装 WiX Toolset 后重跑。
+
+### 4.2 回滚触发标准
+
+满足任一条立即暂停放量并启动回滚：
+
+- crash-free sessions < 99.5%（任一档）或新增崩溃导致无法进入主界面；
+- ANR > 0.5%，或冷启动 p50 较基线退化 > 2 倍/出现启动超时；
+- 数据损坏/丢失信号（主文件损坏、备份无法恢复、同步把远端数据覆盖成空）；
+- 核心链路阻断：任务无法勾选/创建、快速添加不可用、备份恢复失败、加密库无法解锁。
+
+### 4.3 回滚动作（按端）
+
+1. **Google Play**：Play Console → Release → Production → **Halt rollout**（立即停量）→
+   在 Releases 里把上一稳定版重新设为 100% 发布（平台不支持降级；不要复用 versionCode）。
+   修正后必须用更高 versionCode 重新走 4.1 灰度，不能直接跳 100%。
+2. **GitHub Release / 应用内更新**：
+   - 在坏版本 Release 说明前加 `[withdrawn]`，从资产撤下安装包（或移动到 `withdrawn/`），
+     并删除/替换该 Release 的 `latest-cmp.json`：
+     `gh release delete-asset vX.Y.Z latest-cmp.json --yes`
+   - 不要将 `latest-cmp.json` 指回旧版本：`UpdateService` 只升不降，已升级用户不会降级；
+     正确做法是发布的修复版（更高 versionCode）并更新 `latest-cmp.json`：
+     `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`
+   - 已安装坏版本的用户：导出备份后手动安装上一稳定版 APK（系统安装器允许覆盖同签名旧版）。
+3. **桌面 MSI/DMG/DEB**：在 Release 标注 `[withdrawn]`，资产保留上一稳定版包（同签名）；
+   本端不写 updater 清单，用户从 Release 页面下载上一版安装包覆盖安装。
+4. **数据**：回滚前先提醒导出 JSON 或 `.orfullsync` 全量备份。`OrbitData` 反序列化
+   保持 `ignoreUnknownKeys` 读旧兼容，但旧版写回会丢弃未知字段——回滚安装包只作最后手段，
+   优先热修复；同步冲突页可恢复被覆盖的本地版本。
+5. **热修复流程**：从 `main` 切 fix 分支 → 修复 + 回归用例 → 升 patch
+   （`pnpm bump X.Y.Z` 同步主清单，再 `node apps/mobile-cmp/scripts/sync-version.mjs`）→
+   两份更新日志 → `desktopTest` ×2 + 五门禁 → tag `vX.Y.(Z+1)` 推送 → 重新按 4.1 放量。
+6. **回滚后验证**：采样冷启动/PSS（`cmp-mobile.mjs --gate`）、冒烟主路径
+   （今天勾选→撤销、快速添加 NLP、搜索、同步、恢复备份），Play vitals 连续观察 24h；
+   把事故原因、影响版本、回滚时间与验证结果写入当轮计划文档。
 
 ## 5. 发布检查单
 
-- [ ] `sync-version.mjs --check` 通过；`versionCode` 单调递增
-- [ ] `desktopTest`、`parity-check`、`assembleDebug`、`assembleRelease` 全绿
-- [ ] Debug APK 真机冒烟：今天勾选→撤销、快速添加 NLP、日历四档切换、详情改期、回收站恢复、通知历史、自动备份、S3/WebDAV 测试连接、指纹解锁（Android）
-- [ ] `docs/PARITY.md` 差距表更新（新做/回退项）
+- [ ] `sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过
+- [ ] `desktopTest` 全绿（连跑两遍）；`parity-check` / `style-check` / `release-log-check` 全 0
+- [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功，`apksigner verify` 通过
+- [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
+      侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）
+- [ ] 冷启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate` 有设备时）不劣于基线
+- [ ] `docs/PARITY.md` 差距表与当轮计划回写（新做/回退/边界）
 - [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本
-- [ ] tag 名 = 清单版本；Release 附 APK/AAB 与校验和
+- [ ] 预演：`workflow_dispatch` + `dry_run=true` 通过后，再打 `vX.Y.Z`（tag 名 = 清单版本）
+- [ ] Release 附 APK/AAB/MSI/DMG/DEB + `SHA256SUMS.cmp-*` + `latest-cmp.json`
+- [ ] 灰度放量按 4.1 执行，每档记录指标；异常按 4.2/4.3 暂停或回滚
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
@@ -102,7 +144,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（200 例）、`androidApp:assembleDebug/Release`、
+37.1）。验证：`desktopTest`（223 例）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
 Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.1`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
