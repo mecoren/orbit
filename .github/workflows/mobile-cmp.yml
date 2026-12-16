@@ -6,14 +6,26 @@ on:
       - 'apps/mobile-cmp/**'
       - 'apps/desktop/package.json'
       - 'apps/mobile/pubspec.yaml'
+      - 'CHANGELOG.md'
+      - 'crates/orbit-core/src/models/changelog/data.rs'
+      - 'crates/orbit-cmp-ffi/**'
+      - 'scripts/bump-version.mjs'
+      - 'perf-metrics/cmp-mobile.*'
       - '.github/workflows/mobile-cmp.yml'
+      - '.github/workflows/mobile-cmp-release.yml'
   push:
     branches: [main]
     paths:
       - 'apps/mobile-cmp/**'
       - 'apps/desktop/package.json'
       - 'apps/mobile/pubspec.yaml'
+      - 'CHANGELOG.md'
+      - 'crates/orbit-core/src/models/changelog/data.rs'
+      - 'crates/orbit-cmp-ffi/**'
+      - 'scripts/bump-version.mjs'
+      - 'perf-metrics/cmp-mobile.*'
       - '.github/workflows/mobile-cmp.yml'
+      - '.github/workflows/mobile-cmp-release.yml'
   workflow_dispatch:
 
 concurrency:
@@ -71,8 +83,8 @@ jobs:
       - name: Release log gate（CHANGELOG + core 版本日志同源，日常也拦）
         run: node scripts/release-log-check.mjs
 
-      - name: Release readiness gate（版本/签名/三端发布/文档/依赖唯一性）
-        run: node scripts/release-readiness.mjs
+      - name: Release readiness gate（版本/签名/三端发布/文档/依赖唯一性，含负向自检）
+        run: node scripts/release-readiness.mjs --self-test
 
       - name: 对齐度与发版检查报告（汇总静态门禁 + PARITY 差距）
         run: node scripts/parity-report.mjs --out build/parity-report.md

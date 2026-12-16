@@ -43,6 +43,7 @@ function loadSources() {
     changelog: readRepo('CHANGELOG.md'),
     coreLog: readRepo('crates/orbit-core/src/models/changelog/data.rs'),
     ci: readRepo('.github/workflows/mobile-cmp.yml'),
+    rootCi: readRepo('.github/workflows/ci.yml'),
     releaseWorkflow: readRepo('.github/workflows/mobile-cmp-release.yml'),
     rootReleaseWorkflow: readRepo('.github/workflows/release.yml'),
     releaseDoc: readApp('docs/RELEASE.md'),
@@ -86,7 +87,8 @@ export function evaluate(s) {
   check('Android versionCode 同源', Boolean(build) && androidCode === build, `实际 ${androidCode}，期望 ${build}`);
   check('桌面 packageVersion 同源', Boolean(version) && desktopVersion === version, `实际 ${desktopVersion}`);
   check('BuildInfo 版本同源', Boolean(version) && s.buildInfo.includes(`VERSION = "${version}"`) && s.buildInfo.includes(`VERSION_CODE = ${build}`));
-  check('关于页当前版本条目存在', Boolean(version) && s.about.includes(`version = "${version}"`));
+  const aboutHead = /ChangelogEntry\(\s*version = "([^"]+)"/.exec(s.about)?.[1];
+  check('关于页日志首条为当前版本', Boolean(version) && aboutHead === version, `首条 ${aboutHead ?? '未找到'}`);
   check('Android release 签名环境变量注入', ['ORBIT_CMP_KEYSTORE', 'ORBIT_CMP_STORE_PASSWORD', 'ORBIT_CMP_KEY_ALIAS', 'ORBIT_CMP_KEY_PASSWORD'].every((k) => s.androidGradle.includes(k)));
   check('Android 关闭系统备份/迁移', s.manifest.includes('android:allowBackup="false"') && s.manifest.includes('dataExtractionRules') && s.manifest.includes('fullBackupContent="false"'));
   check('miuix-blur 低版本安全声明存在', s.manifest.includes('tools:overrideLibrary="top.yukonga.miuix.kmp.blur"'));
@@ -109,11 +111,33 @@ export function evaluate(s) {
   check('发布流水线：非 tag 禁正式发布', rw.includes('dry_run') && rw.includes('非 tag 触发不允许正式发布'));
   check('发布流水线：单测 + Debug/Release 编译门禁', rw.includes(':composeApp:desktopTest') && rw.includes(':androidApp:assembleDebug') && rw.includes(':androidApp:assembleRelease'));
   check('发布流水线：三端构建命令', rw.includes('bundleRelease') && rw.includes('packageMsi') && rw.includes('packageDmg') && rw.includes('packageDeb'));
-  check('发布流水线：iOS framework 编译验证', rw.includes('linkReleaseFrameworkIosSimulatorArm64') && rw.includes('linkReleaseFrameworkIosArm64'));
+  const verifyBlock = rw.split(/\n  test:/)[0] || '';
+  check('发布流水线：verify-version 固定 Node 22 + Java 25', verifyBlock.includes("node-version: '22'") && verifyBlock.includes("java-version: '25'"));
+  check('发布流水线：verify-version 跑发版就绪负向自检', rw.includes('release-readiness.mjs --self-test'));
+  check('发布流水线：iOS framework 编译验证（debug sim + release sim/device）与 6 壳文件', rw.includes('linkDebugFrameworkIosSimulatorArm64') && rw.includes('linkReleaseFrameworkIosSimulatorArm64') && rw.includes('linkReleaseFrameworkIosArm64') && ['Orbit.entitlements', 'OrbitWidget.swift', 'OrbitWidget.entitlements'].every((k) => rw.includes(k)));
   check('发布流水线：签名四件缺失即失败', ['ORBIT_CMP_KEYSTORE_BASE64', 'ORBIT_CMP_STORE_PASSWORD', 'ORBIT_CMP_KEY_ALIAS', 'ORBIT_CMP_KEY_PASSWORD'].every((k) => rw.includes(k)) && rw.includes('missing=1'));
   check('发布流水线：apksigner 验签', rw.includes('apksigner') && rw.includes('verify --print-certs'));
   check('发布流水线：签名证书指纹复核', rw.includes('ORBIT_CMP_CERT_SHA256'));
-  check('发布流水线：校验和与版本化产物', rw.includes('SHA256SUMS.cmp-android') && rw.includes('SHA256SUMS.cmp-desktop') && rw.includes('SHA256SUMS.cmp-unix'));
+  check(
+    '发布流水线：校验和按平台分文件（unix 防矩阵覆盖）',
+    rw.includes('SHA256SUMS.cmp-android') &&
+      rw.includes('SHA256SUMS.cmp-desktop') &&
+      rw.includes('SHA256SUMS.cmp-unix-${RUNNER_OS}') &&
+      !rw.includes('> SHA256SUMS.cmp-unix\n'),
+  );
+  check(
+    '发布流水线：只上传版本化产物（无未版本化裸 APK/AAB/MSI）',
+    rw.includes('Orbit-CMP_*.apk') &&
+      rw.includes('Orbit-CMP_*.aab') &&
+      rw.includes('Orbit-CMP_*.msi') &&
+      !rw.includes('- apps/mobile-cmp/androidApp/build/outputs/apk/release/*.apk') &&
+      !rw.includes('- apps/mobile-cmp/androidApp/build/outputs/bundle/release/*.aab') &&
+      !rw.includes('- apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/*.msi'),
+  );
+  check(
+    '发布流水线：publish 前校验 SHA256SUMS 与 latest-cmp.json',
+    rw.includes('sha256sum -c') && rw.includes('LATEST_CMP_OK') && rw.includes('latest-cmp.json sha256 不匹配'),
+  );
   check('发布流水线：latest-cmp.json 生成', rw.includes('latest-cmp.json') && rw.includes('"version"') && rw.includes('"sha256"'));
   check('发布流水线：等待主 Release 后只挂载资产', rw.includes('gh release view') && rw.includes('gh release upload') && !rw.includes('gh release create'));
   check('主发布链存在（同一 v* tag 序列）', /tags:\s*\[?\s*["']v\*/.test(s.rootReleaseWorkflow));
@@ -121,9 +145,10 @@ export function evaluate(s) {
   // 4. 日常 CI 门禁
   const ci = s.ci;
   check('CI：版本/单调/对标/样式/ktlint/日志门禁', ['sync-version.mjs --check', 'version-monotonic.mjs', 'parity-check.mjs', 'style-check.mjs', 'ktlint-check.mjs', 'release-log-check.mjs'].every((k) => ci.includes(k)));
-  check('CI：发版就绪与对标报告门禁', ci.includes('release-readiness.mjs') && ci.includes('parity-report.mjs'));
+  check('CI：发版就绪（含 --self-test）与对标报告门禁', ci.includes('release-readiness.mjs --self-test') && ci.includes('parity-report.mjs'));
   check('CI：桌面单测 + 双 APK + 桌面分发包', ci.includes(':composeApp:desktopTest') && ci.includes(':androidApp:assembleDebug') && ci.includes(':androidApp:assembleRelease') && ci.includes(':desktopApp:createDistributable'));
   check('CI：iOS framework job', ci.includes('ios-framework:') && ci.includes('linkDebugFrameworkIosSimulatorArm64') && ci.includes('linkReleaseFrameworkIosArm64') && ci.includes('IOS_SHELL_OK'));
+  check('主 CI（release.yml 复用）：含 mobile-cmp job 与完整构建', s.rootCi.includes('\n  mobile-cmp:') && s.rootCi.includes(':composeApp:desktopTest') && s.rootCi.includes(':androidApp:assembleDebug') && s.rootCi.includes(':androidApp:assembleRelease') && s.rootCi.includes(':desktopApp:createDistributable'));
 
   // 5. 发版文档（灰度/回滚/热修复/检查单）
   for (const heading of ['## 1. 六步发版', '## 2. CI 门禁', '## 3. 签名（Android）', '## 4. 灰度发布与回滚', '### 4.1', '### 4.2 回滚触发标准', '### 4.3 回滚动作', '热修复流程', '## 5. 发布检查单', '## 6. 当前版本矩阵']) {
@@ -149,11 +174,15 @@ function main() {
     const badA = evaluate(tampered);
     const tamperedB = { ...sources, releaseDoc: sources.releaseDoc.replace('### 4.3 回滚动作', '### 4.3 removed') };
     const badB = evaluate(tamperedB);
-    if (badA.length === 0 || badB.length === 0) {
+    const tamperedC = { ...sources, rootCi: sources.rootCi.replace('\n  mobile-cmp:', '\n  mobile-cmp-disabled:') };
+    const badC = evaluate(tamperedC);
+    const tamperedD = { ...sources, releaseWorkflow: sources.releaseWorkflow.replace('SHA256SUMS.cmp-unix-${RUNNER_OS}', 'SHA256SUMS.cmp-unix') };
+    const badD = evaluate(tamperedD);
+    if (badA.length === 0 || badB.length === 0 || badC.length === 0 || badD.length === 0) {
       console.error('FAIL  self-test：破坏关键项后未检出失败');
       process.exit(1);
     }
-    console.log(`RELEASE_READINESS_SELF_TEST_OK（负向检出 ${badA.length + badB.length} 项）`);
+    console.log(`RELEASE_READINESS_SELF_TEST_OK（负向检出 ${badA.length + badB.length + badC.length + badD.length} 项）`);
   }
   if (failures.length > 0) {
     console.error(`RELEASE_READINESS_FAIL：${failures.length} 项不通过`);

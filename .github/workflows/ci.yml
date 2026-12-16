@@ -526,3 +526,47 @@ jobs:
         working-directory: ${{ github.workspace }}
         continue-on-error: true
         run: node perf-metrics/mobile-jank.mjs --gate
+
+  # CMP 移动端（Compose Multiplatform）门禁：进入 release.yml 的 `needs: [audit, ci]`，
+  # 保证 CMP 版本/门禁/单测/双 APK/桌面分发包任一失败时主 Release 不予发布。
+  # 与独立工作流 mobile-cmp.yml 同口径（后者按路径触发留轻量反馈）。
+  mobile-cmp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # versionCode 单调校验需要读取上一含 CMP 的祖先 tag。
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install Android platform 37
+        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+      - name: CMP 静态门禁
+        run: |
+          node scripts/sync-version.mjs --check
+          node scripts/version-monotonic.mjs
+          node scripts/parity-check.mjs
+          node scripts/style-check.mjs
+          node scripts/ktlint-check.mjs
+          node scripts/release-log-check.mjs
+          node scripts/release-readiness.mjs --self-test
+          node scripts/parity-report.mjs --out build/parity-report.md
+      - name: CMP Unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:desktopTest --console=plain
+      - name: CMP Android Debug + Release compile
+        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease --console=plain
+      - name: CMP Desktop distributable (Linux)
+        run: ./gradlew :desktopApp:createDistributable --console=plain
