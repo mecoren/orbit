@@ -46,11 +46,15 @@ impl OrbitApp {
                             .collect::<Vec<_>>(),
                     )
                 });
+                let heights = sizes
+                    .each_ref()
+                    .map(|rows| rows.iter().map(|row| f32::from(row.height)).sum::<f32>());
                 *cache = Some(MatrixCache {
                     tasks: tasks.clone(),
                     today_end,
                     quadrants,
                     sizes,
+                    heights,
                 });
             }
         }
@@ -92,10 +96,7 @@ impl OrbitApp {
             .min_h_0()
             .w_full();
             let matrix_key = crate::ui::smooth_scroll::glide_key("matrix");
-            let content_height: f32 = matrix_cache.sizes[index]
-                .iter()
-                .map(|row| f32::from(row.height))
-                .sum();
+            let content_height: f32 = matrix_cache.heights[index];
             let body: AnyElement = if quadrant_counts[index] == 0 {
                 div()
                     .flex_1()

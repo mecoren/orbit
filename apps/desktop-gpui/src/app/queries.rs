@@ -398,7 +398,8 @@ impl OrbitApp {
             rows.iter()
                 .map(|row| {
                     let height = match row {
-                        ListRow::Header { .. } | ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
+                        ListRow::Header { .. } => GROUP_HEADER_HEIGHT,
+                        ListRow::DoneDay { .. } => LOGBOOK_DAY_HEIGHT,
                         ListRow::Task(_) => ROW_HEIGHT,
                     };
                     size(px(1280.), px(height))

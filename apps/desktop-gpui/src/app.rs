@@ -389,6 +389,8 @@ struct MatrixCache {
     /// 四象限下标（Rc：render 每帧只克隆指针，不复制下标数组）。
     quadrants: [std::rc::Rc<Vec<usize>>; 4],
     sizes: [std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>; 4],
+    /// 四象限内容总高（建缓存时一次算好，render 每帧不再遍历累加）。
+    heights: [f32; 4],
 }
 
 /// 日历按日索引缓存（P2）：键 = 视图任务 Rc + 日期口径；月/周/年/议程共用。
