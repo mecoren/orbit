@@ -1335,7 +1335,7 @@ class OrbitRepository(
                 title = template.title,
                 description = template.notes?.takeIf { it.isNotBlank() },
                 projectId = template.projectId,
-                priority = template.priority,
+                priority = template.priority ?: 0,
                 dueDate = template.dueOffsetDays?.let { today + it },
                 labelIds = template.labelIds,
                 subtaskTitles = template.subtaskTitles,

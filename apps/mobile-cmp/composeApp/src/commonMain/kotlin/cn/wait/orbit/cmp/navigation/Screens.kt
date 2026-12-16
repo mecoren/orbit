@@ -30,6 +30,7 @@ sealed interface Screen {
     data object Licenses : Screen
     data class LicenseDetail(val spdx: String) : Screen
     data object NotificationHistory : Screen
+    data object HolidayCache : Screen
     data object SavedFilters : Screen
     data object Triage : Screen
     data object SyncSettings : Screen

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -164,7 +165,8 @@ class OrbitGlassTest {
         waitForIdle()
         onNodeWithText("外观设置").performClick()
         waitForIdle()
-        val pushedTitle = onNodeWithText("外观").fetchSemanticsNode().boundsInRoot
+        // 外观页有页头「外观」与卡外分组标题「外观」两处：取最上方（页头）节点。
+        val pushedTitle = onAllNodesWithText("外观").fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
         assertTrue(kotlin.math.abs(pushedTitle.left - 64f) < 1.5f, "外观页标题 left 应 64，实际 ${pushedTitle.left}")
     }
 

@@ -234,7 +234,8 @@ data class TaskTemplate(
     val id: Long,
     val name: String,
     val title: String,
-    val priority: Int = 0,
+    /** 预填优先级；null = 不预填（对齐 Flutter payload 缺键语义）。 */
+    val priority: Int? = null,
     val projectId: Long? = null,
     val labelIds: List<Long> = emptyList(),
     val dueOffsetDays: Int? = null,
@@ -388,6 +389,8 @@ data class AppSettings(
     val syncHistory: List<SyncHistoryEntry> = emptyList(),
     val backup: BackupPrefs = BackupPrefs(),
     val holidayAutoEnabled: Boolean = true,
+    /** 上次成功联网更新节假日缓存的时间戳（毫秒；0 = 从未成功）。 */
+    val holidayLastUpdateMs: Long = 0L,
     /** 快速添加工具栏档位（字符串名，未知档解析时补进「更多」）。 */
     val quickActionsEnabled: List<String> = listOf("DUE", "REMINDER", "PRIORITY", "LABEL", "PROJECT"),
     val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),

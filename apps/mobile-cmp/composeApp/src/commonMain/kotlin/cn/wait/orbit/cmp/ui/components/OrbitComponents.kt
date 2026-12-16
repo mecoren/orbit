@@ -507,19 +507,30 @@ fun OrbitTonalButton(
 }
 
 @Composable
-fun OrbitTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun OrbitTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color? = null,
+) {
     val colors = OrbitTheme.colors
+    val contentColor = when {
+        !enabled -> colors.deactivatedText
+        else -> color ?: colors.accent
+    }
     // 文字按钮同源 Miuix Button（透明底）：Flutter OrbitButton.text 仍是
     // MiuixButton，48 最小高 / 14 圆角 / 17sp，与主/次按钮同几何。
     Button(
         onClick = onClick,
         modifier = modifier,
+        enabled = enabled,
         minHeight = OrbitDimens.touchTarget,
         cornerRadius = OrbitShapes.radiusMedium.dp,
-        colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = colors.accent),
+        colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = contentColor),
         insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
     ) {
-        Text(text, fontSize = 17.sp, color = colors.accent)
+        Text(text, fontSize = 17.sp, color = contentColor)
     }
 }
 
@@ -1016,25 +1027,89 @@ fun OrbitDropdownPreferenceRow(
     modifier: Modifier = Modifier,
     summary: String? = null,
     enabled: Boolean = true,
+    horizontalPadding: Dp = 16.dp,
 ) {
-    OrbitSettingsRow(
-        title = title,
-        summary = summary,
-        value = value,
-        enabled = enabled,
-        onClick = if (enabled) onClick else null,
-        showChevron = false,
-        modifier = modifier,
-        trailing = {
-            OrbitIcon(
-                OrbitIconName.arrowUpDown,
-                if (enabled) OrbitTheme.colors.iconText else OrbitTheme.colors.deactivatedText,
-                size = 18.dp,
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = horizontalPadding, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                color = if (enabled) colors.titleText else colors.deactivatedText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
             )
-        },
-    )
+            if (summary != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(summary, color = colors.secondaryText, fontSize = 12.sp)
+            }
+        }
+        if (value != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(value, color = colors.secondaryText, fontSize = 14.sp, maxLines = 1)
+        }
+        Spacer(Modifier.width(4.dp))
+        OrbitIcon(
+            OrbitIconName.arrowUpDown,
+            if (enabled) colors.iconText else colors.deactivatedText,
+            size = 18.dp,
+        )
+    }
 }
 
+
+/**
+ * 离散色板原语（对齐 Flutter `OrbitColorSwatches`）：色点视觉 36dp、外层补到 48dp 热区，
+ * 间距 12dp，选中态 2px `titleText` 描边 + 白色对勾（大小写不敏感）。
+ */
+@Composable
+fun OrbitColorSwatches(
+    hexes: List<String>,
+    selectedHex: String,
+    onSelected: (String) -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        hexes.chunked(6).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { hex ->
+                    val selected = hex.equals(selectedHex, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { onSelected(hex) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(hexColor(hex))
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(2.dp, colors.titleText, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                OrbitIcon(OrbitIconName.check, colors.onAccent, size = 18.dp, strokeWidth = 3f)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * 实时玻璃页头页：滚动内容用 `layerBackdrop` 录进独立采样源，页头作为源之外的

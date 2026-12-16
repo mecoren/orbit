@@ -82,6 +82,7 @@ import cn.wait.orbit.cmp.ui.screens.MatrixScreen
 import cn.wait.orbit.cmp.ui.screens.NavModulesScreen
 import cn.wait.orbit.cmp.ui.screens.QuickActionsScreen
 import cn.wait.orbit.cmp.ui.screens.NotificationHistoryScreen
+import cn.wait.orbit.cmp.ui.screens.HolidayCacheScreen
 import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
 import cn.wait.orbit.cmp.ui.screens.ReviewCenterScreen
 import cn.wait.orbit.cmp.ui.screens.SavedFiltersScreen
@@ -183,6 +184,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                     Screen.Licenses -> LicenseListScreen(state)
                     is Screen.LicenseDetail -> LicenseDetailScreen(state, screen.spdx)
                     Screen.NotificationHistory -> NotificationHistoryScreen(state)
+                    Screen.HolidayCache -> HolidayCacheScreen(state)
                     Screen.SavedFilters -> SavedFiltersScreen(state)
                     Screen.Triage -> TriageScreen(state)
                     Screen.SyncSettings -> SyncSettingsScreen(state)

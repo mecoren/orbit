@@ -58,12 +58,14 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.TimePresetRow
+import cn.wait.orbit.cmp.ui.components.colorToHex
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import kotlin.time.Clock
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
+import top.yukonga.miuix.kmp.basic.ColorPicker
 import top.yukonga.miuix.kmp.basic.Text
 
 // ── 通用弹层 ─────────────────────────────────────────────
@@ -144,6 +146,61 @@ fun showSelectSheet(
             }
         }
     }
+}
+
+/**
+ * 自定义取色弹层（对齐 Flutter `showOrbitColorPickerSheet`）：
+ * HEX 文本输入（`#RRGGBB`，兼容 3 位缩写）与 Miuix HSV 取色双向同步，确认才回传。
+ */
+fun showColorPickerSheet(
+    overlay: OrbitOverlayState,
+    initialHex: String,
+    onConfirm: (String) -> Unit,
+) {
+    overlay.show {
+        var color by remember { mutableStateOf(hexColor(initialHex)) }
+        var text by remember { mutableStateOf(colorToHex(hexColor(initialHex))) }
+        OrbitSheet(title = "自定义颜色", onDismiss = overlay::dismiss) {
+            OrbitTextField(
+                value = text,
+                onValueChange = { raw ->
+                    text = raw
+                    parseHexColor(raw)?.let { color = it }
+                },
+                placeholder = "HEX 色值（#RRGGBB）",
+                singleLine = true,
+            )
+            Spacer(Modifier.height(12.dp))
+            ColorPicker(
+                color = color,
+                onColorChanged = {
+                    color = it
+                    text = colorToHex(it)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton(
+                    "确定",
+                    onClick = {
+                        overlay.dismiss()
+                        onConfirm(colorToHex(color))
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun parseHexColor(raw: String): Color? {
+    var s = raw.trim().removePrefix("#")
+    if (s.length == 3) s = s.map { "$it$it" }.joinToString("")
+    if (s.length != 6 || s.any { it.digitToIntOrNull(16) == null }) return null
+    val v = s.toLongOrNull(16) ?: return null
+    return Color(0xFF000000 or v)
 }
 
 /**

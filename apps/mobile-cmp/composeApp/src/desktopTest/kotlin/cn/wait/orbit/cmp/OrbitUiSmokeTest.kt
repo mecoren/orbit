@@ -167,7 +167,8 @@ class OrbitUiSmokeTest {
         onNode(hasScrollAction()).performScrollToNode(hasText("外观设置"))
         onNodeWithText("外观设置").performClick()
         waitForIdle()
-        onNodeWithText("外观").assertExists()
+        // 页头「外观」+ 分组标题「外观」两处（对齐 Flutter appearance_page.dart）
+        onAllNodesWithText("外观")[0].assertExists()
         capture("05-appearance")
 
         // 返回 → 视图 → 打开任务详情

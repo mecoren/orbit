@@ -248,11 +248,12 @@ fun QuickAddSheet(
             }
             QuickActionId.IMAGE -> showImageActions()
             QuickActionId.TEMPLATE -> showTemplatePicker(state, overlay) { template ->
-                draft.title = template.title
-                draft.priority = template.priority
+                if (template.title.isNotBlank()) draft.title = template.title
+                template.priority?.let { draft.priority = it }
                 draft.projectId = template.projectId
                 draft.labelIds = template.labelIds
                 draft.dueDate = template.dueOffsetDays?.let { today.epochDay() + it } ?: draft.dueDate
+                if (template.notes != null) draft.description = template.notes.orEmpty()
                 draft.subtasks = template.subtaskTitles.joinToString("\n")
             }
             QuickActionId.FULLSCREEN -> {
@@ -741,9 +742,9 @@ fun showQuickAddFromTemplate(
     template: cn.wait.orbit.cmp.data.model.TaskTemplate,
 ) {
     val draft = QuickAddDraft(state.quickAddDefaults())
-    draft.title = template.title
+    if (template.title.isNotBlank()) draft.title = template.title
     draft.description = template.notes.orEmpty()
-    draft.priority = template.priority
+    template.priority?.let { draft.priority = it }
     draft.projectId = template.projectId
     draft.labelIds = template.labelIds
     draft.subtasks = template.subtaskTitles.joinToString("\n")
