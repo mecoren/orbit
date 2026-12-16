@@ -84,13 +84,12 @@ impl OrbitApp {
             .w_full()
             .role(Role::Button)
             .aria_label(SharedString::from(task.title.clone()))
-            // 键盘可达：Tab 聚焦行，Enter 打开详情，Space 切换完成。
+            // 键盘可达：Tab 聚焦行，Enter/Space 都打开详情（完成切换走勾选框或 x）。
             .tab_index(0)
             .focus_visible(move |style| style.bg(p.accent_soft()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
-                    "enter" => this.select_task(id, window, cx),
-                    "space" => this.toggle_task(id, done, cx),
+                    "enter" | "space" => this.select_task(id, window, cx),
                     _ => {}
                 }
             }))
@@ -284,7 +283,7 @@ impl OrbitApp {
                             .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
                             .child(widgets::icon(icons::CLOCK, 11., p.faint))
-                            .child(format!("{minutes}m")),
+                            .child(crate::logic::format_minutes_short(minutes)),
                     );
                 }
                 for (label_title, label_color) in all_labels.iter().take(2) {
