@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### Rune 第 38 轮：写路径局部快照收口与设置折叠动效（2026-12-16）
+
+- **重复任务完成/批量/撤销局部 patch（R35）**：新增 `Snapshot::patch_and_upsert_details` / `patch_and_remove_details`、`Msg::TaskCompleted` / `BatchCompleted`（携带完成/下一期详情包）/ `CompletionUndone` 与 `spawn_task_complete` / `spawn_batch_complete` / `spawn_completion_undo` / `spawn_tasks_create`；列表勾选、详情状态循环、看板跨列完成、批量完成、完成态新建重复任务、字段撤销全部局部收敛，删除 `spawn_write` 整量通道。
+- **子任务转出/设置实体域/项目删除撤销局部 patch（R36）**：新增 `MetaPatch` / `load_meta_patch` / `apply_meta_patch`，标签/筛选器/模板编辑器写后只重载实体域；`promote_subtask` 返回新任务 id 走父任务详情 + 新任务详情批量 upsert；项目删除撤销改项目域 patch；删除 `spawn_detail_write_full` / `Msg::DetailAndSnapshot` / `DetailOnly` 旧通道。
+- **设置条件块折叠动效（R37）**：新增 `ui/fold.rs` 折叠原语，逐项对齐 Argus `folding` 参数（300ms 展开 / 200ms 折叠 / 24ms 阶梯上限 120ms / 8px 滑入 + 淡入、`on_layout_tx` 实测高度、`tick_folds` 续帧、收敛零开销）；同步恢复/升级确认/重加密确认/模板编辑器四处条件块接入。
+- **上游追新评估**：当日上游 HEAD `b7b1a11b` 源包抓取两次失败（直连 codeload 900s 仅 39.6MB/106MB、gh-proxy 47MB 截断），保留已验证 `ae4d6ab` pin 并登记追新流程（`docs/19 §49.1`）。
+- **验证**：`cargo check --all-targets --offline` 0；`cargo clippy --all-targets --offline -- -D warnings` 0；`fmt --check` 0；`cargo test --lib --offline -- --test-threads=1` **161 passed ×2**；`RUNE_PARITY_OK`、`RUNE_GATE_OK（14 项）`、`CROSS_SHELL_GEOMETRY_OK（10 项）`、`UI_ENTRY_PARITY_OK`、`audit-unbounded` 0、`VERSION_SYNC_OK: 0.1.4`。
+
 ### Rune R34：详情新建标签与非重复完成局部 patch（2026-12-16）
 
 - **详情新建标签**：新增 `Msg::DetailPatchedWithLabels` / `spawn_detail_write_with_labels`，`create_and_attach_label` 写后同时重载详情包与标签表，不再整量 `load_snapshot`。

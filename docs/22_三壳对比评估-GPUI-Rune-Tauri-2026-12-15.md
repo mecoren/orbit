@@ -603,3 +603,16 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 | 宿主边界（签名升级/非 Win 真机/读屏/175% DPI） | ⛔ 宿主边界 | 无私钥/无公开 Release/无 mac/Linux 交互宿主/NVDA；保留可复跑命令与文档登记，不伪造完成 |
 
 > 最终判定一句话：**UI 表现力 GPUI 全面对齐并局部超越、Rune 主体对齐未全面；功能覆盖 GPUI 待办对齐但发行闭环未完成、Rune 核心对齐长尾有差距；运行时性能 GPUI/Rune 均全面超越 Tauri（GPUI 胜大库内存、Rune 胜首帧滚动）；Tauri 仍是跨平台发行主壳，GPUI 是 Windows 高性能并行壳，Rune 是预览/极速并行壳。**
+
+### 13.6 2026-12-16 第 38 轮收口增量（Rune R35–R37）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §46–§49 与 [`docs/26`](26_rune-round38-completion-plan.md)。评分口径不变；
+> 本轮把 Rune 活动写路径剩余整量快照清零，并关闭设置页折叠动效登记项：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| Rune 重复任务完成/批量/完成撤销/完成态新建仍整量 `load_snapshot` | `Snapshot::patch_and_upsert_details` / `patch_and_remove_details`、`Msg::TaskCompleted` / `BatchCompleted` 携带详情包 / `CompletionUndone`、`spawn_task_complete` / `spawn_batch_complete` / `spawn_completion_undo` / `spawn_tasks_create`；删除 `spawn_write` 全量通道 | 重复任务含子任务克隆与提醒平移的单条/批量/撤销等价性用例；`cargo test --lib` **156 passed ×2**（R35） |
+| Rune 子任务转独立任务、标签/筛选器/模板编辑器、项目删除撤销仍整量 reload | `MetaPatch`/`load_meta_patch`/`apply_meta_patch`；`promote_subtask -> i64` 走父任务详情 + 新任务详情批量 upsert；项目删除撤销走项目域 patch；删除 `spawn_detail_write_full`/`DetailAndSnapshot`/`DetailOnly` | meta + 子任务转出等价性用例；`cargo test --lib` **157 passed ×2**（R36） |
+| 设置条件块仅有瞬时条件渲染（`docs/19 §32.3`） | 新增 `ui/fold.rs`：Argus `folding` 同参（300/200ms `ease_move`、24ms 阶梯上限 120ms、8px 滑入与淡入、`on_layout_tx` 实测高度、`tick_folds` 续帧、收敛零开销）；同步恢复/升级确认/重加密确认/模板编辑器四处接入 | 3 条纯逻辑 + 1 条无头 Runtime 展开/折叠中间高度与卸载用例；`cargo test --lib` **161 passed ×2**（R37） |
+| Rune 上游 pin `ae4d6ab` vs 当日 HEAD `b7b1a11b` | codeload 直连 900s 超时仅收 39.6MB/106MB、gh-proxy 47MB 截断；保留已验证 `ae4d6ab` pin 并登记追新流程，不把半包带入构建 | `docs/19 §49.1`；`node perf-metrics/rune-parity.mjs` / `rune-gate.mjs --gate` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `VERSION_SYNC_OK` 全绿 |
+| 剩余长尾 | 设置其余条件面板接入折叠原语；>100k keyset 分页、GPU present 延迟、rune-kit vendor patch 四项、非 Windows/读屏/175%/签名升级仍登记 | 不宣称完成，保留可复跑阻断证据 |
