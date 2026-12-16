@@ -61,7 +61,7 @@
 | S1 | `ff79a860`（合并 `9fb0560c`） | 滚动条原语补齐 Argus `frame_edge` / `track_margin` / `view` 与 RTL 几何纯函数；新增 2 条 pure_logic 几何用例 | `check`/`clippy`/`fmt` 0；`pure_logic` 134 passed；`ui_behavior` 5 passed |
 | S2 | `8234b668`（合并 `aa81cf9d`） | 设置项级搜索目录与 Argus `section_search` 纯函数；结果页、点击定位、1.8s 缓出高亮、Esc 清空、截图钩子 65/66；新增 4 条 pure_logic 用例 | `check`/`clippy`/`fmt` 0；`pure_logic` 138 passed；截图 65/66 目检；`audit-unbounded` 0 |
 | S3 | 本文件文档批 | `parity-report` 新增 `argus-parity` 原语/搜索/用例/截图锚点（10→11 项）；docs/README、docs/22、AGENTS、CHANGELOG、账本回写 | `parity-report` 11/11；文档链一致 |
-| S4 | 终验批 | 全量门禁、debug exe 几何、release/安装包重构建（后台按耗时回填） | 见 §5 |
+| S4 | 本文件终验批（合并批） | 全量门禁、debug 几何、release 重建、安装包重建、release 截图复采；证据回填本文件与账本 | 见 §5；独立 commit + `--no-ff` 合并 |
 
 ## 5. 终验证据
 
@@ -75,16 +75,21 @@
 | `build_gpui.bat test --test pure_logic` ×2 | **138 passed / 0 failed**（2.60s / 1.23s；较 18aj +6 条） |
 | `build_gpui.bat test --features ui-test --test ui_behavior` | **5 passed / 0 failed** |
 | `node scripts/check-geometry.mjs target/debug/orbit-gpui.exe` | OK：`1280×832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
-| 截图 65-settings-search | 结果页出帧：225 项匹配（查询「同步」35 项）；分组头「日历」「同步」、68px 命中行（图标/标题/说明/分区标签）、清空按钮、左侧导航保持全部分区 |
-| 截图 66-settings-located | 定位到同步分区「服务器」行：左缘 3px 强调色条 + 12% 强调底缓出中（1.3s 采样）；顶部「同步」卡头与表单行不被遮罩覆盖 |
-| `node apps/desktop-gpui/scripts/parity-report.mjs` | `PARITY_REPORT_OK（11/11）` |
+| 截图 65-settings-search | 结果页出帧：查询「同步」35 项匹配；分组头「日历」「同步」、68px 命中行（图标/标题/说明/分区标签）、清空按钮、左侧导航保持全部分区；debug 与 release exe 均复采 |
+| 截图 66-settings-located | 定位到同步分区「服务器」行：左缘 3px 强调色条 + 12% 强调底缓出中（1.3s 采样）；顶部「同步」卡头与表单行不被遮罩覆盖；release exe 复采 |
+| `node apps/desktop-gpui/scripts/parity-report.mjs` | `PARITY_REPORT_OK（11/11）`（复跑两遍） |
 | `node perf-metrics/gpui-parity.mjs` | `GPUI_PARITY_OK`（131 项；Tauri 独有 30 白名单 30 / GPUI 独有 13 白名单 13） |
 | `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 / 顶层路由 5 / 共享键 20） |
+| `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK（10 项 × GPUI/Rune）` |
 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组 |
 | `node perf-metrics/gpui-gate.mjs --gate` | `GPUI_GATE_OK（12 项）` |
 | `node perf-metrics/oss-parity.mjs --gate` | 清单 129 条 / 直接依赖 130 条，通过 |
-| debug 构建 | `build_gpui.bat build` 退出码 0；用于截图与 debug 几何门禁（本机 150%→截图 2264×1468 物理像素） |
-| release 构建 | 见 S4 后台结果回填（若本机未完成则明确登记，不伪称已重建） |
+| `pnpm typecheck` | 退出码 0（`tsc --noEmit` 全 workspace） |
+| release 构建 | `build_gpui.bat build --release --locked` 退出码 0；`target/release/orbit-gpui.exe` **62,334,976 B**，sha256 `3dce548780da2022…`；release exe 几何门禁 ×2 全等 |
+| NSIS 安装包 | `scripts/build-installer.ps1` → `INSTALLER_OK`：`Orbit-GPUI_0.1.4_x64-setup.exe` **14,486,680 B**（13.8MiB，仍低于 15MiB 门禁） |
+| 发版守护测试 | `pnpm exec vitest run src/test/release-workflow.test.ts src/test/release-consistency.test.ts` → **15 passed**（4 + 11） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4`（8 清单 + 4 lock 全一致） |
+| debug 构建 | `build_gpui.bat build` 退出码 0；用于截图与 debug 几何门禁（截图 2264×1468 物理像素） |
 
 > 宿主边界与未做项：官网签名 Release 真实跨版本升级、mac/Linux 真机、NVDA/VoiceOver/Orca、
 > 175% DPI 矩阵仍见 §6；官方 gpui 0.3.0 无全局 RTL 布局方向接口，滚动条方向开关默认 false
