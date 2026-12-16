@@ -2700,3 +2700,24 @@ Oracle：`cargo fmt --check` / `cargo clippy --all-targets` 0；`cargo test --li
 | `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（8.07s 增量；仅 vendored 既有警告） |
 | `cargo test --lib --offline --config .cargo/local.toml` | **153 passed / 0 failed**（1.03s） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十一、R30 平台钥匙串自检工具（2026-12-16）
+
+触发：P0-2「Rune 非 Windows CEK 实机」缺可复跑工具；新增独立示例 `verify_keyring`，
+在目标宿主上实测同一 `keyring` 依赖链的写入→读取→删除→确认已删，不触碰应用真实
+`orbit.sync-crypto / sync-password` 条目。
+
+### 41.1 实现落点
+
+- `apps/desktop-rune/examples/verify_keyring.rs`：使用独立测试条目 `orbit.verify-keyring / selftest-<pid>`；
+  全部步骤通过输出 `KEYRING_OK`，任一步失败输出 `KEYRING_FAIL` 并退出 1。
+- 使用方式：Windows / macOS / Linux 目标宿主执行 `cargo run --release --example verify_keyring`。
+- 仅验证平台后端可用性；不替代 macOS Keychain / Linux Secret Service 的真实应用路径验收。
+
+### 41.2 验证证据（2026-12-16 本机 Windows）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo run --offline --config .cargo/local.toml --example verify_keyring` | `KEYRING_OK: orbit.verify-keyring/selftest-11724` |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（9.03s 增量；仅 vendored 既有警告） |

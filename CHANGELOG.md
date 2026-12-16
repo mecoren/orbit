@@ -25,6 +25,11 @@
 
 ## [Unreleased]
 
+### Rune R30：平台钥匙串自检工具（2026-12-16）
+
+- 新增 `examples/verify_keyring.rs`：独立测试条目走写入→读取→删除→确认已删，输出 `KEYRING_OK`；不触碰应用真实同步密码缓存。
+- Windows 本机实跑 `KEYRING_OK`；macOS Keychain / Linux Secret Service 由目标宿主执行同命令验收。
+
 ### Rune R29：快速添加局部快照 patch（2026-12-16）
 
 - **局部快速添加**：项目已存在且 `@标签` 全部已存在时改走 `spawn_task_create`，新任务只插快照，不再整量 `load_snapshot`。
