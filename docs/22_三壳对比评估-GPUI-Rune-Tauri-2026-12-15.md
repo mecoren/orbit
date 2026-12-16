@@ -459,7 +459,7 @@
 | 项 | 状态 | 证据 / 残留 |
 |---|---|---|
 | P0-1 GPUI 签名升级 | ⛔ 宿主边界 | `latest-gpui.json`/验签链/发布作业均在；无私钥与公开 Release，不能伪造 vN-1→vN 实跑 |
-| P0-2 Rune 非 Win CEK 实机 | ⛔ 宿主边界 | keyring 已按平台启用；macOS Keychain/Linux Secret Service 读写删需对应宿主 |
+| P0-2 Rune 非 Win CEK 实机 | ⛔ 宿主边界 | keyring 已按平台启用；新增 `examples/verify_keyring.rs`（Windows 实跑 `KEYRING_OK`），macOS Keychain/Linux Secret Service 需对应宿主执行 |
 | P0-3 GPUI/Rune mac/Linux 真机 smoke | ⛔ 宿主边界 | 安装/IME/读屏/托盘/175% 矩阵需交互宿主；CI/打包脚本已接线 |
 | P1-1 Rune >100k / 结构性写 | 🟡 部分 | R26/R27 关闭新建/删除/恢复/撤销删除局部 patch；>100k keyset、批量/项目/排程/周回顾/快速添加仍整量 |
 | P1-2 Rune 原语 vendor patch / 折叠动效 | 🟡 部分 | 设置 68px 行/搜索/定位/字段错误已落地；4 项 rune-kit 硬编码需上游 patch，条件块折叠未做 |
