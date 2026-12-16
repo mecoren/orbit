@@ -2961,3 +2961,47 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥16
 | `cargo clippy --lib --offline -- -D warnings` | 0（6.50s） |
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **161 passed / 0 failed**（4.94s / 4.04s；新增 4 条折叠用例） |
 | 门禁 | `RUNE_PARITY_OK` |
+
+## 四十九、第 38 轮终验、门禁与依赖追新边界（2026-12-16）
+
+本轮按 `docs/26` 原子计划执行完毕：N0 计划 → N2 R35 完成写局部 patch → N3 R36
+子任务转出/设置实体域/项目删除撤销局部 patch → N4 R37 设置条件块折叠动效 → N5 终验。
+活动写路径的整量 `load_snapshot` 通道（`spawn_write` / `spawn_detail_write_full` /
+`spawn_editor_write` 快照重拉）全部移除，写后仅重载相关详情包/实体域。
+
+### 49.1 依赖追新证据（保留已验证 pin）
+
+`docs/26` R38-4 要求追踪当日上游最新 rev。本机 `git ls-remote https://github.com/anomalyco/rune.git HEAD`
+返回 `b7b1a11b3700c0e564c0d91a0a31635088abe16b`（2026-12-16），但源码抓取不可用：
+
+- GitHub codeload tarball 经 `gh-proxy.com` 下载在 47,926,207 B 处截断（`tar: Unexpected EOF`）；
+- 直连 codeload 单次 900s 超时仅收到 39,578,690 B（约 106.6 MB 全包的 37%，速率约 43 KB/s），
+  三次重试均在 900s 上限前未完成；
+- 本机 cargo 缓存/checkout 最新可用 rev 为 `ae4d6ab`（7 个 git 源与 `Cargo.lock` 已一致）。
+
+按 `docs/26` N1 的兜底口径：**不把半包/未验证源码带入构建**，保留 `ae4d6ab` pin，登记
+「网络条件具备后按 R17 流程（独立源码树 + 七处 rev + lock 同步 + 全测）追新」；本轮
+不伪造「已升级到最新」。
+
+### 49.2 终验证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0（14.16s 增量） |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0（34.05s；修掉测试切片 `cloned_ref_to_slice_refs` 后复跑） |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **161 passed / 0 failed**（6.03s / 4.48s） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK` |
+| `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（14 项）`（20k 90ms/125.2MB · 50k 109ms/163.7MB · idle 0s/5s · exe 73.8MB/installer 19.2MB · 交互场景全绿） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
+| `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK（13 分区 / 5 路由 / 20 共享键）` |
+| `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK（10 项 × GPUI/Rune）` |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+
+### 49.3 登记未做（不静默）
+
+- 上游追新：待网络可完整获取 `b7b1a11b…` 源包后单独批次执行（流程见 §49.1）。
+- 设置其余条件面板接入 `fold_block`（备份云端区/恢复确认/冲突清空确认/安全分区条件字段）。
+- 既有边界：>100k keyset 分页、GPU present 交互到屏延迟、rune-kit vendor patch 四项
+  （输入框 boxed 面/开关 17×14/菜单 16+gap10/图标动效通用化）、非 Windows 实机/读屏/175%
+  矩阵、真实签名跨版本升级（宿主边界，保留可复跑命令与登记）。

@@ -58,3 +58,14 @@
 
 > 时间窗是执行预算，不是交付承诺；每节点以「验证通过 + 独立 commit + 合并 main」为推进
 > 条件，未通过不进入下一节点。涉及并发会话（NSH）WIP 的文件不纳入本批提交。
+
+## 4. 执行结果（2026-12-16）
+
+| 节点 | 状态 | 提交 / 证据 |
+| --- | --- | --- |
+| N0 计划与基线 | ✅ 完成 | commit `441f7db5` 合并 `05fd9672`；`docs/26` + `docs/README` 索引；基线 155 passed |
+| N1 依赖追新 | 🟡 阻断并如实登记 | 上游 HEAD `b7b1a11b` 源包抓取失败（直连 codeload 900s 仅 39.6MB/106MB；gh-proxy 47MB 截断）；保留已验证 `ae4d6ab` pin，流程见 `docs/19 §49.1` |
+| N2 R35 重复完成局部 patch | ✅ 完成 | commit `7a3ddcfa` 合并 `60100ba1`；`cargo test --lib` 156 passed ×2；等价性用例覆盖单条/批量/撤销 |
+| N3 R36 子任务转出/实体域/项目撤销 | ✅ 完成 | commit `61cb3fdd` 合并 `2c7fa705`；157 passed ×2；`spawn_detail_write_full` 旧通道删除 |
+| N4 R37 设置折叠动效 | ✅ 完成 | commit `a119a724` 合并 `1c4c6403`；纯逻辑 3 + 无头 1 用例；161 passed ×2；clippy all-targets 修正 `fcba03c9` 合并 `1dea05a2` |
+| N5 终验与文档链 | ✅ 完成 | `docs/19 §49`、`docs/22 §13.6`、本文件、`CHANGELOG`、账本同步；check/clippy all-targets/fmt/test×2/rune-parity/rune-gate/ui-entry/cross-shell/audit/bump 全绿 |
