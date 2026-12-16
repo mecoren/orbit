@@ -2991,6 +2991,7 @@ Oracle：`cargo fmt --check` / `cargo clippy --lib` 0；`cargo test --lib` ≥16
 | `cargo clippy --all-targets --offline -- -D warnings` | 0（34.05s；修掉测试切片 `cloned_ref_to_slice_refs` 后复跑） |
 | `cargo fmt --all -- --check` | 0 |
 | `cargo test --lib --offline -- --test-threads=1` ×2 | **161 passed / 0 failed**（6.03s / 4.48s） |
+| `cargo build --release --offline` | 0（8m43s）；`target/release/orbit-rune.exe` **77,995,008 B（74.4MiB）**，sha256 前 16 `6ba5b36d61a1e3d3` |
 | `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK` |
 | `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（14 项）`（20k 90ms/125.2MB · 50k 109ms/163.7MB · idle 0s/5s · exe 73.8MB/installer 19.2MB · 交互场景全绿） |
 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
