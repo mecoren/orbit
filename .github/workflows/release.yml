@@ -931,7 +931,7 @@ jobs:
   # 故同一产物写两份键（带后缀 + 基础键）才能覆盖不同安装方式的存量客户端。
   # ────────────────────────────────────────────────────────────────────────
   # ────────────────────────────────────────────────────────────────────────
-  # NSH 桌面壳（apps/desktop-nsh）：nsh 0.9 package → 产物冒烟 → 独立更新清单
+  # NSH 桌面壳（apps/desktop-nsh）：nsh 0.10 package → 产物冒烟 → 独立更新清单
   # latest-nsh.json。与 Tauri/GPUI/Rune 同构的独立发布通道：不复用 latest.json
   # （Tauri 清单），资产名由 nsh update-manifest 的 <name>-<version>-<platform>
   # 约定生成。应用内更新需 nsh.json 的 updater.publicKey 与 NSH_UPDATER_SECRET，
@@ -961,9 +961,9 @@ jobs:
 
       - name: 安装 nsh CLI 与 Windows 宿主
         run: |
-          cargo install nsh-cli --version 0.9.0 --locked
-          cargo install nsh-windows-host --version 0.9.0 --locked
-          cargo install nsh-windows-app --version 0.9.0 --locked
+          cargo install nsh-cli --version 0.10.0 --locked
+          cargo install nsh-windows-host --version 0.10.0 --locked
+          cargo install nsh-windows-app --version 0.10.0 --locked
 
       - name: 版本门禁（apps/desktop/package.json 单一真源）
         run: node apps/desktop-nsh/scripts/sync-version.mjs --check
@@ -1011,7 +1011,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: 安装 nsh CLI
-        run: cargo install nsh-cli --version 0.9.0 --locked
+        run: cargo install nsh-cli --version 0.10.0 --locked
 
       - name: 合成并上传 latest-nsh.json
         env:

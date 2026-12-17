@@ -1,6 +1,6 @@
 // 设置页高级分区：主密码、同步密钥恢复、冲突留档、云端备份、日历、摘要、回顾、诊断维护。
 // 业务全部经 store 的 JSON 路由；本文件只做表单与列表呈现。
-import { appInfo, effect, signal, Text, View } from "nsh";
+import { appInfo, effect, linkedSignal, signal, Text, View } from "nsh";
 import {
   Button,
   Card,
@@ -475,17 +475,11 @@ export function CalendarSection() {
 }
 
 export function DigestSection() {
-  const hour = signal(String(digestPrefs()?.hour ?? 9));
-  const minute = signal(String(digestPrefs()?.minute ?? 0));
+  // 时间草稿跟随已保存偏好重算；用户输入后保持到偏好再次更新。
+  const hour = linkedSignal(() => String(digestPrefs()?.hour ?? 9));
+  const minute = linkedSignal(() => String(digestPrefs()?.minute ?? 0));
   effect(() => {
     void loadDigestPrefs();
-  });
-  effect(() => {
-    const prefs = digestPrefs();
-    if (prefs) {
-      hour.set(String(prefs.hour));
-      minute.set(String(prefs.minute));
-    }
   });
   return (
     <View class="flex-col gap-[6px]">

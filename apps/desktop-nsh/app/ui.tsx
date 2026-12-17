@@ -1,6 +1,7 @@
 // 壳层与列表：标题栏、侧栏、视图头、任务行/分组、空态、轻提示宿主。
-import { appInfo, signal, Text, View, windowSize } from "nsh";
+import { appInfo, computed, List, signal, Text, token, View, windowSize } from "nsh";
 import { TitleBar } from "nsh/base";
+import { windowState } from "nsh/desktop";
 import {
   Badge,
   Button,
@@ -57,7 +58,7 @@ import {
   view,
   viewTitle,
 } from "./store";
-import type { ViewKey } from "./store";
+import type { ListRow, ViewKey } from "./store";
 import type { Task } from "./types";
 import { formatDue, isOverdue, PRIORITY_COLOR } from "./format";
 import { planDayOpen } from "./dialogs";
@@ -106,13 +107,42 @@ function titlebarSearchWidth(): number {
   return Math.round(Math.max(280, Math.min(480, windowSize().width * 0.34)));
 }
 
-/** 顶部 48 高自绘标题栏（系统标题栏已隐藏，caption 由 TitleBar 让位）；品牌块 184 + 居中搜索。 */
+/** 窗口控制按钮：GPUI caption 46×32 顶对齐（关闭钮悬停 #c42b1c 白图标）。 */
+function WindowButton(props: {
+  control: "minimize" | "maximize" | "close";
+  icon: () => string;
+  label: () => string;
+}) {
+  const hover = signal(false);
+  const danger = props.control === "close";
+  const background = () => {
+    if (!hover()) return "transparent";
+    return danger ? "#c42b1c" : token("muted");
+  };
+  const iconColor = () => (hover() && danger ? "#ffffff" : token("foreground"));
+  return (
+    <View
+      desktop={{ windowControl: props.control }}
+      class="w-[46px] h-[32px] shrink-0 items-center justify-center"
+      style={{ backgroundColor: background() }}
+      role="button"
+      accessibilityLabel={props.label()}
+      onMouseEnter={() => hover.set(true)}
+      onMouseLeave={() => hover.set(false)}
+    >
+      <Icon name={props.icon()} size="sm" color={iconColor()} />
+    </View>
+  );
+}
+
+/** 顶部 48 高自绘标题栏（系统标题栏隐藏、窗口钮自绘 46×32）；品牌块 184 + 居中搜索。 */
 export function Titlebar() {
   const info = appInfo();
-  const searchWidth = titlebarSearchWidth();
-  const searchLeft = Math.round((windowSize().width - searchWidth) / 2);
+  const searchWidth = () => titlebarSearchWidth();
+  const searchLeft = () => Math.round((windowSize().width - searchWidth()) / 2);
+  const maximized = () => windowState()?.mode === "maximized";
   return (
-    <TitleBar class="relative h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-background">
+    <TitleBar testID="titlebar" class="relative h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-transparent">
       <View class="w-[184px] shrink-0 flex-row items-center gap-[8px]">
         <View class="w-[24px] h-[24px] rounded-[6px] bg-primary items-center justify-center">
           <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
@@ -126,9 +156,9 @@ export function Titlebar() {
           testID="titlebar-search"
           class="absolute"
           style={{
-            left: searchLeft,
+            left: searchLeft(),
             top: 8,
-            width: searchWidth,
+            width: searchWidth(),
           }}
         >
           <SearchBar
@@ -143,6 +173,23 @@ export function Titlebar() {
           />
         </View>
       </If>
+      <View testID="window-controls" class="absolute right-0 top-0 h-[32px] flex-row">
+        <WindowButton
+          control="minimize"
+          icon={() => "Minus"}
+          label={() => "最小化"}
+        />
+        <WindowButton
+          control="maximize"
+          icon={() => (maximized() ? "Copy" : "Square")}
+          label={() => (maximized() ? "还原" : "最大化")}
+        />
+        <WindowButton
+          control="close"
+          icon={() => "Close"}
+          label={() => "关闭"}
+        />
+      </View>
     </TitleBar>
   );
 }
@@ -272,8 +319,8 @@ export function Sidebar() {
     <View
       class={
         collapsed()
-          ? "w-[48px] h-full shrink-0 flex-col bg-background border-r border-border py-[6px]"
-          : "w-[184px] h-full shrink-0 flex-col bg-background border-r border-border py-[6px]"
+          ? "w-[48px] h-full shrink-0 flex-col bg-transparent border-r border-border py-[6px]"
+          : "w-[184px] h-full shrink-0 flex-col bg-transparent border-r border-border py-[6px]"
       }
     >
       <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[8px]">
@@ -588,8 +635,8 @@ function EmptyState(props: { title: string; subtitle?: string }) {
 
 /** Argus 30 高单行任务：勾选 18、标题 13、元信息内联 11，选中 accent 软底无圆角。 */
 function TaskRow(props: { task: Task }) {
-  const overdue = isOverdue(props.task.due_date, todayZero());
-  const project =
+  const overdue = () => isOverdue(props.task.due_date, todayZero());
+  const project = () =>
     props.task.project_id == null
       ? "收件箱"
       : (projects().find((row) => row.id === props.task.project_id)?.title ?? "收件箱");
@@ -636,11 +683,11 @@ function TaskRow(props: { task: Task }) {
         </If>
         <TagChips taskId={props.task.id} />
       </View>
-      <Text class="w-[110px] shrink-0 text-[11px] text-muted-foreground">{project}</Text>
+      <Text class="w-[110px] shrink-0 text-[11px] text-muted-foreground">{project()}</Text>
       <If when={props.task.due_date != null}>
         <Text
           class={
-            overdue
+            overdue()
               ? "w-[92px] shrink-0 text-[11px] text-destructive"
               : "w-[92px] shrink-0 text-[11px] text-muted-foreground"
           }
@@ -708,15 +755,26 @@ function GroupHeader(props: { label: string; count: number }) {
   );
 }
 
-/** 任务列表：8 圆角卡 + 40 卡头 + 快速添加 + 34 列表头 + 30 行。 */
+/** 分组头单元：List 回收行，按 row 访问器读值（单元格复用时不串数据）。 */
+function GroupHeaderCell(props: { row: () => ListRow }) {
+  return <GroupHeader label={props.row().label} count={props.row().count} />;
+}
+
+/** 任务行单元：List 回收行，行内从 row 访问器读任务。 */
+function TaskRowCell(props: { row: () => ListRow }) {
+  return <TaskRow task={props.row().task!} />;
+}
+
+/** 任务列表：8 圆角卡 + 40 卡头 + 快速添加 + 34 列表头 + 虚拟化 30 行（List）。 */
 export function TaskList() {
   const quickTitle = signal("");
+  const taskCount = () => listRows().filter((row) => row.kind === "task").length;
   return (
     <View class="flex-1 min-h-0 px-[12px] py-[8px] flex-col">
       <View class="flex-1 min-h-0 flex-col rounded-[8px] bg-card border border-border overflow-hidden">
         <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] border-b border-border">
           <Text class="flex-1 text-[13px] font-semibold text-foreground">{viewTitle()}</Text>
-          <Text class="text-[11px] text-muted-foreground">{listRows().filter((row) => row.kind === "task").length} 项</Text>
+          <Text class="text-[11px] text-muted-foreground">{taskCount()} 项</Text>
         </View>
         <View class="w-full shrink-0 px-[10px] py-[4px] border-b border-border">
           <TextField
@@ -745,25 +803,34 @@ export function TaskList() {
           <Text class="w-[92px] shrink-0 text-[11px] font-semibold text-muted-foreground">截止</Text>
           <Text class="w-[52px] shrink-0 text-[11px] font-semibold text-muted-foreground">优先级</Text>
         </View>
-        <ScrollArea class="flex-1 min-h-0">
-          <View class="flex-col">
-            <If when={listRows().length === 0}>
-              <EmptyState
-                title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}
-                subtitle={searchQuery().trim() ? "换个关键词试试" : "按 + 新建一个任务"}
-              />
-            </If>
-            <Each of={listRows()} key={(row) => row.key}>
-              {(row) =>
-                row().kind === "header" ? (
-                  <GroupHeader label={row().label} count={row().count} />
-                ) : (
-                  <TaskRow task={row().task!} />
-                )
-              }
-            </Each>
-          </View>
-        </ScrollArea>
+        <If when={listRows().length === 0}>
+          <EmptyState
+            title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}
+            subtitle={searchQuery().trim() ? "换个关键词试试" : "按 + 新建一个任务"}
+          />
+        </If>
+        <If when={listRows().length > 0}>
+          <List
+            testID="task-list"
+            class="flex-1 min-h-0"
+            each={listRows()}
+            keyExtractor={(row) => row.key}
+            estimatedItemSize={30}
+          >
+            {(row) => {
+              // 回收单元格：按行类型 computed 分支，复用换行时才重建分支。
+              const kind = computed(() => row().kind);
+              return (
+                <If
+                  when={kind() === "header"}
+                  else={<TaskRowCell row={row} />}
+                >
+                  <GroupHeaderCell row={row} />
+                </If>
+              );
+            }}
+          </List>
+        </If>
       </View>
     </View>
   );
@@ -787,7 +854,7 @@ export function StatusBar() {
     return mode === "dark" ? "深色" : mode === "light" ? "浅色" : "跟随系统";
   };
   return (
-    <View class="h-[31px] w-full shrink-0 flex-row items-center gap-[12px] px-[16px] border-t border-border bg-background">
+    <View class="h-[31px] w-full shrink-0 flex-row items-center gap-[12px] px-[16px] border-t border-border bg-transparent">
       <View
         class="h-[20px] px-[8px] rounded-full border border-border items-center justify-center active:bg-muted"
         role="button"

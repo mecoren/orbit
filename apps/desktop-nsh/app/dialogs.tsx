@@ -1,5 +1,5 @@
 // 新建任务 / 新建项目：app/kit 的 Dialog + 字段原语，不手搓弹层。
-import { effect, signal, Text, View } from "nsh";
+import { effect, linkedSignal, signal, Text, View } from "nsh";
 import {
   Button,
   Checkbox,
@@ -60,21 +60,30 @@ function FieldTrigger(props: { label: string; value: string }) {
 
 /** 新建任务：标题 + 模板 + 项目 + 截止 + 优先级 + 提醒。 */
 export function NewTaskDialog() {
-  const title = signal("");
-  const projectId = signal<number | null>(null);
-  const dueOffset = signal<number | null>(null);
-  const priority = signal(0);
-  const templateId = signal<number | null>(null);
-  const remindChoice = signal(0);
-
-  effect(() => {
-    if (!newTaskOpen()) return;
-    title.set("");
-    projectId.set(view() === "project" ? activeProjectId() : null);
-    dueOffset.set(null);
-    priority.set(0);
-    templateId.set(null);
-    remindChoice.set(0);
+  // 打开弹层时重置草稿：linkedSignal 随 newTaskOpen 变化重算，用户编辑后保持到下一次切换。
+  const title = linkedSignal(() => {
+    newTaskOpen();
+    return "";
+  });
+  const projectId = linkedSignal<number | null>(() => {
+    if (!newTaskOpen()) return null;
+    return view() === "project" ? activeProjectId() : null;
+  });
+  const dueOffset = linkedSignal<number | null>(() => {
+    newTaskOpen();
+    return null;
+  });
+  const priority = linkedSignal(() => {
+    newTaskOpen();
+    return 0;
+  });
+  const templateId = linkedSignal<number | null>(() => {
+    newTaskOpen();
+    return null;
+  });
+  const remindChoice = linkedSignal(() => {
+    newTaskOpen();
+    return 0;
   });
 
   const applyTemplate = (id: number | null) => {
@@ -280,17 +289,15 @@ export function NewTaskDialog() {
 export const planDayOpen = signal(false);
 
 export function PlanDayDialog() {
-  const selected = signal<number[]>([]);
+  const selected = linkedSignal<number[]>(() => {
+    const plan = dayPlan();
+    return plan ? plan.slots.map((slot) => slot.task_id) : [];
+  });
 
   effect(() => {
     if (!planDayOpen()) return;
     void loadDayPlanPrefs();
     void loadDayPlan();
-  });
-
-  effect(() => {
-    const plan = dayPlan();
-    if (plan) selected.set(plan.slots.map((slot) => slot.task_id));
   });
 
   return (
@@ -360,13 +367,13 @@ export function PlanDayDialog() {
 
 /** 新建项目：标题 + 8 色板。 */
 export function NewProjectDialog() {
-  const title = signal("");
-  const color = signal(PROJECT_COLORS[0]);
-
-  effect(() => {
-    if (!newProjectOpen()) return;
-    title.set("");
-    color.set(PROJECT_COLORS[0]);
+  const title = linkedSignal(() => {
+    newProjectOpen();
+    return "";
+  });
+  const color = linkedSignal(() => {
+    newProjectOpen();
+    return PROJECT_COLORS[0];
   });
 
   return (
@@ -410,13 +417,13 @@ export function NewProjectDialog() {
 
 /** 新建标签：标题 + 8 色板。 */
 export function NewLabelDialog() {
-  const title = signal("");
-  const color = signal(PROJECT_COLORS[0]);
-
-  effect(() => {
-    if (!newLabelOpen()) return;
-    title.set("");
-    color.set(PROJECT_COLORS[0]);
+  const title = linkedSignal(() => {
+    newLabelOpen();
+    return "";
+  });
+  const color = linkedSignal(() => {
+    newLabelOpen();
+    return PROJECT_COLORS[0];
   });
 
   return (

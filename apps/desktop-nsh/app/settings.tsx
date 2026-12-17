@@ -1,6 +1,6 @@
 // 设置页：外观 / 通知 / 云同步 / 全量备份 / 数据导入导出 / 模板 / 筛选器 / 标签 / 归档项目 / 关于。
 // 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
-import { appInfo, effect, signal, Text, View } from "nsh";
+import { appInfo, effect, linkedSignal, signal, Text, View } from "nsh";
 import {
   Button,
   Card,
@@ -358,36 +358,23 @@ function NotificationSection() {
 // ══════════════ 云同步 ══════════════
 
 function SyncSection() {
-  const engine = signal<"webdav" | "s3">("webdav");
-  const endpoint = signal("");
-  const bucket = signal("");
-  const region = signal("");
-  const username = signal("");
-  const password = signal("");
-  const basePath = signal("orbit");
-  const interval = signal(0);
-  const timeout = signal(30);
-  const autoSync = signal(true);
-  const syncOnChange = signal(false);
-  const skipTls = signal(false);
-  const cryptoPassword = signal("");
-
-  effect(() => {
-    const config = syncConfig();
-    if (!config) return;
-    engine.set(config.engine);
-    endpoint.set(config.endpoint);
-    bucket.set(config.bucket);
-    region.set(config.region);
-    username.set(config.username);
-    password.set("");
-    basePath.set(config.base_path);
-    interval.set(config.interval_minutes);
-    timeout.set(config.timeout_seconds);
-    autoSync.set(config.auto_sync_enabled);
-    syncOnChange.set(config.sync_on_change);
-    skipTls.set(config.skip_tls_verify);
+  // 表单草稿跟随已保存配置重算（linkedSignal），用户编辑后保持到下次配置更新。
+  const engine = linkedSignal<"webdav" | "s3">(() => syncConfig()?.engine ?? "webdav");
+  const endpoint = linkedSignal(() => syncConfig()?.endpoint ?? "");
+  const bucket = linkedSignal(() => syncConfig()?.bucket ?? "");
+  const region = linkedSignal(() => syncConfig()?.region ?? "");
+  const username = linkedSignal(() => syncConfig()?.username ?? "");
+  const password = linkedSignal(() => {
+    syncConfig();
+    return "";
   });
+  const basePath = linkedSignal(() => syncConfig()?.base_path ?? "orbit");
+  const interval = linkedSignal(() => syncConfig()?.interval_minutes ?? 0);
+  const timeout = linkedSignal(() => syncConfig()?.timeout_seconds ?? 30);
+  const autoSync = linkedSignal(() => syncConfig()?.auto_sync_enabled ?? true);
+  const syncOnChange = linkedSignal(() => syncConfig()?.sync_on_change ?? false);
+  const skipTls = linkedSignal(() => syncConfig()?.skip_tls_verify ?? false);
+  const cryptoPassword = signal("");
 
   const draft = (): SyncConfigInput => ({
     engine: engine(),
@@ -1681,11 +1668,12 @@ const SETTINGS_SECTIONS: {
 let settingsDataLoaded = false;
 
 export function SettingsView() {
-  if (!settingsDataLoaded) {
+  effect(() => {
+    if (settingsDataLoaded) return;
     settingsDataLoaded = true;
     void loadNotifications();
     void loadBackups();
-  }
+  });
   return (
     <View class="flex-1 min-h-0 flex-row">
       <View testID="settings-nav" class="w-[184px] h-full shrink-0 flex-col border-r border-border bg-background p-[8px] gap-[2px]">

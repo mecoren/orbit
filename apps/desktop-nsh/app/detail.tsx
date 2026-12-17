@@ -1,5 +1,5 @@
 // 右侧详情面板：字段编辑、子任务、评论、标签与删除确认。
-import { effect, Image, signal, Text, View, windowSize } from "nsh";
+import { effect, Image, linkedSignal, signal, Text, untracked, View, windowSize } from "nsh";
 import {
   Button,
   Checkbox,
@@ -128,10 +128,11 @@ function relationCandidates(taskId: number) {
 
 /** 348 宽详情面板；未选中任务时显示占位。 */
 export function DetailPanel() {
-  const titleDraft = signal("");
+  // 标题/描述草稿跟随当前详情重算，用户编辑后保持到详情再次切换。
+  const titleDraft = linkedSignal(() => detail()?.title ?? "");
   const subtaskDraft = signal("");
   const commentDraft = signal("");
-  const descriptionDraft = signal("");
+  const descriptionDraft = linkedSignal(() => detail()?.description ?? "");
   const labelsOpen = signal(false);
   const descriptionOpen = signal(false);
   const confirmDelete = signal(false);
@@ -200,14 +201,7 @@ export function DetailPanel() {
 
   effect(() => {
     const current = detail();
-    if (current) {
-      titleDraft.set(current.title);
-      descriptionDraft.set(current.description ?? "");
-      void loadAttachments(current.id);
-    } else {
-      titleDraft.set("");
-      descriptionDraft.set("");
-    }
+    if (current) untracked(() => void loadAttachments(current.id));
   });
 
   const wide = () => windowSize().width >= 760;
