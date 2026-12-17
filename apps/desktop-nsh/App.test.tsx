@@ -774,3 +774,113 @@ test("shows the changelog in settings about", async () => {
   await app.waitFor("text:v0.1.4", { timeout: 15000 });
   expect(app.texts()).toContain("更新日志");
 });
+
+test("lays out the Argus titlebar with app-drawn window controls", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+
+  // 标题栏 48、居中搜索 32 高（1280*34% = 435，left=(1280-435)/2 = 423）。
+  expect(Math.round(app.layout("id:titlebar")!.height)).toBe(48);
+  const search = app.layout("id:titlebar-search")!;
+  expect(Math.round(search.height)).toBe(32);
+  expect(Math.round(search.width)).toBe(435);
+  expect(Math.round(search.x)).toBe(423);
+
+  // 自绘窗口钮：46×32 顶对齐贴右（GPUI caption 几何），三钮顺序 min/max/close。
+  const controls = app.layout("id:window-controls")!;
+  expect(Math.round(controls.width)).toBe(138);
+  expect(Math.round(controls.height)).toBe(32);
+  expect(Math.round(controls.x)).toBe(1142);
+  expect(Math.round(controls.y)).toBe(0);
+  const min = app.layout("label:最小化")!;
+  const max = app.layout("label:最大化")!;
+  const close = app.layout("label:关闭")!;
+  expect(Math.round(min.width)).toBe(46);
+  expect(Math.round(min.height)).toBe(32);
+  expect(Math.round(min.x)).toBe(1142);
+  expect(Math.round(max.x)).toBe(1188);
+  expect(Math.round(close.x)).toBe(1234);
+
+  // 缩窄窗口：搜索随视口重算并保持居中（960*34% = 326，left = 317）。
+  await app.setViewport(960, 832);
+  await app.wait(50);
+  const resized = app.layout("id:titlebar-search")!;
+  expect(Math.round(resized.width)).toBe(326);
+  expect(Math.round(resized.x)).toBe(317);
+
+  // 更窄：搜索隐藏，窗口钮仍在。
+  await app.setViewport(600, 832);
+  await app.wait(50);
+  expect(app.layout("id:titlebar-search")).toBe(null);
+  expect(Math.round(app.layout("id:window-controls")!.x)).toBe(462);
+});
+
+test("scales text with the font size level without scaling geometry", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  const baseText = app.spanStyle("text:全局文字五档（几何不缩放）");
+  const baseNav = app.layout("id:settings-nav")!;
+  expect(Math.round(baseNav.width)).toBe(184);
+
+  await app.press("text:字号");
+  await app.waitFor("text:很大", { timeout: 15000 });
+  await app.press("text:很大");
+  await app.waitUntil(() => app.storage().orbit_font_size_level === "3", { timeout: 15000 });
+  await app.wait(50);
+
+  // nsh 0.10 setFontScale：文字按档放大，壳层几何不变（设置左导航仍 184）。
+  const scaled = app.spanStyle("text:全局文字五档（几何不缩放）");
+  expect(scaled.fontSize).toBeGreaterThan(baseText.fontSize);
+  expect(Math.round(app.layout("id:settings-nav")!.width)).toBe(184);
+  expect(Math.round(app.layout("id:titlebar")!.height)).toBe(48);
+
+  // 收尾恢复标准档，不把偏好留给后续用例。
+  await app.press("text:字号");
+  await app.waitFor("text:标准", { timeout: 15000 });
+  await app.press("text:标准");
+  await app.waitUntil(() => app.storage().orbit_font_size_level === "1", { timeout: 15000 });
+  await app.wait(50);
+  expect(Math.round(app.spanStyle("text:全局文字五档（几何不缩放）").fontSize * 10)).toBe(
+    Math.round(baseText.fontSize * 10),
+  );
+});
+
+test("updates the appearance tab row selection reactively", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  expect(app.accessibility("role:tab[跟随系统]")?.selected).toBe(true);
+  expect(app.accessibility("role:tab[深色]")?.selected).toBe(false);
+  await app.press("text:深色");
+  await app.waitUntil(() => app.storage().orbit_appearance === "dark", { timeout: 15000 });
+  await app.wait(30);
+  expect(app.accessibility("role:tab[深色]")?.selected).toBe(true);
+  expect(app.accessibility("role:tab[跟随系统]")?.selected).toBe(false);
+
+  // 收尾恢复「跟随系统」。
+  await app.press("text:跟随系统");
+  await app.waitUntil(() => app.storage().orbit_appearance === "system", { timeout: 15000 });
+});
+
+test("virtualizes the task list and keeps recycled rows bound to their task", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const prefix = `虚拟列表 ${Date.now()}`;
+  for (let i = 0; i < 24; i += 1) {
+    await app.type("label:快速添加", `${prefix} #${i}`);
+    await app.submit("label:快速添加");
+    await app.waitFor(`text:${prefix} #${i}`, { timeout: 15000 });
+  }
+  expect(app.layout("id:task-list")).not.toBeNull();
+  // 滚到底后回收行仍绑定各自任务：点开最后一行即打开对应详情。
+  await app.scroll("id:task-list", 600);
+  await app.waitFor(`text:${prefix} #23`, { timeout: 15000 });
+  await app.press(`text:${prefix} #23`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  expect(app.value("id:detail-title")).toBe(`${prefix} #23`);
+});

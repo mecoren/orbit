@@ -3,13 +3,15 @@ import {
   appInfo,
   Clipboard,
   computed,
+  signal as rawSignal,
+  untracked,
   Notifications,
   Picker,
   platform,
   setColorScheme,
-  signal,
   Storage,
 } from "nsh";
+import type { Signal } from "nsh";
 import { Application, currentWindow, GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { OrbitCore } from "orbit-native";
 import type {
@@ -95,6 +97,18 @@ export interface ToastState {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+}
+
+/**
+ * 应用状态信号：写路径包 untracked。nsh 0.10 调试构建把 effect / 组件体 / 控件回调运行期的写
+ * 视为反应图重入并告警；store 的写全是事件与异步回包驱动的刻意更新（文档认可的 resource 式写法）。
+ */
+function signal<T>(value: T): Signal<T> {
+  const inner = rawSignal(value);
+  const state = (() => inner()) as Signal<T>;
+  state.set = (next) => untracked(() => inner.set(next));
+  state.update = (fn) => untracked(() => inner.update(fn));
+  return state;
 }
 
 /** JSON 路由的 TS 侧唯一入口；Rust 侧失败会 reject。 */
@@ -1281,8 +1295,10 @@ export async function loadBackups() {
       request<BackupEntry[]>("backup.list"),
       request<BackupPrefs>("backup.prefs.get"),
     ]);
-    backups.set(list);
-    backupPrefs.set(prefs);
+    untracked(() => {
+      backups.set(list);
+      backupPrefs.set(prefs);
+    });
   } catch (err) {
     showToast(`备份列表加载失败：${errText(err)}`);
   }
@@ -1442,9 +1458,6 @@ export async function startCsvImport(
 
 export const notifyEnabled = signal(false);
 export const appearanceMode = signal<"system" | "light" | "dark">("system");
-/** 界面缩放百分比（ThemeScope.globalScale，80–110，官方档位）。 */
-export const uiScale = signal(100);
-
 /** 字号五档（Argus/GPUI 0.923 / 1 / 1.077 / 1.154 / 1.231）。 */
 export const FONT_SIZE_SCALES = [0.923, 1, 1.077, 1.154, 1.231];
 export const FONT_SIZE_LABELS = ["很小", "标准", "大", "很大", "超大"];
@@ -1483,20 +1496,10 @@ export function setAppearance(mode: "system" | "light" | "dark") {
   void Storage.setItem("orbit_appearance", mode);
 }
 
-/** 界面缩放：字号档位映射到 ThemeScope.globalScale。 */
-export function setUiScale(scale: number) {
-  uiScale.set(scale);
-}
-
-export function persistUiScale() {
-  void Storage.setItem("orbit_ui_scale", String(Math.round(uiScale())));
-}
-
-/** 字号五档：写档位并映射全局缩放（持久化档位本身，便于跨壳对齐）。 */
+/** 字号五档：只缩文字不缩几何（nsh 0.10 setFontScale），持久化档位本身便于跨壳对齐。 */
 export function setFontSizeLevel(level: number) {
   const next = Math.max(0, Math.min(4, level));
   fontSizeLevel.set(next);
-  uiScale.set(FONT_SIZE_SCALES[next] * 100);
   void Storage.setItem("orbit_font_size_level", String(next));
 }
 
@@ -1527,7 +1530,6 @@ export async function loadPreferences() {
       // 兼容上一版「界面缩放」持久化：按最接近的档位映射。
       const scale = Number(await Storage.getItem("orbit_ui_scale"));
       if (Number.isFinite(scale) && scale >= 80 && scale <= 110) {
-        uiScale.set(scale);
         let nearest = 0;
         for (let i = 1; i < FONT_SIZE_SCALES.length; i += 1) {
           if (
@@ -1554,7 +1556,8 @@ export async function loadPreferences() {
 
 export async function loadNotifications() {
   try {
-    notifications.set(await request<NotificationRow[]>("notification.list"));
+    const rows = await request<NotificationRow[]>("notification.list");
+    untracked(() => notifications.set(rows));
   } catch (err) {
     showToast(`通知历史加载失败：${errText(err)}`);
   }
@@ -1759,13 +1762,14 @@ export function formatBytes(bytes: number): string {
 // ══════════════ 附件（内容寻址）══════════════
 
 export async function loadAttachments(taskId: number) {
-  attachmentsLoading.set(true);
+  untracked(() => attachmentsLoading.set(true));
   try {
-    attachments.set(await request<Attachment[]>("task.attachments", { id: taskId }));
+    const rows = await request<Attachment[]>("task.attachments", { id: taskId });
+    untracked(() => attachments.set(rows));
   } catch (err) {
     showToast(`附件加载失败：${errText(err)}`);
   } finally {
-    attachmentsLoading.set(false);
+    untracked(() => attachmentsLoading.set(false));
   }
 }
 

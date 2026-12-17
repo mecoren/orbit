@@ -14,6 +14,8 @@ import {
   accentColor,
   appearanceMode,
   ensureBoot,
+  FONT_SIZE_SCALES,
+  fontSizeLevel,
   fontWeightLevel,
   layout,
   newTaskOpen,
@@ -23,7 +25,6 @@ import {
   shortcutHelpOpen,
   startBackgroundServices,
   toast,
-  uiScale,
   view,
 } from "./app/store";
 import { readableOnColor } from "./app/format";
@@ -159,12 +160,11 @@ function App() {
   });
   return (
     <ThemeScope
-      class={`w-full h-full flex-1 min-h-0 flex-col bg-background ${
+      class={`w-full h-full flex-1 min-h-0 flex-col bg-background/60 dark:bg-background/85 ${
         FONT_WEIGHT_CLASSES[fontWeightLevel()]
       }`}
-      surface
       appearance={forcedAppearance()}
-      globalScale={uiScale() / 100}
+      fontScale={FONT_SIZE_SCALES[fontSizeLevel()]}
       tokens={accentTokens()}
     >
       <Titlebar />

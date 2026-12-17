@@ -1,5 +1,5 @@
 // 表格 / 看板 / 四象限 / 日历四个替代视图（数据同源，只换呈现）。
-import { effect, signal, Text, View } from "nsh";
+import { effect, List, signal, Text, View } from "nsh";
 import {
   Checkbox,
   IconButton,
@@ -37,52 +37,57 @@ function DueText(props: { task: Task }) {
   );
 }
 
-/** 表格：任务 / 项目 / 截止 / 优先级 四列。 */
+/** 表格：任务 / 项目 / 截止 / 优先级 四列（虚拟化 List，行高 30）。 */
 export function TableView() {
   return (
-    <ScrollArea class="flex-1 min-h-0">
-      <View class="px-[12px] py-[8px] flex-col">
-        <View class="h-[34px] flex-row items-center gap-[8px] px-[10px] border-b border-border">
-          <View class="w-[22px]" />
-          <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">任务</Text>
-          <Text class="w-[110px] text-[11px] font-semibold text-muted-foreground">项目</Text>
-          <Text class="w-[80px] text-[11px] font-semibold text-muted-foreground">截止</Text>
-          <Text class="w-[52px] text-[11px] font-semibold text-muted-foreground">优先级</Text>
-        </View>
-        <Each of={visibleTasks()} key={(task) => task.id}>
-          {(task) => (
-            <View class="h-[30px] flex-row items-center gap-[8px] px-[10px] border-b border-border active:bg-muted">
-              <Checkbox
-                checked={task().done !== 0}
-                onChange={() => toggleTask(task())}
-                accessibilityLabel={`完成 ${task().title}`}
-              />
-              <View class="flex-1 min-w-0 flex-row items-center gap-[6px]" onPress={() => selectTask(task().id)}>
-                <Text
-                  class={
-                    task().done !== 0
-                      ? "text-[12px] text-muted-foreground line-through"
-                      : "text-[12px] text-foreground"
-                  }
-                >
-                  {task().title}
-                </Text>
-              </View>
-              <View class="w-[110px] flex-row items-center gap-[5px]">
-                <View class="w-[6px] h-[6px] rounded-full bg-muted-foreground" />
-                <Text class="text-[11px] text-muted-foreground">{projectName(task())}</Text>
-              </View>
-              <View class="w-[80px]">
-                <DueText task={task()} />
-              </View>
-              <Text class="w-[52px] text-[11px] text-muted-foreground">
-                {PRIORITY_LABEL[task().priority]}
+    <View class="flex-1 min-h-0 flex-col">
+      <View class="h-[34px] mt-[8px] flex-row items-center gap-[8px] px-[22px] border-b border-border">
+        <View class="w-[22px]" />
+        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">任务</Text>
+        <Text class="w-[110px] text-[11px] font-semibold text-muted-foreground">项目</Text>
+        <Text class="w-[80px] text-[11px] font-semibold text-muted-foreground">截止</Text>
+        <Text class="w-[52px] text-[11px] font-semibold text-muted-foreground">优先级</Text>
+      </View>
+      <List
+        testID="table-list"
+        class="flex-1 min-h-0"
+        contentClass="px-[12px]"
+        each={visibleTasks()}
+        keyExtractor={(task) => String(task.id)}
+        estimatedItemSize={30}
+      >
+        {(task) => (
+          <View class="h-[30px] flex-row items-center gap-[8px] px-[10px] border-b border-border active:bg-muted">
+            <Checkbox
+              checked={task().done !== 0}
+              onChange={() => toggleTask(task())}
+              accessibilityLabel={`完成 ${task().title}`}
+            />
+            <View class="flex-1 min-w-0 flex-row items-center gap-[6px]" onPress={() => selectTask(task().id)}>
+              <Text
+                class={
+                  task().done !== 0
+                    ? "text-[12px] text-muted-foreground line-through"
+                    : "text-[12px] text-foreground"
+                }
+              >
+                {task().title}
               </Text>
             </View>
-          )}
-        </Each>
-      </View>
-    </ScrollArea>
+            <View class="w-[110px] flex-row items-center gap-[5px]">
+              <View class="w-[6px] h-[6px] rounded-full bg-muted-foreground" />
+              <Text class="text-[11px] text-muted-foreground">{projectName(task())}</Text>
+            </View>
+            <View class="w-[80px]">
+              <DueText task={task()} />
+            </View>
+            <Text class="w-[52px] text-[11px] text-muted-foreground">
+              {PRIORITY_LABEL[task().priority]}
+            </Text>
+          </View>
+        )}
+      </List>
+    </View>
   );
 }
 

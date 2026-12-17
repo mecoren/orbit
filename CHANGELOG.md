@@ -25,6 +25,16 @@
 
 ## [Unreleased]
 
+### NSH 第 15 轮：升级 nsh 0.10 nightly、Mica/窗口钮 1:1 与响应式/虚拟化收口（2026-12-17）
+
+- **工具链升级**：nsh 升级到互联网最新 **nightly 2026-12-16（`cff5125`，0.10.0 系列）**（SHA256 校验）；`ext/orbit-native` `nsh-core = "0.10.0"`、`nsh.json` `"nsh": ">=0.10"`；CI/发版脚本固定 `nsh-cli`/`nsh-windows-host`/`nsh-windows-app` 0.10.0。
+- **Windows Mica**：`nsh.json` 启用 `window.backdrop = "window"`（Win11 22H2+ DWM Mica）；壳层根/标题栏/侧栏/状态栏改半透明表面透出系统背景（对齐 Tauri `bg-background/60 dark:bg-background/85`），真窗 PrintWindow 截图验证。
+- **自绘窗口按钮 1:1**：`titleBar.controls = "app"` + 3 枚 `desktop={{ windowControl }}` 视图（46×32 顶对齐贴右，最小化/最大化⇄还原/关闭；最大化态由 `windowState()` 驱动，关闭悬停 `#c42b1c` 白图标），新增标题栏几何断言（1280/960/600 三档）。
+- **字号档位**：五档改走 nsh 0.10 `setFontScale`（只缩文字不缩几何），移除整页 `globalScale` 与 `uiScale` 旧状态、保留 `orbit_ui_scale` 兼容映射；新增「字号缩放不改几何」用例。
+- **长列表虚拟化**：任务列表与表格视图改 `List`（`estimatedItemSize=30`、回收行按访问器读值、`computed` 行类型分支），新增虚拟列表滚动回收绑定用例。
+- **响应式正确性**：`TabRow`/`Tab` 选中态改值访问器实时跟随（原选中视觉不更新）；`Icon`/`UiText`/`Checkbox`/`ColorPalette`/`NavigationBarItem`/`DropdownMenuItem`/`ProgressIndicator`/`TextField`/`TaskRow` 与标题栏搜索宽度都改为绑定内读 props；对话框/详情/同步/摘要草稿改 `linkedSignal`、`ThemeScope`/store 写路径隔离 `untracked`（自有代码 debug 写告警 142→0；仅余 nsh-base 0.10 `Tabs`/`MenuItem` 上游 debug 告警，release 剥离）。
+- **验证**：`nsh check` 0 error/0 warn；`tsc` 0；`nsh test` **33/33 ×2**；`nsh-parity` → `NSH_PARITY_OK`（+4 条门禁）；`NSH_VERSION_OK 0.1.4` / `VERSION_SYNC_OK: 0.1.4`；打包 22m39s 产出 `Orbit.exe` 53.5MB + zip 32.3MB；`ORBIT_NSH_SMOKE_OK booted=true`；`perf-probe` boot 126ms / RSS 78.7MB / CPU 0.39s（详见 `docs/21` §15.4）。
+
 ### CMP 第二十六轮：恢复 SaltUI —— Miuix 主体 + SaltUI Switcher 融合（2026-12-17）
 
 - **恢复 SaltUI 3.1.0**：按用户「要包含 SaltUI」要求，在 `gradle/libs.versions.toml` 与 `composeApp` commonMain 恢复 `io.github.moriafly:salt-ui:3.1.0`（Maven Central 最新稳定，Apache-2.0）；技术栈为 Compose Multiplatform 1.13.0 + Miuix 0.9.4（`miuix-ui`/`miuix-blur`）+ SaltUI 3.1.0，仅两套 UI 库。

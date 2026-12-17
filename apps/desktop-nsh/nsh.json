@@ -11,7 +11,7 @@
   "entry": "App.tsx",
   "icon": "assets/icon.png",
   "theme": "./themes/orbit.json",
-  "nsh": ">=0.9",
+  "nsh": ">=0.10",
   "appearance": "system",
   "singleInstance": true,
   "updater": {
@@ -41,7 +41,9 @@
       "controlsOffset": {
         "x": 0,
         "y": 0
-      }
-    }
+      },
+      "controls": "app"
+    },
+    "backdrop": "window"
   }
 }

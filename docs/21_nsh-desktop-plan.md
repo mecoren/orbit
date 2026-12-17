@@ -608,3 +608,54 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=797`，`idleRssMB=75.7`，`steadyRssMB=75.6`，`cpuSecAfter4s=0.47`；`ORBIT_NSH_PERF_OK` |
 | 组件纯净度 | `nsh-parity` 源码扫描 + grep | 壳层源文件零 `nsh-miuix` / `Miuix*` 引用；组件只用 nsh 原生 + `nsh/base` |
 | 更新链 | `nsh.json` updater | `url` 指向 `latest-nsh.json` + bootstrap `publicKey`；`NSH_UPDATER_SECRET` 未入库（外部密钥项，见 §14.4/docs/08） |
+
+---
+
+## 15. 第 15 轮：nsh 0.10 nightly 升级、Mica/窗口钮 1:1 与响应式/虚拟化收口（2026-12-17）
+
+触发：用户要求完整端到端全流程开发（必须使用互联网最新 nsh 与 nsh-kit 技术栈，即使处于测试阶段；
+以 GPUI / Rune / Tauri 为基准 1:1 复刻布局与功能；在像素对齐基础上优化布局、动效、交互与性能；
+交付可直接编译运行的完整生产版本）。
+
+### 15.1 基线与工具链
+
+| 项 | 事实 |
+| --- | --- |
+| 框架版本 | nsh **nightly 2026-12-16（`cff5125`，0.10.0 系列最新构建）**：GitHub `nightly` 通道（2026-12-16 14:59Z，晚于 v0.10.0 稳定版 11:03Z 4 小时）为当前最新版本，按用户口径「无论是否测试阶段」采用；`nsh-windows-x86_64.zip` SHA256 `40424f08…c9ab53` 与官方 `.sha256` 一致；本机解压到 `D:\DevTools\tools\nsh-0.10.0\dist\nsh` |
+| nsh-kit | 官方组件套件即随行 `nsh/base`（nsh 0.10.0 原语，无独立 npm/crates `nsh-kit` 包）；组件层仍零第三方 UI 库 |
+| 依赖 | `ext/orbit-native` `nsh-core = "0.10.0"`（lock 随 `nsh check` 更新）；`nsh.json` `"nsh": ">=0.10"` |
+| CI/发版 | `.github/workflows/ci.yml`、`release.yml` 的 `nsh-cli`/`nsh-windows-host`/`nsh-windows-app` 固定版本 0.9.0 → **0.10.0** |
+| 破坏性变更核验 | 0.10 对 `Dialog`/`Menu`/`Tabs`/`Input`/`Window` 等既有 API 无移除；新增的 effect/组件体写信号告警、样式严格校验、主题 token 驱动均已在代码中适配（见 15.2） |
+
+### 15.2 本轮落地
+
+| 面 | 内容 | 验证 |
+| --- | --- | --- |
+| 响应式卫生 | `ThemeScope` 的核心动作（`setColorScheme`/`setFontScale`/`setTheme`）包 `untracked`；store 状态信号写路径统一 `untracked`（`signal` 包装：set/update 隔离，避免 nsh 0.10 debug 把 effect / 控件回调上下文的写视为图重入）；`NewTaskDialog`/`NewProjectDialog`/`NewLabelDialog`/`PlanDayDialog`/`DetailPanel` 标题与描述草稿/`SyncSection` 13 项草稿/`DigestSection` 草稿改 `linkedSignal`；`SettingsView` 首次加载移到 `effect` | 自有代码 effect 写告警 142 → 0；全部 33 用例通过 |
+| 属性响应式 | `UiText`/`Icon`（Canvas `draw` 内读 props，信号驱动重绘）/`TextField`/`Checkbox`/`ProgressIndicator`/`DropdownMenuItem`/`NavigationBarItem`/`TabRow`+`Tab`（context 改值访问器，选中态真实跟随信号）/`ColorPalette`/`TaskRow`/标题栏搜索宽度（随 `windowSize()` 重算居中）均改为在 JSX 绑定 / draw 内读 props | 新增「TabRow 选中态响应式」用例；全量 UI 用例绿 |
+| 字号档位 | 五档 0.923–1.231 改走 nsh 0.10 `setFontScale`（只缩文字不缩几何，对应设置页「全局文字五档（几何不缩放）」）；移除整页 `globalScale` 变换与 `uiScale` 旧状态，保留 `orbit_ui_scale` 旧键到最近档位的兼容映射 | 新增「字号缩放不改几何」用例（spanStyle 字号增大 + `settings-nav` 仍 184 / 标题栏仍 48） |
+| Windows Mica | `nsh.json` `window.backdrop = "window"`（nsh 0.10 Win32 后端 DWM `DWMWA_SYSTEMBACKDROP_TYPE = Mica`，Windows 11 22H2+）；壳层根背景 `bg-background/60 dark:bg-background/85`、标题栏/侧栏/状态栏透明透出 Mica（对齐 Tauri 半透明口径；非 Win11 由系统回落窗口底色） | `nsh run --target windows` 真窗 + `PrintWindow` 截图目检（`docs/screenshots/nsh-r15-devhost-*.png`，本机留存） |
+| 窗口按钮 1:1 | `nsh.json` `titleBar.controls = "app"` + 3 枚 `desktop={{ windowControl }}` 视图：46×32 顶对齐贴右（GPUI `CAPTION_BUTTON_*`），最小化/最大化⇄还原（`windowState()` 驱动图标与标签）/关闭；关闭悬停 `#c42b1c` 白图标，非关闭悬停 `muted` 底 | 新增「Argus 标题栏几何」用例：1280 下标题栏 48、搜索 435×32@x=423、控件组 x=1142；960 搜索 326@x=317；600 搜索隐藏控件仍贴右 |
+| 列表虚拟化 | 任务列表与表格视图改 nsh 0.10 `List`（`estimatedItemSize=30`、`keyExtractor`、按 `row().kind` 的 `computed` 分支、回收行只通过访问器读值；空态独立） | 新增「虚拟列表滚动后回收行仍绑定原任务」用例（24 条→滚动→点开最后一行详情标题一致） |
+| 上游调试告警 | nsh-base 0.10 的 `Tabs`（`Roving` 注册在 Tab 组件体写内部信号）与 `MenuItem` 响应式 prop 在 debug 构建会输出 `signal written in component body/effect` warn；属上游内部行为，`#[cfg(debug_assertions)]` 在 release 构建剥离，不影响功能与打包产物 | 全量用例仅余此类上游 warn（0 条自有代码写入告警） |
+| 门禁 | `perf-metrics/nsh-parity.mjs` 流程段新增 4 条：`nsh-core 0.10`、`backdrop = window`、`controls = app`、计划第 15 轮 | `NSH_PARITY_OK` |
+
+### 15.3 诚实边界
+
+- Mica 依赖 Windows 11 22H2+（本机 build 26300 实机验证）；Windows 10 上系统不绘制背景，半透明壳层叠在窗口默认底色上，无黑屏。
+- macOS/Linux 打包与签名仍依赖对应宿主/证书（沿用 §12.4）；`NSH_UPDATER_SECRET` 外部密钥边界、真实系统热键/自启注册的桌面宿主复核沿用 §14.4。
+- 全局角标/小组件与农历全量数据源未接维持 §9.1 登记；本轮不新增业务域。
+
+### 15.4 终验记录（2026-12-17）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (1.5s)`；`{"version":1,"ok":true,"root":"...\apps\desktop-nsh","errors":0,"warnings":0,"diagnostics":[]}`（nightly 0.10；两次运行均 0） |
+| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **33 tests: 33 passed, 0 failed**（20.0s / 20.8s 连跑两遍，29→33 新增 4 例） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 117 项；Tauri 独有 44（白名单 44）；NSH 独有 8（白名单 8）；流程项 + 零 nsh-miuix 依赖全 ok，`NSH_PARITY_OK` |
+| 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | `✓ Built the release runner for Windows (22m 39s)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (1.7s)`，退出码 0；`Orbit.exe` 53,474,816 B、`Orbit-0.1.4-windows-x86_64.zip` 32,301,875 B（本机未装 Inno Setup 6，仅出 `.iss`） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=15200 booted=true`（打包版启动并真实落库） |
+| 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=126`（基线 797）、`idleRssMB=78.7`、`steadyRssMB=78.7`（基线 75.7，+3.0MB，nsh 0.10 runner 体积增长所致，可接受）、`cpuSecAfter4s=0.39`（基线 0.47）；`ORBIT_NSH_PERF_OK` |
+| 真窗目检 | `nsh run . --target windows` + `PrintWindow(PW_RENDERFULLCONTENT)` | 打包版与 dev host 均渲染正常：标题栏 48、自绘 46×32 窗口钮（min/max/close）、居中搜索、侧栏 184、Mica 半透明壳层；截图 `docs/screenshots/nsh-r15-devhost-*.png`、`docs/screenshots/nsh-r15-packaged.png`（本机留存） |

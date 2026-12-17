@@ -9,9 +9,11 @@ import {
   Overlay,
   Scroll,
   setColorScheme,
+  setFontScale,
   setTheme,
   Text,
   token,
+  untracked,
   View,
 } from "nsh";
 import {
@@ -62,12 +64,16 @@ export function UiText(props: {
   class?: string;
   children?: Children;
 }) {
-  const tone =
-    props.tone === "muted" || props.tone === "secondary"
-      ? "text-muted-foreground"
-      : "text-foreground";
   return (
-    <Text class={cn(TEXT_TYPES[props.textType ?? "body1"], tone, props.class)}>
+    <Text
+      class={cn(
+        TEXT_TYPES[props.textType ?? "body1"],
+        props.tone === "muted" || props.tone === "secondary"
+          ? "text-muted-foreground"
+          : "text-foreground",
+        props.class,
+      )}
+    >
       {props.children}
     </Text>
   );
@@ -84,16 +90,21 @@ export function Icon(props: {
   color?: string;
   class?: string;
 }) {
-  const px = ICON_SIZES[props.size ?? "md"] ?? 16;
-  const color = props.color ?? token("muted-foreground");
-  const path = ICON_PATHS[props.name] ?? ICON_PATHS.Info;
   return (
     <Canvas
       class={cn("shrink-0", props.class)}
-      style={{ width: px, height: px, pointerEvents: "none" }}
+      style={{
+        width: ICON_SIZES[props.size ?? "md"] ?? 16,
+        height: ICON_SIZES[props.size ?? "md"] ?? 16,
+        pointerEvents: "none",
+      }}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       draw={(cx) => {
+        // 绘制像 effect 一样追踪读取的信号：在 draw 内读 props，色/名/尺寸变化会重绘。
+        const px = ICON_SIZES[props.size ?? "md"] ?? 16;
+        const color = props.color ?? token("muted-foreground");
+        const path = ICON_PATHS[props.name] ?? ICON_PATHS.Info;
         const scale = px / 24;
         cx.setTransform(scale, 0, 0, scale, 0, 0);
         cx.strokeStyle = color;
@@ -226,7 +237,6 @@ export function TextField(props: {
   onChange?: (e: { value: string }) => void;
   onSubmit?: (e: { value: string }) => void;
 }) {
-  const small = props.size === "sm";
   return (
     <View class={cn("w-full flex-col gap-[4px]", props.class)}>
       <If when={props.label != null}>
@@ -246,7 +256,7 @@ export function TextField(props: {
           onSubmit={(e) => props.onSubmit?.({ value: e.text })}
           class={cn(
             "w-full rounded-[4px] border bg-input px-[8px] text-[13px] text-foreground",
-            small ? "h-[28px]" : "h-[32px]",
+            props.size === "sm" ? "h-[28px]" : "h-[32px]",
             props.error ? "border-destructive focus:border-destructive" : "border-border focus:border-primary",
             props.disabled && "opacity-50",
           )}
@@ -329,23 +339,22 @@ export function Checkbox(props: {
   children?: Children;
   onChange?: (e: { checked: boolean }) => void;
 }) {
-  const checked = props.checked === true;
   return (
     <BaseCheckbox
-      checked={checked}
+      checked={props.checked === true}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onChange={(e) => props.onChange?.(e)}
       class={cn("flex-row items-center gap-[8px]", props.class)}
       indicatorClass={cn(
         "w-[18px] h-[18px] rounded-[4px] border items-center justify-center",
-        checked ? "bg-primary border-primary" : "bg-card border-border",
+        props.checked === true ? "bg-primary border-primary" : "bg-card border-border",
       )}
       indicator={
         <Icon
           name="Check"
           size="xs"
-          color={checked ? token("primary-foreground") : "transparent"}
+          color={props.checked === true ? token("primary-foreground") : "transparent"}
         />
       }
     >
@@ -495,11 +504,10 @@ export function ProgressIndicator(props: {
       </View>
     );
   }
-  const percent = Math.max(0, Math.min(1, props.value ?? 0)) * 100;
   return (
     <View class={cn("w-full", props.class)}>
       <Progress
-        value={percent}
+        value={Math.max(0, Math.min(1, props.value ?? 0)) * 100}
         accessibilityLabel="进度"
         trackClass="h-[4px] w-full overflow-hidden rounded-full bg-muted"
         indicatorClass="h-full rounded-full bg-primary"
@@ -604,15 +612,18 @@ export function DropdownMenuItem(props: {
   children?: Children;
   onSelect?: () => void;
 }) {
-  const checkable = props.checked !== undefined && props.checked !== null;
   return (
     <MenuItem
-      checked={checkable ? props.checked : null}
+      checked={props.checked === undefined || props.checked === null ? null : props.checked}
       disabled={props.disabled}
       destructive={props.destructive}
       onSelect={props.onSelect}
       indicatorClass="w-[16px] items-center justify-center opacity-0 checked:opacity-100"
-      indicator={checkable ? <Icon name="Check" size="xs" color={token("primary")} /> : undefined}
+      indicator={
+        props.checked !== undefined && props.checked !== null ? (
+          <Icon name="Check" size="xs" color={token("primary")} />
+        ) : undefined
+      }
       class={cn(
         "h-[30px] w-full flex-row items-center gap-[6px] rounded-[4px] px-[8px] text-[12px]",
         props.destructive ? "text-destructive" : "text-foreground",
@@ -680,26 +691,26 @@ export function NavigationBarItem(props: {
   badge?: Children;
   onPress?: () => void;
 }) {
-  const selected = props.selected === true;
+  const selected = () => props.selected === true;
   return (
     <View
       class="flex-1 flex-col items-center justify-center gap-[2px] active:bg-muted"
       role="tab"
       accessibilityLabel={props.label}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected: selected() }}
       onPress={props.onPress}
     >
       <View class="relative items-center justify-center">
         <Icon
           name={props.icon}
           size="md"
-          color={selected ? token("primary") : token("muted-foreground")}
+          color={selected() ? token("primary") : token("muted-foreground")}
         />
         <If when={props.badge != null}>
           <View class="absolute -right-[10px] -top-[6px]">{props.badge}</View>
         </If>
       </View>
-      <Text class={cn("text-[10px]", selected ? "text-primary" : "text-muted-foreground")}>
+      <Text class={cn("text-[10px]", selected() ? "text-primary" : "text-muted-foreground")}>
         {props.label}
       </Text>
     </View>
@@ -710,7 +721,7 @@ export function NavigationBarItem(props: {
 
 // ── 分段页签 ──────────────────────────────────────────────────────────────
 
-const TabRowContext = context<{ value: string; select: (value: string) => void } | null>(null);
+const TabRowContext = context<{ value: () => string; select: (value: string) => void } | null>(null);
 
 /** 分段选择（主题三档）：nsh/base Tabs 提供单选与键盘语义。 */
 export function TabRow(props: {
@@ -723,7 +734,8 @@ export function TabRow(props: {
   return (
     <TabRowContext.Provider
       value={{
-        value: props.value ?? "",
+        // 读 props 的闭包（不是值拷贝）：选中态随外部信号实时变化。
+        value: () => props.value ?? "",
         select: (value) => props.onChange?.({ value }),
       }}
     >
@@ -740,19 +752,19 @@ export function TabRow(props: {
 
 export function Tab(props: { value: string; children?: Children }) {
   const group = TabRowContext();
-  const selected = group != null && group.value === props.value;
+  const selected = () => group != null && group.value() === props.value;
   return (
     <BaseTab
-      selected={selected}
+      selected={selected()}
       onPress={() => group?.select(props.value)}
       class={cn(
         "h-[28px] flex-1 flex-row items-center justify-center gap-[4px] rounded-[4px] text-[12px]",
-        selected
+        selected()
           ? "bg-card text-foreground font-medium shadow-sm"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
-      <Text class={cn("text-[12px]", selected ? "text-foreground" : "text-muted-foreground")}>
+      <Text class={cn("text-[12px]", selected() ? "text-foreground" : "text-muted-foreground")}>
         {props.children}
       </Text>
     </BaseTab>
@@ -778,7 +790,7 @@ export function ColorPalette(props: {
   accessibilityLabel?: string;
   onChange?: (e: { value: string }) => void;
 }) {
-  const value = (props.value ?? "").toLowerCase();
+  const value = () => (props.value ?? "").toLowerCase();
   return (
     <View class="w-full flex-col gap-[10px]" accessibilityLabel={props.accessibilityLabel}>
       <View class="w-full flex-col gap-[6px]">
@@ -790,7 +802,7 @@ export function ColorPalette(props: {
                   <View
                     class={cn(
                       "h-[22px] w-[22px] items-center justify-center rounded-full border",
-                      value === hex() ? "border-primary" : "border-transparent",
+                      value() === hex() ? "border-primary" : "border-transparent",
                     )}
                     role="button"
                     accessibilityLabel={hex()}
@@ -811,9 +823,9 @@ export function ColorPalette(props: {
         <View class="w-full flex-row items-center gap-[8px]">
           <View
             class="h-[18px] w-[18px] rounded-full border border-border"
-            style={{ backgroundColor: value === "" ? "transparent" : value }}
+            style={{ backgroundColor: value() === "" ? "transparent" : value() }}
           />
-          <Text class="text-[11px] text-muted-foreground">{value === "" ? "未选择" : value}</Text>
+          <Text class="text-[11px] text-muted-foreground">{value() === "" ? "未选择" : value()}</Text>
         </View>
       </If>
       <If when={props.showHex === true}>
@@ -821,7 +833,7 @@ export function ColorPalette(props: {
           <Text class="text-[11px] text-muted-foreground">HEX: #</Text>
           <View class="w-[96px]">
             <Input
-              value={value.replace("#", "")}
+              value={value().replace("#", "")}
               maxLength={6}
               autoCapitalize="none"
               autoCorrect={false}
@@ -842,28 +854,34 @@ export function ColorPalette(props: {
 // ── 主题作用域 ────────────────────────────────────────────────────────────
 
 /**
- * 主题作用域：亮暗（setColorScheme）+ 用户强调色（整份主题交给 setTheme，
- * 避免局部覆盖丢 token）+ 全局缩放（scale + 1/s 尺寸补偿）。
+ * 主题作用域：亮暗（setColorScheme）+ 字号（setFontScale，只缩文字不缩几何）+
+ * 用户强调色（整份主题交给 setTheme，避免局部覆盖丢 token）。
+ * 主题动作会写核心的外观/字号信号：effect 内用 untracked 隔离，避免重入图更新。
  */
 export function ThemeScope(props: {
   class?: string;
-  surface?: boolean;
   appearance?: "light" | "dark" | null;
-  globalScale?: number;
+  fontScale?: number;
   tokens?: Record<string, string>;
   children?: Children;
 }) {
   effect(() => {
     const appearance = props.appearance ?? null;
-    setColorScheme(appearance ?? "system");
-    return () => setColorScheme("system");
+    untracked(() => setColorScheme(appearance ?? "system"));
+    return () => untracked(() => setColorScheme("system"));
+  });
+
+  effect(() => {
+    const scale = props.fontScale ?? 1;
+    untracked(() => setFontScale(scale));
+    return () => untracked(() => setFontScale("system"));
   });
 
   effect(() => {
     const accent = props.tokens?.primary;
     if (accent == null) {
-      setTheme(null);
-      return () => setTheme(null);
+      untracked(() => setTheme(null));
+      return () => untracked(() => setTheme(null));
     }
     const onPrimary = props.tokens?.["on-primary"] ?? "#ffffff";
     const base = ORBIT_THEME.cssVars;
@@ -883,34 +901,21 @@ export function ThemeScope(props: {
       "checkbox-checked-foreground": onPrimary,
       "slider-active": accent,
     };
-    setTheme({
-      cssVars: {
-        theme: base.theme,
-        light: { ...(base.light ?? {}), ...override },
-        dark: { ...(base.dark ?? {}), ...override },
-      },
-    });
-    return () => setTheme(null);
+    untracked(() =>
+      setTheme({
+        cssVars: {
+          theme: base.theme,
+          light: { ...(base.light ?? {}), ...override },
+          dark: { ...(base.dark ?? {}), ...override },
+        },
+      }),
+    );
+    return () => untracked(() => setTheme(null));
   });
 
-  const scale = props.globalScale ?? 1;
   return (
     <View class={cn("w-full h-full flex-1 min-h-0 flex-col bg-background", props.class)}>
-      <View
-        class="flex-1 min-h-0 flex-col"
-        style={
-          scale === 1
-            ? undefined
-            : {
-                width: `${100 / scale}%`,
-                height: `${100 / scale}%`,
-                scale,
-                transformOrigin: "top left",
-              }
-        }
-      >
-        {props.children}
-      </View>
+      {props.children}
     </View>
   );
 }

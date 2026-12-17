@@ -255,6 +255,26 @@ const flowChecks = [
     file: "docs/21_nsh-desktop-plan.md",
     needle: "第 14 轮",
   },
+  {
+    label: "nsh-core 依赖升级到 0.10",
+    file: "apps/desktop-nsh/ext/orbit-native/Cargo.toml",
+    needle: 'nsh-core = "0.10.0"',
+  },
+  {
+    label: "nsh.json 启用 Windows 11 系统背景（Mica）",
+    file: "apps/desktop-nsh/nsh.json",
+    needle: '"backdrop": "window"',
+  },
+  {
+    label: "nsh.json 应用自绘窗口按钮（GPUI caption 1:1）",
+    file: "apps/desktop-nsh/nsh.json",
+    needle: '"controls": "app"',
+  },
+  {
+    label: "计划文档登记第 15 轮",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "第 15 轮",
+  },
 ];
 
 out("流程对标：");
