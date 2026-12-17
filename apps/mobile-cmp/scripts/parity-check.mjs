@@ -103,11 +103,53 @@ check('更新 FileProvider 注册', manifest.includes('androidx.core.content.Fil
 check('更新缓存白名单', existsSync(join(appRoot, 'androidApp/src/main/res/xml/file_paths.xml')) && read('androidApp/src/main/res/xml/file_paths.xml').includes('cache-path'));
 check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 
-// 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束）
+// 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束；第二十五轮备份页 1:1 拆分）
 const syncScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
-for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '备份到云端', '云端备份列表（选择恢复）', '从文件恢复加密备份']) {
+for (const label of ['同步密码（端到端加密）', '同步历史']) {
   check(`同步/备份入口：${label}`, syncScreens.includes(label));
 }
+const backupScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
+for (const label of [
+  '备份是端到端加密的全量数据包（.orfullsync）',
+  '导出本地备份',
+  '备份到云端',
+  '从本地文件恢复',
+  '从云端副本恢复',
+  '自动备份',
+  '写入本机备份目录',
+  '上传云端副本',
+  '仅保留最新一份',
+  '本机备份文件',
+  '从备份恢复全部数据',
+  '最后确认：立即覆盖恢复',
+  '版本不一致仍要恢复',
+  '仍然恢复',
+]) {
+  check(`备份与恢复入口：${label}`, backupScreens.includes(label));
+}
+check(
+  '备份恢复三段 5s 冷静期',
+  (backupScreens.match(/holdSeconds = 5/g) ?? []).length >= 2 &&
+    backupScreens.includes('mutableStateOf(5)') &&
+    backupScreens.includes('delay(1000)'),
+);
+const fullBackupSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/FullBackupService.kt');
+const backupRepoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+check(
+  '备份元数据与预览（来源设备/schema/统计/抽样）',
+  fullBackupSource.includes('val deviceId: String = ""') &&
+    fullBackupSource.includes('CURRENT_SCHEMA_VERSION') &&
+    fullBackupSource.includes('val schemaMismatch') &&
+    fullBackupSource.includes('val alive: Int') &&
+    fullBackupSource.includes('val sampleTasks: List<BackupSampleTask>'),
+);
+check(
+  '恢复保留本机身份与同步凭据',
+  backupRepoSource.includes('syncCrypto = previous.settings.syncCrypto') &&
+    backupRepoSource.includes('deviceId = previous.settings.deviceId'),
+);
+check('备份预设备忘关闭且目标双开', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val scheduleMinute: Int? = null'));
+check('备份静态与回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round25BackupUiTest.kt')));
 const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
 check('同步口令只存校验器', repoSource.includes('syncVerifier') && !repoSource.includes('val syncPassword: String = ""'));
 check('项目默认视图档', repoSource.includes('fun projectViewMode') && repoSource.includes('fun setProjectViewMode'));
@@ -138,7 +180,7 @@ for (const label of ['Orbit 导出格式', 'Todoist 模板', 'TickTick 模板', 
 }
 check('导入映射/预览入口', csvImport.includes('fun mapCsvRows') && csvImport.includes('fun previewCsvImport'));
 check('导入执行落库', repoSource.includes('fun importCsvPreset'));
-const importCard = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
+const importCard = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsDataCards.kt');
 check('导入卡含预设选择与预览', importCard.includes('CsvImportPreset.ORBIT') && importCard.includes('选择文件并预览导入'));
 check('预览弹层', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/CsvImportSheet.kt')));
 check('ICS 优先级导出表', repoSource.includes('6 - task.priority') && repoSource.includes('DTSTART;VALUE=DATE') && repoSource.includes('CATEGORIES:'));

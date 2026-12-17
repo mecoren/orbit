@@ -1011,6 +1011,14 @@ fun OrbitSettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // 对齐 Flutter OrbitSettingsSwitchRow：整行可点切换，不只开关本体。
+            .then(
+                if (enabled) {
+                    Modifier.clickable(role = Role.Switch) { onCheckedChange(!checked) }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
