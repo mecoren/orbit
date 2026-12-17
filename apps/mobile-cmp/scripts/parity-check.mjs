@@ -232,6 +232,25 @@ check('诊断/存储/冲突版式', ['采样场景', 'OrbitDropdownPreferenceRow
 check('设置子页回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsSubpagesParityTest.kt')) && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DevSeedAndHolidayTest.kt')));
 check('第二十三轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round23.md')));
 
+// 第二十四轮：三路审计差距清零 + 发版门禁对齐
+const r24QuickParse = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/QuickParse.kt');
+const r24Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r24TaskQuery = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskQuery.kt');
+const r24Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r24Today = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TodayScreen.kt');
+const r24Calendar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt');
+const r24Trash = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r24Detail = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
+const r24Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/StatsScreen.kt');
+const r24TestDir = 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp';
+const r24UiTestDir = 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp';
+check('第二十四轮：NLP 共享向量与默认值对齐', r24QuickParse.includes('repeatMode') && r24QuickParse.includes('nowMinutes') && existsSync(join(appRoot, `${r24UiTestDir}/QuickParseVectorsTest.kt`)) && existsSync(join(appRoot, `${r24TestDir}/Round24LogicTest.kt`)) && existsSync(join(appRoot, `${r24UiTestDir}/Round24ParityTest.kt`)));
+check('第二十四轮：保存筛选器新条件', r24Models.includes('val priorityMin: Int = 0') && r24Models.includes('val dueOverdue: Boolean = false') && r24Models.includes('val hasOpenSubtask: Boolean? = null') && r24TaskQuery.includes('savedConditionsFromList') && existsSync(join(appRoot, `${r24TestDir}/SavedFilterConditionsTest.kt`)));
+check('第二十四轮：提醒预设/改期/视图与日历偏好', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReminderPresets.kt')) && existsSync(join(appRoot, `${r24TestDir}/ReminderPresetsTest.kt`)) && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/RescheduleDue.kt')) && r24Models.includes('todayQuickView') && r24Models.includes('calendarDayCompact'));
+check('第二十四轮：菜单/今天九视图/日历样式/垃圾箱冷静期', r24Sheets.includes('onEnterSelection') && r24Sheets.includes('添加评论') && r24Today.includes('QuickView.entries') && r24Calendar.includes('切换为时间线样式') && r24Trash.includes('holdSeconds = 3') && r24Trash.includes('再次确认：清空回收站') && r24Detail.includes('showDurationPicker'));
+check('第二十四轮：统计空态与主 CI 门禁', r24Stats.includes('星期分布（已完成）') && r24Stats.includes('暂无统计数据') && readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8').includes('mobile-cmp:') && readFileSync(join(repo, '.github/workflows/mobile-cmp-release.yml'), 'utf8').includes('SHA256SUMS.cmp-unix-${RUNNER_OS}'));
+check('第二十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round24.md')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
