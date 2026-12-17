@@ -644,3 +644,15 @@ P1-6 残留说明：GPUI 仍无 WebDriver 等价桌面 e2e；设置搜索点击�
 | 交付产物刷新 | `cargo build --release` 重建 + NSIS 重打；截图 `r40-*` 补齐全视图/设置分区目检 | release **72,974,336 B**（sha256 前 16 `23a04f56f5c1e51e`）；NSIS **19,536,399 B**；七门禁 0 |
 | 长尾（保持登记） | 输入框 boxed 面、开关 17×14、菜单 icon16/gap10、内容区图标钮动效、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §51.3` |
 
+
+
+### 13.9 2026-12-17 第 41 轮增量（上游追新 6a1c02300 + 内容区图标动效）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §52。评分口径不变；本轮追新上游 dev 并收口 R40 登记的
+> 内容区小图标钮动效，未重采性能读数（baselines 沿用 R40）：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| Rune pin `2f4529ff` 落后上游 | 追到上游最新 dev `6a1c02300`（+376 提交：`rune-el` 抽取、层钩子降级、排序统一 `rune_core::sort`、popup native_shadow、锚点 fit 修正）；lock 41 个 rune git 源 | `cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib` **165 passed ×2** |
+| 内容区小图标钮/工具钮未接 Argus `icon_motion` | 共用 `icon_hover_play`；`icon_button` / `icon_button_small` State 化并接姿态矩阵；覆盖侧栏 rail、详情/日历/时间步进/表格/列表/四象限/设置行内动作/关闭钮、视图段与 `window-pin`；补全工具栏三处 `pose=None` 与 `Motion::of` 键族映射 | 新增无头 `content_icon_buttons_play_hover_motion_once`；全量 165 passed ×2 |
+| 长尾（保持登记） | 开关本体按 Argus 原语不配图标动效；输入框 boxed 面、开关 17×14、菜单 icon16/gap10、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §52.3` |

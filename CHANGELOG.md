@@ -33,6 +33,12 @@
 - **调试测试数据页（仅 debug）**：`isDebugBuild` 四端 expect/actual 门禁；三档 300/1200/5,000、两步确认 + 3 秒冷静期、`dev-seed-` 前缀幂等生成/清理（`devSeedDemoData/devSeedClear`）、生成/清理结果统计。
 - **回归与产物**：新增 `DevSeedAndHolidayTest` 3 例 + `SettingsSubpagesParityTest` 6 例；`desktopTest` **236/236 ×2**（0 fail / 0 skip）；Debug APK **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；`parity-check`（新增第二十三轮 11 条断言）/`style-check`/`ktlint`（基线随新源集重建）/`release-log`/`release-readiness`/`parity-report` 全 0；`PARITY.md`/`README.md`/`PLAN-2026-12-17-round23.md` 与对标报告回写。
 
+### Rune 第 41 轮：上游追新 6a1c02300 与内容区图标一次性动效（2026-12-17）
+
+- **上游追新**：Rune / Rune Kit 由 `2f4529ff` 追到上游最新 dev `6a1c02300`（+376 提交，含 `rune-el` 抽取、层钩子 `register_layer_isolation` 降级、排序统一 `rune_core::sort`、popup native_shadow / 透明 shadow_insets、锚点 fit 修正）；`Cargo.lock` 41 个 rune git 源更新；零 API 适配改动。
+- **内容区图标一次性 hover 动效**：提取共用 `widgets::icon_hover_play`（hover 播一次、播完自动停、零常驻续帧）；`icon_button` / `icon_button_small` 升为 State 版并按 `icon_pose` 写姿态矩阵；接入侧栏 rail 7 钮、详情标题 4 钮与日期选择/子任务菜单、日历翻页/节假日刷新、时间步进、表格/列表/四象限行内我的一天·收藏、行内删除/编辑、toast/预览/批量标签关闭；补全 `toolbar_icon_button` 三处 `pose=None`、页面视图段 5 图标按钮与 `window-pin` 触发回调；`Motion::of` 补 `rail-*` / `detail-*` / `cal-*` / `picker-*` 与动态键族映射。
+- **验证**：`cargo test --lib` **165 passed ×2**（新增 `content_icon_buttons_play_hover_motion_once`）、fmt/clippy --all-targets 0、七门禁 0；正式 release 重建与 20k/50k 性能复采留待下一批（登记 `docs/19 §52.3`）。
+
 ### Rune 第 40 轮：节假日账本文案修正、导航图标动效通用化与 50k 性能复采（2026-12-17）
 
 - **节假日文案修正**：新增 `logic::holiday_status_text`（对齐 Tauri `holiday-meta.ts`）——`last_update_ms<=0` 显示「尚未成功更新过」（修复 0 被格式化为 `1970-01-01 08:00`），失败次数 >0 附「连续失败 N 次」；`SettingsData` 补 `holiday_failure_count`，设置「日历」上次更新与日历页节假日刷新 tooltip 共用。

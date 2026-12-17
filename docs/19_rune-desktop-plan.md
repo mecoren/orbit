@@ -3113,3 +3113,36 @@ Oracle：`cargo test --lib` ≥164 ×2；fmt / clippy --all-targets 0；七门�
 - 图标动效已覆盖侧栏 / 页脚 / 设置分区轨；内容区小图标钮 / 开关 / 详情开关仍未接入 Argus 同表（后续批次，不影响主路径）。
 - >100k keyset 分页、设置搜索动态行、非 Windows 实机 / 读屏 / 175% DPI 矩阵、真实签名跨版本升级仍按既有宿主边界登记。
 
+
+
+## 五十二、R41 上游追新 6a1c02300 与内容区图标一次性动效（2026-12-17）
+
+触发：用户再次要求完整端到端 Rune 开发任务（最新 rune / rune-kit、1:1 Tauri 基准、体验优化、
+可直接编译运行交付）；本轮追新上游 dev 并收口 R40 登记的内容区小图标钮动效。
+
+Oracle：`cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt -- --check` 0；
+`cargo test --lib` ≥165 ×2 全绿；七门禁 0；分功能独立 commit 并推送 main。
+
+### 52.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 上游追新 | `apps/desktop-rune/Cargo.toml`、`Cargo.lock` | Rune / Rune Kit `2f4529ff` → `6a1c02300`（上游 dev 最新，+376 提交：`rune-el` 抽取、层钩子降级 `register_layer_isolation`、排序统一 `rune_core::sort`、`popup` native_shadow / 透明 shadow_insets、锚点 fit 修正、COLR v0/v1 字体等）；lock 41 个 rune git 源 |
+| 内容区图标一次性动效 | `src/ui/widgets.rs::{icon_hover_play, icon_button, icon_button_small, toolbar_icon_button, nav_row_motion_ex}`、`src/app.rs`、`src/views/{calendar,date_picker,detail,dialogs,list,matrix,settings,table}.rs` | 共用 `icon_hover_play`：hover 触发 `start_icon_play(key, Motion::of(key))` + `request_poll()`，播完自动停（静止零续帧）；`icon_button` / `icon_button_small` 改 State 版并按 `State::icon_pose(key)` 取姿态（静止回落 `group_scale(1.12)`）；覆盖侧栏 rail 7 钮、详情标题 4 钮 + 日期选择钮 + 子任务菜单、日历翻页/节假日刷新、时间步进、表格/列表/四象限行内我的一天·收藏、备份/模板/提醒/附件/评论/关联删除、主题编辑、toast/预览/批量标签关闭；`toolbar_icon_button` 补全 `multi-toggle` / `toggle-details` / `page-more` 姿态（此前传 `None`）；页面视图段 5 图标按钮与置顶钮 `window-pin` 接入（修复仅读 `icon_pose` 无触发回调的缺陷） |
+| 映射与测试 | `src/icon_motion.rs::Motion::of`、`src/lib.rs` | 补 `rail-*` / `detail-*` / `cal-*` / `picker-prev/next` 与动态键族（`*-del-*` → Swing(-14)、`table-myday-*` → Swing(18)）；`icons_get_the_motion_their_shape_asks_for` 扩展断言；新增无头用例 `content_icon_buttons_play_hover_motion_once`（真指针 hover 触发视图段与工具栏，播完清条目静止） |
+
+### 52.2 验证证据（2026-12-17 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（本壳 0 warning；path 依赖 rune 既有提示） |
+| `cargo fmt -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` ×2 | **165 passed / 0 failed**（两跑均 165 passed） |
+| 门禁 | `RUNE_PARITY_OK` / `RUNE_GATE_OK（14 项）` / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` / `audit-unbounded` 0 / `oss-parity` 通过 / `VERSION_SYNC_OK: 0.1.4` |
+
+### 52.3 登记未做（不静默）
+
+- 本轮按用户「收尾提交推送」要求未重打正式 release / NSIS、未复采 20k·50k·present 读数（`baselines.json#rune` 沿用 R40 实测），下次批次复采。
+- rune-kit 硬编码三项长期边界：输入框 boxed 面、开关 17×14 非等比按压、菜单行 icon 16/gap 10（新 rev 仍 14/8）。
+- 开关本体按 Argus `toggle` 原语保持既有 167ms 拇指滑移 + hover 14×14（Argus 未给开关图标配 `icon_motion` 表项）；>100k keyset 分页、设置搜索动态行、非 Windows 实机 / 读屏 / 175% DPI 矩阵、真实签名跨版本升级仍按既有宿主边界登记。

@@ -23,11 +23,11 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=2f4529ff…`，2026-12-16 上游 dev；
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=6a1c0230…`，2026-12-17 上游 dev；
 > 该版已退役 wgpu/winit/parley fork，Windows 直连原生 DX12/Win32 后端，不再需要
 > `[patch.crates-io]` 的 vendor 补丁），干净机器 `cargo build` 按 lock 解析；本机弱网可用
 > `.cargo/local.toml` 指向**同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 2f4529ff`，再把 `local.toml` 的 path 指到
+> `git -C <rune> worktree add <dir> 6a1c02300`，再把 `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
 > 否则 `openssl-src` 会因 MSYS perl 受限失败。
@@ -41,6 +41,21 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R41，2026-12-17）
+
+- **上游追新 6a1c02300**：Rune / Rune Kit 追到上游最新 dev（+376 提交：`rune-el` 抽取、
+  层钩子降级 `register_layer_isolation`、排序统一 `rune_core::sort`、popup native_shadow /
+  透明 shadow_insets、锚点 fit 修正、COLR v0/v1 字体），零 API 适配改动。
+- **内容区图标一次性 hover 动效**：共用 `widgets::icon_hover_play`（hover 播一次、播完
+  自动停、静止零续帧）；`icon_button` / `icon_button_small` 升 State 版按 `icon_pose`
+  写姿态矩阵；接入侧栏 rail、详情标题与日期选择/子任务菜单、日历翻页/节假日刷新、
+  时间步进、表格/列表/四象限行内收藏与我的一天、行内删除/编辑、toast/预览/批量标签关闭；
+  补全工具栏三处未接姿态按钮、页面视图段 5 图标钮与 `window-pin` 触发回调；`Motion::of`
+  补 `rail-*` / `detail-*` / `cal-*` / `picker-*` 与动态键族映射。
+- **验证**：`cargo test --lib` **165 passed ×2**（新增 hover 动效用例）、fmt /
+  clippy --all-targets 0、七门禁 0；正式 release 重建与 20k/50k 性能复采留待下一批
+  （`docs/19 §52.3`）。
 
 ## 功能面（R40，2026-12-17）
 
