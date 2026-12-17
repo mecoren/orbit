@@ -1,6 +1,6 @@
 # Orbit · NSH 桌面壳（apps/desktop-nsh）
 
-用 **Native Shell（nsh 0.9）+ nsh/base 原语** 复刻 Orbit 桌面端的独立壳。
+用 **Native Shell（nsh 0.10 / nightly 2026-12-16 验证）+ nsh/base 原语** 复刻 Orbit 桌面端的独立壳。
 信息架构与功能面以本仓 Tauri 桌面版为准；布局几何对齐 GPUI 壳（Argus 基线）；
 视觉表面与几何按 GPUI 壳（Argus 基线）1:1；组件层只用 nsh 原生原语与 `nsh/base`。
 
@@ -17,6 +17,10 @@
 - 导入导出：CSV/ICS 预览 + 可取消导入；ICS / 明文 JSON / 明文 CSV 导出。
 - 系统：单实例唤起、全局热键 `Alt+Shift+O`、开机自启、托盘驻留与快速添加、
   系统通知 + 通知历史、主题（系统/浅/深）、标题栏居中搜索、快捷键速查（`?`）、更新日志。
+- 第 15 轮（nsh 0.10）：Windows 11 Mica 系统背景（`backdrop: "window"`，半透明壳层透出）、
+  应用自绘 46×32 窗口按钮（`controls: "app"` + `windowControl`，含最大/还原切换与关闭悬停）、
+  字号五档走 `setFontScale`（只缩文字不缩几何）、任务列表/表格 `List` 虚拟化、
+  TabRow 选中态/图标/复选框等属性响应式修复。
 - 维护：诊断快照、数据库维护、日志清理、本地/云端孤儿附件清理、云端孤儿分桶回收。
 - 设置页：左导航 184 + 内容区最大 720 + GPUI 13 分区（外观/数据/待办/日历/安全/同步/
   备份/快捷键/模板/冲突记录/通知/诊断/关于）。
