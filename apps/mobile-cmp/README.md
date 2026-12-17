@@ -166,6 +166,34 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 - **终验（2026-12-17）**：`desktopTest` **236/236 ×2**（0 fail / 0 skip）；Debug APK **17,752,182 B** /
   Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；七门禁 + `parity-report` 全 0。
 
+## 功能长尾对齐收口（第二十四轮）
+
+- 快捷视图计数与列表共用口径（全部/未完成=未完成、计划内=有截止未完成、近 7 天含逾期）；重复任务下一实例
+  无截止不派生、逾期快进、开始日期平移；筛选条件补优先级下限/仅已逾期/未完成子任务三态，保存筛选器带入列表条件。
+- 快速添加 NLP 移植 Flutter v2（54 条共享向量）：时段/半点/点钟/全角冒号/组合时长/每月 N 号/`#` `@` 精确优先；
+  提醒快捷档统一详情/工具栏/完整表单/长按菜单；长按任务菜单补编辑/多选/评论/日期快捷档，今天视图九档持久化。
+- 完整表单持续提醒、内联新建标签、45/90/180 与自定义时长、评论删除确认、拍照附件；项目归档确认、日历紧凑
+  时间线、垃圾箱 3 秒单条/两段清空与长按菜单；统计零数据空态/星期分布/下拉刷新、空态动作按钮、分诊与日历
+  共用改期、周回顾停滞边界 `<= today-7`。
+
+## 备份与恢复页 1:1、元数据与三段确认（第二十五轮）
+
+- **四段卡片对齐 Flutter**（`BackupScreen.kt`）：备份（端到端加密说明、上次备份、本机设备标识、导出本地备份 /
+  备份到云端、云端副本不可用提示）；恢复（从本地文件恢复 / 从云端副本恢复 + 份数）；自动备份；本机备份文件
+  （整行恢复 + 删除二次确认）。明文 JSON/CSV/ICS 与导入迁移仍由设置主页数据卡承载。
+- **自动备份下拉偏好行**：频率六档、每小时分钟（5 分步进）、小时 24 档、普通分钟 15 档、星期、日期 1–28、
+  月 1–12 全走 `OrbitDropdownPreferenceRow` + 选择弹层；本机/云端目标至少保留一个；开关行整行可点对齐 Flutter；
+  默认 `scheduleType=off`、双目标开启，`scheduleMinute` 可空兼容旧数据。
+- **恢复预览 + 三段 5 秒冷静期**：本地文件/云端副本/本机备份统一 peek → 预览（来源、备份时间、来源设备、应用
+  版本、任务统计：存活/已完成/回收站、抽样任务、破坏性说明；5s 倒计时）→ 最后确认（5s）→ schema 不一致追加
+  「版本不一致仍要恢复」（5s）。确认后覆盖恢复并刷新。
+- **元数据与数据安全**：`FullBackupEnvelope` 增 `deviceId/schemaVersion/appVersion`（旧信封兼容）；
+  `FullBackupPreview` 增来源设备/版本/schema 比对/统计/抽样任务；`OrbitRepository.importJson` 保留本机
+  `deviceId`、`masterAuth`、`syncConfig`、`syncCrypto`、`syncHistory`、`backup`，修复全量恢复清空同步校验器与
+  云端配置的缺陷。
+- **回归**：`FullBackupTest` 8 例、`BackupSchedulerTest` 6 例、`Round25BackupUiTest` 3 例（四段结构/下拉偏好、
+  两段 5s + 设备身份保留、schema 第三段）；`desktopTest` **265/265 ×2**；离屏截图 `25-backup-*.png`。
+
 ## Rust FFI 探针（第二十一轮）
 
 数据层仍以 Kotlin `OrbitRepository` 为主路径；`crates/orbit-cmp-ffi` 是通往 `orbit-core`
@@ -201,10 +229,12 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-17 第二十三轮复核，本机）
+## 验证记录（2026-12-17 第二十五轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
+| 第二十五轮备份与恢复页 1:1 | `FullBackupTest` 8 例 + `BackupSchedulerTest` 6 例 + `Round25BackupUiTest` 3 例全绿；`desktopTest` **265/265 ×2**（0 fail / 0 skip）；`sync-version` / `version-monotonic` / `parity-check` / `style-check` / `ktlint` / `release-log` / `release-readiness --self-test` / `parity-report` / `bump:check` 全 0；离屏截图 `25-backup-top.png` / `25-backup-auto.png` / `25-backup-restore-preview.png` 目检 |
+| 第二十四轮功能长尾 | 快捷视图计数/重复任务/筛选器/NLP/提醒档/长按菜单/表单/日历/垃圾箱/统计/分诊/空态/周回顾收口；`Round24LogicTest` 5 例 + `Round24ParityTest` 3 例 + `SavedFilterConditionsTest` 5 例 + `ReminderPresetsTest` 4 例 + `QuickParseVectorsTest` 54 向量全绿；终验并入第二十五轮结果 |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3；JDK 25） |
 | 第二十三轮设置子页 + 弹层层栈 + 测试数据页 | `DevSeedAndHolidayTest` 3 例 + `SettingsSubpagesParityTest` 6 例全绿；`desktopTest` **236/236 ×2**（2m55s / 3m24s，0 fail / 0 skip）；Debug **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；`sync-version` / `version-monotonic` / `parity-check` / `style-check`（35/95 文件 0 裸 hex）/ `ktlint`（基线随新源集重建后 `KTLINT_OK`）/ `release-log` / `release-readiness --self-test` / `parity-report` 全 0 |
 | 第二十二轮纯 Miuix + 设置数据卡 + 发版门禁 | 依赖仅 Compose + Miuix（`miuix-ui` + `miuix-blur 0.9.4`，SaltUI 清零）；`OrbitGlassTest` 4 例 + `MaintenanceTest` 3 例 + `SettingsDataCardsTest` 全绿；`desktopTest` **227/227 ×2**；Debug **18,384,209 B** / Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；`release-readiness --self-test` 负向检出 2 项、`parity-report` 7/7 通过；截图 `19-settings-data-cards.png`/`probe-miuix-glass.png` |
