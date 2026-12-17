@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### CMP 第二十六轮：恢复 SaltUI —— Miuix 主体 + SaltUI Switcher 融合（2026-12-17）
+
+- **恢复 SaltUI 3.1.0**：按用户「要包含 SaltUI」要求，在 `gradle/libs.versions.toml` 与 `composeApp` commonMain 恢复 `io.github.moriafly:salt-ui:3.1.0`（Maven Central 最新稳定，Apache-2.0）；技术栈为 Compose Multiplatform 1.13.0 + Miuix 0.9.4（`miuix-ui`/`miuix-blur`）+ SaltUI 3.1.0，仅两套 UI 库。
+- **主题桥与开关融合**：`OrbitSaltTheme` 映射 Orbit token → SaltUI 色板/字阶/间距/圆角/形状（只包 SaltUI 子树、按引用缓存）；`OrbitSwitch` 改 SaltUI `Switcher`（圆环→竖条形变 + folme 弹簧）；玻璃继续走 Miuix `miuix-blur`，不恢复软件 GPU ANR 的 Haze 玻璃；Android `dependenciesInfo` 保持关闭。
+- **门禁与文档**：`parity-check` / `release-readiness` 改为强制 Compose + Miuix + SaltUI、主题桥/Switcher 接入与无 Haze 直用；关于页开源清单新增 SaltUI；ADR 0019 部分取代 ADR 0018，README/PARITY/账本同步；`SettingsSubpagesParityTest` 断言 SaltUI 条目可见。
+
 ### CMP 第二十五轮：备份与恢复页 1:1 + 元数据/三段 5s 确认（2026-12-17）
 
 - **备份与恢复四段页**：新 `BackupScreen.kt` 对齐 Flutter `backup_page.dart`——备份（.orfullsync 加密说明、上次备份、本机设备标识、导出本地备份 / 备份到云端）、恢复（从本地文件恢复 / 从云端副本恢复 + 份数）、自动备份、本机备份文件（整行恢复 + 删除确认）；明文 JSON/CSV/ICS 与导入迁移仍由设置主页数据卡承载。

@@ -1,7 +1,7 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
-用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.4（含官方 `miuix-blur 0.9.4`）** 复刻 Orbit Flutter 移动端的原生多平台实现；
-严格只使用 Compose + Miuix，不引入其他 UI 框架或第三方组件库（ADR 0018）。
+用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.4（含官方 `miuix-blur 0.9.4`）+ SaltUI 3.1.0** 复刻 Orbit Flutter 移动端的原生多平台实现；
+严格只使用这两套 UI 库，不引入其他 UI 框架或第三方组件库（ADR 0019：Miuix 主体 + SaltUI Switcher/主题桥，玻璃继续走 Miuix `miuix-blur`）。
 业务口径、版式、色彩 token 与 `apps/mobile`（Flutter）逐值对齐；数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
 
@@ -12,6 +12,7 @@
 | Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
 | Miuix UI | **0.9.4** | 最新稳定版（0.9.5 仅 RC）：`miuix-ui` 组件主体 + 官方 `miuix-blur` 原生背景模糊（第二十二轮） |
+| SaltUI | **3.1.0** | Maven Central 最新稳定版（Apache-2.0）：`OrbitSaltTheme` 主题桥 + `OrbitSwitch` 的 `Switcher` 融合（第二十六轮恢复） |
 | Gradle / AGP | 9.8.1 / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
 | JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21） |
 | Ktor | 3.6.2 | WebDAV 同步 / 节假日更新 |
@@ -131,6 +132,8 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 
 ## 纯 Miuix 技术栈与设置数据操作（第二十二轮）
 
+> 沿革：第二十二轮曾移除 SaltUI；**第二十六轮按用户「要包含 SaltUI」要求恢复 SaltUI 3.1.0 依赖/主题桥/Switcher**（玻璃仍为 Miuix `miuix-blur`，见 ADR 0019 与下文第二十六轮小节）；本节保留为当时决策记录。
+
 - **依赖收敛**：移除 SaltUI 3.1.0、`OrbitSaltTheme` 与全部 `com.moriafly.*`；仅保留 Compose 1.13.0 + Miuix 0.9.4
   （`miuix-ui` + 官方 `miuix-blur` + 传递的 `miuix-shader`/`miuix-squircle`）；`parity-check` / `release-readiness`
   把 SaltUI 列为禁用依赖（ADR 0018）。
@@ -194,6 +197,20 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 - **回归**：`FullBackupTest` 8 例、`BackupSchedulerTest` 6 例、`Round25BackupUiTest` 3 例（四段结构/下拉偏好、
   两段 5s + 设备身份保留、schema 第三段）；`desktopTest` **265/265 ×2**；离屏截图 `25-backup-*.png`。
 
+## 恢复 SaltUI：Miuix 主体 + SaltUI Switcher 融合（第二十六轮）
+
+- **依赖**：`gradle/libs.versions.toml` 恢复 `saltui = "3.1.0"` 与 `io.github.moriafly:salt-ui`；
+  commonMain 同时依赖 `miuix-ui` + `miuix-blur` + `salt-ui`，仅两套 UI 库，无 Material3/shadcn/其它框架。
+- **主题桥**：`OrbitSaltTheme` 将 Orbit token 映射为 SaltUI 色板/字阶/间距/圆角/形状，只包 SaltUI 子树，
+  不覆盖 Miuix 全局字色；按引用缓存避免多次重组。
+- **开关融合**：`OrbitSwitch` 切回 SaltUI `Switcher(state, onChange)`（圆环→竖条形变、folme 弹簧拖拽）；
+  其余按钮/勾选/输入/弹层/导航/玻璃继续由 Miuix 或同语言自绘原语承载。
+- **玻璃不回退**：底栏/FAB/页头保持 Miuix `miuix-blur`（`textureBlur` + `LayerBackdrop`，API 26–32 实色回退），
+  不恢复软件 GPU 下曾触发 ANR 的 SaltUI Haze 玻璃；Android `dependenciesInfo` 保持关闭（SaltUI 官方上架硬化）。
+- **门禁/文档**：`parity-check`、`release-readiness` 同时强制 Miuix + SaltUI 依赖、主题桥/Switcher 接入与无 Haze 直用；
+  `SettingsSubpagesParityTest` 断言关于页开源清单出现 SaltUI；新增 `docs/adr/0019-cmp-saltui-fusion.md`，
+  ADR 0018 标注部分被取代。
+
 ## Rust FFI 探针（第二十一轮）
 
 数据层仍以 Kotlin `OrbitRepository` 为主路径；`crates/orbit-cmp-ffi` 是通往 `orbit-core`
@@ -222,17 +239,18 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 ```bash
 node scripts/sync-version.mjs          # 从 apps/desktop/package.json 同步版本
 node scripts/sync-version.mjs --check  # CI 校验
-node scripts/parity-check.mjs          # 功能面静态对标（纯 Miuix 依赖断言）
+node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix + SaltUI 依赖断言）
 node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检
 node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md
 ```
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-17 第二十五轮复核，本机）
+## 验证记录（2026-12-17 第二十六轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
+| 第二十六轮恢复 SaltUI | 依赖 `salt-ui 3.1.0` + `miuix-ui/miuix-blur 0.9.4`；`OrbitSaltTheme` + SaltUI `Switcher`；`desktopTest` **265/265**（0 fail / 0 skip，本机 20m06s；较慢为测试时钟等待 SaltUI 开关弹簧，CI 超时 45m 内）；Debug APK **26,051,996 B** / Release **3,889,785 B**；desktop app **144,978,748 B**（252 文件）；`OrbitGlassTest` 玻璃仍 Miuix `miuix-blur`；`SettingsSubpagesParityTest` 开源清单含 SaltUI；全部静态门禁 + `parity-report` 全 0；ADR 0019 入库；截图 `25-backup-top.png` 复核 SaltUI 开关形态 |
 | 第二十五轮备份与恢复页 1:1 | `FullBackupTest` 8 例 + `BackupSchedulerTest` 6 例 + `Round25BackupUiTest` 3 例全绿；`desktopTest` **265/265 ×2**（0 fail / 0 skip）；`sync-version` / `version-monotonic` / `parity-check` / `style-check` / `ktlint` / `release-log` / `release-readiness --self-test` / `parity-report` / `bump:check` 全 0；离屏截图 `25-backup-top.png` / `25-backup-auto.png` / `25-backup-restore-preview.png` 目检 |
 | 第二十四轮功能长尾 | 快捷视图计数/重复任务/筛选器/NLP/提醒档/长按菜单/表单/日历/垃圾箱/统计/分诊/空态/周回顾收口；`Round24LogicTest` 5 例 + `Round24ParityTest` 3 例 + `SavedFilterConditionsTest` 5 例 + `ReminderPresetsTest` 4 例 + `QuickParseVectorsTest` 54 向量全绿；终验并入第二十五轮结果 |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3；JDK 25） |

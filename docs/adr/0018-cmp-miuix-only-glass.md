@@ -1,6 +1,6 @@
 # ADR 0018：CMP 端纯 Miuix 技术栈与 miuix-blur 原生玻璃
 
-- 状态：Accepted（2026-12-17）
+- 状态：Superseded in part by ADR 0019（2026-12-17）——依赖口径恢复 Compose + Miuix + SaltUI；玻璃底座仍沿用本 ADR 的 `miuix-blur`
 - 相关：`apps/mobile-cmp`、ADR 0015、ADR 0016
 - 取代：2026-12-15 第十三/十四轮引入的 SaltUI 3.1.0 依赖与 `OrbitSaltTheme` 主题桥
 
