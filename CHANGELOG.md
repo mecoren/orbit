@@ -33,7 +33,7 @@
 - **字号档位**：五档改走 nsh 0.10 `setFontScale`（只缩文字不缩几何），移除整页 `globalScale` 与 `uiScale` 旧状态、保留 `orbit_ui_scale` 兼容映射；新增「字号缩放不改几何」用例。
 - **长列表虚拟化**：任务列表与表格视图改 `List`（`estimatedItemSize=30`、回收行按访问器读值、`computed` 行类型分支），新增虚拟列表滚动回收绑定用例。
 - **响应式正确性**：`TabRow`/`Tab` 选中态改值访问器实时跟随（原选中视觉不更新）；`Icon`/`UiText`/`Checkbox`/`ColorPalette`/`NavigationBarItem`/`DropdownMenuItem`/`ProgressIndicator`/`TextField`/`TaskRow` 与标题栏搜索宽度都改为绑定内读 props；对话框/详情/同步/摘要草稿改 `linkedSignal`、`ThemeScope`/store 写路径隔离 `untracked`（自有代码 debug 写告警 142→0；仅余 nsh-base 0.10 `Tabs`/`MenuItem` 上游 debug 告警，release 剥离）。
-- **验证**：`nsh check` 0 error/0 warn；`tsc` 0；`nsh test` **33/33**（×2）；`nsh-parity` 新增 4 条门禁；版本门禁/打包/冒烟/性能复跑见 `docs/21` §15.4。
+- **验证**：`nsh check` 0 error/0 warn；`tsc` 0；`nsh test` **33/33 ×2**；`nsh-parity` → `NSH_PARITY_OK`（+4 条门禁）；`NSH_VERSION_OK 0.1.4` / `VERSION_SYNC_OK: 0.1.4`；打包 22m39s 产出 `Orbit.exe` 53.5MB + zip 32.3MB；`ORBIT_NSH_SMOKE_OK booted=true`；`perf-probe` boot 126ms / RSS 78.7MB / CPU 0.39s（详见 `docs/21` §15.4）。
 
 ### CMP 第二十六轮：恢复 SaltUI —— Miuix 主体 + SaltUI Switcher 融合（2026-12-17）
 

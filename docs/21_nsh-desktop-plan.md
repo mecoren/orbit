@@ -650,9 +650,12 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `{"ok":true,...,"errors":0,"warnings":0}`（nightly 0.10）；Rust `orbit-native` 0 error |
+| 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (1.5s)`；`{"version":1,"ok":true,"root":"...\apps\desktop-nsh","errors":0,"warnings":0,"diagnostics":[]}`（nightly 0.10；两次运行均 0） |
 | TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
-| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | 33 tests: 33 passed, 0 failed（两次复跑见下方回填） |
-| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 见最终回填 |
-| 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | 见最终回填 |
-| 打包/冒烟/性能 | `package-windows.mjs` / `smoke-packaged.mjs` / `perf-probe.mjs` | 见最终回填 |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **33 tests: 33 passed, 0 failed**（20.0s / 20.8s 连跑两遍，29→33 新增 4 例） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 117 项；Tauri 独有 44（白名单 44）；NSH 独有 8（白名单 8）；流程项 + 零 nsh-miuix 依赖全 ok，`NSH_PARITY_OK` |
+| 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | `✓ Built the release runner for Windows (22m 39s)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (1.7s)`，退出码 0；`Orbit.exe` 53,474,816 B、`Orbit-0.1.4-windows-x86_64.zip` 32,301,875 B（本机未装 Inno Setup 6，仅出 `.iss`） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=15200 booted=true`（打包版启动并真实落库） |
+| 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=126`（基线 797）、`idleRssMB=78.7`、`steadyRssMB=78.7`（基线 75.7，+3.0MB，nsh 0.10 runner 体积增长所致，可接受）、`cpuSecAfter4s=0.39`（基线 0.47）；`ORBIT_NSH_PERF_OK` |
+| 真窗目检 | `nsh run . --target windows` + `PrintWindow(PW_RENDERFULLCONTENT)` | 打包版与 dev host 均渲染正常：标题栏 48、自绘 46×32 窗口钮（min/max/close）、居中搜索、侧栏 184、Mica 半透明壳层；截图 `docs/screenshots/nsh-r15-devhost-*.png`、`docs/screenshots/nsh-r15-packaged.png`（本机留存） |
