@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.data.FullBackupService
+import cn.wait.orbit.cmp.data.FullBackupEnvelope
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.model.OrbitData
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
 
 private class BackupStorage(
     initial: String = kotlinx.serialization.json.Json.encodeToString(OrbitData.serializer(), OrbitData()),
@@ -45,8 +47,18 @@ class FullBackupTest {
 
         val preview = service.peek(payload)
         assertEquals(2, preview.tasks)
+        assertEquals(2, preview.alive)
+        assertEquals(0, preview.done)
+        assertEquals(0, preview.deleted)
         assertEquals(1, preview.projects)
         assertEquals(setOf("写周报", "买牛奶"), preview.sampleTitles.toSet())
+        assertEquals("工作", preview.sampleTasks.first { it.title == "写周报" }.project)
+        assertEquals(repo.settings.deviceId, preview.sourceDevice)
+        assertTrue(preview.sourceDevice.startsWith("cmp-"))
+        assertEquals(FullBackupEnvelope.CURRENT_SCHEMA_VERSION, preview.schemaVersion)
+        assertEquals(preview.schemaVersion, preview.currentSchemaVersion)
+        assertFalse(preview.schemaMismatch)
+        assertTrue(preview.appVersion.isNotBlank())
         assertTrue(preview.createdAt > 0)
     }
 
@@ -118,5 +130,53 @@ class FullBackupTest {
             FullBackupService(copy).restore(payload),
             "另一台设备应能用同一口令恢复",
         )
+    }
+
+    @Test
+    fun statsAndDeviceIdentitySurviveRestore() {
+        val source = repoWithData()
+        val first = source.activeTasks.first { it.title == "写周报" }
+        source.toggleDone(first.id)
+        val extra = source.createTask(TaskDraft(title = "回收站任务"))
+        source.softDelete(extra)
+        val payload = FullBackupService(source).exportPayload()
+        val preview = FullBackupService(source).peek(payload)
+        assertEquals(3, preview.tasks)
+        assertEquals(1, preview.alive)
+        assertEquals(1, preview.done)
+        assertEquals(1, preview.deleted)
+        assertTrue(preview.sampleTasks.any { it.title == "写周报" && it.done })
+
+        val target = OrbitRepository(BackupStorage())
+        target.setSyncPassword("secret-123")
+        val targetDevice = FullBackupService(target).ensureDeviceId()
+        FullBackupService(target).restore(payload)
+        assertEquals(targetDevice, target.settings.deviceId, "恢复不得把本机设备标识改成来源设备")
+        assertEquals("写周报", target.activeTasks.first { it.id == first.id }.title)
+    }
+
+    @Test
+    fun oldEnvelopeWithoutMetadataStillPeekableAndSchemaMismatchDetected() {
+        val repo = repoWithData()
+        val service = FullBackupService(repo)
+        val current = service.exportPayload()
+        val envelope = Json.decodeFromString(FullBackupEnvelope.serializer(), current)
+        val oldJson = Json.encodeToString(
+            FullBackupEnvelope.serializer(),
+            FullBackupEnvelope(magic = envelope.magic, createdAt = envelope.createdAt, cipher = envelope.cipher),
+        )
+        val oldPreview = service.peek(oldJson)
+        assertEquals(2, oldPreview.tasks)
+        assertEquals(repo.settings.deviceId, oldPreview.sourceDevice)
+        assertEquals("", oldPreview.appVersion)
+        assertFalse(oldPreview.schemaMismatch)
+
+        val futureJson = Json.encodeToString(
+            FullBackupEnvelope.serializer(),
+            envelope.copy(schemaVersion = FullBackupEnvelope.CURRENT_SCHEMA_VERSION + 1),
+        )
+        val future = service.peek(futureJson)
+        assertTrue(future.schemaMismatch)
+        assertEquals(FullBackupEnvelope.CURRENT_SCHEMA_VERSION + 1, future.schemaVersion)
     }
 }

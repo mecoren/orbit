@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.data
 
+import cn.wait.orbit.cmp.BuildInfo
 import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.core.crypto.unb64
@@ -15,6 +16,7 @@ import io.ktor.http.HttpMethod
 import kotlin.time.Clock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.random.Random
 
 /**
  * 全量加密备份（`.orfullsync`，对齐 Flutter full_sync_backup 语义）。
@@ -30,24 +32,47 @@ data class FullBackupEnvelope(
     val magic: String = MAGIC,
     val createdAt: Long = 0L,
     val cipher: String = "",
+    /** 导出设备的稳定标识（仅元数据；旧备份无此字段时回退备份内 settings.deviceId）。 */
+    val deviceId: String = "",
+    /** 备份结构版本（当前 1），与 CURRENT_SCHEMA_VERSION 不同则恢复页追加第三段确认。 */
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val appVersion: String = "",
 ) {
     companion object {
         const val MAGIC = "ORFULLSYNC2"
         const val EXTENSION = ".orfullsync"
+        const val CURRENT_SCHEMA_VERSION = 1
     }
 }
+
+/** 预览抽样任务（标题 + 所属项目 + 完成态，对齐 Flutter BackupPreviewTask）。 */
+data class BackupSampleTask(
+    val title: String,
+    val project: String? = null,
+    val done: Boolean = false,
+)
 
 /** 恢复预览（解密后抽样，不写库）。 */
 data class FullBackupPreview(
     val createdAt: Long,
+    val sourceDevice: String = "",
+    val appVersion: String = "",
+    val schemaVersion: Int = FullBackupEnvelope.CURRENT_SCHEMA_VERSION,
+    val currentSchemaVersion: Int = FullBackupEnvelope.CURRENT_SCHEMA_VERSION,
     val tasks: Int,
+    val alive: Int = tasks,
+    val done: Int = 0,
+    val deleted: Int = 0,
     val projects: Int,
     val labels: Int,
     val templates: Int,
     val savedFilters: Int,
     val attachments: Int,
     val sampleTitles: List<String>,
-)
+    val sampleTasks: List<BackupSampleTask> = sampleTitles.map { BackupSampleTask(it) },
+) {
+    val schemaMismatch: Boolean get() = schemaVersion != currentSchemaVersion
+}
 
 /** 云端备份条目（WebDAV 列表 / S3 单槽）。 */
 data class CloudBackupEntry(
@@ -68,27 +93,54 @@ class FullBackupService(private val repo: OrbitRepository) {
 
     /** 导出为 `.orfullsync` 文本（密文信封；调用方负责落盘/选目录）。 */
     fun exportPayload(): String {
+        val deviceId = ensureDeviceId()
         val envelope = FullBackupEnvelope(
             createdAt = Clock.System.now().toEpochMilliseconds(),
             cipher = OrbitCrypto.encrypt(key(), repo.exportJson().encodeToByteArray()).b64(),
+            deviceId = deviceId,
+            schemaVersion = FullBackupEnvelope.CURRENT_SCHEMA_VERSION,
+            appVersion = BuildInfo.VERSION,
         )
         return json.encodeToString(FullBackupEnvelope.serializer(), envelope)
+    }
+
+    /** 本机设备标识：首次需要时生成并落设置，之后跨备份/重启稳定。 */
+    fun ensureDeviceId(): String {
+        val existing = repo.settings.deviceId
+        if (existing.isNotBlank()) return existing
+        val hex = "0123456789abcdef"
+        val generated = "cmp-" + buildString { repeat(16) { append(hex[Random.nextInt(16)]) } }
+        repo.updateSettings { it.copy(deviceId = generated) }
+        return generated
     }
 
     /** 解析并解密备份；口令错误/损坏/非本格式统一给可读错误。 */
     fun peek(payload: String): FullBackupPreview {
         val data = decrypt(payload)
+        val envelope = runCatching {
+            json.decodeFromString(FullBackupEnvelope.serializer(), payload)
+        }.getOrNull() ?: FullBackupEnvelope()
+        val projectsById = data.projects.associate { it.id to it.title }
+        val sample = data.tasks.take(5).map {
+            BackupSampleTask(it.title, it.projectId?.let(projectsById::get), it.done)
+        }
         return FullBackupPreview(
-            createdAt = runCatching {
-                json.decodeFromString(FullBackupEnvelope.serializer(), payload).createdAt
-            }.getOrDefault(0L),
+            createdAt = envelope.createdAt,
+            sourceDevice = envelope.deviceId.ifBlank { data.settings.deviceId },
+            appVersion = envelope.appVersion,
+            schemaVersion = envelope.schemaVersion,
+            currentSchemaVersion = FullBackupEnvelope.CURRENT_SCHEMA_VERSION,
             tasks = data.tasks.size,
+            alive = data.tasks.count { !it.inTrash && !it.done },
+            done = data.tasks.count { !it.inTrash && it.done },
+            deleted = data.tasks.count { it.inTrash },
             projects = data.projects.count { it.deletedAt == null },
             labels = data.labels.count { it.deletedAt == null },
             templates = data.templates.count { it.deletedAt == null },
             savedFilters = data.savedFilters.count { it.deletedAt == null },
             attachments = data.tasks.sumOf { task -> task.attachments.size },
-            sampleTitles = data.tasks.take(5).map { it.title },
+            sampleTitles = sample.map { it.title },
+            sampleTasks = sample,
         )
     }
 

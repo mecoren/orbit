@@ -26,6 +26,8 @@ fun nextBackupAt(
     val now = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(zone)
     val hour = prefs.hour.coerceIn(0, 23)
     val minute = prefs.minute.coerceIn(0, 59)
+    // 旧数据只有 minute；新数据 hourly 档落 scheduleMinute（可空，0 分也是有效值）。
+    val hourlyMinute = (prefs.scheduleMinute ?: prefs.minute).coerceIn(0, 59)
 
     fun at(date: LocalDate, h: Int, m: Int): Long =
         LocalDateTime(date.year, date.month.number, date.day, h, m)
@@ -36,7 +38,7 @@ fun nextBackupAt(
 
     return when (prefs.scheduleType.lowercase()) {
         "hourly" -> {
-            val candidate = at(now.date, now.hour, minute)
+            val candidate = at(now.date, now.hour, hourlyMinute)
             if (candidate > nowMs) candidate else candidate + 3_600_000L
         }
         "daily" -> {
