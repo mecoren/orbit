@@ -77,19 +77,38 @@ pub fn toggle<S: 'static>(
         )
 }
 
+/// 指针进入控件时播放一次图标动效（Argus `icon_motion`；播完自动停，静止零续帧）。
+pub(crate) fn icon_hover_play(
+    key: String,
+) -> impl Fn(&mut crate::state::State, bool, &mut rune::Tx) {
+    move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
+        if hovered {
+            s.start_icon_play(&key, crate::icon_motion::Motion::of(&key));
+            tx.request_poll();
+        }
+    }
+}
+
 /// 工具栏图标钮（侧栏折叠 rail）：40×36、圆角 4、图标 16；选中态与侧栏
 /// 同口径走中性 `hover_strong` + ink（docs/19 §28.3），hover/press 用替换语义。
-pub fn icon_button<S: 'static>(
+/// 指针进入播一次 Argus 同款图标动作，静止回落 `group_scale` 微缩放。
+pub fn icon_button(
+    state: &crate::state::State,
     p: &Palette,
     key: impl Into<String>,
     ic: &'static Icon,
     name: &'static str,
     active: bool,
-    on_press: impl Fn(&mut S) + 'static,
+    on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
     let bg = if active { p.hover_strong } else { NONE };
     let fg = if active { p.ink } else { p.muted };
-    el().key(key.into())
+    let key: String = key.into();
+    let glyph = match state.icon_pose(&key) {
+        Some(pose) => icon(ic, ICON_MD).color(fg).transform_matrix(pose.matrix()),
+        None => icon(ic, ICON_MD).color(fg).group_scale(1.12),
+    };
+    el().key(key.clone())
         .role("button")
         .label(name)
         .help(name)
@@ -100,25 +119,30 @@ pub fn icon_button<S: 'static>(
         .fill(bg)
         .hover_fill(if active { p.hover_strong } else { p.hover })
         .press_fill(p.press)
-        // F18 图标 hover 动效：整钮作 hover group，图标在指针进入/焦点可见时
-        // 鼓一下（Rune paint-only 弹簧，零视图提交；Argus `icon_motion` 的持久
-        // 微缩放近似——逐图标一次性曲线需逐控件状态，此档不引入）。
         .hover_group()
+        .on_hover_change(icon_hover_play(key))
         .on_press(on_press)
-        .child(icon(ic, ICON_MD).color(fg).group_scale(1.12))
+        .child(glyph)
 }
 
-/// 标题栏 / 分段里的小图标钮：24×24。
-pub fn icon_button_small<S: 'static>(
+/// 标题栏 / 分段里的小图标钮：24×24；指针进入播一次 Argus 同款图标动作，
+/// 静止回落 `group_scale` 微缩放（内容区详情/日历/表格/设置行共用）。
+pub fn icon_button_small(
+    state: &crate::state::State,
     p: &Palette,
     key: impl Into<String>,
     ic: &'static Icon,
     name: &'static str,
     active: bool,
-    on_press: impl Fn(&mut S) + 'static,
+    on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
     let fg = if active { p.accent } else { p.muted };
-    el().key(key.into())
+    let key: String = key.into();
+    let glyph = match state.icon_pose(&key) {
+        Some(pose) => icon(ic, ICON_SM).color(fg).transform_matrix(pose.matrix()),
+        None => icon(ic, ICON_SM).color(fg).group_scale(1.12),
+    };
+    el().key(key.clone())
         .role("button")
         .label(name)
         .help(name)
@@ -130,8 +154,9 @@ pub fn icon_button_small<S: 'static>(
         .hover(p.hover)
         .press(p.press)
         .hover_group()
+        .on_hover_change(icon_hover_play(key))
         .on_press(on_press)
-        .child(icon(ic, ICON_SM).color(fg).group_scale(1.12))
+        .child(glyph)
 }
 
 /// 标题栏工具钮（Argus `tool_face`）：32×32、1px 描边、`control` 底、底缘 1px
@@ -165,14 +190,7 @@ pub fn toolbar_icon_button(
         .hover_fill(p.control_hover)
         .press_fill(p.press)
         .hover_group()
-        .on_hover_change(
-            move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
-                if hovered {
-                    s.start_icon_play(key, crate::icon_motion::Motion::of(key));
-                    tx.request_poll();
-                }
-            },
-        )
+        .on_hover_change(icon_hover_play(key.to_string()))
         .on_press(on_press)
         .child(glyph)
         .child(
@@ -231,14 +249,7 @@ pub fn nav_row_motion_ex(
         None => glyph.group_scale(1.1),
     };
     nav_row_shell(p, key, glyph, name, count, active, draw_indicator)
-        .on_hover_change(
-            move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
-                if hovered {
-                    s.start_icon_play(&motion_key, crate::icon_motion::Motion::of(&motion_key));
-                    tx.request_poll();
-                }
-            },
-        )
+        .on_hover_change(icon_hover_play(motion_key))
         .on_press(on_press)
 }
 

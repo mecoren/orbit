@@ -647,17 +647,15 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                     }
                     body
                 })
-                .child(
-                    el().key(format!("toast-close-{id}"))
-                        .role("button")
-                        .label("关闭提示")
-                        .size(24.0, 24.0)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .on_press(move |s: &mut State| s.remove_toast(id))
-                        .child(icon(&icons::X, ICON_SM).color(p.muted)),
-                ),
+                .child(widgets::icon_button_small(
+                    s,
+                    p,
+                    format!("toast-close-{id}"),
+                    &icons::X,
+                    "关闭提示",
+                    false,
+                    move |s: &mut State| s.remove_toast(id),
+                )),
         );
     }
     el().key("toast-layer")
@@ -730,17 +728,15 @@ fn attachment_preview_overlay(s: &State, p: &Palette) -> El {
                                     .grow(1.0)
                                     .truncate(),
                             )
-                            .child(
-                                el().key("attachment-preview-close")
-                                    .role("button")
-                                    .label("关闭预览")
-                                    .size(24.0, 24.0)
-                                    .center()
-                                    .radius(RADIUS)
-                                    .hover(p.hover)
-                                    .on_press(|s: &mut State| s.close_attachment_preview())
-                                    .child(icon(&icons::X, ICON_SM).color(p.muted)),
-                            ),
+                            .child(widgets::icon_button_small(
+                                s,
+                                p,
+                                "attachment-preview-close",
+                                &icons::X,
+                                "关闭预览",
+                                false,
+                                |s: &mut State| s.close_attachment_preview(),
+                            )),
                     )
                     .child(
                         col()
@@ -1583,6 +1579,7 @@ fn caption_group(
                 .hover_fill(p.control_hover)
                 .press_fill(p.press)
                 .no_window_drag()
+                .on_hover_change(widgets::icon_hover_play("window-pin".to_string()))
                 .on_press(|s: &mut State, _: &mut rune::Tx| s.toggle_window_pinned())
                 .child({
                     let glyph = icon(&icons::PIN, 14.0).color(if s.window_pinned {
@@ -2405,6 +2402,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
         let active = s.page == Page::Todo && s.project_filter.is_none() && s.quick == q;
         middle = middle.child(col().key(format!("rail-{}", q.key())).my(2.0).child(
             widgets::icon_button(
+                s,
                 p,
                 format!("rail-btn-{}", q.key()),
                 quick_icon(q),
@@ -2417,6 +2415,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
     middle = middle.child(el().key("rail-sep").w(24.0).h(1.0).my(4.0).fill(p.stroke));
     middle = middle
         .child(widgets::icon_button(
+            s,
             p,
             "rail-ungrouped",
             &icons::INBOX,
@@ -2425,6 +2424,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             |s: &mut State| s.set_project(None),
         ))
         .child(widgets::icon_button(
+            s,
             p,
             "rail-review",
             &icons::FOLDER_SYNC,
@@ -2493,6 +2493,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
         .fill(p.background)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
         .child(widgets::icon_button(
+            s,
             p,
             "rail-expand",
             &icons::PANEL_LEFT_OPEN,
@@ -2511,6 +2512,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                 .scroll_with_bar(p),
         )
         .child(widgets::icon_button(
+            s,
             p,
             "rail-trash",
             &icons::TRASH_2,
@@ -2519,6 +2521,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             |s: &mut State| s.open_trash(),
         ))
         .child(widgets::icon_button(
+            s,
             p,
             "rail-stats",
             &icons::BAR_CHART_3,
@@ -2527,6 +2530,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             |s: &mut State| s.page = Page::Stats,
         ))
         .child(widgets::icon_button(
+            s,
             p,
             "rail-settings",
             &icons::SETTINGS,
@@ -2711,6 +2715,12 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         ("view-matrix", &icons::LAYOUT_GRID, ViewMode::Matrix),
     ] {
         let on = s.view_mode == mode;
+        // 图标一次性 hover 动效（Argus `segmented` 选项同口径）：指针进入播一次。
+        let glyph = icon(ic, ICON_MD).color(if on { p.ink } else { p.muted });
+        let glyph = match s.icon_pose(key) {
+            Some(pose) => glyph.transform_matrix(pose.matrix()),
+            None => glyph,
+        };
         views = views.child(
             el().key(key)
                 .role("button")
@@ -2722,8 +2732,9 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .center()
                 .hover(if on { NONE } else { p.hover })
                 .press(p.press)
+                .on_hover_change(widgets::icon_hover_play(key.to_string()))
                 .on_press(move |s: &mut State| s.view_mode = mode)
-                .child(icon(ic, ICON_MD).color(if on { p.ink } else { p.muted })),
+                .child(glyph),
         );
     }
 
@@ -2780,7 +2791,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     &icons::SQUARE,
                     "多选",
                     s.multi_mode,
-                    None,
+                    s.icon_pose("multi-toggle"),
                     |s: &mut State, _| {
                         s.multi_mode = !s.multi_mode;
                         s.multi.clear();
@@ -2792,7 +2803,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     &icons::PANEL_LEFT,
                     "任务详情",
                     s.detail_open,
-                    None,
+                    s.icon_pose("toggle-details"),
                     |s: &mut State, _| {
                         s.detail_open = !s.detail_open;
                         if !s.detail_open {
@@ -2807,7 +2818,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     &icons::ELLIPSIS,
                     "更多",
                     false,
-                    None,
+                    s.icon_pose("page-more"),
                     |s: &mut State, tx: &mut rune::Tx| s.open_page_menu(tx),
                 )),
         )

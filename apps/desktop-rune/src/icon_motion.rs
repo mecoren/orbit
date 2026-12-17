@@ -105,18 +105,36 @@ fn ease_out(t: f32) -> f32 {
 impl Motion {
     /// 按控件键取动作：有方向的跟随方向，真会转的转，其余鼓一下。
     pub fn of(key: &str) -> Motion {
+        // 动态键（行内删除 / 我的一天）：按控件族归并到 Argus 同表动作。
+        if key.starts_with("backup-del-")
+            || key.starts_with("template-del-")
+            || key.starts_with("relation-del-")
+            || key.starts_with("reminder-del-")
+            || key.starts_with("attachment-del-")
+            || key.starts_with("comment-del-")
+        {
+            return Motion::Swing(-14.0);
+        }
+        if key.starts_with("table-myday-") || key == "detail-myday" {
+            return Motion::Swing(18.0);
+        }
         match key {
             // 齿轮/十字准星/刷新这类「有对称角」的图标转回自身。
-            "settings" | "footer-settings" => Motion::Spin(-60.0),
-            "refresh" => Motion::Spin(-360.0),
+            "settings" | "footer-settings" | "rail-settings" => Motion::Spin(-60.0),
+            "refresh" | "cal-holiday-refresh" => Motion::Spin(-360.0),
             "theme" | "set-appearance" => Motion::Swing(180.0),
             "pin" | "window-pin" => Motion::Swing(-18.0),
-            "sidebar-toggle" => Motion::Nudge(-2.0, 0.0),
-            "sync" | "nav-review" | "set-sync" => Motion::Swing(12.0),
-            "footer-stats" | "set-data" => Motion::Swing(-40.0),
-            "previous" | "next" | "chevron-left" | "chevron-right" => Motion::Nudge(2.0, 0.0),
+            "sidebar-toggle" | "rail-expand" | "toggle-details" => Motion::Nudge(-2.0, 0.0),
+            "sync" | "nav-review" | "rail-review" | "set-sync" => Motion::Swing(12.0),
+            "footer-stats" | "set-data" | "rail-stats" => Motion::Swing(-40.0),
+            "previous" | "next" | "chevron-left" | "chevron-right" | "picker-next" | "cal-next" => {
+                Motion::Nudge(2.0, 0.0)
+            }
+            "picker-prev" | "cal-prev" => Motion::Nudge(-2.0, 0.0),
             // Argus 其余会动的控件名（回收站摆动、上下箭头跟随、下载/眼睛轻浮）。
-            "trash" | "delete" | "footer-trash" => Motion::Swing(-14.0),
+            "trash" | "delete" | "footer-trash" | "rail-trash" | "detail-delete" => {
+                Motion::Swing(-14.0)
+            }
             "set-notify" => Motion::Swing(18.0),
             "set-keys" => Motion::Nudge(0.0, 1.0),
             "chevron-up" => Motion::Nudge(0.0, -2.0),
@@ -312,6 +330,20 @@ mod tests {
         assert_eq!(Motion::of("footer-trash"), Motion::Swing(-14.0));
         assert_eq!(Motion::of("set-appearance"), Motion::Swing(180.0));
         assert_eq!(Motion::of("set-keys"), Motion::Nudge(0.0, 1.0));
+        // 内容区小图标钮 / 视图段 / 侧栏 rail / 详情动作键（R41）。
+        assert_eq!(Motion::of("view-list"), Motion::Pop);
+        assert_eq!(Motion::of("rail-settings"), Motion::Spin(-60.0));
+        assert_eq!(Motion::of("rail-trash"), Motion::Swing(-14.0));
+        assert_eq!(Motion::of("rail-stats"), Motion::Swing(-40.0));
+        assert_eq!(Motion::of("cal-holiday-refresh"), Motion::Spin(-360.0));
+        assert_eq!(Motion::of("cal-prev"), Motion::Nudge(-2.0, 0.0));
+        assert_eq!(Motion::of("cal-next"), Motion::Nudge(2.0, 0.0));
+        assert_eq!(Motion::of("detail-delete"), Motion::Swing(-14.0));
+        assert_eq!(Motion::of("detail-myday"), Motion::Swing(18.0));
+        assert_eq!(Motion::of("backup-del-a.orbak"), Motion::Swing(-14.0));
+        assert_eq!(Motion::of("template-del-7"), Motion::Swing(-14.0));
+        assert_eq!(Motion::of("comment-del-9"), Motion::Swing(-14.0));
+        assert_eq!(Motion::of("table-myday-3"), Motion::Swing(18.0));
         assert_eq!(Motion::of("no-such-icon"), Motion::Pop);
         let coming = Motion::Enter.pose(0.0);
         assert!(coming.scale.0 < 0.7 && coming.alpha < 0.1);

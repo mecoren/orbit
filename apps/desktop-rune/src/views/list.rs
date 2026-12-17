@@ -813,6 +813,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             .center_y()
             .justify_end()
             .child(row_action(
+                s,
                 p,
                 format!("myday-{id}"),
                 &icons::SUN_MEDIUM,
@@ -822,6 +823,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 move |s: &mut State| s.toggle_my_day(id),
             ))
             .child(row_action(
+                s,
                 p,
                 format!("fav-{id}"),
                 &icons::STAR,
@@ -834,7 +836,10 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     r
 }
 
+// 列表行动作原语：状态/调色板/键/图标/文案/选中/颜色/动作。
+#[allow(clippy::too_many_arguments)]
 fn row_action(
+    state: &State,
     p: &Palette,
     key: String,
     ic: &'static rune::Icon,
@@ -843,7 +848,12 @@ fn row_action(
     color: Color,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
+    let fg = if active { color } else { p.faint };
+    let glyph = match state.icon_pose(&key) {
+        Some(pose) => icon(ic, ICON_SM).color(fg).transform_matrix(pose.matrix()),
+        None => icon(ic, ICON_SM).color(fg).group_scale(1.12),
+    };
+    el().key(key.clone())
         .role("button")
         .label(name)
         .help(name)
@@ -852,8 +862,10 @@ fn row_action(
         .center()
         .hover(p.hover)
         .press(p.press)
+        .hover_group()
+        .on_hover_change(widgets::icon_hover_play(key))
         .on_press(on_press)
-        .child(icon(ic, ICON_SM).color(if active { color } else { p.faint }))
+        .child(glyph)
 }
 
 fn parse_hex(raw: &str, fallback: Color) -> Color {

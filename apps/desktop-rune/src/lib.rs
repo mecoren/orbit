@@ -275,6 +275,39 @@ mod tests {
     }
 
     #[test]
+    fn content_icon_buttons_play_hover_motion_once() {
+        let mut rt = boot();
+        // 视图段图标钮：指针进入播一次，播完自动清条目并静止（零续帧）。
+        let (x, y) = rt.find("view-board").expect("view-board segment option");
+        rt.pointer_move(x, y);
+        rt.frame(0.0);
+        let play = rt
+            .state
+            .icon_plays
+            .get("view-board")
+            .expect("视图段 hover 应触发动效");
+        assert_eq!(play.motion, crate::icon_motion::Motion::of("view-board"));
+        let since = play.since;
+        assert!(
+            rt.state.icon_pose("view-board").is_some(),
+            "进入时应处于播放中"
+        );
+        rt.update(|s, _| s.anim_t = since + 0.5);
+        assert!(rt.state.icon_pose("view-board").is_none(), "播完应静止");
+        assert!(!rt.state.tick_icon_motions(), "静止后不再续帧");
+        assert!(rt.state.icon_plays.is_empty(), "结束条目应被清掉");
+
+        // 工具栏图标钮（此前 pose 传 None 的按钮也接入同一条回调）。
+        let (x, y) = rt.find("multi-toggle").expect("multi toggle");
+        rt.pointer_move(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.state.icon_plays.contains_key("multi-toggle"),
+            "工具栏 hover 应触发动效"
+        );
+    }
+
+    #[test]
     fn quick_add_parses_duration_and_repeat_chips() {
         let mut rt = boot();
         rt.update(|s, _| {

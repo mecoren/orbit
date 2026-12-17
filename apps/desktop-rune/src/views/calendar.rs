@@ -92,6 +92,7 @@ fn header(s: &State, p: &Palette) -> El {
         .unwrap_or_else(|| "尚未成功更新过".to_string());
     bar = bar.child(
         widgets::icon_button_small(
+            s,
             p,
             "cal-holiday-refresh",
             &icons::REFRESH_CW,
@@ -109,6 +110,7 @@ fn header(s: &State, p: &Palette) -> El {
         )),
     );
     bar.child(widgets::icon_button_small(
+        s,
         p,
         "cal-prev",
         &icons::CHEVRON_LEFT,
@@ -145,6 +147,7 @@ fn header(s: &State, p: &Palette) -> El {
             ),
     )
     .child(widgets::icon_button_small(
+        s,
         p,
         "cal-next",
         &icons::CHEVRON_RIGHT,

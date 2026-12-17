@@ -508,19 +508,28 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
                 } else {
                     el()
                 })
-                .child(
-                    el().key(format!("theme-edit-{edit_id}"))
+                .child({
+                    let edit_key = format!("theme-edit-{edit_id}");
+                    let glyph = match s.icon_pose(&edit_key) {
+                        Some(pose) => icon(&icons::SQUARE_PEN, ICON_XS)
+                            .color(p.muted)
+                            .transform_matrix(pose.matrix()),
+                        None => icon(&icons::SQUARE_PEN, ICON_XS).color(p.muted),
+                    };
+                    el().key(edit_key.clone())
                         .role("button")
                         .label("编辑主题")
                         .size(24.0, 24.0)
                         .center()
                         .radius(RADIUS)
                         .hover(p.hover)
+                        .hover_group()
+                        .on_hover_change(widgets::icon_hover_play(edit_key))
                         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                             s.open_theme_editor(Some(edit_id.clone()), tx)
                         })
-                        .child(icon(&icons::SQUARE_PEN, ICON_XS).color(p.muted)),
-                ),
+                        .child(glyph)
+                }),
         );
     }
     let mut section = col()
@@ -1878,6 +1887,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                         .color(p.faint),
                 )
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     format!("backup-del-{}", item.filename),
                     &icons::X,
@@ -2143,6 +2153,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                     },
                 ))
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     format!("backup-del-{}", item.filename),
                     &icons::X,
@@ -2862,6 +2873,7 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
                     move |s| s.open_template_editor(Some(id)),
                 ))
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     format!("template-del-{id}"),
                     &icons::X,
