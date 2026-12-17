@@ -160,7 +160,12 @@ export function evaluate(s) {
   // 6. 对标治理物与依赖唯一性
   check('对标表与第二十二轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第二十二轮'));
   check('门禁脚本齐全', Object.values(s.scripts).every(Boolean));
-  check('依赖不含 SaltUI（仅 Compose + Miuix）', !/io\.github\.moriafly|salt-ui|saltui/.test(s.catalog) && s.catalog.includes('top.yukonga.miuix.kmp:miuix-blur'));
+  check(
+    '依赖为 Compose + Miuix + SaltUI（均精确锁版）',
+    s.catalog.includes('io.github.moriafly:salt-ui') &&
+      s.catalog.includes('saltui = "3.1.0"') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-blur'),
+  );
 
   return failures;
 }

@@ -109,7 +109,8 @@ object AboutContent {
 
     val components: List<OssComponent> = listOf(
         OssComponent("Compose Multiplatform", "1.13.0", "Apache-2.0", "https://github.com/JetBrains/compose-multiplatform", "本端全部 UI 与运行时（Android / Desktop / iOS）", OssSource.COMPOSE),
-        OssComponent("Miuix UI", "0.9.4", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix", "唯一 UI 组件库：按钮/勾选/输入/弹层/导航/原生玻璃（miuix-blur）", OssSource.COMPOSE),
+        OssComponent("Miuix UI", "0.9.4", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix", "UI 组件主体：按钮/勾选/输入/弹层/导航/原生玻璃（miuix-blur）", OssSource.COMPOSE),
+        OssComponent("SaltUI", "3.1.0", "Apache-2.0", "https://github.com/Moriafly/SaltUI", "开关组件（Switcher）与 SaltTheme 主题桥", OssSource.COMPOSE),
         OssComponent("Kotlin", "2.5.0", "Apache-2.0", "https://kotlinlang.org", "KMP 编译器与标准库", OssSource.KOTLIN),
         OssComponent("kotlinx.coroutines", "1.11.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines", "后台落盘、提醒轮询、备份排期", OssSource.KOTLIN),
         OssComponent("kotlinx.serialization", "1.13.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.serialization", "本地 JSON 持久化与备份", OssSource.KOTLIN),

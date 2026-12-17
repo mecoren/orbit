@@ -3,6 +3,7 @@ kotlin = "2.5.0"
 composeMultiplatform = "1.13.0"
 agp = "9.5.3"
 miuix = "0.9.4"
+saltui = "3.1.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 datetime = "0.8.0"
@@ -15,6 +16,7 @@ biometric = "1.4.0"
 [libraries]
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur", version.ref = "miuix" }
+salt-ui = { module = "io.github.moriafly:salt-ui", version.ref = "saltui" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
