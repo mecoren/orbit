@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI 第 39 轮：端到端对齐审计修复与热路径收口（2026-12-17）
+
+- **设置全窗模态**：CSV 导入预览 / 同步密钥恢复浮层提升到 `OrbitApp` 根层渲染，遮罩覆盖标题栏/侧栏/状态栏并 `occlude`；打开期间阻断全局快捷键与列表导航，新增 App 级 Esc 拦截器（密码框聚焦时也可靠关闭）、`focus_trap`、关闭焦点归还与在途恢复不关遮罩；设置页模态与 `67-settings-sync-recovery` 截图/对齐门禁锚点入库。
+- **设置数据正确性**：激活同步配置回填连接字段（endpoint/bucket/region/username/base_path/interval/timeout，空 base_path 默认 orbit）；同步保存/解锁/主密码修改/备份预览/恢复/节假日开关等异步回调补 `cx.notify()`；备份导出保留 `local_error`/`cloud_uploaded`/`cloud_error` 并如实提示；CSV 任务终态/失败清 `csv_job` 并关闭失败预览；模板保存/删除 emit `DataChanged` 同步主壳；主密码 service 下限对齐 4 位；通知历史补 `digest` 标签并取 100 条；恢复成功清 `pending_restore`；修改同步密码、本地/云端未引用附件清理、孤儿分桶回收统一 5 秒确认冷静期。
+- **待办口径**：详情 `spawn_write` 成功后重拉详情并通知主壳；日历按开始日期口径拖拽写 `start_date`（新增 `reschedule_start_date` 纯函数，无值落零时/保留原时分）；矩阵行左键点击走 `select_task` 打开详情；非手排排序已完成（含 `status=done`）整段沉尾；近 7 天边界修为 `+7 天` 本地零点；计划内四桶按 due/position/created_at 排序；工具栏只勾「已完成」豁免 `hide_done` 且状态筛选兼容完成标记；新建抽屉脏判定纳入子任务/提醒。
+- **热路径性能**：表格刷新键纳入 `(overdue_gen, today_zero)`；`release_task_view_caches` 在行 patch/全量 reload 释放 8 类任务 Rc 缓存；`smooth_scroll::GLIDES` 设 64 槽上界并在菜单/选择关闭时取消种子键；统计切年立即清旧数据/布局缓存；项目编辑浮层改 O(P) 索引 + `Rc` 菜单项；`NAV_ROW_BOUNDS` 512 槽上界。
+- **验证**：fmt/check/clippy 0；`pure_logic` **146 passed ×2**（新增 5 条边界用例）、`workflow` 3 ×2、`ui_behavior` 5 ×2；`PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`audit-unbounded` 0、`GPUI_GATE_OK`、`oss-parity` 通过、`VERSION_SYNC_OK: 0.1.4`；release exe 62,633,472 B，几何 ×2，20k 探针 3 轮启动中位 543ms/首帧 569ms/WS 106.8MB/空闲 CPU 中位 0.062s；模态截屏与 Esc 实测通过（详见 `docs/29`）。
+
 ### GPUI 第 38 轮：交互与数据一致性缺陷审计修复（2026-12-17）
 
 - **命令面板**：打开聚焦真实输入框（原聚焦面板根导致按键进不了 InputState）；打开期间注册 App 级按键拦截器接管 ↑↓/Enter/Esc，关闭/执行/打开任务时释放订阅。

@@ -544,6 +544,19 @@ NVDA/VoiceOver/Orca、175% DPI 矩阵）。
 宿主边界沿用 §6/§10.2/§12。校验：`pure_logic` **141 ×2**、`workflow` 3 ×2、`ui_behavior` 5 ×2、
 check/clippy/fmt 0、几何 ×2、五门禁与截图目检全绿。
 
+## 12.3 2026-12-17 GPUI 第 39 轮增量（端到端审计修复与热路径收口）
+
+> 详见 [`29_gpui-round39-audit-fixes.md`](29_gpui-round39-audit-fixes.md)。本轮在三路只读审计（设置/待办/性能热路径）基础上关闭设置页全窗模态遗留与多类静默数据/交互缺陷：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| 设置 CSV/恢复浮层只盖内容区、非全窗模态；Esc 在聚焦密码框时可能失效；全局快捷键可穿透 | 根层 `root_overlay` 全窗挂载 + `occlude` + 模态期间阻断快捷键 + App 级 Esc 拦截器 + `focus_trap`/焦点归还；恢复在途点遮罩不关 | `views/settings.rs`、`app.rs`、`app/navigation.rs`；67/68 截图目检 |
+| 同步表单不回填已存配置、异步结果不重绘、备份失败伪装成功、CSV 任务残留、模板不改主壳、主密码下限不一致、破坏性操作无 5s 冷静期 | `sync_prefill_pending` 回填；补 `cx.notify()`；`backup_export` 返回 core `ExportResult` 并分别提示本地/云端失败；CSV job 清理；模板 emit `DataChanged`；主密码下限 4；4 项破坏性操作复用 5s `arm_confirm_hold`；通知 digest 标签/100 条；恢复成功清 pending | `views/settings.rs`、`service.rs`、`tests/workflow.rs`；check/clippy/fmt 0 |
+| 详情写成功后不刷新；日历按开始日期拖拽误写 due；矩阵点击不加载详情；已完成不沉尾；近 7 天多算一天；计划内桶不按时间排；只勾已完成被 hide_done 清空；新建草稿漏子任务/提醒 | `spawn_write` 成功重拉详情 + 主壳；`reschedule_start_date` 与日期口径分支；矩阵走 `select_task`；非手排完成行沉尾（兼容 `status=done`）；`week_end` +7 天；计划内桶 due/position/created_at 排序；状态筛选纯函数与 done-only 豁免；草稿脏判定补齐 | `views/detail.rs`、`app/writes.rs`、`logic.rs`、`app/matrix_view.rs`、`app/queries.rs`、`views/create.rs`；`pure_logic` **146 ×2** |
+| 表格跨时不刷新；派生缓存残留 Rc 致整表克隆；滑行表/侧栏测量无界；统计切年显示旧年；项目编辑每帧 O(P²) | 表格刷新键含 `(overdue_gen, today_zero)`；`release_task_view_caches`；`GLIDES` 64 槽 + 菜单/选择关闭 cancel；`set_year` 立即清旧数据；项目编辑改借用快照 + O(P) uuid/子树索引 + Rc 菜单项；`NAV_ROW_BOUNDS` 512 槽 | `app.rs`、`app/queries.rs`、`ui/smooth_scroll.rs`、`ui/menu.rs`、`ui/select.rs`、`views/stats.rs`、`app/overlays.rs`、`ui/shell.rs`；20k 探针启动中位 543ms/WS 106.8MB |
+
+继续登记：宿主边界（签名升级/mac·Linux 真机/读屏/175% DPI）与备份恢复两段式交互形态沿用 `docs/29 §5`、`docs/22 §6`。
+
 ## 13. 2026-12-16 终版量化评分与逐项判定依据（1–10 整数）
 
 > 本节是最终评分口径：三个核心维度 19 个细分项，统一按 §1.1 的 10–1 档规则与 §1.2 的可数锚点
