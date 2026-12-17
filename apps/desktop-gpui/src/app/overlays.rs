@@ -601,20 +601,32 @@ impl OrbitApp {
         let Some(state) = self.edit_project.clone() else {
             return div().into_any_element();
         };
-        let projects = self
+        let snapshot_projects: &[TodoProject] = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.projects.clone())
-            .unwrap_or_default();
+            .map(|snapshot| snapshot.projects.as_slice())
+            .unwrap_or(&[]);
+        // 一次构建 uuid 索引与子表：父级候选/路径名/排除后代都在 O(P) 内完成，
+        // 不再每帧克隆项目表并做 O(P²) 扫描（输入时每键都会重绘弹层）。
+        let by_uuid: std::collections::HashMap<&str, &TodoProject> = snapshot_projects
+            .iter()
+            .map(|project| (project.uuid.as_str(), project))
+            .collect();
+        let mut children: std::collections::HashMap<&str, Vec<&str>> =
+            std::collections::HashMap::new();
+        for project in snapshot_projects {
+            if let Some(parent) = project.parent_uuid.as_deref() {
+                children
+                    .entry(parent)
+                    .or_default()
+                    .push(project.uuid.as_str());
+            }
+        }
         let parent_title = state
             .parent_uuid
-            .as_ref()
-            .and_then(|uuid| {
-                projects
-                    .iter()
-                    .find(|project| &project.uuid == uuid)
-                    .map(|project| project.title.clone())
-            })
+            .as_deref()
+            .and_then(|uuid| by_uuid.get(uuid))
+            .map(|project| project.title.clone())
             .unwrap_or_else(|| "顶层".to_string());
 
         // Argus 菜单项：顶层 + 候选项目（排除自身与全部后代，Tauri
@@ -622,45 +634,45 @@ impl OrbitApp {
         let parent_entity = cx.entity().downgrade();
         let self_id = state.id;
         let current_parent = state.parent_uuid.clone();
-        let self_uuid = projects
+        let self_uuid = snapshot_projects
             .iter()
             .find(|project| project.id == self_id)
-            .map(|project| project.uuid.clone());
-        let mut excluded: std::collections::HashSet<String> = std::collections::HashSet::new();
-        if let Some(root) = self_uuid.as_deref() {
-            excluded.insert(root.to_string());
-            let mut frontier = vec![root.to_string()];
+            .map(|project| project.uuid.as_str());
+        let mut excluded: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        if let Some(root) = self_uuid {
+            excluded.insert(root);
+            let mut frontier = vec![root];
             while let Some(parent_uuid) = frontier.pop() {
-                for project in &projects {
-                    if project.parent_uuid.as_deref() == Some(parent_uuid.as_str())
-                        && excluded.insert(project.uuid.clone())
-                    {
-                        frontier.push(project.uuid.clone());
+                if let Some(kids) = children.get(parent_uuid) {
+                    for kid in kids {
+                        if excluded.insert(*kid) {
+                            frontier.push(*kid);
+                        }
                     }
                 }
             }
         }
         // 候选显示名带祖先路径（"父 / 子"），避免不同层级同名歧义
         // （Tauri `buildFolderPathLabels`）。
-        let path_labels: std::collections::HashMap<String, String> = projects
+        let path_labels: std::collections::HashMap<&str, String> = snapshot_projects
             .iter()
             .map(|project| {
                 let mut parts = vec![project.title.clone()];
-                let mut cursor = project.parent_uuid.clone();
+                let mut cursor = project.parent_uuid.as_deref();
                 let mut depth = 0;
                 while let Some(uuid) = cursor {
-                    let Some(parent) = projects.iter().find(|parent| parent.uuid == uuid) else {
+                    let Some(parent) = by_uuid.get(uuid) else {
                         break;
                     };
                     parts.push(parent.title.clone());
-                    cursor = parent.parent_uuid.clone();
+                    cursor = parent.parent_uuid.as_deref();
                     depth += 1;
                     if depth > 32 {
                         break;
                     }
                 }
                 parts.reverse();
-                (project.uuid.clone(), parts.join(" / "))
+                (project.uuid.as_str(), parts.join(" / "))
             })
             .collect();
         let mut parent_items = Vec::new();
@@ -679,9 +691,9 @@ impl OrbitApp {
                     }),
             );
         }
-        for project in projects
+        for project in snapshot_projects
             .iter()
-            .filter(|project| !excluded.contains(&project.uuid))
+            .filter(|project| !excluded.contains(project.uuid.as_str()))
         {
             let parent = parent_entity.clone();
             let uuid = project.uuid.clone();
@@ -689,7 +701,7 @@ impl OrbitApp {
                 .as_deref()
                 .is_some_and(|current| current == project.uuid);
             let label = path_labels
-                .get(&project.uuid)
+                .get(project.uuid.as_str())
                 .cloned()
                 .unwrap_or_else(|| project.title.clone());
             parent_items.push(OrbitMenuItem::new(label).checked(checked).on_click(
@@ -704,6 +716,7 @@ impl OrbitApp {
                 },
             ));
         }
+        let parent_items = std::rc::Rc::new(parent_items);
 
         let mut card = div()
             .id("edit-project-card")
@@ -800,6 +813,7 @@ impl OrbitApp {
                     .child({
                         let trigger_bounds = crate::ui::menu::trigger_bounds();
                         let slot = trigger_bounds.clone();
+                        let menu_items = parent_items.clone();
                         Button::new("edit-project-parent")
                             .ghost()
                             .compact()
@@ -810,7 +824,7 @@ impl OrbitApp {
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_menu_at(
                                     crate::ui::menu::trigger_anchor(&trigger_bounds, window),
-                                    parent_items.clone(),
+                                    (*menu_items).clone(),
                                     window,
                                     cx,
                                 );

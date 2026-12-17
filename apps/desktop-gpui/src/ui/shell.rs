@@ -30,6 +30,7 @@ use super::widgets::{self, icons};
 // 首帧（尚未测量）不画——与 Argus「方向切换后等一帧测量」同口径。
 
 thread_local! {
+    // bounded: 最多 512 行测量槽位；侧栏项目/筛选器频繁增删时超限清空重建
     /// 行窗口坐标（top, bottom），键 = 行 label / `project-{id}`（上一帧测量）。
     static NAV_ROW_BOUNDS: RefCell<HashMap<String, (f32, f32)>> =
         RefCell::new(HashMap::new());
@@ -57,8 +58,13 @@ pub fn record_nav_container_top(bounds: Bounds<Pixels>) {
 
 /// 行 prepaint 登记（应用侧项目行也用它）。
 pub fn record_nav_row(key: &str, bounds: Bounds<Pixels>) {
+    const MAX_NAV_ROWS: usize = 512;
     NAV_ROW_BOUNDS.with(|map| {
-        map.borrow_mut().insert(
+        let mut map = map.borrow_mut();
+        if map.len() >= MAX_NAV_ROWS && !map.contains_key(key) {
+            map.clear();
+        }
+        map.insert(
             key.to_owned(),
             (f32::from(bounds.top()), f32::from(bounds.bottom())),
         );

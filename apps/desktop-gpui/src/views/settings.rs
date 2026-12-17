@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use crate::ui::toggle::toggle as orbit_toggle;
 use crate::ui::toggle::toggle_with as orbit_toggle_with;
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -485,6 +486,8 @@ pub struct SettingsPage {
     /// 同步超时秒数与会话令牌（令牌留空沿用已存值，不回显）。
     timeout_input: Entity<InputState>,
     session_input: Entity<InputState>,
+    /// 读取到激活同步配置后，下一渲染帧把连接字段回填进输入框。
+    sync_prefill_pending: bool,
     sync_message: Option<String>,
     /// 明文 HTTP 安全警告（保存成功后常驻；改用 https/断开时清除）。
     sync_warning: Option<String>,
@@ -501,6 +504,16 @@ pub struct SettingsPage {
     recovery_busy: bool,
     /// 恢复浮层打开后首次渲染时把焦点交给密码框（异步回调里拿不到 Window）。
     recovery_focus_pending: bool,
+    /// 设置页模态浮层（CSV 导入 / 同步恢复）的焦点陷阱容器句柄。
+    overlay_focus: FocusHandle,
+    /// CSV 导入浮层打开后首次渲染把焦点移入卡面。
+    csv_import_focus_pending: bool,
+    /// 全窗模态上一帧是否打开（用于过渡时记录/归还焦点）。
+    overlay_was_open: bool,
+    /// 模态打开前的焦点句柄（关闭后归还触发钮）。
+    overlay_return_focus: Option<FocusHandle>,
+    /// 模态打开期间的 App 级 Esc 拦截器（焦点在密码框时根层收不到 Esc）。
+    overlay_interceptor: Option<Subscription>,
     /// 已选待导入的密钥包：(文件名, JSON 文本)。
     pending_bundle: Option<(String, String)>,
     /// 密钥包导入遇到本地元数据不一致时的「强制覆盖」待确认态。
@@ -511,6 +524,8 @@ pub struct SettingsPage {
     confirm_upgrade: bool,
     /// 破坏性确认冷静期起点（5s 内确认钮禁用；Tauri DangerousConfirmDialog 同口径）。
     confirm_hold_started: Option<std::time::Instant>,
+    /// 修改同步密码的二段确认态（首次点击先进入 5 秒冷静期）。
+    confirm_sync_change: bool,
     /// 修改同步密码：展开态与旧/新密码输入框。
     sync_change_open: bool,
     sync_old_password: Entity<InputState>,
@@ -720,6 +735,9 @@ impl SettingsPage {
             cx.new(|cx| InputState::new(window, cx).placeholder("截止偏移天数（可选）"));
         let template_subtasks =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("子任务，每行一条（可选）"));
+        let overlay_focus = cx.focus_handle();
+        // 截图/验收钩子：直接展开同步恢复浮层，验证全窗模态遮罩与焦点陷阱。
+        let start_recovery = std::env::var_os("ORBIT_START_SYNC_RECOVERY").is_some();
         let mut page = Self {
             service: handle,
             palette,
@@ -762,16 +780,22 @@ impl SettingsPage {
             confirm_disconnect: false,
             confirm_forget_cache: false,
             crypto_version: None,
-            recovery_open: false,
+            recovery_open: start_recovery,
             recovery_password,
             recovery_message: None,
             recovery_busy: false,
-            recovery_focus_pending: false,
+            recovery_focus_pending: start_recovery,
+            overlay_focus,
+            csv_import_focus_pending: false,
+            overlay_was_open: false,
+            overlay_return_focus: None,
+            overlay_interceptor: None,
             pending_bundle: None,
             confirm_bundle_force: false,
             confirm_rekey: false,
             confirm_upgrade: false,
             confirm_hold_started: None,
+            confirm_sync_change: false,
             backups: Vec::new(),
             backups_loaded: false,
             cloud_backups: Vec::new(),
@@ -792,6 +816,7 @@ impl SettingsPage {
             interval_input,
             timeout_input,
             session_input,
+            sync_prefill_pending: false,
             auto_sync: true,
             sync_on_change: false,
             skip_tls_verify: false,
@@ -1224,6 +1249,12 @@ impl SettingsPage {
             self.section = section;
             self.section_message = None;
             self.located = None;
+            // 离开分区时丢弃未完成的破坏性确认（含冷静期），避免跨区残留。
+            self.confirm_hold_started = None;
+            self.confirm_clean_unused = false;
+            self.pending_clean_cloud = None;
+            self.confirm_chunk_gc = false;
+            self.confirm_sync_change = false;
             if matches!(section, SettingsSection::Sync | SettingsSection::Backup) {
                 self.refresh_sync(cx);
                 if section == SettingsSection::Backup {
@@ -1473,10 +1504,11 @@ impl SettingsPage {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| {
+            this.update(cx, |this, cx| {
                 if let Err(error) = result {
                     this.section_message = Some(format!("保存自动更新开关失败：{error}"));
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -1538,6 +1570,7 @@ impl SettingsPage {
                         this.templates.retain(|template| template.id != id);
                         this.confirm_delete_template = None;
                         this.section_message = Some("模板已删除".into());
+                        cx.emit(SettingsEvent::DataChanged);
                     }
                     Err(error) => this.section_message = Some(format!("删除模板失败：{error}")),
                 }
@@ -1816,6 +1849,7 @@ impl SettingsPage {
                         this.template_editor_open = false;
                         this.template_editing_id = None;
                         this.section_message = Some("模板已保存".into());
+                        cx.emit(SettingsEvent::DataChanged);
                     }
                     Err(error) => this.section_message = Some(format!("保存模板失败：{error}")),
                 }
@@ -1960,7 +1994,10 @@ impl SettingsPage {
         } else {
             "orbit".to_string()
         };
+        self.csv_job = None;
+        self.csv_job_id = None;
         self.csv_import_file = Some((name, content));
+        self.csv_import_focus_pending = true;
         self.repreview_csv(cx);
     }
 
@@ -1971,6 +2008,8 @@ impl SettingsPage {
         };
         let preset = self.csv_import_preset.clone();
         let handle = self.service.clone();
+        self.csv_job = None;
+        self.csv_job_id = None;
         self.csv_import_busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -2057,6 +2096,7 @@ impl SettingsPage {
                             Err(error) => {
                                 this.csv_import_busy = false;
                                 this.csv_job_id = None;
+                                this.csv_job = None;
                                 this.section_message = Some(error.to_string());
                                 cx.notify();
                                 false
@@ -2081,6 +2121,7 @@ impl SettingsPage {
     ) {
         self.csv_import_busy = false;
         self.csv_job_id = None;
+        self.csv_job = None;
         let name = self
             .csv_import_file
             .as_ref()
@@ -2095,6 +2136,9 @@ impl SettingsPage {
             ));
             cx.emit(SettingsEvent::DataChanged);
         } else if let Some(error) = status.error {
+            // 失败关闭预览，把错误落到设置分区文案，重新选文件即可重试。
+            self.csv_import_file = None;
+            self.csv_import_preview = None;
             self.section_message = Some(format!("「{name}」导入失败：{error}"));
         } else if let Some(stats) = status.stats {
             self.csv_import_file = None;
@@ -2122,6 +2166,84 @@ impl SettingsPage {
             Err(error) => self.section_message = Some(format!("取消失败：{error}")),
         }
         cx.notify();
+    }
+
+    /// 设置页模态浮层是否打开（根层据此阻断全局快捷键并渲染全窗遮罩）。
+    pub fn overlay_open(&self) -> bool {
+        self.recovery_open || self.csv_import_file.is_some()
+    }
+
+    /// 根级渲染设置页模态浮层（同步恢复 / CSV 导入预览）。
+    ///
+    /// 浮层挂在 OrbitApp 根节点而非设置页子树内：遮罩覆盖标题栏/侧栏/状态栏，
+    /// 与 Tauri 的 Dialog portal 全窗模态一致。返回 None 时根节点不产生额外节点。
+    pub fn root_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.overlay_open() {
+            if self.overlay_was_open {
+                self.overlay_was_open = false;
+                self.overlay_interceptor = None;
+                if let Some(handle) = self.overlay_return_focus.take() {
+                    window.focus(&handle, cx);
+                }
+            }
+            return None;
+        }
+        if !self.overlay_was_open {
+            self.overlay_was_open = true;
+            self.overlay_return_focus = window.focused(cx);
+        }
+        // 焦点在恢复密码框时 Input 的 Esc 绑定可能吞掉事件；用 App 级拦截器
+        // 保证 Esc 在任意焦点下都先关闭模态（与搜索/命令面板同口径）。
+        if self.overlay_interceptor.is_none() {
+            let this = cx.weak_entity();
+            self.overlay_interceptor = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                let handled = this
+                    .update(&mut *cx, |this, cx| {
+                        if !this.overlay_open() {
+                            return false;
+                        }
+                        this.dismiss_overlay(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if handled {
+                    cx.stop_propagation();
+                }
+            }));
+        }
+        if self.recovery_focus_pending && self.recovery_open {
+            self.recovery_focus_pending = false;
+            let handle = self.recovery_password.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if self.csv_import_focus_pending && self.csv_import_file.is_some() {
+            self.csv_import_focus_pending = false;
+            let handle = self.overlay_focus.clone();
+            window.focus(&handle, cx);
+        }
+        let palette = Palette::current(cx);
+        let recovery = self.recovery_overlay(&palette, cx);
+        let csv_import = self.csv_import_overlay(&palette, window, cx);
+        match (recovery, csv_import) {
+            (Some(recovery), Some(csv_import)) => Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(recovery)
+                    .child(csv_import)
+                    .into_any_element(),
+            ),
+            (Some(recovery), None) => Some(recovery),
+            (None, Some(csv_import)) => Some(csv_import),
+            (None, None) => None,
+        }
     }
 
     /// 关闭设置页瞬态弹层（同步恢复 / CSV 导入预览）；返回是否消费本次 Esc。
@@ -2278,6 +2400,7 @@ impl SettingsPage {
             return;
         }
         self.pending_clean_cloud = Some(hashes);
+        self.arm_confirm_hold(cx);
         cx.notify();
     }
 
@@ -2293,6 +2416,7 @@ impl SettingsPage {
         let Some(hashes) = self.pending_clean_cloud.take() else {
             return;
         };
+        self.confirm_hold_started = None;
         if hashes.is_empty() {
             cx.notify();
             return;
@@ -2440,6 +2564,7 @@ impl SettingsPage {
         };
         let handle = self.service.clone();
         self.confirm_chunk_gc = false;
+        self.confirm_hold_started = None;
         self.chunk_gc_busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -2498,7 +2623,7 @@ impl SettingsPage {
                     orbit_core::api::notification_log_api::list_notification_log(
                         &pool,
                         None,
-                        Some(50),
+                        Some(100),
                     )
                     .await
                     .map_err(|e| e.to_string())
@@ -2632,6 +2757,7 @@ impl SettingsPage {
                             this.auto_sync = record.is_auto_sync != 0;
                             this.sync_on_change = record.sync_on_change != 0;
                             this.skip_tls_verify = record.skip_tls_verify != 0;
+                            this.sync_prefill_pending = true;
                         }
                         this.record = record;
                     }
@@ -2721,9 +2847,15 @@ impl SettingsPage {
             endpoint: pick(endpoint, record.as_ref().map(|r| r.endpoint.clone())),
             bucket: pick(bucket, record.as_ref().map(|r| r.bucket.clone())),
             region: pick(region, record.as_ref().map(|r| r.region.clone())),
-            path: pick(base_path, record.as_ref().map(|r| r.path.clone()))
-                .trim_matches('/')
-                .to_string(),
+            path: {
+                let path = pick(base_path, record.as_ref().map(|r| r.path.clone()));
+                let path = path.trim_matches('/').to_string();
+                if path.is_empty() {
+                    "orbit".to_string()
+                } else {
+                    path
+                }
+            },
             device_id: pick(username, record.as_ref().map(|r| r.device_id.clone())),
             credential: password,
             encryption_key_id: String::new(),
@@ -2772,18 +2904,21 @@ impl SettingsPage {
                 .spawn(async move { service::save_sync_config(&pool, input).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| match saved {
-                Ok(record) => {
-                    this.engine_choice = record.protocol.clone();
-                    this.record = Some(record);
-                    this.sync_message = Some("同步配置已保存".into());
-                    this.sync_warning = plain_http.then(|| {
-                        "当前使用明文 HTTP：账号与密码会以明文经过网络，同网段可被嗅探。\
+            this.update(cx, |this, cx| {
+                match saved {
+                    Ok(record) => {
+                        this.engine_choice = record.protocol.clone();
+                        this.record = Some(record);
+                        this.sync_message = Some("同步配置已保存".into());
+                        this.sync_warning = plain_http.then(|| {
+                            "当前使用明文 HTTP：账号与密码会以明文经过网络，同网段可被嗅探。\
                          建议改用 https://；自建局域网服务请确认网络可信。"
-                            .to_string()
-                    });
+                                .to_string()
+                        });
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                cx.notify();
             })
             .ok();
         })
@@ -2843,16 +2978,19 @@ impl SettingsPage {
             {
                 engine.set_sync_password(password_for_engine);
             }
-            this.update(cx, |this, _cx| match result {
-                Ok(()) => {
-                    this.sync_status = (true, true);
-                    this.sync_message = Some(if has_password {
-                        "同步密码已解锁".into()
-                    } else {
-                        "同步密码已设置".into()
-                    });
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.sync_status = (true, true);
+                        this.sync_message = Some(if has_password {
+                            "同步密码已解锁".into()
+                        } else {
+                            "同步密码已设置".into()
+                        });
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                cx.notify();
             })
             .ok();
         })
@@ -3587,16 +3725,37 @@ impl SettingsPage {
                 )
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| match result {
-                Ok((path, size)) => {
-                    this.sync_message = Some(if upload_cloud {
-                        format!("备份完成并上传云端：{}（{size} 字节）", path)
-                    } else {
-                        format!("备份完成：{}（{size} 字节）", path)
-                    });
-                    this.load_backups(cx);
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(export) => {
+                        let size = export.file_size;
+                        let message = if let Some(path) = export.local_path.clone() {
+                            if upload_cloud {
+                                if export.cloud_uploaded {
+                                    format!("备份完成并上传云端：{path}（{size} 字节）")
+                                } else {
+                                    format!(
+                                        "本地备份完成：{path}（{size} 字节），但云端上传失败：{}",
+                                        export.cloud_error.as_deref().unwrap_or("未知错误")
+                                    )
+                                }
+                            } else {
+                                format!("备份完成：{path}（{size} 字节）")
+                            }
+                        } else {
+                            format!(
+                                "备份本地写入失败：{}",
+                                export.local_error.as_deref().unwrap_or("未知错误")
+                            )
+                        };
+                        this.sync_message = Some(message);
+                        if export.local_path.is_some() {
+                            this.load_backups(cx);
+                        }
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                cx.notify();
             })
             .ok();
         })
@@ -3632,19 +3791,22 @@ impl SettingsPage {
                 .spawn(async move { service::backup_peek_local(&pool, &crypto, &path).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| match result {
-                Ok(preview) => {
-                    this.sync_message = Some("已读取备份预览，请确认恢复".into());
-                    this.pending_restore = Some(PendingRestore {
-                        source,
-                        preview,
-                        label,
-                    });
-                    this.restore_armed = false;
-                    this.restore_hold_started = None;
-                    this.restore_schema_ack = false;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(preview) => {
+                        this.sync_message = Some("已读取备份预览，请确认恢复".into());
+                        this.pending_restore = Some(PendingRestore {
+                            source,
+                            preview,
+                            label,
+                        });
+                        this.restore_armed = false;
+                        this.restore_hold_started = None;
+                        this.restore_schema_ack = false;
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                cx.notify();
             })
             .ok();
         })
@@ -3672,19 +3834,22 @@ impl SettingsPage {
                 .spawn(async move { service::backup_peek_cloud(&pool, &crypto, &path).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| match result {
-                Ok(preview) => {
-                    this.sync_message = Some("已读取云端备份预览，请确认恢复".into());
-                    this.pending_restore = Some(PendingRestore {
-                        source: RestoreSource::Cloud(cloud_path),
-                        preview,
-                        label,
-                    });
-                    this.restore_armed = false;
-                    this.restore_hold_started = None;
-                    this.restore_schema_ack = false;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(preview) => {
+                        this.sync_message = Some("已读取云端备份预览，请确认恢复".into());
+                        this.pending_restore = Some(PendingRestore {
+                            source: RestoreSource::Cloud(cloud_path),
+                            preview,
+                            label,
+                        });
+                        this.restore_armed = false;
+                        this.restore_hold_started = None;
+                        this.restore_schema_ack = false;
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                cx.notify();
             })
             .ok();
         })
@@ -3771,17 +3936,24 @@ impl SettingsPage {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| match result {
-                Ok((success, errors)) => {
-                    this.restoring = false;
-                    this.sync_message =
-                        Some(format!("恢复完成：成功 {success} 张表，失败 {errors}"));
-                    cx.emit(SettingsEvent::DataChanged);
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok((success, errors)) => {
+                        this.restoring = false;
+                        this.pending_restore = None;
+                        this.restore_armed = false;
+                        this.restore_hold_started = None;
+                        this.restore_schema_ack = false;
+                        this.sync_message =
+                            Some(format!("恢复完成：成功 {success} 张表，失败 {errors}"));
+                        cx.emit(SettingsEvent::DataChanged);
+                    }
+                    Err(error) => {
+                        this.restoring = false;
+                        this.sync_message = Some(error);
+                    }
                 }
-                Err(error) => {
-                    this.restoring = false;
-                    this.sync_message = Some(error);
-                }
+                cx.notify();
             })
             .ok();
         })
@@ -3810,11 +3982,12 @@ impl SettingsPage {
                 .spawn(async move { service::change_master_password(&dir, &old, &new) })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| {
+            this.update(cx, |this, cx| {
                 this.sync_message = Some(match result {
                     Ok(()) => "主密码已修改，下次启动使用新密码".into(),
                     Err(error) => error,
                 });
+                cx.notify();
             })
             .ok();
         })
@@ -4219,6 +4392,7 @@ impl SettingsPage {
         }
         self.pending_unused = Some(hashes);
         self.confirm_clean_unused = true;
+        self.arm_confirm_hold(cx);
         cx.notify();
     }
 
@@ -4231,6 +4405,7 @@ impl SettingsPage {
             return;
         };
         self.confirm_clean_unused = false;
+        self.confirm_hold_started = None;
         if hashes.is_empty() {
             cx.notify();
             return;
@@ -5663,6 +5838,7 @@ impl SettingsPage {
                                         .on_click(
                                             cx.listener(|this, _: &ClickEvent, _window, cx| {
                                                 this.confirm_chunk_gc = true;
+                                                this.arm_confirm_hold(cx);
                                                 cx.notify();
                                             }),
                                         ),
@@ -5677,7 +5853,14 @@ impl SettingsPage {
                                 .flex_1()
                                 .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.danger)
-                                .child("确认回收孤儿数据分桶？只删除同步清单已不再引用、且写入超过 24 小时的 tables/ 分桶；附件对象不受影响。"),
+                                .child(SharedString::from(if self.confirm_hold_remaining() > 0 {
+                                    format!(
+                                        "请阅读后果（{}s）：确认回收孤儿数据分桶？只删除同步清单已不再引用、且写入超过 24 小时的 tables/ 分桶；附件对象不受影响。",
+                                        self.confirm_hold_remaining()
+                                    )
+                                } else {
+                                    "确认回收孤儿数据分桶？只删除同步清单已不再引用、且写入超过 24 小时的 tables/ 分桶；附件对象不受影响。".to_string()
+                                })),
                         )
                         .child(
                             div()
@@ -5693,6 +5876,7 @@ impl SettingsPage {
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
                                             this.confirm_chunk_gc = false;
+                                            this.confirm_hold_started = None;
                                             cx.notify();
                                         },
                                     )),
@@ -5710,7 +5894,10 @@ impl SettingsPage {
                                     )
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
-                                            this.run_chunk_gc(cx)
+                                            if this.confirm_hold_remaining() == 0 {
+                                                this.confirm_hold_started = None;
+                                                this.run_chunk_gc(cx);
+                                            }
                                         },
                                     )),
                                 ),
@@ -7211,9 +7398,14 @@ impl SettingsPage {
                                 div()
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
-                                    .child(SharedString::from(format!(
-                                        "确认删除 {unused_pending} 项？"
-                                    ))),
+                                    .child(SharedString::from(if self.confirm_hold_remaining() > 0 {
+                                        format!(
+                                            "确认删除 {unused_pending} 项？请阅读后果（{}s）",
+                                            self.confirm_hold_remaining()
+                                        )
+                                    } else {
+                                        format!("确认删除 {unused_pending} 项？")
+                                    })),
                             )
                             .child(
                                 widgets::button(
@@ -7226,6 +7418,7 @@ impl SettingsPage {
                                     |this, _: &ClickEvent, _window, cx| {
                                         this.pending_unused = None;
                                         this.confirm_clean_unused = false;
+                                        this.confirm_hold_started = None;
                                         cx.notify();
                                     },
                                 )),
@@ -7239,7 +7432,10 @@ impl SettingsPage {
                                 )
                                 .on_click(cx.listener(
                                     |this, _: &ClickEvent, _window, cx| {
-                                        this.clean_unused_attachments(cx)
+                                        if this.confirm_hold_remaining() == 0 {
+                                            this.confirm_hold_started = None;
+                                            this.clean_unused_attachments(cx);
+                                        }
                                     },
                                 )),
                             )
@@ -7561,9 +7757,14 @@ impl SettingsPage {
                                     div()
                                         .text_size(crate::theme::font(FONT_XS))
                                         .text_color(p.danger)
-                                        .child(SharedString::from(format!(
-                                            "确认删除 {cloud_pending} 项？"
-                                        ))),
+                                        .child(SharedString::from(if self.confirm_hold_remaining() > 0 {
+                                            format!(
+                                                "确认删除 {cloud_pending} 项？请阅读后果（{}s）",
+                                                self.confirm_hold_remaining()
+                                            )
+                                        } else {
+                                            format!("确认删除 {cloud_pending} 项？")
+                                        })),
                                 )
                                 .child(
                                     widgets::button(
@@ -7575,6 +7776,7 @@ impl SettingsPage {
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
                                             this.pending_clean_cloud = None;
+                                            this.confirm_hold_started = None;
                                             cx.notify();
                                         },
                                     )),
@@ -7588,7 +7790,10 @@ impl SettingsPage {
                                     )
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
-                                            this.clean_cloud_unused(cx)
+                                            if this.confirm_hold_remaining() == 0 {
+                                                this.confirm_hold_started = None;
+                                                this.clean_cloud_unused(cx);
+                                            }
                                         },
                                     )),
                                 )
@@ -8490,12 +8695,24 @@ impl SettingsPage {
                                     widgets::button(
                                         p,
                                         "sync-change-confirm",
-                                        "确认修改",
+                                        if self.confirm_sync_change && self.confirm_hold_remaining() > 0 {
+                                            format!("请阅读后果（{}s）", self.confirm_hold_remaining())
+                                        } else {
+                                            "确认修改".to_string()
+                                        },
                                         ButtonKind::Primary,
                                     )
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
-                                            this.change_sync_password(cx)
+                                            if !this.confirm_sync_change {
+                                                this.confirm_sync_change = true;
+                                                this.arm_confirm_hold(cx);
+                                                cx.notify();
+                                            } else if this.confirm_hold_remaining() == 0 {
+                                                this.confirm_sync_change = false;
+                                                this.confirm_hold_started = None;
+                                                this.change_sync_password(cx);
+                                            }
                                         },
                                     )),
                                 ),
@@ -10234,6 +10451,7 @@ impl SettingsPage {
 
         let mut card = div()
             .id("csv-import-card")
+            .focus_trap("settings-csv-import-dialog", &self.overlay_focus)
             .w(px(620.))
             .max_h(px(620.))
             .p(px(SPACE_XXL))
@@ -10428,6 +10646,9 @@ impl SettingsPage {
                 .id("csv-import-scrim")
                 .absolute()
                 .inset_0()
+                .occlude()
+                .role(Role::Dialog)
+                .aria_label("导入预览")
                 .flex()
                 .items_center()
                 .justify_center()
@@ -10459,6 +10680,7 @@ impl SettingsPage {
         let hold_remaining = self.confirm_hold_remaining();
         let mut card = div()
             .id("sync-recovery-card")
+            .focus_trap("settings-sync-recovery-dialog", &self.overlay_focus)
             .w(px(520.))
             .max_h(px(560.))
             .p(px(SPACE_XXL))
@@ -10756,11 +10978,19 @@ impl SettingsPage {
                 .id("sync-recovery-scrim")
                 .absolute()
                 .inset_0()
+                .occlude()
+                .role(Role::Dialog)
+                .aria_label("同步密钥不匹配")
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(p.scrim)
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_recovery(cx)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    // 恢复操作在途时点遮罩不得关窗（避免隐藏进行中的上下文）。
+                    if !this.recovery_busy {
+                        this.close_recovery(cx);
+                    }
+                }))
                 .child(crate::ui::scrollbar::scrolled(
                     &self.recovery_scroll,
                     crate::ui::smooth_scroll::glide_key("settings-sync-recovery"),
@@ -10797,11 +11027,33 @@ impl Render for SettingsPage {
                 self.located = Some((title.to_string(), std::time::Instant::now()));
             }
         }
-        // 异步回调里拿不到 Window：恢复浮层打开后的首帧在这里补焦点。
-        if self.recovery_focus_pending && self.recovery_open {
-            self.recovery_focus_pending = false;
-            let handle = self.recovery_password.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+        // 激活同步配置回填连接字段（InputState 写入需要 Window）。
+        if self.sync_prefill_pending {
+            self.sync_prefill_pending = false;
+            if let Some(record) = self.record.clone() {
+                let path = if record.path.trim().is_empty() {
+                    "orbit".to_string()
+                } else {
+                    record.path.clone()
+                };
+                let timeout = if record.timeout > 0 {
+                    record.timeout.to_string()
+                } else {
+                    "30".to_string()
+                };
+                let fields = [
+                    (&self.endpoint_input, record.endpoint),
+                    (&self.bucket_input, record.bucket),
+                    (&self.region_input, record.region),
+                    (&self.username_input, record.device_id),
+                    (&self.base_path_input, path),
+                    (&self.interval_input, record.sync_interval.to_string()),
+                    (&self.timeout_input, timeout),
+                ];
+                for (input, value) in fields {
+                    input.update(cx, |state, cx| state.set_value(&value, window, cx));
+                }
+            }
         }
         // 每日摘要时刻由异步加载回填；InputState 写入需要 Window，放到渲染帧做一次。
         if let Some(text) = self.digest_prefill.take() {
@@ -10957,8 +11209,6 @@ impl Render for SettingsPage {
         .min_w_0()
         .min_h_0();
 
-        let recovery = self.recovery_overlay(&palette, cx);
-        let csv_import = self.csv_import_overlay(&palette, window, cx);
         div()
             .relative()
             .flex()
@@ -10968,8 +11218,6 @@ impl Render for SettingsPage {
             .bg(palette.background)
             .child(nav)
             .child(content)
-            .children(recovery)
-            .children(csv_import)
     }
 }
 
@@ -11463,6 +11711,7 @@ fn notification_kind_label(kind: &str) -> &'static str {
         "reminder_due" => "到期提醒",
         "snooze" => "贪睡",
         "complete" => "完成",
+        "digest" => "每日摘要",
         "boot_skip" => "启动跳过",
         _ => "其他",
     }

@@ -715,6 +715,15 @@ impl MenuHost {
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.state.take() {
+            crate::ui::smooth_scroll::cancel(crate::ui::smooth_scroll::seeded_key(
+                "menu", state.seq,
+            ));
+            if let Some(sub) = &state.sub {
+                crate::ui::smooth_scroll::cancel(crate::ui::smooth_scroll::seeded_key(
+                    "menu-sub",
+                    state.seq + (sub.owner as u64 + 1) * 1000,
+                ));
+            }
             self.sub_token += 1;
             if let Some(focus) = state.previous_focus {
                 focus.focus(window, cx);

@@ -260,11 +260,14 @@ fn workflow_backup_export_and_restore_roundtrip() {
         service::sync_crypto_init(&crypto, "workflow-backup-pw").expect("init sync crypto");
         assert_eq!(service::sync_crypto_status(&crypto), (true, true));
 
-        let (path, size) = service::backup_export(&pool, dir.path(), &crypto, false)
+        let export = service::backup_export(&pool, dir.path(), &crypto, false)
             .await
             .expect("export backup");
+        let path = export.local_path.clone().expect("本地备份路径");
+        let size = export.file_size;
+        assert!(export.local_error.is_none() && size > 0);
         let backup_path = PathBuf::from(&path);
-        assert!(size > 0 && backup_path.exists(), "备份文件应落盘：{path}");
+        assert!(backup_path.exists(), "备份文件应落盘：{path}");
         let listed = service::backup_list(dir.path())
             .await
             .expect("list backups");

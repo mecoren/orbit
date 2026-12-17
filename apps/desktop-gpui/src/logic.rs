@@ -314,9 +314,9 @@ pub fn today_end() -> i64 {
     day_start(today_zero() + 36 * 3_600_000)
 }
 
-/// 近 7 天结束（今天+7 天零点，含今天共 7 天）。
+/// 近 7 天结束（今天+7 天零点，含今天共 7 天：今天 0 点 ~ +7 天 0 点）。
 pub fn week_end() -> i64 {
-    day_start(today_zero() + 8 * DAY_MS)
+    day_start(today_zero() + 7 * DAY_MS)
 }
 
 /// 给定毫秒时间戳所在本地日的零点毫秒。
@@ -360,6 +360,33 @@ pub fn reschedule_due(original_due: Option<i64>, target_day_zero: i64) -> Option
         && original_dt.timestamp_subsec_millis() == 0;
     if is_midnight {
         return Some(target_midnight + 18 * 3_600_000);
+    }
+    Local
+        .from_local_datetime(&target.and_time(original_dt.time()))
+        .single()
+        .map(|value| value.timestamp_millis())
+}
+
+/// 日历拖拽改期（按开始日期口径，React `rescheduleStartDate` 同口径）：
+/// - 与目标同日 → None（不写库）；
+/// - 原开始日期缺失 → 目标日零点（开始日期第一性是日期级）；
+/// - 其余保留原时分秒，只换日期（不把零点升级成 18:00）。
+pub fn reschedule_start_date(original_start: Option<i64>, target_day_zero: i64) -> Option<i64> {
+    use chrono::{Local, TimeZone};
+    let target = Local
+        .timestamp_millis_opt(target_day_zero)
+        .single()?
+        .date_naive();
+    let target_midnight = Local
+        .from_local_datetime(&target.and_hms_opt(0, 0, 0)?)
+        .single()?
+        .timestamp_millis();
+    let Some(original) = original_start else {
+        return Some(target_midnight);
+    };
+    let original_dt = Local.timestamp_millis_opt(original).single()?;
+    if original_dt.date_naive() == target {
+        return None;
     }
     Local
         .from_local_datetime(&target.and_time(original_dt.time()))
@@ -424,9 +451,31 @@ pub fn matches_quick_view(task: &TodoTaskListItem, view: QuickView, today_zero: 
         QuickView::Done => done,
         QuickView::Today => due.is_some_and(|due| due < day_start(today_zero + 36 * 3_600_000)),
         QuickView::Planned => !done && due.is_some(),
-        QuickView::Week => due.is_some_and(|due| due < week_end()),
+        QuickView::Week => due.is_some_and(|due| due < day_start(today_zero + 7 * DAY_MS)),
         QuickView::Favorite => task.is_favorite != 0,
     }
+}
+
+/// 任务完成态（Tauri `isDone = !!t.done || t.status === "done"` 同口径）。
+pub fn task_is_done(task: &TodoTaskListItem) -> bool {
+    task.done != 0 || task.status == "done"
+}
+
+/// 工具栏状态筛选位（待处理 / 进行中 / 已完成）是否命中。
+///
+/// 完成位按 [`task_is_done`] 判定；其余按 `status` 字符串映射（脏值回落待处理）。
+pub fn status_filter_matches(task: &TodoTaskListItem, mask: u8) -> bool {
+    if mask == 0 {
+        return true;
+    }
+    let bit = if task_is_done(task) {
+        1u8 << 2
+    } else if task.status == "doing" {
+        1u8 << 1
+    } else {
+        1u8 << 0
+    };
+    mask & bit != 0
 }
 
 /// 当前选中态（快捷视图 / 项目 / 未分组）是否包含该任务。
@@ -859,6 +908,18 @@ pub fn build_list_projection(
             };
             buckets[bucket].push(index);
         }
+        // Tauri groupPlannedByDay：每个桶内固定按截止升序，同刻回落 position、
+        // 再回落 created_at 降序，与工具栏排序档无关（日计划必须按时间读）。
+        for bucket in &mut buckets {
+            bucket.sort_by(|&left, &right| {
+                let a = &visible[left];
+                let b = &visible[right];
+                a.due_date
+                    .cmp(&b.due_date)
+                    .then_with(|| a.position.total_cmp(&b.position))
+                    .then_with(|| b.created_at.cmp(&a.created_at))
+            });
+        }
         let labels = ["先前", "今天", "明天", "稍后"];
         for (index, bucket) in buckets.into_iter().enumerate() {
             if bucket.is_empty() {
@@ -907,11 +968,15 @@ pub fn build_list_projection(
         };
     }
 
-    // 其余排序档：逾期置顶段 + 其余（逾期段为 undone 且 due < now）。
+    // 其余排序档：逾期置顶段 + 未完成其余 + 已完成沉尾（Tauri task-list-view
+    // `pinOverdue` 置顶档：已完成整段移到最后，避免完成行夹在待办中间）。
     let mut overdue = Vec::new();
     let mut rest = Vec::new();
+    let mut done = Vec::new();
     for (index, task) in visible.iter().enumerate() {
-        if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
+        if task_is_done(task) {
+            done.push(index);
+        } else if task.due_date.is_some_and(|due| due < now) {
             overdue.push(index);
         } else {
             rest.push(index);
@@ -936,6 +1001,7 @@ pub fn build_list_projection(
         }
     }
     rows.extend(rest.into_iter().map(ListRow::Task));
+    rows.extend(done.into_iter().map(ListRow::Task));
     ListProjection {
         rows,
         tasks: visible,

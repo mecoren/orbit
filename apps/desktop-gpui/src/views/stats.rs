@@ -139,6 +139,11 @@ impl StatsPage {
             return;
         }
         self.year = year;
+        // 切年立即丢弃上一年的聚合与派生布局，避免请求在途/失败时
+        // 新标题下继续展示旧年份数据。
+        self.data = None;
+        *self.heatmap_layout.borrow_mut() = None;
+        *self.year_counts.borrow_mut() = None;
         match self.pool.clone() {
             Some(pool) => self.fetch(pool, cx),
             None => cx.notify(),

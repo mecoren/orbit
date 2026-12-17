@@ -1612,7 +1612,8 @@ impl OrbitApp {
         })
         .detach();
     }
-    /// 日历拖拽改期：保留原时分（零点/无截止归一到目标日 18:00），同日不动。
+    /// 日历拖拽改期：按当前日期口径改对应字段（按开始/截止），保留原时分
+    /// （截止口径：零点/无截止归一到目标日 18:00；开始口径：无值归目标日零点）。
     pub(super) fn drop_task_on_day(
         &mut self,
         task_id: i64,
@@ -1626,16 +1627,24 @@ impl OrbitApp {
         else {
             return;
         };
-        let Some(next) = logic::reschedule_due(task.due_date, target_day) else {
+        let field = self.calendar_date_field;
+        let next = match field {
+            CalendarDateField::Start => logic::reschedule_start_date(task.start_date, target_day),
+            CalendarDateField::Due => logic::reschedule_due(task.due_date, target_day),
+        };
+        let Some(next) = next else {
             return;
         };
-        let message = format!("已改截止日期至 {}", date_utils::format_ymd(next));
-        self.patch_task(
-            task_id,
-            serde_json::json!({ "due_date": next }),
-            message,
-            cx,
+        let message = format!(
+            "已改{}至 {}",
+            field.full_label(),
+            date_utils::format_ymd(next)
         );
+        let patch = match field {
+            CalendarDateField::Start => serde_json::json!({ "start_date": next }),
+            CalendarDateField::Due => serde_json::json!({ "due_date": next }),
+        };
+        self.patch_task(task_id, patch, message, cx);
     }
     /// 截止日期：相对今天偏移 offset_days 天（0=今天，1=明天）。
     pub(super) fn set_due_offset(&mut self, id: i64, offset_days: i64, cx: &mut Context<Self>) {

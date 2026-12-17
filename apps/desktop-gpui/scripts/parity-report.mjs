@@ -256,8 +256,11 @@ check("argus-parity", "Argus 原语对齐：滚动条几何 + 设置搜索/定�
     "LocatedScope::enter",
     "settings-hit-",
     "ORBIT_START_SETTINGS_SEARCH",
+    "pub fn overlay_open",
+    "pub fn root_overlay",
+    "self.overlay_interceptor = Some(cx.intercept_keystrokes",
   ]) {
-    assert(has(view, anchor), `设置页缺搜索/定位锚点：${anchor}`);
+    assert(has(view, anchor), `设置页缺搜索/定位/模态锚点：${anchor}`);
   }
   const tests = read("apps/desktop-gpui/tests/pure_logic.rs");
   for (const anchor of [
@@ -271,10 +274,12 @@ check("argus-parity", "Argus 原语对齐：滚动条几何 + 设置搜索/定�
   }
   const capture = read("apps/desktop-gpui/scripts/capture-screens.ps1");
   assert(
-    has(capture, "65-settings-search") && has(capture, "66-settings-located"),
-    "截图脚本缺设置搜索/定位场景",
+    has(capture, "65-settings-search") &&
+      has(capture, "66-settings-located") &&
+      has(capture, "67-settings-sync-recovery"),
+    "截图脚本缺设置搜索/定位/全窗模态场景",
   );
-  return "滚动条 RTL/贴框/轨道内缩 + 设置目录/搜索/定位高亮/纯逻辑/截图锚点齐备";
+  return "滚动条 RTL/贴框/轨道内缩 + 设置目录/搜索/定位高亮/全窗模态/纯逻辑/截图锚点齐备";
 });
 
 check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致、无 vendor patch", () => {

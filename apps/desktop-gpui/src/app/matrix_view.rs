@@ -353,10 +353,8 @@ impl OrbitApp {
             .focus_visible(move |style| style.bg(p.accent_soft()))
             .hover(move |style| style.bg(p.hover))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.selected_task = Some(id);
-                this.details_open = true;
-                cx.notify();
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select_task(id, window, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {

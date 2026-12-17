@@ -3082,3 +3082,242 @@ fn snooze_anchors_at_max_of_original_and_now() {
     // 恰好到点：仍按原时刻 = now。
     assert_eq!(logic::snooze_remind_at(10_000, 30, 10_000), 1_810_000);
 }
+
+#[test]
+fn week_view_boundary_is_seven_local_days() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{DAY_MS, matches_quick_view, today_zero, week_end};
+    use orbit_gpui::state::QuickView;
+
+    let today = today_zero();
+    let end = week_end();
+    assert_eq!(
+        end,
+        date_utils::start_of_day(today + 7 * DAY_MS),
+        "近 7 天结束应等于今天+7 个本地日零点（今天+6 天全天包含在内）"
+    );
+    let make = |due: i64| TodoTaskListItem {
+        id: 1,
+        title: "边界".into(),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".into(),
+        done: 0,
+        done_at: None,
+        due_date: Some(due),
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: 1.0,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1,
+        updated_at: 1,
+    };
+    assert!(matches_quick_view(&make(end - 1), QuickView::Week, today));
+    assert!(
+        !matches_quick_view(&make(end), QuickView::Week, today),
+        "恰在 +7 天零点的任务不属于近 7 天（Tauri weekEnd 开区间）"
+    );
+}
+
+#[test]
+fn planned_buckets_sort_by_due_then_position_then_created_desc() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{ListRow, build_list_projection, today_zero};
+    use orbit_gpui::state::{Prefs, QuickView, Selection};
+
+    let today = today_zero();
+    let make = |id: i64, due: i64, position: f64, created_at: i64| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".into(),
+        done: 0,
+        done_at: None,
+        due_date: Some(due),
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at,
+        updated_at: created_at,
+    };
+    let tasks = vec![
+        make(1, today + 20 * 3_600_000, 1.0, 10),
+        make(2, today + 20 * 3_600_000, 2.0, 30),
+        make(3, today + 20 * 3_600_000, 2.0, 50),
+        make(4, today + 3 * 3_600_000, 99.0, 1),
+    ];
+    let projection = build_list_projection(
+        &tasks,
+        Selection::QuickView(QuickView::Planned),
+        &Prefs::default(),
+        "",
+        &Default::default(),
+        None,
+    );
+    let ids: Vec<i64> = projection
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            ListRow::Task(index) => Some(projection.tasks[*index].id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, vec![4, 1, 3, 2], "桶内按截止、位置、创建时间倒序");
+}
+
+#[test]
+fn non_manual_sort_pins_done_rows_to_tail_including_status_done() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{ListRow, build_list_projection};
+    use orbit_gpui::state::{Prefs, QuickView, Selection, SortKey};
+
+    let make = |id: i64, due: i64, done: i32, status: &str| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: status.into(),
+        done,
+        done_at: (done != 0).then_some(1),
+        due_date: Some(due),
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: id,
+        updated_at: id,
+    };
+    let tasks = vec![
+        make(1, 10, 1, "pending"), // 完成行但截止最早
+        make(2, 20, 0, "pending"),
+        make(3, 30, 0, "done"), // status=done 也视作完成
+        make(4, 40, 0, "pending"),
+    ];
+    let prefs = Prefs {
+        sort_key: SortKey::Due,
+        hide_done: false,
+        ..Prefs::default()
+    };
+    let projection = build_list_projection(
+        &tasks,
+        Selection::QuickView(QuickView::All),
+        &prefs,
+        "",
+        &Default::default(),
+        None,
+    );
+    let ids: Vec<i64> = projection
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            ListRow::Task(index) => Some(projection.tasks[*index].id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, vec![2, 4, 1, 3], "未完成按截止在前，完成行整段沉尾");
+}
+
+#[test]
+fn status_filter_matches_done_flag_and_done_status() {
+    use orbit_core::models::business::TodoTaskListItem;
+
+    let make = |status: &str, done: i32| TodoTaskListItem {
+        id: 1,
+        title: "t".into(),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: status.into(),
+        done,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: 0.0,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let done_bit = 1u8 << 2;
+    let doing_bit = 1u8 << 1;
+    let pending_bit = 1u8 << 0;
+    assert!(logic::status_filter_matches(&make("pending", 1), done_bit));
+    assert!(logic::status_filter_matches(&make("done", 0), done_bit));
+    assert!(logic::status_filter_matches(&make("doing", 0), doing_bit));
+    assert!(logic::status_filter_matches(
+        &make("pending", 0),
+        pending_bit
+    ));
+    assert!(!logic::status_filter_matches(
+        &make("pending", 0),
+        doing_bit
+    ));
+    assert!(logic::status_filter_matches(&make("pending", 0), 0));
+}
+
+#[test]
+fn reschedule_start_date_preserves_time_and_defaults_to_midnight() {
+    use chrono::{Datelike, Local, TimeZone, Timelike};
+    use orbit_gpui::logic::reschedule_start_date;
+
+    let target_day = Local
+        .with_ymd_and_hms(2026, 9, 10, 0, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let target_midnight = target_day;
+    // 无原值 → 目标日零点（不升级成 18:00）。
+    assert_eq!(
+        reschedule_start_date(None, target_day),
+        Some(target_midnight)
+    );
+
+    let original = Local
+        .with_ymd_and_hms(2026, 9, 8, 9, 30, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let next = reschedule_start_date(Some(original), target_day).expect("跨日应改期");
+    let next_dt = Local.timestamp_millis_opt(next).single().unwrap();
+    assert_eq!((next_dt.month(), next_dt.day()), (9, 10));
+    assert_eq!((next_dt.hour(), next_dt.minute()), (9, 30));
+
+    // 零点开始日期仍保持零点（不套截止口径的 18:00）。
+    let zero_start = Local
+        .with_ymd_and_hms(2026, 9, 8, 0, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let next = reschedule_start_date(Some(zero_start), target_day).expect("跨日应改期");
+    let next_dt = Local.timestamp_millis_opt(next).single().unwrap();
+    assert_eq!((next_dt.hour(), next_dt.minute()), (0, 0));
+
+    // 同日 → None。
+    let same_day = Local
+        .with_ymd_and_hms(2026, 9, 10, 14, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(reschedule_start_date(Some(same_day), target_day), None);
+}
