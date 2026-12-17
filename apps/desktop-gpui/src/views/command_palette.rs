@@ -353,6 +353,11 @@ impl CommandPalette {
         }));
     }
 
+    /// 是否处于打开态（壳层据此遮蔽全局快捷键，避免叠出其他弹层）。
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// 关闭面板。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {

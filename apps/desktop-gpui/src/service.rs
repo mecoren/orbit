@@ -1578,13 +1578,14 @@ pub async fn run_sync(
     ))
 }
 
-/// 导出全量备份到本地 `backups/`（可选上传云端副本）；返回 (路径, 字节数)。
+/// 导出全量备份到本地 `backups/`（可选上传云端副本）；返回 core 导出结果
+/// （保留 local_error / cloud_uploaded / cloud_error，壳层据此如实提示）。
 pub async fn backup_export(
     pool: &SqlitePool,
     data_dir: &Path,
     svc: &orbit_core::sync_crypto::SyncCryptoService,
     upload_cloud: bool,
-) -> Result<(String, u64), String> {
+) -> Result<orbit_core::api::full_sync_backup_api::ExportResult, String> {
     use orbit_core::api::full_sync_backup_api::{self, BackupOrigin};
 
     let cloud_config = if upload_cloud {
@@ -1607,12 +1608,7 @@ pub async fn backup_export(
     )
     .await
     .map_err(|error| format!("[backup] 导出失败：{error}"))?;
-    let path = result
-        .local_path
-        .clone()
-        .or_else(|| Some(result.file_path.clone()))
-        .unwrap_or_default();
-    Ok((path, result.file_size))
+    Ok(result)
 }
 
 /// 明文导出（JSON / CSV）；`exclude_deleted=false` 时包含墓碑行。
@@ -2048,8 +2044,8 @@ pub async fn setup_master_password(
     if lifecycle::has_master_auth(dir) {
         return Err("已设置主密码，请使用「修改主密码」".to_string());
     }
-    if password.len() < 8 {
-        return Err("主密码至少 8 位".to_string());
+    if password.len() < 4 {
+        return Err("主密码至少 4 位".to_string());
     }
     let (meta, db_key) = init_master_auth(password).map_err(|error| error.to_string())?;
     let db_path = lifecycle::db_path(dir);

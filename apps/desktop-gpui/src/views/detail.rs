@@ -1035,7 +1035,13 @@ impl DetailDrawer {
         F: FnOnce(SqlitePool) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
-        self.spawn_write_then(cx, work, |_this, _cx| {});
+        self.spawn_write_then(cx, work, |this, cx| {
+            // 写成功后重拉详情（子任务/标签/提醒/评论/完成态/重复规则）并通知主壳
+            // 刷新快照，避免按钮看似无反应、直到重开详情才看到结果。
+            this.reload_detail(cx);
+            this.reload_app(cx);
+            cx.notify();
+        });
     }
 
     /// 同 `spawn_write`，成功时走 `on_ok`；纯字段写用它做详情局部 patch，

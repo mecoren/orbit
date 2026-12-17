@@ -55,6 +55,53 @@ impl OrbitApp {
         self.cursor = Some(id);
         cx.notify();
     }
+    /// 是否有页内瞬态弹层独占前台（帮助/搜索/命令面板/日期选择/各业务抽屉）。
+    ///
+    /// 根层据此遮蔽全局快捷键与列表导航，避免弹层上叠出新建抽屉/切页/二次搜索；
+    /// Esc 仍放行给根层统一的关闭链。
+    pub(super) fn page_overlay_open(&self, cx: &Context<Self>) -> bool {
+        self.help_open
+            || self.picker_target.is_some()
+            || self.comment_target.is_some()
+            || self.edit_project.is_some()
+            || self
+                .search_overlay
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .command_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .create_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .plan_day_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .label_manager_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .saved_filter_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .review_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .triage_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+            || self
+                .weekly_review_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_open())
+    }
+
     /// 键盘导航是否可用：焦点在文本输入里时让位给输入法/编辑。
     pub(super) fn keyboard_nav_ok(&self, window: &Window, cx: &Context<Self>) -> bool {
         let Some(focused) = window.focused(cx) else {

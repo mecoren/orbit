@@ -207,8 +207,11 @@ impl Glide {
 }
 
 thread_local! {
+    // bounded: 最多 64 槽位，超限按起始时间淘汰最旧滑行（菜单/选择浮层关闭时也主动 cancel）
     static GLIDES: RefCell<HashMap<u64, Glide>> = RefCell::new(HashMap::new());
 }
+
+const MAX_GLIDES: usize = 64;
 
 fn pair(point: Point<Pixels>) -> (f32, f32) {
     (f32::from(point.x), f32::from(point.y))
@@ -272,6 +275,16 @@ fn begin(key: u64, current: Point<Pixels>, to: Point<Pixels>) {
                 written: current,
             },
         );
+        while glides.len() > MAX_GLIDES {
+            let Some(oldest) = glides
+                .iter()
+                .min_by_key(|(_, glide)| glide.start)
+                .map(|(key, _)| *key)
+            else {
+                break;
+            };
+            glides.remove(&oldest);
+        }
     });
 }
 

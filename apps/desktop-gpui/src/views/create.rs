@@ -479,12 +479,15 @@ impl CreateDrawer {
         self.close(window, cx);
     }
 
-    /// 脏判定：只认用户输入（标题/描述/时长/标签），默认项目/日期不算脏（规格 §12）。
+    /// 脏判定：只认用户输入（标题/描述/时长/标签/子任务/提醒），默认项目/日期
+    /// 不算脏（规格 §12；Tauri `isDraftDirty` 同字段集）。
     fn is_dirty(&self, cx: &Context<Self>) -> bool {
         !self.title.read(cx).value().trim().is_empty()
             || !self.description.read(cx).value().trim().is_empty()
             || !self.duration.read(cx).value().trim().is_empty()
             || !self.selected_labels.is_empty()
+            || !self.subtasks.iter().all(|item| item.trim().is_empty())
+            || self.reminder_at.is_some()
     }
 
     fn reset_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {

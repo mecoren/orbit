@@ -345,8 +345,7 @@ impl OrbitApp {
                 return false;
             }
             if has_toolbar_filters {
-                let status_ok =
-                    self.status_filter == 0 || self.status_filter & status_of(&task.status) != 0;
+                let status_ok = logic::status_filter_matches(task, self.status_filter);
                 let priority_ok = self
                     .priority_filter
                     .is_none_or(|priority| task.priority == priority);
@@ -373,10 +372,15 @@ impl OrbitApp {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
             selection => selection,
         };
+        // Tauri isDoneOnly：工具栏只勾「已完成」时，hide_done 不得把结果全剔空。
+        let mut effective_prefs = self.prefs.clone();
+        if self.status_filter == status_bit(2) {
+            effective_prefs.hide_done = false;
+        }
         let projection = logic::build_list_projection(
             &snapshot.tasks,
             rows_selection,
-            &self.prefs,
+            &effective_prefs,
             &self.keyword,
             &self.collapsed,
             prefilter
@@ -433,6 +437,18 @@ impl OrbitApp {
         });
         rows
     }
+    /// 释放所有持有任务 Vec 的派生缓存（快照重载 / 行 patch 前调用）。
+    pub(super) fn release_task_view_caches(&mut self) {
+        *self.timeline_cache.borrow_mut() = None;
+        *self.agenda_cache.borrow_mut() = None;
+        *self.calendar_index.borrow_mut() = None;
+        *self.calendar_panel_cache.borrow_mut() = None;
+        *self.kanban_cache.borrow_mut() = None;
+        *self.matrix_cache.borrow_mut() = None;
+        *self.selection_pruned_for.borrow_mut() = None;
+        self.table_data = None;
+    }
+
     /// 乐观字段写的行缓存原地 patch（N2）。
     ///
     /// 调用方已确认本次写不触及行集合/顺序（`logic::optimistic_patch_touches_order`）；
@@ -441,9 +457,7 @@ impl OrbitApp {
     /// Rc 身份缓存，patch 前先释放旧引用（惰性重建，避免拿到过期任务副本）。
     pub(super) fn patch_rows_content(&mut self, ids: &[i64], cx: &mut Context<Self>) {
         // 释放共享 Rc，保证下面的 make_mut 原地修改而不是整表克隆。
-        *self.timeline_cache.borrow_mut() = None;
-        *self.agenda_cache.borrow_mut() = None;
-        self.table_data = None;
+        self.release_task_view_caches();
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };

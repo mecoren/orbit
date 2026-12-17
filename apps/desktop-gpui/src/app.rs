@@ -105,15 +105,6 @@ fn status_key(value: u8) -> &'static str {
     }
 }
 
-/// 任务状态串 → 筛选位（脏值回落待处理，与看板分组口径一致）。
-fn status_of(status: &str) -> u8 {
-    match status {
-        "doing" => status_bit(1),
-        "done" => status_bit(2),
-        _ => status_bit(0),
-    }
-}
-
 /// 状态筛选位组合的中文名（0 = 不限）。
 fn status_filter_label(mask: u8) -> String {
     if mask == 0 {
@@ -2196,12 +2187,20 @@ impl OrbitApp {
             let sort_dir = self.prefs.effective_sort_dir();
             // P6：选中态切换不重建 50k 行模型——行缓存未换代时 tasks 仍是同一
             // Rc，仅同步选中集合；数据/排序/筛选变化才 set_data。
+            // 跨过逾期边界/跨本地日时也要重建：TableRow 缓存 overdue/提醒已触发/
+            // 我的一天等时间派生字段，仅 Rc 判重会让表格停在旧样式。
+            let time_synced = (
+                self.overdue_gen.get(),
+                date_utils::start_of_day(self.now_ms()),
+            );
             let refresh_data = !self
                 .table_data
                 .as_ref()
-                .is_some_and(|cached| std::rc::Rc::ptr_eq(cached, &tasks));
+                .is_some_and(|cached| std::rc::Rc::ptr_eq(cached, &tasks))
+                || self.table_synced.get() != time_synced;
             if refresh_data {
                 self.table_data = Some(tasks.clone());
+                self.table_synced.set(time_synced);
             }
             if let Some(snapshot) = self.snapshot.as_ref() {
                 let projects = if refresh_data {
@@ -3032,6 +3031,9 @@ impl OrbitApp {
                             .retain(|_, id| *id != pending.id);
                     }
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
+                    // 释放所有持有旧任务 Rc 的派生缓存，避免下次乐观 patch 因
+                    // 强引用仍 >1 而整表深拷贝，也避免旧快照被缓存长期钉住。
+                    this.release_task_view_caches();
                     this.stats_loaded = false;
                     this.settings_loaded = false;
                     {
@@ -4577,6 +4579,14 @@ impl Render for OrbitApp {
         root_children.push(crate::ui::scrim::scrim_layer(&self.scrim, &p, window));
         root_children.push(confirm);
         root_children.push(self.project_edit_overlay(&p, cx));
+        if self.phase == Phase::Ready
+            && self.page == Page::Settings
+            && let Some(overlay) = self
+                .settings_view
+                .update(cx, |page, cx| page.root_overlay(window, cx))
+        {
+            root_children.push(overlay);
+        }
         if self.phase == Phase::Ready {
             if let Some(search) = self.search_overlay.clone() {
                 root_children.push(search.into_any_element());
@@ -4748,12 +4758,28 @@ impl Render for OrbitApp {
                 if this.quitting {
                     return;
                 }
+                // 设置页全窗模态（同步恢复 / CSV 导入）独占键盘：只响应 Esc 关闭，
+                // 阻断全局快捷键/列表导航，避免弹层上叠出新建抽屉或切页。
+                if this.page == Page::Settings && this.settings_view.read(cx).overlay_open() {
+                    if key == "escape" {
+                        this.settings_view
+                            .update(cx, |page, cx| page.dismiss_overlay(cx));
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 // 菜单/确认弹层独占键盘：根层不再执行全局快捷键或列表导航，
                 // 否则菜单开着按 Ctrl+N/P/F 会叠出抽屉。
                 if this.confirm.is_some()
                     || this.menu_host.read(cx).is_open()
                     || this.select_host.read(cx).is_open()
                 {
+                    return;
+                }
+                // 页内瞬态弹层（帮助/搜索/命令面板/日期选择/各业务抽屉）独占前台：
+                // 只放行 Esc 给统一下面的关闭链，其余全局快捷键/列表导航一律不触发，
+                // 防止弹层上再叠新建抽屉、切页或二次搜索。
+                if this.page_overlay_open(cx) && key != "escape" {
                     return;
                 }
                 // Shift+F10 / 菜单键：对当前光标行唤起任务菜单（Tauri 同键位）。
@@ -4903,11 +4929,6 @@ impl Render for OrbitApp {
                             .update(cx, |view, cx| view.request_close(window, cx));
                     } else if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
                         this.reset_quick_add(window, cx);
-                    } else if this.page == Page::Settings
-                        && this
-                            .settings_view
-                            .update(cx, |page, cx| page.dismiss_overlay(cx))
-                    {
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search

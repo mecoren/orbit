@@ -377,6 +377,7 @@ impl SelectHost {
         if state.leaving_at.is_some() {
             return;
         }
+        crate::ui::smooth_scroll::cancel(crate::ui::smooth_scroll::seeded_key("select", self.seq));
         state.leaving_at = Some(Instant::now());
         if theme::reduced_motion() {
             self.state = None;
