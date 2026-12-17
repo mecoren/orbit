@@ -6,12 +6,18 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.isoDayNumber
+import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.data.CloudSyncService
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.core.time.number
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 轻提示（顶部浮卡）：actionLabel 非空时提供撤销等动作。 */
 data class ToastState(
@@ -105,13 +111,43 @@ class OrbitAppState(val repo: OrbitRepository) {
     fun openTaskList(spec: TaskListSpec) = navigate(Screen.TaskList(spec))
 
     fun quickAddDefaults(): QuickAddDefaults {
-        val today = todayLocal().epochDay()
+        val today = todayLocal()
+        val todayDay = today.epochDay()
+        // 对齐 Flutter quickViewCreateDefaults：快捷视图内新建自动带视图标记，
+        // 防止任务创建后不满足过滤条件立刻从当前视图消失。
+        fun viewDefaults(view: QuickView?): QuickAddDefaults = when (view) {
+            QuickView.MY_DAY -> QuickAddDefaults(myDay = true)
+            QuickView.TODAY, QuickView.UPCOMING ->
+                QuickAddDefaults(dueDate = todayDay, dueTime = 18 * 60, applyViewDueHour = true)
+            QuickView.NEXT_7_DAYS -> {
+                // 周内（周一~周五）锚当周周五 18:00；周末锚周日 18:00。
+                val offset = if (today.dayOfWeek.isoDayNumber in 1..5) 4 else 6
+                QuickAddDefaults(
+                    dueDate = today.startOfWeek().epochDay() + offset,
+                    dueTime = 18 * 60,
+                    applyViewDueHour = true,
+                )
+            }
+            QuickView.FAVORITE -> QuickAddDefaults(favorite = true)
+            else -> QuickAddDefaults()
+        }
         return when (val screen = currentScreen) {
-            is Screen.Today -> QuickAddDefaults(dueDate = today, myDay = true)
+            is Screen.Today -> viewDefaults(
+                runCatching { QuickView.valueOf(repo.settings.todayQuickView) }.getOrDefault(QuickView.TODAY),
+            )
             is Screen.Calendar -> QuickAddDefaults(dueDate = calendarSelectedDay)
-            is Screen.TaskList -> QuickAddDefaults(projectId = screen.spec.projectId)
+            is Screen.TaskList -> viewDefaults(screen.spec.quickView).copy(projectId = screen.spec.projectId)
             is Screen.ProjectEdit -> QuickAddDefaults(projectId = screen.projectId)
             else -> QuickAddDefaults()
+        }
+    }
+
+    /** 下拉刷新：本地仓库响应式无需重拉；已配置云同步时执行一次后台 pull（失败静默，不打断手势）。 */
+    suspend fun refreshData() {
+        val cfg = repo.settings.syncConfig
+        if (!cfg.enabled) return
+        withContext(Dispatchers.Default) {
+            runCatching { CloudSyncService(repo).pullOnly(cfg) }
         }
     }
 

@@ -61,6 +61,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         )
         .child(widgets::icon_button_small(
+            s,
             p,
             "detail-fav",
             &icons::STAR,
@@ -69,6 +70,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             move |s: &mut State| s.toggle_favorite(id),
         ))
         .child(widgets::icon_button_small(
+            s,
             p,
             "detail-myday",
             &icons::SUN_MEDIUM,
@@ -77,6 +79,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             move |s: &mut State| s.toggle_my_day(id),
         ))
         .child(widgets::icon_button_small(
+            s,
             p,
             "detail-delete",
             &icons::TRASH_2,
@@ -85,6 +88,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             move |s: &mut State| s.open_detail_delete(),
         ))
         .child(widgets::icon_button_small(
+            s,
             p,
             "detail-close",
             &icons::X,
@@ -295,7 +299,12 @@ fn properties(
                     "清除",
                     move |s: &mut State| s.set_due(id, None),
                 ))
-                .child(
+                .child({
+                    let glyph = icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted);
+                    let glyph = match s.icon_pose("detail-due-pick") {
+                        Some(pose) => glyph.transform_matrix(pose.matrix()),
+                        None => glyph,
+                    };
                     el().key("detail-due-pick")
                         .role("button")
                         .label("选择截止日期和时间")
@@ -304,11 +313,13 @@ fn properties(
                         .center()
                         .radius(RADIUS)
                         .hover(p.hover)
+                        .hover_group()
+                        .on_hover_change(widgets::icon_hover_play("detail-due-pick".to_string()))
                         .on_press(move |s: &mut State| {
                             s.open_date_picker(crate::state::DateTarget::DetailDue, due_value)
                         })
-                        .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
-                ),
+                        .child(glyph)
+                }),
         )
         .child(
             row()
@@ -357,7 +368,12 @@ fn properties(
                         .on_submit(|s: &mut State, _| s.set_start_from_input())
                         .build(kit),
                 )
-                .child(
+                .child({
+                    let glyph = icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted);
+                    let glyph = match s.icon_pose("detail-start-pick") {
+                        Some(pose) => glyph.transform_matrix(pose.matrix()),
+                        None => glyph,
+                    };
                     el().key("detail-start-pick")
                         .role("button")
                         .label("选择开始日期和时间")
@@ -366,11 +382,13 @@ fn properties(
                         .center()
                         .radius(RADIUS)
                         .hover(p.hover)
+                        .hover_group()
+                        .on_hover_change(widgets::icon_hover_play("detail-start-pick".to_string()))
                         .on_press(move |s: &mut State| {
                             s.open_date_picker(crate::state::DateTarget::DetailStart, start_value)
                         })
-                        .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
-                ),
+                        .child(glyph)
+                }),
         )
         .child(prop_row(
             p,
@@ -1012,6 +1030,7 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                         .color(p.muted),
                 )
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     format!("relation-del-{link_id}"),
                     &icons::X,
@@ -1127,14 +1146,23 @@ fn subtasks_section(
                     .on_press(move |s: &mut State| s.begin_subtask_edit(id, &title)),
             );
         }
-        line = line.child(
-            el().key(format!("subtask-menu-{id}"))
+        line = line.child({
+            let menu_key = format!("subtask-menu-{id}");
+            let glyph = match s.icon_pose(&menu_key) {
+                Some(pose) => icon(&icons::ELLIPSIS, ICON_XS)
+                    .color(p.muted)
+                    .transform_matrix(pose.matrix()),
+                None => icon(&icons::ELLIPSIS, ICON_XS).color(p.muted),
+            };
+            el().key(menu_key.clone())
                 .role("button")
                 .label("子任务操作")
                 .size(24.0, 24.0)
                 .center()
                 .radius(RADIUS)
                 .hover(p.hover)
+                .hover_group()
+                .on_hover_change(widgets::icon_hover_play(menu_key))
                 .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                     s.open_subtask_menu(
                         id,
@@ -1144,8 +1172,8 @@ fn subtasks_section(
                         tx,
                     )
                 })
-                .child(icon(&icons::ELLIPSIS, ICON_XS).color(p.muted)),
-        );
+                .child(glyph)
+        });
         list = list.child(line);
     }
     if detail.subtasks.is_empty() {
@@ -1261,6 +1289,7 @@ fn reminders_section(
                     .grow(1.0),
                 )
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     format!("reminder-edit-{id}"),
                     &icons::SQUARE_PEN,
@@ -1271,6 +1300,7 @@ fn reminders_section(
                     },
                 ))
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     format!("reminder-del-{id}"),
                     &icons::X,
@@ -1547,6 +1577,7 @@ fn attachments_section(s: &State, p: &Palette) -> El {
             );
         }
         entry = entry.child(widgets::icon_button_small(
+            s,
             p,
             format!("attachment-del-{link_id}"),
             &icons::X,
@@ -1655,7 +1686,7 @@ fn comments_section(
                     else {
                         return el();
                     };
-                    comment_row(&palette, comment, now)
+                    comment_row(s, &palette, comment, now)
                 },
             )
             .virtual_rows_version(version)
@@ -1679,7 +1710,12 @@ fn comments_section(
 }
 
 /// 单条评论行（可变高；虚拟窗口按 key 记忆高度）。
-fn comment_row(p: &Palette, item: &orbit_core::models::business::TodoComment, now: i64) -> El {
+fn comment_row(
+    s: &State,
+    p: &Palette,
+    item: &orbit_core::models::business::TodoComment,
+    now: i64,
+) -> El {
     let id = item.id;
     row()
         .key(format!("detail-comment-{id}"))
@@ -1704,6 +1740,7 @@ fn comment_row(p: &Palette, item: &orbit_core::models::business::TodoComment, no
                 ),
         )
         .child(widgets::icon_button_small(
+            s,
             p,
             format!("comment-del-{id}"),
             &icons::X,

@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -272,11 +273,65 @@ fun TrashScreen(state: OrbitAppState) {
         cn.wait.orbit.cmp.ui.sheets.showConfirm(
             overlay,
             "彻底删除",
-            "「${task.title}」将被永久删除，无法恢复。",
-            "删除",
+            "确定要彻底删除「${task.title}」吗？任务及其子任务、评论、提醒将一并被清除，删除后 5 秒内可撤销。",
+            "彻底删除",
             true,
+            holdSeconds = 3,
         ) {
             state.undoable("已彻底删除") { state.repo.purgeTask(task.id) }
+        }
+    }
+
+    /** 清空回收站：两段式确认，每段 3 秒冷静期（对齐 Flutter/桌面 PURGE_HOLD_SECONDS）。 */
+    fun purgeAll() {
+        val count = tasks.size
+        cn.wait.orbit.cmp.ui.sheets.showConfirm(
+            overlay,
+            "清空回收站",
+            "确定要清空回收站中的 $count 个任务吗？任务及其子任务、评论、提醒将一并被清除。确认后还需再确认一次才会真正执行。",
+            "继续",
+            true,
+            holdSeconds = 3,
+        ) {
+            cn.wait.orbit.cmp.ui.sheets.showConfirm(
+                overlay,
+                "再次确认：清空回收站",
+                "即将永久删除 $count 个任务及其子任务、评论、提醒。执行后仅剩 5 秒撤销窗口（轻提示上点撤销可整批恢复）。",
+                "清空回收站",
+                true,
+                holdSeconds = 3,
+            ) {
+                val before = state.repo.data
+                val purged = state.repo.emptyTrash()
+                state.showToast("已清空回收站 $purged 项", "撤销") { state.repo.restore(before) }
+            }
+        }
+    }
+
+    /** 行长按菜单：恢复 / 彻底删除（与行内按钮、侧滑共用同一销毁确认层）。 */
+    fun showTrashMenu(task: cn.wait.orbit.cmp.data.model.Task) {
+        overlay.show {
+            cn.wait.orbit.cmp.ui.components.OrbitSheet(title = task.title, onDismiss = overlay::dismiss) {
+                cn.wait.orbit.cmp.ui.components.OrbitActionRow(
+                    icon = OrbitIconName.folderOpen,
+                    title = "恢复",
+                    onClick = {
+                        overlay.dismiss()
+                        state.undoable("已恢复任务") { state.repo.restoreTask(task.id) }
+                    },
+                    trailing = null,
+                )
+                cn.wait.orbit.cmp.ui.components.OrbitActionRow(
+                    icon = OrbitIconName.trash2,
+                    title = "彻底删除",
+                    danger = true,
+                    onClick = {
+                        overlay.dismiss()
+                        purge(task)
+                    },
+                    trailing = null,
+                )
+            }
         }
     }
 
@@ -287,19 +342,7 @@ fun TrashScreen(state: OrbitAppState) {
             subtitle = "${tasks.size} 项 · " + if (retention <= 0) "永久保留" else "保留 $retention 天",
             actions = {
             if (tasks.isNotEmpty()) {
-            cn.wait.orbit.cmp.ui.components.OrbitTextButton("清空", onClick = {
-            cn.wait.orbit.cmp.ui.sheets.showConfirm(
-            overlay,
-            "清空回收站",
-            "将彻底删除 ${tasks.size} 项任务，无法恢复。",
-            "清空",
-            true,
-            ) {
-            val before = state.repo.data
-            val count = state.repo.emptyTrash()
-            state.showToast("已清空 $count 项", "撤销") { state.repo.restore(before) }
-            }
-            })
+            cn.wait.orbit.cmp.ui.components.OrbitTextButton("清空", onClick = { purgeAll() })
             }
             },
             )
@@ -336,7 +379,13 @@ fun TrashScreen(state: OrbitAppState) {
                         endLabel = "彻底删除",
                         modifier = Modifier.clip(RoundedCornerShape(14.dp)),
                     ) {
-                        OrbitCardBox(padding = PaddingValues(14.dp)) {
+                        OrbitCardBox(
+                            modifier = Modifier.combinedClickable(
+                                onClick = {},
+                                onLongClick = { showTrashMenu(task) },
+                            ),
+                            padding = PaddingValues(14.dp),
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(task.title, color = colors.bodyText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

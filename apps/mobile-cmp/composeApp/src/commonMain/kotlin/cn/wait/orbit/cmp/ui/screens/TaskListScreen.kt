@@ -78,6 +78,7 @@ import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showBatchActions
+import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
@@ -89,7 +90,12 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
  * 操作条提供批量完成/删除（均带快照撤销）。
  */
 @Composable
-fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
+fun TaskListScreen(
+    state: OrbitAppState,
+    spec: TaskListSpec,
+    showViewMenu: Boolean = false,
+    onSelectView: ((QuickView) -> Unit)? = null,
+) {
     val overlay = LocalOverlay.current
     var options by remember(spec) {
         mutableStateOf(
@@ -154,6 +160,25 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                     },
                     onBack = if (state.canGoBack) ({ state.back() }) else null,
                     actions = {
+                        if (showViewMenu) {
+                            OrbitIconButton(OrbitIconName.layers, "视图菜单", onClick = {
+                                overlay.show {
+                                    OrbitSheet(title = "切换视图", onDismiss = overlay::dismiss) {
+                                        QuickView.entries.forEach { view ->
+                                            OrbitActionRow(
+                                                icon = view.icon,
+                                                title = view.label,
+                                                trailing = if (view == (spec.quickView ?: QuickView.TODAY)) "✓" else null,
+                                                onClick = {
+                                                    overlay.dismiss()
+                                                    onSelectView?.invoke(view)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            })
+                        }
                         OrbitIconButton(OrbitIconName.ellipsis, "列表选项", onClick = {
                             showListMenu(
                                 state, overlay, spec, options, { options = it },
@@ -230,7 +255,10 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                 if (selectionMode) {
                                     selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                                 } else {
-                                    showTaskActions(state, overlay, id)
+                                    showTaskActions(state, overlay, id, onEnterSelection = {
+                                        selectionMode = true
+                                        selectedIds = setOf(id)
+                                    })
                                 }
                             },
                             showProjectTitle = spec.projectId == null && boardGroup != BoardGroupBy.PROJECT,
@@ -252,7 +280,10 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                 if (selectionMode) {
                                     selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
                                 } else {
-                                    showTaskActions(state, overlay, id)
+                                    showTaskActions(state, overlay, id, onEnterSelection = {
+                                        selectionMode = true
+                                        selectedIds = setOf(id)
+                                    })
                                 }
                             },
                         )
@@ -263,7 +294,8 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         onRefresh = {
                             refreshing = true
                             pullScope.launch {
-                                delay(350)
+                                state.refreshData()
+                                delay(300)
                                 refreshing = false
                             }
                         },
@@ -391,7 +423,10 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                         if (selectionMode) {
                                             selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
                                         } else {
-                                            showTaskActions(state, overlay, task.id)
+                                            showTaskActions(state, overlay, task.id, onEnterSelection = {
+                                                selectionMode = true
+                                                selectedIds = setOf(task.id)
+                                            })
                                         }
                                     },
                                     selectionMode = selectionMode,
@@ -402,11 +437,28 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                             item(key = "gap-${group.title}") { Spacer(Modifier.height(12.dp)) }
                         }
                         if (groups.isEmpty()) {
+                            val hasActiveFilter = options.keyword.isNotBlank() ||
+                                options.priorityFilter.isNotEmpty() ||
+                                options.labelFilter.isNotEmpty() ||
+                                options.statusFilter.isNotEmpty()
                             item(key = "empty") {
                                 OrbitEmptyState(
                                     icon = if (spec.quickView == QuickView.DONE) OrbitIconName.checkCircle2 else OrbitIconName.listTodo,
                                     title = if (spec.quickView == QuickView.DONE) "还没有已完成任务" else "这里还没有任务",
                                     hint = "点击右下角 + 快速添加",
+                                    actionLabel = if (hasActiveFilter) "清除筛选" else "新建任务",
+                                    onAction = {
+                                        if (hasActiveFilter) {
+                                            options = options.copy(
+                                                keyword = "",
+                                                priorityFilter = emptySet(),
+                                                labelFilter = emptySet(),
+                                                statusFilter = emptySet(),
+                                            )
+                                        } else {
+                                            showQuickAdd(state, overlay)
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -640,15 +692,17 @@ private fun showListMenu(
                     trailing = if (options.sortKey == key) "✓" else null,
                 )
             }
-            OrbitActionRow(
-                icon = OrbitIconName.arrowUpDown,
-                title = "排序方向",
-                onClick = {
-                    val effective = options.sortDirection ?: options.sortKey.baseDirection()
-                    onChange(options.copy(sortDirection = if (effective == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC))
-                },
-                trailing = (options.sortDirection ?: options.sortKey.baseDirection()).label,
-            )
+            if (options.sortKey != SortKey.MANUAL) {
+                OrbitActionRow(
+                    icon = OrbitIconName.arrowUpDown,
+                    title = "排序方向",
+                    onClick = {
+                        val effective = options.sortDirection ?: options.sortKey.baseDirection()
+                        onChange(options.copy(sortDirection = if (effective == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC))
+                    },
+                    trailing = (options.sortDirection ?: options.sortKey.baseDirection()).label,
+                )
+            }
             OrbitDivider()
             if (spec.quickView != QuickView.DONE) {
                 OrbitActionRow(
@@ -698,19 +752,33 @@ private fun showListMenu(
                 },
             )
             OrbitDivider()
-            OrbitActionRow(
-                icon = OrbitIconName.squareCheck,
-                title = "批量选择",
-                onClick = {
-                    overlay.dismiss()
-                    onSelectMode()
-                },
-                trailing = null,
-            )
+            if (viewMode != TaskViewMode.MATRIX) {
+                OrbitActionRow(
+                    icon = OrbitIconName.squareCheck,
+                    title = "批量选择",
+                    onClick = {
+                        overlay.dismiss()
+                        onSelectMode()
+                    },
+                    trailing = null,
+                )
+            }
+            if (spec.projectId != null) {
+                OrbitActionRow(
+                    icon = OrbitIconName.pencil,
+                    title = "编辑项目",
+                    onClick = {
+                        overlay.dismiss()
+                        state.navigate(Screen.ProjectEdit(spec.projectId))
+                    },
+                    trailing = null,
+                )
+            }
             OrbitActionRow(
                 icon = OrbitIconName.calendarCheck,
                 title = "规划今天",
                 onClick = {
+                    overlay.dismiss()
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
                 },
                 trailing = null,
@@ -719,6 +787,7 @@ private fun showListMenu(
                 icon = OrbitIconName.calendarCheck,
                 title = "周回顾",
                 onClick = {
+                    overlay.dismiss()
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(state, overlay) }
                 },
                 trailing = null,
@@ -743,16 +812,7 @@ private fun showListMenu(
                         if (name.isNotBlank()) {
                             state.repo.createSavedFilter(
                                 name,
-                                TaskFilterConditions(
-                                    keyword = options.keyword,
-                                    priorities = options.priorityFilter,
-                                    labelIds = options.labelFilter,
-                                    statuses = if (options.hideCompleted) {
-                                        setOf(cn.wait.orbit.cmp.data.model.TaskStatus.PENDING, cn.wait.orbit.cmp.data.model.TaskStatus.DOING)
-                                    } else {
-                                        emptySet()
-                                    },
-                                ),
+                                TaskQuery.savedConditionsFromList(spec, options),
                             )
                             state.showToast("已保存筛选器「$name」")
                         }
@@ -764,7 +824,14 @@ private fun showListMenu(
                 icon = OrbitIconName.filter,
                 title = "清除筛选",
                 onClick = {
-                    onChange(options.copy(priorityFilter = emptySet(), labelFilter = emptySet()))
+                    onChange(
+                        options.copy(
+                            priorityFilter = emptySet(),
+                            labelFilter = emptySet(),
+                            statusFilter = emptySet(),
+                            keyword = "",
+                        ),
+                    )
                     overlay.dismiss()
                 },
                 trailing = null,

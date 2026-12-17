@@ -93,6 +93,28 @@ fun formatReminderAt(epochMillis: Long): String {
     return "${dt.month.number}月${dt.day}日 $h:$m"
 }
 
+/** 时间戳 → 本地「MM-dd HH:mm」（通知历史行，对齐 Flutter DateFormat('MM-dd HH:mm')）。 */
+fun formatMonthDayTime(epochMillis: Long): String {
+    val dt = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+    val mo = dt.month.number.toString().padStart(2, '0')
+    val d = dt.day.toString().padStart(2, '0')
+    val h = dt.hour.toString().padStart(2, '0')
+    val m = dt.minute.toString().padStart(2, '0')
+    return "$mo-$d $h:$m"
+}
+
+/** 时间戳 → 本地「yyyy-MM-dd HH:mm」（节假日上次成功更新时间等，对齐 Flutter formatDateTime）。 */
+fun formatFullDateTime(epochMillis: Long): String {
+    val dt = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+    val mo = dt.month.number.toString().padStart(2, '0')
+    val d = dt.day.toString().padStart(2, '0')
+    val h = dt.hour.toString().padStart(2, '0')
+    val m = dt.minute.toString().padStart(2, '0')
+    return "${dt.year}-$mo-$d $h:$m"
+}
+
 /** 提醒时间戳 → 本地「HH:mm」（列表行提醒徽标用）。 */
 fun formatReminderClock(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)

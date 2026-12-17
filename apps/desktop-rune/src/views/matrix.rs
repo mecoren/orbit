@@ -248,8 +248,16 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
                 )
                 .child(info),
         )
-        .child(
-            el().key(format!("matrix-fav-{id}"))
+        .child({
+            let fav_key = format!("matrix-fav-{id}");
+            let fav_fg = if task.favorite { p.fav } else { p.faint };
+            let fav_glyph = match s.icon_pose(&fav_key) {
+                Some(pose) => icon(&icons::STAR, 13.0)
+                    .color(fav_fg)
+                    .transform_matrix(pose.matrix()),
+                None => icon(&icons::STAR, 13.0).color(fav_fg).group_scale(1.12),
+            };
+            el().key(fav_key.clone())
                 .role("button")
                 .label(if task.favorite {
                     "取消收藏"
@@ -266,9 +274,11 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
                 .center()
                 .hover(p.hover)
                 .press(p.press)
+                .hover_group()
+                .on_hover_change(widgets::icon_hover_play(fav_key))
                 .on_press(move |s: &mut State| s.toggle_favorite(id))
-                .child(icon(&icons::STAR, 13.0).color(if task.favorite { p.fav } else { p.faint })),
-        )
+                .child(fav_glyph)
+        })
 }
 
 fn parse_hex(raw: &str, fallback: Color) -> Color {

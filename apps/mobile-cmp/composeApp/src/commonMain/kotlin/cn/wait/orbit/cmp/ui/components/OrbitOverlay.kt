@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,8 +44,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.navigation.ToastState
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.GlassSource
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.anim.folmeSpring
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
@@ -56,18 +56,42 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
  *
  * 页面内任何弹层都通过 `LocalOverlay.current.show { ... }` 打开，避免各页
  * 重复实现 Dialog/BottomSheet；层级在底栏与 FAB 之上，点遮罩即关闭。
+ *
+ * **层栈（2026-12-17 第二十三轮）**：`show` 压入新层、`dismiss` 弹出栈顶层，
+ * 下层保持组合与输入状态（快速添加面板上弹日期/优先级/项目/标签选择器时
+ * 面板与草稿不再被单槽替换销毁；选完选择器自关后回到面板）。弹层内再打开
+ * 的弹层（确认框/选择器/二级面板）因此天然形成模态叠层。
  */
 class OrbitOverlayState {
-    var content: (@Composable () -> Unit)? by mutableStateOf(null)
-        private set
+    private data class Layer(val id: Long, val content: @Composable () -> Unit)
+
+    private var layers by mutableStateOf(listOf<Layer>())
+    private var nextId = 0L
+
+    /** 当前栈顶层内容（无弹层为 null）。 */
+    val content: (@Composable () -> Unit)?
+        get() = layers.lastOrNull()?.content
+
+    /** 当前弹层栈深度（0 = 无弹层）。 */
+    val depth: Int
+        get() = layers.size
 
     fun show(content: @Composable () -> Unit) {
-        this.content = content
+        layers = layers + Layer(nextId++, content)
     }
 
+    /** 弹出栈顶层；空栈时无操作。 */
     fun dismiss() {
-        content = null
+        if (layers.isNotEmpty()) layers = layers.dropLast(1)
     }
+
+    /** 清空全部弹层（页面切换 / 宿主销毁时使用）。 */
+    fun clear() {
+        if (layers.isNotEmpty()) layers = emptyList()
+    }
+
+    internal fun layerEntries(): List<Pair<Long, @Composable () -> Unit>> =
+        layers.map { it.id to it.content }
 }
 
 val LocalOverlay = staticCompositionLocalOf { OrbitOverlayState() }
@@ -75,8 +99,10 @@ val LocalOverlay = staticCompositionLocalOf { OrbitOverlayState() }
 @Composable
 fun OrbitOverlayHost(state: OrbitOverlayState) {
     // 遮罩/形变/拖拽/返回键全部由承载方的 Miuix OverlayBottomSheet 负责；
-    // 宿主只做单槽挂载，替换内容即替换当前弹层。
-    state.content?.invoke()
+    // 宿主按层栈顺序挂载，每层用稳定 id 作 key 保持下层组合状态。
+    state.layerEntries().forEach { (id, content) ->
+        key(id) { content() }
+    }
 }
 
 /** 顶部轻提示（3.5s 自动收起，动作按钮恒在卡片最右）。 */
@@ -147,17 +173,17 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
 /**
  * 悬浮主钮（56dp 圆钮；长按套用模板）。
  *
- * 传入 [glassSource] 时走 SaltUI 原生玻璃（Flutter 端 OS4 玻璃 FAB 的对位），
+ * 传入 [glassSource] 时走 Miuix `miuix-blur` 原生玻璃（Flutter 端 OS4 玻璃 FAB 的对位），
  * 图标转主题强调色并加一圈描边保证白底可辨识；无采样源时回落实心强调色，
  * 测试壳与独立页面不依赖壳层接线。
  */
-@OptIn(ExperimentalFoundationApi::class, UnstableSaltUiApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OrbitFab(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    glassSource: GlassSource? = null,
+    glassSource: LayerBackdrop? = null,
 ) {
     val colors = OrbitTheme.colors
     if (glassSource != null) {

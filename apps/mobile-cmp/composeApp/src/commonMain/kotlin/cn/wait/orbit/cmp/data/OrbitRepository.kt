@@ -65,6 +65,20 @@ object AttachmentLimits {
         currentCount < MAX_PER_TASK && currentBytes + incomingBytes <= MAX_BYTES_PER_TASK
 }
 
+/** 本机存储维护结果（设置页就地展示；字段均来自真实扫描/落盘）。 */
+data class StorageMaintenanceResult(
+    val bytesBefore: Int,
+    val bytesAfter: Int,
+    val notificationRowsPruned: Int,
+    val syncHistoryRowsPruned: Int,
+    val conflictRowsPruned: Int,
+    val persisted: Boolean,
+    val error: String? = null,
+) {
+    val reclaimedBytes: Int get() = (bytesBefore - bytesAfter).coerceAtLeast(0)
+    val prunedRows: Int get() = notificationRowsPruned + syncHistoryRowsPruned + conflictRowsPruned
+}
+
 class RepositoryLockedException : Exception("仓库已加密，需要主密码")
 class WrongPasswordException : Exception("主密码错误")
 class SyncLockedException : Exception("同步密码未解锁")
@@ -546,7 +560,15 @@ class OrbitRepository(
         val subtasks = draft.subtaskTitles.filter { it.isNotBlank() }.mapIndexed { index, text ->
             Subtask(next++, text, position = index)
         }
-        val reminder = draft.reminderAt?.let { Reminder(next++, it, title = draft.title) }
+        val reminder = draft.reminderAt?.let {
+            Reminder(
+                id = next++,
+                remindAt = it,
+                intervalMs = draft.reminderIntervalMs,
+                isConstant = draft.reminderConstant,
+                title = draft.title,
+            )
+        }
         val task = Task(
             id = taskId,
             uuid = "task-$taskId-$now",
@@ -571,6 +593,7 @@ class OrbitRepository(
             repeatMonthMode = draft.repeatMonthMode,
             repeatNthWeek = draft.repeatNthWeek,
             myDayDate = if (draft.myDay) today else null,
+            favorite = draft.favorite,
             labelIds = draft.labelIds,
             subtasks = subtasks,
             reminders = reminder?.let { listOf(it) } ?: emptyList(),
@@ -694,6 +717,8 @@ class OrbitRepository(
                 doneAt = null,
                 percentDone = 0,
                 dueDate = nextDue,
+                // 开始日期按 due 差值同步平移（对齐 core NextInstancePlan.delta_ms）。
+                startDate = task.startDate?.let { it + dayShift },
                 repeatEndParam = if (task.repeatEndType == RepeatEnd.AFTER_COUNT) {
                     (task.repeatEndParam - 1).coerceAtLeast(0)
                 } else {
@@ -864,6 +889,76 @@ class OrbitRepository(
         )
         mutate { it.copy(tasks = listOf(copy) + it.tasks, nextId = next) }
         return id2
+    }
+
+    /** 完整表单编辑保存：沿用现有子任务/提醒 id 稳定复用，写一条编辑活动。 */
+    fun updateTaskFromForm(taskId: Long, draft: TaskDraft) {
+        val existing = task(taskId) ?: return
+        val today = todayLocal().epochDay()
+        val now = Clock.System.now().toEpochMilliseconds()
+        var next = data.nextId
+        val lines = draft.subtaskTitles.filter { it.isNotBlank() }
+        val newSubtasks = lines.mapIndexed { index, title ->
+            val old = existing.subtasks.getOrNull(index)
+            if (old != null && old.title == title) old.copy(position = index)
+            else Subtask(next++, title = title, position = index)
+        }
+        val reminders = when {
+            draft.reminderAt == null -> emptyList()
+            else -> {
+                val idx = existing.reminders.indexOfFirst { it.remindAt == draft.reminderAt }
+                if (idx >= 0) {
+                    existing.reminders.mapIndexed { i, r ->
+                        if (i == idx) {
+                            r.copy(
+                                isConstant = draft.reminderConstant,
+                                intervalMs = draft.reminderIntervalMs ?: r.intervalMs,
+                                notified = false,
+                            )
+                        } else {
+                            r
+                        }
+                    }
+                } else {
+                    existing.reminders + Reminder(
+                        id = next++,
+                        remindAt = draft.reminderAt,
+                        intervalMs = draft.reminderIntervalMs,
+                        isConstant = draft.reminderConstant,
+                        title = draft.title,
+                    )
+                }
+            }
+        }
+        val updated = existing.copy(
+            title = draft.title.trim(),
+            description = draft.description?.takeIf { it.isNotBlank() },
+            projectId = draft.projectId,
+            priority = draft.priority.coerceIn(0, 5),
+            status = draft.status,
+            doneAt = when {
+                draft.status == TaskStatus.DONE -> existing.doneAt ?: today
+                else -> null
+            },
+            dueDate = draft.dueDate,
+            dueTime = draft.dueTime,
+            startDate = draft.startDate,
+            durationMinutes = draft.durationMinutes,
+            percentDone = draft.percentDone.coerceIn(0, 100),
+            repeatDays = draft.repeatDays,
+            repeatWeekdays = draft.repeatWeekdays,
+            repeatMode = draft.repeatMode,
+            repeatAfter = draft.repeatAfter,
+            repeatFromDone = draft.repeatFromDone,
+            labelIds = draft.labelIds,
+            subtasks = newSubtasks,
+            reminders = reminders,
+            updatedAt = today,
+            activities = existing.activities + Activity(now, "edit", "编辑了任务", now),
+        )
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { if (it.id == taskId) updated else it }, nextId = next)
+        }
     }
 
     // ── 子任务 / 评论 / 提醒 ───────────────────────────────
@@ -1321,7 +1416,7 @@ class OrbitRepository(
                 title = template.title,
                 description = template.notes?.takeIf { it.isNotBlank() },
                 projectId = template.projectId,
-                priority = template.priority,
+                priority = template.priority ?: 0,
                 dueDate = template.dueOffsetDays?.let { today + it },
                 labelIds = template.labelIds,
                 subtaskTitles = template.subtaskTitles,
@@ -1694,6 +1789,52 @@ class OrbitRepository(
                 if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
             })
         }
+    }
+
+    // ── 本机存储维护（设置主页「数据库维护」卡） ──────────
+
+    /**
+     * 本机存储维护（CMP JSON 快照等价于 Flutter `dbMaintenance`）：
+     * - 裁剪超出上限的本地留档（通知历史 500 / 同步历史 20 / 冲突留档 500），
+     *   这些表/偏好不参与云同步，不改动任务、项目、标签、筛选器等业务数据；
+     * - 按当前格式紧凑重写一次整库快照（原子落盘，加密库仍走信封），
+     *   清除旧数据可能遗留的未知字段/空白并量化前后明文字节数。
+     *
+     * 不经过 `mutate`：不递增本地业务写序号、不触发提醒重排，也不发同步回环。
+     */
+    fun maintainStorage(): StorageMaintenanceResult {
+        val before = data
+        val bytesBefore = json.encodeToString(OrbitData.serializer(), before).encodeToByteArray().size
+        val notifications = before.notificationLog.take(NOTIFICATION_LOG_LIMIT)
+        val history = before.settings.syncHistory.take(20)
+        val conflicts = before.syncConflicts.take(CONFLICT_LIMIT)
+        val next = if (
+            notifications.size == before.notificationLog.size &&
+            history.size == before.settings.syncHistory.size &&
+            conflicts.size == before.syncConflicts.size
+        ) {
+            before
+        } else {
+            before.copy(
+                notificationLog = notifications,
+                syncConflicts = conflicts,
+                settings = before.settings.copy(syncHistory = history),
+            )
+        }
+        val bytesAfter = json.encodeToString(OrbitData.serializer(), next).encodeToByteArray().size
+        if (next !== before) data = next
+        // 即使无需裁剪也重写一次：规范化格式、回收历史未知字段/空白占用的空间。
+        persist()
+        val error = lastPersistError
+        return StorageMaintenanceResult(
+            bytesBefore = bytesBefore,
+            bytesAfter = bytesAfter,
+            notificationRowsPruned = before.notificationLog.size - notifications.size,
+            syncHistoryRowsPruned = before.settings.syncHistory.size - history.size,
+            conflictRowsPruned = before.syncConflicts.size - conflicts.size,
+            persisted = error == null,
+            error = error,
+        )
     }
 
     // ── 导入 / 导出 / 备份 ────────────────────────────────
@@ -2214,6 +2355,192 @@ class OrbitRepository(
         persist()
     }
 
+    // ── 调试测试数据（对齐 Flutter test_data_page / core dev_seed_api）────
+
+    /**
+     * 生成示例数据（仅调试构建入口使用）：先清掉上一批 dev-seed 行再写入，
+     * 标题带「【示例】」前缀、uuid 以 `dev-seed-` 开头，与手工数据互不影响。
+     */
+    fun devSeedDemoData(taskCount: Int): DevSeedResult {
+        val started = Clock.System.now().toEpochMilliseconds()
+        val count = taskCount.coerceIn(1, 20_000)
+        val today = todayLocal().epochDay()
+        val cleared = devSeedClearInternal()
+        var nextId = if (data.nextId <= 0L) 1L else data.nextId
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val projectColors = listOf("#3B82F6", "#8B5CF6", "#F97316")
+        val labelColors = listOf("#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6", "#EC4899", "#14B8A6", "#6366F1")
+        val projects = (0 until 3).map { i ->
+            val id = nextId++
+            Project(
+                id = id,
+                uuid = "$DEV_SEED_PREFIX" + "project-$i",
+                title = "【示例】项目 ${i + 1}",
+                hexColor = projectColors[i],
+                sortOrder = i,
+                updatedAt = today,
+            )
+        }
+        val labels = (0 until 8).map { i ->
+            val id = nextId++
+            Label(
+                id = id,
+                title = "【示例】标签 ${i + 1}",
+                hexColor = labelColors[i],
+                uuid = "$DEV_SEED_PREFIX" + "label-$i",
+                updatedAt = today,
+            )
+        }
+        val tasks = ArrayList<Task>(count)
+        val relations = ArrayList<TaskRelation>()
+        val taskIds = ArrayList<Long>(count)
+        var subtaskCount = 0
+        var reminderCount = 0
+        var commentCount = 0
+        var labelLinkCount = 0
+        for (i in 0 until count) {
+            val id = nextId++
+            val cycle = i % 10
+            val due: Int? = when (cycle) {
+                0, 1 -> null
+                2 -> today - 3 - (i % 25)
+                3 -> today
+                4 -> today + 1 + (i % 30)
+                5 -> today - 1
+                6 -> today + 7
+                else -> today + (i % 30)
+            }
+            val done = cycle == 8 || (cycle == 9 && i % 3 == 0)
+            val status = when {
+                done -> TaskStatus.DONE
+                i % 7 == 0 -> TaskStatus.DOING
+                else -> TaskStatus.PENDING
+            }
+            val project = if (i % 5 == 0) null else projects[i % projects.size]
+            val taskLabelIds = if (i % 4 == 0) {
+                emptyList()
+            } else {
+                (0..(i % 3)).map { labels[(i + it) % labels.size].id }.distinct()
+            }
+            labelLinkCount += taskLabelIds.size
+            val subtasks = if (i % 4 == 1) {
+                (0 until 2 + (i % 2)).map { s ->
+                    Subtask(id = nextId++, title = "【示例】子任务 ${i + 1}-${s + 1}", done = s == 0 && i % 8 == 1, position = s)
+                }
+            } else {
+                emptyList()
+            }
+            subtaskCount += subtasks.size
+            val reminders = if (i % 5 == 2) {
+                listOf(Reminder(id = nextId++, remindAt = nowMs + (i % 24 + 1) * 3_600_000L, title = "【示例】提醒"))
+            } else {
+                emptyList()
+            }
+            reminderCount += reminders.size
+            val comments = if (i % 7 == 3) {
+                listOf(Comment(id = nextId++, content = "【示例】评论 $i", createdAt = nowMs))
+            } else {
+                emptyList()
+            }
+            commentCount += comments.size
+            tasks += Task(
+                id = id,
+                uuid = "$DEV_SEED_PREFIX" + "task-$i",
+                title = "【示例】任务 ${i + 1}",
+                description = if (i % 3 == 0) "示例任务描述 #$i" else null,
+                projectId = project?.id,
+                priority = i % 6,
+                status = status,
+                doneAt = if (done) today else null,
+                dueDate = due,
+                dueTime = if (cycle == 3) 9 * 60 else null,
+                favorite = i % 11 == 0,
+                myDayDate = if (i % 9 == 0) today else null,
+                durationMinutes = if (i % 6 == 0) 30 else null,
+                labelIds = taskLabelIds,
+                subtasks = subtasks,
+                comments = comments,
+                reminders = reminders,
+                createdAt = today,
+                updatedAt = today,
+            )
+            taskIds += id
+        }
+        for (k in 0 until count / 20) {
+            val a = taskIds[(k * 2) % count]
+            val b = taskIds[(k * 2 + 1) % count]
+            if (a != b) {
+                relations += TaskRelation(
+                    id = nextId++,
+                    uuid = "$DEV_SEED_PREFIX" + "relation-$k",
+                    taskId = a,
+                    otherTaskId = b,
+                    createdAt = today,
+                    updatedAt = today,
+                )
+            }
+        }
+        mutate { d ->
+            d.copy(
+                projects = d.projects + projects,
+                labels = d.labels + labels,
+                tasks = d.tasks + tasks,
+                relations = d.relations + relations,
+                nextId = nextId,
+            )
+        }
+        val created = DevSeedCounts(
+            projects = projects.size,
+            labels = labels.size,
+            tasks = tasks.size,
+            subtasks = subtaskCount,
+            reminders = reminderCount,
+            comments = commentCount,
+            taskLabels = labelLinkCount,
+            taskRelations = relations.size,
+        )
+        return DevSeedResult(
+            created = created,
+            cleared = cleared,
+            elapsedMs = Clock.System.now().toEpochMilliseconds() - started,
+        )
+    }
+
+    /** 清除全部 dev-seed 示例数据（物理删除；手工数据不受影响）。 */
+    fun devSeedClear(): DevSeedClearResult {
+        val started = Clock.System.now().toEpochMilliseconds()
+        val removed = devSeedClearInternal()
+        return DevSeedClearResult(removed = removed, elapsedMs = Clock.System.now().toEpochMilliseconds() - started)
+    }
+
+    private fun devSeedClearInternal(): DevSeedCounts {
+        val d = data
+        val removedTasks = d.tasks.filter { it.uuid.startsWith(DEV_SEED_PREFIX) }
+        val counts = DevSeedCounts(
+            projects = d.projects.count { it.uuid.startsWith(DEV_SEED_PREFIX) },
+            labels = d.labels.count { it.uuid.startsWith(DEV_SEED_PREFIX) },
+            tasks = removedTasks.size,
+            subtasks = removedTasks.sumOf { it.subtasks.size },
+            reminders = removedTasks.sumOf { it.reminders.size },
+            comments = removedTasks.sumOf { it.comments.size },
+            taskLabels = removedTasks.sumOf { it.labelIds.size },
+            taskRelations = d.relations.count { it.uuid.startsWith(DEV_SEED_PREFIX) },
+        )
+        if (counts.total > 0 || d.templates.any { it.uuid.startsWith(DEV_SEED_PREFIX) } || d.savedFilters.any { it.uuid.startsWith(DEV_SEED_PREFIX) }) {
+            mutate { data ->
+                data.copy(
+                    tasks = data.tasks.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    projects = data.projects.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    labels = data.labels.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    relations = data.relations.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    templates = data.templates.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                    savedFilters = data.savedFilters.filterNot { it.uuid.startsWith(DEV_SEED_PREFIX) },
+                )
+            }
+        }
+        return counts
+    }
+
     companion object {
         /** 进程内最近创建的仓库（Android onStop / 桌面关窗 flush 用）。 */
         var active: OrbitRepository? = null
@@ -2236,3 +2563,31 @@ class OrbitRepository(
         fun isEncrypted(raw: String?): Boolean = EncryptedPayload.isEncrypted(raw)
     }
 }
+
+private const val DEV_SEED_PREFIX = "dev-seed-"
+
+/** 示例数据行数（对齐 Flutter DevSeedCounts）。 */
+data class DevSeedCounts(
+    val projects: Int = 0,
+    val labels: Int = 0,
+    val tasks: Int = 0,
+    val subtasks: Int = 0,
+    val reminders: Int = 0,
+    val comments: Int = 0,
+    val taskLabels: Int = 0,
+    val taskRelations: Int = 0,
+) {
+    val total: Int
+        get() = projects + labels + tasks + subtasks + reminders + comments + taskLabels + taskRelations
+}
+
+data class DevSeedResult(
+    val created: DevSeedCounts,
+    val cleared: DevSeedCounts,
+    val elapsedMs: Long,
+)
+
+data class DevSeedClearResult(
+    val removed: DevSeedCounts,
+    val elapsedMs: Long,
+)

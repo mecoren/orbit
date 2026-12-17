@@ -234,7 +234,8 @@ data class TaskTemplate(
     val id: Long,
     val name: String,
     val title: String,
-    val priority: Int = 0,
+    /** 预填优先级；null = 不预填（对齐 Flutter payload 缺键语义）。 */
+    val priority: Int? = null,
     val projectId: Long? = null,
     val labelIds: List<Long> = emptyList(),
     val dueOffsetDays: Int? = null,
@@ -388,6 +389,8 @@ data class AppSettings(
     val syncHistory: List<SyncHistoryEntry> = emptyList(),
     val backup: BackupPrefs = BackupPrefs(),
     val holidayAutoEnabled: Boolean = true,
+    /** 上次成功联网更新节假日缓存的时间戳（毫秒；0 = 从未成功）。 */
+    val holidayLastUpdateMs: Long = 0L,
     /** 快速添加工具栏档位（字符串名，未知档解析时补进「更多」）。 */
     val quickActionsEnabled: List<String> = listOf("DUE", "REMINDER", "PRIORITY", "LABEL", "PROJECT"),
     val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),
@@ -397,6 +400,10 @@ data class AppSettings(
     val taskViewMode: String = "LIST",
     /** 看板分组档（BoardGroupBy.name；对齐 Flutter todo_kanban_group_by）。 */
     val kanbanGroupBy: String = "STATUS",
+    /** 今天页签视图菜单选中档（QuickView.name；对齐 Flutter loadQuickView/saveQuickView 本机偏好）。 */
+    val todayQuickView: String = "TODAY",
+    /** 日历选中日「时间线（紧凑）」样式开关（对齐 Flutter todo_calendar_day_compact 本机偏好）。 */
+    val calendarDayCompact: Boolean = false,
     /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
 )
@@ -473,10 +480,14 @@ data class TaskFilterConditions(
     val keyword: String = "",
     val statuses: Set<TaskStatus> = emptySet(),
     val priorities: Set<Int> = emptySet(),
+    /** 优先级下限（0 = 不限；1..5 = Pn 及以上，对齐 Flutter `priority_min`）。 */
+    val priorityMin: Int = 0,
     val projectIds: Set<Long> = emptySet(),
     val labelIds: Set<Long> = emptySet(),
     val favoriteOnly: Boolean = false,
     val myDayOnly: Boolean = false,
+    /** 仅已逾期（未完成且截止日 < 今天，对齐 Flutter `due_overdue`）。 */
+    val dueOverdue: Boolean = false,
     val dueWithinDays: Int? = null,
     /** 绝对日期区间（本地零点毫秒；due_from 含 / due_until 不含，对齐 Flutter）。 */
     val dueFromMs: Long? = null,
@@ -486,6 +497,8 @@ data class TaskFilterConditions(
     val includeNoDate: Boolean = true,
     val hasReminder: Boolean = false,
     val hasAttachment: Boolean = false,
+    /** 未完成子任务三态：null 不限 / true 仅有 / false 仅无（对齐 Flutter `has_open_subtask`）。 */
+    val hasOpenSubtask: Boolean? = null,
 )
 
 /** 列表筛选规范：快捷视图 / 项目 / 未分组三目标互斥（对齐 Flutter parseQuery）。 */
@@ -539,9 +552,13 @@ data class TaskDraft(
     /** 第 N 个星期：1..5，6=最后一个。 */
     val repeatNthWeek: Int = 0,
     val myDay: Boolean = false,
+    val favorite: Boolean = false,
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),
     val reminderAt: Long? = null,
+    /** 持续提醒开关与间隔（毫秒；仅 reminderAt 非空时生效）。 */
+    val reminderConstant: Boolean = false,
+    val reminderIntervalMs: Long? = null,
 )
 
 fun statusLabel(status: TaskStatus): String = when (status) {

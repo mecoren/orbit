@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.data.AttachmentLimits
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -56,6 +57,43 @@ class QueryAndLimitsTest {
         for (view in views) {
             assertEquals(TaskQuery.countFor(view, tasks, today), all[view], "view=$view")
         }
+    }
+
+    @Test
+    fun quickViewCountsMatchListSemanticsIncludingOverdueAndDone() {
+        // TaskQuery.filter 内部按本地今天计算，本用例用真实今天避免日期写死假红。
+        val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
+        val tasks = listOf(
+            task(1, due = today - 3), // 逾期未完成
+            task(2, due = today), // 今天
+            task(3, due = today + 2),
+            task(4, due = today + 9),
+            task(5, done = true, due = today),
+            task(6),
+        )
+        // 全部任务只计未完成（不含已完成 #5）。
+        assertEquals(5, TaskQuery.countFor(QuickView.ALL, tasks, today))
+        // 计划内 = 全部有截止的未完成（含逾期 #1）。
+        assertEquals(4, TaskQuery.countFor(QuickView.UPCOMING, tasks, today))
+        // 近 7 天 = due <= today+6（含逾期 #1，不含 +9 #4）；列表与实际匹配一致。
+        val week = TaskQuery.filter(
+            tasks,
+            cn.wait.orbit.cmp.data.model.TaskListSpec(title = "近7天", quickView = QuickView.NEXT_7_DAYS),
+            cn.wait.orbit.cmp.data.model.TaskListOptions(),
+            emptySet(),
+        ).map { it.id }.toSet()
+        assertEquals(setOf(1L, 2L, 3L), week)
+        assertEquals(3, TaskQuery.countFor(QuickView.NEXT_7_DAYS, tasks, today))
+        assertEquals(week.size, TaskQuery.countAll(listOf(QuickView.NEXT_7_DAYS), tasks, today)[QuickView.NEXT_7_DAYS])
+        // 计划内计数 = 列表结果数，含逾期。
+        val planned = TaskQuery.filter(
+            tasks,
+            cn.wait.orbit.cmp.data.model.TaskListSpec(title = "计划内", quickView = QuickView.UPCOMING),
+            cn.wait.orbit.cmp.data.model.TaskListOptions(),
+            emptySet(),
+        ).map { it.id }.toSet()
+        assertEquals(setOf(1L, 2L, 3L, 4L), planned)
+        assertEquals(planned.size, TaskQuery.countFor(QuickView.UPCOMING, tasks, today))
     }
 
     @Test

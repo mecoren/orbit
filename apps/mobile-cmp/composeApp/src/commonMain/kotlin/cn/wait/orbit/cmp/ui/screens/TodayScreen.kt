@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,16 +60,32 @@ import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 
 import androidx.compose.runtime.CompositionLocalProvider
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.glassSource
-import com.moriafly.salt.ui.material.rememberGlassSource
 import cn.wait.orbit.cmp.ui.components.LocalOrbitGlassSource
+import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
 
 /** 今天视图：逾期 + 今天两段，页头进度线按今日完成比例。 */
-@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun TodayScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
+    // 视图菜单选中档写本机偏好（对齐 Flutter loadQuickView/saveQuickView）：
+    // 非「今天」档直接在页签根内渲染对应快捷视图，并提供视图菜单切回。
+    val savedView = runCatching {
+        QuickView.valueOf(state.repo.settings.todayQuickView)
+    }.getOrDefault(QuickView.TODAY)
+    if (savedView != QuickView.TODAY) {
+        TaskListScreen(
+            state = state,
+            spec = cn.wait.orbit.cmp.data.model.TaskListSpec(
+                title = savedView.label,
+                quickView = savedView,
+            ),
+            showViewMenu = true,
+            onSelectView = { view ->
+                state.repo.updateSettings { it.copy(todayQuickView = view.name) }
+            },
+        )
+        return
+    }
     val today = todayLocal()
     val todayDay = today.epochDay()
     val tasks = state.repo.activeTasks
@@ -77,42 +94,34 @@ fun TodayScreen(state: OrbitAppState) {
             .sortedWith(compareByDescending<cn.wait.orbit.cmp.data.model.Task> { it.priority }.thenBy { it.dueDate })
     }
     val todayTasks = remember(tasks, todayDay) {
-        tasks.filter { !it.done && (it.dueDate == todayDay || it.myDayDate == todayDay) }
+        tasks.filter { !it.done && it.dueDate == todayDay }
             .sortedWith(compareByDescending<cn.wait.orbit.cmp.data.model.Task> { it.priority }.thenBy { it.dueTime ?: Int.MAX_VALUE })
     }
     val doneToday = remember(tasks, todayDay) { tasks.filter { it.done && it.doneAt == todayDay } }
     val total = overdue.size + todayTasks.size + doneToday.size
     val progress = if (total == 0) 0f else (doneToday.size.toFloat() / total)
-    // 页头视图菜单（Flutter 今天页标题本身是可点的视图菜单触发器，⋮ 同源）：
-    // 标题 + 下箭头、未完成计数、日期副标三段信息都对齐 Flutter 今天页头。
+    // 页头视图菜单（Flutter 今天页标题即视图菜单触发器）：规划今天 + 九档快捷视图
+    // （当前档打勾；选中写本机偏好并就地切换，退出重进仍停在这一档）。
     val openViewOptions: () -> Unit = {
         overlay.show {
-            OrbitSheet(title = "今天", onDismiss = overlay::dismiss) {
+            OrbitSheet(title = "视图", onDismiss = overlay::dismiss) {
                 OrbitActionRow(OrbitIconName.calendarCheck, "规划今天", onClick = {
+                    overlay.dismiss()
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
                 }, trailing = null)
-                OrbitActionRow(OrbitIconName.sun, "我的一天", onClick = {
-                    overlay.dismiss()
-                    state.selectModule(cn.wait.orbit.cmp.data.model.NavModule.TODAY)
-                    state.openTaskList(
-                        cn.wait.orbit.cmp.data.model.TaskListSpec(
-                            title = "我的一天",
-                            quickView = QuickView.MY_DAY,
-                        ),
+                QuickView.entries.forEach { view ->
+                    OrbitActionRow(
+                        icon = view.icon,
+                        title = view.label,
+                        trailing = if (view == QuickView.TODAY) "✓" else null,
+                        onClick = {
+                            overlay.dismiss()
+                            state.repo.updateSettings { settings ->
+                                settings.copy(todayQuickView = view.name)
+                            }
+                        },
                     )
-                }, trailing = null)
-                OrbitActionRow(OrbitIconName.calendar, "计划内", onClick = {
-                    overlay.dismiss()
-                    state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "计划内", quickView = QuickView.UPCOMING))
-                }, trailing = null)
-                OrbitActionRow(OrbitIconName.checkCircle2, "已完成", onClick = {
-                    overlay.dismiss()
-                    state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "已完成", quickView = QuickView.DONE))
-                }, trailing = null)
-                OrbitActionRow(OrbitIconName.layers2, "全部任务", onClick = {
-                    overlay.dismiss()
-                    state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "全部任务", quickView = QuickView.ALL))
-                }, trailing = null)
+                }
             }
         }
     }
@@ -120,11 +129,11 @@ fun TodayScreen(state: OrbitAppState) {
     val stripVisible = doneToday.isNotEmpty() ||
         state.repo.settings.capacityBudgetMinutes != null ||
         cn.wait.orbit.cmp.data.todayLoadMinutes(state.repo.activeTasks, todayDay) > 0
-    val headerGlass = rememberGlassSource()
+    val headerGlass = rememberOrbitGlassSource()
     Box(modifier = Modifier.fillMaxSize()) {
-        // 采样源只包滚动内容：页头必须是源之外的后置兄弟节点（Haze 口径），
+        // 采样源只包滚动内容：页头必须是源之外的后置兄弟节点（Miuix blur 口径），
         // 否则自采样会把页头内容抹掉。
-        Box(modifier = Modifier.fillMaxSize().glassSource(headerGlass)) {
+        Box(modifier = Modifier.fillMaxSize().layerBackdrop(headerGlass)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -221,6 +230,8 @@ fun TodayScreen(state: OrbitAppState) {
                         icon = OrbitIconName.calendarCheck,
                         title = "今天没有待办",
                         hint = "点击右下角 + 添加一项",
+                        actionLabel = "新建任务",
+                        onAction = { cn.wait.orbit.cmp.ui.sheets.showQuickAdd(state, overlay) },
                     )
                 }
             }

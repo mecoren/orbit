@@ -4,21 +4,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.moriafly.salt.ui.SaltColors
-import com.moriafly.salt.ui.SaltConfigs
-import com.moriafly.salt.ui.SaltDimens
-import com.moriafly.salt.ui.SaltDynamicColors
-import com.moriafly.salt.ui.SaltShapes
-import com.moriafly.salt.ui.SaltTextStyles
-import com.moriafly.salt.ui.SaltTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
@@ -127,70 +116,6 @@ object OrbitTheme {
     val colors: OrbitColors
         @Composable @ReadOnlyComposable
         get() = LocalOrbitColors.current
-}
-
-/**
- * SaltUI 主题桥：把 Orbit token 映射成 SaltUI 色板。
- *
- * 只包 SaltUI 组件子树（开关/弹层等）。SaltTheme 会覆盖 LocalContentColor 与
- * LocalTextStyle，若在根层包会改动 Miuix 组件的默认字色字号，因此不进 OrbitTheme。
- */
-@Composable
-fun OrbitSaltTheme(content: @Composable () -> Unit) {
-    val colors = LocalOrbitColors.current
-    val dark = LocalOrbitDark.current
-    // SaltTheme 的入参全部按引用比较：缓存实例，避免每次重组重建色板/字阶
-    // 触发 SaltUI 子树全量重组（开关在设置页可同时出现多个）。
-    val saltColors = remember(colors) {
-        SaltColors(
-            highlight = colors.accent,
-            text = colors.titleText,
-            subText = colors.secondaryText,
-            background = colors.background,
-            subBackground = colors.surface,
-            popup = colors.surfaceElevated,
-            stroke = colors.divider,
-            onHighlight = colors.onAccent,
-            success = colors.success,
-            warning = colors.warning,
-            error = colors.destructive,
-        )
-    }
-    val configs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
-    val dynamicColors = remember(saltColors) { SaltDynamicColors(light = saltColors, dark = saltColors) }
-    val textStyles = remember {
-        SaltTextStyles(
-            main = TextStyle(fontSize = 14.sp),
-            sub = TextStyle(fontSize = 12.sp),
-            paragraph = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
-            largeTitle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-        )
-    }
-    val dimens = remember {
-        SaltDimens(
-            item = OrbitDimens.listItemHeight,
-            itemIcon = OrbitDimens.iconSizeMd,
-            corner = OrbitShapes.radiusMedium.dp,
-            dialogCorner = OrbitShapes.radiusXl.dp,
-            padding = OrbitDimens.space16,
-            subPadding = OrbitDimens.space8,
-        )
-    }
-    val shapes = remember {
-        SaltShapes(
-            small = OrbitShapes.small,
-            medium = OrbitShapes.medium,
-            large = OrbitShapes.xl,
-        )
-    }
-    SaltTheme(
-        configs = configs,
-        dynamicColors = dynamicColors,
-        textStyles = textStyles,
-        dimens = dimens,
-        shapes = shapes,
-        content = content,
-    )
 }
 
 /** Flutter AppDimens 全量平移。 */

@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,14 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsActions
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsDesc
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsDivider
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsSwitchRow
+import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
 import cn.wait.orbit.cmp.ui.components.OrbitSwitch
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
@@ -49,6 +57,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.sheets.CsvImportPreviewSheet
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showPasswordSheet
+import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -99,228 +108,242 @@ fun SyncSettingsScreen(state: OrbitAppState) {
 
     OrbitGlassHeaderPage(
         header = {
-        OrbitPageHeader(
-            title = "云同步",
-            subtitle = if (config.isS3) "S3 / OSS · AES-256-GCM 端到端加密" else "WebDAV · AES-256-GCM 端到端加密",
-            onBack = { state.back() },
-        )
+            OrbitPageHeader(
+                title = "云同步配置",
+                onBack = { state.back() },
+            )
         },
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(top = 56.dp + 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "fields") {
-                OrbitCardBox {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OrbitChip("WebDAV", !config.isS3, onClick = { save(config.copy(protocol = "webdav")) })
-                        OrbitChip("S3 / OSS", config.isS3, onClick = { save(config.copy(protocol = "s3")) })
+                Column {
+                    OrbitSettingsTitle("云同步连接")
+                    OrbitSettingsCard {
+                        OrbitSettingsDesc("数据以 AES-256-GCM 端到端加密后上传，服务商无法读取内容。")
+                        OrbitDropdownPreferenceRow(
+                            title = "引擎",
+                            value = if (config.isS3) "S3 / OSS" else "WebDAV",
+                            onClick = {
+                                showSelectSheet(
+                                    overlay,
+                                    "引擎",
+                                    listOf("WebDAV", "S3 / OSS"),
+                                    if (config.isS3) 1 else 0,
+                                ) { index ->
+                                    save(config.copy(protocol = if (index == 1) "s3" else "webdav"))
+                                }
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
+                            OrbitTextField(
+                                config.serverUrl,
+                                { save(config.copy(serverUrl = it)) },
+                                if (config.isS3) "Endpoint（如 https://s3.us-east-1.amazonaws.com）" else "https://dav.example.com/dav/",
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            if (config.isS3) {
+                                OrbitTextField(config.bucket, { save(config.copy(bucket = it)) }, "存储桶 / Bucket")
+                                Spacer(Modifier.height(8.dp))
+                                OrbitTextField(config.region, { save(config.copy(region = it)) }, "Region（如 us-east-1 / oss-cn-hangzhou）")
+                                Spacer(Modifier.height(8.dp))
+                                OrbitTextField(config.accessKey, { save(config.copy(accessKey = it)) }, "Access Key")
+                                Spacer(Modifier.height(8.dp))
+                                OrbitTextField(config.secretKey, { save(config.copy(secretKey = it)) }, "Secret Key", password = true)
+                                Spacer(Modifier.height(8.dp))
+                                OrbitTextField(config.sessionToken, { save(config.copy(sessionToken = it)) }, "会话令牌（STS，可选）", password = true)
+                            } else {
+                                OrbitTextField(config.username, { save(config.copy(username = it)) }, "用户名")
+                                Spacer(Modifier.height(8.dp))
+                                OrbitTextField(config.password, { save(config.copy(password = it)) }, "WebDAV 密码", password = true)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OrbitTextField(config.remotePath, { save(config.copy(remotePath = it)) }, "远端路径 / 对象键")
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    OrbitTextField(
-                        config.serverUrl,
-                        { save(config.copy(serverUrl = it)) },
-                        if (config.isS3) "Endpoint（如 https://s3.us-east-1.amazonaws.com）" else "https://dav.example.com/dav/",
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    if (config.isS3) {
-                        OrbitTextField(config.bucket, { save(config.copy(bucket = it)) }, "存储桶 / Bucket")
-                        Spacer(Modifier.height(8.dp))
-                        OrbitTextField(config.region, { save(config.copy(region = it)) }, "Region（如 us-east-1 / oss-cn-hangzhou）")
-                        Spacer(Modifier.height(8.dp))
-                        OrbitTextField(config.accessKey, { save(config.copy(accessKey = it)) }, "Access Key")
-                        Spacer(Modifier.height(8.dp))
-                        OrbitTextField(config.secretKey, { save(config.copy(secretKey = it)) }, "Secret Key", password = true)
-                        Spacer(Modifier.height(8.dp))
-                        OrbitTextField(config.sessionToken, { save(config.copy(sessionToken = it)) }, "会话令牌（STS，可选）", password = true)
-                    } else {
-                        OrbitTextField(config.username, { save(config.copy(username = it)) }, "用户名")
-                        Spacer(Modifier.height(8.dp))
-                        OrbitTextField(config.password, { save(config.copy(password = it)) }, "WebDAV 密码", password = true)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OrbitTextField(config.remotePath, { save(config.copy(remotePath = it)) }, "远端路径 / 对象键")
                 }
             }
             item(key = "options") {
-                OrbitCardBox {
-                    Text("同步调度", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("定时同步", color = colors.bodyText, fontSize = 13.sp)
-                            Text("应用在前台时按间隔自动同步", color = colors.secondaryText, fontSize = 10.sp)
-                        }
-                        OrbitSwitch(checked = config.autoSyncEnabled, onCheckedChange = { value ->
-                            save(config.copy(autoSyncEnabled = value))
-                        })
-                    }
-                    if (config.autoSyncEnabled) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(10 to "10 分钟", 30 to "30 分钟", 60 to "1 小时", 120 to "2 小时", 360 to "6 小时")
-                                .forEach { (minutes, label) ->
-                                    OrbitChip(label, config.intervalMinutes == minutes, onClick = {
-                                        save(config.copy(intervalMinutes = minutes))
-                                    })
-                                }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("修改后立即同步", color = colors.bodyText, fontSize = 13.sp)
-                            Text(
-                                if (!config.autoSyncEnabled) "需开启上方「定时同步」总开关" else "编辑后约 5 秒自动推送（需已解锁同步密码）",
-                                color = colors.secondaryText,
-                                fontSize = 10.sp,
-                            )
-                        }
-                        OrbitSwitch(checked = config.syncOnChange, onCheckedChange = { value ->
-                            save(config.copy(syncOnChange = value))
-                        })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("跳过 TLS 验证", color = colors.bodyText, fontSize = 13.sp)
-                            Text(
-                                if (config.skipTlsVerify) "自签名证书场景专用，存在中间人风险" else "校验服务器证书（推荐）",
-                                color = if (config.skipTlsVerify) colors.destructive else colors.secondaryText,
-                                fontSize = 10.sp,
-                            )
-                        }
-                        OrbitSwitch(checked = config.skipTlsVerify, onCheckedChange = { value ->
-                            save(config.copy(skipTlsVerify = value))
-                        })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OrbitTextField(
-                        config.timeoutSeconds.toString(),
-                        { draft ->
-                            draft.toIntOrNull()?.let { seconds ->
-                                save(config.copy(timeoutSeconds = seconds.coerceIn(5, 600)))
-                            }
-                        },
-                        "请求超时（秒，5–600）",
-                    )
-                    if (config.serverUrl.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        OrbitTonalButton(
-                            "断开云同步",
-                            onClick = {
-                                showConfirm(
-                                    overlay,
-                                    "断开云同步？",
-                                    "将清除本机保存的连接配置与凭据；本地数据与云端文件均不会删除，之后可随时重新配置。",
-                                    "断开",
-                                    true,
-                                ) {
-                                    state.repo.updateSettings { it.copy(syncConfig = SyncConfig()) }
-                                    config = SyncConfig()
-                                    result = null
-                                    state.showToast("已断开云同步（本地数据与云端文件均未删除）")
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
+                Column {
+                    OrbitSettingsTitle("同步调度")
+                    OrbitSettingsCard {
+                        OrbitSettingsSwitchRow(
+                            title = "定时同步",
+                            summary = "应用在前台时按间隔自动同步",
+                            checked = config.autoSyncEnabled,
+                            onCheckedChange = { value -> save(config.copy(autoSyncEnabled = value)) },
                         )
+                        OrbitSettingsDivider()
+                        val intervalOptions = listOf(10, 30, 60, 120, 360)
+                        val intervalLabels = listOf("10 分钟", "30 分钟", "1 小时", "2 小时", "6 小时")
+                        OrbitDropdownPreferenceRow(
+                            title = "同步间隔",
+                            value = intervalLabels.getOrElse(intervalOptions.indexOf(config.intervalMinutes)) { "${config.intervalMinutes} 分钟" },
+                            enabled = config.autoSyncEnabled,
+                            onClick = {
+                                showSelectSheet(
+                                    overlay,
+                                    "同步间隔",
+                                    intervalLabels,
+                                    intervalOptions.indexOf(config.intervalMinutes).coerceAtLeast(0),
+                                ) { index -> save(config.copy(intervalMinutes = intervalOptions[index])) }
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "修改后立即同步",
+                            summary = if (!config.autoSyncEnabled) {
+                                "需开启上方「定时同步」总开关"
+                            } else {
+                                "编辑后约 5 秒自动推送（需已解锁同步密码）"
+                            },
+                            checked = config.syncOnChange,
+                            onCheckedChange = { value -> save(config.copy(syncOnChange = value)) },
+                        )
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "跳过 TLS 验证",
+                            summary = if (config.skipTlsVerify) "自签名证书场景专用，存在中间人风险" else "校验服务器证书（推荐）",
+                            checked = config.skipTlsVerify,
+                            onCheckedChange = { value -> save(config.copy(skipTlsVerify = value)) },
+                        )
+                        OrbitSettingsDivider()
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            OrbitTextField(
+                                config.timeoutSeconds.toString(),
+                                { draft ->
+                                    draft.toIntOrNull()?.let { seconds ->
+                                        save(config.copy(timeoutSeconds = seconds.coerceIn(5, 600)))
+                                    }
+                                },
+                                "请求超时（秒，5–600）",
+                            )
+                        }
+                        if (config.serverUrl.isNotBlank()) {
+                            OrbitSettingsDivider()
+                            OrbitSettingsActions {
+                                OrbitTonalButton(
+                                    "断开云同步",
+                                    onClick = {
+                                        showConfirm(
+                                            overlay,
+                                            "断开云同步？",
+                                            "将清除本机保存的连接配置与凭据；本地数据与云端文件均不会删除，之后可随时重新配置。",
+                                            "断开",
+                                            true,
+                                        ) {
+                                            state.repo.updateSettings { it.copy(syncConfig = SyncConfig()) }
+                                            config = SyncConfig()
+                                            result = null
+                                            state.showToast("已断开云同步（本地数据与云端文件均未删除）")
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }
             item(key = "crypto") {
-                OrbitCardBox {
-                    val configured = state.repo.syncCryptoConfigured
-                    val unlocked = state.repo.syncCryptoUnlocked
-                    Text("同步密码（端到端加密）", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        when {
-                            !configured -> "尚未设置。设置后所有云端数据以该密码端到端加密；其他设备输入相同密码即可解锁同步。"
-                            unlocked -> "已解锁 · 云端同步与加密备份均使用该密码加密（仅进程内缓存）"
-                            else -> "已设置（本机未解锁）。同步与加密备份前需先解锁。"
-                        },
-                        color = if (unlocked) colors.success else colors.secondaryText,
-                        fontSize = 11.sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    if (!configured) {
-                        OrbitPrimaryButton(
-                            "设置同步密码",
-                            onClick = {
-                                showPasswordSheet(
-                                    overlay,
-                                    "设置同步密码",
-                                    "设置后所有上传数据以该密码端到端加密，其他设备输入相同密码即可解锁同步。",
-                                    listOf("同步密码", "确认密码"),
-                                    "设置并解锁",
-                                ) { values ->
-                                    when {
-                                        values[0].length < 6 -> state.showToast("同步密码至少 6 位")
-                                        values[0] != values[1] -> state.showToast("两次输入的密码不一致")
-                                        state.repo.setSyncPassword(values[0]) -> state.showToast("同步密码已设置，端到端加密已就绪")
-                                    }
-                                }
+                Column {
+                    OrbitSettingsTitle("同步密码（端到端加密）")
+                    OrbitSettingsCard {
+                        val configured = state.repo.syncCryptoConfigured
+                        val unlocked = state.repo.syncCryptoUnlocked
+                        OrbitSettingsDesc(
+                            when {
+                                !configured -> "尚未设置。设置后所有云端数据以该密码端到端加密；其他设备输入相同密码即可解锁同步。"
+                                unlocked -> "已解锁 · 云端同步与加密备份均使用该密码加密（仅进程内缓存）"
+                                else -> "已设置（本机未解锁）。同步与加密备份前需先解锁。"
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            faint = !unlocked,
                         )
-                    } else if (!unlocked) {
-                        OrbitPrimaryButton(
-                            "解锁同步密码",
-                            onClick = {
-                                showPasswordSheet(
-                                    overlay,
+                        if (!configured) {
+                            OrbitSettingsActions {
+                                OrbitPrimaryButton(
+                                    "设置密码",
+                                    onClick = {
+                                        showPasswordSheet(
+                                            overlay,
+                                            "设置同步密码",
+                                            "设置后所有上传数据以该密码端到端加密，其他设备输入相同密码即可解锁同步。",
+                                            listOf("同步密码", "确认密码"),
+                                            "设置并解锁",
+                                        ) { values ->
+                                            when {
+                                                values[0].length < 6 -> state.showToast("同步密码至少 6 位")
+                                                values[0] != values[1] -> state.showToast("两次输入的密码不一致")
+                                                state.repo.setSyncPassword(values[0]) -> state.showToast("同步密码已设置，端到端加密已就绪")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        } else if (!unlocked) {
+                            OrbitSettingsActions {
+                                OrbitPrimaryButton(
                                     "解锁同步密码",
-                                    "输入本机同步密码以参与云端同步与加密备份。",
-                                    listOf("同步密码"),
-                                    "解锁",
-                                ) { values ->
-                                    if (state.repo.unlockSyncPassword(values[0])) {
-                                        state.showToast("已解锁")
-                                    } else {
-                                        state.showToast("同步密码错误")
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OrbitTonalButton(
-                            "锁定",
-                            onClick = {
-                                state.repo.lockSyncPassword()
-                                state.showToast("已锁定")
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = unlocked,
-                        )
-                        OrbitTonalButton(
-                            "修改密码",
-                            onClick = {
-                                showPasswordSheet(
-                                    overlay,
-                                    "修改同步密码",
-                                    "改密等于更换密钥：下轮同步会把云端数据整量重传，期间请勿在其他设备同步。",
-                                    listOf("当前同步密码", "新同步密码", "确认新密码"),
-                                    "确认修改",
-                                ) { values ->
-                                    when {
-                                        values[1].length < 6 -> state.showToast("同步密码至少 6 位")
-                                        values[1] != values[2] -> state.showToast("两次输入的新密码不一致")
-                                        !state.repo.changeSyncPassword(values[0], values[1]) ->
-                                            state.showToast("当前同步密码错误")
-                                        else -> state.showToast("同步密码已修改，请立即同步一次")
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = unlocked,
-                        )
+                                    onClick = {
+                                        showPasswordSheet(
+                                            overlay,
+                                            "解锁同步密码",
+                                            "输入本机同步密码以参与云端同步与加密备份。",
+                                            listOf("同步密码"),
+                                            "解锁",
+                                        ) { values ->
+                                            if (state.repo.unlockSyncPassword(values[0])) {
+                                                state.showToast("已解锁")
+                                            } else {
+                                                state.showToast("同步密码错误")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        OrbitSettingsDivider()
+                        OrbitSettingsActions {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OrbitTonalButton(
+                                    "锁定",
+                                    onClick = {
+                                        state.repo.lockSyncPassword()
+                                        state.showToast("已锁定")
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = unlocked,
+                                )
+                                OrbitTonalButton(
+                                    "修改密码",
+                                    onClick = {
+                                        showPasswordSheet(
+                                            overlay,
+                                            "修改同步密码",
+                                            "改密等于更换密钥：下轮同步会把云端数据整量重传，期间请勿在其他设备同步。",
+                                            listOf("当前同步密码", "新同步密码", "确认新密码"),
+                                            "确认修改",
+                                        ) { values ->
+                                            when {
+                                                values[1].length < 6 -> state.showToast("同步密码至少 6 位")
+                                                values[1] != values[2] -> state.showToast("两次输入的新密码不一致")
+                                                !state.repo.changeSyncPassword(values[0], values[1]) ->
+                                                    state.showToast("当前同步密码错误")
+                                                else -> state.showToast("同步密码已修改，云端数据已用新密钥重传")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = unlocked,
+                                )
+                            }
+                        }
                     }
                 }
             }

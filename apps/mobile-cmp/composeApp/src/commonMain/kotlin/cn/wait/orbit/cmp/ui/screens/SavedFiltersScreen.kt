@@ -101,6 +101,8 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                         OrbitIconName.filter,
                         "还没有筛选器",
                         "把常用条件保存下来，一键回到同一批任务",
+                        actionLabel = "新建筛选器",
+                        onAction = { showFilterEditor(state, overlay, null) },
                     )
                 }
             }
@@ -134,6 +136,7 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                 overlay.show {
                                     OrbitSheet(title = filter.name, onDismiss = overlay::dismiss) {
                                         OrbitActionRow(OrbitIconName.pencil, "编辑", onClick = {
+                                            overlay.dismiss()
                                             showFilterEditor(state, overlay, filter)
                                         }, trailing = null)
                                         OrbitActionRow(OrbitIconName.layers2, "应用", onClick = {
@@ -163,10 +166,13 @@ fun conditionSummary(c: TaskFilterConditions): String {
     if (c.keyword.isNotBlank()) parts += "关键词「${c.keyword}」"
     if (c.statuses.isNotEmpty()) parts += c.statuses.joinToString("/") { statusLabel(it) }
     if (c.priorities.isNotEmpty()) parts += c.priorities.sortedDescending().joinToString("/") { "P$it" }
+    if (c.priorityMin > 0) parts += if (c.priorityMin >= 5) "仅 P5" else "P${c.priorityMin} 及以上"
     if (c.projectIds.isNotEmpty()) parts += "${c.projectIds.size} 个项目"
     if (c.labelIds.isNotEmpty()) parts += "${c.labelIds.size} 个标签"
     if (c.favoriteOnly) parts += "收藏"
     if (c.myDayOnly) parts += "我的一天"
+    if (c.dueOverdue) parts += "仅已逾期"
+    c.hasOpenSubtask?.let { parts += if (it) "有未完成子任务" else "无未完成子任务" }
     if (c.hasReminder) parts += "有提醒"
     if (c.hasAttachment) parts += "有附件"
     c.dueFromMs?.let { parts += "截止晚于 ${filterDateText(it)}" }
@@ -231,21 +237,19 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("优先级", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("优先级下限", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (0..5).forEach { level ->
-                    OrbitChip(
-                        if (level == 0) "无" else "P$level",
-                        level in conditions.priorities,
-                        onClick = {
-                            conditions = conditions.copy(
-                                priorities = if (level in conditions.priorities) conditions.priorities - level
-                                else conditions.priorities + level,
-                            )
-                        },
-                        dotColor = hexColor(Priority.color(level)),
-                    )
-                }
+                listOf(0 to "不限", 1 to "P1 及以上", 2 to "P2 及以上", 3 to "P3 及以上", 4 to "P4 及以上", 5 to "仅 P5")
+                    .forEach { (min, label) ->
+                        OrbitChip(
+                            label,
+                            conditions.priorityMin == min && conditions.priorities.isEmpty(),
+                            onClick = {
+                                conditions = conditions.copy(priorityMin = min, priorities = emptySet())
+                            },
+                            dotColor = if (min > 0) hexColor(Priority.color(min)) else null,
+                        )
+                    }
             }
             Spacer(Modifier.height(10.dp))
             Text("项目", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -360,6 +364,9 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OrbitChip("仅已逾期", conditions.dueOverdue, onClick = {
+                    conditions = conditions.copy(dueOverdue = !conditions.dueOverdue)
+                })
                 OrbitChip("仅收藏", conditions.favoriteOnly, onClick = {
                     conditions = conditions.copy(favoriteOnly = !conditions.favoriteOnly)
                 })
@@ -372,6 +379,15 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
                 OrbitChip("有附件", conditions.hasAttachment, onClick = {
                     conditions = conditions.copy(hasAttachment = !conditions.hasAttachment)
                 })
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("未完成子任务", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(null to "不限", true to "仅有", false to "仅无").forEach { (value, label) ->
+                    OrbitChip(label, conditions.hasOpenSubtask == value, onClick = {
+                        conditions = conditions.copy(hasOpenSubtask = value)
+                    })
+                }
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

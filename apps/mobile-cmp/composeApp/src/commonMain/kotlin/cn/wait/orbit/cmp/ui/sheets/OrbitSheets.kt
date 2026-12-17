@@ -58,12 +58,14 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.TimePresetRow
+import cn.wait.orbit.cmp.ui.components.colorToHex
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import kotlin.time.Clock
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
+import top.yukonga.miuix.kmp.basic.ColorPicker
 import top.yukonga.miuix.kmp.basic.Text
 
 // ── 通用弹层 ─────────────────────────────────────────────
@@ -74,6 +76,7 @@ fun showConfirm(
     message: String,
     confirmLabel: String = "确认",
     destructive: Boolean = false,
+    holdSeconds: Int = 0,
     onConfirm: () -> Unit,
 ) {
     overlay.show {
@@ -82,6 +85,7 @@ fun showConfirm(
             message = message,
             confirmLabel = confirmLabel,
             destructive = destructive,
+            holdSeconds = holdSeconds,
             onConfirm = onConfirm,
             onDismiss = overlay::dismiss,
         )
@@ -118,8 +122,8 @@ fun showTextInputSheet(
                 OrbitPrimaryButton(
                     "保存",
                     onClick = {
-                        onSave(text)
                         overlay.dismiss()
+                        onSave(text)
                     },
                     modifier = Modifier.weight(1f),
                     enabled = text.isNotBlank(),
@@ -139,11 +143,65 @@ fun showSelectSheet(
     overlay.show {
         OrbitSheet(title = title, onDismiss = overlay::dismiss) {
             OrbitOptionList(options.mapIndexed { index, s -> s to (index == selectedIndex) }) { index ->
-                onSelect(index)
                 overlay.dismiss()
+                onSelect(index)
             }
         }
     }
+}
+
+/**
+ * 自定义取色弹层（对齐 Flutter `showOrbitColorPickerSheet`）：
+ * HEX 文本输入（`#RRGGBB`，兼容 3 位缩写）与 Miuix HSV 取色双向同步，确认才回传。
+ */
+fun showColorPickerSheet(
+    overlay: OrbitOverlayState,
+    initialHex: String,
+    onConfirm: (String) -> Unit,
+) {
+    overlay.show {
+        var color by remember { mutableStateOf(hexColor(initialHex)) }
+        var text by remember { mutableStateOf(colorToHex(hexColor(initialHex))) }
+        OrbitSheet(title = "自定义颜色", onDismiss = overlay::dismiss) {
+            OrbitTextField(
+                value = text,
+                onValueChange = { raw ->
+                    text = raw
+                    parseHexColor(raw)?.let { color = it }
+                },
+                placeholder = "HEX 色值（#RRGGBB）",
+                singleLine = true,
+            )
+            Spacer(Modifier.height(12.dp))
+            ColorPicker(
+                color = color,
+                onColorChanged = {
+                    color = it
+                    text = colorToHex(it)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton(
+                    "确定",
+                    onClick = {
+                        overlay.dismiss()
+                        onConfirm(colorToHex(color))
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun parseHexColor(raw: String): Color? {
+    var s = raw.trim().removePrefix("#")
+    if (s.length == 3) s = s.map { "$it$it" }.joinToString("")
+    if (s.length != 6 || s.any { it.digitToIntOrNull(16) == null }) return null
+    return hexColor(s)
 }
 
 /**
@@ -184,8 +242,8 @@ fun showPasswordSheet(
                 OrbitPrimaryButton(
                     confirmLabel,
                     onClick = {
-                        onConfirm(values.map { it.value })
                         overlay.dismiss()
+                        onConfirm(values.map { it.value })
                     },
                     modifier = Modifier.weight(1f),
                     enabled = values.all { it.value.isNotBlank() },
@@ -266,8 +324,8 @@ fun showDatePicker(
                 OrbitPrimaryButton(
                     "确定",
                     onClick = {
-                        onPick(selected, if (selected == null) null else time)
                         overlay.dismiss()
+                        onPick(selected, if (selected == null) null else time)
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -284,7 +342,7 @@ fun showPriorityPicker(overlay: OrbitOverlayState, current: Int, onPick: (Int) -
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onPick(level); overlay.dismiss() }
+                        .clickable { overlay.dismiss(); onPick(level) }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -314,7 +372,7 @@ fun showProjectPicker(state: OrbitAppState, overlay: OrbitOverlayState, current:
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { onPick(null); overlay.dismiss() }
+                    .clickable { overlay.dismiss(); onPick(null) }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -328,7 +386,7 @@ fun showProjectPicker(state: OrbitAppState, overlay: OrbitOverlayState, current:
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onPick(project.id); overlay.dismiss() }
+                        .clickable { overlay.dismiss(); onPick(project.id) }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -345,9 +403,10 @@ fun showProjectPicker(state: OrbitAppState, overlay: OrbitOverlayState, current:
 fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Long) {
     overlay.show {
         val task = state.repo.task(taskId) ?: return@show
+        var newLabel by remember { mutableStateOf("") }
         OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
             if (state.repo.labels.isEmpty()) {
-                Text("还没有标签，可在「设置 → 标签管理」新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
+                Text("还没有标签，可在下方直接新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
             }
             state.repo.labels.forEach { label ->
                 val checked = label.id in task.labelIds
@@ -365,26 +424,49 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                     if (checked) OrbitIcon(OrbitIconName.check, OrbitTheme.colors.accent, size = 18.dp)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            OrbitTextField(newLabel, { newLabel = it }, "新建标签…")
+            Spacer(Modifier.height(6.dp))
+            OrbitTonalButton(
+                "新建并选中",
+                enabled = newLabel.isNotBlank(),
+                onClick = {
+                    val id = state.repo.createLabel(newLabel.trim(), "#3B82F6")
+                    state.repo.toggleLabel(taskId, id)
+                    newLabel = ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(12.dp))
             OrbitPrimaryButton("完成", onClick = overlay::dismiss, modifier = Modifier.fillMaxWidth())
         }
     }
 }
 
-fun showReminderPicker(overlay: OrbitOverlayState, onPick: (Long) -> Unit) {
+fun showReminderPicker(
+    overlay: OrbitOverlayState,
+    dueDate: Int? = null,
+    dueTime: Int? = null,
+    startDate: Int? = null,
+    startTime: Int? = null,
+    durationMinutes: Int? = null,
+    onPick: (Long) -> Unit,
+) {
     overlay.show {
         val now = Clock.System.now().toEpochMilliseconds()
         OrbitSheet(title = "添加提醒", onDismiss = overlay::dismiss) {
-            listOf(
-                "1 小时后" to now + 60 * 60 * 1000L,
-                "3 小时后" to now + 3 * 60 * 60 * 1000L,
-                "明天此时" to now + 24 * 60 * 60 * 1000L,
-                "1 周后" to now + 7 * 24 * 60 * 60 * 1000L,
-            ).forEach { (label, at) ->
+            cn.wait.orbit.cmp.data.ReminderPresets.presets(
+                dueDate = dueDate,
+                dueTime = dueTime,
+                startDate = startDate,
+                startTime = startTime,
+                durationMinutes = durationMinutes,
+                nowMs = now,
+            ).forEach { preset ->
                 OrbitActionRow(
                     icon = OrbitIconName.bell,
-                    title = label,
-                    onClick = { onPick(at); overlay.dismiss() },
+                    title = preset.label,
+                    onClick = { overlay.dismiss(); onPick(preset.remindAt) },
                     trailing = null,
                 )
             }
@@ -394,7 +476,12 @@ fun showReminderPicker(overlay: OrbitOverlayState, onPick: (Long) -> Unit) {
 
 // ── 任务操作 ─────────────────────────────────────────────
 
-fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Long) {
+fun showTaskActions(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    taskId: Long,
+    onEnterSelection: (() -> Unit)? = null,
+) {
     overlay.show {
         val task = state.repo.task(taskId) ?: return@show
         OrbitSheet(title = task.title, onDismiss = overlay::dismiss) {
@@ -435,15 +522,78 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
             OrbitActionRow(
                 icon = OrbitIconName.flag,
                 title = "优先级",
-                onClick = { showPriorityPicker(overlay, task.priority) { p -> state.repo.setPriority(taskId, p) } },
+                onClick = {
+                    overlay.dismiss()
+                    showPriorityPicker(overlay, task.priority) { p -> state.repo.setPriority(taskId, p) }
+                },
                 trailing = Priority.label(task.priority),
+            )
+            if (onEnterSelection != null) {
+                OrbitActionRow(
+                    icon = OrbitIconName.layers2,
+                    title = "多选",
+                    onClick = {
+                        overlay.dismiss()
+                        onEnterSelection()
+                    },
+                    trailing = null,
+                )
+            }
+            OrbitActionRow(
+                icon = OrbitIconName.pencil,
+                title = "编辑",
+                onClick = {
+                    overlay.dismiss()
+                    showEditTaskForm(state, overlay, taskId)
+                },
+                trailing = null,
             )
             OrbitActionRow(
                 icon = OrbitIconName.calendar,
                 title = "截止日期",
                 onClick = {
-                    showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
-                        state.repo.setDue(taskId, day, time)
+                    overlay.dismiss()
+                    val now = Clock.System.now().toEpochMilliseconds()
+                    overlay.show {
+                        OrbitSheet(title = "设置截止时间", onDismiss = overlay::dismiss) {
+                            cn.wait.orbit.cmp.data.QuickDateOptions.options(now).forEach { option ->
+                                OrbitActionRow(
+                                    icon = OrbitIconName.calendar,
+                                    title = option.label,
+                                    subtitle = option.hint,
+                                    onClick = {
+                                        overlay.dismiss()
+                                        val (day, minutes) =
+                                            cn.wait.orbit.cmp.core.time.millisToDayAndMinutes(option.ms)
+                                        state.repo.setDue(taskId, day, minutes)
+                                    },
+                                    trailing = null,
+                                )
+                            }
+                            OrbitActionRow(
+                                icon = OrbitIconName.calendarDays,
+                                title = "选择日期和时间",
+                                onClick = {
+                                    overlay.dismiss()
+                                    showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
+                                        state.repo.setDue(taskId, day, time)
+                                    }
+                                },
+                                trailing = null,
+                            )
+                            if (task.dueDate != null) {
+                                OrbitActionRow(
+                                    icon = OrbitIconName.x,
+                                    title = "清除截止",
+                                    danger = true,
+                                    onClick = {
+                                        overlay.dismiss()
+                                        state.repo.setDue(taskId, null, null)
+                                    },
+                                    trailing = null,
+                                )
+                            }
+                        }
                     }
                 },
                 trailing = dueDateText(task.dueDate, task.dueTime) ?: "未设置",
@@ -452,6 +602,7 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 icon = OrbitIconName.folder,
                 title = "项目",
                 onClick = {
+                    overlay.dismiss()
                     showProjectPicker(state, overlay, task.projectId) { pid ->
                         state.repo.setProject(taskId, pid)
                     }
@@ -461,14 +612,38 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
             OrbitActionRow(
                 icon = OrbitIconName.tag,
                 title = "标签",
-                onClick = { showLabelPicker(state, overlay, taskId) },
+                onClick = { overlay.dismiss(); showLabelPicker(state, overlay, taskId) },
                 trailing = "${task.labelIds.size}",
             )
             OrbitActionRow(
                 icon = OrbitIconName.bell,
                 title = "提醒",
-                onClick = { showReminderPicker(overlay) { at -> state.repo.addReminder(taskId, at) } },
+                onClick = {
+                    overlay.dismiss()
+                    showReminderPicker(
+                        overlay,
+                        task.dueDate,
+                        task.dueTime,
+                        task.startDate,
+                        task.startTime,
+                        task.durationMinutes,
+                    ) { at -> state.repo.addReminder(taskId, at) }
+                },
                 trailing = "${task.reminders.size}",
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.messageCircle,
+                title = "添加评论",
+                onClick = {
+                    overlay.dismiss()
+                    showTextInputSheet(overlay, "添加评论", "", "写点什么…", multiline = true) { value ->
+                        if (value.isNotBlank()) {
+                            state.repo.addComment(taskId, value)
+                            state.showToast("已添加评论")
+                        }
+                    }
+                },
+                trailing = null,
             )
             OrbitDivider()
             OrbitActionRow(
@@ -476,7 +651,8 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 title = "复制任务",
                 onClick = {
                     overlay.dismiss()
-                    state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
+                    val copyId = state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
+                    if (copyId != null) state.openTask(copyId)
                 },
                 trailing = null,
             )
@@ -485,7 +661,13 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 title = "删除",
                 danger = true,
                 onClick = {
-                    showConfirm(overlay, "删除任务", "任务将移入回收站，可在 30 天内恢复。", "删除", true) {
+                    val days = state.repo.settings.trashRetentionDays
+                    val message = if (days <= 0) {
+                        "任务将移入回收站，回收站永久保留，可随时恢复。"
+                    } else {
+                        "任务将移入回收站，可在 $days 天内恢复。"
+                    }
+                    showConfirm(overlay, "删除任务", message, "删除", true) {
                         overlay.dismiss()
                         state.deleteTaskWithUndo(taskId)
                     }
@@ -509,6 +691,7 @@ fun showBatchActions(
         val today = todayLocal().epochDay()
         OrbitSheet(title = "批量操作 · ${ids.size} 项", onDismiss = overlay::dismiss) {
             OrbitActionRow(OrbitIconName.flag, "设置优先级", onClick = {
+                overlay.dismiss()
                 showPriorityPicker(overlay, 0) { p ->
                     state.undoable("已更新 ${ids.size} 项优先级") {
                         state.repo.batchUpdate(ids) { it.copy(priority = p) }
@@ -517,6 +700,7 @@ fun showBatchActions(
                 }
             }, trailing = null)
             OrbitActionRow(OrbitIconName.calendar, "改期", onClick = {
+                overlay.dismiss()
                 showDatePicker(overlay, today, null) { day, time ->
                     state.undoable("已改期 ${ids.size} 项") {
                         state.repo.batchUpdate(ids) { it.copy(dueDate = day, dueTime = time) }
@@ -525,6 +709,7 @@ fun showBatchActions(
                 }
             }, trailing = null)
             OrbitActionRow(OrbitIconName.folder, "移动到项目", onClick = {
+                overlay.dismiss()
                 showProjectPicker(state, overlay, null) { pid ->
                     state.undoable("已移动 ${ids.size} 项") {
                         state.repo.batchUpdate(ids) { it.copy(projectId = pid) }
@@ -533,6 +718,7 @@ fun showBatchActions(
                 }
             }, trailing = null)
             OrbitActionRow(OrbitIconName.tag, "添加标签", onClick = {
+                overlay.dismiss()
                 showLabelMultiPicker(state, overlay, emptySet()) { picked ->
                     if (picked.isNotEmpty()) {
                         state.undoable("已为 ${ids.size} 项添加标签") {
@@ -543,6 +729,7 @@ fun showBatchActions(
                 }
             }, trailing = null)
             OrbitActionRow(OrbitIconName.checkCircle2, "设置状态", onClick = {
+                overlay.dismiss()
                 val statuses = TaskStatus.entries.toList()
                 showSelectSheet(overlay, "状态", statuses.map { statusLabel(it) }, 0) { index ->
                     state.undoable("已更新 ${ids.size} 项状态") {
@@ -591,8 +778,8 @@ fun showLabelMultiPicker(
             }
             Spacer(Modifier.height(12.dp))
             OrbitPrimaryButton("应用", onClick = {
-                onDone(selected.toSet())
                 overlay.dismiss()
+                onDone(selected.toSet())
             }, modifier = Modifier.fillMaxWidth())
         }
     }
@@ -640,8 +827,8 @@ fun showRepeatPicker(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
                 OrbitPrimaryButton("确定", onClick = {
-                    onPick(days, weekdays, fromDone)
                     overlay.dismiss()
+                    onPick(days, weekdays, fromDone)
                 }, modifier = Modifier.weight(1f))
             }
         }
@@ -685,8 +872,8 @@ fun showConstantIntervalSheet(
                     subtitle = "每隔 $minutes 分钟提醒一次",
                     trailing = if (isConstant && ms == normalized) "当前" else null,
                     onClick = {
-                        onSave(true, ms)
                         overlay.dismiss()
+                        onSave(true, ms)
                     },
                 )
             }
@@ -697,8 +884,8 @@ fun showConstantIntervalSheet(
                     subtitle = "保留间隔设置，重新开启可还原",
                     danger = true,
                     onClick = {
-                        onSave(false, normalized)
                         overlay.dismiss()
+                        onSave(false, normalized)
                     },
                 )
             }

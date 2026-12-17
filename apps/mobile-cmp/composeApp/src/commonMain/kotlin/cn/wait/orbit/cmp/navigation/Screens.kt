@@ -30,6 +30,8 @@ sealed interface Screen {
     data object Licenses : Screen
     data class LicenseDetail(val spdx: String) : Screen
     data object NotificationHistory : Screen
+    data object HolidayCache : Screen
+    data object TestData : Screen
     data object SavedFilters : Screen
     data object Triage : Screen
     data object SyncSettings : Screen
@@ -76,4 +78,10 @@ data class QuickAddDefaults(
     val dueDate: Int? = null,
     val projectId: Long? = null,
     val myDay: Boolean = false,
+    /** 视图默认时刻（今天/计划内/近 7 天 18:00）；无显式时刻的截止落到该时刻。 */
+    val dueTime: Int? = null,
+    /** 收藏视图静默附加收藏标记。 */
+    val favorite: Boolean = false,
+    /** 在按截止分桶的视图内，无显式时刻的截止统一归一到 dueTime。 */
+    val applyViewDueHour: Boolean = false,
 )

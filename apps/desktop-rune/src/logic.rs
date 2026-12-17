@@ -2303,6 +2303,21 @@ pub fn format_local_datetime(ms: i64) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
+/// 节假日记账状态文案（与 Tauri `holiday-meta.ts` 同口径）：
+/// `last_update_ms <= 0` 表示从未成功更新（不把 0 渲染成 1970-01-01）；
+/// 连续失败次数 > 0 时附失败提示，旧缓存仍可用。
+pub fn holiday_status_text(last_update_ms: i64, failure_count: i32) -> String {
+    let mut text = if last_update_ms > 0 {
+        format!("上次成功更新：{}", format_local_datetime(last_update_ms))
+    } else {
+        "尚未成功更新过".to_string()
+    };
+    if failure_count > 0 {
+        text.push_str(&format!(" · 连续失败 {failure_count} 次"));
+    }
+    text
+}
+
 /// 本地日期串（`YYYY-MM-DD`；重复结束日期草稿用）。
 pub fn format_local_date(ms: i64) -> String {
     Local
@@ -3351,5 +3366,25 @@ mod r9_logic_tests {
         assert!(!spinner_frame_due(10.0, 10.010));
         assert!(spinner_frame_due(10.0, 10.0167));
         assert!(spinner_frame_due(0.0, 0.1));
+    }
+
+    /// 节假日记账：从未成功不渲染 1970，失败次数附提示（Tauri holiday-meta 同款）。
+    #[test]
+    fn holiday_status_text_handles_never_and_failures() {
+        assert_eq!(holiday_status_text(0, 0), "尚未成功更新过");
+        assert_eq!(holiday_status_text(0, 2), "尚未成功更新过 · 连续失败 2 次");
+        let stamp = Local
+            .with_ymd_and_hms(2026, 12, 17, 3, 49, 0)
+            .single()
+            .expect("local datetime")
+            .timestamp_millis();
+        assert_eq!(
+            holiday_status_text(stamp, 0),
+            "上次成功更新：2026-12-17 03:49"
+        );
+        assert_eq!(
+            holiday_status_text(stamp, 1),
+            "上次成功更新：2026-12-17 03:49 · 连续失败 1 次"
+        );
     }
 }

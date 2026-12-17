@@ -9,6 +9,7 @@ import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
 import cn.wait.orbit.cmp.data.model.baseDirection
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -42,8 +43,9 @@ object TaskQuery {
             QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
             // 计划内：所有有截止日的未完成任务（含逾期与今天），按 先前/今天/明天/稍后 分组。
             QuickView.UPCOMING -> !task.done && task.dueDate != null
+            // 近 7 天 = 截止 <= 今天+6（含逾期，对齐 Flutter dueTo: weekEnd，不设下界）。
             QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null &&
-                task.dueDate in today..(today + 6)
+                task.dueDate <= today + 6
             QuickView.ALL -> true
             QuickView.OPEN -> !task.done
             QuickView.DONE -> task.done
@@ -149,17 +151,23 @@ object TaskQuery {
         if (c.keyword.isNotBlank() && !task.title.contains(c.keyword, true) &&
             task.description?.contains(c.keyword, true) != true) return false
         if (c.statuses.isNotEmpty() && task.status !in c.statuses) return false
+        if (c.priorityMin > 0 && task.priority < c.priorityMin) return false
         if (c.priorities.isNotEmpty() && task.priority !in c.priorities) return false
+        if (c.dueOverdue && (task.dueDate == null || task.dueDate >= today || task.done)) return false
         if (c.projectIds.isNotEmpty() && task.projectId !in c.projectIds) return false
         if (c.labelIds.isNotEmpty() && task.labelIds.none(c.labelIds::contains)) return false
         if (c.favoriteOnly && !task.favorite) return false
         if (c.myDayOnly && task.myDayDate != today) return false
         if (c.hasReminder && task.reminders.isEmpty()) return false
         if (c.hasAttachment && task.attachments.isEmpty()) return false
+        c.hasOpenSubtask?.let { want ->
+            if (task.subtasks.any { !it.done } != want) return false
+        }
         val days = c.dueWithinDays
         if (days != null) {
+            // Flutter due_within_days：today <= due < today+days（左闭右开，不含逾期）。
             val due = task.dueDate ?: return false
-            if (due > today + days) return false
+            if (due < today || due >= today + days) return false
         }
         // 绝对日期区间：due_from 含 / due_until 不含；created/done 为下限（对齐 Flutter）。
         c.dueFromMs?.let { from ->
@@ -182,15 +190,31 @@ object TaskQuery {
         return true
     }
 
+    /**
+     * 列表当前筛选态 → 保存筛选器条件（「保存为筛选器」预填）。
+     * 携带当前快捷视图语义（收藏/我的一天）、关键字、状态/优先级/标签筛选与所属项目。
+     */
+    fun savedConditionsFromList(spec: TaskListSpec, options: TaskListOptions): TaskFilterConditions =
+        TaskFilterConditions(
+            keyword = options.keyword,
+            statuses = options.statusFilter,
+            priorities = options.priorityFilter,
+            labelIds = options.labelFilter,
+            projectIds = spec.projectId?.let { setOf(it) } ?: emptySet(),
+            favoriteOnly = spec.quickView == QuickView.FAVORITE,
+            myDayOnly = spec.quickView == QuickView.MY_DAY,
+        )
+
     fun countFor(view: QuickView, tasks: List<Task>, today: Int = todayLocal().epochDay()): Int {
         return tasks.count { task ->
             if (task.inTrash) return@count false
             when (view) {
                 QuickView.MY_DAY -> !task.done && task.myDayDate == today
                 QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
-                QuickView.UPCOMING -> !task.done && task.dueDate != null && task.dueDate > today
-                QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate in today..(today + 6)
-                QuickView.ALL -> true
+                // 计划内计数含逾期/今天（与列表匹配口径一致）；全部任务只计未完成。
+                QuickView.UPCOMING -> !task.done && task.dueDate != null
+                QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate <= today + 6
+                QuickView.ALL -> !task.done
                 QuickView.OPEN -> !task.done
                 QuickView.DONE -> task.status == TaskStatus.DONE
                 QuickView.FAVORITE -> !task.done && task.favorite
@@ -208,9 +232,9 @@ object TaskQuery {
                 val hit = when (view) {
                     QuickView.MY_DAY -> !task.done && task.myDayDate == today
                     QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
-                    QuickView.UPCOMING -> !task.done && task.dueDate != null && task.dueDate > today
-                    QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate in today..(today + 6)
-                    QuickView.ALL -> true
+                    QuickView.UPCOMING -> !task.done && task.dueDate != null
+                    QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate <= today + 6
+                    QuickView.ALL -> !task.done
                     QuickView.OPEN -> !task.done
                     QuickView.DONE -> task.status == TaskStatus.DONE
                     QuickView.FAVORITE -> !task.done && task.favorite

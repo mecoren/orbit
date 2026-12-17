@@ -160,14 +160,16 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithText("云同步设置").performClick()
         waitForIdle()
-        onNodeWithText("S3 / OSS").assertExists()
+        // 云同步配置页：引擎下拉偏好行（对齐 Flutter 连接卡）
+        onNodeWithText("引擎").assertExists()
         capture("05b-sync-s3")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("外观设置"))
         onNodeWithText("外观设置").performClick()
         waitForIdle()
-        onNodeWithText("外观").assertExists()
+        // 页头「外观」+ 分组标题「外观」两处（对齐 Flutter appearance_page.dart）
+        onAllNodesWithText("外观")[0].assertExists()
         capture("05-appearance")
 
         // 返回 → 视图 → 打开任务详情
@@ -248,7 +250,7 @@ class OrbitUiSmokeTest {
         // 快速添加链路：FAB → NLP（日期/时刻/优先级）→ 创建 → 今天列表可见
         onNodeWithContentDescription("新建任务").performClick()
         waitForIdle()
-        onNode(hasSetTextAction()).performTextInput("今天 15:00 P3 开周会")
+        onNode(hasSetTextAction()).performTextInput("今天 15:00 !3 开周会")
         waitForIdle()
         onNodeWithContentDescription("创建任务").performClick()
         waitForIdle()

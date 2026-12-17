@@ -18,13 +18,14 @@ data class WeeklyReviewBuckets(
  * 归集周回顾候选（只收未完成、未软删）。
  *
  * 逾期边界是今天零点（今天到期不算逾期）；停滞按 updatedAt 日序号
- * 早于「今天 - 7 天」。组内保持传入顺序，不重复。
+ * <=「今天 - 7 天」（恰 7 天前更新即停滞，对齐 Flutter nowMs - 7 天）。
+ * 组内保持传入顺序，不重复。
  */
 fun collectWeeklyReview(tasks: List<Task>, todayEpochDay: Int): WeeklyReviewBuckets {
     val open = tasks.filter { !it.done && !it.inTrash }
     return WeeklyReviewBuckets(
         overdue = open.filter { it.dueDate != null && it.dueDate < todayEpochDay },
         undated = open.filter { it.dueDate == null },
-        stalled = open.filter { it.updatedAt < todayEpochDay - REVIEW_STALL_DAYS },
+        stalled = open.filter { it.updatedAt <= todayEpochDay - REVIEW_STALL_DAYS },
     )
 }

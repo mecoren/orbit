@@ -139,6 +139,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [0015](adr/0015-cmp-opaque-surface.md) | CMP 壳暂不接 OS4 实时玻璃 |
 | [0016](adr/0016-cmp-miuix-native-overlay.md) | CMP 弹层迁 Miuix 原生 OverlayBottomSheet |
 | [0017](adr/0017-cmp-ffi-json-jni.md) | CMP 端 FFI 层选型与命名（orbit-cmp-ffi，JSON-over-JNI + C ABI） |
+| [0018](adr/0018-cmp-miuix-only-glass.md) | CMP 端纯 Miuix 技术栈与 miuix-blur 原生玻璃（移除 SaltUI） |
 
 > 0008 / 0009 为历史预留号，实际缺号（见 ADR 0010 编号说明），补建会造成二次混淆，故从 0011 顺延。
 

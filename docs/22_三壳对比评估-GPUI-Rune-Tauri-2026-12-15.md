@@ -667,3 +667,43 @@ check/clippy/fmt 0、几何 ×2、五门禁与截图目检全绿。
 | 设置条件块仅有瞬时条件渲染（`docs/19 §32.3`） | 新增 `ui/fold.rs`：Argus `folding` 同参（300/200ms `ease_move`、24ms 阶梯上限 120ms、8px 滑入与淡入、`on_layout_tx` 实测高度、`tick_folds` 续帧、收敛零开销）；同步恢复/升级确认/重加密确认/模板编辑器四处接入 | 3 条纯逻辑 + 1 条无头 Runtime 展开/折叠中间高度与卸载用例；`cargo test --lib` **161 passed ×2**（R37） |
 | Rune 上游 pin `ae4d6ab` vs 当日 HEAD `b7b1a11b` | codeload 直连 900s 超时仅收 39.6MB/106MB、gh-proxy 47MB 截断；保留已验证 `ae4d6ab` pin 并登记追新流程，不把半包带入构建 | `docs/19 §49.1`；`node perf-metrics/rune-parity.mjs` / `rune-gate.mjs --gate` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `VERSION_SYNC_OK` 全绿 |
 | 剩余长尾 | 设置其余条件面板接入折叠原语；>100k keyset 分页、GPU present 延迟、rune-kit vendor patch 四项、非 Windows/读屏/175%/签名升级仍登记 | 不宣称完成，保留可复跑阻断证据 |
+
+### 13.7 2026-12-17 第 39 轮增量（Rune 追新 2f4529ff + 折叠补全 + 到屏读数）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §50。评分口径不变；本轮完成 R38 未竟的上游追新，
+> 关闭条件面板折叠余项、补真实窗口 input→present 读数，并修正新 rev 透明窗栈深回归：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| Rune pin `ae4d6ab` 落后上游（R38 抓取失败） | 本机完整上游源码树 `refproj/rune` 检出新 dev `2f4529ff`（+705 提交；退役 wgpu/winit/parley fork，原生 DX12/DirectComposition/Win32 后端）；`Cargo.toml` 保留 2 个 git rev、删除 5 条 vendor patch；`Cargo.lock` 39 个 rune git 源（479 包） | `cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib` **163 passed ×2**、`RUNE_PARITY_OK`、`RUNE_GATE_OK` |
+| 透明窗（Mica/DComp）启动栈深 >1MiB（默认 1MiB 栈在首帧前 `STATUS_STACK_OVERFLOW`） | 新增 `build.rs` 对 Windows bins/examples 传 `/STACK:8388608`（按需提交）；不透明窗不受影响；8MiB 下 Mica 真实窗口稳定 | 真实窗口启动 + 脚本回放 `rune-script-done 7.68`；`present_probe` 13 样本采集成功 |
+| 设置其余条件面板仍瞬时条件渲染 | `fold_block` key 泛化；云端备份区/恢复确认（`pending_restore_last` 缓存）/冲突清空确认/安全加密-明文条件组全部接入折叠原语；补 2 条无头用例 | `settings_conflict_clear_confirm_folds_with_measured_height`、`settings_restore_confirm_folds_with_cached_preview`；163 passed |
+| GPU present 交互到屏延迟「未测」 | 新增 `scripts/present_probe.py`（`RUNE_PERF=1` + 本地 OTLP collector + `--window-script`），采集 `rune.input_to_present_ms`（queue_wait/update/encode/present_wait） | demo 120：13 样本 p50 25.27 / p95 30.51ms；20k 两跑：p50 24.49/16.18、p95 31.98/28.23、max 39.1/38.8ms（单样本含 60Hz present 等待） |
+| 20k 读数需新 rev 复采 | `perf_interact` 20k ×2 + `perf_probe.py` 20k ×2（Mica，tooling release）；`baselines.json#rune` 20k 与交互字段回写；50k 沿用 R20 读数（未重播） | 20k 启动 87/60ms、WS 134.0/128.9MB、private 132.9/127.8MB、idle 0.0×2；交互 update p95 idle 0.154 / tapBoard 8.038 / tapList 9.063 / scroll 5.830 / openTask 6.317ms（两跑上界） |
+| 长尾（保持登记） | 输入框 boxed 面、开关 17×14（新 rev `press_scale_xy` 可用但需改按压归属）、菜单 icon16/gap10、图标动效通用化、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §50.4` |
+
+### 13.8 2026-12-17 第 40 轮增量（节假日文案 + 导航图标动效 + 50k 复采）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §51 与 [`docs/23`](23_桌面三壳性能统一基准表-2026-12-15.md)。评分口径不变；
+> 本轮关闭节假日账本 1970 文案缺陷与导航图标动效长尾，并补 R39 登记的 50k 性能复采：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| 节假日从未更新显示 `1970-01-01 08:00` | 新增 `logic::holiday_status_text`（`last_update_ms<=0` → 「尚未成功更新过」；`failure_count>0` 附「连续失败 N 次」）；`SettingsData` 补 `holiday_failure_count`；设置「日历」与日历页 tooltip 共用 | `holiday_status_text_handles_never_and_failures`；`cargo test --lib` **164 passed ×2**、fmt/clippy all-targets 0 |
+| Argus `icon_motion` 只接标题栏工具栏 | 新增 State 版 `nav_row_motion` / `nav_row_motion_ex`（hover 播一次、播完零续帧、静止回落 `group_scale`）；侧栏 8 快捷视图 + 回顾 + 页脚四入口 + 设置分区轨 13 项接入；当前设置分区不触发（`section_rail` 同口径） | `icons_get_the_motion_their_shape_asks_for` 映射断言；全量 164 passed |
+| 50k 启动/内存/空闲沿用 R20 旧读数（R39 未复采） | `rune50k` 20k 夹具行复制至 50000 行唯一 uuid（done 5558/44442）；正式 release ×3 复采；20k ×2 一并复验；`baselines.json#rune` 20k/50k 与体积字段更新 | 50k 暖启 64/85ms（新库首启 2714ms 离群）、WS 161.0–161.7MB、private 160.7–161.4MB、idle 0.0×3；20k 84/66ms、WS 129.4/128.0MB、private 128.3/127.7MB；`RUNE_GATE_OK（14 项）` |
+| 交付产物刷新 | `cargo build --release` 重建 + NSIS 重打；截图 `r40-*` 补齐全视图/设置分区目检 | release **72,974,336 B**（sha256 前 16 `23a04f56f5c1e51e`）；NSIS **19,536,399 B**；七门禁 0 |
+| 长尾（保持登记） | 输入框 boxed 面、开关 17×14、菜单 icon16/gap10、内容区图标钮动效、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §51.3` |
+
+
+
+### 13.9 2026-12-17 第 41 轮增量（上游追新 6a1c02300 + 内容区图标动效）
+
+> 详见 [`docs/19`](19_rune-desktop-plan.md) §52。评分口径不变；本轮追新上游 dev 并收口 R40 登记的
+> 内容区小图标钮动效，未重采性能读数（baselines 沿用 R40）：
+
+| 缺口 | 处置 | 证据 |
+|---|---|---|
+| Rune pin `2f4529ff` 落后上游 | 追到上游最新 dev `6a1c02300`（+376 提交：`rune-el` 抽取、层钩子降级、排序统一 `rune_core::sort`、popup native_shadow、锚点 fit 修正）；lock 41 个 rune git 源 | `cargo check/clippy --all-targets` 0、fmt 0、`cargo test --lib` **165 passed ×2** |
+| 内容区小图标钮/工具钮未接 Argus `icon_motion` | 共用 `icon_hover_play`；`icon_button` / `icon_button_small` State 化并接姿态矩阵；覆盖侧栏 rail、详情/日历/时间步进/表格/列表/四象限/设置行内动作/关闭钮、视图段与 `window-pin`；补全工具栏三处 `pose=None` 与 `Motion::of` 键族映射 | 新增无头 `content_icon_buttons_play_hover_motion_once`；全量 165 passed ×2 |
+| 长尾（保持登记） | 开关本体按 Argus 原语不配图标动效；输入框 boxed 面、开关 17×14、菜单 icon16/gap10、>100k keyset、设置搜索动态行、非 Windows/读屏/175%/签名升级 | 不宣称完成；`docs/19 §52.3` |

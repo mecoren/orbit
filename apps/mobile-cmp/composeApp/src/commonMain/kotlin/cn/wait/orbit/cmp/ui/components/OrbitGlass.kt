@@ -1,7 +1,6 @@
-@file:OptIn(UnstableSaltUiApi::class)
-
 package cn.wait.orbit.cmp.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,43 +8,96 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
-import cn.wait.orbit.cmp.core.theme.OrbitSaltTheme
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.GlassEffect
-import com.moriafly.salt.ui.material.GlassSource
-import com.moriafly.salt.ui.material.glass
+import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
+
+/** Miuix 原生玻璃默认模糊半径（dp，对齐库内 BlurDefaults.BlurRadius）。 */
+const val OrbitGlassBlurRadius = 20f
 
 /**
- * 主壳玻璃采样源：页面内容标为 source，底栏/FAB 等玻璃面为同源消费方。
+ * 主壳玻璃采样源：页面内容标为 `layerBackdrop`，底栏/FAB/页头等玻璃面为同源消费方。
  *
  * 采样源与消费方必须是兄弟节点（源在前、玻璃在后），否则会自采样；这里用
  * CompositionLocal 下发给各原语，缺省 null 时各原语自动回落实色面。
  */
-val LocalOrbitGlassSource = staticCompositionLocalOf<GlassSource?> { null }
+val LocalOrbitGlassSource = staticCompositionLocalOf<LayerBackdrop?> { null }
+
+/** 创建一份 Miuix 玻璃采样源（内部是 `rememberGraphicsLayer`，随组合持有）。 */
+@Composable
+fun rememberOrbitGlassSource(): LayerBackdrop = rememberLayerBackdrop()
 
 /**
- * SaltUI 原生玻璃面板（`Modifier.glass`，底层 Haze 采样 + 折射/模糊）。
+ * Miuix 官方 `miuix-blur` 玻璃面板（`Modifier.textureBlur` → `drawBackdrop`）。
  *
- * 只在面板这一层包 [OrbitSaltTheme]，避免 SaltTheme 的全局字色/字阶覆盖
- * Miuix 组件。几何、内容与手势仍由调用方决定；玻璃只负责表面材质。
+ * 负责表面材质：实时采样 [source] 做原生模糊并叠半透明表面色；几何、内容与
+ * 手势仍由调用方决定。runtime shader 不可用时 `textureBlur` 自动跳过模糊，
+ * 底层 `background` 提供不透明回退面，不会出现空白或黑块。
  */
 @Composable
 fun OrbitGlassPanel(
-    source: GlassSource,
+    source: LayerBackdrop,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
-    effect: GlassEffect = GlassEffect.Blur,
+    blurRadius: Float = OrbitGlassBlurRadius,
+    tint: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    OrbitSaltTheme {
-        val glassModifier = Modifier.glass(source = source, shape = shape, effect = effect)
-        Box(modifier = modifier.then(glassModifier), content = content)
+    val colors = OrbitTheme.colors
+    val dark = LocalOrbitDark.current
+    val surfaceTint = tint ?: colors.surface.copy(alpha = if (dark) 0.66f else 0.72f)
+    val blurColors = remember(surfaceTint) {
+        BlurColors(blendColors = listOf(BlendColorEntry(surfaceTint)))
     }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.surface.copy(alpha = 0.90f), shape)
+            .textureBlur(
+                backdrop = source,
+                shape = shape,
+                blurRadius = blurRadius,
+                colors = blurColors,
+            ),
+        content = content,
+    )
+}
+
+/**
+ * 页头实时玻璃表面：对整宽矩形做 Miuix 原生背景模糊；72% 底色由调用方作为
+ * 内层背景叠在模糊层之上，runtime shader 不可用时仍由底层背景色兜底。
+ */
+@Composable
+internal fun Modifier.orbitHeaderGlass(
+    source: LayerBackdrop,
+    tint: Color,
+    blurRadius: Float = OrbitGlassBlurRadius,
+): Modifier {
+    val colors = OrbitTheme.colors
+    val blurColors = remember(tint) {
+        BlurColors(blendColors = listOf(BlendColorEntry(tint)))
+    }
+    return this
+        .background(colors.background)
+        .textureBlur(
+            backdrop = source,
+            shape = RectangleShape,
+            blurRadius = blurRadius,
+            colors = blurColors,
+        )
 }
 
 /**

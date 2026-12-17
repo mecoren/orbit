@@ -209,9 +209,24 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     )
                     OrbitDivider(Modifier.padding(start = 44.dp))
                     OrbitInfoRow(OrbitIconName.barChart3, "预计时长", task.durationMinutes?.let { m -> if (m >= 60) "${m / 60} 小时" + if (m % 60 > 0) "${m % 60} 分钟" else "" else "$m 分钟" }, onClick = {
-                        val presets = listOf<Int?>(null, 15, 30, 60, 120)
-                        showSelectSheet(overlay, "预计时长", listOf("无", "15 分钟", "30 分钟", "1 小时", "2 小时"), presets.indexOf(task.durationMinutes).coerceAtLeast(0)) { index ->
-                            state.repo.updateTask(taskId) { it.copy(durationMinutes = presets[index]) }
+                        val presets = listOf<Int?>(null, 15, 30, 45, 60, 90, 120, 180)
+                        val labels = listOf(
+                            "无", "15 分钟", "30 分钟", "45 分钟", "1 小时",
+                            "1.5 小时", "2 小时", "3 小时", "自定义分钟…",
+                        )
+                        val currentIndex = presets.indexOf(task.durationMinutes)
+                            .takeIf { it >= 0 } ?: if (task.durationMinutes != null) presets.size else 0
+                        showSelectSheet(overlay, "预计时长", labels, currentIndex) { index ->
+                            if (index == presets.size) {
+                                cn.wait.orbit.cmp.ui.sheets.showDurationPicker(
+                                    overlay,
+                                    task.durationMinutes ?: 45,
+                                ) { minutes ->
+                                    state.repo.updateTask(taskId) { it.copy(durationMinutes = minutes) }
+                                }
+                            } else {
+                                state.repo.updateTask(taskId) { it.copy(durationMinutes = presets[index]) }
+                            }
                         }
                     })
                     OrbitDivider(Modifier.padding(start = 44.dp))
@@ -359,18 +374,43 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         Text("附件", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text("${task.attachments.size}", color = colors.secondaryText, fontSize = 12.sp)
                         OrbitIconButton(OrbitIconName.plus, "添加附件", onClick = {
-                            fileIO.importBytes(arrayOf("*/*")) { bytes, fileName ->
-                                if (bytes != null) {
-                                    if (bytes.size > 5 * 1024 * 1024) {
-                                        state.showToast("附件超过 5MB，暂不支持")
-                                    } else {
-                                        val name = fileName ?: "附件"
-                                        val ok = state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
-                                        state.showToast(
-                                            if (ok) "已添加附件：$name"
-                                            else "附件超限：单任务最多 20 个 / 25MB",
-                                        )
-                                    }
+                            fun addBytes(bytes: ByteArray?, fileName: String?) {
+                                if (bytes == null) return
+                                if (bytes.size > 5 * 1024 * 1024) {
+                                    state.showToast("附件超过 5MB，暂不支持")
+                                } else {
+                                    val name = fileName ?: "附件"
+                                    val ok = state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
+                                    state.showToast(
+                                        if (ok) "已添加附件：$name"
+                                        else "附件超限：单任务最多 20 个 / 25MB",
+                                    )
+                                }
+                            }
+                            overlay.show {
+                                OrbitSheet(title = "添加附件", onDismiss = overlay::dismiss) {
+                                    OrbitActionRow(
+                                        OrbitIconName.folder,
+                                        "从文件选择",
+                                        onClick = {
+                                            overlay.dismiss()
+                                            fileIO.importBytes(arrayOf("*/*")) { bytes, fileName ->
+                                                addBytes(bytes, fileName)
+                                            }
+                                        },
+                                        trailing = null,
+                                    )
+                                    OrbitActionRow(
+                                        OrbitIconName.plus,
+                                        "拍照",
+                                        onClick = {
+                                            overlay.dismiss()
+                                            fileIO.captureImage { bytes, fileName ->
+                                                addBytes(bytes, fileName)
+                                            }
+                                        },
+                                        trailing = null,
+                                    )
                                 }
                             }
                         }, size = 16.dp)
@@ -424,7 +464,14 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("提醒", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         OrbitIconButton(OrbitIconName.plus, "添加提醒", onClick = {
-                            showReminderPickerAdvanced(overlay, task.dueDate, task.dueTime) { at ->
+                            showReminderPickerAdvanced(
+                                overlay,
+                                task.dueDate,
+                                task.dueTime,
+                                task.startDate,
+                                task.startTime,
+                                task.durationMinutes,
+                            ) { at ->
                                 if (at != null) state.repo.addReminder(taskId, at)
                             }
                         }, size = 16.dp)
@@ -587,7 +634,15 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(comment.content, color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
                                 OrbitIconButton(OrbitIconName.x, "删除评论", onClick = {
-                                    state.repo.deleteComment(taskId, comment.id)
+                                    showConfirm(
+                                        overlay,
+                                        "删除评论",
+                                        "删除这条评论？此操作无法撤销。",
+                                        "删除",
+                                        true,
+                                    ) {
+                                        state.repo.deleteComment(taskId, comment.id)
+                                    }
                                 }, size = 14.dp)
                             }
                             Text(formatReminderAt(comment.createdAt), color = colors.deactivatedText, fontSize = 10.sp)
@@ -632,8 +687,8 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         icon = OrbitIconName.layers2,
                         title = "复制任务",
                         onClick = {
-                            state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
-                            state.back()
+                            val copyId = state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
+                            if (copyId != null) state.openTask(copyId)
                         },
                         trailing = null,
                     )
@@ -643,7 +698,13 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         title = "删除任务",
                         danger = true,
                         onClick = {
-                            showConfirm(overlay, "删除任务", "任务将移入回收站，可在 ${state.repo.settings.trashRetentionDays} 天内恢复。", "删除", true) {
+                            val days = state.repo.settings.trashRetentionDays
+                            val message = if (days <= 0) {
+                                "任务将移入回收站，回收站永久保留，可随时恢复。"
+                            } else {
+                                "任务将移入回收站，可在 $days 天内恢复。"
+                            }
+                            showConfirm(overlay, "删除任务", message, "删除", true) {
                                 state.deleteTaskWithUndo(taskId)
                                 state.back()
                             }
@@ -947,8 +1008,17 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
                             icon = if (existing.archived) OrbitIconName.folderOpen else OrbitIconName.archive,
                             title = if (existing.archived) "恢复项目" else "归档项目",
                             onClick = {
-                                if (existing.archived) state.repo.restoreProject(existing.id) else state.repo.archiveProject(existing.id)
-                                state.back()
+                                val archived = existing.archived
+                                showConfirm(
+                                    overlay,
+                                    if (archived) "取消归档" else "归档项目",
+                                    if (archived) "恢复后项目将回到侧栏列表。" else "归档后项目将从侧栏隐藏，可在「已归档」中恢复。",
+                                    if (archived) "恢复" else "归档",
+                                    false,
+                                ) {
+                                    if (archived) state.repo.restoreProject(existing.id) else state.repo.archiveProject(existing.id)
+                                    state.back()
+                                }
                             },
                             trailing = null,
                         )

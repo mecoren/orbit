@@ -51,6 +51,43 @@
 - **右栏与任务行**：月/周/年分栏改 50:50（间距 12）；头部标题/`N 条` 胶囊/「点击日期定位」对齐；日头实现选中左主色竖条 + 日期/星期/相对日/今天描边徽标/N 条；议程日头带休/班语义徽标与分隔线；空态按档位给「本月/本周/本年没有带{截止日期|开始日期}的任务」+ 引导；任务行抽 `calendar_task_row` 对齐 `CalendarTaskRow`（44 高、优先级竖条、标签 ≤2 +N、项目分隔点、提醒/描述/逾期 tooltip、行尾 HH:mm 或逾期红标）。
 - **年/议程/时间轴**：年视图重写为 `YearOverviewPanel`（大年份点击回月 + 干支生肖 + 春节/初一图例 + 上下年钳制 1901–2100；12 迷你月 3×4 等分、今天 85% 高度主色方块、周末蓝字、农历初一月标志）；议程首挂/换月自动定位今天或最近未来日并带休班徽标；时间轴跨度栏收口到工具栏，删卡内重复行。
 - **上游与验证**：稀疏索引核对 `gpui-kit 1.0.0` / `gpui 0.3.0` 为当日最新可达版本，本仓精确锁版与 `docs/20` 一致；`pure_logic` **141 passed ×2**（新增 `weekday_cn` 单测）、`workflow` 3 ×2、`ui_behavior` 5 ×2；check/clippy/fmt 0；`PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`GPUI_GATE_OK（12 项）`、`audit-unbounded` 0、`oss-parity` 通过、`VERSION_SYNC_OK: 0.1.4`；release exe 62,584,320 B，几何 ×2、20k 探针 3 轮启动中位 669ms（热缓存 578ms）/首帧中位 684ms（热缓存 587ms）/WS 118.6–119.5MB/稳态空闲 CPU 中位 0.078s(5s)，五档日历截图目检修复周头裁切（详见 `docs/27`）。
+### CMP 第二十三轮：设置子页逐屏 1:1、弹层层栈与调试测试数据页（2026-12-17）
+
+- **设置原语**：`OrbitSettingsTitle` 支持 subtitle/trailing；新增 `OrbitDropdownPreferenceRow`（行内当前值 + 上下双箭头 + 摘要，点击经 Miuix `OverlayBottomSheet` 选择）、`OrbitColorSwatches`（36dp 色点/48 热区/2px 选中描边）；`OrbitTextButton` 支持 enabled/color、`OrbitTonalButton` 支持 danger、`OrbitConfirmSheet` 支持 `holdSeconds` 倒计时确认钮（「确认（3s）」禁用态）。
+- **设置子页 1:1**：外观改四行下拉偏好（主题模式/字号/字重/强调色，10 色板 + 当前色补项 + 「自定义…」取色弹层 HEX 双向同步）；标签管理改分组卡 + 行内色点改色/编辑/删除 + 底部新建；任务模板改卡片点击编辑 + 不预填下拉（`TaskTemplate.priority` 可空）；通知历史改「提醒设置 / 历史记录」两组 + 类型下拉偏好 + 标题尾随清空；新增节假日数据缓存独立页（概览/按年/范围补写/单年更新，修复「更新今年与明年」只更一年）；诊断/存储清理/同步冲突/云同步配置/关于/更新日志（分类徽标）/开源组件（来源/排序下拉）/许可版式对齐 Flutter。
+- **弹层层栈（P0 修复）**：`OrbitOverlayState` 单槽改层栈（`show` 压层 / `dismiss` 弹顶层 / `clear`）；快速添加面板上弹日期/提醒/优先级/标签/项目/模板/图片选择器不再销毁草稿，收层后焦点回输入框；确认弹层与选择器改为先收本层再回调；任务/批量菜单/规划今天/周回顾/筛选器编辑先收菜单再开选择器；完整表单补传 `status`；日历周档/时间轴翻页修复（49 天跳转 / 误走 `shiftMonth`）。
+- **调试测试数据页（仅 debug）**：`isDebugBuild` 四端 expect/actual 门禁；三档 300/1200/5,000、两步确认 + 3 秒冷静期、`dev-seed-` 前缀幂等生成/清理（`devSeedDemoData/devSeedClear`）、生成/清理结果统计。
+- **回归与产物**：新增 `DevSeedAndHolidayTest` 3 例 + `SettingsSubpagesParityTest` 6 例；`desktopTest` **236/236 ×2**（0 fail / 0 skip）；Debug APK **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；`parity-check`（新增第二十三轮 11 条断言）/`style-check`/`ktlint`（基线随新源集重建）/`release-log`/`release-readiness`/`parity-report` 全 0；`PARITY.md`/`README.md`/`PLAN-2026-12-17-round23.md` 与对标报告回写。
+
+### Rune 第 41 轮：上游追新 6a1c02300 与内容区图标一次性动效（2026-12-17）
+
+- **上游追新**：Rune / Rune Kit 由 `2f4529ff` 追到上游最新 dev `6a1c02300`（+376 提交，含 `rune-el` 抽取、层钩子 `register_layer_isolation` 降级、排序统一 `rune_core::sort`、popup native_shadow / 透明 shadow_insets、锚点 fit 修正）；`Cargo.lock` 41 个 rune git 源更新；零 API 适配改动。
+- **内容区图标一次性 hover 动效**：提取共用 `widgets::icon_hover_play`（hover 播一次、播完自动停、零常驻续帧）；`icon_button` / `icon_button_small` 升为 State 版并按 `icon_pose` 写姿态矩阵；接入侧栏 rail 7 钮、详情标题 4 钮与日期选择/子任务菜单、日历翻页/节假日刷新、时间步进、表格/列表/四象限行内我的一天·收藏、行内删除/编辑、toast/预览/批量标签关闭；补全 `toolbar_icon_button` 三处 `pose=None`、页面视图段 5 图标按钮与 `window-pin` 触发回调；`Motion::of` 补 `rail-*` / `detail-*` / `cal-*` / `picker-*` 与动态键族映射。
+- **验证**：`cargo test --lib` **165 passed ×2**（新增 `content_icon_buttons_play_hover_motion_once`）、fmt/clippy --all-targets 0、七门禁 0；正式 release 重建与 20k/50k 性能复采留待下一批（登记 `docs/19 §52.3`）。
+
+### Rune 第 40 轮：节假日账本文案修正、导航图标动效通用化与 50k 性能复采（2026-12-17）
+
+- **节假日文案修正**：新增 `logic::holiday_status_text`（对齐 Tauri `holiday-meta.ts`）——`last_update_ms<=0` 显示「尚未成功更新过」（修复 0 被格式化为 `1970-01-01 08:00`），失败次数 >0 附「连续失败 N 次」；`SettingsData` 补 `holiday_failure_count`，设置「日历」上次更新与日历页节假日刷新 tooltip 共用。
+- **导航图标一次性动效**：新增 State 版 `nav_row_motion` / `nav_row_motion_ex`（Argus `icon_motion` 同表；hover 播一次、播完自动停、静止回落 `group_scale`）；侧栏 8 快捷视图、回顾、页脚四入口与设置分区轨 13 项接入；设置当前分区不触发（`section_rail` 同口径）；`Motion::of` 补对应控件名映射。
+- **20k/50k 性能复采**：正式无 tooling release 20k ×2（启动 84/66ms、WS 129.4/128.0MB、private 128.3/127.7MB、idle 0.0×2）与 50k 行复制夹具 ×3（暖启 64/85ms、WS 161.0–161.7MB、private 160.7–161.4MB、idle 0.0×3；新库首启 2714ms 为杀软冷扫离群）；`perf-metrics/baselines.json#rune` 同步，`RUNE_GATE_OK（14 项）`。
+- **回归与产物**：`cargo test --lib` **164 passed ×2**、fmt / clippy --all-targets 0、七门禁 0；release 重建 **72,974,336 B**（sha256 前 16 `23a04f56f5c1e51e`）、NSIS **19,536,399 B**；截图 `r40-*` 全视图/设置分区目检（详见 `docs/19 §51`）。
+
+### Rune 第 39 轮：上游追新 2f4529ff、设置折叠补全与到屏探针（2026-12-17）
+
+- **上游追新**：Rune / Rune Kit 由 `ae4d6ab` 追到最新 dev `2f4529ff`（+705 提交；该 rev 退役 wgpu/winit/parley 等 vendor fork，改为自研 DirectX 12 + DirectComposition + 原生 Win32 窗口后端）；`Cargo.toml` 只保留两处 git rev 与 `cc` 补丁，`Cargo.lock` 同步 39 个 rune git 源（479 包），零 API 漂移。
+- **透明窗栈预留**：新增 `build.rs` 对 Windows bins/examples 传 `/STACK:8388608`——2f4529ff 透明窗（Mica/DirectComposition）完整应用启动栈深实测超 1 MiB，默认 PE 1 MiB 栈在首帧前 `STATUS_STACK_OVERFLOW`（不透明窗不受影响），8 MiB 下真实窗口稳定。
+- **设置条件折叠补齐**：`fold_block` key 泛化；云端备份区、恢复确认（`pending_restore_last` 缓存上一份预览，清空后仍播 200ms 折叠收场）、冲突清空确认、安全加密/明文条件组全部接入折叠动效；新增 2 条无头用例。
+- **输入到呈现探针**：新增 `scripts/present_probe.py`（`RUNE_PERF=1` 本地 OTLP collector + `--window-script` 真实窗口回放，采集 `rune.input_to_present_ms`）；demo 13 样本 p50 25.27/p95 30.51ms，20k 两跑 p50 24.49/16.18、p95 31.98/28.23ms。
+- **性能复采与基线**：20k `perf_interact` ×2（update p95：idle 0.154、tapBoard 8.038、tapList 9.063、scroll 5.830、openTask 6.317ms）与 `perf_probe.py` ×2（启动 87/60ms、WS 134.0/128.9MB、private 132.9/127.8MB、idle 0.0×2）；`perf-metrics/baselines.json#rune` 对应字段与交互段更新。
+- **交付产物**：正式（无 tooling）release `orbit-rune.exe` **72,959,488 B**（sha256 前 16 `f3733cbe9a937353`），NSIS `Orbit-Rune_0.1.4_x64-setup.exe` **19,531,083 B**；截图 `r39-list/board/detail/settings-data/settings-security.png` 目检通过；`cargo test --lib` **163 passed ×2**、五门禁 0。
+
+### CMP 第二十二轮：纯 Miuix 技术栈收敛、设置数据操作 1:1 与发版治理（2026-12-17）
+
+- **依赖收敛（去 SaltUI）**：按「100% Compose Multiplatform + Miuix UI、禁止其他 UI 组件库」约束移除 SaltUI 3.1.0、`OrbitSaltTheme` 主题桥与全部 `com.moriafly.*` 引用；接入 Miuix 官方稳定模块 `miuix-blur 0.9.4`（ADR 0018）；`parity-check` / `release-readiness` 把 SaltUI 列为禁用依赖。
+- **Miuix 原生玻璃与开关**：底栏/FAB/35 处页头改用 `LayerBackdrop` + `Modifier.layerBackdrop` + `Modifier.textureBlur`（20dp 高斯 + 表面混合，采样源与消费方保持兄弟节点）；`OrbitSwitch` 改 Miuix `Switch`（Orbit token 派生，11 处调用点零改动）；Android 用 `tools:overrideLibrary` 保留 minSdk 26，API<33 自动跳过模糊并回退实色面（`OrbitGlassTest` 像素采样 SD>8 通过）。
+- **设置主页数据操作 1:1**：新增内联「数据导出（明文）」（JSON/CSV/ICS + 明文风险确认弹层 + 排除已删除开关）、「数据库维护」（`OrbitRepository.maintainStorage()` 裁剪通知历史 500/同步历史 20/冲突留档 500 并规范重写快照，不改任务与同步状态，卡内显示量化结果）、「导入文件（迁移）」（Orbit/Todoist/TickTick/ICS 四档 + 后台解析预览 + 复用 `CsvImportPreviewSheet`）。
+- **发版治理**：新增 `release-readiness.mjs`（版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖，自带 `--self-test` 负向自检）与 `parity-report.mjs`（汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact），接入 `mobile-cmp.yml` 与 `mobile-cmp-release.yml`；输出 `docs/对齐报告-CMP-2026-12-17.md`。
+- **回归与产物**：`desktopTest` **227/227 ×2**（0 fail/0 skip，新增 `MaintenanceTest` 3 例 + `SettingsDataCardsTest` 1 例）；Debug APK **18,384,209 B** / Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；Android Debug 冷启动 3 次 COLD 2.996–3.783s 全成功；`parity/style/ktlint/release-log/release-readiness/parity-report` 全 0；修复日期写死导致的种子测试假红。
 
 ### Rune 第 38 轮：写路径局部快照收口与设置折叠动效（2026-12-16）
 

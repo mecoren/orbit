@@ -5,8 +5,9 @@ edition = "2024"
 rust-version = "1.99"
 description = "Orbit desktop shell built with Rune + Rune Kit"
 
-# 独立 workspace：Rune 的 GPU/文本依赖图（wgpu/parley/winit fork）与根 workspace 隔离，
-# 与 desktop-gpui 同构；Rune 与 patch 必须同一 rev（见 docs/19 §5）。
+# 独立 workspace：Rune 的 GPU/文本依赖图与根 workspace 隔离，与 desktop-gpui 同构；
+# Rune 与 Rune Kit 必须同一 rev（见 docs/19 §5）。最新上游已退役 wgpu/winit，
+# 全平台由 Rune 自研窗口与渲染后端承载，不再需要 vendor 补丁。
 [workspace]
 
 [features]
@@ -21,8 +22,8 @@ name = "perf_interact"
 required-features = ["tooling"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6a1c023009f111d0d6b545fb0f98cef723b1825a", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6a1c023009f111d0d6b545fb0f98cef723b1825a" }
 orbit-core = { path = "../../crates/orbit-core" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
@@ -63,11 +64,6 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # 构建期补丁：长路径下 cc-rs 追加静态库时把绝对路径当 lib.exe 输入，
 # MSVC lib.exe 返回 LNK1104。vendor/cc 只在 append 输入改为「文件名 + 切 cwd」。
 cc = { path = "vendor/cc" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }
 
 [profile.dev.package."*"]
 debug = false

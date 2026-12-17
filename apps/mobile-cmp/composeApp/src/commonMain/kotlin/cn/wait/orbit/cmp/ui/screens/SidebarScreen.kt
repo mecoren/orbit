@@ -288,8 +288,16 @@ fun SidebarScreen(state: OrbitAppState) {
                                         )
                                     },
                                     onRestore = {
-                                        state.repo.restoreProject(project.id)
-                                        state.showToast("已恢复项目")
+                                        showConfirm(
+                                            overlay,
+                                            "取消归档",
+                                            "恢复后项目将回到侧栏列表。",
+                                            "恢复",
+                                            false,
+                                        ) {
+                                            state.repo.restoreProject(project.id)
+                                            state.showToast("已恢复项目")
+                                        }
                                     },
                                 )
                             }
@@ -666,9 +674,17 @@ private fun showProjectActions(
                 icon = OrbitIconName.archive,
                 title = "归档项目",
                 onClick = {
-                    state.repo.archiveProject(project.id)
                     overlay.dismiss()
-                    state.showToast("已归档项目")
+                    showConfirm(
+                        overlay,
+                        "归档项目",
+                        "归档后项目将从侧栏隐藏，可在「已归档」中恢复。",
+                        "归档",
+                        false,
+                    ) {
+                        state.repo.archiveProject(project.id)
+                        state.showToast("已归档项目")
+                    }
                 },
                 trailing = null,
             )
@@ -679,6 +695,7 @@ private fun showProjectActions(
                 danger = true,
                 onClick = {
                     if (state.repo.openCount(project.id) > 0) {
+                        overlay.dismiss()
                         showConfirm(
                             overlay,
                             "无法删除",
@@ -687,6 +704,7 @@ private fun showProjectActions(
                             false,
                         ) {}
                     } else {
+                        overlay.dismiss()
                         showConfirm(overlay, "删除项目", "项目将被删除，任务会移出项目（不会删除）。", "删除", true) {
                             val before = state.repo.data
                             if (state.repo.deleteProject(project.id)) {

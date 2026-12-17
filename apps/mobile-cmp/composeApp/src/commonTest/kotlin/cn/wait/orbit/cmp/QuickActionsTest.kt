@@ -70,7 +70,8 @@ class QuickActionsTest {
 
         val tonight = QuickParse.parse("看电影 今晚", today, emptyList(), emptyList())
         assertEquals(today.toEpochDays().toInt(), tonight.dueDate)
-        assertEquals(20 * 60, tonight.dueTime)
+        // 裸「今晚」只给日期不猜时刻（对齐 Flutter/共享向量「明晚裸词只给日期」）。
+        assertEquals(null, tonight.dueTime)
 
         val afternoon = QuickParse.parse("开会 明天 下午3点", today, emptyList(), emptyList())
         assertEquals(today.toEpochDays().toInt() + 1, afternoon.dueDate)

@@ -106,6 +106,7 @@ fun CalendarScreen(state: OrbitAppState) {
     val selected = state.calendarSelectedDay
     val selectedDate = dateFromEpochDay(selected)
     val tasks = state.repo.activeTasks
+    val dayCompact = state.repo.settings.calendarDayCompact
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
     var timelineSpan by remember { mutableStateOf(1) }
     var draggingBlockId by remember { mutableStateOf<Long?>(null) }
@@ -217,9 +218,9 @@ fun CalendarScreen(state: OrbitAppState) {
      * 无时刻按目标日 18:00 收口；同日不写库。
      */
     fun applyReschedule(task: Task, targetDay: Int) {
-        if (targetDay == task.dueDate) return
+        val next = cn.wait.orbit.cmp.data.RescheduleDue.target(task.dueDate, task.dueTime, targetDay) ?: return
         state.undoable("已改期") {
-            state.repo.setDue(task.id, targetDay, task.dueTime ?: (18 * 60))
+            state.repo.setDue(task.id, next.first, next.second)
         }
     }
 
@@ -265,7 +266,11 @@ fun CalendarScreen(state: OrbitAppState) {
                             val steps = (dragDy / hourHeightPx * 4).roundToInt()
                             val current = block.task.startTime ?: block.task.dueTime
                             if (steps != 0 && current != null) {
-                                val next = (current + steps * 15).coerceIn(0, 1439)
+                                // 块整体移动：结束时刻不得超过当日 24:00（对齐 time_block 移动口径）。
+                                val duration = block.task.durationMinutes?.takeIf { it > 0 }
+                                    ?: cn.wait.orbit.cmp.data.DEFAULT_BLOCK_MINUTES
+                                val maxStart = (1440 - duration).coerceAtLeast(0)
+                                val next = (current + steps * 15).coerceIn(0, maxStart)
                                 if (next != current) {
                                     state.undoable("已调整时段") {
                                         if (block.task.startTime != null) {
@@ -333,7 +338,11 @@ fun CalendarScreen(state: OrbitAppState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OrbitIconButton(OrbitIconName.chevronLeft, "上一页", onClick = {
-                        if (viewMode == CalendarViewMode.WEEK) shift(-7) else shiftMonth(-1)
+                        if (viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.TIMELINE) {
+                            shift(-1)
+                        } else {
+                            shiftMonth(-1)
+                        }
                     })
                     Row(
                         modifier = Modifier
@@ -368,7 +377,11 @@ fun CalendarScreen(state: OrbitAppState) {
                         )
                     }
                     OrbitIconButton(OrbitIconName.chevronRight, "下一页", onClick = {
-                        if (viewMode == CalendarViewMode.WEEK) shift(7) else shiftMonth(1)
+                        if (viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.TIMELINE) {
+                            shift(1)
+                        } else {
+                            shiftMonth(1)
+                        }
                     })
                 }
             },
@@ -469,24 +482,74 @@ fun CalendarScreen(state: OrbitAppState) {
                             }
                         }
                     }
-                    item(key = "day-header") { DayHeader(state, selectedDate, dayTasks.size) }
+                    item(key = "day-header") {
+                        DayHeader(
+                            state = state,
+                            date = selectedDate,
+                            count = dayTasks.size,
+                            compact = dayCompact,
+                            onToggleCompact = {
+                                state.repo.updateSettings { it.copy(calendarDayCompact = !it.calendarDayCompact) }
+                            },
+                        )
+                    }
                     item(key = "day-list") {
-                        OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
-                            if (dayTasks.isEmpty()) {
-                                OrbitEmptyState(
-                                    icon = OrbitIconName.calendarCheck,
-                                    title = "这一天还没有安排",
-                                    hint = "点击右下角 + 快速添加",
-                                )
-                            } else {
+                        if (dayCompact && dayTasks.isNotEmpty()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                val todayDay = todayLocal().epochDay()
                                 dayTasks.forEach { task ->
-                                    SwipeableTaskRow(
-                                        state = state,
-                                        task = task,
-                                        rowBackground = colors.surface,
-                                        onOpen = { state.openTask(task.id) },
-                                        onLongPress = { showTaskActions(state, overlay, task.id) },
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.width(42.dp).padding(top = 10.dp),
+                                            contentAlignment = Alignment.TopEnd,
+                                        ) {
+                                            val minutes = task.dueTime?.takeIf { it > 0 }
+                                            if (minutes != null) {
+                                                val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
+                                                Text(
+                                                    formatMinutes(minutes),
+                                                    color = if (overdue) colors.destructive else colors.accent,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(Modifier.weight(1f)) {
+                                            OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                                                SwipeableTaskRow(
+                                                    state = state,
+                                                    task = task,
+                                                    rowBackground = colors.surface,
+                                                    onOpen = { state.openTask(task.id) },
+                                                    onLongPress = { showTaskActions(state, overlay, task.id) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                                if (dayTasks.isEmpty()) {
+                                    OrbitEmptyState(
+                                        icon = OrbitIconName.calendarCheck,
+                                        title = "这一天还没有安排",
+                                        hint = "点击右下角 + 快速添加",
                                     )
+                                } else {
+                                    dayTasks.forEach { task ->
+                                        SwipeableTaskRow(
+                                            state = state,
+                                            task = task,
+                                            rowBackground = colors.surface,
+                                            onOpen = { state.openTask(task.id) },
+                                            onLongPress = { showTaskActions(state, overlay, task.id) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -607,7 +670,13 @@ fun CalendarScreen(state: OrbitAppState) {
 }
 
 @Composable
-private fun DayHeader(state: OrbitAppState, date: LocalDate, count: Int) {
+private fun DayHeader(
+    state: OrbitAppState,
+    date: LocalDate,
+    count: Int,
+    compact: Boolean = false,
+    onToggleCompact: (() -> Unit)? = null,
+) {
     val colors = OrbitTheme.colors
     val holiday = state.repo.holiday(date.toString())
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -617,6 +686,14 @@ private fun DayHeader(state: OrbitAppState, date: LocalDate, count: Int) {
         )
         Spacer(Modifier.weight(1f))
         Text("共 $count 项", color = colors.secondaryText, fontSize = 12.sp)
+        if (onToggleCompact != null) {
+            OrbitIconButton(
+                if (compact) OrbitIconName.list else OrbitIconName.clock,
+                if (compact) "切换为卡片样式" else "切换为时间线样式",
+                onClick = onToggleCompact,
+                size = 16.dp,
+            )
+        }
     }
 }
 

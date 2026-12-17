@@ -452,6 +452,7 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     r.child(el().grow(1.0))
         // 行尾动作列（与列表行同位同序）：我的一天 → 收藏。
         .child(widgets::icon_button_small(
+            s,
             p,
             format!("table-myday-{id}"),
             &icons::SUN_MEDIUM,
@@ -460,6 +461,7 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             move |s: &mut State| s.toggle_my_day(id),
         ))
         .child(widgets::icon_button_small(
+            s,
             p,
             format!("table-fav-{id}"),
             &icons::STAR,

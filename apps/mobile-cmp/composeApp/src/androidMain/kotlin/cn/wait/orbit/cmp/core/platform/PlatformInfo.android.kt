@@ -19,3 +19,9 @@ actual fun platformRssBytes(): Long? = runCatching {
     Debug.getMemoryInfo(info)
     info.totalPss.toLong() * 1024L
 }.getOrNull()
+
+actual fun isDebugBuild(): Boolean = runCatching {
+    if (!AndroidAppContext.isInitialized()) return@runCatching false
+    (AndroidAppContext.context.applicationInfo.flags and
+        android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+}.getOrDefault(false)

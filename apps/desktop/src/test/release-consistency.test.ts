@@ -106,6 +106,9 @@ describe("发版一致性", () => {
   it("四个 Cargo.lock 的本地包版本行与源一致", () => {
     expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-core")).toBe(sourceVersion);
     expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-flutter")).toBe(sourceVersion);
+    expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-cmp-ffi")).toBe(
+      sourceVersion,
+    );
     expect(lockVersion(read(path.join(DESKTOP, "src-tauri/Cargo.lock")), "orbit")).toBe(
       sourceVersion,
     );
@@ -127,6 +130,31 @@ describe("发版一致性", () => {
     expect(lockVersion(read(path.join(ROOT, "apps/desktop-rune/Cargo.lock")), "orbit-core")).toBe(
       sourceVersion,
     );
+  });
+
+  it("CMP 壳版本清单与构建号与源一致（Android/桌面/BuildInfo/关于日志首条）", () => {
+    const pubspec = read(path.join(ROOT, "apps/mobile/pubspec.yaml"));
+    const build = /^version:\s*\d+\.\d+\.\d+\+(\d+)\s*$/m.exec(pubspec)?.[1];
+    expect(build, "pubspec.yaml 应形如 version: x.y.z+build").toBeTruthy();
+
+    const cmpAndroid = read(path.join(ROOT, "apps/mobile-cmp/androidApp/build.gradle.kts"));
+    expect(/versionName\s*=\s*"([^"]+)"/.exec(cmpAndroid)?.[1]).toBe(sourceVersion);
+    expect(/versionCode\s*=\s*(\d+)/.exec(cmpAndroid)?.[1]).toBe(build);
+
+    const cmpDesktop = read(path.join(ROOT, "apps/mobile-cmp/desktopApp/build.gradle.kts"));
+    expect(/packageVersion\s*=\s*"([^"]+)"/.exec(cmpDesktop)?.[1]).toBe(sourceVersion);
+
+    const buildInfo = read(
+      path.join(ROOT, "apps/mobile-cmp/composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/BuildInfo.kt"),
+    );
+    expect(buildInfo).toContain(`const val VERSION = "${sourceVersion}"`);
+    expect(buildInfo).toContain(`const val VERSION_CODE = ${build}`);
+
+    const about = read(
+      path.join(ROOT, "apps/mobile-cmp/composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/AboutContent.kt"),
+    );
+    const firstAbout = /ChangelogEntry\(\s*version = "([^"]+)"/.exec(about)?.[1];
+    expect(firstAbout, "CMP 关于页日志首条应解析出版本号").toBe(sourceVersion);
   });
 
   it("应用内更新日志头部条目 = 当前版本（Rust 数据源，发版时两处日志同一次提交写完）", () => {

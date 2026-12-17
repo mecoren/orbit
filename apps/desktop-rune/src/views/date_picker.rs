@@ -104,12 +104,18 @@ fn text_button(
 }
 
 fn time_step(
+    state: &State,
     p: &Palette,
     key: &'static str,
     label: &'static str,
     ic: &'static rune::Icon,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
+    let glyph = icon(ic, ICON_SM).color(p.muted);
+    let glyph = match state.icon_pose(key) {
+        Some(pose) => glyph.transform_matrix(pose.matrix()),
+        None => glyph,
+    };
     el().key(key)
         .role("button")
         .label(label)
@@ -119,8 +125,10 @@ fn time_step(
         .radius(RADIUS)
         .hover(p.hover)
         .press(p.press)
+        .hover_group()
+        .on_hover_change(widgets::icon_hover_play(key.to_string()))
         .on_press(on_press)
-        .child(icon(ic, ICON_SM).color(p.muted))
+        .child(glyph)
 }
 
 pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
@@ -167,6 +175,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
         .gap(SPACE_XS)
         .center_y()
         .child(time_step(
+            s,
             p,
             "picker-hour-prev",
             "减 1 小时",
@@ -191,6 +200,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
                 .color(p.muted),
         )
         .child(time_step(
+            s,
             p,
             "picker-hour-next",
             "加 1 小时",
@@ -215,6 +225,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
                 .color(p.muted),
         )
         .child(time_step(
+            s,
             p,
             "picker-minute-prev",
             "减 15 分钟",
@@ -222,6 +233,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.date_picker_minute(-15),
         ))
         .child(time_step(
+            s,
             p,
             "picker-minute-next",
             "加 15 分钟",
@@ -240,6 +252,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
                 .gap(SPACE_SM)
                 .center_y()
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     "picker-prev",
                     &icons::CHEVRON_LEFT,
@@ -255,6 +268,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
                         .truncate(),
                 )
                 .child(widgets::icon_button_small(
+                    s,
                     p,
                     "picker-next",
                     &icons::CHEVRON_RIGHT,

@@ -43,7 +43,8 @@ class QuickAddFlowTest {
         onNode(hasSetTextAction()).assertIsFocused()
         onNodeWithContentDescription("提醒").performClick()
         waitForIdle()
-        onNodeWithText("1 小时后").performClick()
+        // 今天视图默认截止 18:00 → 快捷档锚定截止（截止前 1 小时）。
+        onNodeWithText("截止前 1 小时").performClick()
         waitForIdle()
         // 工具栏弹层关闭后焦点必须回到输入框（IME 不能先收再弹）。
         onNode(hasSetTextAction()).assertIsFocused()

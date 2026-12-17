@@ -22,6 +22,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -30,7 +31,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.wait.orbit.cmp.core.theme.OrbitSaltTheme
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -39,11 +39,9 @@ import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.SeedData
 import cn.wait.orbit.cmp.data.model.OrbitData
-import com.moriafly.salt.ui.UnstableSaltUiApi
-import com.moriafly.salt.ui.material.GlassEffect
-import com.moriafly.salt.ui.material.glass
-import com.moriafly.salt.ui.material.glassSource
-import com.moriafly.salt.ui.material.rememberGlassSource
+import cn.wait.orbit.cmp.ui.components.OrbitGlassPanel
+import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import kotlinx.serialization.json.Json
 import org.junit.Test
 import java.io.File
@@ -61,23 +59,23 @@ private class GlassMemoryStorage : OrbitStorage {
 }
 
 /**
- * SaltUI 原生玻璃与壳层几何回归（第十四轮）。
+ * Miuix 原生玻璃（`miuix-blur`）与壳层几何回归（第二十二轮接替 SaltUI）。
  *
- * 1. 玻璃采样：离屏渲染彩色内容 + `Modifier.glass` 底栏，断言栏体区域像素
- *    随背后内容变化（若退化为实色面，标准差会接近 0）。
+ * 1. 玻璃采样：离屏渲染彩色内容 + `OrbitGlassPanel`（`textureBlur`）底栏，断言
+ *    栏体区域像素随背后内容变化（若退化为实色面，标准差会接近 0）。
  * 2. 壳层 1:1 几何：底栏项高 54、左右 12、下 12；FAB 56 且位于底栏上方；
  *    玻璃 FAB/底栏仍可被语义定位与点击。
  */
-@OptIn(ExperimentalTestApi::class, UnstableSaltUiApi::class)
+@OptIn(ExperimentalTestApi::class)
 class OrbitGlassTest {
     @Test
-    fun saltGlassSamplesContentBehindBar() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+    fun miuixBlurGlassSamplesContentBehindBar() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
         setContent { GlassProbe() }
         waitForIdle()
         val dir = File(System.getProperty("orbit.screenshotDir") ?: "../docs/screenshots")
         dir.mkdirs()
         val image = onRoot().captureToImage().toAwtImage()
-        val file = File(dir, "probe-salt-glass.png")
+        val file = File(dir, "probe-miuix-glass.png")
         ImageIO.write(image, "png", file)
         assertTrue(file.length() > 10_000, "screenshot too small: ${file.length()} bytes")
         // 底栏位于距底 20..78px 的中段；背后是蓝/白交替的 52dp 行，玻璃模糊后
@@ -167,63 +165,66 @@ class OrbitGlassTest {
         waitForIdle()
         onNodeWithText("外观设置").performClick()
         waitForIdle()
-        val pushedTitle = onNodeWithText("外观").fetchSemanticsNode().boundsInRoot
+        // 外观页有页头「外观」与卡外分组标题「外观」两处：取最上方（页头）节点。
+        val pushedTitle = onAllNodesWithText("外观").fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
         assertTrue(kotlin.math.abs(pushedTitle.left - 64f) < 1.5f, "外观页标题 left 应 64，实际 ${pushedTitle.left}")
     }
 
     @Composable
     private fun GlassProbe() {
         OrbitTheme(darkTheme = false) {
-            OrbitSaltTheme {
-                val colors = OrbitTheme.colors
-                val source = rememberGlassSource()
-                Box(Modifier.fillMaxSize().background(colors.background)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .glassSource(source)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        repeat(18) { index ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .background(
-                                        if (index % 2 == 0) colors.accent else colors.surface,
-                                        RoundedCornerShape(14.dp),
-                                    )
-                                    .padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "玻璃采样行 ${index + 1} · SaltUI Haze",
-                                    color = if (index % 2 == 0) colors.onAccent else colors.titleText,
-                                    fontSize = 15.sp,
+            val colors = OrbitTheme.colors
+            val source = rememberOrbitGlassSource()
+            Box(Modifier.fillMaxSize().background(colors.background)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(source)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    repeat(18) { index ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .background(
+                                    if (index % 2 == 0) colors.accent else colors.surface,
+                                    RoundedCornerShape(14.dp),
                                 )
-                            }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "玻璃采样行 ${index + 1} · Miuix Blur",
+                                color = if (index % 2 == 0) colors.onAccent else colors.titleText,
+                                fontSize = 15.sp,
+                            )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 20.dp)
-                            .width(360.dp)
-                            .height(58.dp)
-                            .glass(source, RoundedCornerShape(29.dp), GlassEffect.Regular()),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("SaltUI Glass Bottom Bar", color = colors.titleText, fontSize = 14.sp)
+                }
+                OrbitGlassPanel(
+                    source = source,
+                    shape = RoundedCornerShape(29.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 20.dp)
+                        .width(360.dp)
+                        .height(58.dp),
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Miuix Blur Bottom Bar", color = colors.titleText, fontSize = 14.sp)
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 24.dp, bottom = 96.dp)
-                            .size(56.dp)
-                            .glass(source, CircleShape, GlassEffect.Regular()),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                }
+                OrbitGlassPanel(
+                    source = source,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 24.dp, bottom = 96.dp)
+                        .size(56.dp),
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("+", color = colors.accent, fontSize = 26.sp)
                     }
                 }

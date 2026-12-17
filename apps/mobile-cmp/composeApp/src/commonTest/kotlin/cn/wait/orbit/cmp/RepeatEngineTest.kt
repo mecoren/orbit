@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.RepeatDraft
@@ -140,6 +141,23 @@ class RepeatEngineTest {
     }
 
     @Test
+    fun overdueSeriesFastForwardsPastTodayExceptFromDone() {
+        val base = day(2026, 9, 1)
+        val today = base + 7
+        // 每天每 2 天：序列 9/3、5、7、9 → 首个 > today(base+7) 是 base+8。
+        assertEquals(base + 8, nextRepeatDue(repeatTask(base, RepeatMode.DAILY, after = 2), today))
+        // 按完成日不参与快进：从完成日推进一个完整步长。
+        assertEquals(today + 2, nextRepeatDue(repeatTask(base, RepeatMode.DAILY, after = 2, fromDone = true), today))
+    }
+
+    @Test
+    fun repeatWithoutDueDateNeverSpawns() {
+        val today = day(2026, 9, 7)
+        assertNull(nextRepeatDue(repeatTask(null, RepeatMode.DAILY), today))
+        assertNull(nextRepeatDue(repeatTask(null, RepeatMode.NONE, repeatDays = 2), today))
+    }
+
+    @Test
     fun labelsDescribeRuleAndSuffixes() {
         assertEquals("每天", repeatLabel(repeatTask(mode = RepeatMode.DAILY)))
         assertEquals(
@@ -177,7 +195,7 @@ class RepeatRepositoryTest {
     @Test
     fun completingSpawnsNextAndDecrementsRemainingCount() {
         val repo = OrbitRepository(RepeatStorage())
-        val due = day(2026, 9, 7)
+        val due = todayLocal().epochDay()
         val id = repo.createTask(
             TaskDraft(
                 title = "每天打卡",
@@ -215,5 +233,33 @@ class RepeatRepositoryTest {
         val label = repeatLabel(repo.task(id)!!)
         assertEquals("每周五", label)
         assertEquals(dateFromEpochDay(day(2026, 9, 11)).monthNumber, 9)
+    }
+
+    @Test
+    fun overdueRepeatSpawnsFutureInstanceAndShiftsStartDate() {
+        val repo = OrbitRepository(RepeatStorage())
+        val today = todayLocal().epochDay()
+        val due = today - 5
+        val id = repo.createTask(
+            TaskDraft(
+                title = "逾期重复",
+                dueDate = due,
+                startDate = due - 1,
+                repeatMode = RepeatMode.DAILY,
+            ),
+        )
+        val spawned = repo.toggleDone(id)!!.spawned!!
+        assertEquals(today + 1, spawned.dueDate)
+        // startDate 按 due 差值（今天+1 - (今天-5) = 6 天）平移。
+        assertEquals(today, spawned.startDate)
+    }
+
+    @Test
+    fun repeatTaskWithoutDueDateDoesNotSpawn() {
+        val repo = OrbitRepository(RepeatStorage())
+        val id = repo.createTask(
+            TaskDraft(title = "无截止重复", repeatMode = RepeatMode.DAILY),
+        )
+        assertNull(repo.toggleDone(id)!!.spawned)
     }
 }

@@ -62,6 +62,7 @@ import cn.wait.orbit.cmp.data.DistributionSlice
 import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
@@ -96,7 +97,8 @@ fun StatsScreen(state: OrbitAppState) {
             onRefresh = {
                 refreshing = true
                 pullScope.launch {
-                    delay(350)
+                    state.refreshData()
+                    delay(300)
                     refreshing = false
                 }
             },
@@ -113,6 +115,15 @@ fun StatsScreen(state: OrbitAppState) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (summary.total == 0) {
+                item(key = "empty") {
+                    OrbitEmptyState(
+                        icon = OrbitIconName.barChart3,
+                        title = "暂无统计数据",
+                        hint = "创建并完成任务后，这里会显示你的完成趋势",
+                    )
+                }
+            } else {
             item(key = "overview-1") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OrbitStatTile("总任务", summary.total.toString(), Modifier.weight(1f))
@@ -181,10 +192,11 @@ fun StatsScreen(state: OrbitAppState) {
             }
             item(key = "weekday-dist") {
                 DistributionCard(
-                    title = "星期分布",
+                    title = "星期分布（已完成）",
                     slices = summary.weekdayDist,
                     emptyHint = "还没有完成记录",
                 )
+            }
             }
         }
         }

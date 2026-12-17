@@ -71,19 +71,21 @@ if (existsSync(flutterNav)) {
   }
 }
 
-// 4. UI 依赖唯一性：只允许 Compose + Miuix + SaltUI（禁止 Material3/shadcn/其他组件库）
+// 4. UI 依赖唯一性：只允许 Compose + Miuix（含官方 miuix-blur；禁止 Material3/SaltUI/shadcn/其他组件库）
 const gradle = read('composeApp/build.gradle.kts');
 const androidGradle = read('androidApp/build.gradle.kts');
 const desktopGradle = read('desktopApp/build.gradle.kts');
 const catalog = read('gradle/libs.versions.toml');
-const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
+const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter', 'salt-ui', 'io.github.moriafly', 'saltui'];
 for (const f of forbidden) {
-  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix + SaltUI');
+  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
 }
 check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
-check('SaltUI 依赖存在', catalog.includes('io.github.moriafly:salt-ui') && gradle.includes('libs.salt.ui'));
-check('SaltUI 主题桥存在', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt').includes('SaltTheme'));
-// SaltUI 使用 ART 内部 API：Google Play 要求关闭依赖元数据上报。
+check('Miuix 原生模糊模块存在', catalog.includes('top.yukonga.miuix.kmp:miuix-blur') && gradle.includes('libs.miuix.blur'));
+const themeSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
+check('主题层仅依赖 Miuix', themeSource.includes('MiuixTheme') && !themeSource.includes('Salt'));
+const uiSources = [gradle, catalog, read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt'), read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt')].join(String.fromCharCode(10));
+check('源码无 SaltUI/Haze 残留', !/moriafly|SaltUI|SaltTheme|GlassEffect|Haze/.test(uiSources));
 check('Google Play 依赖上报关闭', androidGradle.includes('includeInApk = false') && androidGradle.includes('includeInBundle = false'));
 check('KMP 库使用 AGP 9 android DSL', gradle.includes('    android {') && !gradle.includes('com.android.application'));
 check('Android 应用壳独立', existsSync(join(appRoot, 'androidApp/build.gradle.kts')));
@@ -163,11 +165,11 @@ for (const token of ['VIBRATE', 'MY_PACKAGE_REPLACED', 'QUICKBOOT_POWERON', 'and
 }
 check('第九轮实施计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-14-round9.md')));
 
-// 第十四轮：SaltUI 原生玻璃 + 壳层 1:1 几何 + OS4 清单页头
+// 第十四/二十二轮：Miuix 原生玻璃（miuix-blur）+ 壳层 1:1 几何 + OS4 清单页头
 const glassSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt');
-check('SaltUI 原生玻璃底座', glassSource.includes('Modifier.glass') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
+check('Miuix 原生玻璃底座', glassSource.includes('textureBlur') && glassSource.includes('LayerBackdrop') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
 const homeShellSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
-check('主壳接线玻璃采样源', homeShellSource.includes('rememberGlassSource') && homeShellSource.includes('glassSource(glassSource)') && homeShellSource.includes('OrbitGlassPanel'));
+check('主壳接线玻璃采样源', homeShellSource.includes('rememberOrbitGlassSource') && homeShellSource.includes('layerBackdrop(glassSource)') && homeShellSource.includes('OrbitGlassPanel'));
 check('底栏改用自绘玻璃（移除实色 FloatingNavigationBar）', !homeShellSource.includes('FloatingNavigationBar'));
 const orbitDimensSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
 for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 12.dp', 'bottomNavTopGap = 8.dp', 'bottomNavBottomGap = 12.dp', 'bottomNavMaxWidth = 520.dp']) {
@@ -177,13 +179,14 @@ check('玻璃 FAB', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/
 check('带壳页面滚动尾部净空', todayScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
 check('OS4 居中页头', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt').includes('os4: Boolean') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
 check('今天页头视图菜单标题', todayScreen.includes('openViewOptions') && todayScreen.includes('OrbitIconName.chevronDown'));
-check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('saltGlassSamplesContentBehindBar'));
+check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('miuixBlurGlassSamplesContentBehindBar'));
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
 
 // 第十五轮：Flutter 现网 UI 1:1 对齐（原语几何 + 卡片任务行 + 侧栏列表 + 底栏选中胶囊）
 const orbitComponentsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
 check('勾选框方角自绘（对齐 Flutter OrbitCheckbox）', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('RoundedCornerShape(4.dp)') && !orbitComponentsSource.includes('top.yukonga.miuix.kmp.basic.Checkbox'));
 check('按钮几何 48/14/17sp（对齐 Flutter OrbitButton）', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
+check('开关使用 Miuix 原生 Switch', orbitComponentsSource.includes('fun OrbitSwitch') && orbitComponentsSource.includes('SwitchDefaults.switchColors') && !orbitComponentsSource.includes('Switcher('));
 check('页头 16 留白 + 主题色渐变', orbitComponentsSource.includes('.padding(horizontal = 16.dp)') && orbitComponentsSource.includes('headerTint'));
 check('底栏选中胶囊（对齐 MiuixGlassNavigationBar）', orbitDimensSource.includes('val navIndicator: Color') && homeShellSource.includes('orbitBottomNavIndicator') && homeShellSource.includes('colors.navIndicator'));
 const cardSegmentSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');
@@ -196,6 +199,57 @@ const sidebarSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/u
 check('侧栏快捷行/功能行对齐 Flutter', sidebarSource.includes('SidebarCountBadge') && sidebarSource.includes('SidebarFeatureRow') && sidebarSource.includes('OrbitCardEdge.of(index, quickViews.size)'));
 check('快捷视图标签/图标对齐', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('NEXT_7_DAYS("近7天", OrbitIconName.calendarRange)'));
 check('任务行回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitTaskRowTest.kt')));
+
+// 第二十二轮：设置主页数据导出（明文）/ 数据库维护 / 导入文件（迁移）1:1
+const settingsDataCards = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsDataCards.kt');
+check('设置数据导出卡（明文）', settingsDataCards.includes('fun SettingsPlaintextExportCard') && ['数据导出（明文）', '导出 JSON', '导出 CSV', '导出日历（ICS）', '导出明文数据', '排除已删除条目'].every((t) => settingsDataCards.includes(t)));
+check('设置数据库维护卡', settingsDataCards.includes('fun SettingsMaintenanceCard') && ['数据库维护', '立即维护', '快照已重写'].every((t) => settingsDataCards.includes(t)) && repoSource.includes('fun maintainStorage') && repoSource.includes('data class StorageMaintenanceResult'));
+check('设置导入迁移卡', settingsDataCards.includes('fun SettingsImportCard') && ['导入文件（迁移）', '选择文件并预览导入', 'CsvImportPreviewSheet'].every((t) => settingsDataCards.includes(t)));
+const settingsOrder = ['SettingsPlaintextExportCard', 'SettingsMaintenanceCard', 'SettingsImportCard', 'about-group'].map((t) => settingsScreenSource.indexOf(t));
+check('设置三卡接入且位于关于卡之前', settingsOrder.every((i) => i >= 0) && settingsOrder.every((v, i, arr) => i === 0 || v > arr[i - 1]));
+check('存储维护单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/MaintenanceTest.kt')) && existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsDataCardsTest.kt')));
+check('第二十二轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round22.md')));
+
+// 第二十三轮：设置子页逐屏 1:1 + 弹层层栈 + 调试测试数据页
+const r23HolidayService = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HolidayService.kt');
+const r23Overlay = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt');
+const r23Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r23Screens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/Screens.kt');
+const r23About = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/AboutScreens.kt');
+const r23Ops = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/OpsScreens.kt');
+const r23Conflicts = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncConflictsScreen.kt');
+const r23TestData = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TestDataScreen.kt');
+const r23PlatformInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/PlatformInfo.kt');
+check('外观页四行下拉偏好', ['OrbitDropdownPreferenceRow(', '主题模式', '亮暗随系统或手动指定', '全文文本缩放档位', '标题与正文的笔画粗细', 'Fab、载入指示与链接', '自定义…', 'LabelPaletteHexes'].every((t) => settingsScreenSource.includes(t)));
+check('标签/模板管理分组卡与行内操作', ['fun LabelManagerScreen', 'fun LabelRow', '更换颜色', '新建标签', 'fun TemplateManagerScreen', 'fun TemplateRow', '不预填'].every((t) => settingsScreenSource.includes(t)));
+check('节假日缓存独立页与更新范围修复', r23Screens.includes('data object HolidayCache') && settingsScreenSource.includes('fun HolidayCacheScreen') && r23HolidayService.includes('fun holidayUpdateScopeYears') && ['缓存概览', '立即更新', '按年份范围获取', '更新该年', '每月自动更新'].every((t) => settingsScreenSource.includes(t)));
+check('通知历史分组与下拉偏好', ['提醒设置', '历史记录', 'OrbitDropdownPreferenceRow(', 'formatMonthDayTime'].every((t) => settingsScreenSource.includes(t)));
+check('弹层层栈（嵌套选择器保草稿）', r23Overlay.includes('class OrbitOverlayState') && r23Overlay.includes('layerEntries') && r23Overlay.includes('fun clear()'));
+check('确认弹层冷静期 holdSeconds', orbitComponentsSource.includes('holdSeconds') && r23Sheets.includes('holdSeconds'));
+check('测试数据页（仅 debug）', r23TestData.includes('fun TestDataScreen') && ['生成规模', '一键生成', '清除示例', '生成示例数据（第 1 步 / 共 2 步）'].every((t) => r23TestData.includes(t)) && repoSource.includes('fun devSeedDemoData') && repoSource.includes('fun devSeedClear') && r23PlatformInfo.includes('expect fun isDebugBuild'));
+check('关于/日志/开源版式', ['ChangelogCategoryBadge', 'OrbitCardSegment', '筛选与排序', '基础信息'].every((t) => r23About.includes(t)) && ['查看历史版本', '查看开源组件', '查看开源许可'].every((t) => settingsScreenSource.includes(t)));
+check('诊断/存储/冲突版式', ['采样场景', 'OrbitDropdownPreferenceRow('].every((t) => r23Ops.includes(t)) && r23Conflicts.includes('查看差异') && r23Conflicts.includes('载荷损坏'));
+check('设置子页回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsSubpagesParityTest.kt')) && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DevSeedAndHolidayTest.kt')));
+check('第二十三轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round23.md')));
+
+// 第二十四轮：三路审计差距清零 + 发版门禁对齐
+const r24QuickParse = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/QuickParse.kt');
+const r24Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r24TaskQuery = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskQuery.kt');
+const r24Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r24Today = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TodayScreen.kt');
+const r24Calendar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt');
+const r24Trash = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r24Detail = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
+const r24Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/StatsScreen.kt');
+const r24TestDir = 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp';
+const r24UiTestDir = 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp';
+check('第二十四轮：NLP 共享向量与默认值对齐', r24QuickParse.includes('repeatMode') && r24QuickParse.includes('nowMinutes') && existsSync(join(appRoot, `${r24UiTestDir}/QuickParseVectorsTest.kt`)) && existsSync(join(appRoot, `${r24TestDir}/Round24LogicTest.kt`)) && existsSync(join(appRoot, `${r24UiTestDir}/Round24ParityTest.kt`)));
+check('第二十四轮：保存筛选器新条件', r24Models.includes('val priorityMin: Int = 0') && r24Models.includes('val dueOverdue: Boolean = false') && r24Models.includes('val hasOpenSubtask: Boolean? = null') && r24TaskQuery.includes('savedConditionsFromList') && existsSync(join(appRoot, `${r24TestDir}/SavedFilterConditionsTest.kt`)));
+check('第二十四轮：提醒预设/改期/视图与日历偏好', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReminderPresets.kt')) && existsSync(join(appRoot, `${r24TestDir}/ReminderPresetsTest.kt`)) && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/RescheduleDue.kt')) && r24Models.includes('todayQuickView') && r24Models.includes('calendarDayCompact'));
+check('第二十四轮：菜单/今天九视图/日历样式/垃圾箱冷静期', r24Sheets.includes('onEnterSelection') && r24Sheets.includes('添加评论') && r24Today.includes('QuickView.entries') && r24Calendar.includes('切换为时间线样式') && r24Trash.includes('holdSeconds = 3') && r24Trash.includes('再次确认：清空回收站') && r24Detail.includes('showDurationPicker'));
+check('第二十四轮：统计空态与主 CI 门禁', r24Stats.includes('星期分布（已完成）') && r24Stats.includes('暂无统计数据') && readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8').includes('mobile-cmp:') && readFileSync(join(repo, '.github/workflows/mobile-cmp-release.yml'), 'utf8').includes('SHA256SUMS.cmp-unix-${RUNNER_OS}'));
+check('第二十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round24.md')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));

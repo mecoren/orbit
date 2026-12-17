@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- miuix-blur 清单声明 minSdk=33 是因 AGSL RuntimeShader 需 API 33；库内
+         isRuntimeShaderSupported() 在 33 以下返回 false，OrbitGlass 已提供实色回退面。
+         用 overrideLibrary 保留 minSdk 26（对齐 Flutter 参考端 24/仓库 26 口径），
+         低版本不触发任何 API 33 调用。 -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
     <!-- Android 11+ 包可见性：应用内更新要把 APK 交给系统安装器。 -->
     <queries>

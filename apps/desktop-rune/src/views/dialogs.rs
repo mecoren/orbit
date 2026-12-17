@@ -1030,6 +1030,7 @@ pub fn holiday_range_modal(s: &State, p: &Palette) -> El {
                     .w(72.0),
             )
             .child(widgets::icon_button_small(
+                s,
                 p,
                 format!("{key_prefix}-minus"),
                 &icons::MINUS,
@@ -1043,6 +1044,7 @@ pub fn holiday_range_modal(s: &State, p: &Palette) -> El {
                     .color(p.ink),
             )
             .child(widgets::icon_button_small(
+                s,
                 p,
                 format!("{key_prefix}-plus"),
                 &icons::PLUS,
@@ -2059,17 +2061,15 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
                         .font(theme::style(theme::TEXT_14_SEMIBOLD))
                         .color(p.ink),
                 )
-                .child(
-                    el().key("batch-labels-close")
-                        .role("button")
-                        .label("关闭")
-                        .size(24.0, 24.0)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .on_press(|s: &mut State| s.close_batch_labels())
-                        .child(icon(&icons::X, 14.0).color(p.muted)),
-                ),
+                .child(widgets::icon_button_small(
+                    s,
+                    p,
+                    "batch-labels-close",
+                    &icons::X,
+                    "关闭",
+                    false,
+                    |s: &mut State| s.close_batch_labels(),
+                )),
         )
         .child(
             text("勾选要保留/添加的标签；未勾选的将从所选任务移除。")

@@ -115,7 +115,7 @@ class QuickParseTest {
 
     @Test
     fun parsesTimePriorityProjectAndLabel() {
-        val parsed = QuickParse.parse("今天 15:00 P3 #工作 @重要 开周会", today, projects, labels)
+        val parsed = QuickParse.parse("今天 15:00 !3 #工作 @重要 开周会", today, projects, labels)
         assertEquals("开周会", parsed.title)
         assertEquals(today.epochDay(), parsed.dueDate)
         assertEquals(15 * 60, parsed.dueTime)
@@ -196,7 +196,8 @@ class TaskQueryTest {
     fun countsAlignWithViews() {
         assertEquals(1, TaskQuery.countFor(QuickView.DONE, tasks))
         assertEquals(1, TaskQuery.countFor(QuickView.NO_DATE, tasks))
-        assertEquals(1, TaskQuery.countFor(QuickView.UPCOMING, tasks))
+        // 计划内含逾期/今天（全部有截止的未完成：#1 #2 #3 #4 #7），与列表匹配一致。
+        assertEquals(5, TaskQuery.countFor(QuickView.UPCOMING, tasks))
     }
 
     @Test
@@ -357,7 +358,8 @@ class RepositoryTest {
         assertTrue(data.tasks.size > 100)
         assertTrue(data.projects.size >= 4)
         assertTrue(data.labels.size >= 4)
-        val today = LocalDate(2026, 12, 13).epochDay()
+        // 种子数据按 todayLocal() 生成；断言基准必须同为当天，写死日期会随日历翻篇假红。
+        val today = todayLocal().epochDay()
         assertTrue(data.tasks.any { it.dueDate == today })
         assertTrue(data.tasks.any { it.dueDate != null && it.dueDate < today })
         assertTrue(data.tasks.any { it.dueDate != null && it.dueDate > today })
