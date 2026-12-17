@@ -402,6 +402,8 @@ data class AppSettings(
     val kanbanGroupBy: String = "STATUS",
     /** 今天页签视图菜单选中档（QuickView.name；对齐 Flutter loadQuickView/saveQuickView 本机偏好）。 */
     val todayQuickView: String = "TODAY",
+    /** 日历选中日「时间线（紧凑）」样式开关（对齐 Flutter todo_calendar_day_compact 本机偏好）。 */
+    val calendarDayCompact: Boolean = false,
     /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
 )

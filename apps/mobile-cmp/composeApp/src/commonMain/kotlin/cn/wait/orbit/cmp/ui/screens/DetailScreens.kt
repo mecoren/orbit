@@ -1008,8 +1008,17 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
                             icon = if (existing.archived) OrbitIconName.folderOpen else OrbitIconName.archive,
                             title = if (existing.archived) "恢复项目" else "归档项目",
                             onClick = {
-                                if (existing.archived) state.repo.restoreProject(existing.id) else state.repo.archiveProject(existing.id)
-                                state.back()
+                                val archived = existing.archived
+                                showConfirm(
+                                    overlay,
+                                    if (archived) "取消归档" else "归档项目",
+                                    if (archived) "恢复后项目将回到侧栏列表。" else "归档后项目将从侧栏隐藏，可在「已归档」中恢复。",
+                                    if (archived) "恢复" else "归档",
+                                    false,
+                                ) {
+                                    if (archived) state.repo.restoreProject(existing.id) else state.repo.archiveProject(existing.id)
+                                    state.back()
+                                }
                             },
                             trailing = null,
                         )

@@ -288,8 +288,16 @@ fun SidebarScreen(state: OrbitAppState) {
                                         )
                                     },
                                     onRestore = {
-                                        state.repo.restoreProject(project.id)
-                                        state.showToast("已恢复项目")
+                                        showConfirm(
+                                            overlay,
+                                            "取消归档",
+                                            "恢复后项目将回到侧栏列表。",
+                                            "恢复",
+                                            false,
+                                        ) {
+                                            state.repo.restoreProject(project.id)
+                                            state.showToast("已恢复项目")
+                                        }
                                     },
                                 )
                             }
@@ -666,9 +674,17 @@ private fun showProjectActions(
                 icon = OrbitIconName.archive,
                 title = "归档项目",
                 onClick = {
-                    state.repo.archiveProject(project.id)
                     overlay.dismiss()
-                    state.showToast("已归档项目")
+                    showConfirm(
+                        overlay,
+                        "归档项目",
+                        "归档后项目将从侧栏隐藏，可在「已归档」中恢复。",
+                        "归档",
+                        false,
+                    ) {
+                        state.repo.archiveProject(project.id)
+                        state.showToast("已归档项目")
+                    }
                 },
                 trailing = null,
             )
