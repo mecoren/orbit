@@ -342,22 +342,27 @@ data class HolidayEntry(
 @Serializable
 data class BackupPrefs(
     val enabled: Boolean = false,
-    val scheduleType: String = "daily",
+    /** off / hourly / daily / weekly / monthly / yearly（默认关闭，对齐 Flutter BackupPrefs.initial）。 */
+    val scheduleType: String = "off",
     val hour: Int = 3,
     val minute: Int = 0,
+    /** 每小时档的分钟（0–59；null = 旧数据，回退普通 minute；对齐 Flutter scheduleMinute）。 */
+    val scheduleMinute: Int? = null,
     val weekday: Int = 0,
     val dayOfMonth: Int = 1,
     val month: Int = 1,
     val keepLatest: Boolean = false,
     /** 备份目标：本机文件 / 云端加密副本（可双开；至少开一个）。 */
     val targetLocal: Boolean = true,
-    val targetCloud: Boolean = false,
+    val targetCloud: Boolean = true,
     val lastBackupAt: Long = 0L,
     val nextBackupAt: Long = 0L,
 )
 
 @Serializable
 data class AppSettings(
+    /** 本机设备标识（备份预览「来源设备」；只在本地生成，导入/同步不覆盖他机身份）。 */
+    val deviceId: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
     val fontWeight: Int = 400,

@@ -4,8 +4,13 @@ import java.io.File
 
 /** 桌面：~/.orbit/backups（与数据目录并列，便于用户自查）。 */
 actual object BackupStore {
-    private fun directory(): File =
-        File(System.getProperty("user.home"), ".orbit/backups").apply { mkdirs() }
+    private fun directory(): File {
+        // 测试/自定义数据目录：优先 -Dorbit.backupDir / ORBIT_BACKUP_DIR，缺省 ~/.orbit/backups。
+        val override = System.getProperty("orbit.backupDir")?.takeIf { it.isNotBlank() }
+            ?: System.getenv("ORBIT_BACKUP_DIR")?.takeIf { it.isNotBlank() }
+        return (if (override != null) File(override) else File(System.getProperty("user.home"), ".orbit/backups"))
+            .apply { mkdirs() }
+    }
 
     actual fun dir(): String = directory().absolutePath
 

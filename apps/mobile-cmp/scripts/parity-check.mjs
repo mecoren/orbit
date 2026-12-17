@@ -71,21 +71,38 @@ if (existsSync(flutterNav)) {
   }
 }
 
-// 4. UI 依赖唯一性：只允许 Compose + Miuix（含官方 miuix-blur；禁止 Material3/SaltUI/shadcn/其他组件库）
+// 4. UI 依赖唯一性：只允许 Compose + Miuix + SaltUI（含官方 miuix-blur；禁止 Material3/shadcn/其他组件库）
 const gradle = read('composeApp/build.gradle.kts');
 const androidGradle = read('androidApp/build.gradle.kts');
 const desktopGradle = read('desktopApp/build.gradle.kts');
 const catalog = read('gradle/libs.versions.toml');
-const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter', 'salt-ui', 'io.github.moriafly', 'saltui'];
+const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
 for (const f of forbidden) {
-  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
+  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix + SaltUI');
 }
 check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
 check('Miuix 原生模糊模块存在', catalog.includes('top.yukonga.miuix.kmp:miuix-blur') && gradle.includes('libs.miuix.blur'));
+check(
+  'SaltUI 依赖存在（3.1.0）',
+  catalog.includes('io.github.moriafly:salt-ui') &&
+    catalog.includes('saltui = "3.1.0"') &&
+    gradle.includes('libs.salt.ui'),
+);
 const themeSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
-check('主题层仅依赖 Miuix', themeSource.includes('MiuixTheme') && !themeSource.includes('Salt'));
+check(
+  '主题层同时装配 Miuix + SaltUI 主题桥',
+  themeSource.includes('MiuixTheme') &&
+    themeSource.includes('SaltTheme') &&
+    themeSource.includes('fun OrbitSaltTheme'),
+);
 const uiSources = [gradle, catalog, read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt'), read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt')].join(String.fromCharCode(10));
-check('源码无 SaltUI/Haze 残留', !/moriafly|SaltUI|SaltTheme|GlassEffect|Haze/.test(uiSources));
+const orbitComponentsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+check(
+  'SaltUI Switcher 已接入，玻璃仍走 Miuix miuix-blur（无 Haze 直用）',
+  orbitComponentsSource.includes('OrbitSaltTheme') &&
+    orbitComponentsSource.includes('Switcher(') &&
+    !/dev\.chrisbanes\.haze|GlassEffect/.test(uiSources),
+);
 check('Google Play 依赖上报关闭', androidGradle.includes('includeInApk = false') && androidGradle.includes('includeInBundle = false'));
 check('KMP 库使用 AGP 9 android DSL', gradle.includes('    android {') && !gradle.includes('com.android.application'));
 check('Android 应用壳独立', existsSync(join(appRoot, 'androidApp/build.gradle.kts')));
@@ -103,11 +120,53 @@ check('更新 FileProvider 注册', manifest.includes('androidx.core.content.Fil
 check('更新缓存白名单', existsSync(join(appRoot, 'androidApp/src/main/res/xml/file_paths.xml')) && read('androidApp/src/main/res/xml/file_paths.xml').includes('cache-path'));
 check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 
-// 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束）
+// 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束；第二十五轮备份页 1:1 拆分）
 const syncScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
-for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '备份到云端', '云端备份列表（选择恢复）', '从文件恢复加密备份']) {
+for (const label of ['同步密码（端到端加密）', '同步历史']) {
   check(`同步/备份入口：${label}`, syncScreens.includes(label));
 }
+const backupScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
+for (const label of [
+  '备份是端到端加密的全量数据包（.orfullsync）',
+  '导出本地备份',
+  '备份到云端',
+  '从本地文件恢复',
+  '从云端副本恢复',
+  '自动备份',
+  '写入本机备份目录',
+  '上传云端副本',
+  '仅保留最新一份',
+  '本机备份文件',
+  '从备份恢复全部数据',
+  '最后确认：立即覆盖恢复',
+  '版本不一致仍要恢复',
+  '仍然恢复',
+]) {
+  check(`备份与恢复入口：${label}`, backupScreens.includes(label));
+}
+check(
+  '备份恢复三段 5s 冷静期',
+  (backupScreens.match(/holdSeconds = 5/g) ?? []).length >= 2 &&
+    backupScreens.includes('mutableStateOf(5)') &&
+    backupScreens.includes('delay(1000)'),
+);
+const fullBackupSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/FullBackupService.kt');
+const backupRepoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+check(
+  '备份元数据与预览（来源设备/schema/统计/抽样）',
+  fullBackupSource.includes('val deviceId: String = ""') &&
+    fullBackupSource.includes('CURRENT_SCHEMA_VERSION') &&
+    fullBackupSource.includes('val schemaMismatch') &&
+    fullBackupSource.includes('val alive: Int') &&
+    fullBackupSource.includes('val sampleTasks: List<BackupSampleTask>'),
+);
+check(
+  '恢复保留本机身份与同步凭据',
+  backupRepoSource.includes('syncCrypto = previous.settings.syncCrypto') &&
+    backupRepoSource.includes('deviceId = previous.settings.deviceId'),
+);
+check('备份预设备忘关闭且目标双开', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val scheduleMinute: Int? = null'));
+check('备份静态与回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round25BackupUiTest.kt')));
 const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
 check('同步口令只存校验器', repoSource.includes('syncVerifier') && !repoSource.includes('val syncPassword: String = ""'));
 check('项目默认视图档', repoSource.includes('fun projectViewMode') && repoSource.includes('fun setProjectViewMode'));
@@ -138,7 +197,7 @@ for (const label of ['Orbit 导出格式', 'Todoist 模板', 'TickTick 模板', 
 }
 check('导入映射/预览入口', csvImport.includes('fun mapCsvRows') && csvImport.includes('fun previewCsvImport'));
 check('导入执行落库', repoSource.includes('fun importCsvPreset'));
-const importCard = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
+const importCard = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsDataCards.kt');
 check('导入卡含预设选择与预览', importCard.includes('CsvImportPreset.ORBIT') && importCard.includes('选择文件并预览导入'));
 check('预览弹层', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/CsvImportSheet.kt')));
 check('ICS 优先级导出表', repoSource.includes('6 - task.priority') && repoSource.includes('DTSTART;VALUE=DATE') && repoSource.includes('CATEGORIES:'));
@@ -183,10 +242,15 @@ check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
 
 // 第十五轮：Flutter 现网 UI 1:1 对齐（原语几何 + 卡片任务行 + 侧栏列表 + 底栏选中胶囊）
-const orbitComponentsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
 check('勾选框方角自绘（对齐 Flutter OrbitCheckbox）', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('RoundedCornerShape(4.dp)') && !orbitComponentsSource.includes('top.yukonga.miuix.kmp.basic.Checkbox'));
 check('按钮几何 48/14/17sp（对齐 Flutter OrbitButton）', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
-check('开关使用 Miuix 原生 Switch', orbitComponentsSource.includes('fun OrbitSwitch') && orbitComponentsSource.includes('SwitchDefaults.switchColors') && !orbitComponentsSource.includes('Switcher('));
+check(
+  '开关使用 SaltUI Switcher + OrbitSaltTheme',
+  orbitComponentsSource.includes('fun OrbitSwitch') &&
+    orbitComponentsSource.includes('Switcher(state = checked') &&
+    orbitComponentsSource.includes('OrbitSaltTheme') &&
+    !orbitComponentsSource.includes('SwitchDefaults.switchColors'),
+);
 check('页头 16 留白 + 主题色渐变', orbitComponentsSource.includes('.padding(horizontal = 16.dp)') && orbitComponentsSource.includes('headerTint'));
 check('底栏选中胶囊（对齐 MiuixGlassNavigationBar）', orbitDimensSource.includes('val navIndicator: Color') && homeShellSource.includes('orbitBottomNavIndicator') && homeShellSource.includes('colors.navIndicator'));
 const cardSegmentSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');

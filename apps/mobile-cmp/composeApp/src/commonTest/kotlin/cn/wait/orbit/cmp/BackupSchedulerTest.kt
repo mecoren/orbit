@@ -35,11 +35,13 @@ class BackupSchedulerTest {
         dayOfMonth: Int = 1,
         month: Int = 1,
         enabled: Boolean = true,
+        scheduleMinute: Int? = null,
     ) = BackupPrefs(
         enabled = enabled,
         scheduleType = type,
         hour = hour,
         minute = minute,
+        scheduleMinute = scheduleMinute,
         weekday = weekday,
         dayOfMonth = dayOfMonth,
         month = month,
@@ -49,6 +51,9 @@ class BackupSchedulerTest {
     fun hourlyAndDailyCeiling() {
         assertEquals(at("2026-12-14T10:45:00Z"), nextBackupAt(prefs("hourly", minute = 45), now, TimeZone.UTC))
         assertEquals(at("2026-12-14T11:15:00Z"), nextBackupAt(prefs("hourly", minute = 15), now, TimeZone.UTC))
+        // 新数据走 scheduleMinute（含 0 分，不能被普通 minute 覆盖）。
+        assertEquals(at("2026-12-14T11:05:00Z"), nextBackupAt(prefs("hourly", minute = 45, scheduleMinute = 5), now, TimeZone.UTC))
+        assertEquals(at("2026-12-14T11:00:00Z"), nextBackupAt(prefs("hourly", minute = 45, scheduleMinute = 0), now, TimeZone.UTC))
         assertEquals(at("2026-12-14T12:00:00Z"), nextBackupAt(prefs("daily", hour = 12), now, TimeZone.UTC))
         assertEquals(at("2026-12-15T03:00:00Z"), nextBackupAt(prefs("daily", hour = 3), now, TimeZone.UTC))
     }
@@ -102,6 +107,7 @@ class BackupSchedulerTest {
             it.copy(
                 backup = BackupPrefs(
                     enabled = true,
+                    scheduleType = "daily",
                     targetLocal = false,
                     targetCloud = false,
                     nextBackupAt = 1L,
@@ -114,6 +120,7 @@ class BackupSchedulerTest {
             it.copy(
                 backup = BackupPrefs(
                     enabled = true,
+                    scheduleType = "daily",
                     targetLocal = false,
                     targetCloud = true,
                     nextBackupAt = 1L,
@@ -124,5 +131,15 @@ class BackupSchedulerTest {
         // 未设置同步密码：本轮不产出云端载荷，但要如实提示跳过原因。
         assertEquals(null, cloudOnly.cloudPayload)
         assertEquals(true, cloudOnly.message?.contains("云端跳过") == true)
+    }
+
+    @Test
+    fun defaultPrefsAreOffWithBothTargetsOn() {
+        val defaults = BackupPrefs()
+        assertEquals("off", defaults.scheduleType)
+        assertEquals(false, defaults.enabled)
+        assertEquals(true, defaults.targetLocal)
+        assertEquals(true, defaults.targetCloud)
+        assertEquals(0L, nextBackupAt(defaults, now, TimeZone.UTC))
     }
 }

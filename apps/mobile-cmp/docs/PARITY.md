@@ -1,8 +1,10 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-17（第二十三轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-17（第二十六轮）。
 >
-> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮按用户「纯 Compose + Miuix」约束移除（ADR 0018）。
+> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮曾按「纯 Compose + Miuix」解释移除（ADR 0018）；
+> **第二十六轮按用户「要包含 SaltUI」要求恢复 SaltUI 3.1.0**——Miuix 组件主体 + SaltUI `Switcher`/主题桥，
+> 玻璃继续沿用 Miuix `miuix-blur`（ADR 0019 部分取代 ADR 0018 的依赖口径）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -264,7 +266,46 @@
 | 回归用例 | ✅ | 新增 `DevSeedAndHolidayTest` 3 例（幂等生成/清理保留手工行、节假日更新范围、模板不预填）、`SettingsSubpagesParityTest` 6 例（外观四下拉/标签与模板/通知历史与节假日/诊断与存储/关于日志开源/测试数据两步确认）；`SettingsOpsUiTest`/`OrbitUiSmokeTest`/`OrbitGlassTest` 同步新文案 |
 | 终验与门禁 | ✅ | `desktopTest **236/236 ×2**`（0 fail/0 skip）；Debug APK **17,752,182 B** / Release **3,635,603 B**；`:desktopApp:createDistributable` 成功；七门禁 + `parity-report` 全 0；ktlint 基线随新源集重建后 `KTLINT_OK` |
 
-## 二、差距与平台边界（第二十三轮复核 2026-12-17）
+## 一之十四、第二十四轮：功能长尾对齐收口（2026-12-17）
+
+> 第二十四轮 S1–S12 已按节点提交（`ac87151`、`7d68af1`、`bc44928`、`bf79ef0`、`57802a7`、`ad6b97f`、`26d761d`、`f5baef2`、`3e5ada5`、`49a1318`、`68c5cd7` 等）；S13 终验与 S14 文档回写随第二十五轮收口。
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 计数 / 过滤 / 重复任务 | ✅ | 快捷视图计数与列表共用 `TaskQuery` 口径（全部/未完成=未完成、计划内=有截止未完成、近 7 天含逾期）；重复任务无截止不派生、逾期多周期快进、派生实例 `startDate` 平移；`RepeatEngineTest` / `RepeatRepositoryTest` 补边界 |
+| 保存筛选器 | ✅ | `TaskFilterConditions` 增 `priorityMin` / `dueOverdue` / `hasOpenSubtask`；`dueWithinDays` 改 `[today, today+days)`；编辑器三态/下限控件；「保存为筛选器」带入列表条件；`SavedFilterConditionsTest` 5 例 |
+| 快速添加 NLP 与默认值 | ✅ | `QuickParse` 全量移植 Flutter v2（时段/半点/点钟/全角冒号/已过顺延/组合时长/每月 N 号/`#` `@` 精确优先前缀匹配/输出 repeatMode/after）；NLP > 手动 > 视图默认；`QuickParseVectorsTest` 共享 54 向量 |
+| 提醒快捷档 | ✅ | `ReminderPresets` 统一详情、快速添加工具栏、完整表单、长按任务菜单（结束时/截止当天 9:00/截止前 1h·30m·15m/无截止今天明天 9:00，同刻去重）；`ReminderPresetsTest` 4 例 |
+| 长按菜单 / 今天视图菜单 | ✅ | 长按任务菜单补多选/编辑/评论与日期快捷档；今天视图菜单九档打勾并持久化 `todayQuickView`；完整表单预填回写；`QuickDateOptions` |
+| 任务表单 / 详情 / 日历 / 垃圾箱 | ✅ | 持续提醒间隔、内联新建标签、时长 45/90/180 与自定义 1–10080、评论删除确认、拍照附件；项目归档二次确认；日历紧凑时间线与拖拽上限；垃圾箱单条 3 秒、清空两段 3 秒确认与长按菜单 |
+| 统计 / 列表 / 分诊 / 空态 / 周回顾 | ✅ | 统计零数据空态 + 星期分布 + 下拉刷新；编辑项目、清除筛选重置、手动排序隐藏方向、矩阵隐藏批量选择；空态动作按钮；分诊与日历共用 `RescheduleDue`；周回顾停滞边界 `<= today-7`；今天页不含裸「我的一天」 |
+| 回归用例 | ✅ | `Round24LogicTest` 5 例、`Round24ParityTest` 3 例，以及筛选器/提醒/快速解析/重复/表单等新增与扩充用例；全量 265 例通过 |
+
+## 一之十五、第二十五轮：备份与恢复页 1:1 + 元数据/三段确认（2026-12-17）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 备份元数据与设备身份 | ✅ | `FullBackupEnvelope` 增 `deviceId` / `schemaVersion` / `appVersion`（旧信封无字段仍可读，来源设备回退备份内 settings）；`FullBackupPreview` 输出 schema 比对、存活/已完成/回收站统计、抽样任务（标题/项目/完成态）；`AppSettings.deviceId` 首次导出懒生成并稳定落库；`FullBackupTest` +2 例 |
+| 恢复保留本机身份与凭据 | ✅ | `OrbitRepository.importJson` 保留本机 `deviceId` / `masterAuth` / `syncConfig` / `syncCrypto` / `syncHistory` / `backup`；修复全量恢复后同步校验器被清空、云端同步配置丢失的数据安全缺陷；恢复后设备标识不被来源设备覆盖 |
+| 备份偏好对齐 | ✅ | `BackupPrefs` 默认 `scheduleType=off`、`targetCloud=true`，新增可空 `scheduleMinute`（0 分有效，旧数据回退 `minute`）；`nextBackupAt` hourly 使用 `scheduleMinute`；`BackupSchedulerTest` +1 例并补 hourly 边界 |
+| 自动备份下拉偏好行 | ✅ | 频率六档、每小时分钟（5 分步进）、小时 24 档、普通分钟 15 档、星期（周日–周六）、日期 1–28、月 1–12 全部 `OrbitDropdownPreferenceRow` + 选择弹层；行内常驻当前值；本机/云端目标至少保留一个；`OrbitSettingsSwitchRow` 整行可点（对齐 Flutter） |
+| 备份与恢复四段卡片 | ✅ | 新 `BackupScreen.kt`：备份（加密说明/上次备份/本机设备标识/导出本地备份 + 备份到云端/云端可用状态）、恢复（从本地文件恢复 / 从云端副本恢复 + 份数）、自动备份、本机备份文件（整行恢复 + 删除二次确认）；明文 JSON/CSV/ICS 与导入迁移仍在设置主页数据卡；旧 `BackupScreen` 从 `SyncBackupScreens.kt` 移除 |
+| 恢复预览与三段 5s 冷静期 | ✅ | 本地文件 / 云端副本 / 本机备份条目统一 peek → 预览确认（来源、备份时间、来源设备、应用版本、任务统计、抽样任务、破坏性说明；5s 倒计时）→ 最后确认（5s）→ schema 不一致追加「版本不一致仍要恢复」（5s）；确认后覆盖恢复并刷新；`Round25BackupUiTest` 3 例（四段/下拉偏好、两段 5s + 身份保留、schema 第三段） |
+| 测试隔离 | ✅ | `BackupStore.desktop` 支持 `-Dorbit.backupDir` / `ORBIT_BACKUP_DIR`（缺省仍 `~/.orbit/backups`）；新增 UI 用例只写 `build/test-backups-round25` |
+
+## 一之十六、第二十六轮：恢复 SaltUI —— Miuix 主体 + SaltUI Switcher 融合（2026-12-17）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖与版本 | ✅ | `gradle/libs.versions.toml` 增回 `saltui = "3.1.0"`（Maven Central 最新稳定，Apache-2.0）、`io.github.moriafly:salt-ui`；`composeApp` commonMain 同时依赖 `miuix-ui`、`miuix-blur`、`salt-ui`；仅 Compose + Miuix + SaltUI 两套 UI 库，无 Material3/shadcn 或其它 UI 框架；业务源码不直接依赖 Haze |
+| 主题桥 | ✅ | `OrbitTheme.kt` 恢复 `OrbitSaltTheme`：Orbit token → `SaltColors/SaltConfigs/SaltDynamicColors/SaltTextStyles/SaltDimens/SaltShapes`，只包 SaltUI 子树，色板按引用 `remember` 缓存，不覆盖 Miuix 全局字色/字阶 |
+| 开关融合 | ✅ | `OrbitSwitch` 改 SaltUI `Switcher(state, onChange)`（圆环→竖条形变、folme 弹簧拖拽）；`OrbitSettingsSwitchRow` 保持整行可点；按钮/勾选/输入/弹层/导航/玻璃继续由 Miuix 或同语言自绘原语承载 |
+| 玻璃取舍不回退 | ✅ | 底栏/FAB/页头实时玻璃继续走 Miuix 官方 `miuix-blur`（`LayerBackdrop` + `textureBlur`，API 26–32 实色回退）；不恢复已定位软件 GPU ANR 的 SaltUI Haze 折射玻璃 |
+| 上架硬化 | ✅ | Android 壳 `dependenciesInfo` 保持关闭（SaltUI 动画使用 ART 内部 API 兜底，按 SaltUI 官方口径不上报依赖元数据）；`OrbitGlassTest` 注释与 `SettingsSubpagesParityTest` 开源组件（SaltUI 条目可见）同步 |
+| 门禁与文档 | ✅ | `parity-check` / `release-readiness` 改为强制 Miuix + SaltUI 精确依赖、主题桥/Switcher 接入且无 Haze 直用；新增 `docs/adr/0019-cmp-saltui-fusion.md`，ADR 0018 标注部分被取代；关于页开源组件清单新增 SaltUI 3.1.0 |
+| 回归与构建 | ✅ | `desktopTest` **265/265**（0 fail / 0 skip，81 suites，本机 20m06s——SaltUI 开关弹簧动画使测试时钟等待变长，仍在 CI 45m 超时内）；Debug APK **26,051,996 B** / Release unsigned **3,889,785 B**；desktop app **144,978,748 B**（252 文件）；`sync-version` / `version-monotonic` / `parity-check` / `style-check` / `ktlint` / `release-log` / `release-readiness --self-test` / `parity-report` / `bump:check` 全 0；截图 `25-backup-top.png` 已复核 SaltUI 开关形态 |
+
+## 二、差距与平台边界（第二十六轮复核 2026-12-17）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
@@ -294,10 +335,10 @@
 | 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
-| 纯 Miuix 依赖边界 | ✅ | 第二十二轮移除 SaltUI（依赖/主题桥/Switcher 全清）；仅 Compose 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur`）；开关 Miuix `Switch`、玻璃 `textureBlur`、弹层 Miuix `OverlayBottomSheet`；`parity-check` / `release-readiness` 禁用 SaltUI 断言 |
+| Compose + Miuix + SaltUI 技术栈边界 | ✅ | 仅两套 UI 库：Miuix 0.9.4（`miuix-ui` + `miuix-blur`）承担按钮/勾选/输入/弹层/导航/玻璃；SaltUI 3.1.0（Apache-2.0）承担 `OrbitSwitch` 的 `Switcher` 与 `OrbitSaltTheme` 主题桥（第二十六轮按用户要求恢复，ADR 0019）；SaltUI 传递 Haze 但业务源码不直接使用；`parity-check` / `release-readiness` 同时强制两套依赖并禁 Material3/shadcn |
 | 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
-| 发版就绪 / 对标报告（第二十二轮） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；**第二十三轮对齐设置子页：外观/标签管理/任务模板/通知历史/节假日缓存页/诊断/存储清理/同步冲突/云同步配置/关于/更新日志/开源组件/许可 + 调试测试数据页**；剩余：备份页恢复预览与 5s 冷静期确认、自动备份排期下拉、同步密钥包/账本/云端清理、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |
+| 发版就绪 / 对标报告（第二十二轮；第二十六轮改 Miuix+SaltUI 断言） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；第二十三轮对齐设置子页；**第二十四轮关闭功能长尾（计数/重复/筛选器/NLP/提醒/长按菜单/表单/日历/垃圾箱/统计等）；第二十五轮对齐备份与恢复页四段卡片、自动备份下拉偏好、恢复预览与三段 5s 冷静期、来源设备/schema 元数据**；剩余：同步密钥包/账本/云端清理（CMP 引擎差异）、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |
 | 弹层层栈 | ✅ | 第二十三轮 `OrbitOverlayState` 层栈化：嵌套选择器保留父面板与草稿（图片/日期/优先级/标签/项目/模板回调不重开面板、收层后恢复输入焦点）；确认/选择先收本层再回调；`holdSeconds` 冷静期确认钮 |
 | 调试测试数据页 | ✅ | 仅 debug 构建入口 + 页面（`isDebugBuild` 四端 expect/actual）；三档 300/1200/5,000 + 两步确认（3s 冷静期）+ 结果统计；dev-seed 前缀幂等生成/清理（`DevSeedAndHolidayTest` 3 例） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR + 启动门控异步化；第二十二轮玻璃改 Miuix `miuix-blur`（API<33 实色回退）；Android Debug 3 次 COLD 2.996–3.783s 全部 ok、无 FATAL；历史 Release 6 次 COLD 1.69–3.09s 中位 2.57s、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
@@ -343,7 +384,7 @@ cd apps/mobile-cmp
 ./gradlew :desktopApp:packageMsi         # MSI 67,689,162 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
-node scripts/parity-check.mjs            # PARITY_OK（纯 Miuix 断言）
+node scripts/parity-check.mjs            # PARITY_OK（Compose + Miuix + SaltUI 断言）
 node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
 node scripts/ktlint-check.mjs            # KTLINT_OK（基线零新增）
 node scripts/release-log-check.mjs       # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
@@ -355,11 +396,11 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
-| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix，禁用 SaltUI）/Miuix 原生玻璃与 Switch/Google Play 上报关闭/版本/新功能逐项 `PASS` |
+| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix + SaltUI，禁 Material3/shadcn）/SaltUI 主题桥与 Switcher 接入且玻璃仍走 Miuix `miuix-blur`/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
-| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖逐项 `PASS` |
+| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖逐项 `PASS` |
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact） | 每轮收尾 + CI | 汇总 7 项静态门禁 + PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
 | 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **236/236**，连跑两遍） |

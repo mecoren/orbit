@@ -36,9 +36,9 @@
 
 | Job | 内容 | 失败即拦停 |
 | --- | --- | --- |
-| mobile-cmp / build-test | `desktopTest`（≥236 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
+| mobile-cmp / build-test | `desktopTest`（≥265 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
-| mobile-cmp / build-test | `parity-check.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix）/样式/静态风格/日志同源 |
+| mobile-cmp / build-test | `parity-check.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs`（CI 含 `--self-test` 负向自检） | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档缺项即拦停 |
 | mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传 | 汇总 7 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |
@@ -139,11 +139,13 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur 0.9.4`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur 0.9.4`）+ SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
 
-> **纯 Miuix 技术栈（ADR 0018）**：第二十二轮已移除 SaltUI 与 `OrbitSaltTheme`；依赖只允许
-> Compose Multiplatform + Miuix（`miuix-ui` / `miuix-blur` 及传递的 `miuix-shader`/`miuix-squircle`）。
-> 玻璃走 `LayerBackdrop` + `Modifier.textureBlur`，开关走 Miuix `Switch`。
+> **Compose + Miuix + SaltUI 技术栈（ADR 0019）**：第二十六轮按用户要求恢复 SaltUI 3.1.0 与
+> `OrbitSaltTheme` 主题桥；依赖只允许 Compose Multiplatform + Miuix（`miuix-ui` / `miuix-blur`）
+> + SaltUI（`salt-ui`，Apache-2.0），禁止 Material3/shadcn 等其它 UI 框架。玻璃仍走
+> `LayerBackdrop` + `Modifier.textureBlur`（不恢复软件 GPU ANR 的 SaltUI Haze 玻璃），
+> 开关走 SaltUI `Switcher`（Miuix 主体 + SaltUI 择优融合）。
 > **Android minSdk 26**：`miuix-blur-android` 清单声明 33（AGSL 需求），本端用
 > `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 保留 26；API<33 库内
 > `isRuntimeShaderSupported()` 返回 false，`OrbitGlass` 提前铺实色回退面，不触发 API 33 调用。

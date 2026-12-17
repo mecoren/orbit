@@ -1901,10 +1901,22 @@ class OrbitRepository(
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
     fun importJson(text: String): Int {
-        val imported = backfillSyncKeys(json.decodeFromString(OrbitData.serializer(), text))
+        val rawImported = backfillSyncKeys(json.decodeFromString(OrbitData.serializer(), text))
+        val previous = data
+        // 本机身份与本机凭据（设备标识/主密码/同步配置与校验器/本地留档/排期）不随
+        // JSON 或全量备份恢复被来源设备覆盖；exportJson 本就不导出这些字段。
+        val imported = rawImported.copy(
+            settings = rawImported.settings.copy(
+                deviceId = previous.settings.deviceId,
+                masterAuth = previous.settings.masterAuth,
+                syncConfig = previous.settings.syncConfig,
+                syncCrypto = previous.settings.syncCrypto,
+                syncHistory = previous.settings.syncHistory,
+                backup = previous.settings.backup,
+            ),
+        )
         val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +
             imported.labels.map { it.id } + imported.savedFilters.map { it.id }).maxOrNull() ?: 0L
-        val previous = data
         data = imported.copy(nextId = maxOf(imported.nextId, maxId + 1))
         bumpRevisions(previous)
         persist()

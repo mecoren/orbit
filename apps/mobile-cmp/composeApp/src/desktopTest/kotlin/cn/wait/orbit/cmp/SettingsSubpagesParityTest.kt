@@ -293,6 +293,7 @@ class SettingsSubpagesParityTest {
         onNodeWithText("筛选与排序").assertExists()
         onNodeWithText("来源").assertExists()
         onNodeWithText("排序").assertExists()
+        onNodeWithText("SaltUI").assertExists()
         onNodeWithText("Miuix UI").performClick()
         waitForIdle()
         onNodeWithText("基础信息").assertExists()

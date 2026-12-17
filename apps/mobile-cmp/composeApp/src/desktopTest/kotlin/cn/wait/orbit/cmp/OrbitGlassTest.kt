@@ -59,7 +59,8 @@ private class GlassMemoryStorage : OrbitStorage {
 }
 
 /**
- * Miuix 原生玻璃（`miuix-blur`）与壳层几何回归（第二十二轮接替 SaltUI）。
+ * Miuix 原生玻璃（`miuix-blur`）与壳层几何回归（玻璃保持 Miuix `miuix-blur`；
+ * 开关经 `OrbitSaltTheme` + SaltUI `Switcher` 融合，见 ADR 0019）。
  *
  * 1. 玻璃采样：离屏渲染彩色内容 + `OrbitGlassPanel`（`textureBlur`）底栏，断言
  *    栏体区域像素随背后内容变化（若退化为实色面，标准差会接近 0）。

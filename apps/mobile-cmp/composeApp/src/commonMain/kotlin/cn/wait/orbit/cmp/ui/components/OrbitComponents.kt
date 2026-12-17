@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
+import cn.wait.orbit.cmp.core.theme.OrbitSaltTheme
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -78,8 +79,8 @@ import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.basic.SwitchDefaults
+import com.moriafly.salt.ui.Switcher
+import com.moriafly.salt.ui.UnstableSaltUiApi
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -471,23 +472,12 @@ fun OrbitSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Miuix 原生 Switch：胶囊轨道 + 可拖拽弹簧滑块，颜色从 Orbit token 派生。
-    val colors = OrbitTheme.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        colors = SwitchDefaults.switchColors(
-            checkedThumbColor = colors.onAccent,
-            uncheckedThumbColor = colors.surface,
-            disabledCheckedThumbColor = colors.surface,
-            disabledUncheckedThumbColor = colors.deactivatedText,
-            checkedTrackColor = colors.accent,
-            uncheckedTrackColor = colors.secondaryText.copy(alpha = 0.38f),
-            disabledCheckedTrackColor = colors.deactivatedText,
-            disabledUncheckedTrackColor = colors.surfaceSecondary,
-        ),
-    )
+    // SaltUI 开关（Miuix 主体 + SaltUI 择优融合）：未选中圆环在选中时形变为竖条，
+    // 拖动/回弹由库内 folme 弹簧驱动；只包 SaltUI 子树，避免 SaltTheme 覆盖 Miuix 字色/字阶。
+    OrbitSaltTheme {
+        @OptIn(UnstableSaltUiApi::class)
+        Switcher(state = checked, onChange = onCheckedChange, modifier = modifier)
+    }
 }
 
 @Composable
@@ -1011,6 +1001,14 @@ fun OrbitSettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // 对齐 Flutter OrbitSettingsSwitchRow：整行可点切换，不只开关本体。
+            .then(
+                if (enabled) {
+                    Modifier.clickable(role = Role.Switch) { onCheckedChange(!checked) }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

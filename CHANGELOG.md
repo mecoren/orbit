@@ -35,6 +35,26 @@
 - **响应式正确性**：`TabRow`/`Tab` 选中态改值访问器实时跟随（原选中视觉不更新）；`Icon`/`UiText`/`Checkbox`/`ColorPalette`/`NavigationBarItem`/`DropdownMenuItem`/`ProgressIndicator`/`TextField`/`TaskRow` 与标题栏搜索宽度都改为绑定内读 props；对话框/详情/同步/摘要草稿改 `linkedSignal`、`ThemeScope`/store 写路径隔离 `untracked`（自有代码 debug 写告警 142→0；仅余 nsh-base 0.10 `Tabs`/`MenuItem` 上游 debug 告警，release 剥离）。
 - **验证**：`nsh check` 0 error/0 warn；`tsc` 0；`nsh test` **33/33**（×2）；`nsh-parity` 新增 4 条门禁；版本门禁/打包/冒烟/性能复跑见 `docs/21` §15.4。
 
+### CMP 第二十六轮：恢复 SaltUI —— Miuix 主体 + SaltUI Switcher 融合（2026-12-17）
+
+- **恢复 SaltUI 3.1.0**：按用户「要包含 SaltUI」要求，在 `gradle/libs.versions.toml` 与 `composeApp` commonMain 恢复 `io.github.moriafly:salt-ui:3.1.0`（Maven Central 最新稳定，Apache-2.0）；技术栈为 Compose Multiplatform 1.13.0 + Miuix 0.9.4（`miuix-ui`/`miuix-blur`）+ SaltUI 3.1.0，仅两套 UI 库。
+- **主题桥与开关融合**：`OrbitSaltTheme` 映射 Orbit token → SaltUI 色板/字阶/间距/圆角/形状（只包 SaltUI 子树、按引用缓存）；`OrbitSwitch` 改 SaltUI `Switcher`（圆环→竖条形变 + folme 弹簧）；玻璃继续走 Miuix `miuix-blur`，不恢复软件 GPU ANR 的 Haze 玻璃；Android `dependenciesInfo` 保持关闭。
+- **门禁与文档**：`parity-check` / `release-readiness` 改为强制 Compose + Miuix + SaltUI、主题桥/Switcher 接入与无 Haze 直用；关于页开源清单新增 SaltUI；ADR 0019 部分取代 ADR 0018，README/PARITY/账本同步；`SettingsSubpagesParityTest` 断言 SaltUI 条目可见。
+
+### CMP 第二十五轮：备份与恢复页 1:1 + 元数据/三段 5s 确认（2026-12-17）
+
+- **备份与恢复四段页**：新 `BackupScreen.kt` 对齐 Flutter `backup_page.dart`——备份（.orfullsync 加密说明、上次备份、本机设备标识、导出本地备份 / 备份到云端）、恢复（从本地文件恢复 / 从云端副本恢复 + 份数）、自动备份、本机备份文件（整行恢复 + 删除确认）；明文 JSON/CSV/ICS 与导入迁移仍由设置主页数据卡承载。
+- **自动备份下拉偏好行**：频率六档、每小时分钟（5 分步进）、小时 24 档、普通分钟 15 档、星期、日期 1–28、月 1–12 全部 `OrbitDropdownPreferenceRow` + 选择弹层；本机/云端目标至少保留一个；`OrbitSettingsSwitchRow` 整行可点。默认 `scheduleType=off`、双目标开启，`scheduleMinute` 可空兼容旧数据。
+- **恢复预览与三段冷静期**：本地文件/云端副本/本机备份统一 peek → 预览（来源、备份时间、来源设备、应用版本、任务统计、抽样任务、破坏性说明；5s 倒计时）→ 最后确认（5s）→ schema 不一致追加「版本不一致仍要恢复」（5s），确认后覆盖恢复。
+- **元数据与数据安全**：`FullBackupEnvelope` 增 `deviceId/schemaVersion/appVersion`（旧信封兼容）；`FullBackupPreview` 增来源设备/版本/schema 比对/存活/已完成/回收站统计/抽样任务（项目+完成态）；`AppSettings.deviceId` 首次导出懒生成；`importJson` / 全量恢复保留本机设备标识、主密码、同步配置、同步校验器、同步历史与备份排期，修复恢复后同步凭据被清空的缺陷。
+- **测试**：`FullBackupTest` +2、`BackupSchedulerTest` +1、新增 `Round25BackupUiTest` 3 例；`desktopTest` **265/265 ×2**（0 fail / 0 skip）；`BackupStore.desktop` 支持 `orbit.backupDir` / `ORBIT_BACKUP_DIR`；`parity-check` 增备份结构与三段冷静期断言；截图 `25-backup-*.png`。
+
+### CMP 第二十四轮：功能长尾对齐收口（2026-12-17）
+
+- 快捷视图计数/过滤/重复任务下一实例对齐 core；筛选器补优先级下限/仅已逾期/未完成子任务并支持从列表保存条件；快速添加 NLP 全量移植 v2（54 向量）；提醒快捷档统一四入口。
+- 长按任务菜单补编辑/多选/评论与日期快捷档；今天视图九档持久化；完整表单持续提醒、自定义时长、内联标签、评论删除确认、拍照附件；项目归档确认、日历紧凑时间线、垃圾箱 3s/两段确认与长按菜单；统计空态/星期分布/下拉刷新、空态动作、分诊改期共用、周回顾停滞边界。
+- 新增 `Round24LogicTest` / `Round24ParityTest` / `SavedFilterConditionsTest` / `ReminderPresetsTest` / `QuickParseVectorsTest` 并扩充重复规则用例；发版脚本/CI 门禁对齐（`ac87151`、`30e101e` 等）。
+
 ### GPUI 第 39 轮：端到端对齐审计修复与热路径收口（2026-12-17）
 
 - **设置全窗模态**：CSV 导入预览 / 同步密钥恢复浮层提升到 `OrbitApp` 根层渲染，遮罩覆盖标题栏/侧栏/状态栏并 `occlude`；打开期间阻断全局快捷键与列表导航，新增 App 级 Esc 拦截器（密码框聚焦时也可靠关闭）、`focus_trap`、关闭焦点归还与在途恢复不关遮罩；设置页模态与 `67-settings-sync-recovery` 截图/对齐门禁锚点入库。
