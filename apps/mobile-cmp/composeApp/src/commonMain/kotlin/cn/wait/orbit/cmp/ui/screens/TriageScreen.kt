@@ -175,18 +175,28 @@ fun TriageScreen(state: OrbitAppState) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitChip("今天", false, onClick = {
+                            val target = cn.wait.orbit.cmp.data.RescheduleDue.target(
+                                current.dueDate,
+                                current.dueTime,
+                                today.epochDay(),
+                            ) ?: return@OrbitChip
                             record {
                                 scheduled++
                                 state.undoable("已排到今天") {
-                                    state.repo.setDue(current.id, today.epochDay(), current.dueTime)
+                                    state.repo.setDue(current.id, target.first, target.second)
                                 }
                             }
                         })
                         OrbitChip("明天", false, onClick = {
+                            val target = cn.wait.orbit.cmp.data.RescheduleDue.target(
+                                current.dueDate,
+                                current.dueTime,
+                                today.epochDay() + 1,
+                            ) ?: return@OrbitChip
                             record {
                                 scheduled++
                                 state.undoable("已排到明天") {
-                                    state.repo.setDue(current.id, today.epochDay() + 1, current.dueTime)
+                                    state.repo.setDue(current.id, target.first, target.second)
                                 }
                             }
                         })

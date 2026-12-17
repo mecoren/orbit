@@ -94,7 +94,7 @@ fun TodayScreen(state: OrbitAppState) {
             .sortedWith(compareByDescending<cn.wait.orbit.cmp.data.model.Task> { it.priority }.thenBy { it.dueDate })
     }
     val todayTasks = remember(tasks, todayDay) {
-        tasks.filter { !it.done && (it.dueDate == todayDay || it.myDayDate == todayDay) }
+        tasks.filter { !it.done && it.dueDate == todayDay }
             .sortedWith(compareByDescending<cn.wait.orbit.cmp.data.model.Task> { it.priority }.thenBy { it.dueTime ?: Int.MAX_VALUE })
     }
     val doneToday = remember(tasks, todayDay) { tasks.filter { it.done && it.doneAt == todayDay } }
@@ -230,6 +230,8 @@ fun TodayScreen(state: OrbitAppState) {
                         icon = OrbitIconName.calendarCheck,
                         title = "今天没有待办",
                         hint = "点击右下角 + 添加一项",
+                        actionLabel = "新建任务",
+                        onAction = { cn.wait.orbit.cmp.ui.sheets.showQuickAdd(state, overlay) },
                     )
                 }
             }

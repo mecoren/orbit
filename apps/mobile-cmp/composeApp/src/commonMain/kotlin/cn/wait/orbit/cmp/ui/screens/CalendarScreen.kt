@@ -218,9 +218,9 @@ fun CalendarScreen(state: OrbitAppState) {
      * 无时刻按目标日 18:00 收口；同日不写库。
      */
     fun applyReschedule(task: Task, targetDay: Int) {
-        if (targetDay == task.dueDate) return
+        val next = cn.wait.orbit.cmp.data.RescheduleDue.target(task.dueDate, task.dueTime, targetDay) ?: return
         state.undoable("已改期") {
-            state.repo.setDue(task.id, targetDay, task.dueTime ?: (18 * 60))
+            state.repo.setDue(task.id, next.first, next.second)
         }
     }
 

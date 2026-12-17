@@ -9,12 +9,15 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
 import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.data.CloudSyncService
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.core.time.number
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 轻提示（顶部浮卡）：actionLabel 非空时提供撤销等动作。 */
 data class ToastState(
@@ -136,6 +139,15 @@ class OrbitAppState(val repo: OrbitRepository) {
             is Screen.TaskList -> viewDefaults(screen.spec.quickView).copy(projectId = screen.spec.projectId)
             is Screen.ProjectEdit -> QuickAddDefaults(projectId = screen.projectId)
             else -> QuickAddDefaults()
+        }
+    }
+
+    /** 下拉刷新：本地仓库响应式无需重拉；已配置云同步时执行一次后台 pull（失败静默，不打断手势）。 */
+    suspend fun refreshData() {
+        val cfg = repo.settings.syncConfig
+        if (!cfg.enabled) return
+        withContext(Dispatchers.Default) {
+            runCatching { CloudSyncService(repo).pullOnly(cfg) }
         }
     }
 

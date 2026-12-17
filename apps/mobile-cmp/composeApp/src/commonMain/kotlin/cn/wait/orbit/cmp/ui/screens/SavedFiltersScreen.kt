@@ -101,6 +101,8 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                         OrbitIconName.filter,
                         "还没有筛选器",
                         "把常用条件保存下来，一键回到同一批任务",
+                        actionLabel = "新建筛选器",
+                        onAction = { showFilterEditor(state, overlay, null) },
                     )
                 }
             }
