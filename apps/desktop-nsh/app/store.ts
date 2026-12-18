@@ -2677,6 +2677,14 @@ export function setThemePreset(id: string) {
   }
 }
 
+/** 退出预设/自定义主题（切回默认 Apple token），保留用户强调色。 */
+export function clearThemePreset() {
+  themePresetId.set(DEFAULT_THEME_PRESET_ID);
+  customThemeId.set(null);
+  void Storage.setItem("orbit_theme_preset", DEFAULT_THEME_PRESET_ID);
+  void Storage.setItem("orbit_custom_theme_id", "");
+}
+
 export function applyCustomTheme(id: string, silent = false) {
   const theme = customThemes().find((row) => row.id === id);
   if (theme == null) return;

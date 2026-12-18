@@ -30,6 +30,7 @@ import {
   addCustomTheme,
   appearanceMode,
   applyCustomTheme,
+  clearThemePreset,
   customThemeId,
   customThemes,
   deleteCustomTheme,
@@ -206,7 +207,13 @@ function AppearanceSection() {
             variant="contour"
             value={appearanceMode()}
             accessibilityLabel="主题"
-            onChange={(e) => setAppearance(e.value as "system" | "light" | "dark")}
+            onChange={(e) => {
+              setAppearance(e.value as "system" | "light" | "dark");
+              // 切回跟随系统/浅/深时退出预设与自定义主题（预设/自定义自带基底模式），保留强调色。
+              if (customThemeId() != null || themePresetId() !== "default") {
+                clearThemePreset();
+              }
+            }}
           >
             <Tab value="system">跟随系统</Tab>
             <Tab value="light">浅色</Tab>
