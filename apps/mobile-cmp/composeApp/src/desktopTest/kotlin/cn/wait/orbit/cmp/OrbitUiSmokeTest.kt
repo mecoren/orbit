@@ -210,6 +210,12 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithText("看板").performClick()
         waitForIdle()
+        // 默认按项目分组（对齐 Flutter）：项目视图列头即当前项目；再切「按状态」验证三列。
+        onAllNodesWithText("工作")[0].assertExists()
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("按状态").performScrollTo().performClick()
+        waitForIdle()
         onAllNodesWithText("待办")[0].assertExists()
         capture("08-board")
         onNodeWithContentDescription("列表选项").performClick()

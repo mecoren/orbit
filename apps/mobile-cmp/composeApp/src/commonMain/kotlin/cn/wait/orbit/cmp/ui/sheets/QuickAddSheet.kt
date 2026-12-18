@@ -43,7 +43,9 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.monthDayText
+import cn.wait.orbit.cmp.core.time.nextMonday
 import cn.wait.orbit.cmp.core.time.nowLocalDateTime
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
@@ -102,6 +104,10 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var repeatFromDone by mutableStateOf(false)
     var repeatMode by mutableStateOf(0)
     var repeatAfter by mutableStateOf(1)
+    var repeatEndType by mutableStateOf(0)
+    var repeatEndParam by mutableStateOf(0)
+    var repeatMonthMode by mutableStateOf(0)
+    var repeatNthWeek by mutableStateOf(0)
     var subtasks by mutableStateOf("")
     var images by mutableStateOf(emptyList<PendingImage>())
     var myDay: Boolean = defaults.myDay
@@ -680,6 +686,10 @@ fun showEditTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, taskId: L
         it.repeatFromDone = task.repeatFromDone
         it.repeatMode = task.repeatMode
         it.repeatAfter = task.repeatAfter
+        it.repeatEndType = task.repeatEndType
+        it.repeatEndParam = task.repeatEndParam
+        it.repeatMonthMode = task.repeatMonthMode
+        it.repeatNthWeek = task.repeatNthWeek
         it.subtasks = task.subtasks.joinToString("\n") { s -> s.title }
     }
     openFullForm(state, overlay, form)
@@ -696,6 +706,48 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             onDismiss = overlay::dismiss,
         ) {
             OrbitTextField(form.title, { form.title = it }, "任务标题")
+            // 标题 NLP 实时解析预览（对齐 Flutter 表单：新建态生效，编辑态不覆盖回填字段）。
+            val preview = if (!editing && form.title.isNotBlank()) {
+                QuickParse.parse(
+                    input = form.title,
+                    today = todayLocal(),
+                    projects = state.repo.projects,
+                    labels = state.repo.labels,
+                    nowMinutes = ((kotlin.time.Clock.System.now().toEpochMilliseconds() / 60_000L) % 1440L).toInt(),
+                )
+            } else {
+                null
+            }
+            val previewHits = preview != null && (
+                preview.dueDate != null || preview.priority != null || preview.projectId != null ||
+                    preview.labelIds.isNotEmpty() || preview.durationMinutes != null || preview.repeatMode > 0
+                )
+            if (previewHits && preview != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("已识别", color = colors.secondaryText, fontSize = 11.sp)
+                    preview.dueDate?.let { d ->
+                        val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(d)
+                        val clock = preview.dueTime?.let { cn.wait.orbit.cmp.core.time.formatMinutes(it) }
+                        OrbitChip("${date.month.number}月${date.day}日" + (clock?.let { " $it" } ?: ""), true, onClick = {})
+                    }
+                    preview.priority?.let { p ->
+                        OrbitChip("P$p ${cn.wait.orbit.cmp.data.Priority.label(p)}", true, onClick = {})
+                    }
+                    preview.projectId?.let { pid ->
+                        state.repo.project(pid)?.let { proj -> OrbitChip("#${proj.title}", true, onClick = {}) }
+                    }
+                    preview.labelIds.forEach { lid ->
+                        state.repo.label(lid)?.let { label -> OrbitChip("@${label.title}", true, onClick = {}) }
+                    }
+                    preview.durationMinutes?.let { m -> OrbitChip("$m 分钟", true, onClick = {}) }
+                    if (preview.repeatMode > 0) OrbitChip("重复", true, onClick = {})
+                }
+            }
             Spacer(Modifier.height(12.dp))
             OrbitTextField(
                 form.description,
@@ -744,6 +796,21 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     form.dueTime = time
                 }
             })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val todayDay = todayLocal().epochDay()
+                val nextMondayDay = todayLocal().nextMonday().epochDay()
+                listOf("今天" to todayDay, "明天" to (todayDay + 1), "下周" to nextMondayDay).forEach { (label, day) ->
+                    OrbitChip(
+                        label,
+                        form.dueDate == day && form.dueTime == null,
+                        onClick = {
+                            form.dueDate = day
+                            form.dueTime = null
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             OrbitInfoRow(OrbitIconName.bell, "提醒", form.reminderAt?.let { formatReminderAt(it) }, onClick = {
                 showReminderPickerAdvanced(
                     overlay,
@@ -801,36 +868,54 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 })
             }
             Spacer(Modifier.height(8.dp))
-            Text("重复", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "不重复", 1 to "每天", 7 to "每周", 30 to "每月").forEach { (days, label) ->
-                    OrbitChip(label, form.repeatDays == days, onClick = {
-                        form.repeatDays = days
-                        form.repeatMode = when (days) {
-                            1 -> 1
-                            7 -> 2
-                            30 -> 3
-                            else -> 0
-                        }
-                        form.repeatAfter = 1
-                        if (days != 7) form.repeatWeekdays = 0
-                    })
-                }
-            }
-            if (form.repeatDays == 7) {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { index, label ->
-                        val bit = 1 shl index
-                        OrbitChip(label, form.repeatWeekdays and bit != 0, onClick = {
-                            form.repeatWeekdays = form.repeatWeekdays xor bit
-                        })
+            val repeatSummary = cn.wait.orbit.cmp.data.repeatLabel(
+                cn.wait.orbit.cmp.data.model.Task(
+                    id = 0,
+                    uuid = "",
+                    title = "",
+                    repeatDays = form.repeatDays,
+                    repeatWeekdays = form.repeatWeekdays,
+                    repeatFromDone = form.repeatFromDone,
+                    repeatMode = form.repeatMode,
+                    repeatAfter = form.repeatAfter,
+                    repeatEndType = form.repeatEndType,
+                    repeatEndParam = form.repeatEndParam,
+                    repeatMonthMode = form.repeatMonthMode,
+                    repeatNthWeek = form.repeatNthWeek,
+                    createdAt = 0,
+                    updatedAt = 0,
+                ),
+            )
+            OrbitInfoRow(OrbitIconName.repeat, "重复", repeatSummary, onClick = {
+                showRepeatEditor(
+                    overlay,
+                    cn.wait.orbit.cmp.data.RepeatDraft(
+                        mode = form.repeatMode,
+                        after = form.repeatAfter,
+                        weekdays = form.repeatWeekdays,
+                        monthMode = form.repeatMonthMode,
+                        nthWeek = form.repeatNthWeek,
+                        endType = form.repeatEndType,
+                        endParam = form.repeatEndParam,
+                        fromDone = form.repeatFromDone,
+                    ),
+                ) { d ->
+                    form.repeatMode = d.mode
+                    form.repeatAfter = d.after
+                    form.repeatWeekdays = d.weekdays
+                    form.repeatMonthMode = d.monthMode
+                    form.repeatNthWeek = d.nthWeek
+                    form.repeatEndType = d.endType
+                    form.repeatEndParam = d.endParam
+                    form.repeatFromDone = d.fromDone
+                    form.repeatDays = when (d.mode) {
+                        1 -> 1
+                        2 -> 7
+                        3 -> 30
+                        else -> 0
                     }
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            OrbitChip("完成后顺延", form.repeatFromDone, onClick = { form.repeatFromDone = !form.repeatFromDone })
+            })
             Spacer(Modifier.height(12.dp))
             Text("子任务（每行一个）", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
@@ -849,6 +934,30 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 onClick = {
                     if (saving) return@OrbitPrimaryButton
                     saving = true
+                    if (!editing && preview != null && previewHits) {
+                        preview.projectId?.let { form.projectId = it }
+                        preview.priority?.let { form.priority = it }
+                        preview.dueDate?.let {
+                            form.dueDate = it
+                            form.dueTime = preview.dueTime
+                        }
+                        preview.durationMinutes?.let { form.durationMinutes = it }
+                        if (preview.repeatMode > 0) {
+                            form.repeatMode = preview.repeatMode
+                            form.repeatAfter = preview.repeatAfter
+                            form.repeatWeekdays = preview.repeatWeekdays
+                            form.repeatDays = when (preview.repeatMode) {
+                                1 -> 1
+                                2 -> 7
+                                3 -> 30
+                                else -> 0
+                            }
+                        }
+                        if (preview.labelIds.isNotEmpty()) {
+                            form.labelIds = (form.labelIds + preview.labelIds).distinct()
+                        }
+                        if (preview.title.isNotBlank()) form.title = preview.title
+                    }
                     val body = TaskDraft(
                         title = form.title.trim(),
                         description = form.description.ifBlank { null },
@@ -864,6 +973,10 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                         repeatWeekdays = form.repeatWeekdays,
                         repeatMode = form.repeatMode,
                         repeatAfter = form.repeatAfter,
+                        repeatEndType = form.repeatEndType,
+                        repeatEndParam = form.repeatEndParam,
+                        repeatMonthMode = form.repeatMonthMode,
+                        repeatNthWeek = form.repeatNthWeek,
                         repeatFromDone = form.repeatFromDone,
                         myDay = form.myDay,
                         favorite = form.favorite,

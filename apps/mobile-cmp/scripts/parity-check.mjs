@@ -187,7 +187,7 @@ check('作息偏好本机持久化', repoSource.includes('fun dayPlanPrefs') && 
 check('开始时刻字段', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val startTime: Int?'));
 const todayScreen = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TodayScreen.kt');
 const taskListScreen = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
-check('规划今天入口（今天/列表）', todayScreen.includes('"规划今天"') && taskListScreen.includes('"规划今天"'));
+check('规划今天入口（今天/列表）', taskListScreen.includes('"规划今天"'));
 check('日排程单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DayPlannerTest.kt')));
 
 // 导入预设（第八轮补充，对齐 Flutter 设置页导入卡）
@@ -235,9 +235,9 @@ for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 12.dp', 'bot
   check(`底栏几何：${token}`, orbitDimensSource.includes(token));
 }
 check('玻璃 FAB', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt').includes('OrbitGlassPanel('));
-check('带壳页面滚动尾部净空', todayScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
+check('带壳页面滚动尾部净空', taskListScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
 check('OS4 居中页头', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt').includes('os4: Boolean') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
-check('今天页头视图菜单标题', todayScreen.includes('openViewOptions') && todayScreen.includes('OrbitIconName.chevronDown'));
+check('今天页头视图菜单标题', taskListScreen.includes('openViewMenu') && taskListScreen.includes('OrbitIconName.chevronDown') && todayScreen.includes('showViewMenu = true'));
 check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('miuixBlurGlassSamplesContentBehindBar'));
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
 
@@ -264,7 +264,7 @@ const cardSegmentSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/c
 check('卡片分段原语', cardSegmentSource.includes('enum class OrbitCardEdge') && cardSegmentSource.includes('fun OrbitCardSegment') && cardSegmentSource.includes('OrbitCardEdge.SINGLE'));
 const taskRowSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt');
 check('任务行卡片化 + 右列开关/日期', taskRowSource.includes('OrbitCardSegment(') && taskRowSource.includes('dueShortText') && taskRowSource.includes('onToggleFavorite') && taskRowSource.includes('onToggleMyDay') && taskRowSource.includes('FlowRow'));
-check('今天页逾期卡头/今天分隔/分段', todayScreen.includes('TodayOverdueHead') && todayScreen.includes('TodayRestDivider') && todayScreen.includes('OrbitCardEdge.of'));
+check('今天页逾期卡头/今天分隔/分段', taskListScreen.includes('TaskOverdueHead') && taskListScreen.includes('TaskRestDivider') && taskListScreen.includes('OrbitCardEdge.of'));
 check('列表页卡片分段', taskListScreen.includes('OrbitCardEdge.of(index, group.tasks.size)') && taskListScreen.includes('start = 12.dp'));
 const sidebarSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
 check('侧栏快捷行/功能行对齐 Flutter', sidebarSource.includes('SidebarCountBadge') && sidebarSource.includes('SidebarFeatureRow') && sidebarSource.includes('OrbitCardEdge.of(index, quickViews.size)'));
@@ -318,7 +318,7 @@ const r24UiTestDir = 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp';
 check('第二十四轮：NLP 共享向量与默认值对齐', r24QuickParse.includes('repeatMode') && r24QuickParse.includes('nowMinutes') && existsSync(join(appRoot, `${r24UiTestDir}/QuickParseVectorsTest.kt`)) && existsSync(join(appRoot, `${r24TestDir}/Round24LogicTest.kt`)) && existsSync(join(appRoot, `${r24UiTestDir}/Round24ParityTest.kt`)));
 check('第二十四轮：保存筛选器新条件', r24Models.includes('val priorityMin: Int = 0') && r24Models.includes('val dueOverdue: Boolean = false') && r24Models.includes('val hasOpenSubtask: Boolean? = null') && r24TaskQuery.includes('savedConditionsFromList') && existsSync(join(appRoot, `${r24TestDir}/SavedFilterConditionsTest.kt`)));
 check('第二十四轮：提醒预设/改期/视图与日历偏好', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReminderPresets.kt')) && existsSync(join(appRoot, `${r24TestDir}/ReminderPresetsTest.kt`)) && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/RescheduleDue.kt')) && r24Models.includes('todayQuickView') && r24Models.includes('calendarDayCompact'));
-check('第二十四轮：菜单/今天九视图/日历样式/垃圾箱冷静期', r24Sheets.includes('onEnterSelection') && r24Sheets.includes('添加评论') && r24Today.includes('QuickView.entries') && r24Calendar.includes('切换为时间线样式') && r24Trash.includes('holdSeconds = 3') && r24Trash.includes('再次确认：清空回收站') && r24Detail.includes('showDurationPicker'));
+check('第二十四轮：菜单/今天九视图/日历样式/垃圾箱冷静期', r24Sheets.includes('onEnterSelection') && r24Sheets.includes('添加评论') && taskListScreen.includes('QuickView.entries') && r24Calendar.includes('切换为时间线样式') && r24Trash.includes('holdSeconds = 3') && r24Trash.includes('再次确认：清空回收站') && r24Detail.includes('showDurationPicker'));
 check('第二十四轮：统计空态与主 CI 门禁', r24Stats.includes('星期分布（已完成）') && r24Stats.includes('暂无统计数据') && readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8').includes('mobile-cmp:') && readFileSync(join(repo, '.github/workflows/mobile-cmp-release.yml'), 'utf8').includes('SHA256SUMS.cmp-unix-${RUNNER_OS}'));
 check('第二十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round24.md')));
 
@@ -348,7 +348,25 @@ check('列表默认档位对齐 Flutter（manual / project）', r27Models.includ
 check('快速添加「更多」固定设置入口', r27QuickAdd.includes('onSettings: () -> Unit') && r27QuickAdd.includes('Screen.QuickActions') && r27QuickAdd.includes('title = "设置"'));
 check('节假日自动更新调度（启动检查/30 天节流）', r27App.includes('holidayAutoEnabled') && r27App.includes('holidayUpdateScopeYears') && r27App.includes('holidayLastUpdateMs'));
 check('同步冲突差异覆盖任务扩展字段与标签/模板/筛选器', r27Conflicts.includes('"label" ->') && r27Conflicts.includes('"template" ->') && r27Conflicts.includes('"saved_filter" ->') && r27Conflicts.includes('DiffLine("所属项目"'));
-check('第二十七轮回归用例', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round27LogicTest.kt')));
+check('第二十七轮回归用例', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round27LogicTest.kt')) && existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round27ListUiTest.kt')));
+
+// 第二十七轮第二批：今天页签统一 TaskListScreen + 标准列表（逾期置顶/其余任务/已完成折叠卡）+ 筛选弹层 + 完整表单
+const r27Today = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TodayScreen.kt');
+check('今天页签统一 TaskListScreen（标题即视图菜单）',
+    r27Today.includes('TaskListScreen(') && r27Today.includes('todayTab = true') && r27Today.includes('showViewMenu = true'));
+check('标准列表逾期置顶 + 其余任务分隔行 + 已完成折叠卡',
+    r27TaskList.includes('TaskOverdueHead(') && r27TaskList.includes('TaskRestDivider(') &&
+    r27TaskList.includes('DoneCardHeader(') && r27TaskList.includes('DoneCardMore(') &&
+    r27TaskList.includes('"查看全部 $total 条已完成"') && r27TaskList.includes('"其余任务"') &&
+    r27TaskList.includes('doneSectionOpen'));
+check('列表筛选收敛到 ⋮ 弹层（状态多选/未完成快捷/优先级 0–5/标签/清除全部）',
+    r27TaskList.includes('fun showFilterSheet(') && r27TaskList.includes('showFilterSheet(state, overlay, options, onChange)') &&
+    r27TaskList.includes('"清除全部筛选"') && r27TaskList.includes('"未完成"') && r27TaskList.includes('(0..5).forEach { level ->') &&
+    !r27TaskList.includes('private fun FilterChips('));
+check('完整表单：NLP 预览 + 截止快捷胶囊 + 完整重复编辑器',
+    r27QuickAdd.includes('已识别') && r27QuickAdd.includes('QuickParse.parse(') &&
+    r27QuickAdd.includes('showRepeatEditor(') && r27QuickAdd.includes('nextMondayDay') &&
+    r27QuickAdd.includes('repeatEndType') && r27QuickAdd.includes('repeatNthWeek'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));

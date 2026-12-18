@@ -48,7 +48,7 @@ class Round24ParityTest {
         setContent { OrbitApp(repo) }
         waitForIdle()
 
-        onNodeWithContentDescription("视图选项").performClick()
+        onNodeWithContentDescription("视图菜单").performClick()
         waitForIdle()
         QuickView.entries.forEach { view ->
             onAllNodesWithText(view.label)[0].assertExists()
@@ -63,7 +63,7 @@ class Round24ParityTest {
         onAllNodesWithText("今天")[0].performClick()
         waitForIdle()
         assertEquals("TODAY", repo.settings.todayQuickView)
-        onNodeWithContentDescription("视图选项").assertExists()
+        onNodeWithContentDescription("视图菜单").assertExists()
     }
 
     @Test

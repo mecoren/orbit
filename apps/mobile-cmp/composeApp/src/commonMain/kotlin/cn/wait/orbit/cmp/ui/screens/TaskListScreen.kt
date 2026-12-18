@@ -13,12 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,75 +28,89 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.PullToRefresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.zIndex
-import cn.wait.orbit.cmp.core.ui.OrbitIcon
-import kotlin.math.roundToInt
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import androidx.compose.ui.zIndex
+import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.number
+import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.TaskGrouping
 import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
-import cn.wait.orbit.cmp.data.model.baseDirection
+import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListOptions
-import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
-import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.data.model.TaskViewMode
+import cn.wait.orbit.cmp.data.model.baseDirection
+import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
-import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.OrbitCardSegment
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
+import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
-import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
+import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
-import cn.wait.orbit.cmp.ui.sheets.showTaskActions
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showBatchActions
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
+import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
-import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /**
- * 通用任务列表：快捷视图 / 项目 / 未分组共用。
+ * 通用任务列表：快捷视图 / 项目 / 未分组 / 今天页签根共用（对齐 Flutter `SubListScreen`）。
  *
- * ⋮ 菜单承载排序、隐藏已完成、多选入口；长按任务进入多选，底部浮动
- * 操作条提供批量完成/删除（均带快照撤销）。
+ * - 页头：今天页签根标题即视图菜单（九档快捷视图持久化）；其余列表返回 + 标题 + ⋮；
+ * - ⋮ 菜单承载视图档/看板分组/筛选/保存筛选器/排序/排序方向/隐藏已完成/显示设置/
+ *   批量选择/编辑项目/规划今天/周回顾/分诊未分组；
+ * - 列表：逾期置顶段（`逾期 · N` + 顺延）+ 其余任务分隔行 + 尾部「已完成 N」折叠卡
+ *   （默认收起，展开直显 ≤20 条 + 查看全部，展开态持久化）；计划内/已完成视图走专用分组；
+ * - 长按任务进入多选，底部浮动操作条提供批量完成/删除（均带快照撤销）。
  */
 @Composable
 fun TaskListScreen(
     state: OrbitAppState,
     spec: TaskListSpec,
     showViewMenu: Boolean = false,
+    todayTab: Boolean = false,
     onSelectView: ((QuickView) -> Unit)? = null,
 ) {
     val overlay = LocalOverlay.current
+    val colors = OrbitTheme.colors
     var options by remember(spec) {
         mutableStateOf(
             TaskListOptions(
@@ -114,15 +128,16 @@ fun TaskListScreen(
                 ?: runCatching { TaskViewMode.valueOf(state.repo.settings.taskViewMode) }.getOrDefault(spec.viewMode),
         )
     }
-    // 看板分组档持久化（对齐 Flutter `todo_kanban_group_by`；未知值回落按状态）。
+    // 看板分组档持久化（对齐 Flutter `todo_kanban_group_by`；未知值回落按项目）。
     var boardGroup by remember {
         mutableStateOf(
             runCatching { BoardGroupBy.valueOf(state.repo.settings.kanbanGroupBy) }.getOrDefault(BoardGroupBy.PROJECT),
         )
     }
+    // 已完成折叠卡展开态（对齐 Flutter `todo_done_section_open`，默认收起）。
+    var doneExpanded by remember(spec) { mutableStateOf(state.repo.settings.doneSectionOpen) }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
-    // 下拉刷新：本地库无远端可重拉，手势动画后重算当前快照（对齐 Flutter 列表页交互）。
     var refreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
@@ -137,56 +152,124 @@ fun TaskListScreen(
             setOf(root) + cn.wait.orbit.cmp.data.descendantProjectIds(state.repo.projects, root)
         }
     }
-    val filtered = remember(snapshot, spec, options, projectIds) {
-        TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
+    // 已完成单独拆「已完成」折叠卡，查询时不再用 hideCompleted 过滤掉完成行。
+    val listOptions = remember(options) { options.copy(hideCompleted = false) }
+    val filtered = remember(snapshot, spec, listOptions, projectIds) {
+        TaskQuery.filter(state.repo.activeTasks, spec, listOptions, projectIds)
     }
+    val undone = remember(filtered) { filtered.filter { !it.done } }
+    val today = todayLocal()
+    val todayDay = today.epochDay()
+    val doneToday = remember(snapshot, todayDay) {
+        state.repo.activeTasks.filter { it.done && it.doneAt == todayDay }
+            .sortedByDescending { it.doneAt ?: 0 }
+    }
+    val doneForFooter = when (spec.quickView) {
+        QuickView.TODAY -> doneToday
+        QuickView.DONE -> emptyList()
+        else -> filtered.filter { it.done }.sortedWith(compareByDescending<Task> { it.doneAt ?: it.createdAt })
+    }
+    // 非「已完成」视图的可见任务集（看板/表格/矩阵/多选共用未完成集）。
+    val displayTasks = if (spec.quickView == QuickView.DONE) filtered else undone
+    val openCount = undone.size
+
+    val isSpecialGroups = spec.quickView == QuickView.UPCOMING || spec.quickView == QuickView.DONE
     val groups = remember(filtered, spec.quickView) {
         when (spec.quickView) {
             QuickView.UPCOMING -> TaskGrouping.groupPlanned(filtered)
             QuickView.DONE -> TaskGrouping.groupDoneByDay(filtered)
-            else -> TaskGrouping.group(filtered)
+            else -> emptyList()
         }
     }
-    var collapsedGroups by remember(spec) { mutableStateOf(emptySet<String>()) }
-    val openCount = remember(filtered) { filtered.count { !it.done } }
+    // 标准列表：逾期置顶拆分（对齐 Flutter groupOverdueFirst，只拆分不重排）。
+    val overdueTasks = remember(undone, todayDay) {
+        undone.filter { it.dueDate != null && it.dueDate < todayDay }
+    }
+    val restTasks = remember(undone, overdueTasks) { undone - overdueTasks.toSet() }
+    val restDividerLabel = when (spec.quickView) {
+        QuickView.TODAY -> "今天"
+        QuickView.NEXT_7_DAYS -> "近7天"
+        else -> "其余任务"
+    }
+    val progress = if (spec.quickView == QuickView.TODAY) {
+        val total = undone.size + doneToday.size
+        if (total == 0) 0f else doneToday.size.toFloat() / total
+    } else {
+        null
+    }
+
+    val openViewMenu: () -> Unit = {
+        overlay.show {
+            OrbitSheet(title = "切换视图", onDismiss = overlay::dismiss) {
+                QuickView.entries.forEach { view ->
+                    OrbitActionRow(
+                        icon = view.icon,
+                        title = view.label,
+                        trailing = if (view == spec.quickView) "✓" else null,
+                        onClick = {
+                            overlay.dismiss()
+                            onSelectView?.invoke(view)
+                        },
+                    )
+                }
+            }
+        }
+    }
 
     OrbitGlassHeaderPage(
         header = {
             if (selectionMode) {
                 SelectionHeader(
                     count = selectedIds.size,
-                    onSelectAll = { selectedIds = filtered.map { it.id }.toSet() },
+                    onSelectAll = { selectedIds = displayTasks.map { it.id }.toSet() },
                     onExit = { selectionMode = false; selectedIds = emptySet() },
                 )
             } else {
+                val titleWidget: (@Composable () -> Unit)? = if (todayTab || showViewMenu) {
+                    {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = openViewMenu)
+                                .semantics { contentDescription = "视图菜单" },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    spec.title,
+                                    color = colors.titleText,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                OrbitIcon(OrbitIconName.chevronDown, colors.secondaryText, size = 16.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("$openCount", color = colors.secondaryText, fontSize = 13.sp)
+                            }
+                            if (spec.quickView == QuickView.TODAY) {
+                                Text(
+                                    "${today.month.number}月${today.day}日 ${today.weekdayText()}",
+                                    color = colors.secondaryText,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.2.sp,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
                 OrbitPageHeader(
                     title = spec.title,
                     subtitle = when {
-                        spec.projectId != null -> "${openCount} 项未完成"
+                        todayTab || showViewMenu -> null
+                        spec.projectId != null -> "$openCount 项未完成"
                         spec.quickView == QuickView.DONE -> "${filtered.size} 项已完成"
-                        else -> "${openCount} 项未完成 · ${filtered.size} 项总计"
+                        else -> "$openCount 项未完成 · ${filtered.size} 项总计"
                     },
-                    onBack = if (state.canGoBack) ({ state.back() }) else null,
+                    titleWidget = titleWidget,
+                    onBack = if (state.canGoBack && !todayTab) ({ state.back() }) else null,
+                    progress = progress,
                     actions = {
-                        if (showViewMenu) {
-                            OrbitIconButton(OrbitIconName.layers, "视图菜单", onClick = {
-                                overlay.show {
-                                    OrbitSheet(title = "切换视图", onDismiss = overlay::dismiss) {
-                                        QuickView.entries.forEach { view ->
-                                            OrbitActionRow(
-                                                icon = view.icon,
-                                                title = view.label,
-                                                trailing = if (view == (spec.quickView ?: QuickView.TODAY)) "✓" else null,
-                                                onClick = {
-                                                    overlay.dismiss()
-                                                    onSelectView?.invoke(view)
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            })
-                        }
                         OrbitIconButton(OrbitIconName.ellipsis, "列表选项", onClick = {
                             showListMenu(
                                 state, overlay, spec, options, { options = it },
@@ -210,6 +293,11 @@ fun TaskListScreen(
                                     selectionMode = true
                                     selectedIds = emptySet()
                                 },
+                                doneExpanded = doneExpanded,
+                                onDoneExpandedChange = { next ->
+                                    doneExpanded = next
+                                    state.repo.updateSettings { it.copy(doneSectionOpen = next) }
+                                },
                             )
                         })
                     },
@@ -218,98 +306,164 @@ fun TaskListScreen(
         },
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
-                FilterChips(
-                    state = state,
-                    options = options,
-                    onChange = { options = it },
-                    showCompletedToggle = spec.quickView != QuickView.DONE,
+            if (spec.quickView != QuickView.DONE && spec.quickView != QuickView.UPCOMING) {
+                TodayStrip(
+                    tasks = state.repo.activeTasks,
+                    budgetMinutes = state.repo.settings.capacityBudgetMinutes,
+                    onTapBudget = {
+                        val current = state.repo.settings.capacityBudgetMinutes
+                        showTextInputSheet(overlay, "每日容量", current?.toString() ?: "", "分钟（留空清除）") { value ->
+                            val minutes = value.trim().toIntOrNull()?.takeIf { it > 0 }
+                            state.repo.updateSettings { it.copy(capacityBudgetMinutes = minutes) }
+                            state.showToast(if (minutes == null) "已清除每日容量" else "每日容量：$minutes 分钟")
+                        }
+                    },
                 )
-                if (spec.quickView != QuickView.DONE && spec.quickView != QuickView.UPCOMING) {
-                    TodayStrip(
-                        tasks = state.repo.activeTasks,
-                        budgetMinutes = state.repo.settings.capacityBudgetMinutes,
-                        onTapBudget = {
-                            val current = state.repo.settings.capacityBudgetMinutes
-                            showTextInputSheet(overlay, "每日容量", current?.toString() ?: "", "分钟（留空清除）") { value ->
-                                val minutes = value.trim().toIntOrNull()?.takeIf { it > 0 }
-                                state.repo.updateSettings { it.copy(capacityBudgetMinutes = minutes) }
-                                state.showToast(if (minutes == null) "已清除每日容量" else "每日容量：$minutes 分钟")
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                if (viewMode == TaskViewMode.MATRIX) {
+                    EisenhowerMatrixBoard(
+                        state = state,
+                        tasks = displayTasks,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    return@Box
+                }
+                if (viewMode == TaskViewMode.BOARD) {
+                    TaskBoardView(
+                        state = state,
+                        tasks = displayTasks,
+                        groupBy = boardGroup,
+                        onOpen = { state.openTask(it) },
+                        modifier = Modifier.fillMaxSize(),
+                        selectionMode = selectionMode,
+                        selectedIds = selectedIds,
+                        onToggleSelect = { id ->
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        },
+                        onLongPress = { id ->
+                            if (selectionMode) {
+                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                            } else {
+                                showTaskActions(state, overlay, id, onEnterSelection = {
+                                    selectionMode = true
+                                    selectedIds = setOf(id)
+                                })
+                            }
+                        },
+                        showProjectTitle = spec.projectId == null && boardGroup != BoardGroupBy.PROJECT,
+                    )
+                    return@Box
+                }
+                if (viewMode == TaskViewMode.TABLE) {
+                    TaskTableView(
+                        state = state,
+                        tasks = displayTasks,
+                        onOpen = { state.openTask(it) },
+                        modifier = Modifier.fillMaxSize(),
+                        selectionMode = selectionMode,
+                        selectedIds = selectedIds,
+                        onToggleSelect = { id ->
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        },
+                        onLongPress = { id ->
+                            if (selectionMode) {
+                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                            } else {
+                                showTaskActions(state, overlay, id, onEnterSelection = {
+                                    selectionMode = true
+                                    selectedIds = setOf(id)
+                                })
                             }
                         },
                     )
+                    return@Box
                 }
-                Box(modifier = Modifier.weight(1f)) {
-                    if (viewMode == TaskViewMode.MATRIX) {
-                        EisenhowerMatrixBoard(
-                            state = state,
-                            tasks = filtered,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        return@Box
-                    }
-                    if (viewMode == TaskViewMode.BOARD) {
-                        TaskBoardView(
-                            state = state,
-                            tasks = filtered,
-                            groupBy = boardGroup,
-                            onOpen = { state.openTask(it) },
-                            modifier = Modifier.fillMaxSize(),
-                            selectionMode = selectionMode,
-                            selectedIds = selectedIds,
-                            onToggleSelect = { id ->
-                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                            },
-                            onLongPress = { id ->
-                                if (selectionMode) {
-                                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                PullToRefresh(
+                    isRefreshing = refreshing,
+                    onRefresh = {
+                        refreshing = true
+                        pullScope.launch {
+                            state.refreshData()
+                            delay(300)
+                            refreshing = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    color = colors.accent,
+                ) {
+                    val rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit =
+                        { task, edge, rowModifier, draggable ->
+                            SwipeableTaskRow(
+                                state = state,
+                                task = task,
+                                edge = edge,
+                                showDetail = state.repo.settings.showDetail,
+                                showTags = state.repo.settings.showTags,
+                                modifier = rowModifier,
+                                trailing = if (options.sortKey == SortKey.MANUAL && !selectionMode && draggable) {
+                                    {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .pointerInput(task.id, filtered) {
+                                                    detectDragGesturesAfterLongPress(
+                                                        onDragStart = {
+                                                            draggingId = task.id
+                                                            dragOffset = 0f
+                                                        },
+                                                        onDrag = { change, amount ->
+                                                            change.consume()
+                                                            dragOffset += amount.y
+                                                        },
+                                                        onDragEnd = {
+                                                            val from = filtered.indexOfFirst { it.id == task.id }
+                                                            val delta = (dragOffset / rowHeightPx).roundToInt()
+                                                            val to = (from + delta).coerceIn(0, filtered.lastIndex)
+                                                            if (from >= 0 && to != from) {
+                                                                val ids = filtered.map { it.id }.toMutableList()
+                                                                ids.add(to, ids.removeAt(from))
+                                                                state.undoable("已调整顺序") { state.repo.reorderTasks(ids) }
+                                                            }
+                                                            draggingId = null
+                                                            dragOffset = 0f
+                                                        },
+                                                        onDragCancel = {
+                                                            draggingId = null
+                                                            dragOffset = 0f
+                                                        },
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            OrbitIcon(OrbitIconName.arrowUpDown, colors.deactivatedText, size = 16.dp)
+                                        }
+                                    }
                                 } else {
-                                    showTaskActions(state, overlay, id, onEnterSelection = {
-                                        selectionMode = true
-                                        selectedIds = setOf(id)
-                                    })
-                                }
-                            },
-                            showProjectTitle = spec.projectId == null && boardGroup != BoardGroupBy.PROJECT,
-                        )
-                        return@Box
-                    }
-                    if (viewMode == TaskViewMode.TABLE) {
-                        TaskTableView(
-                            state = state,
-                            tasks = filtered,
-                            onOpen = { state.openTask(it) },
-                            modifier = Modifier.fillMaxSize(),
-                            selectionMode = selectionMode,
-                            selectedIds = selectedIds,
-                            onToggleSelect = { id ->
-                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                            },
-                            onLongPress = { id ->
-                                if (selectionMode) {
-                                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                                } else {
-                                    showTaskActions(state, overlay, id, onEnterSelection = {
-                                        selectionMode = true
-                                        selectedIds = setOf(id)
-                                    })
-                                }
-                            },
-                        )
-                        return@Box
-                    }
-                    PullToRefresh(
-                        isRefreshing = refreshing,
-                        onRefresh = {
-                            refreshing = true
-                            pullScope.launch {
-                                state.refreshData()
-                                delay(300)
-                                refreshing = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                        color = OrbitTheme.colors.accent,
-                    ) {
+                                    null
+                                },
+                                onOpen = {
+                                    if (selectionMode) {
+                                        selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                                    } else {
+                                        state.openTask(task.id)
+                                    }
+                                },
+                                onLongPress = {
+                                    if (selectionMode) {
+                                        selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                                    } else {
+                                        showTaskActions(state, overlay, task.id, onEnterSelection = {
+                                            selectionMode = true
+                                            selectedIds = setOf(task.id)
+                                        })
+                                    }
+                                },
+                                selectionMode = selectionMode,
+                                selected = task.id in selectedIds,
+                                showProject = spec.projectId == null && state.repo.settings.showProject,
+                            )
+                        }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
@@ -320,131 +474,149 @@ fun TaskListScreen(
                             bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
                         ),
                     ) {
-                        groups.forEach { group ->
-                            val collapsed = group.title in collapsedGroups
-                            item(key = "h-${group.title}") {
-                                Row(
-                                    modifier = Modifier
-                                        .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)
-                                        .clickable {
-                                            collapsedGroups = if (collapsed) {
-                                                collapsedGroups - group.title
-                                            } else {
-                                                collapsedGroups + group.title
-                                            }
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        (if (collapsed) "▸ " else "▾ ") + group.title,
-                                        color = if (group.title == "逾期" || group.title == "先前") {
-                                            OrbitTheme.colors.destructive
-                                        } else {
-                                            OrbitTheme.colors.secondaryText
-                                        },
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    if (group.title == "逾期") {
+                        if (isSpecialGroups) {
+                            groups.forEach { group ->
+                                item(key = "h-${group.title}") {
+                                    Row(
+                                        modifier = Modifier
+                                            .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Text(
-                                            "全部顺延",
-                                            color = OrbitTheme.colors.accent,
+                                            group.title,
+                                            color = if (group.title == "先前") {
+                                                colors.destructive
+                                            } else {
+                                                colors.secondaryText
+                                            },
                                             fontSize = 12.sp,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(OrbitTheme.colors.accent.copy(alpha = 0.10f))
-                                                .clickable {
-                                                    state.undoable("已顺延 ${group.tasks.size} 项") {
-                                                        state.repo.postponeOverdue(group.tasks.map { it.id })
-                                                    }
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            fontWeight = FontWeight.SemiBold,
                                         )
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text("${group.tasks.size}", color = OrbitTheme.colors.deactivatedText, fontSize = 12.sp)
-                                }
-                            }
-                            if (collapsed) return@forEach
-                            itemsIndexed(group.tasks, key = { _, task -> task.id }) { index, task ->
-                                SwipeableTaskRow(
-                                    state = state,
-                                    task = task,
-                                    edge = OrbitCardEdge.of(index, group.tasks.size),
-                                    showDetail = state.repo.settings.showDetail,
-                                    showTags = state.repo.settings.showTags,
-                                    modifier = if (draggingId == task.id) {
-                                        Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
-                                    } else {
-                                        Modifier
-                                    },
-                                    trailing = if (options.sortKey == SortKey.MANUAL && !selectionMode) {
-                                        {
-                                            Box(
+                                        Spacer(Modifier.weight(1f))
+                                        if (group.title == "先前") {
+                                            Text(
+                                                "全部顺延",
+                                                color = colors.accent,
+                                                fontSize = 12.sp,
                                                 modifier = Modifier
-                                                    .size(40.dp)
-                                                    .pointerInput(task.id, filtered) {
-                                                        detectDragGesturesAfterLongPress(
-                                                            onDragStart = {
-                                                                draggingId = task.id
-                                                                dragOffset = 0f
-                                                            },
-                                                            onDrag = { change, amount ->
-                                                                change.consume()
-                                                                dragOffset += amount.y
-                                                            },
-                                                            onDragEnd = {
-                                                                val from = filtered.indexOfFirst { it.id == task.id }
-                                                                val delta = (dragOffset / rowHeightPx).roundToInt()
-                                                                val to = (from + delta).coerceIn(0, filtered.lastIndex)
-                                                                if (from >= 0 && to != from) {
-                                                                    val ids = filtered.map { it.id }.toMutableList()
-                                                                    ids.add(to, ids.removeAt(from))
-                                                                    state.undoable("已调整顺序") { state.repo.reorderTasks(ids) }
-                                                                }
-                                                                draggingId = null
-                                                                dragOffset = 0f
-                                                            },
-                                                            onDragCancel = {
-                                                                draggingId = null
-                                                                dragOffset = 0f
-                                                            },
-                                                        )
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                OrbitIcon(OrbitIconName.arrowUpDown, OrbitTheme.colors.deactivatedText, size = 16.dp)
-                                            }
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(colors.accent.copy(alpha = 0.10f))
+                                                    .clickable {
+                                                        state.undoable("已顺延 ${group.tasks.size} 项") {
+                                                            state.repo.postponeOverdue(group.tasks.map { it.id })
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
                                         }
-                                    } else {
-                                        null
-                                    },
-                                    onOpen = {
-                                        if (selectionMode) {
-                                            selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
-                                        } else {
-                                            state.openTask(task.id)
-                                        }
-                                    },
-                                    onLongPress = {
-                                        if (selectionMode) {
-                                            selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
-                                        } else {
-                                            showTaskActions(state, overlay, task.id, onEnterSelection = {
-                                                selectionMode = true
-                                                selectedIds = setOf(task.id)
-                                            })
-                                        }
-                                    },
-                                    selectionMode = selectionMode,
-                                    selected = task.id in selectedIds,
-                                    showProject = spec.projectId == null && state.repo.settings.showProject,
-                                )
+                                        Text("${group.tasks.size}", color = colors.deactivatedText, fontSize = 12.sp)
+                                    }
+                                }
+                                itemsIndexed(group.tasks, key = { _, task -> task.id }) { index, task ->
+                                    rowContent(
+                                        task,
+                                        OrbitCardEdge.of(index, group.tasks.size),
+                                        Modifier,
+                                        false,
+                                    )
+                                }
+                                item(key = "gap-${group.title}") { Spacer(Modifier.height(12.dp)) }
                             }
-                            item(key = "gap-${group.title}") { Spacer(Modifier.height(12.dp)) }
+                        } else {
+                            // 逾期置顶 + 其余任务 + 已完成折叠卡（对齐 Flutter 标准列表）。
+                            val overdueCount = overdueTasks.size
+                            val restCount = restTasks.size
+                            val dividerCount = if (overdueCount > 0 && restCount > 0) 1 else 0
+                            val cardSegments = (if (overdueCount > 0) 1 else 0) + overdueCount +
+                                dividerCount + restCount
+                            if (cardSegments > 0) {
+                                var cursor = 0
+                                if (overdueCount > 0) {
+                                    item(key = "overdue-head") {
+                                        TaskOverdueHead(
+                                            edge = OrbitCardEdge.of(0, cardSegments),
+                                            count = overdueCount,
+                                            onPostpone = {
+                                                state.undoable("已顺延 $overdueCount 项") {
+                                                    state.repo.postponeOverdue(overdueTasks.map { it.id })
+                                                }
+                                            },
+                                        )
+                                    }
+                                    itemsIndexed(overdueTasks, key = { _, task -> "o-${task.id}" }) { i, task ->
+                                        rowContent(
+                                            task,
+                                            OrbitCardEdge.of(1 + i, cardSegments),
+                                            if (draggingId == task.id) {
+                                                Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
+                                            } else {
+                                                Modifier
+                                            },
+                                            true,
+                                        )
+                                    }
+                                    cursor = 1 + overdueCount
+                                    if (dividerCount == 1) {
+                                        item(key = "rest-divider") {
+                                            TaskRestDivider(
+                                                edge = OrbitCardEdge.of(cursor, cardSegments),
+                                                label = restDividerLabel,
+                                            )
+                                        }
+                                        cursor += 1
+                                    }
+                                }
+                                itemsIndexed(restTasks, key = { _, task -> "r-${task.id}" }) { i, task ->
+                                    rowContent(
+                                        task,
+                                        OrbitCardEdge.of(cursor + i, cardSegments),
+                                        if (draggingId == task.id) {
+                                            Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
+                                        } else {
+                                            Modifier
+                                        },
+                                        true,
+                                    )
+                                }
+                                item(key = "main-gap") { Spacer(Modifier.height(12.dp)) }
+                            }
+                            if (spec.quickView != QuickView.DONE && doneForFooter.isNotEmpty()) {
+                                val shown = if (doneExpanded) doneForFooter.take(20) else emptyList()
+                                val hasMore = doneExpanded && doneForFooter.size > shown.size
+                                val segments = 1 + shown.size + (if (hasMore) 1 else 0)
+                                item(key = "done-header") {
+                                    DoneCardHeader(
+                                        edge = OrbitCardEdge.of(0, segments),
+                                        total = doneForFooter.size,
+                                        expanded = doneExpanded,
+                                        onToggle = {
+                                            val next = !doneExpanded
+                                            doneExpanded = next
+                                            state.repo.updateSettings { it.copy(doneSectionOpen = next) }
+                                        },
+                                    )
+                                }
+                                itemsIndexed(shown, key = { _, task -> "d-${task.id}" }) { i, task ->
+                                    rowContent(task, OrbitCardEdge.of(1 + i, segments), Modifier, false)
+                                }
+                                if (hasMore) {
+                                    item(key = "done-more") {
+                                        DoneCardMore(
+                                            edge = OrbitCardEdge.of(segments - 1, segments),
+                                            total = doneForFooter.size,
+                                            onClick = {
+                                                state.openTaskList(
+                                                    TaskListSpec(title = "已完成", quickView = QuickView.DONE),
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                                item(key = "done-end-gap") { Spacer(Modifier.height(12.dp)) }
+                            }
                         }
-                        if (groups.isEmpty()) {
+                        if (filtered.isEmpty()) {
                             val hasActiveFilter = options.keyword.isNotBlank() ||
                                 options.priorityFilter.isNotEmpty() ||
                                 options.labelFilter.isNotEmpty() ||
@@ -471,38 +643,142 @@ fun TaskListScreen(
                             }
                         }
                     }
-                    }
-                    if (selectionMode) {
-                        SelectionActionBar(
-                            // 内容铺到屏底后多选操作条需自己让开悬浮底栏（与 Flutter 多选操作
-                            // 位于底栏之上同口径），否则会被玻璃底栏盖住。
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = orbitBottomNavClearance(extra = 8.dp)),
-                            onComplete = {
-                                state.undoable("已完成 ${selectedIds.size} 项") {
-                                    selectedIds.forEach { id -> state.repo.setStatus(id, TaskStatus.DONE) }
-                                }
-                                selectionMode = false
-                                selectedIds = emptySet()
-                            },
-                            onDelete = {
-                                val count = selectedIds.size
-                                state.undoable("已删除 $count 项") {
-                                    selectedIds.forEach { id -> state.repo.softDelete(id) }
-                                }
-                                selectionMode = false
-                                selectedIds = emptySet()
-                            },
-                            onMore = {
-                                showBatchActions(state, overlay, selectedIds) {
-                                    selectionMode = false
-                                    selectedIds = emptySet()
-                                }
-                            },
-                        )
-                    }
                 }
+                if (selectionMode) {
+                    SelectionActionBar(
+                        // 内容铺到屏底后多选操作条需自己让开悬浮底栏（与 Flutter 多选操作
+                        // 位于底栏之上同口径），否则会被玻璃底栏盖住。
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = orbitBottomNavClearance(extra = 8.dp)),
+                        onComplete = {
+                            state.undoable("已完成 ${selectedIds.size} 项") {
+                                selectedIds.forEach { id -> state.repo.setStatus(id, TaskStatus.DONE) }
+                            }
+                            selectionMode = false
+                            selectedIds = emptySet()
+                        },
+                        onDelete = {
+                            val count = selectedIds.size
+                            state.undoable("已删除 $count 项") {
+                                selectedIds.forEach { id -> state.repo.softDelete(id) }
+                            }
+                            selectionMode = false
+                            selectedIds = emptySet()
+                        },
+                        onMore = {
+                            showBatchActions(state, overlay, selectedIds) {
+                                selectionMode = false
+                                selectedIds = emptySet()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 逾期卡头行（卡内首段，对齐 Flutter `_overdueHeadRow`）：警示图标 + 逾期计数 + 顺延。 */
+@Composable
+private fun TaskOverdueHead(
+    edge: OrbitCardEdge,
+    count: Int,
+    onPostpone: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    OrbitCardSegment(edge = edge) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OrbitIcon(OrbitIconName.triangleAlert, OrbitOverdueRed, size = 18.dp)
+            Spacer(Modifier.width(4.dp))
+            Text("逾期 · $count", color = OrbitOverdueRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text(
+                "顺延",
+                color = colors.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onPostpone)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** 卡内「其余任务」分隔行（对齐 Flutter `_restDividerRow`）。 */
+@Composable
+private fun TaskRestDivider(edge: OrbitCardEdge, label: String) {
+    OrbitCardSegment(edge = edge) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 32.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
+        }
+    }
+}
+
+/** 已完成折叠卡头行（对齐 Flutter `_doneCardHeader`）：整行即展开/收起开关。 */
+@Composable
+private fun DoneCardHeader(
+    edge: OrbitCardEdge,
+    total: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    OrbitCardSegment(edge = edge) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("已完成", color = colors.secondaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(8.dp))
+            Text("$total", color = colors.iconText, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            OrbitIcon(
+                OrbitIconName.chevronDown,
+                colors.iconText,
+                size = 22.dp,
+                modifier = if (expanded) Modifier.graphicsLayer { rotationZ = 180f } else Modifier,
+            )
+        }
+    }
+}
+
+/** 已完成折叠卡尾行：进完成集视图（卡内只直显最近 20 条）。 */
+@Composable
+private fun DoneCardMore(
+    edge: OrbitCardEdge,
+    total: Int,
+    onClick: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    OrbitCardSegment(edge = edge) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text("查看全部 $total 条已完成", color = colors.accent, fontSize = 13.sp)
         }
     }
 }
@@ -565,6 +841,7 @@ private fun BulkAction(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(tint.copy(alpha = 0.10f))
+            .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -572,84 +849,6 @@ private fun BulkAction(
         OrbitIcon(icon, tint, size = 18.dp)
         Spacer(Modifier.width(6.dp))
         Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun FilterChips(
-    state: OrbitAppState,
-    options: TaskListOptions,
-    onChange: (TaskListOptions) -> Unit,
-    showCompletedToggle: Boolean,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showCompletedToggle) {
-            OrbitChip(
-                if (options.hideCompleted) "未完成" else "全部",
-                selected = options.hideCompleted,
-                onClick = { onChange(options.copy(hideCompleted = !options.hideCompleted)) },
-            )
-        }
-        listOf(
-            TaskStatus.PENDING to "待办",
-            TaskStatus.DOING to "进行中",
-            TaskStatus.DONE to "已完成",
-        ).forEach { (status, label) ->
-            OrbitChip(
-                label,
-                selected = status in options.statusFilter,
-                onClick = {
-                    val next = if (status in options.statusFilter) {
-                        options.statusFilter - status
-                    } else {
-                        options.statusFilter + status
-                    }
-                    onChange(
-                        options.copy(
-                            statusFilter = next,
-                            hideCompleted = if (TaskStatus.DONE in next) false else options.hideCompleted,
-                        ),
-                    )
-                },
-            )
-        }
-        (3..5).forEach { level ->
-            OrbitChip(
-                "P$level",
-                selected = level in options.priorityFilter,
-                onClick = {
-                    val next = if (level in options.priorityFilter) {
-                        options.priorityFilter - level
-                    } else {
-                        options.priorityFilter + level
-                    }
-                    onChange(options.copy(priorityFilter = next))
-                },
-                dotColor = hexColor(cn.wait.orbit.cmp.data.Priority.color(level)),
-            )
-        }
-        state.repo.labels.forEach { label ->
-            OrbitChip(
-                label.title,
-                selected = label.id in options.labelFilter,
-                onClick = {
-                    val next = if (label.id in options.labelFilter) {
-                        options.labelFilter - label.id
-                    } else {
-                        options.labelFilter + label.id
-                    }
-                    onChange(options.copy(labelFilter = next))
-                },
-                dotColor = hexColor(label.hexColor),
-            )
-        }
     }
 }
 
@@ -664,10 +863,13 @@ private fun showListMenu(
     boardGroup: BoardGroupBy,
     onBoardGroup: (BoardGroupBy) -> Unit,
     onSelectMode: () -> Unit,
+    doneExpanded: Boolean,
+    onDoneExpandedChange: (Boolean) -> Unit,
 ) {
     overlay.show {
         OrbitSheet(title = "列表选项", onDismiss = overlay::dismiss) {
-            Text("视图", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            val colors = OrbitTheme.colors
+            Text("视图", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TaskViewMode.entries.forEach { mode ->
                     OrbitChip(mode.label, viewMode == mode, onClick = { onViewMode(mode); overlay.dismiss() })
@@ -681,7 +883,40 @@ private fun showListMenu(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Text("排序", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            OrbitDivider()
+            val activeFilterCount = listOf(
+                options.statusFilter.isNotEmpty(),
+                options.priorityFilter.isNotEmpty(),
+                options.labelFilter.isNotEmpty(),
+            ).count { it }
+            OrbitActionRow(
+                icon = OrbitIconName.filter,
+                title = "筛选",
+                trailing = if (activeFilterCount > 0) "已启用 $activeFilterCount 项" else null,
+                onClick = {
+                    overlay.dismiss()
+                    showFilterSheet(state, overlay, options, onChange)
+                },
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.filter,
+                title = "保存为筛选器",
+                onClick = {
+                    overlay.dismiss()
+                    showTextInputSheet(overlay, "保存筛选器", "", "筛选器名称") { name ->
+                        if (name.isNotBlank()) {
+                            state.repo.createSavedFilter(
+                                name,
+                                TaskQuery.savedConditionsFromList(spec, options),
+                            )
+                            state.showToast("已保存筛选器「$name」")
+                        }
+                    }
+                },
+                trailing = null,
+            )
+            OrbitDivider()
+            Text("排序", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             SortKey.entries.forEach { key ->
                 OrbitActionRow(
                     icon = when (key) {
@@ -715,16 +950,14 @@ private fun showListMenu(
             if (spec.quickView != QuickView.DONE) {
                 OrbitActionRow(
                     icon = OrbitIconName.checkCircle2,
-                    title = if (options.hideCompleted) "显示已完成" else "隐藏已完成",
+                    title = "隐藏已完成",
                     onClick = {
-                        onChange(options.copy(hideCompleted = !options.hideCompleted))
+                        onDoneExpandedChange(!doneExpanded)
                         overlay.dismiss()
                     },
-                    trailing = null,
+                    trailing = if (!doneExpanded) "✓" else null,
                 )
             }
-            OrbitDivider()
-            Text("显示", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             val display = state.repo.settings
             OrbitActionRow(
                 icon = OrbitIconName.fileText,
@@ -811,39 +1044,128 @@ private fun showListMenu(
                 },
                 trailing = null,
             )
-            OrbitActionRow(
-                icon = OrbitIconName.filter,
-                title = "保存为筛选器",
-                onClick = {
-                    overlay.dismiss()
-                    showTextInputSheet(overlay, "保存筛选器", "", "筛选器名称") { name ->
-                        if (name.isNotBlank()) {
-                            state.repo.createSavedFilter(
-                                name,
-                                TaskQuery.savedConditionsFromList(spec, options),
-                            )
-                            state.showToast("已保存筛选器「$name」")
-                        }
-                    }
-                },
-                trailing = null,
-            )
-            OrbitActionRow(
-                icon = OrbitIconName.filter,
-                title = "清除筛选",
-                onClick = {
-                    onChange(
-                        options.copy(
-                            priorityFilter = emptySet(),
-                            labelFilter = emptySet(),
-                            statusFilter = emptySet(),
-                            keyword = "",
-                        ),
+        }
+    }
+}
+
+/** 列表内筛选弹层（对齐 Flutter `_showFilterSheet`）：状态多选 / 优先级单选 / 标签单选，chip 即点即生效。 */
+private fun showFilterSheet(
+    state: OrbitAppState,
+    overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
+    options: TaskListOptions,
+    onChange: (TaskListOptions) -> Unit,
+) {
+    overlay.show {
+        var current by remember { mutableStateOf(options) }
+        val colors = OrbitTheme.colors
+        fun apply(next: TaskListOptions) {
+            current = next
+            onChange(next)
+        }
+        OrbitSheet(title = "筛选", onDismiss = overlay::dismiss) {
+            Text("状态", color = colors.titleText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val statuses = current.statusFilter
+                val undoneSet = setOf(TaskStatus.PENDING, TaskStatus.DOING)
+                val undoneSelected = statuses == undoneSet
+                OrbitChip("全部", statuses.isEmpty(), onClick = { apply(current.copy(statusFilter = emptySet())) })
+                OrbitChip(
+                    "未完成",
+                    undoneSelected,
+                    onClick = {
+                        apply(current.copy(statusFilter = if (undoneSelected) emptySet() else undoneSet))
+                    },
+                )
+                TaskStatus.entries.forEach { status ->
+                    OrbitChip(
+                        statusLabel(status),
+                        status in statuses,
+                        onClick = {
+                            val next = if (status in statuses) statuses - status else statuses + status
+                            apply(current.copy(statusFilter = next))
+                        },
                     )
-                    overlay.dismiss()
-                },
-                trailing = null,
-            )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("优先级", color = colors.titleText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OrbitChip(
+                    "全部",
+                    current.priorityFilter.isEmpty(),
+                    onClick = { apply(current.copy(priorityFilter = emptySet())) },
+                )
+                (0..5).forEach { level ->
+                    val selected = current.priorityFilter == setOf(level)
+                    OrbitChip(
+                        Priority.label(level),
+                        selected,
+                        onClick = {
+                            apply(current.copy(priorityFilter = if (selected) emptySet() else setOf(level)))
+                        },
+                        dotColor = hexColor(Priority.color(level)),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("标签", color = colors.titleText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            if (state.repo.labels.isEmpty()) {
+                Text("还没有标签可筛选", color = colors.secondaryText, fontSize = 12.sp)
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OrbitChip(
+                        "全部",
+                        current.labelFilter.isEmpty(),
+                        onClick = { apply(current.copy(labelFilter = emptySet())) },
+                    )
+                    state.repo.labels.forEach { label ->
+                        val selected = current.labelFilter == setOf(label.id)
+                        OrbitChip(
+                            label.title,
+                            selected,
+                            onClick = {
+                                apply(current.copy(labelFilter = if (selected) emptySet() else setOf(label.id)))
+                            },
+                            dotColor = hexColor(label.hexColor),
+                        )
+                    }
+                }
+            }
+            val active = current.statusFilter.isNotEmpty() ||
+                current.priorityFilter.isNotEmpty() ||
+                current.labelFilter.isNotEmpty()
+            if (active) {
+                Spacer(Modifier.height(16.dp))
+                OrbitTonalButton(
+                    "清除全部筛选",
+                    onClick = {
+                        apply(
+                            current.copy(
+                                statusFilter = emptySet(),
+                                priorityFilter = emptySet(),
+                                labelFilter = emptySet(),
+                            ),
+                        )
+                        overlay.dismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

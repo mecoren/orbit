@@ -61,9 +61,9 @@ class ViewModesParityTest {
         waitForIdle()
         onNodeWithText("按状态").performScrollTo().performClick()
         waitForIdle()
-        // 状态列常驻（顶部筛选芯片也有同名文案，按节点存在判）
+        // 状态列常驻（筛选已收进 ⋮ 弹层）
         listOf("待办", "进行中", "已完成").forEach { label ->
-            assertTrue(onAllNodesWithText(label).fetchSemanticsNodes().size >= 2, "看板列头缺失：$label")
+            assertTrue(onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty(), "看板列头缺失：$label")
         }
 
         // 看板分组：按截止日期五桶
