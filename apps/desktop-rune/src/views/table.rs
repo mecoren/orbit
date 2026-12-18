@@ -58,10 +58,32 @@ pub fn render(s: &State, p: &Palette) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(
-            text("表格")
-                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
-                .color(p.ink)
-                .w(320.0),
+            // 排序摘要收进首列（原在列尾被列显隐芯片挤出可视区）。
+            row()
+                .w(TITLE_COL_WIDTH)
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text("表格")
+                        .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                        .color(p.ink),
+                )
+                .child(
+                    text(format!(
+                        "排序：{}{}",
+                        s.table_sort.label(),
+                        if s.table_sort == crate::state::TableSort::Manual {
+                            ""
+                        } else if s.table_sort_desc {
+                            " ↓"
+                        } else {
+                            " ↑"
+                        }
+                    ))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint)
+                    .truncate(),
+                ),
         );
     if !s.table_hidden[0] {
         head = head
@@ -108,23 +130,31 @@ pub fn render(s: &State, p: &Palette) -> El {
             .child(col_divider(p, 5));
     }
     head = head.child(el().grow(1.0));
+    // 列显隐芯片：胶囊底 + 紧凑内距，和列标题区分开（原裸文字与表头同名易读成
+    // 重复列，且把尾部排序摘要挤出 1280 宽可视区）。
+    let mut toggles = row().key("table-col-toggles").gap(2.0).center_y().child(
+        text("列")
+            .font(theme::style(theme::TEXT_CAPTION))
+            .color(p.faint),
+    );
     for (column, label) in ["截止", "优先级", "项目", "标签", "开始", "时长"]
         .iter()
         .enumerate()
     {
         let hidden = s.table_hidden[column];
-        head = head.child(
+        toggles = toggles.child(
             el().key(format!("table-col-toggle-{column}"))
                 .role("switch")
                 .label(format!("显示{label}列"))
                 .checked(!hidden)
                 .focusable(true)
-                .h(22.0)
-                .px(SPACE_SM)
+                .h(20.0)
+                .px(SPACE_XXS)
                 .center()
-                .radius(RADIUS)
-                .fill(if hidden { NONE } else { p.control })
-                .hover(p.hover)
+                .radius(RADIUS_PILL)
+                .border(1.0, if hidden { NONE } else { p.stroke })
+                .fill(if hidden { NONE } else { p.hover })
+                .hover(p.hover_strong)
                 .on_press(move |s: &mut State| s.toggle_table_column(column))
                 .child(
                     text(*label)
@@ -133,22 +163,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    head = head.child(
-        text(format!(
-            "排序：{}{}",
-            s.table_sort.label(),
-            if s.table_sort == crate::state::TableSort::Manual {
-                ""
-            } else if s.table_sort_desc {
-                " ↓"
-            } else {
-                " ↑"
-            }
-        ))
-        .font(theme::style(theme::TEXT_CAPTION))
-        .color(p.faint)
-        .pl(SPACE_MD),
-    );
+    head = head.child(toggles);
 
     let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(1, count, ROW_HEIGHT);
     let top = if max > 0.0 {
@@ -270,7 +285,7 @@ fn col_divider(p: &Palette, column: u8) -> El {
     el().key(format!("table-col-divider-{column}"))
         .role("separator")
         .label("调整列宽")
-        .w(5.0)
+        .w(COL_DIVIDER_WIDTH)
         .h_full()
         .cursor(rune::Cursor::ResizeColumn)
         .hover(p.hover)
@@ -282,6 +297,10 @@ fn col_divider(p: &Palette, column: u8) -> El {
         )
         .child(el().w(1.0).h_full().fill(p.stroke))
 }
+
+/// 列显隐/排序控件前的宽度预留；表体行按同一宽度补位，表头与数据列才逐列共线。
+const TITLE_COL_WIDTH: f32 = 280.0;
+const COL_DIVIDER_WIDTH: f32 = 5.0;
 
 fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
     el().w(width).px(SPACE_TEN).child(
@@ -327,7 +346,7 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         .child(
             row()
                 .key("table-title")
-                .w(320.0)
+                .w(TITLE_COL_WIDTH)
                 .gap(SPACE_MD)
                 .center_y()
                 .child(widgets::checkbox(
@@ -347,46 +366,52 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 ),
         );
     if !s.table_hidden[0] {
-        r = r.child(
-            el().w(s.table_widths[0]).px(SPACE_TEN).child(
-                text(due_text)
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(if overdue { p.danger } else { p.muted }),
-            ),
-        );
+        r = r
+            .child(
+                el().w(s.table_widths[0]).px(SPACE_TEN).child(
+                    text(due_text)
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(if overdue { p.danger } else { p.muted }),
+                ),
+            )
+            .child(el().w(COL_DIVIDER_WIDTH));
     }
     if !s.table_hidden[1] {
-        r = r.child(
-            row()
-                .w(s.table_widths[1])
-                .px(SPACE_TEN)
-                .gap(SPACE_SM)
-                .center_y()
-                .child(
-                    el().size(6.0, 6.0)
-                        .radius(3.0)
-                        .fill(p.priority(task.priority)),
-                )
-                .child(
-                    text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                        .font(theme::style(theme::TEXT_XS))
-                        .color(p.muted),
-                ),
-        );
+        r = r
+            .child(
+                row()
+                    .w(s.table_widths[1])
+                    .px(SPACE_TEN)
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(p.priority(task.priority)),
+                    )
+                    .child(
+                        text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(p.muted),
+                    ),
+            )
+            .child(el().w(COL_DIVIDER_WIDTH));
     }
     if !s.table_hidden[2] {
-        r = r.child(
-            el().w(s.table_widths[2]).px(SPACE_TEN).child(
-                text(
-                    project
-                        .map(|p| p.title.clone())
-                        .unwrap_or_else(|| "—".to_string()),
-                )
-                .font(theme::style(theme::TEXT_XS))
-                .color(p.muted)
-                .truncate(),
-            ),
-        );
+        r = r
+            .child(
+                el().w(s.table_widths[2]).px(SPACE_TEN).child(
+                    text(
+                        project
+                            .map(|p| p.title.clone())
+                            .unwrap_or_else(|| "—".to_string()),
+                    )
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.muted)
+                    .truncate(),
+                ),
+            )
+            .child(el().w(COL_DIVIDER_WIDTH));
     }
     if !s.table_hidden[3] {
         let mut chips = row()
@@ -421,7 +446,7 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         if labels.is_empty() {
             chips = chips.child(text("—").font(theme::style(theme::TEXT_XS)).color(p.faint));
         }
-        r = r.child(chips);
+        r = r.child(chips).child(el().w(COL_DIVIDER_WIDTH));
     }
     if !s.table_hidden[4] {
         let start = s
@@ -431,23 +456,27 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             .and_then(|task| task.start_date)
             .map(logic::format_local_datetime)
             .unwrap_or_else(|| "—".to_string());
-        r = r.child(
-            el().w(s.table_widths[4]).px(SPACE_TEN).child(
-                text(start)
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.faint)
-                    .truncate(),
-            ),
-        );
+        r = r
+            .child(
+                el().w(s.table_widths[4]).px(SPACE_TEN).child(
+                    text(start)
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.faint)
+                        .truncate(),
+                ),
+            )
+            .child(el().w(COL_DIVIDER_WIDTH));
     }
     if !s.table_hidden[5] {
-        r = r.child(
-            el().w(s.table_widths[5]).px(SPACE_TEN).child(
-                text(logic::duration_label(task.duration_minutes))
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.faint),
-            ),
-        );
+        r = r
+            .child(
+                el().w(s.table_widths[5]).px(SPACE_TEN).child(
+                    text(logic::duration_label(task.duration_minutes))
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.faint),
+                ),
+            )
+            .child(el().w(COL_DIVIDER_WIDTH));
     }
     r.child(el().grow(1.0))
         // 行尾动作列（与列表行同位同序）：我的一天 → 收藏。

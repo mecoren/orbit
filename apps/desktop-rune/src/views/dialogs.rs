@@ -85,6 +85,12 @@ pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
     } else {
         danger.confirm_label.to_string()
     };
+    // Apple 危险操作：浅灰实心底 + ember 字（不铺红底，与取消同档面）。
+    let (bg, fg, border) = if remaining > 0 {
+        (p.control, p.faint, p.stroke)
+    } else {
+        (p.control, p.danger, p.stroke)
+    };
     let confirm = el()
         .key("danger-confirm")
         .role("button")
@@ -94,16 +100,18 @@ pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
         .disabled(remaining > 0)
         .h(CONTROL_HEIGHT)
         .min_w(96.0)
-        .px(SPACE_LG)
+        .px(SPACE_XL)
         .center()
-        .radius(RADIUS)
-        .fill(if remaining > 0 { p.control } else { p.danger })
-        .border(1.0, if remaining > 0 { p.stroke } else { NONE })
+        .radius(RADIUS_PILL)
+        .fill(bg)
+        .border(1.0, border)
+        .hover_fill(if remaining > 0 { bg } else { p.control_hover })
+        .press_fill(if remaining > 0 { bg } else { p.press })
         .on_press(|s: &mut State| s.confirm_danger())
         .child(
             text(confirm_label)
-                .font(theme::style(theme::TEXT_UI))
-                .color(if remaining > 0 { p.faint } else { p.on_danger }),
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .color(fg),
         );
     // Argus 页脚顺序：确认在左、取消最右（右对齐）。
     let card = dialog_frame(
@@ -305,12 +313,12 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                                 .shadow(
                                     if p.dark { 12.0 } else { 8.0 },
                                     if p.dark { 32.0 } else { 28.0 },
-                                    crate::theme::rgba(0x000000, if p.dark { 0.42 } else { 0.14 }),
+                                    crate::theme::rgba(0x000000, if p.dark { 0.32 } else { 0.10 }),
                                 )
                                 .shadow(
                                     2.0,
                                     if p.dark { 8.0 } else { 6.0 },
-                                    crate::theme::rgba(0x000000, if p.dark { 0.25 } else { 0.06 }),
+                                    crate::theme::rgba(0x000000, if p.dark { 0.18 } else { 0.05 }),
                                 )
                                 .transition(rune::Transition::scale(0.96))
                                 .transition_motion(
@@ -2336,19 +2344,18 @@ pub fn detail_delete_modal(s: &State, p: &Palette) -> El {
                         .help("删除")
                         .h(CONTROL_HEIGHT)
                         .min_w(96.0)
-                        .px(SPACE_LG)
+                        .px(SPACE_XL)
                         .center()
-                        .radius(RADIUS)
-                        .fill(p.danger)
-                        .hover(Color {
-                            a: 0.88,
-                            ..p.danger
-                        })
+                        .radius(RADIUS_PILL)
+                        .fill(p.control)
+                        .border(1.0, p.stroke)
+                        .hover_fill(p.control_hover)
+                        .press_fill(p.press)
                         .on_press(|s: &mut State| s.confirm_detail_delete())
                         .child(
                             text("删除")
-                                .font(theme::style(theme::TEXT_UI))
-                                .color(p.on_danger),
+                                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                                .color(p.danger),
                         ),
                 ),
         );
@@ -2456,7 +2463,7 @@ pub fn reminder_delete_modal(s: &State, p: &Palette) -> El {
     modal_root(p, "reminder-delete", State::close_reminder_delete, card)
 }
 
-/// 危险操作确认钮（红底白字，Rune 既有对话框口径）。
+/// 危险操作确认钮（Apple 浅灰底 + ember 字，与次要钮同档面）。
 fn danger_button(
     p: &Palette,
     key: &'static str,
@@ -2469,18 +2476,17 @@ fn danger_button(
         .help(label)
         .h(CONTROL_HEIGHT)
         .min_w(96.0)
-        .px(SPACE_LG)
+        .px(SPACE_XL)
         .center()
-        .radius(RADIUS)
-        .fill(p.danger)
-        .hover(Color {
-            a: 0.88,
-            ..p.danger
-        })
+        .radius(RADIUS_PILL)
+        .fill(p.control)
+        .border(1.0, p.stroke)
+        .hover_fill(p.control_hover)
+        .press_fill(p.press)
         .on_press(action)
         .child(
             text(label)
-                .font(theme::style(theme::TEXT_UI))
-                .color(p.on_danger),
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .color(p.danger),
         )
 }

@@ -431,7 +431,7 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 "新建并选中",
                 enabled = newLabel.isNotBlank(),
                 onClick = {
-                    val id = state.repo.createLabel(newLabel.trim(), "#3B82F6")
+                    val id = state.repo.createLabel(newLabel.trim(), "#111114")
                     state.repo.toggleLabel(taskId, id)
                     newLabel = ""
                 },

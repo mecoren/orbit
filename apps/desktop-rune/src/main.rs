@@ -19,7 +19,10 @@ fn main() {
         return;
     }
 
-    let opaque = std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
+    // Windows 默认不透明 + CPU-first：最新 Rune 的 DX12 sRGB/透明合成管线在当前 AMD 驱动上
+    // 会让 amdxc64 着色器编译线程常驻 100% CPU；CpuPainter 保持空闲 0 CPU 且内存更低（约 123MB）。
+    // 其它平台保留透明/Mica 与 GPU 路径；`ORBIT_OPAQUE_WINDOW=1` 仍可强制不透明（截图/自动化）。
+    let opaque = cfg!(target_os = "windows") || std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
     // 窗口位置恢复（物理像素）：上次退出/移动时落盘 `window_placement.json`。
     let data_dir = orbit_rune::service::resolve_data_dir();
     let saved_placement = orbit_rune::settings::load_placement(&data_dir);
@@ -113,6 +116,28 @@ fn main() {
     let _tray = tray;
     // 上次退出排过计划提醒时清掉旧计划（运行中由 20s 轮询接管，防双弹）。
     orbit_rune::scheduled_toast::clear_schedule_on_startup_async();
+    #[cfg(target_os = "windows")]
+    {
+        // 无头截图/脚本（--snap / --script / --window-script 等）走 Rune 的 GPU 离屏/脚本路径
+        // （GPU 离屏不会触发真实窗口的 AMD 编译线程问题，且脚本按键检索需要 GPU 路径）；
+        // 仅真实交互窗口启用 CpuPainter + 关闭滚轮滑行（见上）。
+        let headless_tool = std::env::args().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--snap"
+                    | "--tree"
+                    | "--script"
+                    | "--plan"
+                    | "--window-script"
+                    | "--frames"
+                    | "--video"
+                    | "--list-scenes"
+            )
+        });
+        if !headless_tool {
+            app = app.cpu_first(rune::CpuFirst::Only).wheel_glide(false);
+        }
+    }
 
     app.run();
 }

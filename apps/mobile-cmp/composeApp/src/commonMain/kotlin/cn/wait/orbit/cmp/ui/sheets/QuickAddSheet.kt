@@ -511,7 +511,7 @@ private fun showDraftLabelPicker(
                 "新建并选中",
                 enabled = newLabel.isNotBlank(),
                 onClick = {
-                    val id = state.repo.createLabel(newLabel.trim(), "#3B82F6")
+                    val id = state.repo.createLabel(newLabel.trim(), "#111114")
                     draft.labelIds = draft.labelIds + id
                     newLabel = ""
                 },

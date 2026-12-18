@@ -114,7 +114,7 @@ pub fn icon_button(
         .help(name)
         .focusable(true)
         .size(40.0, NAV_ROW_HEIGHT)
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .center()
         .fill(bg)
         .hover_fill(if active { p.hover_strong } else { p.hover })
@@ -148,7 +148,7 @@ pub fn icon_button_small(
         .help(name)
         .focusable(true)
         .size(CONTROL_SMALL, CONTROL_SMALL)
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .center()
         .fill(if active { p.accent_soft() } else { NONE })
         .hover(p.hover)
@@ -291,7 +291,7 @@ fn nav_row_shell(
         .px(SPACE_LG)
         .gap(SPACE_LG)
         .center_y()
-        .radius(RADIUS)
+        .radius(RADIUS_MENU)
         .fill(bg)
         .hover_fill(if active { p.hover_strong } else { p.hover })
         .press_fill(p.press)
@@ -450,7 +450,7 @@ fn keycap(p: &Palette, label: impl Into<String>) -> El {
     el().px(SPACE_MD)
         .py(2.0)
         .center()
-        .radius(RADIUS)
+        .radius(RADIUS_INNER)
         // Argus keycap：四边 1px + 底边 2px（按键的立体厚边），描边 strong、文字 ink。
         .border_sides([1.0, 1.0, 2.0, 1.0], p.stroke_strong)
         .fill(p.control)
@@ -461,12 +461,20 @@ fn keycap(p: &Palette, label: impl Into<String>) -> El {
         )
 }
 
-/// 卡片：圆角 8、1px `stroke`、不透明 `card()` 底。
+/// 卡片（Apple Level 1）：26pt 连续圆角、hairline、不透明近白卡面、极轻阴影。
 pub fn card(p: &Palette) -> El {
     col()
         .radius(RADIUS_CARD)
         .border(1.0, p.stroke)
         .fill(p.card())
+        .shadow(
+            0.0,
+            8.0,
+            Color {
+                a: if p.dark { 0.30 } else { 0.05 },
+                ..crate::theme::rgb(0x000000)
+            },
+        )
         .clip_rounded(RADIUS_CARD)
 }
 
@@ -552,7 +560,7 @@ pub fn v_divider(p: &Palette) -> El {
     el().size(1.0, 20.0).mx(SPACE_SM).fill(p.stroke)
 }
 
-/// 复选框（Argus `checkbox_box`）：17×17、圆角 4、1px 描边；
+/// 复选框（Apple 内嵌控件口径）：17×17、同心 6 圆角、1px 描边；
 /// 选中 = 强调色实底 + 12px `on_accent` 勾；未选 = 透明底 + ring（默认 muted）。
 ///
 /// `ring` 逾期行传 `danger`；悬停描边转强调色（无点击缩放）。
@@ -572,7 +580,7 @@ pub fn checkbox<S: 'static>(
         .checked(checked)
         .focusable(true)
         .size(17.0, 17.0)
-        .radius(RADIUS)
+        .radius(RADIUS_INNER)
         .center()
         .border(1.0, if checked { p.accent } else { ring })
         .on_press(on_press);
@@ -597,12 +605,26 @@ pub fn action_button<S: 'static>(
 ) -> El {
     // Argus active 态 = 强调色 90% 压在背景上（不叠同色 alpha）；主钮按下用
     // `mix(accent, background, 0.1)` 等价表达，明暗两主题都有可见反馈。
+    // Apple 规范：主操作 = 墨色玻璃胶囊；次要 = 玻璃胶囊；破坏性走浅灰底 + ember 字。
     let (bg, fg, hover, press) = if primary {
         (
-            p.accent,
+            if p.dark {
+                Color {
+                    a: 0.92,
+                    ..p.accent
+                }
+            } else {
+                Color {
+                    a: 0.86,
+                    ..p.accent
+                }
+            },
             p.on_accent,
-            crate::theme::brighter(p.accent, 1.08),
-            mix(p.accent, p.background, 0.1),
+            p.accent,
+            Color {
+                a: 0.90,
+                ..p.accent
+            },
         )
     } else {
         (p.control, p.ink, p.control_hover, p.press)
@@ -614,9 +636,9 @@ pub fn action_button<S: 'static>(
         .help(label)
         .focusable(true)
         .h(CONTROL_HEIGHT)
-        .px(SPACE_LG)
+        .px(SPACE_XL)
         .center()
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .fill(bg)
         // 次钮四边各 1px stroke（Argus `.btn`）。`border_sides` 会整体替换边框，
         // 曾把上/左/右三边清零只剩一条 control_edge（2026-12-14 审计定位）。
@@ -639,7 +661,7 @@ pub fn action_button<S: 'static>(
     };
     button.child(
         text(label)
-            .font(crate::theme::style(crate::theme::TEXT_UI))
+            .font(crate::theme::style(crate::theme::TEXT_UI_SEMIBOLD))
             .color(fg),
     )
 }
@@ -657,9 +679,9 @@ pub fn meta(p: &Palette, ic: &'static Icon, value: impl Into<String>) -> El {
         )
 }
 
-/// 分段控件（Argus `.segmented` 口径）：轨道 `layer` 底 + 1px `stroke`、6 圆角、
-/// 2 内边距 / 2 间距；选项高 26、圆角 4、13px，宽度 = 量宽 + 20（最小 32）；
-/// 选中是 `control_checked` 浮起胶囊（1px `stroke`），切换只动胶囊位置/宽度
+/// 分段控件（Apple 胶囊分段）：轨道 `control` 底 + 1px `stroke`、999 圆角、
+/// 2 内边距 / 2 间距；选项高 26、13px，宽度 = 量宽 + 20（最小 32）；
+/// 选中是强调色胶囊（白/墨字 `on_accent`），切换只动胶囊位置/宽度
 /// （250ms 弹簧，减少动效由 Rune 全局门控）。
 pub fn segmented<S: 'static>(
     p: &Palette,
@@ -685,16 +707,15 @@ pub fn segmented<S: 'static>(
         .h(SEGMENT_HEIGHT)
         .padding(SEGMENT_PAD)
         .gap(SEGMENT_GAP)
-        .radius(6.0)
+        .radius(RADIUS_PILL)
         .border(1.0, p.stroke)
-        .fill(p.layer);
+        .fill(p.control);
     let pill = el()
         .key(format!("{key}-pill"))
         .absolute(pill_x, 1.0)
         .size(pill_w, SEGMENT_HEIGHT - 2.0)
-        .radius(5.0)
-        .border(1.0, p.stroke)
-        .fill(p.control_checked)
+        .radius(RADIUS_PILL)
+        .fill(p.accent)
         .motion(rune::Spring::new(0.25, 0.0))
         .a11y_hidden();
     // 亮色浮起胶囊：Argus 加 0/1/2 8% 阴影与底色区分（暗色不需要）。
@@ -730,11 +751,17 @@ pub fn segmented<S: 'static>(
                 .child(
                     text(*label)
                         .font(text_style)
-                        .color(if active { p.ink } else { p.muted }),
+                        .color(segment_label_color(p, active)),
                 ),
         );
     }
     track
+}
+
+/// 分段选项文字色：选中在强调色胶囊上必须用 `on_accent`（默认墨/白强调色下
+/// `ink` 与胶囊同色会不可见），未选 muted。
+pub fn segment_label_color(p: &Palette, active: bool) -> Color {
+    if active { p.on_accent } else { p.muted }
 }
 
 /// 分段控件几何：轨道高 / 选项高 / 内边距 / 间距（Argus 30/26/2/2）。

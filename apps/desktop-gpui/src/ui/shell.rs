@@ -17,8 +17,8 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_SM, WEIGHT_MEDIUM,
-    WEIGHT_SEMIBOLD,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_MENU, RADIUS_PILL, SPACE_LG, SPACE_SM,
+    WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
 
@@ -336,7 +336,7 @@ pub fn nav_row(
         .h(px(36.))
         .mx(px(theme::NAV_INSET))
         .px(px(SPACE_LG))
-        .rounded(px(RADIUS))
+        .rounded(px(RADIUS_MENU))
         .bg(bg)
         .text_color(fg)
         .text_size(crate::theme::font(FONT_SM))
@@ -392,8 +392,8 @@ pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
         .h(px(28.))
         .px(px(SPACE_LG))
         .text_size(crate::theme::font(FONT_TINY))
-        .font_weight(FontWeight(WEIGHT_SEMIBOLD))
-        .text_color(palette.faint)
+        .font_weight(FontWeight(WEIGHT_MEDIUM))
+        .text_color(palette.muted)
         .child(label)
 }
 

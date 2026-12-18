@@ -1,12 +1,11 @@
-//! Orbit 主题：Argus 设计令牌的 GPUI 移植。
+//! Orbit 主题：Apple-inspired（iOS 26 Liquid Glass）设计令牌的 GPUI 实现。
 //!
-//! 口径（2026-12-03 视觉基线切换到 Argus，见 `docs/18d-argus-ui-plan.md`）：
+//! 口径（2026-12-18 风格基线切换到 Apple-inspired 规范）：
 //! - 颜色只从 [`Palette`] 取；页面不写 `rgb(…)`/`rgba(…)`/`oklch(…)`。
-//! - 选中底只走 [`Palette::accent_soft`]，半透明面叠在卡片上的不透明等效色只走
-//!   [`Palette::on_card`]，控件底边只走 [`Palette::control_edge`]。
-//! - 圆角只用 4/6/8/999（`ui/tokens.rs`），控件高只用 24/28/30/32，行高 30/36。
-//! - 令牌值逐字取自 Argus `resources/theme.json`；强调色沿用 Argus 的
-//!   `#0067c0` / `#4cc2ff`（Windows 系统强调蓝），与 React 壳的 5 套 oklch 色板无关。
+//! - air 底 + 近不透明白卡 + ink/titanium 单色字阶；jade 只做正向数据、
+//!   ember 只做破坏性/错误；主操作 = 墨色玻璃胶囊，不再使用饱和蓝强调。
+//! - 圆角同心：控件 12 / 菜单行 14 / 内容卡 26 / 胶囊 999（`ui/tokens.rs`）。
+//! - 设计规范来自 iOS 26 Liquid Glass card（air mesh、surface 26pt、ink glass）。
 
 #![allow(dead_code)] // 设计系统表面按页面接线逐项消费。
 
@@ -120,7 +119,7 @@ pub fn body_weight() -> FontWeight {
 static ACCENT_OVERRIDE_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(u32::MAX);
 
-/// 设置页「强调色」：None 恢复 Argus 默认（亮 #0067c0 / 暗 #4cc2ff）。
+/// 设置页「强调色」：None 恢复 Apple-inspired 默认墨色（亮 #111114 / 暗 #f5f5f7）。
 pub fn set_accent_override(hex: Option<u32>) {
     ACCENT_OVERRIDE_BITS.store(
         hex.unwrap_or(u32::MAX),
@@ -135,7 +134,7 @@ fn accent_override() -> Option<u32> {
 
 /// 是否跟随 Windows 系统强调色（外观页开关；默认开启，Argus 同口径）。
 static FOLLOW_SYSTEM_ACCENT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(true);
+    std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_follow_system_accent(follow: bool) {
     FOLLOW_SYSTEM_ACCENT.store(follow, std::sync::atomic::Ordering::Relaxed);
@@ -236,14 +235,14 @@ pub const CONTENT_INSET: f32 = 12.;
 /// 统计卡行高：Argus `vitalsHeight` = 128。
 pub const VITALS_HEIGHT: f32 = 128.;
 
-/// 字阶（px）。
-pub const FONT_BASE: f32 = 13.;
+/// 字阶（px，Apple 规范正文 15）。
+pub const FONT_BASE: f32 = 15.;
 pub const LINE_HEIGHT: f32 = 1.4;
 
-/// 圆角刻度：输入/按钮/菜单行 4，菜单/导航行 6，卡片/对话框 8，胶囊 999。
-pub const RADIUS: f32 = 4.;
-pub const RADIUS_MENU: f32 = 6.;
-pub const RADIUS_CARD: f32 = 8.;
+/// 同心圆角刻度（Apple-inspired）：控件/内嵌块 12，菜单行 14，内容卡 26，胶囊 999。
+pub const RADIUS: f32 = 12.;
+pub const RADIUS_MENU: f32 = 14.;
+pub const RADIUS_CARD: f32 = 26.;
 pub const RADIUS_PILL: f32 = 999.;
 
 /// 兼容别名：旧 GPUI 代码沿用 React 几何常量名，映射到 Argus 最近档。
@@ -260,12 +259,13 @@ pub type PaletteId = bool;
 
 /// 优先级六档色（固定序列，供视图快速取色，不依赖当前 Palette）。
 pub fn priority_color(level: i32) -> Hsla {
+    // 规范：单色墨水/钛灰梯度承载优先级，最高档才用 ember 警示。
     match level {
-        1 => rgb(0x6b7280).into(),
-        2 => rgb(0x3b82f6).into(),
-        3 => rgb(0xf59e0b).into(),
-        4 => rgb(0xef4444).into(),
-        5 => rgb(0xdc2626).into(),
+        1 => rgb(0x9c9ca3).into(),
+        2 => rgb(0x63636a).into(),
+        3 => rgb(0x111114).into(),
+        4 => rgb(0xd9480f).into(),
+        5 => rgb(0x8f2e08).into(),
         _ => rgb(0xd1d5db).into(),
     }
 }
@@ -331,7 +331,7 @@ pub mod fonts {
 
     use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, SharedString};
 
-    /// 界面正文。
+    /// 界面正文（系统字体：Windows Segoe UI Variable，Apple 平台回落 SF Pro）。
     pub const SANS: &str = "Segoe UI Variable Text";
     /// 大号标题 / vitals 数字。
     pub const DISPLAY: &str = "Segoe UI Variable Display";
@@ -342,6 +342,9 @@ pub mod fonts {
 
     /// 回退链（中文族在日文族之前）。
     pub const FALLBACK: &[&str] = &[
+        "SF Pro Text",
+        "SF Pro Display",
+        "PingFang SC",
         "Segoe UI",
         "Microsoft YaHei UI",
         "Yu Gothic UI",
@@ -505,7 +508,7 @@ impl Palette {
             palette.accent = rgb(hex).into();
             // 亮色强调色配深字、深色强调色配白字（阈值按 sRGB 亮度）。
             palette.on_accent = if relative_luminance(hex) > 0.55 {
-                rgb(0x1b1c22).into()
+                rgb(0x111114).into()
             } else {
                 rgb(0xffffff).into()
             };
@@ -516,31 +519,31 @@ impl Palette {
     fn build_base(dark: bool) -> Self {
         if dark {
             Self {
-                ink: rgb(0xf1f2f6).into(),
-                muted: rgb(0xa9adbb).into(),
-                faint: rgb(0x6f7384).into(),
-                background: rgb(0x202020).into(),
-                layer: rgba(0xffffff, 0.035),
-                layer_strong: rgba(0xffffff, 0.06),
-                flyout: blend(rgb(0x202020), rgb(0x282930), 0.92),
-                stroke: rgba(0xffffff, 0.07),
-                stroke_strong: rgba(0xffffff, 0.12),
-                control_edge: remainder(rgba(0xffffff, 0.07), rgba(0xffffff, 0.12)),
-                control: rgba(0xffffff, 0.06),
-                control_hover: rgba(0xffffff, 0.085),
-                control_checked: rgba(0xffffff, 0.12),
-                hover: rgba(0xffffff, 0.045),
-                hover_strong: rgba(0xffffff, 0.08),
-                press: rgba(0xffffff, 0.03),
-                accent: rgb(0x4cc2ff).into(),
-                on_accent: rgb(0x00213b).into(),
-                selection: rgb(0x55a0fc).into(),
-                danger: rgb(0xff6a5c).into(),
-                on_danger: rgb(0x2a0400).into(),
-                ok: rgb(0x4fd18b).into(),
-                warn: rgb(0xf4b446).into(),
-                fav: rgb(0xf5b83d).into(),
-                scrim: rgba(0x000000, 0.45),
+                ink: rgb(0xf5f5f7).into(),
+                muted: rgb(0xa1a1aa).into(),
+                faint: rgb(0x6e6e78).into(),
+                background: rgb(0x0f1013).into(),
+                layer: rgba(0xffffff, 0.07),
+                layer_strong: rgba(0xffffff, 0.10),
+                flyout: blend(rgb(0x0f1013), rgb(0x25262c), 0.94),
+                stroke: rgba(0xffffff, 0.08),
+                stroke_strong: rgba(0xffffff, 0.14),
+                control_edge: remainder(rgba(0xffffff, 0.08), rgba(0xffffff, 0.14)),
+                control: rgba(0xffffff, 0.08),
+                control_hover: rgba(0xffffff, 0.12),
+                control_checked: rgba(0xffffff, 0.16),
+                hover: rgba(0xffffff, 0.06),
+                hover_strong: rgba(0xffffff, 0.10),
+                press: rgba(0xffffff, 0.14),
+                accent: rgb(0xf5f5f7).into(),
+                on_accent: rgb(0x111114).into(),
+                selection: rgb(0xf5f5f7).into(),
+                danger: rgb(0xff6b3d).into(),
+                on_danger: rgb(0x1a0a04).into(),
+                ok: rgb(0x34c48f).into(),
+                warn: rgb(0xff6b3d).into(),
+                fav: rgb(0xf5f5f7).into(),
+                scrim: rgba(0x000000, 0.50),
                 scroll_thumb: rgba(0xffffff, 0.20),
                 scroll_thumb_hover: rgba(0xffffff, 0.34),
                 tip: rgba(0x2c2d34, 0.96),
@@ -548,34 +551,34 @@ impl Palette {
             }
         } else {
             Self {
-                ink: rgb(0x1b1c22).into(),
-                muted: rgb(0x5b5f6d).into(),
-                faint: rgb(0x8e92a0).into(),
-                background: rgb(0xf3f3f3).into(),
-                layer: rgba(0xffffff, 0.5),
-                layer_strong: rgba(0xffffff, 0.78),
-                flyout: blend(rgb(0xf3f3f3), rgb(0xfafafc), 0.9),
-                stroke: rgba(0x000000, 0.075),
-                stroke_strong: rgba(0x000000, 0.14),
-                control_edge: remainder(rgba(0x000000, 0.075), rgba(0x000000, 0.14)),
-                control: rgba(0xffffff, 0.72),
-                control_hover: rgba(0xfafafa, 0.55),
+                ink: rgb(0x111114).into(),
+                muted: rgb(0x63636a).into(),
+                faint: rgb(0x9c9ca3).into(),
+                background: rgb(0xf3f4f6).into(),
+                layer: rgba(0xffffff, 0.90),
+                layer_strong: rgba(0xffffff, 0.96),
+                flyout: blend(rgb(0xf3f4f6), rgb(0xffffff), 0.95),
+                stroke: rgba(0x111114, 0.07),
+                stroke_strong: rgba(0x111114, 0.14),
+                control_edge: remainder(rgba(0x111114, 0.07), rgba(0x111114, 0.14)),
+                control: rgba(0xffffff, 0.78),
+                control_hover: rgba(0xffffff, 0.94),
                 control_checked: rgb(0xffffff).into(),
-                hover: rgba(0x000000, 0.04),
-                hover_strong: rgba(0x000000, 0.06),
-                press: rgba(0x000000, 0.07),
-                accent: rgb(0x0067c0).into(),
+                hover: rgba(0x111114, 0.04),
+                hover_strong: rgba(0x111114, 0.07),
+                press: rgba(0x111114, 0.09),
+                accent: rgb(0x111114).into(),
                 on_accent: rgb(0xffffff).into(),
-                selection: rgb(0x1d4ed8).into(),
-                danger: rgb(0xc42b1c).into(),
+                selection: rgb(0x111114).into(),
+                danger: rgb(0xd9480f).into(),
                 on_danger: rgb(0xffffff).into(),
-                ok: rgb(0x1f9d55).into(),
-                warn: rgb(0xc27a00).into(),
-                fav: rgb(0xb07a2e).into(),
-                scrim: rgba(0x000000, 0.28),
-                scroll_thumb: rgba(0x000000, 0.22),
-                scroll_thumb_hover: rgba(0x000000, 0.38),
-                tip: rgba(0xfcfcfd, 0.96),
+                ok: rgb(0x1a9e6f).into(),
+                warn: rgb(0xd9480f).into(),
+                fav: rgb(0x111114).into(),
+                scrim: rgba(0x000000, 0.32),
+                scroll_thumb: rgba(0x111114, 0.22),
+                scroll_thumb_hover: rgba(0x111114, 0.38),
+                tip: rgba(0x111114, 0.94),
                 dark,
             }
         }
@@ -682,14 +685,14 @@ impl Palette {
     /// 状态色：优先级六档（与 `features/todo/shared/constants.ts` 同源）。
     pub fn priority(&self, level: i32) -> Hsla {
         match level {
-            1 => rgb(0x6b7280).into(),
-            2 => rgb(0x3b82f6).into(),
-            3 => rgb(0xf59e0b).into(),
-            4 => rgb(0xef4444).into(),
-            5 => rgb(0xdc2626).into(),
+            1 => rgb(0x9c9ca3).into(),
+            2 => rgb(0x63636a).into(),
+            3 => self.ink,
+            4 => rgb(0xd9480f).into(),
+            5 => rgb(0x8f2e08).into(),
             _ => {
                 if self.dark {
-                    rgb(0x4b5563).into()
+                    rgb(0x4a4a52).into()
                 } else {
                     rgb(0xd1d5db).into()
                 }
@@ -992,19 +995,19 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     theme.colors.button_primary_foreground = p.on_accent;
     theme.colors.button_primary_hover = mix(p.accent, p.on_accent, 0.08);
     theme.colors.button_primary_active = mix(p.accent, p.on_accent, 0.14);
-    // Argus：chart_1..5 = cpu/mem/io/net/gpu（resources/theme.json 亮暗各一套）。
+    // Apple-inspired 图表：单色墨水梯度 + jade 正向点/ember 警示，不铺饱和蓝。
     if dark {
-        theme.colors.chart_1 = rgb(0x46cff4).into();
-        theme.colors.chart_2 = rgb(0x9b8cff).into();
-        theme.colors.chart_3 = rgb(0xf4b446).into();
-        theme.colors.chart_4 = rgb(0x4fd18b).into();
-        theme.colors.chart_5 = rgb(0xff7aa8).into();
+        theme.colors.chart_1 = rgb(0xf5f5f7).into();
+        theme.colors.chart_2 = rgb(0xa1a1aa).into();
+        theme.colors.chart_3 = rgb(0x6e6e78).into();
+        theme.colors.chart_4 = rgb(0x34c48f).into();
+        theme.colors.chart_5 = rgb(0xff6b3d).into();
     } else {
-        theme.colors.chart_1 = rgb(0x0a8bbd).into();
-        theme.colors.chart_2 = rgb(0x6a52ec).into();
-        theme.colors.chart_3 = rgb(0xc27a00).into();
-        theme.colors.chart_4 = rgb(0x1f9d55).into();
-        theme.colors.chart_5 = rgb(0xd6336c).into();
+        theme.colors.chart_1 = rgb(0x111114).into();
+        theme.colors.chart_2 = rgb(0x63636a).into();
+        theme.colors.chart_3 = rgb(0x9c9ca3).into();
+        theme.colors.chart_4 = rgb(0x1a9e6f).into();
+        theme.colors.chart_5 = rgb(0xd9480f).into();
     }
     theme.colors.popover = p.flyout;
     theme.colors.popover_foreground = p.ink;

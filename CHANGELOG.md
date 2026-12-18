@@ -37,6 +37,46 @@
 - **性能与动效**：项目树/项目计数/筛选解析/热力图索引/年视图索引/象限分组/月历映射均走 `computed` 缓存；列表/表格/回收站 `List` 虚拟化、任务行自适应列宽；菜单入退场过渡、按钮/开关/色板 hover/active/focus-visible 与 `motion-reduce`；toast 桌面自动收起 + `role=status` + 底栏避让。
 - **验证**：`nsh check` 0 error/0 warn；`tsc` 0；`nsh test` **41/41 ×2**（新增 8 例：NLP/Logbook/日历五档/分诊/周回顾/全局搜索/命令面板/批量）；`nsh-parity` → `NSH_PARITY_OK`（功能 130 共享、白名单 44→31）；打包/冒烟/性能读数见 `docs/21` §16.5。
 
+### Rune R42：上游追新 78e03cdc、Apple 风格收口与 Windows CPU 渲染回退（2026-12-18）
+
+- **上游追新**：Rune / Rune Kit `6a1c02300` → **`78e03cdc`（2026-12-18 最新 dev，+543 提交）**；
+  零 API 适配；`Cargo.lock` 重新生成（61 个 rune git 源 + 22 个传递 crate 版本刷新）。
+- **Apple 风格收口**：分段/视图段选中文字改 `on_accent`（原 ink 与胶囊同色致选中项不可见）；
+  `Palette` 的 `over/composite/mix` 改 sRGB 空间合成，暗色卡片 `#4d4d4e` 灰块纠正为 `#202124`；
+  复选框/键帽 6 圆角；主/次/幽灵/空态 CTA 胶囊化 + semibold；危险确认按钮改浅灰底 ember 字；
+  标题栏搜索胶囊；kit 圆角 14/26/12/14；全部文本行高按 Apple 字阶补齐（指标卡随字号伸缩）；
+  卡片阴影改纯黑（暗色不再白晕）。
+- **布局修复**：日历月格按格高/字号动态计算 `+N 条` 预留（`month_chip_capacity`），修复
+  12px 注字号下溢裁；表格排序摘要移入首列、列显隐胶囊芯片、列宽 280 与表体分隔占位对齐，
+  修复 1280 宽表头溢出与表头/表体列错位。
+- **Windows 渲染回退**：最新 Rune DX12 sRGB/透明合成路径在本机 AMD 驱动触发 `amdxc64.dll`
+  着色器编译线程 100% CPU（GPU 常驻内存 ~250MB）；Windows 真窗口改走 Rune 官方 CpuPainter
+  （opaque + `CpuFirst::Only` + `wheel_glide(false)`），空闲 0 CPU / 内存 123MB；无头
+  `--snap/--script` 等保留 GPU 路径；macOS/Linux 保留 GPU/Mica（未实机复验）。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **170 passed ×2**；七门禁 0；正式 release
+  **77,017,088 B**（sha256 前 16 `f1de0a8d8ca714cf`）；20k warm 启动 192/195ms（首跑 2616ms
+  冷扫离群）、WS 122.4–122.7MB、private 112.5–113.1MB、idle 0.0×3；50k 启动 77/118/128ms、
+  WS 153.1–160.6MB、private 144.5–151.3MB、idle 0.0×3；`baselines.json#rune` 回写（含
+  `perf_interact` 20k：idle 0.299 / tapBoard 11.5 / tapList 17.4 / scroll 9.6 / openTask 12.1ms）；
+  真实窗口人工验证切视图/滚动/详情正常；截图 `r43-*` 目检通过。NSIS 本机缺 `makensis` 未重打。
+
+### 四模块 Apple-inspired（iOS 26 Liquid Glass）全量界面风格重构（2026-12-18）
+
+- **规范提取与校准**：按 `stringers.io/brands/md/apple.md` 提取 Apple-inspired 色彩/字阶/同心圆角/间距/组件蓝图，并对照四屏移动参考图校准比例与视觉密度；落地核心 tokens：air 底 `#F3F4F6`、air mesh 控制点（`#E4ECF4`/`#F1EEEA`/`#E3F0EA`）、近不透明白卡 surface、tile `#F4F4F6`、ink `#111114`、titanium `#63636A`、titanium-2 `#9C9CA3`、hairline `ink@7%`、jade `#1A9E6F`（仅正向数据）、ember `#D9480F`（仅破坏性/错误）；暗色同源反相（air `#0F1013` / surface `#1C1D22` / ink `#F5F5F7` / jade `#34C48F` / ember `#FF6B3D`）。约束遵循：无 `#0071E3`/`#007AFF`/旧主题蓝，无饱和整宽按钮，无玻璃卡片/玻璃套玻璃。
+- **几何与字阶**：内容卡 26pt 连续圆角 + 同心内嵌 tile 12pt（卡内边距 14）+ 图标井 10pt、主卡/弹层 28pt；主操作/次操作/分段/输入框/芯片走胶囊（999）；大标题 32/粗、分区头 22/半粗、卡片题 17/半粗、正文 15、注 12–13（CJK 不低于 12）；卡片统一 1px hairline + 极轻环境阴影（black 5%，r18 y8 近似）。
+- **CMP（mobile-cmp）**：`OrbitTheme.kt` 全量换血亮暗色板/同心圆角/字阶 tokens（新增 `OrbitType`、`ink`/`titanium`/`jade`/`ember`/`inkGlass` 语义别名，新增 `onAccent` 亮白暗墨）；`OrbitComponents.kt` 重绘页头（大字 32 粗 + 上方 13 钛灰 caption、44pt 玻璃圆钮、无染色导航底）、26pt 卡片、墨色玻璃胶囊主按钮、胶囊输入框、32pt tile 图标井行、胶囊选中片（ink 底白字）、28pt 数字统计块、整卡设置行；`OrbitGlass.kt` 透光玻璃 tint、`OrbitOverlay.kt` FAB 墨色玻璃、`HomeShell.kt` air mesh 背景 + ink 选中胶囊、`OrbitCardSegment.kt` 26pt 卡片分段、`TodayScreen.kt` 今日大标题、`TodayStrip.kt`/矩阵/任务卡片/默认色常量统一单色体系（Priority 六档钛墨-ember、四象限单色、默认项目/标签色 ink）。
+- **NSH（desktop-nsh）**：`themes/orbit.json` 重写并 `gen-theme.mjs` 重新生成 `app/theme.ts`（108 项主题刻度改同心圆角 26/22/16/14/12/10 与胶囊按钮、字阶 32/22/20/17/15/13/12、light/dark 全套 Apple 色板 + `ink`/`titanium`/`jade`/`ember`/`ink-glass` 扩展 token）；`app/kit.tsx` 重绘文字层级、胶囊按钮（主=墨色玻璃，破坏性=浅灰底 ember 字）、圆形玻璃图标钮、胶囊输入/搜索、26pt 卡片带轻阴影、26pt 对话框、22pt 菜单与 12pt 行、悬浮胶囊底部导航 + ink 选中胶囊、胶囊分段页签；`App.tsx` toast 墨色玻璃胶囊；`ui.tsx`/`detail.tsx`/`dialogs.tsx`/`more_views.tsx`/`stats.tsx`/`views.tsx`/`settings*.tsx` 全量字号下限 12 与圆角层级、标题层级、单色象限/优先级/状态色、窗口关闭 ember；`format.ts` 优先级色同步单色。
+- **GPUI（desktop-gpui）**：`theme.rs` light/dark 调色板整体换血 Apple tokens、`RADIUS` 12/14/26/999、`FONT_BASE` 15、SF Pro 回退链、系统强调色默认关闭（墨色基线）、图表单色+ jade/ember、priority 单色梯度；`ui/tokens.rs` 字阶（12/13/15/16/17/20/22/32/56）与圆角；`ui/widgets.rs` 墨色玻璃胶囊主按钮/玻璃次按钮/浅灰底 ember 破坏性按钮、圆形图标与工具条钮、26pt 卡片 + 轻阴影、选中态 ink、空态/分节标题/行内控件重排；`ui/shell.rs` 侧栏行 14pt 圆角与统一字体；`ui/segmented.rs` 胶囊轨道 + ink 选中胶囊白字；`app/chrome.rs` 搜索框胶囊；`state.rs`/`matrix_view.rs`/`kanban.rs` 单色语义色常量。
+- **Rune（desktop-rune）**：`theme.rs` 对齐 GPUI Apple 调色板/字阶（15 正文/32 大标题）、`with_accent` 对比字改 `#111114`、priority 单色梯度、图表单色+jade/ember；`ui/tokens.rs` 同心圆角与字阶；`ui/widgets.rs` 26pt 卡片带轻阴影、胶囊主/次动作按钮（墨色玻璃主操作）、圆形图标钮、侧栏 14pt 圆角、胶囊分段 + ink 选中胶囊；`views/dialogs.rs` 阴影浓度对齐规范、`app.rs` 窗口关闭色 ember。
+- **合规审计**：新增本地零依赖审计脚本（`.tmp/audit_apple.mjs`，未入库）扫描四模块主题/共享原语：核心 token 落地 21/21 PASS（含禁用旧蓝/饱和强调色 0 违规）。
+- **验证**：
+  - CMP：`:composeApp:compileKotlinDesktop` exit 0；`:composeApp:desktopTest --tests "*OrbitGlassTest"` 4/4 通过；`style-check` 通过（hex=0 white=3 black=1 duration=0）；`parity-check` PASS；`release-readiness --self-test` PASS。
+  - NSH：`nsh check .` exit 0（orbit-native Checked + Built + TS 类型检查 0 错）；`nsh test .` **33/33 passed**（18.0s，headless runner 缓存后复跑；测试数据目录隔离清空后全绿），本轮新增样式告警 0（无 invalid style / unknown classes）。
+  - GPUI：`cargo check --lib --bins` exit 0（Finished 58.33s）；`cargo test --test pure_logic` **146 passed / 0 failed**（含更新 Apple 墨色强调常量为 `0x111114` 的断言）；`cargo check --all-targets` 的 lib-test 目标在本机 rustc 1.100 上栈溢出（非代码错误，环境限制，已单列）。
+  - Rune：`cargo --config .local.toml check --all-targets` exit 0；`cargo test --lib -- --test-threads=1` **165 passed / 0 failed**（单线程规避 `sync_crypto` 单例测试并发竞态；并行复跑 164/165 的同一用例隔离运行通过）。
+  - 审计：`APPLE_STYLE_AUDIT_OK（21/21）`。
+- **说明**：本批仅改动 rune/cmp/gpui/nsh 四模块及其共享主题/原语与测试断言，不动其他模块；`.tmp` 审计/构建脚本不入库；本机 CI 等价构建因 MSVC 14.44/14.51 工具链与受限环境使用本地临时包装（cl/nmake 去 `/Zi`/`/Z7` 并复用缓存 OpenSSL）完成验证，仓库源码未含包装逻辑。
+
 ### NSH 第 15 轮：升级 nsh 0.10 nightly、Mica/窗口钮 1:1 与响应式/虚拟化收口（2026-12-17）
 
 - **工具链升级**：nsh 升级到互联网最新 **nightly 2026-12-16（`cff5125`，0.10.0 系列）**（SHA256 校验）；`ext/orbit-native` `nsh-core = "0.10.0"`、`nsh.json` `"nsh": ">=0.10"`；CI/发版脚本固定 `nsh-cli`/`nsh-windows-host`/`nsh-windows-app` 0.10.0。

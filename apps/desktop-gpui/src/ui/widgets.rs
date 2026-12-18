@@ -10,11 +10,11 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
+use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_MENU, RADIUS_PILL};
 
 use super::tokens::{
-    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_MD, SPACE_LG,
-    SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_LG, FONT_SM, FONT_TINY, FONT_XS, ICON_MD,
+    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 
 /// 固定色图标（lucide 路径 + 尺寸 + 颜色）。
@@ -79,11 +79,12 @@ fn button_face(
     kind: ButtonKind,
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
+    // Apple 规范：主操作 = 墨色玻璃胶囊；次要 = 玻璃胶囊；破坏性 = 浅灰底 + ember 字。
     let (bg, fg, hover, active) = match kind {
         ButtonKind::Primary => (
-            palette.accent,
+            if palette.dark { palette.accent.opacity(0.92) } else { palette.accent.opacity(0.86) },
             palette.on_accent,
-            crate::theme::brighter(palette.accent),
+            palette.accent,
             palette.accent.opacity(0.9),
         ),
         ButtonKind::Secondary => (
@@ -99,10 +100,10 @@ fn button_face(
             palette.press,
         ),
         ButtonKind::Danger => (
+            palette.control,
             palette.danger,
-            palette.on_danger,
-            crate::theme::brighter(palette.danger),
-            palette.danger.opacity(0.9),
+            palette.control_hover,
+            palette.press,
         ),
         ButtonKind::DangerGhost => (
             palette.control.opacity(0.),
@@ -124,15 +125,12 @@ fn button_face(
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .gap(px(SPACE_SM))
+            .gap(px(SPACE_MD))
             .h(px(CONTROL_HEIGHT))
-            .px(px(SPACE_LG))
-            .rounded(px(RADIUS))
-            // Argus `button_face`：所有档位都画 1px 描边，非 Plain 档描边透明
-            // （保证宽度恒定、hover 不因描边出现而抖）。
+            .px(px(SPACE_XL))
+            .rounded(px(RADIUS_PILL))
             .border_1()
-            .border_color(if kind == ButtonKind::Secondary {
-                // Fluent `Tone::Plain`：控件面 + 1px 描边 + 底部强边。
+            .border_color(if matches!(kind, ButtonKind::Secondary | ButtonKind::Danger) {
                 palette.stroke
             } else {
                 palette.stroke.opacity(0.)
@@ -140,6 +138,7 @@ fn button_face(
             .bg(bg)
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
+            .font_weight(FontWeight(WEIGHT_SEMIBOLD))
             .whitespace_nowrap()
             .role(Role::Button)
             .aria_label(accessible_label)
@@ -206,18 +205,18 @@ pub fn button_small(
     let accessible = label.clone();
     let (bg, fg, hover, active, press_text) = match kind {
         ButtonKind::Primary => (
-            palette.accent,
+            if palette.dark { palette.accent.opacity(0.92) } else { palette.accent.opacity(0.86) },
             palette.on_accent,
-            crate::theme::brighter(palette.accent),
+            palette.accent,
             palette.accent.opacity(0.9),
             palette.on_accent,
         ),
         ButtonKind::Danger => (
+            palette.control,
             palette.danger,
-            palette.on_danger,
-            crate::theme::brighter(palette.danger),
-            palette.danger.opacity(0.9),
-            palette.on_danger,
+            palette.control_hover,
+            palette.press,
+            palette.danger,
         ),
         ButtonKind::Secondary => (
             palette.control,
@@ -241,7 +240,7 @@ pub fn button_small(
             palette.danger,
         ),
     };
-    let plain = kind == ButtonKind::Secondary;
+    let plain = matches!(kind, ButtonKind::Secondary | ButtonKind::Danger);
     keyboard_focus(
         div()
             .id(id)
@@ -251,8 +250,8 @@ pub fn button_small(
             .justify_center()
             .gap(px(SPACE_XS))
             .h(px(CONTROL_SMALL))
-            .px(px(SPACE_MD))
-            .rounded(px(RADIUS))
+            .px(px(SPACE_LG))
+            .rounded(px(RADIUS_PILL))
             // 所有档位画 1px 描边，仅 Plain 档着色（宽度恒定）。
             .border_1()
             .border_color(if plain {
@@ -310,7 +309,7 @@ pub fn icon_button(
             .justify_center()
             .role(Role::Button)
             .size(px(size))
-            .rounded(px(RADIUS))
+            .rounded(px(RADIUS_PILL))
             .bg(bg)
             .text_color(fg)
             .cursor_pointer()
@@ -360,7 +359,7 @@ pub fn rail_item(
             .justify_center()
             .w(px(40.))
             .h(px(36.))
-            .rounded(px(RADIUS))
+            .rounded(px(RADIUS_MENU))
             .bg(bg)
             .text_color(fg)
             .role(Role::Button)
@@ -398,9 +397,8 @@ pub fn toolbar_icon_button(
             .justify_center()
             .role(Role::Button)
             .size(px(32.))
-            .rounded(px(RADIUS))
-            // Argus `tool_face`：32 方形 + 1px stroke + 控件面 + 底缘强边；
-            // 悬停控件面加深，按下回中性底并降字色（不是无面 ghost）。
+            .rounded(px(RADIUS_PILL))
+            // 规范：工具条动作 = 32 圆形玻璃钮（1px hairline + 透白面）。
             .border_1()
             .border_color(palette.stroke)
             .bg(palette.control)
@@ -489,7 +487,7 @@ pub fn checkbox_sized(palette: &Palette, done: bool, ring: Hsla, size: f32) -> D
         .items_center()
         .justify_center()
         .size(px(size))
-        .rounded(px(RADIUS))
+        .rounded(px(6.))
         .border_2();
 
     if done {
@@ -532,7 +530,7 @@ pub fn progress(palette: &Palette, ratio: f32) -> Div {
         )
 }
 
-/// 卡片容器：圆角 8、1px stroke、layer 底（不透明等效色）。
+/// 卡片容器（Apple Level 1）：26pt 连续圆角、近不透明白、hairline、极轻阴影。
 pub fn card(palette: &Palette) -> Div {
     div()
         .flex()
@@ -541,6 +539,13 @@ pub fn card(palette: &Palette) -> Div {
         .border_1()
         .border_color(palette.stroke)
         .bg(palette.card())
+        .shadow(vec![gpui_kit::BoxShadow {
+            color: gpui_kit::hsla(0., 0., 0., if palette.dark { 0.30 } else { 0.05 }),
+            offset: gpui_kit::point(px(0.), px(8.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .overflow_hidden()
 }
 
@@ -564,11 +569,11 @@ pub fn section_label(palette: &Palette, label: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .items_center()
-        .h(px(24.))
+        .h(px(28.))
         .px(px(SPACE_MD))
-        .text_color(palette.eyebrow())
-        .text_size(crate::theme::font(FONT_CAPTION))
-        .font_weight(FontWeight(WEIGHT_SEMIBOLD))
+        .text_color(palette.muted)
+        .text_size(crate::theme::font(FONT_XS))
+        .font_weight(FontWeight(WEIGHT_MEDIUM))
         .child(label)
 }
 
@@ -589,10 +594,10 @@ pub fn empty_state(
         .gap(px(SPACE_MD))
         .py(px(48.))
         .text_center()
-        .child(icon(icon_path, 36., palette.faint))
+        .child(icon(icon_path, 56., palette.faint.opacity(0.5)))
         .child(
             div()
-                .text_size(crate::theme::font(FONT_SM))
+                .text_size(crate::theme::font(FONT_LG))
                 .font_weight(FontWeight(WEIGHT_SEMIBOLD))
                 .text_color(palette.ink)
                 .child(title),
@@ -620,8 +625,8 @@ pub fn link_button(
         .h(px(CONTROL_SMALL))
         .px(px(SPACE_SM))
         .rounded(px(RADIUS))
-        .text_color(palette.accent)
-        .text_size(crate::theme::font(FONT_XS))
+        .text_color(palette.ink)
+        .text_size(crate::theme::font(FONT_SM))
         .cursor_pointer()
         .hover(|style| style.bg(palette.hover))
         .child(label)
@@ -666,14 +671,14 @@ pub fn chip_block(palette: &Palette) -> Div {
         .h(px(CONTROL_SMALL))
         .px(px(SPACE_MD))
         .rounded(px(RADIUS))
-        .bg(palette.hover)
+        .bg(palette.control)
         .text_color(palette.muted)
         .text_size(crate::theme::font(FONT_XS))
 }
 
 /// 页面内容外边距：左右 12、顶部 8、底部 12（Argus 卡片行口径）。
 pub fn page_padding(page: Div) -> Div {
-    page.px(px(SPACE_LG)).pt(px(SPACE_MD)).pb(px(SPACE_LG))
+    page.px(px(SPACE_XL)).pt(px(SPACE_LG)).pb(px(SPACE_XL))
 }
 
 /// 常用图标路径（与 GPUI Kit 内置 lucide 集对齐）。

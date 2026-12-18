@@ -93,7 +93,7 @@ private fun boardColumns(
             label = statusLabel(status),
             colorHex = when (status) {
                 TaskStatus.PENDING -> "#6B7280"
-                TaskStatus.DOING -> "#3B82F6"
+                TaskStatus.DOING -> "#111114"
                 TaskStatus.DONE -> "#22C55E"
             },
             tasks = tasks.filter { it.status == status },
@@ -312,12 +312,12 @@ private fun BoardCard(
     val pct = task.percentDone
     val dots = state.repo.labelsOf(task).take(4)
     val project = state.repo.project(task.projectId)
-    val shape = OrbitShapes.medium
+    val shape = OrbitShapes.large
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.surface)
+            .background(colors.surface.copy(alpha = 0.90f))
             .border(1.dp, if (selected) OrbitTodoAccent else colors.outline, shape)
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
             .padding(12.dp),

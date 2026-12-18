@@ -67,10 +67,10 @@ impl OrbitApp {
             matrix_cache.quadrants[3].len(),
         ];
         let labels = [
-            ("重要且紧急", 0xF44336, "Ⅰ"),
-            ("重要不紧急", 0xF59E0B, "Ⅱ"),
-            ("不重要但紧急", 0x3B82F6, "Ⅲ"),
-            ("不重要不紧急", 0x22C55E, "Ⅳ"),
+            ("重要且紧急", 0x111114, "Ⅰ"),
+            ("重要不紧急", 0x63636A, "Ⅱ"),
+            ("不重要但紧急", 0xD9480F, "Ⅲ"),
+            ("不重要不紧急", 0x9C9CA3, "Ⅳ"),
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
         for (index, (label, color, roman)) in labels.into_iter().enumerate() {

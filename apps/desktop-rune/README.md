@@ -11,9 +11,9 @@
 
 ```bash
 cd apps/desktop-rune
-cargo run                 # 开发运行（1280×832，Mica）；需能访问 GitHub 拉 Rune git 依赖
+cargo run                 # 开发运行（1280×832；Windows 默认 opaque+CpuPainter，其它平台 Mica）
 cargo --config .cargo/local.toml run  # 离线：把 Rune 补丁到本机 checkout
-ORBIT_OPAQUE_WINDOW=1 cargo run   # 不透明窗（截图/自动化）
+ORBIT_OPAQUE_WINDOW=1 cargo run   # 强制不透明窗（截图/自动化；Windows 已默认不透明）
 cargo test                # 无头 Runtime 用例
 cargo clippy --all-targets -- -D warnings
 cargo build --release --features tooling  # release 含 --snap/--tree/--script 无头工具
@@ -23,11 +23,12 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=6a1c0230…`，2026-12-17 上游 dev；
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=78e03cdc…`，2026-12-18 上游 dev；
 > 该版已退役 wgpu/winit/parley fork，Windows 直连原生 DX12/Win32 后端，不再需要
 > `[patch.crates-io]` 的 vendor 补丁），干净机器 `cargo build` 按 lock 解析；本机弱网可用
 > `.cargo/local.toml` 指向**同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 6a1c02300`，再把 `local.toml` 的 path 指到
+> `git -C <rune> worktree add <dir> 78e03cdc2faf0e94392b996468b42dfbce8a18d8`，再把
+> `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
 > 否则 `openssl-src` 会因 MSYS perl 受限失败。
@@ -41,6 +42,40 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R42，2026-12-18）
+
+- **上游追新 78e03cdc（最新 dev）**：Rune / Rune Kit 由 `6a1c02300` 追到 `78e03cdc`
+  （+543 提交：rune-el、COLR v0/v1 字体、popup native_shadow/透明 shadow_insets、滚动/虚拟列表
+  clamp、UIA/IME/文本缓存等修复）；零 API 适配；`Cargo.lock` 重新离线生成（61 个 rune git 源 +
+  22 个传递 crate 版本刷新）。
+- **Apple 风格收口（修复上一轮遗留真缺陷）**：分段控件选中文字改用 `on_accent`（原 `ink`
+  与胶囊同色整段不可见）、页面视图段选中图标同改 `on_accent` 且胶囊化；`Palette` 的
+  `over/composite/mix` 改 sRGB 空间合成，暗色卡片由 `#4d4d4e` 灰块纠正为 `#202124`；
+  复选框/键帽同心 6 圆角（`RADIUS_INNER`）；主/次/幽灵按钮与空态 CTA 胶囊化 + semibold；
+  危险确认按钮改浅灰底 ember 字（不再红底白字）；标题栏搜索胶囊；kit 圆角同步
+  `md=14/lg=26/xl=26/field=12/popup_row=14`；12~56px 文本行高补齐（指标卡随字号档伸缩）；
+  `card()` 阴影改纯黑（暗色不再白晕）。
+- **布局瑕疵修复**：日历月格按格高与字号档动态计算可显示任务行数（`month_chip_capacity`），
+  12px 注字号下不再把「+N 条」裁出格底；表格列宽/表头重排：排序摘要移入首列、列显隐改紧凑
+  胶囊芯片（「列」+6 键、描边/底区分列标题）、`TITLE_COL_WIDTH=280`、表体行补列分隔占位，
+  表头与数据列逐列共线且 1280 宽不再溢出。
+- **Windows 真窗口渲染回退（最新 Rune DX12/AMD 驱动兼容）**：定位到最新 Rune 真实窗口 GPU
+  路径（Mica/透明窗或 opaque sRGB 合成）在当前 AMD 驱动上使 `amdxc64.dll` 着色器编译线程
+  常驻 100% CPU 且 GPU 常驻内存 ~250MB；Windows 真窗口默认改走 Rune 官方 `CpuPainter`
+  （opaque + `cpu_first(Only)` + `wheel_glide(false)`），空闲 0 CPU、内存 123MB；无头
+  截图/脚本（`--snap/--tree/--script/--plan/--window-script` 等）保留 GPU 离屏/脚本路径；
+  macOS/Linux 保留 GPU/Mica 路径（未在本机实机复验）。真实窗口人工验证：切视图
+  （看板/四象限/列表）、全部任务、滚轮列表滚动、点行开详情（Markdown 渲染）全部正常。
+- **验证**：`cargo fmt --check` / `cargo check --all-targets` / `cargo clippy --all-targets -D warnings` 0；
+  `cargo test --lib` **170 passed ×2**（新增分段文字对比色、文本行高、暗色 sRGB 卡片、kit 圆角、
+  月历容量 5 条用例）；七门禁 0；正式 release 77,017,088 B（sha256 前 16
+  `f1de0a8d8ca714cf`）；20k warm 启动 192/195ms（首跑 2616ms 冷扫离群）、WS 122.4–122.7MB、
+  private 112.5–113.1MB、idle 0.0×3；50k 启动 77/118/128ms、WS 153.1–160.6MB、private
+  144.5–151.3MB、idle 0.0×3（`baselines.json#rune` 已回写）；`perf_interact` 20k update p95：
+  idle 0.299 / tapBoard 11.5 / tapList 17.4 / scroll 9.6 / openTask 12.1ms；截图 `r43-*` 覆盖浅/暗列表、
+  看板/日历/表格/统计/详情/设置三页。NSIS 安装包因本机缺 `makensis` 未重打（沿用 R40
+  产物基线 18.6MB，登记 docs/19 §53.3）。
 
 ## 功能面（R41，2026-12-17）
 

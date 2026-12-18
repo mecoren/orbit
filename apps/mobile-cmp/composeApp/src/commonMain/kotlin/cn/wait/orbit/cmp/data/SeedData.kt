@@ -23,7 +23,7 @@ object SeedData {
         fun nextId(): Long = id++
 
         val projects = listOf(
-            Project(nextId(), "p-work", "工作", hexColor = "#3B82F6", sortOrder = 0),
+            Project(nextId(), "p-work", "工作", hexColor = "#111114", sortOrder = 0),
             Project(nextId(), "p-personal", "个人", hexColor = "#22C55E", sortOrder = 1),
             Project(nextId(), "p-study", "学习", hexColor = "#F59E0B", sortOrder = 2),
             Project(nextId(), "p-home", "家庭", hexColor = "#EC4899", sortOrder = 3),
