@@ -260,35 +260,37 @@ fun TodayScreen(state: OrbitAppState) {
                 titleWidget = {
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = openViewOptions),
                     ) {
+                        Text(
+                            "${today.month.number}月${today.day}日 ${today.weekdayText()}",
+                            color = OrbitTheme.colors.titanium,
+                            fontSize = 13.sp,
+                            lineHeight = 15.sp,
+                        )
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Text(
                                 "今天",
-                                color = OrbitTheme.colors.titleText,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            OrbitIcon(
-                                OrbitIconName.chevronDown,
-                                OrbitTheme.colors.secondaryText,
-                                size = 16.dp,
+                                color = OrbitTheme.colors.ink,
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 36.sp,
                             )
                             Spacer(Modifier.width(6.dp))
+                            OrbitIcon(
+                                OrbitIconName.chevronDown,
+                                OrbitTheme.colors.titanium,
+                                size = 18.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 "${overdue.size + todayTasks.size}",
-                                color = OrbitTheme.colors.secondaryText,
-                                fontSize = 13.sp,
+                                color = OrbitTheme.colors.titanium,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        Text(
-                            "${today.month.number}月${today.day}日 ${today.weekdayText()}",
-                            color = OrbitTheme.colors.secondaryText,
-                            fontSize = 11.sp,
-                            lineHeight = 13.2.sp,
-                        )
                     }
                 },
                 progress = progress,

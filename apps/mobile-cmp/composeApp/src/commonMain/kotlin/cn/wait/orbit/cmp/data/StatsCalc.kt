@@ -119,7 +119,7 @@ object StatsCalc {
             DistributionSlice(
                 label = name,
                 value = 0,
-                colorHex = "#3B82F6",
+                colorHex = "#111114",
                 done = doneTasks.count { task ->
                     task.doneAt?.let { dateFromEpochDay(it).dayOfWeek.isoDayNumber == index + 1 } == true
                 },
