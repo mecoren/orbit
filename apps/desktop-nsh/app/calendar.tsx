@@ -1,5 +1,6 @@
 // 日历视图：月 / 周 / 年 / 议程 / 时间轴 五档（对齐 Tauri calendar-view 语义，Apple 视觉语言）。
-import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import type { ScrollRef } from "nsh";
 import {
   Button,
   Icon,
@@ -16,8 +17,10 @@ import {
   loadHolidays,
   newTaskOpen,
   newTaskPresetDue,
+  patchTask,
   projects,
   selectTask,
+  showToast,
   setCalendarBasis,
   taskContextMenu,
   todayZero,
@@ -27,14 +30,27 @@ import {
 import type { HolidayInfo, Task } from "./types";
 import { DAY, formatDueTime, localDayZero, PRIORITY_LABEL } from "./format";
 import { daySubLabel, lunarYearLabel } from "./almanac";
-import { parseTaskDrag } from "./drag";
+import { parseSlotResizeDrag, parseTaskDrag } from "./drag";
+import {
+  assignLanes,
+  blockDayIndex,
+  DEFAULT_BLOCK_MINUTES,
+  layoutTimeBlock,
+  MAX_SLOT_MINUTES,
+  MIN_SLOT_MINUTES,
+  MINUTE_MS,
+  snapMinutesFromOffset,
+  taskTimeBlock,
+  timeslotDropPatch,
+  type TaskTimeBlock,
+} from "./timeblock";
 
 type CalendarSubMode = "month" | "week" | "year" | "agenda" | "timeline";
 type TimelineSpan = 1 | 3 | 7 | 14;
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 const WEEKDAY_FULL = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-const HOUR_PX = 44;
+const HOUR_PX = 48;
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const SUB_MODES: { key: CalendarSubMode; label: string }[] = [
   { key: "month", label: "月" },
@@ -68,12 +84,6 @@ function startOfWeek(dayMs: number): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime();
 }
 
-function hasTimePart(ms: number | null | undefined): boolean {
-  if (ms == null) return false;
-  const d = new Date(ms);
-  return d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0;
-}
-
 function taskBasisDate(task: Task, basis: "due" | "start"): number | null {
   const raw = basis === "start" ? task.start_date : task.due_date;
   return raw == null ? null : localDayZero(raw);
@@ -96,28 +106,6 @@ function monthCells(year: number, month: number): (Date | null)[] {
 function dateLabel(dayMs: number): string {
   const d = new Date(dayMs);
   return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAY_FULL[d.getDay()]}`;
-}
-
-interface TimeBlock {
-  task: Task;
-  startMs: number;
-  durationMin: number;
-  dayStartMs: number;
-}
-
-function timeBlockFor(task: Task): TimeBlock | null {
-  const durationMin =
-    task.duration_minutes != null && task.duration_minutes > 0 ? task.duration_minutes : 30;
-  let startMs: number | null = null;
-  if (hasTimePart(task.start_date)) startMs = task.start_date!;
-  else if (hasTimePart(task.due_date)) startMs = task.due_date! - durationMin * 60_000;
-  if (startMs == null) return null;
-  return {
-    task,
-    startMs,
-    durationMin,
-    dayStartMs: localDayZero(startMs),
-  };
 }
 
 function TaskChip(props: { task: Task; color: string; onPress: () => void }) {
@@ -910,84 +898,373 @@ function TimelineGrid(props: {
   span: number;
   projectColor: (task: Task) => string;
 }) {
-  const cols = () => Array.from({ length: props.span }, (_, i) => props.anchor + i * DAY);
-  const blocksFor = (dayMs: number) => {
-    const out: { block: TimeBlock; top: number; height: number }[] = [];
+  const dragHint = signal<{ dayMs: number; startMs: number; durationMin: number; taskId: number } | null>(null);
+  const now = signal(Date.now());
+  let scrollNode: ScrollRef | null = null;
+  let lastScrollKey = "";
+
+  effect(() => {
+    const timer = setInterval(() => untracked(() => now.set(Date.now())), 60_000);
+    return () => clearInterval(timer);
+  });
+
+  const columns = computed(() => {
+    const anchor = localDayZero(props.anchor);
+    const span = props.span;
+    const buckets: TaskTimeBlock[][] = Array.from({ length: span }, () => []);
     for (const task of visibleTasks()) {
-      const block = timeBlockFor(task);
-      if (block == null || block.dayStartMs !== localDayZero(dayMs)) continue;
-      const relStart = Math.max(0, block.startMs - dayMs);
-      const relEnd = Math.min(DAY, block.startMs - dayMs + block.durationMin * 60_000);
-      const top = (relStart / DAY) * HOURS.length * HOUR_PX;
-      const height = Math.max(24, ((relEnd - relStart) / DAY) * HOURS.length * HOUR_PX);
-      out.push({ block, top, height });
+      const block = taskTimeBlock(task);
+      if (block == null) continue;
+      const idx = blockDayIndex(block, anchor, span);
+      if (idx === -1) continue;
+      buckets[idx].push(block);
     }
-    return out;
-  };
+    return buckets.map((blocks, i) => {
+      const dayMs = localDayZero(anchor + i * DAY);
+      const layouts = blocks.map((b) => layoutTimeBlock(b, dayMs));
+      const lanes = assignLanes(layouts);
+      const laneCount = lanes.length > 0 ? Math.max(...lanes) + 1 : 1;
+      return {
+        dayMs,
+        blocks: blocks.map((b, j) => ({
+          block: b,
+          layout: layouts[j],
+          lane: lanes[j],
+          laneCount,
+        })),
+      };
+    });
+  });
+
+  const hasAnyBlock = computed(() => columns().some((col) => col.blocks.length > 0));
   const gridHeight = HOURS.length * HOUR_PX;
-  const colWidth = () => Math.max(96, Math.floor((windowSize().width - 460) / Math.max(1, props.span)));
+  const todayMs = () => localDayZero(now());
+
+  const nowMinutes = () => {
+    const d = new Date(now());
+    return d.getHours() * 60 + d.getMinutes();
+  };
+
+  const scrollToInitial = () => {
+    const anchor = props.anchor;
+    const span = props.span;
+    const key = `${anchor}:${span}`;
+    if (lastScrollKey === key) return;
+    lastScrollKey = key;
+    const anchorZero = localDayZero(anchor);
+    const todayZero = localDayZero(Date.now());
+    const idx = Math.round((todayZero - anchorZero) / DAY);
+    const d = new Date(now());
+    const hour = idx >= 0 && idx < span ? Math.max(0, d.getHours() + d.getMinutes() / 60 - 1.5) : 7;
+    if (scrollNode != null) {
+      scrollNode.scrollTo({ y: Math.round(hour * HOUR_PX), animated: false });
+    }
+  };
+
+  effect(() => {
+    props.anchor;
+    props.span;
+    untracked(scrollToInitial);
+  });
+
+  const taskById = (id: number) => visibleTasks().find((row) => row.id === id) ?? null;
+
+  const dropStartMs = (dayMs: number, offsetY: number, durationMin: number): number => {
+    const maxStart = Math.max(0, MAX_SLOT_MINUTES - durationMin);
+    const minutes = snapMinutesFromOffset(offsetY, HOUR_PX, 0, maxStart);
+    const d = new Date(dayMs);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime() + minutes * MINUTE_MS;
+  };
+
+  const rescheduleFromDrop = async (taskId: number, dayMs: number, offsetY: number) => {
+    const task = taskById(taskId);
+    if (task == null) return;
+    const block = taskTimeBlock(task);
+    if (block == null) return;
+    const startMs = dropStartMs(dayMs, offsetY, block.durationMin);
+    const patch = timeslotDropPatch(task, { startMs, durationMin: block.durationMin });
+    if (patch == null) return;
+    await patchTask(taskId, patch as Record<string, unknown>);
+    const d = new Date(startMs);
+    showToast(
+      `「${task.title.slice(0, 20)}」已改期至 ${d.getMonth() + 1}月${d.getDate()}日 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+    );
+  };
+
+  const resizeFromDrop = async (taskId: number, dayMs: number, offsetY: number) => {
+    const task = taskById(taskId);
+    if (task == null) return;
+    const block = taskTimeBlock(task);
+    if (block == null) return;
+    const endMinutes = snapMinutesFromOffset(offsetY, HOUR_PX, MIN_SLOT_MINUTES, MAX_SLOT_MINUTES);
+    const startMinutes = Math.round((block.startMs - dayMs) / MINUTE_MS);
+    const durationMin = Math.min(
+      MAX_SLOT_MINUTES,
+      Math.max(MIN_SLOT_MINUTES, endMinutes - startMinutes),
+    );
+    const patch = timeslotDropPatch(task, { startMs: block.startMs, durationMin });
+    if (patch == null) return;
+    await patchTask(taskId, patch as Record<string, unknown>);
+    showToast(`「${task.title.slice(0, 20)}」时长已调整为 ${durationMin} 分钟`);
+  };
+
+  const acceptsDrag = (value: unknown) =>
+    parseTaskDrag(value)?.from === "timeline" || parseSlotResizeDrag(value) != null;
+
+  const hintFor = (
+    dayMs: number,
+    offsetY: number,
+    value: unknown,
+  ): { dayMs: number; startMs: number; durationMin: number; taskId: number } | null => {
+    const resize = parseSlotResizeDrag(value);
+    if (resize != null) {
+      const task = taskById(resize.id);
+      const block = task == null ? null : taskTimeBlock(task);
+      if (block == null) return null;
+      const endMinutes = snapMinutesFromOffset(offsetY, HOUR_PX, MIN_SLOT_MINUTES, MAX_SLOT_MINUTES);
+      const startMinutes = Math.round((block.startMs - dayMs) / MINUTE_MS);
+      const durationMin = Math.min(
+        MAX_SLOT_MINUTES,
+        Math.max(MIN_SLOT_MINUTES, endMinutes - startMinutes),
+      );
+      return { dayMs, startMs: block.startMs, durationMin, taskId: resize.id };
+    }
+    const payload = parseTaskDrag(value);
+    if (payload == null || payload.from !== "timeline") return null;
+    const task = taskById(payload.id);
+    const block = task == null ? null : taskTimeBlock(task);
+    if (block == null) return null;
+    return {
+      dayMs,
+      startMs: dropStartMs(dayMs, offsetY, block.durationMin),
+      durationMin: block.durationMin,
+      taskId: payload.id,
+    };
+  };
+
+  const dropOnColumn = (dayMs: number, event: { value: unknown; y: number }) => {
+    const resize = parseSlotResizeDrag(event.value);
+    dragHint.set(null);
+    if (resize != null) {
+      void resizeFromDrop(resize.id, dayMs, event.y);
+      return;
+    }
+    const payload = parseTaskDrag(event.value);
+    if (payload != null && payload.from === "timeline") {
+      void rescheduleFromDrop(payload.id, dayMs, event.y);
+    }
+  };
+
   return (
-    <ScrollArea class="flex-1 min-h-0" testID="calendar-timeline-scroll">
-      <View class="flex-row" style={{ height: gridHeight + 32 }}>
-        <View class="w-[40px] shrink-0 flex-col">
-          <View class="h-[32px]" />
-          <Each of={HOURS} key={(hour) => hour}>
-            {(hour) => (
-              <View class="h-[44px] pr-[4px] items-start justify-start">
-                <Text class="text-[12px] text-muted-foreground">{pad2(hour())}:00</Text>
-              </View>
-            )}
-          </Each>
-        </View>
-        <Each of={cols()} key={(day) => day}>
-          {(day) => (
-            <View
-              class="shrink-0 flex-col border-l border-border"
-              style={{ width: colWidth() }}
-            >
-              <View class="h-[32px] items-center justify-center border-b border-border">
-                <Text class="text-[12px] font-medium text-foreground">
-                  {dateLabel(day())}
+    <View class="flex-1 min-h-0 flex-col rounded-[22px] border border-border bg-card overflow-hidden">
+      {/* 列头：44px 刻度占位 + N 天（今天主题色实心，对齐 Tauri 时间轴表头） */}
+      <View class="flex-row shrink-0 border-b border-border">
+        <View class="w-[44px] shrink-0" />
+        <Each of={columns()} key={(col) => col.dayMs}>
+          {(col) => (
+            <View class="flex-1 min-w-0 flex-col items-center gap-[1px] py-[6px]">
+              <View
+                class={
+                  col().dayMs === todayMs()
+                    ? "w-[24px] h-[24px] items-center justify-center rounded-full bg-primary"
+                    : "w-[24px] h-[24px] items-center justify-center rounded-full"
+                }
+              >
+                <Text
+                  class={
+                    col().dayMs === todayMs()
+                      ? "text-[12px] font-semibold text-primary-foreground"
+                      : "text-[12px] font-medium text-muted-foreground"
+                  }
+                >
+                  {new Date(col().dayMs).getDate()}
                 </Text>
               </View>
-              <View style={{ height: gridHeight }}>
-                <Each of={HOURS} key={(hour) => hour}>
-                  {(hour) => (
-                    <View class="h-[44px] border-b border-border/60" />
-                  )}
-                </Each>
-                <Each of={blocksFor(day())} key={(item) => item.block.task.id}>
-                  {(item) => (
-                    <View
-                      class="absolute left-[3px] right-[3px] rounded-[8px] border px-[4px] py-[2px]"
-                      style={{
-                        top: item().top,
-                        height: item().height,
-                        backgroundColor: `${props.projectColor(item().block.task)}22`,
-                        borderColor: props.projectColor(item().block.task),
-                      }}
-                      onPress={() => void selectTask(item().block.task.id)}
-                    >
-                      <Text
-                        class={
-                          item().block.task.done !== 0
-                            ? "text-[12px] text-muted-foreground line-through line-clamp-1"
-                            : "text-[12px] font-medium text-foreground line-clamp-1"
-                        }
-                      >
-                        {item().block.task.title}
-                      </Text>
-                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
-                        {formatDueTime(item().block.startMs)} · {item().block.durationMin}m
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
+              <If when={props.span > 1}>
+                <Text class="text-[12px] text-muted-foreground">
+                  周{WEEKDAYS[(new Date(col().dayMs).getDay() + 6) % 7]}
+                </Text>
+              </If>
             </View>
           )}
         </Each>
       </View>
-    </ScrollArea>
+
+      <If when={!hasAnyBlock()}>
+        <View class="flex-1 items-center justify-center gap-[8px] p-[24px]">
+          <Icon name="Calendar" size="lg" />
+          <Text class="text-[15px] font-semibold text-foreground">
+            {props.span === 1 ? "当天没有可排时段的任务" : "本周没有可排时段的任务"}
+          </Text>
+          <Text class="text-[12px] text-muted-foreground">
+            给任务设预计时长，并填写带时刻的开始或截止时间后在此显示
+          </Text>
+        </View>
+      </If>
+
+      <If when={hasAnyBlock()}>
+        <Scroll
+          ref={(node: ScrollRef) => {
+            scrollNode = node;
+            scrollToInitial();
+          }}
+          class="flex-1 min-h-0"
+          testID="calendar-timeline-scroll"
+        >
+          <View class="flex-row" style={{ height: gridHeight }}>
+            {/* 小时刻度列 */}
+            <View class="w-[44px] shrink-0 relative">
+              <Each of={HOURS} key={(hour) => hour}>
+                {(hour) => (
+                  <View
+                    class="absolute right-[4px] items-end"
+                    style={{ top: hour() * HOUR_PX - 6 }}
+                  >
+                    <Text class="text-[12px] text-muted-foreground">{pad2(hour())}:00</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+            {/* N 天列：整列 24h 网格 + 绝对定位块；列体即拖拽落点 */}
+            <Each of={columns()} key={(col) => col.dayMs}>
+              {(col) => (
+                <View
+                  testID={`timeline-col-${ymd(new Date(col().dayMs))}`}
+                  canDrop={acceptsDrag}
+                  onDragOver={(event) => {
+                    if (!acceptsDrag(event.value)) return;
+                    dragHint.set(hintFor(col().dayMs, event.y, event.value));
+                  }}
+                  onDragLeave={(event) => {
+                    if (!acceptsDrag(event.value)) return;
+                    const hint = dragHint();
+                    if (hint == null || hint.dayMs === col().dayMs) dragHint.set(null);
+                  }}
+                  onDrop={(event) => dropOnColumn(col().dayMs, event)}
+                  class={
+                    col().dayMs === todayMs()
+                      ? "flex-1 min-w-0 relative border-l border-border bg-accent/30 data-drag-over:bg-accent/50"
+                      : "flex-1 min-w-0 relative border-l border-border data-drag-over:bg-accent/40"
+                  }
+                  style={{ height: gridHeight }}
+                >
+                  {/* 24 小时横向网格线 */}
+                  <Each of={HOURS} key={(hour) => hour}>
+                    {(hour) => (
+                      <View
+                        class="absolute left-0 right-0 border-b border-border/50"
+                        style={{ top: hour() * HOUR_PX + HOUR_PX - 1, height: 1 }}
+                      />
+                    )}
+                  </Each>
+                  {/* 今天当前时刻红线 */}
+                  <If when={col().dayMs === todayMs()}>
+                    <View
+                      class="absolute left-0 right-0 bg-destructive"
+                      style={{ top: (nowMinutes() / (24 * 60)) * gridHeight, height: 1, zIndex: 10 }}
+                    />
+                  </If>
+                  {/* 拖拽落点预览（对齐 Tauri 拖拽态：吸附后的块轮廓） */}
+                  <If when={dragHint() != null && dragHint()!.dayMs === col().dayMs}>
+                    <View
+                      class="absolute left-[3px] right-[3px] rounded-[8px] border border-primary bg-accent/60"
+                      style={{
+                        top: ((dragHint()!.startMs - col().dayMs) / DAY) * gridHeight,
+                        height: Math.max(
+                          18,
+                          ((dragHint()!.durationMin * MINUTE_MS) / DAY) * gridHeight,
+                        ),
+                        zIndex: 15,
+                      }}
+                    />
+                  </If>
+                  <Each of={col().blocks} key={(item) => item.block.taskId}>
+                    {(item) => {
+                      const task = () => taskById(item().block.taskId);
+                      const color = () => (task() != null ? props.projectColor(task()!) : "#63636a");
+                      const topPx = () => item().layout.topRatio * gridHeight;
+                      const heightPx = () => Math.max(18, item().layout.heightRatio * gridHeight);
+                      const laneWidth = () => 100 / item().laneCount;
+                      return (
+                        <View
+                          testID={`timeline-task-${item().block.taskId}`}
+                          accessibilityLabel={`时间轴任务 ${item().block.title}`}
+                          role="button"
+                          dragValue={{ kind: "task", id: item().block.taskId, from: "timeline" }}
+                          dragPreview={
+                            <View class="h-[24px] flex-row items-center gap-[4px] rounded-[8px] border border-border bg-card px-[6px] shadow-[0_8px_18px_rgba(17,17,20,0.18)]">
+                              <View
+                                class="w-[5px] h-[5px] rounded-full shrink-0"
+                                style={{ backgroundColor: color() }}
+                              />
+                              <Text class="text-[12px] text-foreground">
+                                {item().block.title}
+                              </Text>
+                            </View>
+                          }
+                          class={
+                            item().block.done
+                              ? "absolute overflow-hidden rounded-[8px] border-l-[3px] border px-[4px] py-[2px] hover:z-20 data-dragging:opacity-45"
+                              : "absolute overflow-hidden rounded-[8px] border-l-[3px] border px-[4px] py-[2px] hover:z-20 data-dragging:opacity-45"
+                          }
+                          style={{
+                            top: topPx(),
+                            height: heightPx(),
+                            left: `${item().lane * laneWidth() + 1}%`,
+                            width: `${laneWidth() - 2}%`,
+                            backgroundColor: `${color()}22`,
+                            borderColor: color(),
+                            borderLeftColor: color(),
+                            zIndex: 5,
+                          }}
+                          onPress={() => {
+                            if (task() != null) void selectTask(item().block.taskId);
+                          }}
+                          onContextMenu={(event) =>
+                            taskContextMenu.set({
+                              x: event.pagePosition.x,
+                              y: event.pagePosition.y,
+                              taskId: item().block.taskId,
+                            })
+                          }
+                        >
+                          <Text
+                            class={
+                              item().block.done
+                                ? "text-[12px] leading-[16px] text-muted-foreground line-through line-clamp-1"
+                                : "text-[12px] leading-[16px] font-medium text-foreground line-clamp-1"
+                            }
+                          >
+                            {item().block.title}
+                          </Text>
+                          <Text class="text-[12px] leading-[14px] text-muted-foreground line-clamp-1">
+                            {formatDueTime(item().block.startMs)} · {item().block.durationMin}m
+                          </Text>
+                          {/* 底边把手：拖拽改时长（15 分钟吸附，不跨日） */}
+                          <View
+                            testID={`timeline-resize-${item().block.taskId}`}
+                            accessibilityLabel={`调整时长 ${item().block.title}`}
+                            dragValue={{ kind: "slot-resize", id: item().block.taskId }}
+                            class="absolute left-0 right-0 bottom-0 h-[6px]"
+                            style={{ cursor: "ns-resize" }}
+                            canDrop={acceptsDrag}
+                            onDragOver={(event) => {
+                              if (!acceptsDrag(event.value)) return;
+                              dragHint.set(hintFor(col().dayMs, event.y, event.value));
+                            }}
+                            onDrop={(event) => dropOnColumn(col().dayMs, event)}
+                          />
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
+    </View>
   );
 }

@@ -1,6 +1,7 @@
 // 无头验收：壳层首屏 + 经 orbit-core 桥新建任务（ORBIT_DATA_DIR 指向临时库）。
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
+import { timeslotDropPatch } from "./app/timeblock";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -1364,3 +1365,119 @@ test("toggles table sort direction and persists layout preferences", async () =>
   });
 });
 
+test("opens the task context menu with priority and project panels", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const project = `右键项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  const title = `右键任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.rightClick(`text:${title}`);
+  await app.waitFor("label:打开详情", { timeout: 15000 });
+  await app.press("label:优先级 紧急");
+  await app.waitFor("label:打开详情", { state: "gone", timeout: 15000 });
+
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.waitUntil(() => app.texts().includes("紧急"), { timeout: 15000 });
+  expect(app.texts()).toContain("紧急");
+  await app.press("label:关闭详情");
+  await app.waitFor("id:detail-title", { state: "gone", timeout: 15000 });
+
+  await app.rightClick(`text:${title}`);
+  await app.waitFor("label:移动到项目…", { timeout: 15000 });
+  await app.press("label:移动到项目…");
+  await app.waitFor("label:返回主菜单", { timeout: 15000 });
+  await app.press(`text:${project} >> nth=1`);
+  await app.waitFor("label:打开详情", { state: "gone", timeout: 15000 });
+  await app.press(`text:${project} >> nth=0`);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+});
+
+test("computes timeline timeslot patches for derived and explicit schedule blocks", () => {
+  const base = {
+    id: 1,
+    title: "slot",
+    priority: 0,
+    status: "pending",
+    done: 0,
+    repeat_mode: 0,
+    percent_done: 0,
+    position: 0,
+    is_favorite: 0,
+    created_at: 0,
+    updated_at: 0,
+  };
+  const due = new Date(2026, 11, 19, 9, 30, 0, 0).getTime();
+  // 截止倒推块：拖拽只改 due_date 不种 start_date；时长变化同时平移 due。
+  const derived = timeslotDropPatch(
+    { ...base, due_date: due, start_date: null, duration_minutes: 30 },
+    { startMs: due - 30 * 60_000 + 2 * 3600_000, durationMin: 30 },
+  );
+  expect(derived?.due_date).toBe(due + 2 * 3600_000);
+  expect(derived?.start_date).toBeUndefined();
+  const resized = timeslotDropPatch(
+    { ...base, due_date: due, start_date: null, duration_minutes: 30 },
+    { startMs: due - 30 * 60_000, durationMin: 90 },
+  );
+  expect(resized?.duration_minutes).toBe(90);
+  expect(resized?.due_date).toBe(due - 30 * 60_000 + 90 * 60_000);
+  // 显式排程块：拖拽写 start_date，不动 due。
+  const explicit = timeslotDropPatch(
+    { ...base, start_date: due, due_date: null, duration_minutes: 60 },
+    { startMs: due + 3600_000, durationMin: 60 },
+  );
+  expect(explicit?.start_date).toBe(due + 3600_000);
+  expect(explicit?.due_date).toBeUndefined();
+  // 原地未动返回 null（免写库）。
+  expect(
+    timeslotDropPatch(
+      { ...base, start_date: due, duration_minutes: 60 },
+      { startMs: due, durationMin: 60 },
+    ),
+  ).toBeNull();
+});
+
+test("reschedules and resizes a task on the timeline", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const project = `时间轴项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  await app.press(`label:${project}`);
+  const title = `时间轴任务 ${Date.now()}`;
+  await app.type("label:快速添加", `${title} 今天 09:30`);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:日历", { timeout: 15000 });
+  await app.press("text:日历");
+  await app.waitFor("label:日历-时间轴", { timeout: 15000 });
+  await app.press("label:日历-时间轴");
+  await app.waitFor(`label:时间轴任务 ${title}`, { timeout: 15000 });
+  // 09:30 截止倒推 30 分钟块 → 09:00 起点。
+  expect(app.texts().some((text) => text.includes("09:00"))).toBe(true);
+
+  // 跨列 +2 小时：块中心 09:15 → 11:15（15 分钟吸附），due 随之改到次日 11:45。
+  const colWidth = Math.max(64, Math.floor((1280 - 460) / 7));
+  await app.drag(`label:时间轴任务 ${title}`, { x: colWidth + 8, y: 96 });
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已改期至") && text.includes("11:15")),
+    { timeout: 15000 },
+  );
+  expect(app.texts().some((text) => text.includes("11:15"))).toBe(true);
+
+  // 拖底边把手 +48px（+60 分钟）：时长 30 → 90 分钟。
+  await app.drag(`label:调整时长 ${title}`, { x: 0, y: 48 });
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("时长已调整为 90 分钟")),
+    { timeout: 15000 },
+  );
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("90m")),
+    { timeout: 15000 },
+  );
+});

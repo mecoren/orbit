@@ -37,7 +37,13 @@ export function boardColumnPatch(
   return null;
 }
 
-export type TaskDragSource = "list" | "board" | "calendar";
+export type TaskDragSource = "list" | "board" | "calendar" | "timeline";
+
+/** 时间轴块底边缩放拖拽载荷（同列底部改时长，不跨日）。 */
+export interface SlotResizeDragValue {
+  kind: "slot-resize";
+  id: number;
+}
 
 export interface TaskDragValue {
   kind: "task";
@@ -60,10 +66,20 @@ export function parseTaskDrag(value: unknown): TaskDragValue | null {
     return null;
   }
   const from =
-    raw.from === "list" || raw.from === "board" || raw.from === "calendar"
+    raw.from === "list" || raw.from === "board" || raw.from === "calendar" || raw.from === "timeline"
       ? raw.from
       : undefined;
   return { kind: "task", id: raw.id, from };
+}
+
+/** 解析时间轴块缩放拖拽载荷（非法值一律 null）。 */
+export function parseSlotResizeDrag(value: unknown): SlotResizeDragValue | null {
+  if (value == null || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.kind !== "slot-resize" || typeof raw.id !== "number" || !Number.isFinite(raw.id)) {
+    return null;
+  }
+  return { kind: "slot-resize", id: raw.id };
 }
 
 /** 解析项目拖拽载荷。 */
