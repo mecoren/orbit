@@ -1419,15 +1419,19 @@ fn titlebar(
                             p.muted
                         }))
                         .child(
-                            TextInput::new(&s.search)
-                                .placeholder("搜索任务名称、项目或标签")
-                                .plain()
-                                .width(None)
-                                .height(24.0)
-                                .on_edit(|s: &mut State| &mut s.search)
-                                .on_change(|s: &mut State, _| s.search_edited())
-                                .build(s.kit(dark))
-                                .key("search-input"),
+                            // TextInput 自带 w_full 根节点：必须放进可收缩的 flex 槽
+                            //（grow + min_w 0），否则会按百分比占满整行把图标与右侧提示挤出父容器。
+                            el().grow(1.0).min_w(0.0).center_y().child(
+                                TextInput::new(&s.search)
+                                    .placeholder("搜索任务名称、项目或标签")
+                                    .plain()
+                                    .width(None)
+                                    .height(24.0)
+                                    .on_edit(|s: &mut State| &mut s.search)
+                                    .on_change(|s: &mut State, _| s.search_edited())
+                                    .build(s.kit(dark))
+                                    .key("search-input"),
+                            ),
                         )
                         .child(if filled {
                             el().key("search-clear")
@@ -1922,7 +1926,6 @@ fn sidebar(s: &State, p: &Palette) -> El {
                         .unwrap_or_else(|| "条件损坏，点击管理修复".to_string()),
                 )
                 .focusable(true)
-                .w_full()
                 .h(NAV_ROW_HEIGHT)
                 .mx(NAV_INSET)
                 .px(SPACE_LG)
@@ -2256,7 +2259,6 @@ fn project_row(
         .role("button")
         .label(title)
         .focusable(true)
-        .w_full()
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
         .pl(SPACE_LG + project.depth as f32 * 16.0)
@@ -2354,7 +2356,6 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .role("button")
         .label(title.to_string())
         .focusable(true)
-        .w_full()
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
         .pl(SPACE_LG + 16.0)
