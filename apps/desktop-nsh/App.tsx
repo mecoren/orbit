@@ -87,7 +87,7 @@ function Content() {
         <DetailPanel />
       </If>
       <View
-        class="max-w-[440px] flex-row items-center gap-[12px] rounded-[6px] bg-[#1b1c22] px-[12px] py-[10px] shadow-[0_10px_28px_rgba(0,0,0,0.3)]"
+        class="max-w-[440px] flex-row items-center gap-[12px] rounded-[20px] bg-[#111114] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)]"
         style={{
           position: "absolute",
           left: 16,
@@ -98,7 +98,7 @@ function Content() {
       >
         <Text class="flex-1 min-w-0 text-[12px] text-white">{toast()?.message ?? ""}</Text>
         <View
-          class="h-[24px] shrink-0 flex-row items-center rounded-[4px] px-[8px] hover:bg-white/10"
+          class="h-[24px] shrink-0 flex-row items-center rounded-full px-[10px] hover:bg-white/10"
           role="button"
           accessibilityLabel={toast()?.actionLabel}
           onPress={() => {
@@ -108,15 +108,15 @@ function Content() {
           }}
           style={{ display: toast()?.actionLabel != null ? "flex" : "none" }}
         >
-          <Text class="text-[12px] font-medium text-[#4cc2ff]">{toast()?.actionLabel ?? ""}</Text>
+          <Text class="text-[15px] font-semibold text-white">{toast()?.actionLabel ?? ""}</Text>
         </View>
         <View
-          class="h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[4px] hover:bg-white/10"
+          class="h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full hover:bg-white/10"
           role="button"
           accessibilityLabel="关闭提示"
           onPress={dismissToast}
         >
-          <Text class="text-[14px] text-white">×</Text>
+          <Text class="text-[15px] text-white">×</Text>
         </View>
       </View>
     </View>

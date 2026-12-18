@@ -41,8 +41,8 @@ function heatColor(count: number, max: number): string {
 
 function StatCard(props: { label: string; value: number; tint?: string }) {
   return (
-    <View class="flex-1 min-w-[120px] flex-col gap-[2px] p-[12px] rounded-[14px] bg-card border border-border">
-      <Text class="text-[11px] text-muted-foreground">{props.label}</Text>
+    <View class="flex-1 min-w-[120px] flex-col gap-[2px] p-[14px] rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
       <Text class="text-[24px] font-semibold" style={props.tint ? { color: props.tint } : {}}>
         {props.value}
       </Text>
@@ -60,7 +60,7 @@ function DistributionBar(props: { label: string; done: number; pending: number; 
           <View class="w-[8px] h-[8px] rounded-full" style={{ backgroundColor: props.color! }} />
         </If>
         <Text class="flex-1 text-[12px] text-foreground">{props.label}</Text>
-        <Text class="text-[10px] text-muted-foreground">
+        <Text class="text-[12px] text-muted-foreground">
           {props.done}/{total} · {ratio}%
         </Text>
       </View>
@@ -93,7 +93,7 @@ export function StatsView() {
           <View class="flex-row flex-wrap gap-[8px]">
             <StatCard label="全部任务" value={data()?.overview.total ?? 0} />
             <StatCard label="未完成" value={data()?.overview.pending ?? 0} />
-            <StatCard label="已完成" value={data()?.overview.done ?? 0} tint="#1f9d55" />
+            <StatCard label="已完成" value={data()?.overview.done ?? 0} tint="#1a9e6f" />
             <StatCard label="近 7 天完成" value={data()?.overview.done_last_7d ?? 0} />
             <StatCard label="近 30 天完成" value={data()?.overview.done_last_30d ?? 0} />
           </View>
@@ -105,13 +105,13 @@ export function StatsView() {
                 <Text class="text-[24px] font-semibold text-primary">
                   {data()?.streak.current ?? 0}
                 </Text>
-                <Text class="text-[11px] text-muted-foreground">当前连续天数</Text>
+                <Text class="text-[12px] text-muted-foreground">当前连续天数</Text>
               </View>
               <View class="flex-col gap-[2px]">
                 <Text class="text-[24px] font-semibold text-foreground">
                   {data()?.streak.best ?? 0}
                 </Text>
-                <Text class="text-[11px] text-muted-foreground">历史最长</Text>
+                <Text class="text-[12px] text-muted-foreground">历史最长</Text>
               </View>
               <View class="flex-1" />
               <UiText textType="body2" tone="muted">
@@ -233,7 +233,7 @@ export function StatsView() {
                         ),
                       }}
                     />
-                    <Text class="text-[10px] text-muted-foreground">{row().done_count}</Text>
+                    <Text class="text-[12px] text-muted-foreground">{row().done_count}</Text>
                   </View>
                 )}
               </Each>

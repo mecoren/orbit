@@ -39,22 +39,22 @@ function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter((part) => part != null && part !== "").join(" ");
 }
 
-/** 语义字号：main 14 / body 13 / body2 12 / footnote 11 / 10。 */
+/** 语义字阶（Apple 规范：大标题 32/粗、分区头 22/半粗、卡片题 17、正文 15、注 13/12）。 */
 const TEXT_TYPES: Record<string, string> = {
-  main: "text-[14px]",
-  paragraph: "text-[13px]",
-  body1: "text-[13px]",
-  body2: "text-[12px]",
-  button: "text-[13px] font-medium",
-  footnote1: "text-[11px]",
-  footnote2: "text-[10px]",
+  main: "text-[16px]",
+  paragraph: "text-[15px] leading-[22px]",
+  body1: "text-[15px]",
+  body2: "text-[13px]",
+  button: "text-[15px] font-medium",
+  footnote1: "text-[12px]",
+  footnote2: "text-[12px]",
   headline1: "text-[22px] font-semibold",
-  headline2: "text-[18px] font-semibold",
-  subtitle: "text-[13px]",
-  title1: "text-[26px] font-semibold",
-  title2: "text-[20px] font-semibold",
+  headline2: "text-[20px] font-semibold",
+  subtitle: "text-[15px]",
+  title1: "text-[32px] font-bold",
+  title2: "text-[22px] font-semibold",
   title3: "text-[17px] font-semibold",
-  title4: "text-[15px] font-semibold",
+  title4: "text-[17px] font-semibold",
 };
 
 /** 文本：替代旧组件的语义字阶；颜色只取主题 token。 */
@@ -123,25 +123,28 @@ export function Icon(props: {
 }
 
 const BUTTON_SIZE: Record<string, string> = {
-  xs: "h-[24px] px-[8px] text-[11px]",
-  sm: "h-[28px] px-[10px] text-[12px]",
-  md: "h-[32px] px-[12px] text-[13px]",
-  lg: "h-[36px] px-[14px] text-[13px]",
+  xs: "h-[24px] px-[10px] text-[12px]",
+  sm: "h-[28px] px-[12px] text-[13px]",
+  md: "h-[32px] px-[16px] text-[15px]",
+  lg: "h-[36px] px-[20px] text-[15px]",
 };
 
 const BUTTON_VARIANT: Record<string, string> = {
+  // 规范主操作 = 墨色玻璃胶囊（ink @ 0.86，白字；nsh 主题 primary 即 ink）。
   primary:
-    "bg-primary text-primary-foreground hover:opacity-90 active:opacity-80 disabled:opacity-50",
+    "bg-[var(--ink-glass)] text-[var(--on-ink-glass)] hover:opacity-90 active:opacity-80 disabled:opacity-50",
+  // 次要操作 = 普通玻璃胶囊（tile 底 + hairline 描边）。
   default:
     "bg-muted text-foreground border border-border hover:bg-accent active:bg-accent disabled:opacity-50",
   secondary:
     "bg-muted text-foreground border border-border hover:bg-accent active:bg-accent disabled:opacity-50",
+  // 破坏性：浅灰实心底 + ember 字（不铺饱和红底）。
   destructive:
-    "bg-destructive text-destructive-foreground hover:opacity-90 active:opacity-80 disabled:opacity-50",
+    "bg-muted text-destructive border border-border hover:bg-accent active:bg-accent disabled:opacity-50",
   ghost: "bg-transparent text-foreground hover:bg-muted active:bg-accent disabled:opacity-50",
 };
 
-/** 按钮：主导 32 高 r4，文字 13；行为（焦点/键盘/disabled）由 nsh/base Button 承担。 */
+/** 按钮：胶囊圆角，墨色主操作；行为（焦点/键盘/disabled）由 nsh/base Button 承担。 */
 export function Button(props: {
   variant?: "primary" | "default" | "secondary" | "destructive" | "ghost";
   size?: "xs" | "sm" | "md" | "lg";
@@ -159,7 +162,7 @@ export function Button(props: {
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={cn(
-        "flex-row items-center justify-center gap-[6px] rounded-[4px] font-medium",
+        "flex-row items-center justify-center gap-[8px] rounded-full font-medium",
         BUTTON_SIZE[props.size ?? "md"],
         BUTTON_VARIANT[props.variant ?? "default"],
         props.class,
@@ -173,7 +176,7 @@ export function Button(props: {
 const ICON_BUTTON_BOX: Record<string, string> = {
   xs: "w-[24px] h-[24px]",
   sm: "w-[28px] h-[28px]",
-  md: "w-[28px] h-[28px]",
+  md: "w-[32px] h-[32px]",
   lg: "w-[36px] h-[36px]",
 };
 
@@ -202,7 +205,8 @@ export function IconButton(props: {
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={cn(
-        "items-center justify-center rounded-[4px] hover:bg-muted active:bg-accent disabled:opacity-40",
+        // 规范：图标动作 = 圆形玻璃钮（44pt 移动 / 32–36 桌面），ink 符号。
+        "items-center justify-center rounded-full border border-border bg-card hover:bg-muted active:bg-accent disabled:opacity-40",
         ICON_BUTTON_BOX[props.size ?? "md"],
         props.class,
       )}
@@ -210,7 +214,7 @@ export function IconButton(props: {
       <Icon
         name={props.icon}
         size={ICON_BUTTON_GLYPH[props.size ?? "md"]}
-        color={props.selected ? token("primary") : token("muted-foreground")}
+        color={props.selected ? token("primary") : token("ink")}
       />
     </BaseButton>
   );
@@ -240,7 +244,7 @@ export function TextField(props: {
   return (
     <View class={cn("w-full flex-col gap-[4px]", props.class)}>
       <If when={props.label != null}>
-        <Text class="text-[11px] text-muted-foreground">{props.label}</Text>
+        <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
       </If>
       <View class="relative w-full">
         <Input
@@ -255,7 +259,7 @@ export function TextField(props: {
           onChange={(e) => props.onChange?.({ value: e.value })}
           onSubmit={(e) => props.onSubmit?.({ value: e.text })}
           class={cn(
-            "w-full rounded-[4px] border bg-input px-[8px] text-[13px] text-foreground",
+            "w-full rounded-full border bg-input px-[14px] text-[15px] text-foreground",
             props.size === "sm" ? "h-[28px]" : "h-[32px]",
             props.error ? "border-destructive focus:border-destructive" : "border-border focus:border-primary",
             props.disabled && "opacity-50",
@@ -266,15 +270,15 @@ export function TextField(props: {
         }
         <If when={(props.value ?? "") === "" && props.placeholder != null}>
           <View
-            class="absolute left-[8px] top-0 bottom-0 justify-center"
+            class="absolute left-[14px] top-0 bottom-0 justify-center"
             style={{ pointerEvents: "none" }}
           >
-            <Text class="text-[13px] text-muted-foreground">{props.placeholder}</Text>
+            <Text class="text-[15px] text-muted-foreground">{props.placeholder}</Text>
           </View>
         </If>
       </View>
       <If when={props.error != null && props.error !== ""}>
-        <Text class="text-[11px] text-destructive">{props.error}</Text>
+        <Text class="text-[12px] text-destructive">{props.error}</Text>
       </If>
     </View>
   );
@@ -291,7 +295,7 @@ export function SearchBar(props: {
   onSearch?: (e: { value: string }) => void;
 }) {
   return (
-    <View class="h-[32px] w-full flex-row items-center gap-[6px] rounded-[4px] border border-border bg-input px-[8px] focus-within:border-primary">
+    <View class="h-[32px] w-full flex-row items-center gap-[8px] rounded-full border border-border bg-input px-[12px] focus-within:border-primary">
       <Icon name="Search" size="sm" />
       <View class="relative flex-1 min-w-0">
         <Input
@@ -299,7 +303,7 @@ export function SearchBar(props: {
           value={props.value}
           accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
           submitBehavior="submit"
-          class="w-full h-[30px] bg-transparent text-[13px] text-foreground"
+          class="w-full h-[30px] bg-transparent text-[15px] text-foreground"
           onChange={(e) => {
             props.onInput?.(e.value);
             props.onChange?.({ value: e.value });
@@ -311,7 +315,7 @@ export function SearchBar(props: {
             class="absolute left-0 top-0 bottom-0 justify-center"
             style={{ pointerEvents: "none" }}
           >
-            <Text class="text-[13px] text-muted-foreground">{props.placeholder}</Text>
+            <Text class="text-[15px] text-muted-foreground">{props.placeholder}</Text>
           </View>
         </If>
       </View>
@@ -347,7 +351,7 @@ export function Checkbox(props: {
       onChange={(e) => props.onChange?.(e)}
       class={cn("flex-row items-center gap-[8px]", props.class)}
       indicatorClass={cn(
-        "w-[18px] h-[18px] rounded-[4px] border items-center justify-center",
+        "w-[18px] h-[18px] rounded-[6px] border items-center justify-center",
         props.checked === true ? "bg-primary border-primary" : "bg-card border-border",
       )}
       indicator={
@@ -359,7 +363,7 @@ export function Checkbox(props: {
       }
     >
       <If when={props.children != null}>
-        <Text class="text-[12px] text-foreground">{props.children}</Text>
+        <Text class="text-[15px] text-foreground">{props.children}</Text>
       </If>
     </BaseCheckbox>
   );
@@ -395,9 +399,9 @@ export function PreferenceSwitch(props: {
   return (
     <View class="h-[68px] w-full flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
-        <Text class="text-[13px] text-foreground">{props.title}</Text>
+        <Text class="text-[15px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
-          <Text class="text-[11px] text-muted-foreground">{props.summary}</Text>
+          <Text class="text-[13px] text-muted-foreground">{props.summary}</Text>
         </If>
       </View>
       <Toggle
@@ -425,23 +429,23 @@ export function Badge(props: {
   return (
     <View
       class={cn(
-        "h-[16px] min-w-[16px] items-center justify-center rounded-full px-[4px]",
+        "h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px]",
         variants[props.variant ?? "default"],
         props.class,
       )}
     >
-      <Text class="text-[10px] font-medium">{props.text ?? ""}</Text>
+      <Text class="text-[12px] font-medium">{props.text ?? ""}</Text>
     </View>
   );
 }
 
-/** 卡片：8 圆角、主题描边 + 分层表面；`padded` 给内部 12 留白。 */
+/** 内容卡（Apple Level 1）：26pt 连续圆角、近不透明白、hairline、极轻阴影；`padded` 给内部 14 留白。 */
 export function Card(props: { padded?: boolean; class?: string; children?: Children }) {
   return (
     <View
       class={cn(
-        "w-full flex-col rounded-[8px] border border-border bg-card",
-        props.padded && "p-[12px]",
+        "w-full flex-col rounded-[26px] border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)]",
+        props.padded && "p-[14px]",
         props.class,
       )}
     >
@@ -453,7 +457,7 @@ export function Card(props: { padded?: boolean; class?: string; children?: Child
 /** 分区小标题：11px 半粗、次级文字。 */
 export function SmallTitle(props: { text?: string; class?: string; children?: Children }) {
   return (
-    <Text class={cn("px-[4px] text-[11px] font-semibold text-muted-foreground", props.class)}>
+    <Text class={cn("px-[4px] text-[13px] font-medium text-muted-foreground", props.class)}>
       {props.text ?? props.children}
     </Text>
   );
@@ -545,12 +549,12 @@ export function Dialog(props: {
       onOpenChange={(e) => props.onOpenChange?.({ open: e.open })}
       onCancel={() => props.onCancel?.()}
     >
-      <View testID={props.testID} class="w-[420px] max-w-full flex-col rounded-[8px] border border-border bg-card px-[20px] py-[18px] shadow-[0_16px_40px_rgba(0,0,0,0.24)]">
+      <View testID={props.testID} class="w-[420px] max-w-full flex-col rounded-[26px] border border-border bg-card px-[24px] py-[20px] shadow-[0_18px_40px_rgba(17,17,20,0.12)]">
         <If when={props.title != null}>
-          <Text class="text-[15px] font-semibold text-foreground">{props.title}</Text>
+          <Text class="text-[20px] font-semibold text-foreground">{props.title}</Text>
         </If>
         <If when={props.summary != null}>
-          <Text class="mt-[6px] text-[12px] text-muted-foreground">{props.summary}</Text>
+          <Text class="mt-[6px] text-[15px] text-muted-foreground">{props.summary}</Text>
         </If>
         <If when={props.children != null}>
           <View class="mt-[12px] w-full flex-col gap-[10px]">{props.children}</View>
@@ -578,7 +582,7 @@ export function Dialog(props: {
 // ── 菜单 ──────────────────────────────────────────────────────────────────
 
 const MENU_POPUP =
-  "min-w-[168px] max-h-[420px] flex-col overflow-hidden rounded-[6px] border border-border bg-card p-[4px] shadow-[0_10px_28px_rgba(0,0,0,0.18)]";
+  "min-w-[180px] max-h-[420px] flex-col overflow-hidden rounded-[22px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.10)]";
 
 /** 下拉菜单：nsh/base Menu（定位/点外关闭/键盘导航全原生）。 */
 export function DropdownMenu(props: {
@@ -618,14 +622,14 @@ export function DropdownMenuItem(props: {
       disabled={props.disabled}
       destructive={props.destructive}
       onSelect={props.onSelect}
-      indicatorClass="w-[16px] items-center justify-center opacity-0 checked:opacity-100"
+      indicatorClass="w-[18px] items-center justify-center opacity-0 checked:opacity-100"
       indicator={
         props.checked !== undefined && props.checked !== null ? (
-          <Icon name="Check" size="xs" color={token("primary")} />
+          <Icon name="Check" size="xs" color={token("ink")} />
         ) : undefined
       }
       class={cn(
-        "h-[30px] w-full flex-row items-center gap-[6px] rounded-[4px] px-[8px] text-[12px]",
+        "h-[34px] w-full flex-row items-center gap-[8px] rounded-[12px] px-[10px] text-[15px]",
         props.destructive ? "text-destructive" : "text-foreground",
         "hover:bg-muted focus:bg-muted active:bg-accent",
         props.disabled && "text-muted-foreground",
@@ -633,9 +637,9 @@ export function DropdownMenuItem(props: {
       )}
     >
       <If when={props.icon != null}>
-        <Icon name={props.icon!} size="xs" color={props.destructive ? token("destructive") : token("muted-foreground")} />
+        <Icon name={props.icon!} size="sm" color={props.destructive ? token("destructive") : token("titanium-2")} />
       </If>
-      <Text class={cn("flex-1 min-w-0 text-[12px]", props.destructive ? "text-destructive" : "text-foreground")}>
+      <Text class={cn("flex-1 min-w-0 text-[15px]", props.destructive ? "text-destructive" : "text-foreground")}>
         {props.children}
       </Text>
     </MenuItem>
@@ -643,7 +647,7 @@ export function DropdownMenuItem(props: {
 }
 
 export function DropdownMenuSeparator() {
-  return <MenuSeparator class="my-[4px] h-[1px] w-full bg-border" />;
+  return <MenuSeparator class="my-[6px] h-[1px] w-full bg-border" />;
 }
 
 /** 子菜单触发行：与菜单项同几何，行尾 chevron。 */
@@ -653,17 +657,17 @@ export function DropdownMenuSubTrigger(props: {
 }) {
   return (
     <View
-      class="h-[30px] w-full flex-row items-center gap-[6px] rounded-[4px] px-[8px] hover:bg-muted focus:bg-muted"
+      class="h-[34px] w-full flex-row items-center gap-[8px] rounded-[12px] px-[10px] hover:bg-muted focus:bg-muted"
       accessible
       role="menuitem"
     >
       <If when={props.icon != null}>
-        <Icon name={props.icon!} size="xs" />
+        <Icon name={props.icon!} size="sm" />
       </If>
       <If when={props.icon == null}>
-        <View class="w-[16px]" />
+        <View class="w-[18px]" />
       </If>
-      <Text class="flex-1 min-w-0 text-[12px] text-foreground">{props.children}</Text>
+      <Text class="flex-1 min-w-0 text-[15px] text-foreground">{props.children}</Text>
       <Icon name="ChevronRight" size="xs" />
     </View>
   );
@@ -675,10 +679,12 @@ export function DropdownMenuSub(props: { children?: Children; trigger: Children 
 
 // ── 底部导航 ──────────────────────────────────────────────────────────────
 
-/** <840 的底部导航：56 高、role=tab（无头断言依赖）。 */
+/** <840 的底部导航：浮起玻璃胶囊（54 高、左右 16 留白），role=tab（无头断言依赖）。 */
 export function NavigationBar(props: { displayMode?: string; children?: Children }) {
   return (
-    <View class="h-[56px] w-full shrink-0 flex-row items-stretch border-t border-border bg-background">
+    <View
+      class="mx-[16px] mb-[12px] h-[54px] shrink-0 flex-row items-stretch rounded-full border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)]"
+    >
       {props.children}
     </View>
   );
@@ -694,7 +700,10 @@ export function NavigationBarItem(props: {
   const selected = () => props.selected === true;
   return (
     <View
-      class="flex-1 flex-col items-center justify-center gap-[2px] active:bg-muted"
+      class={cn(
+        "mx-[4px] my-[5px] flex-1 flex-col items-center justify-center gap-[1px] rounded-full active:bg-muted",
+        selected() ? "bg-primary" : "",
+      )}
       role="tab"
       accessibilityLabel={props.label}
       accessibilityState={{ selected: selected() }}
@@ -704,13 +713,13 @@ export function NavigationBarItem(props: {
         <Icon
           name={props.icon}
           size="md"
-          color={selected() ? token("primary") : token("muted-foreground")}
+          color={selected() ? token("primary-foreground") : token("titanium")}
         />
         <If when={props.badge != null}>
           <View class="absolute -right-[10px] -top-[6px]">{props.badge}</View>
         </If>
       </View>
-      <Text class={cn("text-[10px]", selected() ? "text-primary" : "text-muted-foreground")}>
+      <Text class={cn("text-[12px]", selected() ? "text-primary-foreground font-semibold" : "text-muted-foreground")}>
         {props.label}
       </Text>
     </View>
@@ -742,7 +751,7 @@ export function TabRow(props: {
       <Tabs
         orientation="horizontal"
         accessibilityLabel={props.accessibilityLabel}
-        class="h-[32px] w-full flex-row items-stretch rounded-[6px] bg-muted p-[2px]"
+        class="h-[34px] w-full flex-row items-stretch rounded-full bg-muted p-[3px]"
       >
         {props.children}
       </Tabs>
@@ -758,13 +767,13 @@ export function Tab(props: { value: string; children?: Children }) {
       selected={selected()}
       onPress={() => group?.select(props.value)}
       class={cn(
-        "h-[28px] flex-1 flex-row items-center justify-center gap-[4px] rounded-[4px] text-[12px]",
+        "h-[28px] flex-1 flex-row items-center justify-center gap-[4px] rounded-full text-[13px]",
         selected()
-          ? "bg-card text-foreground font-medium shadow-sm"
+          ? "bg-primary text-primary-foreground font-semibold"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
-      <Text class={cn("text-[12px]", selected() ? "text-foreground" : "text-muted-foreground")}>
+      <Text class={cn("text-[13px]", selected() ? "text-primary-foreground" : "text-muted-foreground")}>
         {props.children}
       </Text>
     </BaseTab>
@@ -825,12 +834,12 @@ export function ColorPalette(props: {
             class="h-[18px] w-[18px] rounded-full border border-border"
             style={{ backgroundColor: value() === "" ? "transparent" : value() }}
           />
-          <Text class="text-[11px] text-muted-foreground">{value() === "" ? "未选择" : value()}</Text>
+          <Text class="text-[13px] text-muted-foreground">{value() === "" ? "未选择" : value()}</Text>
         </View>
       </If>
       <If when={props.showHex === true}>
         <View class="w-full flex-row items-center gap-[6px]">
-          <Text class="text-[11px] text-muted-foreground">HEX: #</Text>
+          <Text class="text-[13px] text-muted-foreground">HEX: #</Text>
           <View class="w-[96px]">
             <Input
               value={value().replace("#", "")}
@@ -838,7 +847,7 @@ export function ColorPalette(props: {
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="HEX 颜色"
-              class="h-[28px] w-full rounded-[4px] border border-border bg-input px-[6px] text-[12px] text-foreground focus:border-primary"
+              class="h-[28px] w-full rounded-full border border-border bg-input px-[12px] text-[13px] text-foreground focus:border-primary"
               onChange={(e) => {
                 const hex = e.value.replace(/[^0-9a-fA-F]/g, "").slice(0, 6);
                 if (hex.length === 6) props.onChange?.({ value: `#${hex.toLowerCase()}` });

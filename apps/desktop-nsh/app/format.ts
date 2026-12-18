@@ -82,11 +82,11 @@ export function isOverdue(due: number | null | undefined, today: number): boolea
 /** 优先级档位（0=无，1 最低 … 5 最高），与桌面 PRIORITY_COLOR 同源。 */
 export const PRIORITY_COLOR: Record<number, string> = {
   0: "#d1d5db",
-  1: "#6b7280",
-  2: "#3b82f6",
-  3: "#f59e0b",
-  4: "#ef4444",
-  5: "#dc2626",
+  1: "#9c9ca3",
+  2: "#63636a",
+  3: "#111114",
+  4: "#d9480f",
+  5: "#8f2e08",
 };
 
 export const PRIORITY_LABEL: Record<number, string> = {

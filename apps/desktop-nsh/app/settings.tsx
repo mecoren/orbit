@@ -134,9 +134,9 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
     <View class="h-[68px] flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
-        <Text class="text-[13px] text-foreground">{props.title}</Text>
+        <Text class="text-[15px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
-          <Text class="text-[11px] text-muted-foreground">{props.summary}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.summary}</Text>
         </If>
       </View>
       {props.children as never}
@@ -166,7 +166,7 @@ function AppearanceSection() {
         <DropdownMenu
           trigger={
             <Row title="字号" summary="全局文字五档（几何不缩放）">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text class="text-[12px] text-muted-foreground">
                 {FONT_SIZE_LABELS[fontSizeLevel()]}
               </Text>
               <Icon name="ChevronRight" size="xs" />
@@ -187,7 +187,7 @@ function AppearanceSection() {
         <DropdownMenu
           trigger={
             <Row title="字重" summary="全局基础字重五档">
-              <Text class="text-[11px] text-muted-foreground">
+              <Text class="text-[12px] text-muted-foreground">
                 {FONT_WEIGHT_LABELS[fontWeightLevel()]}
               </Text>
               <Icon name="ChevronRight" size="xs" />
@@ -260,7 +260,7 @@ export function TodoSection() {
         <DropdownMenu
           trigger={
             <Row title="默认视图" summary="任务列表的呈现方式">
-              <Text class="text-[11px] text-muted-foreground">{layoutLabel()}</Text>
+              <Text class="text-[12px] text-muted-foreground">{layoutLabel()}</Text>
               <Icon name="ChevronRight" size="xs" />
             </Row>
           }
@@ -336,11 +336,11 @@ function NotificationSection() {
                 <Text class="flex-1 text-[12px] text-foreground">
                   {row().task_title || "任务"}
                 </Text>
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {formatDateTime(row().created_at)}
                 </Text>
               </View>
-              <Text class="text-[10px] text-muted-foreground">
+              <Text class="text-[12px] text-muted-foreground">
                 {row().kind === "reminder_due"
                   ? "提醒到期"
                   : row().kind === "snooze"
@@ -574,10 +574,10 @@ function SyncSection() {
             <Each of={syncHistory()} key={(row) => row.id}>
               {(row) => (
                 <View class="flex-row items-center gap-[8px]">
-                  <Text class="flex-1 text-[11px] text-muted-foreground">
+                  <Text class="flex-1 text-[12px] text-muted-foreground">
                     {formatDateTime(row().started_at)} · {row().status}
                   </Text>
-                  <Text class="text-[10px] text-muted-foreground">
+                  <Text class="text-[12px] text-muted-foreground">
                     推 {row().pushed_count} / 拉 {row().pulled_count}
                   </Text>
                 </View>
@@ -661,7 +661,7 @@ function BackupSection() {
             备份并上传云端
           </Button>
           <View class="flex-1" />
-          <Text class="text-[11px] text-muted-foreground">{backups().length} 份</Text>
+          <Text class="text-[12px] text-muted-foreground">{backups().length} 份</Text>
         </View>
         <If when={backups().length === 0}>
           <View class="px-[12px] pb-[12px]">
@@ -675,7 +675,7 @@ function BackupSection() {
             <View class="h-[44px] flex-row items-center gap-[8px] px-[12px] border-t border-border">
               <View class="flex-1 min-w-0 flex-col">
                 <Text class="text-[12px] text-foreground">{entry().filename}</Text>
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {formatBytes(entry().file_size)} · {formatDateTime(entry().modified_at * 1000)}
                 </Text>
               </View>
@@ -790,7 +790,7 @@ function DataSection() {
       <Card>
         <View class="p-[12px] flex-col gap-[4px]">
           <UiText textType="body2">数据目录</UiText>
-          <Text class="text-[11px] text-muted-foreground">{dataDir()}</Text>
+          <Text class="text-[12px] text-muted-foreground">{dataDir()}</Text>
           <UiText textType="footnote2" tone="muted">
             与 Tauri / GPUI / Rune 壳共用同一 SQLCipher 数据库与备份目录。
           </UiText>
@@ -810,7 +810,7 @@ function DataSection() {
           <Button size="sm" variant="primary" disabled={importBusy()} onPress={() => void pickAndPreview()}>
             导入 CSV / ICS
           </Button>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             上限 50,000 行 · 导入前先预览
           </Text>
         </View>
@@ -860,7 +860,7 @@ function DataSection() {
           </View>
           <Each of={importPreview()?.sample ?? []} key={(line) => line}>
             {(line) => (
-              <Text class="text-[11px] text-muted-foreground">· {line()}</Text>
+              <Text class="text-[12px] text-muted-foreground">· {line()}</Text>
             )}
           </Each>
         </View>
@@ -941,7 +941,7 @@ function TemplateSection() {
             <View class="h-[48px] flex-row items-center gap-[8px] px-[12px] border-t border-border">
               <View class="flex-1 min-w-0 flex-col">
                 <Text class="text-[12px] text-foreground">{template().name}</Text>
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {parseTemplate(template()).title ?? template().name} · 优先级{" "}
                   {PRIORITY_LABEL[parseTemplate(template()).priority ?? 0]}
                 </Text>
@@ -1100,7 +1100,7 @@ function FilterSection() {
             <View class="h-[48px] flex-row items-center gap-[8px] px-[12px] border-t border-border">
               <View class="flex-1 min-w-0 flex-col">
                 <Text class="text-[12px] text-foreground">{filter().name}</Text>
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {filterSummary(filter().conditions)}
                 </Text>
               </View>
@@ -1493,10 +1493,10 @@ function AboutSection() {
           <UiText textType="body2">
             {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
           </UiText>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             Native Shell 0.9 · 本地优先 · 无账号 · 无遥测
           </Text>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             {info.development ? "开发构建" : "发布构建"}
           </Text>
         </View>
@@ -1524,7 +1524,7 @@ function AboutSection() {
           >
             检查更新
           </Button>
-          <Text class="text-[11px] text-muted-foreground">{updateText()}</Text>
+          <Text class="text-[12px] text-muted-foreground">{updateText()}</Text>
         </View>
       </Card>
       <SmallTitle text="更新日志" />
@@ -1540,15 +1540,15 @@ function AboutSection() {
           {(entry) => (
             <View class="px-[12px] py-[10px] flex-col gap-[4px] border-b border-border">
               <View class="flex-row items-center gap-[8px]">
-                <Text class="text-[13px] font-semibold text-foreground">
+                <Text class="text-[15px] font-semibold text-foreground">
                   {`v${entry().version}`}
                 </Text>
-                <Text class="text-[10px] text-muted-foreground">{entry().date}</Text>
+                <Text class="text-[12px] text-muted-foreground">{entry().date}</Text>
               </View>
-              <Text class="text-[11px] text-muted-foreground">{entry().summary}</Text>
+              <Text class="text-[12px] text-muted-foreground">{entry().summary}</Text>
               <Each of={entry().changes} key={(change) => change.description}>
                 {(change) => (
-                  <Text class="text-[11px] text-foreground">{`· ${change().description}`}</Text>
+                  <Text class="text-[12px] text-foreground">{`· ${change().description}`}</Text>
                 )}
               </Each>
             </View>
@@ -1587,16 +1587,16 @@ export function GeneralSection() {
           onChange={(e) => void setAutoStart(e.checked)}
         />
         <Row title="单实例" summary="同一会话只运行一个实例，再次启动唤起已有主窗">
-          <Text class="text-[11px] text-muted-foreground">已启用</Text>
+          <Text class="text-[12px] text-muted-foreground">已启用</Text>
         </Row>
         <Row title="全局热键" summary={hotkeyText()}>
-          <Text class="text-[11px] text-muted-foreground">Alt+Shift+O</Text>
+          <Text class="text-[12px] text-muted-foreground">Alt+Shift+O</Text>
         </Row>
         <View class="px-[16px] pb-[12px] pt-[4px] flex-col gap-[2px]">
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             关闭主窗时驻留系统托盘；托盘菜单可显示主窗、快速添加任务或退出。
           </Text>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             全局热键由 nsh 原生注册；注册被占用/平台不支持时静默降级，托盘入口仍可用。
           </Text>
         </View>
@@ -1616,15 +1616,15 @@ export function ShortcutsSection() {
           {(group) => (
             <View class="flex-col">
               <View class="h-[30px] flex-row items-center px-[16px]">
-                <Text class="text-[11px] font-semibold text-muted-foreground">
+                <Text class="text-[12px] font-semibold text-muted-foreground">
                   {group().title}
                 </Text>
               </View>
               <Each of={group().items} key={(item) => item.keys}>
                 {(item) => (
                   <View class="h-[38px] flex-row items-center gap-[12px] px-[16px] border-t border-border">
-                    <View class="min-w-[132px] shrink-0 rounded-[4px] border border-border bg-muted px-[6px] py-[2px]">
-                      <Text class="text-[11px] text-foreground">{item().keys}</Text>
+                    <View class="min-w-[132px] shrink-0 rounded-[10px] border border-border bg-muted px-[8px] py-[2px]">
+                      <Text class="text-[12px] text-foreground">{item().keys}</Text>
                     </View>
                     <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
                   </View>
@@ -1634,7 +1634,7 @@ export function ShortcutsSection() {
           )}
         </Each>
         <View class="px-[16px] py-[10px] border-t border-border">
-          <Text class="text-[11px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
+          <Text class="text-[12px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
         </View>
       </Card>
     </View>
@@ -1678,15 +1678,15 @@ export function SettingsView() {
     <View class="flex-1 min-h-0 flex-row">
       <View testID="settings-nav" class="w-[184px] h-full shrink-0 flex-col border-r border-border bg-background p-[8px] gap-[2px]">
         <View class="px-[12px] pt-[8px] pb-[12px]">
-          <Text class="text-[13px] font-semibold text-foreground">设置</Text>
+          <Text class="text-[15px] font-semibold text-foreground">设置</Text>
         </View>
         <Each of={SETTINGS_SECTIONS} key={(section) => section.key}>
           {(section) => (
             <View
               class={
                 settingsSection() === section().key
-                  ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] bg-accent"
-                  : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] active:bg-muted"
+                  ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] bg-accent"
+                  : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] active:bg-muted"
               }
               testID={`settings-nav-${section().key}`}
               accessibilityLabel={section().label}
@@ -1698,8 +1698,8 @@ export function SettingsView() {
               <Text
                 class={
                   settingsSection() === section().key
-                    ? "flex-1 min-w-0 text-[13px] font-medium text-primary"
-                    : "flex-1 min-w-0 text-[13px] text-foreground"
+                    ? "flex-1 min-w-0 text-[15px] font-medium text-primary"
+                    : "flex-1 min-w-0 text-[15px] text-foreground"
                 }
               >
                 {section().label}
@@ -1709,7 +1709,7 @@ export function SettingsView() {
         </Each>
         <View class="flex-1" />
         <View class="px-[12px] py-[8px]">
-          <Text class="text-[10px] text-muted-foreground">改动自动保存 · 本地优先</Text>
+          <Text class="text-[12px] text-muted-foreground">改动自动保存 · 本地优先</Text>
         </View>
       </View>
       <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">

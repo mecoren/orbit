@@ -107,7 +107,7 @@ function titlebarSearchWidth(): number {
   return Math.round(Math.max(280, Math.min(480, windowSize().width * 0.34)));
 }
 
-/** 窗口控制按钮：GPUI caption 46×32 顶对齐（关闭钮悬停 #c42b1c 白图标）。 */
+/** 窗口控制按钮：GPUI caption 46×32 顶对齐（关闭钮悬停 ember #d9480f 白图标）。 */
 function WindowButton(props: {
   control: "minimize" | "maximize" | "close";
   icon: () => string;
@@ -117,7 +117,7 @@ function WindowButton(props: {
   const danger = props.control === "close";
   const background = () => {
     if (!hover()) return "transparent";
-    return danger ? "#c42b1c" : token("muted");
+    return danger ? "#d9480f" : token("muted");
   };
   const iconColor = () => (hover() && danger ? "#ffffff" : token("foreground"));
   return (
@@ -144,11 +144,11 @@ export function Titlebar() {
   return (
     <TitleBar testID="titlebar" class="relative h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-transparent">
       <View class="w-[184px] shrink-0 flex-row items-center gap-[8px]">
-        <View class="w-[24px] h-[24px] rounded-[6px] bg-primary items-center justify-center">
-          <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
+        <View class="w-[24px] h-[24px] rounded-[10px] bg-primary items-center justify-center">
+          <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
         </View>
-        <Text class="text-[14px] text-foreground">Orbit</Text>
-        <Text class="text-[10px] text-muted-foreground">{info.version ?? ""}</Text>
+        <Text class="text-[15px] font-semibold text-foreground">Orbit</Text>
+        <Text class="text-[12px] text-muted-foreground">{info.version ?? ""}</Text>
       </View>
       <View class="flex-1" />
       <If when={windowSize().width >= 840}>
@@ -206,8 +206,8 @@ function DataRow(props: {
     <View
       class={
         props.selected
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[6px] bg-accent"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[6px] active:bg-muted"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[12px] bg-accent"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[12px] active:bg-muted"
       }
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -228,7 +228,7 @@ function DataRow(props: {
         {props.label}
       </Text>
       <If when={(props.count ?? 0) > 0}>
-        <Text class="text-[10px] text-muted-foreground">{props.count}</Text>
+        <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
       </If>
     </View>
   );
@@ -237,7 +237,7 @@ function DataRow(props: {
 function SidebarSection(props: { title: string; action?: () => void; actionLabel?: string }) {
   return (
     <View class="h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]" testID={`sidebar-section-${props.title}`}>
-      <Text class="text-[10px] font-semibold text-muted-foreground">{props.title}</Text>
+      <Text class="text-[12px] font-semibold text-muted-foreground">{props.title}</Text>
       <If when={props.action != null}>
         <IconButton
           icon="Add"
@@ -276,8 +276,8 @@ function NavRow(props: {
     <View
       class={
         props.selected
-          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] bg-accent"
-          : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] active:bg-muted"
+          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] bg-accent"
+          : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] active:bg-muted"
       }
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -295,14 +295,14 @@ function NavRow(props: {
         <Text
           class={
             props.selected
-              ? "flex-1 min-w-0 text-[13px] font-medium text-primary"
-              : "flex-1 min-w-0 text-[13px] text-foreground"
+              ? "flex-1 min-w-0 text-[15px] font-medium text-primary"
+              : "flex-1 min-w-0 text-[15px] text-foreground"
           }
         >
           {props.label}
         </Text>
         <If when={(props.count ?? 0) > 0}>
-          <Text class="text-[10px] text-muted-foreground">{props.count}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
         </If>
       </If>
     </View>
@@ -324,11 +324,11 @@ export function Sidebar() {
       }
     >
       <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[8px]">
-        <View class="w-[24px] h-[24px] shrink-0 rounded-[6px] bg-primary items-center justify-center">
-          <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
+        <View class="w-[24px] h-[24px] shrink-0 rounded-[10px] bg-primary items-center justify-center">
+          <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
         </View>
         <If when={!collapsed()}>
-          <Text class="flex-1 text-[14px] text-foreground">Orbit</Text>
+          <Text class="flex-1 text-[15px] text-foreground">Orbit</Text>
           <IconButton
             icon="SidebarCollapse"
             size="xs"
@@ -461,7 +461,7 @@ export function ViewHeader() {
   return (
     <View class="w-full flex-col shrink-0 border-b border-border">
       <View class="h-[32px] w-full flex-row items-center gap-[6px] px-[12px]">
-        <Text class="flex-1 min-w-0 text-[13px] font-semibold text-foreground">
+        <Text class="flex-1 min-w-0 text-[17px] font-semibold text-foreground">
           {viewTitle()}
         </Text>
         <View class="flex-row items-center gap-[2px]">
@@ -627,8 +627,8 @@ function EmptyState(props: { title: string; subtitle?: string }) {
   return (
     <View class="items-center justify-center gap-[6px] py-[48px]">
       <Icon name="Tasks" size="lg" />
-      <Text class="text-[13px] font-semibold text-foreground">{props.title}</Text>
-      <Text class="text-[12px] text-muted-foreground">{props.subtitle ?? ""}</Text>
+      <Text class="text-[17px] font-semibold text-foreground">{props.title}</Text>
+      <Text class="text-[15px] text-muted-foreground">{props.subtitle ?? ""}</Text>
     </View>
   );
 }
@@ -654,14 +654,14 @@ function TaskRow(props: { task: Task }) {
         <Text
           class={
             props.task.done !== 0
-              ? "text-[13px] text-muted-foreground line-through"
-              : "text-[13px] text-foreground"
+              ? "text-[15px] text-muted-foreground line-through"
+              : "text-[15px] text-foreground"
           }
         >
           {props.task.title}
         </Text>
         <If when={props.task.my_day_date != null}>
-          <Text class="text-[10px] text-primary">我的一天</Text>
+          <Text class="text-[12px] text-primary">我的一天</Text>
         </If>
         <If when={taskReminders(props.task.id).length > 0}>
           <Icon name="Schedule" size="xs" />
@@ -683,20 +683,20 @@ function TaskRow(props: { task: Task }) {
         </If>
         <TagChips taskId={props.task.id} />
       </View>
-      <Text class="w-[110px] shrink-0 text-[11px] text-muted-foreground">{project()}</Text>
+      <Text class="w-[110px] shrink-0 text-[12px] text-muted-foreground">{project()}</Text>
       <If when={props.task.due_date != null}>
         <Text
           class={
             overdue()
-              ? "w-[92px] shrink-0 text-[11px] text-destructive"
-              : "w-[92px] shrink-0 text-[11px] text-muted-foreground"
+              ? "w-[92px] shrink-0 text-[12px] text-destructive"
+              : "w-[92px] shrink-0 text-[12px] text-muted-foreground"
           }
         >
           {formatDue(props.task.due_date, todayZero())}
         </Text>
       </If>
       <If when={props.task.due_date == null}>
-        <Text class="w-[92px] shrink-0 text-[11px] text-muted-foreground">—</Text>
+        <Text class="w-[92px] shrink-0 text-[12px] text-muted-foreground">—</Text>
       </If>
       <View class="w-[52px] shrink-0 flex-row items-center gap-[4px]">
         <If when={props.task.priority > 0}>
@@ -735,7 +735,7 @@ function TagChips(props: { taskId: number }) {
               class="w-[5px] h-[5px] rounded-full"
               style={{ backgroundColor: label().hex_color }}
             />
-            <Text class="text-[10px] text-muted-foreground">{label().title}</Text>
+            <Text class="text-[12px] text-muted-foreground">{label().title}</Text>
           </View>
         )}
       </Each>
@@ -750,7 +750,7 @@ function GroupHeader(props: { label: string; count: number }) {
       <Icon name="ChevronRight" size="xs" />
       <View class="w-[7px] h-[7px] rounded-full bg-primary" />
       <Text class="flex-1 text-[12px] font-semibold text-primary">{props.label}</Text>
-      <Text class="text-[10px] text-muted-foreground">{props.count}</Text>
+      <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
     </View>
   );
 }
@@ -770,11 +770,11 @@ export function TaskList() {
   const quickTitle = signal("");
   const taskCount = () => listRows().filter((row) => row.kind === "task").length;
   return (
-    <View class="flex-1 min-h-0 px-[12px] py-[8px] flex-col">
-      <View class="flex-1 min-h-0 flex-col rounded-[8px] bg-card border border-border overflow-hidden">
+    <View class="flex-1 min-h-0 px-[16px] py-[12px] flex-col">
+      <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
         <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] border-b border-border">
-          <Text class="flex-1 text-[13px] font-semibold text-foreground">{viewTitle()}</Text>
-          <Text class="text-[11px] text-muted-foreground">{taskCount()} 项</Text>
+          <Text class="flex-1 text-[17px] font-semibold text-foreground">{viewTitle()}</Text>
+          <Text class="text-[15px] text-muted-foreground">{taskCount()} 项</Text>
         </View>
         <View class="w-full shrink-0 px-[10px] py-[4px] border-b border-border">
           <TextField
@@ -798,10 +798,10 @@ export function TaskList() {
         </View>
         <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
           <View class="w-[18px] shrink-0" />
-          <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">任务</Text>
-          <Text class="w-[110px] shrink-0 text-[11px] font-semibold text-muted-foreground">项目</Text>
-          <Text class="w-[92px] shrink-0 text-[11px] font-semibold text-muted-foreground">截止</Text>
-          <Text class="w-[52px] shrink-0 text-[11px] font-semibold text-muted-foreground">优先级</Text>
+          <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
+          <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
+          <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
+          <Text class="w-[52px] shrink-0 text-[12px] font-semibold text-muted-foreground">优先级</Text>
         </View>
         <If when={listRows().length === 0}>
           <EmptyState
@@ -840,8 +840,8 @@ export function TaskList() {
 function StatusFigure(props: { label: string; value: string | number }) {
   return (
     <View class="flex-row items-center gap-[4px]">
-      <Text class="text-[10px] text-muted-foreground">{props.label}</Text>
-      <Text class="text-[10px] text-foreground">{props.value}</Text>
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+      <Text class="text-[12px] text-foreground">{props.value}</Text>
     </View>
   );
 }
@@ -861,7 +861,7 @@ export function StatusBar() {
         accessibilityLabel="版本与更新日志"
         onPress={() => openSettings("about")}
       >
-        <Text class="text-[10px] text-muted-foreground">v{info.version ?? ""}</Text>
+        <Text class="text-[12px] text-muted-foreground">v{info.version ?? ""}</Text>
       </View>
       <StatusFigure label="任务" value={counts().all} />
       <StatusFigure label="未完成" value={counts().undone} />
@@ -870,8 +870,8 @@ export function StatusBar() {
       <View class="flex-1" />
       <If when={windowSize().width >= 840}>
         <View class="flex-row items-center gap-[12px]">
-          <Text class="text-[10px] text-muted-foreground">本地优先 · 无遥测</Text>
-          <Text class="text-[10px] text-muted-foreground">{themeText()}</Text>
+          <Text class="text-[12px] text-muted-foreground">本地优先 · 无遥测</Text>
+          <Text class="text-[12px] text-muted-foreground">{themeText()}</Text>
           <View
             class={
               masterPasswordEnabled()
@@ -882,8 +882,8 @@ export function StatusBar() {
             <Text
               class={
                 masterPasswordEnabled()
-                  ? "text-[10px] text-primary"
-                  : "text-[10px] text-muted-foreground"
+                  ? "text-[12px] text-primary"
+                  : "text-[12px] text-muted-foreground"
               }
             >
               {masterPasswordEnabled() ? "SQLCipher 加密" : "SQLite 明文"}

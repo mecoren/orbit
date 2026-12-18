@@ -72,9 +72,9 @@ import {
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
-    <View class="h-[26px] w-full flex-row items-center gap-[8px] px-[4px] rounded-[4px] active:bg-muted">
-      <Text class="w-[52px] text-[10px] text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-[13px] text-foreground">{props.value}</Text>
+    <View class="h-[26px] w-full flex-row items-center gap-[8px] px-[6px] rounded-[10px] active:bg-muted">
+      <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
+      <Text class="flex-1 text-[15px] text-foreground">{props.value}</Text>
       <Icon name="ChevronRight" size="xs" />
     </View>
   );
@@ -83,8 +83,8 @@ function FieldTrigger(props: { label: string; value: string }) {
 function Meta(props: { label: string; value: string }) {
   return (
     <View class="flex-row items-center gap-[8px] px-[4px] h-[26px]">
-      <Text class="w-[52px] text-[10px] text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-[11px] text-muted-foreground">{props.value}</Text>
+      <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
+      <Text class="flex-1 text-[12px] text-muted-foreground">{props.value}</Text>
     </View>
   );
 }
@@ -94,7 +94,7 @@ function CommentRow(props: { comment: Comment }) {
     <View class="flex-row items-start gap-[8px] px-[4px] py-[4px]">
       <View class="flex-1 flex-col gap-[2px]">
         <Text class="text-[12px] text-foreground">{props.comment.content}</Text>
-        <Text class="text-[10px] text-muted-foreground">
+        <Text class="text-[12px] text-muted-foreground">
           {formatDateTime(props.comment.created_at)}
         </Text>
       </View>
@@ -497,8 +497,8 @@ export function DetailPanel() {
                         {formatDateTime(reminder().remind_at)}
                       </Text>
                       <If when={reminder().is_constant === 1}>
-                        <Text class="text-[10px] text-primary">持续</Text>
-                        <Text class="text-[10px] text-muted-foreground">
+                        <Text class="text-[12px] text-primary">持续</Text>
+                        <Text class="text-[12px] text-muted-foreground">
                           {formatConstantInterval(reminder().constant_interval_ms ?? 300_000)}
                         </Text>
                       </If>
@@ -537,7 +537,7 @@ export function DetailPanel() {
                       />
                     </View>
                     <If when={editingReminderId() === reminder().id}>
-                      <View class="mb-[6px] flex-col gap-[6px] rounded-[6px] border border-border px-[6px] py-[6px]">
+                      <View class="mb-[6px] flex-col gap-[6px] rounded-[16px] border border-border px-[10px] py-[10px]">
                         <TextField
                           size="sm"
                           accessibilityLabel="提醒时间"
@@ -577,7 +577,7 @@ export function DetailPanel() {
                           </If>
                         </View>
                         <If when={reminderError() !== ""}>
-                          <Text class="text-[10px] text-destructive">{reminderError()}</Text>
+                          <Text class="text-[12px] text-destructive">{reminderError()}</Text>
                         </If>
                         <View class="flex-row items-center gap-[6px]">
                           <Button
@@ -655,14 +655,14 @@ export function DetailPanel() {
                 />
               </View>
               <If when={customReminderError() !== ""}>
-                <Text class="px-[4px] text-[10px] text-destructive">{customReminderError()}</Text>
+                <Text class="px-[4px] text-[12px] text-destructive">{customReminderError()}</Text>
               </If>
 
               <SmallTitle text="子任务" />
               <Each of={current().subtasks} key={(subtask) => subtask.id}>
                 {(subtask) => (
                   <View class="flex-col">
-                    <View class="h-[30px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] active:bg-muted">
+                    <View class="h-[30px] flex-row items-center gap-[6px] px-[6px] rounded-[12px] active:bg-muted">
                       <Checkbox
                         checked={subtask().done !== 0}
                         onChange={() => toggleSubtask(subtask())}
@@ -806,7 +806,7 @@ export function DetailPanel() {
                     >
                       <Text class="text-[12px] text-foreground">{row().original_name}</Text>
                     </View>
-                    <Text class="text-[10px] text-muted-foreground">
+                    <Text class="text-[12px] text-muted-foreground">
                       {formatBytes(row().size_bytes)}
                     </Text>
                     <IconButton
@@ -880,10 +880,10 @@ export function DetailPanel() {
               <Each of={activities()} key={(row) => row.id}>
                 {(row) => (
                   <View class="h-[26px] flex-row items-center gap-[6px] px-[4px]">
-                    <Text class="flex-1 text-[11px] text-foreground">
+                    <Text class="flex-1 text-[12px] text-foreground">
                       {ACTIVITY_LABELS[row().action] ?? row().action}
                     </Text>
-                    <Text class="text-[10px] text-muted-foreground">
+                    <Text class="text-[12px] text-muted-foreground">
                       {formatDateTime(row().created_at)}
                     </Text>
                   </View>
@@ -962,7 +962,7 @@ export function DetailPanel() {
             <Image
               src={preview()!.url!}
               accessibilityLabel="附件预览图"
-              class="max-w-[520px] max-h-[420px] rounded-[8px]"
+              class="max-w-[520px] max-h-[420px] rounded-[20px]"
               onError={() => previewError.set(true)}
             />
           </If>

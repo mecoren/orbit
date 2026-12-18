@@ -50,7 +50,7 @@ export const PROJECT_COLORS = [
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
-    <View class="h-[36px] w-full flex-row items-center gap-[8px] px-[8px] rounded-[8px] active:bg-muted">
+    <View class="h-[36px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[14px] active:bg-muted">
       <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-[12px] text-foreground">{props.value}</Text>
       <Icon name="ChevronRight" size="xs" />
@@ -203,7 +203,7 @@ export function NewTaskDialog() {
         </DropdownMenu>
 
         <View class="flex-col gap-[4px]">
-          <Text class="px-[4px] text-[11px] text-muted-foreground">截止</Text>
+          <Text class="px-[4px] text-[12px] text-muted-foreground">截止</Text>
           <View class="flex-row gap-[6px]">
             <Button
               size="sm"
@@ -347,7 +347,7 @@ export function PlanDayDialog() {
                   accessibilityLabel={`选择 ${slot().title}`}
                 />
                 <Text class="flex-1 text-[12px] text-foreground">{slot().title}</Text>
-                <Text class="text-[11px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {formatDueTime(slot().start_ms)}
                 </Text>
               </View>
@@ -473,14 +473,14 @@ export function ShortcutHelpDialog() {
         <Each of={SHORTCUT_GROUPS} key={(group) => group.title}>
           {(group) => (
             <View class="flex-col gap-[4px]">
-              <Text class="text-[11px] font-semibold text-muted-foreground">
+              <Text class="text-[12px] font-semibold text-muted-foreground">
                 {group().title}
               </Text>
               <Each of={group().items} key={(item) => item.keys}>
                 {(item) => (
                   <View class="h-[28px] flex-row items-center gap-[10px]">
-                    <View class="min-w-[132px] shrink-0 rounded-[4px] border border-border bg-muted px-[6px] py-[2px]">
-                      <Text class="text-[11px] text-foreground">{item().keys}</Text>
+                    <View class="min-w-[132px] shrink-0 rounded-[10px] border border-border bg-muted px-[8px] py-[2px]">
+                      <Text class="text-[12px] text-foreground">{item().keys}</Text>
                     </View>
                     <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
                   </View>
@@ -489,7 +489,7 @@ export function ShortcutHelpDialog() {
             </View>
           )}
         </Each>
-        <Text class="text-[10px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
+        <Text class="text-[12px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
       </View>
     </Dialog>
   );

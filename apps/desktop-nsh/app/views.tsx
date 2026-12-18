@@ -33,7 +33,7 @@ export function UnlockScreen() {
       <Card class="w-[340px]" padded>
         <View class="flex-col gap-[12px] items-stretch">
           <View class="flex-row items-center gap-[8px]">
-            <View class="w-[24px] h-[24px] rounded-[8px] bg-primary items-center justify-center">
+            <View class="w-[24px] h-[24px] rounded-[10px] bg-primary items-center justify-center">
               <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
             </View>
             <UiText textType="title3">Orbit 已加密</UiText>
@@ -54,7 +54,7 @@ export function UnlockScreen() {
             解锁
           </Button>
           <If when={unlockError() !== ""}>
-            <Text class="text-[11px] text-destructive">{unlockError()}</Text>
+            <Text class="text-[12px] text-destructive">{unlockError()}</Text>
           </If>
         </View>
       </Card>
@@ -84,8 +84,8 @@ export function TrashView() {
           <View class="flex-row items-center justify-between">
             <DropdownMenu
               trigger={
-                <View class="h-[28px] flex-row items-center gap-[4px] px-[6px] rounded-[4px] active:bg-muted">
-                  <Text class="text-[11px] text-muted-foreground">
+                <View class="h-[28px] flex-row items-center gap-[4px] px-[8px] rounded-[12px] active:bg-muted">
+                  <Text class="text-[12px] text-muted-foreground">
                     保留 {trashRetentionDays()} 天 · {trash().length} 项
                   </Text>
                   <Icon name="ChevronRight" size="xs" />
@@ -125,14 +125,14 @@ export function TrashView() {
 
           <Each of={trash()} key={(task) => task.id}>
             {(task) => (
-              <View class="flex-row items-center gap-[8px] h-[40px] px-[10px] rounded-[10px] bg-card border border-border">
+              <View class="flex-row items-center gap-[8px] h-[40px] px-[12px] rounded-[18px] bg-card border border-border">
                 <View
                   class="w-[3px] h-[16px] rounded-full"
                   style={{ backgroundColor: PRIORITY_COLOR[task().priority] }}
                 />
                 <View class="flex-1 min-w-0 flex-col">
                   <Text class="text-[12px] text-foreground">{task().title}</Text>
-                  <Text class="text-[10px] text-muted-foreground">
+                  <Text class="text-[12px] text-muted-foreground">
                     删除于 {task().deleted_at ? formatDateTime(task().deleted_at!) : "未知"}
                   </Text>
                 </View>

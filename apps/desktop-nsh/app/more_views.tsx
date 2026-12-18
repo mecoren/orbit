@@ -28,8 +28,8 @@ function DueText(props: { task: Task }) {
     <Text
       class={
         isOverdue(props.task.due_date, todayZero())
-          ? "text-[11px] text-destructive"
-          : "text-[11px] text-muted-foreground"
+          ? "text-[12px] text-destructive"
+          : "text-[12px] text-muted-foreground"
       }
     >
       {formatDue(props.task.due_date, todayZero())}
@@ -43,10 +43,10 @@ export function TableView() {
     <View class="flex-1 min-h-0 flex-col">
       <View class="h-[34px] mt-[8px] flex-row items-center gap-[8px] px-[22px] border-b border-border">
         <View class="w-[22px]" />
-        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">任务</Text>
-        <Text class="w-[110px] text-[11px] font-semibold text-muted-foreground">项目</Text>
-        <Text class="w-[80px] text-[11px] font-semibold text-muted-foreground">截止</Text>
-        <Text class="w-[52px] text-[11px] font-semibold text-muted-foreground">优先级</Text>
+        <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
+        <Text class="w-[110px] text-[12px] font-semibold text-muted-foreground">项目</Text>
+        <Text class="w-[80px] text-[12px] font-semibold text-muted-foreground">截止</Text>
+        <Text class="w-[52px] text-[12px] font-semibold text-muted-foreground">优先级</Text>
       </View>
       <List
         testID="table-list"
@@ -76,12 +76,12 @@ export function TableView() {
             </View>
             <View class="w-[110px] flex-row items-center gap-[5px]">
               <View class="w-[6px] h-[6px] rounded-full bg-muted-foreground" />
-              <Text class="text-[11px] text-muted-foreground">{projectName(task())}</Text>
+              <Text class="text-[12px] text-muted-foreground">{projectName(task())}</Text>
             </View>
             <View class="w-[80px]">
               <DueText task={task()} />
             </View>
-            <Text class="w-[52px] text-[11px] text-muted-foreground">
+            <Text class="w-[52px] text-[12px] text-muted-foreground">
               {PRIORITY_LABEL[task().priority]}
             </Text>
           </View>
@@ -109,7 +109,7 @@ function columnTasks(key: string): Task[] {
 function BoardCard(props: { task: Task }) {
   return (
     <View
-      class="w-full flex-col gap-[3px] p-[8px] rounded-[8px] bg-background border border-border active:bg-muted"
+      class="w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-background border border-border active:bg-muted"
       onPress={() => selectTask(props.task.id)}
     >
       <Text
@@ -123,7 +123,7 @@ function BoardCard(props: { task: Task }) {
       </Text>
       <View class="flex-row items-center gap-[6px]">
         <DueText task={props.task} />
-        <Text class="text-[10px] text-muted-foreground">{projectName(props.task)}</Text>
+        <Text class="text-[12px] text-muted-foreground">{projectName(props.task)}</Text>
       </View>
     </View>
   );
@@ -136,10 +136,10 @@ export function BoardView() {
       <View class="flex-row items-start gap-[10px] p-[12px]">
         <Each of={BOARD_COLUMNS} key={(column) => column.key}>
           {(column) => (
-            <View class="w-[248px] shrink-0 flex-col gap-[6px] p-[8px] rounded-[8px] bg-muted">
+            <View class="w-[248px] shrink-0 flex-col gap-[6px] p-[12px] rounded-[20px] bg-muted">
               <View class="flex-row items-center justify-between px-[4px]">
                 <Text class="text-[12px] font-semibold text-foreground">{column().label}</Text>
-                <Text class="text-[11px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {columnTasks(column().key).length}
                 </Text>
               </View>
@@ -166,19 +166,19 @@ function quadrantTasks(index: number): Task[] {
 }
 
 const QUADRANTS = [
-  { title: "重要且紧急", tint: "#ef4444" },
-  { title: "重要不紧急", tint: "#f59e0b" },
-  { title: "不重要但紧急", tint: "#3b82f6" },
-  { title: "不重要不紧急", tint: "#22c55e" },
+  { title: "重要且紧急", tint: "#111114" },
+  { title: "重要不紧急", tint: "#63636a" },
+  { title: "不重要但紧急", tint: "#d9480f" },
+  { title: "不重要不紧急", tint: "#9c9ca3" },
 ];
 
 function QuadrantCard(props: { index: number; title: string; tint: string }) {
   return (
-    <View class="flex-1 min-w-[280px] flex-col gap-[6px] p-[8px] rounded-[8px] bg-card border border-border">
+    <View class="flex-1 min-w-[280px] flex-col gap-[6px] p-[12px] rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
       <View class="flex-row items-center gap-[6px] px-[4px]">
         <View class="w-[8px] h-[8px] rounded-full" style={{ backgroundColor: props.tint }} />
         <Text class="flex-1 text-[12px] font-semibold text-foreground">{props.title}</Text>
-        <Text class="text-[11px] text-muted-foreground">
+        <Text class="text-[12px] text-muted-foreground">
           {quadrantTasks(props.index).length}
         </Text>
       </View>
@@ -272,7 +272,7 @@ export function CalendarView() {
             )
           }
         />
-        <Text class="text-[13px] font-semibold text-foreground">
+        <Text class="text-[15px] font-semibold text-foreground">
           {cursor().year} 年 {cursor().month + 1} 月
         </Text>
         <IconButton
@@ -296,7 +296,7 @@ export function CalendarView() {
         <Each of={WEEKDAYS} key={(name) => name}>
           {(name) => (
             <View class="flex-1 items-center">
-              <Text class="text-[10px] text-muted-foreground">{name()}</Text>
+              <Text class="text-[12px] text-muted-foreground">{name()}</Text>
             </View>
           )}
         </Each>
@@ -308,7 +308,7 @@ export function CalendarView() {
               <View
                 class={
                   cell().isToday
-                    ? "w-[14.28%] h-[86px] flex-col gap-[2px] p-[4px] border border-primary rounded-[6px]"
+                    ? "w-[14.28%] h-[86px] flex-col gap-[2px] p-[4px] border border-primary rounded-[12px]"
                     : "w-[14.28%] h-[86px] flex-col gap-[2px] p-[4px] border border-border"
                 }
               >
@@ -316,8 +316,8 @@ export function CalendarView() {
                   <Text
                     class={
                       cell().isToday
-                        ? "text-[11px] font-semibold text-primary"
-                        : "text-[11px] text-muted-foreground"
+                        ? "text-[12px] font-semibold text-primary"
+                        : "text-[12px] text-muted-foreground"
                     }
                   >
                     {cell().day ?? ""}
@@ -337,7 +337,7 @@ export function CalendarView() {
                 <Each of={cell().tasks} key={(task) => task.id}>
                   {(task) => (
                     <View
-                      class="w-full flex-row items-center gap-[3px] px-[2px] rounded-[3px] bg-muted active:bg-secondary"
+                      class="w-full flex-row items-center gap-[3px] px-[2px] rounded-[8px] bg-muted active:bg-secondary"
                       onPress={() => selectTask(task().id)}
                     >
                       <Text class="flex-1 text-[9px] text-foreground" >

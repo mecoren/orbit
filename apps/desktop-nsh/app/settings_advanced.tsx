@@ -67,9 +67,9 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
     <View class="h-[68px] flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
-        <Text class="text-[13px] text-foreground">{props.title}</Text>
+        <Text class="text-[15px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
-          <Text class="text-[11px] text-muted-foreground">{props.summary}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.summary}</Text>
         </If>
       </View>
       {props.children as never}
@@ -361,9 +361,9 @@ export function ConflictSection() {
                 <Text class="flex-1 text-[12px] text-foreground">
                   {row().record_title || row().record_uuid}
                 </Text>
-                <Text class="text-[10px] text-muted-foreground">{row().table_name}</Text>
+                <Text class="text-[12px] text-muted-foreground">{row().table_name}</Text>
               </View>
-              <Text class="text-[10px] text-muted-foreground">
+              <Text class="text-[12px] text-muted-foreground">
                 保留 {row().winner_side} · 败方 {row().loser_side} · {row().decision}
               </Text>
               <View class="flex-row items-center gap-[6px]">
@@ -409,7 +409,7 @@ export function CloudBackupSection() {
             <View class="h-[52px] flex-row items-center gap-[8px] px-[16px] border-t border-border">
               <View class="flex-1 min-w-0 flex-col">
                 <Text class="text-[12px] text-foreground">{entry().name}</Text>
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-[12px] text-muted-foreground">
                   {formatBytes(entry().size_bytes)} · {formatDateTime(entry().modified_at)}
                 </Text>
               </View>
@@ -550,7 +550,7 @@ export function ReviewSection() {
                 style={{ backgroundColor: row().project.hex_color }}
               />
               <Text class="flex-1 text-[12px] text-foreground">{row().project.title}</Text>
-              <Text class="text-[10px] text-muted-foreground">
+              <Text class="text-[12px] text-muted-foreground">
                 {row().overdue_days > 0 ? `逾期 ${row().overdue_days} 天` : "今天"} ·{" "}
                 {row().open_task_count} 项
               </Text>
@@ -675,10 +675,10 @@ export function DiagnosticsSection() {
           </Button>
         </Row>
         <View class="px-[16px] py-[10px] flex-col gap-[2px] border-t border-border">
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             数据目录：{dataDir() || "—"}
           </Text>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[12px] text-muted-foreground">
             版本：{info.version ?? ""}（{info.development ? "开发构建" : "发布构建"}）· 更新日志{" "}
             {changelog().length} 版
           </Text>
