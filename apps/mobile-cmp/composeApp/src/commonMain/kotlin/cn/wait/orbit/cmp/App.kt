@@ -250,14 +250,18 @@ private fun OrbitRoot(repo: OrbitRepository) {
             }
         }
     }
-    LaunchedEffect(repo.data) {
-        cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(
-            cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
-                tasks = repo.activeTasks,
-                today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay(),
-                now = Clock.System.now().toEpochMilliseconds(),
-            ),
-        )
+    // 仅任务数据变化时刷新小组件（主题/同步历史等 settings 写入不重扫全表）；
+    // 快照构建与编码放后台线程，主线程只收结果。
+    LaunchedEffect(state.repo.tasksRevision) {
+        val snapshot =
+            withContext(Dispatchers.Default) {
+                cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
+                    tasks = repo.activeTasks,
+                    today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay(),
+                    now = Clock.System.now().toEpochMilliseconds(),
+                )
+            }
+        cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
     }
     LaunchedEffect(widgetResumption) {
         cn.wait.orbit.cmp.core.platform.WidgetPlatform.consumeToggles().forEach { toggle ->
@@ -304,22 +308,33 @@ private fun OrbitRoot(repo: OrbitRepository) {
     // 摘要正文是排程快照：设置变化或任务数据变化都重排一次（对齐 Flutter 的
     // 2s 防抖重排口径；AlarmManager 重排开销可忽略）。
     LaunchedEffect(settings.digestEnabled, settings.digestHour, settings.digestMinute, state.repo.tasksRevision) {
+        val body =
+            if (settings.digestEnabled) {
+                withContext(Dispatchers.Default) {
+                    cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay())
+                }
+            } else {
+                ""
+            }
         DigestPlatform.schedule(
             settings.digestEnabled,
             settings.digestHour,
             settings.digestMinute,
-            cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay()),
+            body,
         )
     }
 
     // 启动器角标：今天截止或已逾期的未完成数（排除归档项目；桌面/iOS 空实现）。
     LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision) {
-        val today = todayLocal().epochDay()
-        val archived = state.repo.archivedProjects.map { it.id }.toSet()
-        val count = state.repo.activeTasks.count { task ->
-            !task.done && task.dueDate != null && task.dueDate <= today &&
-                (task.projectId == null || task.projectId !in archived)
-        }
+        val count =
+            withContext(Dispatchers.Default) {
+                val today = todayLocal().epochDay()
+                val archived = state.repo.archivedProjects.map { it.id }.toSet()
+                state.repo.activeTasks.count { task ->
+                    !task.done && task.dueDate != null && task.dueDate <= today &&
+                        (task.projectId == null || task.projectId !in archived)
+                }
+            }
         BadgePlatform.setCount(count)
     }
 
@@ -380,8 +395,10 @@ private fun OrbitRoot(repo: OrbitRepository) {
         val fullBackup = cn.wait.orbit.cmp.data.FullBackupService(repo)
         while (true) {
             delay(60_000)
-            val outcome = runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
-                .getOrNull() ?: continue
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }.getOrNull()
+                } ?: continue
             outcome.message?.let { state.showToast(it) }
             val payload = outcome.cloudPayload ?: continue
             val config = repo.settings.syncConfig

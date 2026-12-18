@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +33,7 @@ import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsActions
@@ -64,6 +67,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
     var stage by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
+    var historyScope by remember { mutableStateOf("all") }
     val service = remember(state.repo) { CloudSyncService(state.repo) }
 
     fun save(next: SyncConfig) {
@@ -243,9 +247,9 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         val unlocked = state.repo.syncCryptoUnlocked
                         OrbitSettingsDesc(
                             when {
-                                !configured -> "尚未设置。设置后所有云端数据以该密码端到端加密；其他设备输入相同密码即可解锁同步。"
-                                unlocked -> "已解锁 · 云端同步与加密备份均使用该密码加密（仅进程内缓存）"
-                                else -> "已设置（本机未解锁）。同步与加密备份前需先解锁。"
+                                !configured -> "尚未设置。v2 密钥方案：同一密码在任何设备派生同一把密钥，无需密钥包分发；设置后云端数据以该密码端到端加密。"
+                                unlocked -> "已解锁 · v2 确定性派生（无需密钥包），云端同步与加密备份均使用该密码加密（仅进程内缓存）"
+                                else -> "已设置（v2 确定性派生，无需密钥包；本机未解锁）。同步与加密备份前需先解锁。"
                             },
                             faint = !unlocked,
                         )
@@ -319,9 +323,20 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                                             when {
                                                 values[1].length < 6 -> state.showToast("同步密码至少 6 位")
                                                 values[1] != values[2] -> state.showToast("两次输入的新密码不一致")
-                                                !state.repo.changeSyncPassword(values[0], values[1]) ->
-                                                    state.showToast("当前同步密码错误")
-                                                else -> state.showToast("同步密码已修改，云端数据已用新密钥重传")
+                                                else -> showConfirm(
+                                                    overlay,
+                                                    "修改同步密码",
+                                                    "修改密码将更换数据密钥并用新密钥全量重传云端数据：" +
+                                                        "传完之前请勿在其他设备同步，其他设备此后须用新密码。" +
+                                                        "若上传失败，本机密码会自动回滚为原密码。此操作不可撤销。",
+                                                    "确认修改",
+                                                    true,
+                                                    holdSeconds = 5,
+                                                ) {
+                                                    run { onStage ->
+                                                        service.changePasswordAndRekey(values[0], values[1], onStage)
+                                                    }
+                                                }
                                             }
                                         }
                                     },
@@ -411,10 +426,19 @@ fun SyncSettingsScreen(state: OrbitAppState) {
             }
             item(key = "history") {
                 val history = state.repo.settings.syncHistory
+                val scopes = listOf(
+                    "all" to "全部",
+                    "sync" to "完整同步",
+                    "push" to "仅推送",
+                    "pull" to "先拉后推",
+                )
+                val shown = if (historyScope == "all") history else history.filter { it.mode == historyScope }
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("同步历史", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
+                        Text("近 ${shown.size} 次", color = colors.secondaryText, fontSize = 11.sp)
+                        Spacer(Modifier.width(8.dp))
                         OrbitTonalButton(
                             "清空",
                             onClick = {
@@ -425,36 +449,86 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    if (history.isEmpty()) {
-                        Text("暂无记录（本地留档，不同步）", color = colors.deactivatedText, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        scopes.forEach { (key, label) ->
+                            OrbitChip(label, historyScope == key, onClick = { historyScope = key })
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (shown.isEmpty()) {
+                        Text(
+                            if (history.isEmpty()) "暂无同步记录；每次同步完成后会在这里留档。" else "该类型暂无记录",
+                            color = colors.deactivatedText,
+                            fontSize = 11.sp,
+                        )
                     } else {
-                        history.take(8).forEach { entry ->
+                        shown.take(20).forEach { entry ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     when (entry.mode) {
-                                        "push" -> "上传"
-                                        "pull" -> "拉取"
-                                        else -> "同步"
+                                        "push" -> "仅推送"
+                                        "pull" -> "先拉后推"
+                                        else -> "完整同步"
                                     },
-                                    color = if (entry.ok) colors.success else colors.destructive,
+                                    color = colors.bodyText,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(entry.message, color = colors.bodyText, fontSize = 11.sp, maxLines = 1)
-                                    Text(
-                                        "${cn.wait.orbit.cmp.core.time.formatReminderAt(entry.at)} · " +
-                                            (if (entry.bytes > 0) "${entry.bytes / 1024} KB" else "—") +
-                                            (if (entry.conflicts > 0) " · 冲突 ${entry.conflicts}" else ""),
-                                        color = colors.deactivatedText,
-                                        fontSize = 10.sp,
-                                    )
-                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (entry.ok) "成功" else "失败",
+                                    color = if (entry.ok) colors.success else colors.destructive,
+                                    fontSize = 11.sp,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    cn.wait.orbit.cmp.core.time.formatReminderAt(entry.at),
+                                    color = colors.secondaryText,
+                                    fontSize = 10.sp,
+                                )
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Column(Modifier.fillMaxWidth().padding(start = 0.dp, top = 2.dp)) {
+                                Text(entry.message, color = colors.bodyText, fontSize = 11.sp, maxLines = 2)
+                                Text(
+                                    "传输 ${if (entry.bytes > 0) "${entry.bytes / 1024} KB" else "—"} · 冲突 ${entry.conflicts}",
+                                    color = colors.deactivatedText,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
+                }
+            }
+            item(key = "ledger") {
+                val settings = state.repo.settings
+                val history = settings.syncHistory
+                val last = history.firstOrNull()
+                OrbitCardBox {
+                    Text("同步账本", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("引擎诊断（单文件快照）", color = colors.secondaryText, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    SyncLedgerRow("上次同步", if (settings.syncConfig.lastSyncAt > 0) cn.wait.orbit.cmp.core.time.formatReminderAt(settings.syncConfig.lastSyncAt) else "—")
+                    SyncLedgerRow(
+                        "最近结果",
+                        last?.let {
+                            (if (it.mode == "push") "仅推送" else if (it.mode == "pull") "先拉后推" else "完整同步") +
+                                if (it.ok) " · 成功" else " · 失败"
+                        } ?: "未建立",
+                    )
+                    SyncLedgerRow("本机设备", settings.deviceId.ifBlank { "—" })
+                    SyncLedgerRow("本地写序号", state.repo.localWriteSeq.toString())
+                    SyncLedgerRow("待处理冲突", state.repo.countConflicts("unresolved").toString())
+                    SyncLedgerRow("历史留档", "${history.size} 条")
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "本端采用单文件加密快照引擎（无分桶/附件对象）；每次同步按 uuid 合并远端与本地快照后整量上传，因此没有云端孤儿对象需要清理。",
+                        color = colors.deactivatedText,
+                        fontSize = 11.sp,
+                    )
                 }
             }
             item(key = "note") {
@@ -467,5 +541,14 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SyncLedgerRow(label: String, value: String) {
+    val colors = OrbitTheme.colors
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, color = colors.secondaryText, fontSize = 12.sp, modifier = Modifier.width(84.dp))
+        Text(value, color = colors.bodyText, fontSize = 12.sp, modifier = Modifier.weight(1f))
     }
 }

@@ -54,21 +54,44 @@ object StatsCalc {
         year: Int,
         today: LocalDate = cn.wait.orbit.cmp.core.time.todayLocal(),
     ): StatsSummary {
-        val alive = tasks.filter { !it.inTrash }
-        val doneTasks = alive.filter { it.done && it.doneAt != null }
-        val openTasks = alive.filter { !it.done }
         val todayDay = today.epochDay()
-
         val heatmap = HashMap<Int, Int>()
         // 当前年是「今天往前 364 天」的滚动窗口（可能跨到上一年），历史年是完整自然年。
         val heatmapStart = if (year == today.year) todayDay - 364 else LocalDate(year, 1, 1).epochDay()
         val heatmapEnd = if (year == today.year) todayDay else LocalDate(year + 1, 1, 1).epochDay() - 1
-        doneTasks.forEach { task ->
-            val day = task.doneAt ?: return@forEach
+
+        // 单遍聚合：任务/项目/优先级/星期/近 7·30 天与热力图同时累计，避免
+        // 之前按项目/优先级/星期反复扫描整表（20k 任务下主线程超帧预算）。
+        val aliveCount = tasks.count { !it.inTrash }
+        var doneCount = 0
+        var openCount = 0
+        val projectCounts = LinkedHashMap<Long?, IntArray>()
+        val priorityOpen = IntArray(6)
+        val priorityDone = IntArray(6)
+        val weekdayDone = IntArray(7)
+        val doneDays = HashSet<Int>()
+        var doneLast7 = 0
+        var doneLast30 = 0
+        for (task in tasks) {
+            if (task.inTrash) continue
+            if (!task.done) {
+                openCount++
+                projectCounts.getOrPut(task.projectId) { IntArray(2) }[0]++
+                if (task.priority in 0..5) priorityOpen[task.priority]++
+                continue
+            }
+            val day = task.doneAt ?: continue
+            doneCount++
+            doneDays += day
+            projectCounts.getOrPut(task.projectId) { IntArray(2) }[1]++
+            if (task.priority in 0..5) priorityDone[task.priority]++
             if (day in heatmapStart..heatmapEnd) heatmap[day] = (heatmap[day] ?: 0) + 1
+            if (day in (todayDay - 6)..todayDay) doneLast7++
+            if (day in (todayDay - 29)..todayDay) doneLast30++
+            val weekday = dateFromEpochDay(day).dayOfWeek.isoDayNumber - 1
+            if (weekday in 0..6) weekdayDone[weekday]++
         }
 
-        val doneDays = doneTasks.mapNotNull { it.doneAt }.toSet()
         var cursor = todayDay
         if (cursor !in doneDays) cursor -= 1
         var streak = 0
@@ -92,14 +115,14 @@ object StatsCalc {
             .sorted()
 
         // 项目分布：已完成与未完成都要计入（Flutter 双段条口径）。
-        val projectIds = (openTasks.map { it.projectId } + doneTasks.map { it.projectId }).distinct()
-        val byProject = projectIds.map { projectId ->
-            val project = projects.firstOrNull { it.id == projectId }
+        val projectsById = projects.associateBy { it.id }
+        val byProject = projectCounts.map { (projectId, counts) ->
+            val project = projectsById[projectId]
             DistributionSlice(
                 label = project?.title ?: "未分组",
-                value = openTasks.count { it.projectId == projectId },
+                value = counts[0],
                 colorHex = project?.hexColor ?: "#9CA3AF",
-                done = doneTasks.count { it.projectId == projectId },
+                done = counts[1],
             )
         }
             .filter { it.value + it.done > 0 }
@@ -108,9 +131,9 @@ object StatsCalc {
         val priorityDist = (0..5).map { level ->
             DistributionSlice(
                 label = Priority.labels[level],
-                value = openTasks.count { it.priority == level },
+                value = priorityOpen[level],
                 colorHex = Priority.colors[level],
-                done = doneTasks.count { it.priority == level },
+                done = priorityDone[level],
             )
         }
 
@@ -120,18 +143,16 @@ object StatsCalc {
                 label = name,
                 value = 0,
                 colorHex = "#3B82F6",
-                done = doneTasks.count { task ->
-                    task.doneAt?.let { dateFromEpochDay(it).dayOfWeek.isoDayNumber == index + 1 } == true
-                },
+                done = weekdayDone[index],
             )
         }
 
         return StatsSummary(
-            total = alive.size,
-            done = doneTasks.size,
-            pending = openTasks.size,
-            doneLast7 = doneTasks.count { it.doneAt != null && it.doneAt in (todayDay - 6)..todayDay },
-            doneLast30 = doneTasks.count { it.doneAt != null && it.doneAt in (todayDay - 29)..todayDay },
+            total = aliveCount,
+            done = doneCount,
+            pending = openCount,
+            doneLast7 = doneLast7,
+            doneLast30 = doneLast30,
             streak = streak,
             bestStreak = bestStreak,
             doneToday = todayDay in doneDays,

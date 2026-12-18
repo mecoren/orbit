@@ -164,10 +164,12 @@ fun TaskListScreen(
         state.repo.activeTasks.filter { it.done && it.doneAt == todayDay }
             .sortedByDescending { it.doneAt ?: 0 }
     }
-    val doneForFooter = when (spec.quickView) {
-        QuickView.TODAY -> doneToday
-        QuickView.DONE -> emptyList()
-        else -> filtered.filter { it.done }.sortedWith(compareByDescending<Task> { it.doneAt ?: it.createdAt })
+    val doneForFooter = remember(spec.quickView, filtered, doneToday) {
+        when (spec.quickView) {
+            QuickView.TODAY -> doneToday
+            QuickView.DONE -> emptyList()
+            else -> filtered.filter { it.done }.sortedWith(compareByDescending<Task> { it.doneAt ?: it.createdAt })
+        }
     }
     // 非「已完成」视图的可见任务集（看板/表格/矩阵/多选共用未完成集）。
     val displayTasks = if (spec.quickView == QuickView.DONE) filtered else undone
@@ -182,10 +184,17 @@ fun TaskListScreen(
         }
     }
     // 标准列表：逾期置顶拆分（对齐 Flutter groupOverdueFirst，只拆分不重排）。
-    val overdueTasks = remember(undone, todayDay) {
-        undone.filter { it.dueDate != null && it.dueDate < todayDay }
+    // 单遍同时得到逾期/其余两组，避免再建一份待办集合并做差集。
+    val splitOverdue = remember(undone, todayDay) {
+        val overdue = ArrayList<Task>()
+        val rest = ArrayList<Task>(undone.size)
+        for (task in undone) {
+            if (task.dueDate != null && task.dueDate < todayDay) overdue += task else rest += task
+        }
+        overdue to rest
     }
-    val restTasks = remember(undone, overdueTasks) { undone - overdueTasks.toSet() }
+    val overdueTasks = splitOverdue.first
+    val restTasks = splitOverdue.second
     val restDividerLabel = when (spec.quickView) {
         QuickView.TODAY -> "今天"
         QuickView.NEXT_7_DAYS -> "近7天"
@@ -903,15 +912,8 @@ private fun showListMenu(
                 title = "保存为筛选器",
                 onClick = {
                     overlay.dismiss()
-                    showTextInputSheet(overlay, "保存筛选器", "", "筛选器名称") { name ->
-                        if (name.isNotBlank()) {
-                            state.repo.createSavedFilter(
-                                name,
-                                TaskQuery.savedConditionsFromList(spec, options),
-                            )
-                            state.showToast("已保存筛选器「$name」")
-                        }
-                    }
+                    // 对齐 Flutter：进入筛选器页并弹出预填构建器，条件可见可改后再保存。
+                    state.openSavedFiltersWithDraft(TaskQuery.savedConditionsFromList(spec, options))
                 },
                 trailing = null,
             )

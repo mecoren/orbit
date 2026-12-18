@@ -199,19 +199,44 @@ fun BackupScreen(state: OrbitAppState) {
         }
     }
 
+    fun exportLocal() {
+        if (busy != null) return
+        busy = "exportLocal"
+        scope.launch {
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    runCatching { full.saveLocal(full.exportPayload()) }
+                }
+            busy = null
+            outcome
+                .onSuccess {
+                    refresh++
+                    state.showToast("已导出本地备份")
+                }.onFailure {
+                    state.showToast("本地写入失败：${it.message ?: "未知错误"}")
+                }
+        }
+    }
+
     fun exportCloud() {
         if (busy != null) return
-        val payload =
-            runCatching { full.exportPayload() }.getOrElse {
-                state.showToast("导出失败：${it.message ?: "未知错误"}")
-                return
-            }
-        runCatching { full.saveLocal(payload) }.onFailure {
-            state.showToast("本地写入失败：${it.message ?: "未知错误"}")
-            return
-        }
         busy = "exportCloud"
         scope.launch {
+            // 加密（PBKDF2 210k + AES）+ 整库序列化 + 落盘统一放后台线程，
+            // 避免 20k 任务/附件库在主线程造成卡顿。
+            val local =
+                withContext(Dispatchers.Default) {
+                    runCatching {
+                        val payload = full.exportPayload()
+                        full.saveLocal(payload)
+                        payload
+                    }
+                }
+            val payload = local.getOrElse {
+                busy = null
+                state.showToast("导出失败：${it.message ?: "未知错误"}")
+                return@launch
+            }
             val outcome =
                 withContext(Dispatchers.Default) {
                     runCatching { full.uploadCloud(syncConfig, payload) }
@@ -241,7 +266,7 @@ fun BackupScreen(state: OrbitAppState) {
                     OrbitSettingsTitle("备份")
                     OrbitSettingsCard {
                         OrbitSettingsDesc(
-                            "备份是端到端加密的全量数据包（.orfullsync），只有同一同步密码才能恢复。恢复会覆盖本机全部业务数据。",
+                            "备份是端到端加密的全量数据包（.orfullsync，CMP 自有 JSON 信封格式，与 Flutter 版不互通；跨端迁移请用设置主页 JSON/CSV 导出导入）。只有同一同步密码才能恢复，恢复会覆盖本机全部业务数据。",
                         )
                         Text(
                             if (prefs.lastBackupAt == 0L) {
@@ -279,21 +304,7 @@ fun BackupScreen(state: OrbitAppState) {
                         ) {
                             OrbitTonalButton(
                                 "导出本地备份",
-                                onClick = {
-                                    if (busy != null) return@OrbitTonalButton
-                                    val payload =
-                                        runCatching { full.exportPayload() }.getOrElse {
-                                            state.showToast("导出失败：${it.message ?: "未知错误"}")
-                                            return@OrbitTonalButton
-                                        }
-                                    runCatching { full.saveLocal(payload) }
-                                        .onSuccess {
-                                            refresh++
-                                            state.showToast("已导出本地备份")
-                                        }.onFailure {
-                                            state.showToast("本地写入失败：${it.message ?: "未知错误"}")
-                                        }
-                                },
+                                onClick = { exportLocal() },
                                 modifier = Modifier.weight(1f),
                                 enabled = unlocked && busy == null,
                             )
@@ -422,11 +433,15 @@ fun BackupScreen(state: OrbitAppState) {
                                     enabled = busy == null,
                                     onClick = {
                                         if (busy != null) return@OrbitSettingsRow
-                                        val text = full.readLocal(file.path)
-                                        if (text == null) {
-                                            state.showToast("备份文件读取失败")
-                                        } else {
-                                            previewAndRestore(text, file.name)
+                                        busy = "restore"
+                                        scope.launch {
+                                            val text = withContext(Dispatchers.Default) { full.readLocal(file.path) }
+                                            busy = null
+                                            if (text == null) {
+                                                state.showToast("备份文件读取失败")
+                                            } else {
+                                                previewAndRestore(text, file.name)
+                                            }
                                         }
                                     },
                                     trailing = {
@@ -492,6 +507,7 @@ private fun AutoBackupSettingsCard(
         )
 
     fun two(v: Int) = v.toString().padStart(2, '0')
+    var runningAuto by remember { mutableStateOf(false) }
     val autoFiles = remember(refresh, busy) { AutoBackupService.autoFiles() }
 
     Column {
@@ -692,33 +708,40 @@ private fun AutoBackupSettingsCard(
             }
             OrbitSettingsActions {
                 OrbitTonalButton(
-                    "立即备份",
+                    if (runningAuto) "备份中…" else "立即备份",
                     onClick = {
-                        if (busy != null) return@OrbitTonalButton
-                        runCatching { AutoBackupService.backupNow(state.repo) }
-                            .onSuccess { outcome ->
-                                onRefresh()
-                                outcome.message?.let { state.showToast(it) }
-                                val payload = outcome.cloudPayload
-                                if (payload != null) {
-                                    val config = state.repo.settings.syncConfig
-                                    if (config.serverUrl.isBlank()) {
-                                        state.showToast("云端备份跳过：尚未配置云同步")
-                                    } else {
-                                        scope.launch {
-                                            val result =
+                        if (busy != null || runningAuto) return@OrbitTonalButton
+                        runningAuto = true
+                        scope.launch {
+                            val result =
+                                withContext(Dispatchers.Default) {
+                                    runCatching { AutoBackupService.backupNow(state.repo) }
+                                }
+                            result
+                                .onSuccess { outcome ->
+                                    onRefresh()
+                                    outcome.message?.let { state.showToast(it) }
+                                    val payload = outcome.cloudPayload
+                                    if (payload != null) {
+                                        val config = state.repo.settings.syncConfig
+                                        if (config.serverUrl.isBlank()) {
+                                            state.showToast("云端备份跳过：尚未配置云同步")
+                                        } else {
+                                            val upload =
                                                 withContext(Dispatchers.Default) {
                                                     runCatching { full.uploadCloud(config, payload) }
                                                 }
-                                            result
+                                            upload
                                                 .onSuccess { state.showToast(it) }
                                                 .onFailure { state.showToast("云端备份失败：${it.message}") }
                                         }
                                     }
-                                }
-                            }.onFailure { state.showToast("备份失败：${it.message}") }
+                                }.onFailure { state.showToast("备份失败：${it.message}") }
+                            runningAuto = false
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = busy == null && !runningAuto,
                 )
             }
             if (autoFiles.isNotEmpty()) {
@@ -736,36 +759,51 @@ private fun AutoBackupSettingsCard(
                         title = file.name,
                         summary = "${formatBackupSize(file.sizeBytes)} · ${formatReminderAt(file.modifiedAt)}",
                         onClick = {
-                            val content = BackupStore.read(file.path)
-                            if (content == null) {
-                                state.showToast("备份文件读取失败")
-                            } else if (EncryptedPayload.isEncrypted(content)) {
-                                showTextInputSheet(
-                                    overlay,
-                                    "恢复自动备份",
-                                    "",
-                                    "备份时使用的主密码",
-                                    password = true,
-                                ) { password ->
-                                    runCatching { AutoBackupService.restore(state.repo, content, password) }
-                                        .onSuccess {
-                                            state.showToast("已恢复 $it 条记录")
-                                            onRefresh()
-                                        }.onFailure { state.showToast("恢复失败：${it.message}") }
-                                }
-                            } else {
-                                showConfirm(
-                                    overlay,
-                                    "恢复自动备份",
-                                    "当前本机数据将被该备份覆盖，且不可撤销。",
-                                    "恢复",
-                                    true,
-                                ) {
-                                    runCatching { AutoBackupService.restore(state.repo, content, null) }
-                                        .onSuccess {
-                                            state.showToast("已恢复 $it 条记录")
-                                            onRefresh()
-                                        }.onFailure { state.showToast("恢复失败：${it.message}") }
+                            if (runningAuto) return@OrbitSettingsRow
+                            scope.launch {
+                                val content = withContext(Dispatchers.Default) { BackupStore.read(file.path) }
+                                if (content == null) {
+                                    state.showToast("备份文件读取失败")
+                                } else if (EncryptedPayload.isEncrypted(content)) {
+                                    showTextInputSheet(
+                                        overlay,
+                                        "恢复自动备份",
+                                        "",
+                                        "备份时使用的主密码",
+                                        password = true,
+                                    ) { password ->
+                                        scope.launch {
+                                            val outcome =
+                                                withContext(Dispatchers.Default) {
+                                                    runCatching { AutoBackupService.restore(state.repo, content, password) }
+                                                }
+                                            outcome
+                                                .onSuccess {
+                                                    state.showToast("已恢复 $it 条记录")
+                                                    onRefresh()
+                                                }.onFailure { state.showToast("恢复失败：${it.message}") }
+                                        }
+                                    }
+                                } else {
+                                    showConfirm(
+                                        overlay,
+                                        "恢复自动备份",
+                                        "当前本机数据将被该备份覆盖，且不可撤销。",
+                                        "恢复",
+                                        true,
+                                    ) {
+                                        scope.launch {
+                                            val outcome =
+                                                withContext(Dispatchers.Default) {
+                                                    runCatching { AutoBackupService.restore(state.repo, content, null) }
+                                                }
+                                            outcome
+                                                .onSuccess {
+                                                    state.showToast("已恢复 $it 条记录")
+                                                    onRefresh()
+                                                }.onFailure { state.showToast("恢复失败：${it.message}") }
+                                        }
+                                    }
                                 }
                             }
                         },

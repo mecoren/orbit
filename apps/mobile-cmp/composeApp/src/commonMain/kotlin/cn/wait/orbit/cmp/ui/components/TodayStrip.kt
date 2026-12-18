@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,8 +47,12 @@ fun TodayStrip(
 ) {
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
-    val doneToday = tasks.count { it.done && it.doneAt == today }
-    val load = todayLoadMinutes(tasks, today)
+    // 摘要按 tasks 引用缓存：列表重组（勾选/展开完成卡等）不重复扫全表。
+    val summary = remember(tasks, today) {
+        tasks.count { it.done && it.doneAt == today } to todayLoadMinutes(tasks, today)
+    }
+    val doneToday = summary.first
+    val load = summary.second
     if (doneToday == 0 && load == 0 && budgetMinutes == null) return
 
     val level = capacityLevel(load, budgetMinutes)

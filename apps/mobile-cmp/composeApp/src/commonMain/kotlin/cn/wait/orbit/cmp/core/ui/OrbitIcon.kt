@@ -36,11 +36,9 @@ fun OrbitIcon(
     strokeWidth: Float = 2f,
     contentDescription: String? = null,
 ) {
-    val paths = remember(name) {
-        OrbitIconPaths[name].orEmpty().map { d ->
-            Path().apply { PathParser().parsePathString(d).toPath(this) }
-        }
-    }
+    // 路径解析全局缓存一次（图标名是封闭枚举，上界固定）；LazyColumn 回收
+    // 行后重新组合不再重复 PathParser.parsePathString。
+    val paths = remember(name) { iconPathCache.getOrPut(name) { parseIconPaths(name) } }
     val semantics = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
     } else {
@@ -66,8 +64,16 @@ fun OrbitIcon(
     }
 }
 
-// bounded-by-data: 图标名是封闭枚举（44 项），缓存上界即枚举大小。
+// bounded-by-data: 图标名是封闭枚举（50 项），缓存上界即枚举大小。
 private val iconVectorCache = mutableMapOf<OrbitIconName, ImageVector>()
+
+// bounded-by-data: 图标名是封闭枚举，路径缓存上界即枚举大小。
+private val iconPathCache = mutableMapOf<OrbitIconName, List<Path>>()
+
+private fun parseIconPaths(name: OrbitIconName): List<Path> =
+    OrbitIconPaths[name].orEmpty().map { d ->
+        Path().apply { PathParser().parsePathString(d).toPath(this) }
+    }
 
 /**
  * 图标路径 → ImageVector（供 Miuix NavigationBarItem 等只吃 ImageVector 的

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,8 +49,10 @@ import cn.wait.orbit.cmp.core.io.decodeImageBitmap
 import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.formatRelativeTime
 import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.formatMinutes
@@ -80,6 +86,8 @@ import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
+import cn.wait.orbit.cmp.ui.components.OrbitTextField
+import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showConstantIntervalSheet
@@ -93,6 +101,8 @@ import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showRepeatEditor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
@@ -338,36 +348,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                 }
             }
             item(key = "subtasks") {
-                OrbitCardBox {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("子任务", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Text(
-                            "${task.subtasks.count { it.done }}/${task.subtasks.size}",
-                            color = colors.secondaryText,
-                            fontSize = 12.sp,
-                        )
-                        OrbitIconButton(OrbitIconName.plus, "添加子任务", onClick = {
-                            showTextInputSheet(overlay, "添加子任务", "", "子任务标题") { value ->
-                                state.repo.addSubtask(taskId, value)
-                            }
-                        }, size = 16.dp)
-                    }
-                    task.subtasks.isEmpty().let { empty ->
-                        if (empty) Text("拆成更小的步骤，完成进度会自动计算。", color = colors.deactivatedText, fontSize = 12.sp)
-                    }
-                    flattenSubtasks(task.subtasks).forEach { row ->
-                        val subtask = row.subtask
-                        SubtaskRow(
-                            subtask = subtask,
-                            depth = row.depth,
-                            onToggle = { state.repo.toggleSubtask(taskId, subtask.id) },
-                            onDelete = { state.repo.deleteSubtask(taskId, subtask.id) },
-                            onMenu = {
-                                showSubtaskActions(state, overlay, taskId, subtask)
-                            },
-                        )
-                    }
-                }
+                DetailSubtasksCard(state, overlay, task)
             }
             item(key = "attachments") {
                 val fileIO = androidx.compose.runtime.remember { createPlatformFileIO() }
@@ -619,38 +600,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                 }
             }
             item(key = "comments") {
-                OrbitCardBox {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("评论", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        OrbitIconButton(OrbitIconName.plus, "添加评论", onClick = {
-                            showTextInputSheet(overlay, "添加评论", "", "写点什么…", multiline = true) { value ->
-                                state.repo.addComment(taskId, value)
-                            }
-                        }, size = 16.dp)
-                    }
-                    if (task.comments.isEmpty()) {
-                        Text("还没有评论", color = colors.deactivatedText, fontSize = 12.sp)
-                    }
-                    task.comments.forEach { comment ->
-                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(comment.content, color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                OrbitIconButton(OrbitIconName.x, "删除评论", onClick = {
-                                    showConfirm(
-                                        overlay,
-                                        "删除评论",
-                                        "删除这条评论？此操作无法撤销。",
-                                        "删除",
-                                        true,
-                                    ) {
-                                        state.repo.deleteComment(taskId, comment.id)
-                                    }
-                                }, size = 14.dp)
-                            }
-                            Text(formatReminderAt(comment.createdAt), color = colors.deactivatedText, fontSize = 10.sp)
-                        }
-                    }
-                }
+                DetailCommentsCard(state, overlay, task)
             }
             if (task.activities.isNotEmpty()) {
                 item(key = "activity") {
@@ -796,68 +746,259 @@ private fun AttachmentPreviewOverlay(attachment: Attachment, onDismiss: () -> Un
     }
 }
 
+/** 子任务区：进度条 + 行内加子级/提顶层/转独立/删除 + 底部行内草稿（对齐 Flutter 详情页）。 */
+@Composable
+private fun DetailSubtasksCard(state: OrbitAppState, overlay: OrbitOverlayState, task: Task) {
+    val colors = OrbitTheme.colors
+    val taskId = task.id
+    var draft by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    var parentId by remember { mutableStateOf<Long?>(null) }
+    val focus = remember { FocusRequester() }
+    val rows = remember(task.subtasks) { flattenSubtasks(task.subtasks) }
+    val done = task.subtasks.count { it.done }
+    val progress = if (task.subtasks.isEmpty()) 0f else done.toFloat() / task.subtasks.size
+
+    fun submit() {
+        val title = draft.trim()
+        if (title.isEmpty()) return
+        state.repo.addSubtask(taskId, title, parentId = parentId)
+        draft = ""
+        adding = false
+        parentId = null
+    }
+
+    fun startAdding(under: Long?) {
+        draft = ""
+        parentId = under
+        adding = true
+    }
+
+    fun cancelAdding() {
+        draft = ""
+        parentId = null
+        adding = false
+    }
+
+    fun confirmDelete(subtask: Subtask) {
+        val childCount = countDescendants(state.repo.task(taskId)?.subtasks.orEmpty(), subtask.id)
+        showConfirm(
+            overlay,
+            "删除子任务",
+            if (childCount > 0) "确定要删除「${subtask.title}」吗？其下 $childCount 个子任务将一并删除。"
+            else "确定要删除「${subtask.title}」吗？",
+            "删除",
+            true,
+        ) { state.repo.deleteSubtask(taskId, subtask.id) }
+    }
+
+    LaunchedEffect(adding, parentId) {
+        if (adding) runCatching { focus.requestFocus() }
+    }
+
+    OrbitCardBox {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("子任务", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("$done/${task.subtasks.size}", color = colors.secondaryText, fontSize = 12.sp)
+        }
+        if (task.subtasks.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                progress = progress.coerceIn(0f, 1f),
+                height = 4.dp,
+                colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                    foregroundColor = colors.accent,
+                    backgroundColor = colors.accent.copy(alpha = 0.15f),
+                ),
+            )
+            Spacer(Modifier.height(6.dp))
+        } else {
+            Text("拆成更小的步骤，完成进度会自动计算。", color = colors.deactivatedText, fontSize = 12.sp)
+        }
+        rows.forEach { row ->
+            val subtask = row.subtask
+            SubtaskRow(
+                subtask = subtask,
+                depth = row.depth,
+                onToggle = { state.repo.toggleSubtask(taskId, subtask.id) },
+                onAddChild = { startAdding(subtask.id) },
+                onLift = if (row.depth > 0) ({ state.repo.liftSubtask(taskId, subtask.id) }) else null,
+                onPromote = { state.undoable("已转为独立任务") { state.repo.promoteSubtask(taskId, subtask.id) } },
+                onDelete = { confirmDelete(subtask) },
+            )
+            if (adding && parentId == subtask.id) {
+                SubtaskDraftRow(
+                    modifier = Modifier.padding(start = ((row.depth + 1) * 16).dp, top = 4.dp),
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    focus = focus,
+                    onSubmit = ::submit,
+                    onCancel = ::cancelAdding,
+                )
+            }
+        }
+        if (adding && parentId == null) {
+            SubtaskDraftRow(
+                modifier = Modifier.padding(top = 4.dp),
+                draft = draft,
+                onDraftChange = { draft = it },
+                focus = focus,
+                onSubmit = ::submit,
+                onCancel = ::cancelAdding,
+            )
+        }
+        if (!adding) {
+            OrbitTextButton("添加子任务", onClick = { startAdding(null) })
+        }
+    }
+}
+
+@Composable
+private fun SubtaskDraftRow(
+    modifier: Modifier,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    focus: FocusRequester,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        OrbitTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            placeholder = "子任务标题",
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            focusRequester = focus,
+        )
+        OrbitIconButton(OrbitIconName.x, "取消添加", onClick = onCancel, tint = colors.secondaryText, size = 16.dp, compact = true)
+        OrbitIconButton(OrbitIconName.check, "确定", onClick = onSubmit, tint = colors.accent, size = 18.dp, compact = true)
+    }
+}
+
 @Composable
 private fun SubtaskRow(
     subtask: Subtask,
     depth: Int,
     onToggle: () -> Unit,
+    onAddChild: () -> Unit,
+    onLift: (() -> Unit)?,
+    onPromote: () -> Unit,
     onDelete: () -> Unit,
-    onMenu: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (depth * 18).dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = (depth * 16).dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OrbitCheckbox(checked = subtask.done, onClick = onToggle)
+        OrbitCheckbox(
+            checked = subtask.done,
+            onClick = onToggle,
+            size = OrbitDimens.subtaskCheckboxSize,
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             subtask.title,
             color = if (subtask.done) colors.deactivatedText else colors.bodyText,
-            fontSize = 13.sp,
+            fontSize = 15.sp,
             textDecoration = if (subtask.done) TextDecoration.LineThrough else null,
             modifier = Modifier.weight(1f).clickable(onClick = onToggle),
         )
-        OrbitIconButton(OrbitIconName.ellipsis, "子任务操作", onClick = onMenu, size = 14.dp)
+        OrbitIconButton(OrbitIconName.plus, "添加子级", onClick = onAddChild, tint = colors.secondaryText, size = 14.dp, compact = true)
+        if (onLift != null) {
+            OrbitIconButton(OrbitIconName.arrowUpDown, "提到顶层", onClick = onLift, tint = colors.secondaryText, size = 14.dp, compact = true)
+        }
+        OrbitIconButton(OrbitIconName.moveRight, "转为独立任务", onClick = onPromote, tint = colors.secondaryText, size = 14.dp, compact = true)
+        OrbitIconButton(OrbitIconName.x, "删除子任务", onClick = onDelete, tint = colors.secondaryText, size = 14.dp, compact = true)
     }
 }
 
-/** 子任务行菜单：加子级 / 提到顶层 / 转为独立任务 / 删除（带子树提示）。 */
-private fun showSubtaskActions(
-    state: OrbitAppState,
-    overlay: OrbitOverlayState,
-    taskId: Long,
-    subtask: Subtask,
-) {
-    overlay.show {
-        OrbitSheet(title = subtask.title, onDismiss = overlay::dismiss) {
-            OrbitActionRow(OrbitIconName.plus, "添加子级", onClick = {
-                showTextInputSheet(overlay, "添加子任务", "", "子任务标题") { value ->
-                    state.repo.addSubtask(taskId, value, parentId = subtask.id)
-                }
-            }, trailing = null)
-            if (subtask.parentId != null) {
-                OrbitActionRow(OrbitIconName.arrowUpDown, "提到顶层", onClick = {
-                    state.repo.liftSubtask(taskId, subtask.id)
-                    overlay.dismiss()
-                }, trailing = null)
+/** 评论区：灰底圆角块 + 相对时间 + 删除确认 + 底部内联输入条（预览限高 3 条）。 */
+@Composable
+private fun DetailCommentsCard(state: OrbitAppState, overlay: OrbitOverlayState, task: Task) {
+    val colors = OrbitTheme.colors
+    val taskId = task.id
+    var draft by remember { mutableStateOf("") }
+
+    fun submit() {
+        val content = draft.trim()
+        if (content.isEmpty()) return
+        state.repo.addComment(taskId, content)
+        draft = ""
+    }
+
+    OrbitCardBox {
+        Text("评论", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        if (task.comments.isEmpty()) {
+            Text("暂无评论", color = colors.secondaryText.copy(alpha = 0.5f), fontSize = 13.sp)
+        } else {
+            if (task.comments.size > 3) {
+                Text("共 ${task.comments.size} 条评论 · 上下滑动查看", color = colors.secondaryText, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
             }
-            OrbitActionRow(OrbitIconName.moveRight, "转为独立任务", onClick = {
-                state.undoable("已转为独立任务") { state.repo.promoteSubtask(taskId, subtask.id) }
-                overlay.dismiss()
-            }, trailing = null)
-            OrbitActionRow(OrbitIconName.trash2, "删除子任务", danger = true, onClick = {
-                val childCount = countDescendants(state.repo.task(taskId)?.subtasks.orEmpty(), subtask.id)
-                overlay.dismiss()
-                showConfirm(
-                    overlay,
-                    "删除子任务",
-                    if (childCount > 0) "其下 $childCount 个子任务将一并删除。" else "该子任务将被删除。",
-                    "删除",
-                    true,
-                ) { state.repo.deleteSubtask(taskId, subtask.id) }
-            }, trailing = null)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 252.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                task.comments.forEach { comment ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(OrbitShapes.small)
+                            .background(colors.surfaceSecondary)
+                            .padding(10.dp),
+                    ) {
+                        Text(comment.content, color = colors.bodyText, fontSize = 15.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                formatRelativeTime(comment.createdAt),
+                                color = colors.secondaryText,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OrbitIconButton(OrbitIconName.trash2, "删除评论", onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "删除评论",
+                                    "确定要删除这条评论吗？此操作无法撤销。",
+                                    "删除",
+                                    true,
+                                ) { state.repo.deleteComment(taskId, comment.id) }
+                            }, tint = colors.secondaryText, size = 14.dp, compact = true)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OrbitDivider()
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OrbitTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = "输入评论...",
+                modifier = Modifier.weight(1f),
+                singleLine = false,
+                maxLines = 4,
+            )
+            Spacer(Modifier.width(8.dp))
+            OrbitIconButton(
+                OrbitIconName.send,
+                "发送",
+                onClick = ::submit,
+                tint = colors.accent,
+                size = OrbitDimens.iconSizeMd,
+            )
         }
     }
 }
@@ -893,12 +1034,13 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
         if (name.isBlank()) return
         if (existing == null) {
             val id = state.repo.createProject(name, colorHex, parentId)
-            if (reviewDays != null) state.repo.updateProject(id) { it.copy(reviewIntervalDays = reviewDays) }
+            state.repo.setProjectReviewInterval(id, reviewDays)
             viewMode?.let { state.repo.setProjectViewMode(id, it) }
         } else {
             state.repo.updateProject(existing.id) {
-                it.copy(title = name.trim(), hexColor = colorHex, parentId = parentId, reviewIntervalDays = reviewDays)
+                it.copy(title = name.trim(), hexColor = colorHex, parentId = parentId)
             }
+            state.repo.setProjectReviewInterval(existing.id, reviewDays)
             if (viewMode == null) {
                 state.repo.clearProjectViewMode(existing.id)
             } else {
@@ -1098,6 +1240,7 @@ fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
                     interval,
                     project.reviewLastAt,
                     todayDay,
+                    project.reviewSnoozeUntil,
                 )
                 val overdue = overdueDays > 0
                 val meta = cn.wait.orbit.cmp.data.ReviewFormat.rowMeta(

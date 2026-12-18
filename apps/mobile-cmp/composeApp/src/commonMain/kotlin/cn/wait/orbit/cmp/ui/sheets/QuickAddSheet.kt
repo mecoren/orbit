@@ -278,13 +278,11 @@ fun QuickAddSheet(
             }
             QuickActionId.IMAGE -> showImageActions()
             QuickActionId.TEMPLATE -> showTemplatePicker(state, overlay) { template ->
-                if (template.title.isNotBlank()) draft.title = template.title
-                template.priority?.let { draft.priority = it }
-                draft.projectId = template.projectId
-                draft.labelIds = template.labelIds
-                draft.dueDate = template.dueOffsetDays?.let { today.epochDay() + it } ?: draft.dueDate
-                if (template.notes != null) draft.description = template.notes.orEmpty()
-                draft.subtasks = template.subtaskTitles.joinToString("\n")
+                // 对齐 Flutter：选模板后进入完整表单（备注/子任务/标签/截止预填可见可改），
+                // 而不是把备注与子任务悄悄塞进快加面板的隐藏草稿。
+                val form = templateDraft(state, template)
+                overlay.dismiss()
+                showFullTaskForm(state, overlay, form)
             }
             QuickActionId.FULLSCREEN -> {
                 overlay.dismiss()
@@ -1008,12 +1006,11 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
     }
 }
 
-/** 套用模板 = 预填快速添加表单（对齐 Flutter：用户可再编辑后才落库）。 */
-fun showQuickAddFromTemplate(
+/** 模板 → 完整表单草稿：备注/子任务/标签/项目/优先级/截止偏移全部可见可改。 */
+private fun templateDraft(
     state: OrbitAppState,
-    overlay: OrbitOverlayState,
     template: cn.wait.orbit.cmp.data.model.TaskTemplate,
-) {
+): QuickAddDraft {
     val draft = QuickAddDraft(state.quickAddDefaults())
     if (template.title.isNotBlank()) draft.title = template.title
     draft.description = template.notes.orEmpty()
@@ -1024,7 +1021,16 @@ fun showQuickAddFromTemplate(
     template.dueOffsetDays?.let {
         draft.dueDate = cn.wait.orbit.cmp.core.time.todayLocal().epochDay() + it
     }
-    openQuickAdd(state, overlay, draft)
+    return draft
+}
+
+/** 套用模板 = 打开完整表单预填（对齐 Flutter：用户可再编辑后才落库）。 */
+fun showQuickAddFromTemplate(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    template: cn.wait.orbit.cmp.data.model.TaskTemplate,
+) {
+    showFullTaskForm(state, overlay, templateDraft(state, template))
 }
 
 /** 模板快捷条目：选模板后预填快速添加表单。 */

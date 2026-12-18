@@ -3,6 +3,8 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,7 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +105,8 @@ import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.time.Instant
 
 /** 设置总页（对齐 Flutter `settings_screen.dart` 版式与分组顺序）。 */
@@ -1238,83 +1247,253 @@ private fun showTemplateEditor(
     }
 }
 
-/** 功能模块：启用列表排序/停用，停用列表启用。 */
+/** 功能模块：底栏预览 + 已启用拖拽排序/横滑停用 + 未启用横滑启用（对齐 Flutter 交互语言）。 */
 @Composable
 fun NavModulesScreen(state: OrbitAppState) {
-    val colors = OrbitTheme.colors
     val enabled = state.repo.settings.enabledModules
     val disabled = NavModule.entries.filter { it !in enabled }
+    var dragId by remember { mutableStateOf<NavModule?>(null) }
+    var dragTarget by remember { mutableIntStateOf(-1) }
+    var dragDy by remember { mutableStateOf(0f) }
+    val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
+
+    fun setEnabled(next: List<NavModule>) {
+        if (next.isEmpty()) {
+            state.showToast("至少保留一个模块")
+        } else {
+            state.updateEnabledModules(next)
+        }
+    }
+
+    fun finishDrag(from: Int) {
+        val target = dragTarget
+        if (dragId != null && target in enabled.indices && target != from) {
+            setEnabled(enabled.toMutableList().apply { add(target, removeAt(from)) })
+        }
+        dragId = null
+        dragTarget = -1
+        dragDy = 0f
+    }
+
     OrbitGlassHeaderPage(
         header = {
-        OrbitPageHeader(
-            title = "功能模块",
-            subtitle = "底栏显示前 ${minOf(4, enabled.size)} 个 · 其余进「更多」",
-            onBack = { state.back() },
-        )
+            OrbitPageHeader(
+                title = "功能模块",
+                subtitle = "底栏显示前 ${minOf(4, enabled.size)} 个 · 其余进「更多」",
+                onBack = { state.back() },
+            )
         },
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "enabled-label") { OrbitSectionLabel("已启用 ${enabled.size}") }
-            items(enabled.size, key = { "e-$it" }) { index ->
-                val module = enabled[index]
-                OrbitCardBox(padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${index + 1}",
-                            color = colors.deactivatedText,
-                            fontSize = 12.sp,
-                            modifier = Modifier.width(20.dp).padding(start = 4.dp),
-                        )
-                        OrbitIcon(module.icon, colors.iconText, size = 20.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(module.label, color = colors.bodyText, fontSize = 15.sp)
-                            Text(module.description, color = colors.secondaryText, fontSize = 11.sp)
-                        }
-                        if (index > 0) {
-                            OrbitIconButton(OrbitIconName.chevronLeft, "上移", onClick = {
-                                val next = enabled.toMutableList().apply { add(index - 1, removeAt(index)) }
-                                state.updateEnabledModules(next)
-                            }, size = 16.dp)
-                        }
-                        if (index < enabled.lastIndex) {
-                            OrbitIconButton(OrbitIconName.chevronRight, "下移", onClick = {
-                                val next = enabled.toMutableList().apply { add(index + 1, removeAt(index)) }
-                                state.updateEnabledModules(next)
-                            }, size = 16.dp)
-                        }
-                        OrbitIconButton(OrbitIconName.x, "停用", onClick = {
-                            if (enabled.size <= 1) {
-                                state.showToast("至少保留一个模块")
+            // 底栏落位预览：前 4 个启用模块 + 固定「更多」槽位，启停/重排实时跟随。
+            OrbitCardBox {
+                Text("底栏预览", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    repeat(4) { index ->
+                        val module = enabled.getOrNull(index)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (module != null) {
+                                OrbitIcon(module.icon, OrbitTheme.colors.accent, size = 22.dp)
                             } else {
-                                state.updateEnabledModules(enabled - module)
+                                Spacer(Modifier.size(22.dp))
                             }
-                        }, size = 16.dp)
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                module?.label ?: "—",
+                                color = if (module != null) OrbitTheme.colors.titleText else OrbitTheme.colors.deactivatedText,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        OrbitIcon(OrbitIconName.ellipsis, OrbitTheme.colors.secondaryText, size = 22.dp)
+                        Spacer(Modifier.height(3.dp))
+                        Text("更多", color = OrbitTheme.colors.secondaryText, fontSize = 10.sp)
                     }
                 }
             }
-            item(key = "disabled-label") { OrbitSectionLabel("未启用 ${disabled.size}") }
-            items(disabled.size, key = { "d-$it" }) { index ->
-                val module = disabled[index]
-                OrbitCardBox(padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(module.icon, colors.deactivatedText, size = 20.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(module.label, color = colors.secondaryText, fontSize = 15.sp)
-                            Text(module.description, color = colors.deactivatedText, fontSize = 11.sp)
-                        }
-                        OrbitIconButton(OrbitIconName.plus, "启用", onClick = {
-                            state.updateEnabledModules(enabled + module)
-                        }, size = 18.dp)
+            OrbitSectionLabel("已启用 ${enabled.size}")
+            OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                enabled.forEachIndexed { index, module ->
+                    val dragging = dragId == module
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (dragging) 1f else 0f)
+                            .graphicsLayer { translationY = if (dragging) dragDy else 0f },
+                    ) {
+                        NavModuleRow(
+                            module = module,
+                            enabledSection = true,
+                            dimmed = false,
+                            swipeEnabled = enabled.size > 1,
+                            onMove = { setEnabled(enabled - module) },
+                            onDragStart = {
+                                dragId = module
+                                dragTarget = index
+                                dragDy = 0f
+                            },
+                            onDrag = { total ->
+                                dragDy = total
+                                dragTarget = (index + (total / rowHeightPx).roundToInt()).coerceIn(0, enabled.lastIndex)
+                            },
+                            onDragEnd = { finishDrag(index) },
+                        )
+                    }
+                    if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
+                }
+            }
+            if (disabled.isNotEmpty()) {
+                OrbitSectionLabel("未启用 ${disabled.size}")
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    disabled.forEachIndexed { index, module ->
+                        NavModuleRow(
+                            module = module,
+                            enabledSection = false,
+                            dimmed = true,
+                            swipeEnabled = true,
+                            onMove = { setEnabled(enabled + module) },
+                            onDragStart = {},
+                            onDrag = {},
+                            onDragEnd = {},
+                        )
+                        if (index != disabled.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                     }
                 }
+            }
+            Text(
+                "左右滑动行可在已启用与未启用之间移动，也可点行首圆钮；拖动已启用行右侧把手排序。",
+                color = OrbitTheme.colors.secondaryText,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavModuleRow(
+    module: NavModule,
+    enabledSection: Boolean,
+    dimmed: Boolean,
+    swipeEnabled: Boolean,
+    onMove: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    var swipeDx by remember(module, enabledSection) { mutableStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { translationX = swipeDx }
+            .background(colors.surface)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitIconButton(
+            icon = if (enabledSection) OrbitIconName.x else OrbitIconName.plus,
+            contentDescription = if (enabledSection) "停用${module.label}" else "启用${module.label}",
+            onClick = onMove,
+            tint = if (enabledSection) colors.destructive else colors.success,
+            size = 16.dp,
+            compact = true,
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (swipeEnabled) {
+                        Modifier.pointerInput(module, enabledSection) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { swipeDx = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+                                    swipeDx += amount
+                                },
+                                onDragEnd = {
+                                    if (abs(swipeDx) >= threshold) onMove()
+                                    swipeDx = 0f
+                                },
+                                onDragCancel = { swipeDx = 0f },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OrbitIcon(module.icon, if (dimmed) colors.deactivatedText else colors.iconText, size = 20.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(module.label, color = if (dimmed) colors.secondaryText else colors.bodyText, fontSize = 15.sp)
+                Text(
+                    module.description,
+                    color = if (dimmed) colors.deactivatedText else colors.secondaryText,
+                    fontSize = 11.sp,
+                )
             }
         }
+        if (enabledSection) {
+            ReorderHandle(
+                description = "拖动排序：${module.label}",
+                onDragStart = onDragStart,
+                onDrag = onDrag,
+                onDragEnd = onDragEnd,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReorderHandle(
+    description: String,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .pointerInput(description) {
+                var total = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        total = 0f
+                        onDragStart()
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        total += amount.y
+                        onDrag(total)
+                    },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        OrbitIcon(
+            OrbitIconName.gripVertical,
+            OrbitTheme.colors.secondaryText,
+            size = 20.dp,
+            contentDescription = description,
+        )
     }
 }
 
@@ -1350,6 +1529,7 @@ fun AboutScreen(state: OrbitAppState) {
                     cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.downloadApk(
                         info.apkUrl,
                         info.version,
+                        info.sha256,
                     ) { received, total ->
                         downloadProgress = if (total > 0) {
                             (received.toFloat() / total).coerceIn(0f, 1f)
@@ -2157,98 +2337,169 @@ private fun showMasterPasswordSheet(
 
 
 /**
- * 编辑操作（快速添加快捷档配置）：预览行 + 工具栏/更多两张卡。
+ * 编辑操作（快速添加快捷档配置）：实时预览行 + 工具栏/更多两张卡。
  *
- * 对齐 Flutter `/settings/quick-actions` 的信息结构；交互用上移/下移与
- * 跨段按钮完成同样的排序/换段（拖拽手势见 docs/PARITY 登记项）。
+ * 对齐 Flutter `/settings/quick-actions`：右侧把手拖拽排序（拖拽中预览实时
+ * 跟随）、左右滑动跨段移动、行首圆钮等价快捷路径；空「更多」卡隐藏。
  */
 @Composable
 fun QuickActionsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val (enabled, hidden) = state.repo.quickActions()
+    var dragId by remember { mutableStateOf<cn.wait.orbit.cmp.data.QuickActionId?>(null) }
+    var dragFromEnabled by remember { mutableStateOf(true) }
+    var dragTarget by remember { mutableIntStateOf(-1) }
+    var dragDy by remember { mutableStateOf(0f) }
+    val rowHeightPx = with(LocalDensity.current) { 56.dp.toPx() }
 
     fun persist(on: List<cn.wait.orbit.cmp.data.QuickActionId>, off: List<cn.wait.orbit.cmp.data.QuickActionId>) {
         state.repo.setQuickActions(on, off)
     }
 
+    fun finishDrag(from: Int, fromEnabled: Boolean) {
+        val id = dragId
+        val target = dragTarget
+        if (id != null && target >= 0 && target != from) {
+            if (fromEnabled && target in enabled.indices) {
+                persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, from, target), hidden)
+            } else if (!fromEnabled && target in hidden.indices) {
+                persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, from, target))
+            }
+        }
+        dragId = null
+        dragTarget = -1
+        dragDy = 0f
+    }
+
+    // 拖拽中的实时顺序：工具栏段用于预览行，松手后由 persist 落库。
+    val previewList = remember(enabled, dragId, dragFromEnabled, dragTarget) {
+        if (dragId == null || !dragFromEnabled || dragTarget !in enabled.indices) {
+            enabled
+        } else {
+            val from = enabled.indexOf(dragId)
+            if (from >= 0 && from != dragTarget) {
+                enabled.toMutableList().apply { add(dragTarget, removeAt(from)) }
+            } else {
+                enabled
+            }
+        }
+    }
+
     OrbitGlassHeaderPage(
         header = {
-        OrbitPageHeader(
-            title = "编辑操作",
-            subtitle = "快速添加工具栏 · 点开即见 ${enabled.size} 档",
-            onBack = { state.back() },
-        )
+            OrbitPageHeader(
+                title = "编辑操作",
+                subtitle = "快速添加工具栏 · 点开即见 ${enabled.size} 档",
+                onBack = { state.back() },
+            )
         },
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "preview") {
-                OrbitCardBox {
-                    Text("预览", color = colors.secondaryText, fontSize = 12.sp)
-                    Spacer(Modifier.height(10.dp))
+            OrbitCardBox {
+                Text("预览", color = colors.secondaryText, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                if (previewList.isEmpty()) {
+                    Text("全部收进了「更多」，工具栏只剩「...」入口。", color = colors.deactivatedText, fontSize = 12.sp)
+                } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        enabled.forEach { id ->
+                        previewList.forEach { id ->
+                            val lifting = dragId == id
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                OrbitIcon(id.icon, colors.accent, size = 22.dp)
+                                OrbitIcon(id.icon, if (lifting) colors.accent else colors.iconText, size = 22.dp)
                                 Spacer(Modifier.height(4.dp))
-                                Text(id.label, color = colors.secondaryText, fontSize = 10.sp)
+                                Text(
+                                    id.label,
+                                    color = if (lifting) colors.accent else colors.secondaryText,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (lifting) FontWeight.SemiBold else FontWeight.Normal,
+                                )
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "「更多」里的档位收进面板右侧 ⋯ 菜单，不占工具栏宽度。",
+                    color = colors.deactivatedText,
+                    fontSize = 11.sp,
+                )
+            }
+            OrbitSectionLabel("编辑操作")
+            OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                if (enabled.isEmpty()) {
                     Text(
-                        "「更多」里的档位收进面板右侧 ⋯ 菜单，不占工具栏宽度。",
+                        "全部收进了「更多」，工具栏只剩「...」入口。",
                         color = colors.deactivatedText,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp),
                     )
                 }
-            }
-            item(key = "enabled-label") { OrbitSectionLabel("工具栏") }
-            item(key = "enabled") {
-                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
-                    enabled.forEachIndexed { index, id ->
-                        QuickActionPrefRow(
-                            id = id,
-                            canUp = index > 0,
-                            canDown = index < enabled.lastIndex,
-                            moveLabel = "收进更多",
-                            onUp = { persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, index, index - 1), hidden) },
-                            onDown = { persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, index, index + 1), hidden) },
-                            onMove = {
-                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, false, enabled, hidden)
-                                persist(on, off)
-                            },
-                        )
-                        if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 48.dp))
-                    }
-                    if (enabled.isEmpty()) {
-                        Text("暂无直显档位，全部收在「更多」", color = colors.deactivatedText, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
-                    }
+                enabled.forEachIndexed { index, id ->
+                    QuickActionPrefRow(
+                        id = id,
+                        inEnabled = true,
+                        dragging = dragId == id,
+                        dragOffset = if (dragId == id) dragDy else 0f,
+                        onMove = {
+                            val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, false, enabled, hidden)
+                            persist(on, off)
+                        },
+                        onDragStart = {
+                            dragId = id
+                            dragFromEnabled = true
+                            dragTarget = index
+                            dragDy = 0f
+                        },
+                        onDrag = { total ->
+                            dragDy = total
+                            dragTarget = (index + (total / rowHeightPx).roundToInt()).coerceIn(0, enabled.lastIndex)
+                        },
+                        onDragEnd = { finishDrag(index, true) },
+                    )
+                    if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                 }
             }
-            item(key = "hidden-label") { OrbitSectionLabel("更多") }
-            item(key = "hidden") {
+            if (hidden.isNotEmpty()) {
+                OrbitSectionLabel("更多")
                 OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
                     hidden.forEachIndexed { index, id ->
                         QuickActionPrefRow(
                             id = id,
-                            canUp = index > 0,
-                            canDown = index < hidden.lastIndex,
-                            moveLabel = "放回工具栏",
-                            onUp = { persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, index, index - 1)) },
-                            onDown = { persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, index, index + 1)) },
+                            inEnabled = false,
+                            dragging = dragId == id,
+                            dragOffset = if (dragId == id) dragDy else 0f,
                             onMove = {
                                 val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, true, enabled, hidden)
                                 persist(on, off)
                             },
+                            onDragStart = {
+                                dragId = id
+                                dragFromEnabled = false
+                                dragTarget = index
+                                dragDy = 0f
+                            },
+                            onDrag = { total ->
+                                dragDy = total
+                                dragTarget = (index + (total / rowHeightPx).roundToInt()).coerceIn(0, hidden.lastIndex)
+                            },
+                            onDragEnd = { finishDrag(index, false) },
                         )
-                        if (index != hidden.lastIndex) OrbitDivider(Modifier.padding(start = 48.dp))
+                        if (index != hidden.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                     }
                 }
             }
+            Text(
+                "左右滑动行可在「编辑操作」与「更多」之间移动，也可点行首按钮；拖动右侧把手排序。",
+                color = colors.secondaryText,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
 }
@@ -2256,31 +2507,75 @@ fun QuickActionsScreen(state: OrbitAppState) {
 @Composable
 private fun QuickActionPrefRow(
     id: cn.wait.orbit.cmp.data.QuickActionId,
-    canUp: Boolean,
-    canDown: Boolean,
-    moveLabel: String,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
+    inEnabled: Boolean,
+    dragging: Boolean,
+    dragOffset: Float,
     onMove: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    var swipeDx by remember(id, inEnabled) { mutableStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer {
+                translationX = swipeDx
+                translationY = dragOffset
+            }
+            .background(colors.surface)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OrbitIcon(id.icon, colors.iconText, size = 20.dp)
-        Spacer(Modifier.width(12.dp))
-        Text(id.label, color = colors.bodyText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        if (canUp) OrbitChip("上移", false, onClick = onUp)
-        if (canDown) {
-            Spacer(Modifier.width(6.dp))
-            OrbitChip("下移", false, onClick = onDown)
+        OrbitIconButton(
+            icon = if (inEnabled) OrbitIconName.x else OrbitIconName.plus,
+            contentDescription = if (inEnabled) "收进更多：${id.label}" else "放回工具栏：${id.label}",
+            onClick = onMove,
+            tint = if (inEnabled) colors.destructive else colors.success,
+            size = 16.dp,
+            compact = true,
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .pointerInput(id, inEnabled) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipeDx = 0f },
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            swipeDx += amount
+                        },
+                        onDragEnd = {
+                            if (abs(swipeDx) >= threshold) onMove()
+                            swipeDx = 0f
+                        },
+                        onDragCancel = { swipeDx = 0f },
+                    )
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OrbitIcon(id.icon, if (dragging) colors.accent else colors.iconText, size = 20.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                id.label,
+                color = colors.bodyText,
+                fontSize = 15.sp,
+                fontWeight = if (dragging) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = Modifier.weight(1f),
+            )
         }
-        Spacer(Modifier.width(6.dp))
-        OrbitChip(moveLabel, false, onClick = onMove)
+        ReorderHandle(
+            description = "拖动排序：${id.label}",
+            onDragStart = onDragStart,
+            onDrag = onDrag,
+            onDragEnd = onDragEnd,
+        )
     }
 }
-
 
 /** 两位数时间格式（摘要文案）。 */
 private fun two(value: Int): String = value.toString().padStart(2, '0')

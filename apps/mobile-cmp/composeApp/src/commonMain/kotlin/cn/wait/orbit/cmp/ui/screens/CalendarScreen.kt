@@ -2,18 +2,21 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,11 +46,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.lunar.LunarCalendar
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.formatMinutes
 import cn.wait.orbit.cmp.core.time.monthTitle
+import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.nextMonday
 import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -78,6 +83,7 @@ import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
@@ -110,9 +116,7 @@ fun CalendarScreen(state: OrbitAppState) {
     val dayCompact = state.repo.settings.calendarDayCompact
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
     var timelineSpan by remember { mutableStateOf(1) }
-    var draggingBlockId by remember { mutableStateOf<Long?>(null) }
-    var dragDy by remember { mutableStateOf(0f) }
-    val hourHeightPx = with(LocalDensity.current) { 28.dp.toPx() }
+    var monthCollapsed by remember { mutableStateOf(false) }
 
     val monthStart = LocalDate(year, month, 1).epochDay()
     val monthEnd = monthStart + cn.wait.orbit.cmp.core.time.daysInMonth(year, month) - 1
@@ -240,90 +244,6 @@ fun CalendarScreen(state: OrbitAppState) {
         }
     }
 
-    /**
-     * 时间轴块：项目色圆点 + 时段 + 标题；长按上下拖 15 分钟吸附。
-     *
-     * startTime 优先的块改开始时刻，截止倒推块改截止时刻（与详情写入口径一致）。
-     */
-    @Composable
-    fun TimelineBlockItem(block: TimelineBlock) {
-        val projectColor = state.repo.project(block.task.projectId)?.let { hexColor(it.hexColor) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 2.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .pointerInput(block.task.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            draggingBlockId = block.task.id
-                            dragDy = 0f
-                        },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            dragDy += amount.y
-                        },
-                        onDragEnd = {
-                            val steps = (dragDy / hourHeightPx * 4).roundToInt()
-                            val current = block.task.startTime ?: block.task.dueTime
-                            if (steps != 0 && current != null) {
-                                // 块整体移动：结束时刻不得超过当日 24:00（对齐 time_block 移动口径）。
-                                val duration = block.task.durationMinutes?.takeIf { it > 0 }
-                                    ?: cn.wait.orbit.cmp.data.DEFAULT_BLOCK_MINUTES
-                                val maxStart = (1440 - duration).coerceAtLeast(0)
-                                val next = (current + steps * 15).coerceIn(0, maxStart)
-                                if (next != current) {
-                                    state.undoable("已调整时段") {
-                                        if (block.task.startTime != null) {
-                                            state.repo.updateTask(block.task.id) { it.copy(startTime = next) }
-                                        } else {
-                                            state.repo.setDue(block.task.id, block.task.dueDate, next)
-                                        }
-                                    }
-                                }
-                            }
-                            draggingBlockId = null
-                            dragDy = 0f
-                        },
-                        onDragCancel = {
-                            draggingBlockId = null
-                            dragDy = 0f
-                        },
-                    )
-                }
-                .background(
-                    when {
-                        draggingBlockId == block.task.id -> colors.accent.copy(alpha = 0.26f)
-                        block.task.done -> colors.surfaceSecondary
-                        projectColor != null -> projectColor.copy(alpha = 0.16f)
-                        else -> colors.accent.copy(alpha = 0.10f)
-                    },
-                )
-                .clickable { state.openTask(block.task.id) }
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (projectColor != null) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(projectColor))
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(
-                "${formatMinutes(block.startMinute)}-${formatMinutes(block.endMinute)}",
-                color = colors.secondaryText,
-                fontSize = 10.sp,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                block.task.title,
-                color = if (block.task.done) colors.deactivatedText else colors.bodyText,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-
     val weekStartDate = dateFromEpochDay(weekStart)
     val weekEndDate = dateFromEpochDay(weekEnd)
 
@@ -446,40 +366,63 @@ fun CalendarScreen(state: OrbitAppState) {
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 520.dp)
-                                    .pointerInput(year, month) {
+                                    .pointerInput(year, month, monthCollapsed) {
                                         var dx = 0f
-                                        detectHorizontalDragGestures(
-                                            onDragStart = { dx = 0f },
-                                            onHorizontalDrag = { change, amount ->
+                                        var dy = 0f
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                dx = 0f
+                                                dy = 0f
+                                            },
+                                            onDrag = { change, amount ->
                                                 change.consume()
-                                                dx += amount
+                                                dx += amount.x
+                                                dy += amount.y
                                             },
                                             onDragEnd = {
-                                                if (kotlin.math.abs(dx) >= swipeThreshold) {
+                                                // 与 Flutter 月历同款：上滑收成单行周条、下滑展开整月；
+                                                // 横向位移仍翻月（纵向优先于横向仅当纵向位移更大）。
+                                                if (kotlin.math.abs(dy) > kotlin.math.abs(dx) &&
+                                                    kotlin.math.abs(dy) >= swipeThreshold
+                                                ) {
+                                                    monthCollapsed = dy < 0
+                                                } else if (kotlin.math.abs(dx) >= swipeThreshold) {
                                                     shiftMonth(if (dx < 0) 1 else -1)
                                                 }
-                                                dx = 0f
                                             },
-                                            onDragCancel = { dx = 0f },
+                                            onDragCancel = {
+                                                dx = 0f
+                                                dy = 0f
+                                            },
                                         )
                                     },
                             ) {
-                                OrbitMonthGrid(
-                                    year = year,
-                                    month = month,
-                                    selectedDay = selectedDate.let {
-                                        if (it.year == year && it.month.number == month) it.day else null
-                                    },
-                                    taskDotDays = dotDays,
-                                    dayDotTasks = dotTasksByDay,
-                                    holidayMarkers = holidayMarkers,
-                                    onSelectDay = { day -> selectDay(LocalDate(year, month, day).epochDay()) },
-                                    onDotClick = { _, taskId -> rescheduleTask(taskId) },
-                                    onLongPressDay = { day ->
-                                        selectDay(LocalDate(year, month, day).epochDay())
-                                        showQuickAdd(state, overlay)
-                                    },
-                                )
+                                if (monthCollapsed) {
+                                    WeekStrip(
+                                        selected = selected,
+                                        weekStart = weekStart,
+                                        taskDotDays = weekDotDays,
+                                        holidayOf = { day -> state.repo.holiday(dateFromEpochDay(day).toString()) },
+                                        onSelectDay = { day -> selectDay(day) },
+                                    )
+                                } else {
+                                    OrbitMonthGrid(
+                                        year = year,
+                                        month = month,
+                                        selectedDay = selectedDate.let {
+                                            if (it.year == year && it.month.number == month) it.day else null
+                                        },
+                                        taskDotDays = dotDays,
+                                        dayDotTasks = dotTasksByDay,
+                                        holidayMarkers = holidayMarkers,
+                                        onSelectDay = { day -> selectDay(LocalDate(year, month, day).epochDay()) },
+                                        onDotClick = { _, taskId -> rescheduleTask(taskId) },
+                                        onLongPressDay = { day ->
+                                            selectDay(LocalDate(year, month, day).epochDay())
+                                            showQuickAdd(state, overlay)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -616,51 +559,7 @@ fun CalendarScreen(state: OrbitAppState) {
                         item(key = "timeline-$day") {
                             Column {
                                 DayHeader(state, dateFromEpochDay(day), blocks.size)
-                                OrbitCardBox(padding = PaddingValues(vertical = 6.dp)) {
-                                    for (hour in 0..23) {
-                                        val hourBlocks = blocks.filter { it.startMinute / 60 == hour }
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 28.dp)
-                                                .padding(horizontal = 10.dp),
-                                            verticalAlignment = Alignment.Top,
-                                        ) {
-                                            Text(
-                                                hour.toString().padStart(2, '0') + ":00",
-                                                color = colors.deactivatedText,
-                                                fontSize = 10.sp,
-                                                modifier = Modifier.width(42.dp).padding(top = 4.dp),
-                                            )
-                                            Column(Modifier.weight(1f).padding(vertical = 1.dp)) {
-                                                if (hourBlocks.isEmpty()) {
-                                                    Box(
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(top = 13.dp)
-                                                            .height(1.dp)
-                                                            .background(colors.divider),
-                                                    )
-                                                } else {
-                                                    // 同日重叠按车道并排：每车道一个等宽槽，空槽留白。
-                                                    val laneSlots = (hourBlocks.maxOf { it.lane } + 1).coerceAtLeast(1)
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                    ) {
-                                                        for (lane in 0 until laneSlots) {
-                                                            Box(Modifier.weight(1f)) {
-                                                                hourBlocks.firstOrNull { it.lane == lane }?.let { block ->
-                                                                    TimelineBlockItem(block)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                TimelineDayView(state, day, blocks)
                             }
                         }
                     }
@@ -685,6 +584,10 @@ private fun DayHeader(
             "${date.month.number}月${date.day}日 ${date.weekdayText()}" +
                 if (holiday != null) " · ${holiday.name}${if (holiday.isOffDay) "（休）" else "（班）"}" else "",
         )
+        LunarCalendar.label(date)?.let { sub ->
+            Spacer(Modifier.width(6.dp))
+            Text(sub, color = colors.secondaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Spacer(Modifier.weight(1f))
         Text("共 $count 项", color = colors.secondaryText, fontSize = 12.sp)
         if (onToggleCompact != null) {
@@ -694,6 +597,186 @@ private fun DayHeader(
                 onClick = onToggleCompact,
                 size = 16.dp,
             )
+        }
+    }
+}
+
+private val TIMELINE_HOUR_HEIGHT = 48.dp
+
+/**
+ * 时间轴日视图（对齐 Flutter `OrbitTimelineDay`）：24h × 48dp 比例网格，
+ * 块按起止分钟绝对定位、重叠按车道平分宽度；长按上下拖 15 分钟吸附。
+ */
+@Composable
+private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<TimelineBlock>) {
+    val colors = OrbitTheme.colors
+    val density = LocalDensity.current
+    val hourHeightPx = with(density) { TIMELINE_HOUR_HEIGHT.toPx() }
+    var draggingId by remember { mutableStateOf<Long?>(null) }
+    var dragDy by remember { mutableStateOf(0f) }
+    val dragDp = with(density) { dragDy.toDp() }
+    val maxLanes = blocks.maxOfOrNull { it.laneCount }?.coerceAtLeast(1) ?: 1
+    var minuteTick by remember(day) { mutableStateOf(0) }
+    val isToday = day == todayLocal().epochDay()
+    LaunchedEffect(isToday) {
+        if (!isToday) return@LaunchedEffect
+        while (true) {
+            delay(60_000)
+            minuteTick++
+        }
+    }
+    val nowMinutes = if (isToday) {
+        remember(minuteTick) {
+            val now = nowLocalDateTime()
+            now.hour * 60 + now.minute
+        }
+    } else {
+        null
+    }
+
+    OrbitCardBox(padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(TIMELINE_HOUR_HEIGHT * 24f)) {
+            Column(modifier = Modifier.width(42.dp)) {
+                for (hour in 0..23) {
+                    Box(modifier = Modifier.height(TIMELINE_HOUR_HEIGHT)) {
+                        if (hour % 2 == 0) {
+                            Text(
+                                hour.toString().padStart(2, '0') + ":00",
+                                color = colors.deactivatedText,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                val slotWidth = maxWidth / maxLanes.toFloat()
+                for (hour in 0..23) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .offset(y = TIMELINE_HOUR_HEIGHT * hour.toFloat())
+                            .height(1.dp)
+                            .background(colors.divider),
+                    )
+                }
+                if (nowMinutes != null) {
+                    val nowFraction = nowMinutes / 60f
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .offset(y = TIMELINE_HOUR_HEIGHT * nowFraction),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(colors.destructive))
+                        Box(Modifier.weight(1f).height(1.dp).background(colors.destructive))
+                    }
+                }
+                blocks.forEach { block ->
+                    val projectColor = state.repo.project(block.task.projectId)?.let { hexColor(it.hexColor) }
+                    val top = TIMELINE_HOUR_HEIGHT * (block.startMinute / 60f)
+                    val rawHeight = TIMELINE_HOUR_HEIGHT * ((block.endMinute - block.startMinute) / 60f)
+                    val blockHeight = maxOf(rawHeight, 20.dp)
+                    val dragging = draggingId == block.task.id
+                    val blockShape = RoundedCornerShape(6.dp)
+                    Row(
+                        modifier = Modifier
+                            .offset(
+                                x = slotWidth * block.lane.toFloat(),
+                                y = top + if (dragging) dragDp else 0.dp,
+                            )
+                            .width((slotWidth - 2.dp).coerceAtLeast(12.dp))
+                            .height(blockHeight)
+                            .clip(blockShape)
+                            .background(
+                                when {
+                                    dragging -> colors.accent.copy(alpha = 0.26f)
+                                    block.task.done -> colors.surfaceSecondary
+                                    projectColor != null -> projectColor.copy(alpha = 0.16f)
+                                    else -> colors.accent.copy(alpha = 0.10f)
+                                },
+                            )
+                            .pointerInput(block.task.id, block.startMinute, block.endMinute) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggingId = block.task.id
+                                        dragDy = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragDy += amount.y
+                                    },
+                                    onDragEnd = {
+                                        val steps = (dragDy / hourHeightPx * 4).roundToInt()
+                                        val current = block.task.startTime ?: block.task.dueTime
+                                        if (steps != 0 && current != null) {
+                                            val duration = block.task.durationMinutes?.takeIf { it > 0 }
+                                                ?: cn.wait.orbit.cmp.data.DEFAULT_BLOCK_MINUTES
+                                            val maxStart = (1440 - duration).coerceAtLeast(0)
+                                            val next = (current + steps * 15).coerceIn(0, maxStart)
+                                            if (next != current) {
+                                                state.undoable("已调整时段") {
+                                                    if (block.task.startTime != null) {
+                                                        state.repo.updateTask(block.task.id) { it.copy(startTime = next) }
+                                                    } else {
+                                                        state.repo.setDue(block.task.id, block.task.dueDate, next)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        draggingId = null
+                                        dragDy = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingId = null
+                                        dragDy = 0f
+                                    },
+                                )
+                            }
+                            .clickable { state.openTask(block.task.id) }
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        if (projectColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .width(3.dp)
+                                    .height(blockHeight - 6.dp)
+                                    .clip(CircleShape)
+                                    .background(projectColor),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            // 拖拽中按吸附目标显示新时刻（15 分钟档），松手落库后回显真实值。
+                            val shownStart = if (dragging) {
+                                val steps = (dragDy / hourHeightPx * 4).roundToInt()
+                                val current = block.task.startTime ?: block.task.dueTime ?: block.startMinute
+                                val duration = block.task.durationMinutes?.takeIf { it > 0 }
+                                    ?: cn.wait.orbit.cmp.data.DEFAULT_BLOCK_MINUTES
+                                (current + steps * 15).coerceIn(0, (1440 - duration).coerceAtLeast(0))
+                            } else {
+                                block.startMinute
+                            }
+                            val shownEnd = (shownStart + (block.endMinute - block.startMinute)).coerceAtMost(1440)
+                            Text(
+                                "${formatMinutes(shownStart)}-${formatMinutes(shownEnd)}",
+                                color = colors.secondaryText,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                            )
+                            Text(
+                                block.task.title,
+                                color = if (block.task.done) colors.deactivatedText else colors.bodyText,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

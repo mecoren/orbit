@@ -25,7 +25,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,7 +89,19 @@ fun SearchScreen(state: OrbitAppState) {
             debounced = query
         }
     }
-    val result = remember(debounced, state.repo.tasksRevision, state.repo.projectsRevision) { state.repo.search(debounced) }
+    // 全表扫描（20k 任务 + 评论）移出主线程，组合线程只收结果；空关键词直接空结果。
+    val result by produceState(
+        initialValue = cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList()),
+        debounced,
+        state.repo.tasksRevision,
+        state.repo.projectsRevision,
+    ) {
+        value = if (debounced.isBlank()) {
+            cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList())
+        } else {
+            withContext(Dispatchers.Default) { state.repo.search(debounced) }
+        }
+    }
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "搜索")
