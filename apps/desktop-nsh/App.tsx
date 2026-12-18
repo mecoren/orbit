@@ -127,7 +127,7 @@ function Content() {
       </If>
       <TaskContextMenuOverlay />
       <View
-        class="max-w-[440px] flex-row items-center gap-[12px] rounded-[20px] bg-[var(--snackbar-background)] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)] transition duration-150"
+        class="max-w-[680px] flex-row items-center gap-[8px] rounded-[20px] bg-[var(--snackbar-background)] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)] transition duration-150"
         role="status"
         accessibilityLiveRegion="polite"
         style={{
@@ -138,9 +138,28 @@ function Content() {
           display: toast() != null ? "flex" : "none",
         }}
       >
-        <Text class="flex-1 min-w-0 text-[13px] text-[var(--snackbar-foreground)]">
+        <Text class="flex-1 min-w-0 text-[13px] text-[var(--snackbar-foreground)] line-clamp-1">
           {toast()?.message ?? ""}
         </Text>
+        <Each of={toast()?.actions ?? []} key={(action) => action.label}>
+          {(action) => (
+            <View
+              class="h-[28px] shrink-0 flex-row items-center rounded-full px-[10px] hover:bg-white/10 active:bg-white/15"
+              role="button"
+              accessibilityLabel={action().label}
+              onPress={() => {
+                const current = toast();
+                dismissToast();
+                action().onPress();
+                void current;
+              }}
+            >
+              <Text class="text-[13px] font-medium text-[var(--snackbar-action-foreground)]">
+                {action().label}
+              </Text>
+            </View>
+          )}
+        </Each>
         <View
           class="h-[28px] shrink-0 flex-row items-center rounded-full px-[12px] hover:bg-white/10 active:bg-white/15"
           role="button"

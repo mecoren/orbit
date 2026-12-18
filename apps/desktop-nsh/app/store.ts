@@ -84,6 +84,7 @@ import {
   type ProjectDropMode,
 } from "./drag";
 import { parseCapacityBudget } from "./capacity";
+import { SNOOZE_PRESETS, snoozeLabel, snoozeTargetMs } from "./reminder";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -120,11 +121,18 @@ export type ViewKey =
 
 export type SortKey = "manual" | "due" | "priority" | "title" | "created" | "done_at";
 
+export interface ToastAction {
+  label: string;
+  onPress: () => void;
+}
+
 export interface ToastState {
   id: number;
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  /** 多动作（提醒 toast：推迟 10/30/60 分钟等） */
+  actions?: ToastAction[];
 }
 
 /**
@@ -271,15 +279,22 @@ export const taskFlags = signal<TaskFlags | null>(null);
 
 let toastSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-export function showToast(message: string, actionLabel?: string, onAction?: () => void) {
+export function showToast(
+  message: string,
+  actionLabel?: string,
+  onAction?: () => void,
+  actions?: ToastAction[],
+  durationMs = 4500,
+) {
   const id = ++toastSeq;
-  toast.set({ id, message, actionLabel, onAction });
-  // 桌面端 4.5s 自动收起；无头测试（默认 iOS 平台）保持常驻，避免虚拟时钟等待。
+  toast.set({ id, message, actionLabel, onAction, actions });
+  // 桌面端默认 4.5s 自动收起（提醒带多动作时调用方给更长窗口）；
+  // 无头测试（默认 iOS 平台）保持常驻，避免虚拟时钟等待。
   if (platform.desktop) {
     if (toastTimer != null) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       if (toast()?.id === id) dismissToast();
-    }, 4500);
+    }, durationMs);
   }
 }
 
@@ -314,6 +329,7 @@ export async function boot() {
     phase.set("ready");
     void loadSyncState();
     void loadMasterStatus();
+    if (platform.desktop) void pollReminders();
   } catch (err) {
     bootError.set(errText(err));
     phase.set("error");
@@ -341,6 +357,7 @@ export async function unlock() {
     phase.set("ready");
     void loadSyncState();
     void loadMasterStatus();
+    if (platform.desktop) void pollReminders();
   } catch (err) {
     unlockError.set(errText(err));
   } finally {
@@ -1685,11 +1702,12 @@ export async function removeReminder(taskId: number, reminderId: number) {
 /** 提醒推迟：core 的 snooze 路由=删旧铃+按新时刻重建（持续提醒保留原间隔）。 */
 export async function snoozeReminder(taskId: number, reminder: Reminder, minutes: number) {
   try {
+    // 锚点取 max(原提醒时刻, now)：未过期保持整点语义；过期后不连环再响（对齐 Tauri）。
     await request("reminder.snooze", {
       id: reminder.id,
       input: {
         task_id: taskId,
-        remind_at: Date.now() + minutes * 60_000,
+        remind_at: snoozeTargetMs(reminder.remind_at, minutes),
         is_constant: reminder.is_constant ?? 0,
         constant_interval_ms: reminder.constant_interval_ms ?? 300_000,
       },
@@ -2622,13 +2640,27 @@ export async function pollReminders() {
         }
       }
       if (toast() == null) {
-        showToast(`提醒：${row.title || "任务"}`, "推迟 10 分钟", () => {
-          void snoozeReminder(
-            row.task_id,
-            { id: row.id, task_id: row.task_id, remind_at: row.remind_at },
-            10,
-          );
-        });
+        const isConstant = (row.is_constant ?? 0) !== 0;
+        const reminder: Reminder = {
+          id: row.id,
+          task_id: row.task_id,
+          remind_at: row.remind_at,
+          is_constant: row.is_constant,
+          constant_interval_ms: row.constant_interval_ms,
+        };
+        const snoozeActions: ToastAction[] = SNOOZE_PRESETS.map((minutes) => ({
+          label: `推迟 ${snoozeLabel(minutes)}`,
+          onPress: () => {
+            void snoozeReminder(row.task_id, reminder, minutes);
+          },
+        }));
+        showToast(
+          `${isConstant ? "持续提醒" : "提醒"}：${row.title || "任务"}`,
+          "查看任务",
+          () => void selectTask(row.task_id),
+          snoozeActions,
+          12000,
+        );
       }
     }
     if (result.reminders.length > 0) await refresh();

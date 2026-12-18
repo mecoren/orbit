@@ -1,6 +1,7 @@
 // 无头验收：壳层首屏 + 经 orbit-core 桥新建任务（ORBIT_DATA_DIR 指向临时库）。
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
+import { snoozeTargetMs } from "./app/reminder";
 import { timeslotDropPatch } from "./app/timeblock";
 
 test("boots the Orbit shell", async () => {
@@ -1516,4 +1517,68 @@ test("navigates lists and the command palette with the keyboard", async () => {
   await app.keyboard.press("arrowdown");
   await app.keyboard.press("enter");
   await app.waitFor("id:detail-title", { timeout: 15000 });
+});
+
+test("anchors snooze targets at max(remindAt, now)", () => {
+  const now = 1_000_000;
+  expect(snoozeTargetMs(now - 60_000, 30, now)).toBe(now + 30 * 60_000);
+  expect(snoozeTargetMs(now + 600_000, 10, now)).toBe(now + 600_000 + 10 * 60_000);
+});
+
+test("shows a reminder toast with multi-snooze actions", async () => {
+  const title = `弹卡提醒 ${Date.now()}`;
+  let taskId = 0;
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    platform: "windows",
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "reminder.poll") {
+            if (!taskId) {
+              const created = JSON.parse(
+                await realRequest("task.create", JSON.stringify({ title })),
+              );
+              taskId = created.id;
+            }
+            return JSON.stringify({
+              reminders: [
+                {
+                  id: 900001,
+                  task_id: taskId,
+                  title,
+                  remind_at: Date.now() - 60_000,
+                  is_constant: 0,
+                  constant_interval_ms: 300_000,
+                },
+              ],
+            });
+          }
+          if (route === "reminder.snooze") {
+            return JSON.stringify({
+              id: 900002,
+              task_id: taskId,
+              remind_at: Date.now() + 30 * 60_000,
+              is_constant: 0,
+              constant_interval_ms: 300_000,
+            });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor(`text:提醒：${title}`, { timeout: 15000 });
+  await app.waitFor("label:推迟 10 分钟", { timeout: 15000 });
+  expect(app.shows("label:推迟 30 分钟")).toBe(true);
+  expect(app.shows("label:推迟 1 小时")).toBe(true);
+  expect(app.shows("label:查看任务")).toBe(true);
+
+  await app.press("label:推迟 30 分钟");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("提醒已推迟 30 分钟")),
+    { timeout: 15000 },
+  );
 });
