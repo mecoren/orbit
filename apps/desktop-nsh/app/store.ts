@@ -70,6 +70,14 @@ import type {
   UnusedAttachment,
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
+import {
+  accentTokens,
+  customThemeTokens,
+  DEFAULT_THEME_PRESET_ID,
+  presetTokens,
+  THEME_PRESETS,
+  type CustomTheme,
+} from "./themepresets";
 import { parseQuickInput } from "./nlp";
 import {
   boardColumnKey,
@@ -2573,6 +2581,87 @@ export function setAccentColor(color: string | null) {
   void Storage.setItem("orbit_accent", color ?? "");
 }
 
+// ── 主题预设 / 自定义主题（对齐 Tauri color-theme） ──
+export const themePresetId = signal<string>(DEFAULT_THEME_PRESET_ID);
+export const customThemes = signal<CustomTheme[]>([]);
+export const customThemeId = signal<string | null>(null);
+
+export const activeCustomTheme = computed<CustomTheme | null>(() => {
+  const id = customThemeId();
+  if (id == null) return null;
+  return customThemes().find((row) => row.id === id) ?? null;
+});
+
+/** ThemeScope tokens：预设/自定义主题表面 token + 用户强调色覆盖。 */
+export const themeTokens = computed<Record<string, string> | undefined>(() => {
+  const custom = activeCustomTheme();
+  const base =
+    custom != null ? customThemeTokens(custom) : (presetTokens(themePresetId()) ?? {});
+  const tokens: Record<string, string> = { ...base };
+  const accent = accentColor();
+  if (accent != null) Object.assign(tokens, accentTokens(accent));
+  return Object.keys(tokens).length > 0 ? tokens : undefined;
+});
+
+function persistCustomThemes(list: CustomTheme[]) {
+  customThemes.set(list);
+  void Storage.setItem("orbit_custom_themes", JSON.stringify(list));
+}
+
+export function setThemePreset(id: string) {
+  themePresetId.set(id);
+  customThemeId.set(null);
+  void Storage.setItem("orbit_theme_preset", id);
+  void Storage.setItem("orbit_custom_theme_id", "");
+  const preset = THEME_PRESETS.find((row) => row.id === id);
+  if (preset != null) {
+    setAppearance(preset.mode);
+    setAccentColor(preset.accent);
+    showToast(`已切换主题「${preset.label}」`);
+  } else {
+    setAccentColor(null);
+    showToast("已切换默认主题");
+  }
+}
+
+export function applyCustomTheme(id: string, silent = false) {
+  const theme = customThemes().find((row) => row.id === id);
+  if (theme == null) return;
+  customThemeId.set(id);
+  themePresetId.set(DEFAULT_THEME_PRESET_ID);
+  void Storage.setItem("orbit_custom_theme_id", id);
+  void Storage.setItem("orbit_theme_preset", DEFAULT_THEME_PRESET_ID);
+  setAppearance(theme.mode);
+  setAccentColor(theme.accent);
+  if (!silent) showToast(`已应用自定义主题「${theme.name}」`);
+}
+
+export function addCustomTheme(name: string, accent: string, mode: "light" | "dark"): CustomTheme {
+  const theme: CustomTheme = {
+    id: `t${Date.now()}${Math.floor(Math.random() * 1000)}`,
+    name: name.trim(),
+    accent,
+    mode,
+  };
+  persistCustomThemes([...customThemes(), theme]);
+  applyCustomTheme(theme.id, true);
+  showToast(`已添加自定义主题「${theme.name}」`);
+  return theme;
+}
+
+export function deleteCustomTheme(id: string) {
+  const target = customThemes().find((row) => row.id === id);
+  if (target == null) return;
+  persistCustomThemes(customThemes().filter((row) => row.id !== id));
+  if (customThemeId() === id) {
+    customThemeId.set(null);
+    void Storage.setItem("orbit_custom_theme_id", "");
+    themePresetId.set(DEFAULT_THEME_PRESET_ID);
+    void Storage.setItem("orbit_theme_preset", DEFAULT_THEME_PRESET_ID);
+  }
+  showToast(`已删除自定义主题「${target.name}」`);
+}
+
 export async function loadPreferences() {
   try {
     const notify = await Storage.getItem("orbit_notify");
@@ -2608,6 +2697,33 @@ export async function loadPreferences() {
     }
     const accent = await Storage.getItem("orbit_accent");
     if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);
+    const presetSaved = await Storage.getItem("orbit_theme_preset");
+    if (presetSaved != null && presetSaved !== "") themePresetId.set(presetSaved);
+    const customsRaw = await Storage.getItem("orbit_custom_themes");
+    if (customsRaw != null && customsRaw !== "") {
+      try {
+        const parsed = JSON.parse(customsRaw) as unknown;
+        if (Array.isArray(parsed)) {
+          customThemes.set(
+            parsed.filter(
+              (row): row is CustomTheme =>
+                row != null &&
+                typeof row === "object" &&
+                typeof (row as CustomTheme).id === "string" &&
+                typeof (row as CustomTheme).name === "string" &&
+                typeof (row as CustomTheme).accent === "string" &&
+                ((row as CustomTheme).mode === "light" || (row as CustomTheme).mode === "dark"),
+            ),
+          );
+        }
+      } catch {
+        // 损坏数据不覆盖原值，忽略加载
+      }
+    }
+    const activeCustom = await Storage.getItem("orbit_custom_theme_id");
+    if (activeCustom && customThemes().some((row) => row.id === activeCustom)) {
+      customThemeId.set(activeCustom);
+    }
     const collapsed = await Storage.getItem("orbit_sidebar_collapsed");
     if (collapsed === "1") sidebarCollapsed.set(true);
     const budget = parseCapacityBudget(await Storage.getItem("orbit_capacity_budget_minutes"));

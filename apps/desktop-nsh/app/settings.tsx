@@ -23,9 +23,18 @@ import {
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import { buildFilterConditions, projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
+import { THEME_PRESETS } from "./themepresets";
 import {
   accentColor,
+  activeCustomTheme,
+  addCustomTheme,
   appearanceMode,
+  applyCustomTheme,
+  customThemeId,
+  customThemes,
+  deleteCustomTheme,
+  setThemePreset,
+  themePresetId,
   applySavedFilter,
   applyTemplate,
   archivedProjects,
@@ -176,6 +185,18 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
 // ══════════════ 外观 ══════════════
 
 function AppearanceSection() {
+  const customOpen = signal(false);
+  const customName = signal("");
+  const customAccent = signal("#0ea5e9");
+  const customMode = signal<"light" | "dark">("dark");
+  const presetSelected = (id: string) =>
+    customThemeId() == null && themePresetId() === id;
+  const openCustomCreate = () => {
+    customName.set("");
+    customAccent.set("#0ea5e9");
+    customMode.set("dark");
+    customOpen.set(true);
+  };
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="外观" />
@@ -262,7 +283,137 @@ function AppearanceSection() {
             onChange={(e) => setAccentColor(e.value.slice(0, 7))}
           />
         </View>
+        {/* 主题预设（对齐 Tauri 5 套预设 + 默认 Apple token） */}
+        <View class="p-[12px] border-t border-border flex-col gap-[8px]">
+          <View class="flex-row items-center justify-between gap-[8px]">
+            <UiText textType="body2">主题预设</UiText>
+            <UiText textType="footnote1" tone="muted">
+              {activeCustomTheme() != null
+                ? `自定义 · ${activeCustomTheme()!.name}`
+                : (THEME_PRESETS.find((row) => row.id === themePresetId())?.label ?? "默认")}
+            </UiText>
+          </View>
+          <View class="flex-row flex-wrap gap-[8px]">
+            <View
+              role="button"
+              accessibilityLabel="主题预设 默认"
+              accessibilityState={{ selected: presetSelected("default") }}
+              class={
+                presetSelected("default")
+                  ? "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-primary bg-accent"
+                  : "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-border hover:bg-muted active:bg-muted"
+              }
+              onPress={() => setThemePreset("default")}
+            >
+              <View class="w-[12px] h-[12px] rounded-full border border-border bg-[#f3f4f6]" />
+              <Text class="text-[12px] text-foreground">默认</Text>
+            </View>
+            <Each of={THEME_PRESETS} key={(preset) => preset.id}>
+              {(preset) => (
+                <View
+                  role="button"
+                  accessibilityLabel={`主题预设 ${preset().label}`}
+                  accessibilityState={{ selected: presetSelected(preset().id) }}
+                  class={
+                    presetSelected(preset().id)
+                      ? "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-primary bg-accent"
+                      : "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-border hover:bg-muted active:bg-muted"
+                  }
+                  onPress={() => setThemePreset(preset().id)}
+                >
+                  <View class="w-[12px] h-[12px] rounded-full" style={{ backgroundColor: preset().accent }} />
+                  <Text class="text-[12px] text-foreground">{preset().label}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </View>
+        {/* 自定义主题：名称 + 基底模式 + 强调色，可保存/应用/删除 */}
+        <View class="p-[12px] border-t border-border flex-col gap-[8px]">
+          <View class="flex-row items-center justify-between gap-[8px]">
+            <UiText textType="body2">自定义主题</UiText>
+            <Button size="sm" accessibilityLabel="添加自定义主题" onPress={openCustomCreate}>
+              添加
+            </Button>
+          </View>
+          <If when={customThemes().length === 0}>
+            <UiText textType="footnote1" tone="muted">
+              还没有自定义主题；可保存常用配色组合并一键切换。
+            </UiText>
+          </If>
+          <Each of={customThemes()} key={(theme) => theme.id}>
+            {(theme) => (
+              <View class="h-[36px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] border border-border">
+                <View
+                  class="w-[14px] h-[14px] rounded-full shrink-0"
+                  style={{ backgroundColor: theme().accent }}
+                />
+                <Text class="flex-1 min-w-0 text-[13px] text-foreground line-clamp-1">
+                  {theme().name}
+                </Text>
+                <Text class="text-[12px] text-muted-foreground">
+                  {theme().mode === "light" ? "浅色" : "深色"}
+                </Text>
+                <Button
+                  size="xs"
+                  accessibilityLabel={`应用自定义主题 ${theme().name}`}
+                  onPress={() => applyCustomTheme(theme().id)}
+                >
+                  应用
+                </Button>
+                <IconButton
+                  icon="Delete"
+                  size="xs"
+                  accessibilityLabel={`删除自定义主题 ${theme().name}`}
+                  onPress={() => deleteCustomTheme(theme().id)}
+                />
+              </View>
+            )}
+          </Each>
+        </View>
       </Card>
+      <Dialog
+        open={customOpen()}
+        title="添加自定义主题"
+        cancelText="取消"
+        confirmText="保存"
+        onOpenChange={(e) => customOpen.set(e.open)}
+        onConfirm={() => {
+          if (!customName().trim()) return;
+          addCustomTheme(customName(), customAccent(), customMode());
+          customOpen.set(false);
+        }}
+      >
+        <TextField
+          label="名称"
+          accessibilityLabel="自定义主题名称"
+          value={customName()}
+          onChange={(e) => customName.set(e.value)}
+        />
+        <View class="flex-col gap-[6px]">
+          <UiText textType="body2" tone="secondary">
+            基底模式
+          </UiText>
+          <TabRow
+            variant="contour"
+            value={customMode()}
+            accessibilityLabel="自定义主题模式"
+            onChange={(e) => customMode.set(e.value as "light" | "dark")}
+          >
+            <Tab value="light">浅色</Tab>
+            <Tab value="dark">深色</Tab>
+          </TabRow>
+        </View>
+        <ColorPalette
+          value={customAccent()}
+          rows={4}
+          hueColumns={8}
+          showPreview
+          showHex
+          accessibilityLabel="自定义主题强调色"
+          onChange={(e) => customAccent.set(e.value.slice(0, 7))}
+        />
+      </Dialog>
     </View>
   );
 }

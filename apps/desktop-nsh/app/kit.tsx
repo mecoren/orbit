@@ -910,14 +910,22 @@ export function ThemeScope(props: {
   });
 
   effect(() => {
-    const accent = props.tokens?.primary;
-    if (accent == null) {
+    const tokens = props.tokens;
+    const accent = tokens?.primary;
+    if (tokens == null || accent == null) {
       untracked(() => setTheme(null));
       return () => untracked(() => setTheme(null));
     }
-    const onPrimary = props.tokens?.["on-primary"] ?? "#ffffff";
+    const onPrimary = tokens["on-primary"] ?? "#ffffff";
     const base = ORBIT_THEME.cssVars;
+    // 预设/自定义主题的表面 token 一并合并（primary/on-primary 走强调色派生规则）。
+    const extra: Record<string, string> = {};
+    for (const key of Object.keys(tokens)) {
+      if (key === "primary" || key === "on-primary") continue;
+      extra[key] = tokens[key];
+    }
     const override = {
+      ...extra,
       primary: accent,
       "on-primary": onPrimary,
       "primary-variant": accent,

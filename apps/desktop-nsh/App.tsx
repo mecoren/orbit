@@ -19,7 +19,6 @@ import {
 } from "./app/actions";
 import { DetailPanel } from "./app/detail";
 import {
-  accentColor,
   appearanceMode,
   batchMode,
   clearSelection,
@@ -40,12 +39,12 @@ import {
   shortcutHelpOpen,
   startBackgroundServices,
   taskContextMenu,
+  themeTokens,
   toast,
   triageOpen,
   view,
   weeklyReviewOpen,
 } from "./app/store";
-import { readableOnColor } from "./app/format";
 import {
   BottomNav,
   focusTitlebarSearch,
@@ -190,13 +189,6 @@ function Content() {
   );
 }
 
-/** 强调色 token：只在用户显式选色时覆盖，跟随主题时交回 Argus 默认（暗色档不同）。 */
-function accentTokens() {
-  const accent = accentColor();
-  if (accent == null) return undefined;
-  return { primary: accent, "on-primary": readableOnColor(accent) };
-}
-
 /** 跟随系统交回 null（继承根表面外观），浅/深色才强制子树。 */
 function forcedAppearance(): "light" | "dark" | null {
   const mode = appearanceMode();
@@ -271,7 +263,7 @@ function App() {
       }`}
       appearance={forcedAppearance()}
       fontScale={FONT_SIZE_SCALES[fontSizeLevel()]}
-      tokens={accentTokens()}
+      tokens={themeTokens()}
     >
       <Titlebar />
 

@@ -4,6 +4,7 @@ import { OrbitCore } from "orbit-native";
 import { buildFilterConditions } from "./app/filterform";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
+import { contrastText, customThemeTokens, presetTokens, THEME_PRESETS } from "./app/themepresets";
 import { snoozeTargetMs } from "./app/reminder";
 import { timeslotDropPatch } from "./app/timeblock";
 
@@ -1946,4 +1947,65 @@ test("previews cloud backups, selects orphan cloud attachments and shows the syn
   expect(app.texts().some((text) => text.includes("0:01234567"))).toBe(true);
   expect(app.texts().some((text) => text.includes("远端墓碑桶 · todo_tasks（1 桶）"))).toBe(true);
   expect(app.texts().some((text) => text.includes("2026-12:fedcba98"))).toBe(true);
+});
+
+test("builds theme preset and custom theme tokens", () => {
+  expect(THEME_PRESETS.map((row) => row.id)).toEqual([
+    "obsidian",
+    "deep-sea",
+    "twilight",
+    "emerald-night",
+    "daylight",
+  ]);
+  const deep = presetTokens("deep-sea")!;
+  expect(deep.background).toBe("#0b1622");
+  expect(deep.primary).toBe("#38bdf8");
+  expect(deep["on-primary"]).toBe("#ffffff");
+  expect(presetTokens("missing")).toBeNull();
+  const custom = customThemeTokens({
+    id: "c1",
+    name: "海",
+    accent: "#123456",
+    mode: "light",
+  });
+  expect(custom.surface).toBe("#f3f4f6");
+  expect(custom.primary).toBe("#123456");
+  expect(contrastText("#123456")).toBe("#ffffff");
+  expect(contrastText("#f3f4f6")).toBe("#111114");
+});
+
+test("applies theme presets and custom themes from appearance settings", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：外观");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:主题预设", { timeout: 15000 });
+
+  await app.press("label:主题预设 深海");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已切换主题「深海」")),
+    { timeout: 15000 },
+  );
+  expect(app.texts().some((text) => text.includes("深海"))).toBe(true);
+
+  await app.press("label:添加自定义主题");
+  await app.waitFor("label:自定义主题名称", { timeout: 15000 });
+  await app.type("label:自定义主题名称", "海风");
+  await app.press("text:保存");
+  await app.waitFor("label:自定义主题名称", { state: "gone", timeout: 15000 });
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已添加自定义主题「海风」")),
+    { timeout: 15000 },
+  );
+  await app.waitFor("label:应用自定义主题 海风", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("自定义 · 海风"))).toBe(true);
+
+  await app.press("label:删除自定义主题 海风");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已删除自定义主题「海风」")),
+    { timeout: 15000 },
+  );
+  expect(app.shows("label:应用自定义主题 海风")).toBe(false);
 });
