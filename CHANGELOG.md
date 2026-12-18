@@ -46,6 +46,27 @@
 - **性能与动效**：项目树/项目计数/筛选解析/热力图索引/年视图索引/象限分组/月历映射均走 `computed` 缓存；列表/表格/回收站 `List` 虚拟化、任务行自适应列宽；菜单入退场过渡、按钮/开关/色板 hover/active/focus-visible 与 `motion-reduce`；toast 桌面自动收起 + `role=status` + 底栏避让。
 - **验证**：`nsh check` 0 error/0 warn；`tsc` 0；`nsh test` **41/41 ×2**（新增 8 例：NLP/Logbook/日历五档/分诊/周回顾/全局搜索/命令面板/批量）；`nsh-parity` → `NSH_PARITY_OK`（功能 130 共享、白名单 44→31）；打包/冒烟/性能读数见 `docs/21` §16.5。
 
+### Rune R44：最新上游 79686255、交互/布局溢出收口与生产验证（2026-12-19）
+
+- **上游追新**：Rune / Rune Kit `78e03cdc` → `0211f940`（+139）→ `1e27d303`（+17）→ **`79686255`（2026-12-19 收口时 dev HEAD，+27，共 +183 提交）**；零 API 适配；
+  `Cargo.lock` 离线重生成（61 个 rune git 源一致）；新 API 含 `press_group`/`press_scale_xy`、`focus_group_memory`、wheel policy、
+  `animated_height_auto`、Table 单列 resize、`virtual_keep_mounted_up_to`、`Runtime::overflow_warnings`。
+- **交互收口**：开关轨道挂 `press_group()`、拇指 `group_press_scale_xy(17/14, 1.0)` 与 hover `group_scale(14/12)` 相乘，
+  达成 Argus 12→hover 14→press 17×14 形变；新增无头用例 `toggle_knob_reaches_17x14_on_press` 四态断言（关闭 R-P1-2 一项）。
+- **布局溢出收口**：用 `overflow_warnings` 新增 `all_surfaces_have_no_overflow_escapes`（亮/暗 × 5 视图 × 日历五档 × 5 页 × 设置 13 分区，
+  首轮 772 处 Escape）；修复：侧栏 nav/project/filter 行去 `w_full` 改 flex stretch（消 4pt）、共享 `action_button` 底缘改 `pin`（消 3pt）、
+  标题栏搜索 `TextInput` 包 `grow+min_w(0)` 槽（消 17/68pt）、月历日格补 `min_w(0)`（长标题不再撑宽 200pt）、时间轴滚动拇指改右缘内缩 2
+  （原 `left=-6` 在裁剪区外不可见）、年视图右栏 `virtual_rows` 补 `.scroll()` 视口（修复 Rune 告警与列表无法滚动）。
+- **时间轴体验**：日期表头移出 24h 滚动内容固定在视口上方（原滚走后看不到列日期）；列宽按窗口/侧栏/详情可用宽自适应，
+  两周跨度与 900 最小窗不再裁列，拖拽换算用当帧列宽；扩展时间轴用例断言固定表头与两周/900 宽零溢出。
+- **渲染路径**：最终 release 79686255 在 AMD RX 6600 XT（驱动 32.0.21045.35002）GPU 透明/Mica 20k idle 5.156/4.938s/5s·WS 273.5MB
+  （1e27d303 debug GPU opaque 3.453/1.422s/5s·WS 443.3MB）；维持 Windows 真窗 CpuPainter opaque 默认（0 CPU·~123–125MB），新增 `ORBIT_RUNE_GPU=1` 逃生开关供非 AMD/上游修复后使用。
+- **样式门禁**：新增 `perf-metrics/rune-style-audit.mjs`（28 项 Apple 色板/同心圆角/字阶/几何/禁旧蓝/原语约束）并接入 CI perf-gate。
+- **验证**：fmt/clippy 0；`cargo test --lib` **172 passed ×2**；正式 release（无 tooling，11m46s）**77,067,776 B**（sha256 前 16 `1d5a4aefe2ef0be9`）；
+  20k 暖启 89/115ms·WS 124.8MB、50k 暖启 61/71ms·WS 170.6MB、100k（100000 行不截断）启动 62/69ms·WS 216.2–216.7MB、idle 0；
+  `perf_interact` 20k（tooling 1e27d303）两跑取上界 idle 0.239 / tapBoard 15.522 / tapList 15.472 / scroll 9.456 / openTask 7.481ms；八门禁 0；
+  截图 `r44-*` 22 张目检通过。NSIS 本机缺 `makensis` 未重打（installerMB 沿用 18.6）。
+
 ### Rune R42：上游追新 78e03cdc、Apple 风格收口与 Windows CPU 渲染回退（2026-12-18）
 
 - **上游追新**：Rune / Rune Kit `6a1c02300` → **`78e03cdc`（2026-12-18 最新 dev，+543 提交）**；

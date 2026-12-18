@@ -159,28 +159,28 @@
       "installerMB": 20
     },
     "measured": {
-      "startupMs_20k": 195,
-      "startupMs_50k": 128,
-      "wsMB_20k": 122.7,
-      "wsMB_50k": 160.6,
-      "privateMB_20k": 113.1,
+      "startupMs_20k": 115,
+      "startupMs_50k": 71,
+      "wsMB_20k": 124.8,
+      "wsMB_50k": 170.6,
+      "privateMB_20k": 115.3,
       "idleCpuS5s": 0,
       "idleCpuS5s_50k": 0,
-      "exeMB": 73.4,
+      "exeMB": 73.5,
       "installerMB": 18.6
     },
-    "measuredAt": "2026-12-18",
-    "$measuredSource": "R43 复采（Rune 78e03cdc 最新 dev；正式无 tooling release 77,017,088 B / sha256 前 16 f1de0a8d8ca714cf）。Windows 真窗口默认 opaque + CpuFirst::Only + wheel_glide(false)：最新 Rune DX12 sRGB/透明合成路径在当前 AMD 驱动上会让 amdxc64 着色器编译线程 100% CPU 空转，CpuPainter 路径空闲 0 CPU 且内存更低。20k（target/tmp/rune20k-new，48 条种子复制 20k）三跑 warm 启动 192/195ms（首跑 2616ms 为新 exe 冷启动/Defender 扫描离群）、WS 122.4–122.7MB、private 112.5–113.1MB、idle 0.0×3；50k（20k 夹具逐行复制到 50000 行唯一 uuid）三跑启动 77/118/128ms、WS 153.1–160.6MB、private 144.5–151.3MB、idle 0.0×3。交互复采 perf_interact 20k（HeadlessStepper 1280x832@60fps）：idle 0.299 / tapBoard 11.457 / tapList 17.353 / scroll 9.583 / openTask 12.099ms，均在阈值内；NSIS 安装包未重打（本机缺 makensis），installerMB 沿用 R40 实测 18.6。",
-    "$knownIssues": "① 最新 Rune 78e03cdc 在 Windows AMD DX12（驱动 32.0.21045.35002）上，真实窗口 GPU 渲染（含 Mica 透明窗、sRGB 混合）会令 amdxc64.dll 编译线程常驻 100% CPU 且 GPU 内存 ~250MB；R43 起 Windows 真窗口默认走 Rune 官方 CpuPainter（opaque + CpuFirst::Only + wheel_glide(false)），空闲 0 CPU、内存 123MB；macOS/Linux 仍保留 GPU/Mica 路径（未在本机实机复验）。② 20k 首跑启动 2.6s 为新建 exe 首次冷启动/杀软扫描离群，warm 稳定 192–195ms。③ 50k 夹具为行复制（不含标签/附件关联），只用于启动/内存/空闲门禁。④ 本机无 Mica 激活（opaque 默认），探针为 opaque 实测。",
+    "measuredAt": "2026-12-19",
+    "$measuredSource": "R44 终验复采（Rune 79686255 收口 dev HEAD；正式无 tooling release 77,067,776 B / sha256 前 16 1d5a4aefe2ef0be9 = 73.5MiB，构建 11m46s）。Windows 真窗保持 opaque + CpuFirst::Only + wheel_glide(false)：最终 release 复测 AMD RX 6600 XT（驱动 32.0.21045.35002）GPU 透明/Mica（ORBIT_RUNE_GPU=1）20k idle 5.156/4.938s/5s、WS 273.5MB（debug 1e27d303 复测 3.8–4.2s/5s·402.8MB）；GPU opaque 1e27d303 debug 20k 3.453/1.422s/5s·443.3MB；CpuPainter 默认 idle 0.0×、WS ~123–125MB，故默认仍 CpuPainter，保留 ORBIT_RUNE_GPU=1 逃生开关。20k（target/tmp/rune20k-new）顺序复采暖启 89/115ms（另 85/86ms；新建 exe 首启 2.56s 为冷扫离群）、WS 123.2–124.8MB、private 113.1–115.3MB、idle 0.0；50k（target/tmp/rune50k）顺序复采暖启 61/71ms（page cache 冷读 292–1005ms，另两跑与其它探针并发 116–145ms 未采纳）、WS 169.0–170.6MB、private 159.7–161.0MB、idle 0.0；100k（target/tmp/rune100k＝50k 行复制到 100000 行唯一 uuid，100000 行不截断）顺序复采启动 62/69ms、WS 216.2–216.7MB、private 211.9–212.3MB、idle 0.0。交互复采 perf_interact 20k（HeadlessStepper 1280x832@60fps，tooling 构建 1e27d303 两跑取上界；1e27d303→79686255 仅性能提交未改交互路径）：idle 0.239 / tapBoard 15.522 / tapList 15.472 / scroll 9.456 / openTask 7.481ms，均在阈值内；NSIS 安装包未重打（本机缺 makensis），installerMB 沿用 R40 实测 18.6。",
+    "$knownIssues": "① Rune 79686255 在 Windows AMD DX12（驱动 32.0.21045.35002）上，真实窗口 GPU 路径空闲仍高 CPU：最终 release 透明/Mica 20k 5.156/4.938s/5s·WS 273.5MB；1e27d303 debug 透明 3.8–4.2s/5s·402.8MB、opaque 20k 3.5/1.4s/5s·443.3MB；默认 Windows 真窗走 Rune 官方 CpuPainter（0 CPU、~123–125MB），ORBIT_RUNE_GPU=1 可切 GPU（非 AMD/上游修复后用）；macOS/Linux 保留 GPU/Mica 路径（未本机实机复验）。② 新 exe 首次冷启动受杀软扫描影响可达 2.6–3.0s；50k 冷 page cache 启动 292–1005ms、暖启 61–71ms。③ 50k/100k 夹具为行复制（不含标签/附件关联），只用于启动/内存/空闲门禁；100k 为 100000 行整库（不截断）。④ 本机无 Mica 激活（CpuPainter opaque 默认），探针为 opaque 实测。",
     "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径，不是可交互首帧；首帧见 docs/19 §25.5（20k 135–158ms、50k 暖机 347–352ms）。",
     "interaction": {
-      "measuredAt": "2026-12-18",
+      "measuredAt": "2026-12-19",
       "measured": {
-        "idleUpdateP95Ms": 0.299,
-        "tapBoardUpdateP95Ms": 11.457,
-        "tapListUpdateP95Ms": 17.353,
-        "openTaskUpdateP95Ms": 12.099,
-        "scrollUpdateP95Ms": 9.583
+        "idleUpdateP95Ms": 0.239,
+        "tapBoardUpdateP95Ms": 15.522,
+        "tapListUpdateP95Ms": 15.472,
+        "openTaskUpdateP95Ms": 7.481,
+        "scrollUpdateP95Ms": 9.456
       },
       "thresholds": {
         "idleUpdateP95Ms": 2,
@@ -189,7 +189,7 @@
         "scrollUpdateP95Ms": 16,
         "openTaskUpdateP95Ms": 16
       },
-      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）"
+      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R44（Rune 1e27d303，release tooling）两次安静环境复采取上界：idle 0.239 / tapBoard 15.522 / tapList 15.472 / scroll 9.456 / openTask 7.481ms（另两跑与截图任务并发受扰未采纳）"
     }
   }
 }

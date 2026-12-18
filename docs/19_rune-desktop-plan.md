@@ -3196,7 +3196,7 @@ Oracle：Rune / Rune Kit 升至互联网最新 dev；`cargo fmt --check` / `carg
 
 ### 54.1 完成判据（Oracle，收尾逐条举证）
 
-1. `apps/desktop-rune` 固定互联网最新上游 rev（以收尾时 `git ls-remote` 的 `dev` HEAD 为准），
+1. `apps/desktop-rune` 固定互联网最新上游 rev（收口时抓取的 `dev` HEAD `79686255`，2026-12-19），
    `Cargo.lock` 61 个 rune git 源一致；
 2. `cargo fmt -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` 退出码 0；
 3. `cargo test --lib -- --test-threads=1` ≥ 170 全绿且连跑两遍（新增用例只增不减）；
@@ -3214,7 +3214,7 @@ Oracle：Rune / Rune Kit 升至互联网最新 dev；`cargo fmt --check` / `carg
 | 节点 | 交付物 | 验收条件 | 预算 |
 | --- | --- | --- | --- |
 | P0 同步与基线 | `git fetch` + 分支核对（仅 `main`）；docs/31 报告归档；上游差集与遗留项定档 | 工作区干净（仅并发 WIP 保留）；`HEAD == origin/main`；docs 索引指到 docs/31 | 0.5h |
-| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至最新 dev rev（`78e03cdc` → `0211f940` → `1e27d303`，+156 提交）；零 API 适配 | check/fmt/clippy 0；`cargo test --lib` 170×2；锁文件 61 源一致 | 1h |
+| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至最新 dev rev（`78e03cdc` → `0211f940` → `1e27d303` → `79686255`，+183 提交）；零 API 适配 | check/fmt/clippy 0；`cargo test --lib` 170×2；锁文件 61 源一致 | 1h |
 | P2 交互收口 | 开关 17×14 非等比按压改用上游新 API `press_group` + `group_press_scale_xy`（关门 R-P1-2 一项）；新增无头断言（静止 12×12 / hover 14×14 / press 17×14 / 松开回落） | 新用例过；全量 test ≥171×2 | 1h |
 | P3 渲染/性能路径 | 新增 `ORBIT_RUNE_GPU=1` 逃生开关；复测 AMD DX12 GPU/Mica（新 rev DX12 复用/firstVertex 修正后）idle CPU/内存；据实测决定 Windows 默认路径，评估 `wheel_glide` | 真窗实测读数与默认策略有证据；`ORBIT_OPAQUE_WINDOW=1` 仍有效 | 1.5h |
 | P4 布局/视觉审计 | 全视图 `overflow_warnings` 无 Escape 违例（新增布局卫生无头用例）；截图目检列表/看板/表格/日历五档/四象限/统计/回顾/设置 13 分区/详情/弹层/亮暗；Apple token 审计入 `perf-metrics` | 新用例过；截图目检通过；审计脚本 exit 0 | 2h |
@@ -3223,4 +3223,38 @@ Oracle：Rune / Rune Kit 升至互联网最新 dev；`cargo fmt --check` / `carg
 
 ### 54.3 实施记录（逐节点回填）
 
-（编码实现与验证证据在收尾时回填。）
+| 节点 | 落地 | 验证 | 结果 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch`（本地 `main == origin/main`；无其它可合并分支）；docs/31 对比报告归档并补 docs/README 索引；上游差集：`78e03cdc → 0211f940`（+139）→ `1e27d303`（+17）→ `79686255`（+27，2026-12-19 收口时 dev HEAD，共 +183 提交），零 API 适配 | `git status` 仅并发 WIP（`apps/desktop-nsh/ext/orbit-native/t.d`）；`cargo metadata --offline` 解析成功 | 通过 |
+| P1 上游追新 | `apps/desktop-rune/Cargo.toml` / `Cargo.lock`：rune + rune-kit rev 升至 `796862553a300c83b064e4f6e8a30859e799cd00`，61 个 rune git 源一致；新 API 盘点：`press_group`/`press_scale_xy`、`focus_group_memory`、`wheel policy`、`animated_height_auto`、Table 单列 resize、`virtual_keep_mounted_up_to`、`overflow_warnings` | `cargo check --all-targets` 0；`cargo fmt --check` 0；`cargo test --lib` 170×2 | 通过 |
+| P2 交互收口 | `ui/widgets.rs::toggle`：轨道挂 `press_group()`，拇指 `group_press_scale_xy(17/14, 1.0)` 与 hover `group_scale(14/12)` 相乘，得到 Argus 同口径 12→hover 14→press 17×14；新增无头用例 `toggle_knob_reaches_17x14_on_press` | 新用例 4 态断言通过（12/14/17×14/回落 14）；全量 test 172×2 | 通过（关闭 R-P1-2 开关硬编码项） |
+| P3 渲染/性能路径 | `main.rs` 新增 `ORBIT_RUNE_GPU=1` 逃生开关（默认 Windows 真窗仍 opaque + CpuFirst::Only + wheel_glide(false)）；用 1e27d303（debug 构建）实测 AMD 驱动（RX 6600 XT / 32.0.21045.35002）：GPU 透明/Mica idle 3.812/4.156s/5s、WS 402.8MB；GPU opaque 20k idle 3.453/1.422s/5s、WS 443.3MB；最终 release 79686255 GPU 透明/Mica 20k 5.156/4.938s/5s、WS 273.5MB；CpuPainter 默认 release 20k 0.000×2、WS 123–125MB | 真窗进程 CPU/内存采样（`ORBIT_DATA_DIR` 绝对路径）；正式 release perf_probe 0.0× 全部通过 | 通过（维持 CpuPainter 默认 + GPU 逃生开关） |
+| P4 布局溢出收口 | 用 Rune 新 `Runtime::overflow_warnings` 新增 `all_surfaces_have_no_overflow_escapes`（1280×832 亮/暗 × 5 视图 × 日历五档 × 5 页 × 设置 13 分区），一次暴露 772 处 Escape：①侧栏 nav/project/filter 行去 `w_full`（改 flex stretch 撑满 176，消除 `mx4` 4pt 溢出）；②共享 `action_button` 底缘改 `pin(3,…,3)`（消 3pt）；③标题栏搜索 TextInput 包 `grow+min_w(0)` 槽（消 17/68pt）；④月历日格补 `min_w(0)`（长标题不再撑宽 200pt）；⑤时间轴滚动拇指由 `left=-6` 改右缘内缩 2（原在裁剪区外不可见）；⑥年视图右栏 `virtual_rows` 补 `.scroll()` 视口（修复 Rune 新告警 `virtual stack ... not inside a scroll viewport` 与列表无法滚动） | 新增用例通过（零 Escape + 侧栏行宽 176 断言）；既有 171 用例全绿 | 通过 |
+| P4 时间轴体验 | 日期表头移出 24h 滚动内容固定在视口上方（原随网格滚走后看不到列日期）；列宽按 窗口−侧栏−页边距−详情面板 可用宽自适应（两周跨度与 900 最小窗不再裁列），拖拽换算使用当帧列宽；`calendar_timeline_renders_grid_and_blocks` 扩展固定表头 + 两周/900 宽零溢出断言 | 截图 `r44-timeline-light`（7 日）/`r44-timeline14-light`（14 日满宽对齐）目检通过；用例通过 | 通过 |
+| P4 样式审计 | 新增 `perf-metrics/rune-style-audit.mjs`（28 项：Apple 色板 6、同心圆角 5、字阶 4、几何 8、禁旧蓝、card 阴影、分段对比色、开关 17×14 与 hover 档），接入 `.github/workflows/ci.yml` perf-gate | `RUNE_STYLE_AUDIT_OK（28/28）` | 通过 |
+| P5 功能面与门禁 | 复核 Tauri 基准功能面：`rune-parity` 共享 121 / 双端独有白名单不变；`ui-entry-parity` 13 设置分区/5 路由/20 键；`cross-shell-geometry` 10 项；`audit-unbounded` 0；`oss-parity` 通过；`bump-version --check 0.1.4` | 八门禁全部 exit 0（见 54.4） | 通过 |
+| P6 终验 | 正式 release（无 tooling，构建 11m46s）**77,067,776 B（73.5MiB）/ sha256 前 16 `1d5a4aefe2ef0be9`**；`cargo test --lib` **172 passed ×2**；clippy/fmt 0；`perf_interact` 20k 两跑取上界回写；20k/50k/100k 真窗探针回写 `baselines.json#rune`；截图 `docs/screenshots/rune/r44-*.png` 目检 | 见 54.4 全表 | 通过 |
+
+### 54.4 验证证据（2026-12-19 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt -- --check` | 0 |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0（本壳 0 warning；仅 `orbit-core` 既有 aes_gcm deprecated 3 条 path 依赖提示） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **172 passed / 0 failed**（5.77s / 6.24s；较 R43 +2：开关按压、全表面 overflow；timeline 用例扩展断言） |
+| 正式 release（`cargo build --release --offline --bin orbit-rune`，无 tooling） | Finished 11m46s；`orbit-rune.exe` **77,067,776 B**，sha256 前 16 `1d5a4aefe2ef0be9` |
+| `perf_interact` 20k（tooling 构建 1e27d303，HeadlessStepper 1280×832@60fps，两跑取上界；1e27d303→79686255 仅性能提交未改交互路径） | idle **0.239** / tapBoard **15.522** / tapList **15.472** / scroll **9.456** / openTask **7.481** ms；阈值 2 / 20 / 24 / 16 / 16 全过（另两跑与截图任务并发受扰，未采纳；`baselines.json#rune.interaction` 已回写） |
+| 20k 真窗 `perf_probe.py`（正式 release，多次复采） | 暖启 **89 / 115ms**（另 85/86ms；新建 exe 首启 2.56s 为冷扫离群）、WS **123.2–124.8MB**、private 113.1–115.3MB、idle **0.0**；`baselines` 取 115/124.8/115.3 |
+| 50k 真窗 `perf_probe.py` | 暖启 **61 / 71ms**（page cache 冷读 292–1005ms；另两跑与其它探针并发 116–145ms 未采纳）、WS **169.0–170.6MB**、private 159.7–161.0MB、idle 0.0；`baselines` 取 71/170.6 |
+| 100k 真窗 `perf_probe.py`（新夹具 `target/tmp/rune100k`：50k 行复制到 **100000** 行唯一 uuid，快照不截断） | 启动 **62 / 69ms**（大文件冷读时 289–815ms）、WS **216.2–216.7MB**、private **211.9–212.3MB**、idle 0.0 |
+| 渲染路径复测（1e27d303 debug + 79686255 正式 release，绝对 `ORBIT_DATA_DIR`） | AMD RX 6600 XT 上最终 release GPU 透明/Mica 20k 5.156/4.938s/5s·273.5MB；1e27d303 debug 透明 3.812/4.156s/5s·402.8MB、opaque 3.453/1.422s/5s·443.3MB；CpuPainter 0.000×2·~123–125MB → 保持 CpuPainter 默认 + `ORBIT_RUNE_GPU=1` 可选 |
+| 门禁 | `RUNE_PARITY_OK` / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK`（10 项）/ `audit-unbounded` 0 / `oss-parity` 通过 / `VERSION_SYNC_OK: 0.1.4` / `RUNE_STYLE_AUDIT_OK（28/28）` / `RUNE_GATE_OK（14 项）`：20k 115ms/124.8MB、50k 71ms/170.6MB、idle 0s/5s、exe 73.5MB/installer 18.6MB、交互 0.2/15.5/15.5/9.5/7.5ms |
+| 截图目检（gitignored `docs/screenshots/rune/r44-*`） | 列表亮/暗、看板、表格亮/暗、四象限亮/暗、日历月/周/时间轴 7 日/时间轴 14 日/议程/年、统计、项目回顾、详情、新建抽屉、设置外观亮/暗/同步/数据/备份/关于；核对：长标题截断、侧栏行对称、标题栏搜索不挤出、时间轴固定表头与 14 日满宽、表格/设置无溢出；`r44-list-light.png` 曾因误用相对 `ORBIT_DATA_DIR` 打开真实库报迁移校验错误（未写入），已改用绝对路径重拍并通过 |
+
+### 54.5 登记未做（不静默）
+
+- **rune-kit 剩余硬编码两项**：输入框 boxed 面（`FieldMetrics` 无 face/edge API）、菜单行 icon 16/gap 10（`MenuMetrics` 无该项）；开关 17×14 已由上游 `press_group` API 关闭。
+- **Windows GPU/Mica 仍为可选**：AMD 驱动上透明（Mica）与 GPU opaque 空闲 CPU 仍异常高（79686255 正式 release 20k 4.9–5.2s/5s·WS 273.5MB；1e27d303 debug 3–4s/5s·WS 400MB+），默认维持 CpuPainter opaque；`ORBIT_RUNE_GPU=1` 留给非 AMD/上游修复后验证。
+- **NSIS 安装包未重打**：本机缺 `makensis`，`installerMB` 沿用 R40 实测 18.6MB。
+- **既有边界**：>100k keyset 分页（100k 整库已实测不截断）、非 Windows 实机/读屏/175% DPI 矩阵、真实签名跨版本升级。
+- **900 宽最小窗的次要视图**：已修复时间轴两周/窄窗列裁切并加断言；表格列宽在 900 宽下仍可能偏紧（列显隐 chips 可手动隐藏），未做全视图 900 宽矩阵。

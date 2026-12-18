@@ -14,6 +14,10 @@
 > 快照说明：HEAD = `7af10dc5`（2026-12-18 NSH Apple-inspired 设计体系提交）；同日本机工作区还包含
 > GPUI / Rune / NSH 的 Apple-inspired 未提交改动与 Rune R42（见 `.goal-loop-ledger.md` 第五十六/五十七轮、`docs/19 §53`）。
 > 本报告把它们作为「当前工作区状态」记录，并在文末单列未提交/边界项；Tauri 壳未参与本轮 Apple 风格重构。
+>
+> 后续更新（2026-12-19）：Rune R44（[`docs/19 §54`](19_rune-desktop-plan.md)）已将上游升至 `79686255`，
+> 关闭本报告 R-P1-2 的「开关 17×14 非等比按压」与 R-P2-1 的 Apple 令牌审计项（`rune-style-audit.mjs` 28/28），
+> 并修掉全表面 772 处布局 Escape；Windows AMD 驱动 GPU idle CPU 仍高，维持 CpuPainter 默认 + `ORBIT_RUNE_GPU=1` 可选。
 
 ## 一、填写说明（模块 1）
 

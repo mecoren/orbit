@@ -23,11 +23,11 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=78e03cdc…`，2026-12-18 上游 dev；
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=79686255…`，2026-12-19 最新 dev；
 > 该版已退役 wgpu/winit/parley fork，Windows 直连原生 DX12/Win32 后端，不再需要
 > `[patch.crates-io]` 的 vendor 补丁），干净机器 `cargo build` 按 lock 解析；本机弱网可用
 > `.cargo/local.toml` 指向**同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 78e03cdc2faf0e94392b996468b42dfbce8a18d8`，再把
+> `git -C <rune> worktree add <dir> 796862553a300c83b064e4f6e8a30859e799cd00`，再把
 > `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
@@ -42,6 +42,30 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R44，2026-12-19）
+
+- **上游追新 79686255（最新 dev）**：Rune / Rune Kit `78e03cdc` → `0211f940`（+139）→ `1e27d303`（+17）→ `79686255`
+  （+27，2026-12-19 收口 dev HEAD，共 +183 提交）；零 API 适配；`Cargo.lock` 61 个 rune git 源离线重生成。新 API：
+  `press_group`/`press_scale_xy`、`focus_group_memory`、wheel policy、`animated_height_auto`、
+  Table 单列 resize、`virtual_keep_mounted_up_to`、`Runtime::overflow_warnings`。
+- **开关按压 17×14**：轨道 `press_group()` + 拇指 `group_press_scale_xy(17/14, 1.0)` 与 hover
+  `group_scale(14/12)` 相乘，达成 12→14→17×14（关闭 rune-kit 开关硬编码一项）；新增四态无头用例。
+- **布局溢出收口**：新增 `all_surfaces_have_no_overflow_escapes`（亮/暗 × 5 视图 × 日历五档 ×
+  5 页 × 设置 13 分区，首轮 772 处 Escape → 0）；修复侧栏行 margin 4pt、按钮底缘 3pt、标题栏
+  搜索 17/68pt、月历日格长标题 200pt、时间轴拇指出裁剪区、年视图右栏虚拟列表缺滚动视口。
+- **时间轴体验**：固定日期表头（不再随 24h 网格滚走）+ 列宽按可用宽自适应（两周/900 最小窗不裁列），
+  拖拽换算用当帧列宽。
+- **渲染路径**：最终 release 79686255 在 AMD RX 6600 XT 上 GPU 透明/Mica 20k 4.9–5.2s/5s·WS 273.5MB
+  （1e27d303 debug opaque 20k 3.5/1.4s/5s·WS 443.3MB）；默认维持 CpuPainter opaque（0 CPU·~123–125MB），
+  新增 `ORBIT_RUNE_GPU=1` 逃生开关（非 AMD/上游修复后可试 GPU）。
+- **样式门禁**：`perf-metrics/rune-style-audit.mjs`（28 项：Apple 色板/同心圆角/字阶/几何/禁旧蓝/
+  card 阴影/分段对比色/开关按压）已接入 CI perf-gate。
+- **验证**：fmt/clippy 0；`cargo test --lib` **172 passed ×2**；八门禁 0；正式 release
+  **77,067,776 B**（sha256 前 16 `1d5a4aefe2ef0be9`）；20k 暖启 89/115ms·WS 124.8MB、
+  50k 暖启 61/71ms·WS 170.6MB、100k（100000 行不截断）启动 62/69ms·WS 216.2–216.7MB、
+  idle 0；`perf_interact` 20k（tooling 1e27d303）：idle 0.239 / tapBoard 15.522 / tapList 15.472 / scroll 9.456 /
+  openTask 7.481ms；截图 `r44-*` 22 张目检。NSIS 因本机缺 `makensis` 未重打（沿用 18.6MB）。
 
 ## 功能面（R42，2026-12-18）
 
