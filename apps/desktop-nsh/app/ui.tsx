@@ -636,7 +636,7 @@ export function Sidebar() {
         </Each>
 
         <If when={!collapsed()}>
-          <ScrollArea class="flex-1 min-h-0">
+          <ScrollArea class="flex-1 min-h-0" testID="sidebar-scroll">
             <View class="pb-[6px] flex-col gap-[1px]">
               <SidebarSection
                 title="项目"
