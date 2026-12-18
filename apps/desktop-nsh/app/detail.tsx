@@ -178,6 +178,25 @@ export function DetailPanel() {
   const customReminderError = signal("");
   const relationPickerOpen = signal(false);
   const relationQuery = signal("");
+  // 重复规则草稿：仅随任务 id 重置，连续点选（星期/序数）立即生效且不被中间 refresh 覆盖。
+  const repeatWeekdaysDraft = linkedSignal<number>(() => {
+    detail()?.id;
+    return untracked(() => detail()?.repeat_weekdays ?? 0);
+  });
+  const repeatMonthModeDraft = linkedSignal<number>(() => {
+    detail()?.id;
+    return untracked(() => detail()?.repeat_month_mode ?? 0);
+  });
+  const repeatNthWeekDraft = linkedSignal<number>(() => {
+    detail()?.id;
+    return untracked(() => detail()?.repeat_nth_week ?? 0);
+  });
+  const repeatExtra = () => ({
+    repeat_weekdays: repeatWeekdaysDraft(),
+    repeat_month_mode: repeatMonthModeDraft(),
+    repeat_nth_week: repeatNthWeekDraft(),
+    repeat_from_done: detail()?.repeat_from_done ?? 0,
+  });
 
   const relationSearchResults = () => {
     const current = detail();
@@ -506,7 +525,7 @@ export function DetailPanel() {
                 {(mode) => (
                   <DropdownMenuItem
                     checked={current().repeat_mode === mode()}
-                    onSelect={() => void setRepeat(current(), mode())}
+                    onSelect={() => void setRepeat(current(), mode(), 0, 0, repeatExtra())}
                   >
                     {REPEAT_LABELS[mode()]}
                   </DropdownMenuItem>
@@ -526,21 +545,27 @@ export function DetailPanel() {
                 >
                   <DropdownMenuItem
                     checked={current().repeat_end_type === 0}
-                    onSelect={() => void setRepeat(current(), current().repeat_mode, 0, 0)}
+                    onSelect={() => void setRepeat(current(), current().repeat_mode, 0, 0, repeatExtra())}
                   >
                     永不结束
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     checked={current().repeat_end_type === 1}
                     onSelect={() =>
-                      void setRepeat(current(), current().repeat_mode, 1, todayZero() + 30 * DAY)
+                      void setRepeat(
+                        current(),
+                        current().repeat_mode,
+                        1,
+                        todayZero() + 30 * DAY,
+                        repeatExtra(),
+                      )
                     }
                   >
                     指定日期
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     checked={current().repeat_end_type === 2}
-                    onSelect={() => void setRepeat(current(), current().repeat_mode, 2, 5)}
+                    onSelect={() => void setRepeat(current(), current().repeat_mode, 2, 5, repeatExtra())}
                   >
                     指定次数
                   </DropdownMenuItem>
@@ -563,6 +588,7 @@ export function DetailPanel() {
                               current().repeat_mode,
                               1,
                               todayZero() + days() * DAY,
+                              repeatExtra(),
                             )
                           }
                         >
@@ -585,7 +611,13 @@ export function DetailPanel() {
                       {(count) => (
                         <DropdownMenuItem
                           onSelect={() =>
-                            void setRepeat(current(), current().repeat_mode, 2, count())
+                            void setRepeat(
+                              current(),
+                              current().repeat_mode,
+                              2,
+                              count(),
+                              repeatExtra(),
+                            )
                           }
                         >
                           {`${count()} 次`}
@@ -604,22 +636,24 @@ export function DetailPanel() {
                     <Each of={WEEKDAY_CHIPS} key={(chip) => chip.bit}>
                       {(chip) => {
                         const active = () =>
-                          ((current().repeat_weekdays ?? 0) & chip().bit) !== 0;
+                          (repeatWeekdaysDraft() & chip().bit) !== 0;
                         return (
                           <Button
                             size="xs"
                             accessibilityLabel={`星期${chip().label}`}
                             variant={active() ? "primary" : "default"}
                             selected={active()}
-                            onPress={() =>
+                            onPress={() => {
+                              const next = repeatWeekdaysDraft() ^ chip().bit;
+                              repeatWeekdaysDraft.set(next);
                               void setRepeat(
                                 current(),
                                 current().repeat_mode,
                                 current().repeat_end_type ?? 0,
                                 current().repeat_end_param ?? 0,
-                                { repeat_weekdays: (current().repeat_weekdays ?? 0) ^ chip().bit },
-                              )
-                            }
+                                { ...repeatExtra(), repeat_weekdays: next },
+                              );
+                            }}
                           >
                             {chip().label}
                           </Button>
@@ -634,69 +668,76 @@ export function DetailPanel() {
                   trigger={
                     <FieldTrigger
                       label="每月方式"
-                      value={
-                        (current().repeat_month_mode ?? 0) === 1 ? "按第 N 个星期" : "按日号"
-                      }
+                      value={repeatMonthModeDraft() === 1 ? "按第 N 个星期" : "按日号"}
                     />
                   }
                 >
                   <DropdownMenuItem
-                    checked={(current().repeat_month_mode ?? 0) === 0}
-                    onSelect={() =>
+                    checked={repeatMonthModeDraft() === 0}
+                    onSelect={() => {
+                      repeatMonthModeDraft.set(0);
+                      repeatNthWeekDraft.set(0);
                       void setRepeat(
                         current(),
                         current().repeat_mode,
                         current().repeat_end_type ?? 0,
                         current().repeat_end_param ?? 0,
-                        { repeat_month_mode: 0, repeat_nth_week: 0 },
-                      )
-                    }
+                        { ...repeatExtra(), repeat_month_mode: 0, repeat_nth_week: 0 },
+                      );
+                    }}
                   >
                     按日号
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    checked={(current().repeat_month_mode ?? 0) === 1}
-                    onSelect={() =>
+                    checked={repeatMonthModeDraft() === 1}
+                    onSelect={() => {
+                      const nextNth = repeatNthWeekDraft() || 1;
+                      const nextWeekdays =
+                        repeatWeekdaysDraft() ||
+                        weekdayBitForMs(current().due_date ?? Date.now());
+                      repeatMonthModeDraft.set(1);
+                      repeatNthWeekDraft.set(nextNth);
+                      repeatWeekdaysDraft.set(nextWeekdays);
                       void setRepeat(
                         current(),
                         current().repeat_mode,
                         current().repeat_end_type ?? 0,
                         current().repeat_end_param ?? 0,
                         {
+                          ...repeatExtra(),
                           repeat_month_mode: 1,
-                          repeat_nth_week: current().repeat_nth_week || 1,
-                          repeat_weekdays:
-                            current().repeat_weekdays ||
-                            weekdayBitForMs(current().due_date ?? Date.now()),
+                          repeat_nth_week: nextNth,
+                          repeat_weekdays: nextWeekdays,
                         },
-                      )
-                    }
+                      );
+                    }}
                   >
                     按第 N 个星期
                   </DropdownMenuItem>
                 </DropdownMenu>
-                <If when={(current().repeat_month_mode ?? 0) === 1}>
+                <If when={repeatMonthModeDraft() === 1}>
                   <DropdownMenu
                     trigger={
                       <FieldTrigger
                         label="第几个"
-                        value={nthWeekLabel(current().repeat_nth_week ?? 1) ?? "第 1 个"}
+                        value={nthWeekLabel(repeatNthWeekDraft() || 1) ?? "第 1 个"}
                       />
                     }
                   >
                     <Each of={[1, 2, 3, 4, 5, 6]} key={(nth) => nth}>
                       {(nth) => (
                         <DropdownMenuItem
-                          checked={(current().repeat_nth_week ?? 1) === nth()}
-                          onSelect={() =>
+                          checked={(repeatNthWeekDraft() || 1) === nth()}
+                          onSelect={() => {
+                            repeatNthWeekDraft.set(nth());
                             void setRepeat(
                               current(),
                               current().repeat_mode,
                               current().repeat_end_type ?? 0,
                               current().repeat_end_param ?? 0,
-                              { repeat_nth_week: nth() },
-                            )
-                          }
+                              { ...repeatExtra(), repeat_nth_week: nth() },
+                            );
+                          }}
                         >
                           {nthWeekLabel(nth()) ?? ""}
                         </DropdownMenuItem>
@@ -708,22 +749,23 @@ export function DetailPanel() {
                     <View class="flex-row flex-wrap gap-[4px]">
                       <Each of={WEEKDAY_CHIPS} key={(chip) => chip.bit}>
                         {(chip) => {
-                          const active = () => (current().repeat_weekdays ?? 0) === chip().bit;
+                          const active = () => repeatWeekdaysDraft() === chip().bit;
                           return (
                             <Button
                               size="xs"
                               accessibilityLabel={`每月星期${chip().label}`}
                               variant={active() ? "primary" : "default"}
                               selected={active()}
-                              onPress={() =>
+                              onPress={() => {
+                                repeatWeekdaysDraft.set(chip().bit);
                                 void setRepeat(
                                   current(),
                                   current().repeat_mode,
                                   current().repeat_end_type ?? 0,
                                   current().repeat_end_param ?? 0,
-                                  { repeat_weekdays: chip().bit },
-                                )
-                              }
+                                  { ...repeatExtra(), repeat_weekdays: chip().bit },
+                                );
+                              }}
                             >
                               {chip().label}
                             </Button>
@@ -739,12 +781,12 @@ export function DetailPanel() {
                   <Text class="text-[12px] text-muted-foreground">重复预览</Text>
                   <Text class="text-[13px] text-foreground">
                     {repeatLabel(current().repeat_mode, current().repeat_after ?? 1, {
-                      weekdays: current().repeat_weekdays,
+                      weekdays: repeatWeekdaysDraft(),
                       endType: current().repeat_end_type,
                       endParam: current().repeat_end_param,
                       fromDone: current().repeat_from_done,
-                      monthMode: current().repeat_month_mode,
-                      nthWeek: current().repeat_nth_week,
+                      monthMode: repeatMonthModeDraft(),
+                      nthWeek: repeatNthWeekDraft(),
                     })}
                   </Text>
                 </View>

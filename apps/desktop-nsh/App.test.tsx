@@ -96,7 +96,8 @@ test("edits a task title in the detail panel", async () => {
   await app.type("id:detail-title", " 已改");
   await app.submit("id:detail-title");
 
-  await app.waitFor(`text:${title} 已改`, { timeout: 15000 });
+  // 输入框自身也会命中 `text:` 选择器，这里等任务行文本真正刷新（慢盘下写后刷新异步）。
+  await app.waitUntil(() => app.texts().includes(`${title} 已改`), { timeout: 15000 });
   expect(app.texts()).toContain(`${title} 已改`);
 });
 

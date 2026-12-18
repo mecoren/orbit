@@ -1804,7 +1804,52 @@ export const REPEAT_END_LABELS: Record<number, string> = {
   2: "按次数",
 };
 
-export async function setRepeat(
+// 重复规则写路径：连续点选（星期 chips / 每月序数）先在界面草稿即时生效，
+// 120ms 内合并为最后一次完整意图再落库（避免逐键 patchTask+refresh 重渲染把下一击吞掉）。
+let repeatPending: {
+  task: Task;
+  mode: number;
+  endType: number;
+  endParam: number;
+  extra?: {
+    repeat_weekdays?: number;
+    repeat_from_done?: number;
+    repeat_month_mode?: number;
+    repeat_nth_week?: number;
+  };
+} | null = null;
+let repeatTimer: ReturnType<typeof setTimeout> | null = null;
+let repeatDraining = false;
+
+async function drainRepeatWrites() {
+  if (repeatDraining) return;
+  repeatDraining = true;
+  try {
+    while (repeatPending != null) {
+      const pending = repeatPending;
+      repeatPending = null;
+      const latest = detail()?.id === pending.task.id ? detail()! : pending.task;
+      const weekdays = pending.extra?.repeat_weekdays ?? latest.repeat_weekdays ?? 0;
+      const fromDone = pending.extra?.repeat_from_done ?? latest.repeat_from_done ?? 0;
+      const monthMode = pending.extra?.repeat_month_mode ?? latest.repeat_month_mode ?? 0;
+      const nthWeek = pending.extra?.repeat_nth_week ?? latest.repeat_nth_week ?? 0;
+      await patchTask(pending.task.id, {
+        repeat_mode: pending.mode,
+        repeat_end_type: pending.mode === 0 ? 0 : pending.endType,
+        repeat_end_param: pending.mode === 0 ? 0 : pending.endParam,
+        repeat_weekdays: pending.mode === 2 || pending.mode === 3 ? weekdays : 0,
+        repeat_from_done: pending.mode === 0 ? 0 : fromDone,
+        repeat_month_mode: pending.mode === 3 ? monthMode : 0,
+        repeat_nth_week: pending.mode === 3 ? nthWeek : 0,
+      });
+    }
+  } finally {
+    repeatDraining = false;
+  }
+}
+
+/** 写重复规则（合并连点后落库：以最后一次调用的完整参数为准）。 */
+export function setRepeat(
   task: Task,
   mode: number,
   endType = 0,
@@ -1815,20 +1860,14 @@ export async function setRepeat(
     repeat_month_mode?: number;
     repeat_nth_week?: number;
   },
-) {
-  const weekdays = extra?.repeat_weekdays ?? task.repeat_weekdays ?? 0;
-  const fromDone = extra?.repeat_from_done ?? task.repeat_from_done ?? 0;
-  const monthMode = extra?.repeat_month_mode ?? task.repeat_month_mode ?? 0;
-  const nthWeek = extra?.repeat_nth_week ?? task.repeat_nth_week ?? 0;
-  await patchTask(task.id, {
-    repeat_mode: mode,
-    repeat_end_type: mode === 0 ? 0 : endType,
-    repeat_end_param: mode === 0 ? 0 : endParam,
-    repeat_weekdays: mode === 2 || mode === 3 ? weekdays : 0,
-    repeat_from_done: mode === 0 ? 0 : fromDone,
-    repeat_month_mode: mode === 3 ? monthMode : 0,
-    repeat_nth_week: mode === 3 ? nthWeek : 0,
-  });
+): Promise<void> {
+  repeatPending = { task, mode, endType, endParam, extra };
+  if (repeatTimer != null) clearTimeout(repeatTimer);
+  repeatTimer = setTimeout(() => {
+    repeatTimer = null;
+    void drainRepeatWrites();
+  }, 120);
+  return Promise.resolve();
 }
 
 export async function setStartDate(task: Task, startDate: number | null) {
