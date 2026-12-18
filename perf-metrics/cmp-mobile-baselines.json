@@ -32,43 +32,38 @@
   "measured": {
     "label": "cmp",
     "pkg": "cn.wait.orbit.cmp",
-    "measuredAt": "2026-12-18T18:47:51.993Z",
+    "measuredAt": "2026-12-18T22:12:42.627Z",
     "coldStart": {
       "runs": [
-        1816,
-        1224,
-        846,
-        1436,
-        839,
-        1675,
-        1943,
-        2045,
-        1782,
-        1781
+        2683,
+        2252,
+        2396,
+        1811,
+        1592,
+        1397,
+        1093,
+        1572,
+        1360,
+        1398
       ],
-      "p50": 1675,
-      "p95": 2045
+      "p50": 1572,
+      "p95": 2683
     },
     "pssMb": {
       "samples": [
-        42.2,
-        38.7,
-        39.2
+        39.8,
+        39.9,
+        39.9
       ],
-      "median": 39.2
+      "median": 39.9
     },
     "jank": {
-      "list_scroll": {
-        "ratio": 0,
-        "frames": 0,
-        "gpuP50Ms": 4950,
-        "environment": "software-gpu"
-      },
+      "list_scroll": null,
       "view_switch": null,
       "calendar_page": null,
       "sheet_open": null,
       "menu_morph": null
     }
   },
-  "$measuredAt": "2026-12-18T18:47:51.993Z"
+  "$measuredAt": "2026-12-18T22:12:42.627Z"
 }

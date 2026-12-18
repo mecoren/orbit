@@ -384,9 +384,10 @@
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
 ./gradlew :composeApp:desktopTest --rerun-tasks  # 282/282 ×2（0 fail / 0 skip）
-./gradlew :androidApp:assembleDebug      # Debug APK 26,953,480 B
-./gradlew :androidApp:assembleRelease    # Release APK 3,979,623 B（未签名；签名走发版密钥）
-./gradlew :desktopApp:createDistributable # app 目录 147,153,773 B（254 文件，runtime JDK 25）
+./gradlew :androidApp:assembleDebug      # Debug APK 27,169,230 B
+./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 3,996,007 B（未传属性时默认硬失败；签名走发版密钥）
+./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,183,231 B
+./gradlew :desktopApp:createDistributable # app 目录 147,261,946 B（254 文件，runtime JDK 25）
 ./gradlew :desktopApp:packageMsi         # MSI 67,689,162 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
@@ -412,8 +413,8 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 8 项静态门禁 + PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
 | 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **282/282**，连跑两遍） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮 Debug **26,953,480 B** / Release **3,979,623 B** / desktop app **147,153,773 B** |
-| 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线；第二十七轮实测冷启动 p50 **1675ms** / P95 **2045ms** / PSS **39.2MB**（jank software-gpu SKIP） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第三批实测 Debug **27,169,230 B** / Release unsigned **3,996,007 B** / AAB **8,183,231 B** / desktop app **147,261,946 B**（254 文件）；未签名 release 默认硬失败（负向 exit 1） |
+| 性能 | `node perf-metrics/cmp-mobile.mjs --gate --record` | 发布前（有设备时） | 第三批复测（Release 签名包 / Pixel_9_Pro_XL / swiftshader）：冷启动 p50 **1572ms** / p95 **2683ms**、TOTAL PSS **39.9MB**、jank `null`（software-gpu SKIP），`--gate --record` 先判 thresholds 后回写基线并通过；对比 Flutter 参照（冷启动 2.31–4.59s / PSS 90–97MB）：p50 低于参照下界、PSS 显著更低，p95 落在参照区间内，jank 真机帧数据未采 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第二十三轮按 Flutter 现网源码逐页复核设置子页并把视觉/交互语言统一到设置分组原语：外观（四行下拉偏好 +
