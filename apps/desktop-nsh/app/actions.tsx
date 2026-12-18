@@ -1,5 +1,5 @@
 // 分诊 / 周回顾 / 项目回顾中心 / 全局搜索 / 命令面板：与 Tauri 同名功能对齐的对话框与视图。
-import { effect, signal, Text, untracked, View } from "nsh";
+import { effect, keymap, signal, Text, untracked, View } from "nsh";
 import {
   Button,
   Card,
@@ -593,6 +593,30 @@ export function GlobalSearchDialog() {
   const results = signal<GlobalSearchResult | null>(null);
   const loading = signal(false);
   const error = signal("");
+  const active = signal(0);
+
+  type Hit =
+    | { kind: "project"; id: number; key: string }
+    | { kind: "task"; id: number; key: string }
+    | { kind: "comment"; taskId: number; key: string };
+  const flatResults = (): Hit[] => {
+    const r = results();
+    if (r == null) return [];
+    return [
+      ...r.projects.map<Hit>((p) => ({ kind: "project", id: p.id, key: `p:${p.id}` })),
+      ...r.tasks.map<Hit>((t) => ({ kind: "task", id: t.id, key: `t:${t.id}` })),
+      ...r.comments.map<Hit>((c) => ({
+        kind: "comment",
+        taskId: c.task_id,
+        key: `c:${c.comment_id}`,
+      })),
+    ];
+  };
+  const moveActive = (delta: number) => {
+    const items = flatResults();
+    if (items.length === 0) return;
+    active.update((index) => Math.min(items.length - 1, Math.max(0, index + delta)));
+  };
 
   effect(() => {
     if (!globalSearchOpen()) return;
@@ -634,6 +658,37 @@ export function GlobalSearchDialog() {
     selectView("project", id);
   };
 
+  const runActive = () => {
+    const item = flatResults()[active()];
+    if (item == null) return;
+    if (item.kind === "project") openProject(item.id);
+    else if (item.kind === "task") openTask(item.id);
+    else openTask(item.taskId);
+  };
+
+  const hitClass = (key: string, base: string) =>
+    active() === flatResults().findIndex((item) => item.key === key)
+      ? `${base} bg-accent active:bg-accent`
+      : `${base} hover:bg-muted active:bg-accent`;
+
+  effect(() => {
+    keyword();
+    results();
+    untracked(() => active.set(0));
+  });
+
+  effect(() => {
+    if (!globalSearchOpen()) return;
+    const offs = [
+      keymap.bind("arrowdown", () => moveActive(1), { when: "always", overFocused: true }),
+      keymap.bind("arrowup", () => moveActive(-1), { when: "always", overFocused: true }),
+      keymap.bind("enter", () => runActive(), { when: "always", overFocused: true }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  });
+
   return (
     <Dialog
       open={globalSearchOpen()}
@@ -670,7 +725,10 @@ export function GlobalSearchDialog() {
                 <Each of={results()!.projects} key={(project) => `p:${project.id}`}>
                   {(project) => (
                     <View
-                      class="h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                      class={hitClass(
+                        `p:${project().id}`,
+                        "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px]",
+                      )}
                       role="button"
                       accessibilityLabel={`项目 ${project().title}`}
                       onPress={() => openProject(project().id)}
@@ -688,7 +746,10 @@ export function GlobalSearchDialog() {
                 <Each of={results()!.tasks} key={(task) => `t:${task.id}`}>
                   {(task) => (
                     <View
-                      class="h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                      class={hitClass(
+                        `t:${task().id}`,
+                        "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px]",
+                      )}
                       role="button"
                       accessibilityLabel={`任务 ${task().title}`}
                       onPress={() => openTask(task().id)}
@@ -709,7 +770,10 @@ export function GlobalSearchDialog() {
                 <Each of={results()!.comments} key={(hit) => `c:${hit.comment_id}`}>
                   {(hit) => (
                     <View
-                      class="min-h-[32px] flex-row items-center gap-[8px] px-[8px] py-[4px] rounded-[10px] hover:bg-muted active:bg-accent"
+                      class={hitClass(
+                        `c:${hit().comment_id}`,
+                        "min-h-[32px] flex-row items-center gap-[8px] px-[8px] py-[4px] rounded-[10px]",
+                      )}
                       role="button"
                       accessibilityLabel={`评论 ${hit().task_title}`}
                       onPress={() => openTask(hit().task_id)}
@@ -756,6 +820,7 @@ interface PaletteItem {
 
 export function CommandPaletteDialog() {
   const query = signal("");
+  const active = signal(0);
 
   const routes: PaletteItem[] = [
     { key: "r:myday", label: "我的一天", icon: "HomeScreen", run: () => selectView("myday") },
@@ -848,11 +913,47 @@ export function CommandPaletteDialog() {
     { title: "最近任务", items: filter(recent()) },
   ];
 
+  const flatItems = () => groups().flatMap((group) => group.items);
+
+  const moveActive = (delta: number) => {
+    const items = flatItems();
+    if (items.length === 0) return;
+    active.update((index) => Math.min(items.length - 1, Math.max(0, index + delta)));
+  };
+
+  const runActive = () => {
+    const item = flatItems()[active()];
+    if (item != null) runItem(item);
+  };
+
+  const paletteRowClass = (key: string) =>
+    active() === flatItems().findIndex((item) => item.key === key)
+      ? "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] bg-accent active:bg-accent"
+      : "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent";
+
+  effect(() => {
+    query();
+    commandPaletteOpen();
+    untracked(() => active.set(0));
+  });
+
+  effect(() => {
+    if (!commandPaletteOpen()) return;
+    const offs = [
+      keymap.bind("arrowdown", () => moveActive(1), { when: "always", overFocused: true }),
+      keymap.bind("arrowup", () => moveActive(-1), { when: "always", overFocused: true }),
+      keymap.bind("enter", () => runActive(), { when: "always", overFocused: true }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  });
+
   return (
     <Dialog
       open={commandPaletteOpen()}
       title="命令面板"
-      summary="搜索页面、命令或最近任务"
+      summary="搜索页面、命令或最近任务 · ↑↓ 选择 / Enter 执行"
       cancelText="关闭"
       onOpenChange={(e) => {
         commandPaletteOpen.set(e.open);
@@ -877,7 +978,7 @@ export function CommandPaletteDialog() {
                     <Each of={group().items} key={(item) => item.key}>
                       {(item) => (
                         <View
-                          class="h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                          class={paletteRowClass(item().key)}
                           role="button"
                           accessibilityLabel={item().label}
                           onPress={() => runItem(item())}

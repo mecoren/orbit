@@ -1481,3 +1481,39 @@ test("reschedules and resizes a task on the timeline", async () => {
     { timeout: 15000 },
   );
 });
+
+test("navigates lists and the command palette with the keyboard", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const project = `键盘导航项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  await app.press(`label:${project}`);
+  const title = `键盘任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  // 列表：j 聚焦首行 → Enter 打开详情 → Esc 关闭。
+  await app.keyboard.press("j");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:detail-title", { state: "gone", timeout: 15000 });
+
+  // 命令面板：mod+p → 输入筛选 → ↓/Enter 执行「视图：看板」。
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "视图：看板");
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:看板列 未开始", { timeout: 15000 });
+
+  // 全局搜索：mod+k → 输入任务名 → ↓/Enter 打开命中任务详情。
+  await app.keyboard.press("mod+k");
+  await app.waitFor("label:全局搜索关键词", { timeout: 15000 });
+  await app.type("label:全局搜索关键词", title);
+  await app.waitFor(`label:任务 ${title}`, { timeout: 15000 });
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+});

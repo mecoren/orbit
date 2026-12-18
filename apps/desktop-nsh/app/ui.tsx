@@ -1,5 +1,5 @@
 // 壳层与列表：标题栏、侧栏、视图头、任务行/分组、空态、轻提示宿主。
-import { appInfo, computed, effect, List, signal, Text, token, untracked, View, windowSize } from "nsh";
+import { appInfo, computed, effect, keymap, List, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { TitleBar } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import {
@@ -118,12 +118,14 @@ import {
   parseCapacityBudget,
   todayLoadMinutes,
 } from "./capacity";
-import type { Signal } from "nsh";
+import type { ListRef, Signal } from "nsh";
 
 /** 列表行拖拽落点提示（虚拟化行共享的瞬态信号；拖拽结束/离开即清）。 */
 const taskDropHint = signal<{ taskId: number; placement: DropPlacement } | null>(null);
 /** 项目树拖拽落点提示：before/after 行内指示线、nest 高亮目标行、root 高亮分区头。 */
 const projectDropHint = signal<{ id: number; mode: ProjectDropMode } | null>(null);
+/** 列表键盘导航当前行（j/k/↑/↓ 移动，Enter/Space 打开详情；切换视图清空）。 */
+const listActiveTaskId = signal<number | null>(null);
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
@@ -950,19 +952,20 @@ function TaskRow(props: { task: Task }) {
       ? "收件箱"
       : (projects().find((row) => row.id === props.task.project_id)?.title ?? "收件箱");
   const selected = () => selectedIds().has(props.task.id);
+  const keyboardActive = () => listActiveTaskId() === props.task.id;
   const dropPlacement = () => {
     const hint = taskDropHint();
     return hint != null && hint.taskId === props.task.id ? hint.placement : null;
   };
   const rowStyle = () => {
     const placement = dropPlacement();
-    if (placement == null) return undefined;
-    return {
-      boxShadow:
-        placement === "before"
-          ? `inset 0 2px 0 0 ${token("primary")}`
-          : `inset 0 -2px 0 0 ${token("primary")}`,
-    };
+    const ring = keyboardActive() ? `inset 0 0 0 1px ${token("primary")}` : null;
+    if (placement == null) return ring != null ? { boxShadow: ring } : undefined;
+    const line =
+      placement === "before"
+        ? `inset 0 2px 0 0 ${token("primary")}`
+        : `inset 0 -2px 0 0 ${token("primary")}`;
+    return { boxShadow: ring != null ? `${line}, ${ring}` : line };
   };
   const acceptsTask = (value: unknown) => {
     const payload = parseTaskDrag(value);
@@ -1175,6 +1178,85 @@ export function TaskList() {
       parsed.repeat != null;
     return hasHits ? parsed : null;
   };
+  let listNode: ListRef | null = null;
+
+  const taskRows = () => listRows().filter((row) => row.kind === "task");
+
+  const scrollToActive = (rowIndex: number) => {
+    const node = listNode;
+    if (node == null) return;
+    const visibleRows = Math.max(1, Math.floor((windowSize().height - 280) / 30));
+    void node
+      .measureScrollPosition()
+      .then((pos) => {
+        if (pos == null) return;
+        if (rowIndex >= pos.index && rowIndex < pos.index + visibleRows) return;
+        node.scrollToIndex({
+          index: rowIndex,
+          animated: true,
+          viewPosition: rowIndex < pos.index ? 0 : 1,
+        });
+      })
+      .catch(() => {});
+  };
+
+  const moveListActive = (dir: "up" | "down") => {
+    const rows = taskRows();
+    if (rows.length === 0) return;
+    const currentId = listActiveTaskId() ?? selectedTaskId();
+    const currentIndex = rows.findIndex(
+      (row) => row.kind === "task" && row.task != null && row.task.id === currentId,
+    );
+    const delta = dir === "down" ? 1 : -1;
+    const nextIndex =
+      currentIndex < 0
+        ? dir === "down"
+          ? 0
+          : rows.length - 1
+        : Math.min(rows.length - 1, Math.max(0, currentIndex + delta));
+    if (nextIndex === currentIndex) return;
+    const next = rows[nextIndex];
+    if (next.kind !== "task" || next.task == null) return;
+    listActiveTaskId.set(next.task.id);
+    const fullIndex = listRows().findIndex(
+      (row) => row.kind === "task" && row.task != null && row.task.id === next.task!.id,
+    );
+    if (fullIndex >= 0) scrollToActive(fullIndex);
+  };
+
+  const activateListActive = () => {
+    const id = listActiveTaskId() ?? selectedTaskId();
+    if (id != null) void selectTask(id);
+  };
+
+  effect(() => {
+    view();
+    untracked(() => listActiveTaskId.set(null));
+  });
+
+  effect(() => {
+    const offs = [
+      keymap.bind("j", () => moveListActive("down"), { when: "notEditing" }),
+      keymap.bind("k", () => moveListActive("up"), { when: "notEditing" }),
+      keymap.bind("arrowdown", () => moveListActive("down"), { when: "notEditing" }),
+      keymap.bind("arrowup", () => moveListActive("up"), { when: "notEditing" }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  });
+
+  effect(() => {
+    if (listActiveTaskId() == null) return;
+    const offs = [
+      keymap.bind("enter", () => activateListActive(), { when: "notEditing" }),
+      keymap.bind("space", () => activateListActive(), { when: "notEditing" }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  });
+
   return (
     <View class="flex-1 min-h-0 px-[16px] py-[12px] flex-col">
       <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
@@ -1399,6 +1481,9 @@ export function TaskList() {
         </If>
         <If when={listRows().length > 0}>
           <List
+            ref={(node: ListRef) => {
+              listNode = node;
+            }}
             testID="task-list"
             class="flex-1 min-h-0"
             each={listRows()}
