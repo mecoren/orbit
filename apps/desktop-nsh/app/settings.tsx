@@ -21,6 +21,7 @@ import {
   TextField,
 } from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
+import { buildFilterConditions, projectSummary } from "./filterform";
 import {
   accentColor,
   appearanceMode,
@@ -1455,7 +1456,7 @@ function FilterSection() {
   const dueWithin = signal(0);
   const overdue = signal(false);
   const favoriteOnly = signal(false);
-  const projectId = signal<number | null>(null);
+  const projectIds = signal<number[]>([]);
   const labelIds = signal<number[]>([]);
   const hasReminder = signal<"" | "yes" | "no">("");
   const hasAttachment = signal<"" | "yes" | "no">("");
@@ -1486,7 +1487,7 @@ function FilterSection() {
     dueWithin.set(0);
     overdue.set(false);
     favoriteOnly.set(false);
-    projectId.set(null);
+    projectIds.set([]);
     labelIds.set([]);
     hasReminder.set("");
     hasAttachment.set("");
@@ -1507,7 +1508,7 @@ function FilterSection() {
     dueWithin.set(cond.due_within_days ?? 0);
     overdue.set(cond.due_overdue ?? false);
     favoriteOnly.set(cond.favorite_only ?? false);
-    projectId.set(cond.project_ids?.[0] ?? null);
+    projectIds.set(cond.project_ids ?? []);
     labelIds.set(cond.label_ids ?? []);
     hasReminder.set(cond.has_reminder == null ? "" : cond.has_reminder ? "yes" : "no");
     hasAttachment.set(cond.has_attachment == null ? "" : cond.has_attachment ? "yes" : "no");
@@ -1520,31 +1521,34 @@ function FilterSection() {
   };
 
   const submit = () => {
-    const conditions: SavedFilterConditions = {};
-    if (status() !== "") conditions.status = status();
-    if (priorityMin() > 0) conditions.priority_min = priorityMin();
-    if (dueWithin() > 0) conditions.due_within_days = dueWithin();
-    if (overdue()) conditions.due_overdue = true;
-    if (favoriteOnly()) conditions.favorite_only = true;
-    if (projectId() != null) conditions.project_ids = [projectId()!];
-    if (labelIds().length > 0) conditions.label_ids = labelIds();
-    if (triRule(hasReminder()) != null) conditions.has_reminder = triRule(hasReminder());
-    if (triRule(hasAttachment()) != null) conditions.has_attachment = triRule(hasAttachment());
-    if (triRule(hasOpenSubtask()) != null) conditions.has_open_subtask = triRule(hasOpenSubtask());
-    const dueFrom = dateToMs(dueFromText());
-    const dueUntil = dateToMs(dueUntilText());
-    const createdFrom = dateToMs(createdFromText());
-    const doneFrom = dateToMs(doneFromText());
-    if (dueFrom != null) conditions.due_from = dueFrom;
-    if (dueUntil != null) conditions.due_until = dueUntil;
-    if (createdFrom != null) conditions.created_from = createdFrom;
-    if (doneFrom != null) conditions.done_from = doneFrom;
+    const conditions = buildFilterConditions({
+      status: status(),
+      priorityMin: priorityMin(),
+      dueWithinDays: dueWithin(),
+      overdueOnly: overdue(),
+      favoriteOnly: favoriteOnly(),
+      projectIds: projectIds(),
+      labelIds: labelIds(),
+      hasReminder: triRule(hasReminder()) ?? null,
+      hasAttachment: triRule(hasAttachment()) ?? null,
+      hasOpenSubtask: triRule(hasOpenSubtask()) ?? null,
+      dueFrom: dateToMs(dueFromText()),
+      dueUntil: dateToMs(dueUntilText()),
+      createdFrom: dateToMs(createdFromText()),
+      doneFrom: dateToMs(doneFromText()),
+    });
     void saveSavedFilter({ id: editId() ?? undefined, name: name(), conditions });
     editorOpen.set(false);
   };
 
   const toggleLabel = (id: number) => {
     labelIds.update((list) =>
+      list.includes(id) ? list.filter((row) => row !== id) : [...list, id],
+    );
+  };
+
+  const toggleProject = (id: number) => {
+    projectIds.update((list) =>
       list.includes(id) ? list.filter((row) => row !== id) : [...list, id],
     );
   };
@@ -1659,37 +1663,47 @@ function FilterSection() {
           >
             <Each of={[0, 1, 3, 7, 14, 30]} key={(days) => days}>
               {(days) => (
-                <DropdownMenuItem checked={dueWithin() === days()} onSelect={() => dueWithin.set(days())}>
+                <DropdownMenuItem
+                  checked={dueWithin() === days()}
+                  onSelect={() => {
+                    dueWithin.set(days());
+                    if (days() > 0) {
+                      overdue.set(false);
+                      dueFromText.set("");
+                      dueUntilText.set("");
+                    }
+                  }}
+                >
                   {days() === 0 ? "不限" : `${days()} 天内`}
                 </DropdownMenuItem>
               )}
             </Each>
           </DropdownMenu>
-          <DropdownMenu
-            trigger={
-              <Row title="项目" summary={projectId() == null ? "不限" : projectName(projectId())}>
-                <Icon name="ChevronRight" size="xs" />
-              </Row>
-            }
-          >
-            <DropdownMenuItem checked={projectId() == null} onSelect={() => projectId.set(null)}>
-              不限
-            </DropdownMenuItem>
+          <View class="flex-col gap-[4px]">
+            <UiText textType="body2">项目（可多选）</UiText>
             <Each of={projects()} key={(project) => project.id}>
               {(project) => (
-                <DropdownMenuItem
-                  checked={projectId() === project().id}
-                  onSelect={() => projectId.set(project().id)}
+                <Checkbox
+                  checked={projectIds().includes(project().id)}
+                  accessibilityLabel={`筛选项目 ${project().title}`}
+                  onChange={() => toggleProject(project().id)}
                 >
                   {project().title}
-                </DropdownMenuItem>
+                </Checkbox>
               )}
             </Each>
-          </DropdownMenu>
+          </View>
           <PreferenceSwitch
             title="仅逾期"
             checked={overdue()}
-            onChange={(e) => overdue.set(e.checked)}
+            onChange={(e) => {
+              overdue.set(e.checked);
+              if (e.checked) {
+                dueWithin.set(0);
+                dueFromText.set("");
+                dueUntilText.set("");
+              }
+            }}
           />
           <PreferenceSwitch
             title="仅收藏"
@@ -1751,7 +1765,13 @@ function FilterSection() {
                 label="截止起（YYYY-MM-DD）"
                 size="sm"
                 value={dueFromText()}
-                onChange={(e) => dueFromText.set(e.value)}
+                onChange={(e) => {
+                  dueFromText.set(e.value);
+                  if (e.value.trim() !== "") {
+                    overdue.set(false);
+                    dueWithin.set(0);
+                  }
+                }}
               />
             </View>
             <View class="w-[48%]">
@@ -1759,7 +1779,13 @@ function FilterSection() {
                 label="截止止（不含当日）"
                 size="sm"
                 value={dueUntilText()}
-                onChange={(e) => dueUntilText.set(e.value)}
+                onChange={(e) => {
+                  dueUntilText.set(e.value);
+                  if (e.value.trim() !== "") {
+                    overdue.set(false);
+                    dueWithin.set(0);
+                  }
+                }}
               />
             </View>
             <View class="w-[48%]">
@@ -1785,6 +1811,7 @@ function FilterSection() {
               {(label) => (
                 <Checkbox
                   checked={labelIds().includes(label().id)}
+                  accessibilityLabel={`筛选标签 ${label().title}`}
                   onChange={() => toggleLabel(label().id)}
                 >
                   {label().title}
@@ -1816,7 +1843,8 @@ function filterSummary(conditionsJson: string): string {
   if (cond.due_until != null) parts.push(`截止<${formatDateTime(cond.due_until).slice(0, 10)}`);
   if (cond.created_from != null) parts.push(`创建≥${formatDateTime(cond.created_from).slice(0, 10)}`);
   if (cond.done_from != null) parts.push(`完成≥${formatDateTime(cond.done_from).slice(0, 10)}`);
-  if (cond.project_ids?.length) parts.push(`项目 ${projectName(cond.project_ids[0])}`);
+  const projectsText = projectSummary(cond.project_ids, (id) => projectName(id));
+  if (projectsText != null) parts.push(projectsText);
   if (cond.label_ids?.length) parts.push(`${cond.label_ids.length} 个标签`);
   return parts.length > 0 ? parts.join(" · ") : "无附加条件";
 }

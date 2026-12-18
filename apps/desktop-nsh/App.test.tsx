@@ -1,6 +1,7 @@
 // 无头验收：壳层首屏 + 经 orbit-core 桥新建任务（ORBIT_DATA_DIR 指向临时库）。
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
+import { buildFilterConditions } from "./app/filterform";
 import { snoozeTargetMs } from "./app/reminder";
 import { timeslotDropPatch } from "./app/timeblock";
 
@@ -1658,4 +1659,105 @@ test("manages projects through sidebar menus, collapse and archive", async () =>
   await app.waitFor("label:确认删除项目", { timeout: 15000 });
   await app.press("label:确认删除项目");
   await app.waitFor(`label:${parent} 改`, { state: "gone", timeout: 15000 });
+});
+
+test("builds saved filter conditions with multi-project and exclusive due modes", () => {
+  const base = {
+    status: "",
+    priorityMin: 0,
+    dueWithinDays: 0,
+    overdueOnly: false,
+    favoriteOnly: false,
+    projectIds: [] as number[],
+    labelIds: [] as number[],
+    hasReminder: null as boolean | null,
+    hasAttachment: null as boolean | null,
+    hasOpenSubtask: null as boolean | null,
+    dueFrom: null as number | null,
+    dueUntil: null as number | null,
+    createdFrom: null as number | null,
+    doneFrom: null as number | null,
+  };
+  const multi = buildFilterConditions({
+    ...base,
+    status: "pending",
+    priorityMin: 3,
+    projectIds: [1, 2],
+    labelIds: [3],
+    favoriteOnly: true,
+  });
+  expect(multi.project_ids).toEqual([1, 2]);
+  expect(multi.label_ids).toEqual([3]);
+  expect(multi.status).toBe("pending");
+  expect(multi.priority_min).toBe(3);
+  expect(multi.favorite_only).toBe(true);
+
+  const overdue = buildFilterConditions({
+    ...base,
+    overdueOnly: true,
+    dueWithinDays: 7,
+    dueFrom: 100,
+    dueUntil: 200,
+  });
+  expect(overdue.due_overdue).toBe(true);
+  expect(overdue.due_within_days).toBeUndefined();
+  expect(overdue.due_from).toBeUndefined();
+  expect(overdue.due_until).toBeUndefined();
+
+  const within = buildFilterConditions({ ...base, dueWithinDays: 7, dueFrom: 100, dueUntil: 200 });
+  expect(within.due_within_days).toBe(7);
+  expect(within.due_from).toBeUndefined();
+
+  const range = buildFilterConditions({ ...base, dueFrom: 100, dueUntil: 200 });
+  expect(range.due_from).toBe(100);
+  expect(range.due_until).toBe(200);
+  expect(range.due_overdue).toBeUndefined();
+});
+
+test("creates a multi-project saved filter and applies it", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const p1 = `筛选项目1 ${stamp}`;
+  const p2 = `筛选项目2 ${stamp}`;
+  await createProjectInSidebar(app, p1);
+  await createProjectInSidebar(app, p2);
+  const t1 = `筛选任务1 ${stamp}`;
+  const t2 = `筛选任务2 ${stamp}`;
+  const t0 = `筛选收件箱 ${stamp}`;
+  await app.press(`label:${p1}`);
+  await app.type("label:快速添加", t1);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${t1}`, { timeout: 15000 });
+  await app.press(`label:${p2}`);
+  await app.type("label:快速添加", t2);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${t2}`, { timeout: 15000 });
+  await app.press("label:收件箱 >> nth=0");
+  await app.type("label:快速添加", t0);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${t0}`, { timeout: 15000 });
+
+  // 命令面板打开 设置：模板（内含保存筛选器）。
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：模板");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:保存筛选器", { timeout: 15000 });
+  await app.press("text:新建筛选器");
+  await app.waitFor("label:名称", { timeout: 15000 });
+  const filterName = `多项目筛选 ${stamp}`;
+  await app.type("label:名称", filterName);
+  await app.press(`label:筛选项目 ${p1}`);
+  await app.press(`label:筛选项目 ${p2}`);
+  await app.press("text:保存");
+  await app.waitFor("label:名称", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:${filterName}`, { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("2 个项目"))).toBe(true);
+
+  // 套用筛选器：两个项目的任务都在，收件箱任务被排除。
+  await app.press(`label:${filterName}`);
+  await app.waitFor(`text:${t1}`, { timeout: 15000 });
+  await app.waitFor(`text:${t2}`, { timeout: 15000 });
+  expect(app.shows(`text:${t0}`)).toBe(false);
 });

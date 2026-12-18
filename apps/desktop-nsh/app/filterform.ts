@@ -1,0 +1,73 @@
+// 保存筛选器表单 → 条件对象纯函数（对齐 Tauri shared/saved-filter-builder.ts）：
+// 14 键白名单；项目/标签多选；截止三条件互斥（已逾期 / N 天内 / 绝对区间三选一，
+// 语义上一个任务不可能同时命中多个截止条件，UI 与提交两处同时收口）。
+
+export interface FilterConditions {
+  status?: "pending" | "doing" | "done";
+  priority_min?: number;
+  project_ids?: number[];
+  label_ids?: number[];
+  due_within_days?: number;
+  due_overdue?: boolean;
+  favorite_only?: boolean;
+  due_from?: number;
+  due_until?: number;
+  created_from?: number;
+  done_from?: number;
+  has_reminder?: boolean;
+  has_attachment?: boolean;
+  has_open_subtask?: boolean;
+}
+
+export interface FilterDraft {
+  status: string;
+  priorityMin: number;
+  dueWithinDays: number;
+  overdueOnly: boolean;
+  favoriteOnly: boolean;
+  projectIds: number[];
+  labelIds: number[];
+  hasReminder: boolean | null;
+  hasAttachment: boolean | null;
+  hasOpenSubtask: boolean | null;
+  dueFrom: number | null;
+  dueUntil: number | null;
+  createdFrom: number | null;
+  doneFrom: number | null;
+}
+
+/** 表单态 → 条件对象：空维度不落键；截止三条件按 逾期 > 窗口 > 区间 的优先级只落一档。 */
+export function buildFilterConditions(draft: FilterDraft): FilterConditions {
+  const cond: FilterConditions = {};
+  if (draft.status === "pending" || draft.status === "doing" || draft.status === "done") {
+    cond.status = draft.status;
+  }
+  if (draft.priorityMin > 0) cond.priority_min = draft.priorityMin;
+  if (draft.projectIds.length > 0) cond.project_ids = [...draft.projectIds];
+  if (draft.labelIds.length > 0) cond.label_ids = [...draft.labelIds];
+  if (draft.overdueOnly) {
+    cond.due_overdue = true;
+  } else if (draft.dueWithinDays > 0) {
+    cond.due_within_days = draft.dueWithinDays;
+  } else {
+    if (draft.dueFrom != null) cond.due_from = draft.dueFrom;
+    if (draft.dueUntil != null) cond.due_until = draft.dueUntil;
+  }
+  if (draft.favoriteOnly) cond.favorite_only = true;
+  if (draft.createdFrom != null) cond.created_from = draft.createdFrom;
+  if (draft.doneFrom != null) cond.done_from = draft.doneFrom;
+  if (draft.hasReminder != null) cond.has_reminder = draft.hasReminder;
+  if (draft.hasAttachment != null) cond.has_attachment = draft.hasAttachment;
+  if (draft.hasOpenSubtask != null) cond.has_open_subtask = draft.hasOpenSubtask;
+  return cond;
+}
+
+/** 多项目摘要文案（单个显示名称，多个显示数量）。 */
+export function projectSummary(
+  ids: number[] | undefined,
+  nameOf: (id: number) => string,
+): string | null {
+  if (ids == null || ids.length === 0) return null;
+  if (ids.length === 1) return `项目 ${nameOf(ids[0])}`;
+  return `${ids.length} 个项目`;
+}
