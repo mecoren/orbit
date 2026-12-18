@@ -609,11 +609,73 @@ pub fn search_settings(query: &str) -> Vec<(u8, &'static str)> {
         .collect()
 }
 
+/// 动态设置条目：来自运行时数据（数据表/日志文件/备份/模板/OSS 组件/更新日志），
+/// 与静态目录一起参与设置搜索；`title` 必须与界面行标签一致，定位高亮才能命中。
+pub struct DynamicSetting {
+    pub section: u8,
+    pub title: String,
+    pub description: String,
+    pub icon: &'static Icon,
+}
+
+/// 设置搜索命中项：静态目录与动态条目统一形态，供结果页按分区渲染。
+pub struct SettingHit {
+    pub section: u8,
+    pub title: String,
+    pub description: Option<String>,
+    pub icon: &'static Icon,
+}
+
+/// 搜索设置（含动态条目）：先按目录顺序返回静态命中，再追加动态命中；
+/// 同 `(分区, 标题)` 只保留先出现的一条（静态目录优先）。
+pub fn search_settings_with_dynamic(query: &str, dynamic: &[DynamicSetting]) -> Vec<SettingHit> {
+    let tokens = parse_query(query);
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for &(section, title) in SETTINGS_CATALOG {
+        let section_name = SETTINGS_SECTIONS[section as usize];
+        let (icon, description) = setting_meta(title);
+        let mut terms = vec![title.to_string()];
+        if let Some(description) = description {
+            terms.push(description.to_string());
+        }
+        if card_matches(&tokens, section_name, &terms) && seen.insert((section, title.to_string()))
+        {
+            hits.push(SettingHit {
+                section,
+                title: title.to_string(),
+                description: description.map(str::to_string),
+                icon,
+            });
+        }
+    }
+    for entry in dynamic {
+        if entry.section as usize >= SETTINGS_SECTIONS.len() || entry.title.trim().is_empty() {
+            continue;
+        }
+        let terms = vec![entry.title.clone(), entry.description.clone()];
+        if card_matches(&tokens, SETTINGS_SECTIONS[entry.section as usize], &terms)
+            && seen.insert((entry.section, entry.title.clone()))
+        {
+            hits.push(SettingHit {
+                section: entry.section,
+                title: entry.title.clone(),
+                description: Some(entry.description.clone()),
+                icon: entry.icon,
+            });
+        }
+    }
+    hits
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        SETTINGS_CATALOG, SETTINGS_SECTIONS, card_matches, parse_query, search_settings,
-        setting_meta,
+        DynamicSetting, SETTINGS_CATALOG, SETTINGS_SECTIONS, card_matches, icons, parse_query,
+        search_settings, search_settings_with_dynamic, setting_meta,
     };
 
     fn terms(items: &[&str]) -> Vec<String> {
@@ -730,6 +792,62 @@ mod tests {
         assert!(!hits.contains(&(5, "服务器地址")));
         let hits = search_settings("access key");
         assert!(hits.contains(&(5, "用户名 / Access Key")));
+    }
+
+    #[test]
+    fn dynamic_entries_join_search_and_dedupe() {
+        let dynamic = vec![
+            DynamicSetting {
+                section: 11,
+                title: "orbit-rune-2026-12-19.log".to_string(),
+                description: "日志文件 · 12.0 KB".to_string(),
+                icon: &icons::FILE_TEXT,
+            },
+            DynamicSetting {
+                section: 8,
+                title: "周报模板".to_string(),
+                description: "任务模板 · 标题：周报".to_string(),
+                icon: &icons::COPY,
+            },
+            DynamicSetting {
+                section: 5,
+                title: "服务器地址".to_string(),
+                description: "重复静态项不应覆盖".to_string(),
+                icon: &icons::CLOUD,
+            },
+        ];
+        let hits = search_settings_with_dynamic("orbit-rune", &dynamic);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].section, 11);
+        assert_eq!(hits[0].title, "orbit-rune-2026-12-19.log");
+        assert!(
+            hits[0]
+                .description
+                .as_deref()
+                .is_some_and(|text| text.contains("日志文件"))
+        );
+
+        // 动态条目同样支持「分区名 + 标题/说明」多 token 跨段匹配。
+        let hits = search_settings_with_dynamic("模板 周报", &dynamic);
+        assert!(
+            hits.iter()
+                .any(|hit| hit.section == 8 && hit.title == "周报模板")
+        );
+
+        // 静态目录与动态条目同 (分区, 标题)：只保留静态命中一条。
+        let hits = search_settings_with_dynamic("服务器地址", &dynamic);
+        assert_eq!(
+            hits.iter()
+                .filter(|hit| hit.section == 5 && hit.title == "服务器地址")
+                .count(),
+            1
+        );
+        assert!(
+            !hits
+                .iter()
+                .any(|hit| hit.description.as_deref() == Some("重复静态项不应覆盖"))
+        );
+        assert!(search_settings_with_dynamic("   ", &dynamic).is_empty());
     }
 
     #[test]

@@ -200,12 +200,112 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
         )
 }
 
+/// 设置搜索动态目录：运行时数据里的行（数据表 / 日志文件 / 备份 / 模板 / OSS 组件 /
+/// 更新日志版本）逐条加入索引；条目标题与界面行标签一致，结果页点击即可定位高亮。
+fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
+    use crate::ui::settings::DynamicSetting;
+    let mut out = Vec::new();
+    let data = s.settings_data.as_ref();
+    if let Some(diagnostics) = data.and_then(|d| d.diagnostics.as_ref()) {
+        let mut tables = diagnostics.table_rows.clone();
+        tables.sort_by_key(|row| std::cmp::Reverse(row.rows));
+        for table in tables.iter().take(8) {
+            out.push(DynamicSetting {
+                section: 11,
+                title: table.table.clone(),
+                description: format!("数据表 · {} 行", table.rows),
+                icon: &icons::DATABASE,
+            });
+        }
+    }
+    if let Some(logs) = &s.log_overview {
+        for file in logs.files.iter().take(20) {
+            out.push(DynamicSetting {
+                section: 11,
+                title: file.name.clone(),
+                description: format!("日志文件 · {}", format_size(file.size_bytes)),
+                icon: &icons::FILE_TEXT,
+            });
+        }
+    }
+    if let Some(data) = data {
+        for backup in data.backups.iter().take(20) {
+            out.push(DynamicSetting {
+                section: 6,
+                title: backup.filename.clone(),
+                description: format!("本地备份 · {}", format_size(backup.file_size as i64)),
+                icon: &icons::ARCHIVE,
+            });
+        }
+        for backup in data.cloud_backups.iter() {
+            out.push(DynamicSetting {
+                section: 6,
+                title: backup.name.clone(),
+                description: format!("云端备份 · {}", format_size(backup.size_bytes as i64)),
+                icon: &icons::CLOUD,
+            });
+        }
+    }
+    if let Some(snapshot) = &s.snapshot {
+        for template in &snapshot.templates {
+            out.push(DynamicSetting {
+                section: 8,
+                title: template.name.clone(),
+                description: format!("任务模板 · {}", template_summary(&template.payload)),
+                icon: &icons::COPY,
+            });
+        }
+    }
+    for (name, version, license, _) in OSS_COMPONENTS {
+        out.push(DynamicSetting {
+            section: 12,
+            title: (*name).to_string(),
+            description: format!("开源组件 · {version} · {license}"),
+            icon: &icons::LAYERS,
+        });
+    }
+    for version in orbit_core::models::changelog::all() {
+        out.push(DynamicSetting {
+            section: 12,
+            title: format!("{} · {}", version.version, version.date),
+            description: format!("更新日志 · {}", version.summary),
+            icon: &icons::FILE_TEXT,
+        });
+    }
+    out
+}
+
+/// 关于页目标行所在页签（0 应用信息 / 1 更新日志 / 2 开源许可 / 3 开源组件）。
+/// 搜索命中关于页条目时先切到对应页签，定位高亮才有目标行可亮。
+fn about_tab_for_title(title: &str) -> Option<u8> {
+    if matches!(title, "版本详情" | "摘要" | "变更") {
+        return Some(1);
+    }
+    if orbit_core::models::changelog::all()
+        .iter()
+        .any(|version| format!("{} · {}", version.version, version.date) == title)
+    {
+        return Some(1);
+    }
+    if title == "来源" || OSS_COMPONENTS.iter().any(|(name, ..)| *name == title) {
+        return Some(3);
+    }
+    if matches!(
+        title,
+        "分区" | "版本" | "本地优先" | "技术栈" | "数据目录" | "发现新版本" | "检查更新" | "发布页"
+    ) {
+        return Some(0);
+    }
+    None
+}
+
 /// 搜索设置结果页（Argus `section_search` 同口径）：按分区分组列出命中项，
 /// 点一行切到该分区并定位高亮目标行；空结果给清空入口。
 fn search_results(s: &State, p: &Palette) -> El {
-    use crate::ui::settings::{SETTINGS_SECTIONS, search_settings, setting_meta};
+    use crate::ui::settings::{SETTINGS_SECTIONS, search_settings_with_dynamic};
     let query = s.settings_query.text.trim().to_string();
-    let hits = search_settings(&query);
+    let dynamic = dynamic_settings(s);
+    let hits = search_settings_with_dynamic(&query, &dynamic);
     let mut out = col().key("settings-search").w_full().gap(SPACE_XL).child(
         row()
             .key("settings-search-head")
@@ -263,22 +363,29 @@ fn search_results(s: &State, p: &Palette) -> El {
         );
     }
     for section_index in 0..SETTINGS_SECTIONS.len() as u8 {
-        let section_hits: Vec<&'static str> = hits
+        let section_hits: Vec<&crate::ui::settings::SettingHit> = hits
             .iter()
-            .filter(|(sec, _)| *sec == section_index)
-            .map(|(_, title)| *title)
+            .filter(|hit| hit.section == section_index)
             .collect();
         if section_hits.is_empty() {
             continue;
         }
         let count = section_hits.len();
         let mut body = col().w_full();
-        for (index, title) in section_hits.into_iter().enumerate() {
-            let (ic, description) = setting_meta(title);
-            let mut hit = row()
+        for (index, hit) in section_hits.into_iter().enumerate() {
+            let title = hit.title.clone();
+            let title_for_locate = title.clone();
+            let description = hit.description.clone().unwrap_or_default();
+            let icon_ = hit.icon;
+            let about_tab = if section_index == 12 {
+                about_tab_for_title(&title)
+            } else {
+                None
+            };
+            let mut hit_row = row()
                 .key(format!("settings-hit-{section_index}-{title}"))
                 .role("button")
-                .label(title)
+                .label(title.clone())
                 .focusable(true)
                 .w_full()
                 .h(SETTINGS_ROW_HEIGHT)
@@ -286,24 +393,32 @@ fn search_results(s: &State, p: &Palette) -> El {
                 .gap(SPACE_XL)
                 .center_y()
                 .hover(p.hover)
-                .on_press(move |s: &mut State| s.locate_setting(section_index, title))
+                .on_press(move |s: &mut State| {
+                    if let Some(tab) = about_tab {
+                        s.about_tab = tab;
+                        if tab == 1 {
+                            s.close_about_version();
+                        }
+                    }
+                    s.locate_setting(section_index, &title_for_locate);
+                })
                 .child(
                     el().w(ICON_XL)
                         .center()
-                        .child(icon(ic, ICON_XL).color(p.ink)),
+                        .child(icon(icon_, ICON_XL).color(p.ink)),
                 )
                 .child(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
                         .child(
-                            text(title.to_string())
+                            text(title)
                                 .font(theme::style(theme::TEXT_UI))
                                 .color(p.ink)
                                 .truncate(),
                         )
                         .child(
-                            text(description.unwrap_or("").to_string())
+                            text(description)
                                 .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.muted)
                                 .truncate(),
@@ -315,9 +430,9 @@ fn search_results(s: &State, p: &Palette) -> El {
                         .color(p.faint),
                 );
             if index + 1 < count {
-                hit = hit.border_sides([0.0, 0.0, 1.0, 0.0], p.stroke);
+                hit_row = hit_row.border_sides([0.0, 0.0, 1.0, 0.0], p.stroke);
             }
-            body = body.child(hit);
+            body = body.child(hit_row);
         }
         out = out.child(
             col()
@@ -1859,43 +1974,42 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
     let mut list = col().key("backup-list").w_full();
     for item in backups.iter().take(20) {
         let path = item.file_path.display().to_string();
-        list = list.child(
-            row()
-                .key(format!("backup-{}", item.filename))
-                .w_full()
-                .h(34.0)
-                .px(SPACE_XL)
-                .gap(SPACE_MD)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                .child(icon(&icons::HARD_DRIVE, ICON_XS).color(p.muted))
-                .child(
-                    text(item.filename.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink)
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(
-                    text(format_size(item.file_size as i64))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(
-                    text(logic::format_local_datetime(item.modified_at * 1000))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(widgets::icon_button_small(
-                    s,
-                    p,
-                    format!("backup-del-{}", item.filename),
-                    &icons::X,
-                    "删除备份",
-                    false,
-                    move |s: &mut State| s.delete_backup(path.clone()),
-                )),
-        );
+        let backup_row = row()
+            .key(format!("backup-{}", item.filename))
+            .w_full()
+            .h(34.0)
+            .px(SPACE_XL)
+            .gap(SPACE_MD)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(icon(&icons::HARD_DRIVE, ICON_XS).color(p.muted))
+            .child(
+                text(item.filename.clone())
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.ink)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(
+                text(format_size(item.file_size as i64))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            )
+            .child(
+                text(logic::format_local_datetime(item.modified_at * 1000))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            )
+            .child(widgets::icon_button_small(
+                s,
+                p,
+                format!("backup-del-{}", item.filename),
+                &icons::X,
+                "删除备份",
+                false,
+                move |s: &mut State| s.delete_backup(path.clone()),
+            ));
+        list = list.child(located_row(s, p, &item.filename, backup_row));
     }
     if backups.is_empty() {
         list = list.child(
@@ -2296,45 +2410,44 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
             for entry in data.map(|d| d.cloud_backups.as_slice()).unwrap_or(&[]) {
                 let path = entry.cloud_path.clone();
                 let label = entry.name.clone();
-                cloud_list = cloud_list.child(
-                    row()
-                        .key(format!("cloud-backup-{}", entry.name))
-                        .w_full()
-                        .min_h(38.0)
-                        .px(SPACE_XL)
-                        .gap(SPACE_MD)
-                        .center_y()
-                        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                        .child(icon(&icons::CLOUD, ICON_XS).color(p.muted))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(1.0)
-                                .child(
-                                    text(entry.name.clone())
-                                        .font(theme::style(theme::TEXT_SMALL))
-                                        .color(p.ink)
-                                        .truncate(),
-                                )
-                                .child(
-                                    text(format!(
-                                        "{} · {}",
-                                        format_size(entry.size_bytes as i64),
-                                        logic::format_local_datetime(entry.modified_at)
-                                    ))
-                                    .font(theme::style(theme::TEXT_CAPTION))
-                                    .color(p.faint),
-                                ),
-                        )
-                        .child(action_button(
-                            p,
-                            "cloud-restore",
-                            "恢复",
-                            false,
-                            move |s| s.preview_cloud_backup(path.clone(), label.clone()),
-                        )),
-                );
+                let cloud_row = row()
+                    .key(format!("cloud-backup-{}", entry.name))
+                    .w_full()
+                    .min_h(38.0)
+                    .px(SPACE_XL)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                    .child(icon(&icons::CLOUD, ICON_XS).color(p.muted))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(1.0)
+                            .child(
+                                text(entry.name.clone())
+                                    .font(theme::style(theme::TEXT_SMALL))
+                                    .color(p.ink)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(format!(
+                                    "{} · {}",
+                                    format_size(entry.size_bytes as i64),
+                                    logic::format_local_datetime(entry.modified_at)
+                                ))
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.faint),
+                            ),
+                    )
+                    .child(action_button(
+                        p,
+                        "cloud-restore",
+                        "恢复",
+                        false,
+                        move |s| s.preview_cloud_backup(path.clone(), label.clone()),
+                    ));
+                cloud_list = cloud_list.child(located_row(s, p, &entry.name, cloud_row));
             }
             if data.map(|d| d.cloud_backups.is_empty()).unwrap_or(true) {
                 cloud_list = cloud_list.child(
@@ -2806,6 +2919,7 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
         let name = template.name.clone();
         let summary = template_summary(&template.payload);
         let confirming = s.template_editor.confirm_delete == Some(id);
+        let locate_label = template.name.clone();
         let mut row_ = row()
             .key(format!("template-{id}"))
             .w_full()
@@ -2882,7 +2996,7 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
                     move |s: &mut State| s.template_editor.confirm_delete = Some(id),
                 ));
         }
-        list = list.child(row_);
+        list = list.child(located_row(s, p, &locate_label, row_));
     }
     if templates.is_empty() {
         list = list.child(
@@ -4086,7 +4200,10 @@ mod tests {
                 .iter()
                 .find(|component| component.0 == name)
                 .unwrap_or_else(|| panic!("OSS_COMPONENTS 缺少 {name}"));
-            assert_eq!(*version, expected, "{name} 关于页版本未随 Cargo.toml rev 更新");
+            assert_eq!(
+                *version, expected,
+                "{name} 关于页版本未随 Cargo.toml rev 更新"
+            );
         }
     }
 }

@@ -593,6 +593,79 @@ mod tests {
         assert!(rt.state.settings_located.is_none(), "走完自动清空");
     }
 
+    /// 设置搜索动态目录：日志文件/模板/OSS 组件等运行时行可检索；命中关于页条目
+    /// 时自动切到对应页签并高亮行。
+    #[test]
+    fn settings_search_indexes_dynamic_rows_and_switches_about_tab() {
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot
+            .templates
+            .push(orbit_core::models::business::TodoTemplate {
+                id: 1,
+                uuid: "tpl-1".to_string(),
+                name: "周报模板".to_string(),
+                payload: r#"{"title":"周报"}"#.to_string(),
+                sort_order: 0,
+                is_deleted: 0,
+                created_at: 0,
+                updated_at: 0,
+                deleted_at: None,
+                version: 1,
+            });
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.log_overview = Some(crate::service::LogOverview {
+            dir: "logs".to_string(),
+            readable: true,
+            reason: None,
+            files: vec![crate::service::LogFileView {
+                name: "orbit-rune-2026-12-19.log".to_string(),
+                size_bytes: 2048,
+                modified_ms: 0,
+            }],
+        });
+        state.page = crate::state::Page::Settings;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-settings-dyn-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        rt.update(|s, _| s.settings_query = rune::TextEdit::new("orbit-rune-2026-12-19"));
+        rt.frame(0.0);
+        assert!(
+            rt.find("settings-hit-11-orbit-rune-2026-12-19.log")
+                .is_some(),
+            "日志文件名应进入设置搜索"
+        );
+
+        rt.update(|s, _| s.settings_query = rune::TextEdit::new("周报模板"));
+        rt.frame(0.0);
+        assert!(
+            rt.find("settings-hit-8-周报模板").is_some(),
+            "模板名应进入设置搜索"
+        );
+
+        rt.update(|s, _| s.settings_query = rune::TextEdit::new("rune-kit"));
+        rt.frame(0.0);
+        let (rect, _) = rt
+            .presented("settings-hit-12-rune-kit")
+            .expect("OSS 组件命中行");
+        let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.page, crate::state::Page::Settings);
+        assert_eq!(rt.state.settings_section, 12);
+        assert_eq!(rt.state.about_tab, 3, "命中 OSS 组件应切到开源组件页签");
+        assert!(
+            rt.state.settings_located_tint("rune-kit") > 0.9,
+            "定位高亮应指向 OSS 组件行"
+        );
+        assert!(rt.find("setting-rune-kit").is_some());
+    }
+
     /// 字段级错误：顶部提示与错误同源，落在对应设置行；被成功消息替换即隐藏。
     #[test]
     fn settings_validation_error_renders_on_field_row() {
