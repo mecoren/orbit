@@ -3186,3 +3186,41 @@ Oracle：Rune / Rune Kit 升至互联网最新 dev；`cargo fmt --check` / `carg
 - **NSIS 安装包未重打**：本机 `makensis` 缺失（Tauri/NSIS 目录均无），`installerMB` 沿用 R40 实测 18.6MB；脚本与模板仍可用（安装 NSIS 后跑 `scripts/build-installer.ps1`）。
 - **Windows 真窗口默认改 CpuPainter（opaque，无 Mica）**：为规避最新 Rune DX12 sRGB/透明路径在 AMD 驱动上的 `amdxc64` 100% CPU 空转；代价是失去 Mica 半透明材质（air 底色与快照一致），175% DPI 下软件滚动（`wheel_glide(false)` 即时落位）CPU 占用高于 GPU；macOS/Linux 的 GPU/Mica 路径未在本机实机复验。
 - **既有边界不变**：rune-kit 输入框 boxed 面/开关 17×14 非等比按压/菜单行 icon 16 gap 10 上游硬编码；>100k keyset 分页、设置搜索动态行、非 Windows 实机/读屏/175% DPI 矩阵、真实签名跨版本升级。
+
+## 五十四、R44 端到端交付：最新上游、交互收口与生产验证（2026-12-19）
+
+触发：用户要求执行完整端到端全流程开发任务——互联网最新 rune/rune-kit（含测试版）、
+先同步 main 与可合并分支、先出分阶段原子计划、以 Tauri 桌面版为唯一功能/布局基准并保留
+既有 UI 设计语言、布局/动效/交互/性能按 Rune 栈特性优化、交付可直接编译运行投产并完成
+全量测试与性能验证。
+
+### 54.1 完成判据（Oracle，收尾逐条举证）
+
+1. `apps/desktop-rune` 固定互联网最新上游 rev（以收尾时 `git ls-remote` 的 `dev` HEAD 为准），
+   `Cargo.lock` 61 个 rune git 源一致；
+2. `cargo fmt -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` 退出码 0；
+3. `cargo test --lib -- --test-threads=1` ≥ 170 全绿且连跑两遍（新增用例只增不减）；
+4. 七门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` /
+   `audit-unbounded --gate` / `oss-parity --gate` / `bump-version --check` / `rune-gate --gate`；
+5. 正式 release（无 tooling）构建成功并记录 exe 字节数/sha256 前 16；20k/50k `perf_probe.py`、
+   20k `perf_interact` 复采并回写 `baselines.json#rune`；如可行补 100k 首帧读数并登记；
+6. 真窗渲染路径复测（AMD DX12 GPU/Mica vs CpuPainter）有实测结论；多视图截图目检无可见
+   溢出/遮挡/错位瑕疵，`overflow_warnings` 无 Escape 违例；
+7. 文档同步：docs/19 本节、CHANGELOG Unreleased、README、baselines、`.goal-loop-ledger.md`；
+   每节点独立 commit 并推送 `main`。
+
+### 54.2 阶段计划（原子节点 / 交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收条件 | 预算 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + 分支核对（仅 `main`）；docs/31 报告归档；上游差集与遗留项定档 | 工作区干净（仅并发 WIP 保留）；`HEAD == origin/main`；docs 索引指到 docs/31 | 0.5h |
+| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至最新 dev rev（`78e03cdc` → `0211f940` → `1e27d303`，+156 提交）；零 API 适配 | check/fmt/clippy 0；`cargo test --lib` 170×2；锁文件 61 源一致 | 1h |
+| P2 交互收口 | 开关 17×14 非等比按压改用上游新 API `press_group` + `group_press_scale_xy`（关门 R-P1-2 一项）；新增无头断言（静止 12×12 / hover 14×14 / press 17×14 / 松开回落） | 新用例过；全量 test ≥171×2 | 1h |
+| P3 渲染/性能路径 | 新增 `ORBIT_RUNE_GPU=1` 逃生开关；复测 AMD DX12 GPU/Mica（新 rev DX12 复用/firstVertex 修正后）idle CPU/内存；据实测决定 Windows 默认路径，评估 `wheel_glide` | 真窗实测读数与默认策略有证据；`ORBIT_OPAQUE_WINDOW=1` 仍有效 | 1.5h |
+| P4 布局/视觉审计 | 全视图 `overflow_warnings` 无 Escape 违例（新增布局卫生无头用例）；截图目检列表/看板/表格/日历五档/四象限/统计/回顾/设置 13 分区/详情/弹层/亮暗；Apple token 审计入 `perf-metrics` | 新用例过；截图目检通过；审计脚本 exit 0 | 2h |
+| P5 功能面与门禁 | `rune-parity` / `ui-entry-parity` / `cross-shell-geometry` 复核；核实设置搜索/字段校验/条件折叠等长尾状态，补可落地缺口 | 七门禁 0 | 1h |
+| P6 终验与交付 | 正式 release 构建；20k/50k 真窗探针 + `perf_interact` + rune-gate 回写；docs/CHANGELOG/README/账本；逐节点 commit + 推送 | Oracle 1–7 全满足 | 2.5h |
+
+### 54.3 实施记录（逐节点回填）
+
+（编码实现与验证证据在收尾时回填。）
