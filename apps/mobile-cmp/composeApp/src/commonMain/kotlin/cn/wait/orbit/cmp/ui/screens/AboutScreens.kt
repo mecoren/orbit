@@ -55,6 +55,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsDivider
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsRow
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
+import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -280,8 +281,9 @@ fun OssComponentsScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     var source by remember { mutableStateOf<OssSource?>(null) }
     var sort by remember { mutableStateOf(OssSort.DEFAULT) }
-    val filtered = remember(source, sort) {
-        AboutContent.filteredComponents(source, "", sort)
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(source, sort, query) {
+        AboutContent.filteredComponents(source, query, sort)
     }
     val sourceOptions = listOf<OssSource?>(null) + OssSource.entries
     val sourceLabels = sourceOptions.map { it?.label ?: "全部来源" }
@@ -297,6 +299,13 @@ fun OssComponentsScreen(state: OrbitAppState) {
             item(key = "filters") {
                 Column {
                     OrbitSettingsTitle("筛选与排序")
+                    OrbitTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "搜索组件名称或说明",
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(12.dp))
                     OrbitSettingsCard {
                         OrbitDropdownPreferenceRow(
                             title = "来源",
@@ -329,7 +338,7 @@ fun OssComponentsScreen(state: OrbitAppState) {
             }
             if (filtered.isEmpty()) {
                 item(key = "empty") {
-                    OrbitEmptyState(OrbitIconName.search, "没有符合当前来源的组件")
+                    OrbitEmptyState(OrbitIconName.search, "没有符合当前筛选的组件")
                 }
             } else {
                 itemsIndexed(filtered, key = { _, c -> c.name }) { index, component ->
