@@ -1513,9 +1513,31 @@ mod tests {
         state.calendar_span = 7;
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        for key in ["cal-timeline-body", "cal-span-7", "cal-timeline-block-1"] {
+        for key in [
+            "cal-timeline-body",
+            "cal-span-7",
+            "cal-timeline-header",
+            "cal-timeline-block-1",
+        ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
+        // 两周跨度 + 最小窗宽：列宽按可用宽自适应，不得横向溢出（表头固定可读）。
+        rt.update(|s, _| {
+            s.set_calendar_span(14);
+            s.viewport_w = 900.0;
+            s.viewport_h = 600.0;
+        });
+        rt.frame(0.0);
+        assert!(rt.find("cal-timeline-header").is_some(), "日期表头固定");
+        let escapes: Vec<_> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+            .collect();
+        assert!(
+            escapes.is_empty(),
+            "两周/900 宽时间轴不应横向溢出：{escapes:?}"
+        );
         rt.update(|s, _| s.set_calendar_span(1));
         rt.frame(0.0);
         assert_eq!(rt.state.calendar_span, 1);

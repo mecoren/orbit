@@ -536,11 +536,20 @@ fn day_panel(s: &State, p: &Palette) -> El {
 /// 落库口径由 `logic::timeslot_patch` 决定（截止倒推块只写 due，不种 start）。
 fn timeline_view(s: &State, p: &Palette) -> El {
     const HOUR_PX: f32 = 48.0;
-    const COL_W: f32 = 120.0;
+    const TIME_GUTTER: f32 = 44.0;
     let today = Local::now().date_naive();
     let anchor =
         week_start(today, s.calendar_week_start) + Duration::weeks(s.calendar_week_offset as i64);
     let days = s.calendar_span.clamp(1, 14);
+    // 列宽按可用内容宽自适应（日历卡宽 = 窗口 − 侧栏 − 左右页边距 − 详情面板）：
+    // 固定 120px 在「两周」或 900 宽最小窗 / 详情展开时会裁掉右侧列（且无法横向滚动）。
+    let detail_w = if s.detail_open && s.selected.is_some() {
+        s.detail_width + SPACE_TEN
+    } else {
+        0.0
+    };
+    let available_w = (s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w).max(320.0);
+    let col_w = ((available_w - TIME_GUTTER) / days as f32).max(40.0);
     let anchor_ms = local_day_ms(anchor);
     let range_end = anchor_ms + days * 86_400_000;
 
@@ -594,7 +603,10 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     // 走 State 缓存（rows_gen + 时间窗失效），50k 不再逐帧全表扫描。
     let blocks = s.timeline_blocks(anchor_ms, range_end);
 
-    let mut time_col = col().key("cal-timeline-time").w(44.0).h(24.0 * HOUR_PX);
+    let mut time_col = col()
+        .key("cal-timeline-time")
+        .w(TIME_GUTTER)
+        .h(24.0 * HOUR_PX);
     for hour in 0..24 {
         time_col = time_col.child(
             text(format!("{hour:02}:00"))
@@ -603,18 +615,43 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .absolute(0.0, hour as f32 * HOUR_PX - 7.0),
         );
     }
+    let weekdays = weekday_names(s.calendar_week_start);
+    // 日期表头固定在滚动视口上方（原先在各列内容内随 24h 网格滚走，滚到 07:00 起
+    // 就看不到每列是哪一天；现在与列同宽对齐，纵向滚动时保持可读）。
+    let mut head = row()
+        .key("cal-timeline-header")
+        .w_full()
+        .h(24.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(el().w(TIME_GUTTER).h_full());
+    for index in 0..days {
+        let date = anchor + Duration::days(index);
+        let weekday = weekdays[(index as usize) % 7];
+        head = head.child(
+            row()
+                .key(format!("cal-timeline-head-{}", date.num_days_from_ce()))
+                .w(col_w)
+                .h_full()
+                .center()
+                .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke)
+                .child(
+                    text(format!("{} {}", weekday, date.day()))
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(if date == today { p.accent } else { p.muted }),
+                ),
+        );
+    }
     let mut grid = row()
         .key("cal-timeline-grid")
         .h(24.0 * HOUR_PX)
         .child(time_col);
-    let weekdays = weekday_names(s.calendar_week_start);
     for index in 0..days {
         let date = anchor + Duration::days(index);
         let day_start = local_day_ms(date);
         let day_end = day_start + 86_400_000;
         let mut column = col()
             .key(format!("cal-timeline-day-{}", date.num_days_from_ce()))
-            .w(COL_W)
+            .w(col_w)
             .h(24.0 * HOUR_PX)
             .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke);
         for hour in 0..24 {
@@ -625,14 +662,6 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .fill(p.stroke),
             );
         }
-        let weekday = weekdays[(index as usize) % 7];
-        column = column.child(
-            col().absolute(0.0, 0.0).w_full().h(24.0).center().child(
-                text(format!("{} {}", weekday, date.day()))
-                    .font(theme::style(theme::TEXT_MICRO))
-                    .color(if date == today { p.accent } else { p.muted }),
-            ),
-        );
         // 拖拽预览只对正在拖的那一块求值；标题分配移到「当天过滤」之后——
         // 时间轴每帧 D×B 次循环里，绝大多数块都不属于这一天。
         let drag_task_id = s.timeline_drag.as_ref().map(|drag| drag.task_id);
@@ -666,7 +695,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .role("button")
                     .label(title.clone())
                     .absolute(3.0, top)
-                    .w(COL_W - 8.0)
+                    .w((col_w - 8.0).max(24.0))
                     .h(height)
                     .px(SPACE_XS)
                     .py(1.0)
@@ -682,7 +711,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                             rune::Phase::Down => s.begin_timeline_drag(task_id, false),
                             rune::Phase::Up => s.commit_timeline_drag(),
                             _ => s.update_timeline_drag(
-                                drag.dx, drag.dy, anchor_ms, days, HOUR_PX, COL_W,
+                                drag.dx, drag.dy, anchor_ms, days, HOUR_PX, col_w,
                             ),
                         },
                     )
@@ -705,7 +734,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                                         rune::Phase::Down => s.begin_timeline_drag(task_id, true),
                                         rune::Phase::Up => s.commit_timeline_drag(),
                                         _ => s.update_timeline_drag(
-                                            drag.dx, drag.dy, anchor_ms, days, HOUR_PX, COL_W,
+                                            drag.dx, drag.dy, anchor_ms, days, HOUR_PX, col_w,
                                         ),
                                     }
                                 },
@@ -717,7 +746,8 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     }
     // 自绘滚动：Rune 的 .scroll() 在嵌套 grow 链里解析为 0 高（a11y 探针实测），
     // 24h 网格改为「定高视口 + 负偏移内容 + clip」，wheel 直接写偏移。
-    let viewport_h = (s.viewport_h - 184.0).max(300.0);
+    // 固定日期表头占 24，视口扣除该项。
+    let viewport_h = (s.viewport_h - 208.0).max(276.0);
     let content_h = 24.0 * HOUR_PX;
     let max_scroll = (content_h - viewport_h).max(0.0);
     let offset = s.timeline_scroll.clamp(0.0, max_scroll);
@@ -753,6 +783,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         .key("cal-timeline-body")
         .w_full()
         .child(span_row)
+        .child(head)
         .child(viewport)
 }
 
