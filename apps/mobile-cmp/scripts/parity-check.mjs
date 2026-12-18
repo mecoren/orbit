@@ -363,6 +363,9 @@ check('列表筛选收敛到 ⋮ 弹层（状态多选/未完成快捷/优先级
     r27TaskList.includes('fun showFilterSheet(') && r27TaskList.includes('showFilterSheet(state, overlay, options, onChange)') &&
     r27TaskList.includes('"清除全部筛选"') && r27TaskList.includes('"未完成"') && r27TaskList.includes('(0..5).forEach { level ->') &&
     !r27TaskList.includes('private fun FilterChips('));
+const r27Nav = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitAppState.kt');
+check('跨模块返回历史（栈底回上一操作模块并保留其栈）',
+    r27Nav.includes('moduleHistory') && r27Nav.includes('hasModuleHistory') && r27Nav.includes('while (moduleHistory.isNotEmpty())') && r27App.includes('state.hasModuleHistory'));
 check('完整表单：NLP 预览 + 截止快捷胶囊 + 完整重复编辑器',
     r27QuickAdd.includes('已识别') && r27QuickAdd.includes('QuickParse.parse(') &&
     r27QuickAdd.includes('showRepeatEditor(') && r27QuickAdd.includes('nextMondayDay') &&

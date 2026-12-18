@@ -116,6 +116,27 @@ class Round27LogicTest {
     }
 
     @Test
+    fun moduleBackReturnsToPreviousOperationWithStackIntact() {
+        val repo = OrbitRepository(Round27Storage())
+        val state = cn.wait.orbit.cmp.navigation.OrbitAppState(repo)
+        val taskId = repo.createTask(TaskDraft(title = "任务"))
+        state.openTask(taskId)
+        assertEquals(cn.wait.orbit.cmp.navigation.Screen.Detail(taskId), state.currentScreen)
+        // 切到设置（模块首页）→ 栈底返回应回到今天模块且保留详情页栈
+        state.selectModule(cn.wait.orbit.cmp.data.model.NavModule.SETTINGS)
+        assertEquals(cn.wait.orbit.cmp.data.model.NavModule.SETTINGS, state.activeModule)
+        assertTrue(state.hasModuleHistory)
+        assertTrue(state.back())
+        assertEquals(cn.wait.orbit.cmp.data.model.NavModule.TODAY, state.activeModule)
+        assertEquals(cn.wait.orbit.cmp.navigation.Screen.Detail(taskId), state.currentScreen)
+        // 栈内继续返回 → 回今天根；再返回无历史 → false 交系统退出
+        assertTrue(state.back())
+        assertEquals(cn.wait.orbit.cmp.navigation.Screen.Today, state.currentScreen)
+        assertTrue(!state.back())
+        assertTrue(!state.hasModuleHistory)
+    }
+
+    @Test
     fun quadrantColorsMatchFlutterAccents() {
         val q = listOf("URGENT_IMPORTANT", "IMPORTANT_NOT_URGENT", "URGENT_NOT_IMPORTANT", "NEITHER")
         val accents = cn.wait.orbit.cmp.data.EisenhowerQuadrant.entries.associate { it.name to it.accentHex }

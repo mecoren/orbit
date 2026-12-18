@@ -368,10 +368,10 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    PlatformBackHandler(enabled = overlay.content != null || state.canGoBack) {
+    PlatformBackHandler(enabled = overlay.content != null || state.canGoBack || state.hasModuleHistory) {
         when {
             overlay.content != null -> overlay.dismiss()
-            state.canGoBack -> state.back()
+            state.canGoBack || state.hasModuleHistory -> state.back()
         }
     }
 

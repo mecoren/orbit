@@ -52,6 +52,8 @@ class OrbitAppState(val repo: OrbitRepository) {
     var calendarMonth by mutableStateOf(todayLocal().month.number)
 
     private val stacks = mutableStateMapOf<NavModule, androidx.compose.runtime.snapshots.SnapshotStateList<Screen>>()
+    /** 跨模块访问历史（LIFO、相邻去重、上限 32；对齐 Flutter OrbitNavHistory）。 */
+    private val moduleHistory = mutableListOf<NavModule>()
     private var toastSeq = 0L
 
     val enabledModules: List<NavModule> get() = repo.settings.enabledModules
@@ -75,7 +77,18 @@ class OrbitAppState(val repo: OrbitRepository) {
     val currentScreen: Screen get() = stack().last()
     val canGoBack: Boolean get() = stack().size > 1
 
+    /** 是否还有可回退的跨模块历史（模块栈底返回上一操作模块，对齐 Flutter goBack）。 */
+    val hasModuleHistory: Boolean
+        get() = moduleHistory.any { it != activeModule && it in enabledModules }
+
     fun selectModule(module: NavModule) {
+        if (module != activeModule) {
+            moduleHistory.remove(module)
+            if (moduleHistory.lastOrNull() != activeModule) {
+                moduleHistory.add(activeModule)
+                if (moduleHistory.size > 32) moduleHistory.removeAt(0)
+            }
+        }
         activeModule = module
         stack(module)
     }
@@ -96,12 +109,20 @@ class OrbitAppState(val repo: OrbitRepository) {
         if (current.size > 1) current.removeAt(current.lastIndex)
     }
 
-    /** 返回上一页；已在栈底返回 false，由平台决定是否退出。 */
+    /** 返回上一页；栈底先回上一操作模块（保持其页面栈），无历史返回 false 交平台退出。 */
     fun back(): Boolean {
         val current = stack()
         if (current.size > 1) {
             current.removeAt(current.lastIndex)
             return true
+        }
+        while (moduleHistory.isNotEmpty()) {
+            val prev = moduleHistory.removeAt(moduleHistory.lastIndex)
+            if (prev != activeModule && prev in enabledModules) {
+                activeModule = prev
+                stack(prev)
+                return true
+            }
         }
         return false
     }
