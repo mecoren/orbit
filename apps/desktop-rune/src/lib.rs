@@ -2059,6 +2059,125 @@ mod tests {
         );
     }
 
+    /// 全表面布局卫生：1280×832 亮/暗下 5 顶页 + 5 视图档（含日历五档）+ 设置 13 分区
+    /// 不得出现元素横向逃逸父容器（Rune `Runtime::overflow_warnings` 的 Escape）。
+    #[test]
+    fn all_surfaces_have_no_overflow_escapes() {
+        use crate::state::{CalendarMode, Page, QuickView, ViewMode};
+
+        let today = crate::logic::day_start(crate::logic::now_ms());
+        let mut snapshot = crate::service::Snapshot::default();
+        for i in 1..=10 {
+            let mut t = task_item(
+                i,
+                &format!("很长的任务标题用于检查截断与布局溢出处理 {i}"),
+                i32::from(i % 4 == 0),
+            );
+            t.priority = (i % 4) as i32;
+            t.due_date = Some(today + (i as i64 - 3) * 86_400_000);
+            t.start_date = Some(today + (i as i64 - 2) * 86_400_000);
+            t.duration_minutes = Some(45);
+            t.is_favorite = i32::from(i <= 2);
+            snapshot.tasks.push(t);
+        }
+        snapshot
+            .projects
+            .push(project(1, "p1", "很长的工作项目名字用于检查侧栏截断", None));
+        snapshot.projects.push(project(2, "p2", "生活", None));
+        snapshot.all = 10;
+        snapshot.undone = 8;
+        snapshot.done = 2;
+        snapshot.today = 4;
+        snapshot.week = 6;
+        snapshot.favorite = 2;
+        snapshot.myday = 2;
+        snapshot.planned = 4;
+
+        let make_state = |page: Page| {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(snapshot.clone());
+            state.page = page;
+            state.quick = QuickView::All;
+            state.view_mode = ViewMode::List;
+            state.data_dir = std::env::temp_dir().join(format!(
+                "orbit-rune-overflow-{}",
+                std::process::id()
+            ));
+            state.settings_data = Some(crate::service::SettingsData::default());
+            state.rebuild_rows();
+            state
+        };
+
+        let mut failures = Vec::<String>::new();
+        for dark in [false, true] {
+            let theme = if dark { "暗" } else { "亮" };
+            let mut rt = Runtime::new(
+                make_state(Page::Todo),
+                app::view,
+                (1280.0, 832.0),
+                Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            if !dark {
+                // 侧栏行去掉 w_full 后靠 flex stretch 撑满（等价 184−左右 4 边距），
+                // 防止「修掉溢出却把行缩成内容宽」的回归。
+                let (rect, _) = rt.presented("quick-all").expect("quick-all row");
+                let expected = crate::ui::tokens::NAV_WIDTH - 2.0 * crate::ui::tokens::NAV_INSET;
+                assert!(
+                    (rect[2] - expected).abs() <= 1.0,
+                    "侧栏行宽应为 {expected}，实际 {}",
+                    rect[2]
+                );
+            }
+            let check = |rt: &Runtime<State>, label: &str, failures: &mut Vec<String>| {
+                for w in rt.overflow_warnings() {
+                    if matches!(w.kind, rune::OverflowKind::Escape) {
+                        failures.push(format!(
+                            "[{theme}/{label}] {}（{:.1}pt）",
+                            w.message, w.overflow_pt
+                        ));
+                    }
+                }
+            };
+            for view in ViewMode::ALL {
+                rt.update(|s, _| {
+                    s.page = Page::Todo;
+                    s.view_mode = view;
+                });
+                if view == ViewMode::Calendar {
+                    for mode in CalendarMode::ALL {
+                        rt.update(|s, _| s.calendar_mode = mode);
+                        rt.frame(0.0);
+                        check(&rt, &format!("{}", view.key()), &mut failures);
+                    }
+                } else {
+                    rt.frame(0.0);
+                    check(&rt, &format!("{}", view.key()), &mut failures);
+                }
+            }
+            for page in [Page::Stats, Page::Trash, Page::About] {
+                rt.update(|s, _| s.page = page);
+                rt.frame(0.0);
+                check(&rt, &format!("{page:?}"), &mut failures);
+            }
+            for section in 0..=12u8 {
+                rt.update(|s, _| {
+                    s.page = Page::Settings;
+                    s.settings_section = section;
+                });
+                rt.frame(0.0);
+                check(&rt, &format!("Settings/{section}"), &mut failures);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "布局横向逃逸（{} 处）：\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
     /// 提醒相对档：结束时优先、同刻去重；截止当天 09:00 与前三档按时间排序。
     #[test]
     fn reminder_presets_order_and_dedupe() {

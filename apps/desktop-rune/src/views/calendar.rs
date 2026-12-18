@@ -742,7 +742,8 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         let thumb_h = (viewport_h * viewport_h / content_h).max(24.0);
         let thumb_y = offset / max_scroll * (viewport_h - thumb_h);
         viewport = viewport.child(
-            el().absolute(-6.0, thumb_y)
+            // 拇指贴视口右缘内缩 2（原先绝对定位 left=-6 落在裁剪区外，既不可见又报溢出）。
+            el().pin(None, Some(thumb_y), Some(2.0), None)
                 .size(4.0, thumb_h)
                 .radius(2.0)
                 .fill(p.scroll_thumb),
@@ -1073,89 +1074,98 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
     let key_entries = entries.clone();
     let version = s.rows_gen ^ ((year as u64) << 32) ^ u64::from(s.calendar_date_field);
     panel.child(
+        // 年视图右栏条目可能上千行：virtual_rows 必须挂在真实滚动视口内才有可视窗口
+        // （否则 Rune 报 "virtual stack ... is not inside a scroll viewport" 且列表无法滚动）。
         col()
-            .key("cal-year-panel-list")
+            .key("cal-year-panel-scroll")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .gap(0.0)
-            // virtual_rows 要求同一元素带 growth（与表格视图同口径）。
-            .growth(rune::GrowthSpec::default())
-            .virtual_rows(
-                count,
-                30.0,
-                move |_s: &State, index| std::borrow::Cow::Owned(format!("yp-{index}")),
-                move |s: &State, index| match &key_entries[index] {
-                    YearEntry::Month(month, total) => row()
-                        .w_full()
-                        .h(30.0)
-                        .px(SPACE_MD)
-                        .gap(SPACE_SM)
-                        .center_y()
-                        .child(
-                            text(format!("{month} 月"))
-                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                                .color(palette.muted)
-                                .grow(1.0),
-                        )
-                        .child(
-                            text(format!("{total} 条"))
-                                .font(theme::style(theme::TEXT_MICRO))
-                                .color(palette.faint),
-                        ),
-                    YearEntry::Task(idx) => {
-                        let Some(task) = s.task_refs.get(*idx) else {
-                            return el();
-                        };
-                        let id = task.id;
-                        let day = if s.calendar_date_field == 1 {
-                            task.start
-                        } else {
-                            task.due
-                        };
-                        let day_text = day
-                            .and_then(|ms| {
-                                Local
-                                    .timestamp_millis_opt(ms)
-                                    .single()
-                                    .map(|dt| dt.date_naive().day())
-                            })
-                            .map(|day| format!("{day} 日"))
-                            .unwrap_or_else(|| "—".to_string());
-                        row()
-                            .key(format!("yp-task-{id}"))
-                            .w_full()
-                            .h(30.0)
-                            .px(SPACE_MD)
-                            .gap(SPACE_SM)
-                            .center_y()
-                            .hover(palette.hover)
-                            .on_press(move |s: &mut State| s.open_detail(id))
-                            .child(el().size(6.0, 6.0).radius(3.0).fill(if task.done {
-                                palette.faint
-                            } else {
-                                palette.priority(task.priority)
-                            }))
-                            .child(
-                                text(&*task.title)
-                                    .font(theme::style(theme::TEXT_SMALL))
-                                    .color(if task.done {
-                                        palette.faint
-                                    } else {
-                                        palette.ink
+            .scroll(rune::ScrollSpec::default())
+            .child(
+                col()
+                    .key("cal-year-panel-list")
+                    .w_full()
+                    .growth(rune::GrowthSpec::default())
+                    .gap(0.0)
+                    .virtual_rows(
+                        count,
+                        30.0,
+                        move |_s: &State, index| std::borrow::Cow::Owned(format!("yp-{index}")),
+                        move |s: &State, index| match &key_entries[index] {
+                            YearEntry::Month(month, total) => row()
+                                .w_full()
+                                .h(30.0)
+                                .px(SPACE_MD)
+                                .gap(SPACE_SM)
+                                .center_y()
+                                .child(
+                                    text(format!("{month} 月"))
+                                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                        .color(palette.muted)
+                                        .grow(1.0),
+                                )
+                                .child(
+                                    text(format!("{total} 条"))
+                                        .font(theme::style(theme::TEXT_MICRO))
+                                        .color(palette.faint),
+                                ),
+                            YearEntry::Task(idx) => {
+                                let Some(task) = s.task_refs.get(*idx) else {
+                                    return el();
+                                };
+                                let id = task.id;
+                                let day = if s.calendar_date_field == 1 {
+                                    task.start
+                                } else {
+                                    task.due
+                                };
+                                let day_text = day
+                                    .and_then(|ms| {
+                                        Local
+                                            .timestamp_millis_opt(ms)
+                                            .single()
+                                            .map(|dt| dt.date_naive().day())
                                     })
-                                    .grow(1.0)
-                                    .truncate(),
-                            )
-                            .child(
-                                text(day_text)
-                                    .font(theme::style(theme::TEXT_MICRO))
-                                    .color(palette.faint),
-                            )
-                    }
-                },
-            )
-            .virtual_rows_version(version),
+                                    .map(|day| format!("{day} 日"))
+                                    .unwrap_or_else(|| "—".to_string());
+                                row()
+                                    .key(format!("yp-task-{id}"))
+                                    .w_full()
+                                    .h(30.0)
+                                    .px(SPACE_MD)
+                                    .gap(SPACE_SM)
+                                    .center_y()
+                                    .hover(palette.hover)
+                                    .on_press(move |s: &mut State| s.open_detail(id))
+                                    .child(el().size(6.0, 6.0).radius(3.0).fill(
+                                        if task.done {
+                                            palette.faint
+                                        } else {
+                                            palette.priority(task.priority)
+                                        },
+                                    ))
+                                    .child(
+                                        text(&*task.title)
+                                            .font(theme::style(theme::TEXT_SMALL))
+                                            .color(if task.done {
+                                                palette.faint
+                                            } else {
+                                                palette.ink
+                                            })
+                                            .grow(1.0)
+                                            .truncate(),
+                                    )
+                                    .child(
+                                        text(day_text)
+                                            .font(theme::style(theme::TEXT_MICRO))
+                                            .color(palette.faint),
+                                    )
+                            }
+                        },
+                    )
+                    .virtual_rows_version(version),
+            ),
     )
 }
 
@@ -1321,6 +1331,8 @@ fn day_cell(
     col()
         .key(format!("cal-day-{}", date.num_days_from_ce()))
         .grow(1.0)
+        // 长任务标题是 flex 子项的固有最小宽：不放开 min-width 会把整周格子撑宽溢出网格。
+        .min_w(0.0)
         .h(height)
         .padding(SPACE_SM)
         .gap(2.0)

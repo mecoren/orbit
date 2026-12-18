@@ -291,7 +291,6 @@ fn nav_row_shell(
         .role("button")
         .label(name.clone())
         .focusable(true)
-        .w_full()
         .h(NAV_ROW_HEIGHT)
         .mx(NAV_INSET)
         .px(SPACE_LG)
@@ -658,8 +657,7 @@ pub fn action_button<S: 'static>(
         // Argus Plain 按钮底缘：left/right 3、bottom −1、h1 `control_edge`
         // （toolbar_icon_button 同法；无相对定位原语，用绝对子件内嵌）。
         button.child(
-            el().absolute(3.0, CONTROL_HEIGHT - 1.0)
-                .w_full()
+            el().pin(Some(3.0), Some(CONTROL_HEIGHT - 1.0), Some(3.0), None)
                 .h(1.0)
                 .fill(p.control_edge)
                 .a11y_hidden(),
