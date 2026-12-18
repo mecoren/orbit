@@ -160,9 +160,9 @@ private fun QuadrantCell(
     val accent = hexColor(quadrant.accentHex)
     Column(
         modifier = modifier
-            .clip(OrbitShapes.large)
-            .background(colors.surface.copy(alpha = 0.90f))
-            .border(1.dp, colors.outline, OrbitShapes.large),
+            .clip(OrbitShapes.medium)
+            .background(colors.surface)
+            .border(1.dp, colors.outline, OrbitShapes.medium),
     ) {
         Row(
             modifier = Modifier

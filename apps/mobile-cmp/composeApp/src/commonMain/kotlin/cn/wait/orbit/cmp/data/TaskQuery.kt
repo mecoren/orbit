@@ -249,10 +249,10 @@ object TaskQuery {
 
 /** 四象限分组（重要 = 优先级≥3；紧急 = 截止≤今天，对齐 Flutter groupEisenhower）。 */
 enum class EisenhowerQuadrant(val label: String, val accentHex: String) {
-    URGENT_IMPORTANT("重要且紧急", "#111114"),
-    IMPORTANT_NOT_URGENT("重要不紧急", "#63636A"),
-    URGENT_NOT_IMPORTANT("不重要但紧急", "#D9480F"),
-    NEITHER("不重要不紧急", "#9C9CA3"),
+    URGENT_IMPORTANT("重要且紧急", "#F44336"),
+    IMPORTANT_NOT_URGENT("重要不紧急", "#F59E0B"),
+    URGENT_NOT_IMPORTANT("不重要但紧急", "#3B82F6"),
+    NEITHER("不重要不紧急", "#22C55E"),
 }
 
 fun groupEisenhower(tasks: List<Task>): Map<EisenhowerQuadrant, List<Task>> {
@@ -276,7 +276,7 @@ fun groupEisenhower(tasks: List<Task>): Map<EisenhowerQuadrant, List<Task>> {
 
 /** 优先级色板与文案（Flutter priorityColorHex / priorityLabel 原值）。 */
 object Priority {
-    val colors = listOf("#D1D5DB", "#9C9CA3", "#63636A", "#111114", "#D9480F", "#8F2E08")
+    val colors = listOf("#D1D5DB", "#6B7280", "#3B82F6", "#F59E0B", "#EF4444", "#DC2626")
     val labels = listOf("无", "低", "中", "高", "紧急", "立即处理")
 
     fun color(priority: Int): String = colors.getOrElse(priority) { colors[0] }

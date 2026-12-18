@@ -58,9 +58,7 @@ fun OrbitGlassPanel(
 ) {
     val colors = OrbitTheme.colors
     val dark = LocalOrbitDark.current
-    // 规范 Liquid Glass：透光白玻璃（保留采样内容透出，不染色）；无采样器时
-    // textureBlur 自动跳过，底层 background 以 90% surface 兜底。
-    val surfaceTint = tint ?: colors.surface.copy(alpha = if (dark) 0.58f else 0.62f)
+    val surfaceTint = tint ?: colors.surface.copy(alpha = if (dark) 0.66f else 0.72f)
     val blurColors = remember(surfaceTint) {
         BlurColors(blendColors = listOf(BlendColorEntry(surfaceTint)))
     }

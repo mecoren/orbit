@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | mobile-cmp / build-test | `desktopTest`（≥265 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
-| mobile-cmp / build-test | `parity-check.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/样式/静态风格/日志同源 |
+| mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/Flutter token 逐值对拍/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs`（CI 含 `--self-test` 负向自检） | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档缺项即拦停 |
 | mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传 | 汇总 7 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |

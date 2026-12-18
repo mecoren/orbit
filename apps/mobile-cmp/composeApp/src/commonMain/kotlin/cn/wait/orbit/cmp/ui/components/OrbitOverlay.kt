@@ -140,16 +140,16 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(8.dp, OrbitShapes.large)
-                    .clip(OrbitShapes.large)
+                    .shadow(8.dp, OrbitShapes.medium)
+                    .clip(OrbitShapes.medium)
                     .background(colors.surfaceElevated)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     current.text,
-                    color = colors.ink,
-                    fontSize = 15.sp,
+                    color = colors.titleText,
+                    fontSize = 14.sp,
                     modifier = Modifier.weight(1f),
                     maxLines = 2,
                 )
@@ -186,23 +186,24 @@ fun OrbitFab(
     glassSource: LayerBackdrop? = null,
 ) {
     val colors = OrbitTheme.colors
-    // 规范主操作：墨色玻璃（ink @ 0.86，白符号）；无采样器时回落实心 ink 胶囊圆钮。
     if (glassSource != null) {
         OrbitGlassPanel(
             source = glassSource,
             shape = CircleShape,
-            tint = colors.inkGlass.copy(alpha = 0.86f),
-            modifier = modifier.size(56.dp),
+            modifier = modifier
+                .size(56.dp)
+                .shadow(6.dp, CircleShape),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
+                    .border(1.dp, colors.outline.copy(alpha = 0.85f), CircleShape)
                     .semantics { contentDescription = "新建任务" }
                     .combinedClickable(onClick = onClick, onLongClick = onLongClick),
                 contentAlignment = Alignment.Center,
             ) {
-                OrbitIcon(OrbitIconName.plus, colors.onInkGlass, size = 26.dp, strokeWidth = 2.2f)
+                OrbitIcon(OrbitIconName.plus, colors.accent, size = 26.dp, strokeWidth = 2.2f)
             }
         }
         return
@@ -212,11 +213,11 @@ fun OrbitFab(
             .size(56.dp)
             .shadow(6.dp, CircleShape)
             .clip(CircleShape)
-            .background(colors.inkGlass)
+            .background(colors.accent)
             .semantics { contentDescription = "新建任务" }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
-        OrbitIcon(OrbitIconName.plus, colors.onInkGlass, size = 26.dp, strokeWidth = 2.2f)
+        OrbitIcon(OrbitIconName.plus, Color.White, size = 26.dp, strokeWidth = 2.2f)
     }
 }

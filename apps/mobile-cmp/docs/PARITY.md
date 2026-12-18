@@ -338,7 +338,7 @@
 | Compose + Miuix + SaltUI 技术栈边界 | ✅ | 仅两套 UI 库：Miuix 0.9.5-rc06（`miuix-ui` + `miuix-blur`）承担按钮/勾选/输入/弹层/导航/玻璃；SaltUI 3.1.0（Apache-2.0）承担 `OrbitSwitch` 的 `Switcher` 与 `OrbitSaltTheme` 主题桥（第二十六轮按用户要求恢复，ADR 0019）；SaltUI 传递 Haze 但业务源码不直接使用；`parity-check` / `release-readiness` 同时强制两套依赖并禁 Material3/shadcn |
 | 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
 | 发版就绪 / 对标报告（第二十二轮；第二十六轮改 Miuix+SaltUI 断言） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；第二十三轮对齐设置子页；**第二十四轮关闭功能长尾（计数/重复/筛选器/NLP/提醒/长按菜单/表单/日历/垃圾箱/统计等）；第二十五轮对齐备份与恢复页四段卡片、自动备份下拉偏好、恢复预览与三段 5s 冷静期、来源设备/schema 元数据**；剩余：同步密钥包/账本/云端清理（CMP 引擎差异）、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第二十七轮回退 `e16266c` Apple 风格偏离，恢复 Flutter 现网 v2 色板（#F5F6F8 / #4E8CFF / #3B82F6）、6/10/14/20/28 圆角、18sp 页头与 16/12/24 间距；新增 `token-parity.mjs` 常态化逐值对拍（118/118）； 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；第二十三轮对齐设置子页；**第二十四轮关闭功能长尾（计数/重复/筛选器/NLP/提醒/长按菜单/表单/日历/垃圾箱/统计等）；第二十五轮对齐备份与恢复页四段卡片、自动备份下拉偏好、恢复预览与三段 5s 冷静期、来源设备/schema 元数据**；剩余：同步密钥包/账本/云端清理（CMP 引擎差异）、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |
 | 弹层层栈 | ✅ | 第二十三轮 `OrbitOverlayState` 层栈化：嵌套选择器保留父面板与草稿（图片/日期/优先级/标签/项目/模板回调不重开面板、收层后恢复输入焦点）；确认/选择先收本层再回调；`holdSeconds` 冷静期确认钮 |
 | 调试测试数据页 | ✅ | 仅 debug 构建入口 + 页面（`isDebugBuild` 四端 expect/actual）；三档 300/1200/5,000 + 两步确认（3s 冷静期）+ 结果统计；dev-seed 前缀幂等生成/清理（`DevSeedAndHolidayTest` 3 例） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR + 启动门控异步化；第二十二轮玻璃改 Miuix `miuix-blur`（API<33 实色回退）；Android Debug 3 次 COLD 2.996–3.783s 全部 ok、无 FATAL；历史 Release 6 次 COLD 1.69–3.09s 中位 2.57s、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
@@ -396,6 +396,7 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
+| Flutter token 逐值对拍（第二十七轮新增） | `node scripts/token-parity.mjs`（CI `mobile-cmp.yml` / `ci.yml` / `mobile-cmp-release.yml`） | 每次改动 + CI | 解析 Flutter `core/theme` 与 `task_logic.dart` 现网源码，逐值比对 CMP `OrbitTheme.kt` 色板（亮/暗 16 字段）、双强调色、优先级六档、状态/四象限/快捷视图/10 色板、Dimens 27 项、Shapes 5 项与关键组件几何；`TOKEN_PARITY_OK`，防风格重构偏离 |
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix + SaltUI，禁 Material3/shadcn）/SaltUI 主题桥与 Switcher 接入且玻璃仍走 Miuix `miuix-blur`/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |

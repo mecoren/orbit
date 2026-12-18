@@ -203,7 +203,7 @@ data class Project(
     val uuid: String,
     val title: String,
     val description: String? = null,
-    val hexColor: String = "#111114",
+    val hexColor: String = "#3B82F6",
     val sortOrder: Int = 0,
     val parentId: Long? = null,
     val archived: Boolean = false,
@@ -366,7 +366,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
     val fontWeight: Int = 400,
-    val accentHex: String = "#111114",
+    val accentHex: String = "#4E8CFF",
     val hideCompleted: Boolean = true,
     /** 列表显示偏好（对齐 Flutter display_prefs，本机偏好）。 */
     val showDetail: Boolean = true,

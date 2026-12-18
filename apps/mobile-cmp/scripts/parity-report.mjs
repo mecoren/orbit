@@ -32,6 +32,7 @@ const gates = [
   { name: '版本同步', script: 'sync-version.mjs', args: ['--check'] },
   { name: 'versionCode 单调', script: 'version-monotonic.mjs', args: [] },
   { name: '功能面对标', script: 'parity-check.mjs', args: [] },
+  { name: 'Flutter token 逐值对拍', script: 'token-parity.mjs', args: [] },
   { name: 'UI token / 静态样式', script: 'style-check.mjs', args: [] },
   { name: 'ktlint 基线零新增', script: 'ktlint-check.mjs', args: [] },
   { name: '更新日志同源', script: 'release-log-check.mjs', args: [] },
@@ -45,7 +46,7 @@ function tailLine(text) {
     .filter(Boolean);
   if (!lines.length) return '(无输出)';
   // JVM / npm 警告可能落在 stderr 末尾；优先取带成功标记的那一行。
-  const marker = [...lines].reverse().find((l) => /(?:KTLINT_OK|PARITY_OK|VERSION_SYNC_OK|VERSION_MONOTONIC_OK|RELEASE_LOG_OK|RELEASE_READINESS_OK)|通过/.test(l));
+  const marker = [...lines].reverse().find((l) => /(?:KTLINT_OK|PARITY_OK|TOKEN_PARITY_OK|VERSION_SYNC_OK|VERSION_MONOTONIC_OK|RELEASE_LOG_OK|RELEASE_READINESS_OK)|通过/.test(l));
   return (marker ?? lines[lines.length - 1]).slice(0, 180);
 }
 
@@ -109,7 +110,7 @@ const md = [
   '',
   '## 三、常态化机制',
   '',
-  '- 每次改动 / CI：`node scripts/parity-check.mjs`、`style-check.mjs`、`ktlint-check.mjs`、`release-log-check.mjs`、`release-readiness.mjs`。',
+  '- 每次改动 / CI：`node scripts/token-parity.mjs`、`parity-check.mjs`、`style-check.mjs`、`ktlint-check.mjs`、`release-log-check.mjs`、`release-readiness.mjs`。',
   '- 发版前：`mobile-cmp-release.yml` 强校验版本/单调/签名/三端构建/清单；灰度与回滚见 `docs/RELEASE.md` §4。',
   '- 本报告由 `scripts/parity-report.mjs` 生成；CI 将 `build/parity-report.md` 作为 artifact 上传，每轮计划文档回写验证读数。',
   '',

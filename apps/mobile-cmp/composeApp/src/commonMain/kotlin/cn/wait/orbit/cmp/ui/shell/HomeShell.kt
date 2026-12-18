@@ -63,7 +63,6 @@ import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitFab
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
-import cn.wait.orbit.cmp.ui.components.OrbitAirBackground
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.screens.AboutScreen
 import cn.wait.orbit.cmp.ui.screens.ChangelogDetailScreen
@@ -143,12 +142,10 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
         baseInsets
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        OrbitAirBackground(modifier = Modifier.matchParentSize())
-        Scaffold(
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-            contentWindowInsets = contentInsets,
-        ) { padding ->
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = contentInsets,
+    ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             Row(modifier = Modifier.fillMaxSize()) {
                 if (showChrome && wideLayout) {
@@ -226,7 +223,6 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                         .padding(end = 16.dp, bottom = fabBottom + if (wideLayout) navInset else 0.dp),
                 )
             }
-        }
         }
     }
 }
@@ -373,7 +369,7 @@ private fun RowScope.OrbitBottomNavItem(
         ) {
             OrbitIcon(
                 name = icon,
-                tint = if (selected) colors.onInkGlass else colors.titanium,
+                tint = if (selected) colors.accent else colors.secondaryText,
                 size = 24.dp,
                 contentDescription = null,
             )

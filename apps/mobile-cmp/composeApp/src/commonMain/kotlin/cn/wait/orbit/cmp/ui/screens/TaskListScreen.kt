@@ -534,7 +534,7 @@ private fun SelectionActionBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp)
-            .clip(OrbitShapes.large)
+            .clip(OrbitShapes.medium)
             .background(colors.surfaceElevated)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

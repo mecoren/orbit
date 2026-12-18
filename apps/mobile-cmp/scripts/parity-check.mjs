@@ -315,6 +315,8 @@ check('第二十四轮：菜单/今天九视图/日历样式/垃圾箱冷静期'
 check('第二十四轮：统计空态与主 CI 门禁', r24Stats.includes('星期分布（已完成）') && r24Stats.includes('暂无统计数据') && readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8').includes('mobile-cmp:') && readFileSync(join(repo, '.github/workflows/mobile-cmp-release.yml'), 'utf8').includes('SHA256SUMS.cmp-unix-${RUNNER_OS}'));
 check('第二十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round24.md')));
 
+check('Flutter token 逐值对拍门禁存在（scripts/token-parity.mjs）', existsSync(join(appRoot, 'scripts/token-parity.mjs')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

@@ -96,7 +96,7 @@ private fun roundedRectPath(
 fun OrbitCardSegment(
     edge: OrbitCardEdge,
     modifier: Modifier = Modifier,
-    radius: Dp = OrbitShapes.radiusLarge.dp,
+    radius: Dp = OrbitShapes.radiusMedium.dp,
     content: @Composable () -> Unit,
 ) {
     if (edge == OrbitCardEdge.NONE) {
@@ -104,7 +104,7 @@ fun OrbitCardSegment(
         return
     }
     val colors = OrbitTheme.colors
-    val fill = colors.surface.copy(alpha = 0.90f)
+    val fill = colors.surface
     val outline = colors.outline
     val divider = colors.divider
     Box(

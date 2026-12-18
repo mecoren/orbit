@@ -54,13 +54,13 @@ fun TodayStrip(
     val loadColor = when (level) {
         CapacityLevel.OVER -> colors.destructive
         CapacityLevel.TIGHT -> colors.warning
-        else -> colors.titanium
+        else -> colors.secondaryText
     }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
-            .background(colors.surface.copy(alpha = 0.90f))
+            .background(colors.surface)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -90,15 +90,14 @@ fun TodayStrip(
         Spacer(Modifier.width(8.dp))
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(colors.tile)
+                .clip(RoundedCornerShape(6.dp))
                 .clickable(onClick = onTapBudget)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("每日容量", color = colors.titanium, fontSize = 12.sp)
-            Spacer(Modifier.width(4.dp))
-            OrbitIcon(OrbitIconName.pencil, colors.titanium2, size = 12.dp)
+            Text("每日容量", color = colors.secondaryText, fontSize = 11.sp)
+            Spacer(Modifier.width(2.dp))
+            OrbitIcon(OrbitIconName.pencil, colors.deactivatedText, size = 12.dp)
         }
     }
 }

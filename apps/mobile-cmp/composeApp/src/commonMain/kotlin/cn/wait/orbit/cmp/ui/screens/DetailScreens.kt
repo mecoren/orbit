@@ -878,7 +878,7 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
     val colors = OrbitTheme.colors
     val existing = projectId?.let { id -> state.repo.projects.firstOrNull { it.id == id } }
     var name by remember(existing) { mutableStateOf(existing?.title ?: "") }
-    var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#111114") }
+    var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#3B82F6") }
     var parentId by remember(existing, initialParentId) {
         mutableStateOf(existing?.parentId ?: initialParentId)
     }

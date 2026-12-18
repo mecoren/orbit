@@ -53,6 +53,7 @@ function loadSources() {
       syncVersion: existsApp('scripts/sync-version.mjs'),
       versionMonotonic: existsApp('scripts/version-monotonic.mjs'),
       parityCheck: existsApp('scripts/parity-check.mjs'),
+      tokenParity: existsApp('scripts/token-parity.mjs'),
       styleCheck: existsApp('scripts/style-check.mjs'),
       ktlintCheck: existsApp('scripts/ktlint-check.mjs'),
       releaseLogCheck: existsApp('scripts/release-log-check.mjs'),
@@ -144,7 +145,7 @@ export function evaluate(s) {
 
   // 4. 日常 CI 门禁
   const ci = s.ci;
-  check('CI：版本/单调/对标/样式/ktlint/日志门禁', ['sync-version.mjs --check', 'version-monotonic.mjs', 'parity-check.mjs', 'style-check.mjs', 'ktlint-check.mjs', 'release-log-check.mjs'].every((k) => ci.includes(k)));
+  check('CI：版本/单调/对标/token/样式/ktlint/日志门禁', ['sync-version.mjs --check', 'version-monotonic.mjs', 'parity-check.mjs', 'token-parity.mjs', 'style-check.mjs', 'ktlint-check.mjs', 'release-log-check.mjs'].every((k) => ci.includes(k)));
   check('CI：发版就绪（含 --self-test）与对标报告门禁', ci.includes('release-readiness.mjs --self-test') && ci.includes('parity-report.mjs'));
   check('CI：桌面单测 + 双 APK + 桌面分发包', ci.includes(':composeApp:desktopTest') && ci.includes(':androidApp:assembleDebug') && ci.includes(':androidApp:assembleRelease') && ci.includes(':desktopApp:createDistributable'));
   check('CI：iOS framework job', ci.includes('ios-framework:') && ci.includes('linkDebugFrameworkIosSimulatorArm64') && ci.includes('linkReleaseFrameworkIosArm64') && ci.includes('IOS_SHELL_OK'));
@@ -159,7 +160,7 @@ export function evaluate(s) {
 
   // 6. 对标治理物与依赖唯一性
   check('对标表与第二十二轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第二十二轮'));
-  check('门禁脚本齐全', Object.values(s.scripts).every(Boolean));
+  check('门禁脚本齐全（含 token-parity）', Object.values(s.scripts).every(Boolean));
   check(
     '依赖为 Compose + Miuix + SaltUI（均精确锁版）',
     s.catalog.includes('io.github.moriafly:salt-ui') &&

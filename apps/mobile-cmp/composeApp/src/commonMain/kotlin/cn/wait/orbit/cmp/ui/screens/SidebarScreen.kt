@@ -334,9 +334,9 @@ private fun QuickViewRow(
     val tint = when (view) {
         QuickView.MY_DAY -> hexColor("#F59E0B")
         QuickView.TODAY -> hexColor("#EF4444")
-        QuickView.UPCOMING -> OrbitTheme.colors.ink
+        QuickView.UPCOMING -> hexColor("#3B82F6")
         QuickView.NEXT_7_DAYS -> hexColor("#F59E0B")
-        QuickView.ALL -> OrbitTheme.colors.ink
+        QuickView.ALL -> hexColor("#3B82F6")
         QuickView.OPEN -> hexColor("#F59E0B")
         QuickView.DONE -> hexColor("#22C55E")
         QuickView.FAVORITE -> hexColor("#8B5CF6")

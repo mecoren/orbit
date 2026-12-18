@@ -2012,7 +2012,7 @@ class OrbitRepository(
                 val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
                     newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
                         val id = next++
-                        newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#111114")
+                        newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
                         id
                     }
                 }
@@ -2022,7 +2022,7 @@ class OrbitRepository(
                     } else {
                         newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
                             val id = next++
-                            newLabels += Label(id, name, "#111114")
+                            newLabels += Label(id, name, "#3B82F6")
                             id
                         }
                     }
@@ -2380,8 +2380,8 @@ class OrbitRepository(
         val cleared = devSeedClearInternal()
         var nextId = if (data.nextId <= 0L) 1L else data.nextId
         val nowMs = Clock.System.now().toEpochMilliseconds()
-        val projectColors = listOf("#111114", "#63636A", "#9C9CA3")
-        val labelColors = listOf("#111114", "#63636A", "#9C9CA3", "#D9480F", "#8F2E08", "#1A9E6F", "#34C48F", "#4A4A52")
+        val projectColors = listOf("#3B82F6", "#8B5CF6", "#F97316")
+        val labelColors = listOf("#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6", "#EC4899", "#14B8A6", "#6366F1")
         val projects = (0 until 3).map { i ->
             val id = nextId++
             Project(
