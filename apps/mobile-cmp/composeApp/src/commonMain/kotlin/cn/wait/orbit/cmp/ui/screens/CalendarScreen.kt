@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,6 +119,8 @@ fun CalendarScreen(state: OrbitAppState) {
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
     var timelineSpan by remember { mutableStateOf(1) }
     var monthCollapsed by remember { mutableStateOf(false) }
+    var agendaScrollToken by remember { mutableStateOf(0) }
+    val agendaListState = rememberLazyListState()
 
     val monthStart = LocalDate(year, month, 1).epochDay()
     val monthEnd = monthStart + cn.wait.orbit.cmp.core.time.daysInMonth(year, month) - 1
@@ -249,6 +253,15 @@ fun CalendarScreen(state: OrbitAppState) {
 
     val scope = rememberCoroutineScope()
     val today = todayLocal()
+    // 对齐 Flutter `_setViewMode`：每次切换到议程档，若当月存在今天分组则动画定位到今天。
+    LaunchedEffect(viewMode, agendaScrollToken, groups) {
+        if (viewMode != CalendarViewMode.AGENDA || agendaScrollToken == 0) return@LaunchedEffect
+        val todayIndex = groups.indexOfFirst { it.day == todayLocal().epochDay() }
+        if (todayIndex >= 0) {
+            withFrameNanos { }
+            agendaListState.animateScrollToItem(todayIndex + 1)
+        }
+    }
     OrbitGlassHeaderPage(
         header = {
         OrbitPageHeader(
@@ -327,7 +340,11 @@ fun CalendarScreen(state: OrbitAppState) {
                             "日历视图",
                             CalendarViewMode.entries.map { it.label },
                             viewMode.ordinal,
-                        ) { index -> viewMode = CalendarViewMode.entries[index] }
+                        ) { index ->
+                            val next = CalendarViewMode.entries[index]
+                            viewMode = next
+                            if (next == CalendarViewMode.AGENDA) agendaScrollToken += 1
+                        }
                     },
                 )
                 OrbitIconButton(OrbitIconName.calendarDays, "更新节假日", onClick = {
@@ -346,6 +363,7 @@ fun CalendarScreen(state: OrbitAppState) {
         },
     ) {
         LazyColumn(
+            state = agendaListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp,

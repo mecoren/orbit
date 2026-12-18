@@ -1,5 +1,11 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -52,6 +58,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.BatchActions
 import cn.wait.orbit.cmp.data.BatchReschedule
+import cn.wait.orbit.cmp.data.PlannedGroups
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.TaskGrouping
 import cn.wait.orbit.cmp.data.TaskQuery
@@ -142,6 +149,10 @@ fun TaskListScreen(
     }
     // 已完成折叠卡展开态（对齐 Flutter `todo_done_section_open`，默认收起）。
     var doneExpanded by remember(spec) { mutableStateOf(state.repo.settings.doneSectionOpen) }
+    // 计划内四段折叠态（对齐 Flutter `todo_planned_collapsed`，默认全展开）。
+    var plannedCollapsed by remember(spec) {
+        mutableStateOf(PlannedGroups.parse(state.repo.settings.plannedCollapsed))
+    }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
     var refreshing by remember { mutableStateOf(false) }
@@ -495,13 +506,42 @@ fun TaskListScreen(
                         ),
                     ) {
                         if (isSpecialGroups) {
+                            val planned = spec.quickView == QuickView.UPCOMING
                             groups.forEach { group ->
+                                val bucketKey = PlannedGroups.keyForTitle(group.title)
+                                val collapsed = planned && bucketKey != null && bucketKey in plannedCollapsed
                                 item(key = "h-${group.title}") {
                                     Row(
                                         modifier = Modifier
-                                            .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp),
+                                            .fillMaxWidth()
+                                            .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)
+                                            .then(
+                                                if (planned && bucketKey != null) {
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable {
+                                                            val nextRaw = PlannedGroups.toggle(
+                                                                state.repo.settings.plannedCollapsed,
+                                                                bucketKey,
+                                                            )
+                                                            plannedCollapsed = PlannedGroups.parse(nextRaw)
+                                                            state.repo.updateSettings { it.copy(plannedCollapsed = nextRaw) }
+                                                        }
+                                                        .padding(vertical = 4.dp)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        if (planned) {
+                                            OrbitIcon(
+                                                if (collapsed) OrbitIconName.chevronRight else OrbitIconName.chevronDown,
+                                                colors.iconText,
+                                                size = 16.dp,
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        }
                                         Text(
                                             group.title,
                                             color = if (group.title == "先前") {
@@ -533,13 +573,15 @@ fun TaskListScreen(
                                         Text("${group.tasks.size}", color = colors.deactivatedText, fontSize = 12.sp)
                                     }
                                 }
-                                itemsIndexed(group.tasks, key = { _, task -> task.id }) { index, task ->
-                                    rowContent(
-                                        task,
-                                        OrbitCardEdge.of(index, group.tasks.size),
-                                        Modifier,
-                                        false,
-                                    )
+                                if (!collapsed) {
+                                    itemsIndexed(group.tasks, key = { _, task -> task.id }) { index, task ->
+                                        rowContent(
+                                            task,
+                                            OrbitCardEdge.of(index, group.tasks.size),
+                                            Modifier.animateItem(),
+                                            false,
+                                        )
+                                    }
                                 }
                                 item(key = "gap-${group.title}") { Spacer(Modifier.height(12.dp)) }
                             }
@@ -571,7 +613,7 @@ fun TaskListScreen(
                                             if (draggingId == task.id) {
                                                 Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
                                             } else {
-                                                Modifier
+                                                Modifier.animateItem()
                                             },
                                             true,
                                         )
@@ -594,7 +636,7 @@ fun TaskListScreen(
                                         if (draggingId == task.id) {
                                             Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
                                         } else {
-                                            Modifier
+                                            Modifier.animateItem()
                                         },
                                         true,
                                     )
@@ -602,12 +644,12 @@ fun TaskListScreen(
                                 item(key = "main-gap") { Spacer(Modifier.height(12.dp)) }
                             }
                             if (spec.quickView != QuickView.DONE && doneForFooter.isNotEmpty()) {
-                                val shown = if (doneExpanded) doneForFooter.take(20) else emptyList()
-                                val hasMore = doneExpanded && doneForFooter.size > shown.size
-                                val segments = 1 + shown.size + (if (hasMore) 1 else 0)
+                                val inlineDone = doneForFooter.take(20)
+                                val hasMore = doneForFooter.size > inlineDone.size
+                                val segments = 1 + inlineDone.size + (if (hasMore) 1 else 0)
                                 item(key = "done-header") {
                                     DoneCardHeader(
-                                        edge = OrbitCardEdge.of(0, segments),
+                                        edge = OrbitCardEdge.of(0, if (doneExpanded) segments else 1),
                                         total = doneForFooter.size,
                                         expanded = doneExpanded,
                                         onToggle = {
@@ -617,21 +659,20 @@ fun TaskListScreen(
                                         },
                                     )
                                 }
-                                itemsIndexed(shown, key = { _, task -> "d-${task.id}" }) { i, task ->
-                                    rowContent(task, OrbitCardEdge.of(1 + i, segments), Modifier, false)
-                                }
-                                if (hasMore) {
-                                    item(key = "done-more") {
-                                        DoneCardMore(
-                                            edge = OrbitCardEdge.of(segments - 1, segments),
-                                            total = doneForFooter.size,
-                                            onClick = {
-                                                state.openTaskList(
-                                                    TaskListSpec(title = "已完成", quickView = QuickView.DONE),
-                                                )
-                                            },
-                                        )
-                                    }
+                                item(key = "done-body") {
+                                    DoneCardExpandedBody(
+                                        expanded = doneExpanded,
+                                        inlineDone = inlineDone,
+                                        segments = segments,
+                                        hasMore = hasMore,
+                                        total = doneForFooter.size,
+                                        onMore = {
+                                            state.openTaskList(
+                                                TaskListSpec(title = "已完成", quickView = QuickView.DONE),
+                                            )
+                                        },
+                                        rowContent = rowContent,
+                                    )
                                 }
                                 item(key = "done-end-gap") { Spacer(Modifier.height(12.dp)) }
                             }
@@ -861,6 +902,33 @@ private fun TaskRestDivider(edge: OrbitCardEdge, label: String) {
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
+        }
+    }
+}
+
+/** 已完成折叠卡展开体：独立 Composable 避开 LazyListScope 与 ColumnScope 的 DSL receiver 冲突。 */
+@Composable
+private fun DoneCardExpandedBody(
+    expanded: Boolean,
+    inlineDone: List<Task>,
+    segments: Int,
+    hasMore: Boolean,
+    total: Int,
+    onMore: () -> Unit,
+    rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = expanded,
+        enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(160)),
+        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            inlineDone.forEachIndexed { i, task ->
+                rowContent(task, OrbitCardEdge.of(1 + i, segments), Modifier, false)
+            }
+            if (hasMore) {
+                DoneCardMore(edge = OrbitCardEdge.of(segments - 1, segments), total = total, onClick = onMore)
+            }
         }
     }
 }

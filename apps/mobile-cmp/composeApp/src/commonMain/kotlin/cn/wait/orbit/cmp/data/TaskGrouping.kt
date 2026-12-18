@@ -17,6 +17,33 @@ import kotlinx.datetime.LocalDate
  */
 data class TaskGroup(val title: String, val tasks: List<Task>)
 
+/** 计划内四段折叠键（对齐 Flutter `todo_planned_collapsed`：逗号分隔枚举名，默认全展开）。 */
+object PlannedGroups {
+    data class Bucket(val key: String, val title: String)
+
+    val buckets = listOf(
+        Bucket("earlier", "先前"),
+        Bucket("today", "今天"),
+        Bucket("tomorrow", "明天"),
+        Bucket("later", "稍后"),
+    )
+
+    fun keyForTitle(title: String): String? = buckets.firstOrNull { it.title == title }?.key
+
+    fun parse(raw: String): Set<String> {
+        val valid = buckets.map { it.key }.toSet()
+        return raw.split(',').map { it.trim() }.filter { it in valid }.toSet()
+    }
+
+    fun encode(keys: Set<String>): String = buckets.map { it.key }.filter { it in keys }.joinToString(",")
+
+    fun toggle(raw: String, key: String): String {
+        val current = parse(raw)
+        val next = if (key in current) current - key else current + key
+        return encode(next)
+    }
+}
+
 object TaskGrouping {
     fun group(tasks: List<Task>): List<TaskGroup> {
         val today = todayLocal().epochDay()
