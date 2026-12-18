@@ -2007,6 +2007,58 @@ mod tests {
         assert!((x0 - 1.0).abs() < 0.01); // 2 - 1
     }
 
+    /// 开关按压非等比档（Argus 12→hover 14→press 17×14）：由 `press_group` +
+    /// `group_press_scale_xy` 驱动（1e27d303 新增），等比 hover 14×14 与之相乘得 17×14。
+    #[test]
+    fn toggle_knob_reaches_17x14_on_press() {
+        fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+            let p = crate::theme::Palette::of(false);
+            crate::ui::widgets::toggle(&p, "toggle-test", false, "测试开关", |_: &mut ()| {})
+        }
+        let mut rt = Runtime::new((), view, (200.0, 80.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let knob_size = |rt: &Runtime<()>| {
+            let (rect, _) = rt.presented("toggle-test-knob").expect("knob rect");
+            (rect[2], rect[3])
+        };
+        let (w, h) = knob_size(&rt);
+        assert!(
+            (w - 12.0).abs() < 0.6 && (h - 12.0).abs() < 0.6,
+            "静止应 12×12，实际 {w}×{h}"
+        );
+
+        let (x, y) = rt.find("toggle-test").expect("toggle");
+        rt.pointer_move(x, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (w, h) = knob_size(&rt);
+        assert!(
+            (w - 14.0).abs() < 0.6 && (h - 14.0).abs() < 0.6,
+            "hover 应 14×14，实际 {w}×{h}"
+        );
+
+        rt.pointer_down(x, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (w, h) = knob_size(&rt);
+        assert!(
+            (w - 17.0).abs() < 0.8 && (h - 14.0).abs() < 0.8,
+            "按压应 17×14，实际 {w}×{h}"
+        );
+
+        rt.pointer_up(x, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (w, h) = knob_size(&rt);
+        assert!(
+            (w - 14.0).abs() < 0.8 && (h - 14.0).abs() < 0.8,
+            "松开回落 hover 14×14，实际 {w}×{h}"
+        );
+    }
+
     /// 提醒相对档：结束时优先、同刻去重；截止当天 09:00 与前三档按时间排序。
     #[test]
     fn reminder_presets_order_and_dedupe() {

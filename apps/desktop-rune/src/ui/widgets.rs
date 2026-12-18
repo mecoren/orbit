@@ -58,6 +58,7 @@ pub fn toggle<S: 'static>(
                 // 库内只有等比 group_scale，17×14 的按压非等比档不做，见 docs/19）。
                 .hover_group()
                 .motion(rune::Spring::new(0.167, 0.0))
+                .press_group()
                 .on_press(on_press)
                 .child(
                     // Argus 行程 20：关 off 左缘 3 / 开 on 左缘 23（40−12−5）。
@@ -66,12 +67,17 @@ pub fn toggle<S: 'static>(
                         .h_full()
                         .center()
                         .child(
-                            el().size(12.0, 12.0)
+                            el().key(format!("{key}-knob"))
+                                .size(12.0, 12.0)
                                 .radius(6.0)
                                 .fill(if on { p.on_accent } else { p.muted })
                                 .motion(rune::Spring::new(0.167, 0.0))
                                 .shadow(1.0, 3.0, p.stroke)
-                                .group_scale(14.0 / 12.0),
+                                // Argus 12→hover 14→press 17×14：hover 走等比 group_scale(14/12)，
+                                // 按压由祖先 press_group 驱动非等比仿射变换，两者相乘得 17×14
+                                //（17/14 × 14/12 = 17/12；纵向 1.0 × 14/12 = 14/12）。
+                                .group_scale(14.0 / 12.0)
+                                .group_press_scale_xy(17.0 / 14.0, 1.0),
                         ),
                 ),
         )
