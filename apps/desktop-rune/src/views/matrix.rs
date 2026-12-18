@@ -59,6 +59,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 col()
                     .key(format!("matrix-cell-{slot}"))
                     .grow(1.0)
+                    .min_w(0.0)
                     .h(320.0)
                     .gap(SPACE_SM)
                     .padding(SPACE_LG)
@@ -99,6 +100,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     widgets::card(p)
         .key("matrix-card")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .child(
             row()
@@ -132,7 +134,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
     let id = task.id;
     let overdue = task.due.is_some_and(|due| due < now && !task.done);
-    let mut info = row().key("matrix-info").gap(SPACE_SM).center_y();
+    let mut info = row().key("matrix-info").gap(SPACE_SM).center_y().min_w(0.0);
     if let Some(labels) = s
         .snapshot
         .as_ref()

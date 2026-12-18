@@ -242,7 +242,7 @@ pub fn label_cell(p: &Palette, title: impl Into<String>) -> El {
 pub fn label_cell_ex(p: &Palette, title: impl Into<String>, error: Option<&str>) -> El {
     let title = title.into();
     let (ic, description) = setting_meta(&title);
-    let mut column = col().grow(1.0).min_w(0.0).child(
+    let mut column = col().grow(1.0).shrink().min_w(0.0).child(
         text(title)
             .font(theme::style(theme::TEXT_UI))
             .color(p.ink)
@@ -265,6 +265,7 @@ pub fn label_cell_ex(p: &Palette, title: impl Into<String>, error: Option<&str>)
     }
     row()
         .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .gap(SPACE_MD)
         .center_y()

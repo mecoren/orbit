@@ -47,18 +47,9 @@ pub fn render(s: &State, p: &Palette) -> El {
         done as f64 / total as f64 * 100.0
     };
 
-    let cards = row()
-        .key("stats-cards")
-        .w_full()
-        .gap(SPACE_LG)
-        .child(metric_card(
-            p,
-            "今日",
-            snapshot.today.to_string(),
-            "含逾期",
-            p.chart(0),
-        ))
-        .child(metric_card(
+    let cards: Vec<El> = vec![
+        metric_card(p, "今日", snapshot.today.to_string(), "含逾期", p.chart(0)),
+        metric_card(
             p,
             "全部任务",
             total.to_string(),
@@ -67,15 +58,15 @@ pub fn render(s: &State, p: &Palette) -> El {
                 overview.map(|o| o.pending).unwrap_or(total - done)
             ),
             p.chart(1),
-        ))
-        .child(metric_card(
+        ),
+        metric_card(
             p,
             "完成率",
             format!("{rate:.0}%"),
             &format!("{done} / {total}"),
             p.ok,
-        ))
-        .child(metric_card(
+        ),
+        metric_card(
             p,
             "近 7 天完成",
             overview.map(|o| o.done_last_7d).unwrap_or(0).to_string(),
@@ -84,8 +75,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                 overview.map(|o| o.done_last_30d).unwrap_or(0)
             ),
             p.chart(2),
-        ))
-        .child(metric_card(
+        ),
+        metric_card(
             p,
             "连续完成",
             streak.map(|st| st.current).unwrap_or(0).to_string(),
@@ -99,21 +90,37 @@ pub fn render(s: &State, p: &Palette) -> El {
                 }
             ),
             p.fav,
-        ))
-        .child(metric_card(
-            p,
-            "逾期",
-            overdue.to_string(),
-            "需要顺延",
-            p.danger,
-        ))
-        .child(metric_card(
-            p,
-            "收藏",
-            snapshot.favorite.to_string(),
-            "星标任务",
-            p.fav,
-        ));
+        ),
+        metric_card(p, "逾期", overdue.to_string(), "需要顺延", p.danger),
+        metric_card(p, "收藏", snapshot.favorite.to_string(), "星标任务", p.fav),
+    ];
+    // 指标卡按可用宽自适应列数（最小 180pt/卡，5 位 56px 数字不挤出卡片）：
+    // 1280 主窗 5 列、900 最小窗 3 列；最后一行补空位保持卡宽一致。
+    let content_w = (s.viewport_w - s.sidebar_width - 2.0 * SPACE_XXXL).max(320.0);
+    let cols = (((content_w + SPACE_LG) / (180.0 + SPACE_LG)).floor() as usize).clamp(2, 7);
+    let mut card_rows = col().key("stats-cards").w_full().gap(SPACE_LG);
+    let mut iter = cards.into_iter();
+    loop {
+        let mut line = row().w_full().gap(SPACE_LG);
+        let mut filled = 0;
+        for _ in 0..cols {
+            match iter.next() {
+                Some(card) => {
+                    line = line.child(card);
+                    filled += 1;
+                }
+                None => line = line.child(el().grow(1.0)),
+            }
+        }
+        if filled == 0 {
+            break;
+        }
+        card_rows = card_rows.child(line);
+        if filled < cols {
+            break;
+        }
+    }
+    let cards = card_rows;
 
     // 近 7 天完成柱：固定取「今天往前 7 天」，与年份档解耦（历史年份热力图不含今天）。
     // 单遍扫 snapshot 的 done_at（50k 下只在统计页每帧一次）。
@@ -626,7 +633,19 @@ pub fn render(s: &State, p: &Palette) -> El {
             .child(section_card(
                 p,
                 "完成热力图",
-                col().w_full().gap(SPACE_MD).child(year_row).child(heat),
+                col()
+                    .w_full()
+                    .gap(SPACE_MD)
+                    .child(year_row)
+                    // 全年 53 周格阵在窄窗超过卡片宽：横向滚动承接（对齐 Tauri 热力图
+                    // 最小格宽 + overflow-x-auto 口径），不压缩格阵也不逃逸父容器。
+                    .child(
+                        el().key("stats-heat-scroll")
+                            .w_full()
+                            .min_w(0.0)
+                            .scroll_x()
+                            .child(heat),
+                    ),
             ))
             .child(section_card(p, "优先级分布", priority_rows))
             .child(section_card(p, "项目分布", project_rows))
@@ -682,19 +701,24 @@ fn metric_card(
     widgets::card(p)
         .key(format!("metric-{label}"))
         .grow(1.0)
+        .min_w(0.0)
         // 56px hero 数字随字号档缩放；卡高同步留足 1.1 行高 + 题/注，避免裁切。
         .h(136.0 + 96.0 * (theme::font_scale() - 1.0).max(0.0))
         .padding(SPACE_LG)
         .gap(SPACE_SM)
         .child(
             row()
+                .w_full()
                 .gap(SPACE_SM)
                 .center_y()
                 .child(el().size(6.0, 6.0).radius(3.0).fill(color))
                 .child(
                     text(label)
                         .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                        .color(p.muted),
+                        .color(p.muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                 ),
         )
         .child(
@@ -707,7 +731,8 @@ fn metric_card(
         .child(
             text(hint.to_string())
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint),
+                .color(p.faint)
+                .truncate(),
         )
 }
 

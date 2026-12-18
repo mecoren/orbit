@@ -16,11 +16,16 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
 
+/// 列表卡最小宽（卡头标题/计数/已完成 + 400 宽快速添加条 ≈ 600）；更窄（900 最小窗
+/// 且详情抽屉展开）走横向滚动，避免固定列宽把卡头或行挤出视口。
+const LIST_CARD_MIN_WIDTH: f32 = 600.0;
+
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let mut card = widgets::card(p)
         .key("todo-card")
-        .grow(1.0)
+        .w_full()
+        .min_w(LIST_CARD_MIN_WIDTH)
         .h_full()
         .child(card_header(s, p, kit));
     // 命中单次装载上限（`SNAPSHOT_TASK_LIMIT`）：明确告知列表不完整，收窄范围后自动消失。
@@ -50,7 +55,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     if let Some(chips) = quick_add_chips(s, p) {
         card = card.child(chips);
     }
-    card.child(column_header(p)).child(if s.rows.is_empty() {
+    card = card.child(column_header(p)).child(if s.rows.is_empty() {
         col()
             .key("todo-empty")
             .grow(1.0)
@@ -97,7 +102,14 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             )
     } else {
         list_body(s, p)
-    })
+    });
+    el().key("list-x-scroll")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .h_full()
+        .scroll_x()
+        .child(card)
 }
 
 /// 快速添加解析 chips：空白文本不显示；每枚可点取消（改词后自动重现）。

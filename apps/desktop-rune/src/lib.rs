@@ -2203,16 +2203,31 @@ mod tests {
         };
 
         let mut failures = Vec::<String>::new();
-        for dark in [false, true] {
-            let theme = if dark { "暗" } else { "亮" };
+        // 1280×832 主窗 + 900×600 最小窗；最小窗叠加 1.5 / 1.75 缩放档（高 DPI 绘制）。
+        let cases: [((f32, f32), f32, bool, &str); 7] = [
+            ((1280.0, 832.0), 1.0, false, "1280x832/亮"),
+            ((1280.0, 832.0), 1.0, true, "1280x832/暗"),
+            ((900.0, 600.0), 1.0, false, "900x600/亮"),
+            ((900.0, 600.0), 1.0, true, "900x600/暗"),
+            ((900.0, 600.0), 1.5, false, "900x600@1.5/亮"),
+            ((900.0, 600.0), 1.75, true, "900x600@1.75/暗"),
+            ((1280.0, 832.0), 1.75, true, "1280x832@1.75/暗"),
+        ];
+        for ((width, height), scale, dark, theme) in cases {
             let mut rt = Runtime::new(
                 make_state(Page::Todo),
                 app::view,
-                (1280.0, 832.0),
-                Env::new(dark, 1.0),
+                (width, height),
+                Env::new(dark, scale),
             );
+            // 无头 Runtime 不走窗口 poll：手动同步视口尺寸，供按可用宽自适应的视图
+            // （时间轴列宽 / 统计指标列数）与真实窗口同口径。
+            rt.update(|s, _| {
+                s.viewport_w = width;
+                s.viewport_h = height;
+            });
             rt.frame(0.0);
-            if !dark {
+            if width == 1280.0 && scale == 1.0 && !dark {
                 // 侧栏行去掉 w_full 后靠 flex stretch 撑满（等价 184−左右 4 边距），
                 // 防止「修掉溢出却把行缩成内容宽」的回归。
                 let (rect, _) = rt.presented("quick-all").expect("quick-all row");
@@ -2262,6 +2277,16 @@ mod tests {
                 rt.frame(0.0);
                 check(&rt, &format!("Settings/{section}"), &mut failures);
             }
+            // 列表 + 详情抽屉并排（最窄内容区）：900 宽下也不得横向逃逸。
+            rt.update(|s, _| {
+                s.page = Page::Todo;
+                s.view_mode = ViewMode::List;
+                s.settings_query = rune::TextEdit::new("");
+                s.selected = Some(1);
+                s.detail_open = true;
+            });
+            rt.frame(0.0);
+            check(&rt, "Todo/Detail", &mut failures);
         }
         assert!(
             failures.is_empty(),

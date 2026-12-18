@@ -4076,11 +4076,12 @@ fn action_row(
         .key(format!("action-{label}"))
         .child(label_cell_ex(p, label, s.settings_error_for(label)))
         .child(
-            text(desc.into())
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint)
-                .max_w(360.0)
-                .truncate(),
+            el().grow(1.0).max_w(360.0).min_w(0.0).child(
+                text(desc.into())
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint)
+                    .truncate(),
+            ),
         )
         .child(action_button(p, "row-action", action, false, on_press));
     located_row(s, p, label, body)
@@ -4108,11 +4109,12 @@ fn action_row_tx(
         .key(format!("action-{label}"))
         .child(label_cell_ex(p, label, s.settings_error_for(label)))
         .child(
-            text(desc.into())
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint)
-                .max_w(360.0)
-                .truncate(),
+            el().grow(1.0).max_w(360.0).min_w(0.0).child(
+                text(desc.into())
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint)
+                    .truncate(),
+            ),
         )
         .child(action_button_tx(p, "row-action", action, false, on_press));
     located_row(s, p, label, body)

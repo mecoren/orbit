@@ -25,6 +25,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     widgets::card(p)
         .key("calendar-card")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .min_h(0.0)
         .child(header)
@@ -63,9 +64,12 @@ fn header(s: &State, p: &Palette) -> El {
         .child(
             text(label)
                 .font(theme::style(theme::TEXT_UI_SEMIBOLD))
-                .color(p.ink),
+                .color(p.ink)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
         )
-        .child(el().grow(1.0))
         .child(modes);
     // 月/周提供日期口径切换（时间轴按块起点语义，年/议程不提供；GPUI A24 同口径）。
     if matches!(s.calendar_mode, CalendarMode::Month | CalendarMode::Week) {
@@ -295,7 +299,7 @@ fn week_view(s: &State, p: &Palette) -> El {
             .get(&local_day_ms(date))
             .map(|v| v.as_slice())
             .unwrap_or(&[]);
-        let mut chips = col().key("cal-week-chips").w_full().gap(3.0);
+        let mut chips = col().key("cal-week-chips").w_full().min_w(0.0).gap(3.0);
         for idx in tasks.iter().take(20) {
             let task = &s.task_refs[*idx];
             let id = task.id;
@@ -322,12 +326,15 @@ fn week_view(s: &State, p: &Palette) -> El {
                 .child(
                     row()
                         .w_full()
+                        .gap(SPACE_XS)
                         .justify_between()
+                        .center_y()
                         .child(
-                            col().gap(0.0).child(
+                            col().grow(1.0).min_w(0.0).gap(0.0).child(
                                 text(format!("{} {}", weekday, date.day()))
                                     .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                                    .color(if date == today { p.accent } else { p.ink }),
+                                    .color(if date == today { p.accent } else { p.ink })
+                                    .truncate(),
                             ),
                         )
                         .child(
@@ -548,7 +555,8 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     } else {
         0.0
     };
-    let available_w = (s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w).max(320.0);
+    // 卡描边/圆角会占去约 5pt 内宽：可用宽再留 6pt 余量，末列不逃逸卡片右缘。
+    let available_w = (s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w - 6.0).max(320.0);
     let col_w = ((available_w - TIME_GUTTER) / days as f32).max(40.0);
     let anchor_ms = local_day_ms(anchor);
     let range_end = anchor_ms + days * 86_400_000;
@@ -967,6 +975,7 @@ fn year_view(s: &State, p: &Palette) -> El {
     let grid = col()
         .key("cal-year-scroll")
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
         .padding(SPACE_LG)
@@ -978,6 +987,7 @@ fn year_view(s: &State, p: &Palette) -> El {
         .key("cal-year-split")
         .w_full()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .child(grid)
         .child(year_panel(s, p, year, entries))
@@ -1231,6 +1241,7 @@ fn mini_month(
             let mut cell = col()
                 .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
                 .grow(1.0)
+                .min_w(0.0)
                 .h(18.0)
                 .items_center()
                 .justify_center()
@@ -1318,7 +1329,7 @@ fn day_cell(
     height: f32,
     max_chips: usize,
 ) -> El {
-    let mut chips = col().key("cal-chips").w_full().gap(2.0);
+    let mut chips = col().key("cal-chips").w_full().min_w(0.0).gap(2.0);
     for idx in tasks.iter().take(max_chips) {
         let task = &s.task_refs[*idx];
         let id = task.id;
@@ -1397,9 +1408,13 @@ fn day_cell(
         .child(
             row()
                 .w_full()
+                .gap(SPACE_XS)
                 .justify_between()
+                .center_y()
                 .child(
                     row()
+                        .grow(1.0)
+                        .min_w(0.0)
                         .gap(SPACE_XS)
                         .center_y()
                         .child(
@@ -1421,6 +1436,9 @@ fn day_cell(
                             text(crate::lunar::day_sub_label(date).unwrap_or_default())
                                 .font(theme::style(theme::TEXT_MICRO))
                                 .color(if is_today { p.accent } else { p.faint })
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate()
                         } else {
                             el()
                         })

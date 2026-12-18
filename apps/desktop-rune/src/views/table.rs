@@ -232,12 +232,23 @@ pub fn render(s: &State, p: &Palette) -> El {
         );
     }
 
-    widgets::card(p)
-        .key("table-card")
+    // 窄窗横向滚动（对齐 Tauri `overflow-x-auto` + `min-w-[860px]`）：表头与表体
+    // 同在一张卡内一起横滚，列宽与表头/行共线不被压缩裁切；宽窗仍铺满可用宽度。
+    el().key("table-x-scroll")
         .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .h_full()
-        .child(head)
-        .child(body)
+        .scroll_x()
+        .child(
+            widgets::card(p)
+                .key("table-card")
+                .w_full()
+                .min_w(TABLE_MIN_WIDTH)
+                .h_full()
+                .child(head)
+                .child(body),
+        )
 }
 
 fn head_button(
@@ -301,6 +312,9 @@ fn col_divider(p: &Palette, column: u8) -> El {
 /// 列显隐/排序控件前的宽度预留；表体行按同一宽度补位，表头与数据列才逐列共线。
 const TITLE_COL_WIDTH: f32 = 280.0;
 const COL_DIVIDER_WIDTH: f32 = 5.0;
+/// 表格内容最小宽（标题列 280 + 六列默认宽 506 + 分隔 30 + 列显隐胶囊 ≈ 1020）；
+/// 低于此宽走横向滚动，避免固定列宽把表头或数据行挤出视口。
+const TABLE_MIN_WIDTH: f32 = 1020.0;
 
 fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
     el().w(width).px(SPACE_TEN).child(
