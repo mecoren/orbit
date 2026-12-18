@@ -4,6 +4,7 @@ import { OrbitCore } from "orbit-native";
 import { buildFilterConditions } from "./app/filterform";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
+import { repeatLabel, weekdayMaskLabel } from "./app/repeat";
 import { contrastText, customThemeTokens, presetTokens, THEME_PRESETS } from "./app/themepresets";
 import { snoozeTargetMs } from "./app/reminder";
 import { timeslotDropPatch } from "./app/timeblock";
@@ -2008,4 +2009,59 @@ test("applies theme presets and custom themes from appearance settings", async (
     { timeout: 15000 },
   );
   expect(app.shows("label:应用自定义主题 海风")).toBe(false);
+});
+
+test("labels weekly masks and repeat end suffixes", () => {
+  expect(weekdayMaskLabel(1 | 4 | 16)).toBe("一三五");
+  expect(
+    repeatLabel(2, 1, { weekdays: 1 | 4 | 16, endType: 2, endParam: 5 }),
+  ).toBe("每周一三五（剩 5 次）");
+  expect(repeatLabel(3, 1, { monthMode: 1, nthWeek: 2, weekdays: 4 })).toBe(
+    "每月第 2 个周三",
+  );
+  expect(repeatLabel(1, 3)).toBe("每 3 天");
+  expect(repeatLabel(0, 1)).toBe("不重复");
+});
+
+test("edits weekly weekdays and monthly nth-week repeat rules", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("label:更多操作");
+  const title = `重复规则 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  await app.press("text:重复");
+  await app.waitFor("text:每周", { timeout: 15000 });
+  await app.press("text:每周");
+  await app.waitFor("text:重复星期（不选则按截止日）", { timeout: 15000 });
+  await app.press("label:星期一");
+  await app.waitFor("text:每周一", { timeout: 15000 });
+  await app.press("label:星期三");
+  await app.press("label:星期五");
+  await app.waitFor("text:每周一三五", { timeout: 15000 });
+
+  await app.press("text:结束");
+  await app.waitFor("text:指定次数", { timeout: 15000 });
+  await app.press("text:指定次数");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("每周一三五（剩 5 次）")),
+    { timeout: 15000 },
+  );
+
+  await app.press("text:重复");
+  await app.waitFor("text:每月", { timeout: 15000 });
+  await app.press("text:每月");
+  await app.waitFor("text:每月方式", { timeout: 15000 });
+  await app.press("text:按日号");
+  await app.waitFor("text:按第 N 个星期", { timeout: 15000 });
+  await app.press("text:按第 N 个星期");
+  await app.waitFor("label:每月星期三", { timeout: 15000 });
+  await app.press("label:每月星期三");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("每月第 1 个周三")),
+    { timeout: 15000 },
+  );
 });

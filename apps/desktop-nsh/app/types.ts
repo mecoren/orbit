@@ -12,8 +12,13 @@ export interface Task {
   due_date?: number | null;
   start_date?: number | null;
   repeat_mode: number;
+  repeat_after?: number;
+  repeat_weekdays?: number;
   repeat_end_type?: number;
   repeat_end_param?: number;
+  repeat_from_done?: number;
+  repeat_month_mode?: number;
+  repeat_nth_week?: number;
   percent_done: number;
   position: number;
   is_favorite: number;

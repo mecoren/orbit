@@ -77,6 +77,13 @@ import {
 } from "./format";
 import { DatePickerDialog } from "./date_picker";
 import { MarkdownView } from "./markdown";
+import {
+  nthWeekLabel,
+  repeatLabel,
+  REPEAT_MODE,
+  WEEKDAY_CHIPS,
+  weekdayBitForMs,
+} from "./repeat";
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
@@ -587,6 +594,160 @@ export function DetailPanel() {
                     </Each>
                   </DropdownMenu>
                 </If>
+              </If>
+
+              {/* 周重复：星期几位掩码（不选按截止日）；月重复：按日号 / 按第 N 个星期 */}
+              <If when={current().repeat_mode === REPEAT_MODE.WEEKLY}>
+                <View class="flex-col gap-[4px] px-[8px] py-[4px]">
+                  <Text class="text-[12px] text-muted-foreground">重复星期（不选则按截止日）</Text>
+                  <View class="flex-row flex-wrap gap-[4px]">
+                    <Each of={WEEKDAY_CHIPS} key={(chip) => chip.bit}>
+                      {(chip) => {
+                        const active = () =>
+                          ((current().repeat_weekdays ?? 0) & chip().bit) !== 0;
+                        return (
+                          <Button
+                            size="xs"
+                            accessibilityLabel={`星期${chip().label}`}
+                            variant={active() ? "primary" : "default"}
+                            selected={active()}
+                            onPress={() =>
+                              void setRepeat(
+                                current(),
+                                current().repeat_mode,
+                                current().repeat_end_type ?? 0,
+                                current().repeat_end_param ?? 0,
+                                { repeat_weekdays: (current().repeat_weekdays ?? 0) ^ chip().bit },
+                              )
+                            }
+                          >
+                            {chip().label}
+                          </Button>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </View>
+              </If>
+              <If when={current().repeat_mode === REPEAT_MODE.MONTHLY}>
+                <DropdownMenu
+                  trigger={
+                    <FieldTrigger
+                      label="每月方式"
+                      value={
+                        (current().repeat_month_mode ?? 0) === 1 ? "按第 N 个星期" : "按日号"
+                      }
+                    />
+                  }
+                >
+                  <DropdownMenuItem
+                    checked={(current().repeat_month_mode ?? 0) === 0}
+                    onSelect={() =>
+                      void setRepeat(
+                        current(),
+                        current().repeat_mode,
+                        current().repeat_end_type ?? 0,
+                        current().repeat_end_param ?? 0,
+                        { repeat_month_mode: 0, repeat_nth_week: 0 },
+                      )
+                    }
+                  >
+                    按日号
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    checked={(current().repeat_month_mode ?? 0) === 1}
+                    onSelect={() =>
+                      void setRepeat(
+                        current(),
+                        current().repeat_mode,
+                        current().repeat_end_type ?? 0,
+                        current().repeat_end_param ?? 0,
+                        {
+                          repeat_month_mode: 1,
+                          repeat_nth_week: current().repeat_nth_week || 1,
+                          repeat_weekdays:
+                            current().repeat_weekdays ||
+                            weekdayBitForMs(current().due_date ?? Date.now()),
+                        },
+                      )
+                    }
+                  >
+                    按第 N 个星期
+                  </DropdownMenuItem>
+                </DropdownMenu>
+                <If when={(current().repeat_month_mode ?? 0) === 1}>
+                  <DropdownMenu
+                    trigger={
+                      <FieldTrigger
+                        label="第几个"
+                        value={nthWeekLabel(current().repeat_nth_week ?? 1) ?? "第 1 个"}
+                      />
+                    }
+                  >
+                    <Each of={[1, 2, 3, 4, 5, 6]} key={(nth) => nth}>
+                      {(nth) => (
+                        <DropdownMenuItem
+                          checked={(current().repeat_nth_week ?? 1) === nth()}
+                          onSelect={() =>
+                            void setRepeat(
+                              current(),
+                              current().repeat_mode,
+                              current().repeat_end_type ?? 0,
+                              current().repeat_end_param ?? 0,
+                              { repeat_nth_week: nth() },
+                            )
+                          }
+                        >
+                          {nthWeekLabel(nth()) ?? ""}
+                        </DropdownMenuItem>
+                      )}
+                    </Each>
+                  </DropdownMenu>
+                  <View class="flex-col gap-[4px] px-[8px] py-[4px]">
+                    <Text class="text-[12px] text-muted-foreground">星期几</Text>
+                    <View class="flex-row flex-wrap gap-[4px]">
+                      <Each of={WEEKDAY_CHIPS} key={(chip) => chip.bit}>
+                        {(chip) => {
+                          const active = () => (current().repeat_weekdays ?? 0) === chip().bit;
+                          return (
+                            <Button
+                              size="xs"
+                              accessibilityLabel={`每月星期${chip().label}`}
+                              variant={active() ? "primary" : "default"}
+                              selected={active()}
+                              onPress={() =>
+                                void setRepeat(
+                                  current(),
+                                  current().repeat_mode,
+                                  current().repeat_end_type ?? 0,
+                                  current().repeat_end_param ?? 0,
+                                  { repeat_weekdays: chip().bit },
+                                )
+                              }
+                            >
+                              {chip().label}
+                            </Button>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </View>
+                </If>
+              </If>
+              <If when={current().repeat_mode !== 0}>
+                <View class="px-[8px] py-[4px] flex-col gap-[2px]">
+                  <Text class="text-[12px] text-muted-foreground">重复预览</Text>
+                  <Text class="text-[13px] text-foreground">
+                    {repeatLabel(current().repeat_mode, current().repeat_after ?? 1, {
+                      weekdays: current().repeat_weekdays,
+                      endType: current().repeat_end_type,
+                      endParam: current().repeat_end_param,
+                      fromDone: current().repeat_from_done,
+                      monthMode: current().repeat_month_mode,
+                      nthWeek: current().repeat_nth_week,
+                    })}
+                  </Text>
+                </View>
               </If>
 
               <View class="flex-row items-center">

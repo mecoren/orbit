@@ -1809,11 +1809,25 @@ export async function setRepeat(
   mode: number,
   endType = 0,
   endParam = 0,
+  extra?: {
+    repeat_weekdays?: number;
+    repeat_from_done?: number;
+    repeat_month_mode?: number;
+    repeat_nth_week?: number;
+  },
 ) {
+  const weekdays = extra?.repeat_weekdays ?? task.repeat_weekdays ?? 0;
+  const fromDone = extra?.repeat_from_done ?? task.repeat_from_done ?? 0;
+  const monthMode = extra?.repeat_month_mode ?? task.repeat_month_mode ?? 0;
+  const nthWeek = extra?.repeat_nth_week ?? task.repeat_nth_week ?? 0;
   await patchTask(task.id, {
     repeat_mode: mode,
     repeat_end_type: mode === 0 ? 0 : endType,
     repeat_end_param: mode === 0 ? 0 : endParam,
+    repeat_weekdays: mode === 2 || mode === 3 ? weekdays : 0,
+    repeat_from_done: mode === 0 ? 0 : fromDone,
+    repeat_month_mode: mode === 3 ? monthMode : 0,
+    repeat_nth_week: mode === 3 ? nthWeek : 0,
   });
 }
 
