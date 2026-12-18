@@ -769,3 +769,42 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界；沿用 §12.4/§14.4。
 - nsh 为滚动 nightly（同日重编），CI 仍以 crates.io 0.10.1 为可复现基线（与 nightly 0.10.0 同线），本机开发/验收以 nightly 为准。
 
+### 17.5 施工记录与终验（2026-12-19）
+
+| 节点 | 落地内容 | 提交 / 证据 |
+| --- | --- | --- |
+| N17-0 | 拉取核对（仅 main，无其它可合并分支）+ 三路差距审计 + §17 计划 | `3b1dd94` |
+| N17-1 | 本机 nsh 换装 nightly 2026-12-18（`f930f60`，zip SHA256 `f0980b9d…adc0` 与 API digest 一致；cargo git 缓存离线化，仅稀疏检出 `crates/`）；`nsh-core = "=0.10.0"`；`pickSavePath` → `FileDialog.saveFile` | `nsh --version` → `nsh 0.10.0 (f930f60 nightly 2026-12-18)`；`nsh check . --format json` → `ok:true, errors:0, warnings:0` |
+| N17-2 | `app/drag.ts` 纯函数（中值/落点/改期/项目树落点规划）+ 列表行拖拽（上下半区插入线、预览、`task.position`、非手工档提示） | 用例「reorders tasks by dragging rows in manual sort」通过 |
+| N17-3 | 看板卡片/列拖拽：状态/六档优先级（6 列精确分档）/项目跨列改归属 + 列内重排，列与卡 `data-drag-over` 高亮 | 用例「drags board cards across status and priority columns」通过 |
+| N17-4 | 日历月/周 DayCell 拖拽改期（按截止/开始口径，保留时刻；零点/无日期→18:00；开始日期零点），chip `label:任务 …` + `data-dragging` 预览 | 用例「reschedules a task by dragging its calendar chip to another day」通过（含详情 09:30 时刻保留校验） |
+| N17-5 | 项目侧栏树拖拽：上下半区同级重排、行内右移（≥62% 宽）嵌套子项、拖到「项目」分区头移回顶层；全量 DFS 序写 `sort_order` + `parent_uuid`，防环 | 用例「reorders, nests and lifts projects by dragging in the sidebar」通过 |
+| N17-6 | `TodayStrip` + `app/capacity.ts`：今日已达成/今日已排/预算三档色、每日容量输入、`orbit_capacity_budget_minutes` 持久化、空态自隐藏 | 用例「shows today's done count and daily capacity budget in the today strip」通过 |
+| N17-7 | 新建任务视图默认（今天/计划内/本周/我的一天/收藏）；`DatePickerDialog` 接详情截止/开始；多行描述 + `app/markdown.tsx` Markdown 渲染 + 任务行描述悬停预览（可关）；表格升降序切换 + 开始/时长列；右键菜单优先级/项目二级面板/多选 + 日历议程/周列表右键；布局/排序/显示完成/日历口径持久化；窄窗页头搜索；Ctrl+K/P 输入中可用、Ctrl+Z 撤销；Shift 区间多选 | 用例「applies view create defaults…」「picks an arbitrary due date…」「edits a multiline description…」「toggles table sort direction…」通过 |
+| N17-8 | 子任务嵌套（缩进/添加子项/移至顶层/提升）、关联任务搜索选择器、主密码双确认与清除前 `master.verify` 校验（状态读取失败不降级）、节假日年份/区间拉取、持续提醒默认间隔 | 用例「nests and lifts subtasks…」「searches tasks in the relation picker dialog」通过；`nsh check` 0 警告 |
+| N17-9 | 日历月格/项目色映射、看板分列 computed 缓存；`data-dragging:`/`data-drag-over:` + 过渡；`TaskContextMenuOverlay` 改为 `If` 响应式分支（修复组件体早退导致菜单不随信号更新的隐患） | `nsh check` 0；本轮 53 用例全绿（52/52 ×2 + 右键菜单面板用例单独通过） |
+| N17-10 | 终验与文档回写（见下表） | 见 §17.5.1 |
+
+#### 17.5.1 终验记录
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 工具链 | `nsh --version`（nightly 解压目录） | `nsh 0.10.0 (f930f60 nightly 2026-12-18)`；zip SHA256 `f0980b9d94eb08e458426ad2e727467fa033a1aa787f41729e69a56e50daadc0` 与 GitHub API asset digest 一致 |
+| 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (10.2s)`；`{"version":1,"ok":true,"errors":0,"warnings":0,"diagnostics":[]}`，EXIT=0 |
+| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（nightly PATH，每次临时数据目录） | **52 tests: 52 passed, 0 failed**（47.5s / 53.8s 连跑两遍，EXIT=0；41 → 52 新增 11 例）+ 新增「右键菜单二级面板」用例单独通过（1 test: 1 passed，合计 53）；并行会话随后补齐时间轴/键盘/提醒/侧栏/筛选器/云备份预览并提交（`78618c7`），合并后全量 **63 tests: 63 passed, 0 failed**（59.7s）；其后并行会话的新 WIP（主题预设）未纳入本轮 |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 130 项；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程检查 +7 项（第 17 轮、拖拽/今日条/看板/日历/选择器/Markdown）全 ok；`NSH_PARITY_OK` |
+| 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 发版护栏 | `cd apps/desktop && ./node_modules/.bin/vitest run src/test/release-consistency.test.ts` | 12/12 passed（1.01s），EXIT=0 |
+| 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | 首跑 release runner 编译 `nsh-core` 时 rustc-LLVM OOM（宿主内存被并行构建占满，非代码错误）；重试 `✓ Built the Rust crate orbit-native (1m 21s)` / `✓ Built App.tsx (377.3 KB js, 457.7 KB bytecode)` / `✓ Built the release runner for Windows (18m 41s, 2 warnings)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (2.5s)`，EXIT=0；`Orbit.zip` / `Orbit-0.1.4-windows-x86_64.zip` 32,670,446 B，`Orbit.iss` 已生成（本机未装 Inno Setup 6，仅警告不阻断） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=38500 booted=true`（打包版启动并真实落库 `orbit.db` + `settings.json`） |
+| 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `ORBIT_NSH_PERF_OK bootMs=128 idleRssMB=84 steadyRssMB=84 cpuSec=0.44`（§16 基线 131ms / 83.3MB / 0.38s：启动更快、内存 +0.7MB 随 runner 体积 32.7MB zip 增长，可接受） |
+
+#### 17.5.2 诚实边界与下轮候选
+
+- 时间轴视图的块拖拽/缩放（Tauri `timeline-panel`）本轮未做；月/周改期四域已落地。
+- 仍留待后续的审计项（P1/P2）：项目侧栏右键菜单/归档区/折叠/删除保护、重复规则周几/结束预览控件、待办提醒 toast 多档推迟（当前单档 10 分钟 + 通知历史）、列表 `j/k` 键盘导航、命令面板/搜索键盘上下选择、保存筛选器多项目与互斥日期条件、主题预设/自定义主题、云备份详细预览、诊断孤儿清理选择弹窗、同步进度 ledger 展示。
+- macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界。
+- 测试注意：headless 默认平台为 iOS（非 desktop），原生拖拽需长按才起拖；拖拽用例显式 `open(..., { platform: "windows" })` 以模拟桌面鼠标（4pt 即起拖，与生产桌面壳一致）。
+- 并行会话：本轮代码提交（`82c7867`）之后，共享工作区出现了并行会话的后续 NSH 提交（`d71f124` 时间轴拖拽、`f74d22f` 键盘导航、`7dc5842` 提醒多档推迟、`f72ccde` 项目侧栏增强、`a448c04` 保存筛选器多项目互斥、`78618c7` 云备份预览/孤儿清理/同步账本）及其后续未提交 WIP（主题预设）；本轮的 docs/CHANGELOG/README 仅记录第 17 轮范围，未纳入上述并行 WIP。
+
