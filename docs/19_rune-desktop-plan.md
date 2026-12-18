@@ -3146,3 +3146,43 @@ Oracle：`cargo check --all-targets` / `cargo clippy --all-targets -- -D warning
 - 本轮按用户「收尾提交推送」要求未重打正式 release / NSIS、未复采 20k·50k·present 读数（`baselines.json#rune` 沿用 R40 实测），下次批次复采。
 - rune-kit 硬编码三项长期边界：输入框 boxed 面、开关 17×14 非等比按压、菜单行 icon 16/gap 10（新 rev 仍 14/8）。
 - 开关本体按 Argus `toggle` 原语保持既有 167ms 拇指滑移 + hover 14×14（Argus 未给开关图标配 `icon_motion` 表项）；>100k keyset 分页、设置搜索动态行、非 Windows 实机 / 读屏 / 175% DPI 矩阵、真实签名跨版本升级仍按既有宿主边界登记。
+
+## 五十三、R42 上游追新 78e03cdc、Apple 风格收口与 Windows CPU 渲染回退（2026-12-18）
+
+触发：用户再次要求完整端到端 Rune 开发任务（互联网最新 rune / rune-kit、以 Tauri/GPUI 为基准
+1:1 复刻、布局与体验优化、可直接编译运行交付）。
+
+Oracle：Rune / Rune Kit 升至互联网最新 dev；`cargo fmt --check` / `cargo check --all-targets` /
+`cargo clippy --all-targets -- -D warnings` 0；`cargo test --lib` ≥170 ×2；七门禁 0；正式 release
+构建成功；20k/50k 真实窗口性能过门禁并回写 `baselines.json#rune`；真实窗口交互与截图目检通过；
+文档/CHANGELOG/README/账本回填。
+
+### 53.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 上游追新 | `apps/desktop-rune/Cargo.toml`、`Cargo.lock` | Rune / Rune Kit `6a1c02300` → **`78e03cdc`（2026-12-18 最新 dev，+543 提交）**：rune-el、COLR v0/v1 字体、popup native_shadow/透明 shadow_insets、滚动容器/虚拟列表 clamp、UIA/IME/文本缓存等；零 API 适配；`Cargo.lock` 离线重新生成（61 个 rune git 源 + 22 个传递 crate 版本刷新） |
+| Apple 风格收口 | `src/theme.rs`、`src/ui/{tokens,widgets}.rs`、`src/app.rs`、`src/views/{dialogs,list,board,trash,stats}.rs` | 分段/视图段选中文字改 `on_accent`（原 ink 与胶囊同色致选中项不可见）；`over/composite/mix` 改 sRGB 空间合成，暗色卡片 `#4d4d4e`→`#202124`；复选框/键帽 6 圆角（新增 `RADIUS_INNER`）；主/次/幽灵/空态 CTA 胶囊化 + semibold；危险确认浅灰底 ember 字；标题栏搜索胶囊；kit 圆角 `md=14/lg=26/xl=26/field=12/popup_row=14`；文本行高补齐（`TEXT_METRIC` 61.6 等，指标卡随字号档伸缩）；`card()` 阴影改纯黑 |
+| 布局修复 | `src/views/calendar.rs`、`src/views/table.rs` | 月历格 `month_chip_capacity(cell_height, scale)` 动态预留「+N 条」行，修复 12px 注字号溢裁；表格排序摘要移入首列、列显隐改胶囊芯片（「列」+6 键/描边/底区分表头）、`TITLE_COL_WIDTH=280`、表体补分隔占位与表头共线，修复 1280 宽溢出 |
+| Windows 渲染回退 | `src/main.rs` | 线程级定位：最新 Rune 真实窗口 GPU 路径（Mica/透明窗或 opaque sRGB 合成）在本机 AMD 驱动 32.0.21045.35002 上令 `amdxc64.dll` 编译线程常驻 100% CPU、GPU 常驻 ~250MB；Windows 真窗口默认 `opaque + CpuFirst::Only + wheel_glide(false)`（官方 CpuPainter），无头 `--snap/--script/--tree/--plan/--window-script/--frames/--video/--list-scenes` 保留 GPU 离屏/脚本路径；macOS/Linux 保留 GPU/Mica 路径 |
+| 测试 | `src/lib.rs`、`src/theme.rs`、`src/views/calendar.rs` | 新增 5 条：分段选中文字对比色、文本样式行高下限、暗色卡片 sRGB 混合、kit 同心圆角、月历格容量；全量 **170 passed** |
+
+### 53.2 验证证据（2026-12-18 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` | 0 |
+| `cargo test --lib -- --test-threads=1` ×2 | **170 passed / 0 failed**（两跑 170） |
+| 正式 release（无 tooling） | **77,017,088 B**，sha256 前 16 `f1de0a8d8ca714cf` |
+| 20k 真实窗口 `perf_probe.py` ×3 | warm 启动 192/195ms（首跑 2616ms 新建 exe 冷扫离群）、WS 122.4–122.7MB、private 112.5–113.1MB、idle 0.0×3 |
+| 50k 真实窗口 `perf_probe.py` ×3 | 启动 77/118/128ms、WS 153.1–160.6MB、private 144.5–151.3MB、idle 0.0×3 |
+| `perf_interact` 20k（HeadlessStepper 1280×832@60fps，update p95） | idle 0.299 / tap-board 11.457 / tap-list 17.353 / scroll 9.583 / open-task 12.099ms（阈值 2/20/24/16/16，全部达标，已 `--record-interaction` 回写） |
+| 真实窗口人工交互 | 顶置真窗口截图确认：看板/四象限/列表切换、全部任务、48 条列表滚轮滚动、点行开详情（Markdown 渲染）均正常；空闲 0 CPU |
+| 门禁 | `RUNE_PARITY_OK` / `RUNE_GATE_OK（14 项）` / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` / `audit-unbounded` 0 / `oss-parity` 通过 / `VERSION_SYNC_OK: 0.1.4` / `APPLE_STYLE_AUDIT_OK（21/21）` |
+| 截图目检（gitignored `docs/screenshots/rune/r43-*`） | 浅/暗列表、看板、日历、表格、统计、详情、设置外观（浅/暗）/同步/关于；核对修复：暗色卡片/分段文字/表头与列显隐、日历「+N 条」不裁切 |
+
+### 53.3 登记未做（不静默）
+
+- **NSIS 安装包未重打**：本机 `makensis` 缺失（Tauri/NSIS 目录均无），`installerMB` 沿用 R40 实测 18.6MB；脚本与模板仍可用（安装 NSIS 后跑 `scripts/build-installer.ps1`）。
+- **Windows 真窗口默认改 CpuPainter（opaque，无 Mica）**：为规避最新 Rune DX12 sRGB/透明路径在 AMD 驱动上的 `amdxc64` 100% CPU 空转；代价是失去 Mica 半透明材质（air 底色与快照一致），175% DPI 下软件滚动（`wheel_glide(false)` 即时落位）CPU 占用高于 GPU；macOS/Linux 的 GPU/Mica 路径未在本机实机复验。
+- **既有边界不变**：rune-kit 输入框 boxed 面/开关 17×14 非等比按压/菜单行 icon 16 gap 10 上游硬编码；>100k keyset 分页、设置搜索动态行、非 Windows 实机/读屏/175% DPI 矩阵、真实签名跨版本升级。
