@@ -992,13 +992,13 @@ function TimelineGrid(props: {
     );
   };
 
-  const resizeFromDrop = async (taskId: number, dayMs: number, offsetY: number) => {
+  const resizeFromDrop = async (taskId: number, _dayMs: number, offsetY: number) => {
     const task = taskById(taskId);
     if (task == null) return;
     const block = taskTimeBlock(task);
     if (block == null) return;
     const endMinutes = snapMinutesFromOffset(offsetY, HOUR_PX, MIN_SLOT_MINUTES, MAX_SLOT_MINUTES);
-    const startMinutes = Math.round((block.startMs - dayMs) / MINUTE_MS);
+    const startMinutes = Math.round((block.startMs - block.dayStartMs) / MINUTE_MS);
     const durationMin = Math.min(
       MAX_SLOT_MINUTES,
       Math.max(MIN_SLOT_MINUTES, endMinutes - startMinutes),
@@ -1023,12 +1023,12 @@ function TimelineGrid(props: {
       const block = task == null ? null : taskTimeBlock(task);
       if (block == null) return null;
       const endMinutes = snapMinutesFromOffset(offsetY, HOUR_PX, MIN_SLOT_MINUTES, MAX_SLOT_MINUTES);
-      const startMinutes = Math.round((block.startMs - dayMs) / MINUTE_MS);
+      const startMinutes = Math.round((block.startMs - block.dayStartMs) / MINUTE_MS);
       const durationMin = Math.min(
         MAX_SLOT_MINUTES,
         Math.max(MIN_SLOT_MINUTES, endMinutes - startMinutes),
       );
-      return { dayMs, startMs: block.startMs, durationMin, taskId: resize.id };
+      return { dayMs: block.dayStartMs, startMs: block.startMs, durationMin, taskId: resize.id };
     }
     const payload = parseTaskDrag(value);
     if (payload == null || payload.from !== "timeline") return null;
@@ -1248,12 +1248,6 @@ function TimelineGrid(props: {
                             dragValue={{ kind: "slot-resize", id: item().block.taskId }}
                             class="absolute left-0 right-0 bottom-0 h-[6px]"
                             style={{ cursor: "ns-resize" }}
-                            canDrop={acceptsDrag}
-                            onDragOver={(event) => {
-                              if (!acceptsDrag(event.value)) return;
-                              dragHint.set(hintFor(col().dayMs, event.y, event.value));
-                            }}
-                            onDrop={(event) => dropOnColumn(col().dayMs, event)}
                           />
                         </View>
                       );
