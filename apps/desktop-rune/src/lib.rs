@@ -1960,10 +1960,10 @@ mod tests {
     /// 显式 MEDIUM/SEMIBOLD 保持绝对权重（与 CSS 显式 font-weight 覆盖根值同语义）。
     #[test]
     fn font_scale_and_weight_levels() {
-        let base = crate::theme::TEXT_UI; // 13 / 400 / lh 18.2
+        let base = crate::theme::TEXT_UI; // 15 / 400 / lh 21.0
         let large = crate::theme::scaled(base, 1.25, 400.0);
-        assert!((large.size - 16.25).abs() < 0.01);
-        assert!((large.line_height - 22.75).abs() < 0.01);
+        assert!((large.size - 18.75).abs() < 0.01);
+        assert!((large.line_height - 26.25).abs() < 0.01);
         assert!((large.weight - 400.0).abs() < 0.01);
 
         let thin = crate::theme::scaled(base, 1.0, 300.0);
@@ -1976,6 +1976,21 @@ mod tests {
         assert_eq!(crate::theme::FONT_WEIGHT_VALUES[1], 400.0);
         assert_eq!(crate::theme::FONT_SIZE_LABELS.len(), 5);
         assert_eq!(crate::theme::FONT_WEIGHT_LABELS.len(), 5);
+    }
+
+    /// 分段控件选中文字必须用胶囊对比色（默认墨/白强调色下 `ink` 与胶囊同色
+    /// 会整段不可见）；未选保持 muted。
+    #[test]
+    fn segmented_active_label_uses_on_accent() {
+        for dark in [false, true] {
+            let p = crate::theme::Palette::of(dark);
+            assert_eq!(
+                crate::ui::widgets::segment_label_color(&p, true),
+                p.on_accent
+            );
+            assert_ne!(p.on_accent, p.accent, "选中文字不应与胶囊同色");
+            assert_eq!(crate::ui::widgets::segment_label_color(&p, false), p.muted);
+        }
     }
 
     /// 分段控件几何（Argus 口径）：选项宽 = 量宽 + 20 且下限 32；

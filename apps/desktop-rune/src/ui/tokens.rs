@@ -1,10 +1,10 @@
 //! 设计 token：间距、控件高、行高、字号、字重、圆角、图标尺寸。
 //!
-//! 取值与 `apps/desktop-gpui/src/ui/tokens.rs` 一致（源 = Argus `theme.json`）：
+//! 取值与 `apps/desktop-gpui/src/ui/tokens.rs` 一致（Apple-inspired 规范）：
 //! - 间距 2/4/6/8/10/12/16/20/24；
 //! - 控件高 24/28/30/32/36/48；
-//! - 字号 10/11/12/13/14/15/17/20/26/34；
-//! - 圆角 4/6/8/999。
+//! - 字号 12/13/15/16/17/20/22/32/56；
+//! - 圆角同心：内嵌控件 6 / 控件 12 / 菜单行 14 / 内容卡 26 / 胶囊 999。
 
 #![allow(dead_code)] // 设计 token 成套保留，按页面接线逐项消费。
 
@@ -51,16 +51,17 @@ pub const TAB_BAR_HEIGHT: f32 = 32.;
 pub const TAB_BAR_GAP: f32 = 6.;
 
 // 字号
-pub const FONT_CAPTION: f32 = 10.;
-pub const FONT_TINY: f32 = 11.;
-pub const FONT_XS: f32 = 12.;
-pub const FONT_SM: f32 = 13.;
-pub const FONT_MD: f32 = 14.;
-pub const FONT_LG: f32 = 15.;
-pub const FONT_XL: f32 = 17.;
-pub const FONT_XXL: f32 = 20.;
-pub const FONT_TITLE: f32 = 26.;
-pub const FONT_METRIC: f32 = 34.;
+// Apple 字阶（CJK 不低于 12）。
+pub const FONT_CAPTION: f32 = 12.;
+pub const FONT_TINY: f32 = 12.;
+pub const FONT_XS: f32 = 13.;
+pub const FONT_SM: f32 = 15.;
+pub const FONT_MD: f32 = 16.;
+pub const FONT_LG: f32 = 17.;
+pub const FONT_XL: f32 = 20.;
+pub const FONT_XXL: f32 = 22.;
+pub const FONT_TITLE: f32 = 32.;
+pub const FONT_METRIC: f32 = 56.;
 
 // 字重
 pub const WEIGHT_NORMAL: f32 = 400.;
@@ -77,7 +78,8 @@ pub const ICON_XL: f32 = 20.;
 pub const ICON_BRAND: f32 = 24.;
 
 // 圆角
-pub const RADIUS: f32 = 4.;
-pub const RADIUS_MENU: f32 = 6.;
-pub const RADIUS_CARD: f32 = 8.;
+pub const RADIUS_INNER: f32 = 6.;
+pub const RADIUS: f32 = 12.;
+pub const RADIUS_MENU: f32 = 14.;
+pub const RADIUS_CARD: f32 = 26.;
 pub const RADIUS_PILL: f32 = 999.;

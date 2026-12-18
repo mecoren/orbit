@@ -682,7 +682,8 @@ fn metric_card(
     widgets::card(p)
         .key(format!("metric-{label}"))
         .grow(1.0)
-        .h(128.0)
+        // 56px hero 数字随字号档缩放；卡高同步留足 1.1 行高 + 题/注，避免裁切。
+        .h(136.0 + 96.0 * (theme::font_scale() - 1.0).max(0.0))
         .padding(SPACE_LG)
         .gap(SPACE_SM)
         .child(

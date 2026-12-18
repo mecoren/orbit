@@ -627,19 +627,30 @@ fn empty(p: &Palette) -> El {
                         .role("button")
                         .label("新建任务")
                         .help("新建任务")
-                        .h(28.0)
-                        .px(SPACE_LG)
+                        .h(CONTROL_HEIGHT)
+                        .px(SPACE_XL)
                         .center()
-                        .radius(RADIUS)
-                        .fill(p.accent)
-                        .hover(Color {
-                            a: 0.88,
+                        .radius(RADIUS_PILL)
+                        .fill(if p.dark {
+                            Color {
+                                a: 0.92,
+                                ..p.accent
+                            }
+                        } else {
+                            Color {
+                                a: 0.86,
+                                ..p.accent
+                            }
+                        })
+                        .hover(p.accent)
+                        .press(Color {
+                            a: 0.90,
                             ..p.accent
                         })
                         .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create(tx))
                         .child(
                             text("新建任务")
-                                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
                                 .color(p.on_accent),
                         ),
                 ),

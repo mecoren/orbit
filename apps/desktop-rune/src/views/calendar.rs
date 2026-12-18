@@ -220,6 +220,8 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
     let holidays = s.snapshot.as_ref().map(|snap| &snap.holidays);
 
     let weekday_row = weekday_row(p, s.calendar_week_start, s.calendar_show_weeks);
+    let cell_height = 84.0;
+    let max_chips = month_chip_capacity(cell_height, theme::font_scale());
     let mut grid = col().key("cal-grid").w_full().gap(2.0);
     for week in 0..6 {
         let mut week_row = row().key(format!("cal-week-{week}")).w_full().gap(2.0);
@@ -245,8 +247,8 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
                 date == today,
                 date.month() == month,
                 holidays.and_then(|m| m.get(&date.format("%Y-%m-%d").to_string())),
-                84.0,
-                3,
+                cell_height,
+                max_chips,
             ));
         }
         grid = grid.child(week_row);
@@ -1251,6 +1253,20 @@ fn mini_month(
 
 // ── 共用 ────────────────────────────────────────────────────────────────────
 
+/// 月历格内最多展示的任务行数（为「+N 条」预留一行）：按格高 + 当前字号档
+/// 计算，避免 Apple 字阶（12px 注 / 15px 正文）下第 3 行或「+N 条」被格底裁切。
+pub(crate) fn month_chip_capacity(cell_height: f32, scale: f32) -> usize {
+    let line = theme::scaled(theme::TEXT_MICRO, scale, theme::WEIGHT_NORMAL).line_height;
+    let header = theme::scaled(theme::TEXT_CAPTION, scale, theme::WEIGHT_NORMAL).line_height;
+    let available = cell_height - 2.0 * SPACE_SM - header - 2.0;
+    let row = line + 2.0;
+    if row <= 0.0 {
+        return 1;
+    }
+    let fit = (available / row).floor() as usize;
+    fit.saturating_sub(1).max(1)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn day_cell(
     s: &State,
@@ -1491,4 +1507,22 @@ fn local_day_ms(date: NaiveDate) -> i64 {
         .single()
         .map(|d| d.timestamp_millis())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::month_chip_capacity;
+
+    #[test]
+    fn month_chip_capacity_fits_rows_with_more_indicator() {
+        // 默认档：84 格高下 2 条 + 「+N 条」共 3 行，恰好不越界。
+        let default = month_chip_capacity(84.0, 1.0);
+        assert_eq!(default, 2);
+        // 超大字号档：至少保留 1 条，且预留「+N 条」行。
+        let large = month_chip_capacity(84.0, 1.375);
+        assert!(large >= 1 && large < default);
+        // 小字号档可容纳同样不超过 3 行。
+        let small = month_chip_capacity(84.0, 0.875);
+        assert!((2..=3).contains(&small));
+    }
 }

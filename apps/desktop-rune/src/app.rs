@@ -1379,7 +1379,7 @@ fn titlebar(
                         .pr(SPACE_SM)
                         .gap(SPACE_MD)
                         .center_y()
-                        .radius(RADIUS)
+                        .radius(RADIUS_PILL)
                         // Argus 搜索框：聚焦不改整圈（无 ring），只加底部主题底线；
                         // 空态用 control_edge 底边，填充未聚焦 accent 55% 描边。
                         .border(
@@ -1435,7 +1435,7 @@ fn titlebar(
                                 .label("清空搜索")
                                 .size(20.0, 20.0)
                                 .center()
-                                .radius(RADIUS)
+                                .radius(RADIUS_PILL)
                                 .hover(p.hover)
                                 .on_press(|s: &mut State, tx: &mut rune::Tx| {
                                     s.search = rune::TextEdit::new("");
@@ -1645,7 +1645,7 @@ fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
 /// 必须走 `theme::rgb` 做 sRGB→线性换算：直接把 196/43/28 写进线性通道会在
 /// 输出端显示成偏亮的 #E5725E（2026-12-15 Argus 原语审计）。
 fn caption_close_red() -> Color {
-    theme::rgb(0xc42b1c)
+    theme::rgb(0xd9480f)
 }
 
 /// 自绘窗控按钮：46×32、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
@@ -2686,25 +2686,23 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .h(CONTROL_HEIGHT)
         .padding(2.0)
         .gap(2.0)
-        .radius(5.0)
+        .radius(RADIUS_PILL)
         .border(1.0, p.stroke)
-        .fill(p.layer);
-    // Argus 分段：单个绝对滑块在选项间滑移（250ms），不在各按钮上跳底色。
+        .fill(p.control);
+    // Apple 胶囊分段：单个绝对滑块在选项间滑移（250ms），不在各按钮上跳底色。
     let active_index = ViewMode::ALL
         .iter()
         .position(|mode| *mode == s.view_mode)
         .unwrap_or(0);
-    // 分段滑块：外扩 1px（外 r6 / 内 r4），亮色带 0 1 2 8% 阴影。
     let mut pill = el()
         .key("view-segment-pill")
         .absolute(1.0 + active_index as f32 * 34.0, 1.0)
         .size(34.0, CONTROL_MEDIUM + 2.0)
-        .radius(4.0)
-        .border(1.0, p.stroke)
-        .fill(p.control_checked)
+        .radius(RADIUS_PILL)
+        .fill(p.accent)
         .motion(rune::Spring::new(0.25, 0.0));
     if !p.dark {
-        pill = pill.shadow(1.0, 2.0, Color { a: 0.08, ..p.ink });
+        pill = pill.shadow(0.0, 2.0, theme::rgba(0x000000, 0.08));
     }
     views = views.child(pill);
     for (key, ic, mode) in [
@@ -2716,7 +2714,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
     ] {
         let on = s.view_mode == mode;
         // 图标一次性 hover 动效（Argus `segmented` 选项同口径）：指针进入播一次。
-        let glyph = icon(ic, ICON_MD).color(if on { p.ink } else { p.muted });
+        let glyph = icon(ic, ICON_MD).color(if on { p.on_accent } else { p.muted });
         let glyph = match s.icon_pose(key) {
             Some(pose) => glyph.transform_matrix(pose.matrix()),
             None => glyph,
@@ -2728,7 +2726,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .help(mode.label())
                 .focusable(true)
                 .size(32.0, CONTROL_MEDIUM - 2.0)
-                .radius(RADIUS)
+                .radius(RADIUS_PILL)
                 .center()
                 .hover(if on { NONE } else { p.hover })
                 .press(p.press)
@@ -2837,19 +2835,32 @@ fn primary_button<S: 'static>(
         .label(name)
         .focusable(true)
         .h(CONTROL_HEIGHT)
-        .px(SPACE_LG)
+        .px(SPACE_XL)
         .gap(SPACE_SM)
         .center_y()
-        .radius(RADIUS)
-        .fill(p.accent)
-        // hover 必须换更亮的实色（叠同色等于无反馈）；按下压暗 10%。
-        .hover(theme::brighter(p.accent, 1.08))
-        .press(Color { a: 0.9, ..p.accent })
+        .radius(RADIUS_PILL)
+        // Apple 主操作：墨色玻璃胶囊（与 action_button 同一档材质）。
+        .fill(if p.dark {
+            Color {
+                a: 0.92,
+                ..p.accent
+            }
+        } else {
+            Color {
+                a: 0.86,
+                ..p.accent
+            }
+        })
+        .hover(p.accent)
+        .press(Color {
+            a: 0.90,
+            ..p.accent
+        })
         .on_press(on_press)
         .child(icon(ic, ICON_MD).color(p.on_accent))
         .child(
             text(name)
-                .font(theme::style(theme::TEXT_UI))
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
                 .color(p.on_accent),
         )
 }
@@ -2870,12 +2881,16 @@ fn ghost_button<S: 'static>(
         .px(SPACE_LG)
         .gap(SPACE_SM)
         .center_y()
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
         .child(icon(ic, ICON_MD).color(p.ink))
-        .child(text(name).font(theme::style(theme::TEXT_UI)).color(p.ink))
+        .child(
+            text(name)
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .color(p.ink),
+        )
 }
 
 fn error_banner(p: &Palette, error: &str) -> El {

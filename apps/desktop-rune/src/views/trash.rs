@@ -305,7 +305,7 @@ fn action(
         .h(24.0)
         .px(SPACE_MD)
         .center()
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
@@ -328,7 +328,7 @@ fn action_danger(
         .h(24.0)
         .px(SPACE_MD)
         .center()
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .hover(if label.starts_with("确认") {
             rune::Color {
                 a: 0.16,
