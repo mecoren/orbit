@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -70,6 +71,7 @@ import cn.wait.orbit.cmp.data.model.Attachment
 import cn.wait.orbit.cmp.data.model.Subtask
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -1057,6 +1059,76 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
             onBack = { state.back() },
             actions = {
                 OrbitIconButton(OrbitIconName.check, "保存", onClick = { save() }, tint = colors.accent)
+                if (existing != null) {
+                    OrbitIconButton(OrbitIconName.ellipsis, "更多操作", onClick = {
+                        overlay.show {
+                            OrbitSheet(title = "项目操作", onDismiss = overlay::dismiss) {
+                                val archived = existing.archived
+                                OrbitActionRow(
+                                    icon = if (archived) OrbitIconName.folderOpen else OrbitIconName.archive,
+                                    title = if (archived) "取消归档" else "归档项目",
+                                    onClick = {
+                                        overlay.dismiss()
+                                        showConfirm(
+                                            overlay,
+                                            if (archived) "取消归档" else "归档项目",
+                                            if (archived) {
+                                                "确定要将「${existing.title}」恢复到项目列表吗？"
+                                            } else {
+                                                "确定要归档「${existing.title}」吗？归档后项目从列表收起，可在「已归档」中恢复。"
+                                            },
+                                            if (archived) "恢复" else "归档",
+                                            false,
+                                        ) {
+                                            if (archived) {
+                                                state.repo.restoreProject(existing.id)
+                                                state.showToast("已恢复到项目列表")
+                                            } else {
+                                                state.repo.archiveProject(existing.id)
+                                                state.showToast("项目已归档")
+                                            }
+                                            state.back()
+                                        }
+                                    },
+                                    trailing = null,
+                                )
+                                OrbitDivider(Modifier.padding(start = 48.dp))
+                                OrbitActionRow(
+                                    icon = OrbitIconName.trash2,
+                                    title = "删除项目",
+                                    danger = true,
+                                    onClick = {
+                                        overlay.dismiss()
+                                        val open = state.repo.openCount(existing.id)
+                                        if (open > 0) {
+                                            showConfirm(
+                                                overlay,
+                                                "无法删除",
+                                                "该项目下还有 $open 条未完成任务，请先清空或移走任务后再删除。",
+                                                "我知道了",
+                                                false,
+                                                cancelLabel = null,
+                                            ) {}
+                                        } else {
+                                            showConfirm(
+                                                overlay,
+                                                "删除项目",
+                                                "确定要删除项目「${existing.title}」吗？该操作不可撤销。",
+                                                "删除",
+                                                true,
+                                            ) {
+                                                state.repo.deleteProject(existing.id)
+                                                state.showToast("项目已删除")
+                                                state.back()
+                                            }
+                                        }
+                                    },
+                                    trailing = null,
+                                )
+                            }
+                        }
+                    })
+                }
             },
         )
         },
@@ -1136,65 +1208,190 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
             }
             item(key = "view") {
                 OrbitCardBox {
-                    Text("默认视图", color = colors.secondaryText, fontSize = 12.sp)
+                    Text("视图类型", color = colors.secondaryText, fontSize = 12.sp)
                     Text(
-                        "打开该清单时使用的视图档；未选则跟随全局默认。",
+                        "打开该清单时使用的视图档；点击卡片选择。",
                         color = colors.deactivatedText,
                         fontSize = 11.sp,
                     )
                     Spacer(Modifier.padding(top = 8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        cn.wait.orbit.cmp.data.model.TaskViewMode.entries.forEach { mode ->
-                            OrbitChip(mode.label, viewMode == mode, onClick = {
-                                viewMode = if (viewMode == mode) null else mode
-                            })
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TaskViewMode.entries.forEach { mode ->
+                            ProjectViewTypeCard(
+                                mode = mode,
+                                selected = viewMode == mode,
+                                onClick = { viewMode = mode },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
-                    }
-                }
-            }
-            if (existing != null) {
-                item(key = "actions") {
-                    OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
-                        OrbitActionRow(
-                            icon = if (existing.archived) OrbitIconName.folderOpen else OrbitIconName.archive,
-                            title = if (existing.archived) "恢复项目" else "归档项目",
-                            onClick = {
-                                val archived = existing.archived
-                                showConfirm(
-                                    overlay,
-                                    if (archived) "取消归档" else "归档项目",
-                                    if (archived) "恢复后项目将回到侧栏列表。" else "归档后项目将从侧栏隐藏，可在「已归档」中恢复。",
-                                    if (archived) "恢复" else "归档",
-                                    false,
-                                ) {
-                                    if (archived) state.repo.restoreProject(existing.id) else state.repo.archiveProject(existing.id)
-                                    state.back()
-                                }
-                            },
-                            trailing = null,
-                        )
-                        OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(
-                            icon = OrbitIconName.trash2,
-                            title = "删除项目",
-                            danger = true,
-                            onClick = {
-                                if (state.repo.openCount(existing.id) > 0) {
-                                    state.showToast("项目下还有未完成任务，无法删除")
-                                } else {
-                                    showConfirm(overlay, "删除项目", "项目将被删除，任务会移出项目。", "删除", true) {
-                                        state.repo.deleteProject(existing.id)
-                                        state.back()
-                                    }
-                                }
-                            },
-                            trailing = null,
-                        )
                     }
                 }
             }
         }
     }
+}
+
+/** 项目编辑「视图类型」预览卡（对齐 Flutter `_viewTypeCard`）：灰底框 + 线框示意 + 选中打勾。 */
+@Composable
+private fun ProjectViewTypeCard(
+    mode: TaskViewMode,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OrbitTheme.colors
+    Column(
+        modifier = modifier.clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceSecondary)
+                .border(
+                    if (selected) 1.5.dp else 1.dp,
+                    if (selected) colors.accent else colors.outline,
+                    RoundedCornerShape(10.dp),
+                )
+                .padding(8.dp),
+        ) {
+            ProjectViewPreview(mode)
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OrbitIcon(OrbitIconName.check, colors.onAccent, size = 10.dp, strokeWidth = 3f)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "${mode.label}视图",
+            color = if (selected) colors.accent else colors.secondaryText,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 四档视图线框示意（纯几何，不是真实数据渲染；对齐 Flutter `_ViewPreview`）。 */
+@Composable
+private fun ProjectViewPreview(mode: TaskViewMode) {
+    val colors = OrbitTheme.colors
+    Box(modifier = Modifier.fillMaxWidth().height(56.dp)) {
+        when (mode) {
+            TaskViewMode.LIST -> Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                repeat(3) { i ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .border(1.dp, colors.outline, RoundedCornerShape(3.dp)),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            PreviewBar(if (i == 1) 0.6f else 0.8f, colors.outline)
+                            Spacer(Modifier.height(2.dp))
+                            PreviewBar(0.35f, colors.divider)
+                        }
+                    }
+                }
+            }
+            TaskViewMode.BOARD -> Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                val heights = listOf(listOf(16, 10), listOf(10, 16), listOf(16, 10))
+                heights.forEach { column ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        column.forEach { h ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(h.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(colors.divider),
+                            )
+                        }
+                    }
+                }
+            }
+            TaskViewMode.TABLE -> Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                repeat(3) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        repeat(3) { col ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(if (col == 0) 1.4f else 1f)
+                                    .height(3.dp)
+                                    .background(if (row == 0) colors.outline else colors.divider),
+                            )
+                        }
+                    }
+                }
+            }
+            TaskViewMode.MATRIX -> Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                repeat(2) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        repeat(2) { col ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .border(1.dp, colors.outline, RoundedCornerShape(3.dp))
+                                    .padding(6.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                PreviewBar(0.55f, if (col == 0) colors.outline else colors.divider)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewBar(widthFraction: Float, color: Color) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth(widthFraction)
+            .height(3.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(color),
+    )
 }
 
 /** 项目回顾中心：到期的项目与「稍后/已回顾/开始回顾」动作（对齐 Flutter review_center_page.dart）。 */

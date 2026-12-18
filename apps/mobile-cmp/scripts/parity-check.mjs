@@ -171,7 +171,13 @@ const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data
 check('同步口令只存校验器', repoSource.includes('OrbitCrypto.sha256(key).b64()') && repoSource.includes('fun requireSyncKey') && !repoSource.includes('val syncPassword: String = ""'));
 check('项目默认视图档', repoSource.includes('fun projectViewMode') && repoSource.includes('fun setProjectViewMode'));
 const projectEdit = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
-check('项目编辑含默认视图选择', projectEdit.includes('默认视图'));
+check(
+  '项目编辑含四张视图预览卡与页头菜单',
+  projectEdit.includes('ProjectViewTypeCard') &&
+    projectEdit.includes('ProjectViewPreview') &&
+    projectEdit.includes('视图类型') &&
+    projectEdit.includes('项目操作'),
+);
 const settingsScreenSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
 check('设置含桌面小组件卡', settingsScreenSource.includes('桌面小组件') && settingsScreenSource.includes('刷新小组件'));
 check('关于页含检查更新', settingsScreenSource.includes('检查更新') && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/UpdateService.kt')));

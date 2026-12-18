@@ -1,6 +1,12 @@
 package cn.wait.orbit.cmp
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -11,15 +17,23 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runSkikoComposeUiTest
+import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.SeedData
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.OrbitOverlayHost
+import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
+import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
 import kotlinx.serialization.json.Json
 import org.junit.Test
+import top.yukonga.miuix.kmp.basic.Scaffold
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -33,7 +47,17 @@ private class Round28UiStorage : OrbitStorage {
     }
 }
 
-/** 第二十八轮 UI 回归：计划内折叠持久化 + 议程切换自动定位今天。 */
+private class Round28SeedStorage : OrbitStorage {
+    private var text: String? = Json.encodeToString(OrbitData.serializer(), SeedData.build())
+
+    override fun read(): String? = text
+
+    override fun write(text: String) {
+        this.text = text
+    }
+}
+
+/** 第二十八轮 UI 回归：计划内折叠持久化 + 议程切换自动定位今天 + 项目编辑预览卡/页头菜单。 */
 @OptIn(ExperimentalTestApi::class)
 class Round28InteractionUiTest {
     @Test
@@ -58,6 +82,49 @@ class Round28InteractionUiTest {
             assertTrue(onAllNodesWithText("今天折叠任务").fetchSemanticsNodes().isEmpty(), "折叠后今天组任务应隐藏")
             assertTrue(onAllNodesWithText("明天折叠任务").fetchSemanticsNodes().isNotEmpty(), "其他组不受影响")
             assertEquals("today", repo.settings.plannedCollapsed)
+        }
+
+    @Test
+    fun projectEditShowsFourPreviewCardsAndHeaderMenu() =
+        runSkikoComposeUiTest(size = Size(412f, 915f)) {
+            val repo = OrbitRepository(Round28SeedStorage())
+            val project = repo.projects.first { it.title == "工作" }
+            val state = OrbitAppState(repo)
+            val overlay = OrbitOverlayState()
+            setContent {
+                OrbitTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalOverlay provides overlay) {
+                        // 与 OrbitRoot 同构：Miuix Scaffold 提供 OverlayBottomSheet 弹层宿主。
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            containerColor = Color.Transparent,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        ) {
+                            Box(Modifier.fillMaxSize()) {
+                                ProjectEditScreen(state, project.id)
+                                OrbitOverlayHost(overlay)
+                            }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+
+            listOf("列表视图", "看板视图", "表格视图", "矩阵视图").forEach { label ->
+                onNodeWithText(label).assertExists()
+            }
+            onNodeWithText("看板视图").performClick()
+            waitForIdle()
+            // 项目编辑四张预览卡 + 页头 ⋮（归档/删除），无底部重复动作卡。
+            onNodeWithContentDescription("更多操作").performClick()
+            waitForIdle()
+            onNodeWithText("归档项目").assertExists()
+            onNodeWithText("删除项目").assertExists()
+            onNodeWithText("归档项目").performClick()
+            waitForIdle()
+            onNodeWithText("归档").performClick()
+            waitForIdle()
+            assertTrue(repo.projects.first { it.title == "工作" }.archived, "页头 ⋮ 归档应落库")
         }
 
     @Test
