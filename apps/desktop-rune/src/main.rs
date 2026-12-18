@@ -21,8 +21,11 @@ fn main() {
 
     // Windows 默认不透明 + CPU-first：最新 Rune 的 DX12 sRGB/透明合成管线在当前 AMD 驱动上
     // 会让 amdxc64 着色器编译线程常驻 100% CPU；CpuPainter 保持空闲 0 CPU 且内存更低（约 123MB）。
-    // 其它平台保留透明/Mica 与 GPU 路径；`ORBIT_OPAQUE_WINDOW=1` 仍可强制不透明（截图/自动化）。
-    let opaque = cfg!(target_os = "windows") || std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
+    // 其它平台保留透明/Mica 与 GPU 路径；`ORBIT_OPAQUE_WINDOW=1` 仍可强制不透明（截图/自动化），
+    // `ORBIT_RUNE_GPU=1` 可强制 Windows 真窗走 GPU 路径（非 AMD 驱动/上游修复后验证用）。
+    let force_gpu = std::env::var_os("ORBIT_RUNE_GPU").is_some();
+    let opaque = std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some()
+        || (cfg!(target_os = "windows") && !force_gpu);
     // 窗口位置恢复（物理像素）：上次退出/移动时落盘 `window_placement.json`。
     let data_dir = orbit_rune::service::resolve_data_dir();
     let saved_placement = orbit_rune::settings::load_placement(&data_dir);
@@ -134,7 +137,7 @@ fn main() {
                     | "--list-scenes"
             )
         });
-        if !headless_tool {
+        if !headless_tool && !force_gpu {
             app = app.cpu_first(rune::CpuFirst::Only).wheel_glide(false);
         }
     }
