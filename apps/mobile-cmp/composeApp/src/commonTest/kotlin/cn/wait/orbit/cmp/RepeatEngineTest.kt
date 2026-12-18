@@ -2,7 +2,7 @@ package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -232,7 +232,7 @@ class RepeatRepositoryTest {
         )
         val label = repeatLabel(repo.task(id)!!)
         assertEquals("每周五", label)
-        assertEquals(dateFromEpochDay(day(2026, 9, 11)).monthNumber, 9)
+        assertEquals(dateFromEpochDay(day(2026, 9, 11)).month.number, 9)
     }
 
     @Test

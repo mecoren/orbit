@@ -53,9 +53,10 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
-import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
+import cn.wait.orbit.cmp.core.time.number
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.DistributionSlice
@@ -293,10 +294,10 @@ private fun OrbitHeatmap(
                         val day = gridStart + week * 7
                         val date = dateFromEpochDay(day)
                         val previous = if (week == 0) null else dateFromEpochDay(day - 7)
-                        if (previous == null || previous.monthNumber != date.monthNumber) {
+                        if (previous == null || previous.month.number != date.month.number) {
                             drawText(
                                 textMeasurer = measurer,
-                                text = "${date.monthNumber}月",
+                                text = "${date.month.number}月",
                                 style = labelStyle,
                                 topLeft = Offset(week * step, 0f),
                             )
@@ -376,7 +377,7 @@ private fun OrbitHeatmap(
                 val date = dateFromEpochDay(day)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "${date.year}-${date.monthNumber.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}: ${counts[day] ?: 0} 个完成",
+                    "${date.year}-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}: ${counts[day] ?: 0} 个完成",
                     color = colors.titleText,
                     fontSize = 12.sp,
                     maxLines = 1,

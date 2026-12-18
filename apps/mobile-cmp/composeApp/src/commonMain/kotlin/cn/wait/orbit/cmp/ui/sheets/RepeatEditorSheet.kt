@@ -21,7 +21,6 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.monthDayText
-import cn.wait.orbit.cmp.core.time.monthNumber
 import cn.wait.orbit.cmp.core.time.monthTitle
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -54,7 +53,7 @@ fun showRepeatEditor(
         var draft by remember { mutableStateOf(initial) }
         var showEndCalendar by remember { mutableStateOf(false) }
         val today = remember { todayLocal() }
-        val monthState = remember { mutableStateOf(today.year to today.monthNumber) }
+        val monthState = remember { mutableStateOf(today.year to today.month.number) }
         OrbitSheet(title = "重复", onDismiss = overlay::dismiss) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
@@ -214,7 +213,7 @@ fun showRepeatEditor(
                                 month = monthState.value.second,
                                 selectedDay = draft.endParam.takeIf {
                                     dateFromEpochDay(it).year == monthState.value.first &&
-                                        dateFromEpochDay(it).monthNumber == monthState.value.second
+                                        dateFromEpochDay(it).month.number == monthState.value.second
                                 }?.let { dateFromEpochDay(it).day },
                                 onSelectDay = { day ->
                                     draft = draft.copy(

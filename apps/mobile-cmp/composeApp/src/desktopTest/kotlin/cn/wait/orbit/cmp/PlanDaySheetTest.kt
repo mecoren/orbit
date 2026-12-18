@@ -16,7 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -63,7 +63,7 @@ class PlanDaySheetTest {
         )
         val now = LocalDateTime(
             todayLocal().year,
-            todayLocal().monthNumber,
+            todayLocal().month.number,
             todayLocal().day,
             8,
             0,

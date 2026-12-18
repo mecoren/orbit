@@ -6,6 +6,8 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
@@ -225,7 +227,7 @@ private fun parseCompletedDay(text: String?): Int? {
     val s = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     s.toLongOrNull()?.let { ms ->
         return kotlin.time.Instant.fromEpochMilliseconds(ms)
-            .toLocalDateTime(TimeZone.currentSystemDefault())
+            .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
             .date.epochDay()
     }
     return parseFlexibleEpochDay(s)
@@ -421,7 +423,7 @@ private fun parseIcsDateTime(value: String?): Pair<Int, Int?>? {
         )
     }.getOrNull() ?: return null
     val local = if (zulu) {
-        dt.toInstant(TimeZone.UTC).toLocalDateTime(TimeZone.currentSystemDefault())
+        dt.toInstant(TimeZone.UTC, TransitionHandler.USE_OFFSET_BEFORE).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     } else {
         dt
     }

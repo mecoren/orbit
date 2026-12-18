@@ -35,7 +35,7 @@
 | 节假日 | ✅ | 内置 2025–2026（NateScarlet/holiday-cn 快照）+ 设置页按年联网更新缓存；月历「休/班」标记 |
 | 左滑 / 右滑 | ✅ | 右滑完成/恢复、左滑删除（确认 + 可撤销），两向统一 56dp 阈值；回弹走 folmeSpring |
 | 拖拽排序 | ✅ | 手动排序档行尾手柄长按拖拽，落库 `reorderTasks`；支持撤销 |
-| 版本最新稳定线 | ✅ | CMP 1.13.0 + Miuix 0.9.4 + Kotlin 2.5.0 + AGP 9.5.3 + AndroidX activity 1.13.0 / fragment 1.9.1 / biometric 1.4.0（Miuix 0.9.5 仅 RC，无稳定版） |
+| 版本最新线（第二十七轮） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc06** + SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.0** + AndroidX activity 1.13.0 / fragment **1.9.2** / biometric 1.4.0（2026-12-19 最新可用版） |
 | 模块结构 | ✅ | AGP 9 官方拆分：`composeApp`(KMP 库) + `androidApp` + `desktopApp` |
 | MSI 安装包 | ✅ | `Orbit-0.1.4.msi` 62MB（jpackage + WiX 3.11；中文控制台需 `chcp 65001`） |
 | Android 真机验收 | ✅ | Pixel_9_Pro_XL 模拟器：安装/启动/今天/设置/清单/看板/表格截图，无崩溃 |
@@ -335,7 +335,7 @@
 | 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
-| Compose + Miuix + SaltUI 技术栈边界 | ✅ | 仅两套 UI 库：Miuix 0.9.4（`miuix-ui` + `miuix-blur`）承担按钮/勾选/输入/弹层/导航/玻璃；SaltUI 3.1.0（Apache-2.0）承担 `OrbitSwitch` 的 `Switcher` 与 `OrbitSaltTheme` 主题桥（第二十六轮按用户要求恢复，ADR 0019）；SaltUI 传递 Haze 但业务源码不直接使用；`parity-check` / `release-readiness` 同时强制两套依赖并禁 Material3/shadcn |
+| Compose + Miuix + SaltUI 技术栈边界 | ✅ | 仅两套 UI 库：Miuix 0.9.5-rc06（`miuix-ui` + `miuix-blur`）承担按钮/勾选/输入/弹层/导航/玻璃；SaltUI 3.1.0（Apache-2.0）承担 `OrbitSwitch` 的 `Switcher` 与 `OrbitSaltTheme` 主题桥（第二十六轮按用户要求恢复，ADR 0019）；SaltUI 传递 Haze 但业务源码不直接使用；`parity-check` / `release-readiness` 同时强制两套依赖并禁 Material3/shadcn |
 | 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
 | 发版就绪 / 对标报告（第二十二轮；第二十六轮改 Miuix+SaltUI 断言） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
 | Flutter 现网逐屏 UI 1:1 | 🟡 | 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；第二十三轮对齐设置子页；**第二十四轮关闭功能长尾（计数/重复/筛选器/NLP/提醒/长按菜单/表单/日历/垃圾箱/统计等）；第二十五轮对齐备份与恢复页四段卡片、自动备份下拉偏好、恢复预览与三段 5s 冷静期、来源设备/schema 元数据**；剩余：同步密钥包/账本/云端清理（CMP 引擎差异）、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |

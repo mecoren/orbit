@@ -109,13 +109,13 @@ object AboutContent {
 
     val components: List<OssComponent> = listOf(
         OssComponent("Compose Multiplatform", "1.13.0", "Apache-2.0", "https://github.com/JetBrains/compose-multiplatform", "本端全部 UI 与运行时（Android / Desktop / iOS）", OssSource.COMPOSE),
-        OssComponent("Miuix UI", "0.9.4", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix", "UI 组件主体：按钮/勾选/输入/弹层/导航/原生玻璃（miuix-blur）", OssSource.COMPOSE),
+        OssComponent("Miuix UI", "0.9.5-rc06", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix", "UI 组件主体：按钮/勾选/输入/弹层/导航/原生玻璃（miuix-blur）", OssSource.COMPOSE),
         OssComponent("SaltUI", "3.1.0", "Apache-2.0", "https://github.com/Moriafly/SaltUI", "开关组件（Switcher）与 SaltTheme 主题桥", OssSource.COMPOSE),
         OssComponent("Kotlin", "2.5.0", "Apache-2.0", "https://kotlinlang.org", "KMP 编译器与标准库", OssSource.KOTLIN),
         OssComponent("kotlinx.coroutines", "1.11.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines", "后台落盘、提醒轮询、备份排期", OssSource.KOTLIN),
         OssComponent("kotlinx.serialization", "1.13.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.serialization", "本地 JSON 持久化与备份", OssSource.KOTLIN),
-        OssComponent("kotlinx-datetime", "0.8.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx-datetime", "本地日界与日期运算", OssSource.KOTLIN),
-        OssComponent("Ktor", "3.6.2", "Apache-2.0", "https://ktor.io", "WebDAV / S3 / OSS 同步 HTTP 客户端", OssSource.KOTLIN),
+        OssComponent("kotlinx-datetime", "0.9.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx-datetime", "本地日界与日期运算", OssSource.KOTLIN),
+        OssComponent("Ktor", "3.6.3", "Apache-2.0", "https://ktor.io", "WebDAV / S3 / OSS 同步 HTTP 客户端", OssSource.KOTLIN),
         OssComponent("cryptography-kotlin", "0.6.0", "Apache-2.0", "https://github.com/whyoleg/cryptography-kotlin", "AES-256-GCM 与 PBKDF2", OssSource.KOTLIN),
         OssComponent("AndroidX Activity Compose", "1.13.0", "Apache-2.0", "https://developer.android.com/jetpack/androidx", "Android 页面承载与结果回调", OssSource.ANDROIDX),
         OssComponent("AndroidX Biometric", "1.4.0", "Apache-2.0", "https://developer.android.com/jetpack/androidx", "指纹解锁闸门", OssSource.ANDROIDX),

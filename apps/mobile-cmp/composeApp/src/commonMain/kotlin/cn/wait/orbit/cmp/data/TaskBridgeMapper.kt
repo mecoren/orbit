@@ -2,8 +2,8 @@ package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
-import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -12,6 +12,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.double
 import kotlin.math.roundToInt
+import kotlin.time.Instant
 
 /**
  * Flutter/Rust 桥 DTO → CMP 本地模型的最小适配层（ADR 0014 的种子）。
@@ -24,7 +25,7 @@ object TaskBridgeMapper {
 
     fun fromFlutterDto(
         raw: JsonObject,
-        timeZone: TimeZone = TimeZone.currentSystemDefault(),
+        timeZone: TimeZone = TimeZoneContext.System.currentTimeZone(),
     ): Task {
         fun reqLong(key: String): Long = raw.getValue(key).jsonPrimitive.long
         fun optLong(key: String): Long? = raw[key]?.jsonPrimitive?.longOrNull

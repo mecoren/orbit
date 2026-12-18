@@ -3,7 +3,7 @@ package cn.wait.orbit.cmp.data
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
-import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.data.model.Task
 import kotlinx.datetime.LocalDate
@@ -202,7 +202,7 @@ private fun nextMonthly(
         val weekdayIndex = weekdays.countTrailingZeroBits()
         val baseDate = dateFromEpochDay(base)
         for (step in 1..5000) {
-            val total = baseDate.year * 12 + (baseDate.monthNumber - 1) + step * after
+            val total = baseDate.year * 12 + (baseDate.month.number - 1) + step * after
             val year = total / 12
             val month = total % 12 + 1
             val candidate = nthWeekdayOfMonth(year, month, nthWeek, weekdayIndex)
@@ -216,7 +216,7 @@ private fun nextMonthly(
 /** 月末截断的加月：1/31 → 2/28，之后的重复以截断后的日期为新基准。 */
 internal fun plusMonthsClamped(base: Int, months: Int): Int {
     val date = dateFromEpochDay(base)
-    val total = date.year * 12 + (date.monthNumber - 1) + months
+    val total = date.year * 12 + (date.month.number - 1) + months
     val year = total / 12
     val month = total % 12 + 1
     val lastDay = if (month == 12) {
@@ -262,7 +262,7 @@ fun repeatLabel(task: Task): String {
         when (task.repeatEndType) {
             RepeatEnd.ON_DATE -> {
                 val end = dateFromEpochDay(task.repeatEndParam)
-                add("至 ${end.year}/${end.monthNumber}/${end.day}")
+                add("至 ${end.year}/${end.month.number}/${end.day}")
             }
             RepeatEnd.AFTER_COUNT -> if (task.repeatEndParam > 0) add("剩 ${task.repeatEndParam} 次")
         }

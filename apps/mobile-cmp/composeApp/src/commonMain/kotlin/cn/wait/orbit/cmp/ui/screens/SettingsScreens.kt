@@ -40,13 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
-import kotlinx.datetime.Instant
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.toLocalDateTime
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.number
@@ -99,6 +98,7 @@ import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
+import kotlin.time.Instant
 
 /** 设置总页（对齐 Flutter `settings_screen.dart` 版式与分组顺序）。 */
 @Composable
@@ -534,7 +534,7 @@ private fun syncEngineSummary(config: cn.wait.orbit.cmp.data.model.SyncConfig): 
 }
 
 private fun formatSyncTime(epochMillis: Long): String {
-    val dt = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
+    val dt = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     return "${dt.month.number}月${dt.day}日 ${two(dt.hour)}:${two(dt.minute)}"
 }
 

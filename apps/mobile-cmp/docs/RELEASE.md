@@ -139,7 +139,7 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.4（`miuix-ui` + 官方 `miuix-blur 0.9.4`）+ SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.5-rc06（`miuix-ui` + 官方 `miuix-blur 0.9.5-rc06`）+ SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**。
 
 > **Compose + Miuix + SaltUI 技术栈（ADR 0019）**：第二十六轮按用户要求恢复 SaltUI 3.1.0 与
 > `OrbitSaltTheme` 主题桥；依赖只允许 Compose Multiplatform + Miuix（`miuix-ui` / `miuix-blur`）
@@ -163,7 +163,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
 37.1）。验证：`desktopTest`（227 例 ×2）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
-Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.1`（`OrbitActivity`
+Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.2`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
 Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚未暴露
 `compileSdkMinor`；应用壳按 37.1 编译，`gradle.properties` 用

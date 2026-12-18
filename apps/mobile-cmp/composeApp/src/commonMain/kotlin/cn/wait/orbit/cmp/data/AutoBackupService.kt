@@ -6,10 +6,10 @@ import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.io.BackupFileInfo
 import cn.wait.orbit.cmp.core.io.BackupStore
 import cn.wait.orbit.cmp.core.time.number
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 
 /**
  * 自动备份：进程内 60s tick（对齐 Flutter 的「应用未运行不执行，下次
@@ -122,7 +122,7 @@ object AutoBackupService {
     }
 
     private fun timestamp(now: Long): String {
-        val dt = Instant.fromEpochMilliseconds(now).toLocalDateTime(TimeZone.currentSystemDefault())
+        val dt = Instant.fromEpochMilliseconds(now).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
         fun pad(v: Int) = v.toString().padStart(2, '0')
         return "${dt.year}${pad(dt.month.number)}${pad(dt.day)}-${pad(dt.hour)}${pad(dt.minute)}${pad(dt.second)}"
     }

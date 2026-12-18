@@ -3,7 +3,7 @@ package cn.wait.orbit.cmp.data
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
-import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.data.model.Task
@@ -91,7 +91,7 @@ object TaskGrouping {
                 val title = if (day == today.epochDay()) {
                     "今天"
                 } else {
-                    "${date.monthNumber}月${date.day}日 ${date.weekdayText()}"
+                    "${date.month.number}月${date.day}日 ${date.weekdayText()}"
                 }
                 TaskGroup(
                     title,

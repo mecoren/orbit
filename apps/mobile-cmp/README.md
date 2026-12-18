@@ -1,6 +1,6 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
-用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.4（含官方 `miuix-blur 0.9.4`）+ SaltUI 3.1.0** 复刻 Orbit Flutter 移动端的原生多平台实现；
+用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.5-rc06（含官方 `miuix-blur 0.9.5-rc06`）+ SaltUI 3.1.0** 复刻 Orbit Flutter 移动端的原生多平台实现；
 严格只使用这两套 UI 库，不引入其他 UI 框架或第三方组件库（ADR 0019：Miuix 主体 + SaltUI Switcher/主题桥，玻璃继续走 Miuix `miuix-blur`）。
 业务口径、版式、色彩 token 与 `apps/mobile`（Flutter）逐值对齐；数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
@@ -11,15 +11,15 @@
 | --- | --- | --- |
 | Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
-| Miuix UI | **0.9.4** | 最新稳定版（0.9.5 仅 RC）：`miuix-ui` 组件主体 + 官方 `miuix-blur` 原生背景模糊（第二十二轮） |
+| Miuix UI | **0.9.5-rc06** | Maven Central 最新发布版（2026-12-19；0.9.4 为上一稳定，rc06 经编译/单测验证）：`miuix-ui` 组件主体 + 官方 `miuix-blur` 原生背景模糊 |
 | SaltUI | **3.1.0** | Maven Central 最新稳定版（Apache-2.0）：`OrbitSaltTheme` 主题桥 + `OrbitSwitch` 的 `Switcher` 融合（第二十六轮恢复） |
-| Gradle / AGP | 9.8.1 / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
+| Gradle / AGP | **9.9.4** / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
 | JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21） |
-| Ktor | 3.6.2 | WebDAV 同步 / 节假日更新 |
+| Ktor | **3.6.3** | WebDAV 同步 / 节假日更新 |
 | cryptography-kotlin | 0.6.0 | AES-256-GCM + PBKDF2（JDK/Apple provider） |
-| kotlinx-datetime | 0.8.0 | 本地日界日期运算 |
+| kotlinx-datetime | **0.9.0** | 本地日界日期运算（`kotlin.time.Instant` + `TimeZoneContext` 新 API） |
 | kotlinx-serialization | 1.13.0 | 本机 JSON 持久化 |
-| AndroidX | activity-compose 1.13.0 / fragment 1.9.1 / biometric 1.4.0 | 均为 Google Maven 最新稳定版 |
+| AndroidX | activity-compose 1.13.0 / fragment 1.9.2 / biometric 1.4.0 | 均为 Google Maven 最新稳定版 |
 
 > AGP 9 起 `com.android.application` 不再与 KMP 插件同模块共存，本工程按官方口径拆为
 > `composeApp`（KMP 库 + Compose UI/业务）、`androidApp`（Android 应用壳，仅 manifest/

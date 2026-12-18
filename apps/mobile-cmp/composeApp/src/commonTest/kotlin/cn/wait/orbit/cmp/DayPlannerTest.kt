@@ -1,7 +1,7 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -178,7 +178,7 @@ class DayPlannerTest {
 class DayPlanRepositoryTest {
 
     private val today = todayLocal().epochDay()
-    private fun now() = LocalDateTime(todayLocal().year, todayLocal().monthNumber, todayLocal().day, 8, 0)
+    private fun now() = LocalDateTime(todayLocal().year, todayLocal().month.number, todayLocal().day, 8, 0)
 
     @Test
     fun previewCollectsFourCandidateClasses() {

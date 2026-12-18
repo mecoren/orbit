@@ -4,7 +4,7 @@ import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.Month
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -18,11 +18,11 @@ import kotlin.time.Instant
  * 全项目按本地日界分桶（不用 UTC 毫秒天）。
  */
 fun todayLocal(): LocalDate = Clock.System.now()
-    .toLocalDateTime(TimeZone.currentSystemDefault())
+    .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     .date
 
 fun nowLocalDateTime(): LocalDateTime = Clock.System.now()
-    .toLocalDateTime(TimeZone.currentSystemDefault())
+    .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
 
 fun dateFromEpochDay(day: Int): LocalDate = LocalDate.fromEpochDays(day.toLong())
 
@@ -33,8 +33,6 @@ val Month.number: Int get() = ordinal + 1
 
 /** 周一=1 … 周日=7（kotlinx 0.8 移除了 DayOfWeek.isoDayNumber）。 */
 val DayOfWeek.isoDayNumber: Int get() = ordinal + 1
-
-val LocalDate.monthNumber: Int get() = month.number
 
 /** 「12月13日」；跨年场景由调用方决定是否带年份。 */
 fun LocalDate.monthDayText(): String = "${month.number}月${day}日"
@@ -87,7 +85,7 @@ fun formatMinutes(minutes: Int): String {
 /** 提醒时间戳 → 本地「M月d日 HH:mm」。 */
 fun formatReminderAt(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     val h = dt.hour.toString().padStart(2, '0')
     val m = dt.minute.toString().padStart(2, '0')
     return "${dt.month.number}月${dt.day}日 $h:$m"
@@ -96,7 +94,7 @@ fun formatReminderAt(epochMillis: Long): String {
 /** 时间戳 → 本地「MM-dd HH:mm」（通知历史行，对齐 Flutter DateFormat('MM-dd HH:mm')）。 */
 fun formatMonthDayTime(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     val mo = dt.month.number.toString().padStart(2, '0')
     val d = dt.day.toString().padStart(2, '0')
     val h = dt.hour.toString().padStart(2, '0')
@@ -107,7 +105,7 @@ fun formatMonthDayTime(epochMillis: Long): String {
 /** 时间戳 → 本地「yyyy-MM-dd HH:mm」（节假日上次成功更新时间等，对齐 Flutter formatDateTime）。 */
 fun formatFullDateTime(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     val mo = dt.month.number.toString().padStart(2, '0')
     val d = dt.day.toString().padStart(2, '0')
     val h = dt.hour.toString().padStart(2, '0')
@@ -118,24 +116,24 @@ fun formatFullDateTime(epochMillis: Long): String {
 /** 提醒时间戳 → 本地「HH:mm」（列表行提醒徽标用）。 */
 fun formatReminderClock(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
 }
 
 /** 毫秒时间戳 → 本地日序号（筛选器绝对日期按本地日界比较）。 */
 fun epochDayOfMillis(epochMillis: Long): Int =
     Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
         .date.epochDay()
 
 /** 本地日序号 → 当日零点毫秒（筛选器存绝对毫秒，展示/存储都按本地零点归一）。 */
 fun epochDayStartMillis(epochDay: Int): Long =
-    dateFromEpochDay(epochDay).atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds()
+    dateFromEpochDay(epochDay).atStartOfDayIn(TimeZoneContext.System.currentTimeZone()).toEpochMilliseconds()
 
 /** 毫秒时间戳 → (本地日序号, 当日分钟数)，提醒编辑回填用。 */
 fun millisToDayAndMinutes(epochMillis: Long): Pair<Int, Int> {
     val dt = Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
     return dt.date.epochDay() to (dt.hour * 60 + dt.minute)
 }
 

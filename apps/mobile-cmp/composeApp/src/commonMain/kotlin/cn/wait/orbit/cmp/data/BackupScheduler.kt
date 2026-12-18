@@ -4,12 +4,14 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.data.model.BackupPrefs
-import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
 /**
  * 自动备份下一次触发时刻（本地时区挂钟；对齐 Flutter scheduler.rs）。
@@ -20,7 +22,7 @@ import kotlinx.datetime.toLocalDateTime
 fun nextBackupAt(
     prefs: BackupPrefs,
     nowMs: Long,
-    zone: TimeZone = TimeZone.currentSystemDefault(),
+    zone: TimeZone = TimeZoneContext.System.currentTimeZone(),
 ): Long {
     if (!prefs.enabled || prefs.scheduleType.equals("off", ignoreCase = true)) return 0L
     val now = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(zone)
@@ -31,7 +33,7 @@ fun nextBackupAt(
 
     fun at(date: LocalDate, h: Int, m: Int): Long =
         LocalDateTime(date.year, date.month.number, date.day, h, m)
-            .toInstant(zone)
+            .toInstant(zone, TransitionHandler.USE_OFFSET_BEFORE)
             .toEpochMilliseconds()
 
     fun plusDays(days: Int): LocalDate = LocalDate.fromEpochDays(now.date.epochDay().toLong() + days)
