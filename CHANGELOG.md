@@ -25,6 +25,19 @@
 
 ## [Unreleased]
 
+### NSH 第 18 轮：Tauri 交互面残余清零、主题体系与生产级收口（2026-12-19）
+
+- **时间轴完整对齐**：新增 `app/timeblock.ts`（块起点/布局/车道/15 分钟吸附移动与缩放/落库 patch）；`TimelineGrid` 重写为 48px 小时网格 + 星期表头 + 今天红线 + 空态 + 自动滚动 + 分车道 + 任务块原生拖拽跨日改期 + 底边把手缩放时长（倒推块只改 due、不种 start）。
+- **键盘导航**：列表 `j/k/↑/↓` 移动当前行（主色内描边 + 滚动跟随）、`Enter/Space` 打开详情；命令面板/全局搜索 `↑/↓` 高亮 + `Enter` 执行（输入法聚焦时仍可用）。
+- **提醒弹卡**：Toast 支持多动作；到期提醒弹「查看任务 + 推迟 10 分钟/30 分钟/1 小时」，推迟锚点改为 `max(原 remind_at, now)`（`app/reminder.ts`）；启动解锁后立即拉一次 `reminder.poll`。
+- **项目侧栏**：项目右键菜单（编辑项目弹窗/归档·恢复内联确认/删除保护：有未完成任务只告知不可删除）、已归档区可展开/点击进入/取消归档、父项目折叠箭头（钉行尾、叶子零占位）；删除/归档容错与 toast。
+- **保存筛选器**：项目改多选；逾期 / N 天内 / 绝对区间三条件 UI 与提交双保险互斥（`app/filterform.ts`）。
+- **同步/备份**：云端备份预览弹窗（元信息/来源设备/版本/schema 预警/任务统计/表计数/样例任务）；本地与云端孤儿附件改选择清理弹窗（全选/逐项/已选字节/确认）；同步账本卡（水位线/远端清单 epoch/设备/数据桶与墓碑桶指纹，`app/syncledger.ts`）。
+- **外观**：5 套主题预设（黑曜石/深海/暮光/翡翠夜/日光）+ 自定义主题（名称/基底模式/强调色，可应用/删除），持久化与 `ThemeScope` 表面 token 合并（`app/themepresets.ts`）。
+- **重复规则**：周几多选（星期位掩码）、每月第 N 个星期 X + 序数/单星期选择、规则预览行（`app/repeat.ts`）。
+- **修复**：App Esc 绑定 `passThrough` 放行 nsh/base 对话框原生关闭；时间轴缩放按块起始日计算并移除把手自身落点；项目编辑弹窗先取值再清空目标避免 linkedSignal 归零。
+- **验证**：`nsh check` 0 警告、`tsc` 0、`nsh test` **67/67 ×2**、`nsh-parity` 新增第 18 轮门禁并通过、打包 + 冒烟 + 性能采样见 `docs/21` §18.4。
+
 ### CMP 第二十七轮：Flutter 1:1 回归、SaltUI 融合、最新依赖与可发布收口（2026-12-19）
 
 - **依赖升级到最新可用版本**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、kotlinx-datetime **0.9.0**（`kotlin.time.Instant` / `TimeZoneContext` / `month.number` 新 API 迁移）、androidx.fragment **1.9.2**；CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / SaltUI 3.1.0 已为最新稳定线。R8 增 `-dontwarn java.time.zone.ZoneRulesProvider`（datetime 0.9 JVM 内部类）。
@@ -32,7 +45,9 @@
 - **Salt Player / SaltUI 美学融合**：`OrbitSaltTheme` 字阶/shapes/stroke 对齐 Flutter；设置分组卡改 SaltUI `RoundedColumn`（surface 卡面 + hairline 描边 + 14dp 圆角）；新增 `Modifier.orbitClickable` 统一 SaltUI `ripple()` 按压反馈；`OrbitSwitch` 保留 SaltUI `Switcher`（圆环→竖条形变 + folme 弹簧）。
 - **列表与今天页签对齐 Flutter**：今天页签统一 `TaskListScreen(todayTab=true)`（标题即视图菜单 + 进度线 + 日期副标 + ⋮ 全量列表能力）；标准列表改「逾期置顶段（逾期 · N + 顺延）+ 其余任务分隔行 + 已完成折叠卡（默认收起 / 展开态持久化 / 直显 ≤20 + 查看全部）」；筛选收敛进 ⋮ 筛选弹层（状态多选含未完成快捷、优先级 0–5 单选、标签单选、清除全部）；默认排序 manual、看板默认分组 project；项目列表聚合全部子孙项目任务；跨模块返回历史（栈底回上一操作页面并保留页面栈）。
 - **交互/数据语义对齐**：「下周」统一为下周一（`nextMonday`）；回收站过期「即将清除」危险色；项目 10 色预设 + 无颜色档 + 侧栏输入即建；项目回顾 `ReviewFormat`（每天档 / 逾期徽标 / 相对回顾时间 / Flutter 文案）；快速添加「更多」固定设置入口；节假日启动自动更新调度（30 天节流、失败静默）；同步冲突差异覆盖标签/模板/筛选器与任务扩展字段；完整任务表单补标题 NLP 预览与保存应用、截止快捷胶囊、完整重复编辑器（结束类型/次数/日期/第 N 个星期/按完成日）。
-- **验证**：新增 `Round27LogicTest` 6 例 + `Round27ListUiTest` 3 例；全量测试双跑、三端构建、静态门禁、性能与模拟器截图证据见 `apps/mobile-cmp/docs/PLAN-2026-12-19-round27.md` §五；性能实测 Release 冷启动 p50 **1.68s** / P95 **2.05s** / PSS **39.2MB**（Flutter 参照 2.31–4.59s / 90–97MB）。
+- **第三批审计差距清零（2026-12-19）**：同步改密 5s 冷静期 + 新密钥全量重传 + 上传失败回滚旧密码（`changePasswordAndRekey`，PBKDF2 结果缓存复用）；CSV 导出列对齐 core 14 列（毫秒日期/分号标签/完成与起止字段）且导入兼容旧列名；详情页行内子任务（进度条/加子级/提顶层/转独立/删除）与评论（灰底块/相对时间/3 条限高/内联输入）、活动流上限 100；左滑删除二次确认；日历月历上滑收周条、时间轴 48dp 比例块+车道+当前时刻红线+拖拽时刻预览+选中日农历副标；保存筛选器提醒/附件三态、日期选中高亮修复、行内 20 条预览、列表「保存为筛选器」预填构建器；编辑操作/功能模块实时预览 + 把手拖拽排序 + 横滑换段；同步历史类型筛选 + 单文件引擎账本诊断；TodayStrip 默认不设预算（三空真隐藏）；项目回顾周期开启起算/暂缓 max/关闭清暂缓；子任务转独立继承上下文并随迁整棵子树；快速添加模板进入完整表单；应用内更新解析 `apk`/`sha256` 并流式校验下载哈希。
+- **性能与发版加固（2026-12-19）**：备份/恢复/自动备份/本地文件读取移入 `Dispatchers.Default`；派生索引单遍构建；搜索移出主线程；统计单遍聚合；图标路径全局缓存；任务列表/今日条/小组件/摘要/角标不再做无谓全表扫描；活动流有界。发版链：未签名 Release 默认硬失败（显式 `-PorbitCmpAllowUnsignedRelease=true` 才放行）；APK+AAB 双验签与 keystore 推导证书指纹；`aapt2` 元数据与资产集合/清单版本校验；性能门禁 CI 移除 `continue-on-error` 且 `--gate --record` 先判段再落盘（软件 GPU jank 记 `null`）；版本/日志门禁精确解析；回滚文档改为保留 `latest-cmp.json`（指向上一稳定版，不 404）。
+- **验证**：新增 `Round27LogicTest` 9 例 + `Round27ListUiTest` 3 例 + `SavedFilterConditionsTest` / `UpdateServiceTest` / `CsvImportTest` 扩充；全量测试双跑、三端构建、静态门禁、性能与模拟器截图证据见 `apps/mobile-cmp/docs/PLAN-2026-12-19-round27.md` §五；性能实测 Release 冷启动 p50 **1.68s** / P95 **2.05s** / PSS **39.2MB**（Flutter 参照 2.31–4.59s / 90–97MB）。
 
 ### NSH 第 17 轮：nsh nightly 2026-12-18 升级、原生拖拽四域与 Tauri 交互面补齐（2026-12-19）
 

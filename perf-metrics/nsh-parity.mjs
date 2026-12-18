@@ -311,6 +311,51 @@ const flowChecks = [
     file: "apps/desktop-nsh/app/markdown.tsx",
     needle: "MarkdownView",
   },
+  {
+    label: "计划文档登记第 18 轮",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "第 18 轮",
+  },
+  {
+    label: "时间轴区块拖拽/缩放纯函数存在（15 分钟吸附与落库 patch）",
+    file: "apps/desktop-nsh/app/timeblock.ts",
+    needle: "timeslotDropPatch",
+  },
+  {
+    label: "列表键盘导航（j/k/↑/↓/Enter）存在",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "moveListActive",
+  },
+  {
+    label: "提醒多档推迟纯函数与锚点口径存在",
+    file: "apps/desktop-nsh/app/reminder.ts",
+    needle: "snoozeTargetMs",
+  },
+  {
+    label: "项目右键菜单/归档区/折叠存在",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "ProjectContextMenuOverlay",
+  },
+  {
+    label: "保存筛选器多项目与截止互斥纯函数存在",
+    file: "apps/desktop-nsh/app/filterform.ts",
+    needle: "buildFilterConditions",
+  },
+  {
+    label: "云端备份预览/同步账本纯函数存在",
+    file: "apps/desktop-nsh/app/syncledger.ts",
+    needle: "syncLedgerModules",
+  },
+  {
+    label: "主题预设与自定义主题纯函数存在",
+    file: "apps/desktop-nsh/app/themepresets.ts",
+    needle: "THEME_PRESETS",
+  },
+  {
+    label: "重复规则周几/月第N个星期纯函数存在",
+    file: "apps/desktop-nsh/app/repeat.ts",
+    needle: "repeatLabel",
+  },
 ];
 
 out("流程对标：");

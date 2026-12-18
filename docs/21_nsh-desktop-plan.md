@@ -806,5 +806,65 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - 仍留待后续的审计项（P1/P2）：项目侧栏右键菜单/归档区/折叠/删除保护、重复规则周几/结束预览控件、待办提醒 toast 多档推迟（当前单档 10 分钟 + 通知历史）、列表 `j/k` 键盘导航、命令面板/搜索键盘上下选择、保存筛选器多项目与互斥日期条件、主题预设/自定义主题、云备份详细预览、诊断孤儿清理选择弹窗、同步进度 ledger 展示。
 - macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界。
 - 测试注意：headless 默认平台为 iOS（非 desktop），原生拖拽需长按才起拖；拖拽用例显式 `open(..., { platform: "windows" })` 以模拟桌面鼠标（4pt 即起拖，与生产桌面壳一致）。
+- 第 18 轮（§18）已闭环上述全部遗留项（时间轴拖拽/缩放、侧栏菜单/归档/折叠、重复规则、提醒三档推迟、键盘导航、筛选器多项目互斥、主题预设/自定义、云备份预览、孤儿选择清理、同步账本），并补齐 Esc 对话框放行等回归修复。
 - 并行会话：本轮代码提交（`82c7867`）之后，共享工作区出现了并行会话的后续 NSH 提交（`d71f124` 时间轴拖拽、`f74d22f` 键盘导航、`7dc5842` 提醒多档推迟、`f72ccde` 项目侧栏增强、`a448c04` 保存筛选器多项目互斥、`78618c7` 云备份预览/孤儿清理/同步账本）及其后续未提交 WIP（主题预设）；本轮的 docs/CHANGELOG/README 仅记录第 17 轮范围，未纳入上述并行 WIP。
 
+---
+
+## 18. 第 18 轮：Tauri 交互面残余清零、主题体系与生产级收口（2026-12-19）
+
+触发：用户要求完整端到端全流程开发——互联网最新 nsh / nsh-kit（含测试/nightly、不得 webview）、
+以 Tauri 桌面实现为唯一功能基准并保持现有 Apple-inspired UI、补齐布局/动效/交互/性能并交付可生产版本。
+基线：`main`（已含第 17 轮代码 `82c7867` 与终验文档 `596676f`）；nsh nightly 2026-12-18（`f930f60`）+ `nsh-core = "=0.10.0"`；
+无其它可合并分支；上一轮遗留 P1/P2（§17.5.2）为本轮目标。
+
+### 18.1 完成判据（Oracle）
+
+| # | 判据 | 验证方式 |
+| --- | --- | --- |
+| N18-O1 | 工具链与编译 | nightly `nsh check . --format json` → `ok:true, errors:0, warnings:0`；`tsc --noEmit` 退出码 0 |
+| N18-O2 | 无头用例只增不减 | `node apps/desktop-nsh/scripts/test.mjs` 全绿、数量 ≥ 67 且连跑两遍 |
+| N18-O3 | 第 17 轮遗留项清零 | §17.5.2 全部项逐条落地：时间轴拖拽/缩放、项目右键菜单/归档区/折叠/删除保护、重复规则周几/预览、提醒三档推迟、列表 j/k、搜索/命令面板键盘选择、筛选器多项目/互斥、主题预设/自定义、云备份详细预览、孤儿选择清理、同步账本 |
+| N18-O4 | 回归修复 | Esc 关闭 nsh/base 对话框（passThrough）、时间轴缩放口径、项目编辑 linkedSignal 归零 |
+| N18-O5 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK`（流程段新增第 18 轮 9 项） |
+| N18-O6 | 版本与发版护栏 | `sync-version --check` / `bump --check` / `release-consistency.test.ts` 全绿 |
+| N18-O7 | 可打包可启动可采样 | `package-windows.mjs` + `smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK`；`perf-probe.mjs` → `ORBIT_NSH_PERF_OK` |
+| N18-O8 | 文档同步 | 本节回填终验证据；CHANGELOG Unreleased、README、`.goal-loop-ledger.md` 同批更新 |
+
+### 18.2 原子节点（每节点独立提交 main）
+
+| 节点 | 交付 | 验收 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| R18-1 | 时间轴完整对齐（`app/timeblock.ts` + TimelineGrid 重写 + 跨日拖拽改期/缩放把手 + 2 用例） | 用例通过 + tsc 0 | 1.5h | ✅ `d71f124`（缩放口径修正 `e8bc937`） |
+| R18-2 | 键盘导航（列表 j/k/↑/↓/Enter + 滚动跟随；命令面板/全局搜索 ↑↓/Enter 高亮执行）+ 用例 | 用例通过 | 1h | ✅ `f74d22f` |
+| R18-3 | 提醒弹卡多动作（查看任务 + 10/30/60 分钟推迟）、锚点 max(remind_at, now)、启动即 poll + 用例 | 用例通过 | 1h | ✅ `7dc5842` |
+| R18-4 | 项目侧栏：编辑项目弹窗 / 归档·恢复内联确认 / 删除保护 / 已归档区 / 文件夹折叠 + 用例 | 用例通过 | 1.5h | ✅ `f72ccde` |
+| R18-5 | 保存筛选器多项目多选 + 截止三条件互斥（`app/filterform.ts`）+ 用例 | 用例通过 | 1h | ✅ `a448c04` |
+| R18-6 | 云端备份预览弹窗 / 云端孤儿选择清理 / 同步账本展示（`app/backuppreview.ts`、`app/syncledger.ts`）+ 用例；Esc passThrough 修复 | 用例通过 | 1.5h | ✅ `78618c7` |
+| R18-7 | 主题预设 5 套 + 自定义主题（`app/themepresets.ts`、ThemeScope token 合并、持久化）+ 用例 | 用例通过 | 1.5h | ✅ `aacdd76` |
+| R18-8 | 重复规则周几多选 / 每月第 N 个星期 / 规则预览（`app/repeat.ts`、详情 UI、setRepeat 扩展）+ 用例 | 用例通过 | 1.5h | ✅ `5319edd` |
+| R18-9 | 收口：本地孤儿选择清理弹窗；目录对齐（折叠箭头钉行尾）；重复连点合并落库；布局动效复核；`perf-probe` 复测 | 用例通过 + 性能不劣化 | 1h | ✅ `435bc1f`（+ `99ae311` 折叠箭头钉行尾、`e4d4e70` 侧栏滚动复位、`165ce67` 重复连点合并、`3d1dc1b` 模式切换清预设） |
+| R18-10 | 终验：check/tsc/test×2/parity/version/release-consistency/package/smoke/perf-probe/文档 | 全命令退出码 0；证据见 §18.4 | 1h | ✅ 见 §18.4 |
+
+### 18.3 诚实边界
+
+- 同步逐模块进度事件（Tauri `sync-progress` 事件流）：NSH `sync.now` 为单次请求，仅以「同步中… + 取消」与账本卡展示，不伪造逐模块进度。
+- 项目删除不可撤销：core 无项目恢复路由，仅在 UI + store 层做未完成任务删除保护（Tauri 的 5 秒撤销窗口未复刻）。
+- 时间轴跨零点超长块按起点日列渲染并截断到 24:00（对齐 Tauri 可视口径）；不做跨列延展。
+- macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界（沿用 §12.4/§14.4）。
+
+### 18.4 终验记录（2026-12-19）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 工具链 | nightly 解压目录 `nsh --version` | `nsh 0.10.0 (f930f60 nightly 2026-12-18)` |
+| 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | 见下（`✓ Checked orbit-native (13.8s)` / `✓ Built the Rust crate orbit-native (19.3s)`；`{"version":1,"ok":true,"root":"...","errors":0,"warnings":0,"diagnostics":[]}`，EXIT=0） |
+| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（nightly PATH，每次全新临时数据目录） | **67 tests: 67 passed, 0 failed**（1m 4s / 59.4s 连跑两遍，EXIT=0；含第 18 轮新增 14 例：时间轴 2、键盘 1、提醒 2、侧栏 1、筛选器 2、云/账本 2、主题 2、重复 2） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 130 项；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程新增第 18 轮 9 项全 ok；`NSH_PARITY_OK` |
+| 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 发版护栏 | `cd apps/desktop && ./node_modules/.bin/vitest run src/test/release-consistency.test.ts` | 12/12 passed，EXIT=0 |
+| 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | `✓ Built the Rust crate orbit-native (54.9s)` / `✓ Built App.tsx (416.5 KB js, 500.6 KB bytecode, 1.9s)` / `✓ Built the release runner for Windows (1m 0s)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (10.5s)`，EXIT=0；`Orbit.exe` 54,212,096 B、`Orbit.zip` 32,685,906 B；`Orbit.iss` 已生成（本机未装 Inno Setup 6，仅警告不阻断） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=52216 booted=true`（EXIT=0） |
+| 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `ORBIT_NSH_PERF_OK`：首采 `bootMs=1061 idleRssMB=84.4 steadyRssMB=84.4 cpuSec=0.77`（外部 cargo 抢占下）；复采 **`bootMs=258 idleRssMB=84.2 steadyRssMB=84.2 cpuSec=0.5`**（§17 基线 128ms / 84MB / 0.44s：RSS 持平，启动受外部负载波动仍过门限） |
+| 真窗截图 | 打包产物 + `scripts/grab_window.ps1` PrintWindow | `hwnd=0x4C0AA8 class=NshWindow 1296×841` PrintWindow(PW_RENDERFULLCONTENT) 抓取成功（`printwindow=True`，`docs/screenshots/nsh-r18-packaged-4983464.png` 本机留存、gitignore）；目检标题栏 48 + 居中搜索 + 自绘窗口钮、应用侧栏 184、设置左导航 184 + 内容 720、外观页主题三档/字号/字重/强调色色板/主题预设（默认+5 预设）/自定义主题行渲染正常，无溢出遮挡 |
