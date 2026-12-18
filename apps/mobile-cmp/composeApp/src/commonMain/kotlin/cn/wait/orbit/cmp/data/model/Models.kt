@@ -373,7 +373,8 @@ data class AppSettings(
     val showProject: Boolean = true,
     val showTags: Boolean = true,
     val enabledModules: List<NavModule> = NavModule.entries.toList(),
-    val sortKey: SortKey = SortKey.DUE,
+    /** 默认排序档 = 拖拽顺序（对齐 Flutter 列表会话默认 manual）。 */
+    val sortKey: SortKey = SortKey.MANUAL,
     /** null = 跟随排序档默认方向（Flutter `_sortDir` 内存态口径）。 */
     val sortDirection: SortDirection? = null,
     val trashRetentionDays: Int = 30,
@@ -404,7 +405,7 @@ data class AppSettings(
     /** 列表页全局视图档（TaskViewMode.name；对齐 Flutter LocalPrefs todo_view_mode）。 */
     val taskViewMode: String = "LIST",
     /** 看板分组档（BoardGroupBy.name；对齐 Flutter todo_kanban_group_by）。 */
-    val kanbanGroupBy: String = "STATUS",
+    val kanbanGroupBy: String = "PROJECT",
     /** 今天页签视图菜单选中档（QuickView.name；对齐 Flutter loadQuickView/saveQuickView 本机偏好）。 */
     val todayQuickView: String = "TODAY",
     /** 日历选中日「时间线（紧凑）」样式开关（对齐 Flutter todo_calendar_day_compact 本机偏好）。 */
@@ -520,7 +521,7 @@ data class TaskListSpec(
 /** 任务列表可调筛选态（页内 ⋮ 菜单与筛选芯片共用）。 */
 data class TaskListOptions(
     val hideCompleted: Boolean = true,
-    val sortKey: SortKey = SortKey.DUE,
+    val sortKey: SortKey = SortKey.MANUAL,
     /** null = 跟随排序档默认方向。 */
     val sortDirection: SortDirection? = null,
     val priorityFilter: Set<Int> = emptySet(),

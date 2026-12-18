@@ -31,7 +31,10 @@ object TaskQuery {
     ): Boolean {
         if (task.inTrash) return false
         if (spec.projectId != null) {
-            if (task.projectId != spec.projectId) return false
+            // 项目列表聚合父项目 + 全部子孙任务（对齐 Flutter projectIdsWithDescendants）；
+            // 调用方传入 scope（含自身）；空集合兼容旧调用口径回落等值匹配。
+            val scope = if (projectIds.isNotEmpty()) projectIds else setOf(spec.projectId)
+            if (task.projectId == null || task.projectId !in scope) return false
         } else if (spec.ungrouped) {
             // 未分组 = 真正无项目（对齐 Flutter project_id IS NULL）：
             // 归档项目或已删项目下的任务不算未分组。

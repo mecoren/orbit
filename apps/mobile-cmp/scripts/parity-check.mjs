@@ -324,6 +324,32 @@ check('第二十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-ro
 
 check('Flutter token 逐值对拍门禁存在（scripts/token-parity.mjs）', existsSync(join(appRoot, 'scripts/token-parity.mjs')));
 
+// 第二十七轮：Flutter↔CMP 交互/数据语义对齐（审计差距关闭项）
+const r27Date = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/time/OrbitDate.kt');
+const r27OrbitSheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r27Calendar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt');
+const r27Trash = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r27Detail = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
+const r27Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+const r27QuickAdd = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt');
+const r27App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
+const r27Conflicts = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncConflictsScreen.kt');
+const r27Sidebar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
+const r27Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r27TaskQuery = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskQuery.kt');
+const r27TaskList = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+check('「下周」= 下周一（nextMonday 统一）', r27Date.includes('fun LocalDate.nextMonday()') && r27OrbitSheets.includes('today.nextMonday()') && r27Calendar.includes('nextMonday().epochDay()'));
+check('回收站过期态「即将清除」危险色', r27Trash.includes('"即将清除"') && r27Trash.includes('if (expired) colors.destructive else colors.secondaryText'));
+check('项目 10 色预设 + 无颜色 + 编辑页色板', r27Settings.includes('val ProjectPaletteHexes = listOf(') && r27Settings.includes('includeNoColor: Boolean = false') && r27Detail.includes('palette = ProjectPaletteHexes') && r27Detail.includes('includeNoColor = true'));
+check('侧栏新建项目输入即建 + 轮换预设色', r27Sidebar.includes('showTextInputSheet(overlay, "新建项目"') && r27Sidebar.includes('ProjectPaletteHexes') && r27Sidebar.includes('createProject(title, color)'));
+check('项目回顾展示纯函数与行元信息对齐', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReviewFormat.kt')) && r27Detail.includes('ReviewFormat.rowMeta(') && r27Detail.includes('ReviewFormat.overdueLabel(') && r27Detail.includes('ReviewFormat.presets'));
+check('项目列表聚合全部子孙任务', r27TaskQuery.includes('val scope = if (projectIds.isNotEmpty())') && r27TaskQuery.includes('if (task.projectId == null || task.projectId !in scope) return false') && r27TaskList.includes('descendantProjectIds(state.repo.projects, root)'));
+check('列表默认档位对齐 Flutter（manual / project）', r27Models.includes('val sortKey: SortKey = SortKey.MANUAL') && r27Models.includes('val kanbanGroupBy: String = "PROJECT"') && r27TaskList.includes('getOrDefault(BoardGroupBy.PROJECT)'));
+check('快速添加「更多」固定设置入口', r27QuickAdd.includes('onSettings: () -> Unit') && r27QuickAdd.includes('Screen.QuickActions') && r27QuickAdd.includes('title = "设置"'));
+check('节假日自动更新调度（启动检查/30 天节流）', r27App.includes('holidayAutoEnabled') && r27App.includes('holidayUpdateScopeYears') && r27App.includes('holidayLastUpdateMs'));
+check('同步冲突差异覆盖任务扩展字段与标签/模板/筛选器', r27Conflicts.includes('"label" ->') && r27Conflicts.includes('"template" ->') && r27Conflicts.includes('"saved_filter" ->') && r27Conflicts.includes('DiffLine("所属项目"'));
+check('第二十七轮回归用例', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round27LogicTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

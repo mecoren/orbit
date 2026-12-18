@@ -391,10 +391,15 @@ fun TrashScreen(state: OrbitAppState) {
                                     Text(task.title, color = colors.bodyText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val deleted = task.deletedAt?.let { dateFromEpochDay(it) }
                                     val remain = retention - (todayLocal().epochDay() - (task.deletedAt ?: todayLocal().epochDay()))
+                                    val expired = retention > 0 && remain <= 0
                                     Text(
                                         "删除于 ${deleted?.month?.number ?: ""}月${deleted?.day ?: ""}日 · " +
-                                            if (retention <= 0) "永久保留" else "剩余 $remain 天",
-                                        color = colors.secondaryText,
+                                            when {
+                                                retention <= 0 -> "永久保留"
+                                                expired -> "即将清除"
+                                                else -> "剩余 $remain 天"
+                                            },
+                                        color = if (expired) colors.destructive else colors.secondaryText,
                                         fontSize = 11.sp,
                                     )
                                 }

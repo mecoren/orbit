@@ -1,11 +1,13 @@
 package cn.wait.orbit.cmp.core.time
 
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.Month
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -27,6 +29,9 @@ fun nowLocalDateTime(): LocalDateTime = Clock.System.now()
 fun dateFromEpochDay(day: Int): LocalDate = LocalDate.fromEpochDays(day.toLong())
 
 fun LocalDate.epochDay(): Int = toEpochDays().toInt()
+
+/** 下周一（今天为周一也取下一个周一，对齐 Flutter `nextMonday` 语义）。 */
+fun LocalDate.nextMonday(): LocalDate = plus(8 - dayOfWeek.isoDayNumber, DateTimeUnit.DAY)
 
 /** 月份 1..12（kotlinx 0.8 移除了 Month.number）。 */
 val Month.number: Int get() = ordinal + 1

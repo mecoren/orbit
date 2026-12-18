@@ -736,13 +736,25 @@ val LabelPaletteHexes = listOf(
     "#EC4899", "#14B8A6", "#F97316", "#6366F1", "#6B7280",
 )
 
+/** 项目 10 色预设（对齐 Flutter project_palette.dart）；空串 = 无颜色。 */
+val ProjectPaletteHexes = listOf(
+    "#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6",
+    "#EC4899", "#14B8A6", "#F97316", "#6366F1", "#6B7280",
+)
+
 val AccentPalette = listOf(
     "#4E8CFF", "#3B82F6", "#8B5CF6", "#EC4899", "#EF4444", "#F97316",
     "#F59E0B", "#22C55E", "#14B8A6", "#06B6D4", "#6366F1", "#6B7280",
 )
 
 @Composable
-fun ColorSwatchRow(selected: String, allowCustom: Boolean = false, onSelect: (String) -> Unit) {
+fun ColorSwatchRow(
+    selected: String,
+    allowCustom: Boolean = false,
+    palette: List<String> = AccentPalette,
+    includeNoColor: Boolean = false,
+    onSelect: (String) -> Unit,
+) {
     var customOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -750,7 +762,25 @@ fun ColorSwatchRow(selected: String, allowCustom: Boolean = false, onSelect: (St
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AccentPalette.forEach { hex ->
+            if (includeNoColor) {
+                val noColorSelected = selected.isBlank()
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(OrbitTheme.colors.surfaceSecondary)
+                        .border(
+                            width = if (noColorSelected) 2.dp else 1.dp,
+                            color = if (noColorSelected) OrbitTheme.colors.titleText else OrbitTheme.colors.divider,
+                            shape = CircleShape,
+                        )
+                        .clickable { onSelect("") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OrbitIcon(OrbitIconName.x, OrbitTheme.colors.secondaryText, size = 14.dp)
+                }
+            }
+            palette.forEach { hex ->
                 val color = hexColor(hex)
                 Box(
                     modifier = Modifier

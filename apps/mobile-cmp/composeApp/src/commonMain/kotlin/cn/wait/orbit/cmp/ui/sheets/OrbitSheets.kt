@@ -33,6 +33,7 @@ import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.monthTitle
+import cn.wait.orbit.cmp.core.time.nextMonday
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
@@ -303,6 +304,7 @@ fun showDatePicker(
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val nextMonday = today.nextMonday()
                 OrbitChip("今天", selected == today.epochDay(), onClick = {
                     year = today.year; month = today.month.number; selected = today.epochDay()
                 })
@@ -310,9 +312,9 @@ fun showDatePicker(
                     val d = dateFromEpochDay(today.epochDay() + 1)
                     year = d.year; month = d.month.number; selected = today.epochDay() + 1
                 })
-                OrbitChip("下周", selected == today.epochDay() + 7, onClick = {
-                    val d = dateFromEpochDay(today.epochDay() + 7)
-                    year = d.year; month = d.month.number; selected = today.epochDay() + 7
+                // 下周 = 下周一（对齐 Flutter nextMonday；非 today+7）。
+                OrbitChip("下周", selected == nextMonday.epochDay(), onClick = {
+                    year = nextMonday.year; month = nextMonday.month.number; selected = nextMonday.epochDay()
                 })
                 OrbitChip("清除", selected == null, onClick = { selected = null; time = null })
             }

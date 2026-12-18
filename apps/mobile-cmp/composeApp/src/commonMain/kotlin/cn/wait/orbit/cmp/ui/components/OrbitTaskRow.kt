@@ -182,7 +182,11 @@ fun TaskRow(
                         if (showProject && project != null && task.projectId != null) {
                             Text(
                                 project.title,
-                                color = if (done) muted else hexColor(project.hexColor),
+                                color = when {
+                                    done -> muted
+                                    project.hexColor.isBlank() -> metaColor
+                                    else -> hexColor(project.hexColor)
+                                },
                                 fontSize = 12.sp,
                                 maxLines = 1,
                             )

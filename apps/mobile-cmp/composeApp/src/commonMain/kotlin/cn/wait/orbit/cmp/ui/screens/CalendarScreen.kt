@@ -48,6 +48,7 @@ import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.formatMinutes
 import cn.wait.orbit.cmp.core.time.monthTitle
+import cn.wait.orbit.cmp.core.time.nextMonday
 import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
@@ -231,7 +232,7 @@ fun CalendarScreen(state: OrbitAppState) {
             when (index) {
                 0 -> applyReschedule(task, today)
                 1 -> applyReschedule(task, today + 1)
-                2 -> applyReschedule(task, today + 7)
+                2 -> applyReschedule(task, todayLocal().nextMonday().epochDay())
                 else -> showDatePicker(overlay, task.dueDate, task.dueTime) { day, _ ->
                     if (day != null) applyReschedule(task, day)
                 }

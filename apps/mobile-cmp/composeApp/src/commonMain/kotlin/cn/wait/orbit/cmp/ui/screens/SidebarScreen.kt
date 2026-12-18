@@ -74,6 +74,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
+import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import kotlin.math.abs
 import kotlin.math.round
 import top.yukonga.miuix.kmp.basic.Text
@@ -268,7 +269,19 @@ fun SidebarScreen(state: OrbitAppState) {
                         )
                     }
                     OrbitCardSegment(edge = OrbitCardEdge.of(projects.size, projectCardCount)) {
-                        NewProjectRow(onClick = { state.navigate(Screen.ProjectEdit(null)) })
+                        NewProjectRow(onClick = {
+                            // 对齐 Flutter 侧栏新建：输入名称即创建（按现有项目数轮换 10 色预设），
+                            // 颜色/上级/回顾周期后续可在编辑页继续调整。
+                            showTextInputSheet(overlay, "新建项目", "", "项目名称") { name ->
+                                val title = name.trim()
+                                if (title.isNotEmpty()) {
+                                    val palette = ProjectPaletteHexes
+                                    val color = palette[state.repo.activeProjects.size % palette.size]
+                                    state.repo.createProject(title, color)
+                                    state.showToast("已新建项目「${title}」")
+                                }
+                            }
+                        })
                     }
                 }
             }

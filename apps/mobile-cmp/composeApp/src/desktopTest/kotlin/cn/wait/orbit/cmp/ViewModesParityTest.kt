@@ -50,10 +50,16 @@ class ViewModesParityTest {
         onNodeWithText("全部任务").performClick()
         waitForIdle()
 
-        // 看板：切到看板视图，状态三列常驻（含空列）
+        // 看板：切到看板视图（默认按项目分组，对齐 Flutter todo_kanban_group_by 默认 project）
         onNodeWithContentDescription("列表选项").performClick()
         waitForIdle()
         onNodeWithText("看板").performClick()
+        waitForIdle()
+        assertTrue(onAllNodesWithText("工作").fetchSemanticsNodes().isNotEmpty(), "看板默认应按项目分组（工作列头缺失）")
+        // 切「按状态」：状态三列常驻（含空列）
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("按状态").performScrollTo().performClick()
         waitForIdle()
         // 状态列常驻（顶部筛选芯片也有同名文案，按节点存在判）
         listOf("待办", "进行中", "已完成").forEach { label ->

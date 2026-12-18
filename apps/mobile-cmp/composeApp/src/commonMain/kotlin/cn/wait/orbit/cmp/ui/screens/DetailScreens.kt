@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import cn.wait.orbit.cmp.core.io.createPlatformFileIO
 import cn.wait.orbit.cmp.core.io.decodeImageBitmap
 import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
@@ -938,7 +940,12 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
                 OrbitCardBox {
                     Text("清单颜色", color = colors.secondaryText, fontSize = 12.sp)
                     Spacer(Modifier.padding(top = 8.dp))
-                    ColorSwatchRow(colorHex, allowCustom = true) { colorHex = it }
+                    ColorSwatchRow(
+                        selected = colorHex,
+                        allowCustom = true,
+                        palette = ProjectPaletteHexes,
+                        includeNoColor = true,
+                    ) { colorHex = it }
                 }
             }
             item(key = "parent") {
@@ -976,8 +983,10 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
                     Text("回顾周期", color = colors.secondaryText, fontSize = 12.sp)
                     Text("到期后出现在「项目回顾」中，帮助你定期清理项目。", color = colors.deactivatedText, fontSize = 11.sp)
                     Spacer(Modifier.padding(top = 8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(null to "关闭", 7 to "每周", 14 to "每两周", 30 to "每月").forEach { (days, label) ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        val presets = listOf<Pair<Int?, String>>(null to "关闭") +
+                            cn.wait.orbit.cmp.data.ReviewFormat.presets.map { it.first as Int? to it.second }
+                        presets.forEach { (days, label) ->
                             OrbitChip(label, reviewDays == days, onClick = { reviewDays = days })
                         }
                     }
@@ -1046,19 +1055,20 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
     }
 }
 
-/** 项目回顾中心：到期的项目与「稍后/已回顾/开始回顾」动作。 */
+/** 项目回顾中心：到期的项目与「稍后/已回顾/开始回顾」动作（对齐 Flutter review_center_page.dart）。 */
 @Composable
 fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
     val colors = OrbitTheme.colors
     val overlay = LocalOverlay.current
     val due = state.repo.projectsDueForReview()
+    val todayDay = todayLocal().epochDay()
     OrbitGlassHeaderPage(
         header = {
-        OrbitPageHeader(
-            title = "项目回顾",
-            subtitle = "${due.size} 个项目到期",
-            onBack = { state.back() },
-        )
+            OrbitPageHeader(
+                title = "回顾",
+                subtitle = "${due.size} 个待回顾",
+                onBack = { state.back() },
+            )
         },
     ) {
         LazyColumn(
@@ -1083,56 +1093,85 @@ fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
                 }
             }
             due.forEach { project ->
+                val interval = project.reviewIntervalDays ?: 0
+                val overdueDays = cn.wait.orbit.cmp.data.ReviewFormat.overdueDays(
+                    interval,
+                    project.reviewLastAt,
+                    todayDay,
+                )
+                val overdue = overdueDays > 0
+                val meta = cn.wait.orbit.cmp.data.ReviewFormat.rowMeta(
+                    intervalDays = interval,
+                    lastReviewedDay = project.reviewLastAt,
+                    todayDay = todayDay,
+                    openCount = state.repo.openCount(project.id),
+                )
                 item(key = project.id) {
                     OrbitCardBox {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(hexColor(project.hexColor)))
+                            Box(
+                                Modifier.size(10.dp).clip(CircleShape).background(
+                                    if (project.hexColor.isBlank()) colors.secondaryText else hexColor(project.hexColor),
+                                ),
+                            )
                             Spacer(Modifier.width(8.dp))
-                            Text(project.title, color = colors.titleText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text("${state.repo.openCount(project.id)} 项未完成", color = colors.secondaryText, fontSize = 11.sp)
+                            Text(
+                                project.title,
+                                color = colors.titleText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (overdue) OrbitOverdueRed.copy(alpha = 0.12f) else colors.surfaceSecondary,
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    cn.wait.orbit.cmp.data.ReviewFormat.overdueLabel(overdueDays),
+                                    color = if (overdue) OrbitOverdueRed else colors.secondaryText,
+                                    fontSize = 12.sp,
+                                )
+                            }
                         }
-                        Spacer(Modifier.padding(top = 6.dp))
-                        Text(
-                            "上次回顾：${project.reviewLastAt?.let { "第 $it 天" } ?: "从未"} · 周期 ${project.reviewIntervalDays} 天",
-                            color = colors.secondaryText,
-                            fontSize = 11.sp,
-                        )
-                        Spacer(Modifier.padding(top = 10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(meta, color = colors.secondaryText, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Spacer(Modifier.weight(1f))
                             OrbitChip("稍后一周", false, onClick = {
                                 state.repo.snoozeProjectReview(project.id, 7)
-                                state.showToast("已稍后一周")
+                                state.showToast("已暂缓一周")
                             })
-                            OrbitChip("已回顾", true, onClick = {
+                            OrbitChip("已回顾", false, onClick = {
                                 state.repo.markProjectReviewed(project.id)
-                                state.showToast("已记录回顾")
+                                val next = cn.wait.orbit.cmp.data.ReviewFormat.intervalLabel(project.reviewIntervalDays)
+                                state.showToast("已标记回顾，下次到期${next}后")
                             })
-                            OrbitChip("开始回顾", false, onClick = {
+                            OrbitChip("开始回顾", true, onClick = {
                                 overlay.show {
                                     cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(
                                         state = state,
                                         overlay = overlay,
                                         projectId = project.id,
-                                        onFinished = { state.repo.markProjectReviewed(project.id) },
+                                        onFinished = {
+                                            state.repo.markProjectReviewed(project.id)
+                                            val next = cn.wait.orbit.cmp.data.ReviewFormat.intervalLabel(project.reviewIntervalDays)
+                                            state.showToast("已标记回顾，下次到期${next}后")
+                                        },
                                     )
                                 }
                             })
                         }
-                    }
-                }
-            }
-            val allWithReview = state.repo.activeProjects.filter { it.reviewIntervalDays != null }
-            if (allWithReview.isNotEmpty()) {
-                item(key = "label") { OrbitSectionLabel("已设置回顾的项目") }
-                allWithReview.forEach { project ->
-                    item(key = "p-${project.id}") {
-                        OrbitActionRow(
-                            icon = OrbitIconName.calendarCheck,
-                            title = project.title,
-                            subtitle = "每 ${project.reviewIntervalDays} 天",
-                            onClick = { state.repo.markProjectReviewed(project.id) },
-                            trailing = "标记已回顾",
-                        )
                     }
                 }
             }

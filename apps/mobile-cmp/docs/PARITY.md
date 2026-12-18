@@ -398,6 +398,7 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
 | Flutter token 逐值对拍（第二十七轮新增） | `node scripts/token-parity.mjs`（CI `mobile-cmp.yml` / `ci.yml` / `mobile-cmp-release.yml`） | 每次改动 + CI | 解析 Flutter `core/theme` 与 `task_logic.dart` 现网源码，逐值比对 CMP `OrbitTheme.kt` 色板（亮/暗 16 字段）、双强调色、优先级六档、状态/四象限/快捷视图/10 色板、Dimens 27 项、Shapes 5 项与关键组件几何；`TOKEN_PARITY_OK`，防风格重构偏离 |
+| 第二十七轮交互/数据语义对齐 | ✅ | 「下周」统一 nextMonday；回收站过期「即将清除」；项目 10 色 + 无颜色 + 侧栏输入即建；项目回顾 `ReviewFormat` 元信息/逾期徽标/文案；项目列表聚合子孙任务；默认排序 manual + 看板分组 project；快速添加「更多」固定设置入口；节假日自动更新调度；同步冲突差异覆盖标签/模板/筛选器与任务扩展字段；`Round27LogicTest` 5 例 |
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix + SaltUI，禁 Material3/shadcn）/SaltUI 主题桥与 Switcher 接入且玻璃仍走 Miuix `miuix-blur`/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |

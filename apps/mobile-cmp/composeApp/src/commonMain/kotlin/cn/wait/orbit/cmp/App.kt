@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
@@ -227,6 +228,28 @@ private fun OrbitRoot(repo: OrbitRepository) {
     val navIntent by PendingNavigation.intents.collectAsState()
     // 桌面小组件：数据面随每次 mutation 刷新；勾选队列在每次回前台时落库。
     val widgetResumption by cn.wait.orbit.cmp.core.platform.WidgetEvents.resumptions.collectAsState()
+    // 节假日自动更新（对齐 Flutter core startHolidayScheduler）：开启时启动检查一次，
+    // 缺失年份或距上次成功更新 ≥ 30 天则后台拉取；离线/失败静默（日历仍用内置快照）。
+    LaunchedEffect(state) {
+        val s = repo.settings
+        if (!s.holidayAutoEnabled) return@LaunchedEffect
+        val today = cn.wait.orbit.cmp.core.time.todayLocal()
+        val scopeYears = cn.wait.orbit.cmp.data.holidayUpdateScopeYears(today.year, today.month.number)
+        val missing = scopeYears.filter { it !in repo.holidayYears() }
+        val now = Clock.System.now().toEpochMilliseconds()
+        val stale = s.holidayLastUpdateMs <= 0L || now - s.holidayLastUpdateMs > 30L * 24 * 3600 * 1000
+        if (missing.isEmpty() && !stale) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            runCatching {
+                val service = cn.wait.orbit.cmp.data.HolidayService()
+                val years = if (stale) scopeYears else missing
+                years.forEach { year -> repo.saveHolidays(service.fetchYear(year)) }
+                repo.updateSettings {
+                    it.copy(holidayLastUpdateMs = Clock.System.now().toEpochMilliseconds())
+                }
+            }
+        }
+    }
     LaunchedEffect(repo.data) {
         cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(
             cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(

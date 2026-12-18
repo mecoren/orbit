@@ -31,9 +31,12 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.model.Label
 import cn.wait.orbit.cmp.data.model.Project
+import cn.wait.orbit.cmp.data.model.SavedFilter
 import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -320,6 +323,36 @@ private fun diffLines(conflict: SyncConflict): DiffResult {
                     if (winner.favorite != loser.favorite) {
                         add(DiffLine("收藏", if (winner.favorite) "是" else "否", if (loser.favorite) "是" else "否"))
                     }
+                    if (winner.projectId != loser.projectId) {
+                        add(DiffLine("所属项目", winner.projectId?.toString() ?: "无", loser.projectId?.toString() ?: "无"))
+                    }
+                    if (winner.dueTime != loser.dueTime) {
+                        add(DiffLine("截止时刻", fmtMinute(winner.dueTime), fmtMinute(loser.dueTime)))
+                    }
+                    if (winner.startDate != loser.startDate) {
+                        add(DiffLine("开始日期", winner.startDate?.toString() ?: "无", loser.startDate?.toString() ?: "无"))
+                    }
+                    if (winner.durationMinutes != loser.durationMinutes) {
+                        add(DiffLine("预计时长", fmtDuration(winner.durationMinutes), fmtDuration(loser.durationMinutes)))
+                    }
+                    if (winner.percentDone != loser.percentDone) {
+                        add(DiffLine("完成度", "${winner.percentDone}%", "${loser.percentDone}%"))
+                    }
+                    if (winner.repeatMode != loser.repeatMode) {
+                        add(DiffLine("重复模式", repeatModeLabel(winner.repeatMode), repeatModeLabel(loser.repeatMode)))
+                    }
+                    if (winner.repeatAfter != loser.repeatAfter) {
+                        add(DiffLine("重复间隔", winner.repeatAfter.toString(), loser.repeatAfter.toString()))
+                    }
+                    if (winner.myDayDate != loser.myDayDate) {
+                        add(DiffLine("我的一天", winner.myDayDate?.toString() ?: "无", loser.myDayDate?.toString() ?: "无"))
+                    }
+                    if (winner.doneAt != loser.doneAt) {
+                        add(DiffLine("完成日", winner.doneAt?.toString() ?: "无", loser.doneAt?.toString() ?: "无"))
+                    }
+                    if (winner.labelIds != loser.labelIds) {
+                        add(DiffLine("标签", winner.labelIds.joinToString(",").ifBlank { "无" }, loser.labelIds.joinToString(",").ifBlank { "无" }))
+                    }
                 },
             )
         }
@@ -341,8 +374,98 @@ private fun diffLines(conflict: SyncConflict): DiffResult {
                 },
             )
         }
+        "label" -> {
+            val winner = runCatching {
+                conflictJson.decodeFromString(Label.serializer(), conflict.winnerPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            val loser = runCatching {
+                conflictJson.decodeFromString(Label.serializer(), conflict.loserPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            DiffResult(
+                broken = false,
+                lines = buildList {
+                    if (winner.title != loser.title) add(DiffLine("名称", winner.title, loser.title))
+                    if (winner.hexColor != loser.hexColor) add(DiffLine("颜色", winner.hexColor, loser.hexColor))
+                },
+            )
+        }
+        "template" -> {
+            val winner = runCatching {
+                conflictJson.decodeFromString(TaskTemplate.serializer(), conflict.winnerPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            val loser = runCatching {
+                conflictJson.decodeFromString(TaskTemplate.serializer(), conflict.loserPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            DiffResult(
+                broken = false,
+                lines = buildList {
+                    if (winner.name != loser.name) add(DiffLine("模板名", winner.name, loser.name))
+                    if (winner.title != loser.title) add(DiffLine("任务标题", winner.title, loser.title))
+                    if (winner.priority != loser.priority) {
+                        add(DiffLine("优先级", fmtPriority(winner.priority), fmtPriority(loser.priority)))
+                    }
+                    if (winner.projectId != loser.projectId) {
+                        add(DiffLine("所属项目", winner.projectId?.toString() ?: "无", loser.projectId?.toString() ?: "无"))
+                    }
+                    if (winner.dueOffsetDays != loser.dueOffsetDays) {
+                        add(DiffLine("截止偏移", fmtOffset(winner.dueOffsetDays), fmtOffset(loser.dueOffsetDays)))
+                    }
+                    if (winner.subtaskTitles != loser.subtaskTitles) {
+                        add(DiffLine("子任务", fmtList(winner.subtaskTitles), fmtList(loser.subtaskTitles)))
+                    }
+                    if (winner.notes != loser.notes) {
+                        add(DiffLine("备注", winner.notes ?: "空", loser.notes ?: "空"))
+                    }
+                },
+            )
+        }
+        "saved_filter" -> {
+            val winner = runCatching {
+                conflictJson.decodeFromString(SavedFilter.serializer(), conflict.winnerPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            val loser = runCatching {
+                conflictJson.decodeFromString(SavedFilter.serializer(), conflict.loserPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            DiffResult(
+                broken = false,
+                lines = buildList {
+                    if (winner.name != loser.name) add(DiffLine("名称", winner.name, loser.name))
+                    if (winner.conditions != loser.conditions) {
+                        add(DiffLine("筛选条件", winner.conditions.toString(), loser.conditions.toString()))
+                    }
+                },
+            )
+        }
         else -> DiffResult(broken = false, lines = emptyList())
     }
 }
+
+private fun fmtMinute(minute: Int?): String {
+    if (minute == null) return "无"
+    return "${(minute / 60).toString().padStart(2, '0')}:${(minute % 60).toString().padStart(2, '0')}"
+}
+
+private fun fmtDuration(minutes: Int?): String {
+    if (minutes == null || minutes <= 0) return "无"
+    if (minutes < 60) return "${minutes} 分钟"
+    val h = minutes / 60
+    val m = minutes % 60
+    return if (m == 0) "${h} 小时" else "${h} 小时 ${m} 分钟"
+}
+
+private fun repeatModeLabel(mode: Int): String = when (mode) {
+    1 -> "每天"
+    2 -> "每周"
+    3 -> "每月"
+    4 -> "每年"
+    else -> "不重复"
+}
+
+private fun fmtPriority(priority: Int?): String =
+    if (priority == null) "不预填" else cn.wait.orbit.cmp.data.Priority.label(priority)
+
+private fun fmtOffset(days: Int?): String = if (days == null) "不预填" else "+${days} 天"
+
+private fun fmtList(items: List<String>): String = if (items.isEmpty()) "无" else items.joinToString("、")
 
 private fun priorityLabel(priority: Int): String = cn.wait.orbit.cmp.data.Priority.label(priority)

@@ -117,7 +117,7 @@ fun TaskListScreen(
     // 看板分组档持久化（对齐 Flutter `todo_kanban_group_by`；未知值回落按状态）。
     var boardGroup by remember {
         mutableStateOf(
-            runCatching { BoardGroupBy.valueOf(state.repo.settings.kanbanGroupBy) }.getOrDefault(BoardGroupBy.STATUS),
+            runCatching { BoardGroupBy.valueOf(state.repo.settings.kanbanGroupBy) }.getOrDefault(BoardGroupBy.PROJECT),
         )
     }
     var draggingId by remember { mutableStateOf<Long?>(null) }
@@ -128,8 +128,16 @@ fun TaskListScreen(
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
     val snapshot = state.repo.data
-    val projectIds = remember(snapshot) { state.repo.projects.map { it.id }.toSet() }
-    val filtered = remember(snapshot, spec, options) {
+    // 项目视图聚合父项目 + 全部子孙项目任务（对齐 Flutter projectIdsWithDescendants）。
+    val projectIds = remember(snapshot, spec.projectId) {
+        val root = spec.projectId
+        if (root == null) {
+            emptySet()
+        } else {
+            setOf(root) + cn.wait.orbit.cmp.data.descendantProjectIds(state.repo.projects, root)
+        }
+    }
+    val filtered = remember(snapshot, spec, options, projectIds) {
         TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
     }
     val groups = remember(filtered, spec.quickView) {

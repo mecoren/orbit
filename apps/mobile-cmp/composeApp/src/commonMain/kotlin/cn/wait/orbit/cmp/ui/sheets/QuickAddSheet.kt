@@ -362,7 +362,10 @@ fun QuickAddSheet(
                     .size(42.dp)
                     .clip(CircleShape)
                     .clickable {
-                        showHiddenActions(overlay, hidden) { picked -> handleAction(picked) }
+                        showHiddenActions(overlay, hidden, onSettings = {
+                            overlay.dismiss()
+                            state.navigate(cn.wait.orbit.cmp.navigation.Screen.QuickActions)
+                        }) { picked -> handleAction(picked) }
                     }
                     .semantics { contentDescription = "更多操作" },
                 contentAlignment = Alignment.Center,
@@ -464,6 +467,7 @@ private fun QuickToolbarButton(
 private fun showHiddenActions(
     overlay: OrbitOverlayState,
     hidden: List<QuickActionId>,
+    onSettings: () -> Unit,
     onPick: (QuickActionId) -> Unit,
 ) {
     overlay.show {
@@ -477,6 +481,14 @@ private fun showHiddenActions(
                     onPick(id)
                 }, trailing = null)
             }
+            if (hidden.isNotEmpty()) OrbitDivider()
+            // 对齐 Flutter「更多」菜单：末尾固定「设置」入口（跳编辑操作页）。
+            OrbitActionRow(
+                icon = OrbitIconName.settings,
+                title = "设置",
+                onClick = onSettings,
+                trailing = null,
+            )
         }
     }
 }
