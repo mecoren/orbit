@@ -39,7 +39,7 @@ impl OrbitApp {
             .items_center()
             .w(px(width))
             .h(px(32.))
-            .rounded(px(RADIUS))
+            .rounded(px(RADIUS_PILL))
             .border_1()
             .border_color(border)
             .bg(bg)

@@ -183,7 +183,8 @@ fn priority_labels_match_react_constants() {
     );
     assert_eq!(state::PRIORITY_COLOR.len(), 6);
     assert_eq!(state::STATUS_COLOR.len(), 3);
-    assert_eq!(state::TODO_ACCENT, 0x3B82F6);
+    // Apple-inspired 基线：待办强调色收口为墨色 ink #111114（不再用饱和蓝）。
+    assert_eq!(state::TODO_ACCENT, 0x111114);
 }
 
 #[test]

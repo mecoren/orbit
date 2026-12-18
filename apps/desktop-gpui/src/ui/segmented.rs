@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use crate::theme::Palette;
 
-use super::tokens::{FONT_SM, ICON_MD, RADIUS, SPACE_SM, SPACE_XXL};
+use super::tokens::{FONT_SM, ICON_MD, RADIUS_PILL, SPACE_SM, SPACE_XXL};
 use super::widgets;
 use crate::ui::motion;
 
@@ -144,14 +144,12 @@ pub fn segments_at_epoch<T: 'static>(
         .bottom(px(1.))
         .left(px(x - 1.))
         .w(px(pill_width + 2.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(palette.stroke)
+        .rounded(px(RADIUS_PILL))
         .child(
             div()
                 .size_full()
-                .rounded(px(RADIUS))
-                .bg(palette.control_checked),
+                .rounded(px(RADIUS_PILL))
+                .bg(palette.accent),
         )
         // 亮色 `control_checked` 不透明时才给浮起阴影（暗色 0.12 叠层不需要）。
         .when(palette.control_checked.a >= 1., |pill| {
@@ -174,13 +172,13 @@ pub fn segments_at_epoch<T: 'static>(
         .flex_shrink_0()
         .border_1()
         .border_color(palette.stroke)
-        .rounded(px(6.))
-        .bg(palette.layer)
+        .rounded(px(RADIUS_PILL))
+        .bg(palette.control)
         .child(pill);
 
     for (index, item) in items.iter().enumerate() {
         let chosen = index == selected;
-        let color = if chosen { palette.ink } else { palette.muted };
+        let color = if chosen { palette.on_accent } else { palette.muted };
         let hover = palette.hover;
         let ink = palette.ink;
         let handler = on_click.clone();
@@ -193,7 +191,7 @@ pub fn segments_at_epoch<T: 'static>(
             .gap(px(SPACE_SM))
             .h(px(OPTION_HEIGHT))
             .w(px(widths[index]))
-            .rounded(px(RADIUS))
+            .rounded(px(RADIUS_PILL))
             .text_size(crate::theme::font(FONT_SM))
             .text_color(color)
             .when_some(item.weight, |option, weight| {

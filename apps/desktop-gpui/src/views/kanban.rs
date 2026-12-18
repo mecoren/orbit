@@ -35,7 +35,7 @@ const CARD_GAP: f32 = 8.;
 
 /// 状态色（与 React `STATUS_COLOR` 同源）。
 const STATUS_PENDING: u32 = 0x6B7280;
-const STATUS_DOING: u32 = 0x3B82F6;
+const STATUS_DOING: u32 = 0x63636A;
 const STATUS_DONE: u32 = 0x22C55E;
 
 /// 看板视图：三列按状态分组，数据由宿主 `OrbitApp` 在每次刷新时

@@ -48,16 +48,17 @@ pub const CELL_PADDING: f32 = 10.;
 pub const TOOLTIP_MAX_WIDTH: f32 = 280.;
 
 // 字号
-pub const FONT_CAPTION: f32 = 10.;
-pub const FONT_TINY: f32 = 11.;
-pub const FONT_XS: f32 = 12.;
-pub const FONT_SM: f32 = 13.;
-pub const FONT_MD: f32 = 14.;
-pub const FONT_LG: f32 = 15.;
-pub const FONT_XL: f32 = 17.;
-pub const FONT_XXL: f32 = 20.;
-pub const FONT_TITLE: f32 = 26.;
-pub const FONT_METRIC: f32 = 34.;
+// Apple 字阶（CJK 不低于 12）：注 12 / 正文 15 / 卡片题 17 / 分区头 22 / 大标题 32 / hero 56。
+pub const FONT_CAPTION: f32 = 12.;
+pub const FONT_TINY: f32 = 12.;
+pub const FONT_XS: f32 = 13.;
+pub const FONT_SM: f32 = 15.;
+pub const FONT_MD: f32 = 16.;
+pub const FONT_LG: f32 = 17.;
+pub const FONT_XL: f32 = 20.;
+pub const FONT_XXL: f32 = 22.;
+pub const FONT_TITLE: f32 = 32.;
+pub const FONT_METRIC: f32 = 56.;
 
 // 字重（GPUI 用 100..900 的 f32）
 pub const WEIGHT_NORMAL: f32 = 400.;
@@ -75,8 +76,9 @@ pub const ICON_BRAND: f32 = 24.;
 
 // 圆角（与 theme::RADIUS_* 同值；页面优先用这些语义名）
 /// 控件圆角 4：Argus `.btn` / 输入框 / 菜单行 / 分段选项都显式取 4。
-pub const RADIUS: f32 = 4.;
-/// 浮层/轨道/基础主题默认 6（gpui-component `theme.radius` 默认值；Argus 未覆写）。
-pub const RADIUS_MENU: f32 = 6.;
-pub const RADIUS_CARD: f32 = 8.;
+pub const RADIUS: f32 = 12.;
+/// 浮层/菜单行 14。
+pub const RADIUS_MENU: f32 = 14.;
+/// 内容卡 26（同心圆角：内嵌 tile 12 / 图标井 10）。
+pub const RADIUS_CARD: f32 = 26.;
 pub const RADIUS_PILL: f32 = 999.;

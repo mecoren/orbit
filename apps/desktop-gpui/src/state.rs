@@ -7,21 +7,21 @@
 use crate::settings::Settings;
 
 /// 待办模块强调色（与 React `TODO_ACCENT` 同值；区别于全局 themeAccent）。
-pub const TODO_ACCENT: u32 = 0x3B82F6;
+pub const TODO_ACCENT: u32 = 0x111114;
 /// 优先级六档色（逐字取 React `shared/constants.ts` 的 `PRIORITY_COLOR`）。
 ///
 /// 索引即优先级档位 0..=5；看板「按优先级」分组列头、优先级点、批量工具条共用。
-pub const PRIORITY_COLOR: [u32; 6] = [0xD1D5DB, 0x6B7280, 0x3B82F6, 0xF59E0B, 0xEF4444, 0xDC2626];
+pub const PRIORITY_COLOR: [u32; 6] = [0xD1D5DB, 0x9C9CA3, 0x63636A, 0x111114, 0xD9480F, 0x8F2E08];
 /// 优先级六档中文名（React `PRIORITY_LABELS`）。
 pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
 /// 状态三档色（React `STATUS_COLOR`：pending/doing/done）。
-pub const STATUS_COLOR: [u32; 3] = [0x6B7280, 0x3B82F6, 0x22C55E];
+pub const STATUS_COLOR: [u32; 3] = [0x111114, 0x63636A, 0x1A9E6F];
 /// 「我的一天」日出高亮色。
-pub const MY_DAY_COLOR: u32 = 0xF59E0B;
+pub const MY_DAY_COLOR: u32 = 0x111114;
 /// 项目/标签共用的 10 色预设。
 pub const PRESET_10: [u32; 10] = [
-    0xEF4444, 0xF59E0B, 0x22C55E, 0x3B82F6, 0x8B5CF6, 0xEC4899, 0x14B8A6, 0xF97316, 0x6366F1,
-    0x6B7280,
+    0x111114, 0x63636A, 0x9C9CA3, 0x8F2E08, 0xD9480F, 0x1A9E6F, 0x34C48F, 0x8A8A94, 0xB45309,
+    0x4A4A52,
 ];
 
 /// 侧栏快捷视图（顺序即展示顺序；「我的一天」置顶）。
