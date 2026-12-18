@@ -1851,6 +1851,22 @@ test("previews cloud backups, selects orphan cloud attachments and shows the syn
               min_age_secs: 30 * 86400,
             });
           }
+          if (route === "maintenance.assets.list" && scanCount >= 0) {
+            return JSON.stringify([
+              {
+                hash: "d".repeat(64),
+                original_name: "local-orphan.txt",
+                mime_type: "text/plain",
+                size_bytes: 64,
+                is_uploaded: 0,
+                is_local_cached: 1,
+                created_at: stamp - 1000,
+              },
+            ]);
+          }
+          if (route === "maintenance.assets.delete") {
+            return JSON.stringify({ cleaned: 1 });
+          }
           if (route === "maintenance.cloud.delete") {
             deletedHashes = JSON.parse(body).hashes;
             return JSON.stringify({
@@ -1922,9 +1938,23 @@ test("previews cloud backups, selects orphan cloud attachments and shows the syn
   await app.keyboard.press("escape");
   await app.waitFor("text:云端备份预览", { state: "gone", timeout: 15000 });
 
-  // 诊断区：云端孤儿扫描 → 选择弹窗 → 全选 → 清理。
+  // 诊断区：本地孤儿扫描 → 选择弹窗 → 全选 → 清理。
   await app.press("label:诊断");
   await app.waitFor("text:云端孤儿附件", { timeout: 15000 });
+  await app.press("label:扫描孤儿附件");
+  await app.waitFor("text:1 个未引用对象", { timeout: 15000 });
+  await app.press("label:清理孤儿附件");
+  await app.waitFor("text:清理孤儿附件", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("local-orphan.txt"))).toBe(true);
+  await app.press("label:全选孤儿附件");
+  await app.waitFor("text:清理选中（1）", { timeout: 15000 });
+  await app.press("text:清理选中（1）");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已清理 1 个孤儿附件")),
+    { timeout: 15000 },
+  );
+
+  // 云端孤儿扫描 → 选择弹窗 → 全选 → 清理。
   await app.press("label:扫描云端孤儿");
   await app.waitFor("text:1 个未引用云端对象", { timeout: 15000 });
   await app.press("label:清理云端孤儿");

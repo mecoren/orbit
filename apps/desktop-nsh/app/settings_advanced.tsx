@@ -839,6 +839,28 @@ export function DiagnosticsSection() {
     cloudItems()
       .filter((item) => cloudSelected().has(item.hash))
       .reduce((sum, item) => sum + Math.max(item.size_bytes ?? 0, item.cipher_bytes ?? 0), 0);
+
+  // 本地孤儿附件选择清理（只动本机文件 + 账本行；云端对象保留，对齐 Tauri 口径）
+  const localCleanupOpen = signal(false);
+  const localSelected = signal<Set<string>>(new Set());
+  const localItems = () => unusedAttachments();
+  const toggleLocalItem = (hash: string) => {
+    const next = new Set(localSelected());
+    if (next.has(hash)) next.delete(hash);
+    else next.add(hash);
+    localSelected.set(next);
+  };
+  const allLocalSelected = () =>
+    localItems().length > 0 && localItems().every((item) => localSelected().has(item.hash));
+  const toggleAllLocal = () => {
+    localSelected.set(
+      allLocalSelected() ? new Set() : new Set(localItems().map((item) => item.hash)),
+    );
+  };
+  const selectedLocalBytes = () =>
+    localItems()
+      .filter((item) => localSelected().has(item.hash))
+      .reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="诊断与维护" />
@@ -886,16 +908,18 @@ export function DiagnosticsSection() {
               : "没有未引用附件"
           }
         >
-          <Button size="sm" onPress={() => void loadUnusedAttachments()}>
+          <Button size="sm" accessibilityLabel="扫描孤儿附件" onPress={() => void loadUnusedAttachments()}>
             扫描
           </Button>
           <Button
             size="sm"
             variant="destructive"
+            accessibilityLabel="清理孤儿附件"
             disabled={unusedAttachments().length === 0}
-            onPress={() =>
-              void cleanupUnusedAttachments(unusedAttachments().map((row) => row.hash))
-            }
+            onPress={() => {
+              localSelected.set(new Set());
+              localCleanupOpen.set(true);
+            }}
           >
             清理
           </Button>
@@ -941,6 +965,61 @@ export function DiagnosticsSection() {
           </Text>
         </View>
       </Card>
+      <Dialog
+        open={localCleanupOpen()}
+        title="清理孤儿附件"
+        summary="以下附件已无任何存活任务引用；仅删除本机文件与账本行，云端对象保留（多设备引用计数不可靠，宁可留孤儿也不误删）。"
+        cancelText="取消"
+        confirmText={`清理选中（${localSelected().size}）`}
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) {
+            localCleanupOpen.set(false);
+            localSelected.set(new Set());
+          }
+        }}
+        onConfirm={() => {
+          const hashes = Array.from(localSelected());
+          if (hashes.length === 0) return;
+          localCleanupOpen.set(false);
+          localSelected.set(new Set());
+          void cleanupUnusedAttachments(hashes);
+        }}
+      >
+        <View class="flex-row items-center justify-between gap-[8px]">
+          <Text class="text-[12px] text-muted-foreground">
+            已选 {localSelected().size} / {localItems().length} 项 ·{" "}
+            {formatBytes(selectedLocalBytes())}
+          </Text>
+          <Button size="xs" accessibilityLabel="全选孤儿附件" onPress={toggleAllLocal}>
+            {allLocalSelected() ? "取消全选" : "全选"}
+          </Button>
+        </View>
+        <ScrollArea class="max-h-[300px] w-full">
+          <View class="flex-col gap-[4px]">
+            <Each of={localItems()} key={(item) => item.hash}>
+              {(item) => (
+                <View class="min-h-[44px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted">
+                  <Checkbox
+                    checked={localSelected().has(item().hash)}
+                    accessibilityLabel={`选择孤儿附件 ${item().original_name || item().hash.slice(0, 8)}`}
+                    onChange={() => toggleLocalItem(item().hash)}
+                  />
+                  <View class="flex-1 min-w-0 flex-col">
+                    <Text class="text-[13px] text-foreground line-clamp-1">
+                      {item().original_name || item().hash.slice(0, 12)}
+                    </Text>
+                    <Text class="text-[12px] text-muted-foreground">
+                      {item().mime_type} · {formatBytes(item().size_bytes)} ·{" "}
+                      {formatDateTime(item().created_at)}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
+      </Dialog>
       <Dialog
         open={cloudCleanupOpen()}
         title="清理云端孤儿附件"
