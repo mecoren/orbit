@@ -1138,13 +1138,11 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                                     .center_y()
                                     .hover(palette.hover)
                                     .on_press(move |s: &mut State| s.open_detail(id))
-                                    .child(el().size(6.0, 6.0).radius(3.0).fill(
-                                        if task.done {
-                                            palette.faint
-                                        } else {
-                                            palette.priority(task.priority)
-                                        },
-                                    ))
+                                    .child(el().size(6.0, 6.0).radius(3.0).fill(if task.done {
+                                        palette.faint
+                                    } else {
+                                        palette.priority(task.priority)
+                                    }))
                                     .child(
                                         text(&*task.title)
                                             .font(theme::style(theme::TEXT_SMALL))

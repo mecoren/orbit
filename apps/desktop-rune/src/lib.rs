@@ -2100,10 +2100,8 @@ mod tests {
             state.page = page;
             state.quick = QuickView::All;
             state.view_mode = ViewMode::List;
-            state.data_dir = std::env::temp_dir().join(format!(
-                "orbit-rune-overflow-{}",
-                std::process::id()
-            ));
+            state.data_dir =
+                std::env::temp_dir().join(format!("orbit-rune-overflow-{}", std::process::id()));
             state.settings_data = Some(crate::service::SettingsData::default());
             state.rebuild_rows();
             state
