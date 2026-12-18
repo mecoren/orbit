@@ -40,6 +40,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl+K", action: "全局搜索（任务 / 项目 / 评论）" },
       { keys: "Ctrl+P", action: "命令面板" },
       { keys: "Ctrl+N", action: "新建任务" },
+      { keys: "Ctrl+Z", action: "撤销上一步可撤销操作（如删除任务）" },
       { keys: "?", action: "打开本快捷键速查" },
       { keys: "Esc", action: "关闭弹层 / 菜单 / 详情面板" },
     ],
@@ -49,8 +50,18 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: "Tab / Shift+Tab", action: "在控件间移动焦点" },
       { keys: "Enter / Space", action: "激活当前焦点控件" },
-      { keys: "右键任务行", action: "打开快捷菜单（完成 / 改期 / 复制 / 删除等）" },
+      { keys: "拖拽任务行", action: "手工顺序下调整任务排序（需排序为手工顺序）" },
+      { keys: "右键任务行", action: "打开快捷菜单（完成 / 优先级 / 项目 / 改期 / 复制 / 删除等）" },
       { keys: "批量 → 全选", action: "选择当前视图全部任务后批量操作" },
+      { keys: "Shift+点击", action: "批量模式下按区间连续多选任务" },
+    ],
+  },
+  {
+    title: "看板 / 日历 / 项目",
+    items: [
+      { keys: "拖拽看板卡片", action: "跨列改状态 / 优先级 / 项目，或手工顺序下重排" },
+      { keys: "拖拽日历任务", action: "改期到目标日期（保留原时刻；零点补 18:00）" },
+      { keys: "拖拽项目行", action: "上下半区重排，右移嵌套为子项，拖到「项目」标题移回顶层" },
     ],
   },
 ];

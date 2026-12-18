@@ -54,6 +54,7 @@ import {
   TaskContextMenuOverlay,
   TaskList,
   Titlebar,
+  TodayStrip,
   ViewHeader,
 } from "./app/ui";
 import {
@@ -81,6 +82,7 @@ function Content() {
           }
         >
           <ViewHeader />
+          <TodayStrip />
         </If>
         <If when={view() === "settings"}>
           <SettingsView />
@@ -196,9 +198,20 @@ function App() {
     const offs = [
       keymap.bind("mod+f", () => focusTitlebarSearch()),
       keymap.bind("mod+n", () => newTaskOpen.set(true), { when: "notEditing" }),
-      keymap.bind("mod+k", () => globalSearchOpen.set(true), { when: "notEditing" }),
-      keymap.bind("mod+p", () => commandPaletteOpen.set(true), { when: "notEditing" }),
+      keymap.bind("mod+k", () => globalSearchOpen.set(true)),
+      keymap.bind("mod+p", () => commandPaletteOpen.set(true)),
       keymap.bind("shift+/", () => shortcutHelpOpen.set(true), { when: "notEditing" }),
+      keymap.bind(
+        "mod+z",
+        () => {
+          const current = toast();
+          if (current?.onAction != null) {
+            dismissToast();
+            void current.onAction();
+          }
+        },
+        { when: "notEditing" },
+      ),
       keymap.bind(
         "escape",
         () => {

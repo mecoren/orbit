@@ -15,9 +15,9 @@ import type { Signal } from "nsh";
 import {
   Application,
   currentWindow,
+  FileDialog,
   GlobalShortcut,
   openPath,
-  pickSavePath,
   Tray,
   Window,
 } from "nsh/desktop";
@@ -71,6 +71,19 @@ import type {
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
 import { parseQuickInput } from "./nlp";
+import {
+  boardColumnKey,
+  boardColumnPatch,
+  planProjectDrop,
+  positionForAppend,
+  positionForDrop,
+  rescheduleDue,
+  rescheduleStartDate,
+  type BoardGroup,
+  type DropPlacement,
+  type ProjectDropMode,
+} from "./drag";
+import { parseCapacityBudget } from "./capacity";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -157,10 +170,20 @@ export const searchQuery = signal("");
 export const showDone = signal(false);
 export const sortKey = signal<SortKey>("manual");
 export const sortDir = signal<"asc" | "desc">("asc");
+/** 日历分桶口径（截止 / 开始）；跨会话持久化。 */
+export const calendarBasis = signal<"due" | "start">("due");
 export const selectedIds = signal<Set<number>>(new Set());
+/** Shift 范围多选锚点（最近一次点选/勾选的任务 id）。 */
+export const selectionAnchorId = signal<number | null>(null);
 export const batchMode = signal(false);
 export const taskContextMenu = signal<{ x: number; y: number; taskId: number } | null>(null);
 export const sidebarCollapsed = signal(false);
+/** 每日容量预算（分钟）；null = 未设（不做超载判定），落盘键 `orbit_capacity_budget_minutes`。 */
+export const capacityBudget = signal<number | null>(null);
+/** 描述悬停预览开关（落盘键 `orbit_desc_preview`；默认开）。 */
+export const descPreviewEnabled = signal(true);
+/** 持续提醒默认间隔（分钟；落盘键 `orbit_reminder_interval_minutes`；默认 5）。 */
+export const constantReminderDefaultMinutes = signal(5);
 
 /** 侧栏折叠偏好落盘（跨会话保留；与 Tauri sidebar-collapsed 同口径）。 */
 export function setSidebarCollapsed(next: boolean) {
@@ -388,6 +411,38 @@ export function openSettings(section: SettingsSectionKey = "appearance") {
 /** 切换任务列表视图并同步（供设置页「待办」与动作行菜单共用）。 */
 export function setLayoutMode(mode: LayoutKey) {
   layout.set(mode);
+  void Storage.setItem("orbit_layout", mode);
+}
+
+export function setSortKey(key: SortKey) {
+  sortKey.set(key);
+  void Storage.setItem("orbit_sort_key", key);
+}
+
+export function setSortDir(dir: "asc" | "desc") {
+  sortDir.set(dir);
+  void Storage.setItem("orbit_sort_dir", dir);
+}
+
+export function setShowDone(next: boolean) {
+  showDone.set(next);
+  void Storage.setItem("orbit_show_done", next ? "1" : "0");
+}
+
+export function setCalendarBasis(next: "due" | "start") {
+  calendarBasis.set(next);
+  void Storage.setItem("orbit_calendar_basis", next);
+}
+
+export function setDescPreviewEnabled(next: boolean) {
+  descPreviewEnabled.set(next);
+  void Storage.setItem("orbit_desc_preview", next ? "1" : "0");
+}
+
+export function setConstantReminderDefaultMinutes(minutes: number) {
+  const next = Math.max(1, Math.round(minutes));
+  constantReminderDefaultMinutes.set(next);
+  void Storage.setItem("orbit_reminder_interval_minutes", String(next));
 }
 
 export async function loadTrash() {
@@ -852,21 +907,40 @@ export const listRows = computed<ListRow[]>(() => {
 
 // ══════════════ 批量选择 / 批量动作 ══════════════
 
-export function toggleSelectTask(id: number) {
+export function toggleSelectTask(id: number, range = false) {
+  const anchor = selectionAnchorId();
+  if (range && anchor != null && anchor !== id) {
+    const order = taskGroups().flatMap((group) => group.items.map((task) => task.id));
+    const from = order.indexOf(anchor);
+    const to = order.indexOf(id);
+    if (from >= 0 && to >= 0) {
+      const [lo, hi] = from < to ? [from, to] : [to, from];
+      selectedIds.update((current) => {
+        const next = new Set(current);
+        for (let i = lo; i <= hi; i += 1) next.add(order[i]);
+        return next;
+      });
+      return;
+    }
+  }
   selectedIds.update((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     return next;
   });
+  selectionAnchorId.set(id);
 }
 
 export function selectAllVisible() {
-  selectedIds.set(new Set(visibleTasks().map((task) => task.id)));
+  const ids = visibleTasks().map((task) => task.id);
+  selectedIds.set(new Set(ids));
+  selectionAnchorId.set(ids[0] ?? null);
 }
 
 export function clearSelection() {
   selectedIds.set(new Set());
+  selectionAnchorId.set(null);
   batchMode.set(false);
 }
 
@@ -1073,6 +1147,15 @@ function weekDefaultDueMs(now: Date): number {
   return atViewDueHour(anchor.getTime());
 }
 
+/** 视图内新建默认截止（对齐 Tauri view-create-defaults：今天/计划内 → 今天 18:00；最近 7 天 → 周五 18:00）。 */
+export function viewDefaultDueMs(viewKey: ViewKey = view(), now = new Date()): number | null {
+  if (viewKey === "today" || viewKey === "planned") {
+    return atViewDueHour(localDayZero(now.getTime()));
+  }
+  if (viewKey === "week") return weekDefaultDueMs(now);
+  return null;
+}
+
 /**
  * 快速添加：NLP 解析 + 视图默认值（显式 token > 视图默认）。
  * 标题剥离命中 token；#项目 / @标签 / 日期时刻 / 时长 / 重复 / 优先级一并落库。
@@ -1237,11 +1320,26 @@ export async function toggleLabel(task: TaskDetail, label: Label) {
   }
 }
 
-export async function addSubtask(taskId: number, title: string) {
+export async function addSubtask(taskId: number, title: string, parentUuid?: string | null) {
   const text = title.trim();
   if (!text) return;
-  await request("subtask.create", { task_id: taskId, title: text });
+  const body: Record<string, unknown> = { task_id: taskId, title: text };
+  if (parentUuid != null && parentUuid !== "") body.parent_uuid = parentUuid;
+  await request("subtask.create", body);
   await loadDetail(taskId);
+}
+
+/** 子任务改挂父级：parentUuid null = 提到顶层（core JSON 侧空串归一为顶层，见 normalize_parent_uuid）。 */
+export async function updateSubtaskParent(subtask: Subtask, parentUuid: string | null) {
+  try {
+    await request("subtask.update", {
+      id: subtask.id,
+      input: { parent_uuid: parentUuid ?? "" },
+    });
+    await loadDetail(subtask.task_id);
+  } catch (err) {
+    showToast(`移动子任务失败：${errText(err)}`);
+  }
 }
 
 export async function toggleSubtask(subtask: Subtask) {
@@ -1342,6 +1440,167 @@ export async function quickDue(task: Task, offsetDays: number | null) {
   await patchTask(task.id, { due_date: offsetDays == null ? null : nextDue(offsetDays) });
 }
 
+/** 每日容量预算落盘（空/非法 → 清除，与 Tauri todo_capacity_budget_minutes 同口径）。 */
+export function setCapacityBudget(minutes: number | null) {
+  const next = parseCapacityBudget(minutes == null ? null : String(minutes));
+  capacityBudget.set(next);
+  void Storage.setItem("orbit_capacity_budget_minutes", next == null ? "" : String(next));
+}
+
+/** 写入任务手工排序位置并刷新（拖拽落位共用）。 */
+export async function updateTaskPosition(id: number, position: number) {
+  try {
+    await request("task.position", { id, position });
+    await refresh();
+  } catch (err) {
+    showToast(`排序失败：${errText(err)}`);
+    await refresh();
+  }
+}
+
+/** 列表手工排序拖拽：仅在同一分组内改 position（分组由日期决定，跨组不改日期）。 */
+export async function dropTaskOnList(
+  draggedId: number,
+  targetId: number,
+  placement: DropPlacement,
+) {
+  if (sortKey() !== "manual") {
+    showToast("列内顺序由当前排序档决定 · 切到「排序 → 手工顺序」后可手动调整");
+    return;
+  }
+  const group = taskGroups().find((item) => item.items.some((task) => task.id === targetId));
+  if (group == null) return;
+  if (!group.items.some((task) => task.id === draggedId)) return;
+  const ordered = group.items.map((task) => ({ id: task.id, position: task.position }));
+  const position = positionForDrop(ordered, draggedId, targetId, placement);
+  if (position == null) return;
+  await updateTaskPosition(draggedId, position);
+}
+
+/** 看板跨列改归属（status / priority / project 三档；done 列走 core 完成引擎）。 */
+async function changeTaskBoardColumn(task: Task, group: BoardGroup, colKey: string) {
+  if (group === "status") {
+    if (colKey === "done") {
+      if (task.done === 0) await request("task.complete", { id: task.id });
+      return;
+    }
+    const patch = boardColumnPatch(group, colKey);
+    if (patch == null) return;
+    if (task.done !== 0) await request("task.uncomplete", { id: task.id });
+    await request("task.update", { id: task.id, input: patch });
+    return;
+  }
+  const patch = boardColumnPatch(group, colKey);
+  if (patch == null) return;
+  await request("task.update", { id: task.id, input: patch });
+}
+
+/**
+ * 看板拖拽落点：跨列改归属；同列/跨列按目标卡上下半区或列尾取中值写 position。
+ * 同列重排在非手工排序档下提示（与 Tauri kanban 同口径，跨列归属不受档位限制）。
+ */
+export async function dropTaskOnBoard(
+  group: BoardGroup,
+  draggedId: number,
+  colKey: string,
+  target: { taskId: number; placement: DropPlacement } | null,
+) {
+  const task = tasks().find((row) => row.id === draggedId);
+  if (task == null) return;
+  const sourceCol = boardColumnKey(group, task);
+  const crossColumn = sourceCol !== colKey;
+  try {
+    if (crossColumn) await changeTaskBoardColumn(task, group, colKey);
+    const all = visibleTasks();
+    const columnTasks = crossColumn
+      ? all.filter(
+          (row) => row.id !== draggedId && boardColumnKey(group, row) === colKey,
+        )
+      : all.filter((row) => boardColumnKey(group, row) === colKey);
+    let position: number | null = null;
+    if (target != null) {
+      if (!crossColumn && sortKey() !== "manual") {
+        showToast("列内顺序由当前排序档决定 · 切到「排序 → 手工顺序」后可手动调整");
+      } else {
+        position = positionForDrop(columnTasks, draggedId, target.taskId, target.placement);
+      }
+    } else if (crossColumn || sortKey() === "manual") {
+      position = positionForAppend(columnTasks, draggedId);
+    } else {
+      showToast("列内顺序由当前排序档决定 · 切到「排序 → 手工顺序」后可手动调整");
+    }
+    if (position != null) {
+      await request("task.position", { id: draggedId, position });
+    }
+    if (crossColumn || position != null) await refresh();
+  } catch (err) {
+    showToast(`移动失败：${errText(err)}`);
+    await refresh();
+  }
+}
+
+/** 项目树拖拽落点（重排/嵌套/顶层）：全量 DFS 序写 sort_order，被拖项按需写 parent_uuid。 */
+export async function dropProject(activeId: number, overId: number, mode: ProjectDropMode) {
+  const list = projects();
+  const active = list.find((project) => project.id === activeId);
+  if (active == null) return;
+  const plan = planProjectDrop(list, activeId, overId, mode);
+  if (plan == null) return;
+  const normalize = (value: string | null | undefined) => (value ?? "").trim();
+  const parentChanged = normalize(active.parent_uuid) !== normalize(plan.parentUuid);
+  try {
+    for (const [id, sortOrder] of plan.order) {
+      const current = list.find((project) => project.id === id);
+      if (current == null) continue;
+      const input: Record<string, unknown> = {};
+      if (current.sort_order !== sortOrder) input.sort_order = sortOrder;
+      if (id === activeId && parentChanged) input.parent_uuid = plan.parentUuid;
+      if (Object.keys(input).length === 0) continue;
+      await request("project.update", { id, input });
+    }
+    await refresh();
+    const target = mode === "nest" ? list.find((project) => project.id === overId) : null;
+    showToast(
+      mode === "nest" && target != null
+        ? `已移入「${target.title}」`
+        : mode === "root"
+          ? "已移到顶层"
+          : "已调整项目顺序",
+    );
+  } catch (err) {
+    showToast(`移动项目失败：${errText(err)}`);
+    await refresh();
+  }
+}
+
+/** 日历拖拽改期：按当前口径改 due_date / start_date（保留原时刻，口径见 drag.ts）。 */
+export async function dropTaskOnCalendar(
+  taskId: number,
+  dayMs: number,
+  basis: "due" | "start",
+) {
+  const task = tasks().find((row) => row.id === taskId);
+  if (task == null) return;
+  try {
+    if (basis === "start") {
+      const next = rescheduleStartDate(task.start_date, dayMs);
+      if (next == null) return;
+      await request("task.update", { id: taskId, input: { start_date: next } });
+    } else {
+      const next = rescheduleDue(task.due_date, dayMs);
+      if (next == null) return;
+      await request("task.update", { id: taskId, input: { due_date: next } });
+    }
+    await refresh();
+    const d = new Date(dayMs);
+    const label = basis === "start" ? "开始日期" : "截止日期";
+    showToast(`「${task.title.slice(0, 20)}」已改${label}至 ${d.getMonth() + 1}月${d.getDate()}日`);
+  } catch (err) {
+    showToast(`改期失败：${errText(err)}`);
+    await refresh();
+  }
+}
+
 export async function restoreTask(task: Task) {
   await request("trash.restore", { id: task.id });
   await loadTrash();
@@ -1397,7 +1656,7 @@ export async function addReminder(
   taskId: number,
   remindAt: number,
   isConstant = false,
-  intervalMs = 300_000,
+  intervalMs = constantReminderDefaultMinutes() * 60_000,
 ) {
   try {
     await request("reminder.create", {
@@ -2040,7 +2299,7 @@ async function autoBackupTick() {
 /** 系统保存对话框导出（取消返回 null）。 */
 async function pickExportTarget(defaultName: string): Promise<string | null> {
   try {
-    return await pickSavePath({ fileName: defaultName });
+    return await FileDialog.saveFile({ fileName: defaultName });
   } catch {
     return null;
   }
@@ -2284,6 +2543,41 @@ export async function loadPreferences() {
     if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);
     const collapsed = await Storage.getItem("orbit_sidebar_collapsed");
     if (collapsed === "1") sidebarCollapsed.set(true);
+    const budget = parseCapacityBudget(await Storage.getItem("orbit_capacity_budget_minutes"));
+    capacityBudget.set(budget);
+    const savedLayout = await Storage.getItem("orbit_layout");
+    if (
+      savedLayout === "list" ||
+      savedLayout === "table" ||
+      savedLayout === "board" ||
+      savedLayout === "calendar" ||
+      savedLayout === "matrix"
+    ) {
+      layout.set(savedLayout);
+    }
+    const savedSortKey = await Storage.getItem("orbit_sort_key");
+    if (
+      savedSortKey === "manual" ||
+      savedSortKey === "due" ||
+      savedSortKey === "priority" ||
+      savedSortKey === "title" ||
+      savedSortKey === "created" ||
+      savedSortKey === "done_at"
+    ) {
+      sortKey.set(savedSortKey);
+    }
+    const savedSortDir = await Storage.getItem("orbit_sort_dir");
+    if (savedSortDir === "asc" || savedSortDir === "desc") sortDir.set(savedSortDir);
+    const savedShowDone = await Storage.getItem("orbit_show_done");
+    if (savedShowDone === "1") showDone.set(true);
+    const savedBasis = await Storage.getItem("orbit_calendar_basis");
+    if (savedBasis === "start") calendarBasis.set("start");
+    const savedDescPreview = await Storage.getItem("orbit_desc_preview");
+    if (savedDescPreview === "0") descPreviewEnabled.set(false);
+    const savedInterval = Number(await Storage.getItem("orbit_reminder_interval_minutes"));
+    if (Number.isFinite(savedInterval) && savedInterval > 0) {
+      constantReminderDefaultMinutes.set(Math.round(savedInterval));
+    }
   } catch {
     // 首启无偏好
   }
@@ -2672,7 +2966,7 @@ export async function pasteAttachment(taskId: number) {
 export async function exportAttachment(attachment: Attachment) {
   try {
     const target = platform.desktop
-      ? await pickSavePath({ fileName: attachment.original_name })
+      ? await FileDialog.saveFile({ fileName: attachment.original_name })
       : null;
     if (platform.desktop && target == null) return null;
     const result = await request<{ path: string; bytes: number }>("attachment.export", {
@@ -2914,6 +3208,36 @@ export async function cancelHolidayUpdate() {
     showToast("已请求取消节假日更新");
   } catch (err) {
     showToast(`取消失败：${errText(err)}`);
+  }
+}
+
+/** 按单年拉取节假日缓存（设置页年份选择）。 */
+export async function fetchHolidayYear(year: number) {
+  if (holidayUpdating()) return;
+  holidayUpdating.set(true);
+  try {
+    await request("holiday.year", { year });
+    await loadHolidays();
+    showToast(`${year} 年节假日数据已更新`);
+  } catch (err) {
+    showToast(`${year} 年节假日拉取失败：${errText(err)}`);
+  } finally {
+    holidayUpdating.set(false);
+  }
+}
+
+/** 按年份区间拉取节假日缓存（可取消）。 */
+export async function fetchHolidayRange(start: number, end: number) {
+  if (holidayUpdating()) return;
+  holidayUpdating.set(true);
+  try {
+    await request("holiday.fetch_range", { start, end });
+    await loadHolidays();
+    showToast(`${start}–${end} 年节假日数据已更新`);
+  } catch (err) {
+    showToast(`节假日范围拉取失败：${errText(err)}`);
+  } finally {
+    holidayUpdating.set(false);
   }
 }
 

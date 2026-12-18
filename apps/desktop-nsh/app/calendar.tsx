@@ -7,8 +7,10 @@ import {
   TextField,
 } from "./kit";
 import {
+  calendarBasis,
   cancelHolidayUpdate,
   createTaskFromQuickInput,
+  dropTaskOnCalendar,
   holidayUpdating,
   holidays,
   loadHolidays,
@@ -16,6 +18,8 @@ import {
   newTaskPresetDue,
   projects,
   selectTask,
+  setCalendarBasis,
+  taskContextMenu,
   todayZero,
   updateHolidays,
   visibleTasks,
@@ -23,6 +27,7 @@ import {
 import type { HolidayInfo, Task } from "./types";
 import { DAY, formatDueTime, localDayZero, PRIORITY_LABEL } from "./format";
 import { daySubLabel, lunarYearLabel } from "./almanac";
+import { parseTaskDrag } from "./drag";
 
 type CalendarSubMode = "month" | "week" | "year" | "agenda" | "timeline";
 type TimelineSpan = 1 | 3 | 7 | 14;
@@ -118,7 +123,20 @@ function timeBlockFor(task: Task): TimeBlock | null {
 function TaskChip(props: { task: Task; color: string; onPress: () => void }) {
   return (
     <View
-      class="h-[18px] w-full flex-row items-center gap-[4px] rounded-[6px] px-[4px] hover:bg-muted"
+      testID={`calendar-task-${props.task.id}`}
+      role="button"
+      accessibilityLabel={`任务 ${props.task.title}`}
+      dragValue={{ kind: "task", id: props.task.id, from: "calendar" }}
+      dragPreview={
+        <View class="h-[24px] flex-row items-center gap-[4px] rounded-[8px] bg-card border border-border px-[6px] shadow-[0_8px_18px_rgba(17,17,20,0.18)]">
+          <View
+            class="w-[5px] h-[5px] rounded-full shrink-0"
+            style={{ backgroundColor: props.color }}
+          />
+          <Text class="text-[12px] text-foreground">{props.task.title}</Text>
+        </View>
+      }
+      class="h-[18px] w-full flex-row items-center gap-[4px] rounded-[6px] px-[4px] hover:bg-muted data-dragging:opacity-45"
       onPress={props.onPress}
     >
       <View
@@ -147,15 +165,24 @@ function DayCell(props: {
   onSelect: () => void;
   onOpenTask: (task: Task) => void;
   onCreate: () => void;
+  onDropTask: (taskId: number, dayMs: number) => void;
 }) {
   const today = () => localDayZero(Date.now()) === localDayZero(props.date.getTime());
   const sublabel = () => daySubLabel(props.date);
+  const dayMs = () => localDayZero(props.date.getTime());
   return (
     <View
+      testID={`calendar-day-${ymd(props.date)}`}
+      canDrop={(value) => parseTaskDrag(value)?.from === "calendar"}
+      onDrop={(event) => {
+        const payload = parseTaskDrag(event.value);
+        if (payload == null) return;
+        props.onDropTask(payload.id, dayMs());
+      }}
       class={
         props.selected
-          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60"
-          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50"
+          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150"
+          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150"
       }
       onPress={props.onSelect}
       onContextMenu={() => {
@@ -220,7 +247,6 @@ export function CalendarView() {
   const paneYear = signal(new Date().getFullYear());
   const paneMonth = signal(new Date().getMonth());
   const yearPaneYear = signal(new Date().getFullYear());
-  const basis = signal<"due" | "start">("due");
   const timelineSpan = signal<TimelineSpan>(7);
   const quickText = signal("");
 
@@ -234,14 +260,24 @@ export function CalendarView() {
     return map;
   });
 
+  const projectColorMap = computed(() => {
+    const map = new Map<number, string>();
+    for (const project of projects()) map.set(project.id, project.hex_color);
+    return map;
+  });
+
   const projectColor = (task: Task): string => {
     if (task.project_id == null) return "#63636a";
-    return projects().find((p) => p.id === task.project_id)?.hex_color ?? "#63636a";
+    return projectColorMap().get(task.project_id) ?? "#63636a";
   };
+
+  const monthCellList = computed(() => monthCells(paneYear(), paneMonth()));
+
+  const monthRowCount = computed(() => monthCellList().length / 7);
 
   const dayTasksMap = computed(() => {
     const map = new Map<number, Task[]>();
-    const mode = basis();
+    const mode = calendarBasis();
     for (const task of visibleTasks()) {
       const day = taskBasisDate(task, mode);
       if (day == null) continue;
@@ -266,7 +302,7 @@ export function CalendarView() {
     const prefix = `${paneYear()}-${pad2(paneMonth() + 1)}`;
     let count = 0;
     for (const task of visibleTasks()) {
-      const day = taskBasisDate(task, basis());
+      const day = taskBasisDate(task, calendarBasis());
       if (day == null) continue;
       if (ymd(new Date(day)).startsWith(prefix)) count += 1;
     }
@@ -276,7 +312,7 @@ export function CalendarView() {
   const yearTasksByMonth = computed(() => {
     const counts = new Map<string, number>();
     const year = yearPaneYear();
-    const mode = basis();
+    const mode = calendarBasis();
     for (const task of visibleTasks()) {
       const day = taskBasisDate(task, mode);
       if (day == null) continue;
@@ -370,15 +406,15 @@ export function CalendarView() {
         <If when={subMode() === "month" || subMode() === "week" || subMode() === "agenda"}>
           <Button
             size="sm"
-            variant={basis() === "due" ? "primary" : "default"}
-            onPress={() => basis.set("due")}
+            variant={calendarBasis() === "due" ? "primary" : "default"}
+            onPress={() => setCalendarBasis("due")}
           >
             截止日期
           </Button>
           <Button
             size="sm"
-            variant={basis() === "start" ? "primary" : "default"}
-            onPress={() => basis.set("start")}
+            variant={calendarBasis() === "start" ? "primary" : "default"}
+            onPress={() => setCalendarBasis("start")}
           >
             开始日期
           </Button>
@@ -419,13 +455,13 @@ export function CalendarView() {
             <ScrollArea class="flex-1 min-h-0" testID="calendar-month-scroll">
               <View class="flex-col gap-[4px]">
                 <Each
-                  of={Array.from({ length: monthCells(paneYear(), paneMonth()).length / 7 }, (_, row) => row)}
+                  of={Array.from({ length: monthRowCount() }, (_, row) => row)}
                   key={(row) => row}
                 >
                   {(row) => (
                     <View class="flex-row gap-[4px]">
                       <Each
-                        of={monthCells(paneYear(), paneMonth()).slice(row() * 7, row() * 7 + 7)}
+                        of={monthCellList().slice(row() * 7, row() * 7 + 7)}
                         key={(date, index) => (date ? ymd(date) : `pad-${row()}-${index}`)}
                       >
                         {(date) => {
@@ -440,6 +476,9 @@ export function CalendarView() {
                               projectColor={projectColor}
                               onSelect={() => selectDate(date()!)}
                               onOpenTask={(task) => void selectTask(task.id)}
+                              onDropTask={(taskId, targetDay) =>
+                                void dropTaskOnCalendar(taskId, targetDay, calendarBasis())
+                              }
                               onCreate={() => {
                                 selectedDay.set(dayMs);
                                 newTaskPresetDue.set(at18(dayMs));
@@ -484,6 +523,9 @@ export function CalendarView() {
                       projectColor={projectColor}
                       onSelect={() => selectedDay.set(day())}
                       onOpenTask={(task) => void selectTask(task.id)}
+                      onDropTask={(taskId, targetDay) =>
+                        void dropTaskOnCalendar(taskId, targetDay, calendarBasis())
+                      }
                       onCreate={() => {
                         selectedDay.set(day());
                         newTaskPresetDue.set(at18(day()));
@@ -508,6 +550,13 @@ export function CalendarView() {
                           <View
                             class="h-[28px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] hover:bg-muted"
                             onPress={() => void selectTask(task().id)}
+                            onContextMenu={(event) =>
+                              taskContextMenu.set({
+                                x: event.pagePosition.x,
+                                y: event.pagePosition.y,
+                                taskId: task().id,
+                              })
+                            }
                           >
                             <View
                               class="w-[6px] h-[6px] rounded-full"
@@ -685,6 +734,13 @@ function DayAgendaPanel(props: {
               <View
                 class="min-h-[30px] flex-row items-center gap-[6px] px-[4px] rounded-[10px] hover:bg-muted active:bg-accent"
                 onPress={() => void selectTask(task().id)}
+                onContextMenu={(event) =>
+                  taskContextMenu.set({
+                    x: event.pagePosition.x,
+                    y: event.pagePosition.y,
+                    taskId: task().id,
+                  })
+                }
               >
                 <View
                   class="w-[6px] h-[6px] rounded-full"
@@ -821,6 +877,13 @@ function AgendaDays(props: {
                 <View
                   class="h-[28px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] hover:bg-muted"
                   onPress={() => void selectTask(task().id)}
+                  onContextMenu={(event) =>
+                    taskContextMenu.set({
+                      x: event.pagePosition.x,
+                      y: event.pagePosition.y,
+                      taskId: task().id,
+                    })
+                  }
                 >
                   <View
                     class="w-[6px] h-[6px] rounded-full"

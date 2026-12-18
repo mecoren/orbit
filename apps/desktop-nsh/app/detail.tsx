@@ -27,6 +27,7 @@ import {
   attachments,
   addDroppedFiles,
   openAttachment,
+  constantReminderDefaultMinutes,
   setTaskStatus,
   detail,
   detailLoading,
@@ -61,9 +62,11 @@ import {
   promoteSubtask,
   renameSubtask,
   updateReminder,
+  updateSubtaskParent,
 } from "./store";
 import type { Label, Subtask, TaskDetail, Comment } from "./types";
 import {
+  DAY,
   formatConstantInterval,
   formatDateTime,
   formatDue,
@@ -71,8 +74,9 @@ import {
   isOverdue,
   parseLocalDateTime,
   PRIORITY_LABEL,
-  DAY,
 } from "./format";
+import { DatePickerDialog } from "./date_picker";
+import { MarkdownView } from "./markdown";
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
@@ -145,12 +149,18 @@ export function DetailPanel() {
   });
   const labelsOpen = signal(false);
   const descriptionOpen = signal(false);
+  const duePickerOpen = signal(false);
+  const startPickerOpen = signal(false);
   const confirmDelete = signal(false);
   /** 附件预览：图片走 `attachment.read` → data URL；其它类型只提示不支持。 */
   const preview = signal<{ name: string; url: string | null } | null>(null);
   const previewError = signal(false);
   const editingSubtaskId = signal<number | null>(null);
   const subtaskEditDraft = signal("");
+  const subtaskParentUuid = linkedSignal<string | null>(() => {
+    detail()?.id;
+    return null;
+  });
   const editingReminderId = signal<number | null>(null);
   const reminderTimeDraft = signal("");
   const reminderConstantDraft = signal(0);
@@ -159,6 +169,23 @@ export function DetailPanel() {
   const customReminderDraft = signal("");
   const customReminderConstant = signal(0);
   const customReminderError = signal("");
+  const relationPickerOpen = signal(false);
+  const relationQuery = signal("");
+
+  const relationSearchResults = () => {
+    const current = detail();
+    if (current == null) return [];
+    const q = relationQuery().trim().toLowerCase();
+    const linked = new Set(relationsForTask(current.id).map((row) => row.otherId));
+    return tasks()
+      .filter(
+        (task) =>
+          task.id !== current.id &&
+          !linked.has(task.id) &&
+          (q === "" || task.title.toLowerCase().includes(q)),
+      )
+      .slice(0, 60);
+  };
 
   const submitCustomReminder = () => {
     const current = detail();
@@ -170,7 +197,7 @@ export function DetailPanel() {
     }
     customReminderError.set("");
     customReminderDraft.set("");
-    void addReminder(current.id, parsed, customReminderConstant() === 1, 300_000);
+    void addReminder(current.id, parsed, customReminderConstant() === 1);
   };
 
   const startReminderEdit = (reminder: { id: number; remind_at: number; is_constant?: number; constant_interval_ms?: number }) => {
@@ -178,7 +205,12 @@ export function DetailPanel() {
     reminderTimeDraft.set(formatDateTime(reminder.remind_at));
     reminderConstantDraft.set(reminder.is_constant ?? 0);
     reminderIntervalDraft.set(
-      Math.max(1, Math.round((reminder.constant_interval_ms ?? 300_000) / 60_000)),
+      Math.max(
+        1,
+        Math.round(
+          (reminder.constant_interval_ms ?? constantReminderDefaultMinutes() * 60_000) / 60_000,
+        ),
+      ),
     );
     reminderError.set("");
   };
@@ -352,6 +384,9 @@ export function DetailPanel() {
                 <DropdownMenuItem onSelect={() => quickDue(current(), 1)}>明天 18:00</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => quickDue(current(), 7)}>下周 18:00</DropdownMenuItem>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => duePickerOpen.set(true)}>
+                  自定义日期…
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => quickDue(current(), null)}>清除截止</DropdownMenuItem>
               </DropdownMenu>
 
@@ -380,6 +415,9 @@ export function DetailPanel() {
                   明天
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => startPickerOpen.set(true)}>
+                  自定义日期…
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void setStartDate(current(), null)}>
                   清除开始日期
                 </DropdownMenuItem>
@@ -569,6 +607,11 @@ export function DetailPanel() {
               >
                 <DropdownMenuItem onSelect={() => descriptionOpen.set(true)}>编辑描述…</DropdownMenuItem>
               </DropdownMenu>
+              <If when={(current().description ?? "").trim() !== ""}>
+                <View class="px-[8px] py-[6px] rounded-[14px] bg-muted/40 border border-border">
+                  <MarkdownView text={current().description ?? ""} />
+                </View>
+              </If>
 
               <View class="h-[2px]" />
               <SmallTitle text="提醒" />
@@ -583,7 +626,10 @@ export function DetailPanel() {
                       <If when={reminder().is_constant === 1}>
                         <Text class="text-[12px] text-primary">持续</Text>
                         <Text class="text-[12px] text-muted-foreground">
-                          {formatConstantInterval(reminder().constant_interval_ms ?? 300_000)}
+                          {formatConstantInterval(
+                            reminder().constant_interval_ms ??
+                              constantReminderDefaultMinutes() * 60_000,
+                          )}
                         </Text>
                       </If>
                       <IconButton
@@ -743,47 +789,64 @@ export function DetailPanel() {
               </If>
 
               <SmallTitle text="子任务" />
-              <Each of={current().subtasks} key={(subtask) => subtask.id}>
-                {(subtask) => (
+              <Each of={flattenSubtasks(current().subtasks)} key={(row) => row.subtask.id}>
+                {(row) => (
                   <View class="flex-col">
-                    <View class="h-[30px] flex-row items-center gap-[6px] px-[6px] rounded-[12px] active:bg-muted">
+                    <View
+                      class="h-[30px] flex-row items-center gap-[4px] rounded-[12px] active:bg-muted"
+                      style={{ paddingLeft: 6 + row().depth * 16, paddingRight: 6 }}
+                    >
                       <Checkbox
-                        checked={subtask().done !== 0}
-                        onChange={() => toggleSubtask(subtask())}
-                        accessibilityLabel={`完成子任务 ${subtask().title}`}
+                        checked={row().subtask.done !== 0}
+                        onChange={() => toggleSubtask(row().subtask)}
+                        accessibilityLabel={`完成子任务 ${row().subtask.title}`}
                       />
                       <Text
                         class={
-                          subtask().done !== 0
-                            ? "flex-1 text-[12px] text-muted-foreground line-through"
-                            : "flex-1 text-[12px] text-foreground"
+                          row().subtask.done !== 0
+                            ? "flex-1 min-w-0 text-[12px] text-muted-foreground line-through line-clamp-1"
+                            : "flex-1 min-w-0 text-[12px] text-foreground line-clamp-1"
                         }
                       >
-                        {subtask().title}
+                        {row().subtask.title}
                       </Text>
+                      <IconButton
+                        icon="Add"
+                        size="xs"
+                        accessibilityLabel={`添加子项 ${row().subtask.title}`}
+                        onPress={() => subtaskParentUuid.set(row().subtask.uuid)}
+                      />
+                      <If when={row().depth > 0}>
+                        <IconButton
+                          icon="ChevronUp"
+                          size="xs"
+                          accessibilityLabel={`移至顶层 ${row().subtask.title}`}
+                          onPress={() => void updateSubtaskParent(row().subtask, null)}
+                        />
+                      </If>
                       <IconButton
                         icon="Edit"
                         size="xs"
                         accessibilityLabel="重命名子任务"
                         onPress={() => {
-                          subtaskEditDraft.set(subtask().title);
-                          editingSubtaskId.set(subtask().id);
+                          subtaskEditDraft.set(row().subtask.title);
+                          editingSubtaskId.set(row().subtask.id);
                         }}
                       />
                       <IconButton
                         icon="Promote"
                         size="xs"
                         accessibilityLabel="提升为任务"
-                        onPress={() => void promoteSubtask(subtask())}
+                        onPress={() => void promoteSubtask(row().subtask)}
                       />
                       <IconButton
                         icon="Delete"
                         size="xs"
                         accessibilityLabel="删除子任务"
-                        onPress={() => void deleteSubtask(subtask())}
+                        onPress={() => void deleteSubtask(row().subtask)}
                       />
                     </View>
-                    <If when={editingSubtaskId() === subtask().id}>
+                    <If when={editingSubtaskId() === row().subtask.id}>
                       <View class="min-h-[32px] flex-row items-center gap-[6px] px-[4px] pb-[4px]">
                         <View class="flex-1">
                           <TextField
@@ -791,14 +854,14 @@ export function DetailPanel() {
                             accessibilityLabel="子任务标题"
                             value={subtaskEditDraft()}
                             onChange={(e) => subtaskEditDraft.set(e.value)}
-                            onSubmit={() => saveSubtaskEdit(subtask())}
+                            onSubmit={() => saveSubtaskEdit(row().subtask)}
                           />
                         </View>
                         <IconButton
                           icon="Check"
                           size="xs"
                           accessibilityLabel="保存子任务"
-                          onPress={() => saveSubtaskEdit(subtask())}
+                          onPress={() => saveSubtaskEdit(row().subtask)}
                         />
                         <IconButton
                           icon="Close"
@@ -811,17 +874,33 @@ export function DetailPanel() {
                   </View>
                 )}
               </Each>
+              <If when={subtaskParentUuid() != null}>
+                <View class="flex-row items-center gap-[6px] px-[4px]">
+                  <Text class="flex-1 text-[12px] text-primary">
+                    将添加到「
+                    {current().subtasks.find((item) => item.uuid === subtaskParentUuid())?.title ?? ""}
+                    」下
+                  </Text>
+                  <IconButton
+                    icon="Close"
+                    size="xs"
+                    accessibilityLabel="取消添加子项"
+                    onPress={() => subtaskParentUuid.set(null)}
+                  />
+                </View>
+              </If>
               <View class="flex-row items-center gap-[6px]">
                 <View class="flex-1">
                   <TextField
-                    placeholder="添加子任务"
+                    placeholder={subtaskParentUuid() != null ? "添加子项…" : "添加子任务"}
                     accessibilityLabel="新子任务"
                     value={subtaskDraft()}
                     onChange={(e) => subtaskDraft.set(e.value)}
                     onSubmit={(e) => {
                       if (e.value.trim()) {
-                        void addSubtask(current().id, e.value);
+                        void addSubtask(current().id, e.value, subtaskParentUuid());
                         subtaskDraft.set("");
+                        subtaskParentUuid.set(null);
                       }
                     }}
                   />
@@ -831,8 +910,9 @@ export function DetailPanel() {
                   accessibilityLabel="添加子任务"
                   onPress={() => {
                     if (subtaskDraft().trim()) {
-                      void addSubtask(current().id, subtaskDraft());
+                      void addSubtask(current().id, subtaskDraft(), subtaskParentUuid());
                       subtaskDraft.set("");
+                      subtaskParentUuid.set(null);
                     }
                   }}
                 />
@@ -968,6 +1048,15 @@ export function DetailPanel() {
               <DropdownMenu
                 trigger={<FieldTrigger label="关联" value="添加关联任务" />}
               >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    relationQuery.set("");
+                    relationPickerOpen.set(true);
+                  }}
+                >
+                  搜索任务…
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <If when={relationCandidates(current().id).length === 0}>
                   <DropdownMenuItem disabled>没有可关联的任务</DropdownMenuItem>
                 </If>
@@ -1054,11 +1143,45 @@ export function DetailPanel() {
         }}
       >
         <TextField
-          placeholder="写下描述"
+          placeholder="写下描述（支持多行）"
+          accessibilityLabel="详情描述"
+          multiline
           value={descriptionDraft()}
           onChange={(e) => descriptionDraft.set(e.value)}
         />
       </Dialog>
+
+      <DatePickerDialog
+        open={duePickerOpen()}
+        title="选择截止日期"
+        testID="due-date-picker"
+        withTime
+        defaultHour={18}
+        defaultMinute={0}
+        clearable
+        value={detail()?.due_date ?? null}
+        onOpenChange={(open) => duePickerOpen.set(open)}
+        onPick={(ms) => {
+          const current = detail();
+          if (current) void patchTask(current.id, { due_date: ms });
+        }}
+      />
+
+      <DatePickerDialog
+        open={startPickerOpen()}
+        title="选择开始日期"
+        testID="start-date-picker"
+        withTime
+        defaultHour={0}
+        defaultMinute={0}
+        clearable
+        value={detail()?.start_date ?? null}
+        onOpenChange={(open) => startPickerOpen.set(open)}
+        onPick={(ms) => {
+          const current = detail();
+          if (current) void patchTask(current.id, { start_date: ms });
+        }}
+      />
 
       <Dialog
         open={preview() != null}
@@ -1091,6 +1214,49 @@ export function DetailPanel() {
       </Dialog>
 
       <Dialog
+        open={relationPickerOpen()}
+        testID="relation-picker-dialog"
+        title="关联任务"
+        cancelText="关闭"
+        onOpenChange={(event) => relationPickerOpen.set(event.open)}
+      >
+        <TextField
+          placeholder="搜索任务…"
+          accessibilityLabel="搜索关联任务"
+          value={relationQuery()}
+          onChange={(event) => relationQuery.set(event.value)}
+        />
+        <ScrollArea class="max-h-[260px] w-full">
+          <View class="flex-col gap-[2px]">
+            <If when={relationSearchResults().length === 0}>
+              <Text class="px-[4px] py-[12px] text-[12px] text-muted-foreground">
+                没有匹配的任务
+              </Text>
+            </If>
+            <Each of={relationSearchResults()} key={(task) => task.id}>
+              {(task) => (
+                <View
+                  class="h-[32px] flex-row items-center gap-[6px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                  role="button"
+                  accessibilityLabel={`关联 ${task().title}`}
+                  onPress={() => {
+                    const current = detail();
+                    if (current) void addTaskRelation(current.id, task().id);
+                    relationPickerOpen.set(false);
+                  }}
+                >
+                  <Icon name="Link" size="xs" />
+                  <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
+                    {task().title}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
+      </Dialog>
+
+      <Dialog
         open={confirmDelete()}
         title="删除任务"
         summary="任务会进入回收站，可在回收站恢复。"
@@ -1106,6 +1272,36 @@ export function DetailPanel() {
       />
     </View>
   );
+}
+
+/** 子任务树扁平化（DFS 序 + 缩进深度；断链/环回落顶层兜底）。 */
+function flattenSubtasks(subtasks: Subtask[]): { subtask: Subtask; depth: number }[] {
+  const ids = new Set(subtasks.map((item) => item.uuid));
+  const children = new Map<string | null, Subtask[]>();
+  for (const sub of subtasks) {
+    const parent =
+      sub.parent_uuid != null && sub.parent_uuid !== sub.uuid && ids.has(sub.parent_uuid)
+        ? sub.parent_uuid
+        : null;
+    const bucket = children.get(parent) ?? [];
+    bucket.push(sub);
+    children.set(parent, bucket);
+  }
+  const out: { subtask: Subtask; depth: number }[] = [];
+  const seen = new Set<number>();
+  const visit = (parent: string | null, depth: number) => {
+    for (const sub of children.get(parent) ?? []) {
+      if (seen.has(sub.id)) continue;
+      seen.add(sub.id);
+      out.push({ subtask: sub, depth });
+      visit(sub.uuid, depth + 1);
+    }
+  };
+  visit(null, 0);
+  for (const sub of subtasks) {
+    if (!seen.has(sub.id)) out.push({ subtask: sub, depth: 0 });
+  }
+  return out;
 }
 
 function projectName(task: TaskDetail): string {

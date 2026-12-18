@@ -92,7 +92,7 @@ const TAURI_ONLY = new Map([
   ["business_api::get_todo_task_relation", "NSH 详情用 list_task_relations 一次取全量"],
   // ——— 壳层序列化 / 事件流：NSH 无 Tauri IPC 层 ———
   ["todo_api::recalc_task_percent_done", "core 子任务写路径内部已重算；NSH 无独立 UI 命令"],
-  ["todo_api::update_todo_project_sort_order", "NSH 项目排序走快照 sort_order，无拖拽"],
+  ["todo_api::update_todo_project_sort_order", "NSH 项目拖拽走 project.update 写 sort_order/parent_uuid（无独立排序命令）"],
   ["trash_api::trash_meta", "NSH 只读保留档位（get_trash_retention_days）"],
   ["db_maintenance_api::db_maintenance_routine", "NSH 维护走 db_maintenance（等价聚合入口）"],
   // ——— 同步引擎构造 / 序列化：NSH 单入口路由不做 IPC 事件层 ———
@@ -244,9 +244,9 @@ const flowChecks = [
     needle: "第 14 轮",
   },
   {
-    label: "nsh-core 依赖升级到 0.10",
+    label: "nsh-core 依赖与 nightly 2026-12-18 同线（=0.10.0）",
     file: "apps/desktop-nsh/ext/orbit-native/Cargo.toml",
-    needle: 'nsh-core = "0.10.1"',
+    needle: 'nsh-core = "=0.10.0"',
   },
   {
     label: "nsh.json 启用 Windows 11 系统背景（Mica）",
@@ -275,6 +275,41 @@ const flowChecks = [
     label: "计划文档登记第 16 轮",
     file: "docs/21_nsh-desktop-plan.md",
     needle: "第 16 轮",
+  },
+  {
+    label: "计划文档登记第 17 轮",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "第 17 轮",
+  },
+  {
+    label: "原生拖拽纯函数（位置中值/改期/看板/项目树落点）存在",
+    file: "apps/desktop-nsh/app/drag.ts",
+    needle: "planProjectDrop",
+  },
+  {
+    label: "列表拖拽落点与 TodayStrip 今日上下文条存在",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "TodayStrip",
+  },
+  {
+    label: "看板拖拽落点接线存在",
+    file: "apps/desktop-nsh/app/more_views.tsx",
+    needle: "dropTaskOnBoard",
+  },
+  {
+    label: "日历拖拽改期接线存在",
+    file: "apps/desktop-nsh/app/calendar.tsx",
+    needle: "dropTaskOnCalendar",
+  },
+  {
+    label: "可复用日期时间选择器存在",
+    file: "apps/desktop-nsh/app/date_picker.tsx",
+    needle: "DatePickerDialog",
+  },
+  {
+    label: "轻量 Markdown 渲染存在",
+    file: "apps/desktop-nsh/app/markdown.tsx",
+    needle: "MarkdownView",
   },
 ];
 

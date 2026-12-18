@@ -1,5 +1,5 @@
 // 壳层与列表：标题栏、侧栏、视图头、任务行/分组、空态、轻提示宿主。
-import { appInfo, computed, List, signal, Text, token, View, windowSize } from "nsh";
+import { appInfo, computed, effect, List, signal, Text, token, untracked, View, windowSize } from "nsh";
 import { TitleBar } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import {
@@ -34,14 +34,18 @@ import {
   batchSetFavorite,
   batchSetMyDay,
   batchSetPriority,
+  capacityBudget,
   clearSelection,
   commandPaletteOpen,
   counts,
   createTaskFromQuickInput,
+  descPreviewEnabled,
   dismissToast,
   archiveProject,
   deleteProject,
   deleteTask,
+  dropProject,
+  dropTaskOnList,
   duplicateTask,
   globalSearchOpen,
   reviewCenterOpen,
@@ -60,6 +64,7 @@ import {
   newProjectOpen,
   newTaskOpen,
   openSettings,
+  patchTask,
   projectCount,
   projects,
   projectTree,
@@ -71,6 +76,11 @@ import {
   selectedTaskId,
   selectTask,
   setSidebarCollapsed,
+  setCapacityBudget,
+  setLayoutMode,
+  setShowDone,
+  setSortDir,
+  setSortKey,
   showDone,
   sidebarCollapsed,
   searchQuery,
@@ -93,7 +103,27 @@ import type { Task } from "./types";
 import { DAY, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
 import { planDayOpen } from "./dialogs";
+import { MarkdownView } from "./markdown";
+import {
+  parseProjectDrag,
+  parseTaskDrag,
+  placementForY,
+  type DropPlacement,
+  type ProjectDropMode,
+} from "./drag";
+import {
+  capacityHint,
+  capacityStatus,
+  doneTodayCount,
+  parseCapacityBudget,
+  todayLoadMinutes,
+} from "./capacity";
 import type { Signal } from "nsh";
+
+/** 列表行拖拽落点提示（虚拟化行共享的瞬态信号；拖拽结束/离开即清）。 */
+const taskDropHint = signal<{ taskId: number; placement: DropPlacement } | null>(null);
+/** 项目树拖拽落点提示：before/after 行内指示线、nest 高亮目标行、root 高亮分区头。 */
+const projectDropHint = signal<{ id: number; mode: ProjectDropMode } | null>(null);
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
@@ -237,16 +267,101 @@ function DataRow(props: {
   selected: boolean;
   count?: number;
   indent?: number;
+  projectId?: number;
+  testID?: string;
   onPress: () => void;
 }) {
+  const hintMode = () => {
+    const hint = projectDropHint();
+    return props.projectId != null && hint != null && hint.id === props.projectId
+      ? hint.mode
+      : null;
+  };
+  const rowStyle = () => {
+    const base: Record<string, unknown> = { paddingLeft: 8 + (props.indent ?? 0) * 12 };
+    const mode = hintMode();
+    if (mode === "before") {
+      return { ...base, boxShadow: `inset 0 2px 0 0 ${token("primary")}` };
+    }
+    if (mode === "after") {
+      return { ...base, boxShadow: `inset 0 -2px 0 0 ${token("primary")}` };
+    }
+    if (mode === "nest") {
+      return { ...base, boxShadow: `inset 0 0 0 2px ${token("primary")}` };
+    }
+    return base;
+  };
+  const acceptsProject = (value: unknown) => {
+    if (props.projectId == null) return false;
+    const payload = parseProjectDrag(value);
+    return payload != null && payload.id !== props.projectId;
+  };
   return (
     <View
+      testID={props.testID}
+      dragValue={
+        props.projectId != null
+          ? { kind: "project", id: props.projectId }
+          : undefined
+      }
+      dragPreview={
+        props.projectId != null ? (
+          <View class="h-[26px] flex-row items-center gap-[6px] px-[10px] rounded-full bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.18)]">
+            <View
+              class="w-[7px] h-[7px] rounded-full"
+              style={{ backgroundColor: props.dotColor }}
+            />
+            <Text class="text-[12px] text-foreground">{props.label}</Text>
+          </View>
+        ) : undefined
+      }
+      canDrop={props.projectId != null ? acceptsProject : undefined}
+      onDragOver={
+        props.projectId == null
+          ? undefined
+          : (event) => {
+              // 行内右移（过宽度的 62%）判为嵌套子项，否则按上下半区判前置/后置重排。
+              const mode: ProjectDropMode =
+                event.width > 0 && event.x >= event.width * 0.62
+                  ? "nest"
+                  : placementForY(event.y, event.height) === "after"
+                    ? "after"
+                    : "before";
+              const previous = projectDropHint();
+              if (previous == null || previous.id !== props.projectId || previous.mode !== mode) {
+                projectDropHint.set({ id: props.projectId!, mode });
+              }
+            }
+      }
+      onDragLeave={
+        props.projectId == null
+          ? undefined
+          : () => {
+              if (projectDropHint()?.id === props.projectId) projectDropHint.set(null);
+            }
+      }
+      onDrop={
+        props.projectId == null
+          ? undefined
+          : (event) => {
+              const payload = parseProjectDrag(event.value);
+              const mode: ProjectDropMode =
+                event.width > 0 && event.x >= event.width * 0.62
+                  ? "nest"
+                  : placementForY(event.y, event.height) === "after"
+                    ? "after"
+                    : "before";
+              projectDropHint.set(null);
+              if (payload == null || payload.id === props.projectId) return;
+              void dropProject(payload.id, props.projectId!, mode);
+            }
+      }
       class={
         props.selected
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] bg-accent"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-muted"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] bg-accent data-dragging:opacity-45"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-muted data-dragging:opacity-45"
       }
-      style={{ paddingLeft: 8 + (props.indent ?? 0) * 12 }}
+      style={rowStyle()}
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
@@ -274,9 +389,56 @@ function DataRow(props: {
   );
 }
 
-function SidebarSection(props: { title: string; action?: () => void; actionLabel?: string }) {
+function SidebarSection(props: {
+  title: string;
+  action?: () => void;
+  actionLabel?: string;
+  dropRoot?: boolean;
+}) {
+  const rootOver = () => {
+    const hint = projectDropHint();
+    return props.dropRoot === true && hint?.id === 0 && hint.mode === "root";
+  };
   return (
-    <View class="h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]" testID={`sidebar-section-${props.title}`}>
+    <View
+      class={
+        rootOver()
+          ? "h-[28px] flex-row items-center justify-between px-[8px] pt-[6px] rounded-[10px] bg-accent"
+          : "h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]"
+      }
+      testID={`sidebar-section-${props.title}`}
+      canDrop={
+        props.dropRoot === true
+          ? (value: unknown) => parseProjectDrag(value) != null
+          : undefined
+      }
+      onDragOver={
+        props.dropRoot === true
+          ? () => {
+              const previous = projectDropHint();
+              if (previous?.id !== 0 || previous.mode !== "root") {
+                projectDropHint.set({ id: 0, mode: "root" });
+              }
+            }
+          : undefined
+      }
+      onDragLeave={
+        props.dropRoot === true
+          ? () => {
+              if (projectDropHint()?.id === 0) projectDropHint.set(null);
+            }
+          : undefined
+      }
+      onDrop={
+        props.dropRoot === true
+          ? (event) => {
+              const payload = parseProjectDrag(event.value);
+              projectDropHint.set(null);
+              if (payload != null) void dropProject(payload.id, 0, "root");
+            }
+          : undefined
+      }
+    >
       <Text class="text-[12px] font-semibold text-muted-foreground">{props.title}</Text>
       <If when={props.action != null}>
         <IconButton
@@ -407,10 +569,13 @@ export function Sidebar() {
                 title="项目"
                 actionLabel="新建项目"
                 action={() => newProjectOpen.set(true)}
+                dropRoot
               />
               <Each of={projectTree()} key={(node) => node.project.id}>
                 {(node) => (
                   <DataRow
+                    testID={`project-row-${node().project.id}`}
+                    projectId={node().project.id}
                     label={node().project.title}
                     dotColor={node().project.hex_color}
                     selected={view() === "project" && activeProjectId() === node().project.id}
@@ -642,7 +807,7 @@ export function ViewHeader() {
           >
               <DropdownMenuItem
                 checked={showDone()}
-                onSelect={() => showDone.update((v) => !v)}
+                onSelect={() => setShowDone(!showDone())}
               >
                 显示已完成
               </DropdownMenuItem>
@@ -655,24 +820,24 @@ export function ViewHeader() {
                 </DropdownMenuItem>
               </If>
               <DropdownMenuSeparator />
-              <DropdownMenuItem checked={layout() === "list"} onSelect={() => layout.set("list")}>
+              <DropdownMenuItem checked={layout() === "list"} onSelect={() => setLayoutMode("list")}>
                 列表
               </DropdownMenuItem>
-              <DropdownMenuItem checked={layout() === "table"} onSelect={() => layout.set("table")}>
+              <DropdownMenuItem checked={layout() === "table"} onSelect={() => setLayoutMode("table")}>
                 表格
               </DropdownMenuItem>
-              <DropdownMenuItem checked={layout() === "board"} onSelect={() => layout.set("board")}>
+              <DropdownMenuItem checked={layout() === "board"} onSelect={() => setLayoutMode("board")}>
                 看板
               </DropdownMenuItem>
               <DropdownMenuItem
                 checked={layout() === "calendar"}
-                onSelect={() => layout.set("calendar")}
+                onSelect={() => setLayoutMode("calendar")}
               >
                 日历
               </DropdownMenuItem>
               <DropdownMenuItem
                 checked={layout() === "matrix"}
-                onSelect={() => layout.set("matrix")}
+                onSelect={() => setLayoutMode("matrix")}
               >
                 四象限
               </DropdownMenuItem>
@@ -738,6 +903,17 @@ export function ViewHeader() {
             </DropdownMenu>
         </View>
       </View>
+      {/* 窄窗（<840）标题栏搜索隐藏：主区页头补一条搜索框，保持可搜索。 */}
+      <If when={windowSize().width < 840}>
+        <View class="px-[12px] pb-[6px]">
+          <SearchBar
+            value={searchQuery()}
+            placeholder="搜索任务…"
+            accessibilityLabel="搜索任务"
+            onInput={(value) => searchQuery.set(value)}
+          />
+        </View>
+      </If>
       <Dialog
         open={confirmProjectDelete()}
         title="删除项目"
@@ -774,17 +950,62 @@ function TaskRow(props: { task: Task }) {
       ? "收件箱"
       : (projects().find((row) => row.id === props.task.project_id)?.title ?? "收件箱");
   const selected = () => selectedIds().has(props.task.id);
+  const dropPlacement = () => {
+    const hint = taskDropHint();
+    return hint != null && hint.taskId === props.task.id ? hint.placement : null;
+  };
+  const rowStyle = () => {
+    const placement = dropPlacement();
+    if (placement == null) return undefined;
+    return {
+      boxShadow:
+        placement === "before"
+          ? `inset 0 2px 0 0 ${token("primary")}`
+          : `inset 0 -2px 0 0 ${token("primary")}`,
+    };
+  };
+  const acceptsTask = (value: unknown) => {
+    const payload = parseTaskDrag(value);
+    return !batchMode() && payload?.from === "list" && payload.id !== props.task.id;
+  };
   return (
     <View
+      testID={`task-row-${props.task.id}`}
+      dragValue={batchMode() ? undefined : { kind: "task", id: props.task.id, from: "list" }}
+      dragPreview={
+        <View class="h-[28px] flex-row items-center gap-[6px] px-[10px] rounded-full bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.18)]">
+          <Text class="text-[13px] text-foreground">{props.task.title}</Text>
+        </View>
+      }
+      canDrop={acceptsTask}
+      onDragOver={(event) => {
+        const placement = placementForY(event.y, event.height);
+        const previous = taskDropHint();
+        if (previous?.taskId !== props.task.id || previous.placement !== placement) {
+          taskDropHint.set({ taskId: props.task.id, placement });
+        }
+      }}
+      onDragLeave={() => {
+        if (taskDropHint()?.taskId === props.task.id) taskDropHint.set(null);
+      }}
+      onDrop={(event) => {
+        const payload = parseTaskDrag(event.value);
+        taskDropHint.set(null);
+        if (payload?.from !== "list" || payload.id === props.task.id) return;
+        void dropTaskOnList(payload.id, props.task.id, placementForY(event.y, event.height));
+      }}
+      role="button"
+      accessibilityLabel={props.task.title}
       class={
         selectedTaskId() === props.task.id
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent"
           : selected()
-            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent"
-            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted"
+            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent"
+            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent"
       }
-      onPress={() => {
-        if (batchMode()) toggleSelectTask(props.task.id);
+      style={rowStyle()}
+      onPress={(event) => {
+        if (batchMode()) toggleSelectTask(props.task.id, event.modifiers.shift);
         else void selectTask(props.task.id);
       }}
       onContextMenu={(event) => {
@@ -822,7 +1043,19 @@ function TaskRow(props: { task: Task }) {
           <Icon name="Refresh" size="xs" />
         </If>
         <If when={taskHasFlag("described", props.task.id)}>
-          <Icon name="Notes" size="xs" />
+          <View
+            tooltip={
+              descPreviewEnabled() && (props.task.description ?? "").trim() !== ""
+                ? (
+                    <View class="max-w-[300px] flex-col p-[10px] rounded-[14px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.12)]">
+                      <MarkdownView text={props.task.description ?? ""} tone="muted" />
+                    </View>
+                  )
+                : undefined
+            }
+          >
+            <Icon name="Notes" size="xs" />
+          </View>
         </If>
         <If when={taskHasFlag("attachments", props.task.id)}>
           <Icon name="File" size="xs" />
@@ -968,7 +1201,7 @@ export function TaskList() {
               {(item) => (
                 <DropdownMenuItem
                   checked={sortKey() === item().key}
-                  onSelect={() => sortKey.set(item().key as never)}
+                  onSelect={() => setSortKey(item().key as never)}
                 >
                   {item().label}
                 </DropdownMenuItem>
@@ -977,13 +1210,13 @@ export function TaskList() {
             <DropdownMenuSeparator />
             <DropdownMenuItem
               checked={sortDir() === "asc"}
-              onSelect={() => sortDir.set("asc")}
+              onSelect={() => setSortDir("asc")}
             >
               升序
             </DropdownMenuItem>
             <DropdownMenuItem
               checked={sortDir() === "desc"}
-              onSelect={() => sortDir.set("desc")}
+              onSelect={() => setSortDir("desc")}
             >
               降序
             </DropdownMenuItem>
@@ -1191,6 +1424,75 @@ export function TaskList() {
   );
 }
 
+/** 今日上下文条（对齐 Tauri TodayStrip）：今日已达成 + 今日已排/预算；空值自隐藏。 */
+export function TodayStrip() {
+  const budgetText = signal(capacityBudget() == null ? "" : String(capacityBudget()));
+  effect(() => {
+    const value = capacityBudget();
+    const next = value == null ? "" : String(value);
+    untracked(() => {
+      if (budgetText() !== next) budgetText.set(next);
+    });
+  });
+  const doneCount = () => doneTodayCount(tasks(), Date.now());
+  const loadMinutes = () => todayLoadMinutes(tasks(), Date.now());
+  const hasContent = () => doneCount() > 0 || loadMinutes() > 0 || capacityBudget() != null;
+  const capacityColor = () => {
+    const level = capacityStatus(loadMinutes(), capacityBudget()).level;
+    if (level === "over") return token("destructive");
+    if (level === "tight") return token("ember");
+    return token("muted-foreground");
+  };
+  return (
+    <View
+      testID="today-strip"
+      class="shrink-0 mx-[16px] mt-[8px] h-[34px] flex-row items-center gap-[14px] px-[12px] rounded-[14px] bg-muted/50 border border-border"
+      style={{ display: hasContent() ? "flex" : "none" }}
+    >
+      <View class="flex-row items-center gap-[5px]">
+        <Icon
+          name="Check"
+          size="xs"
+          color={doneCount() > 0 ? token("success") : token("muted-foreground")}
+        />
+        <Text class="text-[12px] text-muted-foreground">今日已达成</Text>
+        <Text
+          class="text-[12px] font-semibold"
+          style={{ color: doneCount() > 0 ? token("success") : token("muted-foreground") }}
+        >
+          {String(doneCount())}
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">项</Text>
+      </View>
+      <View class="w-[1px] h-[12px] bg-border" />
+      <View class="flex-row items-center gap-[5px]">
+        <Icon name="Schedule" size="xs" color={capacityColor()} />
+        <Text class="text-[12px]" style={{ color: capacityColor() }}>
+          {capacityHint(loadMinutes(), capacityBudget())}
+        </Text>
+      </View>
+      <View class="flex-1" />
+      <View class="flex-row items-center gap-[6px]">
+        <Text class="text-[12px] text-muted-foreground">每日容量</Text>
+        <View class="w-[68px]">
+          <TextField
+            size="sm"
+            placeholder="480"
+            accessibilityLabel="每日容量预算（分钟）"
+            value={budgetText()}
+            onChange={(e) => {
+              const raw = e.value.replace(/[^0-9]/g, "");
+              budgetText.set(raw);
+              setCapacityBudget(parseCapacityBudget(raw));
+            }}
+          />
+        </View>
+        <Text class="text-[12px] text-muted-foreground">min</Text>
+      </View>
+    </View>
+  );
+}
+
 /** 状态栏计数：Argus 标签 faint + 数值 muted，10px 单行。 */
 function StatusFigure(props: { label: string; value: string | number }) {
   return (
@@ -1285,56 +1587,163 @@ function ContextRow(props: {
   );
 }
 
-/** 任务右键菜单：列表/表格/日历/看板共用的快捷动作浮层（点外关闭）。 */
+/** 任务右键菜单：列表/表格/日历/看板共用的快捷动作浮层（点外关闭；支持优先级/项目二级面板）。 */
 export function TaskContextMenuOverlay() {
-  const menu = taskContextMenu();
-  if (menu == null) return null;
-  const task = tasks().find((row) => row.id === menu.taskId);
-  if (!task) return null;
-  const close = () => taskContextMenu.set(null);
-  const run = (fn: () => void | Promise<void>) => {
-    close();
-    void fn();
-  };
-  const left = Math.max(8, Math.min(menu.x, windowSize().width - 236));
-  const top = Math.max(8, Math.min(menu.y, windowSize().height - 400));
+  const panel = signal<"main" | "project">("main");
+  effect(() => {
+    if (taskContextMenu() == null) untracked(() => panel.set("main"));
+  });
   return (
-    <View class="absolute inset-0" style={{ zIndex: 80 }}>
-      <View class="absolute inset-0" onPress={close} />
-      <View
-        class="absolute w-[228px] flex-col rounded-[18px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.18)]"
-        style={{ left, top }}
-      >
-        <ContextRow icon="Tasks" label="打开详情" onPress={() => run(() => selectTask(task.id))} />
-        <ContextRow
-          icon="Check"
-          label={task.done !== 0 ? "取消完成" : "标记完成"}
-          onPress={() => run(() => toggleTask(task))}
-        />
-        <ContextRow
-          icon="Star"
-          label={task.is_favorite !== 0 ? "取消收藏" : "收藏"}
-          onPress={() => run(() => toggleFavorite(task))}
-        />
-        <ContextRow
-          icon="HomeScreen"
-          label={task.my_day_date != null ? "移出我的一天" : "加入我的一天"}
-          onPress={() => run(() => setMyDay(task))}
-        />
-        <View class="my-[4px] h-[1px] w-full bg-border" />
-        <ContextRow icon="Schedule" label="今天 18:00" onPress={() => run(() => quickDue(task, 0))} />
-        <ContextRow icon="Date" label="明天 18:00" onPress={() => run(() => quickDue(task, 1))} />
-        <ContextRow icon="Calendar" label="下周 18:00" onPress={() => run(() => quickDue(task, 7))} />
-        <ContextRow icon="Close" label="清除截止" onPress={() => run(() => quickDue(task, null))} />
-        <View class="my-[4px] h-[1px] w-full bg-border" />
-        <ContextRow icon="Copy" label="复制任务" onPress={() => run(() => duplicateTask(task))} />
-        <ContextRow
-          icon="Delete"
-          label="删除任务"
-          destructive
-          onPress={() => run(() => deleteTask(task))}
-        />
-      </View>
-    </View>
+    <If when={taskContextMenu()}>
+      {(menu) => (
+        <If when={tasks().find((row) => row.id === menu().taskId)}>
+          {(task) => {
+            const close = () => {
+              panel.set("main");
+              taskContextMenu.set(null);
+            };
+            const run = (fn: () => void | Promise<void>) => {
+              close();
+              void fn();
+            };
+            return (
+              <View class="absolute inset-0" style={{ zIndex: 80 }}>
+                <View class="absolute inset-0" onPress={close} />
+                <View
+                  class="absolute w-[228px] flex-col rounded-[18px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.18)]"
+                  style={{
+                    left: Math.max(8, Math.min(menu().x, windowSize().width - 236)),
+                    top: Math.max(8, Math.min(menu().y, windowSize().height - 400)),
+                  }}
+                >
+                  <If when={panel() === "main"}>
+                    <ContextRow
+                      icon="Tasks"
+                      label="打开详情"
+                      onPress={() => run(() => selectTask(task().id))}
+                    />
+                    <ContextRow
+                      icon="Check"
+                      label={task().done !== 0 ? "取消完成" : "标记完成"}
+                      onPress={() => run(() => toggleTask(task()))}
+                    />
+                    <ContextRow
+                      icon="Star"
+                      label={task().is_favorite !== 0 ? "取消收藏" : "收藏"}
+                      onPress={() => run(() => toggleFavorite(task()))}
+                    />
+                    <ContextRow
+                      icon="HomeScreen"
+                      label={task().my_day_date != null ? "移出我的一天" : "加入我的一天"}
+                      onPress={() => run(() => setMyDay(task()))}
+                    />
+                    <View class="my-[4px] h-[1px] w-full bg-border" />
+                    <View class="flex-row items-center gap-[3px] px-[8px] py-[4px]">
+                      <Text class="w-[40px] text-[12px] text-muted-foreground">优先级</Text>
+                      <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
+                        {(level) => (
+                          <View
+                            class={
+                              task().priority === level()
+                                ? "h-[22px] px-[5px] items-center justify-center rounded-full bg-primary"
+                                : "h-[22px] px-[5px] items-center justify-center rounded-full hover:bg-muted active:bg-muted"
+                            }
+                            role="button"
+                            accessibilityLabel={`优先级 ${PRIORITY_LABEL[level()]}`}
+                            accessibilityState={{ selected: task().priority === level() }}
+                            onPress={() => run(() => patchTask(task().id, { priority: level() }))}
+                          >
+                            <Text
+                              class={
+                                task().priority === level()
+                                  ? "text-[12px] font-medium text-primary-foreground"
+                                  : "text-[12px] text-foreground"
+                              }
+                            >
+                              {PRIORITY_LABEL[level()]}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                    <ContextRow icon="Folder" label="移动到项目…" onPress={() => panel.set("project")} />
+                    <ContextRow
+                      icon="All"
+                      label="多选任务"
+                      onPress={() =>
+                        run(() => {
+                          batchMode.set(true);
+                          toggleSelectTask(task().id);
+                        })
+                      }
+                    />
+                    <View class="my-[4px] h-[1px] w-full bg-border" />
+                    <ContextRow
+                      icon="Schedule"
+                      label="今天 18:00"
+                      onPress={() => run(() => quickDue(task(), 0))}
+                    />
+                    <ContextRow
+                      icon="Date"
+                      label="明天 18:00"
+                      onPress={() => run(() => quickDue(task(), 1))}
+                    />
+                    <ContextRow
+                      icon="Calendar"
+                      label="下周 18:00"
+                      onPress={() => run(() => quickDue(task(), 7))}
+                    />
+                    <ContextRow
+                      icon="Close"
+                      label="清除截止"
+                      onPress={() => run(() => quickDue(task(), null))}
+                    />
+                    <View class="my-[4px] h-[1px] w-full bg-border" />
+                    <ContextRow
+                      icon="Copy"
+                      label="复制任务"
+                      onPress={() => run(() => duplicateTask(task()))}
+                    />
+                    <ContextRow
+                      icon="Delete"
+                      label="删除任务"
+                      destructive
+                      onPress={() => run(() => deleteTask(task()))}
+                    />
+                  </If>
+                  <If when={panel() === "project"}>
+                    <View
+                      class="h-[30px] flex-row items-center gap-[6px] px-[10px] rounded-[12px] hover:bg-muted active:bg-muted"
+                      role="button"
+                      accessibilityLabel="返回主菜单"
+                      onPress={() => panel.set("main")}
+                    >
+                      <Icon name="Back" size="xs" />
+                      <Text class="text-[12px] text-muted-foreground">移动到项目</Text>
+                    </View>
+                    <ContextRow
+                      icon="Email"
+                      label="收件箱"
+                      onPress={() => run(() => patchTask(task().id, { project_id: null }))}
+                    />
+                    <Each of={projects()} key={(project) => project.id}>
+                      {(project) => (
+                        <ContextRow
+                          icon="Folder"
+                          label={project().title}
+                          onPress={() =>
+                            run(() => patchTask(task().id, { project_id: project().id }))
+                          }
+                        />
+                      )}
+                    </Each>
+                  </If>
+                </View>
+              </View>
+            );
+          }}
+        </If>
+      )}
+    </If>
   );
 }

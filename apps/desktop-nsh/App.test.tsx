@@ -67,6 +67,7 @@ test("creates a project from the sidebar", async () => {
   expect(app.texts()).toContain("HEX: #");
   await app.type("label:项目名称", name);
   await app.press("text:创建");
+  await app.waitFor("label:项目名称", { state: "gone", timeout: 15000 });
   await app.waitFor(`text:${name}`, { timeout: 15000 });
   expect(app.texts()).toContain(name);
 
@@ -1013,6 +1014,7 @@ test("selects and completes tasks in batch mode", async () => {
   await app.waitFor("label:项目名称");
   await app.type("label:项目名称", project);
   await app.press("text:创建");
+  await app.waitFor("label:项目名称", { state: "gone", timeout: 15000 });
   await app.waitFor(`text:${project}`, { timeout: 15000 });
   await app.press(`text:${project}`);
   const title = `批任务 ${Date.now()}`;
@@ -1029,3 +1031,336 @@ test("selects and completes tasks in batch mode", async () => {
     { timeout: 15000 },
   );
 });
+
+/** 在侧栏新建项目（用于隔离当前视图的任务集合）。 */
+async function createProjectInSidebar(
+  app: Awaited<ReturnType<typeof open>>,
+  name: string,
+) {
+  await app.press("label:新建项目");
+  await app.waitFor("label:项目名称", { timeout: 15000 });
+  await app.type("label:项目名称", name);
+  await app.press("text:创建");
+  await app.waitFor("label:项目名称", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:${name}`, { timeout: 15000 });
+}
+
+test("reorders tasks by dragging rows in manual sort", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const project = `拖拽排序项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  await app.press(`label:${project}`);
+  const a = `行A ${Date.now()}`;
+  const b = `行B ${Date.now()}`;
+  await app.type("label:快速添加", a);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${a}`, { timeout: 15000 });
+  await app.type("label:快速添加", b);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${b}`, { timeout: 15000 });
+  const before = app.texts();
+  const first = before.indexOf(a) < before.indexOf(b) ? a : b;
+  const second = first === a ? b : a;
+  // 拖到目标行下半区（落点判为后置）→ 两行互换顺序。
+  const s = app.layout(`text:${first}`);
+  const d = app.layout(`text:${second}`);
+  if (s == null || d == null) throw new Error("任务行布局未找到");
+  await app.drag(`text:${first}`, {
+    x: d.x + d.width / 2 - (s.x + s.width / 2),
+    y: d.y + d.height * 0.85 - (s.y + s.height / 2),
+  });
+  await app.waitUntil(
+    () => {
+      const texts = app.texts();
+      const iFirst = texts.indexOf(first);
+      const iSecond = texts.indexOf(second);
+      return iFirst >= 0 && iSecond >= 0 && iSecond < iFirst;
+    },
+    { timeout: 15000 },
+  );
+  expect(app.texts().indexOf(second)).toBeLessThan(app.texts().indexOf(first));
+});
+
+test("drags board cards across status and priority columns", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const project = `看板拖拽项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  await app.press(`label:${project}`);
+  const title = `看板拖拽任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:看板");
+  await app.press("text:看板");
+  await app.waitFor("label:看板列 未开始", { timeout: 15000 });
+  await app.drag(`text:${title}`, "label:看板列 进行中");
+  await app.waitUntil(
+    () => app.shows(`label:看板列 进行中 >> text:${title}`),
+    { timeout: 15000 },
+  );
+  expect(app.shows(`label:看板列 未开始 >> text:${title}`)).toBe(false);
+
+  // 切到按优先级分组：0-5 六档精确分列；拖到「紧急」列即 priority=4。
+  await app.press("text:切换分组");
+  await app.waitFor("text:按优先级", { timeout: 15000 });
+  await app.press("text:按优先级");
+  await app.waitFor("label:看板列 紧急", { timeout: 15000 });
+  await app.drag(`text:${title}`, "label:看板列 紧急");
+  await app.waitUntil(
+    () => app.shows(`label:看板列 紧急 >> text:${title}`),
+    { timeout: 15000 },
+  );
+  expect(app.shows(`label:看板列 无优先级 >> text:${title}`)).toBe(false);
+});
+
+test("reschedules a task by dragging its calendar chip to another day", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const project = `日历拖拽项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  await app.press(`label:${project}`);
+  const title = `日历拖拽任务 ${Date.now()}`;
+  await app.type("label:快速添加", `${title} 今天 09:30`);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const todayDate = now.getDate();
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  const targetDate = todayDate < daysInMonth ? todayDate + 1 : todayDate - 1;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const todayKey = `${y}-${pad(m + 1)}-${pad(todayDate)}`;
+  const targetKey = `${y}-${pad(m + 1)}-${pad(targetDate)}`;
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:日历", { timeout: 15000 });
+  await app.press("text:日历");
+  await app.waitFor(`id:calendar-day-${todayKey}`, { timeout: 15000 });
+  await app.waitFor(`label:任务 ${title}`, { timeout: 15000 });
+  expect(app.shows(`id:calendar-day-${todayKey} >> label:任务 ${title}`)).toBe(true);
+
+  await app.drag(`label:任务 ${title}`, `id:calendar-day-${targetKey}`);
+  await app.waitUntil(
+    () => app.shows(`id:calendar-day-${targetKey} >> label:任务 ${title}`),
+    { timeout: 15000 },
+  );
+  expect(app.shows(`id:calendar-day-${todayKey} >> label:任务 ${title}`)).toBe(false);
+
+  // 原时刻 09:30 保留：打开详情核对截止字段文案。
+  await app.press(`id:calendar-day-${targetKey} >> label:任务 ${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("09:30"))).toBe(true);
+});
+
+test("reorders, nests and lifts projects by dragging in the sidebar", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const a = `拖拽项目A ${stamp}`;
+  const b = `拖拽项目B ${stamp}`;
+  await createProjectInSidebar(app, a);
+  await createProjectInSidebar(app, b);
+
+  // 拖 A 到 B 行下半区 → 同级后置重排（B 在 A 前）。
+  const s0 = app.layout(`label:${a}`);
+  const d0 = app.layout(`label:${b}`);
+  if (s0 == null || d0 == null) throw new Error("项目行布局未找到");
+  await app.drag(`label:${a}`, {
+    x: d0.x + d0.width / 2 - (s0.x + s0.width / 2),
+    y: d0.y + d0.height * 0.85 - (s0.y + s0.height / 2),
+  });
+  await app.waitUntil(
+    () => {
+      const texts = app.texts();
+      return texts.indexOf(b) >= 0 && texts.indexOf(a) > texts.indexOf(b);
+    },
+    { timeout: 15000 },
+  );
+
+  // 拖 B 到 A 行右侧 → 嵌套为 A 的子项。
+  const source = app.layout(`label:${b}`);
+  const target = app.layout(`label:${a}`);
+  if (source == null || target == null) throw new Error("项目行布局未找到");
+  await app.drag(`label:${b}`, {
+    x: target.x + target.width - 12 - (source.x + source.width / 2),
+    y: target.y + target.height / 2 - (source.y + source.height / 2),
+  });
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes(`已移入「${a}」`)),
+    { timeout: 15000 },
+  );
+
+  // 拖到「项目」分区头 → 移回顶层。
+  await app.drag(`label:${b}`, "id:sidebar-section-项目");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已移到顶层")),
+    { timeout: 15000 },
+  );
+});
+
+test("shows today's done count and daily capacity budget in the today strip", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `容量任务 ${Date.now()}`;
+  await app.type("label:快速添加", `${title} 今天 1小时`);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  // 今日已排（含 1 小时任务）→ 条幅可见；写入每日预算 1 分钟即判超载。
+  await app.waitUntil(() => app.texts().some((text) => text.includes("今日已排")), {
+    timeout: 15000,
+  });
+  await app.type("label:每日容量预算（分钟）", "1");
+  await app.waitUntil(() => app.storage().orbit_capacity_budget_minutes === "1", {
+    timeout: 15000,
+  });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("超出")), {
+    timeout: 15000,
+  });
+  expect(app.texts().some((text) => text.startsWith("今日已排"))).toBe(true);
+
+  // 完成该任务 → 今日已达成计数出现。
+  await app.press(`label:完成 ${title}`);
+  await app.waitUntil(
+    () => app.texts().includes("今日已达成") && app.texts().includes("项"),
+    { timeout: 15000 },
+  );
+});
+
+test("applies view create defaults from the new task dialog", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `默认截止 ${Date.now()}`;
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+  await app.type("label:任务标题", title);
+  await app.press("text:创建");
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  expect(app.texts()).toContain("今天 18:00");
+});
+
+test("picks an arbitrary due date from the reusable date picker", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `日期选择器 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.press("text:截止");
+  await app.waitFor("text:自定义日期…", { timeout: 15000 });
+  await app.press("text:自定义日期…");
+  await app.waitFor("id:due-date-picker", { timeout: 15000 });
+
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const todayDate = now.getDate();
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  const forward = todayDate < daysInMonth;
+  const targetDate = forward ? todayDate + 1 : todayDate - 1;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const targetKey = `${y}-${pad(m + 1)}-${pad(targetDate)}`;
+  await app.press(`id:picker-day-${targetKey}`);
+  await app.press("text:确定");
+  const expected = forward ? "明天 18:00" : "昨天 18:00";
+  await app.waitUntil(() => app.texts().includes(expected), { timeout: 15000 });
+  expect(app.texts()).toContain(expected);
+});
+
+test("edits a multiline description and renders markdown blocks", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `描述任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.press("text:描述");
+  await app.waitFor("text:编辑描述…", { timeout: 15000 });
+  await app.press("text:编辑描述…");
+  await app.waitFor("label:详情描述", { timeout: 15000 });
+  await app.type("label:详情描述", "**加粗**\n- 列表项");
+  await app.press("text:保存");
+  await app.waitUntil(
+    () => app.texts().includes("加粗") && app.texts().includes("列表项"),
+    { timeout: 15000 },
+  );
+  expect(app.texts()).toContain("•");
+});
+
+test("nests and lifts subtasks from the detail panel", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `子任务嵌套 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.type("label:新子任务", "父项");
+  await app.submit("label:新子任务");
+  await app.waitFor("text:父项", { timeout: 15000 });
+  await app.press("label:添加子项 父项");
+  await app.waitFor("text:/将添加到/", { timeout: 15000 });
+  await app.type("label:新子任务", "子项");
+  await app.submit("label:新子任务");
+  await app.waitFor("text:子项", { timeout: 15000 });
+  expect(app.shows("label:移至顶层 子项")).toBe(true);
+  await app.press("label:移至顶层 子项");
+  await app.waitUntil(() => !app.shows("label:移至顶层 子项"), { timeout: 15000 });
+});
+
+test("searches tasks in the relation picker dialog", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const a = `关联搜索A ${stamp}`;
+  const b = `关联搜索B ${stamp}`;
+  for (const title of [a, b]) {
+    await app.type("label:快速添加", title);
+    await app.submit("label:快速添加");
+    await app.waitFor(`text:${title}`, { timeout: 15000 });
+  }
+  await app.press(`text:${a}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.press("text:添加关联任务");
+  await app.waitFor("text:搜索任务…", { timeout: 15000 });
+  await app.press("text:搜索任务…");
+  await app.waitFor("label:搜索关联任务", { timeout: 15000 });
+  await app.type("label:搜索关联任务", b);
+  await app.waitFor(`label:关联 ${b}`, { timeout: 15000 });
+  await app.press(`label:关联 ${b}`);
+  await app.waitFor("text:添加关联", { timeout: 15000 });
+  expect(app.texts()).toContain("添加关联");
+});
+
+test("toggles table sort direction and persists layout preferences", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:更多操作");
+  await app.waitFor("text:表格", { timeout: 15000 });
+  await app.press("text:表格");
+  await app.waitFor("label:按任务标题排序", { timeout: 15000 });
+  await app.waitUntil(() => app.storage().orbit_layout === "table", { timeout: 15000 });
+  await app.press("label:按任务标题排序");
+  await app.waitUntil(
+    () =>
+      app.storage().orbit_sort_key === "title" &&
+      app.storage().orbit_sort_dir === "asc",
+    { timeout: 15000 },
+  );
+  await app.press("label:按任务标题排序");
+  await app.waitUntil(() => app.storage().orbit_sort_dir === "desc", {
+    timeout: 15000,
+  });
+});
+

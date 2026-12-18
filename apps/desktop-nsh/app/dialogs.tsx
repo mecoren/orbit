@@ -39,6 +39,7 @@ import {
   templates,
   todayZero,
   view,
+  viewDefaultDueMs,
 } from "./store";
 import { DAY, formatDateTime, formatDueTime, parseLocalDateTime, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
@@ -95,7 +96,13 @@ export function NewTaskDialog() {
   const customDue = linkedSignal(() => {
     if (!newTaskOpen()) return "";
     const preset = newTaskPresetDue();
-    return preset != null ? formatDateTime(preset) : "";
+    if (preset != null) return formatDateTime(preset);
+    const viewDue = viewDefaultDueMs(view());
+    return viewDue != null ? formatDateTime(viewDue) : "";
+  });
+  const dueTouched = linkedSignal(() => {
+    newTaskOpen();
+    return false;
   });
   const priority = linkedSignal(() => {
     newTaskOpen();
@@ -160,12 +167,16 @@ export function NewTaskDialog() {
     let due: number | null = null;
     if (dueOffset() != null) {
       due = new Date(todayZero() + dueOffset()! * DAY).setHours(18, 0, 0, 0);
-    } else if (customDue().trim() !== "") {
+    } else if (dueTouched() && customDue().trim() !== "") {
       due = parseLocalDateTime(customDue());
     } else if (parsed.dueDate != null) {
       due = parsed.dueHasTime
         ? parsed.dueDate.getTime()
         : new Date(parsed.dueDate).setHours(18, 0, 0, 0);
+    } else if (customDue().trim() !== "") {
+      due = parseLocalDateTime(customDue());
+    } else {
+      due = viewDefaultDueMs(view());
     }
     const start =
       startOffset() == null ? null : new Date(todayZero() + startOffset()! * DAY).setHours(9, 0, 0, 0);
@@ -182,6 +193,8 @@ export function NewTaskDialog() {
       repeat_mode: chosenRepeat,
       repeat_after: parsed.repeat?.after ?? 1,
       repeat_weekdays: chosenRepeat === parsed.repeat?.mode ? (parsed.repeat?.weekdays ?? 0) : 0,
+      my_day_date: view() === "myday" ? todayZero() : null,
+      is_favorite: view() === "favorite" ? 1 : undefined,
       label_ids: mergedLabels,
     });
     if (created) {
@@ -237,6 +250,7 @@ export function NewTaskDialog() {
             label="描述"
             accessibilityLabel="任务描述"
             placeholder="补充说明（可选）"
+            multiline
             value={description()}
             onChange={(e) => description.set(e.value)}
           />
@@ -371,7 +385,10 @@ export function NewTaskDialog() {
                 placeholder="自定义 YYYY-MM-DD HH:mm"
                 accessibilityLabel="自定义截止时间"
                 value={customDue()}
-                onChange={(e) => customDue.set(e.value)}
+                onChange={(e) => {
+                  customDue.set(e.value);
+                  dueTouched.set(true);
+                }}
               />
             </View>
           </View>

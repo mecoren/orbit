@@ -98,6 +98,11 @@ import {
   setLayoutMode,
   settingsSection,
   setNotifyEnabled,
+  setDescPreviewEnabled,
+  descPreviewEnabled,
+  setConstantReminderDefaultMinutes,
+  constantReminderDefaultMinutes,
+  setShowDone,
   showDone,
   showToast,
   sidebarCollapsed,
@@ -306,8 +311,35 @@ export function TodoSection() {
           title="显示已完成任务"
           summary="列表底部显示已完成行"
           checked={showDone()}
-          onChange={(e) => showDone.set(e.checked)}
+          onChange={(e) => setShowDone(e.checked)}
         />
+        <PreferenceSwitch
+          title="描述悬停预览"
+          summary="悬停任务行描述图标时预览 Markdown 描述"
+          checked={descPreviewEnabled()}
+          onChange={(e) => setDescPreviewEnabled(e.checked)}
+        />
+        <DropdownMenu
+          trigger={
+            <Row title="持续提醒默认间隔" summary="新建持续提醒时使用的默认间隔">
+              <Text class="text-[12px] text-muted-foreground">
+                {constantReminderDefaultMinutes()} 分钟
+              </Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={[1, 5, 10, 15, 30, 60]} key={(minutes) => minutes}>
+            {(minutes) => (
+              <DropdownMenuItem
+                checked={constantReminderDefaultMinutes() === minutes()}
+                onSelect={() => setConstantReminderDefaultMinutes(minutes())}
+              >
+                {`${minutes()} 分钟`}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
       </Card>
       <LabelSection />
       <ProjectSection />

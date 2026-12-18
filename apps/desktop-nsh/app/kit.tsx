@@ -264,8 +264,10 @@ export function TextField(props: {
           onChange={(e) => props.onChange?.({ value: e.value })}
           onSubmit={(e) => props.onSubmit?.({ value: e.text })}
           class={cn(
-            "w-full rounded-full border bg-input px-[14px] text-[15px] text-foreground",
-            props.size === "sm" ? "h-[28px]" : "h-[32px]",
+            "w-full border bg-input px-[14px] text-[15px] text-foreground",
+            props.multiline
+              ? "rounded-[14px] min-h-[92px] py-[8px]"
+              : cn("rounded-full", props.size === "sm" ? "h-[28px]" : "h-[32px]"),
             props.error ? "border-destructive focus:border-destructive" : "border-border focus:border-primary",
             props.disabled && "opacity-50",
           )}

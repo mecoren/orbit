@@ -28,6 +28,8 @@ import {
   digestPreview,
   dismissConflict,
   exportSyncBundle,
+  fetchHolidayRange,
+  fetchHolidayYear,
   formatBytes,
   gcCloudOrphanChunks,
   holidayMeta,
@@ -83,10 +85,16 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
 
 // ══════════════ 主密码（数据库加密）══════════════
 
-export function SecuritySection() {  const hasPassword = signal(false);
+export function SecuritySection() {
+  const hasPassword = signal(false);
   const password = signal("");
+  const passwordConfirm = signal("");
   const oldPassword = signal("");
   const newPassword = signal("");
+  const newPasswordConfirm = signal("");
+  const clearPassword = signal("");
+  const clearError = signal("");
+  const statusError = signal("");
   const confirmClear = signal(false);
   const busy = signal(false);
 
@@ -94,96 +102,146 @@ export function SecuritySection() {  const hasPassword = signal(false);
     try {
       const result = await request<{ hasPassword: boolean }>("master.has");
       hasPassword.set(result.hasPassword);
-    } catch {
-      hasPassword.set(false);
+      statusError.set("");
+    } catch (error) {
+      // 读取失败不降级为「未设置」（避免误开加密迁移），保留错误态与重试。
+      statusError.set(`读取主密码状态失败：${String((error as { message?: string })?.message ?? error)}`);
     }
   };
   effect(() => {
     void refreshStatus();
   });
 
+  const mismatchEnable = () =>
+    passwordConfirm() !== "" && passwordConfirm() !== password();
+  const mismatchChange = () =>
+    newPasswordConfirm() !== "" && newPasswordConfirm() !== newPassword();
+
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="安全" />
       <Card>
-        <Row
-          title="主密码"
-          summary={
-            hasPassword() ? "数据库已加密，启动时需解锁" : "设置后数据库加密，启动需输入密码"
-          }
-        >
-          <If when={hasPassword()}>
-            <Button size="sm" variant="destructive" onPress={() => confirmClear.set(true)}>
-              清除主密码
+        <If when={statusError() !== ""}>
+          <Row title="主密码状态读取失败" summary={statusError()}>
+            <Button size="sm" onPress={() => void refreshStatus()}>
+              重试
             </Button>
-          </If>
-        </Row>
-        <If when={!hasPassword()}>
-          <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
-            <TextField
-              label="主密码"
-              masked
-              size="sm"
-              value={password()}
-              onChange={(e) => password.set(e.value)}
-            />
-            <Button
-              size="sm"
-              disabled={busy() || password().trim().length < 4}
-              onPress={async () => {
-                busy.set(true);
-                try {
-                  await initMasterPassword(password());
-                  password.set("");
-                  await refreshStatus();
-                } catch {
-                  // store 已弹 toast；这里只解除忙碌
-                } finally {
-                  busy.set(false);
-                }
-              }}
-            >
-              启用主密码
-            </Button>
-          </View>
+          </Row>
         </If>
-        <If when={hasPassword()}>
-          <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
-            <TextField
-              label="当前主密码"
-              masked
-              size="sm"
-              value={oldPassword()}
-              onChange={(e) => oldPassword.set(e.value)}
-            />
-            <TextField
-              label="新主密码"
-              masked
-              size="sm"
-              value={newPassword()}
-              onChange={(e) => newPassword.set(e.value)}
-            />
-            <View class="flex-row items-center gap-[8px]">
+        <If when={statusError() === ""}>
+          <Row
+            title="主密码"
+            summary={
+              hasPassword() ? "数据库已加密，启动时需解锁" : "设置后数据库加密，启动需输入密码"
+            }
+          >
+            <If when={hasPassword()}>
               <Button
                 size="sm"
-                disabled={busy() || newPassword().trim().length < 4}
+                variant="destructive"
+                onPress={() => {
+                  clearPassword.set("");
+                  clearError.set("");
+                  confirmClear.set(true);
+                }}
+              >
+                清除主密码
+              </Button>
+            </If>
+          </Row>
+          <If when={!hasPassword()}>
+            <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
+              <TextField
+                label="主密码"
+                masked
+                size="sm"
+                value={password()}
+                onChange={(e) => password.set(e.value)}
+              />
+              <TextField
+                label="确认主密码"
+                masked
+                size="sm"
+                value={passwordConfirm()}
+                error={mismatchEnable() ? "两次输入不一致" : undefined}
+                onChange={(e) => passwordConfirm.set(e.value)}
+              />
+              <Button
+                size="sm"
+                disabled={
+                  busy() ||
+                  password().trim().length < 4 ||
+                  passwordConfirm() !== password()
+                }
                 onPress={async () => {
                   busy.set(true);
                   try {
-                    await changeMasterPassword(oldPassword(), newPassword());
-                    oldPassword.set("");
-                    newPassword.set("");
+                    await initMasterPassword(password());
+                    password.set("");
+                    passwordConfirm.set("");
+                    await refreshStatus();
                   } catch {
-                    // toast 已在 store
+                    // store 已弹 toast；这里只解除忙碌
                   } finally {
                     busy.set(false);
                   }
                 }}
               >
-                修改主密码
+                启用主密码
               </Button>
             </View>
-          </View>
+          </If>
+          <If when={hasPassword()}>
+            <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
+              <TextField
+                label="当前主密码"
+                masked
+                size="sm"
+                value={oldPassword()}
+                onChange={(e) => oldPassword.set(e.value)}
+              />
+              <TextField
+                label="新主密码"
+                masked
+                size="sm"
+                value={newPassword()}
+                onChange={(e) => newPassword.set(e.value)}
+              />
+              <TextField
+                label="确认新主密码"
+                masked
+                size="sm"
+                value={newPasswordConfirm()}
+                error={mismatchChange() ? "两次输入不一致" : undefined}
+                onChange={(e) => newPasswordConfirm.set(e.value)}
+              />
+              <View class="flex-row items-center gap-[8px]">
+                <Button
+                  size="sm"
+                  disabled={
+                    busy() ||
+                    newPassword().trim().length < 4 ||
+                    newPasswordConfirm() !== newPassword()
+                  }
+                  onPress={async () => {
+                    busy.set(true);
+                    try {
+                      await changeMasterPassword(oldPassword(), newPassword());
+                      oldPassword.set("");
+                      newPassword.set("");
+                      newPasswordConfirm.set("");
+                    } catch {
+                      // toast 已在 store
+                    } finally {
+                      busy.set(false);
+                    }
+                  }}
+                >
+                  修改主密码
+                </Button>
+              </View>
+            </View>
+          </If>
         </If>
         <Dialog
           open={confirmClear()}
@@ -192,13 +250,53 @@ export function SecuritySection() {  const hasPassword = signal(false);
           cancelText="取消"
           confirmText="清除"
           destructive
-          onOpenChange={(e) => confirmClear.set(e.open)}
+          onOpenChange={(e) => {
+            confirmClear.set(e.open);
+            if (!e.open) {
+              clearPassword.set("");
+              clearError.set("");
+            }
+          }}
           onConfirm={async () => {
+            const pwd = clearPassword();
+            if (!pwd.trim()) {
+              clearError.set("请输入当前主密码");
+              return;
+            }
+            try {
+              const verify = await request<{ valid: boolean }>("master.verify", {
+                password: pwd,
+              });
+              if (!verify.valid) {
+                clearError.set("当前主密码不正确");
+                return;
+              }
+            } catch (error) {
+              clearError.set(
+                `验证失败：${String((error as { message?: string })?.message ?? error)}`,
+              );
+              return;
+            }
+            clearError.set("");
+            clearPassword.set("");
             confirmClear.set(false);
             await clearMasterPassword();
             await refreshStatus();
           }}
-        />
+        >
+          <TextField
+            label="当前主密码"
+            masked
+            size="sm"
+            accessibilityLabel="清除前验证主密码"
+            value={clearPassword()}
+            error={clearError() !== "" ? clearError() : undefined}
+            onChange={(e) => {
+              clearPassword.set(e.value);
+              clearError.set("");
+            }}
+          />
+        </Dialog>
       </Card>
     </View>
   );
@@ -465,6 +563,8 @@ export function CloudBackupSection() {
 // ══════════════ 日历 / 摘要 / 回顾 ══════════════
 
 export function CalendarSection() {
+  const startYear = linkedSignal(() => String(new Date().getFullYear()));
+  const endYear = linkedSignal(() => String(new Date().getFullYear() + 1));
   effect(() => {
     void loadHolidays();
   });
@@ -492,6 +592,41 @@ export function CalendarSection() {
               立即更新
             </Button>
           </If>
+        </Row>
+        <Row title="按年份拉取" summary="指定年份区间缓存（可取消）">
+          <View class="w-[64px]">
+            <TextField
+              size="sm"
+              accessibilityLabel="起始年份"
+              value={startYear()}
+              onChange={(e) => startYear.set(e.value.replace(/[^0-9]/g, ""))}
+            />
+          </View>
+          <Text class="text-[12px] text-muted-foreground">–</Text>
+          <View class="w-[64px]">
+            <TextField
+              size="sm"
+              accessibilityLabel="结束年份"
+              value={endYear()}
+              onChange={(e) => endYear.set(e.value.replace(/[^0-9]/g, ""))}
+            />
+          </View>
+          <Button
+            size="sm"
+            disabled={holidayUpdating()}
+            onPress={() => {
+              const start = Number(startYear());
+              const end = Number(endYear());
+              if (!Number.isFinite(start) || !Number.isFinite(end)) {
+                showToast("请输入有效年份");
+                return;
+              }
+              if (start === end) void fetchHolidayYear(start);
+              else void fetchHolidayRange(Math.min(start, end), Math.max(start, end));
+            }}
+          >
+            拉取区间
+          </Button>
         </Row>
         <PreferenceSwitch
           title="自动更新节假日"

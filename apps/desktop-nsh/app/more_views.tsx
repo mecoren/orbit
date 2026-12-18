@@ -10,11 +10,16 @@ import {
 } from "./kit";
 import {
   batchMode,
+  dropTaskOnBoard,
   labelsByTask,
   projects,
   selectTask,
   selectedIds,
+  setShowDone,
+  setSortDir,
+  setSortKey,
   showDone,
+  sortDir,
   sortKey,
   taskContextMenu,
   todayZero,
@@ -22,8 +27,20 @@ import {
   toggleTask,
   visibleTasks,
 } from "./store";
+import type { SortKey } from "./store";
 import type { Task } from "./types";
 import { formatDue, formatDueTime, isOverdue, localDayZero, priorityColor, PRIORITY_LABEL } from "./format";
+import { formatMinutesShort } from "./capacity";
+import {
+  boardColumnKey,
+  parseTaskDrag,
+  placementForY,
+  type BoardGroup,
+  type DropPlacement,
+} from "./drag";
+
+/** 看板卡片拖拽落点提示（虚拟化/嵌套卡共享的瞬态信号）。 */
+const boardDropHint = signal<{ taskId: number; placement: DropPlacement } | null>(null);
 
 const projectNameMap = computed(() => {
   const map = new Map<number, string>();
@@ -61,9 +78,18 @@ function DueText(props: { task: Task }) {
   );
 }
 
-/** 表格：任务 / 项目 / 状态 / 截止 / 标签 / 优先级；表头点击切换排序；虚拟化 List 行高 30。 */
+/** 表格：任务 / 项目 / 状态 / 开始 / 截止 / 标签 / 时长 / 优先级；表头点击切换排序方向；虚拟化 List 行高 30。 */
 export function TableView() {
   const wide = () => windowSize().width >= 1100;
+  const toggleSort = (key: SortKey) => {
+    if (sortKey() === key) setSortDir(sortDir() === "asc" ? "desc" : "asc");
+    else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  };
+  const arrow = (key: SortKey) =>
+    sortKey() === key ? (sortDir() === "asc" ? " ↑" : " ↓") : "";
   return (
     <View class="flex-1 min-h-0 flex-col px-[16px] py-[12px]">
       <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border overflow-hidden">
@@ -73,43 +99,49 @@ export function TableView() {
             class="flex-1 min-w-0"
             role="button"
             accessibilityLabel="按任务标题排序"
-            onPress={() => sortKey.set("title")}
+            onPress={() => toggleSort("title")}
           >
             <Text class="text-[12px] font-semibold text-muted-foreground">
-              任务{sortKey() === "title" ? " ↕" : ""}
+              任务{arrow("title")}
             </Text>
           </View>
           <If when={wide()}>
-            <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">
+            <Text class="w-[100px] shrink-0 text-[12px] font-semibold text-muted-foreground">
               项目
             </Text>
-            <Text class="w-[64px] shrink-0 text-[12px] font-semibold text-muted-foreground">
+            <Text class="w-[56px] shrink-0 text-[12px] font-semibold text-muted-foreground">
               状态
+            </Text>
+            <Text class="w-[78px] shrink-0 text-[12px] font-semibold text-muted-foreground">
+              开始
             </Text>
           </If>
           <View
             class="w-[92px] shrink-0"
             role="button"
             accessibilityLabel="按截止日期排序"
-            onPress={() => sortKey.set("due")}
+            onPress={() => toggleSort("due")}
           >
             <Text class="text-[12px] font-semibold text-muted-foreground">
-              截止{sortKey() === "due" ? " ↕" : ""}
+              截止{arrow("due")}
             </Text>
           </View>
           <If when={wide()}>
-            <Text class="w-[100px] shrink-0 text-[12px] font-semibold text-muted-foreground">
+            <Text class="w-[90px] shrink-0 text-[12px] font-semibold text-muted-foreground">
               标签
+            </Text>
+            <Text class="w-[48px] shrink-0 text-[12px] font-semibold text-muted-foreground">
+              时长
             </Text>
           </If>
           <View
             class="w-[52px] shrink-0"
             role="button"
             accessibilityLabel="按优先级排序"
-            onPress={() => sortKey.set("priority")}
+            onPress={() => toggleSort("priority")}
           >
             <Text class="text-[12px] font-semibold text-muted-foreground">
-              优先级{sortKey() === "priority" ? " ↕" : ""}
+              优先级{arrow("priority")}
             </Text>
           </View>
         </View>
@@ -128,8 +160,8 @@ export function TableView() {
                   ? "h-[30px] flex-row items-center gap-[8px] px-[10px] bg-accent border-b border-border"
                   : "h-[30px] flex-row items-center gap-[8px] px-[10px] border-b border-border hover:bg-muted/60 active:bg-muted"
               }
-              onPress={() => {
-                if (batchMode()) toggleSelectTask(task().id);
+              onPress={(event) => {
+                if (batchMode()) toggleSelectTask(task().id, event.modifiers.shift);
                 else void selectTask(task().id);
               }}
               onContextMenu={(event) =>
@@ -168,18 +200,21 @@ export function TableView() {
                 </Text>
               </View>
               <If when={wide()}>
-                <Text class="w-[110px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
+                <Text class="w-[100px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
                   {projectNameFast(task())}
                 </Text>
-                <Text class="w-[64px] shrink-0 text-[12px] text-muted-foreground">
+                <Text class="w-[56px] shrink-0 text-[12px] text-muted-foreground">
                   {statusLabel(task())}
+                </Text>
+                <Text class="w-[78px] shrink-0 text-[12px] text-muted-foreground">
+                  {task().start_date != null ? formatDue(task().start_date, todayZero()) : "—"}
                 </Text>
               </If>
               <View class="w-[92px] shrink-0">
                 <DueText task={task()} />
               </View>
               <If when={wide()}>
-                <View class="w-[100px] shrink-0 flex-row items-center gap-[4px]">
+                <View class="w-[90px] shrink-0 flex-row items-center gap-[4px]">
                   <Each of={(labelsByTask()[task().id] ?? []).slice(0, 2)} key={(label) => label.id}>
                     {(label) => (
                       <View class="flex-row items-center gap-[2px]">
@@ -194,6 +229,11 @@ export function TableView() {
                     )}
                   </Each>
                 </View>
+                <Text class="w-[48px] shrink-0 text-[12px] text-muted-foreground">
+                  {task().duration_minutes != null && task().duration_minutes! > 0
+                    ? formatMinutesShort(task().duration_minutes!)
+                    : "—"}
+                </Text>
               </If>
               <View class="w-[52px] shrink-0 flex-row items-center gap-[4px]">
                 <If when={task().priority > 0}>
@@ -220,32 +260,30 @@ export function TableView() {
   );
 }
 
-type BoardGroup = "status" | "priority" | "project";
-
 function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Task[] }[] {
   const list = visibleTasks();
   if (group === "project") {
-    const map = new Map<string, { key: string; label: string; tasks: Task[] }>();
-    for (const task of list) {
-      const key = task.project_id == null ? "none" : String(task.project_id);
-      if (!map.has(key)) {
-        map.set(key, { key, label: projectNameFast(task), tasks: [] });
-      }
-      map.get(key)!.tasks.push(task);
-    }
-    return [...map.values()];
+    const sorted = projects()
+      .slice()
+      .sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
+    const columns = sorted.map((project) => ({
+      key: String(project.id),
+      label: project.title,
+      tasks: list.filter((task) => task.project_id === project.id),
+    }));
+    columns.push({
+      key: "none",
+      label: "未分组",
+      tasks: list.filter((task) => task.project_id == null),
+    });
+    return columns;
   }
   if (group === "priority") {
-    const buckets = [
-      { key: "p0", label: "无优先级", match: (t: Task) => t.priority === 0 },
-      { key: "p12", label: "低 / 中", match: (t: Task) => t.priority === 1 || t.priority === 2 },
-      { key: "p3", label: "高", match: (t: Task) => t.priority === 3 },
-      { key: "p45", label: "紧急 / 最高", match: (t: Task) => t.priority >= 4 },
-    ];
-    return buckets.map((bucket) => ({
-      key: bucket.key,
-      label: bucket.label,
-      tasks: list.filter(bucket.match),
+    // 与 Tauri 看板同口径：0-5 六档精确分列（最高 → 无优先级）。
+    return [5, 4, 3, 2, 1, 0].map((level) => ({
+      key: `pri:${level}`,
+      label: PRIORITY_LABEL[level] ?? `P${level}`,
+      tasks: list.filter((task) => task.priority === level),
     }));
   }
   const columns = [
@@ -262,11 +300,85 @@ function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Tas
   }));
 }
 
-function BoardCard(props: { task: Task }) {
+function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
+  const dragGroup = props.boardGroup;
+  const dropPlacement = () => {
+    const hint = boardDropHint();
+    return hint != null && hint.taskId === props.task.id ? hint.placement : null;
+  };
+  const cardStyle = () => {
+    const placement = dropPlacement();
+    if (placement == null) return undefined;
+    return {
+      boxShadow:
+        placement === "before"
+          ? `inset 0 2px 0 0 ${token("primary")}`
+          : `inset 0 -2px 0 0 ${token("primary")}`,
+    };
+  };
+  const acceptsTask = (value: unknown) => {
+    const payload = parseTaskDrag(value);
+    return dragGroup != null && payload != null && payload.id !== props.task.id;
+  };
   return (
     <View
-      class="w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-card border border-border hover:bg-muted/40 active:bg-muted"
-      onPress={() => void selectTask(props.task.id)}
+      testID={`board-card-${props.task.id}`}
+      dragValue={dragGroup != null ? { kind: "task", id: props.task.id, from: "board" } : undefined}
+      dragPreview={
+        dragGroup != null ? (
+          <View class="max-w-[240px] flex-col gap-[2px] p-[10px] rounded-[18px] bg-card border border-border shadow-[0_12px_28px_rgba(17,17,20,0.18)]">
+            <Text class="text-[13px] text-foreground line-clamp-2">{props.task.title}</Text>
+            <Text class="text-[12px] text-muted-foreground">{projectNameFast(props.task)}</Text>
+          </View>
+        ) : undefined
+      }
+      canDrop={dragGroup != null ? acceptsTask : undefined}
+      onDragOver={
+        dragGroup != null
+          ? (event) => {
+              const placement = placementForY(event.y, event.height);
+              const previous = boardDropHint();
+              if (previous?.taskId !== props.task.id || previous.placement !== placement) {
+                boardDropHint.set({ taskId: props.task.id, placement });
+              }
+            }
+          : undefined
+      }
+      onDragLeave={
+        dragGroup != null
+          ? () => {
+              if (boardDropHint()?.taskId === props.task.id) boardDropHint.set(null);
+            }
+          : undefined
+      }
+      onDrop={
+        dragGroup != null
+          ? (event) => {
+              const payload = parseTaskDrag(event.value);
+              boardDropHint.set(null);
+              if (payload == null || payload.id === props.task.id) return;
+              void dropTaskOnBoard(
+                dragGroup,
+                payload.id,
+                boardColumnKey(dragGroup, props.task),
+                {
+                  taskId: props.task.id,
+                  placement: placementForY(event.y, event.height),
+                },
+              );
+            }
+          : undefined
+      }
+      class={
+        batchMode() && selectedIds().has(props.task.id)
+          ? "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-accent border border-primary hover:bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:border-primary"
+          : "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-card border border-border hover:bg-muted/40 active:bg-muted data-dragging:opacity-45 data-drag-over:border-primary"
+      }
+      style={cardStyle()}
+      onPress={(event) => {
+        if (batchMode()) toggleSelectTask(props.task.id, event.modifiers.shift);
+        else void selectTask(props.task.id);
+      }}
       onContextMenu={(event) =>
         taskContextMenu.set({
           x: event.pagePosition.x,
@@ -300,10 +412,11 @@ function BoardCard(props: { task: Task }) {
   );
 }
 
-/** 看板：支持按状态 / 优先级 / 项目分组。 */
+/** 看板：支持按状态 / 优先级 / 项目分组；卡片可跨列拖拽改归属与列内重排。 */
 export function BoardView() {
   const group = signal<BoardGroup>("status");
-  const columns = () => boardTasks(group());
+  const columns = computed(() => boardTasks(group()));
+  const acceptsTask = (value: unknown) => parseTaskDrag(value) != null;
   return (
     <View class="flex-1 min-h-0 flex-col">
       <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[16px]">
@@ -324,7 +437,7 @@ export function BoardView() {
         <Button
           size="xs"
           variant={showDone() ? "primary" : "default"}
-          onPress={() => showDone.update((value) => !value)}
+          onPress={() => setShowDone(!showDone())}
         >
           显示已完成
         </Button>
@@ -335,7 +448,18 @@ export function BoardView() {
         <View class="flex-row items-start gap-[10px] px-[16px] pb-[12px]">
           <Each of={columns()} key={(column) => column.key}>
             {(column) => (
-              <View class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted">
+              <View
+                testID={`board-col-${column().key}`}
+                accessibilityLabel={`看板列 ${column().label}`}
+                canDrop={acceptsTask}
+                onDrop={(event) => {
+                  const payload = parseTaskDrag(event.value);
+                  if (payload == null) return;
+                  boardDropHint.set(null);
+                  void dropTaskOnBoard(group(), payload.id, column().key, null);
+                }}
+                class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted border border-transparent data-drag-over:border-primary data-drag-over:bg-accent/60 transition-colors duration-150"
+              >
                 <View class="flex-row items-center justify-between px-[4px]">
                   <Text class="text-[13px] font-semibold text-foreground">{column().label}</Text>
                   <Text class="text-[12px] text-muted-foreground">{column().tasks.length}</Text>
@@ -344,7 +468,7 @@ export function BoardView() {
                   <Text class="px-[4px] py-[12px] text-[12px] text-muted-foreground">暂无任务</Text>
                 </If>
                 <Each of={column().tasks} key={(task) => task.id}>
-                  {(task) => <BoardCard task={task()} />}
+                  {(task) => <BoardCard task={task()} boardGroup={group()} />}
                 </Each>
               </View>
             )}
