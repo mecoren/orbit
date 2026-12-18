@@ -65,6 +65,8 @@ actual object ReminderPlatform {
 
     actual fun consumeFiredLogs(): List<FiredReminderLog> = emptyList()
 
+    actual fun consumePendingActions(): List<PendingReminderAction> = emptyList()
+
     actual fun cancelAll() {
         center().getPendingNotificationRequestsWithCompletionHandler { requests ->
             val existing = requests.orEmpty().mapNotNull { (it as? UNNotificationRequest)?.identifier }

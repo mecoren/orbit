@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.core.platform
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -22,6 +23,27 @@ data class FiredReminderLog(
 )
 
 /**
+ * 通知动作后台队列项：通知按钮（完成/推迟）走广播入队，应用解锁/回到前台后落库。
+ * 与 Flutter `SnoozeSpool` 同思路，并同时覆盖「完成」动作（锁屏/杀进程不再丢）。
+ */
+@Serializable
+data class PendingReminderAction(
+    val taskId: Long,
+    val reminderId: Long,
+    val action: String,
+    val atMillis: Long,
+)
+
+/** 通知动作队列回前台信号（Android Activity.onResume 触发根装配消费）。 */
+object ReminderActionEvents {
+    val resumptions = MutableStateFlow(0)
+
+    fun notifyResume() {
+        resumptions.value += 1
+    }
+}
+
+/**
  * 系统提醒调度端口。
  *
  * Android：AlarmManager 闹钟 + NotificationReceiver（应用被杀仍触发；
@@ -36,6 +58,9 @@ expect object ReminderPlatform {
 
     /** 取走后台已触发轨迹（取出即清空）；无系统通知的端恒为空。 */
     fun consumeFiredLogs(): List<FiredReminderLog>
+
+    /** 取走后台通知动作队列（完成/推迟；取出即清空）；桌面/iOS 恒为空。 */
+    fun consumePendingActions(): List<PendingReminderAction>
 
     /** 关闭提醒总开关时撤销全部闹钟并清空本地闹钟表。 */
     fun cancelAll()

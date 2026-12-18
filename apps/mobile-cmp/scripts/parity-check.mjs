@@ -411,6 +411,28 @@ check('应用内更新：解析 apk/sha256 并在下载流中校验哈希',
     r27Update.includes('fun parseManifest(') && r27Update.includes('sha256') && r27Update.includes('apkName') &&
     read('composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/platform/UpdateInstallPlatform.android.kt').includes('更新包 SHA-256 校验失败'));
 
+// 第二十八轮：批量双向派生/折叠与议程/项目编辑/分享直建与通知动作队列
+const r28Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r28Batch = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/BatchActions.kt');
+const r28TaskList = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+const r28Calendar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt');
+const r28Manifest = read('androidApp/src/main/AndroidManifest.xml');
+check('批量操作双向派生与快捷改期四档',
+    r28Repo.includes('fun batchSetDone(') && r28Repo.includes('fun batchReschedule(') &&
+    r28Batch.includes('fun toggleDoneTarget(') && r28Batch.includes('fun rescheduleDay(') &&
+    r28Batch.includes('BatchReschedule.CLEAR') && r28TaskList.includes('SelectionActionBar(') && r28TaskList.includes('BatchReschedule.entries'));
+check('计划内折叠持久化 + 行动画 + 议程自动定位今天',
+    r28TaskList.includes('PlannedGroups.parse(') && r28TaskList.includes('plannedCollapsed = nextRaw') &&
+    r28TaskList.includes('animateItem()') && r28TaskList.includes('DoneCardExpandedBody(') &&
+    r28Calendar.includes('agendaScrollToken') && r28Calendar.includes('agendaListState.animateScrollToItem('));
+const r28App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
+const r28Share = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReminderActionProcessor.kt');
+check('分享文本直接 NLP 建任务 + 通知动作后台队列',
+    r28Share.includes('object ShareIntake') && r28Share.includes('object ReminderActionProcessor') &&
+    r28App.includes('ShareIntake.createTaskFromText(') && r28App.includes('ReminderActionProcessor.applyAll(') &&
+    r28Manifest.includes('ReminderActionReceiver') &&
+    read('composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/platform/ReminderPlatform.android.kt').includes('PendingIntent.getBroadcast('));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

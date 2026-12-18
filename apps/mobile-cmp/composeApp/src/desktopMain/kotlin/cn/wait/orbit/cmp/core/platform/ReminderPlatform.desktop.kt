@@ -6,5 +6,6 @@ actual object ReminderPlatform {
     actual fun cancel(reminderId: Long) = Unit
     actual fun rescheduleAll(items: List<ReminderSchedule>) = Unit
     actual fun consumeFiredLogs(): List<FiredReminderLog> = emptyList()
+    actual fun consumePendingActions(): List<PendingReminderAction> = emptyList()
     actual fun cancelAll() = Unit
 }

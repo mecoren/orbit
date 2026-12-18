@@ -64,6 +64,10 @@
             android:exported="false" />
 
         <receiver
+            android:name="cn.wait.orbit.cmp.core.platform.ReminderActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name="cn.wait.orbit.cmp.core.platform.DigestReceiver"
             android:exported="false" />
 

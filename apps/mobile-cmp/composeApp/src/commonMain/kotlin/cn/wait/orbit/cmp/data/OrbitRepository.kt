@@ -1916,6 +1916,9 @@ class OrbitRepository(
     }
 
     fun snoozeReminder(taskId: Long, reminderId: Long, minutes: Int) {
+        val current = task(taskId) ?: return
+        if (current.inTrash || current.done) return
+        val reminder = current.reminders.firstOrNull { it.id == reminderId } ?: return
         val at = Clock.System.now().toEpochMilliseconds() + minutes * 60_000L
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
@@ -1926,9 +1929,17 @@ class OrbitRepository(
                 )
             })
         }
-        val title = task(taskId)?.title ?: "任务提醒"
-        logNotification("snooze", taskId, title)
-        ReminderPlatform.schedule(ReminderSchedule(reminderId, taskId, at, title, "提醒时间到"))
+        logNotification("snooze", taskId, current.title)
+        ReminderPlatform.schedule(
+            ReminderSchedule(
+                reminderId = reminderId,
+                taskId = taskId,
+                atMillis = at,
+                title = current.title,
+                body = if (reminder.isConstant) "持续提醒" else "提醒时间到",
+                intervalMs = if (reminder.isConstant) reminder.intervalMs ?: 0L else 0L,
+            ),
+        )
     }
 
     // ── 通知历史（本地轨迹，不进云同步） ──────────────────

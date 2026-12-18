@@ -56,7 +56,13 @@ sealed interface NavIntent {
     /** 启动器静态快捷方式：new_task / today / search。 */
     data class Shortcut(val action: String) : NavIntent
     data class ShareText(val text: String) : NavIntent
-    data class ShareImage(val fileName: String, val mimeType: String, val base64: String) : NavIntent
+    data class ShareImage(
+        val fileName: String,
+        val mimeType: String,
+        val base64: String,
+        /** 图文同享时保留文本，快速添加面板预填标题。 */
+        val text: String? = null,
+    ) : NavIntent
 }
 
 /** 通知点击等外部入口：由 Activity 写入，根装配持续收集并消费。 */

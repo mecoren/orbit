@@ -228,6 +228,8 @@ private fun OrbitRoot(repo: OrbitRepository) {
     val navIntent by PendingNavigation.intents.collectAsState()
     // 桌面小组件：数据面随每次 mutation 刷新；勾选队列在每次回前台时落库。
     val widgetResumption by cn.wait.orbit.cmp.core.platform.WidgetEvents.resumptions.collectAsState()
+    // 通知动作队列：锁屏/杀进程期间点「完成/推迟」先入持久队列，回前台/解锁后落库。
+    val reminderActionResumption by cn.wait.orbit.cmp.core.platform.ReminderActionEvents.resumptions.collectAsState()
     // 节假日自动更新（对齐 Flutter core startHolidayScheduler）：开启时启动检查一次，
     // 缺失年份或距上次成功更新 ≥ 30 天则后台拉取；离线/失败静默（日历仍用内置快照）。
     LaunchedEffect(state) {
@@ -268,36 +270,45 @@ private fun OrbitRoot(repo: OrbitRepository) {
             repo.toggleDone(toggle.taskId)
         }
     }
+    LaunchedEffect(reminderActionResumption) {
+        val pending = cn.wait.orbit.cmp.core.platform.ReminderPlatform.consumePendingActions()
+        if (pending.isNotEmpty()) {
+            val results = cn.wait.orbit.cmp.data.ReminderActionProcessor.applyAll(repo, pending)
+            results.lastOrNull()?.let { state.showToast(it) }
+        }
+    }
     LaunchedEffect(navIntent) {
         when (val intent = navIntent) {
             is NavIntent.OpenTask -> state.openTask(intent.taskId)
-            is NavIntent.ReminderAction -> when (intent.action) {
-                "complete" -> {
-                    val result = repo.toggleDone(intent.taskId)
-                    if (result?.nowDone == true) {
-                        repo.logNotification("complete", intent.taskId, result.task.title)
-                    }
-                    state.showToast("已完成")
-                }
-                "snooze", "snooze10", "snooze30", "snooze60" -> intent.reminderId?.let { reminderId ->
-                    val minutes = when (intent.action) {
-                        "snooze10" -> 10
-                        "snooze30" -> 30
-                        else -> 60
-                    }
-                    repo.snoozeReminder(intent.taskId, reminderId, minutes)
-                    state.showToast("已推迟 $minutes 分钟")
-                }
+            is NavIntent.ReminderAction -> {
+                val applied = cn.wait.orbit.cmp.data.ReminderActionProcessor.apply(
+                    repo,
+                    cn.wait.orbit.cmp.core.platform.PendingReminderAction(
+                        taskId = intent.taskId,
+                        reminderId = intent.reminderId ?: 0L,
+                        action = intent.action,
+                        atMillis = Clock.System.now().toEpochMilliseconds(),
+                    ),
+                )
+                if (applied != null) state.showToast(applied)
             }
             is NavIntent.Shortcut -> when (intent.action) {
                 "new_task" -> showQuickAdd(state, overlay)
                 "search" -> state.selectModule(NavModule.SEARCH)
                 else -> state.selectModule(NavModule.TODAY)
             }
-            is NavIntent.ShareText -> showQuickAdd(state, overlay, initialTitle = intent.text)
+            is NavIntent.ShareText -> {
+                val before = repo.data
+                if (cn.wait.orbit.cmp.data.ShareIntake.createTaskFromText(repo, intent.text) != null) {
+                    state.showToast("已从分享创建任务", "撤销") { repo.restore(before) }
+                } else {
+                    state.showToast("分享创建任务失败")
+                }
+            }
             is NavIntent.ShareImage -> showQuickAdd(
                 state,
                 overlay,
+                initialTitle = intent.text.orEmpty(),
                 initialImage = PendingImage(intent.fileName, intent.mimeType, intent.base64, 0),
             )
             null -> Unit

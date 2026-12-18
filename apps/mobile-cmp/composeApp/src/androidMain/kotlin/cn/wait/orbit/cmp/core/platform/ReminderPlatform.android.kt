@@ -73,6 +73,8 @@ actual object ReminderPlatform {
 
     actual fun consumeFiredLogs(): List<FiredReminderLog> = ReminderLogStore.drain()
 
+    actual fun consumePendingActions(): List<PendingReminderAction> = ReminderActionStore.drain()
+
     actual fun cancelAll() {
         ReminderAlarmStore.all().forEach { cancel(it.reminderId) }
         ReminderAlarmStore.clear()
@@ -159,7 +161,14 @@ object ReminderNotifications {
         }
     }
 
-    fun notify(context: Context, reminderId: Long, taskId: Long, title: String, body: String) {
+    fun notify(
+        context: Context,
+        reminderId: Long,
+        taskId: Long,
+        title: String,
+        body: String,
+        intervalMs: Long = 0L,
+    ) {
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -174,14 +183,18 @@ object ReminderNotifications {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        fun actionIntent(action: String): PendingIntent = PendingIntent.getActivity(
+        // 通知动作改走广播：锁屏 / 杀进程时由 ReminderActionReceiver 直接入队并处理，
+        // 不再拉起 Activity；应用解锁/回到前台后消费队列落库（对齐 Flutter SnoozeSpool）。
+        fun actionIntent(slot: Int, action: String): PendingIntent = PendingIntent.getBroadcast(
             context,
-            reminderId.toInt() * 10 + action.hashCode(),
-            Intent().setClassName(context.packageName, "cn.wait.orbit.cmp.MainActivity")
+            reminderId.toInt() * 10 + slot,
+            Intent(context, ReminderActionReceiver::class.java)
                 .putExtra("task_id", taskId)
                 .putExtra("reminder_id", reminderId)
                 .putExtra("notification_action", action)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                .putExtra("title", title)
+                .putExtra("body", body)
+                .putExtra("interval_ms", intervalMs),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -191,13 +204,82 @@ object ReminderNotifications {
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(0, "完成", actionIntent("complete"))
-            .addAction(0, "推迟 10 分钟", actionIntent("snooze10"))
-            .addAction(0, "推迟 30 分钟", actionIntent("snooze30"))
-            .addAction(0, "推迟 1 小时", actionIntent("snooze60"))
+            .addAction(0, "完成", actionIntent(1, "complete"))
+            .addAction(0, "推迟 10 分钟", actionIntent(2, "snooze10"))
+            .addAction(0, "推迟 30 分钟", actionIntent(3, "snooze30"))
+            .addAction(0, "推迟 1 小时", actionIntent(4, "snooze60"))
             .build()
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .notify(reminderId.toInt(), notification)
+    }
+}
+
+/** 通知动作后台队列：广播写入 SharedPreferences，应用回到前台/解锁后由根装配消费落库。 */
+object ReminderActionStore {
+    private const val PREFS = "orbit_reminder_actions"
+    private const val KEY = "items"
+    private const val LIMIT = 100
+    private val json = Json { ignoreUnknownKeys = true }
+    private val serializer = kotlinx.serialization.builtins.ListSerializer(PendingReminderAction.serializer())
+
+    private fun prefs(context: Context = AndroidAppContext.context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun append(context: Context, item: PendingReminderAction) {
+        val items = runCatching {
+            json.decodeFromString(serializer, prefs(context).getString(KEY, "[]").orEmpty())
+        }.getOrElse { emptyList() }
+        val next = (items + item).takeLast(LIMIT)
+        prefs(context).edit().putString(KEY, json.encodeToString(serializer, next)).apply()
+    }
+
+    fun drain(context: Context = AndroidAppContext.context): List<PendingReminderAction> {
+        val raw = prefs(context).getString(KEY, "[]").orEmpty()
+        if (raw == "[]" || raw.isBlank()) return emptyList()
+        prefs(context).edit().remove(KEY).apply()
+        return runCatching {
+            json.decodeFromString(serializer, raw)
+        }.getOrElse { emptyList() }
+    }
+}
+
+/** 通知按钮（完成/推迟）广播接收器：不依赖 Activity，先入队再取消原通知/排下次闹钟。 */
+class ReminderActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val appContext = context.applicationContext
+        if (!AndroidAppContext.isInitialized()) {
+            AndroidAppContext.context = appContext
+        }
+        val taskId = intent.getLongExtra("task_id", 0L)
+        val reminderId = intent.getLongExtra("reminder_id", 0L)
+        val action = intent.getStringExtra("notification_action").orEmpty()
+        if (taskId <= 0L || action.isBlank()) return
+        val now = System.currentTimeMillis()
+        ReminderActionStore.append(appContext, PendingReminderAction(taskId, reminderId, action, now))
+        (appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(reminderId.toInt())
+        when {
+            action == "complete" -> ReminderPlatform.cancel(reminderId)
+            action.startsWith("snooze") -> {
+                val minutes = when (action) {
+                    "snooze10" -> 10
+                    "snooze30" -> 30
+                    else -> 60
+                }
+                val title = intent.getStringExtra("title") ?: "任务提醒"
+                val body = intent.getStringExtra("body") ?: "提醒时间到"
+                val intervalMs = intent.getLongExtra("interval_ms", 0L)
+                ReminderPlatform.schedule(
+                    ReminderSchedule(
+                        reminderId = reminderId,
+                        taskId = taskId,
+                        atMillis = now + minutes * 60_000L,
+                        title = title,
+                        body = body,
+                        intervalMs = intervalMs,
+                    ),
+                )
+            }
+        }
     }
 }
 
@@ -213,7 +295,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: "任务提醒"
         val body = intent.getStringExtra("body") ?: "提醒时间到"
         val intervalMs = intent.getLongExtra("interval_ms", 0L)
-        ReminderNotifications.notify(context.applicationContext, reminderId, taskId, title, body)
+        ReminderNotifications.notify(context.applicationContext, reminderId, taskId, title, body, intervalMs)
         ReminderLogStore.append(context.applicationContext, taskId, title, System.currentTimeMillis())
         ReminderAlarmStore.remove(reminderId)
         // 持续提醒：应用被杀期间由接收器自行续排下一次（否则只响一次）。

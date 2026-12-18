@@ -58,8 +58,9 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 小组件勾选队列：广播只入 SharedPreferences，回到前台再落库。
+        // 小组件勾选队列 / 通知动作队列：广播只入 SharedPreferences，回到前台再落库。
         cn.wait.orbit.cmp.core.platform.WidgetEvents.notifyResume()
+        cn.wait.orbit.cmp.core.platform.ReminderActionEvents.notifyResume()
     }
 
     override fun onStop() {
@@ -88,7 +89,7 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         intent.getStringExtra("orbit_shortcut")?.let { PendingNavigation.emit(NavIntent.Shortcut(it)) }
     }
 
-    /** 分享入口：文本 → 快速添加预填；图片 ≤5MB → 待挂附件。 */
+    /** 分享入口：文本 → 直接 NLP 建任务；图片 ≤5MB → 待挂附件（图文并存保留文本）。 */
     @Suppress("DEPRECATION")
     private fun handleShare(intent: Intent) {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -103,7 +104,12 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
                 val mime = contentResolver.getType(uri) ?: "image/*"
                 val ext = mime.substringAfterLast('/').ifBlank { "jpg" }
                 PendingNavigation.emit(
-                    NavIntent.ShareImage("分享图片-${System.currentTimeMillis()}.$ext", mime, bytes.b64()),
+                    NavIntent.ShareImage(
+                        fileName = "分享图片-${System.currentTimeMillis()}.$ext",
+                        mimeType = mime,
+                        base64 = bytes.b64(),
+                        text = text?.takeIf { it.isNotBlank() },
+                    ),
                 )
             }.onFailure {
                 if (!text.isNullOrBlank()) PendingNavigation.emit(NavIntent.ShareText(text))
