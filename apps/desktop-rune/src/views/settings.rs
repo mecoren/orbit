@@ -3519,13 +3519,13 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev 2f4529ff",
+        "dev 9442f6c1",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev 2f4529ff",
+        "dev 9442f6c1",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
@@ -4062,5 +4062,31 @@ pub(crate) fn format_size(bytes: i64) -> String {
         format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
         format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OSS_COMPONENTS;
+
+    /// 关于页「开源许可/开源组件」的 Rune 版本必须随 Cargo.toml pin 的 rev 同步，
+    /// 防止上游追新时只改清单不改界面（R44 曾停留在 2f4529ff）。
+    #[test]
+    fn oss_rune_version_tracks_cargo_manifest_rev() {
+        let manifest = include_str!("../../Cargo.toml");
+        let rev = manifest
+            .lines()
+            .find_map(|line| line.split("rev = \"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .expect("Cargo.toml 缺少 rune rev");
+        assert!(rev.len() >= 8, "rev 过短：{rev}");
+        let expected = format!("dev {}", &rev[..8]);
+        for name in ["rune", "rune-kit"] {
+            let (_, version, _, _) = OSS_COMPONENTS
+                .iter()
+                .find(|component| component.0 == name)
+                .unwrap_or_else(|| panic!("OSS_COMPONENTS 缺少 {name}"));
+            assert_eq!(*version, expected, "{name} 关于页版本未随 Cargo.toml rev 更新");
+        }
     }
 }
