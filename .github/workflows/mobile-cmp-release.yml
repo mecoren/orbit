@@ -91,8 +91,8 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:desktopTest --console=plain
-      - name: Debug + Release compile（R8/元数据校验）
-        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease --console=plain
+      - name: Debug + Release compile（R8/元数据校验，不签名）
+        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true --console=plain
 
   ios:
     needs: [verify-version, test]
@@ -158,14 +158,18 @@ jobs:
         run: |
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/orbit-release.jks"
           echo "ORBIT_CMP_KEYSTORE=$RUNNER_TEMP/orbit-release.jks" >> "$GITHUB_ENV"
-      - name: 校验 keystore 口令与别名（换错库直接失败）
+      - name: 校验 keystore 口令与别名 + 提取期望证书指纹（换错库直接失败）
         if: env.KEYSTORE_B64 != ''
         env:
           STORE_PASSWORD: ${{ secrets.ORBIT_CMP_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ORBIT_CMP_KEY_ALIAS }}
         run: |
           keytool -list -keystore "$ORBIT_CMP_KEYSTORE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > "keytool-list.txt"
-          echo "keystore 别名与口令校验通过：$KEY_ALIAS"
+          EXPECTED=$(keytool -list -v -keystore "$ORBIT_CMP_KEYSTORE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          if [ -z "$EXPECTED" ]; then echo "无法从 keystore 读取 SHA-256 指纹" >&2; exit 1; fi
+          echo "ORBIT_CMP_EXPECTED_CERT_SHA256=$EXPECTED" >> "$GITHUB_ENV"
+          echo "keystore 别名与口令校验通过：$KEY_ALIAS（SHA-256 $EXPECTED）"
       - name: Build release bundle + APK
         env:
           ORBIT_CMP_STORE_PASSWORD: ${{ secrets.ORBIT_CMP_STORE_PASSWORD }}
@@ -173,29 +177,42 @@ jobs:
           ORBIT_CMP_KEY_PASSWORD: ${{ secrets.ORBIT_CMP_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :androidApp:bundleRelease :androidApp:assembleRelease --console=plain
-      - name: 校验 APK 签名（正式发布缺签名直接失败）
-        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
-        run: |
-          APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -1)
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
-      - name: 签名证书指纹复核（配置 ORBIT_CMP_CERT_SHA256 时强校验）
-        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
-        env:
-          EXPECTED: ${{ secrets.ORBIT_CMP_CERT_SHA256 }}
-        run: |
-          if [ -z "$EXPECTED" ]; then
-            echo "未配置 ORBIT_CMP_CERT_SHA256，跳过指纹复核（建议配置以拦截换错 keystore）"
-            exit 0
+          FLAGS=""
+          if [ -z "${ORBIT_CMP_KEYSTORE:-}" ]; then
+            FLAGS="-PorbitCmpAllowUnsignedRelease=true"
+            echo "::warning::未注入签名 keystore，本次 dry_run 产物未签名"
           fi
+          ./gradlew :androidApp:bundleRelease :androidApp:assembleRelease $FLAGS --console=plain
+      - name: 校验 APK/AAB 签名与证书指纹（注入 keystore 时强制，dry_run 同样执行）
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          set -euo pipefail
           APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -1)
-          ACTUAL=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
-          if [ "$ACTUAL" != "$EXPECTED" ]; then
-            echo "签名证书指纹不匹配：实际 $ACTUAL，期望 $EXPECTED" >&2
+          AAB=$(ls androidApp/build/outputs/bundle/release/*.aab | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
+          APK_SHA=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          AAB_SHA=$(keytool -printcert -jarfile "$AAB" \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          if [ "$APK_SHA" != "$ORBIT_CMP_EXPECTED_CERT_SHA256" ]; then
+            echo "APK 证书指纹不匹配：实际 $APK_SHA，期望 $ORBIT_CMP_EXPECTED_CERT_SHA256" >&2
             exit 1
           fi
-          echo "签名证书指纹匹配：$ACTUAL"
+          if [ "$AAB_SHA" != "$ORBIT_CMP_EXPECTED_CERT_SHA256" ]; then
+            echo "AAB 证书指纹不匹配：实际 $AAB_SHA，期望 $ORBIT_CMP_EXPECTED_CERT_SHA256" >&2
+            exit 1
+          fi
+          echo "APK/AAB 签名与证书指纹一致：$APK_SHA"
+      - name: 校验产物元数据（包名/版本/minSdk）
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.verify-version.outputs.version }}"
+          APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -1)
+          BADGING=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK")
+          echo "$BADGING" | grep -F "package: name='cn.wait.orbit.cmp'" >/dev/null
+          echo "$BADGING" | grep -F "versionName='${VERSION}'" >/dev/null
+          echo "$BADGING" | grep -F "sdkVersion:'26'" >/dev/null
+          echo "APK_BADGING_OK version=${VERSION} minSdk=26"
       - name: 产物版本化命名
         run: |
           VERSION="${{ needs.verify-version.outputs.version }}"
@@ -332,11 +349,34 @@ jobs:
           (cd dist && for f in SHA256SUMS.cmp-*; do echo "== $f"; sha256sum -c "$f"; done)
           node -e '
             const fs = require("fs"), crypto = require("crypto");
+            const version = process.env.VERSION;
             const m = JSON.parse(fs.readFileSync("dist/latest-cmp.json", "utf8"));
+            if (m.version !== version) { console.error("latest-cmp.json version 不匹配: " + m.version); process.exit(1); }
+            if (m.apk !== `Orbit-CMP_${version}.apk`) { console.error("latest-cmp.json apk 命名不匹配: " + m.apk); process.exit(1); }
             const hash = crypto.createHash("sha256").update(fs.readFileSync("dist/" + m.apk)).digest("hex");
             if (hash !== m.sha256) { console.error("latest-cmp.json sha256 不匹配"); process.exit(1); }
             console.log("LATEST_CMP_OK", m.version, m.apk);
           '
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+      - name: 校验资产集合完整（APK/AAB/MSI/DMG/DEB + sums + manifest）
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for f in \
+            "Orbit-CMP_${VERSION}.apk" \
+            "Orbit-CMP_${VERSION}.aab" \
+            "Orbit-CMP_${VERSION}_x64.msi" \
+            "latest-cmp.json" \
+            "SHA256SUMS.cmp-android" \
+            "SHA256SUMS.cmp-desktop" \
+            "SHA256SUMS.cmp-unix-Linux" \
+            "SHA256SUMS.cmp-unix-macOS"; do
+            test -f "dist/$f" || { echo "缺少发布资产：$f" >&2; exit 1; }
+          done
+          ls dist/*.dmg dist/*.deb >/dev/null 2>&1 || { echo "缺少 DMG/DEB 资产" >&2; exit 1; }
+          echo "CMP_ASSETS_OK ${VERSION}"
       - name: 等待主发版链创建 Release（避免抢跑公开半套）
         env:
           GH_TOKEN: ${{ github.token }}

@@ -48,7 +48,7 @@ function loadSources() {
     rootReleaseWorkflow: readRepo('.github/workflows/release.yml'),
     releaseDoc: readApp('docs/RELEASE.md'),
     parityDoc: readApp('docs/PARITY.md'),
-    plan: readApp('docs/PLAN-2026-12-17-round22.md'),
+    plan: readApp('docs/PLAN-2026-12-19-round27.md'),
     scripts: {
       syncVersion: existsApp('scripts/sync-version.mjs'),
       versionMonotonic: existsApp('scripts/version-monotonic.mjs'),
@@ -84,6 +84,8 @@ export function evaluate(s) {
   // 1. 版本单一来源与同步
   check('版本真值存在（apps/desktop/package.json）', Boolean(version), '缺少 version');
   check('pubspec +build 存在', Boolean(build), 'apps/mobile/pubspec.yaml 缺少 version: X.Y.Z+N');
+  const pubVersion = /^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m.exec(s.pubspec);
+  check('pubspec 版本号与主清单一致', Boolean(pubVersion) && pubVersion[1] === version, `实际 ${pubVersion?.[1] ?? '未找到'}`);
   check('Android versionName 同源', Boolean(version) && androidName === version, `实际 ${androidName}`);
   check('Android versionCode 同源', Boolean(build) && androidCode === build, `实际 ${androidCode}，期望 ${build}`);
   check('桌面 packageVersion 同源', Boolean(version) && desktopVersion === version, `实际 ${desktopVersion}`);
@@ -91,6 +93,8 @@ export function evaluate(s) {
   const aboutHead = /ChangelogEntry\(\s*version = "([^"]+)"/.exec(s.about)?.[1];
   check('关于页日志首条为当前版本', Boolean(version) && aboutHead === version, `首条 ${aboutHead ?? '未找到'}`);
   check('Android release 签名环境变量注入', ['ORBIT_CMP_KEYSTORE', 'ORBIT_CMP_STORE_PASSWORD', 'ORBIT_CMP_KEY_ALIAS', 'ORBIT_CMP_KEY_PASSWORD'].every((k) => s.androidGradle.includes(k)));
+  check('Release 构建未签名硬失败门禁（显式属性才放行）', s.androidGradle.includes('orbitCmpAllowUnsignedRelease') && s.androidGradle.includes('throw GradleException'));
+  check('R8 规则含 kotlinx-datetime 0.9 ZoneRulesProvider dontwarn', readApp('androidApp/proguard-rules.pro').includes('-dontwarn java.time.zone.ZoneRulesProvider'));
   check('Android 关闭系统备份/迁移', s.manifest.includes('android:allowBackup="false"') && s.manifest.includes('dataExtractionRules') && s.manifest.includes('fullBackupContent="false"'));
   check('miuix-blur 低版本安全声明存在', s.manifest.includes('tools:overrideLibrary="top.yukonga.miuix.kmp.blur"'));
   check('桌面三平台打包格式齐全', ['TargetFormat.Msi', 'TargetFormat.Dmg', 'TargetFormat.Deb'].every((k) => s.desktopGradle.includes(k)));
@@ -118,7 +122,15 @@ export function evaluate(s) {
   check('发布流水线：iOS framework 编译验证（debug sim + release sim/device）与 6 壳文件', rw.includes('linkDebugFrameworkIosSimulatorArm64') && rw.includes('linkReleaseFrameworkIosSimulatorArm64') && rw.includes('linkReleaseFrameworkIosArm64') && ['Orbit.entitlements', 'OrbitWidget.swift', 'OrbitWidget.entitlements'].every((k) => rw.includes(k)));
   check('发布流水线：签名四件缺失即失败', ['ORBIT_CMP_KEYSTORE_BASE64', 'ORBIT_CMP_STORE_PASSWORD', 'ORBIT_CMP_KEY_ALIAS', 'ORBIT_CMP_KEY_PASSWORD'].every((k) => rw.includes(k)) && rw.includes('missing=1'));
   check('发布流水线：apksigner 验签', rw.includes('apksigner') && rw.includes('verify --print-certs'));
-  check('发布流水线：签名证书指纹复核', rw.includes('ORBIT_CMP_CERT_SHA256'));
+  check(
+    '发布流水线：证书指纹从 keystore 推导并同时复核 APK/AAB（dry_run 同样执行）',
+    rw.includes('ORBIT_CMP_EXPECTED_CERT_SHA256') &&
+      rw.includes('keytool -printcert -jarfile') &&
+      rw.includes('AAB 证书指纹不匹配') &&
+      rw.includes('APK 证书指纹不匹配'),
+  );
+  check('发布流水线：产物元数据校验（包名/versionName/minSdk）', rw.includes('aapt2') && rw.includes('dump badging') && rw.includes('APK_BADGING_OK'));
+  check('发布流水线：publish 前校验资产集合完整与 manifest 版本/命名', rw.includes('CMP_ASSETS_OK') && rw.includes('latest-cmp.json version 不匹配') && rw.includes('latest-cmp.json apk 命名不匹配'));
   check(
     '发布流水线：校验和按平台分文件（unix 防矩阵覆盖）',
     rw.includes('SHA256SUMS.cmp-android') &&
@@ -148,7 +160,13 @@ export function evaluate(s) {
   check('CI：版本/单调/对标/token/样式/ktlint/日志门禁', ['sync-version.mjs --check', 'version-monotonic.mjs', 'parity-check.mjs', 'token-parity.mjs', 'style-check.mjs', 'ktlint-check.mjs', 'release-log-check.mjs'].every((k) => ci.includes(k)));
   check('CI：发版就绪（含 --self-test）与对标报告门禁', ci.includes('release-readiness.mjs --self-test') && ci.includes('parity-report.mjs'));
   check('CI：桌面单测 + 双 APK + 桌面分发包', ci.includes(':composeApp:desktopTest') && ci.includes(':androidApp:assembleDebug') && ci.includes(':androidApp:assembleRelease') && ci.includes(':desktopApp:createDistributable'));
+  check('CI：性能探针步骤不再 continue-on-error（exit 1 必拦，exit 2 显式 SKIP）', ci.includes('cmp-mobile.mjs --gate') && !ci.includes('continue-on-error: true') && ci.includes('rc=$?') && ci.includes('exit "$rc"'));
+  check('CI：触发路径覆盖 Flutter token 真值、基线与发布 workflow', ['apps/mobile/lib/core/theme/**', 'apps/mobile/lib/modules/todo/logic/**', 'perf-metrics/cmp-mobile-baselines.json', '.github/workflows/ci.yml', '.github/workflows/release.yml'].every((k) => ci.includes(k)));
+  check('CI：对标报告始终上传（if: always）', ci.includes('Upload parity report') && /Upload parity report[\s\S]{0,120}if:\s*always\(\)/.test(ci));
   check('CI：iOS framework job', ci.includes('ios-framework:') && ci.includes('linkDebugFrameworkIosSimulatorArm64') && ci.includes('linkReleaseFrameworkIosArm64') && ci.includes('IOS_SHELL_OK'));
+  check('性能脚本：--gate --record 先判门禁且无效 jank 记 null', readRepo('perf-metrics/cmp-mobile.mjs').includes('[cmp-mobile] FAIL') && readRepo('perf-metrics/cmp-mobile.mjs').includes('if (invalid) return null') && readRepo('perf-metrics/cmp-mobile.mjs').includes('if (!baseline?.thresholds) skip'));
+  check('性能基线文件含 thresholds/measured', readRepo('perf-metrics/cmp-mobile-baselines.json').includes('"thresholds"') && readRepo('perf-metrics/cmp-mobile-baselines.json').includes('"measured"'));
+  check('主发布链审计：CMP 签名 Secrets 门禁就位', s.rootReleaseWorkflow.includes('CMP 发布签名就位') && s.rootReleaseWorkflow.includes('ORBIT_CMP_KEYSTORE_BASE64'));
   check('主 CI（release.yml 复用）：含 mobile-cmp job 与完整构建', s.rootCi.includes('\n  mobile-cmp:') && s.rootCi.includes(':composeApp:desktopTest') && s.rootCi.includes(':androidApp:assembleDebug') && s.rootCi.includes(':androidApp:assembleRelease') && s.rootCi.includes(':desktopApp:createDistributable'));
 
   // 5. 发版文档（灰度/回滚/热修复/检查单）
@@ -159,7 +177,7 @@ export function evaluate(s) {
   check('发版文档：回滚动作覆盖三端', ['Google Play', 'GitHub Release', 'MSI/DMG/DEB', 'latest-cmp.json', 'Halt rollout'].every((k) => s.releaseDoc.includes(k)));
 
   // 6. 对标治理物与依赖唯一性
-  check('对标表与第二十二轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第二十二轮'));
+  check('对标表与第二十七轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第二十七轮'));
   check('门禁脚本齐全（含 token-parity）', Object.values(s.scripts).every(Boolean));
   check(
     '依赖为 Compose + Miuix + SaltUI（均精确锁版）',

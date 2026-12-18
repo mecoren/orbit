@@ -140,6 +140,25 @@ jobs:
           fi
           echo "Android 发布签名 Secrets 就位：${ANDROID_KEY_ALIAS}"
 
+      - name: CMP 发布签名就位（mobile-cmp-release 同 tag 触发，缺一将无法产出已签名安装包）
+        env:
+          ORBIT_CMP_KEYSTORE_BASE64: ${{ secrets.ORBIT_CMP_KEYSTORE_BASE64 }}
+          ORBIT_CMP_STORE_PASSWORD: ${{ secrets.ORBIT_CMP_STORE_PASSWORD }}
+          ORBIT_CMP_KEY_ALIAS: ${{ secrets.ORBIT_CMP_KEY_ALIAS }}
+          ORBIT_CMP_KEY_PASSWORD: ${{ secrets.ORBIT_CMP_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in ORBIT_CMP_KEYSTORE_BASE64 ORBIT_CMP_STORE_PASSWORD ORBIT_CMP_KEY_ALIAS ORBIT_CMP_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then missing="${missing} ${name}"; fi
+          done
+          if [ -n "${missing}" ]; then
+            echo "::error::缺少 CMP 发布签名 Secrets:${missing}"
+            echo "配置：Settings → Secrets → 上列四个名称（与 mobile-cmp-release.yml 共用）。"
+            echo "CMP APK/AAB 必须固定同一 release keystore 签名，否则跨版本覆盖安装会报签名冲突。"
+            exit 1
+          fi
+          echo "CMP 发布签名 Secrets 就位：${ORBIT_CMP_KEY_ALIAS}"
+
       - uses: dtolnay/rust-toolchain@stable
 
       # 依赖审计硬拦截：第一批删掉了内层双重放水（cargo install / cargo audit
@@ -261,6 +280,12 @@ jobs:
             ## 应用内更新
 
             设置 → 关于与更新 → 检查更新（读取本 Release 的 `latest.json`）。
+
+            ## CMP 移动/桌面端（`cn.wait.orbit.cmp`）
+
+            由 `mobile-cmp-release` 同 tag 触发并挂载：`Orbit-CMP_<版本>.apk` /
+            `Orbit-CMP_<版本>.aab` / Windows MSI / macOS DMG / Linux DEB，校验和见
+            `SHA256SUMS.cmp-*`，应用内更新读取 `latest-cmp.json`（设置 → 关于 → 检查更新）。
           args: ${{ matrix.settings.args }}
 
   # ────────────────────────────────────────────────────────────────────────

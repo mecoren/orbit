@@ -568,6 +568,6 @@ jobs:
           chmod +x gradlew
           ./gradlew :composeApp:desktopTest --console=plain
       - name: CMP Android Debug + Release compile
-        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease --console=plain
+        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true --console=plain
       - name: CMP Desktop distributable (Linux)
         run: ./gradlew :desktopApp:createDistributable --console=plain

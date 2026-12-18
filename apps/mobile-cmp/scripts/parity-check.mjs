@@ -127,7 +127,7 @@ for (const label of ['同步密码（端到端加密）', '同步历史']) {
 }
 const backupScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
 for (const label of [
-  '备份是端到端加密的全量数据包（.orfullsync）',
+  '备份是端到端加密的全量数据包（.orfullsync，CMP 自有 JSON 信封格式',
   '导出本地备份',
   '备份到云端',
   '从本地文件恢复',
@@ -168,7 +168,7 @@ check(
 check('备份预设备忘关闭且目标双开', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val scheduleMinute: Int? = null'));
 check('备份静态与回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round25BackupUiTest.kt')));
 const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
-check('同步口令只存校验器', repoSource.includes('syncVerifier') && !repoSource.includes('val syncPassword: String = ""'));
+check('同步口令只存校验器', repoSource.includes('OrbitCrypto.sha256(key).b64()') && repoSource.includes('fun requireSyncKey') && !repoSource.includes('val syncPassword: String = ""'));
 check('项目默认视图档', repoSource.includes('fun projectViewMode') && repoSource.includes('fun setProjectViewMode'));
 const projectEdit = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
 check('项目编辑含默认视图选择', projectEdit.includes('默认视图'));
@@ -370,6 +370,40 @@ check('完整表单：NLP 预览 + 截止快捷胶囊 + 完整重复编辑器',
     r27QuickAdd.includes('已识别') && r27QuickAdd.includes('QuickParse.parse(') &&
     r27QuickAdd.includes('showRepeatEditor(') && r27QuickAdd.includes('nextMondayDay') &&
     r27QuickAdd.includes('repeatEndType') && r27QuickAdd.includes('repeatNthWeek'));
+
+// 第二十七轮第三批：详情/日历/筛选/拖拽/同步历史/性能热路径与发版加固
+const r27Sync = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
+const r27Update = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/UpdateService.kt');
+const r27Backup = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
+const r27Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/StatsCalc.kt');
+const r27Search = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r27Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+check('详情页行内子任务（进度条/加子级/提顶层/转独立/删除）与行内评论输入',
+    r27Detail.includes('fun DetailSubtasksCard') && r27Detail.includes('LinearProgressIndicator(') &&
+    r27Detail.includes('"添加子级"') && r27Detail.includes('"提到顶层"') && r27Detail.includes('"转为独立任务"') &&
+    r27Detail.includes('fun DetailCommentsCard') && r27Detail.includes('formatRelativeTime(comment.createdAt)') && r27Detail.includes('"输入评论..."'));
+check('日历：月历上滑收周条 + 时间轴比例块/车道 + 选中日农历副标',
+    r27Calendar.includes('monthCollapsed') && r27Calendar.includes('if (monthCollapsed) {') &&
+    r27Calendar.includes('TIMELINE_HOUR_HEIGHT') && r27Calendar.includes('fun TimelineDayView') &&
+    r27Calendar.includes('LunarCalendar.label(date)'));
+check('保存筛选器提醒/附件三态',
+    r27Models.includes('val hasReminder: Boolean? = null') && r27Models.includes('val hasAttachment: Boolean? = null') &&
+    r27TaskQuery.includes('c.hasReminder?.let { want ->') && r27TaskQuery.includes('c.hasAttachment?.let { want ->') &&
+    read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt').includes('fun TriStateFilterRow'));
+check('编辑操作/功能模块：实时预览 + 拖拽把手排序 + 横滑换段',
+    r27Settings.includes('fun ReorderHandle(') && r27Settings.includes('detectHorizontalDragGestures(') &&
+    r27Settings.includes('previewList.forEach { id ->') && r27Settings.includes('底栏预览'));
+check('同步历史类型筛选 + 单文件引擎同步账本诊断',
+    r27Sync.includes('historyScope') && r27Sync.includes('完整同步') && r27Sync.includes('先拉后推') &&
+    r27Sync.includes('同步账本') && r27Sync.includes('单文件加密快照引擎'));
+check('性能热路径：备份后台化 / 缓存单遍 / 搜索后台 / 统计单遍 / 活动有界 / 图标缓存',
+    r27Backup.includes('withContext(Dispatchers.Default)') && r27Backup.includes('exportLocal()') &&
+    r27Repo.includes('if (cachedFor === current) return') && r27Repo.includes('MAX_TASK_ACTIVITIES') &&
+    r27Search.includes('produceState(') && r27Search.includes('withContext(Dispatchers.Default) { state.repo.search(debounced) }') &&
+    r27Stats.includes('单遍聚合') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/ui/OrbitIcon.kt').includes('iconPathCache'));
+check('应用内更新：解析 apk/sha256 并在下载流中校验哈希',
+    r27Update.includes('fun parseManifest(') && r27Update.includes('sha256') && r27Update.includes('apkName') &&
+    read('composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/platform/UpdateInstallPlatform.android.kt').includes('更新包 SHA-256 校验失败'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));

@@ -163,13 +163,15 @@ function jankStats() {
   const total = Number(out.match(/Total frames rendered:\s*(\d+)/)?.[1] ?? 0);
   const gpuP50 = Number(out.match(/50th gpu percentile:\s*(\d+)ms/)?.[1] ?? 0);
   // 无头 swiftshader / 软件 GPU 下单帧可达数秒，jank 比例不可外推真机；
-  // 与 Flutter mobile-jank 的「仅作相对参考」口径一致，标记环境无效而不是判回归。
+  // 与 Flutter mobile-jank 的「仅作相对参考」口径一致：无效样本记 null（SKIP），
+  // 绝不把 0 帧写成 0% jank。
   const invalid = total < 10 || gpuP50 > 1000;
+  if (invalid) return null;
   return {
     ratio: jank ? Number(jank[2]) : null,
     frames: total,
     gpuP50Ms: gpuP50 || null,
-    environment: invalid ? "software-gpu" : "device",
+    environment: "device",
   };
 }
 
@@ -259,10 +261,8 @@ function main() {
     const value = runScenario(scenario);
     result.jank[scenario.key] = value;
     const detail = value == null
-      ? "SKIP"
-      : value.environment === "software-gpu"
-        ? `SKIP(software-gpu frames=${value.frames} gpuP50=${value.gpuP50Ms}ms)`
-        : `${value.ratio}% (frames=${value.frames})`;
+      ? "SKIP(无有效帧/software-gpu)"
+      : `${value.ratio}% (frames=${value.frames})`;
     console.log(`[cmp-mobile] ${scenario.key.padEnd(14)} jank=${detail}`);
   }
 
@@ -271,21 +271,14 @@ function main() {
   console.log(JSON.stringify(result, null, 2));
 
   const baseline = loadBaselines();
-  if (RECORD) {
-    if (!baseline) throw new Error("缺少 cmp-mobile-baselines.json");
-    baseline.measured = result;
-    baseline.$measuredAt = result.measuredAt;
-    writeFileSync(BASELINES, `${JSON.stringify(baseline, null, 2)}\n`);
-    console.log(`[cmp-mobile] 已回写 ${path.relative(ROOT, BASELINES)}`);
-    return;
-  }
   if (GATE) {
-    if (!baseline?.measured?.coldStart) skip("基线尚无 measured，先跑 --record");
+    if (!baseline?.thresholds) skip("缺少 cmp-mobile-baselines.json thresholds，先初始化基线");
     const failures = [];
     const check = (name, value, limit) => {
       if (value != null && value > limit) failures.push(`${name}=${value} > ${limit}`);
     };
     check("coldStart.p50", result.coldStart.p50, baseline.thresholds.coldStartP50Ms);
+    check("coldStart.p95", result.coldStart.p95, baseline.thresholds.coldStartP95Ms);
     check("pss.median", result.pssMb.median, baseline.thresholds.pssMedianMb);
     for (const s of SCENARIOS) {
       const stats = result.jank[s.key];
@@ -297,8 +290,15 @@ function main() {
       console.error(`[cmp-mobile] FAIL:\n  ${failures.join("\n  ")}`);
       process.exit(1);
     }
-    console.log("[cmp-mobile] 通过");
   }
+  if (RECORD) {
+    if (!baseline) throw new Error("缺少 cmp-mobile-baselines.json");
+    baseline.measured = result;
+    baseline.$measuredAt = result.measuredAt;
+    writeFileSync(BASELINES, `${JSON.stringify(baseline, null, 2)}\n`);
+    console.log(`[cmp-mobile] 已回写 ${path.relative(ROOT, BASELINES)}`);
+  }
+  if (GATE) console.log("[cmp-mobile] 通过（jank 场景无有效设备时按 SKIP 记录）");
 }
 
 try {

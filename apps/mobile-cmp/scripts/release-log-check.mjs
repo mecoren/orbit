@@ -18,11 +18,16 @@ const aboutLog = readFileSync(
 );
 
 const failures = [];
-if (!changelog.includes(`## [${version}]`)) {
-  failures.push(`CHANGELOG.md 缺少 ## [${version}] 段`);
+const esc = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const changelogHead = new RegExp(`^## \\[${esc}\\] - \\d{4}-\\d{2}-\\d{2}$`, 'm');
+if (!changelogHead.test(changelog.replace(/\r\n/g, '\n'))) {
+  failures.push(`CHANGELOG.md 缺少 ## [${version}] - YYYY-MM-DD 标题段`);
 }
-if (!coreLog.includes(`"${version}"`)) {
-  failures.push(`crates/orbit-core/src/models/changelog/data.rs 缺少 ${version} 条目`);
+// core 日志首条（ALL_VERSIONS 头部）必须等于当前版本，避免旧条目/注释里的
+// 字符串子串让门禁假通过。
+const coreHead = /vec!\[\s*v\(\s*"([^"]+)"/.exec(coreLog)?.[1];
+if (coreHead !== version) {
+  failures.push(`core 日志首条 ${coreHead ?? '未找到'} ≠ ${version}`);
 }
 const aboutHead = /ChangelogEntry\(\s*version = "([^"]+)"/.exec(aboutLog)?.[1];
 if (aboutHead !== version) {
