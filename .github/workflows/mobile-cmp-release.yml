@@ -60,6 +60,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/version-monotonic.mjs
       - name: Feature parity check
         run: node apps/mobile-cmp/scripts/parity-check.mjs
+      - name: Flutter token 逐值对拍（色彩/间距/圆角/字阶）
+        run: node apps/mobile-cmp/scripts/token-parity.mjs
       - name: UI token audit
         run: node apps/mobile-cmp/scripts/style-check.mjs
       - name: ktlint 静态门禁（基线零新增）

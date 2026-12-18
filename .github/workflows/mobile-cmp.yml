@@ -74,6 +74,9 @@ jobs:
       - name: Feature parity gate
         run: node scripts/parity-check.mjs
 
+      - name: Flutter token 逐值对拍（色彩/间距/圆角/字阶）
+        run: node scripts/token-parity.mjs
+
       - name: UI token audit
         run: node scripts/style-check.mjs
 

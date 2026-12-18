@@ -557,6 +557,7 @@ jobs:
           node scripts/sync-version.mjs --check
           node scripts/version-monotonic.mjs
           node scripts/parity-check.mjs
+          node scripts/token-parity.mjs
           node scripts/style-check.mjs
           node scripts/ktlint-check.mjs
           node scripts/release-log-check.mjs
