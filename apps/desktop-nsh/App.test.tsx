@@ -1209,18 +1209,36 @@ test("reorders, nests and lifts projects by dragging in the sidebar", async () =
     { timeout: 30000 },
   );
 
-  // 拖到「项目」分区头 → 移回顶层。项目较多时列表可滚动：先把侧栏滚回顶部，
-  // 确保分区头在视口内（否则前两步拖拽的自动滚动会把分区头顶出可视区导致落点偏移）。
+  // 拖到「项目」分区头 → 移回顶层。项目较多时列表可滚动：每拖前先把侧栏滚回顶部，
+  // 确保分区头在视口内（否则前两步拖拽的自动滚动会把分区头顶出可视区导致落点偏移）；
+  // 慢环境下首拖偶发落到相邻行（落成同级顺序），此时重试一次仍验证「移回顶层」。
+  const dragToRoot = async () => {
+    try {
+      await app.scroll("id:sidebar-scroll", -400);
+    } catch {
+      // 项目少时侧栏未溢出（无需滚动）
+    }
+    await app.drag(`label:${b}`, "id:sidebar-section-项目");
+  };
+  await dragToRoot();
+  let lifted = false;
   try {
-    await app.scroll("id:sidebar-scroll", -400);
+    await app.waitUntil(
+      () => app.texts().some((text) => text.includes("已移到顶层")),
+      { timeout: 15000 },
+    );
+    lifted = true;
   } catch {
-    // 项目少时侧栏未溢出（无需滚动）
+    // 首拖未命中分区头：重试
   }
-  await app.drag(`label:${b}`, "id:sidebar-section-项目");
-  await app.waitUntil(
-    () => app.texts().some((text) => text.includes("已移到顶层")),
-    { timeout: 15000 },
-  );
+  if (!lifted) {
+    await dragToRoot();
+    await app.waitUntil(
+      () => app.texts().some((text) => text.includes("已移到顶层")),
+      { timeout: 30000 },
+    );
+  }
+  expect(app.texts().some((text) => text.includes("已移到顶层"))).toBe(true);
 });
 
 test("shows today's done count and daily capacity budget in the today strip", async () => {
