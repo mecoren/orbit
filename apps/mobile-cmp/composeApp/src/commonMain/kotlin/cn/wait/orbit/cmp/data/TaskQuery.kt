@@ -161,8 +161,12 @@ object TaskQuery {
         if (c.labelIds.isNotEmpty() && task.labelIds.none(c.labelIds::contains)) return false
         if (c.favoriteOnly && !task.favorite) return false
         if (c.myDayOnly && task.myDayDate != today) return false
-        if (c.hasReminder && task.reminders.isEmpty()) return false
-        if (c.hasAttachment && task.attachments.isEmpty()) return false
+        c.hasReminder?.let { want ->
+            if (task.reminders.isNotEmpty() != want) return false
+        }
+        c.hasAttachment?.let { want ->
+            if (task.attachments.isNotEmpty() != want) return false
+        }
         c.hasOpenSubtask?.let { want ->
             if (task.subtasks.any { !it.done } != want) return false
         }

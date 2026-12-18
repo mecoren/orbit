@@ -10,6 +10,7 @@ import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
 import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -56,6 +57,9 @@ import kotlinx.serialization.json.Json
  * 全部移到后台线程，并用「代次 + 互斥」合并同批多次变更，避免高频勾选
  * 在 UI 线程反复全量序列化；测试与显式导入路径保持同步落盘以便断言。
  */
+/** 单任务活动流上限（只保留最近 N 条，防止整库 JSON 无限膨胀）。 */
+private const val MAX_TASK_ACTIVITIES = 100
+
 /** 附件上限（整库 JSON + base64 内嵌口径；Flutter 的独立附件表另算）。 */
 object AttachmentLimits {
     const val MAX_PER_TASK = 20
@@ -179,6 +183,7 @@ class OrbitRepository(
 
     /** 同步口令的进程内会话（lock 即清；永不落明文）。 */
     private var syncPasswordCache: String? = null
+    private var syncKeyCache: ByteArray? = null
 
     init {
         active = this
@@ -352,17 +357,16 @@ class OrbitRepository(
     val syncCryptoConfigured: Boolean get() = settings.syncCrypto.configured
     val syncCryptoUnlocked: Boolean get() = syncPasswordCache != null
 
-    private fun syncVerifier(password: String): String =
-        OrbitCrypto.sha256(OrbitCrypto.syncKey(password)).b64()
-
     /** 写校验器并开启会话（不校验长度；调用方负责用户输入校验）。 */
     private fun writeSyncMeta(password: String) {
+        val key = OrbitCrypto.syncKey(password)
         syncPasswordCache = password
+        syncKeyCache = key
         updateSettings {
             it.copy(
                 syncCrypto = cn.wait.orbit.cmp.data.model.SyncCryptoMeta(
                     version = 2,
-                    verifierBase64 = syncVerifier(password),
+                    verifierBase64 = OrbitCrypto.sha256(key).b64(),
                     iterations = OrbitCrypto.SYNC_ITERATIONS,
                 ),
             )
@@ -379,16 +383,21 @@ class OrbitRepository(
     fun unlockSyncPassword(password: String): Boolean {
         val meta = settings.syncCrypto
         if (!meta.configured) return false
-        val ok = runCatching {
-            meta.iterations == OrbitCrypto.SYNC_ITERATIONS &&
-                syncVerifier(password) == meta.verifierBase64
-        }.getOrDefault(false)
-        if (ok) syncPasswordCache = password
+        val key = runCatching {
+            if (meta.iterations != OrbitCrypto.SYNC_ITERATIONS) return false
+            OrbitCrypto.syncKey(password)
+        }.getOrNull() ?: return false
+        val ok = runCatching { OrbitCrypto.sha256(key).b64() == meta.verifierBase64 }.getOrDefault(false)
+        if (ok) {
+            syncPasswordCache = password
+            syncKeyCache = key
+        }
         return ok
     }
 
     fun lockSyncPassword() {
         syncPasswordCache = null
+        syncKeyCache = null
     }
 
     /** 修改同步密码：验证旧口令后换校验器；云端下轮同步以新口令整量重传。 */
@@ -403,6 +412,18 @@ class OrbitRepository(
     fun requireSyncPassword(): String =
         syncPasswordCache ?: throw SyncLockedException()
 
+    /** 解锁后的派生密钥缓存：避免每次同步/备份重复 PBKDF2 210k（锁定即清）。 */
+    fun requireSyncKey(): ByteArray =
+        syncKeyCache ?: OrbitCrypto.syncKey(requireSyncPassword()).also { syncKeyCache = it }
+
+    /** 云端重传失败时回滚同步密码与校验器（恢复旧密文可解状态）。 */
+    fun restoreSyncCrypto(meta: SyncCryptoMeta, password: String) {
+        val key = OrbitCrypto.syncKey(password)
+        syncPasswordCache = password
+        syncKeyCache = key
+        updateSettings { it.copy(syncCrypto = meta) }
+    }
+
     /** 追加一条同步历史（最新在前，上限 20 条；本地留档不进云同步）。 */
     fun recordSyncHistory(entry: cn.wait.orbit.cmp.data.model.SyncHistoryEntry) {
         updateSettings {
@@ -410,13 +431,25 @@ class OrbitRepository(
         }
     }
 
+    /** 活动流有界：单任务只保留最近 100 条（对齐 Flutter 查询上限口径），避免长期使用无限膨胀。 */
+    private fun appendActivity(existing: List<Activity>, activity: Activity): List<Activity> =
+        (existing + activity).takeLast(MAX_TASK_ACTIVITIES)
+
     private fun mutate(block: (OrbitData) -> OrbitData) {
         val previous = data
-        data = block(previous)
+        val next = block(previous)
+        if (next === previous) return
+        data = next
         bumpRevisions(previous)
         localWriteSeq += 1
         schedulePersist()
-        scheduleReminderSync()
+        // 仅任务/通知总开关变化会影响系统闹钟；主题/同步历史等设置写入不再
+        // 触发 400ms 后的 cancelAll + 全量重排（20k 任务下是整表遍历）。
+        if (next.tasks !== previous.tasks ||
+            next.settings.notificationEnabled != previous.settings.notificationEnabled
+        ) {
+            scheduleReminderSync()
+        }
     }
 
     /** 撤销用：整体恢复变更前快照（列表结构共享，成本极低）。 */
@@ -491,36 +524,54 @@ class OrbitRepository(
     private fun ensureCaches() {
         val current = data
         if (cachedFor === current) return
-        cachedFor = current
-        cachedActiveTasks = current.tasks.filter { !it.inTrash }
-        cachedTrashTasks = current.tasks.filter { it.inTrash }
-        cachedAliveProjects = current.projects.filter { it.deletedAt == null }
-        cachedAliveLabels = current.labels.filter { it.deletedAt == null }
-        cachedAliveTemplates = current.templates.filter { it.deletedAt == null }
-        cachedAliveFilters = current.savedFilters.filter { it.deletedAt == null }
-        cachedActiveProjects = cachedAliveProjects.filter { !it.archived }
-        cachedArchivedProjects = cachedAliveProjects.filter { it.archived }
-        cachedSortedProjects = cachedAliveProjects
-            .filter { !it.archived }
-            .sortedWith(compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder })
-        cachedTaskById = current.tasks.associateBy { it.id }
-        cachedProjectById = cachedAliveProjects.associateBy { it.id }
-        cachedLabelById = cachedAliveLabels.associateBy { it.id }
+        // 单遍构建全部派生索引，最后再发布缓存引用：避免此前先写 cachedFor
+        // 再逐项填充导致后台线程（提醒重排）看到半成品。
+        val active = ArrayList<Task>(current.tasks.size)
+        val trash = ArrayList<Task>()
+        val taskById = HashMap<Long, Task>(current.tasks.size * 2)
         val open = HashMap<Long, Int>()
         val totals = HashMap<Long, Int>()
         var allOpen = 0
         for (task in current.tasks) {
-            if (task.inTrash) continue
-            val pid = task.projectId ?: continue
-            totals[pid] = (totals[pid] ?: 0) + 1
-            if (!task.done) {
-                open[pid] = (open[pid] ?: 0) + 1
-                allOpen++
+            taskById[task.id] = task
+            if (task.inTrash) {
+                trash += task
+            } else {
+                active += task
+                val pid = task.projectId ?: continue
+                totals[pid] = (totals[pid] ?: 0) + 1
+                if (!task.done) {
+                    open[pid] = (open[pid] ?: 0) + 1
+                    allOpen++
+                }
             }
         }
+        val aliveProjects = current.projects.filter { it.deletedAt == null }
+        val activeProjects = aliveProjects.filter { !it.archived }
+        val archivedProjects = aliveProjects.filter { it.archived }
+        val sortedProjects = activeProjects.sortedWith(
+            compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder },
+        )
+        val aliveLabels = current.labels.filter { it.deletedAt == null }
+        val aliveTemplates = current.templates.filter { it.deletedAt == null }
+        val aliveFilters = current.savedFilters.filter { it.deletedAt == null }
+
+        cachedActiveTasks = active
+        cachedTrashTasks = trash
+        cachedAliveProjects = aliveProjects
+        cachedActiveProjects = activeProjects
+        cachedArchivedProjects = archivedProjects
+        cachedSortedProjects = sortedProjects
+        cachedAliveLabels = aliveLabels
+        cachedAliveTemplates = aliveTemplates
+        cachedAliveFilters = aliveFilters
+        cachedTaskById = taskById
+        cachedProjectById = aliveProjects.associateBy { it.id }
+        cachedLabelById = aliveLabels.associateBy { it.id }
         cachedOpenCounts = open
         cachedProjectTotals = totals
         cachedAllOpen = allOpen
+        cachedFor = current
     }
 
     val tasks: List<Task> get() = data.tasks
@@ -649,11 +700,9 @@ class OrbitRepository(
                     val updated = block(task).copy(updatedAt = today)
                     if (activityDetail != null) {
                         updated.copy(
-                            activities = updated.activities + Activity(
-                                now + updated.activities.size,
-                                "update",
-                                activityDetail,
-                                now,
+                            activities = appendActivity(
+                                updated.activities,
+                                Activity(now + updated.activities.size, "update", activityDetail, now),
                             ),
                         )
                     } else {
@@ -679,7 +728,7 @@ class OrbitRepository(
                 status = TaskStatus.PENDING,
                 doneAt = null,
                 updatedAt = today,
-                activities = task.activities + Activity(now, "reopen", "重新打开任务", now),
+                activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
             )
             mutate { d -> d.copy(tasks = d.tasks.map { if (it.id == id) reopened else it }) }
             return ToggleResult(reopened, false, null)
@@ -690,7 +739,7 @@ class OrbitRepository(
             doneAt = today,
             updatedAt = today,
             // 对齐 core：完成任务不改 percent_done（进度只由子任务勾选派生）。
-            activities = task.activities + Activity(now, "done", "完成了任务", now),
+            activities = appendActivity(task.activities, Activity(now, "done", "完成了任务", now)),
         )
         var nextId = data.nextId
         val nextDue = nextRepeatDue(task, today)
@@ -954,7 +1003,7 @@ class OrbitRepository(
             subtasks = newSubtasks,
             reminders = reminders,
             updatedAt = today,
-            activities = existing.activities + Activity(now, "edit", "编辑了任务", now),
+            activities = appendActivity(existing.activities, Activity(now, "edit", "编辑了任务", now)),
         )
         mutate { d ->
             d.copy(tasks = d.tasks.map { if (it.id == taskId) updated else it }, nextId = next)
@@ -988,18 +1037,83 @@ class OrbitRepository(
         }
     }
 
-    /** 子任务转为独立任务：新建同标题任务并把该子任务摘出（其子级提升为顶层）。 */
+    /**
+     * 子任务转为独立任务（对齐 core `promote_todo_subtask`）：
+     * - 继承父任务 project/priority/due/start/重复/收藏等上下文；
+     * - 子任务已完成的保留完成态与完成日；
+     * - 整棵子孙子树随迁（直接子女提为顶层，更深层保留树形）；
+     * - 父任务摘出该子树并重算 percent_done；新任务按随迁子树重算。
+     */
     fun promoteSubtask(taskId: Long, subtaskId: Long): Long? {
         val target = task(taskId) ?: return null
         val subtask = target.subtasks.firstOrNull { it.id == subtaskId } ?: return null
-        val newId = createTask(TaskDraft(title = subtask.title, projectId = target.projectId, dueDate = target.dueDate))
-        updateTask(taskId) { task ->
-            val remaining = task.subtasks.filterNot { it.id == subtaskId }
-                .map { if (it.parentId == subtaskId) it.copy(parentId = null) else it }
-            // 对齐 core：转独立任务会重算父任务 percent_done。
-            task.copy(subtasks = remaining, percentDone = percentOf(remaining))
+        val subtreeIds = mutableSetOf(subtaskId)
+        var grown = true
+        while (grown) {
+            grown = false
+            target.subtasks.forEach { child ->
+                if (child.parentId in subtreeIds && subtreeIds.add(child.id)) grown = true
+            }
         }
-        return newId
+        val carried = target.subtasks
+            .filter { it.id in subtreeIds && it.id != subtaskId }
+            .map { if (it.parentId == subtaskId) it.copy(parentId = null) else it }
+        var next = data.nextId
+        val newTaskId = next++
+        val today = todayLocal().epochDay()
+        val now = Clock.System.now().toEpochMilliseconds()
+        val promoted = Task(
+            id = newTaskId,
+            uuid = "task-$newTaskId-$now",
+            title = subtask.title,
+            description = null,
+            projectId = target.projectId,
+            priority = target.priority,
+            status = if (subtask.done) TaskStatus.DONE else TaskStatus.PENDING,
+            doneAt = if (subtask.done) today else null,
+            dueDate = target.dueDate,
+            dueTime = target.dueTime,
+            startDate = target.startDate,
+            startTime = target.startTime,
+            durationMinutes = target.durationMinutes,
+            percentDone = percentOf(carried),
+            repeatDays = target.repeatDays,
+            repeatWeekdays = target.repeatWeekdays,
+            repeatFromDone = target.repeatFromDone,
+            repeatMode = target.repeatMode,
+            repeatAfter = target.repeatAfter,
+            repeatEndType = target.repeatEndType,
+            repeatEndParam = target.repeatEndParam,
+            repeatMonthMode = target.repeatMonthMode,
+            repeatNthWeek = target.repeatNthWeek,
+            favorite = target.favorite,
+            subtasks = carried,
+            position = (data.tasks.minOfOrNull { it.position } ?: 0) - 1,
+            createdAt = today,
+            updatedAt = today,
+            activities = listOf(Activity(now, "create", "由子任务「${subtask.title}」转为独立任务", now)),
+        )
+        mutate { d ->
+            d.copy(
+                tasks = listOf(promoted) + d.tasks.map { task ->
+                    if (task.id != taskId) task
+                    else {
+                        val remaining = task.subtasks.filterNot { it.id in subtreeIds }
+                        task.copy(
+                            subtasks = remaining,
+                            percentDone = percentOf(remaining),
+                            updatedAt = today,
+                            activities = appendActivity(
+                                task.activities,
+                                Activity(now + 1, "subtask_promote", "将子任务「${subtask.title}」转为独立任务", now),
+                            ),
+                        )
+                    }
+                },
+                nextId = next,
+            )
+        }
+        return newTaskId
     }
 
     fun toggleSubtask(taskId: Long, subtaskId: Long) {
@@ -1317,14 +1431,34 @@ class OrbitRepository(
         updateProject(id) { it.copy(reviewSnoozeUntil = today + days) }
     }
 
+    /**
+     * 设置项目回顾周期（对齐 core `set_project_review_interval`）：
+     * 开启且从未回顾时以今天起算（避免刚打开就逾期）；开启/关闭都清残留暂缓；
+     * 关闭保留上次回顾作历史。
+     */
+    fun setProjectReviewInterval(id: Long, days: Int?) {
+        val normalized = days?.takeIf { it > 0 }
+        val today = todayLocal().epochDay()
+        updateProject(id) { p ->
+            if (normalized == null) {
+                p.copy(reviewIntervalDays = null, reviewSnoozeUntil = null)
+            } else {
+                p.copy(
+                    reviewIntervalDays = normalized,
+                    reviewLastAt = p.reviewLastAt ?: today,
+                    reviewSnoozeUntil = null,
+                )
+            }
+        }
+    }
+
     fun projectsDueForReview(): List<Project> {
         val today = todayLocal().epochDay()
         return activeProjects.filter { p ->
-            val interval = p.reviewIntervalDays ?: return@filter false
-            val snooze = p.reviewSnoozeUntil
-            if (snooze != null && snooze > today) return@filter false
-            val last = p.reviewLastAt ?: (today - interval - 1)
-            last + interval <= today
+            val interval = p.reviewIntervalDays?.takeIf { it > 0 } ?: return@filter false
+            val base = (p.reviewLastAt ?: (today - interval)) + interval
+            val due = p.reviewSnoozeUntil?.let { maxOf(base, it) } ?: base
+            due <= today
         }
     }
 
@@ -1637,7 +1771,10 @@ class OrbitRepository(
                 tasks = d.tasks.map {
                     if (it.id == taskId) it.copy(
                         attachments = it.attachments + attachment,
-                        activities = it.activities + Activity(now, "attachment", "添加附件：$fileName", now),
+                        activities = appendActivity(
+                            it.activities,
+                            Activity(now, "attachment", "添加附件：$fileName", now),
+                        ),
                     ) else it
                 },
                 nextId = next,
@@ -1936,19 +2073,27 @@ class OrbitRepository(
                 v
             }
         }
-        val header = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status"
+        // 列名/顺序/单位对齐 Flutter/core `plaintext_export_api`（日期为本地零点毫秒、
+        // 标签分号分隔、含 id/status/done/done_at/start_date/percent_done/时间戳），
+        // 保证 CMP 导出可被 Flutter/core 直接按 Orbit 预设导入；旧 CMP 列名仍由导入器兼容。
+        val header = "id,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at"
+        fun dayToMs(day: Int?): String = day?.let { epochDayStartMillis(it).toString() } ?: ""
         val rows = source.joinToString("\n") { task ->
             listOf(
+                task.id.toString(),
                 esc(task.title),
-                esc(task.description),
                 esc(projectsById[task.projectId]?.title),
+                esc(task.labelIds.mapNotNull { labelsById[it]?.title }.joinToString(";")),
                 task.priority.toString(),
-                task.dueDate?.toString() ?: "",
-                task.dueTime?.toString() ?: "",
-                if (task.myDayDate != null) "1" else "0",
-                task.repeatDays.toString(),
-                esc(task.labelIds.mapNotNull { labelsById[it]?.title }.joinToString("|")),
                 task.status.name.lowercase(),
+                if (task.done) "1" else "0",
+                dayToMs(task.doneAt),
+                dayToMs(task.dueDate),
+                dayToMs(task.startDate),
+                task.percentDone.toString(),
+                esc(task.description),
+                epochDayStartMillis(task.createdAt).toString(),
+                epochDayStartMillis(task.updatedAt).toString(),
             ).joinToString(",")
         }
         return header + "\n" + rows

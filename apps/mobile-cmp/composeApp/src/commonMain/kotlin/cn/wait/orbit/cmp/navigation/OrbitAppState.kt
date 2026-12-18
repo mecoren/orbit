@@ -51,6 +51,10 @@ class OrbitAppState(val repo: OrbitRepository) {
     var calendarYear by mutableStateOf(todayLocal().year)
     var calendarMonth by mutableStateOf(todayLocal().month.number)
 
+    /** 列表 ⋮「保存为筛选器」带入构建器的预填条件（消费后清空）。 */
+    var pendingSavedFilterDraft by mutableStateOf<cn.wait.orbit.cmp.data.model.TaskFilterConditions?>(null)
+        private set
+
     private val stacks = mutableStateMapOf<NavModule, androidx.compose.runtime.snapshots.SnapshotStateList<Screen>>()
     /** 跨模块访问历史（LIFO、相邻去重、上限 32；对齐 Flutter OrbitNavHistory）。 */
     private val moduleHistory = mutableListOf<NavModule>()
@@ -130,6 +134,18 @@ class OrbitAppState(val repo: OrbitRepository) {
     fun openTask(taskId: Long) = navigate(Screen.Detail(taskId))
 
     fun openTaskList(spec: TaskListSpec) = navigate(Screen.TaskList(spec))
+
+    /** 打开筛选器页并带入当前列表条件，进入后自动弹出预填的构建器（对齐 Flutter）。 */
+    fun openSavedFiltersWithDraft(conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions) {
+        pendingSavedFilterDraft = conditions
+        navigate(Screen.SavedFilters)
+    }
+
+    fun consumeSavedFilterDraft(): cn.wait.orbit.cmp.data.model.TaskFilterConditions? {
+        val draft = pendingSavedFilterDraft
+        pendingSavedFilterDraft = null
+        return draft
+    }
 
     fun quickAddDefaults(): QuickAddDefaults {
         val today = todayLocal()

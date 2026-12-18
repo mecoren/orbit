@@ -59,3 +59,17 @@ dependencies {
     // MainActivity 继承 OrbitActivity(FragmentActivity)，编译期需要 fragment 类。
     implementation(libs.androidx.fragment)
 }
+
+// 发版安全门禁：正式 release 必须注入签名环境变量；本地/CI 仅做 R8 校验时
+// 显式传 -PorbitCmpAllowUnsignedRelease=true，避免无意产出“看起来可发”的未签名包。
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+    doFirst {
+        if (android.signingConfigs.findByName("release") == null && !project.hasProperty("orbitCmpAllowUnsignedRelease")) {
+            throw GradleException(
+                "Release 构建缺少签名配置：请注入 ORBIT_CMP_KEYSTORE / ORBIT_CMP_STORE_PASSWORD / " +
+                    "ORBIT_CMP_KEY_ALIAS / ORBIT_CMP_KEY_PASSWORD；仅做本地或 CI 未签名 R8 校验时显式传 " +
+                    "-PorbitCmpAllowUnsignedRelease=true",
+            )
+        }
+    }
+}

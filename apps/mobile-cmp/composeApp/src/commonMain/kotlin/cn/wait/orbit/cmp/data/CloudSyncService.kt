@@ -30,8 +30,8 @@ class CloudSyncService(private val repo: OrbitRepository) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    /** 同步会话口令：未解锁时抛 SyncLockedException，绝不回退空口令。 */
-    private fun sessionKey(): ByteArray = OrbitCrypto.syncKey(repo.requireSyncPassword())
+    /** 同步会话口令：未解锁时抛 SyncLockedException；派生密钥复用仓库解锁缓存（仅首次 PBKDF2）。 */
+    private fun sessionKey(): ByteArray = repo.requireSyncKey()
 
     private fun record(
         mode: String,
@@ -80,6 +80,30 @@ class CloudSyncService(private val repo: OrbitRepository) {
             }
         } finally {
             client.close()
+        }
+    }
+
+    /**
+     * 修改同步密码并重传云端（对齐 Flutter/core v2 改密语义）：
+     * 旧口令校验 → 更新本地密钥方案 → 已配置云同步时立即用新密钥全量覆盖上传；
+     * 上传失败回滚本地密码与校验器，避免云端旧密文与新密钥分叉。
+     */
+    suspend fun changePasswordAndRekey(
+        oldPassword: String,
+        newPassword: String,
+        onStage: (String) -> Unit = {},
+    ): String {
+        val oldMeta = repo.settings.syncCrypto
+        if (!repo.changeSyncPassword(oldPassword, newPassword)) error("当前同步密码错误")
+        val config = repo.settings.syncConfig
+        if (config.serverUrl.isBlank()) return "同步密码已修改（尚未配置云同步，仅本机生效）"
+        return try {
+            onStage("用新密钥重传云端")
+            pushOnly(config, onStage)
+            "同步密码已修改，云端数据已用新密钥重传"
+        } catch (e: Throwable) {
+            repo.restoreSyncCrypto(oldMeta, oldPassword)
+            error("云端重传失败，已恢复原同步密码：${e.message ?: "未知错误"}")
         }
     }
 

@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 actual object UpdateInstallPlatform {
 
@@ -42,6 +43,7 @@ actual object UpdateInstallPlatform {
     actual suspend fun downloadApk(
         url: String,
         version: String,
+        expectedSha256: String?,
         onProgress: (received: Long, total: Long) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         require(url.startsWith("https://") || url.startsWith("http://")) { "更新地址不合法" }
@@ -71,6 +73,7 @@ actual object UpdateInstallPlatform {
             val total = connection.contentLengthLong
             var received = 0L
             var lastReport = 0L
+            val digest = expectedSha256?.takeIf { it.isNotBlank() }?.let { MessageDigest.getInstance("SHA-256") }
             connection.inputStream.use { input ->
                 part.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -81,6 +84,7 @@ actual object UpdateInstallPlatform {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
+                        digest?.update(buffer, 0, read)
                         received += read
                         val now = System.currentTimeMillis()
                         if (now - lastReport >= 200) {
@@ -91,6 +95,12 @@ actual object UpdateInstallPlatform {
                 }
             }
             if (total > 0 && received < total) error("下载不完整（$received/$total 字节）")
+            if (digest != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                    error("更新包 SHA-256 校验失败")
+                }
+            }
             val header = ByteArray(4)
             val headerRead = part.inputStream().use { it.read(header) }
             if (headerRead != 4 ||

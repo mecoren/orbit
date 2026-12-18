@@ -2,6 +2,8 @@ package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.model.QuickView
+import cn.wait.orbit.cmp.data.model.Attachment
+import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Subtask
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskFilterConditions
@@ -86,6 +88,27 @@ class SavedFilterConditionsTest {
         assertTrue(TaskQuery.matchesConditions(closed, onlyNone, 500))
         assertTrue(TaskQuery.matchesConditions(none, onlyNone, 500))
         assertTrue(TaskQuery.matchesConditions(open, TaskFilterConditions(), 500))
+    }
+
+    @Test
+    fun reminderAndAttachmentTriStateFilters() {
+        val withReminder = task(1).copy(reminders = listOf(Reminder(1, 1000)))
+        val withAttachment = task(2).copy(
+            attachments = listOf(Attachment(1, "a.png", "image/png", 10, "AA==", createdAt = 1)),
+        )
+        val plain = task(3)
+        val onlyReminder = TaskFilterConditions(hasReminder = true)
+        val noReminder = TaskFilterConditions(hasReminder = false)
+        assertTrue(TaskQuery.matchesConditions(withReminder, onlyReminder, 500))
+        assertFalse(TaskQuery.matchesConditions(plain, onlyReminder, 500))
+        assertTrue(TaskQuery.matchesConditions(plain, noReminder, 500))
+        assertFalse(TaskQuery.matchesConditions(withReminder, noReminder, 500))
+        val noAttachment = TaskFilterConditions(hasAttachment = false)
+        val onlyAttachment = TaskFilterConditions(hasAttachment = true)
+        assertTrue(TaskQuery.matchesConditions(plain, noAttachment, 500))
+        assertFalse(TaskQuery.matchesConditions(withAttachment, noAttachment, 500))
+        assertTrue(TaskQuery.matchesConditions(withAttachment, onlyAttachment, 500))
+        assertTrue(TaskQuery.matchesConditions(withReminder, TaskFilterConditions(), 500))
     }
 
     @Test

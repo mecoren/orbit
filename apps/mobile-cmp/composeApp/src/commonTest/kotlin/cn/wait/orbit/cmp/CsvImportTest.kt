@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.CsvImportPreset
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -39,6 +40,52 @@ class CsvImportTest {
         val rows = parseCsvRows("\uFEFFa,b\r\n\"x,y\",\"he said \"\"hi\"\"\"\n")
         assertEquals(listOf("a", "b"), rows[0])
         assertEquals(listOf("x,y", "he said \"hi\""), rows[1])
+    }
+
+    @Test
+    fun coreFlutterCsvFormatImportsAndCmpExportMatchesCoreColumns() {
+        val due = day(2026, 12, 20)
+        val start = day(2026, 12, 18)
+        val done = day(2026, 12, 17)
+        // Flutter/core plaintext_export CSV：snake_case 列 + 毫秒日期 + 分号标签
+        val coreCsv = "\uFEFF" + "id,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at\n" +
+            "7,核心导出,工作,标签A;标签B,4,done,1,${epochDayStartMillis(done)},${epochDayStartMillis(due)},${epochDayStartMillis(start)},50,\"描述,带逗号\",${epochDayStartMillis(start)},${epochDayStartMillis(start)}"
+        val repo = importRepo()
+        assertEquals(1, repo.importCsvPreset(coreCsv, CsvImportPreset.ORBIT).success)
+        val imported = repo.activeTasks.single()
+        assertEquals("核心导出", imported.title)
+        assertEquals(due, imported.dueDate)
+        assertEquals(start, imported.startDate)
+        assertEquals(done, imported.doneAt)
+        assertEquals(4, imported.priority)
+        assertEquals("描述,带逗号", imported.description)
+        assertEquals(setOf("标签A", "标签B"), repo.labelsOf(imported).map { it.title }.toSet())
+        assertEquals(TaskStatus.DONE, imported.status)
+
+        // CMP 导出的表头与 Flutter/core 14 列一致，可被 Flutter 按 Orbit 预设直接读回。
+        val target = importRepo()
+        val pid = target.createProject("工作", "#3B82F6")
+        val lid = target.createLabel("重要", "#F59E0B")
+        target.createTask(
+            TaskDraft(
+                title = "CMP 导出",
+                projectId = pid,
+                priority = 3,
+                dueDate = due,
+                startDate = start,
+                labelIds = listOf(lid),
+            ),
+        )
+        val exported = target.exportCsv()
+        assertTrue(exported.startsWith("id,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at"))
+        val back = importRepo()
+        assertEquals(1, back.importCsvPreset(exported, CsvImportPreset.ORBIT).success)
+        val roundTrip = back.activeTasks.single()
+        assertEquals("CMP 导出", roundTrip.title)
+        assertEquals(due, roundTrip.dueDate)
+        assertEquals(start, roundTrip.startDate)
+        assertEquals(3, roundTrip.priority)
+        assertEquals(listOf("重要"), back.labelsOf(roundTrip).map { it.title })
     }
 
     @Test

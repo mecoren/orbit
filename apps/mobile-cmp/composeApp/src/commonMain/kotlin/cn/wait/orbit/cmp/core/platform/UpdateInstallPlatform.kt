@@ -24,6 +24,7 @@ expect object UpdateInstallPlatform {
     suspend fun downloadApk(
         url: String,
         version: String,
+        expectedSha256: String?,
         onProgress: (received: Long, total: Long) -> Unit,
     ): String
 

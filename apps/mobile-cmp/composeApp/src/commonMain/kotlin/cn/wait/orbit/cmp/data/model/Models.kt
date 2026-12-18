@@ -384,8 +384,8 @@ data class AppSettings(
     val digestMinute: Int = 0,
     /** 到期提醒总开关（关闭后只记历史、不弹窗；对齐 Flutter reminder_enabled）。 */
     val notificationEnabled: Boolean = true,
-    /** 每日容量预算（分钟；null/≤0 = 未设，不做超载判定）。 */
-    val capacityBudgetMinutes: Int? = 480,
+    /** 每日容量预算（分钟；null = 未设，不做超载判定；对齐 Flutter 默认不设预算）。 */
+    val capacityBudgetMinutes: Int? = null,
     val reminderIntervalMs: Long = 5 * 60 * 1000L,
     val startWeekOnMonday: Boolean = true,
     val masterAuth: MasterAuth = MasterAuth(),
@@ -503,8 +503,10 @@ data class TaskFilterConditions(
     val createdFromMs: Long? = null,
     val doneFromMs: Long? = null,
     val includeNoDate: Boolean = true,
-    val hasReminder: Boolean = false,
-    val hasAttachment: Boolean = false,
+    /** 提醒三态：null 不限 / true 仅有 / false 仅无（对齐 Flutter `has_reminder`）。 */
+    val hasReminder: Boolean? = null,
+    /** 附件三态：null 不限 / true 仅有 / false 仅无（对齐 Flutter `has_attachment`）。 */
+    val hasAttachment: Boolean? = null,
     /** 未完成子任务三态：null 不限 / true 仅有 / false 仅无（对齐 Flutter `has_open_subtask`）。 */
     val hasOpenSubtask: Boolean? = null,
 )

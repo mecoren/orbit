@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +55,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
+import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.data.Priority
@@ -61,7 +64,7 @@ import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
-/** 保存筛选器：列表 + 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
+/** 保存筛选器：列表（行内展开命中预览）+ 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
 @Composable
 fun SavedFiltersScreen(state: OrbitAppState) {
     val filterCounts = remember(state.repo.tasksRevision, state.repo.savedFilters) {
@@ -73,6 +76,12 @@ fun SavedFiltersScreen(state: OrbitAppState) {
 
     val overlay = LocalOverlay.current
     val filters = state.repo.savedFilters
+    var expandedId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) {
+        state.consumeSavedFilterDraft()?.let { draft ->
+            showFilterEditor(state, overlay, null, draft)
+        }
+    }
     OrbitGlassHeaderPage(
         header = {
         OrbitPageHeader(
@@ -110,11 +119,7 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                 item(key = filter.id) {
                     OrbitCardBox(
                         padding = PaddingValues(14.dp),
-                        onClick = {
-                            state.openTaskList(
-                                TaskListSpec(title = filter.name, conditions = filter.conditions),
-                            )
-                        },
+                        onClick = { expandedId = if (expandedId == filter.id) null else filter.id },
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OrbitIcon(OrbitIconName.filter, OrbitTheme.colors.accent, size = 18.dp)
@@ -154,6 +159,50 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                 }
                             }, size = 16.dp)
                         }
+                        if (expandedId == filter.id) {
+                            val matched = remember(filter.id, state.repo.tasksRevision, state.repo.savedFilters) {
+                                state.repo.activeTasks.filter { TaskQuery.matchesConditions(it, filter.conditions) }
+                            }
+                            OrbitDivider(Modifier.padding(top = 10.dp))
+                            Text(
+                                "共 ${matched.size} 项 · 预览前 ${minOf(20, matched.size)} 项",
+                                color = OrbitTheme.colors.secondaryText,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            matched.take(20).forEach { task ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { state.openTask(task.id) }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OrbitIcon(
+                                        if (task.done) OrbitIconName.checkCircle2 else OrbitIconName.circle,
+                                        if (task.done) OrbitTheme.colors.deactivatedText else OrbitTheme.colors.accent,
+                                        size = 14.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        task.title,
+                                        color = if (task.done) OrbitTheme.colors.deactivatedText else OrbitTheme.colors.bodyText,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (task.done) {
+                                        Text("已完成", color = OrbitTheme.colors.deactivatedText, fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                            OrbitTextButton(
+                                "查看全部 ${matched.size} 项",
+                                onClick = {
+                                    state.openTaskList(TaskListSpec(title = filter.name, conditions = filter.conditions))
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -173,8 +222,8 @@ fun conditionSummary(c: TaskFilterConditions): String {
     if (c.myDayOnly) parts += "我的一天"
     if (c.dueOverdue) parts += "仅已逾期"
     c.hasOpenSubtask?.let { parts += if (it) "有未完成子任务" else "无未完成子任务" }
-    if (c.hasReminder) parts += "有提醒"
-    if (c.hasAttachment) parts += "有附件"
+    c.hasReminder?.let { parts += if (it) "有提醒" else "无提醒" }
+    c.hasAttachment?.let { parts += if (it) "有附件" else "无附件" }
     c.dueFromMs?.let { parts += "截止晚于 ${filterDateText(it)}" }
     c.dueUntilMs?.let { parts += "截止早于 ${filterDateText(it)}" }
     c.createdFromMs?.let { parts += "创建晚于 ${filterDateText(it)}" }
@@ -209,11 +258,16 @@ private fun TaskFilterConditions.withDate(field: FilterDateField, value: Long?):
         FilterDateField.DONE_FROM -> copy(doneFromMs = value)
     }
 
-private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, existing: SavedFilter?) {
+private fun showFilterEditor(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    existing: SavedFilter?,
+    initialConditions: TaskFilterConditions? = null,
+) {
     overlay.show {
         var name by remember { mutableStateOf(existing?.name ?: "") }
         var conditions by remember {
-            mutableStateOf(existing?.conditions ?: TaskFilterConditions())
+            mutableStateOf(existing?.conditions ?: initialConditions ?: TaskFilterConditions())
         }
         var pickerField by remember { mutableStateOf<FilterDateField?>(null) }
         var pickerYear by remember { mutableStateOf(todayLocal().year) }
@@ -355,7 +409,7 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
                 OrbitMonthGrid(
                     year = pickerYear,
                     month = pickerMonth,
-                    selectedDay = conditions.dateFor(field)?.let { epochDayOfMillis(it) },
+                    selectedDay = conditions.dateFor(field)?.let { dateFromEpochDay(epochDayOfMillis(it)).day },
                     onSelectDay = { day ->
                         conditions = conditions.withDate(field, epochDayStartMillis(day)).copy(dueWithinDays = null)
                         pickerField = null
@@ -373,21 +427,15 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
                 OrbitChip("我的一天", conditions.myDayOnly, onClick = {
                     conditions = conditions.copy(myDayOnly = !conditions.myDayOnly)
                 })
-                OrbitChip("有提醒", conditions.hasReminder, onClick = {
-                    conditions = conditions.copy(hasReminder = !conditions.hasReminder)
-                })
-                OrbitChip("有附件", conditions.hasAttachment, onClick = {
-                    conditions = conditions.copy(hasAttachment = !conditions.hasAttachment)
-                })
             }
-            Spacer(Modifier.height(10.dp))
-            Text("未完成子任务", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "不限", true to "仅有", false to "仅无").forEach { (value, label) ->
-                    OrbitChip(label, conditions.hasOpenSubtask == value, onClick = {
-                        conditions = conditions.copy(hasOpenSubtask = value)
-                    })
-                }
+            TriStateFilterRow("提醒", conditions.hasReminder) { value ->
+                conditions = conditions.copy(hasReminder = value)
+            }
+            TriStateFilterRow("附件", conditions.hasAttachment) { value ->
+                conditions = conditions.copy(hasAttachment = value)
+            }
+            TriStateFilterRow("未完成子任务", conditions.hasOpenSubtask) { value ->
+                conditions = conditions.copy(hasOpenSubtask = value)
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -405,6 +453,24 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
                     modifier = Modifier.weight(1f),
                     enabled = name.isNotBlank(),
                 )
+            }
+        }
+    }
+}
+
+/** 三态筛选行（不限 / 仅有 / 仅无）：提醒、附件、未完成子任务共用。 */
+@Composable
+private fun TriStateFilterRow(
+    label: String,
+    value: Boolean?,
+    onChange: (Boolean?) -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 10.dp)) {
+        Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(null to "不限", true to "仅有", false to "仅无").forEach { (option, text) ->
+                OrbitChip(text, value == option, onClick = { onChange(option) })
             }
         }
     }

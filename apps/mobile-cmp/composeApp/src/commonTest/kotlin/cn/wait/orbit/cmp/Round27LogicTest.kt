@@ -1,10 +1,13 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.formatRelativeTime
 import cn.wait.orbit.cmp.core.time.nextMonday
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.ReviewFormat
+import cn.wait.orbit.cmp.data.SyncLockedException
 import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.descendantProjectIds
 import cn.wait.orbit.cmp.data.model.OrbitData
@@ -16,7 +19,9 @@ import cn.wait.orbit.cmp.data.model.TaskListSpec
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 private class Round27Storage : OrbitStorage {
@@ -134,6 +139,109 @@ class Round27LogicTest {
         assertEquals(cn.wait.orbit.cmp.navigation.Screen.Today, state.currentScreen)
         assertTrue(!state.back())
         assertTrue(!state.hasModuleHistory)
+    }
+
+    @Test
+    fun relativeTimeMatchesFlutterBuckets() {
+        val now = 1_800_000_000_000L
+        assertEquals("刚刚", formatRelativeTime(now - 30_000L, now))
+        assertEquals("5分钟前", formatRelativeTime(now - 5 * 60_000L, now))
+        assertEquals("3小时前", formatRelativeTime(now - 3 * 3_600_000L, now))
+        assertEquals("2天前", formatRelativeTime(now - 2 * 86_400_000L, now))
+        assertTrue(formatRelativeTime(now - 9 * 86_400_000L, now).matches(Regex("\\d{4}-\\d{2}-\\d{2}")))
+    }
+
+    @Test
+    fun taskActivityLogIsBoundedAt100() {
+        val repo = OrbitRepository(Round27Storage())
+        val id = repo.createTask(TaskDraft(title = "活动上限"))
+        repeat(150) { repo.updateTask(id, "编辑 $it") { task -> task } }
+        val task = repo.task(id)!!
+        assertEquals(100, task.activities.size)
+        assertEquals("编辑 149", task.activities.last().detail)
+    }
+
+    @Test
+    fun projectReviewIntervalSemanticsMatchCore() {
+        val repo = OrbitRepository(Round27Storage())
+        val today = todayLocal().epochDay()
+        val id = repo.createProject("回顾项目", "#3B82F6")
+        repo.setProjectReviewInterval(id, 7)
+        val enabled = repo.projects.first { it.id == id }
+        assertEquals(today, enabled.reviewLastAt, "首次开启从今天起算")
+        assertEquals(null, enabled.reviewSnoozeUntil)
+        assertTrue(repo.projectsDueForReview().none { it.id == id }, "刚开启不应立即到期")
+
+        // 暂缓只往后推：到期取 max(周期到期, 暂缓日)
+        repo.updateProject(id) { it.copy(reviewLastAt = today - 8, reviewSnoozeUntil = today + 7) }
+        assertTrue(repo.projectsDueForReview().none { it.id == id })
+        assertEquals(0, ReviewFormat.overdueDays(7, today - 8, today, today))
+        repo.updateProject(id) { it.copy(reviewSnoozeUntil = today) }
+        assertTrue(repo.projectsDueForReview().any { it.id == id })
+
+        // 关闭清暂缓并保留上次回顾
+        repo.updateProject(id) { it.copy(reviewSnoozeUntil = today + 3) }
+        repo.setProjectReviewInterval(id, null)
+        val closed = repo.projects.first { it.id == id }
+        assertEquals(null, closed.reviewIntervalDays)
+        assertEquals(null, closed.reviewSnoozeUntil)
+        assertTrue(repo.projectsDueForReview().none { it.id == id })
+    }
+
+    @Test
+    fun promoteSubtaskInheritsContextAndCarriesSubtree() {
+        val repo = OrbitRepository(Round27Storage())
+        val today = todayLocal().epochDay()
+        val project = repo.createProject("项目", "#3B82F6")
+        val parentId = repo.createTask(
+            TaskDraft(
+                title = "父任务",
+                projectId = project,
+                priority = 4,
+                dueDate = today + 2,
+                dueTime = 600,
+                favorite = true,
+            ),
+        )
+        repo.addSubtask(parentId, "子任务")
+        val sub = repo.task(parentId)!!.subtasks.first()
+        repo.addSubtask(parentId, "孙任务", parentId = sub.id)
+        val grand = repo.task(parentId)!!.subtasks.first { it.title == "孙任务" }
+        repo.addSubtask(parentId, "曾孙任务", parentId = grand.id)
+        repo.addSubtask(parentId, "另一个")
+        val promotedId = repo.promoteSubtask(parentId, sub.id)!!
+        val promoted = repo.task(promotedId)!!
+        assertEquals(4, promoted.priority)
+        assertEquals(project, promoted.projectId)
+        assertEquals(today + 2, promoted.dueDate)
+        assertEquals(600, promoted.dueTime)
+        assertTrue(promoted.favorite)
+        assertEquals(setOf("孙任务", "曾孙任务"), promoted.subtasks.map { it.title }.toSet())
+        assertEquals(null, promoted.subtasks.first { it.title == "孙任务" }.parentId)
+        assertEquals(
+            promoted.subtasks.first { it.title == "孙任务" }.id,
+            promoted.subtasks.first { it.title == "曾孙任务" }.parentId,
+        )
+        val parentAfter = repo.task(parentId)!!
+        assertEquals(listOf("另一个"), parentAfter.subtasks.map { it.title })
+        assertEquals(0, parentAfter.percentDone)
+    }
+
+    @Test
+    fun syncKeyCacheFollowsUnlockLockAndRollback() {
+        val repo = OrbitRepository(Round27Storage())
+        repo.setSyncPassword("secret-123")
+        val first = repo.requireSyncKey()
+        val oldMeta = repo.settings.syncCrypto
+        repo.lockSyncPassword()
+        assertFailsWith<SyncLockedException> { repo.requireSyncKey() }
+        assertTrue(repo.unlockSyncPassword("secret-123"))
+        assertContentEquals(first, repo.requireSyncKey())
+        repo.changeSyncPassword("secret-123", "secret-456")
+        assertTrue(!first.contentEquals(repo.requireSyncKey()))
+        repo.restoreSyncCrypto(oldMeta, "secret-123")
+        assertEquals(oldMeta, repo.settings.syncCrypto)
+        assertContentEquals(first, repo.requireSyncKey())
     }
 
     @Test

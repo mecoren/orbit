@@ -40,6 +40,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.Text
@@ -200,9 +201,19 @@ fun SwipeableTaskRow(
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val overlay = LocalOverlay.current
     SwipeTaskRow(
         onComplete = { state.completeTaskWithUndo(task.id) },
-        onDelete = { state.deleteTaskWithUndo(task.id) },
+        // 对齐 Flutter：左滑删除先二次确认（显示任务标题），确认后入回收站并可撤销。
+        onDelete = {
+            showConfirm(
+                overlay,
+                "删除任务",
+                "确定要删除「${task.title.take(24)}」吗？任务将移入回收站，可在撤销提示或回收站中恢复。",
+                "删除",
+                true,
+            ) { state.deleteTaskWithUndo(task.id) }
+        },
         modifier = modifier,
         // 卡片行由 TaskRow 的 OrbitCardSegment 自绘 surface/描边，外层让出透明底，
         // 左右滑动时露出的动作面板才在卡片后面。

@@ -24,6 +24,10 @@ data class UpdateInfo(
     val notes: String?,
     val downloadUrl: String,
     val apkUrl: String,
+    /** 清单 apk 资产名（下载前按命名白名单校验，不信任任意路径）。 */
+    val apkName: String,
+    /** 清单 APK SHA-256（64 位十六进制；下载完成后必须一致才交给安装器）。 */
+    val sha256: String,
 )
 
 object UpdateService {
@@ -34,9 +38,40 @@ object UpdateService {
         "https://github.com/mecoren/orbit/releases/latest"
 
     /** 由清单版本号拼 Android APK 直链（与 CMP 发版资产命名逐字一致）。 */
-    fun apkDownloadUrl(version: String): String {
+    fun apkDownloadUrl(version: String, apkName: String? = null): String {
         val normalized = version.trim().trimStart('v', 'V').trim()
-        return "https://github.com/mecoren/orbit/releases/download/v$normalized/Orbit-CMP_$normalized.apk"
+        val safeVersion = normalized.replace(Regex("[^0-9A-Za-z._-]"), "_").replace("..", "_")
+        val asset = apkName?.takeIf { it.matches(Regex("[0-9A-Za-z._-]+\\.apk")) }
+            ?: "Orbit-CMP_$safeVersion.apk"
+        return "https://github.com/mecoren/orbit/releases/download/v$safeVersion/$asset"
+    }
+
+    /** 解析并校验 `latest-cmp.json`；版本/资产名/哈希任一非法即拒绝更新。 */
+    fun parseManifest(raw: String): UpdateInfo {
+        val body = Json.parseToJsonElement(raw).jsonObject
+        val version = body["version"]?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: error("清单缺少 version")
+        val apk = body["apk"]?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: error("清单缺少 apk")
+        if (!apk.matches(Regex("[0-9A-Za-z._-]+\\.apk"))) error("清单 apk 资产名不合法")
+        val sha = body["sha256"]?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+            ?: error("清单缺少或非法的 sha256")
+        return UpdateInfo(
+            version = version,
+            pubDate = body["pub_date"]?.jsonPrimitive?.contentOrNull,
+            notes = body["notes"]?.jsonPrimitive?.contentOrNull,
+            downloadUrl = RELEASES_PAGE_URL,
+            apkUrl = apkDownloadUrl(version, apk),
+            apkName = apk,
+            sha256 = sha,
+        )
     }
 
     /** 只比前三段数字；`v` 前缀与 `-beta`/`+42` 后缀忽略。 */
@@ -64,18 +99,7 @@ object UpdateService {
             if (response.status.value !in 200..299) {
                 error("HTTP ${response.status.value}")
             }
-            val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-            val version = body["version"]?.jsonPrimitive?.contentOrNull
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: error("清单缺少 version")
-            return UpdateInfo(
-                version = version,
-                pubDate = body["pub_date"]?.jsonPrimitive?.contentOrNull,
-                notes = body["notes"]?.jsonPrimitive?.contentOrNull,
-                downloadUrl = RELEASES_PAGE_URL,
-                apkUrl = apkDownloadUrl(version),
-            )
+            return parseManifest(response.bodyAsText())
         } finally {
             client.close()
         }

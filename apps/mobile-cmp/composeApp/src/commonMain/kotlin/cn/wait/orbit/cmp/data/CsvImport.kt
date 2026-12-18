@@ -196,10 +196,23 @@ private fun csvCell(header: List<String>, row: List<String>, name: String): Stri
     return row[index].trim().ifEmpty { null }
 }
 
+/** 兼容 CMP 旧列名（camelCase）与 Flutter/core 列名（snake_case）。 */
+private fun csvCellAny(header: List<String>, row: List<String>, vararg names: String): String? {
+    names.forEach { name -> csvCell(header, row, name)?.let { return it } }
+    return null
+}
+
+/** CMP 旧导出写 epochDay 整数；Flutter/core 导出写毫秒时间戳——按量级区分。 */
 private fun parseFlexibleEpochDay(text: String?): Int? {
     val s = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    // CMP 自家导出写 epochDay 数字（正负均可）
-    s.toIntOrNull()?.let { return it }
+    s.toLongOrNull()?.let { n ->
+        if (n > 100_000L || n < -100_000L) {
+            return kotlin.time.Instant.fromEpochMilliseconds(n)
+                .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
+                .date.epochDay()
+        }
+        return n.toInt()
+    }
     val datePart = s.substringBefore(' ').substringBefore('T')
     val sep = when {
         '-' in datePart -> '-'
@@ -278,13 +291,14 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
             ?: csvCell(header, row, "priority")?.toIntOrNull(),
         status = status,
         doneDay = doneDay ?: if (status == TaskStatus.DONE) todayLocal().epochDay() else null,
-        dueDate = parseFlexibleEpochDay(csvCell(header, row, "dueDate")),
-        dueTime = csvCell(header, row, "dueTime")?.toIntOrNull(),
-        startDate = parseFlexibleEpochDay(csvCell(header, row, "startDate")),
-        myDay = csvCell(header, row, "myDay") == "1",
-        repeatDays = csvCell(header, row, "repeatDays")?.toIntOrNull() ?: 0,
+        dueDate = parseFlexibleEpochDay(csvCellAny(header, row, "due_date", "dueDate")),
+        dueTime = csvCellAny(header, row, "due_time", "dueTime")?.toIntOrNull(),
+        startDate = parseFlexibleEpochDay(csvCellAny(header, row, "start_date", "startDate")),
+        myDay = csvCellAny(header, row, "my_day", "myDay") == "1",
+        repeatDays = csvCellAny(header, row, "repeat_days", "repeatDays")?.toIntOrNull() ?: 0,
+        // Flutter/core 用分号分隔标签（避开 CSV 逗号），CMP 旧导出用竖线：两种都认。
         labelNames = csvCell(header, row, "labels")
-            ?.split("|")
+            ?.split(Regex("[;|]"))
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
             ?: emptyList(),

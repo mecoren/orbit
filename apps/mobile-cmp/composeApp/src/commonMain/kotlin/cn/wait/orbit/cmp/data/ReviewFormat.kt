@@ -23,9 +23,18 @@ object ReviewFormat {
         return presets.firstOrNull { it.first == days }?.second ?: "每 $days 天"
     }
 
-    /** 逾期天数：0 = 今天到期；从未回顾按「今天刚好到期」处理。 */
-    fun overdueDays(intervalDays: Int, lastReviewedDay: Int?, todayDay: Int): Int {
-        val dueDay = (lastReviewedDay ?: (todayDay - intervalDays)) + intervalDays
+    /**
+     * 逾期天数：0 = 今天到期；从未回顾按「今天刚好到期」处理；
+     * [snoozeUntil] 只往后推（到期取 max(周期到期, 暂缓日)，对齐 core `review_due_day_index`）。
+     */
+    fun overdueDays(
+        intervalDays: Int,
+        lastReviewedDay: Int?,
+        todayDay: Int,
+        snoozeUntil: Int? = null,
+    ): Int {
+        val base = (lastReviewedDay ?: (todayDay - intervalDays)) + intervalDays
+        val dueDay = if (snoozeUntil != null) maxOf(base, snoozeUntil) else base
         return (todayDay - dueDay).coerceAtLeast(0)
     }
 

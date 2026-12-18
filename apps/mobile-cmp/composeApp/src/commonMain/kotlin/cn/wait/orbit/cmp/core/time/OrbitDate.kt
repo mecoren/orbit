@@ -118,6 +118,23 @@ fun formatFullDateTime(epochMillis: Long): String {
     return "${dt.year}-$mo-$d $h:$m"
 }
 
+/** 相对时间：刚刚 / N分钟前 / N小时前 / N天前 / yyyy-MM-dd（对齐 Flutter formatRelativeTime）。 */
+fun formatRelativeTime(epochMillis: Long, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String {
+    val diff = nowMillis - epochMillis
+    val minute = 60_000L
+    val hour = 60 * minute
+    val day = 24 * hour
+    if (diff < minute) return "刚刚"
+    if (diff < hour) return "${diff / minute}分钟前"
+    if (diff < day) return "${diff / hour}小时前"
+    if (diff < 7 * day) return "${diff / day}天前"
+    val dt = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
+    val mo = dt.month.number.toString().padStart(2, '0')
+    val d = dt.day.toString().padStart(2, '0')
+    return "${dt.year}-$mo-$d"
+}
+
 /** 提醒时间戳 → 本地「HH:mm」（列表行提醒徽标用）。 */
 fun formatReminderClock(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)

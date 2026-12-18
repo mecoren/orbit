@@ -9,6 +9,7 @@ actual object UpdateInstallPlatform {
     actual suspend fun downloadApk(
         url: String,
         version: String,
+        expectedSha256: String?,
         onProgress: (received: Long, total: Long) -> Unit,
     ): String = error("应用内更新仅支持 Android")
     actual fun installApk(path: String): Boolean = false

@@ -89,7 +89,7 @@ class FullBackupService(private val repo: OrbitRepository) {
         prettyPrint = false
     }
 
-    private fun key(): ByteArray = OrbitCrypto.syncKey(repo.requireSyncPassword())
+    private fun key(): ByteArray = repo.requireSyncKey()
 
     /** 导出为 `.orfullsync` 文本（密文信封；调用方负责落盘/选目录）。 */
     fun exportPayload(): String {
