@@ -2,6 +2,8 @@
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
 import { buildFilterConditions } from "./app/filterform";
+import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
+import { formatClockMs, syncLedgerModules } from "./app/syncledger";
 import { snoozeTargetMs } from "./app/reminder";
 import { timeslotDropPatch } from "./app/timeblock";
 
@@ -761,6 +763,10 @@ test("scans and cleans cloud orphan attachments", async () => {
   await app.press("label:扫描云端孤儿");
   await app.waitFor("text:1 个未引用云端对象", { timeout: 15000 });
   await app.press("label:清理云端孤儿");
+  await app.waitFor("text:清理云端孤儿附件", { timeout: 15000 });
+  await app.press("label:全选云端孤儿");
+  await app.waitFor("text:清理选中（1）", { timeout: 15000 });
+  await app.press("text:清理选中（1）");
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("云端孤儿清理完成")),
     { timeout: 15000 },
@@ -1760,4 +1766,184 @@ test("creates a multi-project saved filter and applies it", async () => {
   await app.waitFor(`text:${t1}`, { timeout: 15000 });
   await app.waitFor(`text:${t2}`, { timeout: 15000 });
   expect(app.shows(`text:${t0}`)).toBe(false);
+});
+
+test("orders backup preview counts and sync ledger buckets", () => {
+  expect(
+    orderedTableCounts({ todo_templates: 0, todo_projects: 2, todo_tasks: 5, custom_table: 1 }),
+  ).toEqual([
+    ["todo_tasks", 5],
+    ["todo_projects", 2],
+    ["custom_table", 1],
+  ]);
+  expect(sampleTaskTitles([{ title: "A" }, { name: "skip" }, { title: "B" }])).toEqual(["A", "B"]);
+  const modules = syncLedgerModules({
+    todo_tasks: { "10": "0123456789abcdef", "2": "fedcba9876543210" },
+    todo_projects: {},
+  });
+  expect(modules.map((row) => row.table)).toEqual(["todo_projects", "todo_tasks"]);
+  expect(modules[1].entries).toEqual([
+    { key: "2", fp: "fedcba98" },
+    { key: "10", fp: "01234567" },
+  ]);
+  expect(modules[1].buckets).toBe(2);
+  expect(formatClockMs(0)).toBe("未推进");
+  expect(formatClockMs(1_700_000_000_000).length).toBeGreaterThan(10);
+});
+
+test("previews cloud backups, selects orphan cloud attachments and shows the sync ledger", async () => {
+  const stamp = Date.now();
+  const orphan = {
+    hash: "b".repeat(64),
+    cipher_bytes: 1024,
+    last_modified: stamp - 40 * 86400_000,
+    kind: "image",
+    original_name: "orphan.png",
+    size_bytes: 900,
+    is_local_cached: 0,
+    is_uploaded: 1,
+  };
+  let deletedHashes: string[] = [];
+  let scanCount = 0;
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    platform: "windows",
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "backup.cloud.list") {
+            return JSON.stringify([
+              {
+                name: "cloud-1.orfullsync",
+                cloud_path: "backups/cloud-1.orfullsync",
+                size_bytes: 4096,
+                modified_at: stamp - 3600_000,
+              },
+            ]);
+          }
+          if (route === "backup.cloud.preview") {
+            return JSON.stringify({
+              manifest: {
+                format_version: 1,
+                created_at: "2026-12-19T00:00:00Z",
+                created_at_ts: Math.floor(stamp / 1000),
+                app_version: "0.1.4",
+                device_id: "dev-1",
+                device_name: "工作机",
+                schema_version: 5,
+                table_counts: { todo_tasks: 12, todo_projects: 2, todo_tombstones: 0 },
+              },
+              sample_tasks: [{ title: "云端样例任务甲" }, { title: "云端样例任务乙" }],
+              task_stats: { total: 12, alive: 10, done: 4, deleted: 2 },
+              schema_mismatch: true,
+              current_schema_version: 6,
+            });
+          }
+          if (route === "maintenance.cloud.scan") {
+            scanCount += 1;
+            return JSON.stringify({
+              items: scanCount === 1 ? [orphan] : [],
+              epoch: 7,
+              min_age_secs: 30 * 86400,
+            });
+          }
+          if (route === "maintenance.cloud.delete") {
+            deletedHashes = JSON.parse(body).hashes;
+            return JSON.stringify({
+              deleted_assets: 1,
+              deleted_objects: 1,
+              skipped_referenced: 0,
+              local_rows_cleaned: 0,
+              stale_manifest: false,
+              errors: [],
+            });
+          }
+          if (route === "sync.config.get") {
+            return JSON.stringify({
+              id: 1,
+              engine: "webdav",
+              endpoint: "https://dav.example.com",
+              bucket: "",
+              region: "",
+              username: "u",
+              password_set: true,
+              base_path: "orbit",
+              interval_minutes: 0,
+              auto_sync_enabled: false,
+              sync_on_change: false,
+              skip_tls_verify: false,
+              timeout_seconds: 30,
+              session_token_set: false,
+            });
+          }
+          if (route === "sync.crypto.status") {
+            return JSON.stringify({ hasPassword: true, unlocked: true, version: "v2" });
+          }
+          if (route === "sync.history") return JSON.stringify([]);
+          if (route === "sync.status") {
+            return JSON.stringify({
+              running: false,
+              state: {
+                last_synced_at: stamp,
+                last_synced_clock_ms: 1234567890000,
+                last_pushed_clock_ms: 1234500000000,
+                manifest_epoch: 5,
+                device_id: "dev-abc",
+                remote_tables: { todo_tasks: { "0": "0123456789abcdef" } },
+                remote_tombstones: { todo_tasks: { "2026-12": "fedcba9876543210" } },
+              },
+            });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+
+  // 备份区：云端备份列表 → 预览弹窗（元信息 / 统计 / 表计数 / 样例任务 / schema 预警）。
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：备份");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:云端备份", { timeout: 15000 });
+  await app.waitFor("text:cloud-1.orfullsync", { timeout: 15000 });
+  await app.press("label:预览云端备份 cloud-1.orfullsync");
+  await app.waitFor("text:云端备份预览", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("来自 工作机"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("任务 12"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("云端样例任务甲"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("schema（5）"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("任务：12"))).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("text:云端备份预览", { state: "gone", timeout: 15000 });
+
+  // 诊断区：云端孤儿扫描 → 选择弹窗 → 全选 → 清理。
+  await app.press("label:诊断");
+  await app.waitFor("text:云端孤儿附件", { timeout: 15000 });
+  await app.press("label:扫描云端孤儿");
+  await app.waitFor("text:1 个未引用云端对象", { timeout: 15000 });
+  await app.press("label:清理云端孤儿");
+  await app.waitFor("text:清理云端孤儿附件", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("orphan.png"))).toBe(true);
+  await app.press("label:全选云端孤儿");
+  await app.waitFor("text:清理选中（1）", { timeout: 15000 });
+  await app.press("text:清理选中（1）");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("云端孤儿清理完成：删除 1 项")),
+    { timeout: 15000 },
+  );
+  expect(deletedHashes).toEqual([orphan.hash]);
+
+  // 同步区：展开同步账本（水位线 / epoch / 设备 / 数据桶与墓碑桶指纹）。
+  await app.press("label:同步");
+  await app.waitFor("label:同步账本", { timeout: 15000 });
+  await app.press("label:同步账本");
+  await app.waitFor("text:远端数据桶 · todo_tasks（1 桶）", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("epoch 5"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("0:01234567"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("远端墓碑桶 · todo_tasks（1 桶）"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("2026-12:fedcba98"))).toBe(true);
 });

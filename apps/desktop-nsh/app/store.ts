@@ -248,6 +248,18 @@ export const syncCrypto = signal<SyncCryptoStatus>({
 });
 export const syncHistory = signal<SyncHistoryRow[]>([]);
 export const syncHistoryScope = signal("all");
+
+/** 同步账本快照（sync.status 的 state 字段：桶指纹与水位线，排障展示用）。 */
+export interface SyncStateView {
+  last_synced_at?: number;
+  last_synced_clock_ms?: number;
+  last_pushed_clock_ms?: number;
+  manifest_epoch?: number;
+  device_id?: string;
+  remote_tables?: Record<string, Record<string, string>>;
+  remote_tombstones?: Record<string, Record<string, string>>;
+}
+export const syncState = signal<SyncStateView | null>(null);
 export const syncBusy = signal(false);
 export const syncRunning = signal(false);
 export const keyMismatch = signal(false);
@@ -2002,9 +2014,22 @@ export async function loadSyncState() {
         limit: 30,
       });
       syncHistory.set(history);
+      void loadSyncLedger();
+    } else {
+      syncState.set(null);
     }
   } catch (err) {
     showToast(`同步状态加载失败：${errText(err)}`);
+  }
+}
+
+/** 读取同步账本（远端桶指纹与水位线；失败静默置空）。 */
+export async function loadSyncLedger() {
+  try {
+    const result = await request<{ running: boolean; state: SyncStateView | null }>("sync.status");
+    syncState.set(result.state ?? null);
+  } catch {
+    syncState.set(null);
   }
 }
 

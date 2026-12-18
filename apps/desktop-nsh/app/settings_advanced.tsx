@@ -4,7 +4,9 @@ import { appInfo, effect, linkedSignal, signal, Text, View } from "nsh";
 import {
   Button,
   Card,
+  Checkbox,
   Dialog,
+  ScrollArea,
   UiText,
   SmallTitle,
   PreferenceSwitch,
@@ -68,6 +70,12 @@ import {
   unusedAttachments,
 } from "./store";
 import { formatDateTime } from "./format";
+import {
+  BACKUP_TABLE_LABELS,
+  orderedTableCounts,
+  sampleTaskTitles,
+} from "./backuppreview";
+import type { BackupPreview, CloudBackupEntry } from "./types";
 
 function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
@@ -488,6 +496,7 @@ export function ConflictSection() {
 
 export function CloudBackupSection() {
   const confirmCloudRestore = signal<string | null>(null);
+  const previewTarget = signal<{ entry: CloudBackupEntry; preview: BackupPreview } | null>(null);
   effect(() => {
     void loadCloudBackups();
   });
@@ -518,13 +527,10 @@ export function CloudBackupSection() {
               </View>
               <Button
                 size="sm"
+                accessibilityLabel={`预览云端备份 ${entry().name}`}
                 onPress={async () => {
                   const preview = await previewCloudBackup(entry());
-                  if (preview) {
-                    showToast(
-                      `${entry().name}：${preview.task_stats.total} 个任务（存活 ${preview.task_stats.alive}）`,
-                    );
-                  }
+                  if (preview) previewTarget.set({ entry: entry(), preview });
                 }}
               >
                 预览
@@ -540,6 +546,67 @@ export function CloudBackupSection() {
           )}
         </Each>
       </Card>
+      <Dialog
+        open={previewTarget() != null}
+        title="云端备份预览"
+        summary={previewTarget()?.entry.name ?? ""}
+        cancelText="关闭"
+        onOpenChange={(e) => {
+          if (!e.open) previewTarget.set(null);
+        }}
+      >
+        <If when={previewTarget() != null}>
+          <ScrollArea class="max-h-[380px] w-full">
+            <View class="flex-col gap-[6px]">
+              <Text class="text-[12px] text-muted-foreground">
+                备份时间：
+                {formatDateTime(previewTarget()!.preview.manifest.created_at_ts * 1000)}
+                {previewTarget()!.preview.manifest.device_name
+                  ? ` · 来自 ${previewTarget()!.preview.manifest.device_name}`
+                  : ""}
+                {previewTarget()!.preview.manifest.app_version
+                  ? ` · v${previewTarget()!.preview.manifest.app_version}`
+                  : ""}
+              </Text>
+              <If when={previewTarget()!.preview.schema_mismatch}>
+                <Text class="text-[12px] text-destructive">
+                  schema（{previewTarget()!.preview.manifest.schema_version}）与当前应用（
+                  {previewTarget()!.preview.current_schema_version}）不一致，恢复时需二次确认强制继续
+                </Text>
+              </If>
+              <Text class="text-[13px] text-foreground">
+                任务 {previewTarget()!.preview.task_stats.total}（存活{" "}
+                {previewTarget()!.preview.task_stats.alive} · 已完成{" "}
+                {previewTarget()!.preview.task_stats.done} · 已删{" "}
+                {previewTarget()!.preview.task_stats.deleted}）
+              </Text>
+              <Each
+                of={orderedTableCounts(previewTarget()!.preview.manifest.table_counts)}
+                key={(row) => row[0]}
+              >
+                {(row) => (
+                  <Text class="text-[12px] text-muted-foreground">
+                    {BACKUP_TABLE_LABELS[row()[0]] ?? row()[0]}：{row()[1]}
+                  </Text>
+                )}
+              </Each>
+              <If when={sampleTaskTitles(previewTarget()!.preview.sample_tasks).length > 0}>
+                <Text class="text-[12px] font-medium text-foreground">样例任务</Text>
+                <Each
+                  of={sampleTaskTitles(previewTarget()!.preview.sample_tasks)}
+                  key={(title) => title}
+                >
+                  {(title) => (
+                    <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                      · {title()}
+                    </Text>
+                  )}
+                </Each>
+              </If>
+            </View>
+          </ScrollArea>
+        </If>
+      </Dialog>
       <Dialog
         open={confirmCloudRestore() != null}
         title="从云端备份恢复"
@@ -752,6 +819,26 @@ export function DiagnosticsSection() {
     void loadChangelog();
   });
   const info = appInfo();
+  const cloudCleanupOpen = signal(false);
+  const cloudSelected = signal<Set<string>>(new Set());
+  const cloudItems = () => cloudUnused()?.items ?? [];
+  const toggleCloudItem = (hash: string) => {
+    const next = new Set(cloudSelected());
+    if (next.has(hash)) next.delete(hash);
+    else next.add(hash);
+    cloudSelected.set(next);
+  };
+  const allCloudSelected = () =>
+    cloudItems().length > 0 && cloudItems().every((item) => cloudSelected().has(item.hash));
+  const toggleAllCloud = () => {
+    cloudSelected.set(
+      allCloudSelected() ? new Set() : new Set(cloudItems().map((item) => item.hash)),
+    );
+  };
+  const selectedCloudBytes = () =>
+    cloudItems()
+      .filter((item) => cloudSelected().has(item.hash))
+      .reduce((sum, item) => sum + Math.max(item.size_bytes ?? 0, item.cipher_bytes ?? 0), 0);
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="诊断与维护" />
@@ -832,13 +919,8 @@ export function DiagnosticsSection() {
             accessibilityLabel="清理云端孤儿"
             disabled={cloudUnused() == null || cloudUnused()!.items.length === 0}
             onPress={() => {
-              const scan = cloudUnused();
-              if (scan != null) {
-                void cleanupCloudUnused(
-                  scan.items.map((item) => item.hash),
-                  scan.epoch,
-                );
-              }
+              cloudSelected.set(new Set());
+              cloudCleanupOpen.set(true);
             }}
           >
             清理
@@ -859,6 +941,64 @@ export function DiagnosticsSection() {
           </Text>
         </View>
       </Card>
+      <Dialog
+        open={cloudCleanupOpen()}
+        title="清理云端孤儿附件"
+        summary={`仅列出 ${
+          Math.round((cloudUnused()?.min_age_secs ?? 0) / 86400) || 30
+        } 天前上传且无任何设备引用的对象；删除的是云端密文副本，其他设备若仍持有本地文件会在下次同步自动重传。`}
+        cancelText="取消"
+        confirmText={`清理选中（${cloudSelected().size}）`}
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) {
+            cloudCleanupOpen.set(false);
+            cloudSelected.set(new Set());
+          }
+        }}
+        onConfirm={() => {
+          const scan = cloudUnused();
+          const hashes = Array.from(cloudSelected());
+          if (scan == null || hashes.length === 0) return;
+          cloudCleanupOpen.set(false);
+          cloudSelected.set(new Set());
+          void cleanupCloudUnused(hashes, scan.epoch);
+        }}
+      >
+        <View class="flex-row items-center justify-between gap-[8px]">
+          <Text class="text-[12px] text-muted-foreground">
+            已选 {cloudSelected().size} / {cloudItems().length} 项 ·{" "}
+            {formatBytes(selectedCloudBytes())}
+          </Text>
+          <Button size="xs" accessibilityLabel="全选云端孤儿" onPress={toggleAllCloud}>
+            {allCloudSelected() ? "取消全选" : "全选"}
+          </Button>
+        </View>
+        <ScrollArea class="max-h-[300px] w-full">
+          <View class="flex-col gap-[4px]">
+            <Each of={cloudItems()} key={(item) => item.hash}>
+              {(item) => (
+                <View class="min-h-[44px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted">
+                  <Checkbox
+                    checked={cloudSelected().has(item().hash)}
+                    accessibilityLabel={`选择云端孤儿 ${item().original_name || item().hash.slice(0, 8)}`}
+                    onChange={() => toggleCloudItem(item().hash)}
+                  />
+                  <View class="flex-1 min-w-0 flex-col">
+                    <Text class="text-[13px] text-foreground line-clamp-1">
+                      {item().original_name || item().hash.slice(0, 12)}
+                    </Text>
+                    <Text class="text-[12px] text-muted-foreground">
+                      {item().kind} · {formatBytes(Math.max(item().size_bytes, item().cipher_bytes))}{" "}
+                      · {formatDateTime(item().last_modified)}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
+      </Dialog>
     </View>
   );
 }

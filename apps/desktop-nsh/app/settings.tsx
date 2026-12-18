@@ -22,6 +22,7 @@ import {
 } from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import { buildFilterConditions, projectSummary } from "./filterform";
+import { formatClockMs, syncLedgerModules } from "./syncledger";
 import {
   accentColor,
   appearanceMode,
@@ -113,6 +114,8 @@ import {
   syncConfig,
   syncCrypto,
   syncHistory,
+  syncState,
+  loadSyncLedger,
   templates,
   testSync,
   unlockSyncPassword,
@@ -455,6 +458,7 @@ function SyncSection() {
   const upgradeOpen = signal(false);
   const upgradePassword = signal("");
   const confirmDisconnect = signal(false);
+  const ledgerOpen = signal(false);
 
   const draft = (): SyncConfigInput => ({
     engine: engine(),
@@ -720,6 +724,90 @@ function SyncSection() {
       </Card>
 
       <If when={syncConfig() != null}>
+        <Card>
+          <View class="p-[16px] flex-col gap-[8px]">
+            <View
+              class="flex-row items-center gap-[8px]"
+              role="button"
+              accessibilityLabel="同步账本"
+              onPress={() => {
+                ledgerOpen.set(!ledgerOpen());
+                if (ledgerOpen()) void loadSyncLedger();
+              }}
+            >
+              <UiText textType="body2" class="flex-1">
+                同步账本
+              </UiText>
+              <Text class="text-[12px] text-muted-foreground">桶指纹与水位线（排障用）</Text>
+              <Icon name={ledgerOpen() ? "ChevronUp" : "ChevronDown"} size="xs" />
+            </View>
+            <If when={ledgerOpen()}>
+              <If when={syncState() == null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  暂无同步账本（完成一次同步后自动更新）
+                </Text>
+              </If>
+              <If when={syncState() != null}>
+                <View class="flex-col gap-[4px]">
+                  <Text class="text-[12px] text-muted-foreground">
+                    上次同步：
+                    {syncState()!.last_synced_at
+                      ? formatDateTime(syncState()!.last_synced_at!)
+                      : "—"}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    推送水位线：{formatClockMs(syncState()!.last_pushed_clock_ms)}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    拉取水位线：{formatClockMs(syncState()!.last_synced_clock_ms)}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    远端清单：
+                    {(syncState()!.manifest_epoch ?? 0) > 0
+                      ? `epoch ${syncState()!.manifest_epoch}`
+                      : "未建立"}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    本机设备：{syncState()!.device_id || "—"}
+                  </Text>
+                  <Each
+                    of={syncLedgerModules(syncState()!.remote_tables ?? {})}
+                    key={(row) => row.table}
+                  >
+                    {(row) => (
+                      <View class="flex-col gap-[1px] pt-[4px]">
+                        <Text class="text-[12px] text-foreground">
+                          远端数据桶 · {row().table}（{row().buckets} 桶）
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground">
+                          {row().entries.map((entry) => `${entry.key}:${entry.fp}`).join("  ")}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                  <Each
+                    of={syncLedgerModules(syncState()!.remote_tombstones ?? {})}
+                    key={(row) => `t:${row.table}`}
+                  >
+                    {(row) => (
+                      <View class="flex-col gap-[1px] pt-[4px]">
+                        <Text class="text-[12px] text-foreground">
+                          远端墓碑桶 · {row().table}（{row().buckets} 桶）
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground">
+                          {row().entries.map((entry) => `${entry.key}:${entry.fp}`).join("  ")}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                  <Text class="text-[12px] text-muted-foreground">
+                    指纹 = 桶内数据（按 uuid 排序、排除时间戳与自增 id）的 sha256 前 8 位；两台设备同一桶指纹相同即内容一致。
+                  </Text>
+                </View>
+              </If>
+            </If>
+          </View>
+        </Card>
         <Card>
           <View class="p-[16px] flex-col gap-[8px]">
             <View class="flex-row items-center gap-[8px]">

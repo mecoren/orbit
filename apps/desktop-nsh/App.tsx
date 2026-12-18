@@ -256,7 +256,8 @@ function App() {
           }
           if (selectedTaskId() != null) selectTask(null);
         },
-        { when: "notEditing" },
+        // 未自行处理时放行给 nsh/base 对话框等原生按键处理（Esc 关闭模态）。
+        { when: "notEditing", passThrough: true },
       ),
     ];
     return () => {
