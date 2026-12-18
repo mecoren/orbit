@@ -1247,32 +1247,72 @@ private fun showTemplateEditor(
     }
 }
 
-/** 功能模块：底栏预览 + 已启用拖拽排序/横滑停用 + 未启用横滑启用（对齐 Flutter 交互语言）。 */
+/** 功能模块：底栏预览 + 已启用/未启用两段连续拖拽（可跨卡片）+ 横滑启停（对齐 Flutter）。 */
 @Composable
 fun NavModulesScreen(state: OrbitAppState) {
     val enabled = state.repo.settings.enabledModules
-    val disabled = NavModule.entries.filter { it !in enabled }
+    val inactive = remember(enabled, state.repo.settings.disabledModules) {
+        val stored = state.repo.settings.disabledModules
+        stored.filter { it !in enabled }.distinct() +
+            NavModule.entries.filter { it !in enabled && it !in stored }
+    }
     var dragId by remember { mutableStateOf<NavModule?>(null) }
-    var dragTarget by remember { mutableIntStateOf(-1) }
-    var dragDy by remember { mutableStateOf(0f) }
+    var dragFromEnabled by remember { mutableStateOf(true) }
+    var hoverEnabled by remember { mutableStateOf(true) }
+    var hoverSlot by remember { mutableIntStateOf(-1) }
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
-    fun setEnabled(next: List<NavModule>) {
-        if (next.isEmpty()) {
-            state.showToast("至少保留一个模块")
-        } else {
-            state.updateEnabledModules(next)
+    fun resetDrag() {
+        dragId = null
+        hoverSlot = -1
+    }
+
+    fun updateDrag(fromEnabled: Boolean, fromIndex: Int, total: Float) {
+        val hover = cn.wait.orbit.cmp.data.reorderHover(
+            fromEnabled = fromEnabled,
+            fromIndex = fromIndex,
+            enabledCount = enabled.size,
+            hiddenCount = inactive.size,
+            deltaSlots = (total / rowHeightPx).roundToInt(),
+        )
+        if (hover != null) {
+            hoverEnabled = hover.toEnabled
+            hoverSlot = hover.slot
         }
     }
 
-    fun finishDrag(from: Int) {
-        val target = dragTarget
-        if (dragId != null && target in enabled.indices && target != from) {
-            setEnabled(enabled.toMutableList().apply { add(target, removeAt(from)) })
+    fun finishDrag() {
+        val id = dragId
+        val slot = hoverSlot
+        if (id != null && slot >= 0) {
+            val nextEnabled = enabled.toMutableList()
+            val nextInactive = inactive.toMutableList()
+            if (dragFromEnabled) nextEnabled.remove(id) else nextInactive.remove(id)
+            if (hoverEnabled) {
+                nextEnabled.add(slot.coerceIn(0, nextEnabled.size), id)
+            } else {
+                nextInactive.add(slot.coerceIn(0, nextInactive.size), id)
+            }
+            if (nextEnabled.isEmpty()) {
+                state.showToast("至少保留一个模块")
+            } else {
+                state.updateEnabledModules(nextEnabled, nextInactive)
+            }
         }
-        dragId = null
-        dragTarget = -1
-        dragDy = 0f
+        resetDrag()
+    }
+
+    // 拖拽中的实时底栏预览（含跨段：拖入前 4 槽立即让位，拖出立即消失）。
+    val previewEnabled = remember(enabled, inactive, dragId, dragFromEnabled, hoverEnabled, hoverSlot) {
+        val id = dragId
+        if (id == null) {
+            enabled
+        } else {
+            val list = enabled.toMutableList()
+            if (dragFromEnabled) list.remove(id)
+            if (hoverEnabled && hoverSlot >= 0) list.add(hoverSlot.coerceIn(0, list.size), id)
+            list
+        }
     }
 
     OrbitGlassHeaderPage(
@@ -1291,28 +1331,38 @@ fun NavModulesScreen(state: OrbitAppState) {
                 .padding(start = 16.dp, end = 16.dp, top = 56.dp + 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 底栏落位预览：前 4 个启用模块 + 固定「更多」槽位，启停/重排实时跟随。
+            // 底栏落位预览：前 4 个启用模块 + 固定「更多」槽位，启停/重排/跨段拖拽实时跟随。
             OrbitCardBox {
                 Text("底栏预览", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     repeat(4) { index ->
-                        val module = enabled.getOrNull(index)
+                        val module = previewEnabled.getOrNull(index)
                         Column(
                             modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             if (module != null) {
-                                OrbitIcon(module.icon, OrbitTheme.colors.accent, size = 22.dp)
+                                val lifting = dragId == module
+                                OrbitIcon(
+                                    module.icon,
+                                    if (lifting) OrbitTheme.colors.accent else OrbitTheme.colors.iconText,
+                                    size = 22.dp,
+                                )
                             } else {
                                 Spacer(Modifier.size(22.dp))
                             }
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 module?.label ?: "—",
-                                color = if (module != null) OrbitTheme.colors.titleText else OrbitTheme.colors.deactivatedText,
+                                color = if (module != null) {
+                                    if (dragId == module) OrbitTheme.colors.accent else OrbitTheme.colors.titleText
+                                } else {
+                                    OrbitTheme.colors.deactivatedText
+                                },
                                 fontSize = 10.sp,
                                 maxLines = 1,
+                                fontWeight = if (dragId == module) FontWeight.SemiBold else FontWeight.Normal,
                             )
                         }
                     }
@@ -1325,55 +1375,92 @@ fun NavModulesScreen(state: OrbitAppState) {
             }
             OrbitSectionLabel("已启用 ${enabled.size}")
             OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                if (enabled.isEmpty()) {
+                    Text(
+                        "全部模块已停用，至少保留一个模块。",
+                        color = OrbitTheme.colors.deactivatedText,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
                 enabled.forEachIndexed { index, module ->
-                    val dragging = dragId == module
+                    val dragging = dragId == module && dragFromEnabled
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .zIndex(if (dragging) 1f else 0f)
-                            .graphicsLayer { translationY = if (dragging) dragDy else 0f },
+                            .zIndex(if (dragging) 2f else 0f)
+                            .then(
+                                if (dragging) {
+                                    Modifier.graphicsLayer {
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         NavModuleRow(
                             module = module,
                             enabledSection = true,
                             dimmed = false,
                             swipeEnabled = enabled.size > 1,
-                            onMove = { setEnabled(enabled - module) },
+                            onMove = {
+                                val nextEnabled = enabled - module
+                                if (nextEnabled.isEmpty()) state.showToast("至少保留一个模块")
+                                else state.updateEnabledModules(nextEnabled, inactive + module)
+                            },
                             onDragStart = {
                                 dragId = module
-                                dragTarget = index
-                                dragDy = 0f
+                                dragFromEnabled = true
+                                hoverEnabled = true
+                                hoverSlot = index
                             },
-                            onDrag = { total ->
-                                dragDy = total
-                                dragTarget = (index + (total / rowHeightPx).roundToInt()).coerceIn(0, enabled.lastIndex)
-                            },
-                            onDragEnd = { finishDrag(index) },
+                            onDrag = { total -> updateDrag(true, index, total) },
+                            onDragEnd = { finishDrag() },
                         )
                     }
                     if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                 }
             }
-            if (disabled.isNotEmpty()) {
-                OrbitSectionLabel("未启用 ${disabled.size}")
+            if (inactive.isNotEmpty()) {
+                OrbitSectionLabel("未启用 ${inactive.size}")
                 OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
-                    disabled.forEachIndexed { index, module ->
-                        NavModuleRow(
-                            module = module,
-                            enabledSection = false,
-                            dimmed = true,
-                            swipeEnabled = true,
-                            onMove = { setEnabled(enabled + module) },
-                            onDragStart = {},
-                            onDrag = {},
-                            onDragEnd = {},
-                        )
-                        if (index != disabled.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
+                    inactive.forEachIndexed { index, module ->
+                        val dragging = dragId == module && !dragFromEnabled
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (dragging) 2f else 0f)
+                                .graphicsLayer {
+                                    if (dragging) {
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                    }
+                                },
+                        ) {
+                            NavModuleRow(
+                                module = module,
+                                enabledSection = false,
+                                dimmed = true,
+                                swipeEnabled = true,
+                                onMove = { state.updateEnabledModules(enabled + module, inactive - module) },
+                                onDragStart = {
+                                    dragId = module
+                                    dragFromEnabled = false
+                                    hoverEnabled = false
+                                    hoverSlot = index
+                                },
+                                onDrag = { total -> updateDrag(false, index, total) },
+                                onDragEnd = { finishDrag() },
+                            )
+                        }
+                        if (index != inactive.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                     }
                 }
             }
             Text(
-                "左右滑动行可在已启用与未启用之间移动，也可点行首圆钮；拖动已启用行右侧把手排序。",
+                "左右滑动行或点行首圆钮可在已启用与未启用间移动；拖右侧把手可连续排序，拖过边界即换段，预览实时跟随。",
                 color = OrbitTheme.colors.secondaryText,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -1449,14 +1536,12 @@ private fun NavModuleRow(
                 )
             }
         }
-        if (enabledSection) {
-            ReorderHandle(
-                description = "拖动排序：${module.label}",
-                onDragStart = onDragStart,
-                onDrag = onDrag,
-                onDragEnd = onDragEnd,
-            )
-        }
+        ReorderHandle(
+            description = "拖动排序：${module.label}",
+            onDragStart = onDragStart,
+            onDrag = onDrag,
+            onDragEnd = onDragEnd,
+        )
     }
 }
 
@@ -2348,40 +2433,60 @@ fun QuickActionsScreen(state: OrbitAppState) {
     val (enabled, hidden) = state.repo.quickActions()
     var dragId by remember { mutableStateOf<cn.wait.orbit.cmp.data.QuickActionId?>(null) }
     var dragFromEnabled by remember { mutableStateOf(true) }
-    var dragTarget by remember { mutableIntStateOf(-1) }
-    var dragDy by remember { mutableStateOf(0f) }
+    var hoverEnabled by remember { mutableStateOf(true) }
+    var hoverSlot by remember { mutableIntStateOf(-1) }
     val rowHeightPx = with(LocalDensity.current) { 56.dp.toPx() }
+
+    fun resetDrag() {
+        dragId = null
+        hoverSlot = -1
+    }
 
     fun persist(on: List<cn.wait.orbit.cmp.data.QuickActionId>, off: List<cn.wait.orbit.cmp.data.QuickActionId>) {
         state.repo.setQuickActions(on, off)
     }
 
-    fun finishDrag(from: Int, fromEnabled: Boolean) {
-        val id = dragId
-        val target = dragTarget
-        if (id != null && target >= 0 && target != from) {
-            if (fromEnabled && target in enabled.indices) {
-                persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, from, target), hidden)
-            } else if (!fromEnabled && target in hidden.indices) {
-                persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, from, target))
-            }
+    fun updateDrag(fromEnabled: Boolean, fromIndex: Int, total: Float) {
+        val hover = cn.wait.orbit.cmp.data.reorderHover(
+            fromEnabled = fromEnabled,
+            fromIndex = fromIndex,
+            enabledCount = enabled.size,
+            hiddenCount = hidden.size,
+            deltaSlots = (total / rowHeightPx).roundToInt(),
+        )
+        if (hover != null) {
+            hoverEnabled = hover.toEnabled
+            hoverSlot = hover.slot
         }
-        dragId = null
-        dragTarget = -1
-        dragDy = 0f
     }
 
-    // 拖拽中的实时顺序：工具栏段用于预览行，松手后由 persist 落库。
-    val previewList = remember(enabled, dragId, dragFromEnabled, dragTarget) {
-        if (dragId == null || !dragFromEnabled || dragTarget !in enabled.indices) {
+    fun finishDrag() {
+        val id = dragId
+        val slot = hoverSlot
+        if (id != null && slot >= 0) {
+            val nextEnabled = enabled.toMutableList()
+            val nextHidden = hidden.toMutableList()
+            if (dragFromEnabled) nextEnabled.remove(id) else nextHidden.remove(id)
+            if (hoverEnabled) {
+                nextEnabled.add(slot.coerceIn(0, nextEnabled.size), id)
+            } else {
+                nextHidden.add(slot.coerceIn(0, nextHidden.size), id)
+            }
+            persist(nextEnabled, nextHidden)
+        }
+        resetDrag()
+    }
+
+    // 拖拽中的实时顺序（含跨段）：顶部预览立即让位，松手后由 persist 落库。
+    val previewList = remember(enabled, hidden, dragId, dragFromEnabled, hoverEnabled, hoverSlot) {
+        val id = dragId
+        if (id == null) {
             enabled
         } else {
-            val from = enabled.indexOf(dragId)
-            if (from >= 0 && from != dragTarget) {
-                enabled.toMutableList().apply { add(dragTarget, removeAt(from)) }
-            } else {
-                enabled
-            }
+            val list = enabled.toMutableList()
+            if (dragFromEnabled) list.remove(id)
+            if (hoverEnabled && hoverSlot >= 0) list.add(hoverSlot.coerceIn(0, list.size), id)
+            list
         }
     }
 
@@ -2441,27 +2546,37 @@ fun QuickActionsScreen(state: OrbitAppState) {
                     )
                 }
                 enabled.forEachIndexed { index, id ->
-                    QuickActionPrefRow(
-                        id = id,
-                        inEnabled = true,
-                        dragging = dragId == id,
-                        dragOffset = if (dragId == id) dragDy else 0f,
-                        onMove = {
-                            val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, false, enabled, hidden)
-                            persist(on, off)
-                        },
-                        onDragStart = {
-                            dragId = id
-                            dragFromEnabled = true
-                            dragTarget = index
-                            dragDy = 0f
-                        },
-                        onDrag = { total ->
-                            dragDy = total
-                            dragTarget = (index + (total / rowHeightPx).roundToInt()).coerceIn(0, enabled.lastIndex)
-                        },
-                        onDragEnd = { finishDrag(index, true) },
-                    )
+                    val dragging = dragId == id && dragFromEnabled
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (dragging) 2f else 0f)
+                            .graphicsLayer {
+                                if (dragging) {
+                                    scaleX = 1.02f
+                                    scaleY = 1.02f
+                                }
+                            },
+                    ) {
+                        QuickActionPrefRow(
+                            id = id,
+                            inEnabled = true,
+                            dragging = dragging,
+                            dragOffset = 0f,
+                            onMove = {
+                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, false, enabled, hidden)
+                                persist(on, off)
+                            },
+                            onDragStart = {
+                                dragId = id
+                                dragFromEnabled = true
+                                hoverEnabled = true
+                                hoverSlot = index
+                            },
+                            onDrag = { total -> updateDrag(true, index, total) },
+                            onDragEnd = { finishDrag() },
+                        )
+                    }
                     if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                 }
             }
@@ -2469,33 +2584,43 @@ fun QuickActionsScreen(state: OrbitAppState) {
                 OrbitSectionLabel("更多")
                 OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
                     hidden.forEachIndexed { index, id ->
-                        QuickActionPrefRow(
-                            id = id,
-                            inEnabled = false,
-                            dragging = dragId == id,
-                            dragOffset = if (dragId == id) dragDy else 0f,
-                            onMove = {
-                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, true, enabled, hidden)
-                                persist(on, off)
-                            },
-                            onDragStart = {
-                                dragId = id
-                                dragFromEnabled = false
-                                dragTarget = index
-                                dragDy = 0f
-                            },
-                            onDrag = { total ->
-                                dragDy = total
-                                dragTarget = (index + (total / rowHeightPx).roundToInt()).coerceIn(0, hidden.lastIndex)
-                            },
-                            onDragEnd = { finishDrag(index, false) },
-                        )
+                        val dragging = dragId == id && !dragFromEnabled
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (dragging) 2f else 0f)
+                                .graphicsLayer {
+                                    if (dragging) {
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                    }
+                                },
+                        ) {
+                            QuickActionPrefRow(
+                                id = id,
+                                inEnabled = false,
+                                dragging = dragging,
+                                dragOffset = 0f,
+                                onMove = {
+                                    val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, true, enabled, hidden)
+                                    persist(on, off)
+                                },
+                                onDragStart = {
+                                    dragId = id
+                                    dragFromEnabled = false
+                                    hoverEnabled = false
+                                    hoverSlot = index
+                                },
+                                onDrag = { total -> updateDrag(false, index, total) },
+                                onDragEnd = { finishDrag() },
+                            )
+                        }
                         if (index != hidden.lastIndex) OrbitDivider(Modifier.padding(start = 52.dp))
                     }
                 }
             }
             Text(
-                "左右滑动行可在「编辑操作」与「更多」之间移动，也可点行首按钮；拖动右侧把手排序。",
+                "左右滑动行或点行首按钮可在「编辑操作」与「更多」之间移动；拖右侧把手可连续排序，拖过边界即换段，预览实时跟随。",
                 color = colors.secondaryText,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),

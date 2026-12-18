@@ -373,6 +373,8 @@ data class AppSettings(
     val showProject: Boolean = true,
     val showTags: Boolean = true,
     val enabledModules: List<NavModule> = NavModule.entries.toList(),
+    /** 未启用模块的排序（本机偏好；读路径过滤掉已启用项，缺项按枚举顺序补足）。 */
+    val disabledModules: List<NavModule> = emptyList(),
     /** 默认排序档 = 拖拽顺序（对齐 Flutter 列表会话默认 manual）。 */
     val sortKey: SortKey = SortKey.MANUAL,
     /** null = 跟随排序档默认方向（Flutter `_sortDir` 内存态口径）。 */

@@ -75,3 +75,28 @@ object QuickActions {
         return out
     }
 }
+
+/** 跨卡片连续拖拽的悬停落点（段落 + 槽位）。 */
+data class ReorderHover(val toEnabled: Boolean, val slot: Int)
+
+/**
+ * 把「两段列表」展平成一条连续槽位轴（启用段在前、隐藏段在后），
+ * 按拖动行数计算悬停落点；拖过边界即进入另一段，支持空段（拖出/拖入）。
+ */
+fun reorderHover(
+    fromEnabled: Boolean,
+    fromIndex: Int,
+    enabledCount: Int,
+    hiddenCount: Int,
+    deltaSlots: Int,
+): ReorderHover? {
+    val total = enabledCount + hiddenCount
+    if (total <= 0) return null
+    val combined = (if (fromEnabled) fromIndex else enabledCount + fromIndex).coerceIn(0, total - 1)
+    val target = (combined + deltaSlots).coerceIn(0, total)
+    return if (target < enabledCount) {
+        ReorderHover(true, target)
+    } else {
+        ReorderHover(false, target - enabledCount)
+    }
+}

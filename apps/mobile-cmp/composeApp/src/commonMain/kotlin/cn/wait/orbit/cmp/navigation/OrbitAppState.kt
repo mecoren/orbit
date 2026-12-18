@@ -233,8 +233,14 @@ class OrbitAppState(val repo: OrbitRepository) {
         showToast(if (status == TaskStatus.DONE) "已完成" else "状态已更新", "撤销") { repo.restore(before) }
     }
 
-    fun updateEnabledModules(modules: List<NavModule>) {
-        repo.updateSettings { it.copy(enabledModules = modules) }
+    fun updateEnabledModules(modules: List<NavModule>, disabled: List<NavModule>? = null) {
+        repo.updateSettings { settings ->
+            val nextDisabled = disabled ?: (
+                settings.disabledModules.filter { it !in modules } +
+                    NavModule.entries.filter { it !in modules && it !in settings.disabledModules }
+                )
+            settings.copy(enabledModules = modules, disabledModules = nextDisabled)
+        }
         val active = activeModule
         if (active !in modules) {
             selectModule(modules.firstOrNull() ?: NavModule.TODAY)

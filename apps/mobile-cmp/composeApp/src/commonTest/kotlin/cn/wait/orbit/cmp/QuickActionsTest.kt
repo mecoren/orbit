@@ -5,7 +5,11 @@ import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.QuickActionId
 import cn.wait.orbit.cmp.data.QuickActions
 import cn.wait.orbit.cmp.data.QuickParse
+import cn.wait.orbit.cmp.data.ReorderHover
+import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.data.model.OrbitData
+import cn.wait.orbit.cmp.data.reorderHover
+import cn.wait.orbit.cmp.navigation.OrbitAppState
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -14,7 +18,9 @@ import kotlin.test.assertTrue
 
 private class QaStorage : OrbitStorage {
     private var text: String? = Json.encodeToString(OrbitData.serializer(), OrbitData())
+
     override fun read(): String? = text
+
     override fun write(text: String) {
         this.text = text
     }
@@ -22,11 +28,11 @@ private class QaStorage : OrbitStorage {
 
 /** 快速操作配置容错与重排；快捷输入新语法。 */
 class QuickActionsTest {
-
-    private val defaults = QuickActions.read(
-        QuickActionId.defaultEnabled.map { it.name },
-        QuickActionId.defaultHidden.map { it.name },
-    )
+    private val defaults =
+        QuickActions.read(
+            QuickActionId.defaultEnabled.map { it.name },
+            QuickActionId.defaultHidden.map { it.name },
+        )
 
     @Test
     fun defaultsAndUnknownNamesTolerated() {
@@ -59,6 +65,47 @@ class QuickActionsTest {
         val (on2, off2) = repo.quickActions()
         assertEquals(off, on2)
         assertEquals(on, off2)
+    }
+
+    @Test
+    fun reorderHoverCrossesSectionsAndSupportsEmptyTarget() {
+        assertEquals(
+            ReorderHover(true, 1),
+            reorderHover(fromEnabled = true, fromIndex = 1, enabledCount = 3, hiddenCount = 2, deltaSlots = 0),
+        )
+        // 启用段最后一行向下拖一格 → 进入隐藏段槽 0；再向下两格 → 隐藏段槽 2（可追加到尾部）。
+        assertEquals(
+            ReorderHover(false, 0),
+            reorderHover(fromEnabled = true, fromIndex = 2, enabledCount = 3, hiddenCount = 2, deltaSlots = 1),
+        )
+        assertEquals(
+            ReorderHover(false, 2),
+            reorderHover(fromEnabled = true, fromIndex = 2, enabledCount = 3, hiddenCount = 2, deltaSlots = 3),
+        )
+        // 隐藏段第一行向上拖 → 回到启用段；空隐藏段也能拖出。
+        assertEquals(
+            ReorderHover(true, 1),
+            reorderHover(fromEnabled = false, fromIndex = 0, enabledCount = 3, hiddenCount = 2, deltaSlots = -2),
+        )
+        assertEquals(
+            ReorderHover(false, 0),
+            reorderHover(fromEnabled = true, fromIndex = 1, enabledCount = 2, hiddenCount = 0, deltaSlots = 1),
+        )
+    }
+
+    @Test
+    fun navModulesPersistDisabledOrderAndKeepAtLeastOneEnabled() {
+        val repo = OrbitRepository(QaStorage())
+        val state = OrbitAppState(repo)
+        val enabled = listOf(NavModule.CALENDAR, NavModule.TODAY, NavModule.SETTINGS)
+        val disabled = listOf(NavModule.STATS, NavModule.MATRIX, NavModule.TRASH, NavModule.SEARCH, NavModule.SIDEBAR)
+        state.updateEnabledModules(enabled, disabled)
+        assertEquals(enabled, repo.settings.enabledModules)
+        assertEquals(disabled, repo.settings.disabledModules)
+        // 重新启用其中一个：读路径过滤已启用项，其余顺序保留。
+        state.updateEnabledModules(listOf(NavModule.STATS) + enabled, disabled - NavModule.STATS)
+        assertEquals(disabled - NavModule.STATS, repo.settings.disabledModules)
+        assertEquals(NavModule.TODAY, state.activeModule)
     }
 
     @Test
