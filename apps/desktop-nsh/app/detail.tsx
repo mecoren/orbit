@@ -10,6 +10,7 @@ import {
   HorizontalDivider,
   Icon,
   IconButton,
+  ProgressIndicator,
   UiText,
   ScrollArea,
   SmallTitle,
@@ -24,7 +25,11 @@ import {
   addSubtask,
   addTaskRelation,
   attachments,
+  addDroppedFiles,
+  openAttachment,
+  setTaskStatus,
   detail,
+  detailLoading,
   labels,
   loadAttachments,
   patchTask,
@@ -65,7 +70,6 @@ import {
   formatDueTime,
   isOverdue,
   parseLocalDateTime,
-  PRIORITY_COLOR,
   PRIORITY_LABEL,
   DAY,
 } from "./format";
@@ -128,11 +132,17 @@ function relationCandidates(taskId: number) {
 
 /** 348 宽详情面板；未选中任务时显示占位。 */
 export function DetailPanel() {
-  // 标题/描述草稿跟随当前详情重算，用户编辑后保持到详情再次切换。
-  const titleDraft = linkedSignal(() => detail()?.title ?? "");
+  // 标题/描述草稿仅在切换任务（id 变化）时重算；同任务的刷新不覆盖用户编辑。
+  const titleDraft = linkedSignal(() => {
+    detail()?.id;
+    return untracked(() => detail()?.title ?? "");
+  });
   const subtaskDraft = signal("");
   const commentDraft = signal("");
-  const descriptionDraft = linkedSignal(() => detail()?.description ?? "");
+  const descriptionDraft = linkedSignal(() => {
+    detail()?.id;
+    return untracked(() => detail()?.description ?? "");
+  });
   const labelsOpen = signal(false);
   const descriptionOpen = signal(false);
   const confirmDelete = signal(false);
@@ -224,7 +234,15 @@ export function DetailPanel() {
           onPress={() => selectTask(null)}
         />
       </View>
-      <If when={detail() == null}>
+      <If when={detail() == null && detailLoading()}>
+        <View class="flex-1 items-center justify-center gap-[8px]">
+          <ProgressIndicator variant="infinite" class="w-[120px]" />
+          <UiText textType="body2" tone="muted">
+            正在加载任务…
+          </UiText>
+        </View>
+      </If>
+      <If when={detail() == null && !detailLoading()}>
         <View class="flex-1 items-center justify-center gap-[6px]">
           <Icon name="Tasks" size="lg" />
           <UiText textType="body2" tone="muted">
@@ -263,6 +281,7 @@ export function DetailPanel() {
                     <IconButton
                       icon="Star"
                       glass={false}
+                      selected={current().is_favorite === 1}
                       accessibilityLabel="收藏"
                       onPress={() =>
                         patchTask(current().id, {
@@ -273,6 +292,7 @@ export function DetailPanel() {
                     <IconButton
                       icon="HomeScreen"
                       glass={false}
+                      selected={current().my_day_date != null}
                       accessibilityLabel="加入我的一天"
                       onPress={() =>
                         patchTask(current().id, {
@@ -362,6 +382,70 @@ export function DetailPanel() {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => void setStartDate(current(), null)}>
                   清除开始日期
+                </DropdownMenuItem>
+              </DropdownMenu>
+
+              <DropdownMenu
+                trigger={
+                  <FieldTrigger
+                    label="状态"
+                    value={
+                      current().done !== 0
+                        ? "已完成"
+                        : current().status === "doing"
+                          ? "进行中"
+                          : "待办"
+                    }
+                  />
+                }
+              >
+                <DropdownMenuItem
+                  checked={current().done === 0 && current().status !== "doing"}
+                  onSelect={() => void setTaskStatus(current(), "pending")}
+                >
+                  待办
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  checked={current().done === 0 && current().status === "doing"}
+                  onSelect={() => void setTaskStatus(current(), "doing")}
+                >
+                  进行中
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  checked={current().done !== 0}
+                  onSelect={() => void setTaskStatus(current(), "done")}
+                >
+                  已完成
+                </DropdownMenuItem>
+              </DropdownMenu>
+
+              <DropdownMenu
+                trigger={
+                  <FieldTrigger
+                    label="时长"
+                    value={
+                      current().duration_minutes != null
+                        ? `${current().duration_minutes} 分钟`
+                        : "未设置"
+                    }
+                  />
+                }
+              >
+                <Each of={[15, 30, 45, 60, 90, 120]} key={(mins) => mins}>
+                  {(mins) => (
+                    <DropdownMenuItem
+                      checked={current().duration_minutes === mins()}
+                      onSelect={() => patchTask(current().id, { duration_minutes: mins() })}
+                    >
+                      {mins() >= 60 && mins() % 60 === 0
+                        ? `${mins() / 60} 小时`
+                        : `${mins()} 分钟`}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => patchTask(current().id, { duration_minutes: null })}>
+                  清除时长
                 </DropdownMenuItem>
               </DropdownMenu>
 
@@ -785,45 +869,72 @@ export function DetailPanel() {
               </View>
 
               <SmallTitle text="附件" />
-              <Each of={attachments()} key={(row) => row.link_id}>
-                {(row) => (
-                  <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
-                    <Icon name="Folder" size="xs" />
-                    <View
-                      class="flex-1 min-w-0"
-                      onPress={async () => {
-                        const isImage = row().mime_type.startsWith("image/");
-                        const encoded = isImage ? await readAttachment(row().hash) : null;
-                        previewError.set(false);
-                        preview.set({
-                          name: row().original_name,
-                          url:
-                            encoded == null
-                              ? null
-                              : `data:${row().mime_type};base64,${encoded}`,
-                        });
-                      }}
-                    >
-                      <Text class="text-[12px] text-foreground">{row().original_name}</Text>
-                    </View>
-                    <Text class="text-[12px] text-muted-foreground">
-                      {formatBytes(row().size_bytes)}
-                    </Text>
-                    <IconButton
-                      icon="Download"
-                      size="xs"
-                      accessibilityLabel={`导出附件 ${row().original_name}`}
-                      onPress={() => void exportAttachment(row())}
-                    />
-                    <IconButton
-                      icon="Delete"
-                      size="xs"
-                      accessibilityLabel={`删除附件 ${row().original_name}`}
-                      onPress={() => void removeAttachment(current().id, row().link_id)}
-                    />
+              <View
+                class="flex-col gap-[2px] rounded-[14px] border border-dashed border-border p-[4px]"
+                onFileDrop={(event) => {
+                  void addDroppedFiles(current().id, event.uris);
+                }}
+              >
+                <If when={attachments().length === 0}>
+                  <View class="py-[10px] items-center">
+                    <UiText textType="footnote2" tone="muted">
+                      拖放文件到这里，或点下方按钮添加
+                    </UiText>
                   </View>
-                )}
-              </Each>
+                </If>
+                <Each of={attachments()} key={(row) => row.link_id}>
+                  {(row) => (
+                    <View class="h-[30px] flex-row items-center gap-[8px] px-[4px] rounded-[10px] hover:bg-muted/60">
+                      <Icon name="Folder" size="xs" />
+                      <View
+                        class="flex-1 min-w-0"
+                        role="button"
+                        accessibilityLabel={`预览附件 ${row().original_name}`}
+                        onPress={async () => {
+                          const isImage = row().mime_type.startsWith("image/");
+                          const encoded = isImage ? await readAttachment(row().hash) : null;
+                          previewError.set(false);
+                          preview.set({
+                            name: row().original_name,
+                            url:
+                              encoded == null
+                                ? null
+                                : `data:${row().mime_type};base64,${encoded}`,
+                          });
+                        }}
+                      >
+                        <Text class="text-[12px] text-foreground line-clamp-1">
+                          {row().original_name}
+                        </Text>
+                      </View>
+                      <If when={row().is_local_cached === 0}>
+                        <Text class="text-[12px] text-muted-foreground">未同步</Text>
+                      </If>
+                      <Text class="text-[12px] text-muted-foreground">
+                        {formatBytes(row().size_bytes)}
+                      </Text>
+                      <IconButton
+                        icon="ExternalLink"
+                        size="xs"
+                        accessibilityLabel={`打开附件 ${row().original_name}`}
+                        onPress={() => void openAttachment(row())}
+                      />
+                      <IconButton
+                        icon="Download"
+                        size="xs"
+                        accessibilityLabel={`导出附件 ${row().original_name}`}
+                        onPress={() => void exportAttachment(row())}
+                      />
+                      <IconButton
+                        icon="Delete"
+                        size="xs"
+                        accessibilityLabel={`删除附件 ${row().original_name}`}
+                        onPress={() => void removeAttachment(current().id, row().link_id)}
+                      />
+                    </View>
+                  )}
+                </Each>
+              </View>
               <View class="flex-row items-center gap-[6px] px-[4px] flex-wrap">
                 <Button size="sm" onPress={() => void addAttachment(current().id)}>
                   添加附件
@@ -832,7 +943,7 @@ export function DetailPanel() {
                   粘贴图片
                 </Button>
                 <UiText textType="footnote2" tone="muted">
-                  内容寻址 · 单文件 ≤ 20MB
+                  内容寻址 · 单文件 ≤ 50MB · 可拖放
                 </UiText>
               </View>
 

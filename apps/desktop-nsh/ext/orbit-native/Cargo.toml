@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = "0.10.0"
+nsh-core = "0.10.1"
 
 # 全量业务逻辑（仓库铁律：壳层只做转发，不写业务）
 orbit-core = { path = "../../../../crates/orbit-core" }

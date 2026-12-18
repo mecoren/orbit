@@ -454,9 +454,9 @@ jobs:
 
       - name: 安装 nsh CLI 与 Windows 宿主
         run: |
-          cargo install nsh-cli --version 0.10.0 --locked
-          cargo install nsh-windows-host --version 0.10.0 --locked
-          cargo install nsh-windows-app --version 0.10.0 --locked
+          cargo install nsh-cli --version 0.10.1 --locked
+          cargo install nsh-windows-host --version 0.10.1 --locked
+          cargo install nsh-windows-app --version 0.10.1 --locked
 
       - name: 版本门禁（apps/desktop/package.json 单一真源）
         run: node scripts/sync-version.mjs --check

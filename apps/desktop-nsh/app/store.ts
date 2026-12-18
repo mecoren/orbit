@@ -12,7 +12,15 @@ import {
   Storage,
 } from "nsh";
 import type { Signal } from "nsh";
-import { Application, currentWindow, GlobalShortcut, Tray, Window } from "nsh/desktop";
+import {
+  Application,
+  currentWindow,
+  GlobalShortcut,
+  openPath,
+  pickSavePath,
+  Tray,
+  Window,
+} from "nsh/desktop";
 import { OrbitCore } from "orbit-native";
 import type {
   ActivityRow,
@@ -62,6 +70,7 @@ import type {
   UnusedAttachment,
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
+import { parseQuickInput } from "./nlp";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -85,12 +94,18 @@ export type ViewKey =
   | "week"
   | "inbox"
   | "all"
+  | "undone"
+  | "done"
+  | "planned"
   | "favorite"
   | "project"
   | "label"
   | "stats"
   | "trash"
-  | "settings";
+  | "settings"
+  | "review";
+
+export type SortKey = "manual" | "due" | "priority" | "title" | "created" | "done_at";
 
 export interface ToastState {
   id: number;
@@ -140,12 +155,31 @@ export const detailLoading = signal(false);
 export const searchOpen = signal(false);
 export const searchQuery = signal("");
 export const showDone = signal(false);
+export const sortKey = signal<SortKey>("manual");
+export const sortDir = signal<"asc" | "desc">("asc");
+export const selectedIds = signal<Set<number>>(new Set());
+export const batchMode = signal(false);
+export const taskContextMenu = signal<{ x: number; y: number; taskId: number } | null>(null);
 export const sidebarCollapsed = signal(false);
+
+/** 侧栏折叠偏好落盘（跨会话保留；与 Tauri sidebar-collapsed 同口径）。 */
+export function setSidebarCollapsed(next: boolean) {
+  sidebarCollapsed.set(next);
+  void Storage.setItem("orbit_sidebar_collapsed", next ? "1" : "0");
+}
 export const newTaskOpen = signal(false);
+export const newTaskPresetDue = signal<number | null>(null);
 export const newProjectOpen = signal(false);
 export const newLabelOpen = signal(false);
+export const triageOpen = signal(false);
+export const weeklyReviewOpen = signal(false);
+export const weeklyReviewProjectId = signal<number | null>(null);
+export const commandPaletteOpen = signal(false);
+export const globalSearchOpen = signal(false);
+export const reviewCenterOpen = signal(false);
 export const unlockPassword = signal("");
 export const unlockError = signal("");
+export const unlockBusy = signal(false);
 /** 系统集成状态：开机自启真值以系统注册项为准，热键 null = 尚未注册/非桌面。 */
 export const autoStartEnabled = signal(false);
 export const autoStartSupported = signal(true);
@@ -169,6 +203,7 @@ export const activeFilterId = signal<number | null>(null);
 // ── 统计 ──
 export const stats = signal<StatsAggregate | null>(null);
 export const statsLoading = signal(false);
+export const statsError = signal("");
 export const statsYear = signal<number | null>(null);
 
 // ── 同步 / 备份 ──
@@ -179,10 +214,16 @@ export const syncCrypto = signal<SyncCryptoStatus>({
   version: null,
 });
 export const syncHistory = signal<SyncHistoryRow[]>([]);
+export const syncHistoryScope = signal("all");
 export const syncBusy = signal(false);
+export const syncRunning = signal(false);
+export const keyMismatch = signal(false);
 export const backups = signal<BackupEntry[]>([]);
 export const backupPrefs = signal<BackupPrefs | null>(null);
 export const importBusy = signal(false);
+export const importJobId = signal<string | null>(null);
+export const importProgress = signal<{ processed: number; total: number | null } | null>(null);
+export const digestPreview = signal<DigestSummary | null>(null);
 
 // ── 通知历史 / 附件 ──
 export const notifications = signal<NotificationRow[]>([]);
@@ -206,11 +247,24 @@ export const unusedAttachments = signal<UnusedAttachment[]>([]);
 export const taskFlags = signal<TaskFlags | null>(null);
 
 let toastSeq = 0;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 export function showToast(message: string, actionLabel?: string, onAction?: () => void) {
-  toast.set({ id: ++toastSeq, message, actionLabel, onAction });
+  const id = ++toastSeq;
+  toast.set({ id, message, actionLabel, onAction });
+  // 桌面端 4.5s 自动收起；无头测试（默认 iOS 平台）保持常驻，避免虚拟时钟等待。
+  if (platform.desktop) {
+    if (toastTimer != null) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (toast()?.id === id) dismissToast();
+    }, 4500);
+  }
 }
 
 export function dismissToast() {
+  if (toastTimer != null) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
   toast.set(null);
 }
 
@@ -254,8 +308,9 @@ export async function loadMasterStatus() {
 }
 
 export async function unlock() {
-  if (!unlockPassword().trim()) return;
+  if (!unlockPassword().trim() || unlockBusy()) return;
   unlockError.set("");
+  unlockBusy.set(true);
   try {
     const snapshot = await request<Snapshot>("unlock", { password: unlockPassword() });
     unlockPassword.set("");
@@ -265,6 +320,8 @@ export async function unlock() {
     void loadMasterStatus();
   } catch (err) {
     unlockError.set(errText(err));
+  } finally {
+    unlockBusy.set(false);
   }
 }
 
@@ -295,6 +352,7 @@ export async function refresh() {
     const snap = await request<Snapshot>("snapshot");
     applySnapshot(snap);
     if (selectedTaskId() != null) await loadDetail(selectedTaskId()!);
+    if (phase() === "ready") scheduleOnChangeSync();
   } catch (err) {
     showToast(`刷新失败：${errText(err)}`);
   }
@@ -311,11 +369,14 @@ export function selectView(
   activeFilterId.set(null);
   searchQuery.set("");
   searchOpen.set(false);
-  if (next === "settings" || next === "stats" || next === "trash") {
+  selectedIds.set(new Set());
+  batchMode.set(false);
+  if (next === "settings" || next === "stats" || next === "trash" || next === "review") {
     selectedTaskId.set(null);
     detail.set(null);
   }
   if (next === "trash") void loadTrash();
+  if (next === "review") void loadReviewDue();
 }
 
 /** 打开设置页并切到指定分区（状态栏版本徽标等入口复用）。 */
@@ -351,6 +412,12 @@ export const viewTitle = computed(() => {
       return "收件箱";
     case "all":
       return "全部任务";
+    case "undone":
+      return "未完成";
+    case "done":
+      return "已完成";
+    case "planned":
+      return "计划内";
     case "favorite":
       return "收藏";
     case "project": {
@@ -367,6 +434,8 @@ export const viewTitle = computed(() => {
       return "回收站";
     case "settings":
       return "设置";
+    case "review":
+      return "项目回顾";
     default:
       return "Orbit";
   }
@@ -390,6 +459,7 @@ export const counts = computed(() => {
     favorite: 0,
     myDay: 0,
     inbox: 0,
+    planned: 0,
   };
   for (const task of tasks()) {
     if (task.done !== 0) {
@@ -399,8 +469,11 @@ export const counts = computed(() => {
     }
     summary.all += 1;
     summary.undone += 1;
-    if (task.due_date != null && task.due_date < tomorrow) summary.today += 1;
-    if (task.due_date != null && task.due_date < weekEnd) summary.week += 1;
+    if (task.due_date != null) {
+      summary.planned += 1;
+      if (task.due_date < tomorrow) summary.today += 1;
+      if (task.due_date < weekEnd) summary.week += 1;
+    }
     if (task.is_favorite !== 0) summary.favorite += 1;
     if (inMyDay(task, today)) summary.myDay += 1;
     if (task.project_id == null) summary.inbox += 1;
@@ -408,16 +481,100 @@ export const counts = computed(() => {
   return summary;
 });
 
-/** 项目行的未完成角标。 */
-export function projectCount(projectId: number): number {
-  let n = 0;
-  for (const task of tasks()) {
-    if (task.done === 0 && task.project_id === projectId) n += 1;
-  }
-  return n;
+/** 项目树（按 sort_order 排序、父子嵌套展开；损坏/环回落顶层）。 */
+export interface ProjectTreeNode {
+  project: Project;
+  depth: number;
 }
 
+export const projectTree = computed<ProjectTreeNode[]>(() => {
+  const list = projects()
+    .slice()
+    .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const byUuid = new Map(list.map((project) => [project.uuid, project]));
+  const children = new Map<string | null, Project[]>();
+  for (const project of list) {
+    const parent =
+      project.parent_uuid != null && byUuid.has(project.parent_uuid) ? project.parent_uuid : null;
+    const bucket = children.get(parent) ?? [];
+    bucket.push(project);
+    children.set(parent, bucket);
+  }
+  const out: ProjectTreeNode[] = [];
+  const seen = new Set<number>();
+  const visit = (parent: string | null, depth: number) => {
+    for (const project of children.get(parent) ?? []) {
+      if (seen.has(project.id)) continue;
+      seen.add(project.id);
+      out.push({ project, depth });
+      visit(project.uuid, depth + 1);
+    }
+  };
+  visit(null, 0);
+  for (const project of list) {
+    if (!seen.has(project.id)) out.push({ project, depth: 0 });
+  }
+  return out;
+});
+
+/** 项目集合（自身 + 全部后代）：项目视图过滤与角标聚合共用。 */
+export const projectScopeMap = computed(() => {
+  const list = projects();
+  const byUuid = new Map(list.map((project) => [project.uuid, project]));
+  const out = new Map<number, number[]>();
+  const collect = (project: Project, into: number[], guard: Set<number>) => {
+    if (guard.has(project.id)) return;
+    guard.add(project.id);
+    into.push(project.id);
+    for (const child of list) {
+      if (child.parent_uuid === project.uuid) collect(child, into, guard);
+    }
+  };
+  for (const project of list) {
+    const ids: number[] = [];
+    collect(project, ids, new Set());
+    out.set(project.id, ids);
+  }
+  return out;
+});
+
+const projectUndoneCountMap = computed(() => {
+  const map = new Map<number, number>();
+  for (const task of tasks()) {
+    if (task.done !== 0 || task.project_id == null) continue;
+    map.set(task.project_id, (map.get(task.project_id) ?? 0) + 1);
+  }
+  return map;
+});
+
+/** 项目行的未完成角标（含子项目聚合）。 */
+export function projectCount(projectId: number): number {
+  const ids = projectScopeMap().get(projectId) ?? [projectId];
+  const map = projectUndoneCountMap();
+  let total = 0;
+  for (const id of ids) total += map.get(id) ?? 0;
+  return total;
+}
+
+const SORT_BASE: Record<Exclude<SortKey, "manual">, (a: Task, b: Task) => number> = {
+  due: (a, b) => {
+    const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
+    const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
+    return ad - bd;
+  },
+  priority: (a, b) => b.priority - a.priority,
+  title: (a, b) => a.title.localeCompare(b.title, "zh-CN"),
+  created: (a, b) => b.created_at - a.created_at,
+  done_at: (a, b) => (b.done_at ?? 0) - (a.done_at ?? 0),
+};
+
 function compareTasks(a: Task, b: Task): number {
+  const key = sortKey();
+  if (key !== "manual") {
+    const base = SORT_BASE[key](a, b);
+    if (base !== 0) return sortDir() === "desc" ? -base : base;
+    return a.id - b.id;
+  }
   if (a.done !== b.done) return a.done - b.done;
   const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
   const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
@@ -426,69 +583,45 @@ function compareTasks(a: Task, b: Task): number {
   return a.position - b.position || a.id - b.id;
 }
 
-/** 当前视图的任务（搜索优先于视图；已完成默认隐藏）。 */
-export const visibleTasks = computed(() => {
-  const q = searchQuery().trim().toLowerCase();
-  const today = todayZero();
-  let list = tasks();
-  if (q) {
-    list = list.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        (t.description ?? "").toLowerCase().includes(q),
-    );
-  } else {
-    switch (view()) {
-      case "myday":
-        list = list.filter((t) => inMyDay(t, today));
-        break;
-      case "today":
-        list = list.filter((t) => t.due_date != null && t.due_date < today + DAY);
-        break;
-      case "week":
-        list = list.filter((t) => t.due_date != null && t.due_date < today + 7 * DAY);
-        break;
-      case "inbox":
-        list = list.filter((t) => t.project_id == null);
-        break;
-      case "favorite":
-        list = list.filter((t) => t.is_favorite !== 0);
-        break;
-      case "project":
-        list = list.filter((t) => t.project_id === activeProjectId());
-        break;
-      case "label": {
-        const id = activeLabelId();
-        const map = labelsByTask();
-        list = list.filter((t) => (map[t.id] ?? []).some((l) => l.id === id));
-        break;
-      }
-      default:
-        break;
-    }
+/** 当前激活的保存筛选器（解析一次，避免逐任务 JSON.parse）。 */
+export const activeFilterConditions = computed<Record<string, unknown> | null>(() => {
+  const id = activeFilterId();
+  if (id == null) return null;
+  const filter = savedFilters().find((row) => row.id === id);
+  if (!filter) return null;
+  try {
+    const parsed = JSON.parse(filter.conditions);
+    return parsed != null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
   }
-  const filter =
-    !q && activeFilterId() != null
-      ? savedFilters().find((row) => row.id === activeFilterId())
-      : undefined;
-  // 筛选器明确要「已完成」时不再应用默认隐藏，否则套用后永远是空列表。
-  const filterWantsDone = filter != null && parseFilterConditions(filter).status === "done";
-  if (!showDone() && !filterWantsDone) list = list.filter((t) => t.done === 0);
-  if (filter) list = list.filter((t) => matchesSavedFilter(t, filter.conditions, today));
-  return list.slice().sort(compareTasks);
 });
 
-/** 保存筛选器条件 JSON → 本地判定（键缺失 = 不过滤，与 core 校验口径一致）。 */
-export function matchesSavedFilter(task: Task, conditionsJson: string, today: number): boolean {
-  let cond: Record<string, unknown>;
-  try {
-    cond = JSON.parse(conditionsJson) as Record<string, unknown>;
-  } catch {
-    return true;
+function reminderTaskIdSet(): Set<number> {
+  const out = new Set<number>();
+  for (const [taskId, rows] of Object.entries(remindersByTask())) {
+    if (rows.length > 0) out.add(Number(taskId));
   }
+  return out;
+}
+
+function matchesExistence(task: Task, key: string, want: boolean): boolean {
+  if (key === "has_reminder") return reminderTaskIdSet().has(task.id) === want;
+  if (key === "has_attachment") return taskFlagSets().attachments.has(task.id) === want;
+  if (key === "has_open_subtask") return taskFlagSets().openSubtasks.has(task.id) === want;
+  return true;
+}
+
+/** 保存筛选器条件对象 → 本地判定（键缺失 = 不过滤，与 core 14 键白名单一致）。 */
+export function matchesConditions(
+  task: Task,
+  cond: Record<string, unknown>,
+  today: number,
+): boolean {
   if (typeof cond.status === "string" && cond.status !== "") {
     if (cond.status === "done" && task.done === 0) return false;
-    if (cond.status === "pending" && task.done !== 0) return false;
+    if (cond.status === "pending" && (task.done !== 0 || task.status === "doing")) return false;
+    if (cond.status === "doing" && task.status !== "doing") return false;
   }
   if (typeof cond.priority_min === "number" && task.priority < cond.priority_min) return false;
   if (Array.isArray(cond.project_ids) && cond.project_ids.length > 0) {
@@ -507,8 +640,117 @@ export function matchesSavedFilter(task: Task, conditionsJson: string, today: nu
     if (task.due_date == null || localDayZero(task.due_date) >= today || task.done !== 0) return false;
   }
   if (cond.favorite_only === true && task.is_favorite === 0) return false;
+  if (typeof cond.due_from === "number" && (task.due_date == null || task.due_date < cond.due_from)) {
+    return false;
+  }
+  if (typeof cond.due_until === "number" && (task.due_date == null || task.due_date >= cond.due_until)) {
+    return false;
+  }
+  if (typeof cond.created_from === "number" && task.created_at < cond.created_from) return false;
+  if (typeof cond.done_from === "number") {
+    if (task.done === 0 || task.done_at == null || task.done_at < cond.done_from) return false;
+  }
+  if (typeof cond.has_reminder === "boolean" && !matchesExistence(task, "has_reminder", cond.has_reminder)) {
+    return false;
+  }
+  if (
+    typeof cond.has_attachment === "boolean" &&
+    !matchesExistence(task, "has_attachment", cond.has_attachment)
+  ) {
+    return false;
+  }
+  if (
+    typeof cond.has_open_subtask === "boolean" &&
+    !matchesExistence(task, "has_open_subtask", cond.has_open_subtask)
+  ) {
+    return false;
+  }
   return true;
 }
+
+/** 兼容旧调用：条件 JSON 字符串版判定。 */
+export function matchesSavedFilter(task: Task, conditionsJson: string, today: number): boolean {
+  let cond: Record<string, unknown>;
+  try {
+    cond = JSON.parse(conditionsJson) as Record<string, unknown>;
+  } catch {
+    return true;
+  }
+  return matchesConditions(task, cond ?? {}, today);
+}
+
+/** 当前视图的任务（搜索优先于视图；已完成默认隐藏，done 视图除外）。 */
+export const visibleTasks = computed(() => {
+  const q = searchQuery().trim().toLowerCase();
+  const today = todayZero();
+  const viewKey = view();
+  let list = tasks();
+  if (q) {
+    list = list.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.description ?? "").toLowerCase().includes(q),
+    );
+  } else {
+    switch (viewKey) {
+      case "myday":
+        list = list.filter((t) => inMyDay(t, today));
+        break;
+      case "today":
+        list = list.filter((t) => t.due_date != null && t.due_date < today + DAY);
+        break;
+      case "week":
+        list = list.filter((t) => t.due_date != null && t.due_date < today + 7 * DAY);
+        break;
+      case "inbox":
+        list = list.filter((t) => t.project_id == null);
+        break;
+      case "undone":
+        list = list.filter((t) => t.done === 0);
+        break;
+      case "done":
+        list = list.filter((t) => t.done !== 0);
+        break;
+      case "planned":
+        list = list.filter((t) => t.done === 0 && t.due_date != null);
+        break;
+      case "favorite":
+        list = list.filter((t) => t.is_favorite !== 0);
+        break;
+      case "project": {
+        const pid = activeProjectId();
+        if (pid == null) {
+          list = [];
+        } else {
+          const scope = projectScopeMap().get(pid) ?? [pid];
+          list = list.filter((t) => t.project_id != null && scope.includes(t.project_id));
+        }
+        break;
+      }
+      case "label": {
+        const id = activeLabelId();
+        const map = labelsByTask();
+        list = list.filter((t) => (map[t.id] ?? []).some((l) => l.id === id));
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  const cond = !q ? activeFilterConditions() : null;
+  // 筛选器明确要「已完成」时不再应用默认隐藏，否则套用后永远是空列表。
+  const filterWantsDone = cond != null && cond.status === "done";
+  if (viewKey !== "done" && !showDone() && !filterWantsDone) {
+    list = list.filter((t) => t.done === 0);
+  }
+  if (cond != null) list = list.filter((t) => matchesConditions(t, cond, today));
+  if (viewKey === "done" && sortKey() === "manual") {
+    return list
+      .slice()
+      .sort((a, b) => (b.done_at ?? b.updated_at) - (a.done_at ?? a.updated_at) || a.id - b.id);
+  }
+  return list.slice().sort(compareTasks);
+});
 
 export interface TaskGroup {
   key: string;
@@ -516,16 +758,60 @@ export interface TaskGroup {
   items: Task[];
 }
 
-/** 列表分组：逾期 / 今天 / 之后 / 无日期（与桌面列表分组同语义）。 */
-export const taskGroups = computed(() => {
+const WEEKDAY_FULL = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function completionDayLabel(dayMs: number, today: number): string {
+  if (dayMs === today) return "今天";
+  if (dayMs === today - DAY) return "昨天";
+  const d = new Date(dayMs);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAY_FULL[d.getDay()]}`;
+}
+
+/** 列表分组：普通视图逾期/今天/之后/无日期；计划内四段；已完成按完成日倒序。 */
+export const taskGroups = computed<TaskGroup[]>(() => {
   const today = todayZero();
+  const viewKey = view();
+  const items = visibleTasks();
+  if (viewKey === "done") {
+    const map = new Map<number, Task[]>();
+    for (const task of items) {
+      const day = localDayZero(task.done_at ?? task.updated_at);
+      const bucket = map.get(day) ?? [];
+      bucket.push(task);
+      map.set(day, bucket);
+    }
+    return [...map.entries()]
+      .sort((a, b) => b[0] - a[0])
+      .map(([day, tasksInDay]) => ({
+        key: `done:${day}`,
+        label: completionDayLabel(day, today),
+        items: tasksInDay,
+      }));
+  }
+  if (viewKey === "planned") {
+    const groups: TaskGroup[] = [
+      { key: "earlier", label: "先前", items: [] },
+      { key: "today", label: "今天", items: [] },
+      { key: "tomorrow", label: "明天", items: [] },
+      { key: "later", label: "稍后", items: [] },
+    ];
+    for (const task of items) {
+      if (task.due_date == null) continue;
+      const day = localDayZero(task.due_date);
+      if (day < today) groups[0].items.push(task);
+      else if (day === today) groups[1].items.push(task);
+      else if (day === today + DAY) groups[2].items.push(task);
+      else groups[3].items.push(task);
+    }
+    return groups.filter((g) => g.items.length > 0);
+  }
   const groups: TaskGroup[] = [
     { key: "overdue", label: "逾期", items: [] },
     { key: "today", label: "今天", items: [] },
     { key: "later", label: "之后", items: [] },
     { key: "none", label: "无日期", items: [] },
   ];
-  for (const task of visibleTasks()) {
+  for (const task of items) {
     if (task.due_date == null) {
       groups[3].items.push(task);
       continue;
@@ -546,7 +832,7 @@ export interface ListRow {
   task: Task | null;
 }
 
-/** 扁平化列表行：分组头 + 任务（单个 `<Each>` 才能保持整列表响应式）。 */
+/** 扁平化列表行：分组头 + 任务（单个 `<List>` 才能保持虚拟化与整列表响应式）。 */
 export const listRows = computed<ListRow[]>(() => {
   const rows: ListRow[] = [];
   for (const group of taskGroups()) {
@@ -563,6 +849,139 @@ export const listRows = computed<ListRow[]>(() => {
   }
   return rows;
 });
+
+// ══════════════ 批量选择 / 批量动作 ══════════════
+
+export function toggleSelectTask(id: number) {
+  selectedIds.update((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+}
+
+export function selectAllVisible() {
+  selectedIds.set(new Set(visibleTasks().map((task) => task.id)));
+}
+
+export function clearSelection() {
+  selectedIds.set(new Set());
+  batchMode.set(false);
+}
+
+export function selectedTasks(): Task[] {
+  const ids = selectedIds();
+  return tasks().filter((task) => ids.has(task.id));
+}
+
+async function runBatch(
+  label: string,
+  items: Task[],
+  action: (task: Task) => Promise<unknown>,
+) {
+  if (items.length === 0) return;
+  try {
+    for (const task of items) {
+      await action(task);
+    }
+    selectedIds.set(new Set());
+    batchMode.set(false);
+    await refresh();
+    showToast(`已${label} ${items.length} 项`);
+  } catch (err) {
+    showToast(`批量${label}失败：${errText(err)}`);
+    await refresh();
+  }
+}
+
+export async function batchComplete(complete = true): Promise<void> {
+  const items = selectedTasks().filter((task) => (complete ? task.done === 0 : task.done !== 0));
+  await runBatch(complete ? "完成" : "取消完成", items, (task) =>
+    request(complete ? "task.complete" : "task.uncomplete", { id: task.id }),
+  );
+}
+
+export async function batchDelete(): Promise<void> {
+  const items = selectedTasks();
+  await runBatch("删除", items, (task) => request("task.delete", { id: task.id }));
+}
+
+export async function batchSetDue(due: number | null): Promise<void> {
+  const items = selectedTasks();
+  await runBatch("改期", items, (task) =>
+    request("task.update", { id: task.id, input: { due_date: due } }),
+  );
+}
+
+export async function batchSetPriority(priority: number): Promise<void> {
+  const items = selectedTasks();
+  await runBatch("改优先级", items, (task) =>
+    request("task.update", { id: task.id, input: { priority } }),
+  );
+}
+
+export async function batchMoveToProject(projectId: number | null): Promise<void> {
+  const items = selectedTasks();
+  await runBatch("移动项目", items, (task) =>
+    request("task.update", { id: task.id, input: { project_id: projectId } }),
+  );
+}
+
+export async function batchSetFavorite(favorite: boolean): Promise<void> {
+  const items = selectedTasks();
+  await runBatch(favorite ? "收藏" : "取消收藏", items, (task) =>
+    request("task.update", { id: task.id, input: { is_favorite: favorite ? 1 : 0 } }),
+  );
+}
+
+export async function batchSetMyDay(join: boolean): Promise<void> {
+  const items = selectedTasks();
+  const today = todayZero();
+  await runBatch(join ? "加入我的一天" : "移出我的一天", items, (task) =>
+    request("task.update", {
+      id: task.id,
+      input: { my_day_date: join ? today : null },
+    }),
+  );
+}
+
+export async function batchSetStatus(status: "pending" | "doing" | "done"): Promise<void> {
+  const items = selectedTasks();
+  const label = status === "done" ? "完成" : status === "doing" ? "设为进行中" : "设为待办";
+  await runBatch(label, items, async (task) => {
+    if (status === "done") {
+      if (task.done === 0) await request("task.complete", { id: task.id });
+    } else {
+      if (task.done !== 0) await request("task.uncomplete", { id: task.id });
+      await request("task.update", { id: task.id, input: { status } });
+    }
+  });
+}
+
+/** 逾期任务顺延：逾期未完成 → 顺延到今天 18:00（跳过无日期）。 */
+export async function rolloverOverdue(): Promise<void> {
+  const today = todayZero();
+  const due = new Date(today).setHours(18, 0, 0, 0);
+  const items = tasks().filter(
+    (task) =>
+      task.done === 0 && task.due_date != null && localDayZero(task.due_date) < today,
+  );
+  if (items.length === 0) {
+    showToast("没有需要顺延的逾期任务");
+    return;
+  }
+  try {
+    for (const task of items) {
+      await request("task.update", { id: task.id, input: { due_date: due } });
+    }
+    await refresh();
+    showToast(`已将 ${items.length} 项逾期任务顺延到今天 18:00`);
+  } catch (err) {
+    showToast(`顺延失败：${errText(err)}`);
+    await refresh();
+  }
+}
 
 export async function toggleTask(task: Task) {
   const completing = task.done === 0;
@@ -583,28 +1002,143 @@ export async function toggleTask(task: Task) {
   }
 }
 
-export async function createTask(input: {
+export interface CreateTaskInput {
   title: string;
+  description?: string | null;
   project_id?: number | null;
   due_date?: number | null;
+  start_date?: number | null;
   priority?: number;
   my_day_date?: number | null;
-}) {
+  duration_minutes?: number | null;
+  repeat_mode?: number;
+  repeat_after?: number;
+  repeat_weekdays?: number;
+  is_favorite?: number;
+  label_ids?: number[];
+}
+
+export async function createTask(input: CreateTaskInput) {
   const title = input.title.trim();
   if (!title) return null;
   try {
-    const created = await request<Task>("task.create", {
+    const payload: Record<string, unknown> = {
       title,
       project_id: input.project_id ?? null,
       due_date: input.due_date ?? null,
       priority: input.priority ?? 0,
       my_day_date: input.my_day_date ?? null,
-    });
+    };
+    if (input.description != null && input.description.trim() !== "") {
+      payload.description = input.description.trim();
+    }
+    if (input.start_date != null) payload.start_date = input.start_date;
+    if (input.duration_minutes != null) payload.duration_minutes = input.duration_minutes;
+    if (input.repeat_mode != null && input.repeat_mode > 0) {
+      payload.repeat_mode = input.repeat_mode;
+      payload.repeat_after = input.repeat_after ?? 1;
+      payload.repeat_weekdays = input.repeat_weekdays ?? 0;
+    }
+    if (input.is_favorite != null) payload.is_favorite = input.is_favorite;
+    const created = await request<Task>("task.create", payload);
+    for (const labelId of input.label_ids ?? []) {
+      try {
+        await request("task.label.add", { task_id: created.id, label_id: labelId });
+      } catch {
+        // 单个标签失败不阻断任务创建
+      }
+    }
     await refresh();
     return created;
   } catch (err) {
     showToast(`新建失败：${errText(err)}`);
     return null;
+  }
+}
+
+/** 视图默认截止时刻：18:00（与 Tauri view-create-defaults 同口径）。 */
+function atViewDueHour(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 18, 0, 0, 0).getTime();
+}
+
+/** 本周默认截止：周五 18:00；周末锚周日 18:00。 */
+function weekDefaultDueMs(now: Date): number {
+  const zero = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const monday = new Date(zero);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const dayOffset = zero.getDay() >= 1 && zero.getDay() <= 5 ? 4 : 6;
+  const anchor = new Date(monday);
+  anchor.setDate(monday.getDate() + dayOffset);
+  return atViewDueHour(anchor.getTime());
+}
+
+/**
+ * 快速添加：NLP 解析 + 视图默认值（显式 token > 视图默认）。
+ * 标题剥离命中 token；#项目 / @标签 / 日期时刻 / 时长 / 重复 / 优先级一并落库。
+ */
+export async function createTaskFromQuickInput(
+  raw: string,
+  opts: { viewKey?: ViewKey; defaultProjectId?: number | null; defaultDue?: number | null } = {},
+) {
+  const now = new Date();
+  const parsed = parseQuickInput(raw, {
+    projects: projects().map((p) => ({ id: p.id, title: p.title })),
+    labels: labels().map((l) => ({ id: l.id, title: l.title })),
+    now,
+  });
+  if (!parsed.title.trim()) return null;
+  const currentView = opts.viewKey ?? view();
+  let due: number | null = parsed.dueDate
+    ? parsed.dueDate.getTime()
+    : (opts.defaultDue ?? null);
+  let myDay: number | null = null;
+  let favorite: number | null = null;
+  if (due == null) {
+    if (currentView === "today") due = atViewDueHour(todayZero());
+    else if (currentView === "week") due = weekDefaultDueMs(now);
+  } else if (currentView === "today" || currentView === "week") {
+    // 今天/近 7 天视图内截止统一 18:00；NLP 显式时刻原样保留。
+    if (!parsed.dueHasTime) due = atViewDueHour(due);
+  }
+  if (currentView === "myday") myDay = todayZero();
+  if (currentView === "favorite") favorite = 1;
+  const projectId =
+    parsed.projectId ?? opts.defaultProjectId ?? (currentView === "project" ? activeProjectId() : null);
+  return createTask({
+    title: parsed.title,
+    project_id: projectId,
+    due_date: due,
+    priority: parsed.priority,
+    my_day_date: myDay,
+    duration_minutes: parsed.durationMinutes,
+    repeat_mode: parsed.repeat?.mode,
+    repeat_after: parsed.repeat?.after,
+    repeat_weekdays: parsed.repeat?.weekdays,
+    is_favorite: favorite ?? undefined,
+    label_ids: parsed.labelIds,
+  });
+}
+
+/** 任务状态切换（pending/doing/done）：完成/取消走 core 完成引擎，其余更新 status 列。 */
+export async function setTaskStatus(task: Task, status: "pending" | "doing" | "done") {
+  try {
+    if (status === "done") {
+      if (task.done === 0) {
+        await request("task.complete", { id: task.id });
+      } else {
+        await request("task.update", { id: task.id, input: { status: "done" } });
+      }
+    } else {
+      if (task.done !== 0) {
+        await request("task.uncomplete", { id: task.id });
+      }
+      await request("task.update", { id: task.id, input: { status } });
+    }
+    await refresh();
+    if (selectedTaskId() != null) await loadDetail(selectedTaskId()!);
+  } catch (err) {
+    showToast(`更新状态失败：${errText(err)}`);
   }
 }
 
@@ -646,31 +1180,45 @@ export async function duplicateTask(task: Task) {
   }
 }
 
+/** 详情请求序号：快速切换任务时丢弃过期回包（防旧响应覆盖新选中任务）。 */
+let detailRequestSeq = 0;
+
 export async function selectTask(id: number | null) {
   selectedTaskId.set(id);
+  detailRequestSeq += 1;
   if (id == null) {
     detail.set(null);
+    detailLoading.set(false);
+    attachments.set([]);
     return;
+  }
+  if (detail()?.id !== id) {
+    detail.set(null);
+    attachments.set([]);
   }
   await loadDetail(id);
 }
 
 export async function loadDetail(id: number) {
+  const seq = ++detailRequestSeq;
   detailLoading.set(true);
   try {
     const detailRow = await request<TaskDetail>("task.detail", { id });
+    if (seq !== detailRequestSeq) return;
     detail.set(detailRow);
     const [relations, activity] = await Promise.all([
       request<TaskRelation[]>("relation.list").catch(() => []),
       request<ActivityRow[]>("activity.list", { id, limit: 100 }).catch(() => []),
     ]);
+    if (seq !== detailRequestSeq) return;
     allRelations.set(relations);
     activities.set(activity);
   } catch (err) {
+    if (seq !== detailRequestSeq) return;
     showToast(`详情加载失败：${errText(err)}`);
     detail.set(null);
   } finally {
-    detailLoading.set(false);
+    if (seq === detailRequestSeq) detailLoading.set(false);
   }
 }
 
@@ -809,6 +1357,21 @@ export async function emptyTrash() {
   await request("trash.empty");
   await loadTrash();
   await refresh();
+}
+
+/** 清理过期回收站任务（按保留档位到期）；返回清理数量并刷新。 */
+export async function purgeExpiredTrash(): Promise<number> {
+  try {
+    const result = await request<{ purged?: number; count?: number }>("trash.purge_expired");
+    const purged = result.purged ?? result.count ?? 0;
+    await loadTrash();
+    await refresh();
+    showToast(purged > 0 ? `已清理 ${purged} 项过期任务` : "没有过期的回收站任务");
+    return purged;
+  } catch (err) {
+    showToast(`清理过期任务失败：${errText(err)}`);
+    return 0;
+  }
 }
 
 /** 回收站保留档位（0 永久 / 7 / 30 / 90 天）。 */
@@ -1012,13 +1575,20 @@ export async function applyTemplate(template: Template, projectId?: number | nul
 }
 
 export interface SavedFilterConditions {
-  status?: "pending" | "done" | "";
+  status?: "pending" | "doing" | "done" | "";
   priority_min?: number;
   project_ids?: number[];
   label_ids?: number[];
   due_within_days?: number;
   due_overdue?: boolean;
   favorite_only?: boolean;
+  due_from?: number;
+  due_until?: number;
+  created_from?: number;
+  done_from?: number;
+  has_reminder?: boolean;
+  has_attachment?: boolean;
+  has_open_subtask?: boolean;
 }
 
 export function parseFilterConditions(filter: { conditions: string }): SavedFilterConditions {
@@ -1081,7 +1651,13 @@ export async function restoreProject(project: Project) {
 
 export async function updateProject(
   project: Project,
-  input: { title?: string; hex_color?: string; description?: string | null },
+  input: {
+    title?: string;
+    hex_color?: string;
+    description?: string | null;
+    parent_uuid?: string | null;
+    review_interval_days?: number | null;
+  },
 ) {
   try {
     await request("project.update", { id: project.id, input });
@@ -1095,11 +1671,13 @@ export async function updateProject(
 
 export async function loadStats(year: number | null = statsYear()) {
   statsLoading.set(true);
+  statsError.set("");
   try {
     const result = await request<StatsAggregate>("stats.aggregate", year == null ? {} : { year });
     stats.set(result);
     statsYear.set(result.heatmap.year);
   } catch (err) {
+    statsError.set(errText(err));
     showToast(`统计加载失败：${errText(err)}`);
   } finally {
     statsLoading.set(false);
@@ -1117,14 +1695,29 @@ export async function loadSyncState() {
     syncConfig.set(config);
     syncCrypto.set(crypto);
     if (config) {
+      const scope = syncHistoryScope();
       const history = await request<SyncHistoryRow[]>("sync.history", {
-        scope: "all",
-        limit: 20,
+        scope,
+        limit: 30,
       });
       syncHistory.set(history);
     }
   } catch (err) {
     showToast(`同步状态加载失败：${errText(err)}`);
+  }
+}
+
+/** 按范围重读同步历史（all / incremental / push_only / pull_only）。 */
+export async function loadSyncHistory(scope: string) {
+  syncHistoryScope.set(scope);
+  try {
+    const history = await request<SyncHistoryRow[]>("sync.history", {
+      scope,
+      limit: 30,
+    });
+    syncHistory.set(history);
+  } catch (err) {
+    showToast(`同步历史加载失败：${errText(err)}`);
   }
 }
 
@@ -1196,7 +1789,7 @@ export async function changeSyncPassword(oldPassword: string, newPassword: strin
       new_password: newPassword,
     });
     await loadSyncState();
-    showToast("同步密码已修改；v2 密钥需执行一次「重加密云端」");
+    showToast("同步密码已修改");
   } catch (err) {
     showToast(`修改同步密码失败：${errText(err)}`);
   }
@@ -1247,32 +1840,94 @@ export async function rekeyCloud() {
   }
 }
 
-export async function runSyncNow(silent = false) {
-  if (syncBusy()) return;
+/** v1 → v2 密钥方案迁移（危险操作，UI 二次确认）。 */
+export async function upgradeSyncV2(password: string) {
   syncBusy.set(true);
   try {
+    await request("sync.crypto.upgrade_v2", { sync_password: password });
+    await loadSyncState();
+    showToast("已升级 v2 密钥方案，云端已重加密");
+  } catch (err) {
+    showToast(`升级 v2 失败：${errText(err)}`);
+  } finally {
+    syncBusy.set(false);
+  }
+}
+
+/** 取消正在进行的同步（协作式：在途分片自然结束后返回 Cancelled）。 */
+export async function cancelSync() {
+  try {
+    const result = await request<{ cancelled: boolean }>("sync.cancel");
+    showToast(result.cancelled ? "已请求取消同步" : "当前没有进行中的同步");
+  } catch (err) {
+    showToast(`取消同步失败：${errText(err)}`);
+  }
+}
+
+let lastSyncAt = 0;
+let onChangeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 修改后立即同步：5s 防抖（与 Tauri sync_scheduler 同口径），同步动作不回流触发。 */
+function scheduleOnChangeSync() {
+  const config = syncConfig();
+  if (!config?.sync_on_change || !syncCrypto().unlocked) return;
+  if (Date.now() - lastSyncAt < 8000) return;
+  if (onChangeTimer != null) clearTimeout(onChangeTimer);
+  onChangeTimer = setTimeout(() => {
+    onChangeTimer = null;
+    if (Date.now() - lastSyncAt < 8000) return;
+    void runSyncNow(true, "now", "background");
+  }, 5000);
+}
+
+export type SyncMode = "now" | "push_only" | "pull_then_push" | "force";
+
+export async function runSyncNow(
+  silent = false,
+  mode: SyncMode = "now",
+  origin: "manual" | "background" | "exit" = "manual",
+) {
+  if (syncBusy()) return;
+  syncBusy.set(true);
+  syncRunning.set(true);
+  lastSyncAt = Date.now();
+  try {
     const result = await request<{
-      skipped: boolean;
-      pushed_modules: number;
-      pulled_modules: number;
-      uploaded_attachments: number;
-      downloaded_attachments: number;
-      conflicts: number;
-      duration_ms: number;
-    }>("sync.now");
+      skipped?: boolean;
+      cancelled?: boolean;
+      pushed_modules?: number;
+      pulled_modules?: number;
+      uploaded_attachments?: number;
+      downloaded_attachments?: number;
+      conflicts?: number;
+      duration_ms?: number;
+      pulled?: number;
+      pushed?: number;
+    }>("sync.now", { mode, origin, wait_for_idle_ms: 3000 });
     if (!silent) {
       showToast(
         result.skipped
           ? "已有同步在进行，已跳过"
-          : `同步完成：推送 ${result.pushed_modules} / 拉取 ${result.pulled_modules} 个模块，冲突 ${result.conflicts}，${result.duration_ms}ms`,
+          : result.cancelled
+            ? "同步已取消"
+            : `同步完成：推送 ${result.pushed_modules ?? 0} / 拉取 ${result.pulled_modules ?? 0} 个模块，冲突 ${result.conflicts ?? 0}，${result.duration_ms ?? 0}ms`,
       );
     }
     await refresh();
     await loadSyncState();
   } catch (err) {
-    if (!silent) showToast(`同步失败：${errText(err)}`);
+    const text = errText(err);
+    if (text.includes("[key_mismatch]")) {
+      keyMismatch.set(true);
+      showToast("同步密钥不匹配：请到「同步恢复」选择恢复方式");
+    } else if (!silent) {
+      showToast(`同步失败：${text}`);
+    }
+    await loadSyncState();
   } finally {
     syncBusy.set(false);
+    syncRunning.set(false);
+    lastSyncAt = Date.now();
   }
 }
 
@@ -1351,11 +2006,52 @@ export async function deleteBackup(path: string) {
 
 export async function saveBackupPrefs(prefs: BackupPrefs) {
   try {
-    await request("backup.prefs.save", prefs);
-    backupPrefs.set(prefs);
+    const saved = await request<BackupPrefs>("backup.prefs.save", prefs);
+    backupPrefs.set(saved ?? prefs);
     showToast("备份偏好已保存");
   } catch (err) {
     showToast(`保存备份偏好失败：${errText(err)}`);
+  }
+}
+
+/** 自动备份 tick：由后台 60s 周期调用；到点且同步密码已解锁时执行（结果静默刷新列表）。 */
+async function autoBackupTick() {
+  if (phase() !== "ready") return;
+  try {
+    const result = await request<{
+      ran: boolean;
+      ok?: boolean;
+      reason?: string;
+      local_path?: string | null;
+      error?: string | null;
+    }>("backup.tick");
+    if (result.ran && result.ok) {
+      await loadBackups();
+      showToast("自动备份已完成");
+    } else if (result.ran && result.ok === false && result.error) {
+      showToast(`自动备份失败：${result.error}`);
+      await loadBackups();
+    }
+  } catch {
+    // 瞬态错误：下一轮再试
+  }
+}
+
+/** 系统保存对话框导出（取消返回 null）。 */
+async function pickExportTarget(defaultName: string): Promise<string | null> {
+  try {
+    return await pickSavePath({ fileName: defaultName });
+  } catch {
+    return null;
+  }
+}
+
+/** 用系统默认应用打开导出文件（不在前台弹提示失败）。 */
+export async function openExportedFile(path: string) {
+  try {
+    await openPath(path);
+  } catch (err) {
+    showToast(`打开文件失败：${errText(err)}`);
   }
 }
 
@@ -1364,22 +2060,37 @@ export async function saveBackupPrefs(prefs: BackupPrefs) {
 
 export async function exportIcs() {
   try {
-    const result = await request<{ path: string; bytes: number }>("export.ics");
+    const target = platform.desktop ? await pickExportTarget("orbit.ics") : null;
+    if (platform.desktop && target == null) return null;
+    const result = await request<{ path: string; bytes: number }>(
+      "export.ics",
+      target ? { target } : {},
+    );
     showToast(`ICS 已导出：${result.path}（${formatBytes(result.bytes)}）`);
+    return result.path;
   } catch (err) {
     showToast(`导出失败：${errText(err)}`);
+    return null;
   }
 }
 
 export async function exportPlaintext(format: "json" | "csv") {
   try {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const target = platform.desktop
+      ? await pickExportTarget(`orbit-plaintext-${stamp}.${format}`)
+      : null;
+    if (platform.desktop && target == null) return null;
     const result = await request<{ path: string; bytes: number }>("export.plaintext", {
       format,
       exclude_deleted: true,
+      ...(target ? { target } : {}),
     });
     showToast(`明文 ${format.toUpperCase()} 已导出：${result.path}（${formatBytes(result.bytes)}）`);
+    return result.path;
   } catch (err) {
     showToast(`导出失败：${errText(err)}`);
+    return null;
   }
 }
 
@@ -1420,12 +2131,14 @@ export async function startCsvImport(
   onProgress?: (status: CsvImportStatus) => void,
 ) {
   importBusy.set(true);
+  importProgress.set(null);
   try {
     const started = await request<{ job_id: string }>("import.csv.start", {
       content,
       preset,
     });
     const jobId = started.job_id;
+    importJobId.set(jobId);
     let last: CsvImportStatus | null = null;
     for (let tick = 0; tick < 1200; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -1433,12 +2146,18 @@ export async function startCsvImport(
         job_id: jobId,
       });
       last = status;
+      importProgress.set({
+        processed: status.processed,
+        total: status.total ?? null,
+      });
       onProgress?.(status);
-      if (status.finished || status.error) break;
+      if (status.finished || status.error || status.cancelled) break;
     }
     await request("import.csv.drop", { job_id: jobId });
     await refresh();
-    if (last?.error) {
+    if (last?.cancelled) {
+      showToast("导入已取消");
+    } else if (last?.error) {
       showToast(`导入结束（有错误）：${last.error}`);
     } else if (last?.stats) {
       showToast(
@@ -1451,6 +2170,20 @@ export async function startCsvImport(
     return null;
   } finally {
     importBusy.set(false);
+    importJobId.set(null);
+    importProgress.set(null);
+  }
+}
+
+/** 取消进行中的 CSV 导入（协作式：core 在当前行边界停止）。 */
+export async function cancelCsvImport() {
+  const jobId = importJobId();
+  if (!jobId) return;
+  try {
+    await request("import.csv.cancel", { job_id: jobId });
+    showToast("已请求取消导入");
+  } catch (err) {
+    showToast(`取消导入失败：${errText(err)}`);
   }
 }
 
@@ -1549,6 +2282,8 @@ export async function loadPreferences() {
     }
     const accent = await Storage.getItem("orbit_accent");
     if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);
+    const collapsed = await Storage.getItem("orbit_sidebar_collapsed");
+    if (collapsed === "1") sidebarCollapsed.set(true);
   } catch {
     // 首启无偏好
   }
@@ -1593,7 +2328,13 @@ export async function pollReminders() {
         }
       }
       if (toast() == null) {
-        showToast(`提醒：${row.title || "任务"}`, "查看", () => void selectTask(row.task_id));
+        showToast(`提醒：${row.title || "任务"}`, "推迟 10 分钟", () => {
+          void snoozeReminder(
+            row.task_id,
+            { id: row.id, task_id: row.task_id, remind_at: row.remind_at },
+            10,
+          );
+        });
       }
     }
     if (result.reminders.length > 0) await refresh();
@@ -1738,8 +2479,33 @@ export function startBackgroundServices() {
   if (!platform.desktop) return;
   setInterval(() => void pollReminders(), 20_000);
   setInterval(() => void autoSyncTick(), 60_000);
+  setInterval(() => void autoBackupTick(), 60_000);
   setInterval(() => void pollDigest(), 60_000);
   setInterval(() => void request("trash.purge_expired").catch(() => {}), 3_600_000);
+  setInterval(() => void autoHolidayTick(), 3_600_000);
+  setInterval(() => {
+    // 跨零点滚动：todayZero 变化后刷新快照，今日/逾期口径随日界更新。
+    const next = todayZeroMs();
+    if (next !== todayZero()) {
+      todayZero.set(next);
+      void refresh();
+    }
+  }, 60_000);
+  setTimeout(() => void autoHolidayTick(), 15_000);
+}
+
+/** 节假日自动更新 tick（core 侧按月节流；失败静默，下个周期再试）。 */
+async function autoHolidayTick() {
+  if (phase() !== "ready") return;
+  try {
+    const result = await request<{ updated: boolean }>("holiday.auto_update");
+    if (result.updated) {
+      holidays.set(await request<HolidayInfo[]>("holiday.list"));
+      holidayMeta.set(await request<HolidayMeta>("holiday.meta"));
+    }
+  } catch {
+    // 离线/未到更新窗口：静默
+  }
 }
 
 /** 自动同步 tick：仅自动同步开启、间隔已到且加密已解锁时静默执行。 */
@@ -1750,7 +2516,7 @@ async function autoSyncTick() {
   const last = config.last_synced_at ?? 0;
   const now = Date.now();
   if (last !== 0 && now - last < config.interval_minutes * 60_000) return;
-  await runSyncNow(true);
+  await runSyncNow(true, "now", "background");
 }
 
 export function formatBytes(bytes: number): string {
@@ -1801,8 +2567,8 @@ export async function addAttachment(taskId: number) {
   try {
     const files = await Picker.pickFiles({
       multiple: true,
-      limit: 10,
-      maxSize: 20 * 1024 * 1024,
+      limit: 20,
+      maxSize: 50 * 1024 * 1024,
     });
     for (const picked of files) {
       if (!picked.file) {
@@ -1816,6 +2582,57 @@ export async function addAttachment(taskId: number) {
     await loadDetail(taskId);
   } catch (err) {
     showToast(`添加附件失败：${errText(err)}`);
+  }
+}
+
+/** 按本地路径挂附件（拖放/原生路径直传，core 流式复制不经 base64）。 */
+export async function addAttachmentFromPath(
+  taskId: number,
+  path: string,
+  name?: string,
+  mime?: string,
+) {
+  await request("attachment.add_path", {
+    id: taskId,
+    path,
+    ...(name ? { name } : {}),
+    ...(mime ? { mime } : {}),
+  });
+}
+
+/** 拖放文件挂为附件：`onFileDrop` 的 file:// URI 列表（非本地文件跳过）。 */
+export async function addDroppedFiles(taskId: number, uris: string[]) {
+  const paths = uris
+    .filter((uri) => uri.startsWith("file:"))
+    .map((uri) => {
+      let path = uri.replace(/^file:\/\//, "");
+      try {
+        path = decodeURIComponent(path);
+      } catch {
+        // 非法转义按原样使用
+      }
+      // Windows file:///C:/x 去掉盘符前的前导斜杠（/C:/x → C:/x）。
+      return path.replace(/^\/([A-Za-z]:)/, "$1");
+    })
+    .filter((path) => path.trim() !== "");
+  if (paths.length === 0) {
+    showToast("仅支持拖入本地文件");
+    return;
+  }
+  let added = 0;
+  for (const path of paths) {
+    try {
+      await addAttachmentFromPath(taskId, path);
+      added += 1;
+    } catch (err) {
+      showToast(`添加附件失败：${errText(err)}`);
+      break;
+    }
+  }
+  if (added > 0) {
+    await loadAttachments(taskId);
+    await loadDetail(taskId);
+    showToast(`已添加 ${added} 个附件`);
   }
 }
 
@@ -1851,18 +2668,40 @@ export async function pasteAttachment(taskId: number) {
   }
 }
 
-/** 导出附件到 `<数据目录>/exports/`（重名原子覆盖；core 流式复制）。 */
+/** 导出附件（桌面弹系统保存对话框；取消返回 null）。 */
 export async function exportAttachment(attachment: Attachment) {
   try {
+    const target = platform.desktop
+      ? await pickSavePath({ fileName: attachment.original_name })
+      : null;
+    if (platform.desktop && target == null) return null;
     const result = await request<{ path: string; bytes: number }>("attachment.export", {
       hash: attachment.hash,
       name: attachment.original_name,
+      ...(target ? { target } : {}),
     });
     showToast(`已导出到 ${result.path}`);
     return result.path;
   } catch (err) {
     showToast(`导出附件失败：${errText(err)}`);
     return null;
+  }
+}
+
+/** 用系统默认应用打开附件（先导出到 exports 目录）。 */
+export async function openAttachment(attachment: Attachment) {
+  try {
+    if (attachment.is_local_cached === 0) {
+      showToast("附件尚未同步到本机，请先同步");
+      return;
+    }
+    const result = await request<{ path: string; bytes: number }>("attachment.export", {
+      hash: attachment.hash,
+      name: attachment.original_name,
+    });
+    await openPath(result.path);
+  } catch (err) {
+    showToast(`打开附件失败：${errText(err)}`);
   }
 }
 
@@ -1927,7 +2766,7 @@ export async function addTaskRelation(taskId: number, otherTaskId: number) {
     await request("relation.create", {
       task_id: taskId,
       other_task_id: otherTaskId,
-      relation_type: "related",
+      relation_type: "relates_to",
     });
     await loadDetail(taskId);
   } catch (err) {
@@ -2038,6 +2877,9 @@ export async function restoreCloudBackup(entry: CloudBackupEntry, ignoreSchemaMi
 
 // ══════════════ 节假日 ══════════════
 
+/** 节假日区间拉取进行中（设置页显示进度条与取消按钮）。 */
+export const holidayUpdating = signal(false);
+
 export async function loadHolidays() {
   try {
     const [rows, meta] = await Promise.all([
@@ -2052,13 +2894,26 @@ export async function loadHolidays() {
 }
 
 export async function updateHolidays() {
+  if (holidayUpdating()) return;
+  holidayUpdating.set(true);
   try {
-    const meta = await request<HolidayMeta>("holiday.update");
-    holidayMeta.set(meta);
-    holidays.set(await request<HolidayInfo[]>("holiday.list"));
+    const year = new Date().getFullYear();
+    await request("holiday.fetch_range", { start: year, end: year });
+    await loadHolidays();
     showToast("节假日数据已更新");
   } catch (err) {
     showToast(`节假日更新失败：${errText(err)}`);
+  } finally {
+    holidayUpdating.set(false);
+  }
+}
+
+export async function cancelHolidayUpdate() {
+  try {
+    await request("holiday.cancel_fetch");
+    showToast("已请求取消节假日更新");
+  } catch (err) {
+    showToast(`取消失败：${errText(err)}`);
   }
 }
 
@@ -2166,6 +3021,15 @@ export async function loadDigestPrefs() {
     digestPrefs.set(await request<DigestPrefs>("digest.prefs.get"));
   } catch (err) {
     showToast(`摘要偏好加载失败：${errText(err)}`);
+  }
+}
+
+/** 每日摘要当前预览（今日待办/逾期/已完成计数与正文）。 */
+export async function loadDigestSummary() {
+  try {
+    digestPreview.set(await request<DigestSummary>("digest.summary"));
+  } catch {
+    digestPreview.set(null);
   }
 }
 
@@ -2314,11 +3178,29 @@ export async function gcCloudOrphanChunks() {
 
 export const changelog = signal<ChangelogVersion[]>([]);
 
+export interface OssComponent {
+  name: string;
+  version: string;
+  description: string;
+  license: string;
+  repository?: string | null;
+  homepage?: string | null;
+}
+export const ossComponents = signal<OssComponent[]>([]);
+
 export async function loadChangelog() {
   try {
     changelog.set(await request<ChangelogVersion[]>("changelog.versions"));
   } catch {
     // 关于页日志不可用不影响主流程
+  }
+}
+
+export async function loadOssComponents() {
+  try {
+    ossComponents.set(await request<OssComponent[]>("oss_components"));
+  } catch {
+    ossComponents.set([]);
   }
 }
 

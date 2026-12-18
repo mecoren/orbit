@@ -884,3 +884,148 @@ test("virtualizes the task list and keeps recycled rows bound to their task", as
   await app.waitFor("id:detail-title", { timeout: 15000 });
   expect(app.value("id:detail-title")).toBe(`${prefix} #23`);
 });
+
+test("parses natural language quick input into task fields", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:全部任务");
+  const prefix = `NLP任务 ${Date.now()}`;
+  await app.type("label:快速添加", `${prefix} 明天 !3 1小时`);
+  // 实时解析预览：截止/优先级/时长 chips。
+  await app.waitFor("text:优先级 高", { timeout: 15000 });
+  expect(app.texts()).toContain("时长 60 分钟");
+  expect(app.texts()).toContain("明天");
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${prefix}`, { timeout: 15000 });
+  await app.press(`text:${prefix}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  expect(app.value("id:detail-title")).toBe(prefix);
+  expect(app.texts()).toContain("60 分钟");
+});
+
+test("groups completed tasks in the logbook view", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `完成记录 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`label:完成 ${title}`);
+  await app.waitFor(`label:已完成`, { timeout: 15000 });
+  await app.press("label:已完成");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  expect(app.texts()).toContain("今天");
+});
+
+test("switches the five calendar modes", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:更多操作");
+  await app.waitFor("text:日历");
+  await app.press("text:日历");
+  await app.waitFor("text:更新节假日", { timeout: 15000 });
+  expect(app.texts()).toContain("截止日期");
+  await app.press("label:日历-年");
+  await app.waitFor("text:上一年", { timeout: 15000 });
+  await app.press("label:日历-议程");
+  await app.waitFor("text:议程", { timeout: 15000 });
+  await app.press("label:日历-时间轴");
+  await app.waitFor("text:两周", { timeout: 15000 });
+  await app.press("label:日历-月");
+  await app.waitFor("text:截止日期", { timeout: 15000 });
+});
+
+test("triages inbox tasks one card at a time", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `分诊任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press("label:更多操作");
+  await app.waitFor("text:分诊未分组");
+  await app.press("text:分诊未分组");
+  await app.waitFor("text:移动到项目", { timeout: 15000 });
+  expect(app.texts()).toContain("收件箱分诊");
+  // 逐卡处理：跳过一张后进度推进（共享库里可能有多张未分组卡）。
+  await app.press("text:跳过");
+  await app.wait(50);
+  await app.press("text:清日期");
+  await app.wait(50);
+  await app.press("text:关闭");
+  await app.waitFor("text:移动到项目", { state: "gone", timeout: 15000 });
+});
+
+test("runs the weekly review wizard to completion", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:更多操作");
+  await app.waitFor("text:周回顾");
+  await app.press("text:周回顾");
+  await app.waitFor("text:下一步", { timeout: 15000 });
+  await app.press("text:下一步");
+  await app.waitFor("text:无日期任务", { timeout: 15000 });
+  await app.press("text:下一步");
+  await app.waitFor("text:完成回顾", { timeout: 15000 });
+  await app.press("text:完成回顾");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("周回顾完成")),
+    { timeout: 15000 },
+  );
+});
+
+test("searches globally across tasks and opens the hit", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `全局检索词${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press("label:更多操作");
+  await app.waitFor("text:全局搜索（Ctrl+K）");
+  await app.press("text:全局搜索（Ctrl+K）");
+  await app.waitFor("label:全局搜索关键词", { timeout: 15000 });
+  await app.type("label:全局搜索关键词", title);
+  await app.waitFor(`label:任务 ${title}`, { timeout: 20000 });
+  await app.press(`label:任务 ${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  expect(app.value("id:detail-title")).toBe(title);
+});
+
+test("opens settings from the command palette", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:更多操作");
+  await app.waitFor("text:命令面板（Ctrl+P）");
+  await app.press("text:命令面板（Ctrl+P）");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：外观");
+  await app.waitFor("label:设置：外观", { timeout: 15000 });
+  await app.press("label:设置：外观");
+  await app.waitFor("id:settings-nav", { timeout: 15000 });
+});
+
+test("selects and completes tasks in batch mode", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const project = `批处理项目 ${Date.now()}`;
+  await app.press("label:新建项目");
+  await app.waitFor("label:项目名称");
+  await app.type("label:项目名称", project);
+  await app.press("text:创建");
+  await app.waitFor(`text:${project}`, { timeout: 15000 });
+  await app.press(`text:${project}`);
+  const title = `批任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press("text:批量");
+  await app.waitFor("text:已选 0 项", { timeout: 15000 });
+  await app.press("label:批量全选");
+  await app.waitFor("text:已选 1 项", { timeout: 15000 });
+  await app.press("label:批量完成");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已完成 1 项")),
+    { timeout: 15000 },
+  );
+});

@@ -1,4 +1,5 @@
 // 本地时区日期格式化：日界与 orbit-core（chrono::Local）同口径。
+import { token } from "nsh";
 
 export const DAY = 86_400_000;
 
@@ -79,15 +80,28 @@ export function isOverdue(due: number | null | undefined, today: number): boolea
   return due != null && localDayZero(due) < today;
 }
 
-/** 优先级档位（0=无，1 最低 … 5 最高），与桌面 PRIORITY_COLOR 同源。 */
-export const PRIORITY_COLOR: Record<number, string> = {
-  0: "#d1d5db",
-  1: "#9c9ca3",
-  2: "#63636a",
-  3: "#111114",
-  4: "#d9480f",
-  5: "#8f2e08",
-};
+/**
+ * 优先级档位色（0=无，1 最低 … 5 最高）：全部取主题 token，
+ * 亮/暗与强调色切换下自动跟随（旧静态 hex 的 #111114 在暗色卡面上不可见）。
+ */
+export function priorityColor(priority: number): string {
+  switch (priority) {
+    case 0:
+      return token("border");
+    case 1:
+      return token("titanium-2");
+    case 2:
+      return token("titanium");
+    case 3:
+      return token("ink");
+    case 4:
+      return token("ember");
+    case 5:
+      return token("destructive");
+    default:
+      return token("titanium-2");
+  }
+}
 
 export const PRIORITY_LABEL: Record<number, string> = {
   0: "无",

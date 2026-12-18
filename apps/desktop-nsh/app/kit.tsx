@@ -5,6 +5,7 @@ import {
   Canvas,
   context,
   effect,
+  linkedSignal,
   Path2D,
   Overlay,
   Scroll,
@@ -132,15 +133,15 @@ const BUTTON_SIZE: Record<string, string> = {
 const BUTTON_VARIANT: Record<string, string> = {
   // 规范主操作 = 墨色玻璃胶囊（ink @ 0.86，白字；nsh 主题 primary 即 ink）。
   primary:
-    "bg-[var(--ink-glass)] text-[var(--on-ink-glass)] hover:opacity-90 active:opacity-80 disabled:opacity-50",
+    "bg-[var(--ink-glass)] text-[var(--on-ink-glass)] hover:opacity-90 active:opacity-75 disabled:opacity-50",
   // 次要操作 = 普通玻璃胶囊（tile 底 + hairline 描边）。
   default:
-    "bg-muted text-foreground border border-border hover:bg-accent active:bg-accent disabled:opacity-50",
+    "bg-muted text-foreground border border-border hover:bg-accent active:bg-primary/15 disabled:opacity-50",
   secondary:
-    "bg-muted text-foreground border border-border hover:bg-accent active:bg-accent disabled:opacity-50",
+    "bg-muted text-foreground border border-border hover:bg-accent active:bg-primary/15 disabled:opacity-50",
   // 破坏性：浅灰实心底 + ember 字（不铺饱和红底）。
   destructive:
-    "bg-muted text-destructive border border-border hover:bg-accent active:bg-accent disabled:opacity-50",
+    "bg-muted text-destructive border border-border hover:bg-destructive/10 active:bg-destructive/15 disabled:opacity-50",
   ghost: "bg-transparent text-foreground hover:bg-muted active:bg-accent disabled:opacity-50",
 };
 
@@ -149,6 +150,7 @@ export function Button(props: {
   variant?: "primary" | "default" | "secondary" | "destructive" | "ghost";
   size?: "xs" | "sm" | "md" | "lg";
   disabled?: boolean;
+  busy?: boolean;
   selected?: boolean;
   accessibilityLabel?: string;
   class?: string;
@@ -158,13 +160,15 @@ export function Button(props: {
   return (
     <BaseButton
       disabled={props.disabled}
+      busy={props.busy}
       selected={props.selected}
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={cn(
-        "flex-row items-center justify-center gap-[8px] rounded-full font-medium",
+        "flex-row items-center justify-center gap-[8px] rounded-full font-medium transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
         BUTTON_SIZE[props.size ?? "md"],
         BUTTON_VARIANT[props.variant ?? "default"],
+        props.selected && "ring-2 ring-primary/60",
         props.class,
       )}
     >
@@ -206,7 +210,8 @@ export function IconButton(props: {
       onPress={props.onPress}
       class={cn(
         // 规范：图标动作 = 圆形玻璃钮（44pt 移动 / 32–36 桌面），ink 符号。
-        "items-center justify-center rounded-full border border-border bg-card hover:bg-muted active:bg-accent disabled:opacity-40",
+        "items-center justify-center rounded-full border border-border bg-card hover:bg-muted active:bg-accent disabled:opacity-40 transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+        props.selected && "bg-accent border-primary/40",
         ICON_BUTTON_BOX[props.size ?? "md"],
         props.class,
       )}
@@ -382,8 +387,8 @@ export function Toggle(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onChange={(e) => props.onChange?.(e)}
-      trackClass="w-[36px] h-[20px] rounded-full bg-muted border border-border checked:bg-primary checked:border-primary transition-colors"
-      thumbClass="w-[16px] h-[16px] rounded-full bg-card shadow-sm translate-x-[1px] checked:translate-x-[17px] transition-transform"
+      trackClass="w-[36px] h-[20px] rounded-full bg-muted border border-border checked:bg-primary checked:border-primary hover:border-primary/50 transition-colors duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none"
+      thumbClass="w-[16px] h-[16px] rounded-full bg-card shadow-sm translate-x-[1px] checked:translate-x-[17px] transition-transform duration-150 motion-reduce:transition-none"
     />
   );
 }
@@ -543,6 +548,8 @@ export function Dialog(props: {
   return (
     <BaseDialog
       open={props.open}
+      animation="fade"
+      role={props.destructive ? "alertdialog" : "dialog"}
       accessibilityLabel={props.title}
       accessibilityDescription={props.summary}
       class="items-center justify-center p-[24px]"
@@ -582,7 +589,7 @@ export function Dialog(props: {
 // ── 菜单 ──────────────────────────────────────────────────────────────────
 
 const MENU_POPUP =
-  "min-w-[180px] max-h-[420px] flex-col overflow-hidden rounded-[22px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.10)]";
+  "min-w-[180px] max-h-[420px] flex-col overflow-hidden rounded-[22px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.10)] transition duration-150 ease-out motion-reduce:transition-none";
 
 /** 下拉菜单：nsh/base Menu（定位/点外关闭/键盘导航全原生）。 */
 export function DropdownMenu(props: {
@@ -600,6 +607,8 @@ export function DropdownMenu(props: {
       offset={4}
       trigger={props.trigger}
       popupClass={MENU_POPUP}
+      popupStartingClass="opacity-0 translate-y-[4px] scale-[0.98]"
+      popupEndingClass="opacity-0 scale-[0.98]"
     >
       {props.children}
     </Menu>
@@ -800,21 +809,32 @@ export function ColorPalette(props: {
   onChange?: (e: { value: string }) => void;
 }) {
   const value = () => (props.value ?? "").toLowerCase();
+  // HEX 草稿：允许逐字符编辑，满 6 位才上抛；外部色值变化时同步回显。
+  const hexDraft = linkedSignal(() => value().replace("#", ""));
+  const rows = () => {
+    const slice = PALETTE_ROWS.slice(0, props.rows ?? PALETTE_ROWS.length);
+    return props.hueColumns ? slice.map((row) => row.slice(0, props.hueColumns)) : slice;
+  };
   return (
-    <View class="w-full flex-col gap-[10px]" accessibilityLabel={props.accessibilityLabel}>
+    <View
+      class="w-full flex-col gap-[10px]"
+      accessibilityLabel={props.accessibilityLabel}
+      accessible
+    >
       <View class="w-full flex-col gap-[6px]">
-        <Each of={PALETTE_ROWS} key="index">
+        <Each of={rows()} key="index">
           {(row) => (
             <View class="w-full flex-row items-center justify-between gap-[6px]">
               <Each of={row()} key={(hex) => hex}>
                 {(hex) => (
                   <View
                     class={cn(
-                      "h-[22px] w-[22px] items-center justify-center rounded-full border",
+                      "h-[22px] w-[22px] items-center justify-center rounded-full border transition-colors duration-150 hover:scale-105 active:scale-95 focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
                       value() === hex() ? "border-primary" : "border-transparent",
                     )}
                     role="button"
                     accessibilityLabel={hex()}
+                    accessibilityState={{ selected: value() === hex() }}
                     onPress={() => props.onChange?.({ value: hex() })}
                   >
                     <View
@@ -842,14 +862,15 @@ export function ColorPalette(props: {
           <Text class="text-[13px] text-muted-foreground">HEX: #</Text>
           <View class="w-[96px]">
             <Input
-              value={value().replace("#", "")}
+              value={hexDraft()}
               maxLength={6}
               autoCapitalize="none"
               autoCorrect={false}
               accessibilityLabel="HEX 颜色"
-              class="h-[28px] w-full rounded-full border border-border bg-input px-[12px] text-[13px] text-foreground focus:border-primary"
+              class="h-[28px] w-full rounded-full border border-border bg-input px-[12px] text-[13px] text-foreground focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/40"
               onChange={(e) => {
                 const hex = e.value.replace(/[^0-9a-fA-F]/g, "").slice(0, 6);
+                hexDraft.set(hex);
                 if (hex.length === 6) props.onChange?.({ value: `#${hex.toLowerCase()}` });
               }}
             />

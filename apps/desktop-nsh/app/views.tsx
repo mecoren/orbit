@@ -1,5 +1,5 @@
 // 回收站 / 解锁 / 错误页（设置与统计分别在 settings.tsx / stats.tsx）。
-import { signal, Text, View } from "nsh";
+import { List, signal, Text, View } from "nsh";
 import {
   Button,
   Card,
@@ -7,25 +7,26 @@ import {
   DropdownMenu,
   DropdownMenuItem,
   Icon,
-  IconButton,
   UiText,
-  ScrollArea,
   TextField,
 } from "./kit";
 import {
   boot,
   bootError,
   emptyTrash,
+  purgeExpiredTrash,
   purgeTask,
   restoreTask,
   setTrashRetention,
   trash,
   trashRetentionDays,
   unlock,
+  unlockBusy,
   unlockError,
   unlockPassword,
 } from "./store";
-import { formatDateTime, PRIORITY_COLOR } from "./format";
+import type { Task } from "./types";
+import { DAY, formatDateTime, priorityColor } from "./format";
 
 export function UnlockScreen() {
   return (
@@ -45,17 +46,20 @@ export function UnlockScreen() {
             label="主密码"
             accessibilityLabel="主密码"
             masked
+            autoFocus
             value={unlockPassword()}
             onChange={(e) => unlockPassword.set(e.value)}
             onSubmit={() => void unlock()}
             error={unlockError() ? unlockError() : undefined}
           />
-          <Button variant="primary" onPress={() => void unlock()}>
-            解锁
+          <Button
+            variant="primary"
+            disabled={unlockBusy()}
+            busy={unlockBusy()}
+            onPress={() => void unlock()}
+          >
+            {unlockBusy() ? "解锁中…" : "解锁"}
           </Button>
-          <If when={unlockError() !== ""}>
-            <Text class="text-[12px] text-destructive">{unlockError()}</Text>
-          </If>
         </View>
       </Card>
     </View>
@@ -75,84 +79,124 @@ export function BootErrorScreen() {
   );
 }
 
+/** 删除到此刻的剩余保留文案。 */
+function remainingLabel(task: Task): string {
+  if (trashRetentionDays() === 0) return "永久保留";
+  if (task.deleted_at == null) return "到期时间未知";
+  const expireAt = task.deleted_at + trashRetentionDays() * DAY;
+  const remain = Math.ceil((expireAt - Date.now()) / DAY);
+  if (remain <= 0) return "已到期";
+  if (remain === 1) return "今天到期";
+  return `剩余 ${remain} 天`;
+}
+
+function TrashRow(props: { task: Task; onPurge: (task: Task) => void }) {
+  return (
+    <View class="flex-row items-center gap-[8px] h-[40px] px-[12px] rounded-[18px] bg-card border border-border hover:bg-muted/60">
+      <View
+        class="w-[3px] h-[16px] rounded-full"
+        style={{ backgroundColor: priorityColor(props.task.priority) }}
+      />
+      <View class="flex-1 min-w-0 flex-col">
+        <Text class="text-[12px] text-foreground line-clamp-1">{props.task.title}</Text>
+        <Text class="text-[12px] text-muted-foreground">
+          删除于 {props.task.deleted_at ? formatDateTime(props.task.deleted_at) : "未知"} ·{" "}
+          {remainingLabel(props.task)}
+        </Text>
+      </View>
+      <Button
+        size="xs"
+        onPress={() => {
+          void restoreTask(props.task);
+        }}
+      >
+        恢复
+      </Button>
+      <Button
+        size="xs"
+        variant="destructive"
+        accessibilityLabel={`彻底删除 ${props.task.title}`}
+        onPress={() => props.onPurge(props.task)}
+      >
+        彻底删除
+      </Button>
+    </View>
+  );
+}
+
 export function TrashView() {
   const confirmEmpty = signal(false);
+  const pendingPurge = signal<Task | null>(null);
   return (
-    <View class="flex-1 min-h-0 flex-col">
-      <ScrollArea class="flex-1 min-h-0">
-        <View class="p-[16px] flex-col gap-[6px] max-w-[860px]">
-          <View class="flex-row items-center justify-between">
-            <DropdownMenu
-              trigger={
-                <View class="h-[28px] flex-row items-center gap-[4px] px-[8px] rounded-[12px] active:bg-muted">
-                  <Text class="text-[12px] text-muted-foreground">
-                    保留 {trashRetentionDays()} 天 · {trash().length} 项
-                  </Text>
-                  <Icon name="ChevronRight" size="xs" />
-                </View>
-              }
-            >
-              <Each of={[0, 7, 30, 90]} key={(days) => days}>
-                {(days) => (
-                  <DropdownMenuItem
-                    checked={trashRetentionDays() === days()}
-                    onSelect={() => void setTrashRetention(days())}
-                  >
-                    {days() === 0 ? "永久保留" : `${days()} 天`}
-                  </DropdownMenuItem>
-                )}
-              </Each>
-            </DropdownMenu>
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={trash().length === 0}
-              onPress={() => confirmEmpty.set(true)}
-            >
-              清空回收站
-            </Button>
-          </View>
-
-          <If when={trash().length === 0}>
-            <View class="items-center justify-center gap-[6px] py-[72px]">
-              <Icon name="Delete" size="lg" />
-              <UiText textType="title4">回收站是空的</UiText>
-              <UiText textType="body2" tone="muted">
-                删除的任务会先到这里
-              </UiText>
+    <View class="flex-1 min-h-0 flex-col px-[16px] py-[12px]">
+      <View class="w-full flex-row items-center justify-between pb-[8px]">
+        <DropdownMenu
+          trigger={
+            <View class="h-[28px] flex-row items-center gap-[4px] px-[10px] rounded-full border border-border active:bg-muted">
+              <Text class="text-[12px] text-muted-foreground">
+                保留 {trashRetentionDays() === 0 ? "永久" : `${trashRetentionDays()} 天`} ·{" "}
+                {trash().length} 项
+              </Text>
+              <Icon name="ChevronRight" size="xs" />
             </View>
-          </If>
-
-          <Each of={trash()} key={(task) => task.id}>
-            {(task) => (
-              <View class="flex-row items-center gap-[8px] h-[40px] px-[12px] rounded-[18px] bg-card border border-border">
-                <View
-                  class="w-[3px] h-[16px] rounded-full"
-                  style={{ backgroundColor: PRIORITY_COLOR[task().priority] }}
-                />
-                <View class="flex-1 min-w-0 flex-col">
-                  <Text class="text-[12px] text-foreground">{task().title}</Text>
-                  <Text class="text-[12px] text-muted-foreground">
-                    删除于 {task().deleted_at ? formatDateTime(task().deleted_at!) : "未知"}
-                  </Text>
-                </View>
-                <IconButton
-                  icon="Undo"
-                  size="sm"
-                  accessibilityLabel="恢复"
-                  onPress={() => void restoreTask(task())}
-                />
-                <IconButton
-                  icon="Delete"
-                  size="sm"
-                  accessibilityLabel="彻底删除"
-                  onPress={() => void purgeTask(task())}
-                />
-              </View>
+          }
+        >
+          <Each of={[0, 7, 30, 90]} key={(days) => days}>
+            {(days) => (
+              <DropdownMenuItem
+                checked={trashRetentionDays() === days()}
+                onSelect={() => void setTrashRetention(days())}
+              >
+                {days() === 0 ? "永久保留" : `${days()} 天`}
+              </DropdownMenuItem>
             )}
           </Each>
+        </DropdownMenu>
+        <View class="flex-row items-center gap-[8px]">
+          <Button
+            size="sm"
+            disabled={trash().length === 0}
+            onPress={async () => {
+              await purgeExpiredTrash();
+            }}
+          >
+            清理过期
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={trash().length === 0}
+            onPress={() => confirmEmpty.set(true)}
+          >
+            清空回收站
+          </Button>
         </View>
-      </ScrollArea>
+      </View>
+
+      <If when={trash().length === 0}>
+        <View class="flex-1 items-center justify-center gap-[6px]">
+          <Icon name="Delete" size="lg" />
+          <UiText textType="title4">回收站是空的</UiText>
+          <UiText textType="body2" tone="muted">
+            删除的任务会先到这里
+          </UiText>
+        </View>
+      </If>
+
+      <If when={trash().length > 0}>
+        <List
+          testID="trash-list"
+          class="flex-1 min-h-0"
+          each={trash()}
+          keyExtractor={(task) => String(task.id)}
+          estimatedItemSize={44}
+          contentClass="gap-[6px]"
+        >
+          {(task) => (
+            <TrashRow task={task()} onPurge={(target) => pendingPurge.set(target)} />
+          )}
+        </List>
+      </If>
 
       <Dialog
         open={confirmEmpty()}
@@ -165,6 +209,22 @@ export function TrashView() {
         onConfirm={() => {
           confirmEmpty.set(false);
           void emptyTrash();
+        }}
+      />
+      <Dialog
+        open={pendingPurge() != null}
+        title="彻底删除任务"
+        summary={pendingPurge() != null ? `「${pendingPurge()!.title}」将被永久删除，无法恢复。` : ""}
+        cancelText="取消"
+        confirmText="删除"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) pendingPurge.set(null);
+        }}
+        onConfirm={() => {
+          const target = pendingPurge();
+          pendingPurge.set(null);
+          if (target) void purgeTask(target);
         }}
       />
     </View>

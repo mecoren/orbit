@@ -9,23 +9,40 @@ import {
   PlanDayDialog,
   ShortcutHelpDialog,
 } from "./app/dialogs";
+import {
+  CommandPaletteDialog,
+  GlobalSearchDialog,
+  ReviewCenterView,
+  TriageDialog,
+  WeeklyReviewDialog,
+} from "./app/actions";
 import { DetailPanel } from "./app/detail";
 import {
   accentColor,
   appearanceMode,
+  batchMode,
+  clearSelection,
+  commandPaletteOpen,
   ensureBoot,
+  newLabelOpen,
+  newProjectOpen,
   FONT_SIZE_SCALES,
   fontSizeLevel,
   fontWeightLevel,
+  globalSearchOpen,
   layout,
   newTaskOpen,
   phase,
   dismissToast,
   selectedTaskId,
+  selectTask,
   shortcutHelpOpen,
   startBackgroundServices,
+  taskContextMenu,
   toast,
+  triageOpen,
   view,
+  weeklyReviewOpen,
 } from "./app/store";
 import { readableOnColor } from "./app/format";
 import {
@@ -34,16 +51,17 @@ import {
   railVisible,
   Sidebar,
   StatusBar,
+  TaskContextMenuOverlay,
   TaskList,
   Titlebar,
   ViewHeader,
 } from "./app/ui";
 import {
   BoardView,
-  CalendarView,
   MatrixView,
   TableView,
 } from "./app/more_views";
+import { CalendarView } from "./app/calendar";
 import { BootErrorScreen, TrashView, UnlockScreen } from "./app/views";
 import { SettingsView } from "./app/settings";
 import { StatsView } from "./app/stats";
@@ -54,7 +72,16 @@ function Content() {
     <View class="flex-1 min-h-0 flex-row">
       <If when={!narrowDetail()}>
       <View class="flex-1 min-h-0 flex-col">
-        <ViewHeader />
+        <If
+          when={
+            view() !== "settings" &&
+            view() !== "stats" &&
+            view() !== "trash" &&
+            view() !== "review"
+          }
+        >
+          <ViewHeader />
+        </If>
         <If when={view() === "settings"}>
           <SettingsView />
         </If>
@@ -64,7 +91,17 @@ function Content() {
         <If when={view() === "trash"}>
           <TrashView />
         </If>
-        <If when={view() !== "settings" && view() !== "stats" && view() !== "trash"}>
+        <If when={view() === "review"}>
+          <ReviewCenterView />
+        </If>
+        <If
+          when={
+            view() !== "settings" &&
+            view() !== "stats" &&
+            view() !== "trash" &&
+            view() !== "review"
+          }
+        >
           <If when={layout() === "list"}>
             <TaskList />
           </If>
@@ -86,19 +123,24 @@ function Content() {
       <If when={selectedTaskId() != null}>
         <DetailPanel />
       </If>
+      <TaskContextMenuOverlay />
       <View
-        class="max-w-[440px] flex-row items-center gap-[12px] rounded-[20px] bg-[#111114] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)]"
+        class="max-w-[440px] flex-row items-center gap-[12px] rounded-[20px] bg-[var(--snackbar-background)] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)] transition duration-150"
+        role="status"
+        accessibilityLiveRegion="polite"
         style={{
           position: "absolute",
           left: 16,
-          bottom: 16,
+          bottom: railVisible() ? 16 : 88,
           zIndex: 60,
           display: toast() != null ? "flex" : "none",
         }}
       >
-        <Text class="flex-1 min-w-0 text-[12px] text-white">{toast()?.message ?? ""}</Text>
+        <Text class="flex-1 min-w-0 text-[13px] text-[var(--snackbar-foreground)]">
+          {toast()?.message ?? ""}
+        </Text>
         <View
-          class="h-[24px] shrink-0 flex-row items-center rounded-full px-[10px] hover:bg-white/10"
+          class="h-[28px] shrink-0 flex-row items-center rounded-full px-[12px] hover:bg-white/10 active:bg-white/15"
           role="button"
           accessibilityLabel={toast()?.actionLabel}
           onPress={() => {
@@ -108,15 +150,17 @@ function Content() {
           }}
           style={{ display: toast()?.actionLabel != null ? "flex" : "none" }}
         >
-          <Text class="text-[15px] font-semibold text-white">{toast()?.actionLabel ?? ""}</Text>
+          <Text class="text-[14px] font-semibold text-[var(--snackbar-action-foreground)]">
+            {toast()?.actionLabel ?? ""}
+          </Text>
         </View>
         <View
-          class="h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full hover:bg-white/10"
+          class="h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full hover:bg-white/10 active:bg-white/15"
           role="button"
           accessibilityLabel="关闭提示"
           onPress={dismissToast}
         >
-          <Text class="text-[15px] text-white">×</Text>
+          <Text class="text-[15px] text-[var(--snackbar-foreground)]">×</Text>
         </View>
       </View>
     </View>
@@ -152,7 +196,34 @@ function App() {
     const offs = [
       keymap.bind("mod+f", () => focusTitlebarSearch()),
       keymap.bind("mod+n", () => newTaskOpen.set(true), { when: "notEditing" }),
+      keymap.bind("mod+k", () => globalSearchOpen.set(true), { when: "notEditing" }),
+      keymap.bind("mod+p", () => commandPaletteOpen.set(true), { when: "notEditing" }),
       keymap.bind("shift+/", () => shortcutHelpOpen.set(true), { when: "notEditing" }),
+      keymap.bind(
+        "escape",
+        () => {
+          const modalOpen =
+            newTaskOpen() ||
+            newProjectOpen() ||
+            newLabelOpen() ||
+            shortcutHelpOpen() ||
+            triageOpen() ||
+            weeklyReviewOpen() ||
+            globalSearchOpen() ||
+            commandPaletteOpen();
+          if (modalOpen) return;
+          if (taskContextMenu() != null) {
+            taskContextMenu.set(null);
+            return;
+          }
+          if (batchMode()) {
+            clearSelection();
+            return;
+          }
+          if (selectedTaskId() != null) selectTask(null);
+        },
+        { when: "notEditing" },
+      ),
     ];
     return () => {
       for (const off of offs) off();
@@ -206,6 +277,10 @@ function App() {
       <NewLabelDialog />
       <PlanDayDialog />
       <ShortcutHelpDialog />
+      <TriageDialog />
+      <WeeklyReviewDialog />
+      <GlobalSearchDialog />
+      <CommandPaletteDialog />
     </ThemeScope>
   );
 }

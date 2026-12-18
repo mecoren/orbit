@@ -1,0 +1,904 @@
+// 分诊 / 周回顾 / 项目回顾中心 / 全局搜索 / 命令面板：与 Tauri 同名功能对齐的对话框与视图。
+import { effect, signal, Text, untracked, View } from "nsh";
+import {
+  Button,
+  Card,
+  Dialog,
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  Icon,
+  ProgressIndicator,
+  ScrollArea,
+  SmallTitle,
+  TextField,
+} from "./kit";
+import {
+  appearanceMode,
+  commandPaletteOpen,
+  globalSearchOpen,
+  loadReviewDue,
+  markReviewed,
+  newTaskOpen,
+  openSettings,
+  patchTask,
+  projects,
+  projectScopeMap,
+  request,
+  reviewDue,
+  selectTask,
+  selectView,
+  setAppearance,
+  setLayoutMode,
+  setReviewInterval,
+  showToast,
+  snoozeReview,
+  tasks,
+  todayZero,
+  triageOpen,
+  view,
+  weeklyReviewOpen,
+  weeklyReviewProjectId,
+  deleteTask,
+} from "./store";
+import type { SettingsSectionKey } from "./store";
+import type { Project, Task } from "./types";
+import { planDayOpen } from "./dialogs";
+import { DAY, formatDateTime, formatDue, PRIORITY_LABEL } from "./format";
+import { OPEN_SETTINGS_SECTIONS } from "./shortcuts";
+
+// ── 小工具 ────────────────────────────────────────────────────────────────
+
+function at18(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 18, 0, 0, 0).getTime();
+}
+
+function nextMondayMs(today: number): number {
+  const d = new Date(today);
+  const delta = (8 - d.getDay()) % 7 || 7;
+  return today + delta * DAY;
+}
+
+function projectTitle(projectId: number | null | undefined): string {
+  if (projectId == null) return "收件箱";
+  return projects().find((p) => p.id === projectId)?.title ?? "收件箱";
+}
+
+// ══════════════ 收件箱分诊 ══════════════
+
+const TRIAGE_PRIORITY_CYCLE = [0, 3, 4];
+
+function nextTriagePriority(current: number): number {
+  const idx = TRIAGE_PRIORITY_CYCLE.indexOf(current);
+  return TRIAGE_PRIORITY_CYCLE[(idx + 1) % TRIAGE_PRIORITY_CYCLE.length];
+}
+
+export function TriageDialog() {
+  const queue = signal<Task[]>([]);
+  const index = signal(0);
+  const moved = signal(0);
+  const scheduled = signal(0);
+  const skipped = signal(0);
+  const deleted = signal(0);
+  let seeded = false;
+
+  effect(() => {
+    if (!triageOpen()) {
+      seeded = false;
+      return;
+    }
+    if (seeded) return;
+    seeded = true;
+    const snapshot = untracked(() =>
+      tasks()
+        .filter((t) => t.project_id == null && t.done === 0)
+        .slice()
+        .sort((a, b) => a.position - b.position || b.created_at - a.created_at || a.id - b.id),
+    );
+    untracked(() => {
+      queue.set(snapshot);
+      index.set(0);
+      moved.set(0);
+      scheduled.set(0);
+      skipped.set(0);
+      deleted.set(0);
+    });
+  });
+  const current = () => queue()[index()] ?? null;
+  const done = () => queue().length > 0 && index() >= queue().length;
+  const drop = (task: Task, next: Partial<Task> = {}) => {
+    queue.update((list) =>
+      list.map((row) => (row.id === task.id ? { ...row, ...next } : row)),
+    );
+  };
+  const advance = () => index.update((value) => value + 1);
+
+  const move = async (task: Task, projectId: number) => {
+    await patchTask(task.id, { project_id: projectId });
+    moved.update((v) => v + 1);
+    advance();
+  };
+  const schedule = async (task: Task, offset: 0 | 1) => {
+    await patchTask(task.id, { due_date: at18(todayZero() + offset * DAY) });
+    scheduled.update((v) => v + 1);
+    advance();
+  };
+  const clearDate = async (task: Task) => {
+    await patchTask(task.id, { due_date: null });
+    drop(task, { due_date: null });
+  };
+  const cyclePriority = async (task: Task) => {
+    const next = nextTriagePriority(task.priority);
+    await patchTask(task.id, { priority: next });
+    drop(task, { priority: next });
+  };
+  const remove = async (task: Task) => {
+    await deleteTask(task);
+    deleted.update((v) => v + 1);
+    advance();
+  };
+
+  return (
+    <Dialog
+      open={triageOpen()}
+      title="收件箱分诊"
+      summary="一次处理一件未分组任务：归入项目、排期或删除。"
+      cancelText="关闭"
+      onOpenChange={(e) => triageOpen.set(e.open)}
+    >
+      <If when={queue().length === 0}>
+        <View class="py-[24px] items-center gap-[6px]">
+          <Icon name="Email" size="lg" />
+          <Text class="text-[15px] font-semibold text-foreground">收件箱已清空</Text>
+          <Text class="text-[13px] text-muted-foreground">没有未分组的未完成任务</Text>
+        </View>
+      </If>
+      <If when={done()}>
+        <View class="py-[20px] items-center gap-[8px]">
+          <Icon name="Check" size="lg" />
+          <Text class="text-[15px] font-semibold text-foreground">分诊完成</Text>
+          <Text class="text-[13px] text-muted-foreground">
+            已分诊 {moved() + scheduled()} · 跳过 {skipped()}
+            {deleted() > 0 ? ` · 删除 ${deleted()}` : ""}
+          </Text>
+          <Button size="sm" variant="primary" onPress={() => triageOpen.set(false)}>
+            完成
+          </Button>
+        </View>
+      </If>
+      <If when={current()}>
+        {(task) => (
+          <View class="flex-col gap-[10px]">
+            <View class="flex-row items-center gap-[8px]">
+              <Text class="text-[12px] text-muted-foreground">
+                {index() + 1} / {queue().length}
+              </Text>
+              <View class="flex-1">
+                <ProgressIndicator variant="linear" value={(index() + 1) / Math.max(1, queue().length)} />
+              </View>
+            </View>
+            <Card padded>
+              <View class="flex-col gap-[6px]">
+                <Text class="text-[17px] font-semibold text-foreground">{task().title}</Text>
+                <View class="flex-row items-center flex-wrap gap-[8px]">
+                  <Text class="text-[12px] text-muted-foreground">
+                    截止：{task().due_date == null ? "无" : formatDue(task().due_date, todayZero())}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    优先级：{PRIORITY_LABEL[task().priority] ?? "无"}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    创建于 {formatDateTime(task().created_at)}
+                  </Text>
+                </View>
+              </View>
+            </Card>
+            <View class="flex-row flex-wrap items-center gap-[6px]">
+              <DropdownMenu trigger={<Button size="sm" variant="primary">移动到项目</Button>}>
+                <Each of={projects()} key={(project) => project.id}>
+                  {(project) => (
+                    <DropdownMenuItem onSelect={() => void move(task(), project().id)}>
+                      {project().title}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+                <If when={projects().length === 0}>
+                  <DropdownMenuItem disabled>还没有项目</DropdownMenuItem>
+                </If>
+              </DropdownMenu>
+              <Button size="sm" onPress={() => void schedule(task(), 0)}>
+                今天
+              </Button>
+              <Button size="sm" onPress={() => void schedule(task(), 1)}>
+                明天
+              </Button>
+              <Button size="sm" onPress={() => void clearDate(task())}>
+                清日期
+              </Button>
+              <Button size="sm" onPress={() => void cyclePriority(task())}>
+                优先级：{PRIORITY_LABEL[task().priority] ?? "无"}
+              </Button>
+              <Button
+                size="sm"
+                onPress={() => {
+                  skipped.update((v) => v + 1);
+                  advance();
+                }}
+              >
+                跳过
+              </Button>
+              <Button size="sm" variant="destructive" onPress={() => void remove(task())}>
+                删除
+              </Button>
+            </View>
+          </View>
+        )}
+      </If>
+    </Dialog>
+  );
+}
+
+// ══════════════ 周回顾 ══════════════
+
+type ReviewStep = "overdue" | "undated" | "stalled";
+const REVIEW_STEPS: ReviewStep[] = ["overdue", "undated", "stalled"];
+const REVIEW_STEP_META: Record<ReviewStep, { title: string; desc: string }> = {
+  overdue: { title: "逾期任务", desc: "已过截止还没完成——顺延到今明两天，或逐条决定去留" },
+  undated: { title: "无日期任务", desc: "没有截止日的任务容易被遗忘——给它们排个日期" },
+  stalled: { title: "停滞任务", desc: "超过 7 天没动过的任务——碰一下表示仍在关注" },
+};
+
+interface ReviewBuckets {
+  overdue: Task[];
+  undated: Task[];
+  stalled: Task[];
+}
+
+export function WeeklyReviewDialog() {
+  const stepIdx = signal(0);
+  const handled = signal<Set<number>>(new Set());
+  const buckets = signal<ReviewBuckets>({ overdue: [], undated: [], stalled: [] });
+  let seeded = false;
+
+  effect(() => {
+    if (!weeklyReviewOpen()) {
+      seeded = false;
+      return;
+    }
+    if (seeded) return;
+    seeded = true;
+    const now = Date.now();
+    const cutoff = now - 7 * DAY;
+    const today = untracked(() => todayZero());
+    const projectId = untracked(() => weeklyReviewProjectId());
+    const list = untracked(() => tasks()).filter((task) => {
+      if (task.done !== 0) return false;
+      if (projectId == null) return true;
+      const scope = untracked(() => projectScopeMap()).get(projectId) ?? [projectId];
+      return task.project_id != null && scope.includes(task.project_id);
+    });
+    untracked(() => {
+      buckets.set({
+        overdue: list.filter(
+          (task) =>
+            task.due_date != null &&
+            new Date(task.due_date).setHours(0, 0, 0, 0) < today,
+        ),
+        undated: list.filter((task) => task.due_date == null),
+        stalled: list.filter((task) => task.updated_at < cutoff),
+      });
+      stepIdx.set(0);
+      handled.set(new Set());
+    });
+  });
+
+  const step = (): ReviewStep => REVIEW_STEPS[stepIdx()] ?? "overdue";
+  const meta = () => REVIEW_STEP_META[step()];
+  const currentList = () => buckets()[step()].filter((task) => !handled().has(task.id));
+  const mark = (ids: number[]) => {
+    handled.update((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+  };
+  const setDue = async (task: Task, preset: "today" | "tomorrow" | "nextWeek") => {
+    const today = todayZero();
+    const due =
+      preset === "today"
+        ? at18(today)
+        : preset === "tomorrow"
+          ? at18(today + DAY)
+          : at18(nextMondayMs(today));
+    await patchTask(task.id, { due_date: due });
+    mark([task.id]);
+  };
+  const wake = async (task: Task) => {
+    await patchTask(task.id, {});
+    mark([task.id]);
+  };
+  const nextStep = () => {
+    if (stepIdx() < REVIEW_STEPS.length - 1) {
+      stepIdx.update((v) => v + 1);
+      return;
+    }
+    const projectId = weeklyReviewProjectId();
+    weeklyReviewOpen.set(false);
+    showToast(
+      `${projectId == null ? "周回顾" : `${projectTitle(projectId)}回顾`}完成：已处理 ${handled().size} 项`,
+    );
+    if (projectId != null) void markReviewed(projectId);
+  };
+
+  return (
+    <Dialog
+      open={weeklyReviewOpen()}
+      title={`${weeklyReviewProjectId() == null ? "周回顾" : `${projectTitle(weeklyReviewProjectId())}回顾`} · ${meta().title}`}
+      summary={meta().desc}
+      cancelText="退出"
+      onOpenChange={(e) => weeklyReviewOpen.set(e.open)}
+    >
+      <View class="flex-col gap-[8px]">
+        <View class="flex-row items-center gap-[6px]">
+          <Each of={REVIEW_STEPS} key={(item) => item}>
+            {(item) => (
+              <Button
+                size="xs"
+                variant={step() === item() ? "primary" : "default"}
+                selected={step() === item()}
+                onPress={() => stepIdx.set(REVIEW_STEPS.indexOf(item()))}
+              >
+                {REVIEW_STEP_META[item()].title}
+              </Button>
+            )}
+          </Each>
+          <View class="flex-1" />
+          <Text class="text-[12px] text-muted-foreground">
+            待处理 {currentList().length} 项
+          </Text>
+        </View>
+
+        <If when={currentList().length === 0}>
+          <View class="py-[20px] items-center gap-[6px]">
+            <Icon name="Check" size="lg" />
+            <Text class="text-[13px] text-muted-foreground">这一步已清空</Text>
+          </View>
+        </If>
+
+        <If when={currentList().length > 0}>
+          <ScrollArea class="max-h-[280px] w-full">
+            <View class="flex-col gap-[6px]">
+              <If when={step() === "overdue"}>
+                <View class="flex-row gap-[6px]">
+                  <Button
+                    size="xs"
+                    onPress={() => {
+                      for (const task of currentList().slice()) void setDue(task, "today");
+                    }}
+                  >
+                    全部顺延到今天
+                  </Button>
+                  <Button
+                    size="xs"
+                    onPress={() => {
+                      for (const task of currentList().slice()) void setDue(task, "tomorrow");
+                    }}
+                  >
+                    全部顺延到明天
+                  </Button>
+                </View>
+              </If>
+              <Each of={currentList()} key={(task) => task.id}>
+                {(task) => (
+                  <View class="flex-row items-center gap-[6px] p-[8px] rounded-[14px] bg-muted">
+                    <View class="flex-1 min-w-0 flex-col">
+                      <Text class="text-[13px] text-foreground line-clamp-1">{task().title}</Text>
+                      <Text class="text-[12px] text-muted-foreground">
+                        {task().due_date != null
+                          ? `截止 ${formatDue(task().due_date, todayZero())}`
+                          : "无截止日期"}
+                      </Text>
+                    </View>
+                    <If when={step() === "stalled"}>
+                      <Button size="xs" variant="primary" onPress={() => void wake(task())}>
+                        动一动
+                      </Button>
+                    </If>
+                    <If when={step() !== "stalled"}>
+                      <Button size="xs" onPress={() => void setDue(task(), "today")}>
+                        今天
+                      </Button>
+                      <Button size="xs" onPress={() => void setDue(task(), "tomorrow")}>
+                        明天
+                      </Button>
+                      <Button size="xs" onPress={() => void setDue(task(), "nextWeek")}>
+                        下周
+                      </Button>
+                    </If>
+                    <Button size="xs" onPress={() => mark([task().id])}>
+                      跳过
+                    </Button>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </ScrollArea>
+        </If>
+
+        <View class="flex-row items-center justify-end gap-[8px]">
+          <Button size="sm" variant="primary" onPress={nextStep}>
+            {stepIdx() < REVIEW_STEPS.length - 1 ? "下一步" : "完成回顾"}
+          </Button>
+        </View>
+      </View>
+    </Dialog>
+  );
+}
+
+// ══════════════ 项目回顾中心 ══════════════
+
+function reviewIntervalLabel(days: number | null | undefined): string {
+  if (days == null || days <= 0) return "关闭";
+  if (days === 1) return "每天";
+  if (days === 7) return "每周";
+  if (days === 14) return "每两周";
+  if (days === 30) return "每月";
+  return `每 ${days} 天`;
+}
+
+function overdueLabel(days: number): string {
+  if (days <= 0) return "今天到期";
+  return `已逾期 ${days} 天`;
+}
+
+/** 项目回顾中心（主内容视图，侧栏「项目回顾」入口）。 */
+export function ReviewCenterView() {
+  effect(() => {
+    if (view() !== "review") return;
+    untracked(() => void loadReviewDue());
+  });
+  return (
+    <View class="flex-1 min-h-0 flex-col px-[16px] py-[12px]">
+      <View class="flex-row items-center gap-[8px] pb-[8px]">
+        <Text class="flex-1 text-[17px] font-semibold text-foreground">项目回顾</Text>
+        <Button size="sm" onPress={() => void loadReviewDue()}>
+          刷新
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          onPress={() => {
+            weeklyReviewProjectId.set(null);
+            weeklyReviewOpen.set(true);
+          }}
+        >
+          开始周回顾
+        </Button>
+      </View>
+      <If when={reviewDue().length === 0}>
+        <View class="flex-1 items-center justify-center gap-[6px]">
+          <Icon name="Review" size="lg" />
+          <Text class="text-[17px] font-semibold text-foreground">没有到期的项目回顾</Text>
+          <Text class="text-[13px] text-muted-foreground">
+            在项目编辑里开启回顾周期后，到期项目会出现在这里
+          </Text>
+        </View>
+      </If>
+      <If when={reviewDue().length > 0}>
+        <ScrollArea class="flex-1 min-h-0" testID="review-center-list">
+          <View class="flex-col gap-[8px] pb-[12px]">
+            <Each of={reviewDue()} key={(row) => row.project.id}>
+              {(row) => (
+                <Card padded>
+                  <View class="flex-col gap-[8px]">
+                    <View class="flex-row items-center gap-[8px]">
+                      <View
+                        class="w-[10px] h-[10px] rounded-full"
+                        style={{ backgroundColor: row().project.hex_color }}
+                      />
+                      <Text class="flex-1 text-[15px] font-semibold text-foreground">
+                        {row().project.title}
+                      </Text>
+                      <Text class="text-[12px] text-destructive">
+                        {overdueLabel(row().overdue_days)}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center flex-wrap gap-[10px]">
+                      <Text class="text-[12px] text-muted-foreground">
+                        待处理 {row().open_task_count} 件
+                      </Text>
+                      <Text class="text-[12px] text-muted-foreground">
+                        周期 {reviewIntervalLabel(row().project.review_interval_days)}
+                      </Text>
+                      <Text class="text-[12px] text-muted-foreground">
+                        上次回顾{" "}
+                        {row().project.review_last_at != null
+                          ? formatDateTime(row().project.review_last_at!)
+                          : "从未"}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center flex-wrap gap-[6px]">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onPress={() => {
+                          weeklyReviewProjectId.set(row().project.id);
+                          weeklyReviewOpen.set(true);
+                        }}
+                      >
+                        开始回顾
+                      </Button>
+                      <Button size="sm" onPress={() => void markReviewed(row().project.id)}>
+                        已回顾
+                      </Button>
+                      <Button size="sm" onPress={() => void snoozeReview(row().project.id, 7)}>
+                        稍后一周
+                      </Button>
+                      <DropdownMenu
+                        trigger={
+                          <Button size="sm">
+                            周期：{reviewIntervalLabel(row().project.review_interval_days)}
+                          </Button>
+                        }
+                      >
+                        <Each of={[1, 7, 14, 30]} key={(days) => days}>
+                          {(days) => (
+                            <DropdownMenuItem
+                              checked={row().project.review_interval_days === days()}
+                              onSelect={() => void setReviewInterval(row().project.id, days() ?? 7)}
+                            >
+                              {reviewIntervalLabel(days())}
+                            </DropdownMenuItem>
+                          )}
+                        </Each>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => void setReviewInterval(row().project.id, null)}>
+                          关闭回顾
+                        </DropdownMenuItem>
+                      </DropdownMenu>
+                      <Button size="sm" onPress={() => selectView("project", row().project.id)}>
+                        打开项目
+                      </Button>
+                    </View>
+                  </View>
+                </Card>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
+      </If>
+    </View>
+  );
+}
+
+// ══════════════ 全局搜索（Ctrl+K）══════════════
+
+interface CommentHit {
+  comment_id: number;
+  task_id: number;
+  task_title: string;
+  content: string;
+  created_at: number;
+}
+
+interface GlobalSearchResult {
+  tasks: Task[];
+  projects: Project[];
+  comments: CommentHit[];
+}
+
+export function GlobalSearchDialog() {
+  const keyword = signal("");
+  const results = signal<GlobalSearchResult | null>(null);
+  const loading = signal(false);
+  const error = signal("");
+
+  effect(() => {
+    if (!globalSearchOpen()) return;
+    const query = keyword().trim();
+    if (query === "") {
+      untracked(() => {
+        results.set(null);
+        loading.set(false);
+        error.set("");
+      });
+      return;
+    }
+    const timer = setTimeout(async () => {
+      loading.set(true);
+      error.set("");
+      try {
+        const hit = await request<GlobalSearchResult>("search", {
+          keyword: query,
+          limit: 20,
+        });
+        results.set(hit);
+      } catch (err) {
+        error.set(err instanceof Error ? err.message : String(err));
+      } finally {
+        loading.set(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  });
+
+  const close = () => globalSearchOpen.set(false);
+  const openTask = (id: number) => {
+    globalSearchOpen.set(false);
+    selectView("all");
+    void selectTask(id);
+  };
+  const openProject = (id: number) => {
+    globalSearchOpen.set(false);
+    selectView("project", id);
+  };
+
+  return (
+    <Dialog
+      open={globalSearchOpen()}
+      title="全局搜索"
+      summary="跨项目、任务与评论检索（FTS + 拼音）"
+      cancelText="关闭"
+      onOpenChange={(e) => {
+        globalSearchOpen.set(e.open);
+        if (!e.open) {
+          keyword.set("");
+          results.set(null);
+        }
+      }}
+    >
+      <View class="flex-col gap-[8px]">
+        <TextField
+          placeholder="搜索任务 / 项目 / 评论…"
+          accessibilityLabel="全局搜索关键词"
+          autoFocus
+          value={keyword()}
+          onChange={(e) => keyword.set(e.value)}
+        />
+        <If when={loading()}>
+          <ProgressIndicator variant="infinite" />
+        </If>
+        <If when={error() !== ""}>
+          <Text class="text-[12px] text-destructive">搜索失败：{error()}</Text>
+        </If>
+        <If when={results() != null && keyword().trim() !== ""}>
+          <ScrollArea class="max-h-[360px] w-full">
+            <View class="flex-col gap-[8px]">
+              <If when={(results()?.projects.length ?? 0) > 0}>
+                <SmallTitle text="项目" />
+                <Each of={results()!.projects} key={(project) => `p:${project.id}`}>
+                  {(project) => (
+                    <View
+                      class="h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                      role="button"
+                      accessibilityLabel={`项目 ${project().title}`}
+                      onPress={() => openProject(project().id)}
+                    >
+                      <Icon name="Folder" size="sm" />
+                      <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
+                        {project().title}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </If>
+              <If when={(results()?.tasks.length ?? 0) > 0}>
+                <SmallTitle text="任务" />
+                <Each of={results()!.tasks} key={(task) => `t:${task.id}`}>
+                  {(task) => (
+                    <View
+                      class="h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                      role="button"
+                      accessibilityLabel={`任务 ${task().title}`}
+                      onPress={() => openTask(task().id)}
+                    >
+                      <Icon name="Tasks" size="sm" />
+                      <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
+                        {task().title}
+                      </Text>
+                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                        {projectTitle(task().project_id)}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </If>
+              <If when={(results()?.comments.length ?? 0) > 0}>
+                <SmallTitle text="评论" />
+                <Each of={results()!.comments} key={(hit) => `c:${hit.comment_id}`}>
+                  {(hit) => (
+                    <View
+                      class="min-h-[32px] flex-row items-center gap-[8px] px-[8px] py-[4px] rounded-[10px] hover:bg-muted active:bg-accent"
+                      role="button"
+                      accessibilityLabel={`评论 ${hit().task_title}`}
+                      onPress={() => openTask(hit().task_id)}
+                    >
+                      <Icon name="Notes" size="sm" />
+                      <View class="flex-1 min-w-0 flex-col">
+                        <Text class="text-[13px] text-foreground line-clamp-1">
+                          {hit().task_title}
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                          {hit().content}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </If>
+              <If
+                when={
+                  (results()?.projects.length ?? 0) === 0 &&
+                  (results()?.tasks.length ?? 0) === 0 &&
+                  (results()?.comments.length ?? 0) === 0
+                }
+              >
+                <Text class="py-[12px] text-[13px] text-muted-foreground">没有匹配结果</Text>
+              </If>
+            </View>
+          </ScrollArea>
+        </If>
+      </View>
+    </Dialog>
+  );
+}
+
+// ══════════════ 命令面板（Ctrl+P）══════════════
+
+interface PaletteItem {
+  key: string;
+  label: string;
+  hint?: string;
+  icon: string;
+  run: () => void;
+}
+
+export function CommandPaletteDialog() {
+  const query = signal("");
+
+  const routes: PaletteItem[] = [
+    { key: "r:myday", label: "我的一天", icon: "HomeScreen", run: () => selectView("myday") },
+    { key: "r:today", label: "今天", icon: "Schedule", run: () => selectView("today") },
+    { key: "r:week", label: "最近 7 天", icon: "Date", run: () => selectView("week") },
+    { key: "r:inbox", label: "收件箱", icon: "Email", run: () => selectView("inbox") },
+    { key: "r:planned", label: "计划内", icon: "Calendar", run: () => selectView("planned") },
+    { key: "r:all", label: "全部任务", icon: "All", run: () => selectView("all") },
+    { key: "r:undone", label: "未完成", icon: "ListTodo", run: () => selectView("undone") },
+    { key: "r:done", label: "已完成", icon: "Logbook", run: () => selectView("done") },
+    { key: "r:fav", label: "收藏", icon: "Favorites", run: () => selectView("favorite") },
+    { key: "r:review", label: "项目回顾", icon: "Review", run: () => selectView("review") },
+    { key: "r:stats", label: "统计", icon: "DigitalStatistics", run: () => selectView("stats") },
+    { key: "r:trash", label: "回收站", icon: "Delete", run: () => selectView("trash") },
+    { key: "r:settings", label: "设置", icon: "Settings", run: () => openSettings("appearance") },
+  ];
+
+  const commands: PaletteItem[] = [
+    { key: "c:new", label: "新建任务", hint: "Ctrl+N", icon: "Add", run: () => newTaskOpen.set(true) },
+    {
+      key: "c:theme",
+      label: "切换主题（跟随系统 → 浅色 → 深色）",
+      icon: "Palette",
+      run: () => {
+        const current = appearanceMode();
+        setAppearance(current === "system" ? "light" : current === "light" ? "dark" : "system");
+      },
+    },
+    { key: "c:list", label: "视图：列表", icon: "Columns", run: () => setLayoutMode("list") },
+    { key: "c:table", label: "视图：表格", icon: "Columns", run: () => setLayoutMode("table") },
+    { key: "c:board", label: "视图：看板", icon: "Columns", run: () => setLayoutMode("board") },
+    { key: "c:calendar", label: "视图：日历", icon: "Calendar", run: () => setLayoutMode("calendar") },
+    { key: "c:matrix", label: "视图：四象限", icon: "Columns", run: () => setLayoutMode("matrix") },
+    { key: "c:plan", label: "规划今天", icon: "Schedule", run: () => planDayOpen.set(true) },
+    { key: "c:triage", label: "分诊未分组", icon: "Email", run: () => triageOpen.set(true) },
+    {
+      key: "c:review",
+      label: "周回顾",
+      icon: "Review",
+      run: () => {
+        weeklyReviewProjectId.set(null);
+        weeklyReviewOpen.set(true);
+      },
+    },
+    { key: "c:search", label: "全局搜索", hint: "Ctrl+K", icon: "Search", run: () => globalSearchOpen.set(true) },
+    ...OPEN_SETTINGS_SECTIONS.map((section) => ({
+      key: `s:${section.key}`,
+      label: `设置：${section.label}`,
+      icon: section.icon,
+      run: () => openSettings(section.key as SettingsSectionKey),
+    })),
+  ];
+
+  const recent = () =>
+    tasks()
+      .slice()
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .slice(0, 5)
+      .map<PaletteItem>((task) => ({
+        key: `t:${task.id}`,
+        label: task.title,
+        hint: "最近任务",
+        icon: "Tasks",
+        run: () => {
+          selectView("all");
+          void selectTask(task.id);
+        },
+      }));
+
+  const filter = (items: PaletteItem[]) => {
+    const text = query().trim().toLowerCase();
+    if (text === "") return items;
+    return items.filter(
+      (item) =>
+        item.label.toLowerCase().includes(text) ||
+        (item.hint ?? "").toLowerCase().includes(text) ||
+        item.key.toLowerCase().includes(text),
+    );
+  };
+
+  const runItem = (item: PaletteItem) => {
+    commandPaletteOpen.set(false);
+    query.set("");
+    item.run();
+  };
+
+  const groups = () => [
+    { title: "命令", items: filter(commands) },
+    { title: "跳转", items: filter(routes) },
+    { title: "最近任务", items: filter(recent()) },
+  ];
+
+  return (
+    <Dialog
+      open={commandPaletteOpen()}
+      title="命令面板"
+      summary="搜索页面、命令或最近任务"
+      cancelText="关闭"
+      onOpenChange={(e) => {
+        commandPaletteOpen.set(e.open);
+        if (!e.open) query.set("");
+      }}
+    >
+      <View class="flex-col gap-[8px]">
+        <TextField
+          placeholder="输入命令或页面…"
+          accessibilityLabel="命令面板搜索"
+          autoFocus
+          value={query()}
+          onChange={(e) => query.set(e.value)}
+        />
+        <ScrollArea class="max-h-[360px] w-full">
+          <View class="flex-col gap-[8px]">
+            <Each of={groups()} key={(group) => group.title}>
+              {(group) => (
+                <If when={group().items.length > 0}>
+                  <View class="flex-col gap-[2px]">
+                    <SmallTitle text={group().title} />
+                    <Each of={group().items} key={(item) => item.key}>
+                      {(item) => (
+                        <View
+                          class="h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent"
+                          role="button"
+                          accessibilityLabel={item().label}
+                          onPress={() => runItem(item())}
+                        >
+                          <Icon name={item().icon} size="sm" />
+                          <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
+                            {item().label}
+                          </Text>
+                          <If when={item().hint != null}>
+                            <Text class="text-[12px] text-muted-foreground">{item().hint}</Text>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
+      </View>
+    </Dialog>
+  );
+}

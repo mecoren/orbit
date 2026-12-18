@@ -961,9 +961,9 @@ jobs:
 
       - name: 安装 nsh CLI 与 Windows 宿主
         run: |
-          cargo install nsh-cli --version 0.10.0 --locked
-          cargo install nsh-windows-host --version 0.10.0 --locked
-          cargo install nsh-windows-app --version 0.10.0 --locked
+          cargo install nsh-cli --version 0.10.1 --locked
+          cargo install nsh-windows-host --version 0.10.1 --locked
+          cargo install nsh-windows-app --version 0.10.1 --locked
 
       - name: 版本门禁（apps/desktop/package.json 单一真源）
         run: node apps/desktop-nsh/scripts/sync-version.mjs --check
@@ -1011,7 +1011,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: 安装 nsh CLI
-        run: cargo install nsh-cli --version 0.10.0 --locked
+        run: cargo install nsh-cli --version 0.10.1 --locked
 
       - name: 合成并上传 latest-nsh.json
         env:

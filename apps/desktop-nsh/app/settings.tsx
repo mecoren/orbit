@@ -11,6 +11,7 @@ import {
   DropdownMenuItem,
   Icon,
   IconButton,
+  ProgressIndicator,
   UiText,
   ScrollArea,
   SmallTitle,
@@ -48,12 +49,30 @@ import {
   fontWeightLevel,
   initSyncPassword,
   importBusy,
+  importProgress,
+  cancelCsvImport,
+  cancelSync,
+  keyMismatch,
+  lockSyncCrypto,
+  rekeyCloud,
+  syncHistoryScope,
+  syncRunning,
+  upgradeSyncV2,
   loadAutoStart,
   layout,
   loadBackups,
   loadChangelog,
+  loadCloudBackups,
+  loadConflicts,
+  loadDiagnostics,
+  loadDigestPrefs,
+  loadHolidays,
   loadNotifications,
+  loadOssComponents,
+  loadSyncHistory,
+  loadSyncState,
   notifications,
+  ossComponents,
   notifyEnabled,
   quickAddHotkeyRegistered,
   parseFilterConditions,
@@ -93,6 +112,7 @@ import {
   unlockSyncPassword,
   updateProject,
   projects,
+  projectScopeMap,
   labels,
 } from "./store";
 import type {
@@ -132,7 +152,7 @@ const FONT_WEIGHT_OPTIONS = FONT_WEIGHT_LABELS.map((label, level) => ({ label, l
 
 function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
-    <View class="h-[68px] flex-row items-center gap-[10px] px-[16px]">
+    <View class="min-h-[68px] py-[10px] flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
         <Text class="text-[15px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
@@ -299,6 +319,7 @@ export function TodoSection() {
 // ══════════════ 通知 ══════════════
 
 function NotificationSection() {
+  const confirmClear = signal(false);
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="通知" />
@@ -317,11 +338,24 @@ function NotificationSection() {
             size="sm"
             variant="destructive"
             disabled={notifications().length === 0}
-            onPress={() => void clearNotifications()}
+            onPress={() => confirmClear.set(true)}
           >
             清空通知历史
           </Button>
         </View>
+        <Dialog
+          open={confirmClear()}
+          title="清空通知历史"
+          summary="全部通知记录将被删除，无法恢复。"
+          cancelText="取消"
+          confirmText="清空"
+          destructive
+          onOpenChange={(e) => confirmClear.set(e.open)}
+          onConfirm={() => {
+            confirmClear.set(false);
+            void clearNotifications();
+          }}
+        />
         <If when={notifications().length === 0}>
           <View class="px-[12px] pb-[12px]">
             <UiText textType="body2" tone="muted">
@@ -345,7 +379,13 @@ function NotificationSection() {
                   ? "提醒到期"
                   : row().kind === "snooze"
                     ? "已推迟"
-                    : row().kind}
+                    : row().kind === "complete"
+                      ? "已完成"
+                      : row().kind === "digest"
+                        ? "每日摘要"
+                        : row().kind === "boot_skip"
+                          ? "启动跳过"
+                          : row().kind}
               </Text>
             </View>
           )}
@@ -368,6 +408,10 @@ function SyncSection() {
     syncConfig();
     return "";
   });
+  const sessionToken = linkedSignal(() => {
+    syncConfig();
+    return "";
+  });
   const basePath = linkedSignal(() => syncConfig()?.base_path ?? "orbit");
   const interval = linkedSignal(() => syncConfig()?.interval_minutes ?? 0);
   const timeout = linkedSignal(() => syncConfig()?.timeout_seconds ?? 30);
@@ -375,6 +419,9 @@ function SyncSection() {
   const syncOnChange = linkedSignal(() => syncConfig()?.sync_on_change ?? false);
   const skipTls = linkedSignal(() => syncConfig()?.skip_tls_verify ?? false);
   const cryptoPassword = signal("");
+  const upgradeOpen = signal(false);
+  const upgradePassword = signal("");
+  const confirmDisconnect = signal(false);
 
   const draft = (): SyncConfigInput => ({
     engine: engine(),
@@ -389,27 +436,28 @@ function SyncSection() {
     sync_on_change: syncOnChange(),
     skip_tls_verify: skipTls(),
     timeout_seconds: timeout(),
+    ...(sessionToken().trim() !== "" ? { session_token: sessionToken() } : {}),
   });
 
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="云同步" />
       <Card>
-        <View class="p-[12px] flex-col gap-[8px]">
-          <View class="flex-row items-center gap-[8px]">
+        <View class="flex-col gap-[4px]">
+          <View class="p-[16px] pb-[8px] flex-row items-center gap-[8px]">
             <UiText textType="body2" class="flex-1">
               同步加密
             </UiText>
             <UiText textType="body2" tone={syncCrypto().unlocked ? "primary" : "muted"}>
               {syncCrypto().hasPassword
                 ? syncCrypto().unlocked
-                  ? "已解锁"
+                  ? `已解锁${syncCrypto().version === "v1" ? " · v1" : ""}`
                   : "已设置，未解锁"
                 : "未设置"}
             </UiText>
           </View>
           <If when={!syncCrypto().hasPassword}>
-            <View class="flex-row items-center gap-[8px]">
+            <View class="px-[16px] pb-[8px] flex-row items-center gap-[8px]">
               <View class="flex-1">
                 <TextField
                   label="同步密码"
@@ -432,7 +480,7 @@ function SyncSection() {
             </View>
           </If>
           <If when={syncCrypto().hasPassword && !syncCrypto().unlocked}>
-            <View class="flex-row items-center gap-[8px]">
+            <View class="px-[16px] pb-[8px] flex-row items-center gap-[8px]">
               <View class="flex-1">
                 <TextField
                   label="同步密码"
@@ -452,12 +500,41 @@ function SyncSection() {
               >
                 解锁
               </Button>
+              <Button size="sm" onPress={() => lockSyncCrypto()}>
+                锁定
+              </Button>
+            </View>
+          </If>
+          <If when={syncCrypto().unlocked && syncCrypto().version === "v1"}>
+            <View class="px-[16px] pb-[8px] flex-row items-center gap-[8px]">
+              <UiText textType="footnote2" tone="muted" class="flex-1">
+                v1 密钥需分发票据；升级 v2 后同密码跨设备确定性派生（会全量重传云端）。
+              </UiText>
+              <Button size="sm" onPress={() => upgradeOpen.set(true)}>
+                升级 v2
+              </Button>
+            </View>
+          </If>
+          <If when={keyMismatch()}>
+            <View class="mx-[16px] mb-[8px] p-[12px] rounded-[16px] border border-destructive/40 bg-destructive/5 flex-col gap-[6px]">
+              <Text class="text-[13px] font-semibold text-destructive">同步密钥不匹配</Text>
+              <Text class="text-[12px] text-muted-foreground">
+                云端数据由另一把 Data Key 加密。可在下方「同步恢复」导入密钥包，或以本机为准重加密云端。
+              </Text>
+              <View class="flex-row gap-[8px]">
+                <Button size="sm" variant="destructive" onPress={() => void rekeyCloud()}>
+                  以本机为准重加密
+                </Button>
+                <Button size="sm" onPress={() => keyMismatch.set(false)}>
+                  稍后处理
+                </Button>
+              </View>
             </View>
           </If>
 
           <DropdownMenu
             trigger={
-              <Row title="引擎" summary={engine() === "webdav" ? "WebDAV" : "S3 兼容存储"}>
+              <Row title="引擎" summary={engine() === "webdav" ? "WebDAV" : "S3 兼容存储（含阿里云 OSS）"}>
                 <Icon name="ChevronRight" size="xs" />
               </Row>
             }
@@ -470,33 +547,44 @@ function SyncSection() {
             </DropdownMenuItem>
           </DropdownMenu>
 
-          <TextField
-            label="服务器地址"
-            placeholder={engine() === "s3" ? "https://s3.example.com" : "https://dav.example.com"}
-            value={endpoint()}
-            onChange={(e) => endpoint.set(e.value)}
-          />
-          <If when={engine() === "s3"}>
-            <TextField label="存储桶" value={bucket()} onChange={(e) => bucket.set(e.value)} />
-            <TextField label="区域" value={region()} onChange={(e) => region.set(e.value)} />
-          </If>
-          <TextField
-            label={engine() === "s3" ? "Access Key" : "用户名"}
-            value={username()}
-            onChange={(e) => username.set(e.value)}
-          />
-          <TextField
-            label={engine() === "s3" ? "Secret Key" : "密码"}
-            masked
-            placeholder={syncConfig()?.password_set ? "已保存（留空沿用）" : ""}
-            value={password()}
-            onChange={(e) => password.set(e.value)}
-          />
-          <TextField
-            label="云端根路径"
-            value={basePath()}
-            onChange={(e) => basePath.set(e.value)}
-          />
+          <View class="px-[16px] pb-[8px] flex-col gap-[8px]">
+            <TextField
+              label={engine() === "s3" ? "Endpoint（OSS 可填 oss-cn-*.aliyuncs.com）" : "服务器地址"}
+              placeholder={engine() === "s3" ? "https://s3.example.com" : "https://dav.example.com"}
+              value={endpoint()}
+              onChange={(e) => endpoint.set(e.value)}
+            />
+            <If when={engine() === "s3"}>
+              <TextField label="存储桶" value={bucket()} onChange={(e) => bucket.set(e.value)} />
+              <TextField label="区域" value={region()} onChange={(e) => region.set(e.value)} />
+            </If>
+            <TextField
+              label={engine() === "s3" ? "Access Key" : "用户名"}
+              value={username()}
+              onChange={(e) => username.set(e.value)}
+            />
+            <TextField
+              label={engine() === "s3" ? "Secret Key" : "密码"}
+              masked
+              placeholder={syncConfig()?.password_set ? "已保存（留空沿用）" : ""}
+              value={password()}
+              onChange={(e) => password.set(e.value)}
+            />
+            <If when={engine() === "s3"}>
+              <TextField
+                label="Session Token（STS 临时凭证，可选）"
+                masked
+                placeholder={syncConfig()?.session_token_set ? "已保存（留空沿用）" : ""}
+                value={sessionToken()}
+                onChange={(e) => sessionToken.set(e.value)}
+              />
+            </If>
+            <TextField
+              label="云端根路径"
+              value={basePath()}
+              onChange={(e) => basePath.set(e.value)}
+            />
+          </View>
 
           <DropdownMenu
             trigger={
@@ -545,21 +633,52 @@ function SyncSection() {
             onChange={(e) => autoSync.set(e.checked)}
           />
 
-          <View class="flex-row flex-wrap items-center gap-[8px]">
+          <View class="px-[16px] py-[10px] flex-row flex-wrap items-center gap-[8px]">
             <Button size="sm" variant="primary" disabled={syncBusy()} onPress={() => void saveSync(draft())}>
               保存配置
             </Button>
             <Button size="sm" disabled={syncBusy()} onPress={() => void testSync(draft())}>
               测试连接
             </Button>
-            <Button size="sm" disabled={syncBusy() || !syncConfig()} onPress={() => void runSyncNow()}>
-              立即同步
+            <Button
+              size="sm"
+              disabled={syncBusy() || !syncConfig()}
+              busy={syncRunning()}
+              onPress={() => void runSyncNow()}
+            >
+              {syncRunning() ? "同步中…" : "立即同步"}
+            </Button>
+            <If when={syncRunning()}>
+              <Button size="sm" variant="destructive" onPress={() => void cancelSync()}>
+                取消同步
+              </Button>
+            </If>
+            <Button
+              size="sm"
+              disabled={syncBusy() || !syncConfig()}
+              onPress={() => void runSyncNow(false, "push_only")}
+            >
+              仅推送
+            </Button>
+            <Button
+              size="sm"
+              disabled={syncBusy() || !syncConfig()}
+              onPress={() => void runSyncNow(false, "pull_then_push")}
+            >
+              先拉后推
+            </Button>
+            <Button
+              size="sm"
+              disabled={syncBusy() || !syncConfig()}
+              onPress={() => void runSyncNow(false, "force")}
+            >
+              强制同步
             </Button>
             <Button
               size="sm"
               variant="destructive"
               disabled={syncBusy() || !syncConfig()}
-              onPress={() => void disconnectSync()}
+              onPress={() => confirmDisconnect.set(true)}
             >
               断开同步
             </Button>
@@ -567,10 +686,35 @@ function SyncSection() {
         </View>
       </Card>
 
-      <If when={syncHistory().length > 0}>
+      <If when={syncConfig() != null}>
         <Card>
-          <View class="p-[12px] flex-col gap-[4px]">
-            <UiText textType="body2">最近同步</UiText>
+          <View class="p-[16px] flex-col gap-[8px]">
+            <View class="flex-row items-center gap-[8px]">
+              <UiText textType="body2" class="flex-1">
+                同步历史
+              </UiText>
+              <Each of={["all", "incremental", "push_only", "pull_only"]} key={(scope) => scope}>
+                {(scope) => (
+                  <Button
+                    size="xs"
+                    variant={syncHistoryScope() === scope() ? "primary" : "default"}
+                    selected={syncHistoryScope() === scope()}
+                    onPress={() => void loadSyncHistory(scope())}
+                  >
+                    {scope() === "all"
+                      ? "全部"
+                      : scope() === "incremental"
+                        ? "增量"
+                        : scope() === "push_only"
+                          ? "仅推"
+                          : "仅拉"}
+                  </Button>
+                )}
+              </Each>
+            </View>
+            <If when={syncHistory().length === 0}>
+              <Text class="text-[12px] text-muted-foreground">还没有同步记录</Text>
+            </If>
             <Each of={syncHistory()} key={(row) => row.id}>
               {(row) => (
                 <View class="flex-row items-center gap-[8px]">
@@ -586,6 +730,45 @@ function SyncSection() {
           </View>
         </Card>
       </If>
+
+      <Dialog
+        open={confirmDisconnect()}
+        title="断开云同步"
+        summary="断开后本机配置被移除，云端数据保留；重新配置并同步可续用。"
+        cancelText="取消"
+        confirmText="断开"
+        destructive
+        onOpenChange={(e) => confirmDisconnect.set(e.open)}
+        onConfirm={() => {
+          confirmDisconnect.set(false);
+          void disconnectSync();
+        }}
+      />
+      <Dialog
+        open={upgradeOpen()}
+        title="升级到 v2 密钥方案"
+        summary="验证同步密码后升级本机密钥并全量重传云端。迁移期间请勿在其他设备同步。"
+        cancelText="取消"
+        confirmText="升级并重传"
+        destructive
+        onOpenChange={(e) => {
+          upgradeOpen.set(e.open);
+          if (!e.open) upgradePassword.set("");
+        }}
+        onConfirm={() => {
+          if (!upgradePassword().trim()) return;
+          upgradeOpen.set(false);
+          void upgradeSyncV2(upgradePassword());
+          upgradePassword.set("");
+        }}
+      >
+        <TextField
+          label="同步密码"
+          masked
+          value={upgradePassword()}
+          onChange={(e) => upgradePassword.set(e.value)}
+        />
+      </Dialog>
     </View>
   );
 }
@@ -598,6 +781,7 @@ function BackupSection() {
   const previewPath = signal("");
   const confirmRestore = signal(false);
   const restoreIgnore = signal(false);
+  const confirmDeleteBackup = signal<BackupEntry | null>(null);
 
   const openPreview = async (entry: BackupEntry) => {
     const result = await previewBackup(entry.file_path);
@@ -608,48 +792,180 @@ function BackupSection() {
     previewOpen.set(true);
   };
 
-  const prefs = backupPrefs();
+  const patchPrefs = (patch: Partial<BackupPrefs>) => {
+    const current = backupPrefs();
+    if (current) void saveBackupPrefs({ ...current, ...patch });
+  };
   return (
     <View class="flex-col gap-[6px]">
       <SmallTitle text="备份与恢复" />
       <Card>
-        <If when={prefs != null}>
+        <If when={backupPrefs() != null}>
           <PreferenceSwitch
             title="本地备份"
             summary="同步前自动写一份 .orfullsync 安全副本"
-            checked={prefs?.local_backup_enabled ?? true}
-            onChange={(e) => {
-              const current = backupPrefs();
-              if (current) void saveBackupPrefs({ ...current, local_backup_enabled: e.checked });
-            }}
+            checked={backupPrefs()?.local_backup_enabled ?? true}
+            onChange={(e) => patchPrefs({ local_backup_enabled: e.checked })}
           />
           <PreferenceSwitch
             title="云端副本"
             summary="备份时同时上传到已配置的云同步"
-            checked={prefs?.cloud_backup_enabled ?? true}
-            onChange={(e) => {
-              const current = backupPrefs();
-              if (current) void saveBackupPrefs({ ...current, cloud_backup_enabled: e.checked });
-            }}
+            checked={backupPrefs()?.cloud_backup_enabled ?? true}
+            onChange={(e) => patchPrefs({ cloud_backup_enabled: e.checked })}
           />
           <PreferenceSwitch
             title="仅保留最新备份"
             summary="新备份成功后删除旧备份"
-            checked={prefs?.keep_latest ?? false}
-            onChange={(e) => {
-              const current = backupPrefs();
-              if (current) void saveBackupPrefs({ ...current, keep_latest: e.checked });
-            }}
+            checked={backupPrefs()?.keep_latest ?? false}
+            onChange={(e) => patchPrefs({ keep_latest: e.checked })}
+          />
+          <DropdownMenu
+            trigger={
+              <Row title="自动备份" summary={scheduleSummary(backupPrefs())}>
+                <Icon name="ChevronRight" size="xs" />
+              </Row>
+            }
+          >
+            <Each of={SCHEDULE_OPTIONS} key={(item) => item.key}>
+              {(item) => (
+                <DropdownMenuItem
+                  checked={backupPrefs()?.schedule_type === item().key}
+                  onSelect={() => patchPrefs({ schedule_type: item().key })}
+                >
+                  {item().label}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
+          <If when={backupPrefs()?.schedule_type === "hourly"}>
+            <DropdownMenu
+              trigger={
+                <Row title="分钟" summary={`第 ${backupPrefs()?.schedule_minute ?? 0} 分`}>
+                  <Icon name="ChevronRight" size="xs" />
+                </Row>
+              }
+            >
+              <Each of={[0, 15, 30, 45]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={backupPrefs()?.schedule_minute === minute()}
+                    onSelect={() => patchPrefs({ schedule_minute: minute() })}
+                  >
+                    第 {minute()} 分
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+          </If>
+          <If
+            when={
+              backupPrefs() != null &&
+              ["daily", "weekly", "monthly", "yearly"].includes(backupPrefs()!.schedule_type)
+            }
+          >
+            <View class="px-[16px] py-[8px]">
+              <TextField
+                label="时刻（HH:mm）"
+                value={backupPrefs()?.schedule_time ?? "03:00"}
+                onChange={(e) => {
+                  const current = backupPrefs();
+                  if (current) backupPrefs.set({ ...current, schedule_time: e.value });
+                }}
+                onSubmit={(e) => patchPrefs({ schedule_time: e.value.trim() || "03:00" })}
+              />
+            </View>
+          </If>
+          <If when={backupPrefs()?.schedule_type === "weekly"}>
+            <DropdownMenu
+              trigger={
+                <Row
+                  title="星期"
+                  summary={WEEKDAY_CN[backupPrefs()?.schedule_weekday ?? 0] ?? "周日"}
+                >
+                  <Icon name="ChevronRight" size="xs" />
+                </Row>
+              }
+            >
+              <Each of={[1, 2, 3, 4, 5, 6, 0]} key={(weekday) => weekday}>
+                {(weekday) => (
+                  <DropdownMenuItem
+                    checked={backupPrefs()?.schedule_weekday === weekday()}
+                    onSelect={() => patchPrefs({ schedule_weekday: weekday() })}
+                  >
+                    {WEEKDAY_CN[weekday()]}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+          </If>
+          <If when={backupPrefs()?.schedule_type === "monthly" || backupPrefs()?.schedule_type === "yearly"}>
+            <DropdownMenu
+              trigger={
+                <Row
+                  title="日期"
+                  summary={`每月 ${backupPrefs()?.schedule_day_of_month ?? 1} 日`}
+                >
+                  <Icon name="ChevronRight" size="xs" />
+                </Row>
+              }
+            >
+              <Each of={Array.from({ length: 28 }, (_, index) => index + 1)} key={(day) => day}>
+                {(day) => (
+                  <DropdownMenuItem
+                    checked={backupPrefs()?.schedule_day_of_month === day()}
+                    onSelect={() => patchPrefs({ schedule_day_of_month: day() })}
+                  >
+                    {day()} 日
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+          </If>
+          <If when={backupPrefs()?.schedule_type === "yearly"}>
+            <DropdownMenu
+              trigger={
+                <Row title="月份" summary={`${backupPrefs()?.schedule_month ?? 1} 月`}>
+                  <Icon name="ChevronRight" size="xs" />
+                </Row>
+              }
+            >
+              <Each of={Array.from({ length: 12 }, (_, index) => index + 1)} key={(month) => month}>
+                {(month) => (
+                  <DropdownMenuItem
+                    checked={backupPrefs()?.schedule_month === month()}
+                    onSelect={() => patchPrefs({ schedule_month: month() })}
+                  >
+                    {month()} 月
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+          </If>
+          <Row
+            title="上次自动备份"
+            summary={
+              (backupPrefs()?.last_backup_at ?? 0) > 0
+                ? formatDateTime(backupPrefs()!.last_backup_at * 1000)
+                : "从未执行"
+            }
+          />
+          <Row
+            title="下次自动备份"
+            summary={
+              (backupPrefs()?.next_backup_at ?? 0) > 0
+                ? formatDateTime(backupPrefs()!.next_backup_at * 1000)
+                : "未安排"
+            }
           />
         </If>
         <If when={!syncCrypto().unlocked}>
-          <View class="px-[12px] pb-[6px]">
+          <View class="px-[16px] pb-[6px]">
             <UiText textType="footnote2" tone="muted">
               备份使用同步密码加密：请先在「云同步」区设置并解锁同步密码。
             </UiText>
           </View>
         </If>
-        <View class="h-[48px] flex-row items-center gap-[8px] px-[12px]">
+        <View class="h-[48px] flex-row items-center gap-[8px] px-[16px]">
           <Button size="sm" variant="primary" onPress={() => void createBackup(false)}>
             导出本地备份
           </Button>
@@ -659,6 +975,9 @@ function BackupSection() {
             onPress={() => void createBackup(true)}
           >
             备份并上传云端
+          </Button>
+          <Button size="sm" onPress={() => void loadBackups()}>
+            刷新
           </Button>
           <View class="flex-1" />
           <Text class="text-[12px] text-muted-foreground">{backups().length} 份</Text>
@@ -686,7 +1005,7 @@ function BackupSection() {
                 icon="Delete"
                 size="sm"
                 accessibilityLabel={`删除备份 ${entry().filename}`}
-                onPress={() => void deleteBackup(entry().file_path)}
+                onPress={() => confirmDeleteBackup.set(entry())}
               />
             </View>
           )}
@@ -740,6 +1059,22 @@ function BackupSection() {
           void restoreBackup(previewPath(), restoreIgnore());
         }}
       />
+      <Dialog
+        open={confirmDeleteBackup() != null}
+        title="删除备份"
+        summary={`将删除备份文件「${confirmDeleteBackup()?.filename ?? ""}」。`}
+        cancelText="取消"
+        confirmText="删除"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) confirmDeleteBackup.set(null);
+        }}
+        onConfirm={() => {
+          const target = confirmDeleteBackup();
+          confirmDeleteBackup.set(null);
+          if (target) void deleteBackup(target.file_path);
+        }}
+      />
     </View>
   );
 }
@@ -752,6 +1087,35 @@ const CSV_PRESETS = [
   { key: "ticktick", label: "滴答清单 CSV" },
   { key: "ics", label: "ICS 日历" },
 ];
+
+const SCHEDULE_OPTIONS = [
+  { key: "off", label: "关闭" },
+  { key: "hourly", label: "每小时" },
+  { key: "daily", label: "每天" },
+  { key: "weekly", label: "每周" },
+  { key: "monthly", label: "每月" },
+  { key: "yearly", label: "每年" },
+];
+
+const WEEKDAY_CN = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function scheduleSummary(prefs: BackupPrefs | null): string {
+  if (!prefs) return "关闭";
+  switch (prefs.schedule_type) {
+    case "hourly":
+      return `每小时第 ${prefs.schedule_minute} 分`;
+    case "daily":
+      return `每天 ${prefs.schedule_time}`;
+    case "weekly":
+      return `每${WEEKDAY_CN[prefs.schedule_weekday] ?? "周日"} ${prefs.schedule_time}`;
+    case "monthly":
+      return `每月 ${prefs.schedule_day_of_month} 日 ${prefs.schedule_time}`;
+    case "yearly":
+      return `每年 ${prefs.schedule_month} 月 ${prefs.schedule_day_of_month} 日 ${prefs.schedule_time}`;
+    default:
+      return "关闭";
+  }
+}
 
 function DataSection() {
   const importOpen = signal(false);
@@ -814,6 +1178,30 @@ function DataSection() {
             上限 50,000 行 · 导入前先预览
           </Text>
         </View>
+        <If when={importBusy()}>
+          <View class="px-[12px] py-[10px] border-t border-border flex-col gap-[6px]">
+            <View class="flex-row items-center gap-[8px]">
+              <Text class="flex-1 text-[13px] text-foreground">
+                正在导入：{importProgress()?.processed ?? 0}
+                {importProgress()?.total != null ? ` / ${importProgress()!.total}` : ""} 行
+              </Text>
+              <Button size="sm" variant="destructive" onPress={() => void cancelCsvImport()}>
+                取消导入
+              </Button>
+            </View>
+            <If
+              when={importProgress()?.total != null && (importProgress()?.total ?? 0) > 0}
+              else={<ProgressIndicator variant="infinite" />}
+            >
+              <ProgressIndicator
+                variant="linear"
+                value={
+                  (importProgress()?.processed ?? 0) / Math.max(1, importProgress()?.total ?? 1)
+                }
+              />
+            </If>
+          </View>
+        </If>
       </Card>
 
       <Dialog
@@ -884,6 +1272,7 @@ function TemplateSection() {
   const priority = signal(0);
   const dueOffset = signal(0);
   const subtasks = signal("");
+  const notes = signal("");
 
   const openCreate = () => {
     editId.set(null);
@@ -892,6 +1281,7 @@ function TemplateSection() {
     priority.set(0);
     dueOffset.set(0);
     subtasks.set("");
+    notes.set("");
     editorOpen.set(true);
   };
 
@@ -903,12 +1293,14 @@ function TemplateSection() {
     priority.set(payload.priority ?? 0);
     dueOffset.set(payload.due_offset_days ?? 0);
     subtasks.set((payload.subtasks ?? []).join("、"));
+    notes.set(payload.notes ?? "");
     editorOpen.set(true);
   };
 
   const submit = () => {
     const payload: TemplatePayload = {
       title: taskTitle().trim() || name().trim(),
+      notes: notes().trim() || undefined,
       priority: priority(),
       due_offset_days: dueOffset(),
       subtasks: subtasks()
@@ -975,6 +1367,7 @@ function TemplateSection() {
         <View class="flex-col gap-[8px]">
           <TextField label="模板名称" value={name()} onChange={(e) => name.set(e.value)} />
           <TextField label="任务标题" value={taskTitle()} onChange={(e) => taskTitle.set(e.value)} />
+          <TextField label="任务描述（可选）" value={notes()} onChange={(e) => notes.set(e.value)} />
           <DropdownMenu
             trigger={
               <Row title="优先级" summary={PRIORITY_LABEL[priority()]}>
@@ -1025,13 +1418,33 @@ function FilterSection() {
   const editorOpen = signal(false);
   const editId = signal<number | null>(null);
   const name = signal("");
-  const status = signal<"pending" | "done" | "">("");
+  const status = signal<"pending" | "doing" | "done" | "">("");
   const priorityMin = signal(0);
   const dueWithin = signal(0);
   const overdue = signal(false);
   const favoriteOnly = signal(false);
   const projectId = signal<number | null>(null);
   const labelIds = signal<number[]>([]);
+  const hasReminder = signal<"" | "yes" | "no">("");
+  const hasAttachment = signal<"" | "yes" | "no">("");
+  const hasOpenSubtask = signal<"" | "yes" | "no">("");
+  const dueFromText = signal("");
+  const dueUntilText = signal("");
+  const createdFromText = signal("");
+  const doneFromText = signal("");
+
+  const dateToMs = (text: string): number | null => {
+    const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text.trim());
+    if (!match) return null;
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
+  };
+  const msToDateText = (ms: number | null | undefined): string => {
+    if (ms == null) return "";
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const triRule = (value: "" | "yes" | "no"): boolean | undefined =>
+    value === "" ? undefined : value === "yes";
 
   const openCreate = () => {
     editId.set(null);
@@ -1043,6 +1456,13 @@ function FilterSection() {
     favoriteOnly.set(false);
     projectId.set(null);
     labelIds.set([]);
+    hasReminder.set("");
+    hasAttachment.set("");
+    hasOpenSubtask.set("");
+    dueFromText.set("");
+    dueUntilText.set("");
+    createdFromText.set("");
+    doneFromText.set("");
     editorOpen.set(true);
   };
 
@@ -1057,6 +1477,13 @@ function FilterSection() {
     favoriteOnly.set(cond.favorite_only ?? false);
     projectId.set(cond.project_ids?.[0] ?? null);
     labelIds.set(cond.label_ids ?? []);
+    hasReminder.set(cond.has_reminder == null ? "" : cond.has_reminder ? "yes" : "no");
+    hasAttachment.set(cond.has_attachment == null ? "" : cond.has_attachment ? "yes" : "no");
+    hasOpenSubtask.set(cond.has_open_subtask == null ? "" : cond.has_open_subtask ? "yes" : "no");
+    dueFromText.set(msToDateText(cond.due_from));
+    dueUntilText.set(msToDateText(cond.due_until));
+    createdFromText.set(msToDateText(cond.created_from));
+    doneFromText.set(msToDateText(cond.done_from));
     editorOpen.set(true);
   };
 
@@ -1069,6 +1496,17 @@ function FilterSection() {
     if (favoriteOnly()) conditions.favorite_only = true;
     if (projectId() != null) conditions.project_ids = [projectId()!];
     if (labelIds().length > 0) conditions.label_ids = labelIds();
+    if (triRule(hasReminder()) != null) conditions.has_reminder = triRule(hasReminder());
+    if (triRule(hasAttachment()) != null) conditions.has_attachment = triRule(hasAttachment());
+    if (triRule(hasOpenSubtask()) != null) conditions.has_open_subtask = triRule(hasOpenSubtask());
+    const dueFrom = dateToMs(dueFromText());
+    const dueUntil = dateToMs(dueUntilText());
+    const createdFrom = dateToMs(createdFromText());
+    const doneFrom = dateToMs(doneFromText());
+    if (dueFrom != null) conditions.due_from = dueFrom;
+    if (dueUntil != null) conditions.due_until = dueUntil;
+    if (createdFrom != null) conditions.created_from = createdFrom;
+    if (doneFrom != null) conditions.done_from = doneFrom;
     void saveSavedFilter({ id: editId() ?? undefined, name: name(), conditions });
     editorOpen.set(false);
   };
@@ -1129,13 +1567,22 @@ function FilterSection() {
         onOpenChange={(e) => editorOpen.set(e.open)}
         onConfirm={submit}
       >
+        <ScrollArea class="max-h-[420px] w-full">
         <View class="flex-col gap-[8px]">
           <TextField label="名称" value={name()} onChange={(e) => name.set(e.value)} />
           <DropdownMenu
             trigger={
               <Row
                 title="状态"
-                summary={status() === "" ? "不限" : status() === "pending" ? "未完成" : "已完成"}
+                summary={
+                  status() === ""
+                    ? "不限"
+                    : status() === "pending"
+                      ? "待办"
+                      : status() === "doing"
+                        ? "进行中"
+                        : "已完成"
+                }
               >
                 <Icon name="ChevronRight" size="xs" />
               </Row>
@@ -1145,7 +1592,10 @@ function FilterSection() {
               不限
             </DropdownMenuItem>
             <DropdownMenuItem checked={status() === "pending"} onSelect={() => status.set("pending")}>
-              未完成
+              待办
+            </DropdownMenuItem>
+            <DropdownMenuItem checked={status() === "doing"} onSelect={() => status.set("doing")}>
+              进行中
             </DropdownMenuItem>
             <DropdownMenuItem checked={status() === "done"} onSelect={() => status.set("done")}>
               已完成
@@ -1214,6 +1664,89 @@ function FilterSection() {
             checked={favoriteOnly()}
             onChange={(e) => favoriteOnly.set(e.checked)}
           />
+          <Each
+            of={[
+              {
+                title: "有提醒",
+                value: hasReminder,
+                set: (v: "" | "yes" | "no") => hasReminder.set(v),
+              },
+              {
+                title: "有附件",
+                value: hasAttachment,
+                set: (v: "" | "yes" | "no") => hasAttachment.set(v),
+              },
+              {
+                title: "有未完成子任务",
+                value: hasOpenSubtask,
+                set: (v: "" | "yes" | "no") => hasOpenSubtask.set(v),
+              },
+            ]}
+            key={(item) => item.title}
+          >
+            {(item) => (
+              <DropdownMenu
+                trigger={
+                  <Row
+                    title={item().title}
+                    summary={
+                      item().value() === ""
+                        ? "不限"
+                        : item().value() === "yes"
+                          ? "仅有"
+                          : "仅无"
+                    }
+                  >
+                    <Icon name="ChevronRight" size="xs" />
+                  </Row>
+                }
+              >
+                <DropdownMenuItem checked={item().value() === ""} onSelect={() => item().set("")}>
+                  不限
+                </DropdownMenuItem>
+                <DropdownMenuItem checked={item().value() === "yes"} onSelect={() => item().set("yes")}>
+                  仅有
+                </DropdownMenuItem>
+                <DropdownMenuItem checked={item().value() === "no"} onSelect={() => item().set("no")}>
+                  仅无
+                </DropdownMenuItem>
+              </DropdownMenu>
+            )}
+          </Each>
+          <View class="flex-row flex-wrap gap-[6px]">
+            <View class="w-[48%]">
+              <TextField
+                label="截止起（YYYY-MM-DD）"
+                size="sm"
+                value={dueFromText()}
+                onChange={(e) => dueFromText.set(e.value)}
+              />
+            </View>
+            <View class="w-[48%]">
+              <TextField
+                label="截止止（不含当日）"
+                size="sm"
+                value={dueUntilText()}
+                onChange={(e) => dueUntilText.set(e.value)}
+              />
+            </View>
+            <View class="w-[48%]">
+              <TextField
+                label="创建起（YYYY-MM-DD）"
+                size="sm"
+                value={createdFromText()}
+                onChange={(e) => createdFromText.set(e.value)}
+              />
+            </View>
+            <View class="w-[48%]">
+              <TextField
+                label="完成起（YYYY-MM-DD）"
+                size="sm"
+                value={doneFromText()}
+                onChange={(e) => doneFromText.set(e.value)}
+              />
+            </View>
+          </View>
           <View class="flex-col gap-[4px]">
             <UiText textType="body2">标签（可多选）</UiText>
             <Each of={labels()} key={(label) => label.id}>
@@ -1228,6 +1761,7 @@ function FilterSection() {
             </Each>
           </View>
         </View>
+        </ScrollArea>
       </Dialog>
     </View>
   );
@@ -1237,11 +1771,19 @@ function filterSummary(conditionsJson: string): string {
   const cond = parseFilterConditions({ conditions: conditionsJson });
   const parts: string[] = [];
   if (cond.status === "pending") parts.push("未完成");
+  if (cond.status === "doing") parts.push("进行中");
   if (cond.status === "done") parts.push("已完成");
   if (cond.priority_min) parts.push(`优先级≥${PRIORITY_LABEL[cond.priority_min]}`);
   if (cond.due_within_days) parts.push(`${cond.due_within_days} 天内`);
   if (cond.due_overdue) parts.push("逾期");
   if (cond.favorite_only) parts.push("收藏");
+  if (cond.has_reminder != null) parts.push(cond.has_reminder ? "有提醒" : "无提醒");
+  if (cond.has_attachment != null) parts.push(cond.has_attachment ? "有附件" : "无附件");
+  if (cond.has_open_subtask != null) parts.push(cond.has_open_subtask ? "有子任务" : "无子任务");
+  if (cond.due_from != null) parts.push(`截止≥${formatDateTime(cond.due_from).slice(0, 10)}`);
+  if (cond.due_until != null) parts.push(`截止<${formatDateTime(cond.due_until).slice(0, 10)}`);
+  if (cond.created_from != null) parts.push(`创建≥${formatDateTime(cond.created_from).slice(0, 10)}`);
+  if (cond.done_from != null) parts.push(`完成≥${formatDateTime(cond.done_from).slice(0, 10)}`);
   if (cond.project_ids?.length) parts.push(`项目 ${projectName(cond.project_ids[0])}`);
   if (cond.label_ids?.length) parts.push(`${cond.label_ids.length} 个标签`);
   return parts.length > 0 ? parts.join(" · ") : "无附加条件";
@@ -1372,13 +1914,32 @@ function ProjectSection() {
   const editProject = signal<Project | null>(null);
   const title = signal("");
   const color = signal(PROJECT_COLORS[0]);
+  const parentUuid = signal<string | null>(null);
+  const reviewDays = signal<number | null>(null);
   const confirmDelete = signal<Project | null>(null);
 
   const openEdit = (project: Project) => {
     editProject.set(project);
     title.set(project.title);
     color.set(project.hex_color);
+    parentUuid.set(project.parent_uuid ?? null);
+    reviewDays.set(project.review_interval_days ?? null);
     editorOpen.set(true);
+  };
+
+  const parentCandidates = () => {
+    const editing = editProject();
+    if (!editing) return projects().filter((p) => p.is_archived === 0);
+    const scope = projectScopeMap().get(editing.id) ?? [editing.id];
+    return projects().filter((p) => p.is_archived === 0 && !scope.includes(p.id));
+  };
+  const reviewLabel = (days: number | null) => {
+    if (days == null || days <= 0) return "关闭";
+    if (days === 1) return "每天";
+    if (days === 7) return "每周";
+    if (days === 14) return "每两周";
+    if (days === 30) return "每月";
+    return `每 ${days} 天`;
   };
 
   return (
@@ -1440,13 +2001,63 @@ function ProjectSection() {
           const target = editProject();
           editorOpen.set(false);
           if (target && title().trim()) {
-            void updateProject(target, { title: title().trim(), hex_color: color() });
+            void updateProject(target, {
+              title: title().trim(),
+              hex_color: color(),
+              parent_uuid: parentUuid(),
+              review_interval_days: reviewDays(),
+            });
           }
         }}
       >
         <View class="flex-col gap-[10px]">
           <TextField label="名称" value={title()} onChange={(e) => title.set(e.value)} />
           <ColorField color={color()} onPick={(hex) => color.set(hex)} />
+          <DropdownMenu
+            trigger={
+              <Row
+                title="上级文件夹"
+                summary={
+                  parentUuid() == null
+                    ? "顶层项目"
+                    : (projects().find((p) => p.uuid === parentUuid())?.title ?? "顶层项目")
+                }
+              >
+                <Icon name="ChevronRight" size="xs" />
+              </Row>
+            }
+          >
+            <DropdownMenuItem checked={parentUuid() == null} onSelect={() => parentUuid.set(null)}>
+              顶层项目
+            </DropdownMenuItem>
+            <Each of={parentCandidates()} key={(project) => project.id}>
+              {(project) => (
+                <DropdownMenuItem
+                  checked={parentUuid() === project().uuid}
+                  onSelect={() => parentUuid.set(project().uuid)}
+                >
+                  {project().title}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
+          <DropdownMenu
+            trigger={<Row title="回顾周期" summary={reviewLabel(reviewDays())}><Icon name="ChevronRight" size="xs" /></Row>}
+          >
+            <DropdownMenuItem checked={reviewDays() == null} onSelect={() => reviewDays.set(null)}>
+              关闭
+            </DropdownMenuItem>
+            <Each of={[1, 7, 14, 30]} key={(days) => days}>
+              {(days) => (
+                <DropdownMenuItem
+                  checked={reviewDays() === days()}
+                  onSelect={() => reviewDays.set(days() ?? null)}
+                >
+                  {reviewLabel(days() ?? null)}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
         </View>
       </Dialog>
 
@@ -1484,6 +2095,7 @@ function AboutSection() {
   const updateText = signal("");
   effect(() => {
     void loadChangelog();
+    void loadOssComponents();
   });
   return (
     <View class="flex-col gap-[6px]">
@@ -1494,7 +2106,7 @@ function AboutSection() {
             {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
           </UiText>
           <Text class="text-[12px] text-muted-foreground">
-            Native Shell 0.9 · 本地优先 · 无账号 · 无遥测
+            Native Shell 0.10 · 本地优先 · 无账号 · 无遥测
           </Text>
           <Text class="text-[12px] text-muted-foreground">
             {info.development ? "开发构建" : "发布构建"}
@@ -1526,6 +2138,35 @@ function AboutSection() {
           </Button>
           <Text class="text-[12px] text-muted-foreground">{updateText()}</Text>
         </View>
+      </Card>
+      <SmallTitle text="开源组件" />
+      <Card>
+        <If when={ossComponents().length === 0}>
+          <View class="p-[12px]">
+            <UiText textType="body2" tone="muted">
+              开源组件清单加载中…
+            </UiText>
+          </View>
+        </If>
+        <ScrollArea class="max-h-[320px] w-full">
+          <View class="flex-col">
+            <Each of={ossComponents()} key={(item) => `${item.name}@${item.version}`}>
+              {(item) => (
+                <View class="px-[12px] py-[8px] flex-row items-center gap-[8px] border-b border-border">
+                  <View class="flex-1 min-w-0 flex-col">
+                    <Text class="text-[13px] text-foreground">
+                      {item().name} {item().version}
+                    </Text>
+                    <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                      {item().description}
+                    </Text>
+                  </View>
+                  <Text class="text-[12px] text-muted-foreground">{item().license}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
       </Card>
       <SmallTitle text="更新日志" />
       <Card>
@@ -1664,51 +2305,68 @@ const SETTINGS_SECTIONS: {
   { key: "about", label: "关于", icon: "Info" },
 ];
 
-// 设置页数据只在首次进入时拉一次（通知历史/备份列表）；动作成功后各自刷新。
-let settingsDataLoaded = false;
-
+// 设置页数据按分区进入时刷新（通知历史/备份列表/冲突/同步状态等）。
 export function SettingsView() {
   effect(() => {
-    if (settingsDataLoaded) return;
-    settingsDataLoaded = true;
-    void loadNotifications();
-    void loadBackups();
+    const section = settingsSection();
+    if (section === "backup") {
+      void loadBackups();
+      void loadCloudBackups();
+    } else if (section === "conflicts") {
+      void loadConflicts();
+    } else if (section === "notifications") {
+      void loadNotifications();
+      void loadDigestPrefs();
+    } else if (section === "sync") {
+      void loadSyncState();
+    } else if (section === "calendar") {
+      void loadHolidays();
+    } else if (section === "diagnostics") {
+      void loadDiagnostics();
+    } else if (section === "about") {
+      void loadChangelog();
+    }
   });
   return (
     <View class="flex-1 min-h-0 flex-row">
-      <View testID="settings-nav" class="w-[184px] h-full shrink-0 flex-col border-r border-border bg-background p-[8px] gap-[2px]">
-        <View class="px-[12px] pt-[8px] pb-[12px]">
+      <View testID="settings-nav" class="w-[184px] h-full shrink-0 flex-col border-r border-border bg-background p-[8px]">
+        <View class="px-[12px] pt-[8px] pb-[12px] shrink-0">
           <Text class="text-[15px] font-semibold text-foreground">设置</Text>
         </View>
-        <Each of={SETTINGS_SECTIONS} key={(section) => section.key}>
-          {(section) => (
-            <View
-              class={
-                settingsSection() === section().key
-                  ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] bg-accent"
-                  : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] active:bg-muted"
-              }
-              testID={`settings-nav-${section().key}`}
-              accessibilityLabel={section().label}
-              onPress={() => settingsSection.set(section().key)}
-            >
-              <View class="w-[18px] shrink-0 items-center justify-center">
-                <Icon name={section().icon} size="sm" />
-              </View>
-              <Text
-                class={
-                  settingsSection() === section().key
-                    ? "flex-1 min-w-0 text-[15px] font-medium text-primary"
-                    : "flex-1 min-w-0 text-[15px] text-foreground"
-                }
-              >
-                {section().label}
-              </Text>
-            </View>
-          )}
-        </Each>
-        <View class="flex-1" />
-        <View class="px-[12px] py-[8px]">
+        <ScrollArea class="flex-1 min-h-0" testID="settings-nav-scroll">
+          <View class="flex-col gap-[2px]">
+            <Each of={SETTINGS_SECTIONS} key={(section) => section.key}>
+              {(section) => (
+                <View
+                  class={
+                    settingsSection() === section().key
+                      ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] bg-accent"
+                      : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-primary/50"
+                  }
+                  testID={`settings-nav-${section().key}`}
+                  role="button"
+                  accessibilityLabel={section().label}
+                  accessibilityState={{ selected: settingsSection() === section().key }}
+                  onPress={() => settingsSection.set(section().key)}
+                >
+                  <View class="w-[18px] shrink-0 items-center justify-center">
+                    <Icon name={section().icon} size="sm" />
+                  </View>
+                  <Text
+                    class={
+                      settingsSection() === section().key
+                        ? "flex-1 min-w-0 text-[15px] font-medium text-primary"
+                        : "flex-1 min-w-0 text-[15px] text-foreground"
+                    }
+                  >
+                    {section().label}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
+        <View class="shrink-0 px-[12px] py-[8px]">
           <Text class="text-[12px] text-muted-foreground">改动自动保存 · 本地优先</Text>
         </View>
       </View>

@@ -26,11 +26,32 @@ import {
   activeProjectId,
   appearanceMode,
   applySavedFilter,
+  batchComplete,
+  batchDelete,
+  batchMode,
+  batchMoveToProject,
+  batchSetDue,
+  batchSetFavorite,
+  batchSetMyDay,
+  batchSetPriority,
+  clearSelection,
+  commandPaletteOpen,
   counts,
-  createTask,
+  createTaskFromQuickInput,
   dismissToast,
   archiveProject,
   deleteProject,
+  deleteTask,
+  duplicateTask,
+  globalSearchOpen,
+  reviewCenterOpen,
+  triageOpen,
+  weeklyReviewOpen,
+  weeklyReviewProjectId,
+  quickDue,
+  setMyDay,
+  tasks,
+  toggleFavorite,
   labels,
   labelsByTask,
   listRows,
@@ -41,34 +62,48 @@ import {
   openSettings,
   projectCount,
   projects,
+  projectTree,
+  rolloverOverdue,
   savedFilters,
+  selectAllVisible,
+  selectedIds,
   selectView,
   selectedTaskId,
   selectTask,
+  setSidebarCollapsed,
   showDone,
   sidebarCollapsed,
   searchQuery,
+  sortDir,
+  sortKey,
   layout,
-  nextDue,
+  taskContextMenu,
   taskHasFlag,
   taskReminders,
   toast,
+  toggleSelectTask,
   toggleTask,
   todayZero,
   view,
   viewTitle,
+  visibleTasks,
 } from "./store";
 import type { ListRow, ViewKey } from "./store";
 import type { Task } from "./types";
-import { formatDue, isOverdue, PRIORITY_COLOR } from "./format";
+import { DAY, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
+import { parseQuickInput } from "./nlp";
 import { planDayOpen } from "./dialogs";
+import type { Signal } from "nsh";
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
   { key: "today", label: "今天", icon: "Schedule", countKey: "today" },
   { key: "week", label: "最近 7 天", icon: "Date", countKey: "week" },
   { key: "inbox", label: "收件箱", icon: "Email", countKey: "inbox" },
+  { key: "planned", label: "计划内", icon: "Calendar", countKey: "planned" },
   { key: "all", label: "全部任务", icon: "All", countKey: "undone" },
+  { key: "undone", label: "未完成", icon: "ListTodo", countKey: "undone" },
+  { key: "done", label: "已完成", icon: "Logbook", countKey: "done" },
   { key: "favorite", label: "收藏", icon: "Favorites", countKey: "favorite" },
 ];
 
@@ -89,6 +124,7 @@ type Counts = {
   favorite: number;
   myDay: number;
   inbox: number;
+  planned: number;
 };
 
 let titlebarSearchInput: { focus(): void } | null = null;
@@ -117,9 +153,9 @@ function WindowButton(props: {
   const danger = props.control === "close";
   const background = () => {
     if (!hover()) return "transparent";
-    return danger ? "#d9480f" : token("muted");
+    return danger ? token("destructive") : token("muted");
   };
-  const iconColor = () => (hover() && danger ? "#ffffff" : token("foreground"));
+  const iconColor = () => (hover() && danger ? token("destructive-foreground") : token("foreground"));
   return (
     <View
       desktop={{ windowControl: props.control }}
@@ -194,22 +230,26 @@ export function Titlebar() {
   );
 }
 
-/** 项目/标签行：Argus 30 高、6 圆角、色点 7；选中用 accent 8% 软底。 */
+/** 项目/标签行：Argus 30 高、圆角 12、色点 7；选中用 accent 软底。 */
 function DataRow(props: {
   label: string;
   dotColor: string;
   selected: boolean;
   count?: number;
+  indent?: number;
   onPress: () => void;
 }) {
   return (
     <View
       class={
         props.selected
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[12px] bg-accent"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[12px] active:bg-muted"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] bg-accent"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-muted"
       }
+      style={{ paddingLeft: 8 + (props.indent ?? 0) * 12 }}
+      role="button"
       accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
     >
       <View class="w-[18px] shrink-0 items-center justify-center">
@@ -333,7 +373,7 @@ export function Sidebar() {
             icon="SidebarCollapse"
             size="xs"
             accessibilityLabel="折叠侧栏"
-            onPress={() => sidebarCollapsed.set(true)}
+            onPress={() => setSidebarCollapsed(true)}
           />
         </If>
         <If when={collapsed() && railExpanded()}>
@@ -341,7 +381,7 @@ export function Sidebar() {
             icon="SidebarExpand"
             size="xs"
             accessibilityLabel="展开侧栏"
-            onPress={() => sidebarCollapsed.set(false)}
+            onPress={() => setSidebarCollapsed(false)}
           />
         </If>
       </View>
@@ -368,14 +408,15 @@ export function Sidebar() {
                 actionLabel="新建项目"
                 action={() => newProjectOpen.set(true)}
               />
-              <Each of={projects()} key={(project) => project.id}>
-                {(project) => (
+              <Each of={projectTree()} key={(node) => node.project.id}>
+                {(node) => (
                   <DataRow
-                    label={project().title}
-                    dotColor={project().hex_color}
-                    selected={view() === "project" && activeProjectId() === project().id}
-                    count={projectCount(project().id)}
-                    onPress={() => selectView("project", project().id)}
+                    label={node().project.title}
+                    dotColor={node().project.hex_color}
+                    selected={view() === "project" && activeProjectId() === node().project.id}
+                    count={projectCount(node().project.id)}
+                    indent={node().depth}
+                    onPress={() => selectView("project", node().project.id)}
                   />
                 )}
               </Each>
@@ -395,14 +436,88 @@ export function Sidebar() {
                   />
                 )}
               </Each>
+
+              <If when={savedFilters().length > 0}>
+                <SidebarSection title="筛选器" />
+                <Each of={savedFilters()} key={(filter) => filter.id}>
+                  {(filter) => (
+                    <DataRow
+                      label={filter().name}
+                      dotColor={token("primary")}
+                      selected={activeFilterId() === filter().id}
+                      onPress={() => {
+                        selectView("all");
+                        applySavedFilter(filter().id);
+                      }}
+                    />
+                  )}
+                </Each>
+              </If>
             </View>
           </ScrollArea>
         </If>
+        {/* 折叠轨（48px）：项目色点仍可达（900–1199 强制折叠档也不再丢失项目入口）。 */}
         <If when={collapsed()}>
-          <View class="flex-1" />
+          <ScrollArea class="flex-1 min-h-0" orientation="vertical">
+            <View class="flex-col items-center gap-[4px] pt-[6px] pb-[6px]">
+              <Each of={projectTree()} key={(node) => node.project.id}>
+                {(node) => (
+                  <View
+                    class={
+                      view() === "project" && activeProjectId() === node().project.id
+                        ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-accent"
+                        : "w-[32px] h-[32px] items-center justify-center rounded-full hover:bg-muted active:bg-accent"
+                    }
+                    role="button"
+                    accessibilityLabel={node().project.title}
+                    accessibilityState={{
+                      selected: view() === "project" && activeProjectId() === node().project.id,
+                    }}
+                    onPress={() => selectView("project", node().project.id)}
+                  >
+                    <View
+                      class="w-[10px] h-[10px] rounded-full"
+                      style={{ backgroundColor: node().project.hex_color }}
+                    />
+                  </View>
+                )}
+              </Each>
+              <If when={!railExpanded()}>
+                <Each of={labels()} key={(label) => label.id}>
+                  {(label) => (
+                    <View
+                      class={
+                        view() === "label" && activeLabelId() === label().id
+                          ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-accent"
+                          : "w-[32px] h-[32px] items-center justify-center rounded-full hover:bg-muted active:bg-accent"
+                      }
+                      role="button"
+                      accessibilityLabel={label().title}
+                      accessibilityState={{
+                        selected: view() === "label" && activeLabelId() === label().id,
+                      }}
+                      onPress={() => selectView("label", null, label().id)}
+                    >
+                      <View
+                        class="w-[8px] h-[8px] rounded-full"
+                        style={{ backgroundColor: label().hex_color }}
+                      />
+                    </View>
+                  )}
+                </Each>
+              </If>
+            </View>
+          </ScrollArea>
         </If>
 
         <View class="shrink-0 flex-col gap-[1px] pt-[6px] border-t border-border">
+          <NavRow
+            label="项目回顾"
+            icon="Review"
+            selected={view() === "review"}
+            collapsed={collapsed()}
+            onPress={() => selectView("review")}
+          />
           <NavRow
             label="统计"
             icon="DigitalStatistics"
@@ -534,7 +649,7 @@ export function ViewHeader() {
               <If when={railExpanded()}>
                 <DropdownMenuItem
                   checked={sidebarCollapsed()}
-                  onSelect={() => sidebarCollapsed.update((v) => !v)}
+                  onSelect={() => setSidebarCollapsed(!sidebarCollapsed())}
                 >
                   折叠侧栏
                 </DropdownMenuItem>
@@ -561,10 +676,13 @@ export function ViewHeader() {
               >
                 四象限
               </DropdownMenuItem>
-              {/* 窄窗（<840）侧栏隐藏：视图与项目/标签导航在此补位，宽窗不重复。 */}
-              <If when={!railVisible()}>
+              {/* 折叠轨 / 窄窗（<840）缺完整侧栏：视图与项目/标签导航在此补位，展开态不重复。 */}
+              <If when={!railExpanded() || sidebarCollapsed()}>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => selectView("week")}>最近 7 天</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => selectView("planned")}>计划内</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => selectView("undone")}>未完成</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => selectView("done")}>已完成</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => selectView("favorite")}>收藏</DropdownMenuItem>
                 <DropdownMenuSub
                   trigger={<DropdownMenuSubTrigger icon="Folder">项目</DropdownMenuSubTrigger>}
@@ -599,6 +717,21 @@ export function ViewHeader() {
               </If>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => planDayOpen.set(true)}>规划今天</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void rolloverOverdue()}>顺延逾期任务</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => triageOpen.set(true)}>分诊未分组</DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  weeklyReviewProjectId.set(null);
+                  weeklyReviewOpen.set(true);
+                }}
+              >
+                周回顾
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => reviewCenterOpen.set(true)}>项目回顾</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => globalSearchOpen.set(true)}>全局搜索（Ctrl+K）</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => commandPaletteOpen.set(true)}>命令面板（Ctrl+P）</DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => selectView("stats")}>统计</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => selectView("trash")}>回收站</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => selectView("settings")}>设置</DropdownMenuItem>
@@ -633,35 +766,54 @@ function EmptyState(props: { title: string; subtitle?: string }) {
   );
 }
 
-/** Argus 30 高单行任务：勾选 18、标题 13、元信息内联 11，选中 accent 软底无圆角。 */
+/** Argus 30 高单行任务：勾选 18、标题 15、元信息内联 12，选中 accent 软底；批量态左侧改选择框。 */
 function TaskRow(props: { task: Task }) {
   const overdue = () => isOverdue(props.task.due_date, todayZero());
   const project = () =>
     props.task.project_id == null
       ? "收件箱"
       : (projects().find((row) => row.id === props.task.project_id)?.title ?? "收件箱");
+  const selected = () => selectedIds().has(props.task.id);
   return (
     <View
       class={
         selectedTaskId() === props.task.id
           ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] active:bg-muted"
+          : selected()
+            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent"
+            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted"
       }
-      onPress={() => selectTask(props.task.id)}
+      onPress={() => {
+        if (batchMode()) toggleSelectTask(props.task.id);
+        else void selectTask(props.task.id);
+      }}
+      onContextMenu={(event) => {
+        taskContextMenu.set({
+          x: event.pagePosition.x,
+          y: event.pagePosition.y,
+          taskId: props.task.id,
+        });
+      }}
     >
-      <CheckboxHost task={props.task} />
+      <If when={batchMode()} else={<CheckboxHost task={props.task} />}>
+        <Checkbox
+          checked={selected()}
+          onChange={() => toggleSelectTask(props.task.id)}
+          accessibilityLabel={`选择 ${props.task.title}`}
+        />
+      </If>
       <View class="flex-1 min-w-0 flex-row items-center gap-[6px]">
         <Text
           class={
             props.task.done !== 0
-              ? "text-[15px] text-muted-foreground line-through"
-              : "text-[15px] text-foreground"
+              ? "shrink min-w-0 text-[15px] text-muted-foreground line-through line-clamp-1"
+              : "shrink min-w-0 text-[15px] text-foreground line-clamp-1"
           }
         >
           {props.task.title}
         </Text>
         <If when={props.task.my_day_date != null}>
-          <Text class="text-[12px] text-primary">我的一天</Text>
+          <Text class="text-[12px] text-primary shrink-0">我的一天</Text>
         </If>
         <If when={taskReminders(props.task.id).length > 0}>
           <Icon name="Schedule" size="xs" />
@@ -683,26 +835,30 @@ function TaskRow(props: { task: Task }) {
         </If>
         <TagChips taskId={props.task.id} />
       </View>
-      <Text class="w-[110px] shrink-0 text-[12px] text-muted-foreground">{project()}</Text>
-      <If when={props.task.due_date != null}>
-        <Text
-          class={
-            overdue()
-              ? "w-[92px] shrink-0 text-[12px] text-destructive"
-              : "w-[92px] shrink-0 text-[12px] text-muted-foreground"
-          }
-        >
-          {formatDue(props.task.due_date, todayZero())}
+      <If when={windowSize().width >= 1040}>
+        <Text class="w-[110px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
+          {project()}
         </Text>
-      </If>
-      <If when={props.task.due_date == null}>
-        <Text class="w-[92px] shrink-0 text-[12px] text-muted-foreground">—</Text>
+        <If when={props.task.due_date != null}>
+          <Text
+            class={
+              overdue()
+                ? "w-[92px] shrink-0 text-[12px] text-destructive"
+                : "w-[92px] shrink-0 text-[12px] text-muted-foreground"
+            }
+          >
+            {formatDue(props.task.due_date, todayZero())}
+          </Text>
+        </If>
+        <If when={props.task.due_date == null}>
+          <Text class="w-[92px] shrink-0 text-[12px] text-muted-foreground">—</Text>
+        </If>
       </If>
       <View class="w-[52px] shrink-0 flex-row items-center gap-[4px]">
         <If when={props.task.priority > 0}>
           <View
             class="w-[3px] h-[14px] rounded-full"
-            style={{ backgroundColor: PRIORITY_COLOR[props.task.priority] }}
+            style={{ backgroundColor: priorityColor(props.task.priority) }}
           />
         </If>
         <If when={props.task.is_favorite !== 0}>
@@ -725,7 +881,7 @@ function CheckboxHost(props: { task: Task }) {
 }
 
 function TagChips(props: { taskId: number }) {
-  const tags = labelsByTask()[props.taskId] ?? [];
+  const tags = (labelsByTask()[props.taskId] ?? []).slice(0, 2);
   return (
     <View class="flex-row items-center gap-[4px]">
       <Each of={tags} key={(label) => label.id}>
@@ -765,17 +921,86 @@ function TaskRowCell(props: { row: () => ListRow }) {
   return <TaskRow task={props.row().task!} />;
 }
 
-/** 任务列表：8 圆角卡 + 40 卡头 + 快速添加 + 34 列表头 + 虚拟化 30 行（List）。 */
+/** 任务列表：26 圆角卡 + 卡头 + 快速添加（NLP 解析）+ 34 表头 + 虚拟化 30 行（List）。 */
 export function TaskList() {
   const quickTitle = signal("");
   const taskCount = () => listRows().filter((row) => row.kind === "task").length;
+  const parsedQuick = () => {
+    const raw = quickTitle();
+    if (!raw.trim()) return null;
+    const parsed = parseQuickInput(raw, {
+      projects: projects().map((p) => ({ id: p.id, title: p.title })),
+      labels: labels().map((l) => ({ id: l.id, title: l.title })),
+      now: new Date(),
+    });
+    const hasHits =
+      parsed.dueDate != null ||
+      parsed.priority > 0 ||
+      parsed.projectId != null ||
+      parsed.labelIds.length > 0 ||
+      parsed.durationMinutes != null ||
+      parsed.repeat != null;
+    return hasHits ? parsed : null;
+  };
   return (
     <View class="flex-1 min-h-0 px-[16px] py-[12px] flex-col">
       <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
-        <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] border-b border-border">
+        <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[6px] px-[12px] border-b border-border">
           <Text class="flex-1 text-[17px] font-semibold text-foreground">{viewTitle()}</Text>
+          <DropdownMenu
+            trigger={
+              <Button size="xs" variant={sortKey() !== "manual" ? "primary" : "default"}>
+                排序
+              </Button>
+            }
+          >
+            <Each
+              of={[
+                { key: "manual", label: "手工顺序" },
+                { key: "due", label: "截止日期" },
+                { key: "priority", label: "优先级" },
+                { key: "title", label: "标题" },
+                { key: "created", label: "创建时间" },
+                { key: "done_at", label: "完成时间" },
+              ]}
+              key={(item) => item.key}
+            >
+              {(item) => (
+                <DropdownMenuItem
+                  checked={sortKey() === item().key}
+                  onSelect={() => sortKey.set(item().key as never)}
+                >
+                  {item().label}
+                </DropdownMenuItem>
+              )}
+            </Each>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              checked={sortDir() === "asc"}
+              onSelect={() => sortDir.set("asc")}
+            >
+              升序
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              checked={sortDir() === "desc"}
+              onSelect={() => sortDir.set("desc")}
+            >
+              降序
+            </DropdownMenuItem>
+          </DropdownMenu>
+          <Button
+            size="xs"
+            variant={batchMode() ? "primary" : "default"}
+            onPress={() => {
+              if (batchMode()) clearSelection();
+              else batchMode.set(true);
+            }}
+          >
+            批量
+          </Button>
           <Text class="text-[15px] text-muted-foreground">{taskCount()} 项</Text>
         </View>
+        <If when={view() !== "done"}>
         <View class="w-full shrink-0 px-[10px] py-[4px] border-b border-border">
           <TextField
             placeholder="添加任务，回车创建"
@@ -786,21 +1011,151 @@ export function TaskList() {
               const text = e.value.trim();
               if (!text) return;
               quickTitle.set("");
-              const current = view();
-              await createTask({
-                title: text,
-                project_id: current === "project" ? activeProjectId() : null,
-                due_date: current === "today" ? nextDue(0) : null,
-                my_day_date: current === "myday" ? todayZero() : null,
-              });
+              await createTaskFromQuickInput(text);
             }}
           />
+          <If when={parsedQuick() != null}>
+            <View class="flex-row items-center flex-wrap gap-[6px] mt-[6px] px-[4px]">
+              <If when={parsedQuick()?.dueDate != null}>
+                <Text class="text-[12px] text-primary">
+                  {formatDue(parsedQuick()!.dueDate!.getTime(), todayZero())}
+                  {parsedQuick()!.dueHasTime
+                    ? ` ${formatDueTime(parsedQuick()!.dueDate!.getTime())}`
+                    : ""}
+                </Text>
+              </If>
+              <If when={(parsedQuick()?.priority ?? 0) > 0}>
+                <Text class="text-[12px] text-destructive">
+                  优先级 {PRIORITY_LABEL[parsedQuick()!.priority]}
+                </Text>
+              </If>
+              <If when={parsedQuick()?.projectId != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  #{
+                    projects().find((p) => p.id === parsedQuick()!.projectId)?.title ?? "项目"
+                  }
+                </Text>
+              </If>
+              <If when={(parsedQuick()?.labelIds.length ?? 0) > 0}>
+                <Text class="text-[12px] text-muted-foreground">
+                  @{
+                    parsedQuick()!.labelIds
+                      .map((id) => labels().find((l) => l.id === id)?.title ?? "")
+                      .filter(Boolean)
+                      .join(" @")
+                  }
+                </Text>
+              </If>
+              <If when={parsedQuick()?.durationMinutes != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  时长 {parsedQuick()!.durationMinutes} 分钟
+                </Text>
+              </If>
+              <If when={parsedQuick()?.repeat != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  {parsedQuick()!.repeat!.mode === 1
+                    ? "每天"
+                    : parsedQuick()!.repeat!.mode === 2
+                      ? "每周"
+                      : "每月"}
+                </Text>
+              </If>
+            </View>
+          </If>
         </View>
+        </If>
+        <If when={batchMode()}>
+          <View class="min-h-[40px] w-full shrink-0 flex-row items-center flex-wrap gap-[6px] px-[12px] py-[4px] bg-accent border-b border-border">
+            <Text class="text-[13px] font-medium text-primary">
+              已选 {selectedIds().size} 项
+            </Text>
+            <Button
+              size="xs"
+              accessibilityLabel="批量完成"
+              disabled={selectedIds().size === 0}
+              onPress={() => void batchComplete(true)}
+            >
+              完成
+            </Button>
+            <Button
+              size="xs"
+              accessibilityLabel="批量取消完成"
+              disabled={selectedIds().size === 0}
+              onPress={() => void batchComplete(false)}
+            >
+              取消完成
+            </Button>
+            <DropdownMenu trigger={<Button size="xs" disabled={selectedIds().size === 0}>改期</Button>}>
+              <DropdownMenuItem
+                onSelect={() => void batchSetDue(new Date(todayZero()).setHours(18, 0, 0, 0))}
+              >
+                今天 18:00
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void batchSetDue(new Date(todayZero() + DAY).setHours(18, 0, 0, 0))}
+              >
+                明天 18:00
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void batchSetDue(new Date(todayZero() + 7 * DAY).setHours(18, 0, 0, 0))}
+              >
+                下周 18:00
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void batchSetDue(null)}>清除截止</DropdownMenuItem>
+            </DropdownMenu>
+            <DropdownMenu trigger={<Button size="xs" disabled={selectedIds().size === 0}>优先级</Button>}>
+              <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
+                {(level) => (
+                  <DropdownMenuItem onSelect={() => void batchSetPriority(level())}>
+                    {PRIORITY_LABEL[level()]}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <DropdownMenu trigger={<Button size="xs" disabled={selectedIds().size === 0}>移动</Button>}>
+              <DropdownMenuItem onSelect={() => void batchMoveToProject(null)}>收件箱</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <Each of={projectTree()} key={(node) => node.project.id}>
+                {(node) => (
+                  <DropdownMenuItem
+                    onSelect={() => void batchMoveToProject(node().project.id)}
+                  >
+                    {node().project.title}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <Button size="xs" disabled={selectedIds().size === 0} onPress={() => void batchSetFavorite(true)}>
+              收藏
+            </Button>
+            <Button size="xs" disabled={selectedIds().size === 0} onPress={() => void batchSetMyDay(true)}>
+              我的一天
+            </Button>
+            <View class="flex-1" />
+            <Button size="xs" accessibilityLabel="批量全选" onPress={selectAllVisible}>
+              全选
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive"
+              disabled={selectedIds().size === 0}
+              onPress={() => void batchDelete()}
+            >
+              删除
+            </Button>
+            <Button size="xs" accessibilityLabel="退出批量选择" onPress={clearSelection}>
+              完成选择
+            </Button>
+          </View>
+        </If>
         <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
           <View class="w-[18px] shrink-0" />
           <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
-          <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
-          <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
+          <If when={windowSize().width >= 1040}>
+            <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
+            <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
+          </If>
           <Text class="w-[52px] shrink-0 text-[12px] font-semibold text-muted-foreground">优先级</Text>
         </View>
         <If when={listRows().length === 0}>
@@ -896,3 +1251,90 @@ export function StatusBar() {
 }
 
 /** 轻提示宿主：删除撤销等动作走 action。 */
+
+function ContextRow(props: {
+  label: string;
+  icon?: string;
+  destructive?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <View
+      class="h-[32px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[10px] hover:bg-muted active:bg-accent"
+      role="button"
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+    >
+      <If when={props.icon != null}>
+        <Icon
+          name={props.icon!}
+          size="sm"
+          color={props.destructive ? token("destructive") : token("muted-foreground")}
+        />
+      </If>
+      <Text
+        class={
+          props.destructive
+            ? "flex-1 text-[13px] text-destructive"
+            : "flex-1 text-[13px] text-foreground"
+        }
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+/** 任务右键菜单：列表/表格/日历/看板共用的快捷动作浮层（点外关闭）。 */
+export function TaskContextMenuOverlay() {
+  const menu = taskContextMenu();
+  if (menu == null) return null;
+  const task = tasks().find((row) => row.id === menu.taskId);
+  if (!task) return null;
+  const close = () => taskContextMenu.set(null);
+  const run = (fn: () => void | Promise<void>) => {
+    close();
+    void fn();
+  };
+  const left = Math.max(8, Math.min(menu.x, windowSize().width - 236));
+  const top = Math.max(8, Math.min(menu.y, windowSize().height - 400));
+  return (
+    <View class="absolute inset-0" style={{ zIndex: 80 }}>
+      <View class="absolute inset-0" onPress={close} />
+      <View
+        class="absolute w-[228px] flex-col rounded-[18px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.18)]"
+        style={{ left, top }}
+      >
+        <ContextRow icon="Tasks" label="打开详情" onPress={() => run(() => selectTask(task.id))} />
+        <ContextRow
+          icon="Check"
+          label={task.done !== 0 ? "取消完成" : "标记完成"}
+          onPress={() => run(() => toggleTask(task))}
+        />
+        <ContextRow
+          icon="Star"
+          label={task.is_favorite !== 0 ? "取消收藏" : "收藏"}
+          onPress={() => run(() => toggleFavorite(task))}
+        />
+        <ContextRow
+          icon="HomeScreen"
+          label={task.my_day_date != null ? "移出我的一天" : "加入我的一天"}
+          onPress={() => run(() => setMyDay(task))}
+        />
+        <View class="my-[4px] h-[1px] w-full bg-border" />
+        <ContextRow icon="Schedule" label="今天 18:00" onPress={() => run(() => quickDue(task, 0))} />
+        <ContextRow icon="Date" label="明天 18:00" onPress={() => run(() => quickDue(task, 1))} />
+        <ContextRow icon="Calendar" label="下周 18:00" onPress={() => run(() => quickDue(task, 7))} />
+        <ContextRow icon="Close" label="清除截止" onPress={() => run(() => quickDue(task, null))} />
+        <View class="my-[4px] h-[1px] w-full bg-border" />
+        <ContextRow icon="Copy" label="复制任务" onPress={() => run(() => duplicateTask(task))} />
+        <ContextRow
+          icon="Delete"
+          label="删除任务"
+          destructive
+          onPress={() => run(() => deleteTask(task))}
+        />
+      </View>
+    </View>
+  );
+}

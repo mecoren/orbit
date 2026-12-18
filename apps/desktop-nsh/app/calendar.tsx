@@ -1,0 +1,930 @@
+// 日历视图：月 / 周 / 年 / 议程 / 时间轴 五档（对齐 Tauri calendar-view 语义，Apple 视觉语言）。
+import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import {
+  Button,
+  Icon,
+  ScrollArea,
+  TextField,
+} from "./kit";
+import {
+  cancelHolidayUpdate,
+  createTaskFromQuickInput,
+  holidayUpdating,
+  holidays,
+  loadHolidays,
+  newTaskOpen,
+  newTaskPresetDue,
+  projects,
+  selectTask,
+  todayZero,
+  updateHolidays,
+  visibleTasks,
+} from "./store";
+import type { HolidayInfo, Task } from "./types";
+import { DAY, formatDueTime, localDayZero, PRIORITY_LABEL } from "./format";
+import { daySubLabel, lunarYearLabel } from "./almanac";
+
+type CalendarSubMode = "month" | "week" | "year" | "agenda" | "timeline";
+type TimelineSpan = 1 | 3 | 7 | 14;
+
+const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+const WEEKDAY_FULL = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const HOUR_PX = 44;
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const SUB_MODES: { key: CalendarSubMode; label: string }[] = [
+  { key: "month", label: "月" },
+  { key: "week", label: "周" },
+  { key: "year", label: "年" },
+  { key: "agenda", label: "议程" },
+  { key: "timeline", label: "时间轴" },
+];
+const TIMELINE_SPANS: { value: TimelineSpan; label: string }[] = [
+  { value: 1, label: "日" },
+  { value: 3, label: "三日" },
+  { value: 7, label: "周" },
+  { value: 14, label: "两周" },
+];
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function ymd(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function at18(dayMs: number): number {
+  return new Date(dayMs).setHours(18, 0, 0, 0);
+}
+
+function startOfWeek(dayMs: number): number {
+  const d = new Date(dayMs);
+  const offset = (d.getDay() + 6) % 7;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime();
+}
+
+function hasTimePart(ms: number | null | undefined): boolean {
+  if (ms == null) return false;
+  const d = new Date(ms);
+  return d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0;
+}
+
+function taskBasisDate(task: Task, basis: "due" | "start"): number | null {
+  const raw = basis === "start" ? task.start_date : task.due_date;
+  return raw == null ? null : localDayZero(raw);
+}
+
+function monthCells(year: number, month: number): (Date | null)[] {
+  const first = new Date(year, month, 1);
+  const lead = (first.getDay() + 6) % 7;
+  const cells: (Date | null)[] = [];
+  for (let i = 0; i < lead; i += 1) cells.push(null);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push(new Date(year, month, day));
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  while (cells.length < 42) cells.push(null);
+  return cells;
+}
+
+function dateLabel(dayMs: number): string {
+  const d = new Date(dayMs);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAY_FULL[d.getDay()]}`;
+}
+
+interface TimeBlock {
+  task: Task;
+  startMs: number;
+  durationMin: number;
+  dayStartMs: number;
+}
+
+function timeBlockFor(task: Task): TimeBlock | null {
+  const durationMin =
+    task.duration_minutes != null && task.duration_minutes > 0 ? task.duration_minutes : 30;
+  let startMs: number | null = null;
+  if (hasTimePart(task.start_date)) startMs = task.start_date!;
+  else if (hasTimePart(task.due_date)) startMs = task.due_date! - durationMin * 60_000;
+  if (startMs == null) return null;
+  return {
+    task,
+    startMs,
+    durationMin,
+    dayStartMs: localDayZero(startMs),
+  };
+}
+
+function TaskChip(props: { task: Task; color: string; onPress: () => void }) {
+  return (
+    <View
+      class="h-[18px] w-full flex-row items-center gap-[4px] rounded-[6px] px-[4px] hover:bg-muted"
+      onPress={props.onPress}
+    >
+      <View
+        class="w-[5px] h-[5px] rounded-full shrink-0"
+        style={{ backgroundColor: props.color }}
+      />
+      <Text
+        class={
+          props.task.done !== 0
+            ? "flex-1 min-w-0 text-[12px] leading-[16px] text-muted-foreground line-through line-clamp-1"
+            : "flex-1 min-w-0 text-[12px] leading-[16px] text-foreground line-clamp-1"
+        }
+      >
+        {props.task.title}
+      </Text>
+    </View>
+  );
+}
+
+function DayCell(props: {
+  date: Date;
+  selected: boolean;
+  tasks: Task[];
+  holiday: HolidayInfo | null;
+  projectColor: (task: Task) => string;
+  onSelect: () => void;
+  onOpenTask: (task: Task) => void;
+  onCreate: () => void;
+}) {
+  const today = () => localDayZero(Date.now()) === localDayZero(props.date.getTime());
+  const sublabel = () => daySubLabel(props.date);
+  return (
+    <View
+      class={
+        props.selected
+          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60"
+          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50"
+      }
+      onPress={props.onSelect}
+      onContextMenu={() => {
+        props.onSelect();
+        props.onCreate();
+      }}
+    >
+      <View class="flex-row items-center gap-[4px]">
+        <View
+          class={
+            today()
+              ? "w-[22px] h-[22px] items-center justify-center rounded-full bg-primary"
+              : "w-[22px] h-[22px] items-center justify-center rounded-full"
+          }
+        >
+          <Text
+            class={
+              today()
+                ? "text-[12px] font-semibold text-primary-foreground"
+                : "text-[12px] font-medium text-foreground"
+            }
+          >
+            {props.date.getDate()}
+          </Text>
+        </View>
+        <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">
+          {props.holiday?.is_holiday ? props.holiday.name : sublabel()}
+        </Text>
+        <If when={props.holiday != null}>
+          <Text
+            class={
+              props.holiday!.is_holiday
+                ? "text-[12px] font-medium text-primary"
+                : "text-[12px] font-medium text-destructive"
+            }
+          >
+            {props.holiday!.is_holiday ? "休" : "班"}
+          </Text>
+        </If>
+      </View>
+      <View class="flex-1" />
+      <Each of={props.tasks.slice(0, 2)} key={(task) => task.id}>
+        {(task) => (
+          <TaskChip
+            task={task()}
+            color={props.projectColor(task())}
+            onPress={() => props.onOpenTask(task())}
+          />
+        )}
+      </Each>
+      <If when={props.tasks.length > 2}>
+        <Text class="text-[12px] text-muted-foreground">+{props.tasks.length - 2}</Text>
+      </If>
+    </View>
+  );
+}
+
+/** 日历五档整幅视图。 */
+export function CalendarView() {
+  const subMode = signal<CalendarSubMode>("month");
+  const selectedDay = signal(localDayZero(Date.now()));
+  const paneYear = signal(new Date().getFullYear());
+  const paneMonth = signal(new Date().getMonth());
+  const yearPaneYear = signal(new Date().getFullYear());
+  const basis = signal<"due" | "start">("due");
+  const timelineSpan = signal<TimelineSpan>(7);
+  const quickText = signal("");
+
+  effect(() => {
+    untracked(() => void loadHolidays());
+  });
+
+  const holidayMap = computed(() => {
+    const map = new Map<string, HolidayInfo>();
+    for (const row of holidays()) map.set(row.date, row);
+    return map;
+  });
+
+  const projectColor = (task: Task): string => {
+    if (task.project_id == null) return "#63636a";
+    return projects().find((p) => p.id === task.project_id)?.hex_color ?? "#63636a";
+  };
+
+  const dayTasksMap = computed(() => {
+    const map = new Map<number, Task[]>();
+    const mode = basis();
+    for (const task of visibleTasks()) {
+      const day = taskBasisDate(task, mode);
+      if (day == null) continue;
+      const bucket = map.get(day) ?? [];
+      bucket.push(task);
+      map.set(day, bucket);
+    }
+    for (const bucket of map.values()) {
+      bucket.sort((a, b) => {
+        const ad = a.due_date ?? a.start_date ?? Number.MAX_SAFE_INTEGER;
+        const bd = b.due_date ?? b.start_date ?? Number.MAX_SAFE_INTEGER;
+        if (ad !== bd) return ad - bd;
+        return b.priority - a.priority || a.position - b.position;
+      });
+    }
+    return map;
+  });
+
+  const tasksOnDay = (dayMs: number): Task[] => dayTasksMap().get(localDayZero(dayMs)) ?? [];
+
+  const monthTaskCount = computed(() => {
+    const prefix = `${paneYear()}-${pad2(paneMonth() + 1)}`;
+    let count = 0;
+    for (const task of visibleTasks()) {
+      const day = taskBasisDate(task, basis());
+      if (day == null) continue;
+      if (ymd(new Date(day)).startsWith(prefix)) count += 1;
+    }
+    return count;
+  });
+
+  const yearTasksByMonth = computed(() => {
+    const counts = new Map<string, number>();
+    const year = yearPaneYear();
+    const mode = basis();
+    for (const task of visibleTasks()) {
+      const day = taskBasisDate(task, mode);
+      if (day == null) continue;
+      const d = new Date(day);
+      if (d.getFullYear() !== year) continue;
+      const key = ymd(d);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  const shiftMonth = (delta: number) => {
+    const d = new Date(paneYear(), paneMonth() + delta, 1);
+    paneYear.set(d.getFullYear());
+    paneMonth.set(d.getMonth());
+  };
+  const shiftSelected = (deltaDays: number) => {
+    const next = selectedDay() + deltaDays * DAY;
+    selectedDay.set(next);
+    const d = new Date(next);
+    paneYear.set(d.getFullYear());
+    paneMonth.set(d.getMonth());
+  };
+  const goToday = () => {
+    const now = localDayZero(Date.now());
+    selectedDay.set(now);
+    const d = new Date(now);
+    paneYear.set(d.getFullYear());
+    paneMonth.set(d.getMonth());
+    yearPaneYear.set(d.getFullYear());
+  };
+  const selectDate = (date: Date) => {
+    const dayMs = localDayZero(date.getTime());
+    selectedDay.set(dayMs);
+    paneYear.set(date.getFullYear());
+    paneMonth.set(date.getMonth());
+  };
+
+  const todayCount = () => monthTaskCount();
+  const wide = () => windowSize().width >= 1100;
+
+  return (
+    <View class="flex-1 min-h-0 flex-col">
+      <View class="w-full shrink-0 flex-row items-center flex-wrap gap-[6px] px-[16px] py-[8px]">
+        <View class="flex-row items-center gap-[2px]">
+          <Each of={SUB_MODES} key={(item) => item.key}>
+            {(item) => (
+              <Button
+                size="sm"
+                accessibilityLabel={`日历-${item().label}`}
+                variant={subMode() === item().key ? "primary" : "default"}
+                selected={subMode() === item().key}
+                onPress={() => {
+                  if (item().key === "year") yearPaneYear.set(paneYear());
+                  subMode.set(item().key);
+                }}
+              >
+                {item().label}
+              </Button>
+            )}
+          </Each>
+        </View>
+        <View class="flex-1" />
+        <If when={subMode() !== "year"}>
+          <Button
+            size="sm"
+            onPress={() => {
+              if (subMode() === "week") shiftSelected(-7);
+              else if (subMode() === "timeline") shiftSelected(-timelineSpan());
+              else shiftMonth(-1);
+            }}
+            accessibilityLabel="上一页"
+          >
+            上一页
+          </Button>
+          <Button size="sm" onPress={goToday}>
+            今天
+          </Button>
+          <Button
+            size="sm"
+            onPress={() => {
+              if (subMode() === "week") shiftSelected(7);
+              else if (subMode() === "timeline") shiftSelected(timelineSpan());
+              else shiftMonth(1);
+            }}
+            accessibilityLabel="下一页"
+          >
+            下一页
+          </Button>
+        </If>
+        <If when={subMode() === "month" || subMode() === "week" || subMode() === "agenda"}>
+          <Button
+            size="sm"
+            variant={basis() === "due" ? "primary" : "default"}
+            onPress={() => basis.set("due")}
+          >
+            截止日期
+          </Button>
+          <Button
+            size="sm"
+            variant={basis() === "start" ? "primary" : "default"}
+            onPress={() => basis.set("start")}
+          >
+            开始日期
+          </Button>
+        </If>
+        <Button
+          size="sm"
+          disabled={holidayUpdating()}
+          busy={holidayUpdating()}
+          onPress={() => void updateHolidays()}
+        >
+          {holidayUpdating() ? "更新节假日…" : "更新节假日"}
+        </Button>
+        <If when={holidayUpdating()}>
+          <Button size="sm" variant="destructive" onPress={() => void cancelHolidayUpdate()}>
+            取消
+          </Button>
+        </If>
+      </View>
+
+      <If when={subMode() === "month"}>
+        <View class="flex-1 min-h-0 flex-row gap-[12px] px-[16px] pb-[12px]">
+          <View class="flex-1 min-w-0 flex-col gap-[6px]">
+            <View class="flex-row items-center gap-[8px]">
+              <Text class="text-[22px] font-semibold text-foreground">
+                {paneYear()}年{paneMonth() + 1}月
+              </Text>
+              <Text class="text-[13px] text-muted-foreground">{todayCount()} 项</Text>
+            </View>
+            <View class="flex-row gap-[4px] px-[2px]">
+              <Each of={WEEKDAYS} key={(label) => label}>
+                {(label) => (
+                  <Text class="flex-1 text-center text-[12px] font-medium text-muted-foreground">
+                    {label()}
+                  </Text>
+                )}
+              </Each>
+            </View>
+            <ScrollArea class="flex-1 min-h-0" testID="calendar-month-scroll">
+              <View class="flex-col gap-[4px]">
+                <Each
+                  of={Array.from({ length: monthCells(paneYear(), paneMonth()).length / 7 }, (_, row) => row)}
+                  key={(row) => row}
+                >
+                  {(row) => (
+                    <View class="flex-row gap-[4px]">
+                      <Each
+                        of={monthCells(paneYear(), paneMonth()).slice(row() * 7, row() * 7 + 7)}
+                        key={(date, index) => (date ? ymd(date) : `pad-${row()}-${index}`)}
+                      >
+                        {(date) => {
+                          if (date() == null) return <View class="flex-1 min-w-0 min-h-[86px]" />;
+                          const dayMs = localDayZero(date()!.getTime());
+                          return (
+                            <DayCell
+                              date={date()!}
+                              selected={selectedDay() === dayMs}
+                              tasks={tasksOnDay(dayMs)}
+                              holiday={holidayMap().get(ymd(date()!)) ?? null}
+                              projectColor={projectColor}
+                              onSelect={() => selectDate(date()!)}
+                              onOpenTask={(task) => void selectTask(task.id)}
+                              onCreate={() => {
+                                selectedDay.set(dayMs);
+                                newTaskPresetDue.set(at18(dayMs));
+                                newTaskOpen.set(true);
+                              }}
+                            />
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </ScrollArea>
+          </View>
+          <If when={wide()}>
+            <DayAgendaPanel
+              dayMs={selectedDay()}
+              tasks={tasksOnDay(selectedDay())}
+              quickText={quickText}
+              projectColor={projectColor}
+            />
+          </If>
+        </View>
+      </If>
+
+      <If when={subMode() === "week"}>
+        <View class="flex-1 min-h-0 flex-row gap-[12px] px-[16px] pb-[12px]">
+          <ScrollArea class="flex-1 min-h-0">
+            <View class="flex-col gap-[8px]">
+              <View class="flex-row gap-[4px]">
+                <Each
+                  of={Array.from({ length: 7 }, (_, i) => startOfWeek(selectedDay()) + i * DAY)}
+                  key={(day) => day}
+                >
+                  {(day) => (
+                    <DayCell
+                      date={new Date(day())}
+                      selected={selectedDay() === day()}
+                      tasks={tasksOnDay(day())}
+                      holiday={holidayMap().get(ymd(new Date(day()))) ?? null}
+                      projectColor={projectColor}
+                      onSelect={() => selectedDay.set(day())}
+                      onOpenTask={(task) => void selectTask(task.id)}
+                      onCreate={() => {
+                        selectedDay.set(day());
+                        newTaskPresetDue.set(at18(day()));
+                        newTaskOpen.set(true);
+                      }}
+                    />
+                  )}
+                </Each>
+              </View>
+              <Text class="text-[13px] font-medium text-muted-foreground">
+                {dateLabel(startOfWeek(selectedDay()))} – {dateLabel(startOfWeek(selectedDay()) + 6 * DAY)}
+              </Text>
+              <Each of={Array.from({ length: 7 }, (_, i) => startOfWeek(selectedDay()) + i * DAY)} key={(day) => `list-${day}`}>
+                {(day) => (
+                  <If when={tasksOnDay(day()).length > 0}>
+                    <View class="flex-col gap-[2px] rounded-[16px] border border-border bg-card p-[8px]">
+                      <Text class="text-[13px] font-semibold text-foreground">
+                        {dateLabel(day())} · {tasksOnDay(day()).length} 项
+                      </Text>
+                      <Each of={tasksOnDay(day())} key={(task) => task.id}>
+                        {(task) => (
+                          <View
+                            class="h-[28px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] hover:bg-muted"
+                            onPress={() => void selectTask(task().id)}
+                          >
+                            <View
+                              class="w-[6px] h-[6px] rounded-full"
+                              style={{ backgroundColor: projectColor(task()) }}
+                            />
+                            <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
+                              {task().title}
+                            </Text>
+                            <Text class="text-[12px] text-muted-foreground">
+                              {task().due_date != null ? formatDueTime(task().due_date) : ""}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                )}
+              </Each>
+            </View>
+          </ScrollArea>
+          <If when={wide()}>
+            <DayAgendaPanel
+              dayMs={selectedDay()}
+              tasks={tasksOnDay(selectedDay())}
+              quickText={quickText}
+              projectColor={projectColor}
+            />
+          </If>
+        </View>
+      </If>
+
+      <If when={subMode() === "year"}>
+        <View class="flex-1 min-h-0 flex-col px-[16px] pb-[12px] gap-[8px]">
+          <View class="flex-row items-center gap-[8px]">
+            <Text
+              class="text-[32px] font-bold text-foreground"
+              role="button"
+              accessibilityLabel="返回月视图"
+              onPress={() => {
+                paneYear.set(yearPaneYear());
+                subMode.set("month");
+              }}
+            >
+              {yearPaneYear()}
+            </Text>
+            <Text class="text-[13px] text-muted-foreground">{lunarYearLabel(yearPaneYear())}</Text>
+            <View class="flex-1" />
+            <Button size="sm" onPress={() => yearPaneYear.update((y) => y - 1)}>
+              上一年
+            </Button>
+            <Button size="sm" onPress={() => yearPaneYear.set(new Date().getFullYear())}>
+              今年
+            </Button>
+            <Button size="sm" onPress={() => yearPaneYear.update((y) => y + 1)}>
+              下一年
+            </Button>
+          </View>
+          <ScrollArea class="flex-1 min-h-0" testID="calendar-year-scroll">
+            <View class="flex-row flex-wrap gap-[10px] pb-[12px]">
+              <Each of={Array.from({ length: 12 }, (_, m) => m)} key={(month) => month}>
+                {(month) => (
+                  <MiniMonth
+                    year={yearPaneYear()}
+                    month={month()}
+                    marked={yearTasksByMonth()}
+                    onPickMonth={() => {
+                      paneYear.set(yearPaneYear());
+                      paneMonth.set(month());
+                      subMode.set("month");
+                    }}
+                    onPickDay={(date) => {
+                      selectDate(date);
+                      subMode.set("month");
+                    }}
+                  />
+                )}
+              </Each>
+            </View>
+          </ScrollArea>
+        </View>
+      </If>
+
+      <If when={subMode() === "agenda"}>
+        <ScrollArea class="flex-1 min-h-0" testID="calendar-agenda-scroll">
+          <View class="flex-col gap-[8px] px-[16px] pb-[16px] max-w-[860px]">
+            <Text class="text-[22px] font-semibold text-foreground">
+              {paneYear()}年{paneMonth() + 1}月 · 议程
+            </Text>
+            <AgendaDays
+              year={paneYear()}
+              month={paneMonth()}
+              tasksByDay={dayTasksMap()}
+              projectColor={projectColor}
+            />
+          </View>
+        </ScrollArea>
+      </If>
+
+      <If when={subMode() === "timeline"}>
+        <View class="flex-1 min-h-0 flex-col px-[16px] pb-[12px] gap-[6px]">
+          <View class="flex-row items-center gap-[6px]">
+            <Each of={TIMELINE_SPANS} key={(item) => item.value}>
+              {(item) => (
+                <Button
+                  size="sm"
+                  accessibilityLabel={`跨度-${item().label}`}
+                  variant={timelineSpan() === item().value ? "primary" : "default"}
+                  selected={timelineSpan() === item().value}
+                  onPress={() => timelineSpan.set(item().value)}
+                >
+                  {item().label}
+                </Button>
+              )}
+            </Each>
+            <View class="flex-1" />
+            <Text class="text-[12px] text-muted-foreground">
+              {dateLabel(timelineSpan() === 7 ? startOfWeek(selectedDay()) : selectedDay())}
+              {timelineSpan() > 1
+                ? ` – ${dateLabel(
+                    (timelineSpan() === 7 ? startOfWeek(selectedDay()) : selectedDay()) +
+                      (timelineSpan() - 1) * DAY,
+                  )}`
+                : ""}
+            </Text>
+          </View>
+          <TimelineGrid
+            anchor={timelineSpan() === 7 ? startOfWeek(selectedDay()) : selectedDay()}
+            span={timelineSpan()}
+            projectColor={projectColor}
+          />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** 选中日任务面板：列表 + 当日快速添加。 */
+function DayAgendaPanel(props: {
+  dayMs: number;
+  tasks: Task[];
+  quickText: ReturnType<typeof signal<string>>;
+  projectColor: (task: Task) => string;
+}) {
+  return (
+    <View class="w-[300px] shrink-0 flex-col gap-[8px] rounded-[22px] border border-border bg-card p-[12px]">
+      <View class="flex-row items-center gap-[6px]">
+        <Text class="flex-1 text-[15px] font-semibold text-foreground">
+          {dateLabel(props.dayMs)}
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">{props.tasks.length} 项</Text>
+      </View>
+      <TextField
+        size="sm"
+        placeholder="添加到这一天…（支持 NLP）"
+        accessibilityLabel="日历快速添加"
+        value={props.quickText()}
+        onChange={(e) => props.quickText.set(e.value)}
+        onSubmit={async (e) => {
+          const text = e.value.trim();
+          if (!text) return;
+          props.quickText.set("");
+          await createTaskFromQuickInput(text, { defaultDue: at18(props.dayMs) });
+        }}
+      />
+      <ScrollArea class="flex-1 min-h-0">
+        <View class="flex-col gap-[2px]">
+          <If when={props.tasks.length === 0}>
+            <View class="py-[24px] items-center gap-[6px]">
+              <Icon name="Calendar" size="lg" />
+              <Text class="text-[13px] text-muted-foreground">这一天还没有任务</Text>
+            </View>
+          </If>
+          <Each of={props.tasks} key={(task) => task.id}>
+            {(task) => (
+              <View
+                class="min-h-[30px] flex-row items-center gap-[6px] px-[4px] rounded-[10px] hover:bg-muted active:bg-accent"
+                onPress={() => void selectTask(task().id)}
+              >
+                <View
+                  class="w-[6px] h-[6px] rounded-full"
+                  style={{ backgroundColor: props.projectColor(task()) }}
+                />
+                <Text
+                  class={
+                    task().done !== 0
+                      ? "flex-1 text-[13px] text-muted-foreground line-through line-clamp-1"
+                      : "flex-1 text-[13px] text-foreground line-clamp-1"
+                  }
+                >
+                  {task().title}
+                </Text>
+                <If when={task().priority > 0}>
+                  <Text class="text-[12px] text-muted-foreground">
+                    {PRIORITY_LABEL[task().priority]}
+                  </Text>
+                </If>
+              </View>
+            )}
+          </Each>
+        </View>
+      </ScrollArea>
+    </View>
+  );
+}
+
+function MiniMonth(props: {
+  year: number;
+  month: number;
+  marked: Map<string, number>;
+  onPickMonth: () => void;
+  onPickDay: (date: Date) => void;
+}) {
+  const today = () => {
+    const now = new Date();
+    return now.getFullYear() === props.year && now.getMonth() === props.month
+      ? now.getDate()
+      : -1;
+  };
+  const cells = () => monthCells(props.year, props.month);
+  return (
+    <View class="w-[31%] min-w-[180px] flex-col gap-[4px] rounded-[18px] border border-border bg-card p-[8px]">
+      <View class="flex-row items-center gap-[8px]">
+        <View
+          role="button"
+          accessibilityLabel="月份标题"
+          onPress={props.onPickMonth}
+        >
+          <Text class="text-[13px] font-semibold text-foreground">{props.month + 1} 月</Text>
+        </View>
+      </View>
+      <View class="flex-row">
+        <Each of={WEEKDAYS} key={(label) => label}>
+          {(label) => (
+            <Text class="flex-1 text-center text-[12px] text-muted-foreground">{label()}</Text>
+          )}
+        </Each>
+      </View>
+      <Each
+        of={Array.from({ length: cells().length / 7 }, (_, row) => row)}
+        key={(row) => row}
+      >
+        {(row) => (
+          <View class="flex-row">
+            <Each of={cells().slice(row() * 7, row() * 7 + 7)} key={(date, index) => (date ? ymd(date) : `mp-${row()}-${index}`)}>
+              {(date) => (
+                <View class="flex-1 h-[20px] items-center justify-center">
+                  <If when={date() != null}>
+                    <View
+                      role="button"
+                      accessibilityLabel={`${props.year}-${pad2(props.month + 1)}-${pad2(date()?.getDate() ?? 0)}`}
+                      onPress={() => {
+                        if (date() != null) props.onPickDay(date()!);
+                      }}
+                    >
+                      <Text
+                        class={
+                          date()!.getDate() === today()
+                            ? "text-[12px] font-semibold text-primary"
+                            : props.marked.has(ymd(date()!))
+                              ? "text-[12px] font-medium text-foreground"
+                              : "text-[12px] text-muted-foreground"
+                        }
+                      >
+                        {date()!.getDate()}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              )}
+            </Each>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function AgendaDays(props: {
+  year: number;
+  month: number;
+  tasksByDay: Map<number, Task[]>;
+  projectColor: (task: Task) => string;
+}) {
+  const days = () => {
+    const daysInMonth = new Date(props.year, props.month + 1, 0).getDate();
+    const rows: { dayMs: number; tasks: Task[] }[] = [];
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dayMs = localDayZero(new Date(props.year, props.month, day).getTime());
+      const tasks = props.tasksByDay.get(dayMs) ?? [];
+      if (tasks.length > 0) rows.push({ dayMs, tasks });
+    }
+    return rows;
+  };
+  return (
+    <View class="flex-col gap-[8px]">
+      <If when={days().length === 0}>
+        <View class="py-[48px] items-center gap-[6px]">
+          <Icon name="Calendar" size="lg" />
+          <Text class="text-[15px] font-semibold text-foreground">本月没有安排任务</Text>
+          <Text class="text-[13px] text-muted-foreground">切换月份，或回到月视图添加</Text>
+        </View>
+      </If>
+      <Each of={days()} key={(row) => row.dayMs}>
+        {(row) => (
+          <View class="flex-col gap-[2px] rounded-[18px] border border-border bg-card p-[8px]">
+            <Text class="text-[13px] font-semibold text-foreground">
+              {dateLabel(row().dayMs)} · {row().tasks.length} 项
+            </Text>
+            <Each of={row().tasks} key={(task) => task.id}>
+              {(task) => (
+                <View
+                  class="h-[28px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] hover:bg-muted"
+                  onPress={() => void selectTask(task().id)}
+                >
+                  <View
+                    class="w-[6px] h-[6px] rounded-full"
+                    style={{ backgroundColor: props.projectColor(task()) }}
+                  />
+                  <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
+                    {task().title}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    {task().due_date != null ? formatDueTime(task().due_date) : ""}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function TimelineGrid(props: {
+  anchor: number;
+  span: number;
+  projectColor: (task: Task) => string;
+}) {
+  const cols = () => Array.from({ length: props.span }, (_, i) => props.anchor + i * DAY);
+  const blocksFor = (dayMs: number) => {
+    const out: { block: TimeBlock; top: number; height: number }[] = [];
+    for (const task of visibleTasks()) {
+      const block = timeBlockFor(task);
+      if (block == null || block.dayStartMs !== localDayZero(dayMs)) continue;
+      const relStart = Math.max(0, block.startMs - dayMs);
+      const relEnd = Math.min(DAY, block.startMs - dayMs + block.durationMin * 60_000);
+      const top = (relStart / DAY) * HOURS.length * HOUR_PX;
+      const height = Math.max(24, ((relEnd - relStart) / DAY) * HOURS.length * HOUR_PX);
+      out.push({ block, top, height });
+    }
+    return out;
+  };
+  const gridHeight = HOURS.length * HOUR_PX;
+  const colWidth = () => Math.max(96, Math.floor((windowSize().width - 460) / Math.max(1, props.span)));
+  return (
+    <ScrollArea class="flex-1 min-h-0" testID="calendar-timeline-scroll">
+      <View class="flex-row" style={{ height: gridHeight + 32 }}>
+        <View class="w-[40px] shrink-0 flex-col">
+          <View class="h-[32px]" />
+          <Each of={HOURS} key={(hour) => hour}>
+            {(hour) => (
+              <View class="h-[44px] pr-[4px] items-start justify-start">
+                <Text class="text-[12px] text-muted-foreground">{pad2(hour())}:00</Text>
+              </View>
+            )}
+          </Each>
+        </View>
+        <Each of={cols()} key={(day) => day}>
+          {(day) => (
+            <View
+              class="shrink-0 flex-col border-l border-border"
+              style={{ width: colWidth() }}
+            >
+              <View class="h-[32px] items-center justify-center border-b border-border">
+                <Text class="text-[12px] font-medium text-foreground">
+                  {dateLabel(day())}
+                </Text>
+              </View>
+              <View style={{ height: gridHeight }}>
+                <Each of={HOURS} key={(hour) => hour}>
+                  {(hour) => (
+                    <View class="h-[44px] border-b border-border/60" />
+                  )}
+                </Each>
+                <Each of={blocksFor(day())} key={(item) => item.block.task.id}>
+                  {(item) => (
+                    <View
+                      class="absolute left-[3px] right-[3px] rounded-[8px] border px-[4px] py-[2px]"
+                      style={{
+                        top: item().top,
+                        height: item().height,
+                        backgroundColor: `${props.projectColor(item().block.task)}22`,
+                        borderColor: props.projectColor(item().block.task),
+                      }}
+                      onPress={() => void selectTask(item().block.task.id)}
+                    >
+                      <Text
+                        class={
+                          item().block.task.done !== 0
+                            ? "text-[12px] text-muted-foreground line-through line-clamp-1"
+                            : "text-[12px] font-medium text-foreground line-clamp-1"
+                        }
+                      >
+                        {item().block.task.title}
+                      </Text>
+                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                        {formatDueTime(item().block.startMs)} · {item().block.durationMin}m
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+          )}
+        </Each>
+      </View>
+    </ScrollArea>
+  );
+}

@@ -14,8 +14,9 @@ use chrono::{Local, TimeZone};
 use orbit_core::api::{
     activity_log_api, asset_api, business_api, changelog_api, cloud_sync_api, csv_import_api,
     day_planner_api, db_maintenance_api, diagnostics_api, digest_api, full_sync_backup_api,
-    holiday_api, ics_export_api, notification_log_api, plaintext_export_api, project_review_api,
-    saved_filter_api, stats_api, sync_conflict_api, template_api, todo_api, trash_api,
+    holiday_api, ics_export_api, notification_log_api, oss_components_api, plaintext_export_api,
+    project_review_api, saved_filter_api, stats_api, sync_conflict_api, template_api, todo_api,
+    trash_api,
 };
 use orbit_core::crypto::master_auth::{
     change_master_auth_password, db_key_to_hex, init_master_auth, unlock_master_auth,
@@ -657,7 +658,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
         "reminder.poll" => {
             let pool = take_pool()?;
             let now = Local::now().timestamp_millis();
-            let reminders = todo_api::list_due_reminders(&pool, now, 86_400_000, 8)
+            let reminders = todo_api::list_due_reminders(&pool, now, 86_400_000, 100)
                 .await
                 .map_err(|e| e.to_string())?;
             // 先记账、再按 core 规则续排（持续提醒原地顺延 / 重复任务续排）。
@@ -780,6 +781,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             sync_crypto(&dir)
                 .init(&password)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
+            attach_engine_password(&password);
             Ok(json!({"ok": true}))
         }
         "sync.crypto.unlock" => {
@@ -788,11 +790,15 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             sync_crypto(&dir)
                 .unlock(&password)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
+            attach_engine_password(&password);
             Ok(json!({"ok": true}))
         }
         "sync.crypto.lock" => {
             let dir = service().data_dir.clone();
             sync_crypto(&dir).lock();
+            if let Some(engine) = SYNC_ENGINE.get() {
+                engine.clear_sync_password();
+            }
             Ok(json!({"ok": true}))
         }
         "sync.crypto.change" => {
@@ -802,9 +808,101 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 return Err("新同步密码不能为空".to_string());
             }
             let dir = service().data_dir.clone();
-            sync_crypto(&dir)
-                .change_sync_password(&old_password, &new_password)
+            let svc = sync_crypto(&dir);
+            let is_v2 = svc
+                .meta_version()
+                .map(|v| v.as_deref() == Some(orbit_core::sync_crypto::KEY_DERIVATION_V2))
+                .unwrap_or(false);
+            if !is_v2 {
+                // v1：只换包装不换 Data Key（云端数据不受影响，无需重传）
+                svc.change_sync_password(&old_password, &new_password)
+                    .map_err(|e| format!("[sync_crypto] {e}"))?;
+                attach_engine_password(&new_password);
+                return Ok(json!({"ok": true}));
+            }
+            // v2：改密即换 Key —— 内部编排 rekey 全量重传，失败回滚本机 meta
+            let pool = take_pool()?;
+            let record = sync_config_record(&pool)
+                .await?
+                .ok_or_else(|| {
+                    "[config] v2 改密需要重传云端数据：尚未配置云同步，请先配置连接信息".to_string()
+                })?;
+            let config = full_sync_backup_api::engine_config_from_record(&record)
+                .ok_or_else(|| "[config] v2 改密需要重传云端数据：当前为本地同步配置".to_string())?;
+            let engine = sync_engine(&pool, &dir)?;
+            svc.change_sync_password(&old_password, &new_password)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
+            attach_engine_password(&new_password);
+            let device_id = orbit_core::context::require_device_id()?;
+            let attachments = dir.join("attachments").to_string_lossy().into_owned();
+            if let Err(e) = cloud_sync_api::rekey_cloud(
+                &engine,
+                &config,
+                orbit_core::cloud_sync::progress::SyncOrigin::Manual,
+                &device_id,
+                &attachments,
+            )
+            .await
+            {
+                let rollback = svc.change_sync_password(&new_password, &old_password);
+                match rollback {
+                    Ok(_) => attach_engine_password(&old_password),
+                    Err(rb) => {
+                        log::error!(
+                            "[sync-crypto] v2 改密回滚失败（本机与云端 Key 可能不一致，\
+                             建议在恢复页「以本机为准」重置云端）: {rb}"
+                        );
+                    }
+                }
+                return Err(format!(
+                    "[{}] v2 改密后全量重传失败，已回滚本机密码：{}",
+                    e.category_tag(),
+                    e
+                ));
+            }
+            Ok(json!({"ok": true}))
+        }
+        "sync.crypto.upgrade_v2" => {
+            let password = str_field(&body, "sync_password");
+            let dir = service().data_dir.clone();
+            let svc = sync_crypto(&dir);
+            if svc
+                .meta_version()
+                .map(|v| v.as_deref() == Some(orbit_core::sync_crypto::KEY_DERIVATION_V2))
+                .unwrap_or(false)
+            {
+                return Err("[sync_crypto] 当前已是 v2 密钥方案，无需迁移".to_string());
+            }
+            if !svc.has_sync_password() {
+                return Err("[not_initialized] 尚未设置同步密码".to_string());
+            }
+            let pool = take_pool()?;
+            let record = sync_config_record(&pool)
+                .await?
+                .ok_or_else(|| "[config] 迁移需要重传云端数据：尚未配置云同步".to_string())?;
+            let config = full_sync_backup_api::engine_config_from_record(&record)
+                .ok_or_else(|| "[config] 迁移需要重传云端数据：当前为本地同步配置".to_string())?;
+            svc.upgrade_to_v2(&password)
+                .map_err(|e| format!("[sync_crypto] {e}"))?;
+            attach_engine_password(&password);
+            let engine = sync_engine(&pool, &dir)?;
+            let device_id = orbit_core::context::require_device_id()?;
+            let attachments = dir.join("attachments").to_string_lossy().into_owned();
+            if let Err(e) = cloud_sync_api::rekey_cloud(
+                &engine,
+                &config,
+                orbit_core::cloud_sync::progress::SyncOrigin::Manual,
+                &device_id,
+                &attachments,
+            )
+            .await
+            {
+                return Err(format!(
+                    "[{}] 本机已升级 v2，但云端全量重传失败：下次「立即同步」将自动重试重传；\
+                     其他设备在此期间请勿同步",
+                    e.category_tag(),
+                ));
+            }
             Ok(json!({"ok": true}))
         }
         "sync.crypto.bundle.export" => {
@@ -822,6 +920,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             sync_crypto(&dir)
                 .import_crypto_bundle(&bundle, &password, force)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
+            attach_engine_password(&password);
             Ok(json!({"ok": true}))
         }
         "sync.config.get" => {
@@ -840,26 +939,50 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             Ok(json!({"files": count}))
         }
         "sync.now" => {
+            let mode = str_field(&body, "mode");
+            let mode = if mode.is_empty() { "now".to_string() } else { mode };
+            let origin = parse_sync_origin(&str_field(&body, "origin"));
+            let wait = body
+                .get("wait_for_idle_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(3000);
+            run_sync_action(&mode, origin, wait).await
+        }
+        "sync.push_only" => {
+            let origin = parse_sync_origin(&str_field(&body, "origin"));
+            run_sync_action("push_only", origin, 0).await
+        }
+        "sync.pull_then_push" => {
+            let origin = parse_sync_origin(&str_field(&body, "origin"));
+            run_sync_action("pull_then_push", origin, 0).await
+        }
+        "sync.force" => {
+            let origin = parse_sync_origin(&str_field(&body, "origin"));
+            let wait = body
+                .get("wait_for_idle_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(3000);
+            run_sync_action("force", origin, wait).await
+        }
+        "sync.cancel" => {
+            let cancelled = match SYNC_ENGINE.get() {
+                Some(engine) => engine.request_cancel(),
+                None => false,
+            };
+            Ok(json!({"cancelled": cancelled}))
+        }
+        "sync.status" => {
             let pool = take_pool()?;
             let dir = service().data_dir.clone();
-            let record = sync_config_record(&pool)
-                .await?
-                .ok_or_else(|| "[config] 尚未配置云同步".to_string())?;
-            let config = full_sync_backup_api::engine_config_from_record(&record)
-                .ok_or_else(|| "[config] 当前配置不支持云同步".to_string())?;
             let engine = sync_engine(&pool, &dir)?;
-            let device_id = orbit_core::context::require_device_id()?;
-            let attachments = dir.join("attachments").to_string_lossy().into_owned();
-            let result = cloud_sync_api::sync_now(
-                &engine,
-                &config,
-                orbit_core::cloud_sync::progress::SyncOrigin::Manual,
-                &device_id,
-                &attachments,
-            )
-            .await
-            .map_err(|e| format!("[{}] {e}", e.category_tag()))?;
-            Ok(json!(result))
+            let running = cloud_sync_api::is_running(&engine);
+            let state = match cloud_sync_api::get_state(&engine) {
+                Ok(s) => cloud_sync_api::state_to_json(&s)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
+                Err(_) => None,
+            };
+            Ok(json!({"running": running, "state": state}))
         }
         "sync.rekey" => {
             let pool = take_pool()?;
@@ -922,11 +1045,103 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             Ok(json!(prefs))
         }
         "backup.prefs.save" => {
-            let prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs = from_body(body)?;
+            let mut prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs =
+                from_body(body)?;
+            prefs.next_backup_at =
+                if prefs.schedule_type == orbit_core::full_sync_backup::backup_prefs::ScheduleType::Off
+                {
+                    0
+                } else {
+                    full_sync_backup_api::calculate_next_backup(
+                        chrono::Utc::now().timestamp(),
+                        &prefs,
+                    )
+                };
             full_sync_backup_api::save_backup_prefs(&service().data_dir, &prefs)
                 .await
                 .map_err(|e| format!("[backup] 保存备份偏好失败：{e}"))?;
-            Ok(json!({"ok": true}))
+            Ok(json!(prefs))
+        }
+        "backup.tick" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let mut prefs = full_sync_backup_api::get_backup_prefs(&dir)
+                .await
+                .map_err(|e| format!("[backup] 读取备份偏好失败：{e}"))?;
+            if prefs.schedule_type
+                == orbit_core::full_sync_backup::backup_prefs::ScheduleType::Off
+            {
+                return Ok(json!({"ran": false, "reason": "off"}));
+            }
+            let now_ts = chrono::Utc::now().timestamp();
+            if prefs.next_backup_at == 0 {
+                prefs.next_backup_at =
+                    full_sync_backup_api::calculate_next_backup(now_ts, &prefs);
+                let _ = full_sync_backup_api::save_backup_prefs(&dir, &prefs).await;
+                return Ok(json!({"ran": false, "reason": "initialized"}));
+            }
+            if now_ts < prefs.next_backup_at || prefs.validate_schedule().is_err() {
+                return Ok(json!({"ran": false, "reason": "not_due"}));
+            }
+            let svc = sync_crypto(&dir);
+            if !svc.is_unlocked() {
+                // 未解锁不是故障：不推进 next，解锁后下一个 tick 立即补跑
+                return Ok(json!({"ran": false, "reason": "locked"}));
+            }
+            let cloud_config = if prefs.cloud_backup_enabled {
+                full_sync_backup_api::get_active_cloud_config_from_db(&pool)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let result = full_sync_backup_api::export_full_sync_backup(
+                &pool,
+                &dir,
+                &svc,
+                full_sync_backup_api::BackupOrigin::Auto,
+                cloud_config,
+                true,
+            )
+            .await;
+            match result {
+                Ok(r) => {
+                    let local_failed =
+                        prefs.local_backup_enabled && r.local_error.is_some();
+                    if local_failed {
+                        if let Ok(mut p) =
+                            full_sync_backup_api::get_backup_prefs(&dir).await
+                        {
+                            p.next_backup_at =
+                                full_sync_backup_api::calculate_next_backup(now_ts, &p);
+                            let _ = full_sync_backup_api::save_backup_prefs(&dir, &p).await;
+                        }
+                    } else {
+                        let _ = full_sync_backup_api::update_scheduler_state_after_trigger(
+                            &dir, now_ts,
+                        )
+                        .await;
+                    }
+                    Ok(json!({
+                        "ran": true,
+                        "ok": !local_failed,
+                        "local_path": r.local_path,
+                        "local_error": r.local_error,
+                        "cloud_uploaded": r.cloud_uploaded,
+                        "cloud_error": r.cloud_error,
+                        "error": if local_failed { r.local_error.clone() } else { None },
+                    }))
+                }
+                Err(e) => {
+                    if let Ok(mut p) = full_sync_backup_api::get_backup_prefs(&dir).await {
+                        p.next_backup_at =
+                            full_sync_backup_api::calculate_next_backup(now_ts, &p);
+                        let _ = full_sync_backup_api::save_backup_prefs(&dir, &p).await;
+                    }
+                    Ok(json!({"ran": true, "ok": false, "error": e.to_string()}))
+                }
+            }
         }
         "backup.create" => {
             let pool = take_pool()?;
@@ -1086,11 +1301,21 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             let result = ics_export_api::export_ics(&pool)
                 .await
                 .map_err(|e| format!("[export] ICS 导出失败：{e}"))?;
-            let path = write_export(
-                &service().data_dir,
-                &result.suggested_filename,
-                &result.content,
-            )?;
+            let path = match export_target(&body) {
+                Some(target) => {
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    orbit_core::fs_util::write_atomic(&target, result.content.as_bytes())
+                        .map_err(|error| format!("[export] 写入导出文件失败：{error}"))?;
+                    target.to_string_lossy().into_owned()
+                }
+                None => write_export(
+                    &service().data_dir,
+                    &result.suggested_filename,
+                    &result.content,
+                )?,
+            };
             Ok(json!({
                 "path": path,
                 "bytes": result.content.len(),
@@ -1117,7 +1342,17 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                     .map_err(|e| format!("[export] 明文 JSON 导出失败：{e}"))?;
                 (result, format!("orbit-plaintext-{stamp}.json"))
             };
-            let path = write_export(&service().data_dir, &filename, &content.content)?;
+            let path = match export_target(&body) {
+                Some(target) => {
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    orbit_core::fs_util::write_atomic(&target, content.content.as_bytes())
+                        .map_err(|error| format!("[export] 写入导出文件失败：{error}"))?;
+                    target.to_string_lossy().into_owned()
+                }
+                None => write_export(&service().data_dir, &filename, &content.content)?,
+            };
             Ok(json!({
                 "path": path,
                 "bytes": content.content.len(),
@@ -1208,6 +1443,42 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
             Ok(json!(view))
         }
+        "attachment.add_path" => {
+            let pool = take_pool()?;
+            let task_id = id_of(&body)?;
+            let raw_path = str_field(&body, "path");
+            if raw_path.trim().is_empty() {
+                return Err("attachment.add_path 缺少 path".to_string());
+            }
+            let source = PathBuf::from(raw_path.trim_start_matches("file://"));
+            let default_name = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("附件")
+                .to_string();
+            let name = body
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or(default_name);
+            let mime = body
+                .get("mime")
+                .and_then(Value::as_str)
+                .unwrap_or("application/octet-stream");
+            let attachments = service().data_dir.join("attachments");
+            let view = asset_api::add_task_attachment_from_path(
+                &pool,
+                &attachments.to_string_lossy(),
+                task_id,
+                &name,
+                mime,
+                &source,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!(view))
+        }
         "task.attachments" => {
             let pool = take_pool()?;
             let task_id = id_of(&body)?;
@@ -1250,10 +1521,19 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .and_then(|name| name.to_str())
                 .filter(|name| !name.is_empty())
                 .unwrap_or("attachment");
-            let exports = service().data_dir.join("exports");
-            std::fs::create_dir_all(&exports)
-                .map_err(|error| format!("[export] 创建导出目录失败：{error}"))?;
-            let target = exports.join(base);
+            let target = match body.get("target").and_then(Value::as_str) {
+                Some(target) if !target.trim().is_empty() => PathBuf::from(target.trim()),
+                _ => {
+                    let exports = service().data_dir.join("exports");
+                    std::fs::create_dir_all(&exports).map_err(|error| {
+                        format!("[export] 创建导出目录失败：{error}")
+                    })?;
+                    exports.join(base)
+                }
+            };
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
             let attachments = service().data_dir.join("attachments");
             let bytes = asset_api::export_task_attachment(
                 &pool,
@@ -1308,6 +1588,42 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .await
                 .map_err(|e| format!("[holiday] 拉取失败：{e}"))?;
             Ok(json!(outcome))
+        }
+        "holiday.fetch_range" => {
+            let pool = take_pool()?;
+            let start = body
+                .get("start")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "holiday.fetch_range 缺少 start".to_string())?
+                as i32;
+            let end = body
+                .get("end")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "holiday.fetch_range 缺少 end".to_string())?
+                as i32;
+            let summary = holiday_api::fetch_holiday_range(&pool, start, end)
+                .await
+                .map_err(|e| format!("[holiday] 拉取失败：{e}"))?;
+            Ok(json!(summary))
+        }
+        "holiday.cancel_fetch" => {
+            holiday_api::cancel_holiday_range_fetch();
+            Ok(json!({"ok": true}))
+        }
+        "holiday.auto_update" => {
+            let pool = take_pool()?;
+            let updated = holiday_api::auto_update_holidays(&pool)
+                .await
+                .map_err(|e| format!("[holiday] 自动更新失败：{e}"))?;
+            Ok(json!({"updated": updated}))
+        }
+        "holiday.is_on" => {
+            let pool = take_pool()?;
+            let date = str_field(&body, "date");
+            let result = holiday_api::is_holiday_on(&pool, &date)
+                .await
+                .map_err(|e| format!("[holiday] 查询失败：{e}"))?;
+            Ok(json!({"isHoliday": result}))
         }
         "planner.prefs.get" => {
             let pool = take_pool()?;
@@ -1580,6 +1896,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
 
         // ─────────── 版本日志 / 任务行角标 ───────────
         "changelog.versions" => Ok(json!(changelog_api::changelog_versions())),
+        "oss_components" => Ok(json!(oss_components_api::oss_components())),
         "task.flags" => {
             let pool = take_pool()?;
             let attachments = todo_api::task_attachment_flags(&pool)
@@ -1793,6 +2110,64 @@ fn sync_engine(
     Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
 }
 
+/// 引擎已创建时挂载同步密码（同步前自动备份的数据源）。
+fn attach_engine_password(password: &str) {
+    if let Some(engine) = SYNC_ENGINE.get() {
+        engine.set_sync_password(password.to_string());
+    }
+}
+
+fn parse_sync_origin(origin: &str) -> orbit_core::cloud_sync::progress::SyncOrigin {
+    match origin {
+        "background" => orbit_core::cloud_sync::progress::SyncOrigin::Background,
+        "exit" => orbit_core::cloud_sync::progress::SyncOrigin::Exit,
+        _ => orbit_core::cloud_sync::progress::SyncOrigin::Manual,
+    }
+}
+
+/// 同步执行公共骨架：配置 + 引擎 + 解锁校验 + 动作分派。
+async fn run_sync_action(
+    mode: &str,
+    origin: orbit_core::cloud_sync::progress::SyncOrigin,
+    wait_ms: u64,
+) -> Result<Value, String> {
+    let pool = take_pool()?;
+    let dir = service().data_dir.clone();
+    let record = sync_config_record(&pool)
+        .await?
+        .ok_or_else(|| "[config] 尚未配置云同步".to_string())?;
+    let config = full_sync_backup_api::engine_config_from_record(&record)
+        .ok_or_else(|| "[config] 当前配置不支持云同步".to_string())?;
+    let engine = sync_engine(&pool, &dir)?;
+    if !sync_crypto(&dir).is_unlocked() {
+        return Err("[not_unlocked] 同步加密未解锁，请先输入同步密码".to_string());
+    }
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = dir.join("attachments").to_string_lossy().into_owned();
+    let result = match mode {
+        "push_only" => {
+            cloud_sync_api::push_only(&engine, &config, origin, &device_id, &attachments).await
+        }
+        "pull_then_push" => {
+            cloud_sync_api::pull_then_push(&engine, &config, origin, &device_id, &attachments).await
+        }
+        "force" => {
+            cloud_sync_api::force_sync(
+                &engine,
+                &config,
+                origin,
+                &device_id,
+                &attachments,
+                wait_ms,
+            )
+            .await
+        }
+        _ => cloud_sync_api::sync_now(&engine, &config, origin, &device_id, &attachments).await,
+    }
+    .map_err(|e| format!("[{}] {e}", e.category_tag()))?;
+    Ok(json!(result))
+}
+
 async fn sync_config_record(pool: &SqlitePool) -> Result<Option<SyncConfigRecord>, String> {
     SyncConfigRepo::new(pool.clone())
         .get_active_config()
@@ -1976,6 +2351,15 @@ fn write_export(dir: &Path, filename: &str, content: &str) -> Result<String, Str
     orbit_core::fs_util::write_atomic(&path, content.as_bytes())
         .map_err(|error| format!("[export] 写入导出文件失败：{error}"))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// 可选的目标路径（系统保存对话框选定；空/缺失走默认 exports 目录）。
+fn export_target(body: &Value) -> Option<PathBuf> {
+    body.get("target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// 备份路径白名单：只允许数据目录/备份目录与配置的自定义本地路径。

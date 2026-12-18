@@ -11,6 +11,23 @@ export interface ShortcutGroup {
 
 export const GLOBAL_QUICK_ADD_SHORTCUT = "Alt+Shift+O";
 
+/** 设置页 13 分区（命令面板跳转与设置页导航共用）。 */
+export const OPEN_SETTINGS_SECTIONS = [
+  { key: "appearance", label: "外观", icon: "Palette" },
+  { key: "data", label: "数据", icon: "Database" },
+  { key: "todo", label: "待办", icon: "ListTodo" },
+  { key: "calendar", label: "日历", icon: "Calendar" },
+  { key: "security", label: "安全", icon: "Shield" },
+  { key: "sync", label: "同步", icon: "Refresh" },
+  { key: "backup", label: "备份", icon: "Archive" },
+  { key: "shortcuts", label: "快捷键", icon: "Keyboard" },
+  { key: "templates", label: "模板", icon: "FileText" },
+  { key: "conflicts", label: "冲突记录", icon: "GitCompare" },
+  { key: "notifications", label: "通知", icon: "Bell" },
+  { key: "diagnostics", label: "诊断", icon: "Stethoscope" },
+  { key: "about", label: "关于", icon: "Info" },
+] as const;
+
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "全局",
@@ -20,9 +37,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         action: "全局快速添加（唤起主窗并打开新建任务）",
       },
       { keys: "Ctrl+F", action: "聚焦标题栏搜索框" },
+      { keys: "Ctrl+K", action: "全局搜索（任务 / 项目 / 评论）" },
+      { keys: "Ctrl+P", action: "命令面板" },
       { keys: "Ctrl+N", action: "新建任务" },
       { keys: "?", action: "打开本快捷键速查" },
-      { keys: "Esc", action: "关闭弹层 / 菜单" },
+      { keys: "Esc", action: "关闭弹层 / 菜单 / 详情面板" },
     ],
   },
   {
@@ -30,6 +49,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: "Tab / Shift+Tab", action: "在控件间移动焦点" },
       { keys: "Enter / Space", action: "激活当前焦点控件" },
+      { keys: "右键任务行", action: "打开快捷菜单（完成 / 改期 / 复制 / 删除等）" },
+      { keys: "批量 → 全选", action: "选择当前视图全部任务后批量操作" },
     ],
   },
 ];

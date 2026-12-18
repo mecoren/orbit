@@ -11,6 +11,7 @@ import {
   TextField,
 } from "./kit";
 import {
+  cancelHolidayUpdate,
   changelog,
   changeMasterPassword,
   changeSyncPassword,
@@ -24,11 +25,13 @@ import {
   dataDir,
   diagnostics,
   digestPrefs,
+  digestPreview,
   dismissConflict,
   exportSyncBundle,
   formatBytes,
   gcCloudOrphanChunks,
   holidayMeta,
+  holidayUpdating,
   holidays,
   importSyncBundle,
   initMasterPassword,
@@ -37,6 +40,7 @@ import {
   loadConflicts,
   loadDiagnostics,
   loadDigestPrefs,
+  loadDigestSummary,
   loadHolidays,
   loadReviewDue,
   loadUnusedAttachments,
@@ -65,7 +69,7 @@ import { formatDateTime } from "./format";
 
 function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
-    <View class="h-[68px] flex-row items-center gap-[10px] px-[16px]">
+    <View class="min-h-[68px] py-[10px] flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
         <Text class="text-[15px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
@@ -385,6 +389,7 @@ export function ConflictSection() {
 // ══════════════ 云端备份 ══════════════
 
 export function CloudBackupSection() {
+  const confirmCloudRestore = signal<string | null>(null);
   effect(() => {
     void loadCloudBackups();
   });
@@ -429,7 +434,7 @@ export function CloudBackupSection() {
               <Button
                 size="sm"
                 variant="destructive"
-                onPress={() => void restoreCloudBackup(entry(), false)}
+                onPress={() => confirmCloudRestore.set(entry().cloud_path)}
               >
                 恢复
               </Button>
@@ -437,6 +442,22 @@ export function CloudBackupSection() {
           )}
         </Each>
       </Card>
+      <Dialog
+        open={confirmCloudRestore() != null}
+        title="从云端备份恢复"
+        summary="当前数据库内容将被云端备份替换，建议先导出本地备份。"
+        cancelText="取消"
+        confirmText="恢复"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) confirmCloudRestore.set(null);
+        }}
+        onConfirm={() => {
+          const target = cloudBackups().find((entry) => entry.cloud_path === confirmCloudRestore());
+          confirmCloudRestore.set(null);
+          if (target) void restoreCloudBackup(target, false);
+        }}
+      />
     </View>
   );
 }
@@ -454,14 +475,23 @@ export function CalendarSection() {
         <Row
           title="节假日数据"
           summary={
-            holidayMeta()?.last_update_ms
-              ? `${holidays().length} 天 · 上次 ${formatDateTime(holidayMeta()!.last_update_ms)}`
-              : "尚未拉取，日历不显示休/班标记"
+            holidayUpdating()
+              ? "正在更新节假日数据…"
+              : holidayMeta()?.last_update_ms
+                ? `${holidays().length} 天 · 上次 ${formatDateTime(holidayMeta()!.last_update_ms)}`
+                : "尚未拉取，日历不显示休/班标记"
           }
         >
-          <Button size="sm" onPress={() => void updateHolidays()}>
-            立即更新
-          </Button>
+          <If when={holidayUpdating()}>
+            <Button size="sm" variant="destructive" onPress={() => void cancelHolidayUpdate()}>
+              取消
+            </Button>
+          </If>
+          <If when={!holidayUpdating()}>
+            <Button size="sm" onPress={() => void updateHolidays()}>
+              立即更新
+            </Button>
+          </If>
         </Row>
         <PreferenceSwitch
           title="自动更新节假日"
@@ -480,6 +510,7 @@ export function DigestSection() {
   const minute = linkedSignal(() => String(digestPrefs()?.minute ?? 0));
   effect(() => {
     void loadDigestPrefs();
+    void loadDigestSummary();
   });
   return (
     <View class="flex-col gap-[6px]">
@@ -517,6 +548,15 @@ export function DigestSection() {
             保存
           </Button>
         </Row>
+        <If when={digestPreview() != null}>
+          <View class="px-[16px] pb-[12px] flex-col gap-[4px]">
+            <Text class="text-[13px] text-muted-foreground">
+              今日待办 {digestPreview()!.due_today} · 逾期 {digestPreview()!.overdue} · 已完成{" "}
+              {digestPreview()!.done_today}
+            </Text>
+            <Text class="text-[13px] text-foreground">{digestPreview()!.body ?? ""}</Text>
+          </View>
+        </If>
       </Card>
     </View>
   );

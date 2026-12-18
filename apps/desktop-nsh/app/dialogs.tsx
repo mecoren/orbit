@@ -21,20 +21,27 @@ import {
   createProject,
   createTask,
   dayPlan,
+  dayPlanPrefs,
+  labels,
   loadDayPlan,
   loadDayPlanPrefs,
+  saveDayPlanPrefs,
   newLabelOpen,
   newProjectOpen,
   newTaskOpen,
+  newTaskPresetDue,
   parseTemplate,
   projects,
+  REPEAT_LABELS,
+  request,
   selectTask,
   shortcutHelpOpen,
   templates,
   todayZero,
   view,
 } from "./store";
-import { DAY, formatDueTime, PRIORITY_LABEL } from "./format";
+import { DAY, formatDateTime, formatDueTime, parseLocalDateTime, PRIORITY_LABEL } from "./format";
+import { parseQuickInput } from "./nlp";
 import { SHORTCUT_GROUPS, SHORTCUT_PLATFORM_NOTE } from "./shortcuts";
 
 export const PROJECT_COLORS = [
@@ -58,10 +65,14 @@ function FieldTrigger(props: { label: string; value: string }) {
   );
 }
 
-/** 新建任务：标题 + 模板 + 项目 + 截止 + 优先级 + 提醒。 */
+/** 新建任务：标题（支持 NLP 快捷语法）+ 描述 + 模板 + 项目 + 开始/截止 + 优先级 + 时长 + 重复 + 标签 + 提醒。 */
 export function NewTaskDialog() {
   // 打开弹层时重置草稿：linkedSignal 随 newTaskOpen 变化重算，用户编辑后保持到下一次切换。
   const title = linkedSignal(() => {
+    newTaskOpen();
+    return "";
+  });
+  const description = linkedSignal(() => {
     newTaskOpen();
     return "";
   });
@@ -69,49 +80,118 @@ export function NewTaskDialog() {
     if (!newTaskOpen()) return null;
     return view() === "project" ? activeProjectId() : null;
   });
+  const projectTouched = linkedSignal(() => {
+    newTaskOpen();
+    return false;
+  });
+  const startOffset = linkedSignal<number | null>(() => {
+    newTaskOpen();
+    return null;
+  });
   const dueOffset = linkedSignal<number | null>(() => {
     newTaskOpen();
     return null;
+  });
+  const customDue = linkedSignal(() => {
+    if (!newTaskOpen()) return "";
+    const preset = newTaskPresetDue();
+    return preset != null ? formatDateTime(preset) : "";
   });
   const priority = linkedSignal(() => {
     newTaskOpen();
     return 0;
   });
+  const durationChoice = linkedSignal<number | null>(() => {
+    newTaskOpen();
+    return null;
+  });
+  const repeatMode = linkedSignal(() => {
+    newTaskOpen();
+    return 0;
+  });
+  const labelIds = linkedSignal<number[]>(() => {
+    newTaskOpen();
+    return [];
+  });
   const templateId = linkedSignal<number | null>(() => {
     newTaskOpen();
     return null;
+  });
+  const templateSubtasks = linkedSignal<string[]>(() => {
+    newTaskOpen();
+    return [];
   });
   const remindChoice = linkedSignal(() => {
     newTaskOpen();
     return 0;
   });
 
+  const toggleLabel = (id: number) => {
+    labelIds.update((list) =>
+      list.includes(id) ? list.filter((item) => item !== id) : [...list, id],
+    );
+  };
+
   const applyTemplate = (id: number | null) => {
     templateId.set(id);
-    if (id == null) return;
+    if (id == null) {
+      templateSubtasks.set([]);
+      return;
+    }
     const template = templates().find((row) => row.id === id);
     if (!template) return;
     const payload = parseTemplate(template);
     title.set(payload.title ?? template.name);
+    if (payload.notes != null) description.set(payload.notes);
     priority.set(payload.priority ?? 0);
     dueOffset.set(payload.due_offset_days ?? null);
+    templateSubtasks.set(payload.subtasks ?? []);
   };
 
   const submit = async () => {
-    const withDue = dueOffset();
-    const due =
-      withDue == null
-        ? null
-        : new Date(
-            new Date().setHours(0, 0, 0, 0) + withDue * 86_400_000,
-          ).setHours(18, 0, 0, 0);
+    const rawTitle = title();
+    const parsed = parseQuickInput(rawTitle, {
+      projects: projects().map((p) => ({ id: p.id, title: p.title })),
+      labels: labels().map((l) => ({ id: l.id, title: l.title })),
+      now: new Date(),
+    });
+    const finalTitle = parsed.title.trim() || rawTitle.trim();
+    if (!finalTitle) return;
+    let due: number | null = null;
+    if (dueOffset() != null) {
+      due = new Date(todayZero() + dueOffset()! * DAY).setHours(18, 0, 0, 0);
+    } else if (customDue().trim() !== "") {
+      due = parseLocalDateTime(customDue());
+    } else if (parsed.dueDate != null) {
+      due = parsed.dueHasTime
+        ? parsed.dueDate.getTime()
+        : new Date(parsed.dueDate).setHours(18, 0, 0, 0);
+    }
+    const start =
+      startOffset() == null ? null : new Date(todayZero() + startOffset()! * DAY).setHours(9, 0, 0, 0);
+    const chosenRepeat = repeatMode() > 0 ? repeatMode() : (parsed.repeat?.mode ?? 0);
+    const mergedLabels = [...new Set([...labelIds(), ...parsed.labelIds])];
     const created = await createTask({
-      title: title(),
-      project_id: projectId(),
+      title: finalTitle,
+      description: description().trim() || null,
+      project_id: projectTouched() ? projectId() : (parsed.projectId ?? projectId()),
+      start_date: start,
       due_date: due,
-      priority: priority(),
+      priority: priority() > 0 ? priority() : parsed.priority,
+      duration_minutes: durationChoice() ?? parsed.durationMinutes,
+      repeat_mode: chosenRepeat,
+      repeat_after: parsed.repeat?.after ?? 1,
+      repeat_weekdays: chosenRepeat === parsed.repeat?.mode ? (parsed.repeat?.weekdays ?? 0) : 0,
+      label_ids: mergedLabels,
     });
     if (created) {
+      for (const subtaskTitle of templateSubtasks()) {
+        try {
+          await request("subtask.create", { task_id: created.id, title: subtaskTitle });
+        } catch {
+          // 单个子任务失败不阻断任务创建
+        }
+      }
       if (remindChoice() === 1) {
         await addReminder(created.id, Date.now() + 3_600_000);
       } else if (remindChoice() === 2) {
@@ -123,6 +203,7 @@ export function NewTaskDialog() {
         date.setHours(9, 0, 0, 0);
         await addReminder(created.id, date.getTime());
       }
+      newTaskPresetDue.set(null);
       newTaskOpen.set(false);
       selectTask(created.id);
     }
@@ -134,153 +215,273 @@ export function NewTaskDialog() {
       title="新建任务"
       cancelText="取消"
       confirmText="创建"
-      onOpenChange={(e) => newTaskOpen.set(e.open)}
+      onOpenChange={(e) => {
+        newTaskOpen.set(e.open);
+        if (!e.open) newTaskPresetDue.set(null);
+      }}
       onConfirm={submit}
     >
-      <View class="flex-col gap-[8px]">
-        <TextField
-          label="标题"
-          testID="new-task-title"
-          accessibilityLabel="任务标题"
-          value={title()}
-          onChange={(e) => title.set(e.value)}
-          onSubmit={() => void submit()}
-        />
+      <ScrollArea class="max-h-[420px] w-full">
+        <View class="flex-col gap-[8px]">
+          <TextField
+            label="标题"
+            testID="new-task-title"
+            accessibilityLabel="任务标题"
+            placeholder="支持 明天 !3 #项目 @标签 1小时 每天"
+            value={title()}
+            onChange={(e) => title.set(e.value)}
+            onSubmit={() => void submit()}
+          />
 
-        <If when={templates().length > 0}>
+          <TextField
+            label="描述"
+            accessibilityLabel="任务描述"
+            placeholder="补充说明（可选）"
+            value={description()}
+            onChange={(e) => description.set(e.value)}
+          />
+
+          <If when={templates().length > 0}>
+            <DropdownMenu
+              trigger={
+                <FieldTrigger
+                  label="模板"
+                  value={
+                    templates().find((template) => template.id === templateId())?.name ??
+                    "不使用模板"
+                  }
+                />
+              }
+            >
+              <DropdownMenuItem checked={templateId() == null} onSelect={() => applyTemplate(null)}>
+                不使用模板
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <Each of={templates()} key={(template) => template.id}>
+                {(template) => (
+                  <DropdownMenuItem
+                    checked={templateId() === template().id}
+                    onSelect={() => applyTemplate(template().id)}
+                  >
+                    {template().name}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+          </If>
+
           <DropdownMenu
             trigger={
               <FieldTrigger
-                label="模板"
+                label="项目"
                 value={
-                  templates().find((template) => template.id === templateId())?.name ??
-                  "不使用模板"
+                  projectId() == null
+                    ? "收件箱"
+                    : projects().find((project) => project.id === projectId())?.title ?? "收件箱"
                 }
               />
             }
           >
-            <DropdownMenuItem checked={templateId() == null} onSelect={() => applyTemplate(null)}>
-              不使用模板
+            <DropdownMenuItem
+              onSelect={() => {
+                projectTouched.set(true);
+                projectId.set(null);
+              }}
+            >
+              收件箱
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <Each of={templates()} key={(template) => template.id}>
-              {(template) => (
+            <Each of={projects()} key={(project) => project.id}>
+              {(project) => (
                 <DropdownMenuItem
-                  checked={templateId() === template().id}
-                  onSelect={() => applyTemplate(template().id)}
+                  checked={projectId() === project().id}
+                  onSelect={() => {
+                    projectTouched.set(true);
+                    projectId.set(project().id);
+                  }}
                 >
-                  {template().name}
+                  {project().title}
                 </DropdownMenuItem>
               )}
             </Each>
           </DropdownMenu>
-        </If>
 
-        <DropdownMenu
-          trigger={
-            <FieldTrigger
-              label="项目"
-              value={
-                projectId() == null
-                  ? "收件箱"
-                  : projects().find((project) => project.id === projectId())?.title ?? "收件箱"
-              }
-            />
-          }
-        >
-          <DropdownMenuItem onSelect={() => projectId.set(null)}>收件箱</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <Each of={projects()} key={(project) => project.id}>
-            {(project) => (
-              <DropdownMenuItem
-                checked={projectId() === project().id}
-                onSelect={() => projectId.set(project().id)}
+          <View class="flex-col gap-[4px]">
+            <Text class="px-[4px] text-[12px] text-muted-foreground">开始</Text>
+            <View class="flex-row gap-[6px]">
+              <Button
+                size="sm"
+                variant={startOffset() == null ? "primary" : "default"}
+                onPress={() => startOffset.set(null)}
               >
-                {project().title}
-              </DropdownMenuItem>
-            )}
-          </Each>
-        </DropdownMenu>
-
-        <View class="flex-col gap-[4px]">
-          <Text class="px-[4px] text-[12px] text-muted-foreground">截止</Text>
-          <View class="flex-row gap-[6px]">
-            <Button
-              size="sm"
-              variant={dueOffset() == null ? "primary" : "default"}
-              onPress={() => dueOffset.set(null)}
-            >
-              无
-            </Button>
-            <Button
-              size="sm"
-              variant={dueOffset() === 0 ? "primary" : "default"}
-              onPress={() => dueOffset.set(0)}
-            >
-              今天
-            </Button>
-            <Button
-              size="sm"
-              variant={dueOffset() === 1 ? "primary" : "default"}
-              onPress={() => dueOffset.set(1)}
-            >
-              明天
-            </Button>
-            <Button
-              size="sm"
-              variant={dueOffset() === 7 ? "primary" : "default"}
-              onPress={() => dueOffset.set(7)}
-            >
-              下周
-            </Button>
+                无
+              </Button>
+              <Button
+                size="sm"
+                variant={startOffset() === 0 ? "primary" : "default"}
+                onPress={() => startOffset.set(0)}
+              >
+                今天
+              </Button>
+              <Button
+                size="sm"
+                variant={startOffset() === 1 ? "primary" : "default"}
+                onPress={() => startOffset.set(1)}
+              >
+                明天
+              </Button>
+            </View>
           </View>
-        </View>
 
-        <DropdownMenu
-          trigger={<FieldTrigger label="优先级" value={PRIORITY_LABEL[priority()]} />}
-        >
-          <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
-            {(level) => (
-              <DropdownMenuItem
-                checked={priority() === level()}
-                onSelect={() => priority.set(level())}
+          <View class="flex-col gap-[4px]">
+            <Text class="px-[4px] text-[12px] text-muted-foreground">截止</Text>
+            <View class="flex-row gap-[6px]">
+              <Button
+                size="sm"
+                variant={dueOffset() == null ? "primary" : "default"}
+                onPress={() => dueOffset.set(null)}
               >
-                {PRIORITY_LABEL[level()]}
-              </DropdownMenuItem>
-            )}
-          </Each>
-        </DropdownMenu>
+                无
+              </Button>
+              <Button
+                size="sm"
+                variant={dueOffset() === 0 ? "primary" : "default"}
+                onPress={() => dueOffset.set(0)}
+              >
+                今天
+              </Button>
+              <Button
+                size="sm"
+                variant={dueOffset() === 1 ? "primary" : "default"}
+                onPress={() => dueOffset.set(1)}
+              >
+                明天
+              </Button>
+              <Button
+                size="sm"
+                variant={dueOffset() === 7 ? "primary" : "default"}
+                onPress={() => dueOffset.set(7)}
+              >
+                下周
+              </Button>
+            </View>
+            <View class="mt-[2px]">
+              <TextField
+                size="sm"
+                placeholder="自定义 YYYY-MM-DD HH:mm"
+                accessibilityLabel="自定义截止时间"
+                value={customDue()}
+                onChange={(e) => customDue.set(e.value)}
+              />
+            </View>
+          </View>
 
-        <DropdownMenu
-          trigger={
-            <FieldTrigger
-              label="提醒"
-              value={
-                remindChoice() === 0
-                  ? "不提醒"
-                  : remindChoice() === 1
-                    ? "1 小时后"
-                    : remindChoice() === 2
-                      ? "今天 18:00"
-                      : "明天 09:00"
-              }
-            />
-          }
-        >
-          <DropdownMenuItem checked={remindChoice() === 0} onSelect={() => remindChoice.set(0)}>
-            不提醒
-          </DropdownMenuItem>
-          <DropdownMenuItem checked={remindChoice() === 1} onSelect={() => remindChoice.set(1)}>
-            1 小时后
-          </DropdownMenuItem>
-          <DropdownMenuItem checked={remindChoice() === 2} onSelect={() => remindChoice.set(2)}>
-            今天 18:00
-          </DropdownMenuItem>
-          <DropdownMenuItem checked={remindChoice() === 3} onSelect={() => remindChoice.set(3)}>
-            明天 09:00
-          </DropdownMenuItem>
-        </DropdownMenu>
-      </View>
+          <DropdownMenu
+            trigger={<FieldTrigger label="优先级" value={PRIORITY_LABEL[priority()]} />}
+          >
+            <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
+              {(level) => (
+                <DropdownMenuItem
+                  checked={priority() === level()}
+                  onSelect={() => priority.set(level())}
+                >
+                  {PRIORITY_LABEL[level()]}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
+
+          <View class="flex-col gap-[4px]">
+            <Text class="px-[4px] text-[12px] text-muted-foreground">预计时长</Text>
+            <View class="flex-row gap-[6px]">
+              <Button
+                size="sm"
+                variant={durationChoice() == null ? "primary" : "default"}
+                onPress={() => durationChoice.set(null)}
+              >
+                无
+              </Button>
+              <Each of={[30, 60, 120]} key={(mins) => mins}>
+                {(mins) => (
+                  <Button
+                    size="sm"
+                    variant={durationChoice() === mins() ? "primary" : "default"}
+                    onPress={() => durationChoice.set(mins())}
+                  >
+                    {mins() >= 60 ? `${mins() / 60} 小时` : `${mins()} 分钟`}
+                  </Button>
+                )}
+              </Each>
+            </View>
+          </View>
+
+          <DropdownMenu
+            trigger={<FieldTrigger label="重复" value={REPEAT_LABELS[repeatMode()] ?? "不重复"} />}
+          >
+            <Each of={[0, 1, 2, 3, 4]} key={(mode) => mode}>
+              {(mode) => (
+                <DropdownMenuItem
+                  checked={repeatMode() === mode()}
+                  onSelect={() => repeatMode.set(mode())}
+                >
+                  {REPEAT_LABELS[mode()]}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
+
+          <If when={labels().length > 0}>
+            <View class="flex-col gap-[4px]">
+              <Text class="px-[4px] text-[12px] text-muted-foreground">标签</Text>
+              <View class="flex-row flex-wrap gap-[6px]">
+                <Each of={labels()} key={(label) => label.id}>
+                  {(label) => (
+                    <Button
+                      size="sm"
+                      variant={labelIds().includes(label().id) ? "primary" : "default"}
+                      accessibilityLabel={`标签 ${label().title}`}
+                      selected={labelIds().includes(label().id)}
+                      onPress={() => toggleLabel(label().id)}
+                    >
+                      {label().title}
+                    </Button>
+                  )}
+                </Each>
+              </View>
+            </View>
+          </If>
+
+          <DropdownMenu
+            trigger={
+              <FieldTrigger
+                label="提醒"
+                value={
+                  remindChoice() === 0
+                    ? "不提醒"
+                    : remindChoice() === 1
+                      ? "1 小时后"
+                      : remindChoice() === 2
+                        ? "今天 18:00"
+                        : "明天 09:00"
+                }
+              />
+            }
+          >
+            <DropdownMenuItem checked={remindChoice() === 0} onSelect={() => remindChoice.set(0)}>
+              不提醒
+            </DropdownMenuItem>
+            <DropdownMenuItem checked={remindChoice() === 1} onSelect={() => remindChoice.set(1)}>
+              1 小时后
+            </DropdownMenuItem>
+            <DropdownMenuItem checked={remindChoice() === 2} onSelect={() => remindChoice.set(2)}>
+              今天 18:00
+            </DropdownMenuItem>
+            <DropdownMenuItem checked={remindChoice() === 3} onSelect={() => remindChoice.set(3)}>
+              明天 09:00
+            </DropdownMenuItem>
+          </DropdownMenu>
+        </View>
+      </ScrollArea>
     </Dialog>
   );
 }
@@ -293,12 +494,25 @@ export function PlanDayDialog() {
     const plan = dayPlan();
     return plan ? plan.slots.map((slot) => slot.task_id) : [];
   });
+  const showPrefs = signal(false);
 
   effect(() => {
     if (!planDayOpen()) return;
     void loadDayPlanPrefs();
     void loadDayPlan();
   });
+
+  const hm = (minutes: number): string => {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  };
+  const patchPrefs = async (patch: Record<string, unknown>) => {
+    const current = dayPlanPrefs();
+    if (!current) return;
+    await saveDayPlanPrefs({ ...current, ...patch } as never);
+    await loadDayPlan();
+  };
 
   return (
     <Dialog
@@ -318,13 +532,101 @@ export function PlanDayDialog() {
       }}
     >
       <View class="flex-col gap-[8px]">
-        <UiText textType="body2" tone="secondary">
-          {dayPlan()
-            ? `可用 ${dayPlan()!.capacity_minutes} 分钟 · 负载 ${dayPlan()!.load_minutes} 分钟${
-                dayPlan()!.overloaded ? " · 已超载" : ""
-              }`
-            : "正在计算…"}
-        </UiText>
+        <View class="flex-row items-center gap-[8px]">
+          <UiText textType="body2" tone="secondary" class="flex-1">
+            {dayPlan()
+              ? `可用 ${dayPlan()!.capacity_minutes} 分钟 · 负载 ${dayPlan()!.load_minutes} 分钟${
+                  dayPlan()!.overloaded ? " · 已超载" : ""
+                }`
+              : "正在计算…"}
+          </UiText>
+          <Button size="xs" onPress={() => showPrefs.update((v) => !v)}>
+            {showPrefs() ? "收起作息" : "排程作息"}
+          </Button>
+        </View>
+        <If when={showPrefs() && dayPlanPrefs() != null}>
+          <View class="flex-col gap-[4px] rounded-[14px] border border-border p-[8px]">
+            <DropdownMenu
+              trigger={
+                <FieldTrigger
+                  label="开始"
+                  value={hm(dayPlanPrefs()!.work_start_minute)}
+                />
+              }
+            >
+              <Each of={[7 * 60, 8 * 60, 9 * 60, 10 * 60]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={dayPlanPrefs()!.work_start_minute === minute()}
+                    onSelect={() => void patchPrefs({ work_start_minute: minute() })}
+                  >
+                    {hm(minute())}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <DropdownMenu
+              trigger={
+                <FieldTrigger label="结束" value={hm(dayPlanPrefs()!.work_end_minute)} />
+              }
+            >
+              <Each of={[17 * 60, 18 * 60, 19 * 60, 20 * 60, 21 * 60]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={dayPlanPrefs()!.work_end_minute === minute()}
+                    onSelect={() => void patchPrefs({ work_end_minute: minute() })}
+                  >
+                    {hm(minute())}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <DropdownMenu
+              trigger={
+                <FieldTrigger
+                  label="粒度"
+                  value={`${dayPlanPrefs()!.granularity_minutes} 分钟`}
+                />
+              }
+            >
+              <Each of={[15, 30, 60]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={dayPlanPrefs()!.granularity_minutes === minute()}
+                    onSelect={() => void patchPrefs({ granularity_minutes: minute() })}
+                  >
+                    {minute()} 分钟
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <DropdownMenu
+              trigger={
+                <FieldTrigger
+                  label="时长"
+                  value={`${dayPlanPrefs()!.default_task_minutes} 分钟`}
+                />
+              }
+            >
+              <Each of={[15, 30, 45, 60, 90]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={dayPlanPrefs()!.default_task_minutes === minute()}
+                    onSelect={() => void patchPrefs({ default_task_minutes: minute() })}
+                  >
+                    {minute()} 分钟
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <Checkbox
+              checked={dayPlanPrefs()!.include_overdue}
+              onChange={(e) => void patchPrefs({ include_overdue: e.checked })}
+            >
+              包含逾期任务
+            </Checkbox>
+          </View>
+        </If>
         <If when={dayPlan()?.slots.length === 0}>
           <UiText textType="body2" tone="muted">
             今天没有可排的任务

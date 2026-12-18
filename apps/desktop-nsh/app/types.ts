@@ -34,6 +34,9 @@ export interface Project {
   parent_uuid?: string | null;
   is_archived: number;
   is_deleted: number;
+  review_interval_days?: number | null;
+  review_last_at?: number | null;
+  review_snooze_until?: number | null;
 }
 
 export interface Label {
@@ -158,6 +161,7 @@ export interface TaskSummary {
   favorite: number;
   myDay: number;
   inbox: number;
+  planned: number;
 }
 
 // ── 统计（stats_api::aggregate 平铺结构）──
