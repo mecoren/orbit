@@ -226,6 +226,8 @@ export const toast = signal<ToastState | null>(null);
 
 // ── 模板 / 保存筛选器 / 归档项目 / 提醒投影 ──
 export const archivedProjects = signal<Project[]>([]);
+/** 编辑项目弹窗目标（侧栏右键 / 项目操作入口共用）。 */
+export const editProjectTarget = signal<Project | null>(null);
 export const templates = signal<Template[]>([]);
 export const savedFilters = signal<SavedFilter[]>([]);
 export const remindersByTask = signal<Record<number, { id: number; remind_at: number }[]>>({});
@@ -1421,20 +1423,42 @@ export async function createLabel(title: string, color: string) {
 }
 
 export async function archiveProject(project: Project) {
-  await request("project.update", {
-    id: project.id,
-    input: { is_archived: project.is_archived === 1 ? 0 : 1 },
-  });
-  if (project.is_archived !== 1 && activeProjectId() === project.id) {
-    selectView("today");
+  try {
+    await request("project.update", {
+      id: project.id,
+      input: { is_archived: project.is_archived === 1 ? 0 : 1 },
+    });
+    if (project.is_archived !== 1 && activeProjectId() === project.id) {
+      selectView("today");
+    }
+    await refresh();
+    showToast(
+      project.is_archived === 1
+        ? `已恢复项目「${project.title}」`
+        : `已归档项目「${project.title}」`,
+    );
+  } catch (err) {
+    showToast(`更新项目失败：${errText(err)}`);
   }
-  await refresh();
 }
 
 export async function deleteProject(project: Project) {
-  await request("project.delete", { id: project.id });
-  if (activeProjectId() === project.id) selectView("today");
-  await refresh();
+  // 删除保护：项目下还有未完成任务时拦截（对齐 Tauri 项目右键口径）。
+  const openCount = tasks().filter(
+    (task) => task.project_id === project.id && task.done === 0,
+  ).length;
+  if (openCount > 0) {
+    showToast(`该项目还有 ${openCount} 条未完成任务，无法删除`);
+    return;
+  }
+  try {
+    await request("project.delete", { id: project.id });
+    if (activeProjectId() === project.id) selectView("today");
+    await refresh();
+    showToast(`已删除项目「${project.title}」`);
+  } catch (err) {
+    showToast(`删除项目失败：${errText(err)}`);
+  }
 }
 
 export async function toggleFavorite(task: Task) {

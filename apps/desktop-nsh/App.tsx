@@ -3,6 +3,7 @@ import { effect, keymap, mount, Text, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
 import {
+  EditProjectDialog,
   NewLabelDialog,
   NewProjectDialog,
   NewTaskDialog,
@@ -49,6 +50,7 @@ import {
   BottomNav,
   focusTitlebarSearch,
   railVisible,
+  ProjectContextMenuOverlay,
   Sidebar,
   StatusBar,
   TaskContextMenuOverlay,
@@ -300,12 +302,14 @@ function App() {
             </Scaffold>
           </View>
           <StatusBar />
+          <ProjectContextMenuOverlay />
         </View>
       </If>
 
 
       <NewTaskDialog />
       <NewProjectDialog />
+      <EditProjectDialog />
       <NewLabelDialog />
       <PlanDayDialog />
       <ShortcutHelpDialog />

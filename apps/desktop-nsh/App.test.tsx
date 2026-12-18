@@ -1582,3 +1582,80 @@ test("shows a reminder toast with multi-snooze actions", async () => {
     { timeout: 15000 },
   );
 });
+
+test("manages projects through sidebar menus, collapse and archive", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const parent = `侧栏项目A ${stamp}`;
+  const child = `侧栏项目B ${stamp}`;
+  await createProjectInSidebar(app, parent);
+  await createProjectInSidebar(app, child);
+
+  // 嵌套：把 B 拖到 A 行右侧（nest）→ A 出现折叠箭头。
+  const s = app.layout(`label:${child}`);
+  const t = app.layout(`label:${parent}`);
+  if (s == null || t == null) throw new Error("项目行布局未找到");
+  await app.drag(`label:${child}`, {
+    x: t.x + t.width - 12 - (s.x + s.width / 2),
+    y: t.y + t.height / 2 - (s.y + s.height / 2),
+  });
+  await app.waitFor(`label:折叠项目 ${parent}`, { timeout: 15000 });
+  await app.press(`label:折叠项目 ${parent}`);
+  await app.waitFor(`label:${child}`, { state: "gone", timeout: 15000 });
+  await app.press(`label:展开项目 ${parent}`);
+  await app.waitFor(`label:${child}`, { timeout: 15000 });
+
+  // 右键编辑项目：弹出编辑弹窗并可改名保存。
+  await app.rightClick(`label:${parent}`);
+  await app.waitFor("label:编辑项目", { timeout: 15000 });
+  await app.press("label:编辑项目");
+  await app.waitFor("label:编辑项目名称", { timeout: 15000 });
+  await app.type("label:编辑项目名称", " 改");
+  await app.press("text:保存");
+  await app.waitFor("label:编辑项目名称", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:${parent} 改`, { timeout: 15000 });
+
+  // 归档：右键 → 归档项目 → 确认 → 进入已归档区。
+  await app.rightClick(`label:${parent} 改`);
+  await app.waitFor("label:归档项目", { timeout: 15000 });
+  await app.press("label:归档项目");
+  await app.waitFor("label:确认归档项目", { timeout: 15000 });
+  await app.press("label:确认归档项目");
+  await app.waitFor("label:已归档项目", { timeout: 15000 });
+  await app.press("label:已归档项目");
+  await app.waitFor(`label:${parent} 改`, { timeout: 15000 });
+
+  // 取消归档：恢复回侧栏主列表。
+  await app.rightClick(`label:${parent} 改`);
+  await app.waitFor("label:取消归档", { timeout: 15000 });
+  await app.press("label:取消归档");
+  await app.waitFor("label:确认恢复项目", { timeout: 15000 });
+  await app.press("label:确认恢复项目");
+  await app.waitFor(`label:${parent} 改`, { timeout: 15000 });
+
+  // 删除保护：项目下建未完成任务 → 删除项目只给「无法删除」。
+  await app.press(`label:${parent} 改`);
+  const taskTitle = `保护任务 ${stamp}`;
+  await app.type("label:快速添加", taskTitle);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${taskTitle}`, { timeout: 15000 });
+  await app.rightClick(`label:${parent} 改`);
+  await app.waitFor("label:删除项目", { timeout: 15000 });
+  await app.press("label:删除项目");
+  await app.waitFor("text:无法删除", { timeout: 15000 });
+  expect(app.shows("label:确认删除项目")).toBe(false);
+  await app.press("label:我知道了");
+  await app.waitFor("text:无法删除", { state: "gone", timeout: 15000 });
+
+  // 完成任务后可删除。
+  await app.press(`label:完成 ${taskTitle}`);
+  await app.waitUntil(() => app.texts().includes("无法删除") === false, { timeout: 15000 });
+  await app.waitFor(`label:${parent} 改`, { timeout: 15000 });
+  await app.rightClick(`label:${parent} 改`);
+  await app.waitFor("label:删除项目", { timeout: 15000 });
+  await app.press("label:删除项目");
+  await app.waitFor("label:确认删除项目", { timeout: 15000 });
+  await app.press("label:确认删除项目");
+  await app.waitFor(`label:${parent} 改`, { state: "gone", timeout: 15000 });
+});

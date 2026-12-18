@@ -25,6 +25,7 @@ import {
   activeLabelId,
   activeProjectId,
   appearanceMode,
+  archivedProjects,
   applySavedFilter,
   batchComplete,
   batchDelete,
@@ -43,6 +44,7 @@ import {
   dismissToast,
   archiveProject,
   deleteProject,
+  editProjectTarget,
   deleteTask,
   dropProject,
   dropTaskOnList,
@@ -68,6 +70,7 @@ import {
   projectCount,
   projects,
   projectTree,
+  restoreProject,
   rolloverOverdue,
   savedFilters,
   selectAllVisible,
@@ -99,7 +102,7 @@ import {
   visibleTasks,
 } from "./store";
 import type { ListRow, ViewKey } from "./store";
-import type { Task } from "./types";
+import type { Project, Task } from "./types";
 import { DAY, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
 import { planDayOpen } from "./dialogs";
@@ -126,6 +129,15 @@ const taskDropHint = signal<{ taskId: number; placement: DropPlacement } | null>
 const projectDropHint = signal<{ id: number; mode: ProjectDropMode } | null>(null);
 /** 列表键盘导航当前行（j/k/↑/↓ 移动，Enter/Space 打开详情；切换视图清空）。 */
 const listActiveTaskId = signal<number | null>(null);
+/** 侧栏项目文件夹折叠集合（会话内态，按项目 uuid 记账，对齐 Tauri）。 */
+const collapsedFolders = signal<ReadonlySet<string>>(new Set());
+/** 项目右键菜单锚点（活跃或已归档项目共用）。 */
+const projectContextMenu = signal<{
+  x: number;
+  y: number;
+  projectId: number;
+  archived?: boolean;
+} | null>(null);
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
@@ -271,6 +283,10 @@ function DataRow(props: {
   indent?: number;
   projectId?: number;
   testID?: string;
+  hasChildren?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  onContextMenu?: (event: { pagePosition: { x: number; y: number } }) => void;
   onPress: () => void;
 }) {
   const hintMode = () => {
@@ -368,7 +384,23 @@ function DataRow(props: {
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
+      onContextMenu={props.onContextMenu}
     >
+      <If when={props.projectId != null}>
+        <If when={props.hasChildren === true}>
+          <View
+            class="w-[14px] h-[22px] shrink-0 items-center justify-center rounded-[6px] hover:bg-muted active:bg-muted"
+            role="button"
+            accessibilityLabel={`${props.collapsed === true ? "展开" : "折叠"}项目 ${props.label}`}
+            onPress={() => props.onToggleCollapse?.()}
+          >
+            <Icon name={props.collapsed === true ? "ChevronRight" : "ChevronDown"} size="xs" />
+          </View>
+        </If>
+        <If when={props.hasChildren !== true}>
+          <View class="w-[14px] shrink-0" />
+        </If>
+      </If>
       <View class="w-[18px] shrink-0 items-center justify-center">
         <View
           class="w-[7px] h-[7px] rounded-full"
@@ -519,6 +551,49 @@ function NavRow(props: {
  */
 export function Sidebar() {
   const collapsed = () => sidebarCollapsed() || !railExpanded();
+  const archivedOpen = signal(false);
+
+  const hasProjectChildren = (project: Project) =>
+    projects().some((row) => row.parent_uuid === project.uuid);
+
+  const toggleFolder = (uuid: string) => {
+    const next = new Set(collapsedFolders());
+    if (next.has(uuid)) next.delete(uuid);
+    else next.add(uuid);
+    collapsedFolders.set(next);
+  };
+
+  // 展开态项目树：沿用 store.projectTree 口径，折叠文件夹的后代隐藏。
+  const sidebarTree = computed(() => {
+    const list = projects()
+      .slice()
+      .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+    const byUuid = new Map(list.map((project) => [project.uuid, project]));
+    const children = new Map<string | null, Project[]>();
+    for (const project of list) {
+      const parent =
+        project.parent_uuid != null && byUuid.has(project.parent_uuid)
+          ? project.parent_uuid
+          : null;
+      const bucket = children.get(parent) ?? [];
+      bucket.push(project);
+      children.set(parent, bucket);
+    }
+    const out: { project: Project; depth: number }[] = [];
+    const seen = new Set<number>();
+    const folded = collapsedFolders();
+    const visit = (parent: string | null, depth: number, hidden: boolean) => {
+      for (const project of children.get(parent) ?? []) {
+        if (seen.has(project.id)) continue;
+        seen.add(project.id);
+        if (!hidden) out.push({ project, depth });
+        visit(project.uuid, depth + 1, hidden || folded.has(project.uuid));
+      }
+    };
+    visit(null, 0, false);
+    return out;
+  });
+
   return (
     <View
       class={
@@ -573,7 +648,7 @@ export function Sidebar() {
                 action={() => newProjectOpen.set(true)}
                 dropRoot
               />
-              <Each of={projectTree()} key={(node) => node.project.id}>
+              <Each of={sidebarTree()} key={(node) => node.project.id}>
                 {(node) => (
                   <DataRow
                     testID={`project-row-${node().project.id}`}
@@ -583,10 +658,56 @@ export function Sidebar() {
                     selected={view() === "project" && activeProjectId() === node().project.id}
                     count={projectCount(node().project.id)}
                     indent={node().depth}
+                    hasChildren={hasProjectChildren(node().project)}
+                    collapsed={collapsedFolders().has(node().project.uuid)}
+                    onToggleCollapse={() => toggleFolder(node().project.uuid)}
+                    onContextMenu={(event) =>
+                      projectContextMenu.set({
+                        x: event.pagePosition.x,
+                        y: event.pagePosition.y,
+                        projectId: node().project.id,
+                      })
+                    }
                     onPress={() => selectView("project", node().project.id)}
                   />
                 )}
               </Each>
+
+              <If when={archivedProjects().length > 0}>
+                <View
+                  testID="sidebar-archived-header"
+                  class="h-[28px] flex-row items-center gap-[4px] px-[8px] pt-[6px] rounded-[10px] hover:bg-muted active:bg-muted"
+                  role="button"
+                  accessibilityLabel="已归档项目"
+                  onPress={() => archivedOpen.set(!archivedOpen())}
+                >
+                  <Icon name={archivedOpen() ? "ChevronDown" : "ChevronRight"} size="xs" />
+                  <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">已归档</Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    {archivedProjects().length}
+                  </Text>
+                </View>
+                <If when={archivedOpen()}>
+                  <Each of={archivedProjects()} key={(project) => project.id}>
+                    {(project) => (
+                      <DataRow
+                        label={project().title}
+                        dotColor={project().hex_color}
+                        selected={false}
+                        onContextMenu={(event) =>
+                          projectContextMenu.set({
+                            x: event.pagePosition.x,
+                            y: event.pagePosition.y,
+                            projectId: project().id,
+                            archived: true,
+                          })
+                        }
+                        onPress={() => selectView("project", project().id)}
+                      />
+                    )}
+                  </Each>
+                </If>
+              </If>
 
               <SidebarSection
                 title="标签"
@@ -1829,6 +1950,184 @@ export function TaskContextMenuOverlay() {
           }}
         </If>
       )}
+    </If>
+  );
+}
+
+/** 项目右键菜单（侧栏项目行 / 已归档行）：编辑 / 归档·恢复 / 删除保护，确认区菜单内联。 */
+export function ProjectContextMenuOverlay() {
+  const mode = signal<"main" | "archive" | "restore" | "delete" | "blocked">("main");
+  effect(() => {
+    if (projectContextMenu() == null) untracked(() => mode.set("main"));
+  });
+  return (
+    <If when={projectContextMenu()}>
+      {(menu) => {
+        const project = () =>
+          projects().find((row) => row.id === menu().projectId) ??
+          archivedProjects().find((row) => row.id === menu().projectId) ??
+          null;
+        const undoneCount = () =>
+          tasks().filter(
+            (task) => task.project_id === menu().projectId && task.done === 0,
+          ).length;
+        return (
+          <If when={project()}>
+            {(row) => {
+              const close = () => {
+                mode.set("main");
+                projectContextMenu.set(null);
+              };
+              const run = (fn: () => void | Promise<void>) => {
+                close();
+                void fn();
+              };
+              return (
+                <View class="absolute inset-0" style={{ zIndex: 85 }}>
+                  <View class="absolute inset-0" onPress={close} />
+                  <View
+                    class="absolute w-[248px] flex-col rounded-[18px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.18)]"
+                    style={{
+                      left: Math.max(8, Math.min(menu().x, windowSize().width - 256)),
+                      top: Math.max(8, Math.min(menu().y, windowSize().height - 360)),
+                    }}
+                  >
+                    <View class="px-[10px] py-[4px]">
+                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                        {row().title}
+                      </Text>
+                    </View>
+                    <View class="my-[4px] h-[1px] w-full bg-border" />
+                    <If when={mode() === "main"}>
+                      <ContextRow
+                        icon="Edit"
+                        label="编辑项目"
+                        onPress={() => run(() => editProjectTarget.set(row()))}
+                      />
+                      <If when={menu().archived === true}>
+                        <ContextRow
+                          icon="Back"
+                          label="取消归档"
+                          onPress={() => mode.set("restore")}
+                        />
+                      </If>
+                      <If when={menu().archived !== true}>
+                        <ContextRow
+                          icon="Archive"
+                          label="归档项目"
+                          onPress={() => mode.set("archive")}
+                        />
+                      </If>
+                      <ContextRow
+                        icon="Delete"
+                        label="删除项目"
+                        destructive
+                        onPress={() => mode.set(undoneCount() > 0 ? "blocked" : "delete")}
+                      />
+                    </If>
+                    <If when={mode() === "archive"}>
+                      <View class="px-[10px] py-[6px] flex-col gap-[6px]">
+                        <Text class="text-[13px] font-semibold text-foreground">
+                          确定要归档「{row().title}」吗？
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground">
+                          归档后项目从列表收起，可在「已归档」中恢复。
+                        </Text>
+                        <View class="flex-row justify-end gap-[6px] pt-[2px]">
+                          <Button
+                            size="xs"
+                            accessibilityLabel="取消归档确认"
+                            onPress={() => mode.set("main")}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            accessibilityLabel="确认归档项目"
+                            onPress={() => run(() => archiveProject(row()))}
+                          >
+                            归档
+                          </Button>
+                        </View>
+                      </View>
+                    </If>
+                    <If when={mode() === "restore"}>
+                      <View class="px-[10px] py-[6px] flex-col gap-[6px]">
+                        <Text class="text-[13px] font-semibold text-foreground">
+                          确定要取消归档「{row().title}」吗？
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground">
+                          恢复后项目回到侧栏列表。
+                        </Text>
+                        <View class="flex-row justify-end gap-[6px] pt-[2px]">
+                          <Button
+                            size="xs"
+                            accessibilityLabel="取消恢复确认"
+                            onPress={() => mode.set("main")}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            accessibilityLabel="确认恢复项目"
+                            onPress={() => run(() => restoreProject(row()))}
+                          >
+                            恢复
+                          </Button>
+                        </View>
+                      </View>
+                    </If>
+                    <If when={mode() === "delete"}>
+                      <View class="px-[10px] py-[6px] flex-col gap-[6px]">
+                        <Text class="text-[13px] font-semibold text-foreground">
+                          确定要删除项目「{row().title}」吗？
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground">删除后无法撤销。</Text>
+                        <View class="flex-row justify-end gap-[6px] pt-[2px]">
+                          <Button
+                            size="xs"
+                            accessibilityLabel="取消删除确认"
+                            onPress={() => mode.set("main")}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="destructive"
+                            accessibilityLabel="确认删除项目"
+                            onPress={() => run(() => deleteProject(row()))}
+                          >
+                            删除
+                          </Button>
+                        </View>
+                      </View>
+                    </If>
+                    <If when={mode() === "blocked"}>
+                      <View class="px-[10px] py-[6px] flex-col gap-[6px]">
+                        <Text class="text-[13px] font-semibold text-foreground">无法删除</Text>
+                        <Text class="text-[12px] text-muted-foreground">
+                          该项目下还有 {undoneCount()} 条未完成任务，请先清空或移走任务后再删除。
+                        </Text>
+                        <View class="flex-row justify-end pt-[2px]">
+                          <Button
+                            size="xs"
+                            accessibilityLabel="我知道了"
+                            onPress={close}
+                          >
+                            我知道了
+                          </Button>
+                        </View>
+                      </View>
+                    </If>
+                  </View>
+                </View>
+              );
+            }}
+          </If>
+        );
+      }}
     </If>
   );
 }

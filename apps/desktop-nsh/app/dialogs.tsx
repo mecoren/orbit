@@ -20,6 +20,7 @@ import {
   createLabel,
   createProject,
   createTask,
+  editProjectTarget,
   dayPlan,
   dayPlanPrefs,
   labels,
@@ -31,6 +32,7 @@ import {
   newTaskOpen,
   newTaskPresetDue,
   parseTemplate,
+  projectScopeMap,
   projects,
   REPEAT_LABELS,
   request,
@@ -38,6 +40,7 @@ import {
   shortcutHelpOpen,
   templates,
   todayZero,
+  updateProject,
   view,
   viewDefaultDueMs,
 } from "./store";
@@ -809,6 +812,120 @@ export function ShortcutHelpDialog() {
           )}
         </Each>
         <Text class="text-[12px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
+      </View>
+    </Dialog>
+  );
+}
+
+/** 编辑项目：侧栏右键菜单 / 项目操作入口共用（标题 / 颜色 / 上级文件夹 / 回顾周期）。 */
+export function EditProjectDialog() {
+  const title = linkedSignal(() => editProjectTarget()?.title ?? "");
+  const color = linkedSignal(() => editProjectTarget()?.hex_color ?? PROJECT_COLORS[0]);
+  const parentUuid = linkedSignal(() => editProjectTarget()?.parent_uuid ?? null);
+  const reviewDays = linkedSignal(() => editProjectTarget()?.review_interval_days ?? null);
+
+  const parentCandidates = () => {
+    const editing = editProjectTarget();
+    if (!editing) return projects().filter((p) => p.is_archived === 0);
+    const scope = projectScopeMap().get(editing.id) ?? [editing.id];
+    return projects().filter((p) => p.is_archived === 0 && !scope.includes(p.id));
+  };
+  const reviewLabel = (days: number | null) => {
+    if (days == null || days <= 0) return "关闭";
+    if (days === 1) return "每天";
+    if (days === 7) return "每周";
+    if (days === 14) return "每两周";
+    if (days === 30) return "每月";
+    return `每 ${days} 天`;
+  };
+
+  return (
+    <Dialog
+      open={editProjectTarget() != null}
+      title="编辑项目"
+      cancelText="取消"
+      confirmText="保存"
+      onOpenChange={(e) => {
+        if (!e.open) editProjectTarget.set(null);
+      }}
+      onConfirm={async () => {
+        const editing = editProjectTarget();
+        if (!editing || !title().trim()) return;
+        // 先取值再清空目标：linkedSignal 依赖 editProjectTarget，清空后会立即回到初值。
+        const input = {
+          title: title().trim(),
+          hex_color: color(),
+          parent_uuid: parentUuid(),
+          review_interval_days: reviewDays(),
+        };
+        editProjectTarget.set(null);
+        await updateProject(editing, input);
+      }}
+    >
+      <View class="flex-col gap-[10px]">
+        <TextField
+          label="名称"
+          accessibilityLabel="编辑项目名称"
+          value={title()}
+          onChange={(e) => title.set(e.value)}
+        />
+        <View class="flex-col gap-[6px]">
+          <UiText textType="body2" tone="secondary">
+            颜色
+          </UiText>
+          <ColorPalette
+            value={color()}
+            rows={4}
+            hueColumns={8}
+            showPreview
+            showHex
+            accessibilityLabel="编辑项目颜色"
+            onChange={(e) => color.set(e.value.slice(0, 7))}
+          />
+        </View>
+        <DropdownMenu
+          trigger={
+            <FieldTrigger
+              label="上级"
+              value={
+                parentUuid() == null
+                  ? "顶层项目"
+                  : (projects().find((p) => p.uuid === parentUuid())?.title ?? "顶层项目")
+              }
+            />
+          }
+        >
+          <DropdownMenuItem checked={parentUuid() == null} onSelect={() => parentUuid.set(null)}>
+            顶层项目
+          </DropdownMenuItem>
+          <Each of={parentCandidates()} key={(project) => project.id}>
+            {(project) => (
+              <DropdownMenuItem
+                checked={parentUuid() === project().uuid}
+                onSelect={() => parentUuid.set(project().uuid)}
+              >
+                {project().title}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
+        <DropdownMenu
+          trigger={<FieldTrigger label="回顾" value={reviewLabel(reviewDays())} />}
+        >
+          <DropdownMenuItem checked={reviewDays() == null} onSelect={() => reviewDays.set(null)}>
+            关闭回顾
+          </DropdownMenuItem>
+          <Each of={[1, 7, 14, 30]} key={(days) => days}>
+            {(days) => (
+              <DropdownMenuItem
+                checked={reviewDays() === days()}
+                onSelect={() => reviewDays.set(days())}
+              >
+                {reviewLabel(days())}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
       </View>
     </Dialog>
   );
