@@ -678,6 +678,24 @@ class OrbitRepository(
         batchUpdate(ids) { it.copy(dueDate = toDay) }
     }
 
+    /** 批量改期快捷档（今天/明天/下周落 18:00，清除截止清 dueDate/dueTime）。 */
+    fun batchReschedule(
+        ids: Collection<Long>,
+        choice: BatchReschedule,
+    ) {
+        if (ids.isEmpty()) return
+        val targetDay = BatchActions.rescheduleDay(choice, todayLocal().epochDay())
+        batchUpdate(ids) { task ->
+            if (targetDay == null) {
+                if (task.dueDate == null) task else task.copy(dueDate = null, dueTime = null)
+            } else if (task.dueDate == targetDay) {
+                task
+            } else {
+                task.copy(dueDate = targetDay, dueTime = BatchActions.DUE_TIME_MINUTES)
+            }
+        }
+    }
+
     /**
      * 逾期区「全部顺延」：截止落 18:00 收工时刻；18:00 已过则顺延到明天，
      * 否则顺延到今天 18:00 会立刻重新落回逾期桶（对齐 Flutter 口径）。
@@ -715,83 +733,143 @@ class OrbitRepository(
 
     data class ToggleResult(val task: Task, val nowDone: Boolean, val spawned: Task?)
 
+    data class BatchDoneResult(
+        val targetDone: Boolean,
+        val changed: Int,
+        val spawned: Int,
+    )
+
+    /**
+     * 仅在 [d] 上执行一次完成/取消完成（不落盘）：供单条 toggleDone 与批量完成共用，
+     * 保证重复任务推进下一实例、活动流与提醒迁移只有一份实现。
+     */
+    private fun toggleDoneIn(
+        d: OrbitData,
+        id: Long,
+        today: Int,
+        now: Long,
+    ): Pair<OrbitData, ToggleResult?> {
+        val task = d.tasks.firstOrNull { it.id == id } ?: return d to null
+        if (task.done) {
+            val reopened =
+                task.copy(
+                    status = TaskStatus.PENDING,
+                    doneAt = null,
+                    updatedAt = today,
+                    activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
+                )
+            val next = d.copy(tasks = d.tasks.map { if (it.id == id) reopened else it })
+            return next to ToggleResult(reopened, false, null)
+        }
+
+        val completed =
+            task.copy(
+                status = TaskStatus.DONE,
+                doneAt = today,
+                updatedAt = today,
+                // 对齐 core：完成任务不改 percent_done（进度只由子任务勾选派生）。
+                activities = appendActivity(task.activities, Activity(now, "done", "完成了任务", now)),
+            )
+        var nextId = d.nextId
+        val nextDue = nextRepeatDue(task, today)
+        // 下一实例继承提醒：按到期日差整体平移（对齐 Flutter 重复任务派生口径），
+        // 提醒 id 重新分配，避免与已完成实例的闹钟/日志 id 冲突。
+        val dayShift = if (task.dueDate != null && nextDue != null) nextDue - task.dueDate!! else 0
+        val carriedReminders =
+            if (dayShift > 0) {
+                task.reminders.filter { !it.notified }.map { reminder ->
+                    reminder.copy(
+                        id = nextId++,
+                        remindAt = reminder.remindAt + dayShift * 86_400_000L,
+                        notified = false,
+                    )
+                }
+            } else {
+                emptyList()
+            }
+        val spawned =
+            if (nextDue != null) {
+                val id2 = nextId++
+                completed.copy(
+                    id = id2,
+                    uuid = "task-$id2-${now + 1}",
+                    status = TaskStatus.PENDING,
+                    doneAt = null,
+                    percentDone = 0,
+                    dueDate = nextDue,
+                    // 开始日期按 due 差值同步平移（对齐 core NextInstancePlan.delta_ms）。
+                    startDate = task.startDate?.let { it + dayShift },
+                    repeatEndParam =
+                        if (task.repeatEndType == RepeatEnd.AFTER_COUNT) {
+                            (task.repeatEndParam - 1).coerceAtLeast(0)
+                        } else {
+                            task.repeatEndParam
+                        },
+                    myDayDate = null,
+                    reminders = carriedReminders,
+                    comments = emptyList(),
+                    activities = listOf(Activity(now + 1, "create", "由重复任务创建", now + 1)),
+                    subtasks = task.subtasks.map { it.copy(id = nextId++, done = false) },
+                    createdAt = today,
+                    updatedAt = today,
+                    position = (d.tasks.minOfOrNull { it.position } ?: 0) - 1,
+                )
+            } else {
+                null
+            }
+        val next =
+            d.copy(
+                tasks = d.tasks.map { if (it.id == id) completed else it } + listOfNotNull(spawned),
+                nextId = nextId,
+            )
+        return next to ToggleResult(task, true, spawned)
+    }
+
     /**
      * 勾选完成/取消完成。重复任务在完成时派生下一实例（同日/周/月），
      * 下一实例保留标签与子任务结构但清空完成态，并重置提醒。
      */
     fun toggleDone(id: Long): ToggleResult? {
-        val task = task(id) ?: return null
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
-        if (task.done) {
-            val reopened = task.copy(
-                status = TaskStatus.PENDING,
-                doneAt = null,
-                updatedAt = today,
-                activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
-            )
-            mutate { d -> d.copy(tasks = d.tasks.map { if (it.id == id) reopened else it }) }
-            return ToggleResult(reopened, false, null)
-        }
-
-        val completed = task.copy(
-            status = TaskStatus.DONE,
-            doneAt = today,
-            updatedAt = today,
-            // 对齐 core：完成任务不改 percent_done（进度只由子任务勾选派生）。
-            activities = appendActivity(task.activities, Activity(now, "done", "完成了任务", now)),
-        )
-        var nextId = data.nextId
-        val nextDue = nextRepeatDue(task, today)
-        // 下一实例继承提醒：按到期日差整体平移（对齐 Flutter 重复任务派生口径），
-        // 提醒 id 重新分配，避免与已完成实例的闹钟/日志 id 冲突。
-        val dayShift = if (task.dueDate != null && nextDue != null) nextDue - task.dueDate!! else 0
-        val carriedReminders = if (dayShift > 0) {
-            task.reminders.filter { !it.notified }.map { reminder ->
-                reminder.copy(
-                    id = nextId++,
-                    remindAt = reminder.remindAt + dayShift * 86_400_000L,
-                    notified = false,
-                )
-            }
-        } else {
-            emptyList()
-        }
-        val spawned = if (nextDue != null) {
-            val id2 = nextId++
-            completed.copy(
-                id = id2,
-                uuid = "task-$id2-${now + 1}",
-                status = TaskStatus.PENDING,
-                doneAt = null,
-                percentDone = 0,
-                dueDate = nextDue,
-                // 开始日期按 due 差值同步平移（对齐 core NextInstancePlan.delta_ms）。
-                startDate = task.startDate?.let { it + dayShift },
-                repeatEndParam = if (task.repeatEndType == RepeatEnd.AFTER_COUNT) {
-                    (task.repeatEndParam - 1).coerceAtLeast(0)
-                } else {
-                    task.repeatEndParam
-                },
-                myDayDate = null,
-                reminders = carriedReminders,
-                comments = emptyList(),
-                activities = listOf(Activity(now + 1, "create", "由重复任务创建", now + 1)),
-                subtasks = task.subtasks.map { it.copy(id = nextId++, done = false) },
-                createdAt = today,
-                updatedAt = today,
-                position = (data.tasks.minOfOrNull { it.position } ?: 0) - 1,
-            )
-        } else {
-            null
-        }
+        var result: ToggleResult? = null
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map { if (it.id == id) completed else it } + listOfNotNull(spawned),
-                nextId = nextId,
-            )
+            val (next, res) = toggleDoneIn(d, id, today, now)
+            result = res
+            next
         }
-        return ToggleResult(task, true, spawned)
+        return result
+    }
+
+    /**
+     * 批量完成/取消完成（对齐 Flutter `_runBatch(BatchAction.toggleDone)`）：
+     * 目标由选中集派生（只要还有未完成就统一完成，否则统一取消完成）；
+     * 完成重复任务按要求推进下一期，整批一次 mutation（撤销走调用方快照）。
+     */
+    fun batchSetDone(ids: Collection<Long>): BatchDoneResult {
+        if (ids.isEmpty()) return BatchDoneResult(targetDone = false, changed = 0, spawned = 0)
+        val idSet = ids.toSet()
+        val targets = data.tasks.filter { it.id in idSet }
+        val targetDone = BatchActions.toggleDoneTarget(targets)
+        val today = todayLocal().epochDay()
+        val now = Clock.System.now().toEpochMilliseconds()
+        var changed = 0
+        var spawned = 0
+        mutate { initial ->
+            var cur = initial
+            for (task in targets) {
+                val current = cur.tasks.firstOrNull { it.id == task.id } ?: continue
+                if (current.done == targetDone) continue
+                val (next, res) = toggleDoneIn(cur, task.id, today, now)
+                if (res != null) {
+                    cur = next
+                    changed++
+                    if (res.spawned != null) spawned++
+                }
+            }
+            cur
+        }
+        return BatchDoneResult(targetDone, changed, spawned)
     }
 
     fun softDelete(id: Long) {

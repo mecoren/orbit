@@ -50,6 +50,8 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.BatchActions
+import cn.wait.orbit.cmp.data.BatchReschedule
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.TaskGrouping
 import cn.wait.orbit.cmp.data.TaskQuery
@@ -81,8 +83,12 @@ import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
-import cn.wait.orbit.cmp.ui.sheets.showBatchActions
+import cn.wait.orbit.cmp.ui.sheets.showConfirm
+import cn.wait.orbit.cmp.ui.sheets.showLabelMultiPicker
+import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
+import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
+import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import kotlinx.coroutines.delay
@@ -174,6 +180,11 @@ fun TaskListScreen(
     // 非「已完成」视图的可见任务集（看板/表格/矩阵/多选共用未完成集）。
     val displayTasks = if (spec.quickView == QuickView.DONE) filtered else undone
     val openCount = undone.size
+    val selectedTasks = selectedIds.mapNotNull { state.repo.task(it) }
+    val finishBatch: () -> Unit = {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
 
     val isSpecialGroups = spec.quickView == QuickView.UPCOMING || spec.quickView == QuickView.DONE
     val groups = remember(filtered, spec.quickView) {
@@ -660,27 +671,143 @@ fun TaskListScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = orbitBottomNavClearance(extra = 8.dp)),
-                        onComplete = {
-                            state.undoable("已完成 ${selectedIds.size} 项") {
-                                selectedIds.forEach { id -> state.repo.setStatus(id, TaskStatus.DONE) }
-                            }
-                            selectionMode = false
-                            selectedIds = emptySet()
-                        },
-                        onDelete = {
-                            val count = selectedIds.size
-                            state.undoable("已删除 $count 项") {
-                                selectedIds.forEach { id -> state.repo.softDelete(id) }
-                            }
-                            selectionMode = false
-                            selectedIds = emptySet()
-                        },
-                        onMore = {
-                            showBatchActions(state, overlay, selectedIds) {
-                                selectionMode = false
-                                selectedIds = emptySet()
-                            }
-                        },
+                        actions = listOf(
+                            BatchBarAction(
+                                label = if (BatchActions.toggleDoneTarget(selectedTasks)) "完成" else "取消完成",
+                                icon = OrbitIconName.checkCircle2,
+                            ) {
+                                val ids = selectedIds
+                                if (BatchActions.toggleDoneTarget(selectedTasks)) {
+                                    val before = state.repo.data
+                                    val result = state.repo.batchSetDone(ids)
+                                    val text = if (result.spawned > 0) {
+                                        "已更新 ${ids.size} 个任务的完成状态 · 已生成 ${result.spawned} 条下一期"
+                                    } else {
+                                        "已更新 ${ids.size} 个任务的完成状态"
+                                    }
+                                    state.showToast(text, "撤销") { state.repo.restore(before) }
+                                } else {
+                                    state.undoable("已将 ${ids.size} 个任务移回待办") {
+                                        state.repo.batchSetDone(ids)
+                                    }
+                                }
+                                finishBatch()
+                            },
+                            BatchBarAction("状态", OrbitIconName.circleDot) {
+                                val ids = selectedIds
+                                val toward = BatchActions.statusToDoingTarget(selectedTasks)
+                                state.undoable(
+                                    if (toward) "已推进 ${ids.size} 个任务到进行中" else "已将 ${ids.size} 个任务移回待办",
+                                ) {
+                                    state.repo.batchUpdate(ids) { task ->
+                                        if (toward) {
+                                            if (task.done || task.status == TaskStatus.DOING) {
+                                                task
+                                            } else {
+                                                task.copy(status = TaskStatus.DOING, doneAt = null)
+                                            }
+                                        } else {
+                                            if (!task.done && task.status == TaskStatus.PENDING) {
+                                                task
+                                            } else {
+                                                task.copy(status = TaskStatus.PENDING, doneAt = null)
+                                            }
+                                        }
+                                    }
+                                }
+                                finishBatch()
+                            },
+                            BatchBarAction("我的一天", OrbitIconName.sun) {
+                                val ids = selectedIds
+                                val join = BatchActions.myDayJoinTarget(selectedTasks, todayDay)
+                                state.undoable(
+                                    if (join) "已将 ${ids.size} 个任务加入我的一天" else "已将 ${ids.size} 个任务移出我的一天",
+                                ) {
+                                    state.repo.batchUpdate(ids) { task ->
+                                        val target = if (join) todayDay else null
+                                        if (task.myDayDate == target) task else task.copy(myDayDate = target)
+                                    }
+                                }
+                                finishBatch()
+                            },
+                            BatchBarAction("收藏", OrbitIconName.star) {
+                                val ids = selectedIds
+                                val favorite = BatchActions.favoriteTarget(selectedTasks)
+                                state.undoable(
+                                    if (favorite) "已收藏 ${ids.size} 个任务" else "已取消收藏 ${ids.size} 个任务",
+                                ) {
+                                    state.repo.batchUpdate(ids) { task ->
+                                        if (task.favorite == favorite) task else task.copy(favorite = favorite)
+                                    }
+                                }
+                                finishBatch()
+                            },
+                            BatchBarAction("优先级", OrbitIconName.flag) {
+                                val ids = selectedIds
+                                showPriorityPicker(overlay, 0) { priority ->
+                                    state.undoable("已调整 ${ids.size} 个任务的优先级") {
+                                        state.repo.batchUpdate(ids) { task ->
+                                            if (task.priority == priority) task else task.copy(priority = priority)
+                                        }
+                                    }
+                                    finishBatch()
+                                }
+                            },
+                            BatchBarAction("改期", OrbitIconName.calendar) {
+                                val ids = selectedIds
+                                showSelectSheet(
+                                    overlay,
+                                    "批量改期",
+                                    BatchReschedule.entries.map { it.label },
+                                    -1,
+                                ) { index ->
+                                    val choice = BatchReschedule.entries[index]
+                                    state.undoable("已调整 ${ids.size} 个任务的截止时间") {
+                                        state.repo.batchReschedule(ids, choice)
+                                    }
+                                    finishBatch()
+                                }
+                            },
+                            BatchBarAction("移项目", OrbitIconName.folder) {
+                                val ids = selectedIds
+                                showProjectPicker(state, overlay, null) { projectId ->
+                                    state.undoable("已移动 ${ids.size} 个任务") {
+                                        state.repo.batchUpdate(ids) { task ->
+                                            if (task.projectId == projectId) task else task.copy(projectId = projectId)
+                                        }
+                                    }
+                                    finishBatch()
+                                }
+                            },
+                            BatchBarAction("加标签", OrbitIconName.tag) {
+                                val ids = selectedIds
+                                showLabelMultiPicker(state, overlay, emptySet()) { picked ->
+                                    if (picked.isNotEmpty()) {
+                                        state.undoable("已为 ${ids.size} 个任务加标签") {
+                                            state.repo.batchUpdate(ids) { task ->
+                                                task.copy(labelIds = (task.labelIds + picked).distinct())
+                                            }
+                                        }
+                                    }
+                                    finishBatch()
+                                }
+                            },
+                            BatchBarAction("删除", OrbitIconName.trash2, destructive = true) {
+                                val ids = selectedIds
+                                showConfirm(
+                                    overlay,
+                                    "删除 ${ids.size} 个任务？",
+                                    "删除后移入回收站，可在回收站中恢复。",
+                                    "删除",
+                                    true,
+                                ) {
+                                    state.undoable("已删除 ${ids.size} 个任务") {
+                                        ids.forEach { id -> state.repo.softDelete(id) }
+                                    }
+                                    finishBatch()
+                                }
+                            },
+                        ),
                     )
                 }
             }
@@ -815,49 +942,59 @@ private fun SelectionHeader(count: Int, onSelectAll: () -> Unit, onExit: () -> U
     }
 }
 
+private data class BatchBarAction(
+    val label: String,
+    val icon: OrbitIconName,
+    val destructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/** 批量动作工具条（对齐 Flutter `_batchToolbar`）：一级动作横排 + 横向滚动，避免折行挤压列表。 */
 @Composable
 private fun SelectionActionBar(
-    onComplete: () -> Unit,
-    onDelete: () -> Unit,
-    onMore: () -> Unit,
+    actions: List<BatchBarAction>,
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .clip(OrbitShapes.medium)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(OrbitShapes.large)
             .background(colors.surfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BulkAction("完成", OrbitIconName.checkCircle2, colors.accent, onClick = onComplete, modifier = Modifier.weight(1f))
-        BulkAction("删除", OrbitIconName.trash2, colors.destructive, onClick = onDelete, modifier = Modifier.weight(1f))
-        BulkAction("更多", OrbitIconName.ellipsis, colors.bodyText, onClick = onMore, modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            actions.forEach { action ->
+                BulkAction(action)
+            }
+        }
     }
 }
 
 @Composable
-private fun BulkAction(
-    label: String,
-    icon: OrbitIconName,
-    tint: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(tint.copy(alpha = 0.10f))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+private fun BulkAction(action: BatchBarAction) {
+    val colors = OrbitTheme.colors
+    val tint = if (action.destructive) colors.destructive else colors.bodyText
+    Column(
+        modifier = Modifier
+            .width(64.dp)
+            .height(48.dp)
+            .clip(OrbitShapes.small)
+            .clickable(onClick = action.onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        OrbitIcon(icon, tint, size = 18.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        OrbitIcon(action.icon, tint, size = 22.dp)
+        Spacer(Modifier.height(2.dp))
+        Text(action.label, color = tint, fontSize = 11.sp, maxLines = 1)
     }
 }
 
