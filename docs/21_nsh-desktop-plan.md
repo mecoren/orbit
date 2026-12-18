@@ -715,3 +715,57 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=48480 booted=true`（打包版启动并真实落库 `orbit.db` + `settings.json`） |
 | 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=131`、`idleRssMB=83.3`、`steadyRssMB=83.3`、`cpuSecAfter4s=0.38`；`ORBIT_NSH_PERF_OK`（§15 基线：126ms / 78.7MB / 0.39s；RSS +4.6MB 随 runner 体积 54.0MB 增长，可接受） |
 | 真窗截图 | PrintWindow 采集尝试 | 本轮未采得（本机采集脚本超时；不伪造截图）。视觉与交互以 41 例无头用例（含日历五档/布局/响应式/虚拟化/字号几何）与打包冷启动冒烟为准 |
+
+---
+
+## 17. 第 17 轮：nsh nightly 2026-12-18 升级、原生拖拽四域与 Tauri 交互面补齐（2026-12-19）
+
+触发：用户要求完整端到端全流程开发——使用互联网最新 nsh / nsh-kit（含测试/nightly）、不得 webview；
+以 Tauri 桌面实现为唯一功能基准并保留现有 Apple-inspired UI；补齐布局/动效/交互/性能并交付可生产版本。
+
+### 17.1 基线、工具链与审计
+
+| 项 | 事实 |
+| --- | --- |
+| 分支 | `git fetch --all --prune` 后仅 `main`（`a51cb55`，已含 origin/main）无其它可合并分支；工作区干净 |
+| 最新 nsh | **nightly 2026-12-18（`f930f60`，2026-12-18T14:13:52Z 发布，晚于 v0.10.1 稳定版 11:15Z）**；`nsh-windows-x86_64.zip` 139,342,667 B，SHA256 `f0980b9d94eb08e458426ad2e727467fa033a1aa787f41729e69a56e50daadc0` 与 GitHub API asset digest 一致；解压到 `C:\Users\wait\.nsh-dist\nightly-2026-12-18\extracted\nsh`，`nsh --version` → `nsh 0.10.0 (f930f60 nightly 2026-12-18)` |
+| nsh-kit | 官方随行套件即 `nsh/base`（同 nightly 构建；crates.io / GitHub 无独立 `nsh-kit` 包，`nsh-core`/`nsh-base` 无第三方 UI 库） |
+| 版本约束 | nightly CLI 的 `.nsh/rust-describe` 生成 git rev `f930f60` 的 `nsh-core`/`nsh-base`，并拒绝高于自身版本的 crate；`ext/orbit-native` 固定 `nsh-core = "=0.10.0"`（crates.io 0.10.0，与 nightly 同线） |
+| 基线门禁 | `nsh-parity` → `NSH_PARITY_OK`（共享 130 / Tauri 独有 31 白名单 / NSH 独有 9 白名单）；`sync-version --check` → 0.1.4；`bump --check` → VERSION_SYNC_OK |
+| 差距审计 | 三路对照 Tauri 前端（features/todo/desktop、components/settings、components/layout、hooks）与 NSH 壳（app/*.tsx）：P0 = 原生拖拽整域缺失（列表/看板/日历/时间轴/项目侧栏）、TodayStrip 今日上下文条 + 每日容量预算、任意日期时间选择器、描述多行+Markdown+悬停预览、新建任务未带视图默认；P1 = 右键菜单能力、表格排序方向/列、侧栏项目菜单/归档/折叠、子任务嵌套/关联搜索/重复规则加深、设置项（描述预览/持续提醒默认/安全确认等）、列表键盘与范围多选、布局/排序/日历口径持久化、标题栏同步状态、待办提醒 toast 选项、窄窗搜索；P2 = 设置页深项（主题预设、日历范围抓取、云备份预览、诊断选单等） |
+
+### 17.2 完成判据（Oracle）
+
+| # | 判据 | 验证方式 |
+| --- | --- | --- |
+| N17-O1 | 最新工具链可用 | 本机 `nsh --version` 为 `nightly 2026-12-18 (f930f60)`；`ext/orbit-native/Cargo.toml` 适配 nightly；`nsh check .` 退出码 0；`tsc` 0 |
+| N17-O2 | 无头用例只增不减 | `node apps/desktop-nsh/scripts/test.mjs` 全绿、数量 ≥ 41 且新增拖拽/TodayStrip/交互用例通过（连跑两遍） |
+| N17-O3 | 原生拖拽四域落地 | 列表手排、看板跨列/重排、日历月周改期（保留时刻）、项目侧栏重排/嵌套/顶层，均有 `dragValue`/`onDrop` + 拖拽态样式 + `app.drag` 无头断言 |
+| N17-O4 | Tauri 功能缺口补齐 | TodayStrip + 容量预算；列表/表格/日历右键与操作；任意日期时间选择器；描述多行/Markdown/悬停预览；新建视图默认；表格排序方向；持久化；子任务嵌套/关联搜索；安全确认与设置项等（按 17.3 节点逐条有测试证据） |
+| N17-O5 | 体验与性能 | 拖拽/悬停/弹层动效（`transition` + `data-dragging:`/`data-drag-over:`）落地；热路径走 `computed` 缓存；`perf-probe` 启动/内存不劣化 |
+| N17-O6 | 对标/版本/发版门禁 | `nsh-parity` → `NSH_PARITY_OK`（已落地项从白名单移除、新增第 17 轮与 nightly 流程检查）；`sync-version --check`、`bump --check`、`release-consistency` 全绿 |
+| N17-O7 | 可打包可启动 | `package-windows.mjs` 产出 + `smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK`；`perf-probe.mjs` → `ORBIT_NSH_PERF_OK` |
+| N17-O8 | 文档同步 | 本节回填终验证据、CHANGELOG Unreleased 条目、README/AGENTS 口径一致 |
+
+### 17.3 原子节点（每节点独立可验证，完成即提交 main）
+
+| 节点 | 交付 | 验收 | 预估 |
+| --- | --- | --- | --- |
+| N17-0 | 拉取/合并核对 + 三路审计 + 本节计划入库 | 本节提交；`nsh-parity` / 版本门禁基线通过 | 0.3h |
+| N17-1 | nsh nightly 2026-12-18 工具链接入：`ext/orbit-native` `nsh-core = "=0.10.0"`、锁文件更新、CI/release/门禁口径更新（本机 nightly，CI 固定 0.10.1 兼容） | `nsh check .` 0；`nsh-parity` 0；`nsh --version` nightly | 0.5h |
+| N17-2 | 拖拽原语与纯函数（`app/drag.ts`：`midpoint`、`rescheduleDue/Start`、看板列/卡目标判定、项目落点规划 `planProjectDrop`）+ 列表手工拖拽排序（行内落点上下半区插前/插后、拖拽态、`task.position` 持久化） | `nsh check` 0；`app.drag` 用例：拖 A 到 B 前后改变手排顺序并落库 | 2h |
+| N17-3 | 看板拖拽：卡片拖到列/卡片改状态/优先级/项目 + 列内 `position` 重排；拖拽预览与列/卡 `data-drag-over:` 高亮；非手工排序档提示 | `nsh check` 0；新增看板拖拽用例（状态列/优先级列/项目列各一） | 2h |
+| N17-4 | 日历月/周格拖拽改期：任务 chip 可拖，日格 `onDrop` 按当前 `basis` 改 `due_date`/`start_date`（保留原时分；零点/无日期→18:00；同日不写库）；toast 反馈 | `nsh check` 0；新增日历拖拽用例（验证 due 改期保留时刻 + 起始口径） | 1.5h |
+| N17-5 | 侧栏项目树拖拽：同级重排（上/下半区）、右移嵌套为子项、拖到「项目」分区头移到顶层；`project.update` 写 `sort_order`/`parent_uuid`；防环；拖拽态/指示 | `nsh check` 0；新增项目拖拽用例（重排/嵌套/顶层）+ 树结构断言 | 2h |
+| N17-6 | 今日上下文条 TodayStrip（今日已达成 + 今日已排/每日预算三档色 + 每日容量输入，`Storage` 持久化键 `orbit_capacity_budget_minutes`，空则自隐藏）与容量纯函数 | `nsh check` 0；新增 TodayStrip 用例（完成计数/预算写入与提示） | 1.5h |
+| N17-7 | Tauri 交互面批 A：视图默认注入新建弹层；表格表头排序方向切换；任意日期时间选择器（可复用月历 + 时刻）接详情截止/开始与新建；描述多行编辑 + 轻量 Markdown 渲染 + 悬停预览设置；布局/排序/隐藏完成/日历口径持久化；右键菜单补优先级/项目/标签/删除确认；窄窗搜索框；`mod+k`/`mod+p` 编辑中可用 | `nsh check` 0；每项新增/更新用例；既有用例全绿 | 5h |
+| N17-8 | Tauri 管理/详情面批 B：子任务嵌套（父子缩进/添加子项/提升）；关联任务搜索选择器；重复规则周几/结束预览；安全主密码清除需验证/设置确认；日历设置范围抓取 + 取消；项目侧栏右键菜单/归档区/删除保护；设置项描述预览开关与持续提醒默认间隔；待办提醒 toast 推迟选项 | `nsh check` 0；新增/更新用例；全部通过 | 4h |
+| N17-9 | 体验/性能收口：拖拽/悬停/弹层过渡；热路径 `computed` 缓存（日历月格/项目色/列表派生）；修复审计中布局瑕疵；`perf-probe` 复查 | `nsh check` 0；test ×2；`perf-probe` 达标 | 2h |
+| N17-10 | 终验：check/test×2/parity/version/release-consistency/静态门禁/package/smoke/perf-probe/文档回写 | 全部退出码 0；证据回填 §17.5 | 1.5h |
+
+### 17.4 诚实边界（施工前登记）
+
+- 时间轴（timeline）Tauri 侧存在块移动/缩放拖拽（`timeline-panel.tsx:163-237`），本轮优先落地月/周改期与四域核心；时间轴块拖拽若未完成如实登记并在 §17.5 说明。
+- macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界；沿用 §12.4/§14.4。
+- nsh 为滚动 nightly（同日重编），CI 仍以 crates.io 0.10.1 为可复现基线（与 nightly 0.10.0 同线），本机开发/验收以 nightly 为准。
+
