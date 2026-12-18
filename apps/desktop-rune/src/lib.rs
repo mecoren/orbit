@@ -2096,8 +2096,8 @@ mod tests {
                 i32::from(i % 4 == 0),
             );
             t.priority = (i % 4) as i32;
-            t.due_date = Some(today + (i as i64 - 3) * 86_400_000);
-            t.start_date = Some(today + (i as i64 - 2) * 86_400_000);
+            t.due_date = Some(today + (i - 3) * 86_400_000);
+            t.start_date = Some(today + (i - 2) * 86_400_000);
             t.duration_minutes = Some(45);
             t.is_favorite = i32::from(i <= 2);
             snapshot.tasks.push(t);
@@ -2169,11 +2169,11 @@ mod tests {
                     for mode in CalendarMode::ALL {
                         rt.update(|s, _| s.calendar_mode = mode);
                         rt.frame(0.0);
-                        check(&rt, &format!("{}", view.key()), &mut failures);
+                        check(&rt, view.key(), &mut failures);
                     }
                 } else {
                     rt.frame(0.0);
-                    check(&rt, &format!("{}", view.key()), &mut failures);
+                    check(&rt, view.key(), &mut failures);
                 }
             }
             for page in [Page::Stats, Page::Trash, Page::About] {
