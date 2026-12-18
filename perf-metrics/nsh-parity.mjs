@@ -89,33 +89,20 @@ const TAURI_ONLY = new Map([
   ["business_api::get_todo_comment", "同上"],
   ["business_api::list_todo_reminders", "同上"],
   ["business_api::get_todo_reminder", "同上"],
-  ["business_api::get_todo_task_relation", "NSH 详情关系区未接（docs/21 §9.1）"],
+  ["business_api::get_todo_task_relation", "NSH 详情用 list_task_relations 一次取全量"],
   // ——— 壳层序列化 / 事件流：NSH 无 Tauri IPC 层 ———
-  ["oss_components_api::oss_components", "NSH 关于页只列本壳直接依赖"],
   ["todo_api::recalc_task_percent_done", "core 子任务写路径内部已重算；NSH 无独立 UI 命令"],
   ["todo_api::update_todo_project_sort_order", "NSH 项目排序走快照 sort_order，无拖拽"],
   ["trash_api::trash_meta", "NSH 只读保留档位（get_trash_retention_days）"],
-  ["db_maintenance_api::db_maintenance_routine", "NSH 维护入口未接（docs/21 §9.1）"],
-  ["asset_api::add_task_attachment_from_path", "NSH Picker 只给字节（无路径），走 add_task_attachment"],
-  // ——— 同步高级路径：NSH 只接配置/测试/立即同步/断开 ———
-  ["cloud_sync_api::push_only", "NSH 手动/自动同步统一走 sync_now"],
-  ["cloud_sync_api::pull_then_push", "同上"],
-  ["cloud_sync_api::force_sync", "同上"],
+  ["db_maintenance_api::db_maintenance_routine", "NSH 维护走 db_maintenance（等价聚合入口）"],
+  // ——— 同步引擎构造 / 序列化：NSH 单入口路由不做 IPC 事件层 ———
   ["cloud_sync_api::create_engine", "NSH 用 create_engine_noop（引擎由服务装配）"],
-  ["cloud_sync_api::get_state", "NSH 同步状态在引擎内存，无 IPC 查询"],
-  ["cloud_sync_api::is_running", "NSH 同步互斥由 core sync_now 自身兜住"],
-  ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；NSH 无 IPC 层"],
-  ["cloud_sync_api::result_to_json", "同上"],
-  ["full_sync_backup_api::update_scheduler_state_after_trigger", "NSH 无后台备份调度器"],
+  ["cloud_sync_api::result_to_json", "Tauri 事件 payload 序列化；NSH 无 IPC 层"],
   ["csv_import_api::execute_csv_import", "NSH 走可取消作业 start_csv_import_job + 状态轮询"],
   ["csv_import_api::import_limits", "NSH 导入预览/启动由 core 自行校验限额"],
   ["dev_seed_api::seed_demo_data", "开发辅助命令；NSH 无 seed 入口"],
   ["dev_seed_api::clear_demo_data", "同上"],
-  ["holiday_api::is_holiday_on", "NSH 日历未接农历/节假日（docs/21 §9.1）"],
-  ["holiday_api::fetch_holiday_range", "同上"],
-  ["holiday_api::cancel_holiday_range_fetch", "同上"],
-  ["holiday_api::subscribe_holiday_progress", "同上"],
-  ["holiday_api::auto_update_holidays", "同上"],
+  ["holiday_api::subscribe_holiday_progress", "NSH 以更新中状态 + 取消按钮替代事件流订阅"],
   // 双壳 UI 偏好镜像仅 Tauri↔GPUI；NSH 偏好全量在自身 nsh.json，无 localStorage 载体。
   ["ui_preferences_api::read", "NSH 不参与 Tauri↔GPUI 的 localStorage 镜像（同 rune-parity 口径）"],
   ["ui_preferences_api::merge", "同上"],
@@ -131,6 +118,7 @@ const NSH_ONLY = new Map([
   ["full_sync_backup_api::import_full_sync_backup_from_path", "NSH 按路径恢复（Tauri 同能力在 full_sync_cmd）"],
   ["cloud_sync_api::create_engine_noop", "NSH 连接测试/同步不建真实引擎"],
   ["trash_api::get_trash_retention_days", "NSH 回收站保留档位（Tauri trash_meta 的字段子集）"],
+  ["full_sync_backup_api::calculate_next_backup", "NSH 备份偏好保存/定时 tick 计算下次触发点（Tauri 同口径）"],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);
@@ -258,7 +246,7 @@ const flowChecks = [
   {
     label: "nsh-core 依赖升级到 0.10",
     file: "apps/desktop-nsh/ext/orbit-native/Cargo.toml",
-    needle: 'nsh-core = "0.10.0"',
+    needle: 'nsh-core = "0.10.1"',
   },
   {
     label: "nsh.json 启用 Windows 11 系统背景（Mica）",
@@ -274,6 +262,19 @@ const flowChecks = [
     label: "计划文档登记第 15 轮",
     file: "docs/21_nsh-desktop-plan.md",
     needle: "第 15 轮",
+  },
+  {
+    label: "CI 固定 nsh CLI 0.10.1（最新稳定版）",
+    file: ".github/workflows/ci.yml",
+    needle: "nsh-cli --version 0.10.1",
+  },
+  { label: "NLP 快速输入解析器存在", file: "apps/desktop-nsh/app/nlp.ts", needle: "parseQuickInput" },
+  { label: "日历五档（月/周/年/议程/时间轴）存在", file: "apps/desktop-nsh/app/calendar.tsx", needle: "timeline" },
+  { label: "分诊/周回顾/项目回顾/搜索/命令面板存在", file: "apps/desktop-nsh/app/actions.tsx", needle: "WeeklyReviewDialog" },
+  {
+    label: "计划文档登记第 16 轮",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "第 16 轮",
   },
 ];
 

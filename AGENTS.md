@@ -162,7 +162,7 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 
 ## NSH 桌面壳（apps/desktop-nsh）
 
-- **独立 nsh 应用目录**（不是 Cargo workspace）：Native Shell `nsh` 0.9 + **纯 nsh / nsh-base**
+- **独立 nsh 应用目录**（不是 Cargo workspace）：Native Shell `nsh` 0.10.1（最新稳定版）+ **纯 nsh / nsh-base**
   （`app/kit.tsx` 组件层，零 `nsh-miuix` / 第三方 UI 库），TSX 应用 + `ext/orbit-native`（nshm）；
   壳层只做 JSON 路由转发，业务全部在 `orbit-core`。
 - 构建/验收：`nsh check apps/desktop-nsh`、`node apps/desktop-nsh/scripts/test.mjs`（临时库无头）、
@@ -170,10 +170,9 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
   打包版 `node apps/desktop-nsh/scripts/smoke-packaged.mjs`（boot 真落库冒烟）与
   `node apps/desktop-nsh/scripts/perf-probe.mjs`（启动耗时 + 内存/CPU 采样）。
   宿主程序 `nsh-windows-host.exe` / `nsh-windows-app.exe` 需与 `nsh.exe` 同目录
-  （本机用 `cargo install nsh-windows-host / nsh-windows-app --version 0.9.0` 自建）。
-- **口径**：信息架构与功能面取 Tauri 桌面版；布局几何与视觉表面取 GPUI 壳（Argus 基线）1:1；
-  组件层只用 nsh 原生 View/Text/Scroll/Canvas 与 `nsh/base`（零第三方 UI 库，2026-12-15 已移除 `nsh-miuix`，见 `docs/21` §13）；系统集成走 nsh 0.10 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、`Tray`、`updater`）；`window.backdrop = "window"` 走 DWM Mica、`titleBar.controls = "app"` + `windowControl` 自绘 46×32 窗口钮、字号走 `setFontScale`、长列表走 `List` 虚拟化；数据目录/主密码/设备标识与其它壳共用。
-- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口、§13 去 miuix 记录、§14 第 14 轮）。
+  （本机用 `cargo install nsh-windows-host / nsh-windows-app --version 0.10.1` 自建）。
+- **口径**：信息架构与功能面取 Tauri 桌面版（含日历五档/分诊/周回顾/项目回顾/全局搜索/命令面板/批量/右键菜单/NLP v2）；布局几何与视觉表面取 Apple-inspired 设计体系（同心圆角/字阶/墨色玻璃胶囊，GPUI/Argus 几何基线）；组件层只用 nsh 原生 View/Text/Scroll/Canvas 与 `nsh/base`（零第三方 UI 库，2026-12-15 已移除 `nsh-miuix`，见 `docs/21` §13）；系统集成走 nsh 0.10.1 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、`Tray`、`updater`）；`window.backdrop = "window"` 走 DWM Mica、`titleBar.controls = "app"` + `windowControl` 自绘 46×32 窗口钮、字号走 `setFontScale`、长列表走 `List` 虚拟化；数据目录/主密码/设备标识与其它壳共用。
+- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口、§13 去 miuix 记录、§14–§16 第 14–16 轮）。
   版本真值仍只取 `apps/desktop/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
 
 ## 版本发布与更新流程（改版本号时自动执行）

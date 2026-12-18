@@ -659,3 +659,59 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=15200 booted=true`（打包版启动并真实落库） |
 | 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=126`（基线 797）、`idleRssMB=78.7`、`steadyRssMB=78.7`（基线 75.7，+3.0MB，nsh 0.10 runner 体积增长所致，可接受）、`cpuSecAfter4s=0.39`（基线 0.47）；`ORBIT_NSH_PERF_OK` |
 | 真窗目检 | `nsh run . --target windows` + `PrintWindow(PW_RENDERFULLCONTENT)` | 打包版与 dev host 均渲染正常：标题栏 48、自绘 46×32 窗口钮（min/max/close）、居中搜索、侧栏 184、Mica 半透明壳层；截图 `docs/screenshots/nsh-r15-devhost-*.png`、`docs/screenshots/nsh-r15-packaged.png`（本机留存） |
+
+---
+
+## 16. 第 16 轮：nsh 0.10.1 升级、Tauri 功能面对齐与体验/性能收口（2026-12-18）
+
+触发：用户要求完整端到端全流程开发：使用互联网最新 nsh / nsh-kit 技术栈（无论测试/稳定阶段）、TSX 优先 Rust 补性能、以 Tauri 为唯一功能基准并保留现有 Apple-inspired UI 语言、补齐布局/动效/交互/性能并交付可生产版本。
+
+### 16.1 基线与 Oracle
+
+- 框架版本：**nsh 0.10.1（`b799cb0`，2026-12-18 08:01 UTC，crates.io 最新稳定版，晚于 2026-12-17 nightly）**；`nsh-kit` 即随行 `nsh/base` 无样式行为原语（同 0.10.1 版，无独立包）。
+- 依赖升级：`ext/orbit-native` `nsh-core = "0.10.1"`；CI / release 的 `nsh-cli` / `nsh-windows-host` / `nsh-windows-app` 0.10.1；`nsh-parity` 门禁同步。
+- 设计语言：保留 7af10dc Apple-inspired 体系（同心圆角 26/22/16/14/12/10、32/22/17/15/13/12 字阶、墨色玻璃胶囊），新页面全面吃 `core/theme` token，消除暗色下不可见的 raw hex。
+- Oracle：`nsh check` 0；`tsc` 0；无头用例全绿只增不减（≥33，连跑两遍）；`nsh-parity` → `NSH_PARITY_OK` 且已落地项从白名单移除；打包 + 冒烟 + 性能采样通过；文档/CHANGELOG 同步。
+
+### 16.2 功能对齐（对照 Tauri，逐域落地）
+
+| 域 | 落地内容 |
+| --- | --- |
+| 快速输入 | `app/nlp.ts` 移植 NLP v2（日期/时刻/时长/重复/优先级/#项目/@标签），快速添加实时预览 chips + 视图默认 18:00/周五/我的一天/收藏注入；新建任务弹层补描述/开始/自定义截止/时长/重复/标签/模板子任务 |
+| 视图与列表 | 新增 计划内 / 未完成 / 已完成（Logbook 按完成日倒序分组）；排序（手工/截止/优先级/标题/创建/完成 × 升降序）；批量选择工具条（完成/取消完成/改期/优先级/移动项目/收藏/我的一天/全选/删除）；任务右键菜单（详情/完成/收藏/我的一天/今天/明天/下周/清除截止/复制/删除）；侧栏筛选器分组；项目树父子嵌套 + 项目视角聚合后代 + 项目编辑（上级文件夹/回顾周期） |
+| 日历 | 五档：月 / 周 / 年（12 迷你月 + 干支生肖）/ 议程 / 时间轴（日/三日/周/两周 24h 时间块）；农历/节气/节日副标签（`app/lunar.ts` + `app/almanac.ts`）；截止/开始日期口径切换；选中日任务侧栏 + 当日 NLP 快速添加；右键日格新建；节假日更新/取消 |
+| 管理与流程 | 收件箱分诊（逐卡归项目/今明/清日期/优先级循环/跳过/删除/汇总）；引导式周回顾（逾期/无日期/停滞三步 + 批量顺延 + 唤醒）；项目回顾中心视图（到期项目/开始回顾/已回顾/稍后一周/周期切换）；全局搜索 Ctrl+K（core search FTS+拼音 tasks/projects/comments）；命令面板 Ctrl+P（命令/跳转/最近任务）；快捷键速查更新 |
+| 详情与附件 | 状态（待办/进行中/已完成）、预计时长编辑、拖放附件挂载（`attachment.add_path`）、系统保存对话框导出（`pickSavePath`）/系统默认应用打开（`openPath`）、未同步标记；批量状态 |
+| 同步/备份 | `sync.now` 模式（push_only/pull_then_push/force）+ 取消 + 状态；v2 改密自动 rekey + 失败回滚；v1→v2 升级；`sync_on_change` 5s 防抖；KeyMismatch 识别与恢复提示；同步历史范围筛选；STS Session Token；备份定时调度 tick（60s）+ 偏好（频率/时刻/星期/日期/月份/上次/下次）；云端/本地恢复与删除确认 |
+| 系统与数据 | 节假日 `fetch_range`/`cancel_fetch`/`auto_update`/`is_on` 路由 + 自动更新窗口；CSV 导入进度条与取消；每日摘要预览；开源组件清单；跨零点滚动刷新；开机自启/单实例/全局热键/托盘沿用 |
+| P0 修复 | 900–1199 折叠轨项目/标签不可达 + 侧栏折叠持久化；统计进度条比例 100% 错；统计失败空白 + 重试；详情加载竞态/旧数据/草稿重置；ColorPalette HEX 逐字编辑 + 选中态；看板已完成列与状态；设置导航/筛选弹层溢出；备份偏好快照不响应；暗色 raw 颜色不可见；回收站单条确认/过期清理/到期文案；解锁 busy 态 |
+
+### 16.3 性能与动效
+
+- 派生缓存：`projectScopeMap` / 项目未完成计数 / 活跃筛选条件解析一次 / 热力图索引与最大值 / 年视图按日索引 / 象限一次性分组 / 月历任务映射（替代逐格全量扫描）。
+- 虚拟化：任务列表 / 表格 / 回收站使用 `List`；任务行自适应列宽（<1040 隐藏项目/截止列）；日历/看板按需渲染。
+- 动效：菜单入场/退场过渡（`popupStartingClass`/`popupEndingClass` + `transition`）；按钮/图标钮/开关/色板 hover/active/focus-visible 过渡；`motion-reduce:transition-none` 尊重减少动效；toast 桌面 4.5s 自动收起 + `role=status` + 底部导航避让。
+- 无障碍：行/导航/色板 `role`/`accessibilityState`；破坏性确认 `alertdialog`；附件/关联可点击区域语义化。
+
+### 16.4 诚实边界
+
+- 日历拖拽改期与时间轴块拖拽（Tauri 的 timeslot-drag）本轮未做指针拖拽，改期走右键菜单/批量改期与详情字段。
+- 看板列间拖拽未做，状态切换走详情/批量/右键；表格排序走表头点击。
+- 同步进度为运行中状态 + 取消（nsh 桥为请求-响应单入口，无 Tauri 事件流逐阶段进度事件）。
+- macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界（沿用 §12.4/§14.4）。
+
+### 16.5 终验记录（2026-12-18）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (4.2s)`；`{"version":1,"ok":true,"errors":0,"warnings":0,"diagnostics":[]}`（Rust 侧前次 `Built the Rust crate orbit-native (43.0s)` 通过） |
+| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **41 tests: 41 passed, 0 failed**（25.2s / 23.9s 连跑两遍，无 warn/error；33 → 41 新增 8 例：NLP/Logbook/日历五档/分诊/周回顾/全局搜索/命令面板/批量） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 130 项；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程检查全 ok + 零 nsh-miuix；`NSH_PARITY_OK`（白名单 44 → 31） |
+| 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 发版护栏 | `vitest run src/test/release-consistency.test.ts` | 12/12 passed（0.43s） |
+| 静态门禁 | `audit-unbounded --gate` / `bridge-parity` / `oss-parity --gate` | 0 违例；通过；清单 129 vs 依赖 130 一致 |
+| 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | 首包 `✓ Built the release runner for Windows (40m 53s, 本机他项目占用 cargo 锁)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (1.3s)`；复包缓存 `Built App.tsx (330.3 KB js)` + 1.8s 产出最新 bundle；`Orbit.exe` 54,035,456 B、`Orbit.zip` / `Orbit-0.1.4-windows-x86_64.zip` 22,510,107 B、`Orbit.iss`（本机未装 Inno Setup 6，未编译安装器） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=48480 booted=true`（打包版启动并真实落库 `orbit.db` + `settings.json`） |
+| 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `bootMs=131`、`idleRssMB=83.3`、`steadyRssMB=83.3`、`cpuSecAfter4s=0.38`；`ORBIT_NSH_PERF_OK`（§15 基线：126ms / 78.7MB / 0.39s；RSS +4.6MB 随 runner 体积 54.0MB 增长，可接受） |
+| 真窗截图 | PrintWindow 采集尝试 | 本轮未采得（本机采集脚本超时；不伪造截图）。视觉与交互以 41 例无头用例（含日历五档/布局/响应式/虚拟化/字号几何）与打包冷启动冒烟为准 |
