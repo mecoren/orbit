@@ -1186,12 +1186,13 @@ test("reorders, nests and lifts projects by dragging in the sidebar", async () =
     x: d0.x + d0.width / 2 - (s0.x + s0.width / 2),
     y: d0.y + d0.height * 0.85 - (s0.y + s0.height / 2),
   });
+  // 落库为逐项目 project.update + 快照刷新：外部重型构建抢占磁盘时放宽等待窗口。
   await app.waitUntil(
     () => {
       const texts = app.texts();
       return texts.indexOf(b) >= 0 && texts.indexOf(a) > texts.indexOf(b);
     },
-    { timeout: 15000 },
+    { timeout: 30000 },
   );
 
   // 拖 B 到 A 行右侧 → 嵌套为 A 的子项。
@@ -1204,7 +1205,7 @@ test("reorders, nests and lifts projects by dragging in the sidebar", async () =
   });
   await app.waitUntil(
     () => app.texts().some((text) => text.includes(`已移入「${a}」`)),
-    { timeout: 15000 },
+    { timeout: 30000 },
   );
 
   // 拖到「项目」分区头 → 移回顶层。

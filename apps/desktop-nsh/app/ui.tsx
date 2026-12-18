@@ -386,21 +386,6 @@ function DataRow(props: {
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
     >
-      <If when={props.projectId != null}>
-        <If when={props.hasChildren === true}>
-          <View
-            class="w-[14px] h-[22px] shrink-0 items-center justify-center rounded-[6px] hover:bg-muted active:bg-muted"
-            role="button"
-            accessibilityLabel={`${props.collapsed === true ? "展开" : "折叠"}项目 ${props.label}`}
-            onPress={() => props.onToggleCollapse?.()}
-          >
-            <Icon name={props.collapsed === true ? "ChevronRight" : "ChevronDown"} size="xs" />
-          </View>
-        </If>
-        <If when={props.hasChildren !== true}>
-          <View class="w-[14px] shrink-0" />
-        </If>
-      </If>
       <View class="w-[18px] shrink-0 items-center justify-center">
         <View
           class="w-[7px] h-[7px] rounded-full"
@@ -418,6 +403,17 @@ function DataRow(props: {
       </Text>
       <If when={(props.count ?? 0) > 0}>
         <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
+      </If>
+      {/* 折叠箭头钉在行尾最右（对齐 Tauri：叶子行零占位，不在图标前留死带）。 */}
+      <If when={props.hasChildren === true}>
+        <View
+          class="w-[20px] h-[22px] shrink-0 items-center justify-center rounded-[6px] hover:bg-muted active:bg-muted"
+          role="button"
+          accessibilityLabel={`${props.collapsed === true ? "展开" : "折叠"}项目 ${props.label}`}
+          onPress={() => props.onToggleCollapse?.()}
+        >
+          <Icon name={props.collapsed === true ? "ChevronRight" : "ChevronDown"} size="xs" />
+        </View>
       </If>
     </View>
   );
