@@ -30,37 +30,37 @@
     "flutterRuntime": "universal APK 在本机 Android 37.1 16KB/SwiftShader 模拟器启动即 libflutter.so SIGSEGV（reason=5）；x86_64 split 首次冷启动 6466ms 且进程存活，但 10 次冷启动/PSS 被系统「闹钟与提醒」权限页与 ANR 打断，未取得同口径基线；需稳定真机或非 16KB 镜像复测"
   },
   "measured": {
-    "label": "cmp-release-final",
+    "label": "cmp",
     "pkg": "cn.wait.orbit.cmp",
-    "measuredAt": "2026-12-14T07:05:42.778Z",
+    "measuredAt": "2026-12-18T18:47:51.993Z",
     "coldStart": {
       "runs": [
-        6823,
-        5923,
-        6407,
-        5497,
-        5236,
-        5878,
-        5391,
-        5503,
-        5685,
-        4635
+        1816,
+        1224,
+        846,
+        1436,
+        839,
+        1675,
+        1943,
+        2045,
+        1782,
+        1781
       ],
-      "p50": 5503,
-      "p95": 6823
+      "p50": 1675,
+      "p95": 2045
     },
     "pssMb": {
       "samples": [
-        37.4,
-        37.3,
-        37.3
+        42.2,
+        38.7,
+        39.2
       ],
-      "median": 37.3
+      "median": 39.2
     },
     "jank": {
       "list_scroll": {
-        "ratio": 100,
-        "frames": 1,
+        "ratio": 0,
+        "frames": 0,
         "gpuP50Ms": 4950,
         "environment": "software-gpu"
       },
@@ -70,5 +70,5 @@
       "menu_morph": null
     }
   },
-  "$measuredAt": "2026-12-14T07:05:42.778Z"
+  "$measuredAt": "2026-12-18T18:47:51.993Z"
 }

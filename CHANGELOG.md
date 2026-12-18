@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### CMP 第二十七轮：Flutter 1:1 回归、SaltUI 融合、最新依赖与可发布收口（2026-12-19）
+
+- **依赖升级到最新可用版本**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、kotlinx-datetime **0.9.0**（`kotlin.time.Instant` / `TimeZoneContext` / `month.number` 新 API 迁移）、androidx.fragment **1.9.2**；CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / SaltUI 3.1.0 已为最新稳定线。R8 增 `-dontwarn java.time.zone.ZoneRulesProvider`（datetime 0.9 JVM 内部类）。
+- **视觉体系回到 Flutter 现网 1:1**：回退 Apple-inspired 换血（e16266c），恢复 v2 色板（#F5F6F8 底 / #4E8CFF 主题色 / #3B82F6 待办色 / 六档优先级 / 四象限 `#F44336` 等）、6/10/14/20/28 圆角、18sp 页头、16/12/24 间距与 OS4 玻璃页头；新增 **`scripts/token-parity.mjs`** 逐值对拍 Flutter 现网源码（色板 16 字段×亮暗 / 强调色 / 优先级 / 状态 / 象限 / 快捷视图 / 10 色板 / Dimens 27 项 / Shapes 5 项 / 组件几何，118/118 通过），接入 `parity-check` / `parity-report` / `release-readiness` 与三处 CI 工作流。
+- **Salt Player / SaltUI 美学融合**：`OrbitSaltTheme` 字阶/shapes/stroke 对齐 Flutter；设置分组卡改 SaltUI `RoundedColumn`（surface 卡面 + hairline 描边 + 14dp 圆角）；新增 `Modifier.orbitClickable` 统一 SaltUI `ripple()` 按压反馈；`OrbitSwitch` 保留 SaltUI `Switcher`（圆环→竖条形变 + folme 弹簧）。
+- **列表与今天页签对齐 Flutter**：今天页签统一 `TaskListScreen(todayTab=true)`（标题即视图菜单 + 进度线 + 日期副标 + ⋮ 全量列表能力）；标准列表改「逾期置顶段（逾期 · N + 顺延）+ 其余任务分隔行 + 已完成折叠卡（默认收起 / 展开态持久化 / 直显 ≤20 + 查看全部）」；筛选收敛进 ⋮ 筛选弹层（状态多选含未完成快捷、优先级 0–5 单选、标签单选、清除全部）；默认排序 manual、看板默认分组 project；项目列表聚合全部子孙项目任务；跨模块返回历史（栈底回上一操作页面并保留页面栈）。
+- **交互/数据语义对齐**：「下周」统一为下周一（`nextMonday`）；回收站过期「即将清除」危险色；项目 10 色预设 + 无颜色档 + 侧栏输入即建；项目回顾 `ReviewFormat`（每天档 / 逾期徽标 / 相对回顾时间 / Flutter 文案）；快速添加「更多」固定设置入口；节假日启动自动更新调度（30 天节流、失败静默）；同步冲突差异覆盖标签/模板/筛选器与任务扩展字段；完整任务表单补标题 NLP 预览与保存应用、截止快捷胶囊、完整重复编辑器（结束类型/次数/日期/第 N 个星期/按完成日）。
+- **验证**：新增 `Round27LogicTest` 6 例 + `Round27ListUiTest` 3 例；全量测试双跑、三端构建、静态门禁、性能与模拟器截图证据见 `apps/mobile-cmp/docs/PLAN-2026-12-19-round27.md` §五；性能实测 Release 冷启动 p50 **1.68s** / P95 **2.05s** / PSS **39.2MB**（Flutter 参照 2.31–4.59s / 90–97MB）。
+
 ### NSH 第 16 轮：nsh 0.10.1 升级、Tauri 功能面对齐与体验/性能收口（2026-12-18）
 
 - **最新工具链**：`ext/orbit-native` `nsh-core` 0.10.0 → **0.10.1**（本机 CLI 即 0.10.1 `b799cb0`，2026-12-18 最新稳定版）；CI/release 的 `nsh-cli`/`nsh-windows-host`/`nsh-windows-app` 同步 0.10.1；`nsh-parity` 门禁更新，白名单 44 → 31 并新增 5 条流程门禁。

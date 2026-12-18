@@ -339,11 +339,15 @@
 | Compose + Miuix + SaltUI 技术栈边界 | ✅ | 仅两套 UI 库：Miuix 0.9.5-rc06（`miuix-ui` + `miuix-blur`）承担按钮/勾选/输入/弹层/导航/玻璃；SaltUI 3.1.0（Apache-2.0）承担 `OrbitSwitch` 的 `Switcher` 与 `OrbitSaltTheme` 主题桥（第二十六轮按用户要求恢复，ADR 0019）；SaltUI 传递 Haze 但业务源码不直接使用；`parity-check` / `release-readiness` 同时强制两套依赖并禁 Material3/shadcn |
 | 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
 | 发版就绪 / 对标报告（第二十二轮；第二十六轮改 Miuix+SaltUI 断言） | ✅ | `release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 7 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
-| Flutter 现网逐屏 UI 1:1 | 🟡 | 第二十七轮回退 `e16266c` Apple 风格偏离，恢复 Flutter 现网 v2 色板（#F5F6F8 / #4E8CFF / #3B82F6）、6/10/14/20/28 圆角、18sp 页头与 16/12/24 间距；新增 `token-parity.mjs` 常态化逐值对拍（118/118）； 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；第二十三轮对齐设置子页；**第二十四轮关闭功能长尾（计数/重复/筛选器/NLP/提醒/长按菜单/表单/日历/垃圾箱/统计等）；第二十五轮对齐备份与恢复页四段卡片、自动备份下拉偏好、恢复预览与三段 5s 冷静期、来源设备/schema 元数据**；剩余：同步密钥包/账本/云端清理（CMP 引擎差异）、编辑操作与功能模块拖拽预览动效、详情/日历/快速添加等弹层 P1 细项 |
+| Flutter 现网逐屏 UI 1:1 | 🟡 | 第二十七轮回退 `e16266c` Apple 风格偏离，恢复 Flutter 现网 v2 色板（#F5F6F8 / #4E8CFF / #3B82F6）、6/10/14/20/28 圆角、18sp 页头与 16/12/24 间距；新增 `token-parity.mjs` 常态化逐值对拍（118/118）； 第十五至十九轮对齐原语/卡片任务行/今天页/侧栏/四象限/看板五档/表格六列/列表矩阵/搜索/空态/快速添加/设置主页；第二十轮对齐页头实时玻璃采样（第二十二轮改 Miuix `miuix-blur`）；第二十二轮补齐设置主页明文导出/导入/维护卡；第二十三轮对齐设置子页；**第二十四轮关闭功能长尾（计数/重复/筛选器/NLP/提醒/长按菜单/表单/日历/垃圾箱/统计等）；第二十五轮对齐备份与恢复页四段卡片、自动备份下拉偏好、恢复预览与三段 5s 冷静期、来源设备/schema 元数据**；第二十七轮进一步对齐：今天页签统一 TaskListScreen（标题即视图菜单 + 全量 ⋮ 能力）、标准列表逾期置顶/其余任务分隔/已完成折叠卡、筛选收敛 ⋮ 弹层（状态多选+未完成快捷/优先级 0–5/标签）、默认 manual+project、项目聚合子孙、跨模块返回历史、完整表单 NLP/快捷胶囊/完整重复编辑器、确定性与语义项（下周=下周一/回收站即将清除/项目 10 色+无颜色/回顾元信息/节假日调度/冲突差异全覆盖）；剩余：同步密钥包/账本/云端清理/历史筛选（CMP 单文件引擎边界）、编辑操作与功能模块拖拽预览动效（现为上下移/启停）、日历时间轴比例高度与月历上滑收周条、保存筛选器提醒/附件三态与行内预览、详情评论/子任务行内形态、大列表窗口化分页（现全量内存过滤，实测性能达标） |
 | 弹层层栈 | ✅ | 第二十三轮 `OrbitOverlayState` 层栈化：嵌套选择器保留父面板与草稿（图片/日期/优先级/标签/项目/模板回调不重开面板、收层后恢复输入焦点）；确认/选择先收本层再回调；`holdSeconds` 冷静期确认钮 |
 | 调试测试数据页 | ✅ | 仅 debug 构建入口 + 页面（`isDebugBuild` 四端 expect/actual）；三档 300/1200/5,000 + 两步确认（3s 冷静期）+ 结果统计；dev-seed 前缀幂等生成/清理（`DevSeedAndHolidayTest` 3 例） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR + 启动门控异步化；第二十二轮玻璃改 Miuix `miuix-blur`（API<33 实色回退）；Android Debug 3 次 COLD 2.996–3.783s 全部 ok、无 FATAL；历史 Release 6 次 COLD 1.69–3.09s 中位 2.57s、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |
 | ktlint / detekt | ✅ | ktlint 1.6.0 基线零新增门禁已接入（CI）；detekt 由 ktlint + `style-check.mjs` 覆盖替代 |
+
+| 第二十七轮跨模块返回历史 | ✅ | `OrbitAppState` 增模块访问历史（LIFO/相邻去重/上限 32）：栈底返回先回上一操作模块并保留其页面栈，仅无历史才交系统退出（`hasModuleHistory` + `PlatformBackHandler`），`Round27LogicTest` 覆盖 |
+| 第二十七轮列表/表单 1:1（第二批） | ✅ | 今天页签统一走 `TaskListScreen(todayTab=true)`（标题即视图菜单 + 进度线 + 日期副标 + 全量 ⋮ 能力）；标准列表改「逾期置顶段 + 其余任务分隔行 + 已完成折叠卡（默认收起/展开态持久化/直显 ≤20 + 查看全部）」；筛选收敛到 ⋮ 筛选弹层（状态多选含未完成快捷、优先级 0–5 单选、标签单选、清除全部）；完整表单补标题 NLP 预览与保存应用、截止快捷胶囊（今天/明天/下周=下周一）、重复规则完整编辑器；`Round27ListUiTest` 3 例 |
+| 第二十七轮交互/数据语义对齐 | ✅ | 「下周」统一 nextMonday；回收站过期「即将清除」；项目 10 色 + 无颜色 + 侧栏输入即建；项目回顾 `ReviewFormat` 元信息/逾期徽标/文案；项目列表聚合子孙任务；默认排序 manual + 看板分组 project；快速添加「更多」固定设置入口；节假日自动更新调度；同步冲突差异覆盖标签/模板/筛选器与任务扩展字段；`Round27LogicTest` 6 例 |
 
 ## 三、交互与数据
 
@@ -378,19 +382,20 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest --rerun-tasks  # 236/236 ×2（0 fail / 0 skip）
-./gradlew :androidApp:assembleDebug      # Debug APK 17,752,182 B
-./gradlew :androidApp:assembleRelease    # Release APK 3,635,603 B（未签名；签名走发版密钥）
-./gradlew :desktopApp:createDistributable # app 目录成功产出（runtime JDK 25）
+./gradlew :composeApp:desktopTest --rerun-tasks  # 274/274 ×2（0 fail / 0 skip）
+./gradlew :androidApp:assembleDebug      # Debug APK 26,953,480 B
+./gradlew :androidApp:assembleRelease    # Release APK 3,979,623 B（未签名；签名走发版密钥）
+./gradlew :desktopApp:createDistributable # app 目录 147,153,773 B（254 文件，runtime JDK 25）
 ./gradlew :desktopApp:packageMsi         # MSI 67,689,162 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
 node scripts/parity-check.mjs            # PARITY_OK（Compose + Miuix + SaltUI 断言）
+node scripts/token-parity.mjs            # TOKEN_PARITY_OK（118/118 逐值对拍）
 node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
 node scripts/ktlint-check.mjs            # KTLINT_OK（基线零新增）
 node scripts/release-log-check.mjs       # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
 node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（负向自检通过）
-node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-17.md
+node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-19.md
 ```
 
 ## 六、常态化对齐度校验机制
@@ -398,9 +403,6 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
 | Flutter token 逐值对拍（第二十七轮新增） | `node scripts/token-parity.mjs`（CI `mobile-cmp.yml` / `ci.yml` / `mobile-cmp-release.yml`） | 每次改动 + CI | 解析 Flutter `core/theme` 与 `task_logic.dart` 现网源码，逐值比对 CMP `OrbitTheme.kt` 色板（亮/暗 16 字段）、双强调色、优先级六档、状态/四象限/快捷视图/10 色板、Dimens 27 项、Shapes 5 项与关键组件几何；`TOKEN_PARITY_OK`，防风格重构偏离 |
-| 第二十七轮跨模块返回历史 | ✅ | `OrbitAppState` 增模块访问历史（LIFO/相邻去重/上限 32）：栈底返回先回上一操作模块并保留其页面栈，仅无历史才交系统退出（`hasModuleHistory` + `PlatformBackHandler`），`Round27LogicTest` 覆盖 |
-| 第二十七轮列表/表单 1:1（第二批） | ✅ | 今天页签统一走 `TaskListScreen(todayTab=true)`（标题即视图菜单 + 进度线 + 日期副标 + 全量 ⋮ 能力）；标准列表改「逾期置顶段 + 其余任务分隔行 + 已完成折叠卡（默认收起/展开态持久化/直显 ≤20 + 查看全部）」；筛选收敛到 ⋮ 筛选弹层（状态多选含未完成快捷、优先级 0–5 单选、标签单选、清除全部）；完整表单补标题 NLP 预览与保存应用、截止快捷胶囊（今天/明天/下周=下周一）、重复规则完整编辑器；`Round27ListUiTest` 3 例 |
-| 第二十七轮交互/数据语义对齐 | ✅ | 「下周」统一 nextMonday；回收站过期「即将清除」；项目 10 色 + 无颜色 + 侧栏输入即建；项目回顾 `ReviewFormat` 元信息/逾期徽标/文案；项目列表聚合子孙任务；默认排序 manual + 看板分组 project；快速添加「更多」固定设置入口；节假日自动更新调度；同步冲突差异覆盖标签/模板/筛选器与任务扩展字段；`Round27LogicTest` 5 例 |
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix + SaltUI，禁 Material3/shadcn）/SaltUI 主题桥与 Switcher 接入且玻璃仍走 Miuix `miuix-blur`/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
@@ -408,9 +410,9 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖逐项 `PASS` |
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact） | 每轮收尾 + CI | 汇总 7 项静态门禁 + PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **236/236**，连跑两遍） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮 Debug **17,752,182 B** / Release **3,635,603 B** |
-| 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **274/274**，连跑两遍） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮 Debug **26,953,480 B** / Release **3,979,623 B** / desktop app **147,153,773 B** |
+| 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线；第二十七轮实测冷启动 p50 **1675ms** / P95 **2045ms** / PSS **39.2MB**（jank software-gpu SKIP） |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第二十三轮按 Flutter 现网源码逐页复核设置子页并把视觉/交互语言统一到设置分组原语：外观（四行下拉偏好 +

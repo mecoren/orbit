@@ -211,6 +211,24 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   `SettingsSubpagesParityTest` 断言关于页开源清单出现 SaltUI；新增 `docs/adr/0019-cmp-saltui-fusion.md`，
   ADR 0018 标注部分被取代。
 
+## Flutter 1:1 回归、SaltUI 融合与最新依赖（第二十七轮）
+
+- **依赖最新线**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、
+  kotlinx-datetime **0.9.0**（迁移 `kotlin.time.Instant` / `TimeZoneContext` / `month.number`）、
+  androidx.fragment **1.9.2**；R8 增 `-dontwarn java.time.zone.ZoneRulesProvider`。
+- **视觉 1:1 回归**：回退 Apple-inspired 换血，恢复 Flutter 现网 v2 色板 / 6-10-14-20-28 圆角 / 18sp 页头 /
+  16-12-24 间距与 OS4 玻璃页头；新增 `scripts/token-parity.mjs` 逐值对拍（118/118，接入全部 CI/发版门禁）。
+- **SaltUI 融合**：`OrbitSaltTheme` 字阶/shapes/stroke 对齐 Flutter；设置分组卡改 SaltUI `RoundedColumn`；
+  新增 `Modifier.orbitClickable` 统一 SaltUI `ripple()` 按压反馈；开关保留 `Switcher`。
+- **列表/今天页签**：今天页签统一 `TaskListScreen(todayTab=true)`；标准列表 = 逾期置顶段 + 其余任务分隔行 +
+  已完成折叠卡（默认收起/展开态持久化/≤20 条 + 查看全部）；筛选收进 ⋮ 筛选弹层（状态多选含未完成快捷、
+  优先级 0–5 单选、标签单选、清除全部）；默认排序 manual / 看板默认分组 project；项目聚合子孙任务；
+  跨模块返回历史。
+- **语义对齐**：下周=下周一、回收站「即将清除」、项目 10 色 + 无颜色 + 侧栏输入即建、项目回顾 `ReviewFormat`、
+  快速添加固定设置入口、节假日自动更新调度、同步冲突差异全覆盖、完整表单 NLP 预览/快捷胶囊/完整重复编辑器。
+- **验证**：`Round27LogicTest` 6 例 + `Round27ListUiTest` 3 例；全量双跑 / 三端构建 / 模拟器性能与截图见
+  [docs/PLAN-2026-12-19-round27.md](docs/PLAN-2026-12-19-round27.md) §五。
+
 ## Rust FFI 探针（第二十一轮）
 
 数据层仍以 Kotlin `OrbitRepository` 为主路径；`crates/orbit-cmp-ffi` 是通往 `orbit-core`
@@ -240,6 +258,7 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 node scripts/sync-version.mjs          # 从 apps/desktop/package.json 同步版本
 node scripts/sync-version.mjs --check  # CI 校验
 node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix + SaltUI 依赖断言）
+node scripts/token-parity.mjs          # Flutter 现网 ↔ CMP token 逐值对拍（色彩/间距/圆角/组件几何）
 node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检
 node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md
 ```
@@ -250,6 +269,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 | 项 | 证据 |
 | --- | --- |
+| 第二十七轮 Flutter 1:1 回归 + SaltUI 融合 + 最新依赖 | Gradle 9.9.4 / Miuix 0.9.5-rc06 / Ktor 3.6.3 / datetime 0.9.0 / fragment 1.9.2；回退 Apple 风格、恢复 Flutter v2 token 并新增 `token-parity.mjs`（118/118）；SaltUI `RoundedColumn` 分组卡 + `ripple` 按压 + `Switcher`；今天页签统一 `TaskListScreen`（逾期置顶/已完成折叠卡/筛选弹层/完整表单 NLP 与重复编辑器/跨模块返回历史）；`Round27LogicTest` 6 例 + `Round27ListUiTest` 3 例；`desktopTest` **274/274 ×2**（6m16s）；Debug APK **26,953,480 B** / Release **3,979,623 B** / desktop app **147,153,773 B**（254 文件）；模拟器性能冷启动 p50 **1675ms** / P95 **2045ms** / PSS **39.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate` 通过；模拟器截图 `r27-today/r27-sidebar/r27-settings` 目检；静态门禁全 0 |
 | 第二十六轮恢复 SaltUI | 依赖 `salt-ui 3.1.0` + `miuix-ui/miuix-blur 0.9.4`；`OrbitSaltTheme` + SaltUI `Switcher`；`desktopTest` **265/265**（0 fail / 0 skip，本机 20m06s；较慢为测试时钟等待 SaltUI 开关弹簧，CI 超时 45m 内）；Debug APK **26,051,996 B** / Release **3,889,785 B**；desktop app **144,978,748 B**（252 文件）；`OrbitGlassTest` 玻璃仍 Miuix `miuix-blur`；`SettingsSubpagesParityTest` 开源清单含 SaltUI；全部静态门禁 + `parity-report` 全 0；ADR 0019 入库；截图 `25-backup-top.png` 复核 SaltUI 开关形态 |
 | 第二十五轮备份与恢复页 1:1 | `FullBackupTest` 8 例 + `BackupSchedulerTest` 6 例 + `Round25BackupUiTest` 3 例全绿；`desktopTest` **265/265 ×2**（0 fail / 0 skip）；`sync-version` / `version-monotonic` / `parity-check` / `style-check` / `ktlint` / `release-log` / `release-readiness --self-test` / `parity-report` / `bump:check` 全 0；离屏截图 `25-backup-top.png` / `25-backup-auto.png` / `25-backup-restore-preview.png` 目检 |
 | 第二十四轮功能长尾 | 快捷视图计数/重复任务/筛选器/NLP/提醒档/长按菜单/表单/日历/垃圾箱/统计/分诊/空态/周回顾收口；`Round24LogicTest` 5 例 + `Round24ParityTest` 3 例 + `SavedFilterConditionsTest` 5 例 + `ReminderPresetsTest` 4 例 + `QuickParseVectorsTest` 54 向量全绿；终验并入第二十五轮结果 |
