@@ -127,6 +127,10 @@ jobs:
       - name: Rune 性能基线门禁
         run: node perf-metrics/rune-gate.mjs --gate
 
+      # Rune 设计令牌审计：Apple 色板 / 同心圆角 / 字阶 / 共享原语约束（静态防漂移）。
+      - name: Rune 设计令牌审计
+        run: node perf-metrics/rune-style-audit.mjs
+
       # GPUI 对齐度报告：版本单一源 / CI 双平台 job / 三平台发布与安装冒烟 /
       # NSIS 卸载保留数据 / 应用内更新清单与公钥同源 / 文档索引。
       # 这些锚点被单独改动时不会让任何测试变红，只会在发版时才暴露（18ab §5）。
