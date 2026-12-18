@@ -456,6 +456,108 @@ mod tests {
         assert!(rt.find("stats-priority").is_some());
     }
 
+    /// 看板对齐 Tauri：固定空列保留（可落卡）、已完成任务仍进列、优先级 P5→P0 列序。
+    #[test]
+    fn board_columns_are_fixed_and_keep_completed_tasks() {
+        use crate::state::{BoardGroup, Page, QuickView, ViewMode};
+        let today = crate::logic::day_start(crate::logic::now_ms());
+        let mut snapshot = crate::service::Snapshot::default();
+        let mut undone = task_item(1, "未完成任务", 0);
+        undone.priority = 5;
+        undone.due_date = Some(today);
+        let mut done = task_item(2, "已完成任务", 1);
+        done.priority = 0;
+        done.due_date = Some(today - 86_400_000);
+        snapshot.tasks = vec![undone, done];
+        snapshot.projects.push(project(1, "p1", "项目一", None));
+        snapshot.all = 2;
+        snapshot.undone = 1;
+        snapshot.done = 1;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.view_mode = ViewMode::Board;
+        state.board_group = BoardGroup::Status;
+        state.hide_completed = false;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in ["status:pending", "status:doing", "status:done"] {
+            assert!(
+                rt.find(&format!("board-col-{key}")).is_some(),
+                "状态列固定保留：{key}"
+            );
+        }
+        assert!(
+            rt.find("board-card-2").is_some(),
+            "已完成任务应在看板卡片中可见"
+        );
+        rt.update(|s, _| s.board_group = BoardGroup::Label);
+        rt.frame(0.0);
+        assert!(
+            rt.find("board-col-label:none").is_some(),
+            "无标签兜底列恒保留"
+        );
+        rt.update(|s, _| s.board_group = BoardGroup::Priority);
+        rt.frame(0.0);
+        let (high, _) = rt.presented("board-col-priority:5").expect("P5 列");
+        let (low, _) = rt.presented("board-col-priority:0").expect("P0 列");
+        assert!(high[0] < low[0], "优先级列序应为 P5→P0（同 Tauri）");
+        for priority in 0..=5 {
+            assert!(
+                rt.find(&format!("board-col-priority:{priority}")).is_some(),
+                "优先级固定六列：{priority}"
+            );
+        }
+    }
+
+    /// 快速添加在项目视图下默认归属当前项目；显式选未分组后不再回落。
+    #[test]
+    fn quick_add_inherits_active_project_and_honors_explicit_ungrouped() {
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.projects.push(project(1, "p1", "项目一", None));
+        let mut state = State::default();
+        state.snapshot = Some(snapshot);
+        state.project_filter = Some(Some(1));
+        state.quick_add = rune::TextEdit::new("写周报");
+        let chips = state.qa_chips();
+        assert!(
+            chips
+                .iter()
+                .any(|(key, label)| key == "project:1" && label == "项目一"),
+            "项目视图下快速添加应默认归属当前项目：{chips:?}"
+        );
+        state.qa_project_cleared = true;
+        let chips = state.qa_chips();
+        assert!(
+            !chips.iter().any(|(key, _)| key == "project:1"),
+            "显式选择未分组后不应再回落当前项目"
+        );
+    }
+
+    /// 同步密钥不匹配：从任意页面直接落到设置「同步」分区恢复面板。
+    #[test]
+    fn sync_key_mismatch_opens_sync_recovery_section() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Todo;
+        state.handle_sync_key_mismatch("同步密钥不匹配 [local_meta_exists]".to_string());
+        assert_eq!(state.page, crate::state::Page::Settings);
+        assert_eq!(state.settings_section, 5);
+        assert!(state.sync_key_mismatch);
+        assert!(state.sync_bundle_force);
+        assert!(
+            state
+                .settings_message
+                .as_ref()
+                .is_some_and(|(ok, message)| !ok && message.contains("密钥不匹配"))
+        );
+    }
+
     /// 全局搜索面板：查询有结果时渲染分组卡；命令面板动作集扩容。
     #[test]
     fn global_search_panel_renders_and_commands_expand() {

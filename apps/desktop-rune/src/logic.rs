@@ -918,7 +918,8 @@ pub struct ListQuery<'a> {
     pub sort_desc: bool,
 }
 
-/// 构建某快捷视图的行表。`hide_completed` 只影响「全部/今天/近7天/计划内/收藏/项目」。
+/// 构建某快捷视图的行表。`hide_completed` 影响「全部/今天/近7天/收藏/我的一天/项目」
+/// （计划内始终只含未完成，同 Tauri `filterTasks`）。
 pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
     let view = q.view;
     let today = q.today;
@@ -927,18 +928,19 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
     let today_end = day_start(today) + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
     let keyword = q.keyword.trim().to_lowercase();
+    let show_done = !hide_completed;
 
     let mut filtered: Vec<&TaskRef> = tasks
         .iter()
         .filter(|t| match view {
-            QuickView::MyDay => !t.done && t.my_day == Some(day_start(today)),
-            QuickView::All => !hide_completed || !t.done,
+            QuickView::MyDay => (show_done || !t.done) && t.my_day == Some(day_start(today)),
+            QuickView::All => show_done || !t.done,
             QuickView::Undone => !t.done,
             QuickView::Done => t.done,
-            QuickView::Today => !t.done && t.due.is_some_and(|d| d < today_end),
+            QuickView::Today => (show_done || !t.done) && t.due.is_some_and(|d| d < today_end),
             QuickView::Planned => !t.done && t.due.is_some(),
-            QuickView::Week => !t.done && t.due.is_some_and(|d| d < week_end),
-            QuickView::Favorite => !t.done && t.favorite,
+            QuickView::Week => (show_done || !t.done) && t.due.is_some_and(|d| d < week_end),
+            QuickView::Favorite => (show_done || !t.done) && t.favorite,
         })
         .filter(|t| {
             keyword.is_empty()
@@ -1032,11 +1034,26 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         });
         rows.extend(overdue.into_iter().map(ListRow::Task));
     }
-    for task in filtered {
-        if !task.done && task.due.is_some_and(|d| d < now) {
-            continue;
+    // 与 Tauri 列表同口径：非手动排序档把已完成行整段沉尾（manual 拖拽档保持传入顺序）；
+    // 逾期行只从未完成中抽取置顶。
+    let pin_sorted = !matches!(q.sort, SortKey::Manual);
+    if pin_sorted {
+        for task in filtered.iter().filter(|task| !task.done) {
+            if task.due.is_some_and(|d| d < now) {
+                continue;
+            }
+            rows.push(ListRow::Task(task.row_idx));
         }
-        rows.push(ListRow::Task(task.row_idx));
+        for task in filtered.iter().filter(|task| task.done) {
+            rows.push(ListRow::Task(task.row_idx));
+        }
+    } else {
+        for task in filtered {
+            if !task.done && task.due.is_some_and(|d| d < now) {
+                continue;
+            }
+            rows.push(ListRow::Task(task.row_idx));
+        }
     }
     rows
 }
@@ -1603,8 +1620,63 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(ids, vec![1, 2]);
+        // hide_completed=false 时与 Tauri 同口径：今天视图含已完成行（完成行沉尾/随排序），
+        // 计划内仍始终只含未完成。
+        assert_eq!(ids, vec![1, 2, 4]);
         assert!(matches!(&rows[0], ListRow::Header { title, .. } if title == "已逾期"));
+
+        let hidden = build_rows(
+            &tasks,
+            ListQuery {
+                view: QuickView::Today,
+                today: today(),
+                now: now_ms(),
+                hide_completed: true,
+                keyword: "",
+                project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
+            },
+        );
+        let hidden_ids: Vec<i64> = hidden
+            .iter()
+            .filter_map(|r| match r {
+                ListRow::Task(i) => Some(tasks[*i].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hidden_ids, vec![1, 2], "隐藏已完成时不含 done 行");
+    }
+
+    #[test]
+    fn sorted_views_sink_completed_rows_to_bottom() {
+        let now = now_ms();
+        let tasks = vec![
+            task(1, true, Some(now + 1_000), 1.0),
+            task(2, false, Some(now + 2_000), 2.0),
+            task(3, false, Some(now + 3_000), 3.0),
+        ];
+        let rows = build_rows(
+            &tasks,
+            ListQuery {
+                view: QuickView::All,
+                today: today(),
+                now,
+                hide_completed: false,
+                keyword: "",
+                project: None,
+                sort: SortKey::Due,
+                sort_desc: false,
+            },
+        );
+        let ids: Vec<i64> = rows
+            .iter()
+            .filter_map(|r| match r {
+                ListRow::Task(i) => Some(tasks[*i].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![2, 3, 1], "非手动排序档已完成行沉尾，同 Tauri");
     }
 
     #[test]

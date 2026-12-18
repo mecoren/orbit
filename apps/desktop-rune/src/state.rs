@@ -836,6 +836,8 @@ pub struct State {
     pub qa_reminder: Option<i64>,
     pub qa_priority: Option<i32>,
     pub qa_project: Option<i64>,
+    /// 用户显式选了「未分组」（project_filter 在项目视图时不再回落到当前项目）。
+    pub qa_project_cleared: bool,
     /// 已取消的解析 chip（键带解析值，改词后自动重新出现）。
     pub qa_dismissed: HashSet<String>,
     pub password: TextEdit,
@@ -1319,6 +1321,7 @@ impl Default for State {
             qa_reminder: None,
             qa_priority: None,
             qa_project: None,
+            qa_project_cleared: false,
             qa_dismissed: HashSet::new(),
             password: TextEdit::new(""),
             create_open: false,
@@ -3343,7 +3346,8 @@ impl State {
         self.create_repeat_open = false;
         self.create_subtasks = TextEdit::new("");
         self.create_status = 0;
-        self.create_start = TextEdit::new("");
+        // 与 Tauri create drawer 同口径：开始日期默认今天（日历按开始口径/右键日期可改写）。
+        self.create_start = TextEdit::new(logic::format_local_date(logic::local_today_zero()));
         self.create_duration = TextEdit::new("");
         self.create_my_day = false;
         self.create_favorite = false;
@@ -4836,6 +4840,19 @@ impl State {
         }
     }
 
+    /// 快速添加当前生效项目：工具条显式选择 > 项目视图默认归属当前项目 > 未分组。
+    /// 与 Tauri `QuickAddBar` 的 `defaultProjectId = activeProjectId` 同口径；
+    /// 显式点「未分组」后不再回落当前项目。
+    pub fn qa_project_effective(&self) -> Option<i64> {
+        if let Some(id) = self.qa_project {
+            Some(id)
+        } else if self.qa_project_cleared {
+            None
+        } else {
+            self.project_filter.flatten()
+        }
+    }
+
     /// 快速添加：解析日期/优先级/项目，回车创建。
     /// 快速添加的合并结果：NLP 显式 token 优先于工具条选择；已取消的 chip 不参与提交。
     fn qa_effective(&self, parsed: &logic::QuickParse) -> QaEffective {
@@ -4874,7 +4891,7 @@ impl State {
                 }
             }
             (None, Some(name)) => (None, Some(name.clone())),
-            (None, None) => match self.qa_project {
+            (None, None) => match self.qa_project_effective() {
                 Some(id) if !self.qa_dismissed.contains(&format!("project:{id}")) => {
                     (Some(id), None)
                 }
@@ -5090,7 +5107,7 @@ impl State {
     }
 
     pub fn open_qa_project_menu(&mut self, tx: &mut rune::Tx) {
-        let current = self.qa_project;
+        let current = self.qa_project_effective();
         let mut menu = rune::PopupMenu::new()
             .item(rune::PopupItem::new("qa-project:none", "未分组").checked(current.is_none()));
         if let Some(snapshot) = &self.snapshot {
@@ -5104,19 +5121,27 @@ impl State {
                 );
             }
         }
-        tx.popup_menu(menu, "qa-project", |s: &mut State, picked, _| {
-            let value = match picked {
-                Some("qa-project:none") => None,
-                Some(id) => id
-                    .strip_prefix("qa-project:")
-                    .and_then(|id| id.parse::<i64>().ok()),
-                None => return,
-            };
-            if let Some(id) = value {
-                s.qa_dismissed.remove(&format!("project:{id}"));
-            }
-            s.qa_project = value;
-        });
+        tx.popup_menu(
+            menu,
+            "qa-project",
+            |s: &mut State, picked, _| match picked {
+                Some("qa-project:none") => {
+                    s.qa_project = None;
+                    s.qa_project_cleared = true;
+                }
+                Some(id) => {
+                    if let Some(id) = id
+                        .strip_prefix("qa-project:")
+                        .and_then(|id| id.parse::<i64>().ok())
+                    {
+                        s.qa_dismissed.remove(&format!("project:{id}"));
+                        s.qa_project = Some(id);
+                        s.qa_project_cleared = false;
+                    }
+                }
+                None => {}
+            },
+        );
     }
 
     /// 工具栏「排序与筛选」菜单：六档排序 + 方向 + 状态/优先级/标签快捷筛选。
@@ -5239,6 +5264,7 @@ impl State {
         self.qa_reminder = None;
         self.qa_priority = None;
         self.qa_project = None;
+        self.qa_project_cleared = false;
         self.qa_dismissed.clear();
         // 未命中已有项目/标签时写路径会新建全局实体：随任务详情一起重载项目/标签域，
         // 仍然局部收敛，不重拉全部任务。
@@ -7732,6 +7758,17 @@ impl State {
         });
     }
 
+    /// 同步密钥不匹配恢复入口：切到设置「同步」分区并展示恢复面板。
+    pub(crate) fn handle_sync_key_mismatch(&mut self, message: String) {
+        self.open_settings(5);
+        self.sync_key_mismatch = true;
+        self.sync_recovery_message = Some(message.clone());
+        if message.contains("[local_meta_exists]") {
+            self.sync_bundle_force = true;
+        }
+        self.settings_message = Some((false, message));
+    }
+
     pub fn test_sync_connection(&mut self) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -7750,6 +7787,7 @@ impl State {
             password: self.sync_password.text.clone(),
             timeout_secs: self.sync_timeout,
             skip_tls_verify: self.sync_skip_tls,
+            session_token: self.sync_session_token.text.trim().to_string(),
         };
         self.spawn_operation(async move {
             let count = service::sync_test_connection(&pool, probe).await?;
@@ -11372,16 +11410,14 @@ impl State {
             } => {
                 self.busy = false;
                 if key_mismatch {
-                    self.sync_key_mismatch = true;
-                    self.sync_recovery_message = Some(message.clone());
-                    self.settings_section = 5;
-                    if message.contains("[local_meta_exists]") {
-                        self.sync_bundle_force = true;
+                    // 与 Tauri 同步状态钮同口径：密钥不匹配直接落到设置「同步」分区的
+                    // 恢复面板（原实现只改 settings_section，用户停在待办页看不到）。
+                    self.handle_sync_key_mismatch(message);
+                } else {
+                    self.settings_message = Some((false, message));
+                    if self.page == Page::Settings {
+                        self.load_sync_ledger();
                     }
-                }
-                self.settings_message = Some((false, message));
-                if self.page == Page::Settings {
-                    self.load_sync_ledger();
                 }
             }
             Msg::SyncRecovered(message) => {
@@ -11972,9 +12008,9 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
                 return true;
             }
             Key::Text(text) if plain && text == " " => {
-                if let Some(id) = s.cursor.or(s.selected) {
-                    s.toggle_complete(id);
-                }
+                // Tauri `list-keyboard.ts` 同口径：Enter/Space 激活当前行（普通态开详情，
+                // 多选态切换选中），不是直接勾选完成。
+                s.activate_cursor();
                 return true;
             }
             Key::Enter => {
@@ -12082,7 +12118,9 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
-    s.hide_completed = prefs.hide_completed.unwrap_or(false);
+    // 与 Tauri `loadHideDone` 同口径：未存过 = 默认隐藏已完成（完成行在「已完成」
+    // / Logbook 快捷视图查看）；存量设置文件里的显式 false 仍生效。
+    s.hide_completed = prefs.hide_completed.unwrap_or(true);
     s.sidebar_collapsed = prefs.sidebar_collapsed.unwrap_or(false);
     s.sidebar_width = prefs.sidebar_width.unwrap_or(184.0).clamp(150.0, 320.0);
     s.detail_width = prefs

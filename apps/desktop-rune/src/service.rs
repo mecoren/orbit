@@ -2763,6 +2763,8 @@ pub struct ConnectionProbe {
     pub password: String,
     pub timeout_secs: i64,
     pub skip_tls_verify: bool,
+    /// S3 STS 会话令牌（空 = 沿用已存配置的令牌 / 长期凭据）。
+    pub session_token: String,
 }
 
 pub async fn sync_test_connection(
@@ -2775,6 +2777,7 @@ pub async fn sync_test_connection(
     }
     let mut username = probe.username.trim().to_string();
     let mut password = probe.password.trim().to_string();
+    let mut session_token = probe.session_token.trim().to_string();
     if (username.is_empty() || password.is_empty())
         && let Some(saved) = sync_config_record(pool).await?
         && saved.protocol.eq_ignore_ascii_case(&engine)
@@ -2784,6 +2787,9 @@ pub async fn sync_test_connection(
         }
         if password.is_empty() {
             password = saved.credential.clone();
+        }
+        if session_token.is_empty() {
+            session_token = saved.session_token.clone();
         }
     }
     if username.is_empty() || password.is_empty() {
@@ -2801,7 +2807,7 @@ pub async fn sync_test_connection(
         device_name: "test".to_string(),
         timeout_secs: probe.timeout_secs.max(0) as u64,
         skip_tls_verify: probe.skip_tls_verify,
-        session_token: String::new(),
+        session_token,
     };
     orbit_core::sync::engine::validate_config(&config)
         .map_err(|error| format!("[config] {error}"))?;

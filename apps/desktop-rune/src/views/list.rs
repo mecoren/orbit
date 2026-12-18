@@ -234,7 +234,7 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
             "qa-project",
             &icons::FOLDER,
             "项目",
-            s.qa_project.is_some(),
+            s.qa_project_effective().is_some(),
             |s: &mut State, tx: &mut rune::Tx| s.open_qa_project_menu(tx),
         ))
         .child(widgets::kbd(p, "Enter"));

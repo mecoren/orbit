@@ -259,9 +259,6 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
-                if task.done {
-                    continue;
-                }
                 let slot = task
                     .project
                     .and_then(|pid| slots.get(&pid).copied())
@@ -270,12 +267,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     group.items.push(idx);
                 }
             }
+            // 与 Tauri `kanbanColumns` 同口径：全部项目列 + 未分组列恒保留（空列可落卡）。
             groups
-                .into_iter()
-                // 未分组列恒保留（key 必须是实际写入的 `project:none`；曾误写成
-                // `ungrouped`，导致空「未分组」列被吞掉）。
-                .filter(|group| !group.items.is_empty() || group.key == "project:none")
-                .collect()
         }
         BoardGroup::Label => {
             let mut groups: Vec<Column> = snap
@@ -304,9 +297,6 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
-                if task.done {
-                    continue;
-                }
                 let labels = snap.task_label_index.get(&task.id);
                 let slot = labels
                     .and_then(|ids| ids.iter().find_map(|id| slots.get(id).copied()))
@@ -315,14 +305,15 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     group.items.push(idx);
                 }
             }
-            groups.retain(|group| !group.items.is_empty());
+            // 有任务的标签各一列 + 未贴标签兜底列恒保留（空标签列不出，同 Tauri）。
+            groups.retain(|group| !group.items.is_empty() || group.key == "label:none");
             groups
         }
         BoardGroup::Priority => {
-            let mut groups: Vec<Column> = logic::PRIORITY_LABELS
+            // 与 Tauri 同口径：P5→P0 固定六列全显（空列可落卡）；已完成任务不剔除。
+            let mut groups: Vec<Column> = [5usize, 4, 3, 2, 1, 0]
                 .iter()
-                .enumerate()
-                .map(|(priority, _)| Column {
+                .map(|&priority| Column {
                     key: format!("priority:{priority}"),
                     title: if priority == 0 {
                         "无优先级".to_string()
@@ -335,13 +326,9 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
-                if task.done {
-                    continue;
-                }
-                let slot = task.priority.clamp(0, 5) as usize;
-                groups[slot].items.push(idx);
+                let priority = task.priority.clamp(0, 5) as usize;
+                groups[5 - priority].items.push(idx);
             }
-            groups.retain(|group| !group.items.is_empty());
             groups
         }
         BoardGroup::Due => {
@@ -369,9 +356,6 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
             .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
-                if task.done {
-                    continue;
-                }
                 let slot = match task.due {
                     Some(due) if due < today_start => 0,
                     Some(due) if due < today_start + 86_400_000 => 1,
@@ -381,14 +365,14 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 };
                 groups[slot].items.push(idx);
             }
-            groups.retain(|group| !group.items.is_empty());
+            // 五个日期桶固定全显（含空桶，同 Tauri）。
             groups
         }
         BoardGroup::Status => {
             let mut groups = vec![
                 Column {
                     key: "status:pending".to_string(),
-                    title: "未开始".to_string(),
+                    title: "待办".to_string(),
                     color: p.muted,
                     items: Vec::new(),
                 },
@@ -416,7 +400,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 };
                 groups[slot].items.push(idx);
             }
-            groups.retain(|group| !group.items.is_empty());
+            // 待办 / 进行中 / 已完成固定三列（含空列，同 Tauri）。
             groups
         }
     }

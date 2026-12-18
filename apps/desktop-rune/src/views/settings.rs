@@ -1614,7 +1614,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             )
             .child(
                 text(
-                    "重输密码不会解决：本机 Data Key 与云端密文不匹配。请导入原设备的密钥包，                     或以本机为准全量重加密云端（云端独有数据会被丢弃）。",
+                    "重输密码不会解决：本机 Data Key 与云端密文不匹配。请导入原设备的密钥包，或以本机为准全量重加密云端（云端独有数据会被丢弃）。",
                 )
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.muted)
