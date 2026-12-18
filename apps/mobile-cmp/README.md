@@ -226,7 +226,17 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   跨模块返回历史。
 - **语义对齐**：下周=下周一、回收站「即将清除」、项目 10 色 + 无颜色 + 侧栏输入即建、项目回顾 `ReviewFormat`、
   快速添加固定设置入口、节假日自动更新调度、同步冲突差异全覆盖、完整表单 NLP 预览/快捷胶囊/完整重复编辑器。
-- **验证**：`Round27LogicTest` 6 例 + `Round27ListUiTest` 3 例；全量双跑 / 三端构建 / 模拟器性能与截图见
+- **第三批审计差距清零（2026-12-19）**：同步改密 5s 冷静期 + 新密钥全量重传 + 失败回滚；CSV 导出对齐
+  core 14 列并兼容旧列名/毫秒日期/分号标签；详情行内子任务（进度条/加子级/提顶层/转独立/删除）与行内评论
+  （灰底块/相对时间/3 条限高/内联输入）、活动 100 条上限；左滑删除二次确认；日历月历上滑收周条、时间轴
+  48dp 比例块+车道+当前时刻红线+拖拽时刻预览+农历副标；保存筛选器提醒/附件三态、日期高亮修复、行内 20 条
+  预览、列表「保存为筛选器」预填构建器；编辑操作/功能模块实时预览 + 把手拖拽排序 + 横滑换段；同步历史
+  类型筛选 + 单文件引擎账本诊断；TodayStrip 默认不设预算；项目回顾周期语义、子任务转独立继承+子树随迁；
+  快速添加模板进入完整表单；应用内更新流式 SHA-256 校验。
+- **性能与发版加固**：备份/恢复/自动备份/本地文件读后台化；派生索引单遍、搜索后台、统计单遍、图标路径
+  全局缓存、热路径去无谓全表扫描、活动流有界；未签名 Release 硬失败、APK+AAB 双验签与 keystore 推导指纹、
+  `aapt2`/资产集合/清单校验、性能门禁 CI 必拦且 `--gate --record` 先判段、回滚保留 `latest-cmp.json`。
+- **验证**：`Round27LogicTest` 9 例 + `Round27ListUiTest` 3 例；全量双跑 / 三端构建 / 模拟器性能与截图见
   [docs/PLAN-2026-12-19-round27.md](docs/PLAN-2026-12-19-round27.md) §五。
 
 ## Rust FFI 探针（第二十一轮）
@@ -269,7 +279,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 | 项 | 证据 |
 | --- | --- |
-| 第二十七轮 Flutter 1:1 回归 + SaltUI 融合 + 最新依赖 | Gradle 9.9.4 / Miuix 0.9.5-rc06 / Ktor 3.6.3 / datetime 0.9.0 / fragment 1.9.2；回退 Apple 风格、恢复 Flutter v2 token 并新增 `token-parity.mjs`（118/118）；SaltUI `RoundedColumn` 分组卡 + `ripple` 按压 + `Switcher`；今天页签统一 `TaskListScreen`（逾期置顶/已完成折叠卡/筛选弹层/完整表单 NLP 与重复编辑器/跨模块返回历史）；`Round27LogicTest` 6 例 + `Round27ListUiTest` 3 例；`desktopTest` **274/274 ×2**（6m16s）；Debug APK **26,953,480 B** / Release **3,979,623 B** / desktop app **147,153,773 B**（254 文件）；模拟器性能冷启动 p50 **1675ms** / P95 **2045ms** / PSS **39.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate` 通过；模拟器截图 `r27-today/r27-sidebar/r27-settings` 目检；静态门禁全 0 |
+| 第二十七轮 Flutter 1:1 回归 + SaltUI 融合 + 最新依赖 | Gradle 9.9.4 / Miuix 0.9.5-rc06 / Ktor 3.6.3 / datetime 0.9.0 / fragment 1.9.2；回退 Apple 风格、恢复 Flutter v2 token 并新增 `token-parity.mjs`（118/118）；SaltUI `RoundedColumn` 分组卡 + `ripple` 按压 + `Switcher`；今天页签统一 `TaskListScreen`（逾期置顶/已完成折叠卡/筛选弹层/完整表单 NLP 与重复编辑器/跨模块返回历史）；第三批清零同步改密重传回滚/CSV 跨端/详情行内/日历收周条与时间轴比例/拖拽预览/同步账本/性能热路径/发版门禁；`desktopTest` **282/282 ×2**（8m22s 首遍）；模拟器性能冷启动 p50 **1675ms** / P95 **2045ms** / PSS **39.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate` 通过；模拟器截图 `r27-*` 目检；静态门禁全 0（构建字节数见本轮计划 §五） |
 | 第二十六轮恢复 SaltUI | 依赖 `salt-ui 3.1.0` + `miuix-ui/miuix-blur 0.9.4`；`OrbitSaltTheme` + SaltUI `Switcher`；`desktopTest` **265/265**（0 fail / 0 skip，本机 20m06s；较慢为测试时钟等待 SaltUI 开关弹簧，CI 超时 45m 内）；Debug APK **26,051,996 B** / Release **3,889,785 B**；desktop app **144,978,748 B**（252 文件）；`OrbitGlassTest` 玻璃仍 Miuix `miuix-blur`；`SettingsSubpagesParityTest` 开源清单含 SaltUI；全部静态门禁 + `parity-report` 全 0；ADR 0019 入库；截图 `25-backup-top.png` 复核 SaltUI 开关形态 |
 | 第二十五轮备份与恢复页 1:1 | `FullBackupTest` 8 例 + `BackupSchedulerTest` 6 例 + `Round25BackupUiTest` 3 例全绿；`desktopTest` **265/265 ×2**（0 fail / 0 skip）；`sync-version` / `version-monotonic` / `parity-check` / `style-check` / `ktlint` / `release-log` / `release-readiness --self-test` / `parity-report` / `bump:check` 全 0；离屏截图 `25-backup-top.png` / `25-backup-auto.png` / `25-backup-restore-preview.png` 目检 |
 | 第二十四轮功能长尾 | 快捷视图计数/重复任务/筛选器/NLP/提醒档/长按菜单/表单/日历/垃圾箱/统计/分诊/空态/周回顾收口；`Round24LogicTest` 5 例 + `Round24ParityTest` 3 例 + `SavedFilterConditionsTest` 5 例 + `ReminderPresetsTest` 4 例 + `QuickParseVectorsTest` 54 向量全绿；终验并入第二十五轮结果 |

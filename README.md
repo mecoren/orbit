@@ -9,6 +9,7 @@
 |---|---|---|
 | 桌面 | Tauri 2 + React 19 + Vite | `apps/desktop`（Rust 壳：`apps/desktop/src-tauri`） |
 | 移动 | Flutter + flutter_rust_bridge 2.12 | `apps/mobile`（FRB 桥：`crates/orbit-flutter`） |
+| 移动（CMP） | Compose Multiplatform + Miuix UI + SaltUI（`cn.wait.orbit.cmp`） | `apps/mobile-cmp`（Android/iOS/Desktop 共享壳；发版见 `apps/mobile-cmp/docs/RELEASE.md`） |
 | 核心 | Rust（SQLCipher / 云同步 / 备份 / 事件总线） | `crates/orbit-core` |
 
 ## 目录结构
@@ -20,7 +21,8 @@ orbit/
 │   └── orbit-flutter/ # FRB 薄壳，导出 API 给 Flutter
 ├── apps/
 │   ├── desktop/             # Tauri 桌面端（src-tauri 为嵌套独立 workspace）
-│   └── mobile/              # Flutter 应用（不入任何 Cargo workspace）
+│   ├── mobile/              # Flutter 应用（不入任何 Cargo workspace）
+│   └── mobile-cmp/          # Compose Multiplatform 壳（Android/iOS/Desktop；独立版本同步与发布清单）
 ├── docs/
 │   ├── NN_主题.md           # 编号文档（01 产品需求、02 技术架构…）
 │   └── adr/                 # 架构决策记录
@@ -70,7 +72,11 @@ node scripts/check-geometry.mjs                # 几何基线断言
   - 移动端：APK 覆盖安装（同包名 `cn.wait.orbit` + **同一 release keystore 签名**，
     本地数据目录不受影响）。发布流水线用固定 keystore；本地 release 构建需先运行
     `pnpm keystore:android` 生成 `apps/mobile/android/key.properties`，否则 Gradle 直接失败；
-  - 任何安装包均可从 Release 页手动下载，未签名平台以 `SHA256SUMS` 校验。
+  - 移动端 CMP 壳（`cn.wait.orbit.cmp`，Compose Multiplatform）：APK/AAB/MSI/DMG/DEB 随同一
+    `v*` tag 由 `mobile-cmp-release.yml` 构建挂载，应用内更新读取 `latest-cmp.json` 并校验
+    APK SHA-256；发起版清单/灰度/回滚与检查单见
+    [apps/mobile-cmp/docs/RELEASE.md](apps/mobile-cmp/docs/RELEASE.md)；
+  - 任何安装包均可从 Release 页手动下载，未签名平台以 `SHA256SUMS` / `SHA256SUMS.cmp-*` 校验。
 - **版本与变更记录**：版本号语义化（semver），每版本变更见
   [CHANGELOG.md](CHANGELOG.md) 与应用内「关于 → 更新日志」（同源双写）。
   版本**唯一数据源**为 `apps/desktop/package.json#version`，其余清单

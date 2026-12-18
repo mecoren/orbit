@@ -6,13 +6,19 @@
 
 ## 1. 六步发版
 
-1. **同步版本**
+0. **先升主清单版本（根仓库）**
+   ```bash
+   pnpm bump X.Y.Z
+   ```
+   根脚本同步版本真值、`apps/mobile/pubspec.yaml` 的 `X.Y.Z+N`、CMP 的 Gradle/BuildInfo
+   与各 Cargo.lock；`sync-version.mjs` 会强校验 `pubspec` 的 `X.Y.Z` 与主清单一致。
+1. **同步版本（CMP 侧复核/写入）**
    ```bash
    node apps/mobile-cmp/scripts/sync-version.mjs
    ```
    写入：`androidApp/build.gradle.kts` 的 `versionName` / `versionCode`、`desktopApp/build.gradle.kts`
    的 `packageVersion` 与 `composeApp/.../BuildInfo.kt`（`VERSION` / `VERSION_CODE`）。
-   `+build` 缺失或非正数时脚本直接失败，不再静默回落 `1`。
+   `+build` 缺失/非正数或 `pubspec` 版本与主清单不一致时直接失败；字段缺失或重复匹配也直接失败。
    只校验不写入：`node apps/mobile-cmp/scripts/sync-version.mjs --check`（CI 必跑）。
 2. **提炼变更**：`git log <上一 tag>..HEAD --oneline`，按功能合并，忽略 docs/chore 噪声。
 3. **三处日志同版本**：`CHANGELOG.md`（`[Unreleased]` 归档为本版）＋
@@ -23,30 +29,51 @@
 4. **本地等价检查**
    ```bash
    cd apps/mobile-cmp
-   ./gradlew :composeApp:desktopTest :androidApp:assembleDebug
+   ./gradlew :composeApp:desktopTest --rerun-tasks   # 两遍（发布前口径）
+   ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true
+   ./gradlew :desktopApp:createDistributable
+   node scripts/sync-version.mjs --check
+   node scripts/version-monotonic.mjs
+   node scripts/token-parity.mjs
    node scripts/parity-check.mjs
+   node scripts/style-check.mjs
+   node scripts/ktlint-check.mjs
+   node scripts/release-log-check.mjs
+   node scripts/release-readiness.mjs --self-test
+   node scripts/parity-report.mjs
    ```
+   `assembleRelease` 未注入签名环境变量时默认硬失败；本地未签名 R8 校验必须显式传
+   `-PorbitCmpAllowUnsignedRelease=true`。
 5. **不主动提交**：保持工作区交用户确认；提交信息 `chore(release): 版本 X.Y.Z`。
 6. **打 tag 并推送**：`vX.Y.Z`（与清单版本一致，`version-monotonic.mjs` 校验 versionCode 严格递增）。
    主仓 `release.yml` 先创建 Release 并合成桌面 `latest.json`；`.github/workflows/mobile-cmp-release.yml`
-   由同一个 `v*` tag 触发，**等待 Release 就绪**后用 `gh release upload` 挂载 APK/AAB/MSI、
+   由同一个 `v*` tag 触发，**等待 Release 就绪**后用 `gh release upload` 挂载 APK/AAB/MSI/DMG/DEB、
    `SHA256SUMS.cmp-*` 与 `latest-cmp.json`（不抢跑创建/公开、不另造 `cmp-v*` 序列）。
+   预演需分别运行主 `release.yml` 与 `mobile-cmp-release.yml`（均为 `workflow_dispatch` +
+   `dry_run=true`）：`dry_run=true` 不创建/上传 Release；若四个签名 Secrets 齐全，
+   仍会执行 keystore 校验、APK/AAB 验签与证书指纹复核，缺 Secrets 时只构建未签名产物并给出告警。
 
 ## 2. CI 门禁
 
 | Job | 内容 | 失败即拦停 |
 | --- | --- | --- |
-| mobile-cmp / build-test | `desktopTest`（≥265 例：纯逻辑/仓库/同步/UI，CI 连跑门禁口径） | 版本漂移、逻辑回归 |
-| mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
+| mobile-cmp / build-test | `desktopTest`（全量逻辑/仓库/同步/UI，连跑门禁口径） | 版本漂移、逻辑回归 |
+| mobile-cmp / build-test | `assembleDebug` + `assembleRelease -PorbitCmpAllowUnsignedRelease=true`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
 | mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/Flutter token 逐值对拍/样式/静态风格/日志同源 |
-| mobile-cmp / build-test | `release-readiness.mjs`（CI 含 `--self-test` 负向自检） | 版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档缺项即拦停 |
-| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传 | 汇总 7 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
-| mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |
-| 上传产物 | `androidApp-debug.apk` | 供真机验收 |
+| mobile-cmp / build-test | `release-readiness.mjs --self-test`（负向自检） | 版本同源/签名门禁/三端产物/发布 job/灰度回滚文档/依赖口径缺项即拦停 |
+| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 8 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
+| mobile-cmp / build-test | `cmp-mobile.mjs --gate`（exit 0 通过 / exit 2 无设备显式 SKIP / exit 1 必拦） | 冷启动 p50/p95、PSS 超阈值即失败（已移除 `continue-on-error`） |
+| mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单/pubspec 漂移 |
+| 上传产物 | `orbit-cmp-debug-apk` | 供真机验收 |
+
+触发路径覆盖 Flutter token 真值（`apps/mobile/lib/core/theme/**` 等）、CMP 全套源码、`perf-metrics/cmp-mobile-baselines.json` 与相关 workflow 文件。
 
 发布流水线（`mobile-cmp-release.yml`）在 tag 触发时额外强制：
-`desktopTest` → `assembleDebug/Release` → 签名四件齐全 → `apksigner verify` →
-APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
+`verify-version`（版本/单调/对标/token/样式/ktlint/日志/就绪自检）→ `desktopTest` →
+`assembleDebug/Release` → 签名四件齐全 → keystore 推导期望证书 SHA-256 → APK `apksigner verify` +
+AAB `keytool -printcert -jarfile` 双向指纹比对 → `aapt2 dump badging` 校验包名/versionName/minSdk →
+版本化 APK/AAB/MSI/DMG/DEB + `SHA256SUMS.cmp-*` + `latest-cmp.json`（版本/资产名/哈希自检 + 资产集合完整检查）→
+等主 Release 后 `gh release upload --clobber`；任一环节失败不会挂载 CMP 资产。
 
 ## 3. 签名（Android）
 
@@ -59,8 +86,12 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 | `ORBIT_CMP_KEY_ALIAS` | key alias |
 | `ORBIT_CMP_KEY_PASSWORD` | key 口令 |
 
-本地冒烟可缺省（产物未签名）；**tag 发布/dry_run=false 时四件缺一即失败**，并在构建后用
-`apksigner verify --print-certs` 复核签名。
+本地冒烟/CI 未签名 R8 校验可缺省签名（必须显式 `-PorbitCmpAllowUnsignedRelease=true`）；
+**tag 发布/dry_run=false 时四件缺一即失败**。构建成功后从还原的 keystore 直接推导期望
+SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool -printcert -jarfile`（AAB）
+无条件复核（`dry_run=true` 且 Secrets 齐全时同样执行）；不再依赖可选的
+`ORBIT_CMP_CERT_SHA256`（历史名称保留兼容说明，**不作为复核开关**）。
+主 `release.yml` 的 audit job 也会提前检查四个 `ORBIT_CMP_*` Secrets 是否就位。
 **轮换密钥等价于所有用户重装**（与桌面 updater 同性质），改动前先评估。
 
 ## 4. 灰度发布与回滚（Google Play + 桌面 + GitHub Release）
@@ -76,8 +107,10 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 
 **观测口径**：Play Console Android vitals（崩溃、ANR、启动时间）；有设备时跑
 `node perf-metrics/cmp-mobile.mjs --gate --record` 采冷启动 p50/p95、TOTAL PSS 与 jank
-（无设备退出码 2 是 SKIP，不读成通过）；每档结束把 Android vitals 与性能读数写进
-CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
+（脚本先判门禁，超阈值 exit 1 且不覆盖基线；通过后写 `measured`；无设备 exit 2 是 SKIP，
+不读成通过；软件 GPU 下 jank 场景记 `null` 并按 SKIP 记录，不作为 0% jank）。
+`measured` 是环境参考读数，回归拦截以 `thresholds` 为准；每档结束把 Android vitals 与性能读数
+写进 CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
 **桌面端**：MSI/DMG/DEB 上传 GitHub Release。CMP Android 端接**手动检查更新**（设置 → 关于与更新）：读自有 `latest-cmp.json`，不轮询、不上报设备标识；下载 APK 后交系统安装器。
 本机 `createDistributable` 会因 Compose 插件下载 WiX 3.11 中断而失败（`~/.gradle/compose-jb/wix311.zip`
@@ -100,12 +133,18 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
    重新设为 100%）。修正后必须递增 versionCode 重新走 4.1 灰度，不能直接跳 100%；已升级用户
    通过修复版升级，未升级用户暂停期间不会被投放坏版本。
 2. **GitHub Release / 应用内更新**：
-   - 在坏版本 Release 说明前加 `[withdrawn]`，从资产撤下安装包（或移动到 `withdrawn/`），
-     并删除/替换该 Release 的 `latest-cmp.json`：
-     `gh release delete-asset vX.Y.Z latest-cmp.json --yes`
-   - 不要将 `latest-cmp.json` 指回旧版本：`UpdateService` 只升不降，已升级用户不会降级；
-     正确做法是发布的修复版（更高 versionCode）并更新 `latest-cmp.json`：
-     `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`
+   - 在坏版本 Release 说明前加 `[withdrawn]`，撤下/替换该版本的坏安装包资产，**不要删除
+     `latest-cmp.json`**（删除会让存量客户端检查更新得到 HTTP 404）。
+   - 将 `latest-cmp.json` 替换为指向**上一稳定版本**的清单（保留旧 tag Release 与旧 APK 资产，
+     仅改 `version/pub_date/notes/apk/sha256` 并指向旧版本号/旧资产名）；`UpdateService`
+     只在清单版本严格大于当前版本时才提示更新，因此已升级用户不会被降级、未升级用户也不会
+     被推坏版本，检查更新返回「已是最新」。
+     ```bash
+     gh release download v0.1.3 -p latest-cmp.json --dir /tmp/stable-cmp
+     gh release upload vX.Y.Z /tmp/stable-cmp/latest-cmp.json --clobber
+     ```
+   - 正确修复路径仍是发布更高 versionCode 的修复版并上传新 `latest-cmp.json`：
+     `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`。
    - 已安装坏版本的用户：先导出备份；Android 系统安装器**拒绝 versionCode 降级**
      （`INSTALL_FAILED_VERSION_DOWNGRADE`），普通用户只能等更高 versionCode 修复版；
      高级用户/测试机可卸载后重装上一稳定版（会丢本机数据，须先导出备份/同步），
@@ -125,17 +164,17 @@ CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
 ## 5. 发布检查单
 
-- [ ] `sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过
-- [ ] `desktopTest` 全绿（连跑两遍）；`parity-check` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` 全 0；`parity-report` 生成并归档
-- [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功，`apksigner verify` 通过
+- [ ] `pnpm bump X.Y.Z` 已执行；`sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过；`git tag --list vX.Y.Z` 为空
+- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` 全 0；`parity-report` 生成并归档
+- [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功（未签名校验显式 `-PorbitCmpAllowUnsignedRelease=true`；正式发布注入签名四件），APK/AAB 证书指纹与 keystore 一致
 - [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
       侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）
-- [ ] 冷启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate` 有设备时）不劣于基线
+- [ ] 冷启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate`，有设备时 exit 0；无设备 exit 2 显式 SKIP）不劣于阈值
 - [ ] `docs/PARITY.md` 差距表与当轮计划回写（新做/回退/边界）
-- [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本
-- [ ] 预演：`workflow_dispatch` + `dry_run=true` 通过后，再打 `vX.Y.Z`（tag 名 = 清单版本）
-- [ ] Release 附 APK/AAB/MSI/DMG/DEB + `SHA256SUMS.cmp-*` + `latest-cmp.json`
-- [ ] 灰度放量按 4.1 执行，每档记录指标；异常按 4.2/4.3 暂停或回滚
+- [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本；`release-log-check` 校验版本标题与首条一致
+- [ ] 预演：分别对主 `release.yml` 与 `mobile-cmp-release.yml` 跑 `workflow_dispatch + dry_run=true` 通过后，再打 `vX.Y.Z`（tag 名 = 清单版本）
+- [ ] Release 附 APK/AAB/MSI/DMG/DEB + `SHA256SUMS.cmp-*` + `latest-cmp.json`（含版本/资产名/哈希）
+- [ ] 灰度放量按 4.1 执行，每档记录指标；异常按 4.2/4.3 暂停或回滚（回滚保留 `latest-cmp.json` 200 可用）
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
@@ -161,7 +200,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（227 例 ×2）、`androidApp:assembleDebug/Release`、
+37.1）。验证：`desktopTest`（当前 **282 例** ×2）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
 Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.2`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
@@ -175,3 +214,24 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
 产物 `Orbit CMP-0.1.4.msi` 67,689,162 B）。本机若提示找不到 WiX：把
 `%GRADLE_USER_HOME%/compose-jb/wix311.zip` 解压到同级 `wix311/` 并设 `WIX_PATH` 指向该目录
 （或加入 PATH）。CI 的 windows runner 为 en-US，不受影响。
+
+## 7. 第二十七轮发版加固记录（2026-12-19）
+
+- **未签名硬门禁**：`androidApp/build.gradle.kts` 对 `assembleRelease`/`bundleRelease` 检查
+  `signingConfigs["release"]`，缺失且未显式 `-PorbitCmpAllowUnsignedRelease=true` 时直接失败；
+  日常 CI 与 release 的 `test` job 显式带该属性做未签名 R8 校验，正式 `android` job 必须走签名。
+- **双产物验签**：从还原 keystore 用 `keytool -list -v` 提取 SHA-256，APK 用 `apksigner`、AAB 用
+  `keytool -printcert -jarfile` 逐一比对；`dry_run=true` 注入 Secrets 时同样执行。
+- **元数据/资产清单**：`aapt2 dump badging` 校验包名 `cn.wait.orbit.cmp`、`versionName`、`minSdk 26`；
+  publish 前校验 ≥4 份 SHA256SUMS、`latest-cmp.json` 的 `version`/`apk`/`sha256` 与资产集合
+  （APK/AAB/MSI/DMG/DEB + 校验和 + manifest）。
+- **性能门禁**：CI 去掉 `continue-on-error`（退出码 1 必拦、2 显式 SKIP）；`--gate --record` 先判
+  thresholds 再写 `measured`；软件 GPU 下 jank 记 `null`；触发路径覆盖 Flutter token 源码、基线与 workflow。
+- **版本/日志精确门禁**：`sync-version` 校验 `pubspec X.Y.Z == package.json` 且替换字段唯一；
+  `release-log-check` 校验 CHANGELOG 版本标题、core `ALL_VERSIONS` 首条、AboutContent 首条；
+  `release-readiness` 的断言同步到新门禁并自带负向自检。
+- **回滚语义修正**：坏版本不删 `latest-cmp.json`，改挂指向上一稳定版的清单（200 可用、只升不降）。
+- **仍属外部/架构边界（未伪造）**：主 `release.yml` 创建 Release 即公开，CMP 签名包由同 tag
+  `mobile-cmp-release.yml` 并行挂载，存在短暂窗口（彻底原子化需改草稿发布）；Google Play 分档灰度/
+  Halt rollout 需商店账号与 Play Console 人工操作；iOS framework 链接/真机需 macOS；`.orfullsync`
+  为 CMP 自有 JSON 信封与 Flutter 二进制容器不互通；应用内更新下载安装链路待更高版本发布后真机复验。
