@@ -3258,3 +3258,44 @@ Oracle：Rune / Rune Kit 升至互联网最新 dev；`cargo fmt --check` / `carg
 - **NSIS 安装包未重打**：本机缺 `makensis`，`installerMB` 沿用 R40 实测 18.6MB。
 - **既有边界**：>100k keyset 分页（100k 整库已实测不截断）、非 Windows 实机/读屏/175% DPI 矩阵、真实签名跨版本升级。
 - **900 宽最小窗的次要视图**：已修复时间轴两周/窄窗列裁切并加断言；表格列宽在 900 宽下仍可能偏紧（列显隐 chips 可手动隐藏），未做全视图 900 宽矩阵。
+
+## 五十五、R45 端到端交付：最新上游、动态设置检索、最小窗与高 DPI 布局审计（2026-12-19）
+
+触发：用户要求执行完整端到端全流程开发任务——互联网最新 rune/rune-kit（含测试版）、先同步 main 与
+可合并分支、先出分阶段原子计划、以 Tauri 桌面版为唯一功能/布局基准并保留既有 UI、布局/动效/交互/
+性能按 Rune 栈优化、交付可直接编译运行投产并完成全量测试与性能验证；参考 darkline / CodeNomad /
+opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、原生 GPU 渲染与低内存启动）。
+
+### 55.1 完成判据（Oracle，收尾逐条举证）
+
+1. `apps/desktop-rune` 固定本轮抓取的互联网最新上游 dev rev（`3e56fe9466b089eaadc099ac5d666050c2896198`，
+   2026-12-19，自 `79686255` 起 +30 提交），`Cargo.lock` 61 个 rune git 源一致；
+2. `cargo fmt -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` 退出码 0；
+3. `cargo test --lib -- --test-threads=1` ≥ 175 全绿且连跑两遍（新增用例只增不减）；
+4. 八门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` /
+   `oss-parity --gate` / `bump-version --check` / `rune-style-audit` / `rune-gate --gate`；
+5. 功能/布局：About 开源组件版本不再陈旧；设置搜索索引动态行（日志/数据表/备份/模板/OSS/版本）并可定位高亮；
+   900×600 最小窗与 1.5/1.75 缩放全表面零横向 Escape，表格窄窗可横向滚动不裁列；
+6. 正式 release（无 tooling）构建成功并记录 exe 字节数/sha256 前 16；20k/50k/100k `perf_probe.py`、
+   20k `perf_interact` 复采并回写 `baselines.json#rune`；新 rev AMD GPU/Mica 真窗复测并记录默认路径结论；
+7. 多视图截图目检无可见溢出/遮挡/错位瑕疵；文档同步：docs/19 本节、CHANGELOG Unreleased、README、
+   baselines、`.goal-loop-ledger.md`；每节点独立 commit 并推送 `main`。
+
+### 55.2 阶段计划（原子节点 / 交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收条件 | 预算 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + 分支核对（仅 `main`）；上游差集与遗留项定档；本节计划入库 | 工作区干净（仅并发 WIP 保留）；`HEAD == origin/main`；cargo metadata 离线解析 | 0.5h |
+| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至 `3e56fe9466b089eaadc099ac5d666050c2896198`（+30；DX12/文本/排序/FxHash 性能修复 + rune-kit `ButtonSkin` 图标态）；零 API 适配 | check/fmt/clippy 0；`cargo test --lib` 172×2；锁文件 61 源一致 | 1h |
+| P2 版本账本修复 | About「开源许可/开源组件」Rune/Rune Kit 版本 `2f4529ff` → `dev 3e56fe94`；新增防漂移单测（读 Cargo.toml rev 前 8 位与 OSS_COMPONENTS 对齐） | 新用例过；全量 test ≥173×2 | 0.5h |
+| P3 设置动态检索 | 动态行索引（诊断数据表/日志文件、本地/云端备份、模板、OSS 组件、更新日志版本）；结果页按动态说明/图标渲染；定位自动切 About 页签并高亮对应行；纯逻辑 + 无头用例 | 搜日志/表名/模板/OSS/版本均命中并可定位高亮；test ≥175×2 | 1.5h |
+| P4 最小窗/高 DPI 布局 | 扩展 `all_surfaces_have_no_overflow_escapes` 为 1280×832 + 900×600 × 1.0/1.5/1.75 缩放（含详情打开）；表格窄窗横向滚动（对齐 Tauri min-w 860 + overflow-x）；修全部新发现 Escape | 新断言零 Escape；900 宽表格可横向滚动且表头/行共线；test ≥176×2 | 2h |
+| P5 功能面差距收口 | 按 Tauri↔Rune 审计补齐本机可落地的功能/交互缺口（设置项、弹层、详情、快捷操作等），保持既有设计语言 | 每项可指到代码+用例；门禁齐；无回归 | 2h |
+| P6 渲染/性能复测 | `ORBIT_RUNE_GPU=1` 新 rev AMD 真窗采样；`perf_interact` 20k；20k/50k/100k 真窗探针；`present_probe`；`baselines.json#rune` 回写 | 读数采集完成且 `rune-gate --gate` 通过；默认路径结论有证据 | 1.5h |
+| P7 终验与交付 | 正式 release 构建；`cargo test --lib` ×2；八门禁；截图全视图/最小窗/高 DPI/设置搜索/关于；docs/CHANGELOG/README/账本；逐节点 commit + 推送 | Oracle 1–7 全满足 | 2.5h |
+
+### 55.3 实施记录（逐节点回填）
+
+| 节点 | 落地 | 验证 | 结果 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch`（本地 `main == origin/main`；无其它可合并分支）；上游 diff `79686255 → 3e56fe946`（+30：DX12 资源 Arc/scratch、文本 ASCII 跳过、排序统一、FxHash、rune-kit `ButtonSkin` icon_hover/icon_pressed 等） | `git status` 仅并发 WIP（`apps/desktop-nsh/ext/orbit-native/t.d`） | 通过 |
