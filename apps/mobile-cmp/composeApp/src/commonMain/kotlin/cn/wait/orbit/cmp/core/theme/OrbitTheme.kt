@@ -149,7 +149,7 @@ fun OrbitSaltTheme(content: @Composable () -> Unit) {
             background = colors.background,
             subBackground = colors.surface,
             popup = colors.surfaceElevated,
-            stroke = colors.divider,
+            stroke = colors.outline,
             onHighlight = colors.onAccent,
             success = colors.success,
             warning = colors.warning,
@@ -158,9 +158,10 @@ fun OrbitSaltTheme(content: @Composable () -> Unit) {
     }
     val configs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
     val dynamicColors = remember(saltColors) { SaltDynamicColors(light = saltColors, dark = saltColors) }
+    // 字阶对齐 Flutter Typography：行标题 16/500、副说明 12、正文 14/21、页面标题 20/600。
     val textStyles = remember {
         SaltTextStyles(
-            main = TextStyle(fontSize = 14.sp),
+            main = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
             sub = TextStyle(fontSize = 12.sp),
             paragraph = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
             largeTitle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
@@ -177,10 +178,11 @@ fun OrbitSaltTheme(content: @Composable () -> Unit) {
         )
     }
     val shapes = remember {
+        // 对齐 Flutter AppShapes：10 / 14 / 20（SaltUI RoundedColumn 走 medium = 14）。
         SaltShapes(
             small = OrbitShapes.small,
             medium = OrbitShapes.medium,
-            large = OrbitShapes.xl,
+            large = OrbitShapes.large,
         )
     }
     SaltTheme(

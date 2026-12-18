@@ -245,6 +245,13 @@ check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round
 check('勾选框方角自绘（对齐 Flutter OrbitCheckbox）', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('RoundedCornerShape(4.dp)') && !orbitComponentsSource.includes('top.yukonga.miuix.kmp.basic.Checkbox'));
 check('按钮几何 48/14/17sp（对齐 Flutter OrbitButton）', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
 check(
+  'SaltUI 融合：设置分组卡 RoundedColumn + 按压 ripple + 主题桥',
+  orbitComponentsSource.includes('RoundedColumn(') &&
+    orbitComponentsSource.includes('indication = ripple()') &&
+    orbitComponentsSource.includes('fun Modifier.orbitClickable') &&
+    orbitComponentsSource.includes('Switcher(state = checked, onChange = onCheckedChange'),
+);
+check(
   '开关使用 SaltUI Switcher + OrbitSaltTheme',
   orbitComponentsSource.includes('fun OrbitSwitch') &&
     orbitComponentsSource.includes('Switcher(state = checked') &&

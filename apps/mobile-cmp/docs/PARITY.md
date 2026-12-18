@@ -299,6 +299,7 @@
 | --- | --- | --- |
 | 依赖与版本 | ✅ | `gradle/libs.versions.toml` 增回 `saltui = "3.1.0"`（Maven Central 最新稳定，Apache-2.0）、`io.github.moriafly:salt-ui`；`composeApp` commonMain 同时依赖 `miuix-ui`、`miuix-blur`、`salt-ui`；仅 Compose + Miuix + SaltUI 两套 UI 库，无 Material3/shadcn 或其它 UI 框架；业务源码不直接依赖 Haze |
 | 主题桥 | ✅ | `OrbitTheme.kt` 恢复 `OrbitSaltTheme`：Orbit token → `SaltColors/SaltConfigs/SaltDynamicColors/SaltTextStyles/SaltDimens/SaltShapes`，只包 SaltUI 子树，色板按引用 `remember` 缓存，不覆盖 Miuix 全局字色/字阶 |
+| SaltUI 组件融合（第二十七轮） | ✅ | `OrbitSaltTheme` 字阶/shapes/stroke 对齐 Flutter 现网（main 16/500、sub 12、10/14/20 圆角、outline 描边）；设置分组卡改 SaltUI `RoundedColumn`（surface 卡面 + hairline 描边 + 14dp 圆角）；开关 `Switcher`；设置行/动作行/色点统一 SaltUI `ripple()` 按压反馈（`Modifier.orbitClickable`）；几何与 Flutter 1:1 |
 | 开关融合 | ✅ | `OrbitSwitch` 改 SaltUI `Switcher(state, onChange)`（圆环→竖条形变、folme 弹簧拖拽）；`OrbitSettingsSwitchRow` 保持整行可点；按钮/勾选/输入/弹层/导航/玻璃继续由 Miuix 或同语言自绘原语承载 |
 | 玻璃取舍不回退 | ✅ | 底栏/FAB/页头实时玻璃继续走 Miuix 官方 `miuix-blur`（`LayerBackdrop` + `textureBlur`，API 26–32 实色回退）；不恢复已定位软件 GPU ANR 的 SaltUI Haze 折射玻璃 |
 | 上架硬化 | ✅ | Android 壳 `dependenciesInfo` 保持关闭（SaltUI 动画使用 ART 内部 API 兜底，按 SaltUI 官方口径不上报依赖元数据）；`OrbitGlassTest` 注释与 `SettingsSubpagesParityTest` 开源组件（SaltUI 条目可见）同步 |

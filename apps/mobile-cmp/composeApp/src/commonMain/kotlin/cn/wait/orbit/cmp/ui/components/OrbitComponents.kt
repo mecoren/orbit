@@ -79,9 +79,12 @@ import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import top.yukonga.miuix.kmp.basic.Button
+import com.moriafly.salt.ui.RoundedColumn
 import com.moriafly.salt.ui.Switcher
 import com.moriafly.salt.ui.UnstableSaltUiApi
+import com.moriafly.salt.ui.ripple
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -109,6 +112,23 @@ fun colorToHex(color: Color): String {
 
 /** 非 OS4 页头高度（内容让位 / 叠层布局共用）。 */
 val OrbitPageHeaderHeight: Dp = 56.dp
+
+/** SaltUI 融合：点击反馈统一走 SaltUI ripple（Salt Player 同源按压指示）。 */
+@Composable
+fun Modifier.orbitClickable(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    role: Role? = null,
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    return clickable(
+        interactionSource = interactionSource,
+        indication = ripple(),
+        enabled = enabled,
+        role = role,
+        onClick = onClick,
+    )
+}
 
 @Composable
 fun OrbitPageHeader(
@@ -306,7 +326,7 @@ fun OrbitCardBox(
         .background(background)
     val shaped = if (border) base.border(1.dp, colors.outline, OrbitShapes.medium) else base
     Column(
-        modifier = if (onClick != null) shaped.clickable(onClick = onClick) else shaped,
+        modifier = if (onClick != null) shaped.orbitClickable(onClick = onClick) else shaped,
     ) {
         Column(modifier = Modifier.padding(padding), content = content)
     }
@@ -341,7 +361,7 @@ fun OrbitChip(
         modifier = modifier
             .clip(OrbitShapes.full)
             .background(if (selected) colors.accent.copy(alpha = 0.14f) else colors.surfaceSecondary)
-            .clickable(onClick = onClick)
+            .orbitClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -629,7 +649,7 @@ fun OrbitActionRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .orbitClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -679,7 +699,7 @@ fun OrbitInfoRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.orbitClickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -892,11 +912,20 @@ fun OrbitSettingsTitle(
     }
 }
 
+@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun OrbitSettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    val colors = OrbitTheme.colors
+    // SaltUI 融合（Salt Player 列表美学）：分组卡由 SaltUI RoundedColumn 承载
+    // （surface 卡面 + hairline 描边 + 14dp 圆角），几何与 Flutter OrbitSettingsGroup 一致。
     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        OrbitCardBox(padding = PaddingValues(0.dp)) {
-            Column(content = content)
+        OrbitSaltTheme {
+            RoundedColumn(
+                paddingValues = PaddingValues(0.dp),
+                color = colors.surface,
+            ) {
+                content()
+            }
         }
     }
 }
@@ -950,7 +979,7 @@ fun OrbitSettingsRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
-    val clickableModifier = if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier
+    val clickableModifier = if (onClick != null && enabled) Modifier.orbitClickable(onClick = onClick) else Modifier
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1004,7 +1033,7 @@ fun OrbitSettingsSwitchRow(
             // 对齐 Flutter OrbitSettingsSwitchRow：整行可点切换，不只开关本体。
             .then(
                 if (enabled) {
-                    Modifier.clickable(role = Role.Switch) { onCheckedChange(!checked) }
+                    Modifier.orbitClickable(role = Role.Switch, onClick = { onCheckedChange(!checked) })
                 } else {
                     Modifier
                 },
@@ -1050,7 +1079,7 @@ fun OrbitDropdownPreferenceRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (enabled) Modifier.orbitClickable(onClick = onClick) else Modifier)
             .padding(horizontal = horizontalPadding, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1100,7 +1129,7 @@ fun OrbitColorSwatches(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .clickable { onSelected(hex) },
+                            .orbitClickable(onClick = { onSelected(hex) }),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
