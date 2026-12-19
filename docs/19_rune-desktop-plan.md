@@ -3482,3 +3482,10 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | --- | --- | --- | --- |
 | P0 同步与基线 | `git fetch`（本地 `main == origin/main`，无其它本地/远端分支可合并）；上游 `9442f6c11 → 4c426d10`（+317）；计划入库 | `git status` 仅本批 WIP；本地 worktree `.refs/rune-4c426d10` 与 Cargo.toml 同 rev | 通过 |
 | P1 上游追新 | `Cargo.toml`/`Cargo.lock` 升到 `4c426d10…`；About OSS 版本 → `dev 4c426d10`；零 API 适配 | `cargo check --all-targets` 0（3m14s）；`cargo fmt --check` 0；`cargo clippy --all-targets -D warnings` 0；`cargo test --lib` **181 passed / 0 failed** | 通过 |
+| P2 新建/快速添加 | `DateTarget` 新增 `CreateReminder`/`QaReminder` 与菜单「选择日期和时间…」；快速添加非空显示可点「添加」钮；新建抽屉标签区内联新建（同名直选、新标签落库回填自动勾选） | 新增 2 用例；`cargo test --lib` **183 passed / 0 failed** | 通过 |
+| P3 备份/同步确认 | 普通二次确认弹层（断开同步、明文导出 JSON/CSV）；恢复预览表计数 chips（固定业务表序/过滤 0 值/未知尾随）+ 前 10 条任务样例（状态/截止/优先级/项目/墓碑） | 新增 3 用例；`cargo test --lib` **186 passed / 0 failed** | 通过 |
+| P4 设置长尾 | 设置数据装载节假日缓存；日历分区缓存概览+按年倒序分组单年更新；诊断本地未使用附件默认全选+逐项勾选（截前 20）+按勾选删除 | 新增 2 用例；`cargo test --lib` **189 passed / 0 failed** | 通过 |
+| P5 日历长尾 | 月/周右栏范围聚合虚拟列表（日头+任务行，选中日高亮/点日头定位/空态）；周视图跨列拖拽改期+空白列右键新建；时间轴重叠泳道+当前时间线+空态 | 新增 1 用例并扩展时间轴键；`cargo test --lib` **187 passed / 0 failed**（含全表面 7 组零 Escape） | 通过 |
+| P6 侧栏/菜单/列表长尾 | 侧栏已归档组默认折叠可展开；筛选器行内编辑入口；截止快捷档与自定义区间互斥（UI+保存双兜底）；列表行关联数量徽标（快照 `relation_counts` 投影）；`rune-parity` 移除已接入白名单项 | 新增 3 用例；`cargo test --lib` **191 passed / 0 failed**；八门禁全绿 | 通过 |
+| P7 性能与渲染 | 正式无 tooling release **80,152,064 B**（sha256 前 16 `1fa9c08596b85f3f` = 76.4MiB）；20k 暖启 145ms·WS 132.3MB·idle 0.0；50k 67ms·170.8MB；100k 60ms·215.8MB；`ORBIT_RUNE_GPU=1` 20k 81ms·WS 228.6MB·idle 4.766s/5s（维持 CpuPainter 默认）；`perf_interact` idle 0.2 / tapBoard 18.8 / tapList 14.0 / scroll 5.8 / openTask 5.9ms；`baselines.json#rune` 回写 | `RUNE_GATE_OK（14 项）` | 通过 |
+| P8 终验与交付 | fmt/check/clippy 0；`cargo test --lib` **191 passed ×2**；八门禁全绿；docs/19 / CHANGELOG / README / baselines / 账本回填；逐节点 commit + 推送 main | Oracle 1–7 满足 | 通过 |

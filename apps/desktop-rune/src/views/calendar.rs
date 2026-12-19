@@ -883,7 +883,9 @@ fn timeline_view(s: &State, p: &Palette) -> El {
             })
             .collect();
         day_blocks.sort_by_key(|(start_ms, _, _)| *start_ms);
-        // 重叠块按起点贪心分配泳道，同泳道并行不互相覆盖。
+        // 重叠块按起点贪心分配泳道，同泳道并行不互相覆盖；最多 6 条泳道（极端同刻
+        // 重叠时超出部分汇入末道，避免列宽被无限切碎）。
+        const MAX_LANES: usize = 6;
         let mut lane_ends: Vec<i64> = Vec::new();
         let mut lanes: Vec<usize> = Vec::with_capacity(day_blocks.len());
         for &(start_ms, duration, _) in &day_blocks {
@@ -892,14 +894,19 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .iter()
                 .position(|lane_end| *lane_end <= start_ms)
                 .unwrap_or_else(|| {
-                    lane_ends.push(0);
-                    lane_ends.len() - 1
+                    if lane_ends.len() < MAX_LANES {
+                        lane_ends.push(0);
+                        lane_ends.len() - 1
+                    } else {
+                        MAX_LANES - 1
+                    }
                 });
             lane_ends[lane] = end_ms;
             lanes.push(lane);
         }
-        let lane_count = lane_ends.len().max(1);
+        let lane_count = lane_ends.len().clamp(1, MAX_LANES);
         let lane_w = (col_w - 8.0).max(24.0) / lane_count as f32;
+        let show_title = lane_w >= 44.0;
         for ((start_ms, duration, task_index), lane) in day_blocks.iter().zip(lanes.iter()) {
             let task = &s.task_refs[*task_index];
             let id = task.id;
@@ -923,7 +930,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .absolute(3.0 + *lane as f32 * lane_w, top)
                     .w((lane_w - 2.0).max(12.0))
                     .h(height)
-                    .px(SPACE_XS)
+                    .px(if show_title { SPACE_XS } else { 0.0 })
                     .py(1.0)
                     .radius(RADIUS_INNER)
                     .fill(widgets::selection_fill(p))
@@ -941,12 +948,14 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                             ),
                         },
                     )
-                    .child(
+                    .child(if show_title {
                         text(title.clone())
                             .font(theme::style(theme::TEXT_MICRO))
                             .color(p.ink)
-                            .truncate(),
-                    )
+                            .truncate()
+                    } else {
+                        el()
+                    })
                     // 底边 5px 热区：拖拽改时长（只在块足够高时露出）。
                     .child(
                         el().key(format!("cal-timeline-resize-{task_id}"))
