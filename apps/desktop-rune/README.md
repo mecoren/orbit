@@ -23,11 +23,11 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=79686255…`，2026-12-19 最新 dev；
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=9442f6c1…`，2026-12-19 最新 dev；
 > 该版已退役 wgpu/winit/parley fork，Windows 直连原生 DX12/Win32 后端，不再需要
 > `[patch.crates-io]` 的 vendor 补丁），干净机器 `cargo build` 按 lock 解析；本机弱网可用
 > `.cargo/local.toml` 指向**同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 796862553a300c83b064e4f6e8a30859e799cd00`，再把
+> `git -C <rune> worktree add <dir> 9442f6c11187a699213ac916d8ad6d8c14334227`，再把
 > `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
@@ -42,6 +42,33 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R45，2026-12-19）
+
+- **上游追新 9442f6c11（最新 dev）**：Rune / Rune Kit `79686255` → `9442f6c11`（+40 提交：
+  DX12 资源/导出句柄 Arc 合并、文本布局与 ASCII 跳过、排序统一 `rune_core::sort`、FxHash
+  热路径、rune-kit `ButtonSkin` 图标 hover/pressed 态）；零 API 适配；`Cargo.lock` 61 个
+  rune git 源一致（新增 `rune-alloc` 依赖边）。
+- **版本账本**：关于页「开源许可/开源组件」Rune/Rune Kit 版本 `dev 2f4529ff` → `dev 9442f6c1`，
+  新增防漂移单测校验 Cargo.toml rev。
+- **设置动态检索**：设置搜索索引动态行（诊断数据表/日志文件、本地与云端备份、模板名、OSS
+  组件、更新日志版本），结果页按动态说明/图标渲染；点击命中自动切关于页签并定位高亮行。
+- **最小窗/高 DPI 布局收口**：全表面溢出断言扩为 1280×832 / 900×600 × 1.0/1.5/1.75 七组
+  （含详情展开）零 Escape；表格/列表卡窄窗横向滚动（`TABLE_MIN_WIDTH=1020` /
+  `LIST_CARD_MIN_WIDTH=600`）；日历月/周/年/时间轴、统计指标卡自适应与热力图横滚、矩阵与
+  设置条件行 flex 收缩修复。
+- **Tauri 功能对齐**：看板分组含已完成任务 + 状态/优先级/截止/项目/标签固定列与空列
+  （优先级 P5→P0、状态「待办」）；列表首次默认隐藏已完成，`hide_completed=false` 时今天/
+  近7天/收藏/我的一天含完成行、非手动排序完成沉尾；快速添加项目视图默认归属当前项目
+  （显式「未分组」不回落）；同步密钥不匹配跳转设置→同步恢复面板、测试连接带 `session_token`
+  （留空沿用已存）；列表 Space 激活当前行；新建抽屉开始日期默认今天；修复同步恢复文案空格。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **179 passed ×2**；八门禁 0；正式 release
+  **76,943,360 B**（sha256 前 16 `e694c8b1ae2a37ad` = 73.4MiB）；20k 暖启 171ms·WS 122.8MB、
+  50k 125ms·WS 167.8MB、100k 167ms·WS 227.9MB、idle 0；`perf_interact` 20k（overscan 收紧后）：
+  idle 0.160 / tapBoard 18.820 / tapList 14.010 / scroll 5.770 / openTask 5.930ms；`present_probe`
+  demo 24 样本 p50 16.25 / p95 46.35ms；截图 `r45-*` 15 张目检。Windows GPU 逃生路径复测仍高
+  （idle 1.359s/5s·WS 289.4MB），维持 CpuPainter 默认。NSIS 因本机缺 `makensis` 未重打（沿用 18.6MB）。
+  详见 [`docs/19 §55.4`](../../docs/19_rune-desktop-plan.md)。
 
 ## 功能面（R44，2026-12-19）
 

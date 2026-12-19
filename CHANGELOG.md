@@ -49,6 +49,15 @@
 - **修复**：App Esc 绑定 `passThrough` 放行 nsh/base 对话框原生关闭；时间轴缩放按块起始日计算并移除把手自身落点；项目编辑弹窗先取值再清空目标避免 linkedSignal 归零。
 - **验证**：`nsh check` 0 警告、`tsc` 0、`nsh test` **67/67 ×2**、`nsh-parity` 新增第 18 轮门禁并通过、打包 + 冒烟 + 性能采样见 `docs/21` §18.4。
 
+### Rune R45：最新上游 9442f6c11、设置动态检索、最小窗/高 DPI 零溢出与 Tauri 功能对齐（2026-12-19）
+
+- **上游追新**：Rune / Rune Kit `79686255` → **`9442f6c11`（2026-12-19 抓取 dev HEAD，+40 提交）**；DX12 资源/导出句柄 Arc 合并、文本布局与 ASCII 跳过、排序统一 `rune_core::sort`、FxHash 热路径、rune-kit `ButtonSkin` 图标 hover/pressed 态；零 API 适配；`Cargo.lock` 61 个 rune git 源一致（新增 `rune-alloc` 依赖边）。
+- **版本账本**：关于页「开源许可/开源组件」Rune/Rune Kit 版本由陈旧 `dev 2f4529ff` 更新为 `dev 9442f6c1`，并新增防漂移单测读取 Cargo.toml rev 校验。
+- **设置动态检索**：设置搜索新增运行时动态条目（诊断数据表/日志文件、本地与云端备份、模板名、OSS 组件、更新日志版本）索引与结果渲染；点击命中自动切到对应关于页签并定位高亮行；静态目录优先、同项去重。
+- **最小窗/高 DPI 布局收口**：全表面溢出断言扩为 1280×832、900×600 × 1.0/1.5/1.75 七组（含详情展开）零 Escape；表格卡横向滚动（`TABLE_MIN_WIDTH=1020`）、列表卡横向滚动（`LIST_CARD_MIN_WIDTH=600`）；日历月格头/周列/年视图迷你月收缩、时间轴列宽扣卡描边余量；统计指标卡按 180pt 自适应列数、热力图横向滚动；矩阵与设置条件行 flex 收缩修复。
+- **Tauri 功能对齐**：看板分组纳入已完成任务并保留状态/优先级/截止/项目/标签固定列与空列（优先级 P5→P0、状态「待办」）；列表 `hide_completed` 首次默认隐藏、今天/近7天/收藏/我的一天在关闭隐藏时含完成行、非手动排序完成沉尾；快速添加项目视图默认归属当前项目（显式「未分组」不回落）；同步密钥不匹配从任意页跳转设置→同步恢复面板、测试连接带 `session_token`（留空沿用已存）；列表 Space 激活当前行；新建抽屉开始日期默认今天；修复同步恢复文案多余空格。
+- **验证**：`cargo test --lib` **179 passed ×2**；fmt/check/clippy 0；八门禁 0；正式 release **76,943,360 B**（sha256 前 16 `e694c8b1ae2a37ad` = 73.4MiB）；20k 171ms/122.8MB、50k 125ms/167.8MB、100k 167ms/227.9MB、idle 0；`perf_interact` 20k update p95 idle 0.160 / tapBoard 18.820 / tapList 14.010 / scroll 5.770 / openTask 5.930ms；截图 `r45-*` 15 张目检；详见 [`docs/19 §55.4`](docs/19_rune-desktop-plan.md)。
+
 ### CMP 第二十七轮：Flutter 1:1 回归、SaltUI 融合、最新依赖与可发布收口（2026-12-19）
 
 - **依赖升级到最新可用版本**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、kotlinx-datetime **0.9.0**（`kotlin.time.Instant` / `TimeZoneContext` / `month.number` 新 API 迁移）、androidx.fragment **1.9.2**；CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / SaltUI 3.1.0 已为最新稳定线。R8 增 `-dontwarn java.time.zone.ZoneRulesProvider`（datetime 0.9 JVM 内部类）。

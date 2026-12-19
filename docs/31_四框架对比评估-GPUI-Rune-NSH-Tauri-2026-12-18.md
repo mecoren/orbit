@@ -18,6 +18,10 @@
 > 后续更新（2026-12-19）：Rune R44（[`docs/19 §54`](19_rune-desktop-plan.md)）已将上游升至 `79686255`，
 > 关闭本报告 R-P1-2 的「开关 17×14 非等比按压」与 R-P2-1 的 Apple 令牌审计项（`rune-style-audit.mjs` 28/28），
 > 并修掉全表面 772 处布局 Escape；Windows AMD 驱动 GPU idle CPU 仍高，维持 CpuPainter 默认 + `ORBIT_RUNE_GPU=1` 可选。
+> 再更新（2026-12-19，R45，[`docs/19 §55`](19_rune-desktop-plan.md)）：上游升至 `9442f6c11`（+40 提交），
+> 关于页版本账本修复、设置搜索动态行索引、900×600/高 DPI 全表面零 Escape（表格/列表/统计/日历自适应），
+> 并收口看板固定列/隐藏已完成默认/快速添加项目归属/同步恢复跳转/测试连接令牌/列表 Space 语义等 Tauri 对齐缺口；
+> Windows AMD GPU idle 仍高（1.359s/5s·WS 289.4MB）维持 CpuPainter 默认与 GPU 逃生开关。
 
 ## 一、填写说明（模块 1）
 

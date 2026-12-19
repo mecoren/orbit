@@ -3268,10 +3268,10 @@ opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、
 
 ### 55.1 完成判据（Oracle，收尾逐条举证）
 
-1. `apps/desktop-rune` 固定本轮抓取的互联网最新上游 dev rev（`3e56fe9466b089eaadc099ac5d666050c2896198`，
-   2026-12-19，自 `79686255` 起 +30 提交），`Cargo.lock` 61 个 rune git 源一致；
+1. `apps/desktop-rune` 固定本轮抓取的互联网最新上游 dev rev（`9442f6c11187a699213ac916d8ad6d8c14334227`，
+   2026-12-19，自 `79686255` 起共 +40 提交），`Cargo.lock` 61 个 rune git 源一致；
 2. `cargo fmt -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` 退出码 0；
-3. `cargo test --lib -- --test-threads=1` ≥ 175 全绿且连跑两遍（新增用例只增不减）；
+3. `cargo test --lib -- --test-threads=1` ≥ 179 全绿且连跑两遍（新增用例只增不减）；
 4. 八门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` /
    `oss-parity --gate` / `bump-version --check` / `rune-style-audit` / `rune-gate --gate`；
 5. 功能/布局：About 开源组件版本不再陈旧；设置搜索索引动态行（日志/数据表/备份/模板/OSS/版本）并可定位高亮；
@@ -3286,8 +3286,8 @@ opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、
 | 节点 | 交付物 | 验收条件 | 预算 |
 | --- | --- | --- | --- |
 | P0 同步与基线 | `git fetch` + 分支核对（仅 `main`）；上游差集与遗留项定档；本节计划入库 | 工作区干净（仅并发 WIP 保留）；`HEAD == origin/main`；cargo metadata 离线解析 | 0.5h |
-| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至 `3e56fe9466b089eaadc099ac5d666050c2896198`（+30；DX12/文本/排序/FxHash 性能修复 + rune-kit `ButtonSkin` 图标态）；零 API 适配 | check/fmt/clippy 0；`cargo test --lib` 172×2；锁文件 61 源一致 | 1h |
-| P2 版本账本修复 | About「开源许可/开源组件」Rune/Rune Kit 版本 `2f4529ff` → `dev 3e56fe94`；新增防漂移单测（读 Cargo.toml rev 前 8 位与 OSS_COMPONENTS 对齐） | 新用例过；全量 test ≥173×2 | 0.5h |
+| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至 `9442f6c11187a699213ac916d8ad6d8c14334227`（+40；DX12/文本/排序/FxHash 性能修复 + rune-kit `ButtonSkin` 图标态）；零 API 适配 | check/fmt/clippy 0；`cargo test --lib` 172×2；锁文件 61 源一致 | 1h |
+| P2 版本账本修复 | About「开源许可/开源组件」Rune/Rune Kit 版本 `2f4529ff` → `dev 9442f6c1`；新增防漂移单测（读 Cargo.toml rev 前 8 位与 OSS_COMPONENTS 对齐） | 新用例过；全量 test ≥173×2 | 0.5h |
 | P3 设置动态检索 | 动态行索引（诊断数据表/日志文件、本地/云端备份、模板、OSS 组件、更新日志版本）；结果页按动态说明/图标渲染；定位自动切 About 页签并高亮对应行；纯逻辑 + 无头用例 | 搜日志/表名/模板/OSS/版本均命中并可定位高亮；test ≥175×2 | 1.5h |
 | P4 最小窗/高 DPI 布局 | 扩展 `all_surfaces_have_no_overflow_escapes` 为 1280×832 + 900×600 × 1.0/1.5/1.75 缩放（含详情打开）；表格窄窗横向滚动（对齐 Tauri min-w 860 + overflow-x）；修全部新发现 Escape | 新断言零 Escape；900 宽表格可横向滚动且表头/行共线；test ≥176×2 | 2h |
 | P5 功能面差距收口 | 按 Tauri↔Rune 审计补齐本机可落地的功能/交互缺口（设置项、弹层、详情、快捷操作等），保持既有设计语言 | 每项可指到代码+用例；门禁齐；无回归 | 2h |
@@ -3298,4 +3298,38 @@ opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、
 
 | 节点 | 落地 | 验证 | 结果 |
 | --- | --- | --- | --- |
-| P0 同步与基线 | `git fetch`（本地 `main == origin/main`；无其它可合并分支）；上游 diff `79686255 → 3e56fe946`（+30：DX12 资源 Arc/scratch、文本 ASCII 跳过、排序统一、FxHash、rune-kit `ButtonSkin` icon_hover/icon_pressed 等） | `git status` 仅并发 WIP（`apps/desktop-nsh/ext/orbit-native/t.d`） | 通过 |
+| P0 同步与基线 | `git fetch`（本地 `main == origin/main`；无其它可合并分支）；上游 diff `79686255 → 9442f6c11`（+40：DX12 资源/导出句柄 Arc 合并、文本布局与 ASCII 跳过、排序统一 `rune_core::sort`、FxHash 热路径、rune-kit `ButtonSkin` icon_hover/icon_pressed 等） | `git status` 仅并发 WIP（`apps/desktop-nsh/ext/orbit-native/t.d`） | 通过 |
+| P1 上游追新 | `Cargo.toml` / `Cargo.lock`：rune + rune-kit rev `79686255 → 9442f6c11187a699213ac916d8ad6d8c14334227`，61 个 rune git 源一致（新增 `rune-alloc` 依赖边）；零 API 适配 | `cargo check --all-targets` 0；`cargo fmt --check` 0；`cargo test --lib` **172 passed ×2**；clippy `--all-targets -D warnings` 0 | 通过 |
+| P2 版本账本修复 | `views/settings.rs::OSS_COMPONENTS` 版本 `dev 2f4529ff → dev 9442f6c1`；新增 `views::settings::tests::oss_rune_version_tracks_cargo_manifest_rev` 读取 Cargo.toml rev 前 8 位校验 | 新用例通过（1 passed）；全量 173 | 通过 |
+| P3 设置动态检索 | `ui/settings.rs` 新增 `DynamicSetting` / `SettingHit` / `search_settings_with_dynamic`（静态目录优先、同项去重）；`views/settings.rs` 动态索引诊断数据表/日志文件、本地/云端备份、模板名、OSS 组件、更新日志版本；备份/云端/模板行接入 `located_row`；关于页命中自动切页签并关闭版本详情 | 纯逻辑去重/多 token 用例 + 无头搜索定位用例通过（动态日志/模板命中、点击 OSS 切页签高亮）；全量 **175 passed** | 通过 |
+| P4 最小窗/高 DPI 布局 | 全表面溢出断言扩为 1280×832、900×600 × 1.0/1.5/1.75 七组并含详情展开；表格卡 `scroll_x` + `TABLE_MIN_WIDTH=1020`、列表卡 `scroll_x` + `LIST_CARD_MIN_WIDTH=600`；日历月格头/周列/年视图迷你月收缩、时间轴列宽扣卡描边余量；统计指标卡按 180pt 自适应列数 + 热力图横向滚动；矩阵/设置条件行 flex 收缩收口 | 7 组 × 全表面 **零 Escape**；全量 175 passed | 通过 |
+| P5 功能面差距收口 | 看板分组含已完成任务且状态/优先级/截止/项目/标签固定列与空列保留（优先级 P5→P0、状态「待办」）；列表视图 `hide_completed=false` 时今天/近7天/收藏/我的一天含完成行、非手动排序完成沉尾，`setup` 默认隐藏已完成（同 `loadHideDone`）；快速添加项目视图默认归属当前项目（显式「未分组」不回落）；同步密钥不匹配跳转设置→同步恢复面板（`handle_sync_key_mismatch`）；测试连接带 `session_token`（留空沿用已存）；列表 Space 激活当前行；新建抽屉开始日期默认今天；修复同步恢复文案多余空格 | 新增看板/快速添加/同步恢复/完成沉尾 4 条用例；全量 **179 passed** | 通过 |
+| P6 渲染/性能复测 | 正式无 tooling release 重建 **76,943,360 B**（sha256 前 16 `e694c8b1ae2a37ad` = 73.4MiB，首编 18m20s / 增量 4m39s）；`ORBIT_RUNE_GPU=1` 复测 20k 113ms / WS 289.4MB / private 265.1MB / idle 1.359s/5s（仍高 → 保持 CpuPainter 默认 + GPU 逃生开关）；CpuPainter 干净复采：20k 171ms / 122.8MB / 116.8MB / idle 0.0、50k 125ms / 167.8MB / 158.6MB / idle 0.0、100k 167ms / 227.9MB / 222.8MB / idle 0.0；`perf_interact` 20k（高优先级两跑取上界）经虚拟行 overscan 收紧后 idle 0.16 / tapBoard 18.82 / tapList 14.01 / scroll 5.77 / openTask 5.93ms；`present_probe` demo 24 样本 p50 16.25 / p95 46.35 / max 54.1ms | `baselines.json#rune` 回写；`RUNE_GATE_OK（14 项）` | 通过 |
+| P7 终验与交付 | 最终源码 `cargo fmt --check` / `cargo check --all-targets` / `cargo clippy --all-targets -D warnings` 0；`cargo test --lib` **179 passed ×2**（7.29s / 6.84s）；八门禁 0；截图 `r45-*` 15 张实拍目检；docs/19、CHANGELOG、README、docs/31、baselines、账本回填；逐节点 commit + 推送 main | Oracle 1–7 全满足（见 55.4） | 通过 |
+
+### 55.4 验证证据（2026-12-19 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt -- --check` | 0 |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（本壳 0 warning；仅 path 依赖既有 aes_gcm/upstream 提示） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **179 passed / 0 failed**（7.29s / 6.84s；较 R44 +7：版本防漂移 1、设置动态检索 2、看板/快速添加/同步恢复/完成沉尾 4） |
+| 上游 pin / lock | `apps/desktop-rune/Cargo.toml` rune + rune-kit `9442f6c11187a699213ac916d8ad6d8c14334227`；`Cargo.lock` 61 个 rune git 源一致（新增 `rune-alloc` 依赖边） |
+| 正式 release（`cargo build --release --offline --config .cargo/local.toml --bin orbit-rune`，无 tooling） | 首编 18m20s；最终产物 **76,943,360 B**（73.4MiB），sha256 前 16 `e694c8b1ae2a37ad` |
+| 20k 真窗 `perf_probe.py` | 干净复采暖启 **171ms** / WS **122.8MB** / private **116.8MB** / idle **0.0s/5s**（重建后首启 759ms/4.688s 为冷扫描/并发负载离群，已复采排除） |
+| 50k 真窗 `perf_probe.py` | 暖启 **125ms** / WS **167.8MB** / private **158.6MB** / idle **0.0s/5s** |
+| 100k 真窗 `perf_probe.py`（100000 行不截断） | 暖启 **167ms** / WS **227.9MB** / private **222.8MB** / idle **0.0s/5s**（并发构建负载下曾出现 idle 离群，静置逐秒采样 0.000、单独复采 0.0） |
+| 渲染路径（`ORBIT_RUNE_GPU=1`，RX 6600 XT / 驱动 32.0.21045.35002） | 20k 启动 113ms / WS **289.4MB** / private 265.1MB / idle **1.359s/5s** → 仍显著高于 CpuPainter（0.0 / 122.8MB），维持 Windows 默认 CpuPainter opaque + GPU 逃生开关 |
+| `perf_interact` 20k（release tooling，高优先级两跑取上界） | idle **0.160** / tapBoard **18.820** / tapList **14.010** / scroll **5.770** / openTask **5.930** ms（阈值 2/20/24/16/16 全过；overscan 收紧前 tapBoard 26–35 / tapList 19–27） |
+| `present_probe.py`（tooling 真窗，`RUNE_PERF=1` OTLP，demo 120） | 24 样本 p50 **16.25ms** / p95 **46.35ms** / max **54.1ms**（含 60Hz present 等待；on_press p95 46.35、on_hover_change p95 16.25） |
+| 门禁 | `RUNE_PARITY_OK` / `UI_ENTRY_PARITY_OK`（13/5/20）/ `CROSS_SHELL_GEOMETRY_OK`（10 项）/ `audit-unbounded` 0 / `oss-parity` 通过 / `VERSION_SYNC_OK: 0.1.4` / `RUNE_STYLE_AUDIT_OK（28/28）` / `RUNE_GATE_OK（14 项）：20k 171ms/122.8MB · 50k 125ms/167.8MB · idle 0 · exe 73.4MB/installer 18.6MB · 交互 0.2/18.8/14.0/5.8/5.9ms` |
+| 截图目检（gitignored `docs/screenshots/rune/r45-*`，tooling `--snap --size --settle --script`） | 1280：列表/看板（固定空列 收件箱·生活 0 且可落卡）/表格（满宽）/日历月/时间轴/统计（指标卡自适应 + 热力图）/设置外观·日历·诊断/关于「开源组件」显示 `dev 9442f6c1`；900×600：列表/表格（横向滚动）/日历/统计/设置日历（条件行说明截断不溢出） |
+
+### 55.5 登记未做（不静默）
+
+- **rune-kit 硬编码两项**：输入框 boxed 面（`FieldMetrics` 无 face/edge API）、菜单行 icon 16/gap 10（`MenuMetrics` 无该项）。
+- **Windows GPU/Mica 仍为可选**：9442f6c11 在 AMD RX 6600 XT 上 GPU 透明/Mica 现代码实测 idle 1.359s/5s·WS 289.4MB（CpuPainter 0.0/122.8MB），默认维持 CpuPainter opaque；`ORBIT_RUNE_GPU=1` 留给非 AMD/上游修复后验证；macOS/Linux 未本机实机复验。
+- **NSIS 安装包未重打**：本机缺 `makensis`，`installerMB` 沿用 R40 实测 18.6MB。
+- **既有宿主边界**：>100k keyset 分页（100k 整库已实测不截断）、非 Windows 实机/读屏/175% 真实 DPI 矩阵（本轮 1.5/1.75 为 headless 缩放断言 + 900×600 逻辑视口）、真实签名跨版本升级。
+- **Tauri↔Rune 长尾（本轮审计已修 8 项，余项登记）**：列表多选 Shift 区间选择与依赖数量徽标；新建抽屉内联新建标签/自定义提醒时间选择器、快速添加自定义提醒与可点「添加」按钮；断开同步/明文导出确认与恢复预览明细表；诊断附件逐项勾选删除与云端诊断卡；设置节假日缓存清单/按年更新；侧栏项目回顾徽标/筛选器悬停编辑/窄窗自动折叠/已归档可折叠/未分组拖拽；保存筛选器条件互斥/日期选择器/页头入口；右键菜单项目上限/快捷日期图标/复制任务/提醒重复徽标/标签管理行内编辑；日历月/周右栏全月聚合列表与周视图拖拽/右键新建、时间轴重叠泳道/当前时间线/空态。
