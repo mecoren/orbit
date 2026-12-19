@@ -41,6 +41,7 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
     el().key(format!("picker-day-{index}"))
         .role("button")
         .label(label.clone())
+        .focusable(true)
         .h(CELL)
         .w(CELL)
         .center()
@@ -53,6 +54,7 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
             NONE
         })
         .hover(if selected { NONE } else { p.hover })
+        .press(p.press)
         .on_press(move |s: &mut State| s.date_picker_select(day))
         .child(
             text(label)
@@ -172,7 +174,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
     }
 
     let time_row = row()
-        .gap(SPACE_XS)
+        .gap(SPACE_XXS)
         .center_y()
         .child(time_step(
             s,
@@ -186,7 +188,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
             // 时可键入（GPUI `hour_input`：44 宽，键入 clamp 0–23）。
             TextInput::new(&picker.hour_text)
                 .plain()
-                .width(Some(44.0))
+                .width(Some(36.0))
                 .height(30.0)
                 .on_edit(|s: &mut State| &mut s.date_picker.hour_text)
                 .on_change(|s: &mut State, _| s.date_picker_hour_typed())
@@ -211,7 +213,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
             // 分可键入（GPUI `minute_input`：键入 clamp 0–59）。
             TextInput::new(&picker.minute_text)
                 .plain()
-                .width(Some(44.0))
+                .width(Some(36.0))
                 .height(30.0)
                 .on_edit(|s: &mut State| &mut s.date_picker.minute_text)
                 .on_change(|s: &mut State, _| s.date_picker_minute_typed())

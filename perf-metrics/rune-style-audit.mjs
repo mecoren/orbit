@@ -46,10 +46,14 @@ const radii = [
   ["RADIUS_INNER 6", /pub const RADIUS_INNER: f32 = 6\.;/],
   ["RADIUS 12", /pub const RADIUS: f32 = 12\.;/],
   ["RADIUS_MENU 14", /pub const RADIUS_MENU: f32 = 14\.;/],
+  ["RADIUS_CARD_INNER 18", /pub const RADIUS_CARD_INNER: f32 = 18\.;/],
+  ["RADIUS_PANEL 20", /pub const RADIUS_PANEL: f32 = 20\.;/],
   ["RADIUS_CARD 26", /pub const RADIUS_CARD: f32 = 26\.;/],
   ["RADIUS_PILL 999", /pub const RADIUS_PILL: f32 = 999\.;/],
 ];
 for (const [name, re] of radii) ok(`圆角 ${name}`, re.test(tokens));
+
+ok("紧凑胶囊 CHIP_HEIGHT 20", /pub const CHIP_HEIGHT: f32 = 20\.;/.test(tokens));
 
 const typeScale = [
   ["FONT_CAPTION 12", /pub const FONT_CAPTION: f32 = 12\.;/],
@@ -105,6 +109,11 @@ ok(
 ok(
   "开关 hover 14×14（group_scale 14/12）",
   /\.group_scale\(14\.0 \/ 12\.0\)/.test(widgets),
+);
+ok(
+  "panel() 20pt 同心圆角 + card_soft + hairline",
+  /pub fn panel\(p: &Palette\) -> El \{[\s\S]*?RADIUS_PANEL[\s\S]*?card_soft\(\)/.test(widgets) &&
+    /pub fn panel\(p: &Palette\) -> El \{[\s\S]*?\.border\(1\.0, p\.stroke\)/.test(widgets),
 );
 
 const failed = checks.filter((c) => !c.ok);

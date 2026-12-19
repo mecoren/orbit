@@ -50,15 +50,17 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             move |s: &mut State| s.toggle_complete(id),
         ))
         .child(
-            TextInput::new(&s.detail_title)
-                .plain()
-                .width(Some(160.0))
-                .height(32.0)
-                .text_style(theme::style(theme::TEXT_DETAIL_TITLE))
-                .on_edit(|s: &mut State| &mut s.detail_title)
-                .on_submit(|s: &mut State, _| s.save_detail())
-                .on_blur(|s: &mut State, _| s.save_detail())
-                .build(kit),
+            el().grow(1.0).min_w(0.0).child(
+                TextInput::new(&s.detail_title)
+                    .plain()
+                    .width(None)
+                    .height(32.0)
+                    .text_style(theme::style(theme::TEXT_DETAIL_TITLE))
+                    .on_edit(|s: &mut State| &mut s.detail_title)
+                    .on_submit(|s: &mut State, _| s.save_detail())
+                    .on_blur(|s: &mut State, _| s.save_detail())
+                    .build(kit),
+            ),
         )
         .child(widgets::icon_button_small(
             s,
@@ -155,6 +157,13 @@ fn empty_panel(s: &State, p: &Palette) -> El {
         .w(s.detail_width)
         .h_full()
         .fill(p.card())
+        .center()
+        .child(widgets::empty_state(
+            p,
+            &icons::PANEL_LEFT,
+            "选择一条任务",
+            "点击列表中的任务查看属性、描述与附件。",
+        ))
 }
 
 fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
@@ -172,11 +181,12 @@ fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
                 .color(p.faint),
         );
     } else {
-        panel = panel.child(
-            text("选择一条任务查看详情")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint),
-        );
+        panel = panel.child(widgets::empty_state(
+            p,
+            &icons::PANEL_LEFT,
+            "详情暂不可用",
+            "任务数据尚未就绪，请稍后重试。",
+        ));
     }
     panel
 }
@@ -225,8 +235,9 @@ fn properties(
         .w_full()
         .padding(SPACE_LG)
         .gap(SPACE_SM)
-        .radius(RADIUS_CARD)
-        .fill(p.layer)
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
         .child(prop_row(
             p,
             &icons::FLAG,
@@ -1862,7 +1873,7 @@ fn prop_row(
             text(label)
                 .font(theme::style(theme::TEXT_XS))
                 .color(p.muted)
-                .w(40.0),
+                .w(56.0),
         )
         .child(
             el().key(format!("prop-value-{label}"))

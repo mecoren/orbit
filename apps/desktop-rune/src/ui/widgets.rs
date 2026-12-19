@@ -365,6 +365,7 @@ pub fn nav_section<S: 'static>(
                 .role("button")
                 .label(help)
                 .help(help)
+                .focusable(true)
                 .size(22.0, 22.0)
                 .radius(RADIUS)
                 .center()
@@ -423,6 +424,15 @@ pub fn neutral_chip(p: &Palette, label: impl Into<String>) -> El {
         )
 }
 
+/// 嵌套弱面板：20pt 同心圆角（看板列 / 四象限格 / 次级分区），卡片弱底 + hairline。
+/// 父卡 26 → 内嵌面板 20 → 面板内卡片 18，避免内层再用 26 与外卡撞同心档。
+pub fn panel(p: &Palette) -> El {
+    col()
+        .radius(RADIUS_PANEL)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+}
+
 /// 滚动条样式：槽透明、拇指 4（hover 6）、圆角见库内；与 Argus 滚动条同口径。
 pub fn scroll_style(p: impl std::borrow::Borrow<Palette>) -> rune_kit::ScrollBarStyle {
     let p = p.borrow();
@@ -455,12 +465,41 @@ impl ScrollWithBar for El {
 }
 
 /// 键帽：px 8 / py 2 / 12px / 仅底边 2px；`+` 拆成多枚（键间 4）。
+/// 复合提示支持 `A … B` 与 `A / B` 两段式，避免把整串误认成一枚超宽键帽。
 pub fn kbd(p: &Palette, keys: &'static str) -> El {
+    if let Some((left, right)) = keys.split_once(" … ") {
+        return row()
+            .gap(SPACE_XS)
+            .center_y()
+            .child(kbd(p, left))
+            .child(ellipsis(p))
+            .child(kbd(p, right));
+    }
+    if let Some((left, right)) = keys.split_once(" / ") {
+        return row()
+            .gap(SPACE_XS)
+            .center_y()
+            .child(kbd(p, left))
+            .child(slash(p))
+            .child(kbd(p, right));
+    }
     let mut caps = row().gap(SPACE_XS).center_y();
     for part in keys.split('+') {
         caps = caps.child(keycap(p, part));
     }
     caps
+}
+
+fn ellipsis(p: &Palette) -> El {
+    text("…")
+        .font(crate::theme::style(crate::theme::TEXT_XS))
+        .color(p.faint)
+}
+
+fn slash(p: &Palette) -> El {
+    text("/")
+        .font(crate::theme::style(crate::theme::TEXT_XS))
+        .color(p.faint)
 }
 
 /// 单枚键帽（标题栏搜索提示等不按 `+` 拆分，如 `Ctrl K`）。

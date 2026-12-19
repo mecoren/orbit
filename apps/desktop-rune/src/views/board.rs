@@ -171,15 +171,12 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .scroll_with_bar(p)
         };
         columns = columns.child(
-            col()
+            widgets::panel(p)
                 .key(format!("board-col-{}", group.key))
                 .w(COLUMN_WIDTH)
                 .h_full()
                 .padding(SPACE_MD)
                 .gap(SPACE_MD)
-                .radius(RADIUS_PANEL)
-                .border(1.0, p.stroke)
-                .fill(p.card_soft())
                 .child(
                     row()
                         .gap(SPACE_SM)
@@ -494,14 +491,29 @@ fn board_card(
         widgets::neutral_chip(p, due_text.to_string())
     });
 
+    let selected = s.multi.contains(&id) || s.selected == Some(id);
     let mut card = col()
         .key(format!("board-card-{id}"))
         .w_full()
         .gap(SPACE_MD)
         .padding(SPACE_LG)
         .radius(RADIUS_CARD_INNER)
-        .border(1.0, p.stroke)
-        .fill(p.card())
+        .border(
+            1.0,
+            if selected {
+                Color {
+                    a: 0.45,
+                    ..p.accent
+                }
+            } else {
+                p.stroke
+            },
+        )
+        .fill(if selected {
+            widgets::selection_fill(p)
+        } else {
+            p.card()
+        })
         .hover(p.hover)
         .press_fill(p.press)
         .on_press(move |s: &mut State| {

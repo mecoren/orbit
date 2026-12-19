@@ -131,7 +131,8 @@ fn header(s: &State, p: &Palette) -> El {
         el().key("cal-today")
             .role("button")
             .label("今天")
-            .h(28.0)
+            .focusable(true)
+            .h(CONTROL_MEDIUM)
             .px(SPACE_MD)
             .center()
             .radius(RADIUS)
@@ -569,6 +570,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
             el().key(format!("cal-span-{span}"))
                 .role("button")
                 .label(label)
+                .focusable(true)
                 .checked(active)
                 .h(22.0)
                 .px(SPACE_SM)
@@ -707,7 +709,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .h(height)
                     .px(SPACE_XS)
                     .py(1.0)
-                    .radius(3.0)
+                    .radius(RADIUS_INNER)
                     .fill(widgets::selection_fill(p))
                     .border_sides([0.0, 0.0, 0.0, 2.0], p.accent)
                     .hover(p.accent_on_control())
@@ -806,7 +808,7 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         .key("cal-agenda-rows")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows(count, 32.0, agenda_key, move |s: &State, i| {
+        .virtual_rows(count, ROW_HEIGHT, agenda_key, move |s: &State, i| {
             agenda_row(s, &p, i, today)
         })
         .virtual_rows_version(agenda_version(s));
@@ -902,35 +904,43 @@ fn agenda_day_header(p: &Palette, day: i64, today: NaiveDate) -> El {
     row()
         .key(format!("agenda-day-{}", date.num_days_from_ce()))
         .w_full()
-        .h(32.0)
-        .px(SPACE_SM)
+        .h(ROW_HEIGHT)
+        .px(SPACE_MD)
         .gap(SPACE_MD)
         .center_y()
+        .radius(RADIUS)
+        .fill(p.card_soft())
         .child(
             text(format!("{} 月 {} 日", date.month(), date.day()))
                 .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                 .color(if date == today { p.accent } else { p.ink }),
         )
-        .child(
-            text(if date == today { "今天" } else { "" })
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.accent),
-        )
+        .child(if date == today {
+            widgets::soft_chip(p, "今天", p.accent)
+        } else {
+            el()
+        })
         .child(el().grow(1.0))
 }
 
 fn agenda_task_row(s: &State, p: &Palette, idx: usize) -> El {
     let task = &s.task_refs[idx];
     let id = task.id;
+    let selected = s.multi.contains(&id) || s.selected == Some(id);
     row()
         .key(format!("agenda-task-{id}"))
         .w_full()
-        .h(30.0)
+        .h(ROW_HEIGHT)
         .px(SPACE_SM)
         .gap(SPACE_MD)
         .center_y()
         .radius(RADIUS)
-        .hover(p.hover)
+        .fill(if selected {
+            widgets::selection_fill(p)
+        } else {
+            NONE
+        })
+        .hover(widgets::row_hover_fill(p))
         .on_press(move |s: &mut State| s.open_detail(id))
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
             s.open_task_menu(id, press, tx);
@@ -948,13 +958,14 @@ fn agenda_task_row(s: &State, p: &Palette, idx: usize) -> El {
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(if task.done { p.faint } else { p.ink })
                 .grow(1.0)
-                .truncate(),
+                .truncate()
+                .help((*task.title).to_string()),
         )
-        .child(
-            text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.priority(task.priority)),
-        )
+        .child(widgets::soft_chip(
+            p,
+            logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize],
+            p.priority(task.priority),
+        ))
 }
 
 fn year_view(s: &State, p: &Palette) -> El {
@@ -1074,7 +1085,7 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
         .child(
             row()
                 .w_full()
-                .h(41.0)
+                .h(40.0)
                 .px(SPACE_MD)
                 .gap(SPACE_SM)
                 .center_y()
@@ -1085,11 +1096,7 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                         .color(p.ink),
                 )
                 .child(el().grow(1.0))
-                .child(
-                    text(format!("{total} 条"))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                ),
+                .child(widgets::count_pill(p, format!("{total} 条"))),
         );
     if entries.is_empty() {
         return panel.child(
@@ -1131,12 +1138,12 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                     .gap(0.0)
                     .virtual_rows(
                         count,
-                        30.0,
+                        ROW_HEIGHT,
                         move |_s: &State, index| std::borrow::Cow::Owned(format!("yp-{index}")),
                         move |s: &State, index| match &key_entries[index] {
                             YearEntry::Month(month, total) => row()
                                 .w_full()
-                                .h(30.0)
+                                .h(ROW_HEIGHT)
                                 .px(SPACE_MD)
                                 .gap(SPACE_SM)
                                 .center_y()
@@ -1146,11 +1153,7 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                                         .color(palette.muted)
                                         .grow(1.0),
                                 )
-                                .child(
-                                    text(format!("{total} 条"))
-                                        .font(theme::style(theme::TEXT_MICRO))
-                                        .color(palette.faint),
-                                ),
+                                .child(widgets::count_pill(&palette, format!("{total} 条"))),
                             YearEntry::Task(idx) => {
                                 let Some(task) = s.task_refs.get(*idx) else {
                                     return el();
@@ -1173,11 +1176,16 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                                 row()
                                     .key(format!("yp-task-{id}"))
                                     .w_full()
-                                    .h(30.0)
+                                    .h(ROW_HEIGHT)
                                     .px(SPACE_MD)
                                     .gap(SPACE_SM)
                                     .center_y()
-                                    .hover(palette.hover)
+                                    .fill(if s.selected == Some(id) {
+                                        widgets::selection_fill(&palette)
+                                    } else {
+                                        NONE
+                                    })
+                                    .hover(widgets::row_hover_fill(&palette))
                                     .on_press(move |s: &mut State| s.open_detail(id))
                                     .child(el().size(6.0, 6.0).radius(3.0).fill(if task.done {
                                         palette.faint
@@ -1193,7 +1201,8 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                                                 palette.ink
                                             })
                                             .grow(1.0)
-                                            .truncate(),
+                                            .truncate()
+                                            .help((*task.title).to_string()),
                                     )
                                     .child(
                                         text(day_text)
@@ -1280,9 +1289,10 @@ fn mini_month(
         .min_w(0.0)
         .gap(SPACE_XS)
         .padding(SPACE_SM)
-        .radius(RADIUS_CARD)
+        .radius(RADIUS_CARD_INNER)
         .border(1.0, p.stroke)
-        .hover(p.hover)
+        .fill(p.card_soft())
+        .hover(p.hover_strong)
         .on_press(move |s: &mut State| {
             s.calendar_month = offset;
             s.calendar_mode = CalendarMode::Month;

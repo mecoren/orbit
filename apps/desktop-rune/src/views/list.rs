@@ -143,13 +143,15 @@ fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
                 .role("button")
                 .label(format!("取消 {label}"))
                 .help("取消此项")
-                .h(20.0)
+                .focusable(true)
+                .h(CHIP_HEIGHT)
                 .px(SPACE_SM)
-                .gap(3.0)
+                .gap(SPACE_XS)
                 .center_y()
-                .radius(RADIUS)
+                .radius(RADIUS_PILL)
                 .fill(p.accent_soft())
                 .hover(p.accent_on_control())
+                .press(p.press)
                 .on_press(move |s: &mut State| s.dismiss_qa_chip(pressed.clone()))
                 .child(
                     text(label)
@@ -191,6 +193,8 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
     let tail = row()
         .key("quick-add")
         .w(400.0)
+        .min_w(220.0)
+        .shrink()
         .h(CONTROL_HEIGHT)
         .pl(SPACE_MD)
         .pr(SPACE_XS)
@@ -274,15 +278,21 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
         .child(
-            text(s.view_title())
-                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
-                .color(p.ink),
+            el().shrink().min_w(0.0).child(
+                text(s.view_title())
+                    .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                    .color(p.ink)
+                    .truncate(),
+            ),
         )
         .child(widgets::count_pill(p, count))
         .child(
-            text(format!("已完成 {completed}"))
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint),
+            el().shrink().min_w(0.0).child(
+                text(format!("已完成 {completed}"))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint)
+                    .truncate(),
+            ),
         )
         .child(el().grow(1.0));
     header = header.child(tail);
@@ -643,7 +653,8 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .truncate();
+        .truncate()
+        .help((*task.title).to_string());
     if done {
         title_text = title_text.strike(0, task.title.len(), None);
     }
@@ -902,6 +913,7 @@ fn row_action(
         .role("button")
         .label(name)
         .help(name)
+        .focusable(true)
         .size(24.0, 24.0)
         .radius(RADIUS)
         .center()

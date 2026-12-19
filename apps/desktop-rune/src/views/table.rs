@@ -66,6 +66,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .w(TITLE_COL_WIDTH)
                 .gap(SPACE_MD)
                 .center_y()
+                // 行首 checkbox 17 宽 + 间距 8：表头标题补同宽占位，与任务标题共线。
+                .child(el().w(17.0))
                 .child(
                     text("表格")
                         .font(theme::style(theme::TEXT_UI_SEMIBOLD))
@@ -324,7 +326,7 @@ const COL_DIVIDER_WIDTH: f32 = 5.0;
 const TABLE_MIN_WIDTH: f32 = 1020.0;
 
 fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
-    el().w(width).px(SPACE_TEN).child(
+    el().w(width).px(SPACE_TEN).center_y().child(
         text(label)
             .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
             .color(p.faint),
@@ -383,7 +385,8 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                         .font(theme::style(theme::TEXT_SMALL))
                         .color(if done { p.faint } else { p.ink })
                         .grow(1.0)
-                        .truncate(),
+                        .truncate()
+                        .help((*task.title).to_string()),
                 ),
         );
     if !s.table_hidden[0] {

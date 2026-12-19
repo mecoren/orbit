@@ -7,7 +7,7 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, ScrollWithBar};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let today_end = logic::day_start(logic::local_today_zero()) + 86_400_000;
@@ -41,7 +41,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     count,
-                    52.0,
+                    50.0,
                     move |s: &State, i| {
                         let buckets = s.matrix_buckets(today_end);
                         let index = buckets[slot][i];
@@ -58,16 +58,13 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .virtual_overscan(0.75, 0.35)
                 .virtual_rows_version(s.rows_gen);
             line = line.child(
-                col()
+                widgets::panel(p)
                     .key(format!("matrix-cell-{slot}"))
                     .grow(1.0)
                     .min_w(0.0)
                     .h(320.0)
                     .gap(SPACE_SM)
                     .padding(SPACE_LG)
-                    .radius(RADIUS_CARD)
-                    .border(1.0, p.stroke)
-                    .fill(p.card())
                     .child(
                         row()
                             .gap(SPACE_SM)
@@ -77,23 +74,33 @@ pub fn render(s: &State, p: &Palette) -> El {
                                 text(label)
                                     .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                                     .color(p.ink)
-                                    .grow(1.0),
+                                    .grow(1.0)
+                                    .truncate(),
                             )
-                            .child(
-                                text(items.len().to_string())
-                                    .font(theme::style(theme::TEXT_CAPTION))
-                                    .color(p.faint),
-                            ),
+                            .child(widgets::count_pill(p, items.len())),
                     )
-                    .child(
+                    .child(if count == 0 {
+                        col()
+                            .key("matrix-empty-slot")
+                            .grow(1.0)
+                            .min_h(0.0)
+                            .center()
+                            .gap(SPACE_SM)
+                            .child(icon(&icons::INBOX, 20.0).color(p.faint))
+                            .child(
+                                text("暂无任务")
+                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                    .color(p.faint),
+                            )
+                    } else {
                         col()
                             .key("matrix-scroll")
                             .grow(1.0)
                             .min_h(0.0)
                             .scroll(rune::ScrollSpec::default())
                             .child(rows)
-                            .scroll_with_bar(p),
-                    ),
+                            .scroll_with_bar(p)
+                    }),
             );
         }
         grid = grid.child(line);
@@ -135,6 +142,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 /// 行尾星标常驻弱显（与列表行同位同序，象限格是优先级工作面不放我的一天）。
 fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
     let id = task.id;
+    let selected = s.multi.contains(&id) || s.selected == Some(id);
     let overdue = task.due.is_some_and(|due| due < now && !task.done);
     let mut info = row().key("matrix-info").gap(SPACE_SM).center_y().min_w(0.0);
     if let Some(labels) = s
@@ -225,6 +233,11 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
         .gap(SPACE_MD)
         .center_y()
         .radius(RADIUS)
+        .fill(if selected {
+            widgets::selection_fill(p)
+        } else {
+            NONE
+        })
         .hover(widgets::row_hover_fill(p))
         .on_press(move |s: &mut State| s.open_detail(id))
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
@@ -248,7 +261,8 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
                     text(&*task.title)
                         .font(theme::style(theme::TEXT_XS))
                         .color(if task.done { p.faint } else { p.ink })
-                        .truncate(),
+                        .truncate()
+                        .help((*task.title).to_string()),
                 )
                 .child(info),
         )

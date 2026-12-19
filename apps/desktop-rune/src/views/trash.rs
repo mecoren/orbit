@@ -243,6 +243,7 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
         .px(SPACE_LG)
         .gap(SPACE_MD)
         .center_y()
+        .hover(widgets::row_hover_fill(p))
         .border_sides(
             if i + 1 == s.trash.len() {
                 [0.0; 4]
@@ -256,7 +257,8 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
                 .grow(1.0)
-                .truncate(),
+                .truncate()
+                .help(task.title.clone()),
         )
         .child(
             text(if retention <= 0 {
@@ -302,6 +304,7 @@ fn action(
     el().key(key.into())
         .role("button")
         .label(label)
+        .focusable(true)
         .h(24.0)
         .px(SPACE_MD)
         .center()
@@ -325,6 +328,7 @@ fn action_danger(
     el().key(key.into())
         .role("button")
         .label(label)
+        .focusable(true)
         .h(24.0)
         .px(SPACE_MD)
         .center()

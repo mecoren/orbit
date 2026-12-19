@@ -265,6 +265,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .h(6.0)
                             .radius(3.0)
                             .clip_rounded(3.0)
+                            .fill(p.card_soft())
                             .child(el().grow(done_ratio.max(0.001)).h_full().fill(color))
                             .child(
                                 el().grow(open_ratio.max(0.001))
@@ -336,6 +337,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .h(6.0)
                             .radius(3.0)
                             .clip_rounded(3.0)
+                            .fill(p.card_soft())
                             .child(el().grow(done_ratio.max(0.001)).h_full().fill(color))
                             .child(
                                 el().grow(open_ratio.max(0.001))

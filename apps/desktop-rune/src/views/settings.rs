@@ -87,8 +87,8 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .w_full()
             // Argus 设置分区轨：行 36、选中 sidebar_active 同款强调色浅底 +
             // 左侧 3×18 主题条（top 8 / r2）；pl14/pr12/gap10、13px。
-            .h(36.0)
-            .pl(14.0)
+            .h(NAV_ROW_HEIGHT)
+            .pl(SPACE_LG + SPACE_XXS)
             .pr(SPACE_LG)
             .gap(SPACE_TEN)
             .center_y()
@@ -96,6 +96,7 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .fill(if on { p.sidebar_active() } else { NONE })
             .border(1.0, NONE)
             .hover_fill(if on { p.sidebar_active() } else { p.hover })
+            .press_fill(p.press)
             .hover_group()
             // Argus `section_rail`：只有非当前分区触发图标一次性动效。
             .on_hover_change(move |s: &mut State, hovered: bool, tx: &mut rune::Tx| {
@@ -119,7 +120,9 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
                 text(name)
                     .font(theme::style(theme::TEXT_UI))
                     .color(if on { p.ink } else { p.muted })
-                    .grow(1.0),
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
             )
     };
     // 搜索框：有内容才挂清空钮（空态不显示 ×，与 Argus 搜索框一致）。

@@ -3377,3 +3377,50 @@ opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、
 
 - `perf_interact` 20k 复测与截图目检未在本批完成（release tooling 重建耗时 + 共享 OpenSSL 构建争用）；后续按 `docs/19 §55.4` 口径复采。
 - rune-kit 输入框 boxed 面 / 菜单 icon16+gap10 两项上游硬编码未改（与 §55.5 同）；Windows 默认 CpuPainter/Mica 决策不变。
+
+## 五十七、Rune 界面布局与样式细节优化二批（2026-12-19，GOAL Loop 计划表续收口）
+
+触发：用户继续要求「对 rune 的界面布局和样式做大量细节优化」；在 §56 基础上做第二批
+一致性收口，不改业务逻辑与 10 项跨壳几何基线（1280×832 / 900×600 / 高 DPI 全表面零 Escape 保持）。
+
+### 57.1 原语与令牌
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/ui/widgets.rs` | 新增 `panel(p)` 嵌套弱面板原语（20pt 同心圆角 + `card_soft` + hairline），看板列与四象限格共用；`kbd(p, keys)` 支持 `A … B` / `A / B` 复合提示拆分（修复「Ctrl+1 … Ctrl+8」「↑ / ↓」「Enter / Space」被误渲染为单枚超宽键帽）；`nav_section` 添加按钮补 `focusable`。 |
+| `perf-metrics/rune-style-audit.mjs` | 审计项 28 → **32**：新增 `RADIUS_CARD_INNER=18`、`RADIUS_PANEL=20`、`CHIP_HEIGHT=20`、`panel()` 几何断言。 |
+
+### 57.2 视图与交互细节
+
+| 视图 | 改动 |
+| --- | --- |
+| 看板 `views/board.rs` | 列容器改用 `widgets::panel(p)`；卡片补多选/详情的选中态（`selection_fill` + 45% 强调描边）。 |
+| 四象限 `views/matrix.rs` | 格容器改用 `widgets::panel(p)`（原与外卡同为 26 圆角）；列头计数改 `count_pill`；空象限补图标 +「暂无任务」占位；虚拟行高 52→50（与 `h(50)` 一致）；行补选中态与标题 tooltip。 |
+| 日历 `views/calendar.rs` | 议程虚拟行高/日头/任务行统一 `ROW_HEIGHT`（原差 2px）；日头改 `card_soft` 圆角带 + `soft_chip("今天")`；议程行补选中/hover 与优先级 `soft_chip`；年视图右栏头高 41→40、计数改 `count_pill`、月/任务行用 `ROW_HEIGHT`、任务行补选中/hover/tooltip；迷你月改内层圆角 18 + `card_soft` 底；时间轴块圆角 3→`RADIUS_INNER`；「今天」/跨度按钮补 `focusable`、今天按钮高走 `CONTROL_MEDIUM`。 |
+| 列表 `views/list.rs` | 卡头标题/已完成计数可收缩截断；快速添加条 `w(400)` 允许 shrink（最小 220，防 600 宽卡头溢出）；快速添加 chips 改 `CHIP_HEIGHT` 胶囊 + `focusable/press`；行标题补 tooltip；行尾动作补 `focusable`。 |
+| 表格 `views/table.rs` | 表头标题前补 17px 占位，与行 checkbox 共线；`head_cell` 补 `center_y`；行标题补 tooltip。 |
+| 回收站 `views/trash.rs` | 行补 hover 底色与标题 tooltip；恢复/彻底删除按钮补 `focusable`。 |
+| 详情 `views/detail.rs` | 标题输入框改 `grow + width(None)`（修 348 宽面板 header 溢出）；属性标签列 40→56（「完成时间」不再裁）；属性盒改 `RADIUS_CARD_INNER` + `card_soft` + hairline；空面板/加载失败改 `empty_state` 图标提示。 |
+| 日期选择 `views/date_picker.rs` | 时间行 gap 4→2、时/分输入框 44→36（修 300 宽卡内溢出）；日期格补 `focusable/press`。 |
+| 统计 `views/stats.rs` | 项目分布条补 `card_soft` 轨道底（两者兜底路径一致）。 |
+| 设置 `views/settings.rs` | 设置导航行高改 `NAV_ROW_HEIGHT`、padding 走 token、补 `press_fill`、标签 `min_w(0)+truncate`。 |
+
+### 57.3 跨壳门禁
+
+- `perf-metrics/cross-shell-geometry.mjs` 纳入 NSH：按 Tailwind 类名锚点提取 10 项中的 **9 项**（titlebar 48 / tabs 32 / status 31 / nav 184 / details 348 / row 30 / group_header 30 / table_header 34 / settings_row 68；`settings_title=13` 的 SmallTitle 设计差异明确登记）；输出改为 `10 项 × GPUI/Rune + 9/10 项 × NSH`。
+
+### 57.4 验证（2026-12-19 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（23.14s；仅 orbit-core 既有 aes_gcm deprecation 3 条，无本壳告警） |
+| `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` ×2 | **179 passed / 0 failed**（12.51s / 10.44s；含 `all_surfaces_have_no_overflow_escapes` 7 组全表面零 Escape） |
+| `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（32/32）` |
+| 几何/入口/对标 | `CROSS_SHELL_GEOMETRY_OK`（10 项 × GPUI/Rune + 9/10 × NSH）、`UI_ENTRY_PARITY_OK`、`RUNE_PARITY_OK`、`RUNE_GATE_OK`（既有读数不回写） |
+
+### 57.5 未做与边界
+
+- `perf_interact` / release 截图未在本批重建（release 构建与共享 OpenSSL 耗时）；`docs/19 §55.4` 口径保留待复采。
+- 动作按钮多份手搓实现（列表/看板/回顾/日期选择/设置/主按钮）尚未统一收口到 `widgets::action_button`（仅登记，避免本轮几何/弹层回归面扩大）。
+- rune-kit 输入框 boxed 面 / 菜单 icon16+gap10 两项上游硬编码、Windows 默认 CpuPainter/Mica、NSIS 重打、>100k keyset、非 Win/读屏/真实 175%/签名升级仍为外部/宿主边界。
