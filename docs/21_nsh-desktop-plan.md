@@ -938,3 +938,51 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - `node scripts/test.mjs`：**67 tests: 67 passed, 0 failed**（18m 19s 冷构建；时间轴窗口化 + taskMap 已覆盖；TodayStrip/TaskList computed 收口后以 `tsc` 复核）。
 - `node perf-metrics/cross-shell-geometry.mjs`：通过（10 项 × GPUI/Rune + 9/10 项 × NSH（settings_title=13 设计差异登记））。
 - `node perf-metrics/nsh-parity.mjs`：新增 5 条流程断言（时间轴窗口化 / geometry 纳入 NSH / 第 20 段 / 探针参数 / computed 收口）全 ok，`NSH_PARITY_OK`。
+
+---
+
+## 21. 第 21 轮：最新 nightly f82061a、语义缺口闭环与生产交付（2026-12-19 晚 → 2026-12-20）
+
+触发：用户要求执行完整端到端全流程开发——使用互联网最新 nsh / nsh-kit（允许测试阶段版本、不得使用旧版或稳定版替代、不得使用 webview）、先同步 main 与可合并分支、以 Tauri 为唯一功能/布局基准、按 nsh 栈优化布局/动效/交互/性能，交付可直接编译运行的生产版本。
+
+### 21.1 基线与工具链
+
+| 项 | 事实 |
+| --- | --- |
+| 分支 | `git fetch origin --prune` 后仅 `main`（与 `origin/main` 同步，无其它可合并分支） |
+| 最新 nsh | **nightly 2026-12-19（`f82061a08f4a87f73973ffd3c276e341be656180`，GitHub `nightly` 通道 2026-12-19T02:22:35Z 发布，晚于 v0.10.1 稳定版）**；资产 `nsh-windows-x86_64.zip` 139,420,018 B，SHA256 `88172d8c8356cc08a2e99b4302a5d523fba96e59e869685b929c8b292a0dbcbb` 与 GitHub API digest 一致；`nsh --version` → `nsh 0.10.0 (f82061a nightly 2026-12-19)` |
+| nsh-kit | 官方随行组件套件即 `nsh/base`（同 nightly 构建；上游无独立 `nsh-kit` 包），组件层继续零第三方 UI 库、零 webview |
+| 兼容性 | nightly CLI 的 `.nsh/rust-describe` 为宿主生成 `rev = f82061a` 的 `nsh-core`/`nsh-base`；`ext/orbit-native` 保持 `nsh-core = "=0.10.0"`（与 nightly 同线、crates.io 可复现） |
+| 基线门禁 | `tsc --noEmit` 0；`nsh-parity` → `NSH_PARITY_OK`；`sync-version --check` → `NSH_VERSION_OK 0.1.4`；`ui-entry-parity` 初始因 GPUI 2026-12-19 Apple 侧栏移除旧 Page 标签匹配函数报错，已修为读取 `app.rs` 的 `enum Page`（`b1eb789`）恢复 `UI_ENTRY_PARITY_OK` |
+| 残余差距（docs/32 §4.7–4.8 与 §18.3） | P1：同步逐模块进度（Tauri 事件流 vs NSH 单请求）、项目删除 5 秒撤销；性能：50k 稳态空闲 CPU 1.23–1.61 s/5s 偏高、100k/可交互首帧/p95 未做、`snapshot` 100k 全量；外部边界：Inno Setup 6/`NSH_UPDATER_SECRET`、macOS/Linux 打包宿主、真实系统注册/UIA/IME/175% |
+
+### 21.2 完成判据（Oracle）
+
+| # | 判据 | 验证方式 |
+| --- | --- | --- |
+| N21-O1 | 最新工具链 | 本机 `nsh --version` 为 `nightly 2026-12-19 (f82061a)`；CI/release 同步 nightly 安装；`nsh check . --format json` → `ok:true, errors:0`；`tsc --noEmit` 0 |
+| N21-O2 | 语义缺口清零 | 同步逐模块进度：Rust `NshProgressSender` + `sync.progress` 路由 + TS 轮询 + 设置页进度条/状态栏 + 用例；项目删除：5 秒撤销窗口（乐观隐藏 + toast 撤销 + 超时提交）+ 用例；`nsh-parity` 新增流程断言 |
+| N21-O3 | 无头用例只增不减 | `node apps/desktop-nsh/scripts/test.mjs` 全绿、数量 ≥ 69 且连跑两遍 |
+| N21-O4 | 性能证据与治理 | 重建最新包后复采 20k/50k 夹具（bootMs/WS/5s 空闲 CPU），定位并收敛 50k 空闲 CPU；补 100k 夹具读数；`perf-probe` 空库不劣化 |
+| N21-O5 | 体验与布局 | 设置/同步进度/项目菜单/状态栏改动后几何断言与真窗目检通过；1280/960/900×600 无溢出 |
+| N21-O6 | 生产交付 | `package-windows.mjs` + `smoke-packaged.mjs` + `perf-probe.mjs` 通过；全部门禁（parity / ui-entry-parity / cross-shell-geometry / bump:check / release-consistency / audit-unbounded / oss-parity）退出码 0 |
+| N21-O7 | 文档与提交 | docs/21、CHANGELOG、README、AGENTS、docs/32、账本回填；每个原子节点独立 commit 并推送 `origin/main`，工作区干净 |
+
+### 21.3 原子节点（每节点独立提交）
+
+| 节点 | 交付 | 验收 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| N21-0 | 同步 main + 最新 nightly 下载校验 + 基线门禁 + 本节计划 + ui-entry-parity 解析修复 | 计划/账本入库；`ui-entry-parity` 恢复 0 | 0.5h | 进行中 |
+| N21-1 | 工具链追新：本机安装 nightly f82061a 到 PATH；CI/release 改 nightly 安装；`nsh-parity` 流程断言/文档口径更新 | `nsh --version` nightly；`nsh check` 0；流程门禁 0 | 1h | 待办 |
+| N21-2 | 同步逐模块进度：`service.rs` 进度单槽 + `NshProgressSender` + `sync.progress`；`app/syncprogress.ts`；`runSyncNow` 200ms 轮询；设置页进度条 + 状态栏；纯函数/路由用例 | `tsc` 0；新旧用例绿 | 2h | 已编码待验 |
+| N21-3 | 项目删除 5 秒撤销：`app/undo.ts` 延迟提交原语；`deleteProject` 乐观隐藏 + toast 撤销 + 超时落库；设置/侧栏文案与入口统一；撤销/超时用例 | 撤销恢复与 5s 后落库用例通过；既有项目测试无遗留计时器 | 1.5h | 已编码待验 |
+| N21-4 | 性能治理：最新包 20k/50k 复采与 profile；按归因收敛 50k 空闲 CPU；100k 夹具读数；记录到 docs/21 | 探针读数可复现并回写 | 3h | 待办 |
+| N21-5 | 体验/布局收口：同步进度/状态栏/菜单真窗目检与截图；修复发现的溢出/交互瑕疵；几何断言 | 1280/960/900×600 无溢出；截图目检 | 1.5h | 待办 |
+| N21-6 | 终验交付：`nsh check`/`tsc`/`test.mjs` ×2/全部门禁/打包/冒烟/性能/文档/推送 | 全部退出码 0 并回填 §21.5 | 2h | 待办 |
+
+### 21.4 诚实边界（施工前登记）
+
+- 签名安装/更新：本机缺 Inno Setup 6 与 `NSH_UPDATER_SECRET`，仍只能产出便携 zip 与 `.iss`；应用内更新验签链属外部密钥边界。
+- macOS/Linux 打包需对应宿主；真实系统托盘/热键/开机自启注册、UIA/IME、150%/175% 真机矩阵仍属宿主人工验收边界（代码与无头断言已接）。
+- 同步逐模块进度采用「Rust 单槽捕获 + `sync.progress` 轮询」等价事件流（nsh 桥为 JSON 请求-响应，无 Tauri Event）；不改 core 同步协议/账本语义。
+- 项目删除无 core restore 路由，按 Tauri `use-undoable-delete` 同口径做「5 秒延迟提交 + 乐观隐藏」，不回滚 core 数据模型。
