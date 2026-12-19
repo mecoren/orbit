@@ -1,25 +1,28 @@
 {
-  "$comment": "CMP / Flutter Android 同口径性能门禁（2026-12-14）。thresholds=拦停值（今天必须过），targets=期望值（可以不过），measured=最近一次实测。无设备时脚本 exit 2 SKIP，不得读成通过。",
-  "$measurement": "冷启动：force-stop 后 `am start -W` 10 次取 p50/p95；PSS：冷启动后 `dumpsys meminfo` 取 TOTAL PSS 3 次中位；jank：`dumpsys gfxinfo` 的 Janky frames 比例（UIAutomator 定位场景）。",
+  "$comment": "CMP / Flutter Android 同口径性能门禁（2026-12-14，2026-12-20 R29 fail-closed）。thresholds=拦停值（今天必须过），targets=期望值（可以不过），measured=最近一次实测。无设备/有效 jank 样本缺失时脚本 exit 2 SKIP，不得读成通过。",
+  "$measurement": "冷启动：force-stop 后 `am start -W` 10 次取 p50/p95；热启动：HOME 回桌面后 `am start -W` 5 次取 p50/p95；PSS：冷启动后 `dumpsys meminfo` 取 TOTAL PSS 3 次中位；jank：`dumpsys gfxinfo` 的 Janky frames 比例与帧耗时百分位（UIAutomator 定位场景；software-gpu 记 null）。结果附设备/GPU/版本指纹。",
   "thresholds": {
-    "coldStartP50Ms": 7000,
-    "coldStartP95Ms": 12000,
-    "pssMedianMb": 60,
+    "coldStartP50Ms": 3500,
+    "coldStartP95Ms": 5000,
+    "warmStartP50Ms": 2500,
+    "pssMedianMb": 55,
     "jankPercent": 3
   },
   "targets": {
     "coldStartP95Ms": 2500,
-    "pssMedianMb": 60,
+    "warmStartP50Ms": 800,
+    "pssMedianMb": 45,
     "jankPercent": 2
   },
   "$rationale": {
-    "coldStartP50Ms": "无头 swiftshader 下 p95 方差过大（实测 5.7–9.5s），门禁用 p50 守回归；p95 仅记录。target 2500 仍为真机目标。",
-    "coldStartP95Ms": "记录口径，不作软件 GPU 环境门禁。",
-    "pssMedianMb": "Release PSS 实测 37.9MB；阈值 60MB 留约 1.6× 余量。",
-    "jankPercent": "Flutter mobile-jank 以 2% 为门禁；CMP 首版按 3%。software-gpu 环境自动跳过 jank 判定，真机有数据后再收紧。"
+    "coldStartP50Ms": "无头 swiftshader 实测 0.8–2.0s（2026-12-20 复测 828ms / 1535ms）；阈值 3500ms 拦 3.5× 级回归，同时容忍首次冷机波动。",
+    "coldStartP95Ms": "实测 1.4–2.6s（2026-12-20 复测 1407ms / 2323ms）；阈值 5000ms 拦明显超时/启动卡死（Flutter 参照 2.31–4.59s 来自不同数据集的手动 A/B，非脚本化同口径基线，仅作旁证）。",
+    "warmStartP50Ms": "HOME 后回前台响应耗时（2026-12-20 实测中位 526ms / 587ms）；门禁看 p50 2500ms 守回归，target 800ms。",
+    "pssMedianMb": "Release PSS 实测 32–40MB；阈值 55MB 留约 1.4–1.7× 余量（仍显著低于 Flutter 参照 90–97MB）。",
+    "jankPercent": "Flutter mobile-jank 以 2% 为门禁；CMP 阈值 3%。software-gpu 无有效帧记 null，默认 --gate exit 2 SKIP，只有显式 --allow-jank-skip 才允许以 cold/PSS 判定通过，真机有数据后再收紧。"
   },
   "$ab": {
-    "cmpReleaseApkBytes": 3321411,
+    "cmpReleaseApkBytes": 4028803,
     "flutterReleaseApkBytes": 95658288,
     "flutterPerAbiApkBytes": {
       "arm64-v8a": 36877544,
@@ -32,30 +35,51 @@
   "measured": {
     "label": "cmp",
     "pkg": "cn.wait.orbit.cmp",
-    "measuredAt": "2026-12-19T00:22:38.427Z",
+    "measuredAt": "2026-12-19T19:24:35.291Z",
+    "environment": {
+      "model": "sdk_gphone16k_x86_64",
+      "api": "37",
+      "fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CE2A.260420.019/15611780:user/dev-keys",
+      "abi": "x86_64",
+      "display": "1344x2992",
+      "gpu": "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)",
+      "versionName": "0.1.4",
+      "versionCode": "10"
+    },
     "coldStart": {
       "runs": [
-        1246,
-        1371,
-        1284,
-        1135,
-        1273,
-        1136,
-        1080,
-        1550,
-        1479,
-        1323
+        1751,
+        1800,
+        1347,
+        1216,
+        1535,
+        1459,
+        1029,
+        1723,
+        2323,
+        1678
       ],
-      "p50": 1273,
-      "p95": 1550
+      "p50": 1535,
+      "p95": 2323
+    },
+    "warmStart": {
+      "runs": [
+        429,
+        927,
+        566,
+        1133,
+        587
+      ],
+      "p50": 587,
+      "p95": 1133
     },
     "pssMb": {
       "samples": [
-        32.3,
-        32.1,
-        32.2
+        39.9,
+        39.7,
+        39.7
       ],
-      "median": 32.2
+      "median": 39.7
     },
     "jank": {
       "list_scroll": null,
@@ -65,5 +89,5 @@
       "menu_morph": null
     }
   },
-  "$measuredAt": "2026-12-19T00:22:38.427Z"
+  "$measuredAt": "2026-12-19T19:24:35.291Z"
 }
