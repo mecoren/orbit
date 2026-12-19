@@ -141,19 +141,37 @@ function relationCandidates(taskId: number) {
     .slice(0, 30);
 }
 
+/** 随任务 id 重置的草稿信号：同任务刷新（detail 对象换新）不覆盖用户编辑。 */
+function createTaskDraft<T>(fallback: T, read: (row: TaskDetail) => T) {
+  const state = signal<{ id: number; value: T } | null>(null);
+  const get = () => {
+    const current = detail();
+    if (current == null) return fallback;
+    const saved = state();
+    return saved != null && saved.id === current.id ? saved.value : read(current);
+  };
+  effect(() => {
+    const id = detail()?.id ?? null;
+    untracked(() => {
+      const saved = state();
+      if (saved != null && saved.id !== id) state.set(null);
+    });
+  });
+  const draft = get as (() => T) & { set: (value: T) => void };
+  draft.set = (value: T) => {
+    const current = detail();
+    if (current != null) state.set({ id: current.id, value });
+  };
+  return draft;
+}
+
 /** 348 宽详情面板；未选中任务时显示占位。 */
 export function DetailPanel() {
   // 标题/描述草稿仅在切换任务（id 变化）时重算；同任务的刷新不覆盖用户编辑。
-  const titleDraft = linkedSignal(() => {
-    detail()?.id;
-    return untracked(() => detail()?.title ?? "");
-  });
+  const titleDraft = createTaskDraft("", (row) => row.title ?? "");
   const subtaskDraft = signal("");
   const commentDraft = signal("");
-  const descriptionDraft = linkedSignal(() => {
-    detail()?.id;
-    return untracked(() => detail()?.description ?? "");
-  });
+  const descriptionDraft = createTaskDraft("", (row) => row.description ?? "");
   const labelsOpen = signal(false);
   const descriptionOpen = signal(false);
   const duePickerOpen = signal(false);
@@ -179,18 +197,9 @@ export function DetailPanel() {
   const relationPickerOpen = signal(false);
   const relationQuery = signal("");
   // 重复规则草稿：仅随任务 id 重置，连续点选（星期/序数）立即生效且不被中间 refresh 覆盖。
-  const repeatWeekdaysDraft = linkedSignal<number>(() => {
-    detail()?.id;
-    return untracked(() => detail()?.repeat_weekdays ?? 0);
-  });
-  const repeatMonthModeDraft = linkedSignal<number>(() => {
-    detail()?.id;
-    return untracked(() => detail()?.repeat_month_mode ?? 0);
-  });
-  const repeatNthWeekDraft = linkedSignal<number>(() => {
-    detail()?.id;
-    return untracked(() => detail()?.repeat_nth_week ?? 0);
-  });
+  const repeatWeekdaysDraft = createTaskDraft(0, (row) => row.repeat_weekdays ?? 0);
+  const repeatMonthModeDraft = createTaskDraft(0, (row) => row.repeat_month_mode ?? 0);
+  const repeatNthWeekDraft = createTaskDraft(0, (row) => row.repeat_nth_week ?? 0);
   const repeatExtra = () => ({
     repeat_weekdays: repeatWeekdaysDraft(),
     repeat_month_mode: repeatMonthModeDraft(),
