@@ -211,7 +211,7 @@ export function IconButton(props: {
       class={cn(
         // 规范：图标动作 = 圆形玻璃钮（44pt 移动 / 32–36 桌面），ink 符号。
         "items-center justify-center rounded-full border border-border bg-card hover:bg-muted active:bg-accent disabled:opacity-40 transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
-        props.selected && "bg-accent border-primary/40",
+        props.selected && "bg-primary border-primary",
         ICON_BUTTON_BOX[props.size ?? "md"],
         props.class,
       )}
@@ -219,7 +219,7 @@ export function IconButton(props: {
       <Icon
         name={props.icon}
         size={ICON_BUTTON_GLYPH[props.size ?? "md"]}
-        color={props.selected ? token("primary") : token("ink")}
+        color={props.selected ? token("primary-foreground") : token("ink")}
       />
     </BaseButton>
   );
@@ -591,7 +591,7 @@ export function Dialog(props: {
 // ── 菜单 ──────────────────────────────────────────────────────────────────
 
 const MENU_POPUP =
-  "min-w-[180px] max-h-[420px] flex-col overflow-hidden rounded-[22px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.10)] transition duration-150 ease-out motion-reduce:transition-none";
+  "min-w-[220px] max-h-[420px] flex-col overflow-hidden rounded-[26px] border p-[4px] transition duration-150 ease-out motion-reduce:transition-none";
 
 /** 下拉菜单：nsh/base Menu（定位/点外关闭/键盘导航全原生）。 */
 export function DropdownMenu(props: {
@@ -609,6 +609,10 @@ export function DropdownMenu(props: {
       offset={4}
       trigger={props.trigger}
       popupClass={MENU_POPUP}
+      popupStyle={{
+        backgroundColor: token("menu-background"),
+        borderColor: token("menu-border"),
+      }}
       popupStartingClass="opacity-0 translate-y-[4px] scale-[0.98]"
       popupEndingClass="opacity-0 scale-[0.98]"
     >
@@ -633,22 +637,22 @@ export function DropdownMenuItem(props: {
       disabled={props.disabled}
       destructive={props.destructive}
       onSelect={props.onSelect}
-      indicatorClass="w-[18px] items-center justify-center opacity-0 checked:opacity-100"
+      indicatorClass="w-[16px] items-center justify-center opacity-0 checked:opacity-100"
       indicator={
         props.checked !== undefined && props.checked !== null ? (
-          <Icon name="Check" size="xs" color={token("ink")} />
+          <Icon name="Check" size="md" color={token("ink")} />
         ) : undefined
       }
       class={cn(
-        "h-[34px] w-full flex-row items-center gap-[8px] rounded-[12px] px-[10px] text-[15px]",
+        "h-[30px] w-full flex-row items-center gap-[10px] rounded-[12px] px-[10px] text-[15px]",
         props.destructive ? "text-destructive" : "text-foreground",
-        "hover:bg-muted focus:bg-muted active:bg-accent",
-        props.disabled && "text-muted-foreground",
+        "hover:bg-accent focus:bg-accent active:bg-accent",
+        props.disabled && "opacity-40",
         props.class,
       )}
     >
       <If when={props.icon != null}>
-        <Icon name={props.icon!} size="sm" color={props.destructive ? token("destructive") : token("titanium-2")} />
+        <Icon name={props.icon!} size="md" color={props.destructive ? token("destructive") : token("titanium")} />
       </If>
       <Text class={cn("flex-1 min-w-0 text-[15px]", props.destructive ? "text-destructive" : "text-foreground")}>
         {props.children}
@@ -658,7 +662,7 @@ export function DropdownMenuItem(props: {
 }
 
 export function DropdownMenuSeparator() {
-  return <MenuSeparator class="my-[6px] h-[1px] w-full bg-border" />;
+  return <MenuSeparator class="my-[4px] h-[1px] w-full bg-border" />;
 }
 
 /** 子菜单触发行：与菜单项同几何，行尾 chevron。 */
@@ -668,15 +672,15 @@ export function DropdownMenuSubTrigger(props: {
 }) {
   return (
     <View
-      class="h-[34px] w-full flex-row items-center gap-[8px] rounded-[12px] px-[10px] hover:bg-muted focus:bg-muted"
+      class="h-[30px] w-full flex-row items-center gap-[10px] rounded-[12px] px-[10px] hover:bg-accent focus:bg-accent"
       accessible
       role="menuitem"
     >
       <If when={props.icon != null}>
-        <Icon name={props.icon!} size="sm" />
+        <Icon name={props.icon!} size="md" color={token("titanium")} />
       </If>
       <If when={props.icon == null}>
-        <View class="w-[18px]" />
+        <View class="w-[16px]" />
       </If>
       <Text class="flex-1 min-w-0 text-[15px] text-foreground">{props.children}</Text>
       <Icon name="ChevronRight" size="xs" />

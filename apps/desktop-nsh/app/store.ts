@@ -178,6 +178,8 @@ export const layout = signal<LayoutKey>("list");
 export const activeProjectId = signal<number | null>(null);
 export const activeLabelId = signal<number | null>(null);
 export const selectedTaskId = signal<number | null>(null);
+/** 右侧详情侧栏开合（工具栏按钮可再次点击收起；与 selectedTaskId 解耦以支持空态面板）。 */
+export const detailPaneOpen = signal(false);
 export const detail = signal<TaskDetail | null>(null);
 export const detailLoading = signal(false);
 
@@ -435,6 +437,7 @@ export function selectView(
   batchMode.set(false);
   if (next === "settings" || next === "stats" || next === "trash" || next === "review") {
     selectedTaskId.set(null);
+    detailPaneOpen.set(false);
     detail.set(null);
   }
   if (next === "trash") void loadTrash();
@@ -1278,6 +1281,7 @@ export async function deleteTask(task: Task) {
     await request("task.delete", { id: task.id });
     if (selectedTaskId() === task.id) {
       selectedTaskId.set(null);
+      detailPaneOpen.set(false);
       detail.set(null);
     }
     await refresh();
@@ -1307,6 +1311,7 @@ let detailRequestSeq = 0;
 
 export async function selectTask(id: number | null) {
   selectedTaskId.set(id);
+  detailPaneOpen.set(id != null);
   detailRequestSeq += 1;
   if (id == null) {
     detail.set(null);

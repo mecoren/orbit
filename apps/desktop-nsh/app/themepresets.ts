@@ -50,7 +50,7 @@ const LIGHT_BASE: Record<string, string> = {
   "text-field-background": "#f4f4f6",
   "dialog-background": "#ffffff",
   "bottom-sheet-background": "#ffffff",
-  "menu-background": "rgba(255, 255, 255, 0.96)",
+  "menu-background": "#fefeff",
 };
 
 const DARK_BASE: Record<string, string> = {
@@ -80,7 +80,7 @@ const DARK_BASE: Record<string, string> = {
   "text-field-background": "#24252b",
   "dialog-background": "#1c1d22",
   "bottom-sheet-background": "#1c1d22",
-  "menu-background": "rgba(30, 31, 36, 0.96)",
+  "menu-background": "#24252b",
 };
 
 /** 强调色上的可读文字色（与 format.readableOnColor 同公式，纯函数避免依赖 nsh 运行时）。 */
@@ -139,7 +139,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     outline: "rgba(148, 163, 255, 0.12)",
     "dialog-background": "#181c27",
     "bottom-sheet-background": "#181c27",
-    "menu-background": "rgba(26, 30, 42, 0.96)",
+    "menu-background": "#1a1d29",
   }),
   makePreset("deep-sea", "深海", "dark", "#38bdf8", ["#38bdf8", "#0b1622"], {
     surface: "#0b1622",
@@ -165,7 +165,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     outline: "rgba(148, 197, 255, 0.12)",
     "dialog-background": "#101d2e",
     "bottom-sheet-background": "#101d2e",
-    "menu-background": "rgba(17, 30, 46, 0.96)",
+    "menu-background": "#111d2e",
   }),
   makePreset("twilight", "暮光", "dark", "#f97316", ["#f97316", "#1a1210"], {
     surface: "#1a1210",
@@ -191,7 +191,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     outline: "rgba(255, 190, 150, 0.12)",
     "dialog-background": "#221814",
     "bottom-sheet-background": "#221814",
-    "menu-background": "rgba(34, 24, 20, 0.96)",
+    "menu-background": "#221814",
   }),
   makePreset("emerald-night", "翡翠夜", "dark", "#10b981", ["#10b981", "#0c1612"], {
     surface: "#0c1612",
@@ -217,7 +217,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     outline: "rgba(160, 255, 210, 0.12)",
     "dialog-background": "#10201a",
     "bottom-sheet-background": "#10201a",
-    "menu-background": "rgba(16, 32, 26, 0.96)",
+    "menu-background": "#10201a",
   }),
   makePreset("daylight", "日光", "light", "#2563eb", ["#2563eb", "#f8f7f4"], {
     surface: "#f8f7f4",
@@ -243,7 +243,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     outline: "rgba(60, 50, 30, 0.10)",
     "dialog-background": "#ffffff",
     "bottom-sheet-background": "#ffffff",
-    "menu-background": "rgba(255, 255, 255, 0.97)",
+    "menu-background": "#ffffff",
   }),
 ];
 

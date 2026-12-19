@@ -23,6 +23,7 @@ import {
   batchMode,
   clearSelection,
   commandPaletteOpen,
+  detailPaneOpen,
   ensureBoot,
   newLabelOpen,
   newProjectOpen,
@@ -34,7 +35,6 @@ import {
   newTaskOpen,
   phase,
   dismissToast,
-  selectedTaskId,
   selectTask,
   shortcutHelpOpen,
   startBackgroundServices,
@@ -69,7 +69,7 @@ import { SettingsView } from "./app/settings";
 import { StatsView } from "./app/stats";
 
 function Content() {
-  const narrowDetail = () => windowSize().width < 760 && selectedTaskId() != null;
+  const narrowDetail = () => windowSize().width < 760 && detailPaneOpen();
   return (
     <View class="flex-1 min-h-0 flex-row">
       <If when={!narrowDetail()}>
@@ -123,7 +123,7 @@ function Content() {
         </If>
       </View>
       </If>
-      <If when={selectedTaskId() != null}>
+      <If when={detailPaneOpen()}>
         <DetailPanel />
       </If>
       <TaskContextMenuOverlay />
@@ -246,7 +246,7 @@ function App() {
             clearSelection();
             return;
           }
-          if (selectedTaskId() != null) selectTask(null);
+          if (detailPaneOpen()) selectTask(null);
         },
         // 未自行处理时放行给 nsh/base 对话框等原生按键处理（Esc 关闭模态）。
         { when: "notEditing", passThrough: true },

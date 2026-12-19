@@ -114,7 +114,7 @@ const nsh = {
   nav: firstNumber(nshSettings, /testID="settings-nav"[^\n]*w-\[(\d+)px\]/),
   details: firstNumber(
     nshDetail,
-    /w-\[(\d+)px\] h-full shrink-0 flex-col bg-card border-l border-border/,
+    /w-\[(\d+)px\] h-full shrink-0 flex-col/,
   ),
   row: firstNumber(nshUi, /h-\[(\d+)px\][^\n]*data-dragging:opacity-45/),
   group_header: firstNumber(

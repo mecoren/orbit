@@ -87,9 +87,9 @@ import {
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
-    <View class="h-[26px] w-full flex-row items-center gap-[8px] px-[6px] rounded-[10px] active:bg-muted">
+    <View class="h-[32px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent">
       <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-[15px] text-foreground">{props.value}</Text>
+      <Text class="flex-1 text-[14px] text-foreground">{props.value}</Text>
       <Icon name="ChevronRight" size="xs" />
     </View>
   );
@@ -97,7 +97,7 @@ function FieldTrigger(props: { label: string; value: string }) {
 
 function Meta(props: { label: string; value: string }) {
   return (
-    <View class="flex-row items-center gap-[8px] px-[4px] h-[26px]">
+    <View class="flex-row items-center gap-[8px] px-[10px] h-[30px] rounded-[10px] hover:bg-accent">
       <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-[12px] text-muted-foreground">{props.value}</Text>
     </View>
@@ -278,16 +278,16 @@ export function DetailPanel() {
     <View
       class={
         wide()
-          ? "w-[348px] h-full shrink-0 flex-col bg-card border-l border-border"
-          : "flex-1 min-h-0 flex-col bg-card"
+          ? "w-[348px] h-full shrink-0 flex-col py-[8px] pr-[8px]"
+          : "flex-1 min-h-0 flex-col p-[8px]"
       }
     >
-      <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[6px] px-[12px] border-b border-border">
-        <Text class="flex-1 text-[12px] font-semibold text-foreground">任务详情</Text>
+      <View class="flex-1 min-h-0 flex-col rounded-[26px] border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
+      <View class="h-[44px] w-full shrink-0 flex-row items-center gap-[6px] px-[16px]">
+        <Text class="flex-1 text-[15px] font-semibold text-foreground">任务详情</Text>
         <IconButton
-          icon="Back"
+          icon="Close"
           size="sm"
-          glass={false}
           accessibilityLabel="关闭详情"
           onPress={() => selectTask(null)}
         />
@@ -312,7 +312,7 @@ export function DetailPanel() {
       <If when={detail()}>
         {(current) => (
           <ScrollArea class="flex-1 min-h-0">
-            <View class="p-[14px] flex-col gap-[10px]">
+            <View class="p-[16px] flex-col gap-[12px]">
               <View class="flex-row items-start gap-[8px]">
                 <View class="pt-[10px]">
                   <Checkbox
@@ -377,6 +377,7 @@ export function DetailPanel() {
 
               <HorizontalDivider inset={0} />
 
+              <View class="flex-col gap-[2px] rounded-[18px] border border-border bg-[var(--tile)] p-[8px]">
               <DropdownMenu trigger={<FieldTrigger label="项目" value={projectName(current())} />}>
                 <DropdownMenuItem onSelect={() => patchTask(current().id, { project_id: null })}>
                   收件箱
@@ -811,10 +812,11 @@ export function DetailPanel() {
                 <DropdownMenuItem onSelect={() => descriptionOpen.set(true)}>编辑描述…</DropdownMenuItem>
               </DropdownMenu>
               <If when={(current().description ?? "").trim() !== ""}>
-                <View class="px-[8px] py-[6px] rounded-[14px] bg-muted/40 border border-border">
+                <View class="px-[8px] py-[6px] rounded-[12px] bg-card border border-border">
                   <MarkdownView text={current().description ?? ""} />
                 </View>
               </If>
+              </View>
 
               <View class="h-[2px]" />
               <SmallTitle text="提醒" />
@@ -1473,6 +1475,7 @@ export function DetailPanel() {
           if (current) void deleteTask(current);
         }}
       />
+      </View>
     </View>
   );
 }

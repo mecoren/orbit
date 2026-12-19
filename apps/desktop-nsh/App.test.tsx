@@ -798,19 +798,22 @@ test("lays out the Argus titlebar with app-drawn window controls", async () => {
   expect(Math.round(search.height)).toBe(32);
   expect(Math.round(search.width)).toBe(435);
   expect(Math.round(search.x)).toBe(423);
+  expect(Math.round(search.y)).toBe(8);
 
-  // 自绘窗口钮：46×32 顶对齐贴右（GPUI caption 几何），三钮顺序 min/max/close。
+  // 自绘窗口钮：46×48 满标题栏高贴右（hover 贴满上下边，图标居中与搜索/相邻动作钮
+  // 同一中线），三钮顺序 min/max/close。
   const controls = app.layout("id:window-controls")!;
   expect(Math.round(controls.width)).toBe(138);
-  expect(Math.round(controls.height)).toBe(32);
+  expect(Math.round(controls.height)).toBe(48);
   expect(Math.round(controls.x)).toBe(1142);
   expect(Math.round(controls.y)).toBe(0);
   const min = app.layout("label:最小化")!;
   const max = app.layout("label:最大化")!;
   const close = app.layout("label:关闭")!;
   expect(Math.round(min.width)).toBe(46);
-  expect(Math.round(min.height)).toBe(32);
+  expect(Math.round(min.height)).toBe(48);
   expect(Math.round(min.x)).toBe(1142);
+  expect(Math.round(min.y)).toBe(0);
   expect(Math.round(max.x)).toBe(1188);
   expect(Math.round(close.x)).toBe(1234);
 
@@ -826,6 +829,21 @@ test("lays out the Argus titlebar with app-drawn window controls", async () => {
   await app.wait(50);
   expect(app.layout("id:titlebar-search")).toBe(null);
   expect(Math.round(app.layout("id:window-controls")!.x)).toBe(462);
+});
+
+test("toggles the detail sidebar closed from the header button", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+
+  // 首次点击标题栏「任务详情」打开右侧栏（无选中任务时显示空态）。
+  await app.press("label:任务详情");
+  await app.waitFor("text:选择任务查看详情");
+  expect(app.accessibility("label:任务详情")?.selected).toBe(true);
+
+  // 弹出后再次点击同一开关 = 收起回到原状。
+  await app.press("label:任务详情");
+  await app.waitUntil(() => !app.shows("text:选择任务查看详情"));
+  expect(app.accessibility("label:任务详情")?.selected).toBe(false);
 });
 
 test("scales text with the font size level without scaling geometry", async () => {

@@ -44,6 +44,7 @@ import {
   dismissToast,
   archiveProject,
   deleteProject,
+  detailPaneOpen,
   editProjectTarget,
   deleteTask,
   dropProject,
@@ -187,7 +188,7 @@ function titlebarSearchWidth(): number {
   return Math.round(Math.max(280, Math.min(480, windowSize().width * 0.34)));
 }
 
-/** 窗口控制按钮：GPUI caption 46×32 顶对齐（关闭钮悬停 ember #d9480f 白图标）。 */
+/** 窗口控制按钮：46×48 满标题栏高，hover 贴满上下边；图标居中与相邻动作/搜索钮同一中线（关闭钮悬停 ember #d9480f 白图标）。 */
 function WindowButton(props: {
   control: "minimize" | "maximize" | "close";
   icon: () => string;
@@ -203,7 +204,7 @@ function WindowButton(props: {
   return (
     <View
       desktop={{ windowControl: props.control }}
-      class="w-[46px] h-[32px] shrink-0 items-center justify-center"
+      class="w-[46px] h-[48px] shrink-0 items-center justify-center"
       style={{ backgroundColor: background() }}
       role="button"
       accessibilityLabel={props.label()}
@@ -215,7 +216,7 @@ function WindowButton(props: {
   );
 }
 
-/** 顶部 48 高自绘标题栏（系统标题栏隐藏、窗口钮自绘 46×32）；品牌块 184 + 居中搜索。 */
+/** 顶部 48 高自绘标题栏（系统标题栏隐藏、窗口钮自绘 46×48 满高）；品牌块 184 + 居中搜索。 */
 export function Titlebar() {
   const info = appInfo();
   const searchWidth = () => titlebarSearchWidth();
@@ -253,7 +254,7 @@ export function Titlebar() {
           />
         </View>
       </If>
-      <View testID="window-controls" class="absolute right-0 top-0 h-[32px] flex-row">
+      <View testID="window-controls" class="absolute right-0 top-0 h-[48px] flex-row">
         <WindowButton
           control="minimize"
           icon={() => "Minus"}
@@ -376,8 +377,8 @@ function DataRow(props: {
       }
       class={
         props.selected
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] bg-accent data-dragging:opacity-45"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-muted data-dragging:opacity-45"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] bg-primary data-dragging:opacity-45"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-accent data-dragging:opacity-45"
       }
       style={rowStyle()}
       role="button"
@@ -386,7 +387,10 @@ function DataRow(props: {
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
     >
-      <View class="w-[18px] shrink-0 items-center justify-center">
+      <View
+        class="w-[24px] h-[24px] shrink-0 rounded-[8px] items-center justify-center"
+        style={{ backgroundColor: props.selected ? "transparent" : token("tile") }}
+      >
         <View
           class="w-[7px] h-[7px] rounded-full"
           style={{ backgroundColor: props.dotColor }}
@@ -395,14 +399,22 @@ function DataRow(props: {
       <Text
         class={
           props.selected
-            ? "flex-1 min-w-0 text-[12px] font-medium text-foreground"
-            : "flex-1 min-w-0 text-[12px] text-foreground"
+            ? "flex-1 min-w-0 text-[14px] font-medium text-primary-foreground"
+            : "flex-1 min-w-0 text-[14px] text-foreground"
         }
       >
         {props.label}
       </Text>
       <If when={(props.count ?? 0) > 0}>
-        <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
+        <Text
+          class={
+            props.selected
+              ? "text-[12px] text-primary-foreground"
+              : "text-[12px] text-muted-foreground"
+          }
+        >
+          {props.count}
+        </Text>
       </If>
       {/* 折叠箭头钉在行尾最右（对齐 Tauri：叶子行零占位，不在图标前留死带）。 */}
       <If when={props.hasChildren === true}>
@@ -495,7 +507,7 @@ export function railExpanded(): boolean {
   return windowSize().width >= 1200;
 }
 
-/** 单个导航目标：Argus 36 高、4 圆角，图标 16 位。 */
+/** 单个导航目标：Apple 风格 36 高圆角 14；选中 = 墨色胶囊 + on_accent，图标落入 tile 小格。 */
 function NavRow(props: {
   label: string;
   icon: string;
@@ -504,38 +516,66 @@ function NavRow(props: {
   collapsed: boolean;
   onPress: () => void;
 }) {
+  if (props.collapsed) {
+    return (
+      <View
+        class={
+          props.selected
+            ? "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] bg-primary"
+            : "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] hover:bg-muted active:bg-accent"
+        }
+        accessibilityLabel={props.label}
+        accessibilityState={{ selected: props.selected }}
+        onPress={props.onPress}
+      >
+        <Icon
+          name={props.icon as never}
+          size="sm"
+          color={props.selected ? token("primary-foreground") : token("ink")}
+        />
+      </View>
+    );
+  }
   return (
     <View
       class={
         props.selected
-          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] bg-accent"
-          : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] active:bg-muted"
+          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[14px] bg-primary"
+          : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[14px] hover:bg-muted active:bg-accent"
       }
       accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
     >
       <View
+        class="w-[26px] h-[26px] shrink-0 rounded-[8px] items-center justify-center"
+        style={{ backgroundColor: props.selected ? "transparent" : token("tile") }}
+      >
+        <Icon
+          name={props.icon as never}
+          size="sm"
+          color={props.selected ? token("primary-foreground") : token("ink")}
+        />
+      </View>
+      <Text
         class={
-          props.collapsed
-            ? "w-[32px] shrink-0 items-center justify-center"
-            : "w-[18px] shrink-0 items-center justify-center"
+          props.selected
+            ? "flex-1 min-w-0 text-[15px] font-medium text-primary-foreground"
+            : "flex-1 min-w-0 text-[15px] text-foreground"
         }
       >
-        <Icon name={props.icon as never} size="sm" />
-      </View>
-      <If when={!props.collapsed}>
+        {props.label}
+      </Text>
+      <If when={(props.count ?? 0) > 0}>
         <Text
           class={
             props.selected
-              ? "flex-1 min-w-0 text-[15px] font-medium text-primary"
-              : "flex-1 min-w-0 text-[15px] text-foreground"
+              ? "text-[12px] text-primary-foreground"
+              : "text-[12px] text-muted-foreground"
           }
         >
-          {props.label}
+          {props.count}
         </Text>
-        <If when={(props.count ?? 0) > 0}>
-          <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
-        </If>
       </If>
     </View>
   );
@@ -594,16 +634,23 @@ export function Sidebar() {
     <View
       class={
         collapsed()
-          ? "w-[48px] h-full shrink-0 flex-col bg-transparent border-r border-border py-[6px]"
-          : "w-[184px] h-full shrink-0 flex-col bg-transparent border-r border-border py-[6px]"
+          ? "w-[48px] h-full shrink-0 flex-col px-[4px] py-[8px]"
+          : "w-[184px] h-full shrink-0 flex-col p-[8px]"
       }
     >
-      <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[8px]">
-        <View class="w-[24px] h-[24px] shrink-0 rounded-[10px] bg-primary items-center justify-center">
-          <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
+      <View class="flex-1 min-h-0 w-full flex-col rounded-[26px] border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
+      <View
+        class={
+          collapsed()
+            ? "h-[40px] shrink-0 flex-row items-center justify-center px-[4px]"
+            : "h-[40px] shrink-0 flex-row items-center gap-[8px] px-[10px]"
+        }
+      >
+        <View class="w-[26px] h-[26px] shrink-0 rounded-[9px] bg-primary items-center justify-center">
+          <Text class="text-[13px] font-bold text-primary-foreground">O</Text>
         </View>
         <If when={!collapsed()}>
-          <Text class="flex-1 text-[15px] text-foreground">Orbit</Text>
+          <Text class="flex-1 text-[15px] font-semibold text-foreground">Orbit</Text>
           <IconButton
             icon="SidebarCollapse"
             size="xs"
@@ -621,7 +668,13 @@ export function Sidebar() {
         </If>
       </View>
 
-      <View class="flex-1 min-h-0 flex-col gap-[1px] px-[4px] pt-[6px]">
+      <View
+        class={
+          collapsed()
+            ? "flex-1 min-h-0 flex-col items-center gap-[2px] pt-[2px]"
+            : "flex-1 min-h-0 flex-col gap-[2px] px-[6px] pt-[2px]"
+        }
+      >
         <Each of={NAV_ITEMS} key={(item) => item.key}>
           {(item) => (
             <NavRow
@@ -637,7 +690,7 @@ export function Sidebar() {
 
         <If when={!collapsed()}>
           <ScrollArea class="flex-1 min-h-0" testID="sidebar-scroll">
-            <View class="pb-[6px] flex-col gap-[1px]">
+            <View class="pb-[6px] flex-col gap-[2px]">
               <SidebarSection
                 title="项目"
                 actionLabel="新建项目"
@@ -742,14 +795,14 @@ export function Sidebar() {
         </If>
         {/* 折叠轨（48px）：项目色点仍可达（900–1199 强制折叠档也不再丢失项目入口）。 */}
         <If when={collapsed()}>
-          <ScrollArea class="flex-1 min-h-0" orientation="vertical">
+          <ScrollArea class="flex-1 min-h-0 w-full" orientation="vertical">
             <View class="flex-col items-center gap-[4px] pt-[6px] pb-[6px]">
               <Each of={projectTree()} key={(node) => node.project.id}>
                 {(node) => (
                   <View
                     class={
                       view() === "project" && activeProjectId() === node().project.id
-                        ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-accent"
+                        ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-primary"
                         : "w-[32px] h-[32px] items-center justify-center rounded-full hover:bg-muted active:bg-accent"
                     }
                     role="button"
@@ -772,7 +825,7 @@ export function Sidebar() {
                     <View
                       class={
                         view() === "label" && activeLabelId() === label().id
-                          ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-accent"
+                          ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-primary"
                           : "w-[32px] h-[32px] items-center justify-center rounded-full hover:bg-muted active:bg-accent"
                       }
                       role="button"
@@ -794,7 +847,20 @@ export function Sidebar() {
           </ScrollArea>
         </If>
 
-        <View class="shrink-0 flex-col gap-[1px] pt-[6px] border-t border-border">
+        <View
+          class={
+            collapsed()
+              ? "w-full shrink-0 flex-col items-center gap-[2px] pb-[4px]"
+              : "w-full shrink-0 flex-col gap-[2px] pb-[4px]"
+          }
+        >
+          <View
+            class={
+              collapsed()
+                ? "my-[2px] h-[1px] w-[24px] bg-border"
+                : "mx-[8px] my-[2px] h-[1px] bg-border"
+            }
+          />
           <NavRow
             label="项目回顾"
             icon="Review"
@@ -824,6 +890,7 @@ export function Sidebar() {
             onPress={() => selectView("settings")}
           />
         </View>
+      </View>
       </View>
     </View>
   );
@@ -899,6 +966,16 @@ export function ViewHeader() {
             icon="Add"
             accessibilityLabel="新建任务"
             onPress={() => newTaskOpen.set(true)}
+          />
+          <IconButton
+            icon="PanelRight"
+            accessibilityLabel="任务详情"
+            selected={detailPaneOpen()}
+            onPress={() => {
+              // 侧栏弹出时再次点击同一按钮 = 收起返回；关闭时打开空态详情栏。
+              if (detailPaneOpen()) selectTask(null);
+              else detailPaneOpen.set(true);
+            }}
           />
           <If when={view() === "project"}>
             <DropdownMenu
@@ -1772,7 +1849,7 @@ function ContextRow(props: {
 }) {
   return (
     <View
-      class="h-[32px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[10px] hover:bg-muted active:bg-accent"
+      class="h-[30px] w-full flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -1780,15 +1857,15 @@ function ContextRow(props: {
       <If when={props.icon != null}>
         <Icon
           name={props.icon!}
-          size="sm"
-          color={props.destructive ? token("destructive") : token("muted-foreground")}
+          size="md"
+          color={props.destructive ? token("destructive") : token("titanium")}
         />
       </If>
       <Text
         class={
           props.destructive
-            ? "flex-1 text-[13px] text-destructive"
-            : "flex-1 text-[13px] text-foreground"
+            ? "flex-1 min-w-0 text-[15px] text-destructive line-clamp-1"
+            : "flex-1 min-w-0 text-[15px] text-foreground line-clamp-1"
         }
       >
         {props.label}
@@ -1820,10 +1897,12 @@ export function TaskContextMenuOverlay() {
               <View class="absolute inset-0" style={{ zIndex: 80 }}>
                 <View class="absolute inset-0" onPress={close} />
                 <View
-                  class="absolute w-[228px] flex-col rounded-[18px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.18)]"
+                  class="absolute w-[234px] flex-col rounded-[26px] border p-[4px] overflow-hidden"
                   style={{
-                    left: Math.max(8, Math.min(menu().x, windowSize().width - 236)),
-                    top: Math.max(8, Math.min(menu().y, windowSize().height - 400)),
+                    backgroundColor: token("menu-background"),
+                    borderColor: token("menu-border"),
+                    left: Math.max(8, Math.min(menu().x, windowSize().width - 242)),
+                    top: Math.max(8, Math.min(menu().y, windowSize().height - 440)),
                   }}
                 >
                   <If when={panel() === "main"}>
@@ -1848,30 +1927,29 @@ export function TaskContextMenuOverlay() {
                       onPress={() => run(() => setMyDay(task()))}
                     />
                     <View class="my-[4px] h-[1px] w-full bg-border" />
-                    <View class="flex-row items-center gap-[3px] px-[8px] py-[4px]">
-                      <Text class="w-[40px] text-[12px] text-muted-foreground">优先级</Text>
+                    <View class="h-[36px] flex-row items-center gap-[2px] px-[10px]">
                       <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
                         {(level) => (
                           <View
                             class={
                               task().priority === level()
-                                ? "h-[22px] px-[5px] items-center justify-center rounded-full bg-primary"
-                                : "h-[22px] px-[5px] items-center justify-center rounded-full hover:bg-muted active:bg-muted"
+                                ? "w-[32px] h-[32px] items-center justify-center rounded-[12px] bg-primary/15"
+                                : "w-[32px] h-[32px] items-center justify-center rounded-[12px] hover:bg-accent active:bg-accent"
                             }
                             role="button"
                             accessibilityLabel={`优先级 ${PRIORITY_LABEL[level()]}`}
                             accessibilityState={{ selected: task().priority === level() }}
                             onPress={() => run(() => patchTask(task().id, { priority: level() }))}
                           >
-                            <Text
-                              class={
-                                task().priority === level()
-                                  ? "text-[12px] font-medium text-primary-foreground"
-                                  : "text-[12px] text-foreground"
+                            <Icon
+                              name="Flag"
+                              size="md"
+                              color={
+                                level() === 0
+                                  ? token("muted-foreground")
+                                  : priorityColor(level())
                               }
-                            >
-                              {PRIORITY_LABEL[level()]}
-                            </Text>
+                            />
                           </View>
                         )}
                       </Each>
@@ -1923,13 +2001,13 @@ export function TaskContextMenuOverlay() {
                   </If>
                   <If when={panel() === "project"}>
                     <View
-                      class="h-[30px] flex-row items-center gap-[6px] px-[10px] rounded-[12px] hover:bg-muted active:bg-muted"
+                      class="h-[30px] flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
                       role="button"
                       accessibilityLabel="返回主菜单"
                       onPress={() => panel.set("main")}
                     >
-                      <Icon name="Back" size="xs" />
-                      <Text class="text-[12px] text-muted-foreground">移动到项目</Text>
+                      <Icon name="Back" size="md" color={token("titanium")} />
+                      <Text class="text-[15px] text-muted-foreground">移动到项目</Text>
                     </View>
                     <ContextRow
                       icon="Email"
@@ -1990,14 +2068,16 @@ export function ProjectContextMenuOverlay() {
                 <View class="absolute inset-0" style={{ zIndex: 85 }}>
                   <View class="absolute inset-0" onPress={close} />
                   <View
-                    class="absolute w-[248px] flex-col rounded-[18px] border border-border bg-card p-[6px] shadow-[0_12px_32px_rgba(17,17,20,0.18)]"
+                    class="absolute w-[248px] flex-col rounded-[26px] border p-[4px] overflow-hidden"
                     style={{
+                      backgroundColor: token("menu-background"),
+                      borderColor: token("menu-border"),
                       left: Math.max(8, Math.min(menu().x, windowSize().width - 256)),
-                      top: Math.max(8, Math.min(menu().y, windowSize().height - 360)),
+                      top: Math.max(8, Math.min(menu().y, windowSize().height - 400)),
                     }}
                   >
-                    <View class="px-[10px] py-[4px]">
-                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                    <View class="px-[10px] py-[6px]">
+                      <Text class="text-[13px] text-muted-foreground line-clamp-1">
                         {row().title}
                       </Text>
                     </View>
