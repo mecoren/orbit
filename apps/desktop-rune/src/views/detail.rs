@@ -338,6 +338,7 @@ fn properties(
                     };
                     el().key("detail-due-pick")
                         .role("button")
+                        .focusable(true)
                         .label("选择截止日期和时间")
                         .help("选择日期和时间")
                         .size(24.0, 24.0)
@@ -407,6 +408,7 @@ fn properties(
                     };
                     el().key("detail-start-pick")
                         .role("button")
+                        .focusable(true)
                         .label("选择开始日期和时间")
                         .help("选择日期和时间")
                         .size(24.0, 24.0)
@@ -518,6 +520,7 @@ pub fn repeat_editor(
         segment = segment.child(
             el().key(format!("{prefix}repeat-mode-{index}"))
                 .role("button")
+                .focusable(true)
                 .label(format!("重复{label}"))
                 .checked(active)
                 .h(24.0)
@@ -554,6 +557,7 @@ pub fn repeat_editor(
             weekdays = weekdays.child(
                 el().key(format!("{prefix}repeat-weekday-{bit}"))
                     .role("button")
+                    .focusable(true)
                     .label(format!("周{label}"))
                     .checked(active)
                     .h(24.0)
@@ -658,6 +662,7 @@ pub fn repeat_editor(
                 row().gap(SPACE_SM).center_y().child(
                     el().key(format!("{prefix}repeat-from-done"))
                         .role("button")
+                        .focusable(true)
                         .label("按完成日推进")
                         .checked(active)
                         .h(22.0)
@@ -786,6 +791,7 @@ fn project_pick_row(
     row()
         .key(format!("detail-project-{title}"))
         .role("button")
+        .focusable(true)
         .label(title.to_string())
         .w_full()
         .h(26.0)
@@ -967,6 +973,7 @@ fn labels_section(
                 row()
                     .key(format!("detail-label-pick-{id}"))
                     .role("checkbox")
+                    .focusable(true)
                     .label(title)
                     .checked(on)
                     .w_full()
@@ -1185,6 +1192,7 @@ fn subtasks_section(
             };
             el().key(menu_key.clone())
                 .role("button")
+                .focusable(true)
                 .label("子任务操作")
                 .size(24.0, 24.0)
                 .center()
@@ -1372,6 +1380,7 @@ fn reminders_section(
             line = line.child(
                 el().key(format!("remind-rel-{index}-{at}"))
                     .role("button")
+                    .focusable(true)
                     .label(label.clone())
                     .h(22.0)
                     .px(SPACE_MD)
@@ -1458,6 +1467,7 @@ fn reminder_inline_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
             row().gap(SPACE_SM).center_y().child(
                 el().key("reminder-constant")
                     .role("button")
+                    .focusable(true)
                     .label("持续提醒")
                     .checked(active)
                     .h(22.0)
@@ -1598,6 +1608,7 @@ fn attachments_section(s: &State, p: &Palette) -> El {
             entry = entry.child(
                 el().key(format!("attachment-sync-{link_id}"))
                     .role("button")
+                    .focusable(true)
                     .label("立即同步")
                     .help("立即从云端拉取该附件")
                     .h(20.0)
@@ -1730,6 +1741,7 @@ fn comments_section(
                     comment_row(s, &palette, comment, now)
                 },
             )
+            .virtual_overscan(0.75, 0.35)
             .virtual_rows_version(version)
     };
     col()
@@ -1743,14 +1755,17 @@ fn comments_section(
         .child(section_title(p, &icons::MESSAGE_SQUARE, "评论", None))
         .child(list)
         .child(
-            TextInput::new(&s.comment_input)
-                .placeholder("添加评论，回车提交")
+            TextArea::new(&s.comment_input)
+                .placeholder("添加评论（Ctrl+Enter 提交）")
                 .plain()
                 .width(None)
-                .height(26.0)
+                .rows(2)
+                .max_height(120.0)
+                .return_inserts_newline(true)
                 .on_edit(|s: &mut State| &mut s.comment_input)
                 .on_submit(|s: &mut State, _| s.add_comment())
-                .build(kit),
+                .build(kit)
+                .key("detail-comment-input"),
         )
 }
 
@@ -1945,6 +1960,7 @@ fn small_action(
 ) -> El {
     el().key(key.into())
         .role("button")
+        .focusable(true)
         .label(label)
         .h(26.0)
         .px(SPACE_LG)
@@ -1985,6 +2001,7 @@ fn section_title(
         r = r.child(
             el().key(key)
                 .role("button")
+                .focusable(true)
                 .label(text_label)
                 .h(20.0)
                 .px(SPACE_SM)

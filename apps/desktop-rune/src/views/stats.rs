@@ -96,8 +96,10 @@ pub fn render(s: &State, p: &Palette) -> El {
     ];
     // 指标卡按可用宽自适应列数（最小 180pt/卡，5 位 56px 数字不挤出卡片）：
     // 1280 主窗 5 列、900 最小窗 3 列；最后一行补空位保持卡宽一致。
-    let content_w = (s.viewport_w - s.sidebar_width - 2.0 * SPACE_XXXL).max(320.0);
-    let cols = (((content_w + SPACE_LG) / (180.0 + SPACE_LG)).floor() as usize).clamp(2, 7);
+    let content_w = (s.viewport_w - s.sidebar_effective_width() - 2.0 * SPACE_XXXL).max(320.0);
+    // 大字号档下 56px hero 数字同步放大：提高单卡最小宽，避免 5 位任务数挤出卡片。
+    let min_card_w = 180.0 * theme::font_scale().max(1.0);
+    let cols = (((content_w + SPACE_LG) / (min_card_w + SPACE_LG)).floor() as usize).clamp(2, 7);
     let mut card_rows = col().key("stats-cards").w_full().gap(SPACE_LG);
     let mut iter = cards.into_iter();
     loop {
@@ -594,15 +596,63 @@ pub fn render(s: &State, p: &Palette) -> El {
                     ..p.accent
                 }
             };
+            let tip = if in_window {
+                format!("{} · 完成 {} 项", date.format("%Y-%m-%d"), count)
+            } else {
+                String::new()
+            };
             col_ = col_.child(
                 el().key(format!("heat-{week}-{weekday}"))
                     .size(14.0, 14.0)
                     .radius(3.0)
-                    .fill(fill),
+                    .fill(fill)
+                    .help(tip),
             );
         }
         heat = heat.child(col_);
     }
+    // 星期行标 + 少/多图例（对齐 Tauri 热力图的可读性辅助；格阵本体保持可横滚）。
+    let mut weekday_labels = col().key("stats-heat-weekdays").gap(3.0);
+    for (index, label) in ["一", "", "三", "", "五", "", "日"].iter().enumerate() {
+        weekday_labels = weekday_labels.child(
+            el().key(format!("heat-weekday-{index}"))
+                .w(16.0)
+                .h(14.0)
+                .center()
+                .child(
+                    text(*label)
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(p.faint),
+                ),
+        );
+    }
+    let heat_grid = row()
+        .key("stats-heat-grid")
+        .gap(SPACE_SM)
+        .items_start()
+        .child(weekday_labels)
+        .child(heat);
+    let mut legend = row()
+        .key("stats-heat-legend")
+        .gap(SPACE_XS)
+        .center_y()
+        .child(
+            text("少")
+                .font(theme::style(theme::TEXT_MICRO))
+                .color(p.faint),
+        );
+    legend = legend.child(el().size(12.0, 12.0).radius(3.0).fill(p.stroke));
+    for alpha in [0.22, 0.45, 0.68, 0.90] {
+        legend = legend.child(el().size(12.0, 12.0).radius(3.0).fill(rune::Color {
+            a: alpha,
+            ..p.accent
+        }));
+    }
+    legend = legend.child(
+        text("多")
+            .font(theme::style(theme::TEXT_MICRO))
+            .color(p.faint),
+    );
 
     // 年份切换：core available_years（有完成记录的年份）。
     let years: Vec<i64> = stats
@@ -615,6 +665,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         year_row = year_row.child(
             el().key(format!("stats-year-{year}"))
                 .role("button")
+                .focusable(true)
                 .label(format!("{year} 年"))
                 .checked(active)
                 .h(22.0)
@@ -663,8 +714,9 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .w_full()
                             .min_w(0.0)
                             .scroll_x()
-                            .child(heat),
-                    ),
+                            .child(heat_grid),
+                    )
+                    .child(legend),
             ))
             .child(section_card(p, "优先级分布", priority_rows))
             .child(section_card(p, "项目分布", project_rows))
@@ -744,7 +796,9 @@ fn metric_card(
             row().gap(SPACE_XS).items_end().child(
                 text(value)
                     .font(theme::style(theme::TEXT_METRIC))
-                    .color(color),
+                    .color(color)
+                    .shrink()
+                    .truncate(),
             ),
         )
         .child(

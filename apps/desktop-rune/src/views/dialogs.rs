@@ -229,12 +229,13 @@ pub(crate) fn theme_editor_modal(s: &State, p: &Palette, dark: bool) -> El {
         swatches = swatches.child(
             el().key(format!("theme-color-{name}"))
                 .role("button")
+                .focusable(true)
                 .label(name)
                 .size(32.0, 32.0)
                 .radius(16.0)
                 .border(2.0, if on { p.ink } else { p.stroke })
                 .fill(parse_hex(hex, p.accent))
-                .on_press(move |s: &mut State| s.theme_editor_accent = hex_owned.clone()),
+                .on_press(move |s: &mut State| s.set_theme_editor_accent(&hex_owned)),
         );
     }
     let mut actions = row().w_full().gap(SPACE_MD).center_y();
@@ -303,6 +304,32 @@ pub(crate) fn theme_editor_modal(s: &State, p: &Palette, dark: bool) -> El {
                 .color(p.faint),
         )
         .child(swatches)
+        .child(
+            row()
+                .key("theme-accent-hex-row")
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text("自定义色值")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(
+                    el().grow(1.0).min_w(0.0).child(
+                        TextInput::new(&s.theme_editor_accent_input)
+                            .placeholder("#RRGGBB")
+                            .plain()
+                            .width(None)
+                            .height(28.0)
+                            .on_edit(|s: &mut State| &mut s.theme_editor_accent_input)
+                            .on_change(|s: &mut State, _| s.apply_theme_editor_accent_input())
+                            .on_submit(|s: &mut State, _| s.apply_theme_editor_accent_input())
+                            .build(kit)
+                            .key("theme-accent-hex"),
+                    ),
+                ),
+        )
         .child(
             row()
                 .key("theme-preview")
@@ -788,9 +815,13 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
         "filter-due",
         vec![
             ("不限", editor.due_range == 0, 0),
-            ("7 天内到期", editor.due_range == 1, 1),
-            ("30 天内到期", editor.due_range == 2, 2),
-            ("仅逾期", editor.due_range == 3, 3),
+            ("1天", editor.due_range == 1, 1),
+            ("3天", editor.due_range == 2, 2),
+            ("7天", editor.due_range == 3, 3),
+            ("14天", editor.due_range == 4, 4),
+            ("30天", editor.due_range == 5, 5),
+            ("90天", editor.due_range == 6, 6),
+            ("仅逾期", editor.due_range == 7, 7),
         ],
     );
 
@@ -1336,6 +1367,7 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                 .child(
                     el().key("review-close")
                         .role("button")
+                        .focusable(true)
                         .label("关闭回顾")
                         .h(26.0)
                         .px(SPACE_MD)
@@ -1409,6 +1441,7 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
         swatches = swatches.child(
             el().key(format!("project-color-{name}"))
                 .role("button")
+                .focusable(true)
                 .label(name)
                 .size(36.0, 36.0)
                 .radius(18.0)
@@ -1465,6 +1498,7 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
             "父项目",
             el().key("project-parent")
                 .role("button")
+                .focusable(true)
                 .label(parent_label.clone())
                 .h(26.0)
                 .px(SPACE_MD)
@@ -1534,6 +1568,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         priorities = priorities.child(
             el().key(format!("create-priority-{value}"))
                 .role("button")
+                .focusable(true)
                 .label(logic::PRIORITY_LABELS[value as usize])
                 .h(24.0)
                 .px(SPACE_MD)
@@ -1569,6 +1604,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         labels = labels.child(
             el().key(format!("create-label-{id}"))
                 .role("checkbox")
+                .focusable(true)
                 .label(label.title.clone())
                 .checked(on)
                 .h(24.0)
@@ -1671,6 +1707,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .child(
                     el().key("create-due-pick")
                         .role("button")
+                        .focusable(true)
                         .label("选择截止日期和时间")
                         .help("选择日期和时间")
                         .size(26.0, 26.0)
@@ -1718,6 +1755,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .child(
                     el().key("create-start-pick")
                         .role("button")
+                        .focusable(true)
                         .label("选择开始日期和时间")
                         .help("选择日期和时间")
                         .size(26.0, 26.0)
@@ -1758,6 +1796,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .child(
                     el().key("create-reminder")
                         .role("button")
+                        .focusable(true)
                         .label(match s.create_reminder {
                             Some(at) => crate::logic::format_local_datetime(at),
                             None => "添加提醒".to_string(),
@@ -1823,6 +1862,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             "项目",
             el().key("create-project")
                 .role("button")
+                .focusable(true)
                 .label(project_label.clone())
                 .h(26.0)
                 .px(SPACE_MD)
@@ -1846,6 +1886,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             "重复",
             el().key("create-repeat")
                 .role("button")
+                .focusable(true)
                 .label(repeat_label.clone())
                 .h(26.0)
                 .px(SPACE_MD)
@@ -2288,6 +2329,7 @@ pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
                 .child(
                     el().key("quick-reminder-pick")
                         .role("button")
+                        .focusable(true)
                         .label("选择提醒时间")
                         .help("选择提醒时间")
                         .size(32.0, 32.0)
@@ -2452,6 +2494,7 @@ pub fn detail_delete_modal(s: &State, p: &Palette) -> El {
                 .child(
                     el().key("detail-delete-confirm")
                         .role("button")
+                        .focusable(true)
                         .label("删除")
                         .help("删除")
                         .h(CONTROL_HEIGHT)
@@ -2584,6 +2627,7 @@ fn danger_button(
 ) -> El {
     el().key(key)
         .role("button")
+        .focusable(true)
         .label(label)
         .help(label)
         .h(CONTROL_HEIGHT)

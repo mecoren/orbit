@@ -163,37 +163,46 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
                 .pb(SPACE_MD)
                 .child(el().grow(1.0).min_w(0.0).child(search_input)),
         )
-        .child(item("set-appearance", "外观", &icons::SUN, 0))
-        .child(item("set-data", "数据", &icons::DATABASE, 1))
-        .child(item("set-todo", "待办", &icons::LIST_TODO, 2))
-        .child(item("set-calendar", "日历", &icons::CALENDAR, 3))
-        .child(item("set-security", "安全", &icons::SHIELD, 4))
-        .child(item("set-sync", "同步", &icons::CLOUD, 5))
-        .child(item("set-backup", "备份", &icons::HARD_DRIVE, 6))
-        .child(item("set-keys", "快捷键", &icons::KEYBOARD, 7))
-        .child(item("set-template", "模板", &icons::COPY, 8))
-        .child({
-            let pending = s
-                .settings_data
-                .as_ref()
-                .map(|data| {
-                    data.conflicts
-                        .iter()
-                        .filter(|conflict| conflict.resolution == "unresolved")
-                        .count()
+        .child(
+            col()
+                .key("settings-nav-list")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(2.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(item("set-appearance", "外观", &icons::SUN, 0))
+                .child(item("set-data", "数据", &icons::DATABASE, 1))
+                .child(item("set-todo", "待办", &icons::LIST_TODO, 2))
+                .child(item("set-calendar", "日历", &icons::CALENDAR, 3))
+                .child(item("set-security", "安全", &icons::SHIELD, 4))
+                .child(item("set-sync", "同步", &icons::CLOUD, 5))
+                .child(item("set-backup", "备份", &icons::HARD_DRIVE, 6))
+                .child(item("set-keys", "快捷键", &icons::KEYBOARD, 7))
+                .child(item("set-template", "模板", &icons::COPY, 8))
+                .child({
+                    let pending = s
+                        .settings_data
+                        .as_ref()
+                        .map(|data| {
+                            data.conflicts
+                                .iter()
+                                .filter(|conflict| conflict.resolution == "unresolved")
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    let row = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
+                    if pending > 0 {
+                        row.child(widgets::count_pill(p, pending))
+                    } else {
+                        row
+                    }
                 })
-                .unwrap_or(0);
-            let row = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
-            if pending > 0 {
-                row.child(widgets::count_pill(p, pending))
-            } else {
-                row
-            }
-        })
-        .child(item("set-notify", "通知", &icons::BELL, 10))
-        .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
-        .child(item("set-about", "关于", &icons::INFO, 12))
-        .child(el().grow(1.0))
+                .child(item("set-notify", "通知", &icons::BELL, 10))
+                .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
+                .child(item("set-about", "关于", &icons::INFO, 12))
+                .scroll_with_bar(p),
+        )
         .child(
             text("改动自动保存 · 本地优先")
                 .font(theme::style(theme::TEXT_CAPTION))
@@ -636,6 +645,7 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
                     };
                     el().key(edit_key.clone())
                         .role("button")
+                        .focusable(true)
                         .label("编辑主题")
                         .size(24.0, 24.0)
                         .center()
@@ -669,6 +679,7 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
                 .child(
                     el().key("theme-add")
                         .role("button")
+                        .focusable(true)
                         .label("新增自定义主题")
                         .h(24.0)
                         .px(SPACE_MD)
@@ -954,10 +965,11 @@ fn calendar_card(s: &State, p: &Palette) -> El {
 /// 通知类型 → 中文标签（core `kind` 取值见 notification_log_api 行注释）。
 fn notification_kind_label(kind: &str) -> &'static str {
     match kind {
-        "reminder_due" => "到期提醒",
-        "snooze" => "贪睡",
+        "reminder_due" => "提醒到期",
+        "snooze" => "推迟",
         "complete" => "完成",
-        "boot_skip" => "启动跳过",
+        "boot_skip" => "跳过",
+        "digest" => "每日摘要",
         _ => "其他",
     }
 }
@@ -983,6 +995,7 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
         .child(
             el().key("digest-time-apply")
                 .role("button")
+                .focusable(true)
                 .label("应用摘要时间")
                 .h(24.0)
                 .px(SPACE_MD)
@@ -2237,6 +2250,70 @@ fn restore_table_counts(counts: &std::collections::BTreeMap<String, usize>) -> V
     out
 }
 
+fn backup_step_button(
+    p: &Palette,
+    key: impl Into<String>,
+    label: &'static str,
+    symbol: &'static str,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key.into())
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .size(28.0, 28.0)
+        .center()
+        .radius(RADIUS)
+        .border(1.0, p.stroke)
+        .fill(p.control)
+        .hover(p.control_hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(
+            text(symbol)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.muted),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn backup_stepper(
+    p: &Palette,
+    key: &'static str,
+    field: u8,
+    value: i64,
+    min: i64,
+    max: i64,
+    unit: &'static str,
+) -> El {
+    row()
+        .key(format!("backup-{key}"))
+        .gap(SPACE_SM)
+        .center_y()
+        .child(backup_step_button(
+            p,
+            format!("backup-{key}-dec"),
+            "减少",
+            "−",
+            move |s: &mut State| s.set_backup_schedule_field(field, (value - 1).max(min)),
+        ))
+        .child(
+            text(format!("{value} {unit}"))
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.ink)
+                .w(64.0)
+                .center(),
+        )
+        .child(backup_step_button(
+            p,
+            format!("backup-{key}-inc"),
+            "增加",
+            "+",
+            move |s: &mut State| s.set_backup_schedule_field(field, (value + 1).min(max)),
+        ))
+}
+
 fn data_card(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let data = s.settings_data.as_ref();
@@ -2281,6 +2358,108 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 ),
         );
     }
+    let mut schedule_rows: Vec<El> = Vec::new();
+    schedule_rows.push(setting_row(
+        s,
+        p,
+        "自动备份",
+        Some(row().gap(SPACE_XS).child(schedule)),
+    ));
+    match schedule_kind {
+        1 => schedule_rows.push(setting_row(
+            s,
+            p,
+            "调度分钟",
+            Some(backup_stepper(
+                p,
+                "minute",
+                0,
+                prefs.schedule_minute as i64,
+                0,
+                59,
+                "分",
+            )),
+        )),
+        3 => schedule_rows.push(setting_row(
+            s,
+            p,
+            "星期",
+            Some(widgets::segmented::<State>(
+                p,
+                "backup-weekday",
+                &["日", "一", "二", "三", "四", "五", "六"],
+                (prefs.schedule_weekday as usize).min(6),
+                |s: &mut State, index| s.set_backup_schedule_field(1, index as i64),
+            )),
+        )),
+        4 => schedule_rows.push(setting_row(
+            s,
+            p,
+            "每月日期",
+            Some(backup_stepper(
+                p,
+                "day",
+                2,
+                prefs.schedule_day_of_month as i64,
+                1,
+                28,
+                "日",
+            )),
+        )),
+        5 => {
+            schedule_rows.push(setting_row(
+                s,
+                p,
+                "月份",
+                Some(backup_stepper(
+                    p,
+                    "month",
+                    3,
+                    prefs.schedule_month as i64,
+                    1,
+                    12,
+                    "月",
+                )),
+            ));
+            schedule_rows.push(setting_row(
+                s,
+                p,
+                "每月日期",
+                Some(backup_stepper(
+                    p,
+                    "day",
+                    2,
+                    prefs.schedule_day_of_month as i64,
+                    1,
+                    28,
+                    "日",
+                )),
+            ));
+        }
+        _ => {}
+    }
+    if schedule_kind != 0 && schedule_kind != 1 {
+        schedule_rows.push(text_field_row(
+            s,
+            p,
+            "备份时刻",
+            TextInput::new(&s.backup_time_input)
+                .placeholder("HH:mm")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.backup_time_input)
+                .on_submit(|s: &mut State, _| s.save_backup_time())
+                .build(kit),
+        ));
+        schedule_rows.push(action_row(
+            s,
+            p,
+            "保存时刻",
+            "仅每天/每周/每月/每年档位生效",
+            "保存",
+            |s: &mut State| s.save_backup_time(),
+        ));
+    }
+
     let next_text = if prefs.next_backup_at > 0 {
         logic::format_local_datetime(prefs.next_backup_at * 1000)
     } else {
@@ -2370,93 +2549,77 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
         p,
         "数据",
         "全量备份包含业务数据与附件清单；自动备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
-        vec![
-            setting_row(s, p, "自动备份", Some(row().gap(SPACE_XS).child(schedule))),
-            text_field_row(
-                s,
-                p,
-                "备份时刻",
-                TextInput::new(&s.backup_time_input)
-                    .placeholder("HH:mm")
-                    .width(None)
-                    .on_edit(|s: &mut State| &mut s.backup_time_input)
-                    .on_submit(|s: &mut State, _| s.save_backup_time())
-                    .build(kit),
-            ),
-            action_row(
-                s,
-                p,
-                "保存时刻",
-                "仅每天/每周/每月/每年档位生效",
-                "保存",
-                |s: &mut State| s.save_backup_time(),
-            ),
-            setting_row(
-                s,
-                p,
-                "仅保留最新一份",
-                Some(toggle(
+        {
+            let mut rows = schedule_rows;
+            rows.extend(vec![
+                setting_row(
+                    s,
                     p,
-                    "backup-keep",
-                    prefs.keep_latest,
-                    "仅保留最新",
-                    move |s| s.set_backup_pref(0, !prefs.keep_latest),
-                )),
-            ),
-            setting_row(
-                s,
-                p,
-                "本地副本",
-                Some(toggle(
+                    "仅保留最新一份",
+                    Some(toggle(
+                        p,
+                        "backup-keep",
+                        prefs.keep_latest,
+                        "仅保留最新",
+                        move |s| s.set_backup_pref(0, !prefs.keep_latest),
+                    )),
+                ),
+                setting_row(
+                    s,
                     p,
-                    "backup-local",
-                    prefs.local_backup_enabled,
                     "本地副本",
-                    move |s| s.set_backup_pref(1, !prefs.local_backup_enabled),
-                )),
-            ),
-            setting_row(
-                s,
-                p,
-                "云端副本",
-                Some(toggle(
+                    Some(toggle(
+                        p,
+                        "backup-local",
+                        prefs.local_backup_enabled,
+                        "本地副本",
+                        move |s| s.set_backup_pref(1, !prefs.local_backup_enabled),
+                    )),
+                ),
+                setting_row(
+                    s,
                     p,
-                    "backup-cloud",
-                    prefs.cloud_backup_enabled,
                     "云端副本",
-                    move |s| s.set_backup_pref(2, !prefs.cloud_backup_enabled),
-                )),
-            ),
-            setting_row(s, p, "下次备份", Some(info_text(p, next_text))),
-            setting_row(s, p, "上次备份", Some(info_text(p, last_text))),
-            action_row(
-                s,
-                p,
-                "立即导出本地备份",
-                "生成 .orfullsync 到数据目录 backups/",
-                "导出",
-                |s: &mut State| s.export_backup(false),
-            ),
-            action_row(
-                s,
-                p,
-                "导出并上传云端",
-                "需要先在同步分区解锁同步密码",
-                "导出",
-                |s: &mut State| s.export_backup(true),
-            ),
-            text_field_row(
-                s,
-                p,
-                "从路径恢复",
-                TextInput::new(&s.backup_path)
-                    .placeholder("备份文件绝对路径 .orfullsync")
-                    .width(None)
-                    .on_edit(|s: &mut State| &mut s.backup_path)
-                    .on_submit(|s: &mut State, _| s.import_backup())
-                    .build(kit),
-            ),
-        ],
+                    Some(toggle(
+                        p,
+                        "backup-cloud",
+                        prefs.cloud_backup_enabled,
+                        "云端副本",
+                        move |s| s.set_backup_pref(2, !prefs.cloud_backup_enabled),
+                    )),
+                ),
+                setting_row(s, p, "下次备份", Some(info_text(p, next_text))),
+                setting_row(s, p, "上次备份", Some(info_text(p, last_text))),
+                action_row(
+                    s,
+                    p,
+                    "立即导出本地备份",
+                    "生成 .orfullsync 到数据目录 backups/",
+                    "导出",
+                    |s: &mut State| s.export_backup(false),
+                ),
+                action_row(
+                    s,
+                    p,
+                    "导出并上传云端",
+                    "需要先在同步分区解锁同步密码",
+                    "导出",
+                    |s: &mut State| s.export_backup(true),
+                ),
+                text_field_row(
+                    s,
+                    p,
+                    "从路径恢复",
+                    TextInput::new(&s.backup_path)
+                        .placeholder("备份文件绝对路径 .orfullsync")
+                        .width(None)
+                        .on_edit(|s: &mut State| &mut s.backup_path)
+                        .on_submit(|s: &mut State, _| s.import_backup())
+                        .build(kit),
+                ),
+            ]);
+            rows
+        },
     );
     card = card.child(
         col()
@@ -4072,6 +4235,19 @@ fn about_card(s: &State, p: &Palette) -> El {
                 Some(info_text(
                     p,
                     "Rune + Rune Kit（原生 Rust UI）· orbit-core 业务核心".to_string(),
+                )),
+            ));
+            rows.push(setting_row(
+                s,
+                p,
+                "数据库模式",
+                Some(info_text(
+                    p,
+                    if s.encrypted {
+                        "SQLCipher 加密".to_string()
+                    } else {
+                        "SQLite 明文".to_string()
+                    },
                 )),
             ));
             rows.push(setting_row(

@@ -553,6 +553,15 @@ pub fn now_ms() -> i64 {
     Local::now().timestamp_millis()
 }
 
+/// 提醒推迟目标时刻：过时/长时间停留的提醒以当前时刻为锚，
+/// 与 Tauri `snoozeRemindAt` 同口径（`max(remindAt, now) + minutes`），
+/// 避免推到过去时间后下一轮轮询立即二次触发。
+pub fn snooze_target_ms(remind_at: i64, now_ms: i64, minutes: i64) -> i64 {
+    remind_at
+        .max(now_ms)
+        .saturating_add(minutes.saturating_mul(60_000))
+}
+
 /// 日期选择器：本地月首零点（翻月基准）。
 pub fn month_start_ms(ms: i64) -> i64 {
     let local = Local
@@ -3622,5 +3631,14 @@ mod r9_logic_tests {
             next_monday.format("%Y-%m-%d %H:%M").to_string(),
             "2026-12-28 09:00"
         );
+    }
+    #[test]
+    fn snooze_target_anchors_expired_reminders_to_now() {
+        assert_eq!(
+            snooze_target_ms(1_000, 1_000 + 600_000, 10),
+            1_000 + 1_200_000
+        );
+        assert_eq!(snooze_target_ms(1_000, 5_000, 10), 5_000 + 600_000);
+        assert_eq!(snooze_target_ms(9_000, 5_000, 30), 9_000 + 1_800_000);
     }
 }

@@ -24,7 +24,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-type BoardCacheEntry = (u64, u8, bool, [u32; 4], std::rc::Rc<Vec<Column>>);
+type BoardCacheEntry = (u64, u64, u8, bool, [u32; 4], std::rc::Rc<Vec<Column>>);
 
 fn board_group_code(group: BoardGroup) -> u8 {
     match group {
@@ -45,7 +45,7 @@ fn accent_key(p: &Palette) -> [u32; 4] {
     ]
 }
 
-/// 分组结果按 (rows_gen, 分组档, 亮暗, 强调色) 缓存为 Rc；同帧多卡共享。
+/// 分组结果按 (rows_gen, snapshot_gen, 分组档, 亮暗, 强调色) 缓存为 Rc；同帧多卡共享。
 fn cached_groups(
     s: &State,
     snap: &crate::service::Snapshot,
@@ -55,8 +55,9 @@ fn cached_groups(
     let key = accent_key(p);
     BOARD_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some((generation, group, dark, accent, groups)) = cache.as_ref()
+        if let Some((generation, snapshot, group, dark, accent, groups)) = cache.as_ref()
             && *generation == s.rows_gen
+            && *snapshot == s.snapshot_gen
             && *group == code
             && *dark == p.dark
             && *accent == key
@@ -64,7 +65,14 @@ fn cached_groups(
             return groups.clone();
         }
         let groups = std::rc::Rc::new(build_groups(s, snap, p));
-        *cache = Some((s.rows_gen, code, p.dark, key, groups.clone()));
+        *cache = Some((
+            s.rows_gen,
+            s.snapshot_gen,
+            code,
+            p.dark,
+            key,
+            groups.clone(),
+        ));
         groups
     })
 }
@@ -73,7 +81,9 @@ struct Column {
     key: String,
     title: String,
     color: Color,
-    items: Vec<usize>,
+    /// 列内任务下标与 id 表在分组缓存时一次建好后走 Rc 共享，渲染期不再整列克隆。
+    items: std::rc::Rc<Vec<usize>>,
+    column_ids: std::rc::Rc<Vec<i64>>,
 }
 
 pub fn render(s: &State, p: &Palette) -> El {
@@ -94,14 +104,8 @@ pub fn render(s: &State, p: &Palette) -> El {
 
     for (column_index, group) in groups.iter().enumerate() {
         // 列内卡序（同列纵向拖拽排序用；每列一次、各卡共享 Rc；虚拟化后用全量 id 表）。
-        let items: std::rc::Rc<Vec<usize>> = std::rc::Rc::new(group.items.clone());
-        let column_ids: std::rc::Rc<Vec<i64>> = std::rc::Rc::new(
-            group
-                .items
-                .iter()
-                .filter_map(|idx| s.task_refs.get(*idx).map(|task| task.id))
-                .collect(),
-        );
+        let items = group.items.clone();
+        let column_ids = group.column_ids.clone();
         let count = items.len();
         let key_items = items.clone();
         let build_items = items;
@@ -250,7 +254,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 }
 
 fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<Column> {
-    match s.board_group {
+    let mut groups = match s.board_group {
         BoardGroup::Project => {
             let mut groups: Vec<Column> = snap
                 .projects
@@ -259,7 +263,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     key: format!("project:{}", proj.id),
                     title: proj.title.clone(),
                     color: parse_hex(&proj.hex_color, p.accent),
-                    items: Vec::new(),
+                    items: std::rc::Rc::default(),
+                    column_ids: std::rc::Rc::default(),
                 })
                 .collect();
             let ungrouped = groups.len();
@@ -267,7 +272,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 key: "project:none".to_string(),
                 title: "未分组".to_string(),
                 color: p.faint,
-                items: Vec::new(),
+                items: std::rc::Rc::default(),
+                column_ids: std::rc::Rc::default(),
             });
             // 项目 id → 列槽位：一次建表，避免每个任务线性扫项目表（O(n×P)）。
             let slots: std::collections::HashMap<i64, usize> = snap
@@ -283,7 +289,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     .and_then(|pid| slots.get(&pid).copied())
                     .unwrap_or(ungrouped);
                 if let Some(group) = groups.get_mut(slot) {
-                    group.items.push(idx);
+                    std::rc::Rc::make_mut(&mut group.items).push(idx);
                 }
             }
             // 与 Tauri `kanbanColumns` 同口径：全部项目列 + 未分组列恒保留（空列可落卡）。
@@ -297,7 +303,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     key: format!("label:{}", label.id),
                     title: label.title.clone(),
                     color: parse_hex(&label.hex_color, p.accent),
-                    items: Vec::new(),
+                    items: std::rc::Rc::default(),
+                    column_ids: std::rc::Rc::default(),
                 })
                 .collect();
             let none = groups.len();
@@ -305,7 +312,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 key: "label:none".to_string(),
                 title: "无标签".to_string(),
                 color: p.faint,
-                items: Vec::new(),
+                items: std::rc::Rc::default(),
+                column_ids: std::rc::Rc::default(),
             });
             // 标签 id → 列槽位：一次建表，避免每个任务再扫标签表。
             let slots: std::collections::HashMap<i64, usize> = snap
@@ -321,7 +329,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     .and_then(|ids| ids.iter().find_map(|id| slots.get(id).copied()))
                     .unwrap_or(none);
                 if let Some(group) = groups.get_mut(slot) {
-                    group.items.push(idx);
+                    std::rc::Rc::make_mut(&mut group.items).push(idx);
                 }
             }
             // 有任务的标签各一列 + 未贴标签兜底列恒保留（空标签列不出，同 Tauri）。
@@ -340,13 +348,14 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                         logic::PRIORITY_LABELS[priority].to_string()
                     },
                     color: p.priority(priority as i32),
-                    items: Vec::new(),
+                    items: std::rc::Rc::default(),
+                    column_ids: std::rc::Rc::default(),
                 })
                 .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 let priority = task.priority.clamp(0, 5) as usize;
-                groups[5 - priority].items.push(idx);
+                std::rc::Rc::make_mut(&mut groups[5 - priority].items).push(idx);
             }
             groups
         }
@@ -370,7 +379,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     "today" => p.accent,
                     _ => p.faint,
                 },
-                items: Vec::new(),
+                items: std::rc::Rc::default(),
+                column_ids: std::rc::Rc::default(),
             })
             .collect();
             for &idx in s.visible_task_indices() {
@@ -382,7 +392,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     Some(_) => 3,
                     None => 4,
                 };
-                groups[slot].items.push(idx);
+                std::rc::Rc::make_mut(&mut groups[slot].items).push(idx);
             }
             // 五个日期桶固定全显（含空桶，同 Tauri）。
             groups
@@ -393,19 +403,22 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     key: "status:pending".to_string(),
                     title: "待办".to_string(),
                     color: p.muted,
-                    items: Vec::new(),
+                    items: std::rc::Rc::default(),
+                    column_ids: std::rc::Rc::default(),
                 },
                 Column {
                     key: "status:doing".to_string(),
                     title: "进行中".to_string(),
                     color: p.accent,
-                    items: Vec::new(),
+                    items: std::rc::Rc::default(),
+                    column_ids: std::rc::Rc::default(),
                 },
                 Column {
                     key: "status:done".to_string(),
                     title: "已完成".to_string(),
                     color: p.ok,
-                    items: Vec::new(),
+                    items: std::rc::Rc::default(),
+                    column_ids: std::rc::Rc::default(),
                 },
             ];
             for &idx in s.visible_task_indices() {
@@ -417,12 +430,22 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 } else {
                     0
                 };
-                groups[slot].items.push(idx);
+                std::rc::Rc::make_mut(&mut groups[slot].items).push(idx);
             }
             // 待办 / 进行中 / 已完成固定三列（含空列，同 Tauri）。
             groups
         }
+    };
+    for group in &mut groups {
+        group.column_ids = std::rc::Rc::new(
+            group
+                .items
+                .iter()
+                .filter_map(|idx| s.task_refs.get(*idx).map(|task| task.id))
+                .collect(),
+        );
     }
+    groups
 }
 
 fn board_card(
@@ -582,6 +605,7 @@ fn board_card(
                 .child(
                     el().key(format!("board-fav-{id}"))
                         .role("button")
+                        .focusable(true)
                         .label("收藏")
                         .size(22.0, 22.0)
                         .center()
@@ -655,6 +679,7 @@ fn empty(p: &Palette) -> El {
                 .child(
                     el().key("board-empty-create")
                         .role("button")
+                        .focusable(true)
                         .label("新建任务")
                         .help("新建任务")
                         .h(CONTROL_HEIGHT)

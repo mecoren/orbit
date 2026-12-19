@@ -34,6 +34,20 @@ pub fn render(s: &State, p: &Palette) -> El {
         .child(body)
 }
 
+fn calendar_content_width(s: &State) -> f32 {
+    let detail_w = if s.detail_open {
+        s.detail_width + SPACE_TEN
+    } else {
+        0.0
+    };
+    (s.viewport_w - s.sidebar_effective_width() - 2.0 * SPACE_LG - detail_w - 6.0).max(320.0)
+}
+
+/// 月/周/年右栏在宽内容区显示；900 最小窗叠加详情抽屉时隐藏，主网格独占宽度。
+fn calendar_side_panel_visible(s: &State) -> bool {
+    calendar_content_width(s) >= 720.0
+}
+
 fn header(s: &State, p: &Palette) -> El {
     let labels: Vec<&str> = CalendarMode::ALL.iter().map(|mode| mode.label()).collect();
     let mode_index = CalendarMode::ALL
@@ -54,35 +68,24 @@ fn header(s: &State, p: &Palette) -> El {
         },
     );
     let label = calendar_label(s);
-    let mut bar = row()
-        .key("calendar-header")
-        .w_full()
-        .h(40.0)
-        .px(SPACE_LG)
-        .gap(SPACE_MD)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-        .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
-        .child(
-            text(label)
-                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
-                .color(p.ink)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(modes);
+    let label_el = text(label)
+        .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+        .color(p.ink)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .truncate();
     // 月/周提供日期口径切换（时间轴按块起点语义，年/议程不提供；GPUI A24 同口径）。
-    if matches!(s.calendar_mode, CalendarMode::Month | CalendarMode::Week) {
-        bar = bar.child(widgets::segmented(
-            p,
-            "cal-date-field",
-            &["按截止", "按开始"],
-            usize::from(s.calendar_date_field.min(1)),
-            |s: &mut State, index| s.set_calendar_date_field(index as u8),
-        ));
-    }
+    let date_field =
+        matches!(s.calendar_mode, CalendarMode::Month | CalendarMode::Week).then(|| {
+            widgets::segmented(
+                p,
+                "cal-date-field",
+                &["按截止", "按开始"],
+                usize::from(s.calendar_date_field.min(1)),
+                |s: &mut State, index| s.set_calendar_date_field(index as u8),
+            )
+        });
     // 节假日手动更新（Tauri 日历头部动作同口径；tooltip 带上次成功与自动更新口径）。
     let holiday_auto = s
         .settings_data
@@ -96,26 +99,24 @@ fn header(s: &State, p: &Palette) -> El {
             logic::holiday_status_text(data.holiday_last_update_ms, data.holiday_failure_count)
         })
         .unwrap_or_else(|| "尚未成功更新过".to_string());
-    bar = bar.child(
-        widgets::icon_button_small(
-            s,
-            p,
-            "cal-holiday-refresh",
-            &icons::REFRESH_CW,
-            "更新节假日数据",
-            false,
-            |s: &mut State| s.refresh_holidays(),
-        )
-        .help(format!(
-            "更新节假日数据 · {holiday_status} · {}",
-            if holiday_auto {
-                "每月自动更新"
-            } else {
-                "已关闭每月自动更新"
-            }
-        )),
-    );
-    bar.child(widgets::icon_button_small(
+    let refresh = widgets::icon_button_small(
+        s,
+        p,
+        "cal-holiday-refresh",
+        &icons::REFRESH_CW,
+        "更新节假日数据",
+        false,
+        |s: &mut State| s.refresh_holidays(),
+    )
+    .help(format!(
+        "更新节假日数据 · {holiday_status} · {}",
+        if holiday_auto {
+            "每月自动更新"
+        } else {
+            "已关闭每月自动更新"
+        }
+    ));
+    let prev = widgets::icon_button_small(
         s,
         p,
         "cal-prev",
@@ -128,32 +129,32 @@ fn header(s: &State, p: &Palette) -> El {
             CalendarMode::Agenda => s.calendar_month -= 1,
             CalendarMode::Year => s.calendar_year -= 1,
         },
-    ))
-    .child(
-        el().key("cal-today")
-            .role("button")
-            .label("今天")
-            .focusable(true)
-            .h(CONTROL_MEDIUM)
-            .px(SPACE_MD)
-            .center()
-            .radius(RADIUS)
-            .hover(p.hover)
-            .press(p.press)
-            .on_press(|s: &mut State| {
-                s.calendar_month = 0;
-                s.calendar_week_offset = 0;
-                s.calendar_year = 0;
-                s.timeline_scroll = 7.0 * 48.0;
-                s.calendar_selected_day = Some(logic::day_start(logic::now_ms()));
-            })
-            .child(
-                text("今天")
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.muted),
-            ),
-    )
-    .child(widgets::icon_button_small(
+    );
+    let today = el()
+        .key("cal-today")
+        .role("button")
+        .label("今天")
+        .help("回到今天")
+        .focusable(true)
+        .h(CONTROL_MEDIUM)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(|s: &mut State| {
+            s.calendar_month = 0;
+            s.calendar_week_offset = 0;
+            s.calendar_year = 0;
+            s.timeline_scroll = 7.0 * 48.0;
+            s.calendar_selected_day = Some(logic::day_start(logic::now_ms()));
+        })
+        .child(
+            text("今天")
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.muted),
+        );
+    let next = widgets::icon_button_small(
         s,
         p,
         "cal-next",
@@ -166,7 +167,66 @@ fn header(s: &State, p: &Palette) -> El {
             CalendarMode::Agenda => s.calendar_month += 1,
             CalendarMode::Year => s.calendar_year += 1,
         },
-    ))
+    );
+    // 窄内容区（900 窗 + 详情展开）折成两行：标题/导航一行、视图档/日期口径一行，
+    // 避免单行固定控件挤出卡片右缘。
+    if calendar_content_width(s) < 620.0 {
+        let title_row = row()
+            .key("calendar-header-main")
+            .w_full()
+            .h(36.0)
+            .px(SPACE_LG)
+            .gap(SPACE_SM)
+            .center_y()
+            .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
+            .child(label_el)
+            .child(refresh)
+            .child(prev)
+            .child(today)
+            .child(next);
+        let controls = row()
+            .key("calendar-header-controls")
+            .w_full()
+            .h(34.0)
+            .px(SPACE_LG)
+            .gap(SPACE_MD)
+            .center_y()
+            .child(modes);
+        let mut header = col()
+            .key("calendar-header")
+            .w_full()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(title_row)
+            .child(controls);
+        if let Some(field) = date_field {
+            header = header.child(
+                row()
+                    .key("calendar-header-field")
+                    .w_full()
+                    .h(34.0)
+                    .px(SPACE_LG)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .child(field),
+            );
+        }
+        return header;
+    }
+    let mut bar = row()
+        .key("calendar-header")
+        .w_full()
+        .h(40.0)
+        .px(SPACE_LG)
+        .gap(SPACE_MD)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
+        .child(label_el)
+        .child(modes);
+    if let Some(field) = date_field {
+        bar = bar.child(field);
+    }
+    bar.child(refresh).child(prev).child(today).child(next)
 }
 
 fn calendar_label(s: &State) -> String {
@@ -260,7 +320,7 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
         }
         grid = grid.child(week_row);
     }
-    row()
+    let mut body = row()
         .key("cal-month-body")
         .w_full()
         .grow(1.0)
@@ -277,15 +337,18 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
                 .child(weekday_row)
                 .child(grid)
                 .scroll_with_bar(p),
-        )
-        .child(range_panel(
+        );
+    if calendar_side_panel_visible(s) {
+        body = body.child(range_panel(
             s,
             p,
             local_day_ms(first),
             local_day_ms(add_months(first, 1)),
             format!("{}年{}月的任务", first.year(), month),
             "本月",
-        ))
+        ));
+    }
+    body
 }
 
 // ── 周 ──────────────────────────────────────────────────────────────────────
@@ -423,7 +486,7 @@ fn week_view(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    row()
+    let mut body = row()
         .key("cal-week-body")
         .w_full()
         .grow(1.0)
@@ -439,8 +502,9 @@ fn week_view(s: &State, p: &Palette) -> El {
                 .padding(SPACE_LG)
                 .child(cols)
                 .scroll_with_bar(p),
-        )
-        .child(range_panel(
+        );
+    if calendar_side_panel_visible(s) {
+        body = body.child(range_panel(
             s,
             p,
             local_day_ms(start),
@@ -453,7 +517,9 @@ fn week_view(s: &State, p: &Palette) -> El {
                 (start + Duration::days(6)).day()
             ),
             "本周",
-        ))
+        ));
+    }
+    body
 }
 
 /// 日历右栏（月/周共用）：按可见范围聚合任务（日头 + 任务行），点日头定位选中日；
@@ -504,7 +570,23 @@ fn ensure_range(s: &State, from_ms: i64, to_ms: i64) {
         }
         entries.push(AgendaEntry::Task(idx));
     }
-    *s.calendar_range_cache.borrow_mut() = (version, from_ms, to_ms, entries);
+    // 日头条数与任务总数在建缓存时一次算好：渲染每帧只读，不再线性扫描。
+    let mut counts = vec![0usize; entries.len()];
+    let mut total_tasks = 0usize;
+    let mut current_count = 0usize;
+    for (index, entry) in entries.iter().enumerate().rev() {
+        match entry {
+            AgendaEntry::Task(_) => {
+                current_count += 1;
+                total_tasks += 1;
+            }
+            AgendaEntry::Day(_) => {
+                counts[index] = current_count;
+                current_count = 0;
+            }
+        }
+    }
+    *s.calendar_range_cache.borrow_mut() = (version, from_ms, to_ms, entries, counts, total_tasks);
 }
 
 fn range_key(s: &State, i: usize) -> std::borrow::Cow<'_, str> {
@@ -523,17 +605,13 @@ fn range_key(s: &State, i: usize) -> std::borrow::Cow<'_, str> {
 fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) -> El {
     match s.calendar_range_cache.borrow().3.get(i).copied() {
         Some(AgendaEntry::Day(day)) => {
-            let count = {
-                let cache = s.calendar_range_cache.borrow();
-                let mut count = 0usize;
-                for entry in cache.3.iter().skip(i + 1) {
-                    match entry {
-                        AgendaEntry::Day(_) => break,
-                        AgendaEntry::Task(_) => count += 1,
-                    }
-                }
-                count
-            };
+            let count = s
+                .calendar_range_cache
+                .borrow()
+                .4
+                .get(i)
+                .copied()
+                .unwrap_or(0);
             let date = Local
                 .timestamp_millis_opt(day)
                 .single()
@@ -638,12 +716,7 @@ fn range_panel(
     ensure_range(s, from_ms, to_ms);
     let (version, count, task_count) = {
         let cache = s.calendar_range_cache.borrow();
-        let tasks = cache
-            .3
-            .iter()
-            .filter(|entry| matches!(entry, AgendaEntry::Task(_)))
-            .count();
-        (cache.0, cache.3.len(), tasks)
+        (cache.0, cache.3.len(), cache.5)
     };
     let mut scroll = col()
         .key("cal-range-scroll")
@@ -674,6 +747,7 @@ fn range_panel(
             .virtual_rows(count, ROW_HEIGHT, range_key, move |s: &State, i| {
                 range_row(s, &p, i, today_ms, selected)
             })
+            .virtual_overscan(0.75, 0.35)
             .virtual_rows_version(version);
         scroll = scroll.child(rows);
     }
@@ -711,6 +785,7 @@ fn range_panel(
                 .child(
                     el().key("cal-range-create")
                         .role("button")
+                        .focusable(true)
                         .label("新建任务")
                         .h(28.0)
                         .grow(1.0)
@@ -742,16 +817,10 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     let anchor =
         week_start(today, s.calendar_week_start) + Duration::weeks(s.calendar_week_offset as i64);
     let days = s.calendar_span.clamp(1, 14);
-    // 列宽按可用内容宽自适应（日历卡宽 = 窗口 − 侧栏 − 左右页边距 − 详情面板）：
-    // 固定 120px 在「两周」或 900 宽最小窗 / 详情展开时会裁掉右侧列（且无法横向滚动）。
-    let detail_w = if s.detail_open {
-        s.detail_width + SPACE_TEN
-    } else {
-        0.0
-    };
-    // 卡描边/圆角会占去约 5pt 内宽：可用宽再留 6pt 余量，末列不逃逸卡片右缘。
-    let available_w = (s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w - 6.0).max(320.0);
+    // 列宽按可用内容宽自适应；列宽不足时由下方横向滚动承接（不再裁剪右侧日期）。
+    let available_w = calendar_content_width(s);
     let col_w = ((available_w - TIME_GUTTER) / days as f32).max(40.0);
+    let content_w = TIME_GUTTER + days as f32 * col_w;
     let anchor_ms = local_day_ms(anchor);
     let range_end = anchor_ms + days * 86_400_000;
 
@@ -795,11 +864,15 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .color(p.faint),
         )
         .child(span_bar)
-        .child(el().grow(1.0))
+        .child(el().grow(1.0).min_w(0.0))
         .child(
-            text("点击块打开详情 · 拖拽块体改期 · 拖底边改时长")
-                .font(theme::style(theme::TEXT_MICRO))
-                .color(p.faint),
+            el().min_w(0.0).shrink().child(
+                text("点击块打开详情 · 拖拽块体改期 · 拖底边改时长")
+                    .font(theme::style(theme::TEXT_MICRO))
+                    .color(p.faint)
+                    .truncate()
+                    .help("点击块打开详情 · 拖拽块体改期 · 拖底边改时长"),
+            ),
         );
 
     // 任务块：显式 start 优先；否则带时刻的 due；无时长默认 30 分钟。
@@ -823,7 +896,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     // 就看不到每列是哪一天；现在与列同宽对齐，纵向滚动时保持可读）。
     let mut head = row()
         .key("cal-timeline-header")
-        .w_full()
+        .w(content_w)
         .h(24.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(el().w(TIME_GUTTER).h_full());
@@ -846,6 +919,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     }
     let mut grid = row()
         .key("cal-timeline-grid")
+        .w(content_w)
         .h(24.0 * HOUR_PX)
         .child(time_col);
     for index in 0..days {
@@ -926,6 +1000,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
             column = column.child(
                 el().key(format!("cal-timeline-block-{task_id}"))
                     .role("button")
+                    .focusable(true)
                     .label(title.clone())
                     .absolute(3.0 + *lane as f32 * lane_w, top)
                     .w((lane_w - 2.0).max(12.0))
@@ -995,19 +1070,35 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .a11y_hidden(),
         );
     }
-    // 自绘滚动：Rune 的 .scroll() 在嵌套 grow 链里解析为 0 高（a11y 探针实测），
-    // 24h 网格改为「定高视口 + 负偏移内容 + clip」，wheel 直接写偏移。
-    // 固定日期表头占 24，视口扣除该项。
-    let viewport_h = (s.viewport_h - 208.0).max(276.0);
+    // 自绘滚动：24h 网格改为「自适应视口 + 负偏移内容 + clip」，wheel 直接写偏移。
+    // 视口高由布局实测（on_layout_tx 回填），不再用固定扣高魔法数导致 900×600 底部裁切。
     let content_h = 24.0 * HOUR_PX;
+    let fallback_h = (s.viewport_h - 250.0).max(160.0);
+    let measured_h = s.timeline_viewport_h.get();
+    let viewport_h = if measured_h > 1.0 {
+        measured_h
+    } else {
+        fallback_h
+    };
     let max_scroll = (content_h - viewport_h).max(0.0);
     let offset = s.timeline_scroll.clamp(0.0, max_scroll);
     let mut viewport = col()
         .key("cal-timeline-scroll")
         .w_full()
-        .h(viewport_h)
+        .grow(1.0)
+        .min_h(0.0)
         .clip_rounded(0.0)
+        .on_layout_tx(|s: &mut State, rect: [f32; 4], tx: &mut rune::Tx| {
+            let height = rect[3].max(1.0);
+            if (s.timeline_viewport_h.get() - height).abs() > 0.5 {
+                s.timeline_viewport_h.set(height);
+                tx.request_poll();
+            }
+        })
         .on_wheel(move |s: &mut State, event: rune::WheelEvent, _| {
+            let height = s.timeline_viewport_h.get();
+            let viewport_h = if height > 1.0 { height } else { fallback_h };
+            let max_scroll = (content_h - viewport_h).max(0.0);
             s.timeline_scroll = (s.timeline_scroll - event.dy).clamp(0.0, max_scroll);
             true
         })
@@ -1046,12 +1137,27 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 ),
         );
     }
+    let timeline_content = col()
+        .key("cal-timeline-content-col")
+        .w(content_w)
+        .grow(1.0)
+        .min_h(0.0)
+        .child(head)
+        .child(viewport);
+    let scroll_area = el()
+        .key("cal-timeline-hscroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll_x()
+        .child(timeline_content);
     col()
         .key("cal-timeline-body")
         .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .child(span_row)
-        .child(head)
-        .child(viewport)
+        .child(scroll_area)
 }
 
 // ── 议程 ────────────────────────────────────────────────────────────────────
@@ -1068,6 +1174,7 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         .virtual_rows(count, ROW_HEIGHT, agenda_key, move |s: &State, i| {
             agenda_row(s, &p, i, today)
         })
+        .virtual_overscan(0.75, 0.35)
         .virtual_rows_version(agenda_version(s));
     let mut scroll = col()
         .key("cal-agenda-scroll")
@@ -1229,13 +1336,21 @@ fn year_view(s: &State, p: &Palette) -> El {
     let year = Local::now().year() + s.calendar_year;
     let by_day = tasks_by_day(s);
     let mut rows = col().key("cal-year").w_full().gap(SPACE_LG);
-    for quarter in 0..4 {
+    // 窄内容区（900 窗 + 详情展开）从 3 列降为 2 列：每张迷你月获得足够格宽，
+    // 不再把日号/农历标记挤出迷你格（宽窗仍保持 4×3 季视图）。
+    let per_row = if calendar_content_width(s) < 720.0 {
+        2usize
+    } else {
+        3
+    };
+    let row_count = 12 / per_row;
+    for row_index in 0..row_count {
         let mut row_ = row()
-            .key(format!("cal-year-row-{quarter}"))
+            .key(format!("cal-year-row-{row_index}"))
             .w_full()
             .gap(SPACE_LG);
-        for m in 1..=3 {
-            let month = (quarter * 3 + m) as u32;
+        for slot in 0..per_row {
+            let month = (row_index * per_row + slot + 1) as u32;
             row_ = row_.child(mini_month(s, p, year, month, &by_day));
         }
         rows = rows.child(row_);
@@ -1249,16 +1364,20 @@ fn year_view(s: &State, p: &Palette) -> El {
         .padding(SPACE_LG)
         .child(rows)
         .scroll_with_bar(p);
-    // 右栏：当年任务（Tauri 年视图右半区同口径：按月分节 + 虚拟行）。
-    let entries = year_entries(s, year, &by_day);
-    row()
+    // 右栏：当年任务（Tauri 年视图右半区同口径：按月分节 + 虚拟行）；
+    // 窄内容区隐藏右栏，避免 3 个迷你月被压到不可读。
+    let mut split = row()
         .key("cal-year-split")
         .w_full()
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
-        .child(grid)
-        .child(year_panel(s, p, year, entries))
+        .child(grid);
+    if calendar_side_panel_visible(s) {
+        let entries = year_entries(s, year, &by_day);
+        split = split.child(year_panel(s, p, year, entries));
+    }
+    split
 }
 
 /// 年视图右栏条目：`Month` = 月份标题（含该月条数），`Task` = `task_refs` 下标。
@@ -1469,6 +1588,7 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                             }
                         },
                     )
+                    .virtual_overscan(0.75, 0.35)
                     .virtual_rows_version(version),
             ),
     )
@@ -1709,13 +1829,14 @@ fn day_cell(
                                         }),
                                 ),
                         )
-                        .child(if s.calendar_lunar {
-                            text(crate::lunar::day_sub_label(date).unwrap_or_default())
-                                .font(theme::style(theme::TEXT_MICRO))
-                                .color(if is_today { p.accent } else { p.faint })
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .truncate()
+                        .child(if s.calendar_lunar && calendar_content_width(s) >= 560.0 {
+                            el().grow(1.0).min_w(0.0).child(
+                                text(crate::lunar::day_sub_label(date).unwrap_or_default())
+                                    .font(theme::style(theme::TEXT_MICRO))
+                                    .color(if is_today { p.accent } else { p.faint })
+                                    .truncate()
+                                    .help(crate::lunar::day_sub_label(date).unwrap_or_default()),
+                            )
                         } else {
                             el()
                         })

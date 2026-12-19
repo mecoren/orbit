@@ -6,7 +6,7 @@
 //!   `my_day_date` + `start_date`；
 //! - 分诊一次只展示一条未分组任务：指派项目 / 今天到期 / 跳过 / 删除。
 
-use rune::{El, col, el, icon, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::TextInput;
 
 use crate::logic;
@@ -19,7 +19,11 @@ use crate::ui::widgets::{self, NONE, ScrollWithBar};
 use super::dialogs::modal_root;
 
 fn card_shell(width: f32) -> El {
-    col().w(width).max_h(640.0).padding(SPACE_XXL).gap(SPACE_MD)
+    card_shell_sized(width, 640.0)
+}
+
+fn card_shell_sized(width: f32, max_h: f32) -> El {
+    col().w(width).max_h(max_h).padding(SPACE_XXL).gap(SPACE_MD)
 }
 
 fn title(p: &Palette, label: impl Into<String>) -> El {
@@ -315,11 +319,7 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
                     el()
                 }),
         );
-        let mut slots = col()
-            .key("plan-slots")
-            .w_full()
-            .max_h(240.0)
-            .scroll(rune::ScrollSpec::default());
+        let mut slots = col().key("plan-slots").w_full().gap(0.0);
         for slot in &plan.slots {
             let task_id = slot.task_id;
             let checked = state.selected.contains(&task_id);
@@ -336,11 +336,20 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
                             .role("checkbox")
                             .label(slot.title.clone())
                             .checked(checked)
+                            .focusable(true)
                             .size(18.0, 18.0)
                             .radius(RADIUS)
                             .center()
                             .border(2.0, if checked { p.accent } else { p.stroke_strong })
                             .fill(if checked { p.accent } else { NONE })
+                            .hover_fill(if checked {
+                                p.accent
+                            } else {
+                                Color {
+                                    a: 0.08,
+                                    ..p.accent
+                                }
+                            })
                             .on_press(move |s: &mut State| s.toggle_plan_slot(task_id))
                             .child(if checked {
                                 icon(&icons::CHECK, 11.0).color(p.on_accent)
@@ -382,15 +391,7 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
                     .py(SPACE_MD),
             );
         }
-        body = body.child(
-            col()
-                .key("plan-slots-scroll")
-                .w_full()
-                .max_h(300.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(slots)
-                .scroll_with_bar(p),
-        );
+        body = body.child(slots);
         if !plan.unscheduled.is_empty() {
             let mut unscheduled = col().key("plan-unscheduled").w_full();
             for row_data in plan.unscheduled.iter().take(20) {
@@ -428,7 +429,20 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
             );
         }
     }
-    let card = card_shell(620.0)
+    // 头部与底部动作固定，中间整块单一滚动区：900×600 最小窗与大量未排入任务下，
+    // 底部「应用排程」始终可达，不再被内容挤出卡片或出现嵌套滚动。
+    let max_h = (s.viewport_h - 80.0).clamp(360.0, 640.0);
+    let scroll_body = col()
+        .key("plan-day-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(SPACE_MD)
+        .scroll(rune::ScrollSpec::default())
+        .child(plan_prefs_section(s, p, dark))
+        .child(body)
+        .scroll_with_bar(p);
+    let card = card_shell_sized(620.0, max_h)
         .child(
             row()
                 .w_full()
@@ -445,8 +459,7 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
             p,
             "按优先级、截止与时长生成时段；勾选要应用的条目，可先预览再决定。",
         ))
-        .child(plan_prefs_section(s, p, dark))
-        .child(body)
+        .child(scroll_body)
         .child(
             row()
                 .w_full()
@@ -585,11 +598,13 @@ fn time_input(input: &rune::TextEdit, key: &'static str, kit: &rune_kit::Kit) ->
 pub fn triage_modal(s: &State, p: &Palette) -> El {
     let state = &s.triage;
     let current = state.queue.first().and_then(|id| {
-        s.snapshot
-            .as_ref()?
-            .tasks
-            .iter()
-            .find(|task| task.id == *id)
+        let snapshot = s.snapshot.as_ref()?;
+        if let Some(index) = snapshot.task_by_id.get(id).copied()
+            && let Some(task) = snapshot.tasks.get(index)
+        {
+            return Some(task);
+        }
+        snapshot.tasks.iter().find(|task| task.id == *id)
     });
     let mut body = col().key("triage-body").w_full().gap(SPACE_MD);
     body = body.child(

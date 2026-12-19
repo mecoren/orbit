@@ -277,6 +277,7 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
             };
             el().key(fav_key.clone())
                 .role("button")
+                .focusable(true)
                 .label(if task.favorite {
                     "取消收藏"
                 } else {

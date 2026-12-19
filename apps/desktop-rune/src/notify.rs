@@ -188,7 +188,11 @@ fn handle_response(
             else {
                 return;
             };
-            let next_at = row.remind_at + minutes * 60_000;
+            let next_at = crate::logic::snooze_target_ms(
+                row.remind_at,
+                chrono::Local::now().timestamp_millis(),
+                minutes,
+            );
             let snoozed = handle.block_on(async {
                 if orbit_core::api::business_api::delete_todo_reminder(&pool, row.id)
                     .await
@@ -243,14 +247,35 @@ pub fn notify_digest(body: &str) {
     {
         notification.appname("循迹");
     }
-    if let Err(error) = notification
+    let handle = match notification
         .summary("今日待办摘要")
         .body(body)
         .timeout(notify_rust::Timeout::Default)
         .show()
     {
-        log::debug!("digest notification failed: {error}");
-    }
+        Ok(handle) => handle,
+        Err(error) => {
+            log::debug!("digest notification failed: {error}");
+            return;
+        }
+    };
+    // 正文点击（Default）唤起主窗；等待线程随通知生命周期自然结束（每日至多一次）。
+    let _ = std::thread::Builder::new()
+        .name("orbit-digest-notify".into())
+        .spawn(move || {
+            let (tx, rx) = std::sync::mpsc::channel::<notify_rust::NotificationResponse>();
+            if handle
+                .wait_for_response(move |response: &notify_rust::NotificationResponse| {
+                    let _ = tx.send(response.clone());
+                })
+                .is_err()
+            {
+                return;
+            }
+            if let Ok(notify_rust::NotificationResponse::Default) = rx.recv() {
+                crate::focus_main_window();
+            }
+        });
 }
 
 /// 首次收进托盘的一次性系统提示（此后只有托盘图标可恢复；退出走托盘菜单）。

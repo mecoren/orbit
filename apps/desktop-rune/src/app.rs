@@ -19,11 +19,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
     // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
     // 不支持的机器保持实色底，不会出现透明黑窗（Argus supports_backdrop 同判据）。
-    let p = if cx.window_backdrop().is_active() {
+    let backdrop_active = cx.window_backdrop().is_active() && !cx.system_reduced_transparency();
+    let p = if backdrop_active {
         s.palette(cx.system_dark()).with_backdrop()
     } else {
         s.palette(cx.system_dark())
     };
+    cx.focus_ring(2.0, 2.0, p.accent);
     // 桌面口径：tooltip 用主题色底 + 白字（AGENTS「悬浮提示统一主题色底白字」）。
     cx.help_look(
         rune::HelpLook::system(dark)
@@ -615,6 +617,7 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                             actions = actions.child(
                                 el().key(format!("toast-action-{id}-{index}"))
                                     .role("button")
+                                    .focusable(true)
                                     .label(label.clone())
                                     .h(22.0)
                                     .px(SPACE_MD)
@@ -837,6 +840,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                 row()
                     .key(format!("search-task-{}", task.id))
                     .role("button")
+                    .focusable(true)
                     .label(task.title.to_string())
                     .w_full()
                     .h(SEARCH_RESULT_HEIGHT)
@@ -879,6 +883,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                 row()
                     .key(format!("search-project-{}", project.id))
                     .role("button")
+                    .focusable(true)
                     .label(project.title.clone())
                     .w_full()
                     .h(SEARCH_RESULT_HEIGHT)
@@ -917,6 +922,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                 row()
                     .key(format!("search-comment-{}", comment.comment_id))
                     .role("button")
+                    .focusable(true)
                     .label(comment.content.clone())
                     .w_full()
                     .h(SEARCH_RESULT_HEIGHT)
@@ -1321,6 +1327,7 @@ fn sync_status_pill(s: &State, p: &Palette) -> El {
         .child(
             el().key("sync-cancel")
                 .role("button")
+                .focusable(true)
                 .label("取消同步")
                 .size(20.0, 20.0)
                 .center()
@@ -1347,8 +1354,8 @@ fn titlebar(
         + insets.trailing.max(SPACE_XS)
         + 4.0 * CAPTION_BUTTON_WIDTH;
     let center_avail =
-        (viewport_w - s.sidebar_width - actions_reserved).max(search_width + SPACE_LG);
-    let search_left = ((viewport_w - search_width) / 2.0 - s.sidebar_width)
+        (viewport_w - s.sidebar_effective_width() - actions_reserved).max(search_width + SPACE_LG);
+    let search_left = ((viewport_w - search_width) / 2.0 - s.sidebar_effective_width())
         .clamp(SPACE_LG, (center_avail - search_width).max(SPACE_LG));
     let sync_configured = s
         .settings_data
@@ -1446,6 +1453,7 @@ fn titlebar(
                         .child(if filled {
                             el().key("search-clear")
                                 .role("button")
+                                .focusable(true)
                                 .label("清空搜索")
                                 .size(20.0, 20.0)
                                 .center()
@@ -2169,6 +2177,7 @@ struct SidebarProject {
     has_children: bool,
     archived: bool,
     collapsed: bool,
+    review_due: bool,
 }
 
 struct ProjectTreeEntry {
@@ -2218,6 +2227,13 @@ fn project_tree_fingerprint(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     archived.hash(&mut hasher);
     collapsed.hash(&mut hasher);
+    let mut due_ids: Vec<i64> = snap
+        .review_due
+        .iter()
+        .map(|status| status.project.id)
+        .collect();
+    due_ids.sort_unstable();
+    due_ids.hash(&mut hasher);
     let source = if archived {
         &snap.archived_projects
     } else {
@@ -2292,12 +2308,18 @@ fn project_tree(
             .and_then(|uuid| ids_by_uuid.get(uuid).copied());
         children.entry(parent).or_default().push(index);
     }
+    let review_due: std::collections::HashSet<i64> = snap
+        .review_due
+        .iter()
+        .map(|status| status.project.id)
+        .collect();
     #[allow(clippy::too_many_arguments)]
     fn walk(
         source: &[orbit_core::models::business::TodoProject],
         children: &std::collections::HashMap<Option<i64>, Vec<usize>>,
         collapsed: &std::collections::HashSet<i64>,
         counts: &std::collections::HashMap<i64, i64>,
+        review_due: &std::collections::HashSet<i64>,
         archived: bool,
         parent: Option<i64>,
         depth: usize,
@@ -2318,6 +2340,7 @@ fn project_tree(
                 has_children,
                 archived,
                 collapsed: collapsed.contains(&project.id),
+                review_due: review_due.contains(&project.id),
             });
             if has_children && !collapsed.contains(&project.id) {
                 walk(
@@ -2325,6 +2348,7 @@ fn project_tree(
                     children,
                     collapsed,
                     counts,
+                    review_due,
                     archived,
                     Some(project.id),
                     depth + 1,
@@ -2339,6 +2363,7 @@ fn project_tree(
         &children,
         collapsed,
         &snap.project_undone,
+        &review_due,
         archived,
         None,
         0,
@@ -2413,6 +2438,7 @@ fn project_row(
         line = line.child(
             el().key(format!("project-caret-{id}"))
                 .role("button")
+                .focusable(true)
                 .label(if collapsed { "展开" } else { "折叠" })
                 .size(14.0, 18.0)
                 .center()
@@ -2459,6 +2485,42 @@ fn project_row(
             .grow(1.0)
             .truncate(),
     )
+    .child(if project.review_due {
+        let title_for_review = project.title.clone();
+        el().key(format!("project-review-{id}"))
+            .role("button")
+            .label(format!("{} 待回顾", project.title))
+            .help("该回顾了 · 点击开始项目回顾")
+            .focusable(true)
+            .h(18.0)
+            .px(SPACE_SM)
+            .center()
+            .radius(RADIUS_PILL)
+            .fill(if active {
+                Color {
+                    a: 0.18,
+                    ..p.on_accent
+                }
+            } else {
+                Color { a: 0.14, ..p.warn }
+            })
+            .hover(if active {
+                Color {
+                    a: 0.28,
+                    ..p.on_accent
+                }
+            } else {
+                Color { a: 0.22, ..p.warn }
+            })
+            .on_press(move |s: &mut State| s.open_project_review(id, title_for_review.clone()))
+            .child(
+                text("待回顾")
+                    .font(theme::style(theme::TEXT_MICRO))
+                    .color(if active { p.on_accent } else { p.warn }),
+            )
+    } else {
+        el()
+    })
     .child(
         text(project.count.to_string())
             .font(theme::style(theme::TEXT_CAPTION))
@@ -2807,7 +2869,22 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
     if let Some(strip) = today_strip(s, p, dark) {
         page = page.child(strip);
     }
-    page.child(content)
+    page = page.child(content);
+    // 列表卡头已内嵌快速添加；其余四视图按 Tauri `QuickAddBar` 口径在底部常驻同一条，
+    // 避免切到看板/日历/表格/矩阵后失去 NLP 快速录入入口。
+    if s.view_mode != ViewMode::List {
+        let kit = s.kit(dark);
+        page = page.child(
+            row()
+                .key("view-quick-add")
+                .w_full()
+                .px(SPACE_LG)
+                .pb(SPACE_LG)
+                .justify_center()
+                .child(views::list::quick_add_bar(s, p, kit)),
+        );
+    }
+    page
 }
 
 /// 今日上下文条（G2 正反馈 + G4 容量）：今日已达成 N 项 / 已排 X（预算 Y）。
@@ -2865,6 +2942,8 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
                     .width(Some(120.0))
                     .height(24.0)
                     .on_edit(|s: &mut State| &mut s.capacity_input)
+                    .on_change(|s: &mut State, _| crate::state::save_prefs(s))
+                    .on_submit(|s: &mut State, _| crate::state::save_prefs(s))
                     .build(kit)
                     .key("capacity-budget"),
             ),
@@ -3262,77 +3341,51 @@ fn unlock_page(s: &State, p: &Palette, dark: bool) -> El {
 fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
     let snap = s.snapshot.as_ref();
     let figure = |label: &'static str, value: i64| widgets::status_figure(p, label, value);
+    // 900 最小窗 / 大字号档下隐藏右侧装饰文案（本地优先、主题名），给撤销块让出宽度。
+    let compact = s.viewport_w < 1100.0 || theme::font_scale() > 1.05;
     let mut right = row()
         .key("status-right")
-        .gap(SPACE_XXL)
+        .gap(if compact { SPACE_MD } else { SPACE_XXL })
         .center_y()
-        .child(
-            text("本地优先 · 无遥测")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint),
-        )
-        .child(
-            text(if dark { "深色" } else { "浅色" })
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint),
-        )
-        .child(
-            widgets::status_badge(
-                p,
-                Some(if s.encrypted {
-                    &icons::SHIELD
-                } else {
-                    &icons::LOCK
-                }),
-                if s.encrypted {
-                    "SQLCipher 加密"
-                } else {
-                    "SQLite 明文"
-                },
-                s.encrypted,
-            )
-            .help(if s.encrypted {
-                "SQLCipher 加密数据库"
-            } else {
-                "SQLite 明文数据库"
-            }),
-        );
+        .min_w(0.0);
     if let Some((_, title)) = &s.last_deleted {
-        right = row()
-            .key("status-right")
-            .gap(SPACE_MD)
-            .center_y()
-            .child(
-                row()
-                    .key("status-undo")
-                    .gap(SPACE_SM)
-                    .center_y()
-                    .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
-                    .child(
-                        text(format!("已删除「{}」", title))
-                            .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.muted)
-                            .max_w(220.0)
-                            .truncate(),
-                    )
-                    .child(
-                        el().key("undo-delete")
-                            .role("button")
-                            .label("撤销")
-                            .h(22.0)
-                            .px(SPACE_MD)
-                            .center()
-                            .radius(RADIUS)
-                            .hover(p.hover)
-                            .press(p.press)
-                            .on_press(|s: &mut State| s.undo_delete())
-                            .child(
-                                text("撤销")
-                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                                    .color(p.accent),
-                            ),
-                    ),
-            )
+        right = right.child(
+            row()
+                .key("status-undo")
+                .gap(SPACE_SM)
+                .center_y()
+                .min_w(0.0)
+                .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
+                .child(
+                    text(format!("已删除「{}」", title))
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.muted)
+                        .max_w(if compact { 140.0 } else { 220.0 })
+                        .truncate(),
+                )
+                .child(
+                    el().key("undo-delete")
+                        .role("button")
+                        .label("撤销")
+                        .help("撤销上一次删除")
+                        .focusable(true)
+                        .h(22.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.undo_delete())
+                        .child(
+                            text("撤销")
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.accent),
+                        ),
+                ),
+        );
+    }
+    if !compact {
+        right = right
             .child(
                 text("本地优先 · 无遥测")
                     .font(theme::style(theme::TEXT_SMALL))
@@ -3342,29 +3395,29 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
                 text(if dark { "深色" } else { "浅色" })
                     .font(theme::style(theme::TEXT_SMALL))
                     .color(p.faint),
-            )
-            .child(
-                widgets::status_badge(
-                    p,
-                    Some(if s.encrypted {
-                        &icons::SHIELD
-                    } else {
-                        &icons::LOCK
-                    }),
-                    if s.encrypted {
-                        "SQLCipher 加密"
-                    } else {
-                        "SQLite 明文"
-                    },
-                    s.encrypted,
-                )
-                .help(if s.encrypted {
-                    "SQLCipher 加密数据库"
-                } else {
-                    "SQLite 明文数据库"
-                }),
             );
     }
+    right = right.child(
+        widgets::status_badge(
+            p,
+            Some(if s.encrypted {
+                &icons::SHIELD
+            } else {
+                &icons::LOCK
+            }),
+            if s.encrypted {
+                "SQLCipher 加密"
+            } else {
+                "SQLite 明文"
+            },
+            s.encrypted,
+        )
+        .help(if s.encrypted {
+            "SQLCipher 加密数据库"
+        } else {
+            "SQLite 明文数据库"
+        }),
+    );
     row()
         .key("statusbar")
         .w_full()
@@ -3383,11 +3436,13 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
                 .key("status-left")
                 .gap(SPACE_XXL)
                 .center_y()
+                .min_w(0.0)
                 .child(
                     el().key("status-version")
                         .role("button")
                         .label(format!("版本 {}", env!("CARGO_PKG_VERSION")))
                         .help(format!("版本 {} · 查看更新日志", env!("CARGO_PKG_VERSION")))
+                        .focusable(true)
                         .h(20.0)
                         .my(-2.0)
                         .px(SPACE_MD)

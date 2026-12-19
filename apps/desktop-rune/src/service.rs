@@ -625,6 +625,11 @@ pub enum Msg {
     },
     /// 回收站装载完成。
     Trash(Vec<orbit_core::models::business::TodoTask>),
+    /// 清理过期墓碑后刷新回收站（带结果提示）。
+    TrashRefreshed {
+        tasks: Vec<orbit_core::models::business::TodoTask>,
+        message: String,
+    },
     /// 详情关联数据装载完成。
     Detail(Box<DetailData>),
     /// 写已完成，快照装载被更新的一次写取代：触发一次合并重载。
@@ -1595,7 +1600,7 @@ pub async fn snooze_reminder(
 pub async fn notification_list(
     pool: &SqlitePool,
 ) -> Result<Vec<orbit_core::api::notification_log_api::NotificationLogRow>, String> {
-    orbit_core::api::notification_log_api::list_notification_log(pool, None, Some(50))
+    orbit_core::api::notification_log_api::list_notification_log(pool, None, Some(100))
         .await
         .map_err(|e| format!("[notification] 读取通知历史失败：{e}"))
 }

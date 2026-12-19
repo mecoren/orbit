@@ -2774,6 +2774,32 @@ mod tests {
             });
             rt.frame(0.0);
             check(&rt, "Todo/Detail", &mut failures);
+            // 日历五档 + 详情并排（最窄内容区）：右栏隐藏/头部两行/时间轴纵滚均不得逃逸。
+            rt.update(|s, _| {
+                s.view_mode = ViewMode::Calendar;
+                s.detail_open = true;
+            });
+            for mode in CalendarMode::ALL {
+                rt.update(|s, _| s.calendar_mode = mode);
+                rt.frame(0.0);
+                check(
+                    &rt,
+                    &format!("Calendar/Detail/{}", mode.label()),
+                    &mut failures,
+                );
+            }
+            // 状态栏带删除撤销块（长标题）在最小窗/大字号下不得横向溢出。
+            rt.update(|s, _| {
+                s.view_mode = ViewMode::List;
+                s.calendar_mode = CalendarMode::Month;
+                s.last_deleted = Some((
+                    1,
+                    "这是一个非常长的任务标题用于检查状态栏撤销块在最小窗口与高字号下不溢出"
+                        .to_string(),
+                ));
+            });
+            rt.frame(0.0);
+            check(&rt, "Status/Undo", &mut failures);
         }
         assert!(
             failures.is_empty(),
@@ -3545,5 +3571,163 @@ mod tests {
         assert_eq!(loaded.sidebar_collapsed, Some(true));
         assert_eq!(loaded.sidebar_ungrouped_after, Some(42));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// 非列表四视图底部保留同一快速添加条（Tauri QuickAddBar 同口径）。
+    #[test]
+    fn non_list_views_keep_quick_add_bar() {
+        use crate::state::{Page, QuickView, ViewMode};
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        for view in [
+            ViewMode::Board,
+            ViewMode::Calendar,
+            ViewMode::Table,
+            ViewMode::Matrix,
+        ] {
+            rt.update(|s, _| s.view_mode = view);
+            rt.frame(0.0);
+            assert!(
+                rt.find("view-quick-add").is_some(),
+                "{:?} 缺底部快加容器",
+                view
+            );
+            assert!(rt.find("quick-add").is_some(), "{:?} 缺快速添加条", view);
+            assert!(
+                rt.find("quick-add-input").is_some(),
+                "{:?} 缺快速添加输入框",
+                view
+            );
+        }
+    }
+
+    /// 模态打开时列表快捷键与 `?`/Ctrl 全局键不得穿透；命令面板内 `?` 仅作为文本。
+    #[test]
+    fn modal_overlays_block_global_shortcuts() {
+        use rune::{Key, KeyEvent, Mods};
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "甲", 0), task_item(2, "乙", 0)],
+            all: 2,
+            undone: 2,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        state.cursor = Some(1);
+        state.selected = Some(1);
+        state.plan_day.open = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            let down = KeyEvent {
+                key: Key::Down,
+                mods: Mods::NONE,
+            };
+            assert!(!crate::state::on_key(s, &down, tx));
+            assert_eq!(s.cursor, Some(1), "规划今天打开时 Down 不得移动底层光标");
+            let help = KeyEvent {
+                key: Key::Text("?".to_string()),
+                mods: Mods::NONE,
+            };
+            assert!(!crate::state::on_key(s, &help, tx));
+            assert!(!s.shortcut_help_open, "模态打开时 ? 不得弹出帮助");
+        });
+        // 命令面板聚焦时 `?` 返回 false 交给输入框，不得触发帮助。
+        rt.update(|s, tx| {
+            s.plan_day.open = false;
+            s.palette_open = true;
+            let help = KeyEvent {
+                key: Key::Text("?".to_string()),
+                mods: Mods::NONE,
+            };
+            assert!(!crate::state::on_key(s, &help, tx));
+            assert!(!s.shortcut_help_open);
+            assert!(s.palette_open);
+        });
+        // Ctrl+Shift+M 切换多选模式（手册声明的快捷键）。
+        rt.update(|s, tx| {
+            s.palette_open = false;
+            let ev = KeyEvent {
+                key: Key::Command('m'),
+                mods: Mods {
+                    shift: true,
+                    cmd: true,
+                    ctrl: true,
+                    ..Mods::NONE
+                },
+            };
+            assert!(crate::state::on_key(s, &ev, tx));
+            assert!(s.multi_mode);
+        });
+    }
+
+    /// 进入回收站撤防二次确认；虚拟行代次使用 trash_gen。
+    #[test]
+    fn open_trash_disarms_confirmations() {
+        let mut state = State::default();
+        state.trash_confirm = true;
+        state.trash_purge_expired_confirm = true;
+        state.purge_confirm = Some(7);
+        state.open_trash();
+        assert_eq!(state.page, crate::state::Page::Trash);
+        assert!(!state.trash_confirm);
+        assert!(!state.trash_purge_expired_confirm);
+        assert_eq!(state.purge_confirm, None);
+    }
+
+    /// 备份周期细项 UI：每周/每月/每年/每小时分别渲染对应配置控件。
+    #[test]
+    fn backup_schedule_detail_rows_render_per_kind() {
+        use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+        let cases = [
+            (ScheduleType::Hourly, "backup-minute"),
+            (ScheduleType::Weekly, "backup-weekday"),
+            (ScheduleType::Monthly, "backup-day"),
+            (ScheduleType::Yearly, "backup-month"),
+        ];
+        for (kind, key) in cases {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(crate::service::Snapshot::default());
+            let mut data = crate::service::SettingsData::default();
+            data.backup_prefs.schedule_type = kind;
+            state.settings_data = Some(data);
+            state.page = crate::state::Page::Settings;
+            state.settings_section = 1;
+            state.data_dir =
+                std::env::temp_dir().join(format!("orbit-rune-backup-ui-{}", std::process::id()));
+            let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+            assert!(rt.find(key).is_some(), "{kind:?} 应渲染 {key}");
+        }
+    }
+
+    /// 侧栏到期回顾项目行显示可点击「待回顾」徽标。
+    #[test]
+    fn sidebar_project_shows_review_due_badge() {
+        let mut item = project(1, "p1", "季度复盘", None);
+        item.review_interval_days = Some(7);
+        let due = orbit_core::api::project_review_api::ProjectReviewStatus {
+            project: item.clone(),
+            due_day_index: 20_000,
+            overdue_days: 2,
+            open_task_count: 1,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            projects: vec![item],
+            review_due: vec![due],
+            ..crate::service::Snapshot::default()
+        });
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("project-review-1").is_some(), "待回顾徽标缺失");
     }
 }

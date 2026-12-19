@@ -69,6 +69,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             .child(
                 el().key("todo-empty-create")
                     .role("button")
+                    .focusable(true)
                     .label("新建任务")
                     .help("新建任务")
                     .h(CONTROL_HEIGHT)
@@ -108,7 +109,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     } else {
         0.0
     };
-    let available_w = s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w;
+    let available_w = s.viewport_w - s.sidebar_effective_width() - 2.0 * SPACE_LG - detail_w;
     if available_w < LIST_CARD_MIN_WIDTH {
         el().key("list-x-scroll")
             .grow(1.0)
@@ -177,6 +178,7 @@ fn qa_tool(
         .role("button")
         .label(name)
         .help(name)
+        .focusable(true)
         .size(22.0, 22.0)
         .center()
         .radius(RADIUS)
@@ -187,10 +189,9 @@ fn qa_tool(
         .child(icon(ic, 14.0).color(if active { p.accent } else { p.muted }))
 }
 
-fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
-    let count = s.visible_task_count();
-    let completed = s.completed_in_view();
-    let tail = row()
+/// 快速添加条（列表卡头 / 看板·日历·表格·矩阵底部共用同一组件，状态走 `quick_add`）。
+pub fn quick_add_bar(s: &State, p: &Palette, kit: &Kit) -> El {
+    row()
         .key("quick-add")
         .w(400.0)
         .min_w(220.0)
@@ -286,8 +287,13 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
                         .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                         .color(p.on_accent),
                 )
-        });
+        })
+}
 
+fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
+    let count = s.visible_task_count();
+    let completed = s.completed_in_view();
+    let tail = quick_add_bar(s, p, kit);
     let mut header = row()
         .key("card-header")
         .w_full()
@@ -628,6 +634,7 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
         head = head.child(
             el().key("group-rollover")
                 .role("button")
+                .focusable(true)
                 .label("顺延")
                 .help("顺延逾期任务")
                 .h(24.0)
@@ -982,6 +989,7 @@ fn batch_button_tx(
 ) -> El {
     el().key(key)
         .role("button")
+        .focusable(true)
         .label(label)
         .h(24.0)
         .px(SPACE_MD)
@@ -1005,6 +1013,7 @@ fn batch_button(
 ) -> El {
     el().key(key)
         .role("button")
+        .focusable(true)
         .label(label)
         .h(24.0)
         .px(SPACE_MD)

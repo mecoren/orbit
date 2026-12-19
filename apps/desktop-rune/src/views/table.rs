@@ -245,7 +245,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     } else {
         0.0
     };
-    let available_w = s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w;
+    let available_w = s.viewport_w - s.sidebar_effective_width() - 2.0 * SPACE_LG - detail_w;
     if available_w < TABLE_MIN_WIDTH {
         el().key("table-x-scroll")
             .grow(1.0)

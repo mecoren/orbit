@@ -34,6 +34,7 @@ pub fn render(s: &State, p: &Palette) -> El {
             },
             move |s: &State, i| trash_row(s, &p_copy, i, retention),
         )
+        .virtual_overscan(0.75, 0.35)
         .virtual_rows_version(trash_version(s))
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
@@ -47,6 +48,28 @@ pub fn render(s: &State, p: &Palette) -> El {
             }
         });
 
+    let purge_expired_disabled = retention <= 0 || s.trash.is_empty();
+    let purge_expired = if purge_expired_disabled {
+        action_disabled(p, "purge-expired", "清理过期")
+    } else {
+        action(
+            p,
+            "purge-expired",
+            if s.trash_purge_expired_confirm {
+                "确认清理"
+            } else {
+                "清理过期"
+            },
+            |s: &mut State| {
+                if s.trash_purge_expired_confirm {
+                    s.purge_expired_trash();
+                } else {
+                    s.trash_purge_expired_confirm = true;
+                    s.trash_confirm = false;
+                }
+            },
+        )
+    };
     let header = row()
         .key("trash-header")
         .w_full()
@@ -72,23 +95,7 @@ pub fn render(s: &State, p: &Palette) -> El {
             .color(p.faint),
         )
         .child(el().grow(1.0))
-        .child(action(
-            p,
-            "purge-expired",
-            if s.trash_purge_expired_confirm {
-                "确认清理"
-            } else {
-                "清理过期"
-            },
-            |s: &mut State| {
-                if s.trash_purge_expired_confirm {
-                    s.purge_expired_trash();
-                } else {
-                    s.trash_purge_expired_confirm = true;
-                    s.trash_confirm = false;
-                }
-            },
-        ))
+        .child(purge_expired)
         .child(action_danger(
             p,
             "purge-all",
@@ -217,8 +224,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 }
 
 fn trash_version(s: &State) -> u64 {
-    let first = s.trash.first().map(|task| task.id).unwrap_or(0);
-    (s.trash.len() as u64) ^ ((first as u64) << 32)
+    s.trash_gen
 }
 
 fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
@@ -231,6 +237,21 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
         .and_then(|ms| Local.timestamp_millis_opt(ms).single())
         .map(|d| d.format("%m-%d %H:%M").to_string())
         .unwrap_or_else(|| "—".to_string());
+    let expiry_suffix = if retention <= 0 {
+        "永久保留".to_string()
+    } else if let Some(deleted_at) = task.deleted_at {
+        let remain = ((deleted_at + retention * 86_400_000 - Local::now().timestamp_millis())
+            as f64
+            / 86_400_000.0)
+            .ceil() as i64;
+        if remain <= 0 {
+            "即将自动清除".to_string()
+        } else {
+            format!("{remain} 天后自动清除")
+        }
+    } else {
+        format!("{retention} 天后自动清除")
+    };
     let purge_label = if s.purge_confirm == Some(id) {
         "确认彻底删除"
     } else {
@@ -261,13 +282,9 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
                 .help(task.title.clone()),
         )
         .child(
-            text(if retention <= 0 {
-                format!("{deleted} · 永久保留")
-            } else {
-                format!("{deleted} · {retention} 天后清理")
-            })
-            .font(theme::style(theme::TEXT_CAPTION))
-            .color(p.faint),
+            text(format!("{deleted} · {expiry_suffix}"))
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
         )
         .child(action(
             p,
@@ -316,6 +333,21 @@ fn action(
             text(label)
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.muted),
+        )
+}
+
+fn action_disabled(p: &Palette, key: impl Into<String>, label: &'static str) -> El {
+    el().key(key.into())
+        .role("button")
+        .label(label)
+        .h(24.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS_PILL)
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
         )
 }
 

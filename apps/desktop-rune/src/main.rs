@@ -10,6 +10,18 @@ use orbit_rune::{desktop_spec, state::State};
 use rune::{App, ColorScheme, Titlebar, WindowBackdrop, WindowOptions};
 
 fn main() {
+    // Rune b8a1011e57 起 `RUNE_SPATIAL_NODES` 默认开启（GPU 路径的 48B 空间偏移/纯滚动快路径）；
+    // 但 Rune 的 CpuPainter 在 spatial 激活时会跳过 localized_patch 与 tile scroll::plan 快路径。
+    // Windows 默认真窗走 CpuFirst::Only：在 Rune 首次读取该 OnceLock 前显式关闭以保住 CPU 局部更新
+    // 与滚动优化；GPU/离屏（含无头工具与 ORBIT_RUNE_GPU=1）保持新默认。
+    // SAFETY: 启动最早阶段、尚未创建任何 Rune runtime/线程，且只写一次进程环境变量。
+    #[cfg(target_os = "windows")]
+    if !is_headless_tool()
+        && std::env::var_os("ORBIT_RUNE_GPU").is_none()
+        && std::env::var_os("RUNE_SPATIAL_NODES").is_none()
+    {
+        unsafe { std::env::set_var("RUNE_SPATIAL_NODES", "0") };
+    }
     init_logging();
     rune::set_app_id("cn.wait.orbit");
     // 通知身份（AUMID + 图标）：通知横幅/任务栏归组用。
@@ -32,6 +44,8 @@ fn main() {
     let mut app = App::new(desktop_spec())
         .titlebar(Titlebar::new(48.0).controls(false))
         .color_scheme(ColorScheme::System)
+        // 键盘可达性：Tab 进入并遍历所有 focusable 控件（默认只在全键盘访问时启用）。
+        .tab_visits_controls(true)
         // 全局热键：Alt+Shift+O 唤起主窗并聚焦快速添加（与 Tauri/GPUI 同档）。
         .global_shortcut("Alt+Shift+O", focus_quick_add)
         // 右键/下拉菜单走应用内浮层（Argus 同源卡面与行高），不用 Win32 原生菜单。
@@ -124,25 +138,29 @@ fn main() {
         // 无头截图/脚本（--snap / --script / --window-script 等）走 Rune 的 GPU 离屏/脚本路径
         // （GPU 离屏不会触发真实窗口的 AMD 编译线程问题，且脚本按键检索需要 GPU 路径）；
         // 仅真实交互窗口启用 CpuPainter + 关闭滚轮滑行（见上）。
-        let headless_tool = std::env::args().any(|arg| {
-            matches!(
-                arg.as_str(),
-                "--snap"
-                    | "--tree"
-                    | "--script"
-                    | "--plan"
-                    | "--window-script"
-                    | "--frames"
-                    | "--video"
-                    | "--list-scenes"
-            )
-        });
-        if !headless_tool && !force_gpu {
+        if !is_headless_tool() && !force_gpu {
             app = app.cpu_first(rune::CpuFirst::Only).wheel_glide(false);
         }
     }
 
     app.run();
+}
+
+/// 是否以无头工具参数启动（截图/脚本/检查帧需要 GPU 离屏路径）。
+fn is_headless_tool() -> bool {
+    std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--snap"
+                | "--tree"
+                | "--script"
+                | "--plan"
+                | "--window-script"
+                | "--frames"
+                | "--video"
+                | "--list-scenes"
+        )
+    })
 }
 
 /// 日志：写数据目录 `logs/orbit.log`（诊断分区可打开）；不可写时退 stderr。

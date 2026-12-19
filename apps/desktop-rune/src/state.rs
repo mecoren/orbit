@@ -705,6 +705,9 @@ pub enum AgendaEntry {
     Task(usize),
 }
 
+/// 日历月/周右栏聚合缓存：`(版本, from_ms, to_ms, 条目, 每个日头条数, 任务总数)`。
+pub type CalendarRangeCache = (u64, i64, i64, Vec<AgendaEntry>, Vec<usize>, usize);
+
 /// 不可逆操作的 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）。
 #[derive(Clone, Debug)]
 pub struct DangerConfirm {
@@ -757,6 +760,7 @@ pub struct State {
     pub theme_editor_id: Option<String>,
     pub theme_editor_name: TextEdit,
     pub theme_editor_accent: String,
+    pub theme_editor_accent_input: TextEdit,
     pub theme_editor_dark: bool,
     pub theme_editor_confirm_delete: bool,
     /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
@@ -816,6 +820,8 @@ pub struct State {
     pub desc_rect: std::cell::Cell<Option<[f32; 4]>>,
     /// 时间轴纵向偏移（自绘滚动：0..24h 网格高 - 视口高）。
     pub timeline_scroll: f32,
+    /// 时间轴网格实测视口高（on_layout 回填；布局随窗口/字号自适应，取代魔法数扣高）。
+    pub timeline_viewport_h: std::cell::Cell<f32>,
     /// 时间轴块拖拽（None = 未拖）。
     pub timeline_drag: Option<TimelineDrag>,
     /// 侧栏根与活动行的布局矩形（窗口坐标）：跨 section 单条指示条滑移用。
@@ -823,8 +829,9 @@ pub struct State {
     pub sidebar_active_rect: std::cell::Cell<Option<[f32; 4]>>,
     /// 议程拍平缓存（日头 + 任务；按行表代际/日历月份失效）。
     pub agenda_cache: std::cell::RefCell<(u64, i32, Vec<AgendaEntry>)>,
-    /// 日历月/周右栏聚合缓存（日头 + 任务；按行表代际 + 范围 + 日期口径失效）。
-    pub calendar_range_cache: std::cell::RefCell<(u64, i64, i64, Vec<AgendaEntry>)>,
+    /// 日历月/周右栏聚合缓存（日头 + 任务 + 每个日头的任务数 + 任务总数；
+    /// 按行表代际 + 范围 + 日期口径失效）。
+    pub calendar_range_cache: std::cell::RefCell<CalendarRangeCache>,
     /// 日历按日分桶缓存（月/周/年/右栏共用；按行表代际 + 日期口径失效）。
     pub by_day_cache: std::cell::RefCell<(u64, u8, std::collections::HashMap<i64, Vec<usize>>)>,
     /// 统计近 7 天完成柱缓存（按行表代际 + 今日失效）。
@@ -1182,6 +1189,8 @@ pub struct State {
     /// 应用内浮层菜单请求（`App::in_window_popup_menus` 路由后由根视图渲染）。
     pub popup: Option<rune::PopupMenuRequest>,
     pub trash: Vec<orbit_core::models::business::TodoTask>,
+    /// 回收站列表代次：每次装载/清理后递增，虚拟行据此刷新（仅 len/首项 会漏中段变化）。
+    pub trash_gen: u64,
     /// 待提交的彻底删除（5s 撤销窗口；None = 无挂起）。
     pub pending_purge: Option<PendingPurge>,
     /// 待提交的项目删除（id, 截止秒；单槽位，撤销窗口内只摘行不落库）。
@@ -1281,6 +1290,7 @@ impl Default for State {
             theme_editor_id: None,
             theme_editor_name: TextEdit::new(""),
             theme_editor_accent: "#3b82f6".to_string(),
+            theme_editor_accent_input: TextEdit::new("#3b82f6"),
             theme_editor_dark: false,
             theme_editor_confirm_delete: false,
             font_scale_level: 1,
@@ -1319,6 +1329,7 @@ impl Default for State {
             desc_content_h: std::cell::Cell::new(0.0),
             desc_rect: std::cell::Cell::new(None),
             timeline_scroll: 0.0,
+            timeline_viewport_h: std::cell::Cell::new(0.0),
             timeline_drag: None,
             sidebar_root_rect: std::cell::Cell::new([0.0; 4]),
             sidebar_active_rect: std::cell::Cell::new(None),
@@ -1328,6 +1339,8 @@ impl Default for State {
                 i64::MIN,
                 i64::MIN,
                 Vec::new(),
+                Vec::new(),
+                0,
             )),
             by_day_cache: std::cell::RefCell::new((
                 u64::MAX,
@@ -1588,6 +1601,7 @@ impl Default for State {
             palette_selected: 0,
             popup: None,
             trash: Vec::new(),
+            trash_gen: 0,
             pending_purge: None,
             pending_project_delete: None,
             purge_generation: 0,
@@ -1651,6 +1665,16 @@ impl State {
         Palette::of(self.theme_mode.resolve(system_dark)).with_accent(self.active_accent_hex())
     }
 
+    /// 侧栏实际占宽：折叠成 rail 时为 48，否则为可拖拽宽度。
+    /// 标题栏搜索居中与各视图可用宽都必须用这个值，而非底层 `sidebar_width`。
+    pub fn sidebar_effective_width(&self) -> f32 {
+        if self.sidebar_collapsed {
+            crate::ui::tokens::NAV_RAIL_WIDTH
+        } else {
+            self.sidebar_width
+        }
+    }
+
     /// 当前生效的自定义主题（None = 预设亮/暗）。
     pub fn active_custom_theme(&self) -> Option<&crate::settings::CustomTheme> {
         let id = self.custom_theme_id.as_deref()?;
@@ -1703,13 +1727,13 @@ impl State {
             Some(theme) => {
                 self.theme_editor_id = Some(theme.id);
                 self.theme_editor_name = TextEdit::new(theme.name);
-                self.theme_editor_accent = theme.accent;
+                self.set_theme_editor_accent(&theme.accent);
                 self.theme_editor_dark = theme.dark;
             }
             None => {
                 self.theme_editor_id = None;
                 self.theme_editor_name = TextEdit::new("");
-                self.theme_editor_accent = "#3b82f6".to_string();
+                self.set_theme_editor_accent("#3b82f6");
                 self.theme_editor_dark = self.theme_mode.resolve(false);
             }
         }
@@ -1717,6 +1741,25 @@ impl State {
         self.theme_editor_confirm_delete = false;
         tx.focus("theme-name", false);
         tx.request_poll();
+    }
+
+    /// 选色板/任意色值统一入口：同步预览色值与输入框文本。
+    pub fn set_theme_editor_accent(&mut self, hex: &str) {
+        self.theme_editor_accent = hex.to_string();
+        self.theme_editor_accent_input = TextEdit::new(hex.to_string());
+    }
+
+    /// 任意 HEX 色值输入（支持 #RRGGBB / RRGGBB）：仅在合法时更新预览，避免半截输入色值闪烁。
+    pub fn apply_theme_editor_accent_input(&mut self) {
+        let raw = self.theme_editor_accent_input.text.trim().to_string();
+        let normalized = if raw.starts_with('#') {
+            raw
+        } else {
+            format!("#{raw}")
+        };
+        if crate::theme::parse_hex_u32(&normalized).is_some() {
+            self.theme_editor_accent = normalized;
+        }
     }
 
     pub fn close_theme_editor(&mut self) {
@@ -1734,6 +1777,9 @@ impl State {
         } else {
             format!("#{}", self.theme_editor_accent)
         };
+        if crate::theme::parse_hex_u32(&accent).is_none() {
+            return;
+        }
         match self.theme_editor_id.clone() {
             Some(id) => {
                 if let Some(theme) = self.custom_themes.iter_mut().find(|theme| theme.id == id) {
@@ -4362,7 +4408,7 @@ impl State {
         };
         let input = orbit_core::models::business::TodoReminderCreateInput {
             task_id: reminder.task_id,
-            remind_at: reminder.remind_at + minutes * 60_000,
+            remind_at: logic::snooze_target_ms(reminder.remind_at, logic::now_ms(), minutes),
             is_constant: reminder.is_constant,
             constant_interval_ms: reminder.constant_interval_ms,
         };
@@ -5783,7 +5829,10 @@ impl State {
                         } else {
                             format!("已清理 {} 条过期任务", stats.purged)
                         };
-                        Msg::Toast(message, ToastKind::Success)
+                        match service::load_trash(&pool).await {
+                            Ok(tasks) => Msg::TrashRefreshed { tasks, message },
+                            Err(error) => Msg::Error(error),
+                        }
                     }
                     Err(error) => Msg::Error(error),
                 }
@@ -6813,11 +6862,31 @@ impl State {
             *cache = Some((self.snapshot_gen, list));
         }
         let current = self.selected;
+        // 已有关联（双向）不再出现在候选里，避免重复点击制造重复关联行。
+        let linked: HashSet<i64> = self
+            .detail_data
+            .as_ref()
+            .map(|data| {
+                data.relations
+                    .iter()
+                    .filter(|relation| relation.is_deleted == 0)
+                    .filter_map(|relation| {
+                        if Some(relation.task_id) == current {
+                            Some(relation.other_task_id)
+                        } else if Some(relation.other_task_id) == current {
+                            Some(relation.task_id)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let Some((_, list)) = cache.as_ref() else {
             return Vec::new();
         };
         list.iter()
-            .filter(|(id, _, _)| Some(*id) != current)
+            .filter(|(id, _, _)| Some(*id) != current && !linked.contains(id))
             .filter(|(_, lower, _)| lower.contains(&keyword))
             .take(8)
             .map(|(id, _, title)| (*id, title.to_string()))
@@ -7505,6 +7574,27 @@ impl State {
             &prefs,
         );
         self.persist_backup_prefs(prefs, "自动备份时刻已保存");
+    }
+
+    /// 保存自动备份的周期细项（0 分钟 / 1 星期 0=周日 / 2 月内日期 1-28 / 3 月份 1-12），
+    /// 立即重算下次触发时间并落盘（与 Tauri 备份调度面板字段同口径）。
+    pub fn set_backup_schedule_field(&mut self, field: u8, value: i64) {
+        let Some(data) = self.settings_data.clone() else {
+            return;
+        };
+        let mut prefs = data.backup_prefs.clone();
+        match field {
+            0 => prefs.schedule_minute = value.clamp(0, 59) as u32,
+            1 => prefs.schedule_weekday = value.clamp(0, 6) as u32,
+            2 => prefs.schedule_day_of_month = value.clamp(1, 28) as u32,
+            3 => prefs.schedule_month = value.clamp(1, 12) as u32,
+            _ => return,
+        }
+        prefs.next_backup_at = orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(
+            chrono::Local::now().timestamp(),
+            &prefs,
+        );
+        self.persist_backup_prefs(prefs, "自动备份偏好已保存");
     }
 
     pub fn set_backup_pref(&mut self, which: u8, value: bool) {
@@ -9090,13 +9180,13 @@ impl State {
         };
         editor.priority = conditions.priority_min.unwrap_or(-1);
         editor.due_range = if conditions.due_overdue == Some(true) {
-            3
+            7
         } else {
-            match conditions.due_within_days {
-                Some(7) => 1,
-                Some(30) => 2,
-                _ => 0,
-            }
+            conditions
+                .due_within_days
+                .and_then(|days| FILTER_DUE_DAY_CHOICES.iter().position(|d| *d == days))
+                .map(|index| index as u8 + 1)
+                .unwrap_or(0)
         };
         editor.favorite = conditions.favorite_only == Some(true);
         editor.projects = conditions
@@ -11071,6 +11161,13 @@ impl State {
                     } else {
                         self.reload();
                     }
+                } else if !relevant
+                    && self.detail_open
+                    && let Some(selected) = self.selected
+                {
+                    // 提醒续排/通知/活动日志不重拉 50k 快照，但详情打开时刷新详情包
+                    // （系统通知/站内卡推迟或完成写库后，详情里的提醒/完成态立即收敛）。
+                    self.load_detail(selected);
                 }
             }
             Msg::Failed(error) => {
@@ -11213,7 +11310,20 @@ impl State {
             Msg::ExitSyncDone(result) => self.finish_exit_sync(result),
             Msg::Trash(tasks) => {
                 self.trash = tasks;
+                self.trash_gen = self.trash_gen.wrapping_add(1);
+                self.trash_confirm = false;
+                self.trash_purge_expired_confirm = false;
+                self.purge_confirm = None;
                 self.busy = false;
+            }
+            Msg::TrashRefreshed { tasks, message } => {
+                self.trash = tasks;
+                self.trash_gen = self.trash_gen.wrapping_add(1);
+                self.trash_confirm = false;
+                self.trash_purge_expired_confirm = false;
+                self.purge_confirm = None;
+                self.busy = false;
+                self.push_toast(message, None, ToastKind::Success);
             }
             Msg::DetailPatched(data) => {
                 let data = *data;
@@ -11645,38 +11755,41 @@ impl State {
                         crate::notify::notify_due(handle.clone(), pool.clone(), row.clone());
                     }
                 }
-                if let Some(first) = poll.reminders.first() {
-                    // R8-3 提醒条：标题 = 任务名，正文 = 时间/持续语义，动作 = 查看 + 三档推迟。
+                // 每条到期提醒各给一张站内提醒条（Tauri 逐条 emit 同口径；宿主按上限保留最近 4 张）。
+                for reminder in &poll.reminders {
                     let actions = vec![
-                        ("查看任务".to_string(), ToastAction::OpenTask(first.task_id)),
+                        (
+                            "查看任务".to_string(),
+                            ToastAction::OpenTask(reminder.task_id),
+                        ),
                         (
                             "推迟 10 分钟".to_string(),
                             ToastAction::SnoozeReminder {
-                                reminder: first.clone(),
+                                reminder: reminder.clone(),
                                 minutes: 10,
                             },
                         ),
                         (
                             "推迟 30 分钟".to_string(),
                             ToastAction::SnoozeReminder {
-                                reminder: first.clone(),
+                                reminder: reminder.clone(),
                                 minutes: 30,
                             },
                         ),
                         (
                             "推迟 1 小时".to_string(),
                             ToastAction::SnoozeReminder {
-                                reminder: first.clone(),
+                                reminder: reminder.clone(),
                                 minutes: 60,
                             },
                         ),
                     ];
                     self.push_toast_full(
-                        logic::due_toast_text(first),
-                        Some(first.task_id),
+                        logic::due_toast_text(reminder),
+                        Some(reminder.task_id),
                         ToastKind::Info,
                         10.0,
-                        Some(first.title.clone()),
+                        Some(reminder.title.clone()),
                         actions,
                     );
                 }
@@ -12116,6 +12229,10 @@ impl State {
     /// 打开回收站并投递装载任务。
     pub fn open_trash(&mut self) {
         self.page = Page::Trash;
+        // 每次进入回收站都撤防二次确认：离开再回来不能保留「再点一次即永久删除」。
+        self.trash_confirm = false;
+        self.trash_purge_expired_confirm = false;
+        self.purge_confirm = None;
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -12160,6 +12277,90 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             s.close_theme_editor();
         }
         return true;
+    }
+    // 其余模态/浮层同样先截断快捷键，防止 Enter/Delete/x/?/Ctrl+N 等穿透到底层列表。
+    if s.holiday_range_open {
+        if ev.key == Key::Escape {
+            s.close_holiday_range();
+        }
+        return false;
+    }
+    if s.reminder_delete_confirm.is_some() {
+        if ev.key == Key::Escape {
+            s.close_reminder_delete();
+            return true;
+        }
+        return false;
+    }
+    if s.comment_delete_confirm.is_some() {
+        if ev.key == Key::Escape {
+            s.close_comment_delete();
+            return true;
+        }
+        return false;
+    }
+    if s.detail_delete_open {
+        if ev.key == Key::Escape {
+            s.close_detail_delete();
+            return true;
+        }
+        return false;
+    }
+    if s.simple_confirm.is_some() {
+        if ev.key == Key::Escape {
+            s.cancel_simple_confirm();
+            return true;
+        }
+        return false;
+    }
+    if s.date_picker.open {
+        if ev.key == Key::Escape {
+            s.date_picker_close();
+            return true;
+        }
+        return false;
+    }
+    if s.quick_comment.is_some() {
+        if ev.key == Key::Escape {
+            s.close_quick_comment();
+            return true;
+        }
+        return false;
+    }
+    if s.quick_reminder.is_some() {
+        if ev.key == Key::Escape {
+            s.close_quick_reminder();
+            return true;
+        }
+        return false;
+    }
+    if s.csv_import.open {
+        if ev.key == Key::Escape {
+            s.close_csv_import();
+            return true;
+        }
+        return false;
+    }
+    if s.plan_day.open {
+        if ev.key == Key::Escape {
+            s.close_plan_day();
+            return true;
+        }
+        return false;
+    }
+    if s.weekly_review.open {
+        if ev.key == Key::Escape {
+            s.close_weekly_review();
+            return true;
+        }
+        return false;
+    }
+    if s.attachment_preview.is_some() {
+        if ev.key == Key::Escape {
+            s.close_attachment_preview();
+            return true;
+        }
+        return false;
     }
     if s.batch_labels_open {
         if ev.key == Key::Escape {
@@ -12278,21 +12479,10 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
-    // 全局：`?` 打开快捷键手册；Ctrl+Tab 循环主视图。
-    if let Key::Text(text) = &ev.key
-        && text == "?"
-    {
-        s.shortcut_help_open = true;
-        return true;
-    }
-    if ev.key == Key::Tab && ev.mods.ctrl {
-        let current = ViewMode::ALL
-            .iter()
-            .position(|mode| *mode == s.view_mode)
-            .unwrap_or(0);
-        s.view_mode = ViewMode::ALL[(current + 1) % ViewMode::ALL.len()];
-        s.page = Page::Todo;
-        return true;
+    // 菜单/命令面板/全局搜索打开时：全局快捷键、视图切换与列表导航全部截断；
+    // 未处理的键返回 false 交给已聚焦的输入框/菜单自身（否则 `?`、Ctrl+N 等会穿透）。
+    if s.popup.is_some() {
+        return false;
     }
     if s.palette_open {
         match ev.key {
@@ -12312,7 +12502,11 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
                 s.move_palette(1);
                 return true;
             }
-            _ => {}
+            Key::Command('p') => {
+                s.close_palette();
+                return true;
+            }
+            _ => return false,
         }
     }
     if s.search_open {
@@ -12334,8 +12528,28 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
                 s.move_search(1);
                 return true;
             }
-            _ => {}
+            Key::Command('k') => {
+                s.close_search();
+                return true;
+            }
+            _ => return false,
         }
+    }
+    // 全局：`?` 打开快捷键手册；Ctrl+Tab 循环主视图。
+    if let Key::Text(text) = &ev.key
+        && text == "?"
+    {
+        s.shortcut_help_open = true;
+        return true;
+    }
+    if ev.key == Key::Tab && ev.mods.ctrl {
+        let current = ViewMode::ALL
+            .iter()
+            .position(|mode| *mode == s.view_mode)
+            .unwrap_or(0);
+        s.view_mode = ViewMode::ALL[(current + 1) % ViewMode::ALL.len()];
+        s.page = Page::Todo;
+        return true;
     }
     // 列表键盘导航（输入框聚焦时文本键先被输入层消费，不会误触）。
     if s.page == Page::Todo && !s.detail_open {
@@ -12449,13 +12663,18 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             s.reload();
             true
         }
+        // 快捷键手册声明 Ctrl+Shift+M 多选模式：与工具栏多选钮同一状态口，退出时清选区。
+        Key::Command('m') if ev.mods.shift && s.page == Page::Todo => {
+            s.multi_mode = !s.multi_mode;
+            if !s.multi_mode {
+                s.multi.clear();
+                s.multi_anchor = None;
+            }
+            true
+        }
         Key::Command(c @ '1'..='8') => {
             let idx = (c as u8 - b'1') as usize;
             s.set_quick(QuickView::ALL[idx.min(7)]);
-            true
-        }
-        Key::Escape if s.attachment_preview.is_some() => {
-            s.close_attachment_preview();
             true
         }
         Key::Escape if s.page == Page::Settings && !s.settings_query.text.is_empty() => {
@@ -12890,6 +13109,9 @@ fn tri_state_from(value: Option<bool>) -> u8 {
     }
 }
 
+/// 保存筛选器「截止窗口」快捷档（与 Tauri `DUE_WINDOW_CHOICES` 同序）。
+const FILTER_DUE_DAY_CHOICES: [i64; 6] = [1, 3, 7, 14, 30, 90];
+
 /// 筛选器表单 → 条件；日期非法时返回中文错误（保存与摘要共用）。
 fn filter_editor_conditions(editor: &FilterEditor) -> Result<logic::SavedFilterConditions, String> {
     let due_from = parse_filter_date("截止起", &editor.due_from.text)?;
@@ -12897,9 +13119,13 @@ fn filter_editor_conditions(editor: &FilterEditor) -> Result<logic::SavedFilterC
     let created_from = parse_filter_date("创建起", &editor.created_from.text)?;
     let done_from = parse_filter_date("完成起", &editor.done_from.text)?;
     let (due_within_days, due_overdue) = match editor.due_range {
-        1 => (Some(7), None),
-        2 => (Some(30), None),
-        3 => (None, Some(true)),
+        1..=6 => (
+            FILTER_DUE_DAY_CHOICES
+                .get(editor.due_range as usize - 1)
+                .copied(),
+            None,
+        ),
+        7 => (None, Some(true)),
         _ => (None, None),
     };
     // 截止区间（due_from/due_until）与快捷档（7/30 天、仅逾期）互斥：区间非空时快捷档让位。

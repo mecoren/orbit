@@ -122,6 +122,7 @@ fn time_step(
     };
     el().key(key)
         .role("button")
+        .focusable(true)
         .label(label)
         .help(label)
         .size(CONTROL_SMALL, CONTROL_SMALL)
