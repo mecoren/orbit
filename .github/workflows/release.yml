@@ -984,11 +984,15 @@ jobs:
         with:
           workspaces: apps/desktop-nsh
 
-      - name: 安装 nsh CLI 与 Windows 宿主
+      # 与 CI 同口径：发版打包也使用最新 nsh nightly（官方脚本校验 SHA256 并安装 CLI + 宿主）。
+      - name: 安装最新 nsh nightly 与 Windows 宿主
+        shell: pwsh
         run: |
-          cargo install nsh-cli --version 0.10.1 --locked
-          cargo install nsh-windows-host --version 0.10.1 --locked
-          cargo install nsh-windows-app --version 0.10.1 --locked
+          $env:NSH_VERSION = 'nightly'
+          $env:NSH_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'nsh'
+          irm https://nsh.dev/install.ps1 | iex
+          Join-Path $env:NSH_INSTALL_DIR 'bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $env:NSH_INSTALL_DIR 'bin\nsh.exe') --version
 
       - name: 版本门禁（apps/desktop-tauri/package.json 单一真源）
         run: node apps/desktop-nsh/scripts/sync-version.mjs --check
@@ -1035,8 +1039,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: 安装 nsh CLI
-        run: cargo install nsh-cli --version 0.10.1 --locked
+      - name: 安装最新 nsh nightly CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NSH_VERSION=nightly
+          export NSH_INSTALL_DIR="$RUNNER_TEMP/nsh"
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$NSH_INSTALL_DIR/bin" >> "$GITHUB_PATH"
+          "$NSH_INSTALL_DIR/bin/nsh" --version
 
       - name: 合成并上传 latest-nsh.json
         env:

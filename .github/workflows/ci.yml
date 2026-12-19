@@ -456,11 +456,16 @@ jobs:
             if (Test-Path $p) { $p | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
           }
 
-      - name: 安装 nsh CLI 与 Windows 宿主
+      # 用户口径：始终使用互联网最新 nsh（允许 nightly/测试版）；官方安装脚本按
+      # NSH_VERSION=nightly 拉取最新 nightly 并校验 SHA256，运行时目录整体替换。
+      - name: 安装最新 nsh nightly 与 Windows 宿主
+        shell: pwsh
         run: |
-          cargo install nsh-cli --version 0.10.1 --locked
-          cargo install nsh-windows-host --version 0.10.1 --locked
-          cargo install nsh-windows-app --version 0.10.1 --locked
+          $env:NSH_VERSION = 'nightly'
+          $env:NSH_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'nsh'
+          irm https://nsh.dev/install.ps1 | iex
+          Join-Path $env:NSH_INSTALL_DIR 'bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $env:NSH_INSTALL_DIR 'bin\nsh.exe') --version
 
       - name: 版本门禁（apps/desktop-tauri/package.json 单一真源）
         run: node scripts/sync-version.mjs --check
