@@ -1988,7 +1988,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
 
     // Apple 风格浮起侧栏：air 底内嵌 26pt 圆角玻璃卡（hairline + 轻阴影），
     // 不再是整高平铺 + 右描边的旧壳层；内部导航选中态走墨色胶囊。
-    let root = col()
+    col()
         .key("sidebar")
         .w(s.sidebar_width)
         .h_full()
@@ -2072,8 +2072,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                             |s: &mut State| s.page = Page::About,
                         )),
                 ),
-        );
-    root
+        )
 }
 
 struct SidebarProject {
