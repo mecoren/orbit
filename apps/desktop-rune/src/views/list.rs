@@ -428,6 +428,9 @@ fn list_body(s: &State, p: &Palette) -> El {
             move |s: &State, i| build_row(s, i, &p, now),
         )
         // 行表未变时跳过全行 key 重算（50k 下每次 view 提交省 5 万次 format）。
+        // 默认 overscan 2 屏（共 5 屏行）对固定 30 高行过宽：收紧到 ±0.75 屏，
+        // 减少离屏行挂载与切换视图/滚动帧的构建/绘制开销。
+        .virtual_overscan(0.75, 0.35)
         .virtual_rows_version(s.rows_gen)
         // 惰性填充：首帧只挂视口 + 少量护栏，离屏 overscan 在滚动/输入帧补齐，
         // 不安排空闲填充帧（50k 静止窗口不再周期自唤醒）。

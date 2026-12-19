@@ -149,6 +149,9 @@ pub fn render(s: &State, p: &Palette) -> El {
                         )
                     },
                 )
+                // 默认 overscan 2 屏（共 5 屏卡）在 8-10 列看板里会挂数百张离屏卡；
+                // 收紧到 ±0.5 屏（共 2 屏）+ 0.25 边缘触发，切换动画帧/滚动更轻。
+                .virtual_overscan(0.5, 0.25)
                 .virtual_rows_version(s.rows_gen);
             col()
                 .key(format!("board-cards-scroll-{}", group.key))

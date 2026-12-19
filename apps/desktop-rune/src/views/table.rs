@@ -33,6 +33,8 @@ pub fn render(s: &State, p: &Palette) -> El {
             },
             move |s: &State, i| table_row(s, indices[i], &palette, now),
         )
+        // 固定 30 高行收紧 overscan（同列表）：少挂离屏行，切换/滚动帧更轻。
+        .virtual_overscan(0.75, 0.35)
         .virtual_rows_version(s.rows_gen)
         // 惰性填充：静止窗口不安排 overscan 填充帧（滚动/输入帧补齐）。
         .on_visible_rows(|s: &mut State, range| {

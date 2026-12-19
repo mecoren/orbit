@@ -54,6 +54,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                     },
                 )
                 // 行表未变时跳过每格全行 key 重算（工具栏切换/滚动帧省 format）。
+                // 四格视口收紧 overscan（同看板/列表）：减少离屏任务行挂载。
+                .virtual_overscan(0.75, 0.35)
                 .virtual_rows_version(s.rows_gen);
             line = line.child(
                 col()
