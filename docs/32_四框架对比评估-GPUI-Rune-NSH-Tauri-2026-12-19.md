@@ -529,6 +529,7 @@
 - **布局/体验**：新增 `app/layout.ts` 真实内容宽断点（扣侧栏/详情栏/页边距）接入列表/表格/日历，修复 1040/1100 窗口宽断点在详情展开或折叠轨下挤压、960 宽表格/日历无法并排；排序比较器前置读取档位/方向；侧栏 `NavRow`/`DataRow` 单行截断 + 计数 `shrink-0` 修复 5 位计数致「最近 7 天 / 全部任务」换行；时间轴周日日期敏感用例修复。
 - **验证**：`nsh check` 0/0；`tsc` 0；`nsh test` **71/71 ×2**（49.9s / 51.6s）；打包 + 冒烟 `ORBIT_NSH_SMOKE_OK` + 全部门禁 0；真窗截图 20k 夹具目检（`docs/21 §21.5`）。
 - **复评建议**：F1 8→9（语义缺口清零、共享 131）；P4 7→9（20k/50k/100k 稳态 0 / 0.016 / 0 s/5s；单进程空库 4s 累计 0.50–0.55 含启动）；P6 6→8（100k 实测 WS 195.3 MB ≤240 MB、窗口可见 33 ms、稳态 0，但交互首帧/p95 未测、snapshot 100k 上限仍在）；按 75.20 基础重算约 **+2.4 → 77.6**（P3 仍按缺失封顶 6、P5 仍 6、U6/F3/F4 宿主边界不变；主表保留原快照）。
+- **第 21 轮续（2026-12-20，`49c1488`）**：详情草稿 `linkedSignal` 被同任务刷新重置的真实竞态修复（`createTaskDraft` 按任务 id 缓存，标题/描述/重复规则全部迁入）；最终包 04:41 重建（`Orbit.exe` 54,268,928 B sha256 `d6483c0e…`、zip 32,716,099 B sha256 `f213d08f…`），冒烟 + 空库（boot 124ms / RSS 84.9MB / CPU 0.39s）+ 20k/50k/100k（91/22/43ms、WS 123.5/155.9/195.3MB、idle 0.016/0/0 s/5s）与真窗截图目检通过；`nsh test` **71/71 ×2**、全门禁 0；详见 `docs/21 §22`。
 
 ## 五、证据索引与复跑命令
 
@@ -544,9 +545,9 @@
 | Rune 样式审计 | `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（32/32）`（新增 inner/panel 圆角、CHIP_HEIGHT、panel() 断言；含开关 17×14 按压、hover 14×14） |
 | 无界容器审计 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组（拦停 0、已登记 0、提示 0） |
 | GPUI 对齐报告 | `node apps/desktop-gpui/scripts/parity-report.mjs` | 已修 CRLF 假红（read 统一 LF 归一）；本机复跑 `PARITY_REPORT_OK（12/12）` |
-| NSH 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **71 tests/71 passed ×2**（终版 1m1s / 1m4s；`CARGO_NET_OFFLINE=true`；新增同步进度/延迟提交/工作区断点/项目删除撤销/时间轴周日修复） |
-| NSH 性能探针 | `node apps/desktop-nsh/scripts/perf-probe.mjs` / `perf-probe-fixture.mjs <fixture>` | 修正 PS 5.1 注释吞 settle 缺陷后：空库 boot 126–489ms / RSS 83.7–86.9MB / 4s CPU 0.44–0.63s；20k settle8：16–73ms / 122.5–125.8MB / idle 0–0.047 s/5s；50k settle15：18–87ms / 155.2–157.0MB / idle 0–0.016；100k settle25：18–41ms / 194.5–195.3MB / idle 0；见 §4.10 与 `docs/21 §21.5` |
-| NSH 产物 | `apps/desktop-nsh/.nsh/out`（`docs/21 §21.5.1`） | `Orbit.exe` 54,268,928 B、`Orbit-0.1.4-windows-x86_64.zip` 32,715,877 B（sha256 前 24 `4ee46256d556b00d88f9feca`）、`Orbit.iss` 未编译（缺 Inno Setup 6）；终版真窗截图 `docs/screenshots/nsh-r21-packaged-2026-12-19T19-44-50.png` |
+| NSH 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **71 tests/71 passed ×2**（修复后 1m1s / 4m5s；`CARGO_NET_OFFLINE=true`；新增同步进度/延迟提交/工作区断点/项目删除撤销/时间轴周日修复；详情草稿按任务 id 重置修复见 §4.10 第 21 轮续） |
+| NSH 性能探针 | `node apps/desktop-nsh/scripts/perf-probe.mjs` / `perf-probe-fixture.mjs <fixture>` | 修正 PS 5.1 注释吞 settle 缺陷后：空库 boot 124–489ms / RSS 83.7–86.9MB / 4s CPU 0.39–0.63s；20k settle8：91ms / 123.5MB / idle 0.016 s/5s；50k settle15：22ms / 155.9MB / idle 0；100k settle25：43ms / 195.3MB / idle 0；最新复采见 §4.10 与 `docs/21 §22` |
+| NSH 产物 | `apps/desktop-nsh/.nsh/out`（`docs/21 §22.3`） | 终版 04:41 重建：`Orbit.exe` 54,268,928 B（sha256 `d6483c0e…8356`）、`Orbit-0.1.4-windows-x86_64.zip` 32,716,099 B（sha256 `f213d08f…2bda`）、`Orbit.iss` 未编译（缺 Inno Setup 6）；真窗截图 `docs/screenshots/nsh-r21-final-2026-12-20.png` |
 | 基线文件 | `perf-metrics/baselines.json` | `gpui` measuredAt 2026-12-16；`rune` measuredAt 2026-12-19（含 interaction）；`desktopExe` 2026-10-23；NSH 无专属 20k 基线 |
 | 依据文档 | `docs/19 §53–§55`（Rune R42–R45）、`docs/21 §14–§18`（NSH 0.14–0.18）、`docs/18ai §5`/`docs/18aj §5`（GPUI 几何/35 轮性能）、`docs/18ab §6`（GPUI UIA/IME）、`docs/29`（GPUI 39 轮）、`docs/22`/`docs/23`/`docs/30`/`docs/31` | 评分锚点、历史读数、系统边界与各轮增量 |
 

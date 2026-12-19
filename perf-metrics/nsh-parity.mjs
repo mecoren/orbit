@@ -434,6 +434,16 @@ const flowChecks = [
     file: "apps/desktop-nsh/app/ui.tsx",
     needle: "listColumnsVisible",
   },
+  {
+    label: "详情草稿按任务 id 重置（createTaskDraft）",
+    file: "apps/desktop-nsh/app/detail.tsx",
+    needle: "function createTaskDraft",
+  },
+  {
+    label: "计划文档登记第 21 轮续收口（第 22 节）",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "## 22. 第 21 轮续",
+  },
 ];
 
 out("流程对标：");

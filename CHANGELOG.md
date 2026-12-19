@@ -52,6 +52,7 @@
 - **性能探针纠偏与复采**：`perf-probe-fixture.ps1` 的无 BOM UTF-8 中文注释被 Windows PowerShell 5.1 误解析吞掉 settle 的 `Start-Sleep`，此前「50k 空闲 CPU 1.2–1.6 s/5s」实为启动窗读数。改 ASCII-only 注释并加 `windowAtMs >= (settle+window)*1000` 守卫后复采：20k/50k/100k 稳态 WS **122.5–125.8 / 155.2–157.0 / 194.5–195.3MB**、5s 空闲 CPU **0–0.047 / 0–0.016 / 0 s**（窗口可见 16–73 / 18–87 / 18–41ms）；空库启动 126–489ms / RSS 83.7–86.9MB / 4s CPU 0.44–0.63s。
 - **终版产物与真窗目检**：`Orbit.exe` 54,268,928 B、`Orbit-0.1.4-windows-x86_64.zip` 32,715,877 B（sha256 前 24 `4ee46256d556b00d88f9feca`）；20k 夹具真窗截图目检发现侧栏 5 位计数把「最近 7 天 / 全部任务」挤成两行，`NavRow`/`DataRow` 单行截断 + 计数 11px/`shrink-0` 修复后全称完整。
 - **测试与门禁**：新增 4 条无头用例（同步进度归一化/延迟提交/路由空闲帧、项目删除撤销与 5 秒超时落库、真实内容宽断点、时间轴周日日期敏感修复）；`nsh test` **71/71 ×2**（1m1s / 1m4s）；`nsh check` 0/0；`tsc` 0；`ui-entry-parity` 纳入 NSH `ViewKey` 15 项并修 GPUI Page 枚举解析（`b1eb789`）；打包/冒烟/截图见 `docs/21 §21.5`。
+- **详情草稿竞态修复与最终复验（第 21 轮续，`49c1488`）**：`linkedSignal` 按读取的 `detail()` 信号重算，同任务刷新会重置标题/描述/重复星期/月模式/月序数草稿（连点重复星期时 120ms 合并落库触发的 `refresh()` 会吞掉未落库点选）→ 新增 `createTaskDraft` 按任务 id 缓存草稿；最终包 04:41 重建（`Orbit.exe` 54,268,928 B sha256 `d6483c0e…`、`Orbit-0.1.4-windows-x86_64.zip` 32,716,099 B sha256 `f213d08f…`），冒烟 + 空库（boot 124ms / RSS 84.9MB / 4s CPU 0.39s）+ 20k/50k/100k 复采（91/22/43ms、WS 123.5/155.9/195.3MB、idle 0.016/0/0 s/5s）与真窗截图目检通过，见 `docs/21 §22`。
 - **文档**：docs/21 §21（计划+终验）、docs/32 §4.10、AGENTS/docs/08、NSH README、账本同步；顺带修复并发 CMP 会话 rebase 提交进 `CHANGELOG.md` 的冲突标记（保留 Rune R46 / NSH 第 21 轮 / CMP 第二十九轮三段）。
 
 ### CMP 第二十九轮：可发布终局——稳定性、性能、发版可执行化与审计收口（2026-12-20）

@@ -1025,3 +1025,45 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - 100k 快照仍为 `page_size=100_000` 全量读取（超过 100k 截断边界未做 keyset 分页）；视图窗口化为首屏 40/30 + 展开更多。
 - 同步逐模块进度采用「Rust 单槽捕获 + `sync.progress` 轮询」等价事件流（nsh 桥无 Tauri Event）；不改 core 同步协议/账本。
 - 项目删除无 core restore 路由，按 Tauri `use-undoable-delete` 同口径做 5 秒延迟提交 + 乐观隐藏（窗口内退出 = 未删除）。
+
+---
+
+## 22. 第 21 轮续：主线合并、详情草稿竞态修复与最终生产复验（2026-12-20）
+
+触发：继续 GOAL Loop 收口本轮——同步 main 与可合并分支，复验最新 nightly 与全部交付判据，修复复验中暴露的真实竞态。
+
+### 22.1 基线与工具链复核
+
+- 分支同步：仓库仅有 `main`（远端无其它分支）；本地 5 个 CMP 提交变基到 `origin/main`（含 6 个 Rune 新提交），清理 `CHANGELOG.md`/`.goal-loop-ledger.md` 冲突与远端遗留冲突标记；随后逐节点推送。
+- 最新 nightly 复核：GitHub API `repos/longbridge/nsh/releases/tags/nightly` 返回 `published_at=2026-12-19T02:22:35Z`、`target=f82061a08f4a87f73973ffd3c276e341be656180`，`nsh-windows-x86_64.zip` SHA256 `88172d8c…adcbb` 与官方 digest 一致；本机 `nsh --version` 同版。nsh-kit 即随行 `nsh/base`；零第三方 UI 库、零 webview。
+- 对标现状：`nsh-parity` 共享 131 项、Tauri 独有 30（全白名单，覆盖分页/单行读取/事件序列化/开发种子/偏好镜像）、NSH 独有 8（全白名单，全量快照与备份入口等价能力）。
+
+### 22.2 缺陷修复：详情草稿被同任务刷新覆盖（`49c1488`）
+
+- 现象：全量无头用例首轮偶发失败 `edits weekly weekdays and monthly nth-week repeat rules`（预览停在「每周一五」，缺「三」）；单用例隔离运行通过。
+- 根因：`app/detail.tsx` 的标题/描述/重复星期/月模式/月序数草稿使用 `linkedSignal(() => { detail()?.id; ... })`；nsh 的 `linkedSignal` 按其读取的信号变化重算，`detail()` 刷新（同任务对象换新）也会重置草稿。连点星期时，120ms 合并落库触发的 `refresh()` 若落在两次点选之间，会吞掉尚未落库的点选；标题/描述编辑同样存在被后台刷新覆盖的风险。
+- 修复：新增 `createTaskDraft`（`signal<{ id, value }>` + `detail().id` 变化才清理；同任务刷新返回草稿值），标题/描述与重复规则草稿迁入；`nsh-parity` 增流程断言（`createTaskDraft` + 本节登记）。
+- 验证：定向用例 1.7s 通过；全量 **71/71 ×2**（修复后 1m1s / 并发构建争用下 4m5s；中途一次环境级 `LNK1318` PDB 争用重试即绿）。
+
+### 22.3 最终复验记录（2026-12-20）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 工具链 | `nsh --version` | `nsh 0.10.0 (f82061a nightly 2026-12-19)` |
+| TS 校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| 类型/构建 | `cd apps/desktop-nsh && CARGO_NET_OFFLINE=true nsh check . --format json` | `{"version":1,"ok":true,…,"errors":0,"warnings":0,"diagnostics":[]}`（Checked 35.8s / Built 9.4s，EXIT=0） |
+| 无头用例 | `CARGO_NET_OFFLINE=true node apps/desktop-nsh/scripts/test.mjs` | **71 tests: 71 passed, 0 failed ×2**（修复后 1m1s / 4m5s） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 共享 **131**；Tauri 独有 **30**（白名单 30）；NSH 独有 **8**（白名单 8）；新增 `createTaskDraft` 与第 22 节流程断言；`NSH_PARITY_OK` |
+| 入口/几何 | `node perf-metrics/ui-entry-parity.mjs` / `node perf-metrics/cross-shell-geometry.mjs` | `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK`（NSH 9/10） |
+| 版本/发版护栏 | `sync-version.mjs --check` / `scripts/bump-version.mjs --check` / `vitest release-consistency.test.ts` | `NSH_VERSION_OK 0.1.4` / `VERSION_SYNC_OK: 0.1.4` / **12/12 passed** |
+| 静态门禁 | `audit-unbounded --gate` / `oss-parity --gate` | 0 违例 / 清单 129 vs 依赖 130 一致 |
+| 打包 | `CARGO_NET_OFFLINE=true node apps/desktop-nsh/scripts/package-windows.mjs` | `Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (3.0s)`；`Orbit.exe` **54,268,928 B**（sha256 `d6483c0e…8356`）、`Orbit-0.1.4-windows-x86_64.zip` **32,716,099 B**（sha256 `f213d08f…2bda`）；`Orbit.iss` 已生成（本机缺 Inno Setup 6 未编译） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=31360 booted=true` |
+| 空库探针 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `ORBIT_NSH_PERF_OK bootMs=124 idleRssMB=84.9 steadyRssMB=84.9 cpuSec=0.39` |
+| 夹具探针 | `ORBIT_NSH_SETTLE_SEC=… node apps/desktop-nsh/scripts/perf-probe-fixture.mjs <fixture>` | 20k（8/5，`windowAtMs=13702`）：boot 91ms、WS **123.5 MB**、idle **0.016 s/5s**；50k（15/5，`20210`）：22ms、**155.9 MB**、**0 s/5s**；100k（25/5，`30365`）：43ms、**195.3 MB**、**0 s/5s**；均 `ORBIT_NSH_FIXTURE_PROBE_OK` |
+| 真窗截图 | `scripts/grab_window.ps1 -Class NshWindow`（终版包 + 20k 夹具） | `hwnd=0x270FB4 class=NshWindow 1296×841`、`PrintWindow=True`，`docs/screenshots/nsh-r21-final-2026-12-20.png`（本机留存、gitignore）；目检标题栏/侧栏全称（最近 7 天、全部任务不再换行）/列表项目·截止·优先级列/状态栏正常，无溢出遮挡 |
+
+### 22.4 诚实边界
+
+- 沿用 §21.5.2：无 Inno Setup 6 / `NSH_UPDATER_SECRET`，仅便携 zip 与 `.iss`；macOS/Linux 打包、真实系统注册/UIA/IME、150%/175% 真机矩阵属宿主人工验收边界；`bootMs` 为窗口句柄可见（≠可交互首帧），无滚动/render p95；100k 快照仍全量读取上限。
+- 并行会话共享 Cargo 目标目录时偶发 `LNK1318` PDB 争用，属构建环境问题（重试即绿），不伪造为代码通过。
