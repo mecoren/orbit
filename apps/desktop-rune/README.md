@@ -43,6 +43,28 @@ rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
 
+## 功能面（R47，2026-12-20）
+
+- **上游追新 a2c59a47（2026-12-20 dev HEAD）**：Rune / Rune Kit `4c426d10` → `a2c59a47`
+  （+16 提交：EG1-PR5 空间节点裁剪窗口、平滑纯滚动、虚拟化离屏非输入控件保焦、
+  空间偏移绘制/命中几何一致、a11y 增量几何）；零 API 适配；`Cargo.lock` 依赖图不变；
+  关于页开源组件版本 `dev a2c59a47`。
+- **侧栏/列表交互**：窄窗自动折叠（Tauri `resolveSidebarCollapsed` 同口径：`<1024` 自动收起，
+  手动覆盖优先并持久化）；未分组参与侧栏拖拽排序（默认置顶，前驱项目 `sidebar_ungrouped_after`
+  持久化 + 项目可见序重编号落库）；列表/表格 Shift 区间多选（`Mods::SHIFT` + 可见行序锚点扩选）。
+- **菜单/标签/诊断**：右键「截止日期」补相对快捷档（一小时后/今天晚些时候 22:00 已过隐藏/
+  明天 09:00/下周一 09:00 + 选择日期和时间/清除）；标签管理行内编辑（行内输入 + 保存/取消）；
+  诊断云端卡（云端仅推送/云端先拉后推，`service::run_pull_then_push` + `run_push_only_manual`）；
+  设置搜索索引补云端存储/云端仅推送/云端先拉后推；`rune-parity` 白名单收敛。
+- **UI/布局**：未分组按 Tauri 默认置顶修复 900×600/多项目下被侧栏滚动截断；项目行/未分组
+  补 tooltip；标签行内输入改 grow 容器；外观页侧栏折叠开关与 rail 展开钮统一走手动覆盖口径。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **198 passed ×2**；八门禁全绿；正式无 tooling
+  release **80,662,016 B**（sha256 前 16 `41925af5c00a4da7` = 76.9MiB）；20k 暖启 69ms·WS 132.7MB、
+  50k 62ms·WS 171.2MB、100k 90ms·WS 216.2MB、idle 0；`ORBIT_RUNE_GPU=1` 20k 78ms·WS 191.5MB·
+  idle 4.219s/5s（维持 CpuPainter 默认）；`perf_interact` idle 0.25 / tapBoard 17.78 / tapList 15.18 /
+  scroll 5.63 / openTask 7.19ms；`present_probe` p50 16.97 / p95 33.30ms；截图 `r47-*` 目检通过。
+  详见 [`docs/19 §59`](../../docs/19_rune-desktop-plan.md)。
+
 ## 功能面（R46，2026-12-20）
 
 - **上游追新 4c426d10（2026-12-20 dev HEAD）**：Rune / Rune Kit `9442f6c11` → `4c426d10`

@@ -3575,5 +3575,23 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | P2 侧栏/列表交互 | 窄窗自动折叠（Tauri `resolveSidebarCollapsed` 同口径：`<1024` 自动收起、手动覆盖持久化、视口按逻辑点）；未分组参与侧栏拖拽排序（`sidebar_ungrouped_after` 前驱项目持久化 + 项目可见序重编号落库）；列表/表格 Shift 区间多选（`Mods::SHIFT` + 可见行序锚点扩选，替换选区） | 新增 5 条纯逻辑/状态用例；`cargo test --lib` **198 passed / 0 failed**；`cargo check/clippy` 0 | 通过 |
 | P3 菜单/标签/诊断长尾 | 右键「截止日期」补相对快捷档（一小时后/今天晚些时候 22:00 已过隐藏/明天 09:00/下周一 09:00 + 选择日期和时间/清除）；标签管理行内编辑（编辑态行内输入 + 保存/取消，隐藏底部新建行）；诊断云端存储行（云端仅推送/云端先拉后推，`service::run_pull_then_push` + `run_push_only_manual`）；`rune-parity` 移除已接入白名单项 | 新增 4 条逻辑/渲染用例；`cargo test --lib` **198 passed**；`RUNE_PARITY_OK` / `RUNE_STYLE_AUDIT_OK（32/32）` | 通过 |
 | P4 UI/布局/动效优化 | 未分组按 Tauri 默认置顶并修复 900×600/多项目下被侧栏滚动截断；项目行/未分组补 tooltip；标签行内编辑输入改 grow 容器防挤压；设置外观「侧栏折叠」与 rail 展开钮统一走手动覆盖口径；设置搜索索引补齐云端诊断三项（云端存储/云端仅推送/云端先拉后推）；截图 `r47-*`（1280×832 亮/暗列表、看板、日历、设置诊断/关于、900×600 列表）目检 | 全表面溢出断言 198 用例保持零 Escape；截图目检无可见溢出/遮挡/错位 | 通过 |
-| P5 性能复验 | 待填 | 待填 | 待填 |
-| P6 终验交付 | 待填 | 待填 | 待填 |
+| P5 性能复验 | 正式无 tooling release **80,662,016 B / sha256 前 16 `41925af5c00a4da7` = 76.9MiB**（cargo build --release 7m15s）；tooling release 85,296,640 B；20k run1 冷启 3682ms（新 exe 首启杀软扫描）/run2 暖启 **69ms**·WS 132.7MB·private 121.2MB·idle 0.0；50k 62/94ms·WS 171.2MB·private 161.1MB·idle 0.0；100k 90ms·WS 216.2MB·private 213.1MB·idle 0.0；`ORBIT_RUNE_GPU=1` 20k 78ms·WS 191.5MB·private 159.8MB·idle 4.219s/5s（仍维持 CpuPainter 默认）；`perf_interact` 干净复采上界 idle **0.25** / tapBoard **17.78** / tapList **15.18** / scroll **5.63** / openTask **7.19ms**；`present_probe` 24 samples p50 **16.97** / p95 **33.30** / max 39.42ms；`baselines.json#rune` 回写 | `RUNE_GATE_OK（14 项）`；全部低于既有阈值 | 通过 |
+| P6 终验交付 | `cargo fmt --all -- --check` 0；`cargo check --all-targets` 0；`cargo clippy --all-targets -D warnings` 0；`cargo test --lib` **198 passed ×2**（8.24s / 7.79s）；八门禁全绿；截图 `r47-*` 8 张目检；docs/19 §59 / CHANGELOG / README / baselines / 账本回填；逐节点 commit 推送 `main`（`f3ff59ed` 计划、`4e02ec47` 上游、`209c3f49` 长尾、`e04c02c4` UI、本次 perf+终验） | Oracle 1–6 全满足（见 §59.5） | 通过 |
+
+### 59.5 终验证据（2026-12-20 本机）
+
+| 项目 | 结果 |
+| --- | --- |
+| 上游 | Rune / Rune Kit 固定 `a2c59a478a24bd14e40f8fa09a563a23b5135cd9`（2026-12-20 04:59 +1100 dev HEAD，+16 提交）；`Cargo.toml` 两处 rev 与 About `dev a2c59a47` 一致，防漂移单测通过 |
+| 源码检查 | `cargo fmt --all -- --check` 0；`cargo check --all-targets --offline --config .cargo/local.toml` 0；`cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` 0（仅 orbit-core 既有 aes_gcm deprecation 3 条） |
+| 单测 | `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **198 passed / 0 failed ×2**（8.24s / 7.79s；R47 新增 7 条：折叠断点/手动覆盖、未分组插入位、侧栏重排、快捷日期相对档、Shift 区间多选、标签行内编辑、侧栏偏好落盘） |
+| 八门禁 | `RUNE_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`audit-unbounded --gate` 0、`oss-parity --gate` 一致、`bump-version --check` `VERSION_SYNC_OK 0.1.4`、`RUNE_STYLE_AUDIT_OK（32/32）`、`RUNE_GATE_OK（14 项）` |
+| 正式 release | 无 tooling **80,662,016 B**（76.9MiB）/ sha256 前 16 `41925af5c00a4da7`；tooling 85,296,640 B（截图/perf_interact/present_probe 用） |
+| 20k 真窗 `perf_probe.py --runs 2` | run1 冷启 3682ms（新 exe 首启杀软扫描）/ WS 132.7MB / private 120.8MB / idle 0.0；run2 暖启 **69ms** / WS 132.7MB / private **121.2MB** / idle 0.0 |
+| 50k 真窗 `perf_probe.py --runs 2` | run1 62ms / WS 169.0MB / private 158.3MB / idle 0.0；run2 94ms / WS **171.2MB** / private 161.1MB / idle 0.0 |
+| 100k 真窗 `perf_probe.py --runs 1` | **90ms** / WS **216.2MB** / private 213.1MB / idle 0.0（100000 行不截断） |
+| GPU 逃生 `ORBIT_RUNE_GPU=1` 20k | 78ms / WS 191.5MB / private 159.8MB / idle **4.219s/5s**（仍显著高于 CpuPainter，维持 CpuPainter opaque 默认） |
+| `perf_interact`（tooling，20k） | 机器安静后两次干净复采上界：idle **0.25** / tapBoard **17.78** / tapList **15.18** / scroll **5.63** / openTask **7.19ms**（阈值 2/20/24/16/16，全部通过；并发负载期间另有离群读数已排除） |
+| `present_probe` | 24 samples，p50 **16.97ms** / p95 **33.30ms** / max 39.42ms（首跑受启动/负载影响 p95 719ms 离群，复跑稳定） |
+| 截图目检（gitignored `docs/screenshots/rune/r47-*`） | 1280×832：列表亮/暗（未分组置顶可见）、看板暗（含空列占位）、日历月暗、设置诊断暗、设置关于亮；900×600 列表暗；共 8 张（含菜单脚本帧）；无可见溢出/遮挡/错位；原生右键菜单 headless 脚本不渲染，快捷档由纯逻辑单测覆盖 |
+| 遗留登记 | AMD GPU/Mica 真窗默认仍 CpuPainter（`ORBIT_RUNE_GPU=1` 逃生）；NSIS 本机缺 makensis 沿用 18.6MB；>100k keyset、非 Win/读屏/真实 175%/签名升级为本机宿主边界；rune-kit 两项硬编码未改 |

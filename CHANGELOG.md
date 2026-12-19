@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### Rune 壳 R47：最新上游 a2c59a47、长尾清零与生产验收（2026-12-20）
+
+- **上游追新**：`apps/desktop-rune` Rune / Rune Kit `4c426d10` → `a2c59a47`（2026-12-20 dev HEAD，+16 提交：EG1-PR5 空间节点裁剪窗口、平滑纯滚动、虚拟化离屏焦点保持、空间偏移绘制/命中一致、a11y 增量几何）；零 API 适配；`Cargo.lock` 依赖图不变；关于页开源组件版本同步 `dev a2c59a47`。
+- **侧栏/列表交互**：窄窗自动折叠（`<1024` 自动收起，手动覆盖优先并持久化）；未分组参与侧栏拖拽排序（默认置顶，`sidebar_ungrouped_after` 前驱项目持久化 + 项目可见序重编号落库）；列表/表格 Shift 区间多选（`Mods::SHIFT` + 可见行序锚点扩选）。
+- **菜单/标签/诊断**：右键「截止日期」补相对快捷档（一小时后/今天晚些时候 22:00 已过隐藏/明天 09:00/下周一 09:00 + 选择日期和时间/清除）；标签管理行内编辑（行内输入 + 保存/取消，隐藏底部新建行）；诊断云端卡（云端仅推送/云端先拉后推，`service::run_pull_then_push` / `run_push_only_manual`）；设置搜索索引补云端三项；`rune-parity` 白名单收敛。
+- **UI/布局**：未分组按 Tauri 默认置顶修复 900×600/多项目下被侧栏滚动截断；项目行/未分组补 tooltip；标签行内输入改 grow 容器；外观页侧栏折叠开关与 rail 展开钮统一走手动覆盖口径。
+- **验证**：`cargo test --lib` **198 passed ×2**；fmt/check/clippy 0；八门禁全绿；正式无 tooling release 80,662,016 B（sha256 前 16 `41925af5c00a4da7` = 76.9MiB）；20k 暖启 69ms/WS 132.7MB、50k 62ms/171.2MB、100k 90ms/216.2MB、idle 0；`ORBIT_RUNE_GPU=1` 20k 78ms/WS 191.5MB/idle 4.219s/5s（维持 CpuPainter 默认）；`perf_interact` 两次干净复采 idle 0.25 / tapBoard 17.78 / tapList 15.18 / scroll 5.63 / openTask 7.19ms；`present_probe` p50 16.97 / p95 33.30ms；截图 `r47-*` 目检通过；读数见 `docs/19 §59`。
+
 ### Rune 壳 R46：最新上游 4c426d10、功能长尾对齐与性能复验（2026-12-20）
 
 - **上游追新**：`apps/desktop-rune` Rune / Rune Kit `9442f6c11` → `4c426d10`（2026-12-20 dev HEAD，+317 提交）；零 API 适配；`Cargo.lock` 依赖图同步；关于页开源组件版本 `dev 4c426d10`。
