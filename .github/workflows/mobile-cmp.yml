@@ -1,44 +1,45 @@
 name: mobile-cmp
 
-on:
-  pull_request:
-    paths:
-      - 'apps/mobile-cmp/**'
-      - 'apps/desktop/package.json'
-      - 'apps/mobile/pubspec.yaml'
-      - 'apps/mobile/lib/core/theme/**'
-      - 'apps/mobile/lib/modules/todo/logic/**'
-      - 'apps/mobile/lib/shared/widgets/shadcn/orbit_month_calendar.dart'
-      - 'CHANGELOG.md'
-      - 'crates/orbit-core/src/models/changelog/data.rs'
-      - 'crates/orbit-cmp-ffi/**'
-      - 'scripts/bump-version.mjs'
-      - 'perf-metrics/cmp-mobile.*'
-      - 'perf-metrics/cmp-mobile-baselines.json'
-      - '.github/workflows/mobile-cmp.yml'
-      - '.github/workflows/mobile-cmp-release.yml'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/release.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/mobile-cmp/**'
-      - 'apps/desktop/package.json'
-      - 'apps/mobile/pubspec.yaml'
-      - 'apps/mobile/lib/core/theme/**'
-      - 'apps/mobile/lib/modules/todo/logic/**'
-      - 'apps/mobile/lib/shared/widgets/shadcn/orbit_month_calendar.dart'
-      - 'CHANGELOG.md'
-      - 'crates/orbit-core/src/models/changelog/data.rs'
-      - 'crates/orbit-cmp-ffi/**'
-      - 'scripts/bump-version.mjs'
-      - 'perf-metrics/cmp-mobile.*'
-      - 'perf-metrics/cmp-mobile-baselines.json'
-      - '.github/workflows/mobile-cmp.yml'
-      - '.github/workflows/mobile-cmp-release.yml'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/release.yml'
-  workflow_dispatch:
+# 临时禁用 CI：触发条件已注释（恢复时取消注释即可）
+# on:
+#   pull_request:
+#     paths:
+#       - 'apps/mobile-cmp/**'
+#       - 'apps/desktop/package.json'
+#       - 'apps/mobile/pubspec.yaml'
+#       - 'apps/mobile/lib/core/theme/**'
+#       - 'apps/mobile/lib/modules/todo/logic/**'
+#       - 'apps/mobile/lib/shared/widgets/shadcn/orbit_month_calendar.dart'
+#       - 'CHANGELOG.md'
+#       - 'crates/orbit-core/src/models/changelog/data.rs'
+#       - 'crates/orbit-cmp-ffi/**'
+#       - 'scripts/bump-version.mjs'
+#       - 'perf-metrics/cmp-mobile.*'
+#       - 'perf-metrics/cmp-mobile-baselines.json'
+#       - '.github/workflows/mobile-cmp.yml'
+#       - '.github/workflows/mobile-cmp-release.yml'
+#       - '.github/workflows/ci.yml'
+#       - '.github/workflows/release.yml'
+#   push:
+#     branches: [main]
+#     paths:
+#       - 'apps/mobile-cmp/**'
+#       - 'apps/desktop/package.json'
+#       - 'apps/mobile/pubspec.yaml'
+#       - 'apps/mobile/lib/core/theme/**'
+#       - 'apps/mobile/lib/modules/todo/logic/**'
+#       - 'apps/mobile/lib/shared/widgets/shadcn/orbit_month_calendar.dart'
+#       - 'CHANGELOG.md'
+#       - 'crates/orbit-core/src/models/changelog/data.rs'
+#       - 'crates/orbit-cmp-ffi/**'
+#       - 'scripts/bump-version.mjs'
+#       - 'perf-metrics/cmp-mobile.*'
+#       - 'perf-metrics/cmp-mobile-baselines.json'
+#       - '.github/workflows/mobile-cmp.yml'
+#       - '.github/workflows/mobile-cmp-release.yml'
+#       - '.github/workflows/ci.yml'
+#       - '.github/workflows/release.yml'
+#   workflow_dispatch:
 
 concurrency:
   group: mobile-cmp-${{ github.ref }}

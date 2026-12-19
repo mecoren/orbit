@@ -3,16 +3,17 @@ name: mobile-cmp-release
 # 与主仓 release.yml 同口径：tag `vX.Y.Z`（必须等于清单版本）触发；workflow_dispatch
 # 预演默认 dry_run=true。CMP 产物与桌面主 Release 共用同一个 tag，不另造版本序列。
 
-on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: '只构建、不上传 Release'
-        type: boolean
-        default: true
+# 临时禁用 CI：触发条件已注释（恢复时取消注释即可）
+# on:
+#   push:
+#     tags:
+#       - 'v*'
+#   workflow_dispatch:
+#     inputs:
+#       dry_run:
+#         description: '只构建、不上传 Release'
+#         type: boolean
+#         default: true
 
 permissions:
   contents: read

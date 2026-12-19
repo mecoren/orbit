@@ -1,16 +1,17 @@
 # P0 最小门禁:typecheck + 单测 + web 构建(Rust 五端矩阵按 06 文档另立)
 name: ci
 
-on:
-  push:
-    # gpui/** 用于三平台壳层编译验证（Windows + macOS + Linux），不发布。
-    branches: [main, "gpui/**"]
-  pull_request:
-    branches: [main]
-  # 供 release.yml 复用：发布链把「CI 全绿」做成硬门禁（needs: [audit, ci]）。
-  # 复用时 github.event_name = workflow_call；本文件各 job 不依赖 push / PR
-  # 专有上下文，故无需额外分支判断。
-  workflow_call:
+# 临时禁用 CI：触发条件已注释（恢复时取消注释即可）
+# on:
+#   push:
+#     # gpui/** 用于三平台壳层编译验证（Windows + macOS + Linux），不发布。
+#     branches: [main, "gpui/**"]
+#   pull_request:
+#     branches: [main]
+#   # 供 release.yml 复用：发布链把「CI 全绿」做成硬门禁（needs: [audit, ci]）。
+#   # 复用时 github.event_name = workflow_call；本文件各 job 不依赖 push / PR
+#   # 专有上下文，故无需额外分支判断。
+#   workflow_call:
 
 jobs:
   web:

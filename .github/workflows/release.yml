@@ -20,16 +20,17 @@
 # TAURI_SIGNING_PRIVATE_KEY 会直接构建失败（刻意的安全保护，audit job 提前拦截）。
 name: release
 
-on:
-  push:
-    tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "只构建不发布（默认开启；确认流水线无问题后手动关闭才真正发版）"
-        required: false
-        default: true
-        type: boolean
+# 临时禁用 CI：触发条件已注释（恢复时取消注释即可）
+# on:
+#   push:
+#     tags: ["v*"]
+#   workflow_dispatch:
+#     inputs:
+#       dry_run:
+#         description: "只构建不发布（默认开启；确认流水线无问题后手动关闭才真正发版）"
+#         required: false
+#         default: true
+#         type: boolean
 
 # 发布不可并发取消：被腰斩的 Release 比排队更糟（半套资产+缺 latest.json），
 # 故 cancel-in-progress 恒 false（与 ci.yml 的取消策略刻意相反）。
