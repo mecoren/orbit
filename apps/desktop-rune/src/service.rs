@@ -2898,6 +2898,52 @@ pub async fn run_push_only(
     record: &orbit_core::models::sync_config::SyncConfigRecord,
     data_dir: &Path,
 ) -> Result<String, String> {
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+    run_push_only_origin(engine, record, data_dir, SyncOrigin::Background).await
+}
+
+/// 诊断「仅推送」：跳过拉取只上传本机变更（Tauri `cloud_sync_push_only` 同口径，Manual 记账）。
+pub async fn run_push_only_manual(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &orbit_core::models::sync_config::SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+    run_push_only_origin(engine, record, data_dir, SyncOrigin::Manual).await
+}
+
+async fn run_push_only_origin(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &orbit_core::models::sync_config::SyncConfigRecord,
+    data_dir: &Path,
+    origin: orbit_core::cloud_sync::progress::SyncOrigin,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+    else {
+        return Err("[config] 当前配置不支持云同步（local 引擎）".to_string());
+    };
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::push_only(engine, &config, origin, &device_id, &attachments)
+        .await
+        .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    if result.skipped {
+        return Ok("已有同步在进行，已跳过".to_string());
+    }
+    Ok(format!(
+        "已推送 {} 个模块，附件 +{}，耗时 {}ms",
+        result.pushed_modules, result.uploaded_attachments, result.duration_ms
+    ))
+}
+
+/// 诊断「先拉后推」：先合并云端再上传本机（Tauri `cloud_sync_pull_then_push` 同口径）。
+pub async fn run_pull_then_push(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &orbit_core::models::sync_config::SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
     use orbit_core::api::cloud_sync_api;
     use orbit_core::cloud_sync::progress::SyncOrigin;
     let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
@@ -2907,10 +2953,10 @@ pub async fn run_push_only(
     let device_id = orbit_core::context::require_device_id()?;
     let attachments = data_dir.join("attachments");
     let attachments = attachments.to_string_lossy().into_owned();
-    let result = cloud_sync_api::push_only(
+    let result = cloud_sync_api::pull_then_push(
         engine,
         &config,
-        SyncOrigin::Background,
+        SyncOrigin::Manual,
         &device_id,
         &attachments,
     )
@@ -2920,8 +2966,13 @@ pub async fn run_push_only(
         return Ok("已有同步在进行，已跳过".to_string());
     }
     Ok(format!(
-        "已推送 {} 个模块，附件 +{}，耗时 {}ms",
-        result.pushed_modules, result.uploaded_attachments, result.duration_ms
+        "已拉取 {} 个模块并推送 {} 个，附件 +{} / -{}，冲突 {}，耗时 {}ms",
+        result.pulled_modules,
+        result.pushed_modules,
+        result.uploaded_attachments,
+        result.downloaded_attachments,
+        result.conflicts,
+        result.duration_ms
     ))
 }
 

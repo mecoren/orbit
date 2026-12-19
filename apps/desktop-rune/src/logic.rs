@@ -1497,6 +1497,100 @@ pub fn parent_folder_candidates(
         .collect()
 }
 
+/// 侧栏未分组虚拟项在拖拽序列中的占位 id（不落库）。
+pub const SIDEBAR_UNGROUPED_ID: i64 = -1;
+
+/// 解析侧栏最终折叠态（Tauri `resolveSidebarCollapsed` 同口径）：
+/// 手动覆盖优先于窄窗断点自动折叠。
+pub fn resolve_sidebar_collapsed(manual: Option<bool>, viewport_w: f32) -> bool {
+    manual.unwrap_or(viewport_w < crate::ui::tokens::NARROW_SIDEBAR_BREAKPOINT)
+}
+
+/// 未分组项在可见项目序列中的插入位：存在前驱项目 id 时插到其后，否则最前。
+pub fn sidebar_ungrouped_insert_index(visible_ids: &[i64], after: Option<i64>) -> usize {
+    after
+        .and_then(|id| visible_ids.iter().position(|visible| *visible == id))
+        .map_or(0, |index| index + 1)
+}
+
+/// 侧栏（项目 + 未分组）拖拽重排规划：返回（新可见序列, 未分组前驱项目 id）。
+/// `seq` 含 `SIDEBAR_UNGROUPED_ID` 占位；落位口径与 Tauri `project-sidebar`
+/// 的 dnd-kit arrayMove 一致（移除后按 over 原下标插入）。
+pub fn plan_sidebar_reorder(
+    seq: &[i64],
+    active: i64,
+    over: i64,
+) -> Option<(Vec<i64>, Option<i64>)> {
+    if active == over {
+        return None;
+    }
+    let old_index = seq.iter().position(|id| *id == active)?;
+    let new_index = seq.iter().position(|id| *id == over)?;
+    let mut reordered = seq.to_vec();
+    let moved = reordered.remove(old_index);
+    reordered.insert(new_index.min(reordered.len()), moved);
+    let ug_index = reordered
+        .iter()
+        .position(|id| *id == SIDEBAR_UNGROUPED_ID)?;
+    let after = if ug_index > 0 {
+        let prev = reordered[ug_index - 1];
+        (prev != SIDEBAR_UNGROUPED_ID).then_some(prev)
+    } else {
+        None
+    };
+    Some((reordered, after))
+}
+
+/// 右键「截止日期」相对快捷档（Tauri `buildQuickDateTimeOptions` 同口径）：
+/// 一小时后 / 今天晚些时候（22:00，已过 22:00 隐藏）/ 明天 09:00 / 下周一 09:00。
+/// 返回 `(key, 文案, 毫秒时间戳)`。
+pub fn quick_due_time_options(now_ms: i64) -> Vec<(&'static str, String, i64)> {
+    const WEEKDAYS: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    let Some(now) = Local.timestamp_millis_opt(now_ms).single() else {
+        return Vec::new();
+    };
+    let day = now.date_naive();
+    let at = |date: NaiveDate, hour: u32, minute: u32| -> i64 {
+        date.and_hms_opt(hour, minute, 0)
+            .and_then(|naive| naive.and_local_timezone(Local).single())
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or_else(|| {
+                day_start(now_ms)
+                    + (date - day).num_days() * 86_400_000
+                    + i64::from(hour) * 3_600_000
+                    + i64::from(minute) * 60_000
+            })
+    };
+    let weekday = |date: NaiveDate| WEEKDAYS[date.weekday().num_days_from_monday() as usize];
+    let in1h = now_ms + 3_600_000;
+    let hhmm = |ms: i64| {
+        Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .map(|dt| dt.format("%H:%M").to_string())
+            .unwrap_or_default()
+    };
+    let mut out = vec![("in1h", format!("一小时后（{}）", hhmm(in1h)), in1h)];
+    let tonight = at(day, 22, 0);
+    if now_ms < tonight {
+        out.push(("tonight", "今天晚些时候（22:00）".to_string(), tonight));
+    }
+    let tomorrow = day + chrono::Duration::days(1);
+    out.push((
+        "tomorrow",
+        format!("明天（{} 09:00）", weekday(tomorrow)),
+        at(tomorrow, 9, 0),
+    ));
+    let monday_offset = 7 - day.weekday().num_days_from_monday() as i64;
+    let next_monday = day + chrono::Duration::days(monday_offset);
+    out.push((
+        "nextWeek",
+        format!("下周（{} 09:00）", weekday(next_monday)),
+        at(next_monday, 9, 0),
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3457,6 +3551,76 @@ mod r9_logic_tests {
         assert_eq!(
             holiday_status_text(stamp, 1),
             "上次成功更新：2026-12-17 03:49 · 连续失败 1 次"
+        );
+    }
+
+    /// 窄窗自动折叠 + 手动覆盖优先（Tauri sidebar-collapsed.ts 同口径）。
+    #[test]
+    fn sidebar_collapsed_manual_override_and_narrow_breakpoint() {
+        assert!(!resolve_sidebar_collapsed(None, 1280.0));
+        assert!(resolve_sidebar_collapsed(None, 1023.0));
+        assert!(!resolve_sidebar_collapsed(Some(false), 900.0));
+        assert!(resolve_sidebar_collapsed(Some(true), 1280.0));
+    }
+
+    #[test]
+    fn sidebar_ungrouped_insert_index_after_predecessor() {
+        assert_eq!(sidebar_ungrouped_insert_index(&[10, 20], None), 0);
+        assert_eq!(sidebar_ungrouped_insert_index(&[10, 20], Some(10)), 1);
+        assert_eq!(sidebar_ungrouped_insert_index(&[10, 20], Some(20)), 2);
+        assert_eq!(sidebar_ungrouped_insert_index(&[10, 20], Some(99)), 0);
+    }
+
+    #[test]
+    fn sidebar_reorder_moves_ungrouped_and_records_predecessor() {
+        let seq = vec![SIDEBAR_UNGROUPED_ID, 10, 20, 30];
+        let (next, after) = plan_sidebar_reorder(&seq, SIDEBAR_UNGROUPED_ID, 20).expect("plan");
+        assert_eq!(next, vec![10, 20, SIDEBAR_UNGROUPED_ID, 30]);
+        assert_eq!(after, Some(20));
+        let (next, after) = plan_sidebar_reorder(&seq, 30, SIDEBAR_UNGROUPED_ID).expect("plan");
+        assert_eq!(next, vec![30, SIDEBAR_UNGROUPED_ID, 10, 20]);
+        assert_eq!(after, Some(30), "未分组前驱 = 拖到它之前的项目");
+        let (_, after) = plan_sidebar_reorder(&seq, 10, 20).expect("plan");
+        assert_eq!(after, None, "未分组仍在最前时无前驱");
+        assert!(plan_sidebar_reorder(&seq, 10, 10).is_none());
+    }
+
+    /// 右键截止快捷档：相对时间、已过 22:00 隐藏今晚、明天/下周一 09:00。
+    #[test]
+    fn quick_due_time_options_mirror_tauri_and_hide_past_tonight() {
+        let morning = Local
+            .with_ymd_and_hms(2026, 12, 21, 10, 0, 0)
+            .single()
+            .expect("dt");
+        let options = quick_due_time_options(morning.timestamp_millis());
+        let keys: Vec<&str> = options.iter().map(|(key, ..)| *key).collect();
+        assert_eq!(keys, vec!["in1h", "tonight", "tomorrow", "nextWeek"]);
+        assert_eq!(options[0].1, "一小时后（11:00）");
+        assert_eq!(options[1].1, "今天晚些时候（22:00）");
+        assert_eq!(options[2].1, "明天（周二 09:00）");
+        assert_eq!(options[3].1, "下周（周一 09:00）");
+        let late = Local
+            .with_ymd_and_hms(2026, 12, 21, 22, 30, 0)
+            .single()
+            .expect("dt");
+        let late_options = quick_due_time_options(late.timestamp_millis());
+        let late_keys: Vec<&str> = late_options.iter().map(|(key, ..)| *key).collect();
+        assert!(!late_keys.contains(&"tonight"));
+        let tomorrow = Local
+            .timestamp_millis_opt(options[2].2)
+            .single()
+            .expect("dt");
+        assert_eq!(
+            tomorrow.format("%Y-%m-%d %H:%M").to_string(),
+            "2026-12-22 09:00"
+        );
+        let next_monday = Local
+            .timestamp_millis_opt(options[3].2)
+            .single()
+            .expect("dt");
+        assert_eq!(
+            next_monday.format("%Y-%m-%d %H:%M").to_string(),
+            "2026-12-28 09:00"
         );
     }
 }

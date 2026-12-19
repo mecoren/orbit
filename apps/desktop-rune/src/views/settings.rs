@@ -3665,6 +3665,40 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             ));
         }
     }
+    // 云端诊断卡（Tauri diagnostics-section「云端存储」同口径）：仅排障用的单向同步。
+    let sync_configured = s
+        .settings_data
+        .as_ref()
+        .and_then(|d| d.sync_config.as_ref())
+        .is_some_and(|config| config.is_active != 0);
+    if sync_configured {
+        rows.push(setting_row(
+            s,
+            p,
+            "云端存储",
+            Some(info_text(
+                p,
+                "单向同步只用于判断卡在拉取还是推送；它会跳过另一侧，不要当作常规同步使用。"
+                    .to_string(),
+            )),
+        ));
+        rows.push(action_row(
+            s,
+            p,
+            "云端仅推送",
+            "跳过拉取，只上传本机变更（排障用）",
+            "开始",
+            |s| s.run_diag_sync(false),
+        ));
+        rows.push(action_row(
+            s,
+            p,
+            "云端先拉后推",
+            "先合并云端变更再上传本机（排障用）",
+            "开始",
+            |s| s.run_diag_sync(true),
+        ));
+    }
     // 云端孤儿清理（docs/15）：扫描 → 确认删除（epoch CAS）；分桶回收只动 tables/。
     let orphan_count = s
         .cloud_orphans

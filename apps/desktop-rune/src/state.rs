@@ -766,6 +766,12 @@ pub struct State {
     pub quick: QuickView,
     pub view_mode: ViewMode,
     pub sidebar_collapsed: bool,
+    /// 手动覆盖的侧栏折叠态（None = 未干预，按窄窗断点自动；R47）。
+    pub sidebar_manual_collapsed: Option<bool>,
+    /// 未分组在侧栏项目序列中的前驱项目 id（None = 最前；R47 拖拽排序持久化）。
+    pub ungrouped_after: Option<i64>,
+    /// 多选 Shift 区间锚点（最近一次非 Shift 勾选的任务 id）。
+    pub multi_anchor: Option<i64>,
     /// 侧栏「已归档」项目组展开态（默认折叠，与 Tauri 侧栏一致）。
     pub archived_open: bool,
     /// 标题栏置顶（pin）：会话内生效，经 `WindowHandle::set_always_on_top`。
@@ -1283,6 +1289,9 @@ impl Default for State {
             quick: QuickView::Today,
             view_mode: ViewMode::List,
             sidebar_collapsed: false,
+            sidebar_manual_collapsed: None,
+            ungrouped_after: None,
+            multi_anchor: None,
             archived_open: false,
             window_pinned: false,
             sidebar_width: 184.0,
@@ -2156,6 +2165,7 @@ impl State {
         };
         self.multi_mode = true;
         self.multi.clear();
+        self.multi_anchor = None;
         for id in &self.row_ids[low..=high] {
             self.multi.insert(*id);
         }
@@ -7997,6 +8007,56 @@ impl State {
         });
     }
 
+    /// 诊断「单向同步（排障）」：仅推送 / 先拉后推（Tauri `cloud_sync_push_only` /
+    /// `cloud_sync_pull_then_push` 同口径；失败 toast/密钥不匹配进恢复页）。
+    pub fn run_diag_sync(&mut self, pull_first: bool) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(record) = self
+            .settings_data
+            .as_ref()
+            .and_then(|d| d.sync_config.clone())
+        else {
+            self.settings_message = Some((false, "尚未配置云同步".to_string()));
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        service::reset_sync_progress();
+        self.sync_running = true;
+        self.sync_stage = if pull_first {
+            "先拉后推…".to_string()
+        } else {
+            "仅推送…".to_string()
+        };
+        self.sync_percent = 0;
+        self.spawn(async move {
+            let result = async {
+                let engine = service::sync_engine(&pool, &data_dir)?;
+                if pull_first {
+                    service::run_pull_then_push(&engine, &record, &data_dir).await
+                } else {
+                    service::run_push_only_manual(&engine, &record, &data_dir).await
+                }
+            }
+            .await;
+            match result {
+                Ok(message) => Msg::Toast(
+                    format!("诊断同步完成：{message}"),
+                    crate::state::ToastKind::Success,
+                ),
+                Err(error) if error.contains("[key_mismatch]") => Msg::SyncOutcome {
+                    message: error,
+                    key_mismatch: true,
+                },
+                Err(error) => Msg::Toast(
+                    format!("诊断同步失败：{error}"),
+                    crate::state::ToastKind::Error,
+                ),
+            }
+        });
+    }
+
     /// 取消进行中的同步：置取消令牌，core 在下一个检查点收尾（已传部分保留）。
     pub fn cancel_sync(&mut self) {
         if service::request_sync_cancel() {
@@ -8898,6 +8958,14 @@ impl State {
         self.label_editor.message = None;
     }
 
+    /// 取消标签行内编辑：清空编辑态与草稿（保留弹层打开）。
+    pub fn cancel_label_edit(&mut self) {
+        self.label_editor.edit_id = None;
+        self.label_editor.name = TextEdit::new("");
+        self.label_editor.confirm_delete = None;
+        self.label_editor.message = None;
+    }
+
     pub fn set_label_color(&mut self, color: &str) {
         self.label_editor.color = color.to_uppercase();
     }
@@ -9613,6 +9681,7 @@ impl State {
                 Some("multi") => {
                     s.multi_mode = !s.multi_mode;
                     s.multi.clear();
+                    s.multi_anchor = None;
                 }
                 Some("stats") => s.open_stats(),
                 Some("trash") => s.open_trash(),
@@ -9644,13 +9713,40 @@ impl State {
     // ── 多选批量 ────────────────────────────────────────────────────────────
 
     pub fn toggle_multi(&mut self, id: i64) {
+        self.multi_anchor = Some(id);
         if !self.multi.remove(&id) {
             self.multi.insert(id);
         }
     }
 
+    /// Shift+点击：以上次勾选为锚做可见行区间选择（Tauri `toggleSelect(id, shift)` 同口径，
+    /// 区间替换当前多选集；无锚或锚不可见时退普通勾选）。
+    pub fn toggle_multi_shift(&mut self, id: i64) {
+        self.multi_mode = true;
+        if let Some(anchor) = self.multi_anchor {
+            let ids: Vec<i64> = self
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    logic::ListRow::Task(index) => self.task_refs.get(*index).map(|task| task.id),
+                    _ => None,
+                })
+                .collect();
+            if let (Some(a), Some(b)) = (
+                ids.iter().position(|candidate| *candidate == anchor),
+                ids.iter().position(|candidate| *candidate == id),
+            ) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                self.multi = ids[lo..=hi].iter().copied().collect();
+                return;
+            }
+        }
+        self.toggle_multi(id);
+    }
+
     pub fn clear_multi(&mut self) {
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         self.batch_labels_open = false;
     }
@@ -9712,6 +9808,7 @@ impl State {
             .collect();
         self.batch_labels_open = false;
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         if added.is_empty() && removed.is_empty() {
             return;
@@ -9788,6 +9885,7 @@ impl State {
             self.push_field_undo(FieldUndo::Batch(BatchUndo::Complete(items)));
         }
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         self.spawn_batch_complete(async move {
             let mut next_items = Vec::new();
@@ -9824,6 +9922,7 @@ impl State {
             self.push_field_undo(FieldUndo::Batch(BatchUndo::Complete(items)));
         }
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         let patch_ids = ids.clone();
         self.spawn_tasks_patch(patch_ids, async move {
@@ -9850,6 +9949,7 @@ impl State {
             self.push_field_undo(FieldUndo::Batch(BatchUndo::Favorite(previous)));
         }
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         let patch_ids = ids.clone();
         self.spawn_tasks_patch(patch_ids, async move {
@@ -9905,6 +10005,7 @@ impl State {
             })
             .collect();
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         if planned.is_empty() {
             return;
@@ -9935,6 +10036,7 @@ impl State {
         };
         self.push_field_undo(FieldUndo::Batch(BatchUndo::Delete(ids.clone())));
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         let remove_ids = ids.clone();
         self.spawn_task_remove(remove_ids, async move {
@@ -9961,6 +10063,7 @@ impl State {
             self.push_field_undo(FieldUndo::Batch(BatchUndo::Priority(previous)));
         }
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         let patch_ids = ids.clone();
         self.spawn_tasks_patch(patch_ids, async move {
@@ -9987,6 +10090,7 @@ impl State {
             self.push_field_undo(FieldUndo::Batch(BatchUndo::Project(previous)));
         }
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         let patch_ids = ids.clone();
         self.spawn_tasks_patch(patch_ids, async move {
@@ -10059,6 +10163,7 @@ impl State {
             return;
         };
         self.multi.clear();
+        self.multi_anchor = None;
         self.multi_mode = false;
         let patch_ids = ids.clone();
         self.spawn_tasks_patch(patch_ids, async move {
@@ -10121,11 +10226,14 @@ impl State {
                 },
             ));
         }
-        let due = rune::PopupMenu::new()
-            .item(rune::PopupItem::new("due:today", "今天"))
-            .item(rune::PopupItem::new("due:tomorrow", "明天"))
-            .item(rune::PopupItem::new("due:pick", "选择日期和时间…"))
+        let mut due = rune::PopupMenu::new();
+        for (key, label, timestamp) in logic::quick_due_time_options(logic::now_ms()) {
+            let _ = key;
+            due = due.item(rune::PopupItem::new(format!("due:at:{timestamp}"), label));
+        }
+        let due = due
             .separator()
+            .item(rune::PopupItem::new("due:pick", "选择日期和时间…"))
             .item(rune::PopupItem::new("due:clear", "清除日期"));
         let mut labels = rune::PopupMenu::new();
         if let Some(snapshot) = &self.snapshot {
@@ -10237,16 +10345,10 @@ impl State {
             if let Ok(priority) = value.parse::<i32>() {
                 self.set_priority(id, priority.clamp(0, 5));
             }
-        } else if picked == "due:today" {
-            self.set_due(
-                id,
-                Some(logic::day_start(logic::local_today_zero()) + 18 * 3_600_000),
-            );
-        } else if picked == "due:tomorrow" {
-            self.set_due(
-                id,
-                Some(logic::day_start(logic::local_today_zero()) + 86_400_000 + 18 * 3_600_000),
-            );
+        } else if let Some(value) = picked.strip_prefix("due:at:") {
+            if let Ok(timestamp) = value.parse::<i64>() {
+                self.set_due(id, Some(timestamp));
+            }
         } else if picked == "due:clear" {
             self.set_due(id, None);
         } else if picked == "project:none" {
@@ -10385,6 +10487,39 @@ impl State {
         self.rebuild_rows();
         self.spawn_task_patch(id, async move {
             service::update_task_position(&pool, id, new_position).await
+        });
+    }
+
+    /// 标题栏折叠钮：手动覆盖窄窗自动折叠（R47，Tauri sidebar-collapsed 同口径）。
+    pub fn toggle_sidebar_collapsed(&mut self) {
+        let next = !self.sidebar_collapsed;
+        self.sidebar_manual_collapsed = Some(next);
+        self.sidebar_collapsed = next;
+    }
+
+    /// 未分组参与的项目拖拽：按可见序列重排（含未分组占位），未分组前驱落偏好，
+    /// 项目按可见序列重新编号（Tauri `handleDragEnd` 同口径；不参与改父）。
+    pub fn commit_sidebar_reorder(&mut self, seq: &[i64], active: i64, over: i64) {
+        self.drag_project = None;
+        self.drag_project_steps = 0;
+        let Some((reordered, after)) = logic::plan_sidebar_reorder(seq, active, over) else {
+            return;
+        };
+        self.ungrouped_after = after;
+        save_prefs(self);
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let order: Vec<i64> = reordered
+            .into_iter()
+            .filter(|id| *id != logic::SIDEBAR_UNGROUPED_ID)
+            .collect();
+        self.spawn_write_projects(async move {
+            for (index, project_id) in order.iter().enumerate() {
+                service::update_project_layout(&pool, *project_id, Some((index + 1) as f64), None)
+                    .await?;
+            }
+            Ok(())
         });
     }
 
@@ -12333,6 +12468,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         Key::Escape if s.multi_mode && !s.multi.is_empty() => {
             s.multi.clear();
+            s.multi_anchor = None;
             true
         }
         _ => false,
@@ -12368,7 +12504,10 @@ pub fn setup(s: &mut State, waker: Waker) {
     // 与 Tauri `loadHideDone` 同口径：未存过 = 默认隐藏已完成（完成行在「已完成」
     // / Logbook 快捷视图查看）；存量设置文件里的显式 false 仍生效。
     s.hide_completed = prefs.hide_completed.unwrap_or(true);
-    s.sidebar_collapsed = prefs.sidebar_collapsed.unwrap_or(false);
+    s.sidebar_manual_collapsed = prefs.sidebar_collapsed;
+    s.ungrouped_after = prefs.sidebar_ungrouped_after;
+    s.sidebar_collapsed =
+        logic::resolve_sidebar_collapsed(s.sidebar_manual_collapsed, s.viewport_w);
     s.sidebar_width = prefs.sidebar_width.unwrap_or(184.0).clamp(150.0, 320.0);
     s.detail_width = prefs
         .detail_width
@@ -12542,6 +12681,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     {
         s.viewport_w = width;
         s.viewport_h = height;
+        let collapsed = logic::resolve_sidebar_collapsed(s.sidebar_manual_collapsed, s.viewport_w);
+        if collapsed != s.sidebar_collapsed {
+            s.sidebar_collapsed = collapsed;
+            changed = true;
+        }
     }
     // 描述悬浮预览：停留满延迟才开（防呆），期间每帧续 poll。
     if s.tick_desc_preview() {
@@ -12902,7 +13046,8 @@ pub fn save_prefs(s: &State) {
     prefs.font_scale_level = Some(s.font_scale_level);
     prefs.font_weight_level = Some(s.font_weight_level);
     prefs.hide_completed = Some(s.hide_completed);
-    prefs.sidebar_collapsed = Some(s.sidebar_collapsed);
+    prefs.sidebar_collapsed = s.sidebar_manual_collapsed;
+    prefs.sidebar_ungrouped_after = s.ungrouped_after;
     prefs.capacity_budget = logic::parse_capacity_budget(&s.capacity_input.text);
     prefs.desc_preview_enabled = Some(s.desc_preview_enabled);
     prefs.desc_preview_delay_ms = Some(s.desc_preview_delay_ms);

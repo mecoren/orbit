@@ -802,6 +802,9 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 s.open_detail(id);
             }
         })
+        .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+            s.toggle_multi_shift(id)
+        })
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
             s.open_task_menu(id, press, tx);
         })
@@ -820,18 +823,19 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             },
         )
         .child(
-            row()
-                .key("check-cell")
-                .w(26.0)
-                .center_y()
-                .child(widgets::checkbox(
+            row().key("check-cell").w(26.0).center_y().child(
+                widgets::checkbox(
                     p,
                     format!("check-{id}"),
                     done,
                     format!("完成 {}", &*task.title),
                     if overdue { Some(p.danger) } else { None },
                     move |s: &mut State| s.toggle_complete(id),
-                )),
+                )
+                .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+                    s.toggle_multi_shift(id)
+                }),
+            ),
         )
         .child(title_cell);
 

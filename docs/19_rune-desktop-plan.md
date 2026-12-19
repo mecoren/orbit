@@ -3572,8 +3572,8 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | --- | --- | --- | --- |
 | P0 同步与基线 | `git fetch` 快进 `79e934bb`；R46 P7/P8 收口提交 `99921d20` 并推送；无其它可合并分支 | 八门禁基线全绿；`git status` 干净 | 通过 |
 | P1 上游追新 | `Cargo.toml` / About OSS 升 `a2c59a478a24bd14e40f8fa09a563a23b5135cd9`（+16 提交：EG1-PR5 空间节点裁剪窗口、纯滚动平滑滑行、虚拟化离屏保焦、空间偏移绘制/命中一致、a11y 增量几何）；本地 worktree `.refs/rune-a2c59a47`；零 API 适配；`Cargo.lock` 依赖图无变化 | `cargo check --all-targets` 0（5m07s）；`cargo fmt --check` 0；`cargo clippy --all-targets -D warnings` 0；防漂移单测通过 | 通过 |
-| P2 侧栏/列表交互 | 待填 | 待填 | 待填 |
-| P3 菜单/标签/诊断长尾 | 待填 | 待填 | 待填 |
+| P2 侧栏/列表交互 | 窄窗自动折叠（Tauri `resolveSidebarCollapsed` 同口径：`<1024` 自动收起、手动覆盖持久化、视口按逻辑点）；未分组参与侧栏拖拽排序（`sidebar_ungrouped_after` 前驱项目持久化 + 项目可见序重编号落库）；列表/表格 Shift 区间多选（`Mods::SHIFT` + 可见行序锚点扩选，替换选区） | 新增 5 条纯逻辑/状态用例；`cargo test --lib` **198 passed / 0 failed**；`cargo check/clippy` 0 | 通过 |
+| P3 菜单/标签/诊断长尾 | 右键「截止日期」补相对快捷档（一小时后/今天晚些时候 22:00 已过隐藏/明天 09:00/下周一 09:00 + 选择日期和时间/清除）；标签管理行内编辑（编辑态行内输入 + 保存/取消，隐藏底部新建行）；诊断云端存储行（云端仅推送/云端先拉后推，`service::run_pull_then_push` + `run_push_only_manual`）；`rune-parity` 移除已接入白名单项 | 新增 4 条逻辑/渲染用例；`cargo test --lib` **198 passed**；`RUNE_PARITY_OK` / `RUNE_STYLE_AUDIT_OK（32/32）` | 通过 |
 | P4 UI/布局/动效优化 | 待填 | 待填 | 待填 |
 | P5 性能复验 | 待填 | 待填 | 待填 |
 | P6 终验交付 | 待填 | 待填 | 待填 |

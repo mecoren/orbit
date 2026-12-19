@@ -121,7 +121,6 @@ const TAURI_ONLY = new Map([
   ["asset_api::gc_local_attachments", "Rune 启动轻维护/手动维护内部覆盖，无独立入口"],
   ["business_api::list_todo_task_relations", "Rune 详情走 todo_api::list_task_relations 双向下推；Tauri 走分页通道内存过滤"],
   ["full_sync_backup_api::save_backup_prefs", "Rune 走 full_sync_backup::save_prefs（service 封装）"],
-  ["cloud_sync_api::pull_then_push", "同上"],
   ["cloud_sync_api::force_sync", "同上"],
   ["cloud_sync_api::get_state", "Rune 同步状态在 State 内（进度/取消/结果），无 IPC 查询"],
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；Rune 无 IPC 层"],

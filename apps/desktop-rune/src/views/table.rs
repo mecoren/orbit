@@ -363,6 +363,9 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 s.open_detail(id);
             }
         })
+        .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+            s.toggle_multi_shift(id)
+        })
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
             s.open_task_menu(id, press, tx);
         })
@@ -372,14 +375,19 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 .w(TITLE_COL_WIDTH)
                 .gap(SPACE_MD)
                 .center_y()
-                .child(widgets::checkbox(
-                    p,
-                    format!("table-check-{id}"),
-                    done,
-                    format!("完成 {}", &*task.title),
-                    None,
-                    move |s: &mut State| s.toggle_complete(id),
-                ))
+                .child(
+                    widgets::checkbox(
+                        p,
+                        format!("table-check-{id}"),
+                        done,
+                        format!("完成 {}", &*task.title),
+                        None,
+                        move |s: &mut State| s.toggle_complete(id),
+                    )
+                    .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+                        s.toggle_multi_shift(id)
+                    }),
+                )
                 .child(
                     text(&*task.title)
                         .font(theme::style(theme::TEXT_SMALL))

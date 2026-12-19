@@ -3455,4 +3455,95 @@ mod tests {
         );
         assert!(!rt.state.tick_folds(), "折叠完成后静止");
     }
+
+    /// Shift 区间多选：以最近勾选为锚，按可见行序扩选并替换选区（R47）。
+    #[test]
+    fn shift_click_extends_multi_selection_from_anchor() {
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![
+                task_item(1, "甲", 0),
+                task_item(2, "乙", 0),
+                task_item(3, "丙", 0),
+                task_item(4, "丁", 0),
+            ],
+            all: 4,
+            undone: 4,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        state.toggle_multi(2);
+        assert_eq!(state.multi_anchor, Some(2));
+        assert_eq!(state.multi, [2].into_iter().collect());
+        state.toggle_multi_shift(4);
+        assert!(state.multi_mode);
+        assert_eq!(state.multi, [2, 3, 4].into_iter().collect());
+        assert_eq!(state.multi_anchor, Some(2), "Shift 不移动锚点");
+        state.clear_multi();
+        assert!(state.multi.is_empty());
+        assert_eq!(state.multi_anchor, None);
+    }
+
+    /// 标签管理行内编辑：编辑态行内出保存/取消，隐藏底部新建行（R47）。
+    #[test]
+    fn label_manager_inline_edit_swaps_row_controls() {
+        use orbit_core::models::business::TodoLabel;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            labels: vec![TodoLabel {
+                id: 5,
+                uuid: "l5".to_string(),
+                title: "工作".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 1,
+                updated_at: 1,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..crate::service::Snapshot::default()
+        });
+        state.open_label_manager();
+        state.begin_label_edit(5);
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("label-row-5").is_some());
+        assert!(rt.find("label-save").is_some(), "编辑态应出现行内保存钮");
+        assert!(rt.find("label-cancel").is_some(), "编辑态应出现取消钮");
+        assert!(rt.find("label-add").is_none(), "编辑态不再显示底部新建行");
+        rt.update(|s, _| s.cancel_label_edit());
+        rt.frame(0.0);
+        assert!(rt.find("label-edit").is_some(), "取消后恢复编辑入口");
+        assert!(rt.find("label-add").is_some(), "取消后恢复新建行");
+    }
+
+    /// 侧栏折叠手动覆盖 + 未分组前驱偏好落盘（R47）。
+    #[test]
+    fn sidebar_toggle_records_manual_override_and_persists_ungrouped_anchor() {
+        let mut state = State::default();
+        assert!(!state.sidebar_collapsed);
+        state.toggle_sidebar_collapsed();
+        assert!(state.sidebar_collapsed);
+        assert_eq!(state.sidebar_manual_collapsed, Some(true));
+        state.toggle_sidebar_collapsed();
+        assert!(!state.sidebar_collapsed);
+        assert_eq!(state.sidebar_manual_collapsed, Some(false));
+        let dir = std::env::temp_dir().join(format!("orbit-rune-sidebar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let prefs = crate::settings::Prefs {
+            sidebar_collapsed: Some(true),
+            sidebar_ungrouped_after: Some(42),
+            ..Default::default()
+        };
+        crate::settings::save(&dir, &prefs);
+        let loaded = crate::settings::load(&dir);
+        assert_eq!(loaded.sidebar_collapsed, Some(true));
+        assert_eq!(loaded.sidebar_ungrouped_after, Some(42));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

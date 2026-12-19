@@ -446,6 +446,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
         let title = label.title.clone();
         let color = parse_hex(&label.hex_color, p.accent);
         let confirming = editor.confirm_delete == Some(id);
+        let editing = editor.edit_id == Some(id);
         let mut line = row()
             .key(format!("label-row-{id}"))
             .w_full()
@@ -455,16 +456,34 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
             .center_y()
             .radius(RADIUS)
             .hover(p.hover)
-            .child(el().size(10.0, 10.0).radius(5.0).fill(color))
-            .child(
-                text(title)
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.ink)
-                    .grow(1.0)
-                    .truncate(),
-            );
-        if confirming {
+            .child(el().size(10.0, 10.0).radius(5.0).fill(color));
+        if editing {
+            // 行内编辑（Tauri label-manager 同口径）：行内输入 + 回车/保存，取消退出。
             line = line
+                .child(
+                    TextInput::new(&editor.name)
+                        .placeholder("标签名称")
+                        .width(None)
+                        .height(28.0)
+                        .on_edit(|s: &mut State| &mut s.label_editor.name)
+                        .on_submit(|s: &mut State, _| s.save_label())
+                        .build(kit),
+                )
+                .child(action_button(p, "label-save", "保存", true, |s| {
+                    s.save_label()
+                }))
+                .child(action_button(p, "label-cancel", "取消", false, |s| {
+                    s.cancel_label_edit()
+                }));
+        } else if confirming {
+            line = line
+                .child(
+                    text(title)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
                 .child(
                     text("删除后任务上的该标签一并移除")
                         .font(theme::style(theme::TEXT_CAPTION))
@@ -486,6 +505,13 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 ));
         } else {
             line = line
+                .child(
+                    text(title)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
                 .child(action_button(p, "label-edit", "编辑", false, move |s| {
                     s.begin_label_edit(id)
                 }))
@@ -576,8 +602,8 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 .color(p.danger),
         );
     }
-    card = card
-        .child(
+    if editor.edit_id.is_none() {
+        card = card.child(
             row()
                 .w_full()
                 .gap(SPACE_MD)
@@ -591,28 +617,20 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                         .on_submit(|s: &mut State, _| s.save_label())
                         .build(kit),
                 )
-                .child(action_button(
-                    p,
-                    "label-save",
-                    if editor.edit_id.is_some() {
-                        "保存"
-                    } else {
-                        "添加"
-                    },
-                    true,
-                    |s| s.save_label(),
-                )),
-        )
-        .child(swatches)
-        .child(
-            text(if editor.edit_id.is_some() {
-                "正在编辑已有标签；清空输入后点「添加」即新建。"
-            } else {
-                "选择颜色后输入名称，回车或点「添加」创建。"
-            })
-            .font(theme::style(theme::TEXT_CAPTION))
-            .color(p.faint),
+                .child(action_button(p, "label-add", "添加", true, |s| {
+                    s.save_label()
+                })),
         );
+    }
+    card = card.child(swatches).child(
+        text(if editor.edit_id.is_some() {
+            "正在行内编辑：回车或点「保存」写回，色板改色后一并保存。"
+        } else {
+            "选择颜色后输入名称，回车或点「添加」创建。"
+        })
+        .font(theme::style(theme::TEXT_CAPTION))
+        .color(p.faint),
+    );
 
     modal_root(p, "label-scrim", |s| s.close_label_manager(), card)
 }

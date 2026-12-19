@@ -89,3 +89,6 @@ pub const RADIUS_PILL: f32 = 999.;
 
 // 紧凑标签 / 状态胶囊
 pub const CHIP_HEIGHT: f32 = 20.;
+
+// 侧栏自动折叠断点（与 Tauri useIsNarrow <lg=1024 同口径；手动覆盖优先）。
+pub const NARROW_SIDEBAR_BREAKPOINT: f32 = 1024.;
