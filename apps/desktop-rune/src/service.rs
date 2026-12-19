@@ -146,6 +146,8 @@ pub struct Snapshot {
     pub attachment_task_ids: HashSet<i64>,
     pub open_subtask_task_ids: HashSet<i64>,
     pub relation_task_ids: HashSet<i64>,
+    /// 任务 id → 出向关联数量（行内「依赖数量徽标」；0 不收录）。
+    pub relation_counts: HashMap<i64, i64>,
     pub tasks_truncated: bool,
     /// 待回顾项目（回顾中心徽标与列表；只读聚合）。
     pub review_due: Vec<orbit_core::api::project_review_api::ProjectReviewStatus>,
@@ -391,6 +393,7 @@ impl Snapshot {
                 self.attachment_task_ids.remove(id);
                 self.open_subtask_task_ids.remove(id);
                 self.relation_task_ids.remove(id);
+                self.relation_counts.remove(id);
             }
         }
         if index_changed {
@@ -449,6 +452,7 @@ impl Snapshot {
             self.attachment_task_ids.remove(id);
             self.open_subtask_task_ids.remove(id);
             self.relation_task_ids.remove(id);
+            self.relation_counts.remove(id);
         }
         self.recompute_counts();
         true
@@ -533,14 +537,17 @@ impl Snapshot {
             self.open_subtask_task_ids.remove(&data.task_id);
         }
         // 关联旗标：只看出边（task_id == 当前任务）；入边不计（与 GROUP BY task_id 同口径）。
-        if data
+        let relation_count = data
             .relations
             .iter()
-            .any(|relation| relation.task_id == data.task_id)
-        {
+            .filter(|relation| relation.task_id == data.task_id)
+            .count() as i64;
+        if relation_count > 0 {
             self.relation_task_ids.insert(data.task_id);
+            self.relation_counts.insert(data.task_id, relation_count);
         } else {
             self.relation_task_ids.remove(&data.task_id);
+            self.relation_counts.remove(&data.task_id);
         }
     }
 }
@@ -1168,12 +1175,17 @@ async fn load_snapshot_with_limit(pool: &SqlitePool, limit: usize) -> Result<Sna
     let open_subtask_task_ids = open_subtask_rows
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
-    let relation_task_ids = relation_rows
+    let (relation_task_ids, relation_counts): (HashSet<i64>, HashMap<i64, i64>) = relation_rows
         .map(|rows| {
-            rows.into_iter()
-                .filter(|row| row.relation_count > 0)
-                .map(|row| row.task_id)
-                .collect()
+            let mut ids = HashSet::new();
+            let mut counts = HashMap::new();
+            for row in rows {
+                if row.relation_count > 0 {
+                    ids.insert(row.task_id);
+                    counts.insert(row.task_id, row.relation_count);
+                }
+            }
+            (ids, counts)
         })
         .unwrap_or_default();
     let task_by_id = tasks
@@ -1221,6 +1233,7 @@ async fn load_snapshot_with_limit(pool: &SqlitePool, limit: usize) -> Result<Sna
         attachment_task_ids,
         open_subtask_task_ids,
         relation_task_ids,
+        relation_counts,
         tasks_truncated,
         review_due,
     })

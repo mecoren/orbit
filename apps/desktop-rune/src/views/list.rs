@@ -748,7 +748,21 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     ),
             );
         }
-        if snap.relation_task_ids.contains(&id) {
+        if let Some(count) = snap.relation_counts.get(&id) {
+            title_cell = title_cell.child(
+                row()
+                    .key(format!("relation-{id}"))
+                    .gap(2.0)
+                    .center_y()
+                    .help(format!("关联任务 {count} 个"))
+                    .child(meta_icon(&icons::LINK))
+                    .child(
+                        text(count.to_string())
+                            .font(theme::style(theme::TEXT_MICRO))
+                            .color(p.faint),
+                    ),
+            );
+        } else if snap.relation_task_ids.contains(&id) {
             title_cell = title_cell.child(meta_icon(&icons::LINK));
         }
     }

@@ -1252,6 +1252,27 @@ mod tests {
         assert!(rt.find("filter-edit-3").is_some(), "侧栏筛选器编辑入口");
     }
 
+    /// 列表行关联数量徽标：relation_counts 命中显示 LINK + 数量。
+    #[test]
+    fn list_row_renders_relation_count_badge() {
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "有关联的任务", 0)],
+            all: 1,
+            undone: 1,
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.relation_task_ids.insert(1);
+        snapshot.relation_counts.insert(1, 3);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("relation-1").is_some(), "列表行应显示关联数量徽标");
+    }
+
     /// 侧栏已归档组默认折叠、点击展开；筛选器截止快捷档与自定义区间互斥。
     #[test]
     fn sidebar_archived_collapse_and_filter_due_exclusion() {
