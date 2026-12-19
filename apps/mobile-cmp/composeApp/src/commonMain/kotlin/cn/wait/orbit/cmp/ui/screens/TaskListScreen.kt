@@ -162,9 +162,8 @@ fun TaskListScreen(
     val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
-    val snapshot = state.repo.data
     // 项目视图聚合父项目 + 全部子孙项目任务（对齐 Flutter projectIdsWithDescendants）。
-    val projectIds = remember(snapshot, spec.projectId) {
+    val projectIds = remember(state.repo.projectsRevision, spec.projectId) {
         val root = spec.projectId
         if (root == null) {
             emptySet()
@@ -174,13 +173,13 @@ fun TaskListScreen(
     }
     // 已完成单独拆「已完成」折叠卡，查询时不再用 hideCompleted 过滤掉完成行。
     val listOptions = remember(options) { options.copy(hideCompleted = false) }
-    val filtered = remember(snapshot, spec, listOptions, projectIds) {
+    val filtered = remember(state.repo.tasksRevision, spec, listOptions, projectIds) {
         TaskQuery.filter(state.repo.activeTasks, spec, listOptions, projectIds)
     }
     val undone = remember(filtered) { filtered.filter { !it.done } }
     val today = todayLocal()
     val todayDay = today.epochDay()
-    val doneToday = remember(snapshot, todayDay) {
+    val doneToday = remember(state.repo.tasksRevision, todayDay) {
         state.repo.activeTasks.filter { it.done && it.doneAt == todayDay }
             .sortedByDescending { it.doneAt ?: 0 }
     }

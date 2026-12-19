@@ -35,6 +35,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -502,30 +503,48 @@ class OrbitRepository(
 
     // ── 读 ────────────────────────────────────────────────
 
-    // 派生索引按快照身份缓存：一次 mutation 生成新 OrbitData，下一次读重建一次；
-    // 避免每个页面每帧 filter/associate 整表（侧栏 8 视图 + 项目计数曾是 O(n²)）。
-    private var cachedFor: OrbitData? = null
-    private var cachedActiveTasks: List<Task> = emptyList()
-    private var cachedTrashTasks: List<Task> = emptyList()
-    private var cachedActiveProjects: List<Project> = emptyList()
-    private var cachedArchivedProjects: List<Project> = emptyList()
-    private var cachedSortedProjects: List<Project> = emptyList()
-    private var cachedAliveProjects: List<Project> = emptyList()
-    private var cachedAliveLabels: List<Label> = emptyList()
-    private var cachedAliveTemplates: List<TaskTemplate> = emptyList()
-    private var cachedAliveFilters: List<SavedFilter> = emptyList()
-    private var cachedTaskById: Map<Long, Task> = emptyMap()
-    private var cachedProjectById: Map<Long, Project> = emptyMap()
-    private var cachedLabelById: Map<Long, Label> = emptyMap()
-    private var cachedOpenCounts: Map<Long, Int> = emptyMap()
-    private var cachedProjectTotals: Map<Long, Int> = emptyMap()
-    private var cachedAllOpen: Int = 0
+    // 派生索引按源列表引用整体发布：一次 mutation 生成新 OrbitData，仅当
+    // tasks/projects/labels/templates/filters 任一列表引用变化时才重建；
+    // 设置/主题/同步历史等写入保持列表引用不变，不再触发全表重建（20k 任务场景）。
+    // 单对象发布 + @Volatile 保证后台线程（提醒/备份/同步）读到完整索引，不出现半成品。
+    private class DerivedIndexes(
+        val tasksSource: List<Task>,
+        val projectsSource: List<Project>,
+        val labelsSource: List<Label>,
+        val templatesSource: List<TaskTemplate>,
+        val filtersSource: List<SavedFilter>,
+        val activeTasks: List<Task>,
+        val trashTasks: List<Task>,
+        val aliveProjects: List<Project>,
+        val activeProjects: List<Project>,
+        val archivedProjects: List<Project>,
+        val sortedProjects: List<Project>,
+        val aliveLabels: List<Label>,
+        val aliveTemplates: List<TaskTemplate>,
+        val aliveFilters: List<SavedFilter>,
+        val taskById: Map<Long, Task>,
+        val projectById: Map<Long, Project>,
+        val labelById: Map<Long, Label>,
+        val openCounts: Map<Long, Int>,
+        val projectTotals: Map<Long, Int>,
+        val allOpen: Int,
+    )
 
-    private fun ensureCaches() {
+    @Volatile
+    private var derivedIndexes: DerivedIndexes? = null
+
+    private fun derived(): DerivedIndexes {
         val current = data
-        if (cachedFor === current) return
-        // 单遍构建全部派生索引，最后再发布缓存引用：避免此前先写 cachedFor
-        // 再逐项填充导致后台线程（提醒重排）看到半成品。
+        val cached = derivedIndexes
+        if (cached != null &&
+            cached.tasksSource === current.tasks &&
+            cached.projectsSource === current.projects &&
+            cached.labelsSource === current.labels &&
+            cached.templatesSource === current.templates &&
+            cached.filtersSource === current.savedFilters
+        ) {
+            return cached
+        }
         val active = ArrayList<Task>(current.tasks.size)
         val trash = ArrayList<Task>()
         val taskById = HashMap<Long, Task>(current.tasks.size * 2)
@@ -555,51 +574,61 @@ class OrbitRepository(
         val aliveLabels = current.labels.filter { it.deletedAt == null }
         val aliveTemplates = current.templates.filter { it.deletedAt == null }
         val aliveFilters = current.savedFilters.filter { it.deletedAt == null }
-
-        cachedActiveTasks = active
-        cachedTrashTasks = trash
-        cachedAliveProjects = aliveProjects
-        cachedActiveProjects = activeProjects
-        cachedArchivedProjects = archivedProjects
-        cachedSortedProjects = sortedProjects
-        cachedAliveLabels = aliveLabels
-        cachedAliveTemplates = aliveTemplates
-        cachedAliveFilters = aliveFilters
-        cachedTaskById = taskById
-        cachedProjectById = aliveProjects.associateBy { it.id }
-        cachedLabelById = aliveLabels.associateBy { it.id }
-        cachedOpenCounts = open
-        cachedProjectTotals = totals
-        cachedAllOpen = allOpen
-        cachedFor = current
+        val built = DerivedIndexes(
+            tasksSource = current.tasks,
+            projectsSource = current.projects,
+            labelsSource = current.labels,
+            templatesSource = current.templates,
+            filtersSource = current.savedFilters,
+            activeTasks = active,
+            trashTasks = trash,
+            aliveProjects = aliveProjects,
+            activeProjects = activeProjects,
+            archivedProjects = archivedProjects,
+            sortedProjects = sortedProjects,
+            aliveLabels = aliveLabels,
+            aliveTemplates = aliveTemplates,
+            aliveFilters = aliveFilters,
+            taskById = taskById,
+            projectById = aliveProjects.associateBy { it.id },
+            labelById = aliveLabels.associateBy { it.id },
+            openCounts = open,
+            projectTotals = totals,
+            allOpen = allOpen,
+        )
+        derivedIndexes = built
+        return built
     }
 
     val tasks: List<Task> get() = data.tasks
-    val projects: List<Project> get() { ensureCaches(); return cachedAliveProjects }
-    val labels: List<Label> get() { ensureCaches(); return cachedAliveLabels }
-    val templates: List<TaskTemplate> get() { ensureCaches(); return cachedAliveTemplates }
-    val savedFilters: List<SavedFilter> get() { ensureCaches(); return cachedAliveFilters }
+    val projects: List<Project> get() = derived().aliveProjects
+    val labels: List<Label> get() = derived().aliveLabels
+    val templates: List<TaskTemplate> get() = derived().aliveTemplates
+    val savedFilters: List<SavedFilter> get() = derived().aliveFilters
     val settings: AppSettings get() = data.settings
 
-    val activeTasks: List<Task> get() { ensureCaches(); return cachedActiveTasks }
-    val trashTasks: List<Task> get() { ensureCaches(); return cachedTrashTasks }
-    val activeProjects: List<Project> get() { ensureCaches(); return cachedActiveProjects }
-    val archivedProjects: List<Project> get() { ensureCaches(); return cachedArchivedProjects }
+    val activeTasks: List<Task> get() = derived().activeTasks
+    val trashTasks: List<Task> get() = derived().trashTasks
+    val activeProjects: List<Project> get() = derived().activeProjects
+    val archivedProjects: List<Project> get() = derived().archivedProjects
 
-    fun task(id: Long): Task? { ensureCaches(); return cachedTaskById[id] }
-    fun project(id: Long?): Project? { if (id == null) return null; ensureCaches(); return cachedProjectById[id] }
-    fun label(id: Long): Label? { ensureCaches(); return cachedLabelById[id] }
-    fun labelsOf(task: Task): List<Label> = task.labelIds.mapNotNull(::label)
+    fun task(id: Long): Task? = derived().taskById[id]
+    fun project(id: Long?): Project? = if (id == null) null else derived().projectById[id]
+    fun label(id: Long): Label? = derived().labelById[id]
+    fun labelsOf(task: Task): List<Label> {
+        val cache = derived().labelById
+        return task.labelIds.mapNotNull(cache::get)
+    }
     fun subtaskProgress(task: Task): Pair<Int, Int> =
         task.subtasks.count { it.done } to task.subtasks.size
 
-    fun openCount(projectId: Long): Int { ensureCaches(); return cachedOpenCounts[projectId] ?: 0 }
+    fun openCount(projectId: Long): Int = derived().openCounts[projectId] ?: 0
 
-    fun allOpenTaskCount(): Int { ensureCaches(); return cachedAllOpen }
+    fun allOpenTaskCount(): Int = derived().allOpen
 
-    fun projectTaskCount(projectId: Long): Int { ensureCaches(); return cachedProjectTotals[projectId] ?: 0 }
+    fun projectTaskCount(projectId: Long): Int = derived().projectTotals[projectId] ?: 0
 
-    fun sortedProjects(): List<Project> { ensureCaches(); return cachedSortedProjects }
+    fun sortedProjects(): List<Project> = derived().sortedProjects
 
     // ── 任务写 ─────────────────────────────────────────────
 

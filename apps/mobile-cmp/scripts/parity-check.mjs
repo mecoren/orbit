@@ -404,7 +404,8 @@ check('同步历史类型筛选 + 单文件引擎同步账本诊断',
     r27Sync.includes('同步账本') && r27Sync.includes('单文件加密快照引擎'));
 check('性能热路径：备份后台化 / 缓存单遍 / 搜索后台 / 统计单遍 / 活动有界 / 图标缓存',
     r27Backup.includes('withContext(Dispatchers.Default)') && r27Backup.includes('exportLocal()') &&
-    r27Repo.includes('if (cachedFor === current) return') && r27Repo.includes('MAX_TASK_ACTIVITIES') &&
+    r27Repo.includes('cached.tasksSource === current.tasks') && r27Repo.includes('private var derivedIndexes') &&
+    r27Repo.includes('MAX_TASK_ACTIVITIES') &&
     r27Search.includes('produceState(') && r27Search.includes('withContext(Dispatchers.Default) { state.repo.search(debounced) }') &&
     r27Stats.includes('单遍聚合') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/ui/OrbitIcon.kt').includes('iconPathCache'));
 check('应用内更新：解析 apk/sha256 并在下载流中校验哈希',

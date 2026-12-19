@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.monthTitle
@@ -67,10 +68,11 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 /** 保存筛选器：列表（行内展开命中预览）+ 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
 @Composable
 fun SavedFiltersScreen(state: OrbitAppState) {
-    val filterCounts = remember(state.repo.tasksRevision, state.repo.savedFilters) {
+    val today = todayLocal().epochDay()
+    val filterCounts = remember(state.repo.tasksRevision, state.repo.savedFilters, today) {
         val active = state.repo.activeTasks
         state.repo.savedFilters.associate { filter ->
-            filter.id to active.count { TaskQuery.matchesConditions(it, filter.conditions) }
+            filter.id to active.count { TaskQuery.matchesConditions(it, filter.conditions, today) }
         }
     }
 
@@ -160,8 +162,8 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                             }, size = 16.dp)
                         }
                         if (expandedId == filter.id) {
-                            val matched = remember(filter.id, state.repo.tasksRevision, state.repo.savedFilters) {
-                                state.repo.activeTasks.filter { TaskQuery.matchesConditions(it, filter.conditions) }
+                            val matched = remember(filter.id, state.repo.tasksRevision, state.repo.savedFilters, today) {
+                                state.repo.activeTasks.filter { TaskQuery.matchesConditions(it, filter.conditions, today) }
                             }
                             OrbitDivider(Modifier.padding(top = 10.dp))
                             Text(

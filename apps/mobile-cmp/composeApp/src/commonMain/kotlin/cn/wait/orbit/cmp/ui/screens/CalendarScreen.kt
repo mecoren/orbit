@@ -144,29 +144,27 @@ fun CalendarScreen(state: OrbitAppState) {
             DayGroup(group.day, dateFromEpochDay(group.day), group.tasks)
         }
     }
-    val dotDays = remember(tasks, year, month) {
-        tasks.filter { !it.done && it.dueDate != null }
-            .mapNotNull { task ->
-                val d = dateFromEpochDay(task.dueDate!!)
-                if (d.year == year && d.month.number == month) d.day else null
+    // 月圆点/每日任务 id/周圆点一次遍历：避免对大列表连续做 3 遍全表扫描。
+    val monthDots = remember(tasks, year, month, weekStart, weekEnd) {
+        val dotDays = HashSet<Int>()
+        val dotTasks = HashMap<Int, ArrayList<Task>>()
+        val weekDots = HashSet<Int>()
+        tasks.forEach { task ->
+            if (task.done) return@forEach
+            val due = task.dueDate ?: return@forEach
+            val d = dateFromEpochDay(due)
+            if (d.year == year && d.month.number == month) {
+                dotDays += d.day
+                dotTasks.getOrPut(d.day) { ArrayList() } += task
             }
-            .toSet()
+            if (due in weekStart..weekEnd) weekDots += due
+        }
+        Triple(dotDays, dotTasks.mapValues { (_, list) -> list.sortedBy { it.id }.map { it.id } }, weekDots)
     }
+    val dotDays = monthDots.first
     // 每日圆点挂的任务 id（最多显示 4 个 +「+N」；点圆点改期）
-    val dotTasksByDay = remember(tasks, year, month) {
-        tasks.filter { !it.done && it.dueDate != null && !it.inTrash }
-            .groupBy { task ->
-                val d = dateFromEpochDay(task.dueDate!!)
-                if (d.year == year && d.month.number == month) d.day else -1
-            }
-            .filterKeys { it > 0 }
-            .mapValues { (_, list) -> list.sortedBy { it.id }.map { it.id } }
-    }
-    val weekDotDays = remember(tasks, weekStart) {
-        tasks.filter { !it.done && it.dueDate != null && it.dueDate in weekStart..weekEnd }
-            .map { it.dueDate!! }
-            .toSet()
-    }
+    val dotTasksByDay = monthDots.second
+    val weekDotDays = monthDots.third
     val holidayMarkers = remember(state.repo.data.holidays, year, month) {
         val prefix = "$year-" + month.toString().padStart(2, '0') + "-"
         buildMap {

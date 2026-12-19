@@ -82,88 +82,103 @@ enum class BoardGroupBy(val label: String) {
 private const val BOARD_COLUMN_WIDTH = 264
 private const val BOARD_PAGE_LIMIT = 60
 
-private data class BoardColumn(
+internal data class BoardColumn(
     val key: String,
     val label: String,
     val colorHex: String,
     val tasks: List<Task>,
 )
 
-private fun boardColumns(
+internal fun boardColumns(
     tasks: List<Task>,
     groupBy: BoardGroupBy,
     state: OrbitAppState,
 ): List<BoardColumn> = when (groupBy) {
-    BoardGroupBy.STATUS -> TaskStatus.entries.map { status ->
-        BoardColumn(
-            key = status.name,
-            label = statusLabel(status),
-            colorHex = when (status) {
-                TaskStatus.PENDING -> "#6B7280"
-                TaskStatus.DOING -> "#3B82F6"
-                TaskStatus.DONE -> "#22C55E"
-            },
-            tasks = tasks.filter { it.status == status },
-        )
+    BoardGroupBy.STATUS -> {
+        val byStatus = tasks.groupByTo(HashMap(), { it.status })
+        TaskStatus.entries.map { status ->
+            BoardColumn(
+                key = status.name,
+                label = statusLabel(status),
+                colorHex = when (status) {
+                    TaskStatus.PENDING -> "#6B7280"
+                    TaskStatus.DOING -> "#3B82F6"
+                    TaskStatus.DONE -> "#22C55E"
+                },
+                tasks = byStatus[status].orEmpty(),
+            )
+        }
     }
-    BoardGroupBy.PRIORITY -> (5 downTo 0).map { level ->
-        BoardColumn(
-            key = "pri:$level",
-            label = Priority.label(level),
-            colorHex = Priority.color(level),
-            tasks = tasks.filter { it.priority == level },
-        )
+    BoardGroupBy.PRIORITY -> {
+        val byPriority = tasks.groupByTo(HashMap(), { it.priority })
+        (5 downTo 0).map { level ->
+            BoardColumn(
+                key = "pri:$level",
+                label = Priority.label(level),
+                colorHex = Priority.color(level),
+                tasks = byPriority[level].orEmpty(),
+            )
+        }
     }
     BoardGroupBy.LABEL -> {
         val seen = LinkedHashMap<Long, Label>()
+        val byPrimary = HashMap<Long, MutableList<Task>>()
+        val unlabeled = ArrayList<Task>()
         tasks.forEach { task ->
-            state.repo.labelsOf(task).forEach { label -> seen.putIfAbsent(label.id, label) }
+            val labels = state.repo.labelsOf(task)
+            labels.forEach { label -> seen.putIfAbsent(label.id, label) }
+            // 最小 label id 单归属；已删标签不算（对齐 Flutter labelsByTask 投影）。
+            val primary = labels.minOfOrNull { it.id }
+            if (primary == null) unlabeled += task else byPrimary.getOrPut(primary) { ArrayList() } += task
         }
         val ordered = seen.values.sortedBy { it.title }
-        // 最小 label id 单归属；已删标签不算（对齐 Flutter labelsByTask 投影）。
-        fun primaryOf(task: Task): Long? = state.repo.labelsOf(task).minOfOrNull { it.id }
         ordered.map { label ->
             BoardColumn(
                 key = "lbl:${label.id}",
                 label = label.title,
                 colorHex = label.hexColor,
-                tasks = tasks.filter { primaryOf(it) == label.id },
+                tasks = byPrimary[label.id].orEmpty(),
             )
         } + BoardColumn(
             key = "lbl:none",
             label = "未贴标签",
             colorHex = "#6B7280",
-            tasks = tasks.filter { primaryOf(it) == null },
+            tasks = unlabeled,
         )
     }
     BoardGroupBy.DUE -> {
         val today = todayLocal().epochDay()
-        listOf(
-            Triple("due:overdue", "逾期", Priority.color(4)) to tasks.filter {
-                it.dueDate != null && it.dueDate < today
-            },
-            Triple("due:today", "今天", Priority.color(2)) to tasks.filter {
-                it.dueDate == today
-            },
-            Triple("due:week", "本周", Priority.color(3)) to tasks.filter {
-                it.dueDate != null && it.dueDate > today && it.dueDate <= today + 6
-            },
-            Triple("due:later", "以后", Priority.color(1)) to tasks.filter {
-                it.dueDate != null && it.dueDate > today + 6
-            },
-            Triple("due:none", "无截止日期", Priority.color(0)) to tasks.filter {
-                it.dueDate == null
-            },
-        ).map { (meta, groupTasks) ->
-            BoardColumn(meta.first, meta.second, meta.third, groupTasks)
+        val overdue = ArrayList<Task>()
+        val dueToday = ArrayList<Task>()
+        val dueWeek = ArrayList<Task>()
+        val later = ArrayList<Task>()
+        val none = ArrayList<Task>()
+        tasks.forEach { task ->
+            val due = task.dueDate
+            when {
+                due == null -> none += task
+                due < today -> overdue += task
+                due == today -> dueToday += task
+                due <= today + 6 -> dueWeek += task
+                else -> later += task
+            }
         }
+        listOf(
+            BoardColumn("due:overdue", "逾期", Priority.color(4), overdue),
+            BoardColumn("due:today", "今天", Priority.color(2), dueToday),
+            BoardColumn("due:week", "本周", Priority.color(3), dueWeek),
+            BoardColumn("due:later", "以后", Priority.color(1), later),
+            BoardColumn("due:none", "无截止日期", Priority.color(0), none),
+        )
     }
     BoardGroupBy.PROJECT -> {
+        val byProject = HashMap<Long?, MutableList<Task>>()
+        tasks.forEach { task -> byProject.getOrPut(task.projectId) { ArrayList() } += task }
         val groups = state.repo.activeProjects.mapNotNull { project ->
-            val list = tasks.filter { it.projectId == project.id }
-            if (list.isEmpty()) null else BoardColumn("p${project.id}", project.title, project.hexColor, list)
+            val list = byProject[project.id] ?: return@mapNotNull null
+            BoardColumn("p${project.id}", project.title, project.hexColor, list)
         }
-        val ungrouped = tasks.filter { it.projectId == null }
+        val ungrouped = byProject[null].orEmpty()
         if (ungrouped.isEmpty()) groups else groups + BoardColumn("none", "未分组", "#6B7280", ungrouped)
     }
 }
