@@ -3424,3 +3424,61 @@ opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、
 - `perf_interact` / release 截图未在本批重建（release 构建与共享 OpenSSL 耗时）；`docs/19 §55.4` 口径保留待复采。
 - 动作按钮多份手搓实现（列表/看板/回顾/日期选择/设置/主按钮）尚未统一收口到 `widgets::action_button`（仅登记，避免本轮几何/弹层回归面扩大）。
 - rune-kit 输入框 boxed 面 / 菜单 icon16+gap10 两项上游硬编码、Windows 默认 CpuPainter/Mica、NSIS 重打、>100k keyset、非 Win/读屏/真实 175%/签名升级仍为外部/宿主边界。
+
+---
+
+## 五十八、R46 端到端交付：最新上游 4c426d10、功能长尾对齐与性能复验（2026-12-19）
+
+触发：用户要求执行完整端到端全流程开发任务——互联网最新 rune/rune-kit（含测试版）、先同步 main
+与可合并分支、先出分阶段原子计划、以 Tauri 桌面版为唯一功能/布局基准并保留既有 UI、布局/动效/
+交互/性能按 Rune 栈优化、交付可直接编译运行投产并完成全量测试与性能验证；参考 darkline /
+CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/GPU 回退开关、样式策略审计、
+原生渲染与低内存启动）。
+
+### 58.1 完成判据（Oracle，收尾逐条举证）
+
+1. `apps/desktop-rune` 固定本轮抓取的互联网最新上游 dev rev（`4c426d10ea8e02e3cc6cecbd229b2135e8497fba`，
+   2026-12-20，自 `9442f6c11` 起共 +317 提交），`Cargo.toml` 两处 rev 与 `Cargo.lock` 全部 rune git 源一致；
+2. `cargo fmt -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` 退出码 0；
+3. `cargo test --lib -- --test-threads=1` ≥ 179 全绿且连跑两遍（新增用例只增不减）；
+4. 八门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` /
+   `oss-parity --gate` / `bump-version --check` / `rune-style-audit` / `rune-gate --gate`；
+5. 功能面长尾按 §55.5 清单逐项落地（新建/快速添加、恢复预览与确认、日历右栏与时间轴、侧栏与上下文菜单等），
+   每项可指到代码 + 无头用例；既有 1280×832 / 900×600 × 高 DPI 全表面零 Escape 保持；
+6. 正式 release（无 tooling）构建成功并记录 exe 字节数/sha256 前 16；20k/50k/100k 与 `perf_interact`
+   按新 rev 复测并回写 `baselines.json#rune`；Windows GPU/Mica 路径复测并记录默认路径结论；
+7. 多视图截图目检无可见溢出/遮挡/错位瑕疵；文档同步：docs/19 本节、CHANGELOG Unreleased、README、
+   baselines、`.goal-loop-ledger.md`；每节点独立 commit 并推送 `main`。
+
+### 58.2 阶段计划（原子节点 / 交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收条件 | 预算 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + 分支核对（仅 `main`）；上游差集与参考项目做法结论；本节计划入库 | 工作区干净；`HEAD == origin/main`；cargo 离线解析 | 0.5h |
+| P1 上游追新 | `Cargo.toml` / `Cargo.lock` 升至 `4c426d10ea8e02e3cc6cecbd229b2135e8497fba`（+317：虚拟列表/布局/渲染/输入/a11y 性能与内存优化）；About OSS 版本与防漂移单测同步 | check/fmt/clippy 0；`cargo test --lib` 179×2；锁文件 git 源一致 | 1h |
+| P2 新建/快速添加 | 新建抽屉与快速添加补齐自定义提醒时间选择器（`DateTarget` 新目标 + 菜单入口）；快速添加可点「添加」按钮；新建抽屉内联新建标签（回车/按钮创建即选中） | 新用例通过；全量 test ≥ 基线 | 1.5h |
+| P3 备份/同步确认 | 恢复预览明细（表计数 chips + 前 N 条任务样例）；断开同步二次确认；明文导出二次确认（JSON/CSV 共用） | 新用例通过；无直接误触写路径 | 1.5h |
+| P4 设置长尾 | 节假日缓存清单（按年分组 + 汇总 + 更新该年）与诊断附件逐项勾选/云端诊断读数 | 新用例通过；设置搜索定位不被破坏 | 2h |
+| P5 日历长尾 | 月/周右栏按可见范围聚合列表（选中日高亮）；周/月格右键新建；周视图任务拖拽改期；时间轴重叠泳道 + 当前时间线 + 空态 | 溢出断言零 Escape；新用例通过 | 2.5h |
+| P6 侧栏/菜单/列表长尾 | 已归档折叠；筛选器行内编辑入口；右键菜单快捷日期图标/扩展档（上游 `PopupItem` 图标 API 可用则接）；列表 Shift 区间选择与依赖数量徽标（快照 relation 计数） | 新用例通过；parity 门禁绿 | 2h |
+| P7 性能与渲染 | 新 rev `perf_interact` 20k；20k/50k/100k 真窗探针；`ORBIT_RUNE_GPU=1` / Mica 复测；按新虚拟列表默认值评估 overscan；`baselines.json#rune` 回写 | 读数采集完成且 `rune-gate --gate` 通过；默认路径结论有证据 | 1.5h |
+| P8 终验与交付 | 正式 release 构建；`cargo test --lib` ×2；八门禁；截图全视图/最小窗/设置；docs/CHANGELOG/README/账本；逐节点 commit + 推送 | Oracle 1–7 全满足 | 2.5h |
+
+### 58.3 参考项目做法结论（P0 审计）
+
+- **CodeNomad**：`default-features = false` 按需裁剪 Rune/Rune Kit 特性；独立 `rune-style-policy`
+  proc-macro 拒绝应用层原始样式字面量（本仓已用 `rune-style-audit.mjs` 静态门禁等价覆盖）。
+- **opencode**：显式特性清单（`cpu-boot` / `retained-paint` / `partial-damage` / `virtual-list` / `text-edit` 等）
+  + 应用内渲染器偏好（GPU/CPU 可切，需重启生效，`RUNE_CPU_FIRST` / `--renderer cpu` 环境回退）+
+  `--dual-gpu` 预加载；本仓保持默认特性（含全部性能特性）与 `ORBIT_RUNE_GPU=1` / `ORBIT_OPAQUE_WINDOW=1` 逃生开关。
+- **darkline**：`READER_GPU=1` 显式 opt-in（默认 CPU），无头优先（`tear`/CLI 驱动同一核心）、
+  `profile.dev` 依赖 `-O3`；本仓对齐其 CPU 默认 + 显式 GPU 逃生、依赖 `-O3` 与本壳 `-O2`（`1423c2e7`）。
+- **rune 上游**：最新 dev 包含虚拟列表即时姿态预算/前缀按需引导、节点/布局内存压缩（136→120→104 B）、
+  DX12 提交/上传环与 PresentWorker、件级文本补丁、a11y 增量几何等性能项，需通过本仓 8 门禁与探针复测确认收益。
+
+### 58.4 实施记录（逐节点回填）
+
+| 节点 | 落地 | 验证 | 结果 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch`（本地 `main == origin/main`，无其它本地/远端分支可合并）；上游 `9442f6c11 → 4c426d10`（+317）；计划入库 | `git status` 仅本批 WIP；本地 worktree `.refs/rune-4c426d10` 与 Cargo.toml 同 rev | 通过 |
+| P1 上游追新 | `Cargo.toml`/`Cargo.lock` 升到 `4c426d10…`；About OSS 版本 → `dev 4c426d10`；零 API 适配 | `cargo check --all-targets` 0（3m14s）；`cargo fmt --check` 0；`cargo clippy --all-targets -D warnings` 0；`cargo test --lib` **181 passed / 0 failed** | 通过 |

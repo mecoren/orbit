@@ -22,8 +22,8 @@ name = "perf_interact"
 required-features = ["tooling"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "9442f6c11187a699213ac916d8ad6d8c14334227", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9442f6c11187a699213ac916d8ad6d8c14334227" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "4c426d10ea8e02e3cc6cecbd229b2135e8497fba", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4c426d10ea8e02e3cc6cecbd229b2135e8497fba" }
 orbit-core = { path = "../../crates/orbit-core" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
