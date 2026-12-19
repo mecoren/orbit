@@ -239,6 +239,28 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 - **验证**：`Round27LogicTest` 9 例 + `Round27ListUiTest` 3 例；全量双跑 / 三端构建 / 模拟器性能与截图见
   [docs/PLAN-2026-12-19-round27.md](docs/PLAN-2026-12-19-round27.md) §五。
 
+## 剩余体验细项清零与全量收口（第二十八轮）
+
+- **批量操作 1:1**：底部工具条改横向滚动九动作（完成/状态/我的一天/收藏/优先级/改期/移项目/加标签/删除）；
+  完成/状态/我的一天/收藏按选中集双向派生；重复任务批量完成在同一次写库中推进下一期；批量改期四档
+  （今天/明天/下周一 18:00/清除截止）；删除二次确认 + 单次快照撤销。
+- **列表与日历**：计划内四段组头可折叠并持久化 `plannedCollapsed`；任务行接入 `animateItem` 入场/位移，
+  已完成折叠卡带高度 + 淡入淡出动画；议程档切换自动动画定位今天分组。
+- **项目编辑**：四张视图线框预览卡（列表/看板/表格/矩阵，选中描边 + 打勾 + 标签高亮）；页头 ⋮ 收纳
+  归档/取消归档/删除，删除保护改单按钮告知未完成数；移除底部重复动作卡。
+- **分享与通知后台队列**：分享文本直接走 NLP 建任务（标题剥离/日期时刻/优先级/项目/标签/时长/重复，带撤销）；
+  图文同享保留文本；Android 通知「完成/推迟」改广播接收器落 SharedPreferences 队列并即时续排闹钟，
+  解锁/回到前台消费落库，重复点完成幂等（不再重开已完成任务）。
+- **关于页全量**：更新日志与 core `data.rs` 全量同源（5 版本 63 条 + 分类徽标）；开源组件 28 条覆盖实际
+  Gradle 直接依赖与主要运行时传递依赖；Apache-2.0 / MIT / Lucide ISC 完整许可全文；组件页支持名称/说明搜索。
+- **编辑操作 / 功能模块**：启用段与隐藏段连续拖拽（拖过边界即换段，空段可拖出/拖入）、拖拽中顶部预览
+  与底栏预览实时跟随；功能模块未启用段可排序并持久化 `disabledModules`。
+- **大列表窗口化**：列表/分组/表格首屏窗口 200 条并按页「加载更多」；看板每列与四象限每格初始 60 条，
+  溢出改可点加载更多。
+- **验证**：`Round28LogicTest` / `Round28InteractionUiTest` / `Round28ShareAndSpoolTest` / `BatchActionsTest` /
+  `QuickActionsTest` 扩充；全量测试双跑、三端构建与门禁读数见
+  [docs/PLAN-2026-12-19-round28.md](docs/PLAN-2026-12-19-round28.md) §四。
+
 ## Rust FFI 探针（第二十一轮）
 
 数据层仍以 Kotlin `OrbitRepository` 为主路径；`crates/orbit-cmp-ffi` 是通往 `orbit-core`
@@ -275,10 +297,11 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-17 第二十六轮复核，本机）
+## 验证记录（2026-12-19 第二十八轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
+| 第二十八轮剩余体验细项清零 | 批量九动作/双向派生/改期四档；计划内折叠持久化+行动画+已完成卡动画；议程自动定位今天；项目编辑四张预览卡+页头 ⋮；分享文本直建任务 + 通知完成/推迟后台广播队列；关于页 5 版本 63 条日志 + 28 组件 + Apache/MIT/ISC 全文 + 搜索；跨段拖拽 + 实时预览；列表/表格/看板/四象限窗口化加载更多；`desktopTest` **296/296 ×2**（3m00s / 2m53s）；Debug APK **28,199,465 B** / Release unsigned **4,028,803 B** / AAB **8,263,511 B** / desktop app **147,357,223 B**（254 文件）；模拟器 Release 性能冷启动 p50 **1273ms** / p95 **1550ms** / PSS **32.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate --record` 通过；静态门禁 8/8 全 0，PARITY §二仅余 iOS/桌面平台边界 |
 | 第二十七轮 Flutter 1:1 回归 + SaltUI 融合 + 最新依赖 | Gradle 9.9.4 / Miuix 0.9.5-rc06 / Ktor 3.6.3 / datetime 0.9.0 / fragment 1.9.2；回退 Apple 风格、恢复 Flutter v2 token 并新增 `token-parity.mjs`（118/118）；SaltUI `RoundedColumn` 分组卡 + `ripple` 按压 + `Switcher`；今天页签统一 `TaskListScreen`（逾期置顶/已完成折叠卡/筛选弹层/完整表单 NLP 与重复编辑器/跨模块返回历史）；第三批清零同步改密重传回滚/CSV 跨端/详情行内/日历收周条与时间轴比例/拖拽预览/同步账本/性能热路径/发版门禁；`desktopTest` **282/282 ×2**（8m22s / 9m29s）；Debug APK **27,169,230 B** / Release unsigned **3,996,007 B** / AAB **8,183,231 B** / desktop app **147,261,946 B**（254 文件）；模拟器性能冷启动 p50 **1572ms** / p95 **2683ms** / PSS **39.9MB**（Flutter 参照 2.31–4.59s / 90–97MB；p50/PSS 优于参照，p95 在参照区间内，jank software-gpu SKIP），`cmp-mobile.mjs --gate --record` 通过；静态门禁全 0 |
 | 第二十六轮恢复 SaltUI | 依赖 `salt-ui 3.1.0` + `miuix-ui/miuix-blur 0.9.4`；`OrbitSaltTheme` + SaltUI `Switcher`；`desktopTest` **265/265**（0 fail / 0 skip，本机 20m06s；较慢为测试时钟等待 SaltUI 开关弹簧，CI 超时 45m 内）；Debug APK **26,051,996 B** / Release **3,889,785 B**；desktop app **144,978,748 B**（252 文件）；`OrbitGlassTest` 玻璃仍 Miuix `miuix-blur`；`SettingsSubpagesParityTest` 开源清单含 SaltUI；全部静态门禁 + `parity-report` 全 0；ADR 0019 入库；截图 `25-backup-top.png` 复核 SaltUI 开关形态 |
 | 第二十五轮备份与恢复页 1:1 | `FullBackupTest` 8 例 + `BackupSchedulerTest` 6 例 + `Round25BackupUiTest` 3 例全绿；`desktopTest` **265/265 ×2**（0 fail / 0 skip）；`sync-version` / `version-monotonic` / `parity-check` / `style-check` / `ktlint` / `release-log` / `release-readiness --self-test` / `parity-report` / `bump:check` 全 0；离屏截图 `25-backup-top.png` / `25-backup-auto.png` / `25-backup-restore-preview.png` 目检 |
