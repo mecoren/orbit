@@ -1,6 +1,6 @@
 //! 壳层控件：窗口按钮、页面页签、侧导航行、状态栏片段。
 //!
-//! 几何照 Argus `layout.rs`：标题栏 48、窗口按钮 46×32、导航行 36（选中
+//! 几何照 Argus `layout.rs`：标题栏 48、窗口按钮 46×48（hover 满高）、导航行 36（选中
 //! accent_soft + 左侧 3px 条）、状态栏 31（12px 字 + 上下 6/8）。顶部页签行
 //! 已随「统计/回收站移入侧栏」撤销，`tab` 仅留作历史原语。
 
@@ -17,8 +17,8 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_MENU, RADIUS_PILL, SPACE_LG, SPACE_SM,
-    WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_MENU, RADIUS_PILL, SPACE_LG, SPACE_MD,
+    SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
 
@@ -127,15 +127,15 @@ pub fn nav_indicator(palette: &Palette, label: &str) -> Option<AnyElement> {
     )
 }
 
-/// 窗口右上三枚按钮（46×32）：拖动/最大化/最小化/关闭交给系统命中测试。
+/// 窗口右上三枚按钮（46×48，满标题栏高）：拖动/最大化/最小化/关闭交给系统命中测试。
 ///
-/// Argus caption.rs 58-90：48 高列内三键顶对齐（32 高），下方 16px 留给
-/// flex_grow 拖拽带（不是垂直居中）。`leading` 为置顶钮（第 4 钮，客户端
-/// 普通控件，不参与 caption 命中测试）。
+/// 命中区占满 48 高，hover/active 背景贴满上下边；图标自身居中，与相邻 32 高
+/// 动作钮同一中线。`leading` 为置顶钮（第 4 钮，客户端普通控件，不参与 caption
+/// 命中测试）。
 pub fn caption_buttons(palette: &Palette, maximized: bool, leading: Option<AnyElement>) -> Div {
     div()
         .flex()
-        .flex_col()
+        .items_center()
         .h_full()
         .on_mouse_down(MouseButton::Left, |_, _, _| {})
         .child(
@@ -172,15 +172,9 @@ pub fn caption_buttons(palette: &Palette, maximized: bool, leading: Option<AnyEl
                     palette,
                 )),
         )
-        .child(
-            div()
-                .flex_1()
-                .w_full()
-                .window_control_area(WindowControlArea::Drag),
-        )
 }
 
-/// 窗口置顶按钮（Argus caption.rs 第 4 钮）：46×32，pin 图标。
+/// 窗口置顶按钮（Argus caption.rs 第 4 钮）：46×48（满标题栏高，图标居中），pin 图标。
 ///
 /// 开启时图标取强调色（Argus「Kept on top, the pin is filled with the
 /// accent」）；点击回调与 tooltip 由标题栏调用点挂——本原语只负责外观与几何，
@@ -306,7 +300,10 @@ pub fn tab(
     )
 }
 
-/// 侧导航行：30 高、圆角 6；选中 accent_soft + 左 3px 强调条。
+/// 侧导航行：36 高、mx 4、px 8、gap 10、圆角 14；Apple 风格：
+/// - 选中 = 墨色胶囊（`accent` 底 + `on_accent` 字）；
+/// - 图标落在 26×26 圆角 8 的 tile 小格（未选中 `on_card(hover)`，选中 on_accent 16%）；
+/// - 不再画 Argus 左侧 3px 指示条（选中胶囊即状态）。
 pub fn nav_row(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -316,14 +313,36 @@ pub fn nav_row(
     active: bool,
     color: Option<Hsla>,
 ) -> Stateful<Div> {
-    // Argus 侧导航：选中 `hover_strong`（不是 accent_soft），行高 36、圆角 4。
     let bg = if active {
-        palette.hover_strong
+        palette.accent
     } else {
         palette.hover.opacity(0.)
     };
-    let fg = if active { palette.ink } else { palette.muted };
-    let icon_color = color.unwrap_or(if active { palette.ink } else { palette.muted });
+    let fg = if active {
+        palette.on_accent
+    } else {
+        palette.ink
+    };
+    let icon_color = color.unwrap_or(if active {
+        palette.on_accent
+    } else {
+        palette.muted
+    });
+    let well_bg = if active {
+        palette.on_accent.opacity(0.16)
+    } else {
+        palette.on_card(palette.hover)
+    };
+    let hover_bg = if active {
+        palette.accent
+    } else {
+        palette.hover
+    };
+    let hover_fg = if active {
+        palette.on_accent
+    } else {
+        palette.ink
+    };
 
     let label: SharedString = label.into();
     let bounds_key = label.to_string();
@@ -332,10 +351,10 @@ pub fn nav_row(
         .relative()
         .flex()
         .items_center()
-        .gap(px(SPACE_LG))
+        .gap(px(10.))
         .h(px(36.))
         .mx(px(theme::NAV_INSET))
-        .px(px(SPACE_LG))
+        .px(px(SPACE_MD))
         .rounded(px(RADIUS_MENU))
         .bg(bg)
         .text_color(fg)
@@ -343,22 +362,23 @@ pub fn nav_row(
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(label.clone())
-        .hover(move |style| {
-            style
-                .bg(if active {
-                    palette.hover_strong
-                } else {
-                    palette.hover
-                })
-                .text_color(palette.ink)
-        })
-        .child(widgets::icon(icon_path, ICON_MD, icon_color))
+        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(26.))
+                .rounded(px(8.))
+                .bg(well_bg)
+                .child(widgets::icon(icon_path, ICON_MD, icon_color)),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_weight(FontWeight(WEIGHT_MEDIUM))
+                .font_weight(FontWeight(if active { WEIGHT_MEDIUM } else { 400. }))
                 .child(label),
         );
 
@@ -368,7 +388,7 @@ pub fn nav_row(
                 .flex_shrink_0()
                 .text_size(crate::theme::font(FONT_TINY))
                 .text_color(if active {
-                    palette.accent
+                    palette.on_accent.opacity(0.78)
                 } else {
                     palette.faint
                 })
@@ -376,24 +396,24 @@ pub fn nav_row(
         );
     }
 
-    // C5：选中条由侧栏外层的一条共享指示条统一绘制（`nav_indicator`），
-    // 行只登记自己的实测位置；切换选中时指示条 250ms 滑过去。
+    // 选中行仍登记实测 bounds（保留给其它几何探针/滚动定位）。
     row = row.on_prepaint(move |bounds, _window, _cx| record_nav_row(&bounds_key, bounds));
     row = widgets::keyboard_focus(row, palette.accent);
     row
 }
 
-/// 侧导航的分组标题（视图 / 项目）。
+/// 侧导航的分组标题（视图 / 项目 / 筛选器）：Apple 分组小标题 12px MEDIUM titanium。
 pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
     div()
         .flex()
         .items_center()
         .justify_between()
         .h(px(28.))
-        .px(px(SPACE_LG))
+        .px(px(SPACE_MD))
+        .pt(px(SPACE_XS))
         .text_size(crate::theme::font(FONT_TINY))
         .font_weight(FontWeight(WEIGHT_MEDIUM))
-        .text_color(palette.muted)
+        .text_color(palette.faint)
         .child(label)
 }
 

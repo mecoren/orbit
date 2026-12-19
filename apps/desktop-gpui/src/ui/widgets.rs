@@ -10,7 +10,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_MENU, RADIUS_PILL};
+use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
 
 use super::tokens::{
     CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_LG, FONT_SM, FONT_TINY, FONT_XS, ICON_MD,
@@ -82,7 +82,11 @@ fn button_face(
     // Apple 规范：主操作 = 墨色玻璃胶囊；次要 = 玻璃胶囊；破坏性 = 浅灰底 + ember 字。
     let (bg, fg, hover, active) = match kind {
         ButtonKind::Primary => (
-            if palette.dark { palette.accent.opacity(0.92) } else { palette.accent.opacity(0.86) },
+            if palette.dark {
+                palette.accent.opacity(0.92)
+            } else {
+                palette.accent.opacity(0.86)
+            },
             palette.on_accent,
             palette.accent,
             palette.accent.opacity(0.9),
@@ -130,11 +134,13 @@ fn button_face(
             .px(px(SPACE_XL))
             .rounded(px(RADIUS_PILL))
             .border_1()
-            .border_color(if matches!(kind, ButtonKind::Secondary | ButtonKind::Danger) {
-                palette.stroke
-            } else {
-                palette.stroke.opacity(0.)
-            })
+            .border_color(
+                if matches!(kind, ButtonKind::Secondary | ButtonKind::Danger) {
+                    palette.stroke
+                } else {
+                    palette.stroke.opacity(0.)
+                },
+            )
             .bg(bg)
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
@@ -205,7 +211,11 @@ pub fn button_small(
     let accessible = label.clone();
     let (bg, fg, hover, active, press_text) = match kind {
         ButtonKind::Primary => (
-            if palette.dark { palette.accent.opacity(0.92) } else { palette.accent.opacity(0.86) },
+            if palette.dark {
+                palette.accent.opacity(0.92)
+            } else {
+                palette.accent.opacity(0.86)
+            },
             palette.on_accent,
             palette.accent,
             palette.accent.opacity(0.9),
@@ -330,8 +340,8 @@ pub fn icon_button(
     )
 }
 
-/// 折叠侧栏条目（Argus 侧导航折叠态）：40×36、圆角 4、选中 `hover_strong`
-/// 底 + ink 图标（不是强调色软底 + 强调色图标），悬停出同档底色并转 ink。
+/// 折叠侧栏条目（Apple 风格）：36×36 圆角 12；选中走墨色胶囊 + on_accent
+/// （与展开态选中胶囊同口径），未选中 hover 出柔和灰底并转 ink。
 pub fn rail_item(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -341,15 +351,24 @@ pub fn rail_item(
     let id: ElementId = id.into();
     let hover_id = id.clone();
     let bg = if selected {
-        palette.hover_strong
+        palette.accent
     } else {
         palette.hover.opacity(0.)
     };
-    let fg = if selected { palette.ink } else { palette.muted };
+    let fg = if selected {
+        palette.on_accent
+    } else {
+        palette.muted
+    };
     let hover = if selected {
-        palette.hover_strong
+        palette.accent
     } else {
         palette.hover
+    };
+    let hover_fg = if selected {
+        palette.on_accent
+    } else {
+        palette.ink
     };
     keyboard_focus(
         div()
@@ -357,15 +376,15 @@ pub fn rail_item(
             .flex()
             .items_center()
             .justify_center()
-            .w(px(40.))
+            .w(px(36.))
             .h(px(36.))
-            .rounded(px(RADIUS_MENU))
+            .rounded(px(RADIUS))
             .bg(bg)
             .text_color(fg)
             .role(Role::Button)
             .cursor_pointer()
-            .hover(move |style| style.bg(hover).text_color(palette.ink))
-            .active(move |style| style.bg(palette.press).text_color(palette.ink))
+            .hover(move |style| style.bg(hover).text_color(hover_fg))
+            .active(move |style| style.bg(palette.press).text_color(hover_fg))
             .on_hover(move |hovered, _, _| {
                 if *hovered {
                     super::icon_motion::hover(&hover_id);

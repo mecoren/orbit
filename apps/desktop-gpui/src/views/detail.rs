@@ -23,7 +23,8 @@ use crate::service;
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
-    FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
+    FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    SPACE_XXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
@@ -2505,9 +2506,7 @@ impl DetailDrawer {
             }),
         );
         let drop_highlight = p.accent_soft();
-        let mut section = div()
-            .flex()
-            .flex_col()
+        let mut section = Self::section_card(p)
             .on_drop(cx.listener(
                 |this, paths: &std::sync::Arc<gpui_kit::ExternalPaths>, _window, cx| {
                     this.add_attachment_paths(paths.0.to_vec(), cx);
@@ -2728,6 +2727,18 @@ impl DetailDrawer {
     // 渲染辅助（纯样式，颜色/间距全取 Palette 与 tokens）
     // ------------------------------------------------------------------
 
+    /// Apple 内嵌分组卡：18pt 同心 tile 圆角 + hairline + card_soft tile 底。
+    fn section_card(p: &Palette) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .p(px(12.))
+            .rounded(px(theme::RADIUS_TILE))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.on_card(p.hover))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn icon_action<F>(
         &self,
@@ -2742,7 +2753,7 @@ impl DetailDrawer {
     where
         F: Fn(&mut Self, &mut Context<Self>) + 'static,
     {
-        let accent = p.hover;
+        let accent = p.control_hover;
         let foreground = p.ink;
         let mut button = div()
             .id(id)
@@ -2750,7 +2761,10 @@ impl DetailDrawer {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(theme::RADIUS_PILL))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.control)
             .cursor_pointer()
             .text_color(color)
             .hover(move |style| style.bg(accent).text_color(foreground));
@@ -3100,11 +3114,9 @@ impl DetailDrawer {
 
         let mut header = div()
             .flex_shrink_0()
-            .px(px(SPACE_XXL))
+            .px(px(SPACE_XL))
             .pt(px(20.))
-            .pb(px(SPACE_LG))
-            .border_b_1()
-            .border_color(p.stroke)
+            .pb(px(SPACE_SM))
             .flex()
             .flex_col()
             .gap(px(SPACE_MD))
@@ -3510,13 +3522,8 @@ impl DetailDrawer {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
+        Self::section_card(p)
             .gap(px(SPACE_SM))
-            .p(px(12.))
-            .rounded(px(theme::RADIUS_LG))
-            .bg(p.layer)
             .child(priority_cell)
             .child(status_cell)
             .child(project_cell)
@@ -3550,7 +3557,7 @@ impl DetailDrawer {
                 }))
                 .into_any_element()
         });
-        let mut section = div().flex().flex_col().child(Self::section_header(
+        let mut section = Self::section_card(p).child(Self::section_header(
             p,
             "icons/square-pen.svg",
             "描述",
@@ -3641,7 +3648,7 @@ impl DetailDrawer {
         let done_count = detail.subtasks.iter().filter(|item| item.done != 0).count();
         let total = detail.subtasks.len();
         let badge = widgets::count_pill(p, format!("{done_count}/{total}")).into_any_element();
-        let mut section = div().flex().flex_col().child(Self::section_header(
+        let mut section = Self::section_card(p).child(Self::section_header(
             p,
             "icons/list-todo.svg",
             "子任务",
@@ -3846,10 +3853,7 @@ impl DetailDrawer {
             .collect();
 
         let mut section =
-            div()
-                .flex()
-                .flex_col()
-                .child(Self::section_header(p, "icons/tag.svg", "标签", None));
+            Self::section_card(p).child(Self::section_header(p, "icons/tag.svg", "标签", None));
 
         let mut chips = div().flex().flex_wrap().items_center().gap(px(SPACE_SM));
         for (task_label_id, title, color) in attached.clone() {
@@ -4006,7 +4010,7 @@ impl DetailDrawer {
             .into_any_element()
         };
 
-        let mut reminders = div().flex().flex_col().child(Self::section_header(
+        let mut reminders = Self::section_card(p).child(Self::section_header(
             p,
             "icons/bell.svg",
             "提醒",
@@ -4314,7 +4318,7 @@ impl DetailDrawer {
                 .into_any_element()
         };
 
-        let mut relations = div().flex().flex_col().child(Self::section_header(
+        let mut relations = Self::section_card(p).child(Self::section_header(
             p,
             "icons/link.svg",
             "关联",
@@ -4378,7 +4382,7 @@ impl DetailDrawer {
             );
         }
 
-        let mut comments = div().flex().flex_col().child(Self::section_header(
+        let mut comments = Self::section_card(p).child(Self::section_header(
             p,
             "icons/message-square.svg",
             "评论",
@@ -4473,7 +4477,7 @@ impl DetailDrawer {
                 })),
         );
 
-        let mut activity = div().flex().flex_col().child(Self::section_header(
+        let mut activity = Self::section_card(p).child(Self::section_header(
             p,
             "icons/activity.svg",
             "活动",
@@ -4621,9 +4625,9 @@ impl DetailDrawer {
             .flex()
             .flex_col()
             .gap(px(SPACE_LG))
-            .px(px(SPACE_XXL))
+            .px(px(SPACE_XL))
             .pt(px(SPACE_LG))
-            .pb(px(SPACE_XXL));
+            .pb(px(SPACE_XL));
 
         if let Some(error) = self.error.clone() {
             body = body.child(

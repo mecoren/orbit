@@ -193,9 +193,10 @@ pub const WINDOW_MIN_HEIGHT: f32 = 600.;
 
 /// 标题栏高度：Argus `toolbarHeight` = 48。
 pub const TOOLBAR_HEIGHT: f32 = 48.;
-/// 窗口控制按钮命中区：46×32（Argus `caption::width()` / 截图）。
+/// 窗口控制按钮命中区：46×48（占满标题栏高，hover 背景贴满上下边；图标居中
+/// 与相邻 32 高动作钮同一中线）。
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
-pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
+pub const CAPTION_BUTTON_HEIGHT: f32 = TOOLBAR_HEIGHT;
 
 /// 页签栏：32 高 + 下方 6 间距（Argus `layout.rs:1928-1940`）。
 pub const TAB_BAR_HEIGHT: f32 = 32.;
@@ -243,6 +244,8 @@ pub const LINE_HEIGHT: f32 = 1.4;
 pub const RADIUS: f32 = 12.;
 pub const RADIUS_MENU: f32 = 14.;
 pub const RADIUS_CARD: f32 = 26.;
+/// 内嵌分组 tile（26pt 卡内缩 8 的同心档；详情/侧栏内部分组）。
+pub const RADIUS_TILE: f32 = 18.;
 pub const RADIUS_PILL: f32 = 999.;
 
 /// 兼容别名：旧 GPUI 代码沿用 React 几何常量名，映射到 Argus 最近档。

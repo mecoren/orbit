@@ -48,16 +48,17 @@ impl OrbitApp {
             .w_full()
             .child(inner);
         let focused = self.details_resize_focus.is_focused(window);
+        // Apple 风格浮起详情卡：air 底内嵌 26pt 圆角白卡（hairline + 轻阴影），
+        // 与左侧菜单浮卡同一层次；左缘 6px 拖拽热区贴卡片左缘外侧。
         div()
             .relative()
             .flex_shrink_0()
             .h_full()
             .w(width)
+            .py(px(SPACE_MD))
+            .pr(px(SPACE_MD))
             .opacity(progress)
-            .overflow_hidden()
-            .border_l_1()
-            .border_color(p.stroke)
-            .child(inner)
+            .child(widgets::card(&p).relative().w_full().h_full().child(inner))
             .child(
                 // 左缘 6px 拖拽热区（Argus 详情面板 248–520，双击复位）。
                 // R3：可聚焦，←/→ 步进 16、Home/End 到上下限。
@@ -65,8 +66,8 @@ impl OrbitApp {
                     .id("details-resize-handle")
                     .absolute()
                     .left(px(-3.))
-                    .top_0()
-                    .bottom_0()
+                    .top(px(SPACE_MD))
+                    .bottom(px(SPACE_MD))
                     .w(px(6.))
                     .track_focus(&self.details_resize_focus)
                     .when(focused, |style| style.bg(p.accent.opacity(0.45)))

@@ -9,8 +9,6 @@ impl OrbitApp {
         let p = Palette::current(cx);
         let counts = self.quick_counts();
         let mut children: Vec<AnyElement> = Vec::new();
-        // C5：本帧选中行的注册键（共享指示条据此定位）。
-        let mut active_nav: Option<String> = None;
 
         let mut view_header = shell::nav_section(&p, "视图");
         view_header = view_header.child(
@@ -27,9 +25,6 @@ impl OrbitApp {
 
         for (index, view) in QuickView::ALL.iter().enumerate() {
             let selected = self.selection == Selection::QuickView(*view);
-            if selected {
-                active_nav = Some(view.label().to_string());
-            }
             children.push(
                 shell::nav_row(
                     &p,
@@ -142,9 +137,6 @@ impl OrbitApp {
                 } else {
                     name.clone()
                 };
-                if active {
-                    active_nav = Some(label.clone());
-                }
                 let click_conditions = conditions.clone();
                 let click_name = name.clone();
                 let menu_conditions = conditions.clone();
@@ -216,9 +208,6 @@ impl OrbitApp {
         for (index, (project, depth, has_children, expanded)) in project_rows.iter().enumerate() {
             if index == ungrouped_index {
                 children.push(self.ungrouped_row(&p, cx));
-            }
-            if self.selection == Selection::Project(project.id) {
-                active_nav = Some(format!("project-{}", project.id));
             }
             children.push(self.project_tree_row(&p, project, *depth, *has_children, *expanded, cx));
         }
@@ -319,9 +308,14 @@ impl OrbitApp {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .p(px(6.))
-            .border_t_1()
-            .border_color(p.stroke)
+            .pt(px(4.))
+            .pb(px(4.))
+            .child(
+                div()
+                    .px(px(SPACE_MD))
+                    .py(px(SPACE_XS))
+                    .child(widgets::divider(&p)),
+            )
             // 统计/回收站从顶部页签移到左下角，与设置/关于同组。
             .child(
                 shell::nav_row(
@@ -380,19 +374,10 @@ impl OrbitApp {
                 })),
             );
 
-        // 页级入口（统计/回收站/设置/关于）在 footer，指示条键随页面切换。
-        if active_nav.is_none() {
-            active_nav = match self.page {
-                Page::Stats => Some("统计".to_owned()),
-                Page::Trash => Some("回收站".to_owned()),
-                Page::Settings => Some("设置".to_owned()),
-                Page::About => Some("关于".to_owned()),
-                Page::Todo => None,
-            };
-        }
-        let nav_indicator = active_nav.and_then(|label| shell::nav_indicator(&p, &label));
         // 侧栏滚动条：内容溢出时才出现（Argus layout.rs 滚动时给右内边距让位）。
         let sidebar_scrollable = f32::from(self.sidebar_scroll.max_offset().y) > 0.5;
+        // Apple 风格浮起侧栏：air 底内嵌 26pt 圆角玻璃卡（hairline + 轻阴影），
+        // 内部导航选中态走墨色胶囊并带 26pt 图标 tile 格。
         div()
             .relative()
             .w(px(self.sidebar_width))
@@ -400,48 +385,52 @@ impl OrbitApp {
             .flex()
             .flex_col()
             .bg(p.background)
-            .border_r_1()
-            .border_color(p.stroke)
+            .p(px(SPACE_MD))
             .on_prepaint(|bounds, _window, _cx| shell::record_nav_container_top(bounds))
             .child(
-                div()
+                widgets::card(&p)
+                    .w_full()
                     .flex_1()
                     .min_h_0()
-                    .relative()
-                    .child(crate::ui::scrollbar::wheel_glide(
-                        &self.sidebar_scroll,
-                        &self.sidebar_scroll,
-                        cx.entity().entity_id(),
-                        crate::ui::smooth_scroll::glide_key("sidebar"),
-                    ))
                     .child(
                         div()
-                            .h_full()
-                            .w_full()
-                            .id("sidebar-scroll")
-                            .overflow_y_scroll()
-                            .track_scroll(&self.sidebar_scroll)
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .pt(px(8.))
-                            .pb(px(8.))
-                            .when(sidebar_scrollable, |list| {
-                                list.pr(px(crate::ui::scrollbar::SIZE))
-                            })
-                            .children(children),
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .child(crate::ui::scrollbar::wheel_glide(
+                                &self.sidebar_scroll,
+                                &self.sidebar_scroll,
+                                cx.entity().entity_id(),
+                                crate::ui::smooth_scroll::glide_key("sidebar"),
+                            ))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w_full()
+                                    .id("sidebar-scroll")
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.sidebar_scroll)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .pt(px(SPACE_SM))
+                                    .pb(px(SPACE_XS))
+                                    .when(sidebar_scrollable, |list| {
+                                        list.pr(px(crate::ui::scrollbar::SIZE))
+                                    })
+                                    .children(children),
+                            )
+                            .child(
+                                crate::ui::scrollbar::scrollbar(
+                                    "sidebar-scrollbar",
+                                    &self.sidebar_scroll,
+                                    p.dark,
+                                )
+                                .glide_key(crate::ui::smooth_scroll::glide_key("sidebar")),
+                            ),
                     )
-                    .child(
-                        crate::ui::scrollbar::scrollbar(
-                            "sidebar-scrollbar",
-                            &self.sidebar_scroll,
-                            p.dark,
-                        )
-                        .glide_key(crate::ui::smooth_scroll::glide_key("sidebar")),
-                    ),
+                    .child(footer),
             )
-            .child(footer)
-            .when_some(nav_indicator, |sidebar, indicator| sidebar.child(indicator))
             .into_any_element()
     }
 
@@ -529,7 +518,7 @@ impl OrbitApp {
         let count = self.project_undone_total(id);
         // 待回顾角标：到期集合按 (snapshot_rev, 今天) 缓存，行内 O(1) 查。
         let review_due = self.review_due_projects().contains(&id);
-        let fg = if selected { p.ink } else { p.muted };
+        let fg = if selected { p.on_accent } else { p.ink };
 
         let mut row = div()
             .id(("project", id as usize))
@@ -541,16 +530,20 @@ impl OrbitApp {
             .mx(px(theme::NAV_INSET))
             .pl(px(6. + depth as f32 * 16.))
             .pr(px(8.))
-            .rounded(px(6.))
+            .rounded(px(RADIUS_MENU))
             .bg(if selected {
-                p.accent_soft()
+                p.accent
             } else {
                 p.hover.opacity(0.)
             })
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
             .cursor_pointer()
-            .hover(move |style| style.bg(p.hover).text_color(p.ink))
+            .hover(move |style| {
+                style
+                    .bg(if selected { p.accent } else { p.hover })
+                    .text_color(if selected { p.on_accent } else { p.ink })
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Project(id);
                 this.active_filter = None;
@@ -570,6 +563,7 @@ impl OrbitApp {
                     .justify_center()
                     .rounded(px(RADIUS))
                     .hover(move |style| style.bg(p.hover_strong))
+                    .text_color(if selected { p.on_accent } else { p.faint })
                     .child(widgets::glyph(
                         if expanded {
                             icons::CHEVRON_DOWN
@@ -594,20 +588,39 @@ impl OrbitApp {
             row = row.child(div().w(px(16.)));
         }
 
-        row = row.child(widgets::icon(icons::FOLDER, 15., color)).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(project.title.clone()),
-        );
+        row = row
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(7.))
+                    .bg(if selected {
+                        p.on_accent.opacity(0.16)
+                    } else {
+                        p.on_card(p.hover)
+                    })
+                    .child(widgets::icon(
+                        icons::FOLDER,
+                        14.,
+                        if selected { p.on_accent } else { color },
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(project.title.clone()),
+            );
         if review_due {
             row = row.child(
                 div()
                     .id(("review-dot", id as usize))
                     .size(px(6.))
                     .rounded(px(RADIUS_PILL))
-                    .bg(p.accent)
+                    .bg(if selected { p.on_accent } else { p.accent })
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
@@ -619,7 +632,11 @@ impl OrbitApp {
             row = row.child(
                 div()
                     .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(if selected { p.accent } else { p.faint })
+                    .text_color(if selected {
+                        p.on_accent.opacity(0.78)
+                    } else {
+                        p.faint
+                    })
                     .child(count.to_string()),
             );
         }
@@ -860,8 +877,12 @@ impl OrbitApp {
             .items_center()
             .gap(px(6.))
             .cursor_pointer()
-            .when(selected, |style| style.bg(p.accent_soft()))
-            .hover(|style| style.bg(p.hover))
+            .when(selected, |style| style.bg(p.accent))
+            .hover(move |style| {
+                style
+                    .bg(if selected { p.accent } else { p.hover })
+                    .text_color(if selected { p.on_accent } else { p.ink })
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Project(id);
                 this.active_filter = None;
@@ -870,14 +891,31 @@ impl OrbitApp {
                 this.sync_views(cx);
                 cx.notify();
             }))
-            .child(widgets::icon(icons::FOLDER, 15., color))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(7.))
+                    .bg(if selected {
+                        p.on_accent.opacity(0.16)
+                    } else {
+                        p.on_card(p.hover)
+                    })
+                    .child(widgets::icon(
+                        icons::FOLDER,
+                        14.,
+                        if selected { p.on_accent } else { color },
+                    )),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(crate::theme::font(FONT_XS))
-                    .text_color(if selected { p.accent } else { p.muted })
+                    .text_color(if selected { p.on_accent } else { p.muted })
                     .child(title.clone()),
             )
             .child(if self.pending_restore_project == Some(id) {
@@ -1137,52 +1175,59 @@ impl OrbitApp {
             .h_full()
             .flex()
             .flex_col()
-            .items_center()
-            .pt(px(8.))
-            .gap(px(2.))
+            .p(px(SPACE_XS))
             .bg(p.background)
-            .border_r_1()
-            .border_color(p.stroke)
             .child(
-                widgets::rail_item(&p, "rail-expand", "icons/panel-left-open.svg", false).on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx)),
-                ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
+                widgets::card(&p)
+                    .w_full()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .relative()
-                    .child(crate::ui::scrollbar::wheel_glide(
-                        &self.rail_scroll,
-                        &self.rail_scroll,
-                        cx.entity().entity_id(),
-                        crate::ui::smooth_scroll::glide_key("rail"),
-                    ))
+                    .items_center()
+                    .pt(px(SPACE_SM))
+                    .pb(px(SPACE_SM))
+                    .gap(px(2.))
+                    .child(
+                        widgets::rail_item(&p, "rail-expand", "icons/panel-left-open.svg", false)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.toggle_sidebar(cx)
+                            })),
+                    )
                     .child(
                         div()
-                            .id("rail-scroll")
                             .flex()
                             .flex_col()
-                            .items_center()
-                            .gap(px(2.))
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .track_scroll(&self.rail_scroll)
-                            .overflow_y_scroll()
-                            .children(children),
-                    )
-                    .child(
-                        crate::ui::scrollbar::scrollbar(
-                            "rail-scrollbar",
-                            &self.rail_scroll,
-                            p.dark,
-                        )
-                        .glide_key(crate::ui::smooth_scroll::glide_key("rail")),
+                            .relative()
+                            .child(crate::ui::scrollbar::wheel_glide(
+                                &self.rail_scroll,
+                                &self.rail_scroll,
+                                cx.entity().entity_id(),
+                                crate::ui::smooth_scroll::glide_key("rail"),
+                            ))
+                            .child(
+                                div()
+                                    .id("rail-scroll")
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .track_scroll(&self.rail_scroll)
+                                    .overflow_y_scroll()
+                                    .children(children),
+                            )
+                            .child(
+                                crate::ui::scrollbar::scrollbar(
+                                    "rail-scrollbar",
+                                    &self.rail_scroll,
+                                    p.dark,
+                                )
+                                .glide_key(crate::ui::smooth_scroll::glide_key("rail")),
+                            ),
                     ),
             )
             .into_any_element()
