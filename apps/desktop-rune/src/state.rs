@@ -717,6 +717,18 @@ pub struct DangerConfirm {
     pub since: f64,
 }
 
+/// 普通二次确认（不断库的轻量动作：断开同步 / 明文导出风险告知），无 5s 冷静期。
+#[derive(Clone, Debug)]
+pub struct SimpleConfirm {
+    /// 执行动作：`disconnect` / `plaintext-export`。
+    pub kind: &'static str,
+    pub title: &'static str,
+    pub message: String,
+    pub confirm_label: &'static str,
+    /// 明文导出是否为 CSV（`plaintext-export` 动作使用）。
+    pub aux: bool,
+}
+
 /// 时间轴缓存条目：(起始毫秒, 时长分钟, task_refs 下标)。
 type TimelineCacheEntry = (i64, i64, usize);
 
@@ -894,6 +906,8 @@ pub struct State {
     pub project_confirm_delete: bool,
     /// 不可逆操作 5 秒冷静期弹层（None = 未开）。
     pub danger: Option<DangerConfirm>,
+    /// 普通二次确认弹层（断开同步 / 明文导出）。
+    pub simple_confirm: Option<SimpleConfirm>,
     /// 右键「设置提醒」弹层（跨视图，不依赖详情选中态）。
     pub quick_reminder: Option<QuickReminder>,
     /// 右键「添加评论」弹层。
@@ -1364,6 +1378,7 @@ impl Default for State {
             project_review_interval: 0,
             project_confirm_delete: false,
             danger: None,
+            simple_confirm: None,
             quick_reminder: None,
             quick_comment: None,
             detail_delete_open: false,
@@ -8264,6 +8279,49 @@ impl State {
             let engine = service::sync_engine(&pool, &data_dir)?;
             service::sync_change_password(&pool, &engine, &data_dir, &old, &new).await
         });
+    }
+
+    /// 断开同步二次确认：先提示核对影响，确认后才清本机配置。
+    pub fn ask_disconnect_sync(&mut self) {
+        self.simple_confirm = Some(SimpleConfirm {
+            kind: "disconnect",
+            title: "断开云同步",
+            message: "将清除本机同步配置（云端数据与同步密钥保留）。之后可重新配置同账号继续同步。"
+                .to_string(),
+            confirm_label: "断开同步",
+            aux: false,
+        });
+    }
+
+    /// 明文导出二次确认：未加密隐私风险提示，确认后才弹保存对话框。
+    pub fn ask_plaintext_export(&mut self, csv: bool) {
+        self.simple_confirm = Some(SimpleConfirm {
+            kind: "plaintext-export",
+            title: if csv {
+                "导出明文 CSV"
+            } else {
+                "导出明文 JSON"
+            },
+            message: "明文导出不加密、不脱敏，任何拿到文件的人都能读取全部任务数据；请妥善保管。"
+                .to_string(),
+            confirm_label: "继续导出",
+            aux: csv,
+        });
+    }
+
+    pub fn cancel_simple_confirm(&mut self) {
+        self.simple_confirm = None;
+    }
+
+    pub fn confirm_simple(&mut self, tx: &mut rune::Tx) {
+        let Some(confirm) = self.simple_confirm.take() else {
+            return;
+        };
+        match confirm.kind {
+            "disconnect" => self.disconnect_sync(),
+            "plaintext-export" => self.export_plaintext(tx, confirm.aux),
+            _ => {}
+        }
     }
 
     pub fn disconnect_sync(&mut self) {

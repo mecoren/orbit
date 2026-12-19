@@ -130,6 +130,70 @@ pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
     modal_root(p, "danger-modal", |s| s.cancel_danger(), card)
 }
 
+/// 普通二次确认弹层（断开同步 / 明文导出风险告知；无 5s 冷静期）。
+pub(crate) fn simple_confirm_modal(s: &State, p: &Palette) -> El {
+    let Some(confirm) = &s.simple_confirm else {
+        return el().key("simple-confirm-empty");
+    };
+    let confirm_label = confirm.confirm_label;
+    let ok = el()
+        .key("simple-confirm-ok")
+        .role("button")
+        .label(confirm_label)
+        .help(confirm_label)
+        .focusable(true)
+        .h(CONTROL_HEIGHT)
+        .min_w(96.0)
+        .px(SPACE_XL)
+        .center()
+        .radius(RADIUS_PILL)
+        .fill(if p.dark {
+            Color {
+                a: 0.92,
+                ..p.accent
+            }
+        } else {
+            Color {
+                a: 0.86,
+                ..p.accent
+            }
+        })
+        .hover(p.accent)
+        .press(Color {
+            a: 0.90,
+            ..p.accent
+        })
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.confirm_simple(tx))
+        .child(
+            text(confirm_label)
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .color(p.on_accent),
+        );
+    let card = dialog_frame(
+        p,
+        confirm.title,
+        &confirm.message,
+        vec![
+            ok,
+            widgets::action_button(
+                p,
+                "simple-confirm-cancel",
+                "取消",
+                false,
+                |s: &mut State| s.cancel_simple_confirm(),
+            )
+            .min_w(96.0),
+        ],
+    )
+    .w(420.0);
+    modal_root(
+        p,
+        "simple-confirm-modal",
+        |s| s.cancel_simple_confirm(),
+        card,
+    )
+}
+
 /// 新建抽屉草稿保护：「放弃这份草稿？」（Tauri task-create-drawer 同口径）。
 pub(crate) fn discard_create_modal(_s: &State, p: &Palette) -> El {
     let card = dialog_frame(

@@ -1403,6 +1403,105 @@ mod tests {
         assert!(state.create_label_input.text.is_empty(), "输入框应清空");
     }
 
+    /// 断开同步/明文导出走普通二次确认弹层（取消不触发任何写路径）。
+    #[test]
+    fn simple_confirm_gates_disconnect_and_plaintext_export() {
+        let mut rt = boot();
+        rt.update(|s, _| s.ask_disconnect_sync());
+        rt.frame(0.0);
+        assert!(
+            rt.find("simple-confirm-modal").is_some(),
+            "断开同步确认弹层"
+        );
+        assert!(rt.find("simple-confirm-ok").is_some());
+        assert_eq!(
+            rt.state.simple_confirm.as_ref().map(|confirm| confirm.kind),
+            Some("disconnect")
+        );
+        let (x, y) = rt.find("simple-confirm-cancel").expect("cancel button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.simple_confirm.is_none(), "取消应关闭弹层");
+
+        rt.update(|s, _| s.ask_plaintext_export(true));
+        rt.frame(0.0);
+        assert!(rt.find("simple-confirm-modal").is_some());
+        assert_eq!(
+            rt.state
+                .simple_confirm
+                .as_ref()
+                .map(|confirm| (confirm.kind, confirm.aux)),
+            Some(("plaintext-export", true))
+        );
+        rt.update(|s, _| s.cancel_simple_confirm());
+        rt.frame(0.0);
+        assert!(rt.find("simple-confirm-modal").is_none());
+    }
+
+    /// 恢复确认区渲染表计数与任务样例明细。
+    #[test]
+    fn restore_preview_shows_table_counts_and_samples() {
+        use orbit_core::api::full_sync_backup_api::{BackupPreview, PreviewTask, TaskPreviewStats};
+        use orbit_core::full_sync_backup::BackupManifest;
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert("todo_tasks".to_string(), 2usize);
+        counts.insert("todo_projects".to_string(), 1);
+        let manifest = BackupManifest {
+            format_version: 1,
+            created_at: "2026-12-19T00:00:00Z".to_string(),
+            created_at_ts: 1_700_000_000,
+            app_version: "0.1.4".to_string(),
+            device_id: "dev-1".to_string(),
+            device_name: None,
+            schema_version: 30,
+            table_counts: counts,
+        };
+        let preview = BackupPreview {
+            manifest,
+            sample_tasks: vec![PreviewTask {
+                title: "样例任务".to_string(),
+                status: "pending".to_string(),
+                done: false,
+                due_date: None,
+                priority: 3,
+                project: Some("收件箱".to_string()),
+                is_deleted: false,
+            }],
+            task_stats: TaskPreviewStats {
+                total: 2,
+                alive: 2,
+                done: 0,
+                deleted: 0,
+            },
+            schema_mismatch: false,
+            current_schema_version: 30,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 1;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.pending_restore = Some(crate::state::PendingRestore {
+            label: "demo.orfullsync".to_string(),
+            source: crate::state::RestoreSource::Local(std::path::PathBuf::from("demo")),
+            preview,
+        });
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "restore-confirm-body",
+            "restore-table-counts",
+            "restore-sample",
+            "restore-sample-tasks",
+            "restore-cancel",
+            "restore-confirm",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
     /// 完整新建抽屉：动作行/快捷键入口渲染表单，Esc 关闭。
     #[test]
     fn create_drawer_renders_full_form() {

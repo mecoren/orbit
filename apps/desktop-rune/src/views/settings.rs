@@ -1596,7 +1596,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         "sync-disconnect",
                         "断开同步",
                         false,
-                        |s: &mut State| s.disconnect_sync(),
+                        |s: &mut State| s.ask_disconnect_sync(),
                     )),
             ),
     );
@@ -2072,21 +2072,21 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 "立即导出",
                 |s: &mut State| s.export_backup(false),
             ),
-            action_row_tx(
+            action_row(
                 s,
                 p,
                 "明文导出 JSON",
                 "原生保存对话框；全部可同步表（墓碑按上方开关）",
                 "导出",
-                |s: &mut State, tx| s.export_plaintext(tx, false),
+                |s: &mut State| s.ask_plaintext_export(false),
             ),
-            action_row_tx(
+            action_row(
                 s,
                 p,
                 "明文导出 CSV",
                 "原生保存对话框；导出任务表 CSV",
                 "导出",
-                |s: &mut State, tx| s.export_plaintext(tx, true),
+                |s: &mut State| s.ask_plaintext_export(true),
             ),
             action_row_tx(
                 s,
@@ -2160,6 +2160,39 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
 }
 
 // ── 数据（云备份 / 自动备份 / 恢复预览） ───────────────────────────────────
+
+/// 恢复预览表计数（Tauri `backup-preview-body` 同口径）：按固定业务表顺序、
+/// 仅收录 >0 的表，未知表尾随，输出「中文名 N」。
+fn restore_table_counts(counts: &std::collections::BTreeMap<String, usize>) -> Vec<String> {
+    const ORDER: [(&str, &str); 11] = [
+        ("todo_tasks", "任务"),
+        ("todo_projects", "项目"),
+        ("todo_subtasks", "子任务"),
+        ("todo_labels", "标签"),
+        ("todo_task_labels", "标签关联"),
+        ("todo_comments", "评论"),
+        ("todo_task_relations", "关联"),
+        ("todo_reminders", "提醒"),
+        ("todo_task_attachments", "附件"),
+        ("todo_saved_filters", "筛选器"),
+        ("todo_templates", "模板"),
+    ];
+    let mut out: Vec<String> = ORDER
+        .iter()
+        .filter_map(|(table, label)| {
+            counts
+                .get(*table)
+                .filter(|count| **count > 0)
+                .map(|count| format!("{label} {count}"))
+        })
+        .collect();
+    for (table, count) in counts {
+        if *count > 0 && !ORDER.iter().any(|(known, _)| known == table) {
+            out.push(format!("{table} {count}"));
+        }
+    }
+    out
+}
 
 fn data_card(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
@@ -2535,6 +2568,97 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
             )
+            .child({
+                let chips = restore_table_counts(&pending.preview.manifest.table_counts);
+                if chips.is_empty() {
+                    el().key("restore-table-counts-empty")
+                } else {
+                    let mut grid = col().key("restore-table-counts").w_full().gap(SPACE_XS);
+                    for chunk in chips.chunks(5) {
+                        let mut row_chips = row().gap(SPACE_XS);
+                        for chip in chunk {
+                            row_chips = row_chips.child(widgets::neutral_chip(p, chip.clone()));
+                        }
+                        grid = grid.child(row_chips);
+                    }
+                    grid
+                }
+            })
+            .child({
+                let samples = &pending.preview.sample_tasks;
+                if samples.is_empty() {
+                    el().key("restore-sample-empty").child(
+                        text("备份内没有可预览的任务样例")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    )
+                } else {
+                    let mut list = col().key("restore-sample-tasks").w_full().gap(2.0);
+                    for (index, task) in samples.iter().take(10).enumerate() {
+                        let status = if task.done || task.status == "done" {
+                            "已完成"
+                        } else if task.status == "doing" {
+                            "进行中"
+                        } else {
+                            "待办"
+                        };
+                        let priority = match task.priority {
+                            1 => "低",
+                            2 => "中",
+                            3 => "高",
+                            4 => "紧急",
+                            5 => "立即处理",
+                            _ => "",
+                        };
+                        let mut meta: Vec<String> = vec![
+                            status.to_string(),
+                            task.due_date
+                                .map(logic::format_local_date)
+                                .unwrap_or_else(|| "无截止".to_string()),
+                        ];
+                        if !priority.is_empty() {
+                            meta.push(format!("优先级 {priority}"));
+                        }
+                        if let Some(project) = &task.project {
+                            meta.push(project.clone());
+                        }
+                        if task.is_deleted {
+                            meta.push("墓碑".to_string());
+                        }
+                        list = list.child(
+                            row()
+                                .key(format!("restore-sample-{index}"))
+                                .w_full()
+                                .min_h(22.0)
+                                .gap(SPACE_SM)
+                                .center_y()
+                                .child(
+                                    text(task.title.clone())
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.ink)
+                                        .grow(1.0)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(meta.join(" · "))
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.faint)
+                                        .truncate(),
+                                ),
+                        );
+                    }
+                    col()
+                        .key("restore-sample")
+                        .w_full()
+                        .gap(SPACE_XS)
+                        .child(
+                            text(format!("任务样例（前 {} 条）", samples.len().min(10)))
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted),
+                        )
+                        .child(list)
+                }
+            })
             .child(
                 row()
                     .gap(SPACE_MD)
@@ -4186,7 +4310,27 @@ pub(crate) fn format_size(bytes: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::OSS_COMPONENTS;
+    use super::{OSS_COMPONENTS, restore_table_counts};
+
+    /// 恢复预览表计数：按业务表顺序、过滤 0 值、未知表尾随。
+    #[test]
+    fn restore_table_counts_orders_and_filters_zero() {
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert("todo_templates".to_string(), 3usize);
+        counts.insert("todo_tasks".to_string(), 12);
+        counts.insert("todo_projects".to_string(), 0);
+        counts.insert("todo_reminders".to_string(), 2);
+        counts.insert("custom_table".to_string(), 4);
+        assert_eq!(
+            restore_table_counts(&counts),
+            vec![
+                "任务 12".to_string(),
+                "提醒 2".to_string(),
+                "模板 3".to_string(),
+                "custom_table 4".to_string(),
+            ]
+        );
+    }
 
     /// 关于页「开源许可/开源组件」的 Rune 版本必须随 Cargo.toml pin 的 rev 同步，
     /// 防止上游追新时只改清单不改界面（R44 曾停留在 2f4529ff）。
