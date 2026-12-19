@@ -231,6 +231,10 @@ function DayCell(props: {
 /** 日历五档整幅视图。 */
 export function CalendarView() {
   const subMode = signal<CalendarSubMode>("month");
+  // 周视图列表窗口化：每天首屏 30 条，按 30 递增展开（大库当日任务数千条）。
+  const weekPage = 30;
+  const weekLimits = signal<Record<number, number>>({});
+  const weekLimitOf = (dayMs: number) => weekLimits()[dayMs] ?? weekPage;
   const selectedDay = signal(localDayZero(Date.now()));
   const paneYear = signal(new Date().getFullYear());
   const paneMonth = signal(new Date().getMonth());
@@ -533,7 +537,10 @@ export function CalendarView() {
                       <Text class="text-[13px] font-semibold text-foreground">
                         {dateLabel(day())} · {tasksOnDay(day()).length} 项
                       </Text>
-                      <Each of={tasksOnDay(day())} key={(task) => task.id}>
+                      <Each
+                        of={tasksOnDay(day()).slice(0, weekLimitOf(day()))}
+                        key={(task) => task.id}
+                      >
                         {(task) => (
                           <View
                             class="h-[28px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] hover:bg-muted"
@@ -559,6 +566,22 @@ export function CalendarView() {
                           </View>
                         )}
                       </Each>
+                      <If when={tasksOnDay(day()).length > weekLimitOf(day())}>
+                        <Button
+                          size="xs"
+                          onPress={() =>
+                            weekLimits.update((prev) => ({
+                              ...prev,
+                              [day()]: Math.min(
+                                tasksOnDay(day()).length,
+                                (prev[day()] ?? weekPage) + weekPage,
+                              ),
+                            }))
+                          }
+                        >
+                          显示更多（剩余 {tasksOnDay(day()).length - weekLimitOf(day())}）
+                        </Button>
+                      </If>
                     </View>
                   </If>
                 )}
@@ -688,6 +711,10 @@ function DayAgendaPanel(props: {
   quickText: ReturnType<typeof signal<string>>;
   projectColor: (task: Task) => string;
 }) {
+  // 大库当日任务可能有上千条：首屏 40 条 + 按 40 递增展开，避免整列一次挂载。
+  const page = 40;
+  const limit = signal(page);
+  const visible = () => props.tasks.slice(0, limit());
   return (
     <View class="w-[300px] shrink-0 flex-col gap-[8px] rounded-[22px] border border-border bg-card p-[12px]">
       <View class="flex-row items-center gap-[6px]">
@@ -717,7 +744,7 @@ function DayAgendaPanel(props: {
               <Text class="text-[13px] text-muted-foreground">这一天还没有任务</Text>
             </View>
           </If>
-          <Each of={props.tasks} key={(task) => task.id}>
+          <Each of={visible()} key={(task) => task.id}>
             {(task) => (
               <View
                 class="min-h-[30px] flex-row items-center gap-[6px] px-[4px] rounded-[10px] hover:bg-muted active:bg-accent"
@@ -751,6 +778,14 @@ function DayAgendaPanel(props: {
               </View>
             )}
           </Each>
+          <If when={props.tasks.length > limit()}>
+            <Button
+              size="xs"
+              onPress={() => limit.update((value) => Math.min(props.tasks.length, value + page))}
+            >
+              显示更多（剩余 {props.tasks.length - limit()}）
+            </Button>
+          </If>
         </View>
       </ScrollArea>
     </View>
@@ -845,6 +880,10 @@ function AgendaDays(props: {
     }
     return rows;
   };
+  // 议程按天窗口化：每天首屏 30 条，按 30 递增展开。
+  const page = 30;
+  const limits = signal<Record<number, number>>({});
+  const limitOf = (dayMs: number) => limits()[dayMs] ?? page;
   return (
     <View class="flex-col gap-[8px]">
       <If when={days().length === 0}>
@@ -860,7 +899,7 @@ function AgendaDays(props: {
             <Text class="text-[13px] font-semibold text-foreground">
               {dateLabel(row().dayMs)} · {row().tasks.length} 项
             </Text>
-            <Each of={row().tasks} key={(task) => task.id}>
+            <Each of={row().tasks.slice(0, limitOf(row().dayMs))} key={(task) => task.id}>
               {(task) => (
                 <View
                   class="h-[28px] flex-row items-center gap-[6px] px-[4px] rounded-[8px] hover:bg-muted"
@@ -886,6 +925,22 @@ function AgendaDays(props: {
                 </View>
               )}
             </Each>
+            <If when={row().tasks.length > limitOf(row().dayMs)}>
+              <Button
+                size="xs"
+                onPress={() =>
+                  limits.update((prev) => ({
+                    ...prev,
+                    [row().dayMs]: Math.min(
+                      row().tasks.length,
+                      (prev[row().dayMs] ?? page) + page,
+                    ),
+                  }))
+                }
+              >
+                显示更多（剩余 {row().tasks.length - limitOf(row().dayMs)}）
+              </Button>
+            </If>
           </View>
         )}
       </Each>

@@ -26,7 +26,7 @@
 | N-O5 | 核心交互可用 | 侧栏智能视图/项目树、任务列表（勾选完成/新建/详情编辑/删除进回收站）、搜索、快速添加、设置持久化；`nsh test` 覆盖数据桥 CRUD 主路径 |
 | N-O6 | 视觉 1:1（布局层） | 1280×832 / min 900×600；标题栏 48、侧栏 184（折叠 48）、详情 348、行高 30、字号 13、卡片圆角 8、状态栏 31；截图与 GPUI 版并排目检 |
 | N-O7 | 可打包 | `nsh package apps/desktop-nsh --target windows` 产出 `.nsh/out/Orbit/` 与 zip；release 产物能启动 |
-| N-O8 | 发版流程对齐 | 版本号取 `apps/desktop/package.json` 单一真值（脚本同步）；版本一致性测试存在；`CHANGELOG`/本文档/对齐报告同批更新 |
+| N-O8 | 发版流程对齐 | 版本号取 `apps/desktop-tauri/package.json` 单一真值（脚本同步）；版本一致性测试存在；`CHANGELOG`/本文档/对齐报告同批更新 |
 
 > **环境注记（2026-12-13）**：本轮宿主处于锁屏会话，真窗口截图不可采；N-O3/N-O6 的
 > 视觉证据以 `nsh test` 首屏/布局断言 + 打包进程冒烟替代，解锁后补采并回写 §8。
@@ -60,7 +60,7 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 | N4 | UI 布局用 miuix `Scaffold`/`NavigationRail`/`TopAppBar`/`Card` 等原语组合，不自绘裸样式 | 用户口径「UI 层全面使用 nsh-miuix」，且与官方示例同构 |
 | N5 | 标题栏自绘（48）+ 系统标题栏隐藏，窗口按钮走 `TitleBar` 原生控件 | 对齐 Argus 顶部 48 几何，同时保留系统拖拽/最小化/最大化/关闭 |
 | N6 | 亮暗跟随系统（`appearance: "system"`），不内置设置页切换前先依赖系统 | 与 Argus/Windows 同口径；后续在设置页接 `setColorScheme` |
-| N7 | 版本号不在本壳手改：`scripts/nsh-sync-version.mjs` 从 `apps/desktop/package.json` 写入 `nsh.json` | 对齐仓库「版本单一来源」规则 |
+| N7 | 版本号不在本壳手改：`scripts/nsh-sync-version.mjs` 从 `apps/desktop-tauri/package.json` 写入 `nsh.json` | 对齐仓库「版本单一来源」规则 |
 
 ---
 
@@ -187,7 +187,7 @@ node scripts/nsh-sync-version.mjs
 ## 9. 功能与流程对标检查报告（2026-12-13 首采）
 
 状态口径：✅ 已接并有无头/类型证据 ｜ ◐ 部分（读或写一侧、或缺调度/系统接线） ｜ ⛔ 本批未接。
-Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令文件）与 `AGENTS.md` 功能面。
+Tauri 能力清单取自 `apps/desktop-tauri/src-tauri/src/commands/`（46 个命令文件）与 `AGENTS.md` 功能面。
 
 ### 9.1 功能面对照
 
@@ -218,7 +218,7 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 
 | 环节 | Tauri 口径 | NSH 状态 |
 | --- | --- | --- |
-| 版本单一真源 | `apps/desktop/package.json` + `pnpm bump` 八处清单 | ✅ `scripts/sync-version.mjs`（`--check` 可门禁） |
+| 版本单一真源 | `apps/desktop-tauri/package.json` + `pnpm bump` 八处清单 | ✅ `scripts/sync-version.mjs`（`--check` 可门禁） |
 | 更新日志 | `CHANGELOG.md` + `models/changelog/data.rs` | ✅ CHANGELOG 已补；应用内日志/关于页读取 core 同源数据（未单独接关于页日志 UI） |
 | 构建校验 | typecheck/vitest/e2e/cargo/内存门禁 | ✅ `nsh check` + `nsh test` 入 CI `nsh-shell` job；`nsh-parity` 入 perf-gate（功能差集 + 流程门禁） |
 | 多平台打包 | Tauri bundle（NSIS/dmg/AppImage） | ◐ `nsh package --target windows`；macOS/Linux 需对应宿主 |
@@ -500,7 +500,7 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 项 | 证据 |
 | --- | --- |
 | 零 miuix 依赖 | `rg -n "nsh-miuix\|Miuix" apps/desktop-nsh --glob '!node_modules/**' --glob '!.nsh/**'` → 0 命中（nsh.lock 条目与主题文件已删除） |
-| TypeScript | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json` → 退出码 0（两轮） |
+| TypeScript | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json` → 退出码 0（两轮） |
 | 组件层 | `app/kit.tsx` 全部由 nsh 原生 View/Text/Scroll/Canvas + nsh/base 组成；`app/icons.ts` 29 个描边图标；`app/theme.ts` 由 `scripts/gen-theme.mjs` 生成 |
 | 类型/构建 | `nsh check .` → `✓ checked orbit-native (13.0s)`、`✓ built the Rust crate orbit-native (42.5s)`，退出码 0（终验热缓存；冷原生依赖首编 32m，CI 有缓存） |
 | TypeScript | `tsc -p apps/desktop-nsh` 多轮退出码 0（含官方 TS7 口径） |
@@ -599,7 +599,7 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 类型/构建 | `cd apps/desktop-nsh && nsh check .` | `✓ checked orbit-native (2.5s)` / `✓ built the Rust crate orbit-native (3.3s)`，**EXIT=0**（须在应用目录内跑；仓库根会命中根工具链 1.96 而报 nsh-core 需 1.97） |
-| TS 独立校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0（多轮） |
+| TS 独立校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0（多轮） |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **29 tests: 29 passed, 0 failed**（43.3s / 34.6s，**连跑两遍**，EXIT=0；21→29 新增 8 例） |
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 117 项；Tauri 独有 44（白名单 44）；NSH 独有 8（白名单 8）；流程 19 项 + 零 nsh-miuix 依赖全 ok；`NSH_PARITY_OK` |
 | 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` / `node scripts/bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
@@ -651,7 +651,7 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (1.5s)`；`{"version":1,"ok":true,"root":"...\apps\desktop-nsh","errors":0,"warnings":0,"diagnostics":[]}`（nightly 0.10；两次运行均 0） |
-| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| TS 校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **33 tests: 33 passed, 0 failed**（20.0s / 20.8s 连跑两遍，29→33 新增 4 例） |
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 117 项；Tauri 独有 44（白名单 44）；NSH 独有 8（白名单 8）；流程项 + 零 nsh-miuix 依赖全 ok，`NSH_PARITY_OK` |
 | 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
@@ -705,7 +705,7 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (4.2s)`；`{"version":1,"ok":true,"errors":0,"warnings":0,"diagnostics":[]}`（Rust 侧前次 `Built the Rust crate orbit-native (43.0s)` 通过） |
-| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| TS 校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **41 tests: 41 passed, 0 failed**（25.2s / 23.9s 连跑两遍，无 warn/error；33 → 41 新增 8 例：NLP/Logbook/日历五档/分诊/周回顾/全局搜索/命令面板/批量） |
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 130 项；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程检查全 ok + 零 nsh-miuix；`NSH_PARITY_OK`（白名单 44 → 31） |
 | 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
@@ -791,11 +791,11 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | --- | --- | --- |
 | 工具链 | `nsh --version`（nightly 解压目录） | `nsh 0.10.0 (f930f60 nightly 2026-12-18)`；zip SHA256 `f0980b9d94eb08e458426ad2e727467fa033a1aa787f41729e69a56e50daadc0` 与 GitHub API asset digest 一致 |
 | 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | `✓ Checked orbit-native (10.2s)`；`{"version":1,"ok":true,"errors":0,"warnings":0,"diagnostics":[]}`，EXIT=0 |
-| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| TS 校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（nightly PATH，每次临时数据目录） | **52 tests: 52 passed, 0 failed**（47.5s / 53.8s 连跑两遍，EXIT=0；41 → 52 新增 11 例）+ 新增「右键菜单二级面板」用例单独通过（1 test: 1 passed，合计 53）；并行会话随后补齐时间轴/键盘/提醒/侧栏/筛选器/云备份预览并提交（`78618c7`），合并后全量 **63 tests: 63 passed, 0 failed**（59.7s）；其后并行会话的新 WIP（主题预设）未纳入本轮 |
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 130 项；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程检查 +7 项（第 17 轮、拖拽/今日条/看板/日历/选择器/Markdown）全 ok；`NSH_PARITY_OK` |
 | 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
-| 发版护栏 | `cd apps/desktop && ./node_modules/.bin/vitest run src/test/release-consistency.test.ts` | 12/12 passed（1.01s），EXIT=0 |
+| 发版护栏 | `cd apps/desktop-tauri && ./node_modules/.bin/vitest run src/test/release-consistency.test.ts` | 12/12 passed（1.01s），EXIT=0 |
 | 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | 首跑 release runner 编译 `nsh-core` 时 rustc-LLVM OOM（宿主内存被并行构建占满，非代码错误）；重试 `✓ Built the Rust crate orbit-native (1m 21s)` / `✓ Built App.tsx (377.3 KB js, 457.7 KB bytecode)` / `✓ Built the release runner for Windows (18m 41s, 2 warnings)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (2.5s)`，EXIT=0；`Orbit.zip` / `Orbit-0.1.4-windows-x86_64.zip` 32,670,446 B，`Orbit.iss` 已生成（本机未装 Inno Setup 6，仅警告不阻断） |
 | 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=38500 booted=true`（打包版启动并真实落库 `orbit.db` + `settings.json`） |
 | 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `ORBIT_NSH_PERF_OK bootMs=128 idleRssMB=84 steadyRssMB=84 cpuSec=0.44`（§16 基线 131ms / 83.3MB / 0.38s：启动更快、内存 +0.7MB 随 runner 体积 32.7MB zip 增长，可接受） |
@@ -859,12 +859,56 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 | --- | --- | --- |
 | 工具链 | nightly 解压目录 `nsh --version` | `nsh 0.10.0 (f930f60 nightly 2026-12-18)` |
 | 类型/构建 | `cd apps/desktop-nsh && nsh check . --format json` | 见下（`✓ Checked orbit-native (13.8s)` / `✓ Built the Rust crate orbit-native (19.3s)`；`{"version":1,"ok":true,"root":"...","errors":0,"warnings":0,"diagnostics":[]}`，EXIT=0） |
-| TS 校验 | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| TS 校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（nightly PATH，每次全新临时数据目录） | **67 tests: 67 passed, 0 failed**（1m 4s / 59.4s 连跑两遍，EXIT=0；含第 18 轮新增 14 例：时间轴 2、键盘 1、提醒 2、侧栏 1、筛选器 2、云/账本 2、主题 2、重复 2） |
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 功能两侧共 130 项；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程新增第 18 轮 9 项全 ok；`NSH_PARITY_OK` |
 | 版本门禁 | `sync-version.mjs --check` / `bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
-| 发版护栏 | `cd apps/desktop && ./node_modules/.bin/vitest run src/test/release-consistency.test.ts` | 12/12 passed，EXIT=0 |
+| 发版护栏 | `cd apps/desktop-tauri && ./node_modules/.bin/vitest run src/test/release-consistency.test.ts` | 12/12 passed，EXIT=0 |
 | 打包 | `node apps/desktop-nsh/scripts/package-windows.mjs` | `✓ Built the Rust crate orbit-native (54.9s)` / `✓ Built App.tsx (416.5 KB js, 500.6 KB bytecode, 1.9s)` / `✓ Built the release runner for Windows (1m 0s)` / `✓ Packaged .nsh\out\Orbit and .nsh\out\Orbit.zip (10.5s)`，EXIT=0；`Orbit.exe` 54,212,096 B、`Orbit.zip` 32,685,906 B；`Orbit.iss` 已生成（本机未装 Inno Setup 6，仅警告不阻断） |
 | 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=52216 booted=true`（EXIT=0） |
 | 性能采样 | `node apps/desktop-nsh/scripts/perf-probe.mjs` | `ORBIT_NSH_PERF_OK`：首采 `bootMs=1061 idleRssMB=84.4 steadyRssMB=84.4 cpuSec=0.77`（外部 cargo 抢占下）；复采 **`bootMs=258 idleRssMB=84.2 steadyRssMB=84.2 cpuSec=0.5`**（§17 基线 128ms / 84MB / 0.44s：RSS 持平，启动受外部负载波动仍过门限） |
 | 真窗截图 | 打包产物 + `scripts/grab_window.ps1` PrintWindow | `hwnd=0x4C0AA8 class=NshWindow 1296×841` PrintWindow(PW_RENDERFULLCONTENT) 抓取成功（`printwindow=True`，`docs/screenshots/nsh-r18-packaged-4983464.png` 本机留存、gitignore）；目检标题栏 48 + 居中搜索 + 自绘窗口钮、应用侧栏 184、设置左导航 184 + 内容 720、外观页主题三档/字号/字重/强调色色板/主题预设（默认+5 预设）/自定义主题行渲染正常，无溢出遮挡 |
+
+---
+
+## 19. 20k/50k 数据集探针与视图窗口化（2026-12-19，GOAL Loop 计划表执行）
+
+背景：`docs/32 §4.7` 的 N-P1-1/N-P1-2 要求补齐 NSH 20k/50k 性能证据并窗口化大库视图。
+本机已有与 GPUI/Rune 共用的 core 夹具（`apps/desktop-rune/target/tmp/rune20k` / `rune50k`），直接复用。
+
+### 19.1 新增探针脚本
+
+- `apps/desktop-nsh/scripts/perf-probe-fixture.mjs` + `perf-probe-fixture.ps1`：
+  复制夹具 `orbit.db*` 到全新 `.nsh/perf-fixture-<pid>` 数据目录（不复制 settings.json），
+  Node spawn 打包版 `.nsh/out/Orbit/Orbit.exe` 后写 PID 文件；PowerShell 轮询
+  `MainWindowHandle != 0`（25ms，规避 PowerShell `Start-Process` 在 GUI 进程上阻塞），
+  窗口可见后静置 8s 取 5s 空闲窗口 CPU 与稳态 WorkingSet64。
+- 口径边界：`bootMs` 为「进程出现 → 主窗口句柄可见」（**不是**可交互首帧；窗口出现后仍会装载快照/首屏）。
+
+### 19.2 读数（2026-12-19，Windows 本机，打包版 `Orbit.exe` 54,212,096 B）
+
+| 数据集 | 行数 | bootMs（窗口可见） | 稳态 WS | 5s 空闲 CPU | 备注 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `rune20k` | 20,000 | **36–61 ms**（冷态首采 166 ms；并发 cargo 构建下 588 ms 排除） | **123.5–126.8 MB**（首采 99–129 MB 随装载） | **0.016–0.55 s/5s 波动**（干净 0.016–0.031；另 0.19/0.42/0.55 复采，随定时器/负载浮动） | 窗口可见 ≠ 可交互首帧；旧空库 `perf-probe` 基线 84 MB |
+| `rune50k` | 50,000 | **36–89 ms**（另 177 ms 冷态） | **154.9–163.1 MB** | **1.23–1.61 s/5s**（四次复测一致偏高） | 50k 空闲 CPU 偏高，待 profile 定位（疑似大列表每帧/定时重算） |
+
+> 说明：20k/50k 探针运行期间曾与并行 cargo 编译争用共享 OpenSSL 构建（huacnlee cargo 的
+> `~/.cargo/targets/shared-deps`），离群样本已复采排除；20k 空闲 CPU 随定时器/负载在
+> 0.016–0.55 s/5s 波动（不能当 10 档），50k 四次复测 1.23–1.61 s/5s 稳定偏高，
+> 作为 N-P1-2 后续 profile 项登记（不当作偶发噪声）。`nsh test .` 67/67 ×2 已通过（12m33s 冷构建 / 1m33s 复跑）。
+
+### 19.3 视图窗口化（N-P1-2 部分）
+
+- `app/more_views.tsx`：看板每列首屏 40 卡（「显示更多」每次 +40，切分组清空）；四象限每格首屏 30 条（+30）。
+- `app/calendar.tsx`：周视图每天任务列表首屏 30 条（+30）；日程「选中日面板」首屏 40 条（+40）；
+  议程视图每天首屏 30 条（+30）；月格仍按格容量截断（既有 `DayCell.slice(0,2)` + 「+N 条」）。
+- 尚未做：时间轴单列块窗口化（按 24h 可视区裁剪）、`snapshot` 100k→keyset/分页（全量快照仍在）。
+
+### 19.4 门禁与边界修正
+
+- `perf-metrics/ui-entry-parity.mjs` 已纳入 NSH：解析 `SETTINGS_SECTIONS` 13 分区与 Tauri 13 分类逐键映射；
+  输出 `UI_ENTRY_PARITY_OK（... / NSH 13 分区；...）`。
+- **OSS 语义修正**：Tauri `sync_config_save` 与 core `create_adapter` 也只接受 `webdav`/`s3`（OSS 经 S3 兼容 endpoint，
+  `infer_use_path_style` 识别 OSS 域名），NSH 口径一致，非功能缺口；**仍缺**同步逐模块进度事件流与项目删除 5s 撤销。
+- 外部阻塞：Inno Setup 6（`iscc` 不在 PATH）与 `NSH_UPDATER_SECRET` 未配置，N-P0-1 签名安装/更新未执行；
+  50k 空闲 CPU 偏高待 profile（N-P1-2 后续）。

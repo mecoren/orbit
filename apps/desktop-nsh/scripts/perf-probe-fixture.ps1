@@ -1,0 +1,43 @@
+param(
+  [Parameter(Mandatory = $true)][string]$GoFile,
+  [int]$WaitMs = 15000
+)
+$ErrorActionPreference = "Stop"
+# 等 Node 写入已启动的 Orbit.exe PID（避免 PowerShell Start-Process 在 GUI 进程上阻塞）。
+$deadline = [DateTime]::UtcNow.AddMilliseconds($WaitMs + 8000)
+while (-not (Test-Path $GoFile)) {
+  if ([DateTime]::UtcNow -gt $deadline) { Write-Output '{"error":"no-go-file"}'; exit 1 }
+  Start-Sleep -Milliseconds 10
+}
+$procId = [int](Get-Content $GoFile -Raw)
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+$boot = $null
+while ($sw.ElapsedMilliseconds -lt $WaitMs) {
+  $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+  if ($null -eq $p) { break }
+  if ($p.MainWindowHandle -ne 0) {
+    $boot = $sw.ElapsedMilliseconds
+    break
+  }
+  Start-Sleep -Milliseconds 25
+}
+# 窗口可见后先静置 8s 让首屏快照/渲染与初始化定时器落定，再取 5s 空闲窗口 CPU
+# 与稳态 WS（避免把首屏加载期的 CPU 记成空闲占用）。
+Start-Sleep -Seconds 8
+$p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+if ($null -eq $p) { Write-Output '{"error":"process-exited"}'; exit 1 }
+$ws1 = [math]::Round($p.WorkingSet64 / 1MB, 1)
+$cpu1 = $p.CPU
+Start-Sleep -Seconds 5
+$p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+if ($null -eq $p) { Write-Output '{"error":"process-exited-mid"}'; exit 1 }
+$ws2 = [math]::Round($p.WorkingSet64 / 1MB, 1)
+$cpu2 = $p.CPU
+$out = [ordered]@{
+  bootMs = $boot
+  windowAtMs = $sw.ElapsedMilliseconds
+  idleRssMB = $ws1
+  steadyRssMB = $ws2
+  idleCpu5s = [math]::Round($cpu2 - $cpu1, 3)
+}
+$out | ConvertTo-Json -Compress

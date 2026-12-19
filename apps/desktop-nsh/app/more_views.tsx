@@ -416,6 +416,17 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
 export function BoardView() {
   const group = signal<BoardGroup>("status");
   const columns = computed(() => boardTasks(group()));
+  // 大库列内窗口化：每列首屏只挂 40 张卡，点「显示更多」按 40 递增展开，
+  // 避免 20k/50k 任务库在看板一次性创建数万行（对齐 Tauri/GPUI 虚拟窗口径）。
+  const page = 40;
+  const limits = signal<Record<string, number>>({});
+  const limitOf = (key: string) => limits()[key] ?? page;
+  const showMore = (key: string, total: number) => {
+    limits.update((prev) => ({
+      ...prev,
+      [key]: Math.min(total, (prev[key] ?? page) + page),
+    }));
+  };
   const acceptsTask = (value: unknown) => parseTaskDrag(value) != null;
   return (
     <View class="flex-1 min-h-0 flex-col">
@@ -424,13 +435,31 @@ export function BoardView() {
           分组：{group() === "status" ? "状态" : group() === "priority" ? "优先级" : "项目"}
         </Text>
         <DropdownMenu trigger={<Button size="xs">切换分组</Button>}>
-          <DropdownMenuItem checked={group() === "status"} onSelect={() => group.set("status")}>
+          <DropdownMenuItem
+            checked={group() === "status"}
+            onSelect={() => {
+              group.set("status");
+              limits.set({});
+            }}
+          >
             按状态
           </DropdownMenuItem>
-          <DropdownMenuItem checked={group() === "priority"} onSelect={() => group.set("priority")}>
+          <DropdownMenuItem
+            checked={group() === "priority"}
+            onSelect={() => {
+              group.set("priority");
+              limits.set({});
+            }}
+          >
             按优先级
           </DropdownMenuItem>
-          <DropdownMenuItem checked={group() === "project"} onSelect={() => group.set("project")}>
+          <DropdownMenuItem
+            checked={group() === "project"}
+            onSelect={() => {
+              group.set("project");
+              limits.set({});
+            }}
+          >
             按项目
           </DropdownMenuItem>
         </DropdownMenu>
@@ -467,9 +496,17 @@ export function BoardView() {
                 <If when={column().tasks.length === 0}>
                   <Text class="px-[4px] py-[12px] text-[12px] text-muted-foreground">暂无任务</Text>
                 </If>
-                <Each of={column().tasks} key={(task) => task.id}>
+                <Each of={column().tasks.slice(0, limitOf(column().key))} key={(task) => task.id}>
                   {(task) => <BoardCard task={task()} boardGroup={group()} />}
                 </Each>
+                <If when={column().tasks.length > limitOf(column().key)}>
+                  <Button
+                    size="xs"
+                    onPress={() => showMore(column().key, column().tasks.length)}
+                  >
+                    显示更多（剩余 {column().tasks.length - limitOf(column().key)}）
+                  </Button>
+                </If>
               </View>
             )}
           </Each>
@@ -499,6 +536,16 @@ export function MatrixView() {
     { title: "不重要但紧急", color: token("ember") },
     { title: "不重要不紧急", color: token("titanium-2") },
   ];
+  // 四象限窗口化：每象限首屏 30 条，按 30 递增展开（大库不再一次挂载全部任务）。
+  const page = 30;
+  const limits = signal<Record<number, number>>({});
+  const limitOf = (index: number) => limits()[index] ?? page;
+  const showMore = (index: number, total: number) => {
+    limits.update((prev) => ({
+      ...prev,
+      [index]: Math.min(total, (prev[index] ?? page) + page),
+    }));
+  };
   return (
     <ScrollArea class="flex-1 min-h-0">
       <View class="flex-row flex-wrap gap-[10px] p-[16px]">
@@ -520,9 +567,17 @@ export function MatrixView() {
               <If when={(quadrants()[index()]?.length ?? 0) === 0}>
                 <Text class="px-[4px] py-[10px] text-[12px] text-muted-foreground">暂无任务</Text>
               </If>
-              <Each of={quadrants()[index()] ?? []} key={(task) => task.id}>
+              <Each of={(quadrants()[index()] ?? []).slice(0, limitOf(index()))} key={(task) => task.id}>
                 {(task) => <BoardCard task={task()} />}
               </Each>
+              <If when={(quadrants()[index()]?.length ?? 0) > limitOf(index())}>
+                <Button
+                  size="xs"
+                  onPress={() => showMore(index(), quadrants()[index()]?.length ?? 0)}
+                >
+                  显示更多（剩余 {(quadrants()[index()]?.length ?? 0) - limitOf(index())}）
+                </Button>
+              </If>
             </View>
           )}
         </Each>

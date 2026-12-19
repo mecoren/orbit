@@ -1,0 +1,97 @@
+// NSH 数据集性能探针（20k/50k 共用 core 夹具；Windows 本机口径，不入 CI）。
+//
+// 与 perf-probe.mjs（空库代理）区分：本脚本把一个已有 `orbit.db` 夹具复制到
+// 全新临时目录，启动打包版 Orbit.exe 并测量：
+//   - bootMs：进程出现到主窗口句柄可见（PowerShell 轮询 25ms，Node spawn 后计时）
+//   - idleRssMB / steadyRssMB：窗口出现后 1s / 6s 的 WorkingSet64
+//   - idleCpu5s：窗口出现后 1s 到 6s 的 5 秒空闲窗口 CPU 时间
+// 用法：node apps/desktop-nsh/scripts/perf-probe-fixture.mjs <fixtureDir>
+// fixtureDir 需含 orbit.db（Rune/GPUI 同口径夹具可直接复用）。
+import { existsSync, mkdirSync, rmSync, writeFileSync, readdirSync, copyFileSync, readFileSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn, spawnSync } from "node:child_process";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const appDir = resolve(here, "..");
+const exe = resolve(appDir, ".nsh/out/Orbit/Orbit.exe");
+const fixture = process.argv[2] ? resolve(process.argv[2]) : null;
+if (!fixture || !existsSync(join(fixture, "orbit.db"))) {
+  console.error("usage: node scripts/perf-probe-fixture.mjs <fixtureDir-with-orbit.db>");
+  process.exit(2);
+}
+if (!existsSync(exe)) {
+  console.error(`missing package: ${exe} (run scripts/package-windows.mjs first)`);
+  process.exit(2);
+}
+
+const dataDir = join(appDir, ".nsh", `perf-fixture-${process.pid}`);
+const goFile = join(dataDir, "go.pid");
+rmSync(dataDir, { recursive: true, force: true });
+mkdirSync(dataDir, { recursive: true });
+for (const name of readdirSync(fixture)) {
+  if (name === "orbit.db" || name.startsWith("orbit.db-")) {
+    copyFileSync(join(fixture, name), join(dataDir, name));
+  }
+}
+// 夹具 DB 若带 WAL/SHM 则一并复制；settings.json 不复制，让壳全新生成并校验落库。
+rmSync(join(dataDir, "settings.json"), { force: true });
+
+const helper = spawn(
+  "powershell",
+  [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    join(here, "perf-probe-fixture.ps1"),
+    "-GoFile",
+    goFile,
+    "-WaitMs",
+    "15000",
+  ],
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+let helperOut = "";
+let helperErr = "";
+helper.stdout.on("data", (chunk) => (helperOut += chunk));
+helper.stderr.on("data", (chunk) => (helperErr += chunk));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+await sleep(250);
+
+const child = spawn(exe, [], {
+  env: { ...process.env, ORBIT_DATA_DIR: dataDir },
+  stdio: "ignore",
+});
+writeFileSync(goFile, String(child.pid));
+
+const code = await new Promise((resolve) => helper.on("exit", (c) => resolve(c)));
+spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+await sleep(1200);
+try {
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+} catch (error) {
+  console.error("ORBIT_NSH_FIXTURE_PROBE_CLEANUP_WARN", error.message);
+}
+
+let report;
+try {
+  report = JSON.parse(helperOut.trim().split(/\r?\n/).pop());
+} catch {
+  console.error("ORBIT_NSH_FIXTURE_PROBE_FAILED", { code, helperOut, helperErr });
+  process.exit(1);
+}
+if (report.error) {
+  console.error("ORBIT_NSH_FIXTURE_PROBE_FAILED", report, helperErr);
+  process.exit(1);
+}
+const result = {
+  generatedAt: new Date().toISOString(),
+  fixture: fixture.replaceAll("\\", "/"),
+  ...report,
+};
+console.log(JSON.stringify(result));
+console.log(
+  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s}`,
+);
