@@ -3571,7 +3571,7 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | 节点 | 落地 | 验证 | 结果 |
 | --- | --- | --- | --- |
 | P0 同步与基线 | `git fetch` 快进 `79e934bb`；R46 P7/P8 收口提交 `99921d20` 并推送；无其它可合并分支 | 八门禁基线全绿；`git status` 干净 | 通过 |
-| P1 上游追新 | 待填 | 待填 | 待填 |
+| P1 上游追新 | `Cargo.toml` / About OSS 升 `a2c59a478a24bd14e40f8fa09a563a23b5135cd9`（+16 提交：EG1-PR5 空间节点裁剪窗口、纯滚动平滑滑行、虚拟化离屏保焦、空间偏移绘制/命中一致、a11y 增量几何）；本地 worktree `.refs/rune-a2c59a47`；零 API 适配；`Cargo.lock` 依赖图无变化 | `cargo check --all-targets` 0（5m07s）；`cargo fmt --check` 0；`cargo clippy --all-targets -D warnings` 0；防漂移单测通过 | 通过 |
 | P2 侧栏/列表交互 | 待填 | 待填 | 待填 |
 | P3 菜单/标签/诊断长尾 | 待填 | 待填 | 待填 |
 | P4 UI/布局/动效优化 | 待填 | 待填 | 待填 |
