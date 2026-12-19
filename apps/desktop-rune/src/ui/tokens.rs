@@ -81,5 +81,10 @@ pub const ICON_BRAND: f32 = 24.;
 pub const RADIUS_INNER: f32 = 6.;
 pub const RADIUS: f32 = 12.;
 pub const RADIUS_MENU: f32 = 14.;
+pub const RADIUS_CARD_INNER: f32 = 18.;
+pub const RADIUS_PANEL: f32 = 20.;
 pub const RADIUS_CARD: f32 = 26.;
 pub const RADIUS_PILL: f32 = 999.;
+
+// 紧凑标签 / 状态胶囊
+pub const CHIP_HEIGHT: f32 = 20.;

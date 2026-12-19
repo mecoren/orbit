@@ -437,6 +437,31 @@ impl Palette {
         }
     }
 
+    /// 侧栏活动行底：强调色低比例叠在壳背景上（自定义强调色时带浅色相，
+    /// 默认墨色强调仍保持中性层次；只用于导航/项目/筛选器等可选中行）。
+    pub fn sidebar_active(&self) -> Color {
+        over(
+            self.background,
+            Color {
+                a: if self.dark { 0.16 } else { 0.085 },
+                ..self.accent
+            },
+        )
+    }
+
+    /// 卡片内的次级面板底（看板列、表头带、分组容器）：`hover` 叠在卡片上。
+    pub fn card_soft(&self) -> Color {
+        self.on_card(self.hover)
+    }
+
+    /// 优先级柔和底（紧凑 chip 用）。
+    pub fn priority_soft(&self, level: i32) -> Color {
+        self.on_card(Color {
+            a: if self.dark { 0.20 } else { 0.11 },
+            ..self.priority(level)
+        })
+    }
+
     /// 自定义主题强调色覆盖：accent/selection/on_accent 三者同源重算，
     /// 其余层级色仍取 Argus 亮暗基线（R13 自定义主题）。
     pub fn with_accent(mut self, accent: Option<u32>) -> Self {

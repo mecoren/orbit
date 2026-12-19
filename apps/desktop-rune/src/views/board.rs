@@ -11,11 +11,11 @@ use crate::state::{BoardGroup, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE, ScrollWithBar};
+use crate::ui::widgets::{self, ScrollWithBar};
 
 const COLUMN_WIDTH: f32 = 248.0;
 /// 卡片高度估算（实测按 key 记忆后取代；首帧占位用）。
-const CARD_ESTIMATE: f32 = 68.0;
+const CARD_ESTIMATE: f32 = 88.0;
 
 thread_local! {
     /// 看板分组缓存：按 rows_gen + 分组档 + 主题（亮暗/强调色）失效。
@@ -108,11 +108,20 @@ pub fn render(s: &State, p: &Palette) -> El {
         let build_group_keys = group_keys.clone();
         let build_column_ids = column_ids.clone();
         // 空列不挂虚拟列表/滚动容器（固定空列仅占位可落卡）：少构建一棵滚动子树，
-        // 看板切换动画帧更轻。
+        // 看板切换动画帧更轻；居中给出轻量空态提示，避免整列空白。
         let cards_body = if count == 0 {
-            el().key(format!("board-cards-empty-{}", group.key))
+            col()
+                .key(format!("board-cards-empty-{}", group.key))
                 .grow(1.0)
                 .min_h(0.0)
+                .center()
+                .gap(SPACE_SM)
+                .child(icon(&icons::INBOX, 20.0).color(p.faint))
+                .child(
+                    text("暂无任务")
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                        .color(p.faint),
+                )
         } else {
             // 列内卡表：只构建视口 ± 两屏的卡（原先 60 张硬上限取消）。
             let cards = col()
@@ -166,11 +175,16 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .key(format!("board-col-{}", group.key))
                 .w(COLUMN_WIDTH)
                 .h_full()
+                .padding(SPACE_MD)
                 .gap(SPACE_MD)
+                .radius(RADIUS_PANEL)
+                .border(1.0, p.stroke)
+                .fill(p.card_soft())
                 .child(
                     row()
                         .gap(SPACE_SM)
                         .center_y()
+                        .h(28.0)
                         .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
                         .child(
                             text(group.title.clone())
@@ -180,10 +194,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                                 .truncate(),
                         )
                         .child(
-                            text(group.items.len().to_string())
-                                .key(format!("board-count-{}", group.key))
-                                .font(theme::style(theme::TEXT_CAPTION))
-                                .color(p.faint),
+                            widgets::count_pill(p, group.items.len())
+                                .key(format!("board-count-{}", group.key)),
                         ),
                 )
                 .child(cards_body),
@@ -432,28 +444,21 @@ fn board_card(
         .snapshot
         .as_ref()
         .and_then(|snap| snap.task_labels.get(&id));
-    let mut meta = row().key("card-meta").gap(SPACE_SM).center_y();
-    if let Some(labels) = labels {
-        for (i, label) in labels.iter().take(2).enumerate() {
-            meta = meta.child(
-                row()
-                    .key(format!("card-label-{i}"))
-                    .gap(SPACE_XS)
-                    .center_y()
-                    .child(
-                        el().size(6.0, 6.0)
-                            .radius(3.0)
-                            .fill(parse_hex(&label.hex_color, p.accent)),
-                    )
-                    .child(
-                        text(label.title.clone())
-                            .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.muted),
-                    ),
-            );
-        }
+
+    // 标题行：勾选 + 标题 + 收藏（优先级/截止移到 meta 行，给中文标题留更多宽度）。
+    let mut title_text = text(&*task.title)
+        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+        .color(if task.done { p.faint } else { p.ink })
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate()
+        .help((*task.title).to_string());
+    if task.done {
+        title_text = title_text.strike(0, task.title.len(), None);
     }
-    meta = meta.child(el().grow(1.0));
+
+    let mut meta = row().key("card-meta").w_full().gap(SPACE_SM).center_y();
+    meta = meta.child(el().grow(1.0).min_w(0.0));
     if task.percent_done > 0.0 && task.percent_done < 100.0 {
         meta = meta.child(
             text(format!("{:.0}%", task.percent_done))
@@ -481,33 +486,24 @@ fn board_card(
                 ),
         );
     }
-    meta = meta.child(
-        el().px(SPACE_SM)
-            .py(2.0)
-            .radius(RADIUS)
-            .fill(if overdue {
-                Color {
-                    a: 0.10,
-                    ..p.danger
-                }
-            } else {
-                NONE
-            })
-            .child(
-                text(due_text)
-                    .font(theme::style(theme::TEXT_CAPTION))
-                    .color(if overdue { p.danger } else { p.muted }),
-            ),
-    );
-    col()
+    let priority = logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize];
+    meta = meta.child(widgets::soft_chip(p, priority, p.priority(task.priority)));
+    meta = meta.child(if overdue {
+        widgets::soft_chip(p, due_text.to_string(), p.danger)
+    } else {
+        widgets::neutral_chip(p, due_text.to_string())
+    });
+
+    let mut card = col()
         .key(format!("board-card-{id}"))
         .w_full()
-        .gap(SPACE_SM)
-        .padding(SPACE_TEN)
-        .radius(RADIUS_CARD)
+        .gap(SPACE_MD)
+        .padding(SPACE_LG)
+        .radius(RADIUS_CARD_INNER)
         .border(1.0, p.stroke)
         .fill(p.card())
         .hover(p.hover)
+        .press_fill(p.press)
         .on_press(move |s: &mut State| {
             if s.multi_mode {
                 s.toggle_multi(id);
@@ -536,11 +532,11 @@ fn board_card(
                     s.move_board_task(id, group, &key);
                     return;
                 }
-                // 同列纵向排序：manual 档下按卡高（约 70px 含间距）换算插入位。
+                // 同列纵向排序：manual 档下按卡高（约 88px 含间距）换算插入位。
                 if s.table_sort != crate::state::TableSort::Manual {
                     return;
                 }
-                let row_step = 70.0;
+                let row_step = 88.0;
                 let y_steps = (drag.dy / row_step).round() as i32;
                 if y_steps == 0 {
                     return;
@@ -558,6 +554,8 @@ fn board_card(
         )
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .gap(SPACE_SM)
                 .center_y()
                 .child(widgets::checkbox(
@@ -568,35 +566,61 @@ fn board_card(
                     Some(p.priority(task.priority)),
                     move |s: &mut State| s.toggle_complete(id),
                 ))
-                .child(
-                    text(&*task.title)
-                        .font(theme::style(theme::TEXT_XS))
-                        .color(if task.done { p.faint } else { p.ink })
-                        .grow(1.0)
-                        .truncate(),
-                )
+                .child(title_text)
                 .child(
                     el().key(format!("board-fav-{id}"))
                         .role("button")
                         .label("收藏")
-                        .size(20.0, 20.0)
+                        .size(22.0, 22.0)
                         .center()
                         .radius(RADIUS)
                         .hover(p.hover)
+                        .press(p.press)
                         .on_press(move |s: &mut State| s.toggle_favorite(id))
                         .child(icon(&icons::STAR, 12.0).color(if task.favorite {
                             p.fav
                         } else {
                             p.faint
                         })),
-                )
-                .child(
-                    text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                        .font(theme::style(theme::TEXT_MICRO))
-                        .color(p.priority(task.priority)),
                 ),
-        )
-        .child(meta)
+        );
+    if let Some(labels) = labels.filter(|labels| !labels.is_empty()) {
+        let mut label_row = row()
+            .key("card-labels")
+            .w_full()
+            .min_w(0.0)
+            .gap(SPACE_MD)
+            .center_y();
+        for (i, label) in labels.iter().take(2).enumerate() {
+            label_row = label_row.child(
+                row()
+                    .key(format!("card-label-{i}"))
+                    .min_w(0.0)
+                    .gap(SPACE_XS)
+                    .center_y()
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(parse_hex(&label.hex_color, p.accent)),
+                    )
+                    .child(
+                        text(label.title.clone())
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted)
+                            .truncate(),
+                    ),
+            );
+        }
+        if labels.len() > 2 {
+            label_row = label_row.child(
+                text(format!("+{}", labels.len() - 2))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            );
+        }
+        card = card.child(label_row);
+    }
+    card.child(meta)
 }
 
 fn empty(p: &Palette) -> El {

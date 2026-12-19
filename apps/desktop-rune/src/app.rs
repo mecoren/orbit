@@ -837,7 +837,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .px(SPACE_XXL)
                     .gap(SPACE_MD)
                     .center_y()
-                    .fill(if on { p.hover_strong } else { NONE })
+                    .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
@@ -879,7 +879,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .px(SPACE_XXL)
                     .gap(SPACE_MD)
                     .center_y()
-                    .fill(if on { p.hover_strong } else { NONE })
+                    .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
@@ -917,7 +917,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .px(SPACE_XXL)
                     .gap(SPACE_MD)
                     .center_y()
-                    .fill(if on { p.hover_strong } else { NONE })
+                    .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
@@ -1931,9 +1931,9 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .px(SPACE_LG)
                 .gap(SPACE_LG)
                 .center_y()
-                .radius(RADIUS)
-                .fill(if active { p.hover_strong } else { NONE })
-                .hover_fill(if active { p.hover_strong } else { p.hover })
+                .radius(RADIUS_MENU)
+                .fill(if active { p.sidebar_active() } else { NONE })
+                .hover_fill(if active { p.sidebar_active() } else { p.hover })
                 .press_fill(p.press)
                 .child(if active {
                     el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
@@ -1994,7 +1994,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .padding(SPACE_SM)
                 .gap(2.0)
                 .fill(p.background)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(el().w_full().h(1.0).fill(p.stroke).a11y_hidden())
                 .child(widgets::nav_row_motion(
                     p,
                     "footer-stats",
@@ -2265,9 +2265,9 @@ fn project_row(
         .pr(SPACE_LG)
         .gap(SPACE_LG)
         .center_y()
-        .radius(RADIUS)
-        .fill(if active { p.hover_strong } else { NONE })
-        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .radius(RADIUS_MENU)
+        .fill(if active { p.sidebar_active() } else { NONE })
+        .hover_fill(if active { p.sidebar_active() } else { p.hover })
         .press_fill(p.press)
         .child(if active {
             el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
@@ -2362,9 +2362,9 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .pr(SPACE_LG)
         .gap(SPACE_LG)
         .center_y()
-        .radius(RADIUS)
-        .fill(if active { p.hover_strong } else { NONE })
-        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .radius(RADIUS_MENU)
+        .fill(if active { p.sidebar_active() } else { NONE })
+        .hover_fill(if active { p.sidebar_active() } else { p.hover })
         .press_fill(p.press)
         .child(if active {
             el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
@@ -2449,7 +2449,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.hover_strong } else { NONE })
+                    .fill(if active { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
                     .press(p.press)
                     .on_press(move |s: &mut State| s.set_project(Some(id)))
@@ -2472,7 +2472,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.hover_strong } else { NONE })
+                    .fill(if active { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
                     .press(p.press)
                     .on_press(move |s: &mut State| s.apply_saved_filter(id))

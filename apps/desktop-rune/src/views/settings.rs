@@ -85,7 +85,7 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .label(name)
             .focusable(true)
             .w_full()
-            // Argus 设置分区轨：行 36、选中 layer_strong 中性底 + 1px 描边 +
+            // Argus 设置分区轨：行 36、选中 sidebar_active 同款强调色浅底 +
             // 左侧 3×18 主题条（top 8 / r2）；pl14/pr12/gap10、13px。
             .h(36.0)
             .pl(14.0)
@@ -93,9 +93,9 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .gap(SPACE_TEN)
             .center_y()
             .radius(RADIUS_MENU)
-            .fill(if on { p.layer_strong } else { NONE })
-            .border(1.0, if on { p.stroke } else { NONE })
-            .hover_fill(if on { p.layer_strong } else { p.hover })
+            .fill(if on { p.sidebar_active() } else { NONE })
+            .border(1.0, NONE)
+            .hover_fill(if on { p.sidebar_active() } else { p.hover })
             .hover_group()
             // Argus `section_rail`：只有非当前分区触发图标一次性动效。
             .on_hover_change(move |s: &mut State, hovered: bool, tx: &mut rune::Tx| {

@@ -59,6 +59,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .px(SPACE_XS)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .fill(p.card_soft())
         .child(
             // 排序摘要收进首列（原在列尾被列显隐芯片挤出可视区）。
             row()
@@ -136,7 +137,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     // 重复列，且把尾部排序摘要挤出 1280 宽可视区）。
     let mut toggles = row().key("table-col-toggles").gap(2.0).center_y().child(
         text("列")
-            .font(theme::style(theme::TEXT_CAPTION))
+            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
             .color(p.faint),
     );
     for (column, label) in ["截止", "优先级", "项目", "标签", "开始", "时长"]
@@ -150,17 +151,17 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .label(format!("显示{label}列"))
                 .checked(!hidden)
                 .focusable(true)
-                .h(20.0)
-                .px(SPACE_XXS)
+                .h(22.0)
+                .px(SPACE_XS)
                 .center()
                 .radius(RADIUS_PILL)
                 .border(1.0, if hidden { NONE } else { p.stroke })
-                .fill(if hidden { NONE } else { p.hover })
+                .fill(if hidden { NONE } else { p.on_card(p.hover) })
                 .hover(p.hover_strong)
                 .on_press(move |s: &mut State| s.toggle_table_column(column))
                 .child(
                     text(*label)
-                        .font(theme::style(theme::TEXT_CAPTION))
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                         .color(if hidden { p.faint } else { p.muted }),
                 ),
         );
@@ -280,6 +281,7 @@ fn head_button(
         .px(SPACE_TEN)
         .center_y()
         .radius(RADIUS)
+        .fill(if active { p.on_card(p.hover) } else { NONE })
         .hover(p.hover)
         .on_press(move |s: &mut State| {
             if s.table_sort == target {
@@ -292,7 +294,7 @@ fn head_button(
         })
         .child(
             text(format!("{label}{suffix}"))
-                .font(theme::style(theme::TEXT_XS))
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                 .color(if active { p.accent } else { p.muted }),
         )
 }
@@ -324,8 +326,8 @@ const TABLE_MIN_WIDTH: f32 = 1020.0;
 fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
     el().w(width).px(SPACE_TEN).child(
         text(label)
-            .font(theme::style(theme::TEXT_XS))
-            .color(p.muted),
+            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+            .color(p.faint),
     )
 }
 
@@ -447,11 +449,13 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         for label in labels.iter().take(2) {
             chips = chips.child(
                 text(label.title.clone())
-                    .font(theme::style(theme::TEXT_CAPTION))
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                     .color(p.muted)
-                    .fill(p.hover)
-                    .px(SPACE_XS)
-                    .radius(RADIUS)
+                    .fill(p.on_card(p.hover))
+                    .h(CHIP_HEIGHT)
+                    .px(SPACE_SM)
+                    .center()
+                    .radius(RADIUS_PILL)
                     .truncate(),
             );
         }

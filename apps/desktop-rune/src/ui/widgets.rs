@@ -107,7 +107,7 @@ pub fn icon_button(
     active: bool,
     on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
-    let bg = if active { p.hover_strong } else { NONE };
+    let bg = if active { p.sidebar_active() } else { NONE };
     let fg = if active { p.ink } else { p.muted };
     let key: String = key.into();
     let glyph = match state.icon_pose(&key) {
@@ -123,7 +123,7 @@ pub fn icon_button(
         .radius(RADIUS_PILL)
         .center()
         .fill(bg)
-        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .hover_fill(if active { p.sidebar_active() } else { p.hover })
         .press_fill(p.press)
         .hover_group()
         .on_hover_change(icon_hover_play(key))
@@ -189,7 +189,7 @@ pub fn toolbar_icon_button(
         .help(name)
         .focusable(true)
         .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
-        .radius(RADIUS)
+        .radius(RADIUS_PILL)
         .center()
         .border(1.0, p.stroke)
         .fill(if active { p.accent_soft() } else { p.control })
@@ -284,7 +284,7 @@ fn nav_row_shell(
     active: bool,
     draw_indicator: bool,
 ) -> El {
-    let bg = if active { p.hover_strong } else { NONE };
+    let bg = if active { p.sidebar_active() } else { NONE };
     let fg = if active { p.ink } else { p.muted };
     let mut r = row()
         .key(key)
@@ -298,7 +298,7 @@ fn nav_row_shell(
         .center_y()
         .radius(RADIUS_MENU)
         .fill(bg)
-        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .hover_fill(if active { p.sidebar_active() } else { p.hover })
         .press_fill(p.press)
         .hover_group();
     if active && draw_indicator {
@@ -386,6 +386,38 @@ pub fn count_pill(p: &Palette, count: impl ToString) -> El {
         .fill(p.hover)
         .child(
             text(count.to_string())
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
+                .color(p.muted),
+        )
+}
+
+/// 柔和语义胶囊：20 高、圆角 999，语义色 11%/20% 底 + 同色 12px MEDIUM 字。
+/// 用于截止/优先级/逾期等状态标记，替代裸色字或高饱和实心底。
+pub fn soft_chip(p: &Palette, label: impl Into<String>, color: Color) -> El {
+    el().h(CHIP_HEIGHT)
+        .px(SPACE_SM)
+        .center()
+        .radius(RADIUS_PILL)
+        .fill(p.on_card(Color {
+            a: if p.dark { 0.20 } else { 0.11 },
+            ..color
+        }))
+        .child(
+            text(label.into())
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
+                .color(color),
+        )
+}
+
+/// 中性胶囊：卡片弱底 + muted 字，用于标签/次要注意力信息。
+pub fn neutral_chip(p: &Palette, label: impl Into<String>) -> El {
+    el().h(CHIP_HEIGHT)
+        .px(SPACE_SM)
+        .center()
+        .radius(RADIUS_PILL)
+        .fill(p.on_card(p.hover))
+        .child(
+            text(label.into())
                 .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
                 .color(p.muted),
         )
@@ -483,21 +515,21 @@ pub fn card(p: &Palette) -> El {
         .clip_rounded(RADIUS_CARD)
 }
 
-/// 列表标签胶囊：18 高、px 6、圆角 999、11px；可选 6px 色点。
+/// 列表标签胶囊：20 高、px 8、圆角 999、12px MEDIUM；可选 6px 色点。
 pub fn tag_chip(p: &Palette, name: impl Into<String>, dot: Option<Color>) -> El {
     let mut r = row()
-        .h(18.0)
-        .px(SPACE_SM)
+        .h(CHIP_HEIGHT)
+        .px(SPACE_MD)
         .gap(SPACE_XS)
         .center_y()
         .radius(RADIUS_PILL)
-        .fill(p.hover);
+        .fill(p.on_card(p.hover));
     if let Some(c) = dot {
         r = r.child(el().size(6.0, 6.0).radius(3.0).fill(c));
     }
     r.child(
         text(name.into())
-            .font(crate::theme::style(crate::theme::TEXT_CAPTION))
+            .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
             .color(p.muted),
     )
 }
@@ -594,7 +626,12 @@ pub fn checkbox<S: 'static>(
             .fill(p.accent)
             .child(icon(&icons::CHECK, 12.0).color(p.on_accent));
     } else {
-        r = r.hover_border(p.accent);
+        r = r
+            .hover_fill(Color {
+                a: 0.08,
+                ..p.accent
+            })
+            .hover_border(p.accent);
     }
     r
 }
@@ -826,7 +863,7 @@ pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
     ring
 }
 
-/// 空态：图标 36 + 标题 13 SEMIBOLD + 说明 12 muted，垂直居中。
+/// 空态：图标 22 置于 48 圆形柔和底 + 标题 15 SEMIBOLD + 说明 12 muted，垂直居中。
 pub fn empty_state(
     p: &Palette,
     ic: &'static Icon,
@@ -838,7 +875,14 @@ pub fn empty_state(
         .py(48.0)
         .gap(SPACE_MD)
         .center()
-        .child(icon(ic, 36.0).color(p.faint))
+        .child(
+            el().size(48.0, 48.0)
+                .radius(RADIUS_PILL)
+                .fill(p.on_card(p.hover))
+                .border(1.0, p.stroke)
+                .center()
+                .child(icon(ic, 22.0).color(p.muted)),
+        )
         .child(
             text(title.into())
                 .font(crate::theme::style(crate::theme::TEXT_UI_SEMIBOLD))

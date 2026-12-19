@@ -161,11 +161,10 @@ pub fn render(s: &State, p: &Palette) -> El {
     let bars = row()
         .key("stats-bars")
         .w_full()
-        .h(96.0)
+        .h(100.0)
         .gap(SPACE_SM)
         .items_end()
         .children(days.into_iter().enumerate().map(|(i, (start, count))| {
-            let height = 8.0 + 72.0 * (count as f32 / max as f32);
             let label = chrono::Local
                 .timestamp_millis_opt(start)
                 .single()
@@ -182,11 +181,27 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .color(p.faint),
                 )
                 .child(
-                    el().key(format!("bar-fill-{i}"))
-                        .w(18.0)
-                        .h(height)
-                        .radius(4.0)
-                        .fill(if count == 0 { p.stroke } else { p.accent }),
+                    // 56 高圆角轨道 + 底部对齐的填充柱：0 值显示轨道底，非 0 值
+                    // 按比例填充（高 8..56），比例关系比裸柱更易读。
+                    col()
+                        .key(format!("bar-track-{i}"))
+                        .w(24.0)
+                        .h(56.0)
+                        .justify_end()
+                        .items_center()
+                        .radius(12.0)
+                        .fill(p.card_soft())
+                        .child(
+                            el().key(format!("bar-fill-{i}"))
+                                .w(16.0)
+                                .h(if count == 0 {
+                                    0.0
+                                } else {
+                                    8.0 + 48.0 * (count as f32 / max as f32)
+                                })
+                                .radius(8.0)
+                                .fill(p.accent),
+                        ),
                 )
                 .child(
                     text(label)
@@ -399,8 +414,9 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .h(6.0)
                         .radius(3.0)
                         .clip_rounded(3.0)
+                        .fill(p.card_soft())
                         .child(el().grow(ratio.max(0.002)).h_full().fill(color))
-                        .child(el().grow(1.0 - ratio).h_full().fill(NONE)),
+                        .child(el().grow((1.0 - ratio).max(0.001)).h_full().fill(NONE)),
                 )
                 .child(
                     text(count.to_string())
@@ -455,8 +471,9 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .h(6.0)
                         .radius(3.0)
                         .clip_rounded(3.0)
+                        .fill(p.card_soft())
                         .child(el().grow(ratio.max(0.002)).h_full().fill(p.accent))
-                        .child(el().grow(1.0 - ratio).h_full().fill(NONE)),
+                        .child(el().grow((1.0 - ratio).max(0.001)).h_full().fill(NONE)),
                 )
                 .child(
                     text(count.to_string())
@@ -743,9 +760,16 @@ fn section_card(p: &Palette, title: &'static str, body: El) -> El {
         .padding(SPACE_XL)
         .gap(SPACE_LG)
         .child(
-            text(title)
-                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
-                .color(p.ink),
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent))
+                .child(
+                    text(title)
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                ),
         )
         .child(body)
 }

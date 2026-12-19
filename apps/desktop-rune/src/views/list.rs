@@ -197,8 +197,22 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
         .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS)
-        .border(1.0, p.stroke)
-        .fill(p.control)
+        .border(
+            1.0,
+            if s.quick_add.focused {
+                Color {
+                    a: 0.55,
+                    ..p.accent
+                }
+            } else {
+                p.stroke
+            },
+        )
+        .fill(if s.quick_add.focused {
+            p.layer_strong
+        } else {
+            p.control
+        })
         .child(icon(&icons::PLUS, ICON_SM).color(p.faint))
         .child(
             // TextInput 的 width(None) 是「铺满父宽」；必须包一层 grow 容器吃掉剩余
@@ -301,14 +315,14 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
         .px(SPACE_LG)
         .gap(SPACE_MD)
         .center_y()
-        .radius(RADIUS)
+        .radius(RADIUS_MENU)
         .border(1.0, p.stroke)
-        .fill(p.card())
-        .child(
-            text(format!("已选 {}", s.multi.len()))
-                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                .color(p.accent),
-        )
+        .fill(p.card_soft())
+        .child(widgets::soft_chip(
+            p,
+            format!("已选 {}", s.multi.len()),
+            p.accent,
+        ))
         .child(batch_button(
             p,
             "batch-complete",
@@ -382,8 +396,8 @@ fn column_header(p: &Palette) -> El {
     let cell = |label: &'static str, width: f32| {
         el().w(width).child(
             text(label)
-                .font(theme::style(theme::TEXT_XS))
-                .color(p.muted)
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                .color(p.faint)
                 .truncate(),
         )
     };
@@ -395,13 +409,13 @@ fn column_header(p: &Palette) -> El {
         .px(CELL_PADDING)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-        .fill(p.background)
+        .fill(p.card_soft())
         .child(el().w(26.0))
         .child(
             el().grow(1.0).min_w(0.0).child(
                 text("任务名称")
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.muted)
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                    .color(p.faint)
                     .truncate(),
             ),
         )
@@ -635,20 +649,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     }
     title_cell = title_cell.child(title_text);
     if overdue && !done {
-        title_cell = title_cell.child(
-            el().px(SPACE_XS)
-                .py(1.0)
-                .radius(RADIUS)
-                .fill(Color {
-                    a: 0.10,
-                    ..p.danger
-                })
-                .child(
-                    text("已逾期")
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.danger),
-                ),
-        );
+        title_cell = title_cell.child(widgets::soft_chip(p, "已逾期", p.danger));
     }
     if let Some(labels) = s
         .snapshot
@@ -659,12 +660,12 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             title_cell = title_cell.child(
                 row()
                     .key(format!("label-{i}"))
-                    .h(18.0)
-                    .px(SPACE_SM)
+                    .h(CHIP_HEIGHT)
+                    .px(SPACE_MD)
                     .gap(SPACE_XS)
                     .center_y()
                     .radius(RADIUS_PILL)
-                    .fill(p.hover)
+                    .fill(p.on_card(p.hover))
                     .child(
                         el().size(6.0, 6.0)
                             .radius(3.0)
@@ -672,7 +673,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     )
                     .child(
                         text(label.title.clone())
-                            .font(theme::style(theme::TEXT_CAPTION))
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(p.muted),
                     ),
             );

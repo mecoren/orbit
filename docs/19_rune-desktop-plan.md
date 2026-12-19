@@ -1051,7 +1051,7 @@ Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d
 
 1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
 2. `cargo test --lib` 全绿且用例只增不减（R8 为 70）；
-3. `pnpm bump:check` 覆盖 Rune（清单 + lock），`apps/desktop/src/test/release-consistency.test.ts` 交叉校验通过；
+3. `pnpm bump:check` 覆盖 Rune（清单 + lock），`apps/desktop-tauri/src/test/release-consistency.test.ts` 交叉校验通过；
 4. `release.yml` 含 Rune 三平台打包 + `latest-rune.json` 单点合成 + 安装包 smoke；
 5. `node perf-metrics/rune-parity.mjs` 退出码 0 并输出「功能/流程」两份对标段；CI perf-gate 接入；
 6. §18.4 三项 ✅ 或写明 Rune 原生边界；
@@ -1078,7 +1078,7 @@ Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d
   一致）→ 启动安装器 `/UPDATE` → 退出本进程。
 - **安装包侧装**：默认 `%LOCALAPPDATA%\Orbit Rune`，与 Tauri/GPUI 并存；`-Replace`
   模式覆盖 `orbit.exe`（沿用同一用户数据）。CI smoke 覆盖 install → `/UPDATE` → uninstall。
-- **版本单一来源不变**：仍只维护 `apps/desktop/package.json#version`，Rune 的
+- **版本单一来源不变**：仍只维护 `apps/desktop-tauri/package.json#version`，Rune 的
   `Cargo.toml [package]` 与 `Cargo.lock`（`orbit-rune`/`orbit-core`）由 `pnpm bump` 写入。
 - **对标报告口径**：脚本一次输出两段——① 功能：Tauri 命令体调到的 core API vs Rune
   源码里的同域调用差集（白名单逐条写「为什么单侧」）；② 流程：版本清单/发布作业/
@@ -3333,3 +3333,47 @@ opencode 对 Rune 的使用方式（CPU/GPU 回退开关、样式策略审计、
 - **NSIS 安装包未重打**：本机缺 `makensis`，`installerMB` 沿用 R40 实测 18.6MB。
 - **既有宿主边界**：>100k keyset 分页（100k 整库已实测不截断）、非 Windows 实机/读屏/175% 真实 DPI 矩阵（本轮 1.5/1.75 为 headless 缩放断言 + 900×600 逻辑视口）、真实签名跨版本升级。
 - **Tauri↔Rune 长尾（本轮审计已修 8 项，余项登记）**：列表多选 Shift 区间选择与依赖数量徽标；新建抽屉内联新建标签/自定义提醒时间选择器、快速添加自定义提醒与可点「添加」按钮；断开同步/明文导出确认与恢复预览明细表；诊断附件逐项勾选删除与云端诊断卡；设置节假日缓存清单/按年更新；侧栏项目回顾徽标/筛选器悬停编辑/窄窗自动折叠/已归档可折叠/未分组拖拽；保存筛选器条件互斥/日期选择器/页头入口；右键菜单项目上限/快捷日期图标/复制任务/提醒重复徽标/标签管理行内编辑；日历月/周右栏全月聚合列表与周视图拖拽/右键新建、时间轴重叠泳道/当前时间线/空态。
+
+---
+
+## 五十六、Rune 界面布局与样式细节优化（2026-12-19，GOAL Loop 计划表执行）
+
+触发：用户要求「对 Rune 的界面布局和样式做大量细节优化」，并纳入四壳计划表执行批次
+（Tauri 转参考项目不再维护、`apps/desktop` 更名 `apps/desktop-tauri`）。本批只动 Rune 壳 UI
+原语/主题/视图，不改业务逻辑与几何基线（10 项跨壳几何/900×600/高 DPI 零 Escape 保持）。
+
+### 56.1 设计 token 与原语层
+
+| 文件 | 落点 |
+| --- | --- |
+| `src/ui/tokens.rs` | 新增同心圆角 `RADIUS_CARD_INNER=18`（嵌套卡）、`RADIUS_PANEL=20`（看板列面板）、`CHIP_HEIGHT=20`（紧凑胶囊）。 |
+| `src/theme.rs` | `Palette` 新增 `sidebar_active()`（强调色 8.5%/16% 叠壳背景，侧栏/项目/筛选/设置/搜索活动行统一底色）、`card_soft()`（卡片内次级面板底）、`priority_soft(level)`（优先级柔和胶囊底）。 |
+| `src/ui/widgets.rs` | 新增 `soft_chip`（语义色 11%/20% 底 + 同色 12 MEDIUM 字）与 `neutral_chip`；`tag_chip` 升到 20 高/px8/12 MEDIUM；空态图标改 22px 置 48px 圆形柔和底（带 1px 描边）；复选框未选 hover 加 8% 强调色底；工具栏图标钮圆角改 `RADIUS_PILL`；侧栏导航活动行底改 `sidebar_active`。 |
+| `src/app.rs` | 项目行/未分组/筛选器/rail/设置/搜索活动行统一 `sidebar_active`（圆角统一 `RADIUS_MENU=14`）；侧栏页脚顶部分隔线改内缩 1px（去掉整宽 border）；rail active 图标钮同口径。 |
+
+### 56.2 视图布局与样式
+
+| 视图 | 细节优化 |
+| --- | --- |
+| 看板 `views/board.rs` | 每列加 `RADIUS_PANEL=20` 弱面板底（`card_soft` + 1px 描边 + 8 内边距），列头改计数胶囊（`board-count-*` 键保留）；空列居中图标+「暂无任务」占位；卡片改 `RADIUS_CARD_INNER=18`、12 内边距、8 间距、hover/press 反馈；标题 13 MEDIUM + 省略 + tooltip + 完成删除线；优先级/截止从标题行移到 meta 行改 `soft_chip`/`neutral_chip`（标题获得更多宽度）；标签独立一行（最多 2 个 + `+N`）；收藏钮 22px 加 press；虚拟估算/拖拽步长 88（原 68/70）。 |
+| 列表 `views/list.rs` | 快速添加条聚焦时强调色描边 + `layer_strong` 底；列头改 `TEXT_CAPTION_MEDIUM` + `card_soft` 表头带；逾期标改 `soft_chip("已逾期")`；标签胶囊 20 高/px8/12 MEDIUM；批量条改 `card_soft` 圆角 14 + 已选数 `soft_chip`。 |
+| 表格 `views/table.rs` | 表头加 `card_soft` 带、列头/排序标题统一 12 MEDIUM faint；排序列激活加弱底；列显隐胶囊高 22、px4、gap2（较原文 20/px2/gap2 好按又不挤出 1280 表头，修复 9pt Escape）；标签列胶囊 20 高/px6/圆角 pill。 |
+| 统计 `views/stats.rs` | 近 7 天柱状图改 56 高圆角轨道 + 底部填充柱（8..56），0 值显示轨道底；优先级/星期分布条加 `card_soft` 轨道底；`section_card` 标题前加 6px 强调点。 |
+| 日历 `views/calendar.rs` | 今日日期数字改 `accent` 实心圆徽章 + `on_accent` 字（随字号档缩放 18×scale）；选中格描边改 65% 强调色、底色改 `card_soft`；今日格保留 `accent_soft` 底 + 实线强调描边。 |
+| 设置 `views/settings.rs` | 设置左导航活动项改 `sidebar_active` 浅底（去掉中性 layer_strong + 描边），与主侧栏同源。 |
+
+### 56.3 验证（2026-12-19 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（复用缓存 OpenSSL 安装 49.4s 完成；仅 orbit-core 既有 aes_gcm `GenericArray::from_slice` deprecation 3 条，无本壳告警） |
+| `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` ×2 | **179 passed / 0 failed**（6.02s / 10.06s；含 `all_surfaces_have_no_overflow_escapes` 7 组 × 全表面零 Escape） |
+| `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（28/28）` |
+| 几何/入口/对标 | `CROSS_SHELL_GEOMETRY_OK`（10 项 × GPUI/Rune，Rune tokens 几何常量未动）、`UI_ENTRY_PARITY_OK`（含 NSH 13 分区新增）、`RUNE_PARITY_OK`、`RUNE_GATE_OK`（既有读数不回写） |
+| 截图/性能 | 本批未重建 release tooling 截图（构建期与并发 cargo 共享 OpenSSL 缓存冲突，见账本）；布局卫生由 179 用例全表面溢出断言覆盖；`perf_interact` 待复测（board 卡新增标签行/meta 行需观察 tapBoard p95） |
+
+### 56.4 未做与边界
+
+- `perf_interact` 20k 复测与截图目检未在本批完成（release tooling 重建耗时 + 共享 OpenSSL 构建争用）；后续按 `docs/19 §55.4` 口径复采。
+- rune-kit 输入框 boxed 面 / 菜单 icon16+gap10 两项上游硬编码未改（与 §55.5 同）；Windows 默认 CpuPainter/Mica 决策不变。

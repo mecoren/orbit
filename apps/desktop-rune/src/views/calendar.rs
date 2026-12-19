@@ -1368,6 +1368,7 @@ fn day_cell(
     let day_ms = local_day_ms(date);
     let today_ms = logic::day_start(logic::now_ms());
     let selected = s.calendar_selected_day.unwrap_or(today_ms) == day_ms;
+    let today_badge = 18.0 * theme::font_scale().max(1.0);
     col()
         .key(format!("cal-day-{}", date.num_days_from_ce()))
         .grow(1.0)
@@ -1379,10 +1380,13 @@ fn day_cell(
         .radius(RADIUS)
         .border(
             1.0,
-            if selected {
-                p.stroke_strong
-            } else if is_today {
+            if is_today {
                 p.accent
+            } else if selected {
+                Color {
+                    a: 0.65,
+                    ..p.accent
+                }
             } else {
                 p.stroke
             },
@@ -1390,7 +1394,7 @@ fn day_cell(
         .fill(if is_today {
             p.accent_soft()
         } else if selected {
-            p.hover
+            p.on_card(p.hover)
         } else {
             NONE
         })
@@ -1418,19 +1422,25 @@ fn day_cell(
                         .gap(SPACE_XS)
                         .center_y()
                         .child(
-                            text(date.day().to_string())
-                                .font(if is_today {
-                                    theme::style(theme::TEXT_CAPTION_MEDIUM)
-                                } else {
-                                    theme::style(theme::TEXT_CAPTION)
-                                })
-                                .color(if is_today {
-                                    p.accent
-                                } else if in_month {
-                                    p.ink
-                                } else {
-                                    p.faint
-                                }),
+                            el().size(today_badge, today_badge)
+                                .radius(today_badge / 2.0)
+                                .center()
+                                .fill(if is_today { p.accent } else { NONE })
+                                .child(
+                                    text(date.day().to_string())
+                                        .font(if is_today {
+                                            theme::style(theme::TEXT_CAPTION_MEDIUM)
+                                        } else {
+                                            theme::style(theme::TEXT_CAPTION)
+                                        })
+                                        .color(if is_today {
+                                            p.on_accent
+                                        } else if in_month {
+                                            p.ink
+                                        } else {
+                                            p.faint
+                                        }),
+                                ),
                         )
                         .child(if s.calendar_lunar {
                             text(crate::lunar::day_sub_label(date).unwrap_or_default())
