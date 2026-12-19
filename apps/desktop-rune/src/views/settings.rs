@@ -550,7 +550,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                     s.sidebar_collapsed,
                     "折叠侧栏",
                     |s| {
-                        s.sidebar_collapsed = !s.sidebar_collapsed;
+                        s.toggle_sidebar_collapsed();
                         state::save_prefs(s);
                     },
                 )),

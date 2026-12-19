@@ -461,13 +461,15 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
             // 行内编辑（Tauri label-manager 同口径）：行内输入 + 回车/保存，取消退出。
             line = line
                 .child(
-                    TextInput::new(&editor.name)
-                        .placeholder("标签名称")
-                        .width(None)
-                        .height(28.0)
-                        .on_edit(|s: &mut State| &mut s.label_editor.name)
-                        .on_submit(|s: &mut State, _| s.save_label())
-                        .build(kit),
+                    el().grow(1.0).min_w(0.0).child(
+                        TextInput::new(&editor.name)
+                            .placeholder("标签名称")
+                            .width(None)
+                            .height(28.0)
+                            .on_edit(|s: &mut State| &mut s.label_editor.name)
+                            .on_submit(|s: &mut State, _| s.save_label())
+                            .build(kit),
+                    ),
                 )
                 .child(action_button(p, "label-save", "保存", true, |s| {
                     s.save_label()

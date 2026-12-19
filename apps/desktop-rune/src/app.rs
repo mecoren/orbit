@@ -2363,6 +2363,7 @@ fn project_row(
         .key(format!("project-{id}"))
         .role("button")
         .label(title)
+        .help(title.to_string())
         .focusable(true)
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
@@ -2490,6 +2491,7 @@ fn project_row_plain(
         .key("project-ungrouped")
         .role("button")
         .label(title.to_string())
+        .help(title.to_string())
         .focusable(true)
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
@@ -2684,7 +2686,10 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     &icons::PANEL_LEFT_OPEN,
                     "展开侧栏",
                     false,
-                    |s: &mut State| s.sidebar_collapsed = false,
+                    |s: &mut State| {
+                        s.toggle_sidebar_collapsed();
+                        state::save_prefs(s);
+                    },
                 ))
                 .child(
                     col()
