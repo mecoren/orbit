@@ -848,8 +848,8 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 
 ### 18.3 诚实边界
 
-- 同步逐模块进度事件（Tauri `sync-progress` 事件流）：NSH `sync.now` 为单次请求，仅以「同步中… + 取消」与账本卡展示，不伪造逐模块进度。
-- 项目删除不可撤销：core 无项目恢复路由，仅在 UI + store 层做未完成任务删除保护（Tauri 的 5 秒撤销窗口未复刻）。
+- 同步逐模块进度事件（Tauri `sync-progress` 事件流）：NSH `sync.now` 为单次请求，仅以「同步中… + 取消」与账本卡展示，不伪造逐模块进度。（**第 21 轮已闭环**：`NshProgressSender` 单槽捕获 core `SyncProgress` + `sync.progress` 轮询 + 设置页进度条/状态栏，见 §21。）
+- 项目删除不可撤销：core 无项目恢复路由，仅在 UI + store 层做未完成任务删除保护（Tauri 的 5 秒撤销窗口未复刻）。（**第 21 轮已闭环**：按 Tauri `use-undoable-delete` 同口径改为 5 秒延迟提交 + 乐观隐藏 + toast 撤销，见 §21。）
 - 时间轴跨零点超长块按起点日列渲染并截断到 24:00（对齐 Tauri 可视口径）；不做跨列延展。
 - macOS/Linux 打包、安装器签名、`NSH_UPDATER_SECRET` 仍属外部宿主/密钥边界（沿用 §12.4/§14.4）。
 
@@ -972,13 +972,13 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 
 | 节点 | 交付 | 验收 | 预估 | 状态 |
 | --- | --- | --- | --- | --- |
-| N21-0 | 同步 main + 最新 nightly 下载校验 + 基线门禁 + 本节计划 + ui-entry-parity 解析修复 | 计划/账本入库；`ui-entry-parity` 恢复 0 | 0.5h | 进行中 |
-| N21-1 | 工具链追新：本机安装 nightly f82061a 到 PATH；CI/release 改 nightly 安装；`nsh-parity` 流程断言/文档口径更新 | `nsh --version` nightly；`nsh check` 0；流程门禁 0 | 1h | 待办 |
-| N21-2 | 同步逐模块进度：`service.rs` 进度单槽 + `NshProgressSender` + `sync.progress`；`app/syncprogress.ts`；`runSyncNow` 200ms 轮询；设置页进度条 + 状态栏；纯函数/路由用例 | `tsc` 0；新旧用例绿 | 2h | 已编码待验 |
-| N21-3 | 项目删除 5 秒撤销：`app/undo.ts` 延迟提交原语；`deleteProject` 乐观隐藏 + toast 撤销 + 超时落库；设置/侧栏文案与入口统一；撤销/超时用例 | 撤销恢复与 5s 后落库用例通过；既有项目测试无遗留计时器 | 1.5h | 已编码待验 |
-| N21-4 | 性能治理：最新包 20k/50k 复采与 profile；按归因收敛 50k 空闲 CPU；100k 夹具读数；记录到 docs/21 | 探针读数可复现并回写 | 3h | 待办 |
-| N21-5 | 体验/布局收口：同步进度/状态栏/菜单真窗目检与截图；修复发现的溢出/交互瑕疵；几何断言 | 1280/960/900×600 无溢出；截图目检 | 1.5h | 待办 |
-| N21-6 | 终验交付：`nsh check`/`tsc`/`test.mjs` ×2/全部门禁/打包/冒烟/性能/文档/推送 | 全部退出码 0 并回填 §21.5 | 2h | 待办 |
+| N21-0 | 同步 main + 最新 nightly 下载校验 + 基线门禁 + 本节计划 + ui-entry-parity 解析修复 | 计划/账本入库；`ui-entry-parity` 恢复 0 | 0.5h | ✅ `b1eb789` / `cffe977` |
+| N21-1 | 工具链追新：本机安装 nightly f82061a 到 PATH；CI/release 改 nightly 安装；`nsh-parity` 流程断言/文档口径更新 | `nsh --version` nightly；`nsh check` 0；流程门禁 0 | 1h | ✅ `cae40aa` |
+| N21-2 | 同步逐模块进度：`service.rs` 进度单槽 + `NshProgressSender` + `sync.progress`；`app/syncprogress.ts`；`runSyncNow` 200ms 轮询；设置页进度条 + 状态栏；纯函数/路由用例 | `tsc` 0；新旧用例绿 | 2h | ✅ `79e934b` |
+| N21-3 | 项目删除 5 秒撤销：`app/undo.ts` 延迟提交原语；`deleteProject` 乐观隐藏 + toast 撤销 + 超时落库；设置/侧栏文案与入口统一；撤销/超时用例 | 撤销恢复与 5s 后落库用例通过；既有项目测试无遗留计时器 | 1.5h | ✅ `79e934b` |
+| N21-4 | 性能治理：最新包 20k/50k/100k 复采；修正 `perf-probe-fixture.ps1` PowerShell 5.1 注释吞 settle 的时序缺陷并加守卫；记录到 docs/21 | 探针读数可复现并回写 | 3h | ✅ 见 §21.5.1 |
+| N21-5 | 体验/布局收口：同步进度/状态栏/菜单真窗目检与截图；修复发现的溢出/交互瑕疵；几何断言 | 1280/960/900×600 无溢出；截图目检 | 1.5h | ✅ `layout.ts` 断点 + 侧栏单行截断/计数 `shrink-0` + 截图目检（§21.5.1） |
+| N21-6 | 终验交付：`nsh check`/`tsc`/`test.mjs` ×2/全部门禁/打包/冒烟/性能/文档/推送 | 全部退出码 0 并回填 §21.5 | 2h | ✅ 全部门禁 0（§21.5.1） |
 
 ### 21.4 诚实边界（施工前登记）
 
@@ -986,3 +986,42 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - macOS/Linux 打包需对应宿主；真实系统托盘/热键/开机自启注册、UIA/IME、150%/175% 真机矩阵仍属宿主人工验收边界（代码与无头断言已接）。
 - 同步逐模块进度采用「Rust 单槽捕获 + `sync.progress` 轮询」等价事件流（nsh 桥为 JSON 请求-响应，无 Tauri Event）；不改 core 同步协议/账本语义。
 - 项目删除无 core restore 路由，按 Tauri `use-undoable-delete` 同口径做「5 秒延迟提交 + 乐观隐藏」，不回滚 core 数据模型。
+
+### 21.5 施工记录与终验（2026-12-20）
+
+| 节点 | 落地内容 | 提交 / 证据 |
+| --- | --- | --- |
+| N21-0 | 拉取核对（仅 `main`，无其它可合并分支）+ 最新 nightly 校验 + `ui-entry-parity` 修复（读 `app.rs` 的 `enum Page`）+ 本节计划；`ui-entry-parity` 同时纳入 NSH `ViewKey` 15 项 | `b1eb789` / `cffe977`；`UI_ENTRY_PARITY_OK（… NSH 13 分区；顶层路由 5 项 → 三壳（NSH ViewKey 15 项））` |
+| N21-1 | nsh 追新到 **nightly 2026-12-19（`f82061a`）**（zip SHA256 `88172d8c…adcbb` 与官方 digest 一致，运行 `nsh --version` → `nsh 0.10.0 (f82061a nightly 2026-12-19)`）；CI `nsh-shell` / release `nsh-windows` 用官方 `install.ps1`（`NSH_VERSION=nightly`），`publish-nsh-manifest` 用官方 `install.sh --nightly`；`ext/orbit-native` 保持 `nsh-core = "=0.10.0"`（nightly 同线） | `cae40aa`；`nsh check . --format json` → `ok:true, errors:0, warnings:0` |
+| N21-2 | 同步逐模块进度：`service.rs` `NshProgressSender` 单槽捕获 core `SyncProgress`（`create_engine` 注入，替代 noop 引擎）+ `sync.progress` 路由（seq/running/percent/text/event）；`app/syncprogress.ts` 归一化/文案/百分比；`runSyncNow` 启动 200ms 轮询（结束清理并复位空帧）；设置页同步卡进度条、状态栏同步进度 | `79e934b`；`normalizes sync progress frames…` + `sync.progress` 空闲帧路由用例通过 |
+| N21-3 | 项目删除 5 秒撤销：`app/undo.ts` `createDelayedRun`（对齐 Tauri `undo-delete`）；`deleteProject` 乐观隐藏 + 5 秒撤销 toast + 超时 `project.delete`；`pendingProjectDeletes` 过滤快照防复活；设置项目删除与侧栏确认统一走 `deleteProject`，文案「5 秒内可撤销」 | `79e934b`；撤销恢复 + 5 秒超时落库用例通过；既有项目菜单/归档用例适配 |
+| N21-4 | 性能复采（修正探针）：`perf-probe-fixture.ps1` 的 BOM-less UTF-8 中文注释被 Windows PowerShell 5.1 误解析并吞掉 settle 的 `Start-Sleep`，导致旧「50k 空闲 CPU 1.2–1.6 s/5s」实为启动窗口读数。已改 ASCII-only 注释并加 `windowAtMs >= (settle+window)*1000` 守卫；修正后新包读数见 §21.5.1 | 探针 bug 修复 + 三夹具复采；`ORBIT_NSH_FIXTURE_PROBE_OK` |
+| N21-5 | 布局/体验：`app/layout.ts` 按真实内容宽（窗口 − 侧栏 − 详情栏 − 页边距）判定列表项目/截止列（≥680）、表格附加列/日历双栏（≥880）并接入三视图；排序比较器前置读取档位/方向；侧栏 `NavRow`/`DataRow` 加单行截断 + 计数 `shrink-0`，防 5 位计数把「最近 7 天 / 全部任务」挤成两行；`nsh-parity` 增断点接线断言 | `79e934b` + 本批 UI 收口；截图目检见 §21.5.2 |
+| N21-6 | 终验：`nsh check` 0/0、`tsc` 0、`nsh test` **71/71 ×2**、全部门禁 0、打包 + 冒烟 + 性能采样、文档/CHANGELOG/账本回填、逐批推送 `origin/main` | §21.5.1 / §21.5.2 |
+
+#### 21.5.1 终验记录
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 工具链 | `nsh --version` | `nsh 0.10.0 (f82061a nightly 2026-12-19)` |
+| 类型/构建 | `cd apps/desktop-nsh && CARGO_NET_OFFLINE=true nsh check . --format json` | `{"version":1,"ok":true,…,"errors":0,"warnings":0,"diagnostics":[]}`（EXIT=0，复跑 `Checked orbit-native` 2.2s / `Built` 4.3s） |
+| TS 校验 | `node apps/desktop-tauri/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json --noEmit` | 退出码 0 |
+| 无头用例 | `CARGO_NET_OFFLINE=true node apps/desktop-nsh/scripts/test.mjs` | **71 tests: 71 passed, 0 failed ×2**（终版 1m1s / 1m4s；布局收口前另跑 49.9s/51.6s/1m3s）；含新增 4 例：同步进度/延迟提交纯函数+路由、项目删除 5 秒撤销/超时、工作区断点、时间轴周日日期敏感修复；列表拖拽慢盘等待上限 45s（并发构建下曾 16.8s 超时、UPDATE 12.5s） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` | 共享 **131**；Tauri 独有 **30**（白名单 30）；NSH 独有 **8**（白名单 8）；流程项含第 21 轮/同步进度/项目撤销/断点接线全 ok + 零 `nsh-miuix`；`NSH_PARITY_OK` |
+| 入口一致性 | `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK（设置 13 类 → GPUI/Rune/NSH 13 分区；顶层路由 5 项 → 三壳（NSH ViewKey 15 项）；共享偏好键 20）` |
+| 跨壳几何 | `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK（… NSH 9/10（settings_title=13 设计差异登记））` |
+| 版本/发版护栏 | `sync-version.mjs --check` / `scripts/bump-version.mjs --check` / `vitest release-consistency.test.ts` | `NSH_VERSION_OK 0.1.4` / `VERSION_SYNC_OK: 0.1.4` / **12/12 passed** |
+| 静态门禁 | `audit-unbounded --gate` / `oss-parity --gate` | 0 违例 / 清单 129 vs 依赖 130 一致 |
+| 打包 | `CARGO_NET_OFFLINE=true node apps/desktop-nsh/scripts/package-windows.mjs` | 首次冷构建 release runner `42m 43s`（新 nightly 首次）+ 打包 10.0s；终版（侧栏收口）热复包 `14.8s` + `3.1s`；`Orbit.exe` **54,268,928 B**、`Orbit-0.1.4-windows-x86_64.zip` **32,715,877 B**（sha256 前 24 `4ee46256d556b00d88f9feca`）；`Orbit.iss` 已生成（本机缺 Inno Setup 6 未编译） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` | `ORBIT_NSH_SMOKE_OK pid=33332 booted=true`（终版包临时数据目录启动并真实落库） |
+| 空库探针 | `node apps/desktop-nsh/scripts/perf-probe.mjs`（多跑） | `bootMs=126–489`、RSS **83.7–86.9 MB**、`cpuSecAfter4s=0.44–0.63`（含启动）；终版 `bootMs=443 / RSS 84.1→86.9 / cpu 0.63`；`ORBIT_NSH_PERF_OK` |
+| 夹具探针 | `ORBIT_NSH_SETTLE_SEC=… node apps/desktop-nsh/scripts/perf-probe-fixture.mjs <fixture>`（修正探针后，终版包含 `windowAtMs >= (settle+window)*1000` 守卫） | 20k（settle8/win5，`windowAtMs≈13.2s`）：窗口可见 16–73ms、稳态 WS **122.5–125.8 MB**、idle **0–0.047 s/5s**；50k（15/5，≈20.2s）：18–87ms、**155.2–157.0 MB**、**0–0.016 s/5s**；100k（25/5，≈30.2s）：18–41ms、**194.5–195.3 MB**、**0 s/5s**；均 `ORBIT_NSH_FIXTURE_PROBE_OK` |
+| 真窗截图 | `scripts/grab_window.ps1 -Class NshWindow`（20k 夹具临时数据目录） | `class=NshWindow 1296×841`，`PrintWindow=True`，终版 `docs/screenshots/nsh-r21-packaged-2026-12-19T19-44-50.png`（本机留存、gitignore）；目检标题栏/侧栏/列表项目·截止·优先级列/状态栏正常；发现并修复侧栏 5 位计数致「最近 7 天 / 全部任务」换行（单行截断 + 计数 11px/shrink-0，终版截图全称完整显示） |
+
+#### 21.5.2 诚实边界与后续
+
+- 无 Inno Setup 6 / `NSH_UPDATER_SECRET`：`Orbit.iss` 未编译、`latest-nsh.json` 未签名；macOS/Linux 打包与真实系统注册、UIA/IME、150%/175% 真机矩阵仍属外部宿主/人工验收边界。
+- 性能口径：`bootMs` 为「进程出现 → 主窗口句柄可见」（窗口可见 ≠ 可交互首帧）；首屏 20k/50k/100k 在 8s/15s/25s 静置窗内完成装载后 5s 空闲 CPU 为 0–0.016s，但无同口径滚动/render p95 与可交互首帧探针（P3 仍按缺失封顶）。
+- 100k 快照仍为 `page_size=100_000` 全量读取（超过 100k 截断边界未做 keyset 分页）；视图窗口化为首屏 40/30 + 展开更多。
+- 同步逐模块进度采用「Rust 单槽捕获 + `sync.progress` 轮询」等价事件流（nsh 桥无 Tauri Event）；不改 core 同步协议/账本。
+- 项目删除无 core restore 路由，按 Tauri `use-undoable-delete` 同口径做 5 秒延迟提交 + 乐观隐藏（窗口内退出 = 未删除）。

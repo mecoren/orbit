@@ -1120,7 +1120,7 @@ test("reorders tasks by dragging rows in manual sort", async () => {
       const iSecond = texts.indexOf(second);
       return iFirst >= 0 && iSecond >= 0 && iSecond < iFirst;
     },
-    { timeout: 15000 },
+    { timeout: 45000 },
   );
   expect(app.texts().indexOf(second)).toBeLessThan(app.texts().indexOf(first));
 });

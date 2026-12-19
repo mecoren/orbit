@@ -424,6 +424,16 @@ const flowChecks = [
     file: "apps/desktop-nsh/app/undo.ts",
     needle: "createDelayedRun",
   },
+  {
+    label: "响应式断点按真实内容宽判定（layout.ts）",
+    file: "apps/desktop-nsh/app/layout.ts",
+    needle: "workspaceWidth",
+  },
+  {
+    label: "列表/表格/日历接入内容宽断点",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "listColumnsVisible",
+  },
 ];
 
 out("流程对标：");

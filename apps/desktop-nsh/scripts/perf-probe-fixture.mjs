@@ -93,6 +93,16 @@ if (report.error) {
   console.error("ORBIT_NSH_FIXTURE_PROBE_FAILED", report, helperErr);
   process.exit(1);
 }
+// 守卫：PowerShell 5.1 对无 BOM UTF-8 中文注释的误解析曾吞掉 settle 的 Start-Sleep
+// （2026-12-20 修复），导致所有读数实际落在启动窗口。耗时必须覆盖 settle + window。
+const expectedMinMs = (settleSec + windowSec) * 1000;
+if (typeof report.windowAtMs !== "number" || report.windowAtMs < expectedMinMs) {
+  console.error("ORBIT_NSH_FIXTURE_PROBE_FAILED settle/window windowAtMs too small", {
+    expectedMinMs,
+    report,
+  });
+  process.exit(1);
+}
 const result = {
   generatedAt: new Date().toISOString(),
   fixture: fixture.replaceAll("\\", "/"),

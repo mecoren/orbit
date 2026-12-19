@@ -520,23 +520,33 @@
 - **分档不变**：本轮无跨档新证据（Rune 仍受 2 项上游硬编码与 CpuPainter 限制；NSH 仍缺 100k/可交互首帧/p95、签名安装更新与语义缺口），四壳总分维持 **GPUI 88.00 > Tauri 84.20（参考）> Rune 83.10 > NSH 75.20**。
 - **外部阻塞不变**：Inno Setup 6 / `NSH_UPDATER_SECRET`、`makensis`、真实签名升级、GPUI/Rune 非 Windows 真机与读屏/175% 仍为宿主边界；Rune `perf_interact`/release 截图待复采。
 
+### 4.10 2026-12-20 NSH 第 21 轮续收口（最新 nightly f82061a、语义缺口闭环、探针修正与性能/布局复采）
+
+- **工具链追新**：nsh 升级到 **nightly 2026-12-19（`f82061a`）**（zip SHA256 `88172d8c…adcbb` 与 GitHub digest 一致；`nsh --version` → `nsh 0.10.0 (f82061a nightly 2026-12-19)`）；`nsh-kit` 即随行 `nsh/base`（无独立包）；CI `nsh-shell` / release `nsh-windows` / `publish-nsh-manifest` 改用官方安装脚本 `NSH_VERSION=nightly`（`cae40aa`）。
+- **N-P1-3 语义缺口 ✅ 闭环（`79e934b`）**：同步逐模块进度 `NshProgressSender` 单槽 + `sync.progress` 200ms 轮询 + 设置页进度条/状态栏百分比；项目删除 5 秒撤销（乐观隐藏 + 延迟提交 + toast 撤销，`app/undo.ts`）；`nsh-parity` 共享 **131**（`create_engine` 转共享，Tauri 独有 30 / NSH 独有 8）；`ui-entry-parity` 纳入 NSH `ViewKey` 15 项并修复 GPUI Page 枚举解析（`b1eb789`）。
+- **探针时序缺陷修正（关键）**：`perf-probe-fixture.ps1` 为无 BOM UTF-8 且含中文注释，Windows PowerShell 5.1 按 ANSI 误解析导致 `Start-Sleep -Seconds $SettleSec` 被注释吞掉——此前所有夹具读数实际落在启动窗（§4.8/§21 §19 的「50k 空闲 CPU 1.2–1.6 s/5s」即此假象）。脚本已改 ASCII-only 注释，并在 `perf-probe-fixture.mjs` 加 `windowAtMs >= (settle+window)*1000` 守卫；修正后 `windowAtMs` 与 `settle+window` 一致。
+- **性能复采（新包含 f82061a + 最新 bundle，修正探针）**：20k（settle8/win5，`windowAtMs≈13.2s`）窗口可见 16–73ms / WS **122.5–125.8 MB** / idle **0–0.047 s/5s**；50k（15/5，≈20.2s）18–87ms / **155.2–157.0 MB** / **0–0.016 s/5s**；100k（25/5，≈30.2s）18–41ms / **194.5–195.3 MB** / **0 s/5s**；空库 `perf-probe` boot 126–489 ms / RSS 83.7–86.9 MB / 4s CPU 0.44–0.63s。`bootMs` 为窗口句柄可见（≠可交互首帧），首屏装载在 settle 窗内完成。
+- **布局/体验**：新增 `app/layout.ts` 真实内容宽断点（扣侧栏/详情栏/页边距）接入列表/表格/日历，修复 1040/1100 窗口宽断点在详情展开或折叠轨下挤压、960 宽表格/日历无法并排；排序比较器前置读取档位/方向；侧栏 `NavRow`/`DataRow` 单行截断 + 计数 `shrink-0` 修复 5 位计数致「最近 7 天 / 全部任务」换行；时间轴周日日期敏感用例修复。
+- **验证**：`nsh check` 0/0；`tsc` 0；`nsh test` **71/71 ×2**（49.9s / 51.6s）；打包 + 冒烟 `ORBIT_NSH_SMOKE_OK` + 全部门禁 0；真窗截图 20k 夹具目检（`docs/21 §21.5`）。
+- **复评建议**：F1 8→9（语义缺口清零、共享 131）；P4 7→9（20k/50k/100k 稳态 0 / 0.016 / 0 s/5s；单进程空库 4s 累计 0.50–0.55 含启动）；P6 6→8（100k 实测 WS 195.3 MB ≤240 MB、窗口可见 33 ms、稳态 0，但交互首帧/p95 未测、snapshot 100k 上限仍在）；按 75.20 基础重算约 **+2.4 → 77.6**（P3 仍按缺失封顶 6、P5 仍 6、U6/F3/F4 宿主边界不变；主表保留原快照）。
+
 ## 五、证据索引与复跑命令
 
 | 证据 | 命令/位置 | 本轮结果（2026-12-19） |
 |---|---|---|
 | GPUI 命令差集 | `node perf-metrics/gpui-parity.mjs` | 共享 131；Tauri 独有 30（白名单 30）；GPUI 独有 13（白名单 13）；`GPUI_PARITY_OK` |
 | Rune 命令差集 | `node perf-metrics/rune-parity.mjs` | 共享 121；Tauri 独有 40（白名单 40）；Rune 独有 12（白名单 12）；流程 20 项全 ok；`RUNE_PARITY_OK` |
-| NSH 命令/流程门禁 | `node perf-metrics/nsh-parity.mjs` | 共享 130；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程 40+ 项 + 零 `nsh-miuix`；`NSH_PARITY_OK` |
-| 三壳入口一致性 | `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 类 → GPUI/Rune 13 分区 / NSH 13 分区；顶层路由 5 项 → 双壳；共享偏好键 20；NSH 已纳入设置分区校验） |
+| NSH 命令/流程门禁 | `node perf-metrics/nsh-parity.mjs` | 共享 **131**；Tauri 独有 **30**（白名单 30）；NSH 独有 **8**（白名单 8）；流程 50+ 项（含第 21 轮/同步进度/项目撤销/断点接线/夜间安装）+ 零 `nsh-miuix`；`NSH_PARITY_OK` |
+| 三壳入口一致性 | `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 类 → GPUI/Rune/NSH 13 分区；顶层路由 5 项 → 三壳（NSH ViewKey 15 项）；共享偏好键 20） |
 | 跨壳几何 | `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK`（10 项 × GPUI/Rune + 9/10 项 × NSH（settings_title=13 设计差异登记）；标题栏 48 / tabs 32 / status 31 / nav 184 / details 348 / row 30 / group_header 30 / table_header 34 / settings_row 68 / settings_title 18） |
 | GPUI 门禁 | `node perf-metrics/gpui-gate.mjs --gate` | `GPUI_GATE_OK` 12 项：20k 600 ms/120 MB、50k 312.5 ms/119.2 MB、100k 180 MB/0.4 ms、p95 0.49 ms、hidden 91.8 MB、exe 59.2 MB/installer 13.8 MB |
 | Rune 门禁 | `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK` 14 项：20k 171 ms/122.8 MB、50k 125 ms/167.8 MB、idle 0 s/5s、exe 73.4 MB/installer 18.6 MB、交互 idle 0.2 / scroll 5.8 / tapList 14.0 / tapBoard 18.8 / openTask 5.9 ms |
 | Rune 样式审计 | `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（32/32）`（新增 inner/panel 圆角、CHIP_HEIGHT、panel() 断言；含开关 17×14 按压、hover 14×14） |
 | 无界容器审计 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组（拦停 0、已登记 0、提示 0） |
 | GPUI 对齐报告 | `node apps/desktop-gpui/scripts/parity-report.mjs` | 已修 CRLF 假红（read 统一 LF 归一）；本机复跑 `PARITY_REPORT_OK（12/12）` |
-| NSH 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | 本轮复跑 **67 tests/67 passed ×2**（冷构建 12m33s / 复跑 1m33s；`CARGO_NET_OFFLINE=true` + 缓存 OpenSSL）；窗口化改动后全绿 |
-| NSH 性能探针 | `node apps/desktop-nsh/scripts/perf-probe.mjs` / `perf-probe-fixture.mjs <fixture>` | 空库：bootMs 258 / RSS 84.2 MB / 4s CPU 0.5s；20k 夹具：窗口可见 36–61ms / WS 123.5–126.8MB / 空闲 CPU 0.016–0.55 s/5s 波动；50k 夹具：36–89ms / 154.9–163.1MB / 1.23–1.61 s/5s（偏高，见 §4.8 与 `docs/21 §19`） |
-| NSH 产物 | `apps/desktop-nsh/.nsh/out`（`docs/21 §18.4`） | `Orbit.exe` 54,212,096 B、`Orbit-0.1.4-windows-x86_64.zip` 32,685,906 B、`Orbit.iss` 未编译 |
+| NSH 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **71 tests/71 passed ×2**（终版 1m1s / 1m4s；`CARGO_NET_OFFLINE=true`；新增同步进度/延迟提交/工作区断点/项目删除撤销/时间轴周日修复） |
+| NSH 性能探针 | `node apps/desktop-nsh/scripts/perf-probe.mjs` / `perf-probe-fixture.mjs <fixture>` | 修正 PS 5.1 注释吞 settle 缺陷后：空库 boot 126–489ms / RSS 83.7–86.9MB / 4s CPU 0.44–0.63s；20k settle8：16–73ms / 122.5–125.8MB / idle 0–0.047 s/5s；50k settle15：18–87ms / 155.2–157.0MB / idle 0–0.016；100k settle25：18–41ms / 194.5–195.3MB / idle 0；见 §4.10 与 `docs/21 §21.5` |
+| NSH 产物 | `apps/desktop-nsh/.nsh/out`（`docs/21 §21.5.1`） | `Orbit.exe` 54,268,928 B、`Orbit-0.1.4-windows-x86_64.zip` 32,715,877 B（sha256 前 24 `4ee46256d556b00d88f9feca`）、`Orbit.iss` 未编译（缺 Inno Setup 6）；终版真窗截图 `docs/screenshots/nsh-r21-packaged-2026-12-19T19-44-50.png` |
 | 基线文件 | `perf-metrics/baselines.json` | `gpui` measuredAt 2026-12-16；`rune` measuredAt 2026-12-19（含 interaction）；`desktopExe` 2026-10-23；NSH 无专属 20k 基线 |
 | 依据文档 | `docs/19 §53–§55`（Rune R42–R45）、`docs/21 §14–§18`（NSH 0.14–0.18）、`docs/18ai §5`/`docs/18aj §5`（GPUI 几何/35 轮性能）、`docs/18ab §6`（GPUI UIA/IME）、`docs/29`（GPUI 39 轮）、`docs/22`/`docs/23`/`docs/30`/`docs/31` | 评分锚点、历史读数、系统边界与各轮增量 |
 

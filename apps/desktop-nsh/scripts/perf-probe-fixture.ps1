@@ -5,7 +5,10 @@ param(
   [int]$WindowSec = 5
 )
 $ErrorActionPreference = "Stop"
-# 等 Node 写入已启动的 Orbit.exe PID（避免 PowerShell Start-Process 在 GUI 进程上阻塞）。
+# Keep this file ASCII-only: Windows PowerShell 5.1 parses BOM-less UTF-8 as ANSI,
+# and non-ASCII comment bytes can swallow the following command line (the settle
+# sleep was silently skipped before 2026-12-20).
+# Wait for Node to write the started Orbit.exe PID (Start-Process blocks on GUI apps).
 $deadline = [DateTime]::UtcNow.AddMilliseconds($WaitMs + 8000)
 while (-not (Test-Path $GoFile)) {
   if ([DateTime]::UtcNow -gt $deadline) { Write-Output '{"error":"no-go-file"}'; exit 1 }
@@ -23,8 +26,9 @@ while ($sw.ElapsedMilliseconds -lt $WaitMs) {
   }
   Start-Sleep -Milliseconds 25
 }
-# 窗口可见后先静置 $SettleSec 秒让首屏快照/渲染与初始化定时器落定，再取 $WindowSec 秒
-# 空闲窗口 CPU 与稳态 WS（默认 8s/5s；诊断大库首屏装载可调 ORBIT_NSH_SETTLE_SEC）。
+# Let the first snapshot / render / startup timers settle for $SettleSec, then sample
+# CPU and steady WorkingSet over $WindowSec (defaults 8s/5s; override settle via
+# ORBIT_NSH_SETTLE_SEC for large fixtures).
 Start-Sleep -Seconds $SettleSec
 $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
 if ($null -eq $p) { Write-Output '{"error":"process-exited"}'; exit 1 }

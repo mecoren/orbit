@@ -403,8 +403,8 @@ function DataRow(props: {
       <Text
         class={
           props.selected
-            ? "flex-1 min-w-0 text-[14px] font-medium text-primary-foreground"
-            : "flex-1 min-w-0 text-[14px] text-foreground"
+            ? "flex-1 min-w-0 text-[14px] font-medium text-primary-foreground line-clamp-1"
+            : "flex-1 min-w-0 text-[14px] text-foreground line-clamp-1"
         }
       >
         {props.label}
@@ -413,8 +413,8 @@ function DataRow(props: {
         <Text
           class={
             props.selected
-              ? "text-[12px] text-primary-foreground"
-              : "text-[12px] text-muted-foreground"
+              ? "shrink-0 text-[12px] text-primary-foreground"
+              : "shrink-0 text-[12px] text-muted-foreground"
           }
         >
           {props.count}
@@ -544,8 +544,8 @@ function NavRow(props: {
     <View
       class={
         props.selected
-          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[14px] bg-primary"
-          : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[14px] hover:bg-muted active:bg-accent"
+          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] bg-primary"
+          : "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] hover:bg-muted active:bg-accent"
       }
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
@@ -564,8 +564,8 @@ function NavRow(props: {
       <Text
         class={
           props.selected
-            ? "flex-1 min-w-0 text-[15px] font-medium text-primary-foreground"
-            : "flex-1 min-w-0 text-[15px] text-foreground"
+            ? "flex-1 min-w-0 text-[15px] font-medium text-primary-foreground line-clamp-1"
+            : "flex-1 min-w-0 text-[15px] text-foreground line-clamp-1"
         }
       >
         {props.label}
@@ -574,8 +574,8 @@ function NavRow(props: {
         <Text
           class={
             props.selected
-              ? "text-[12px] text-primary-foreground"
-              : "text-[12px] text-muted-foreground"
+              ? "shrink-0 text-[11px] text-primary-foreground"
+              : "shrink-0 text-[11px] text-muted-foreground"
           }
         >
           {props.count}

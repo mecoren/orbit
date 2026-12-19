@@ -54,6 +54,9 @@ app/drag.ts             拖拽纯函数（位置中值/日历改期/看板列/�
 app/capacity.ts         今日工作量容量（今日已排/预算/三档判定）
 app/timeblock.ts        时间轴时间块纯函数（布局/车道/15 分钟吸附移动与缩放/落库 patch）
 app/reminder.ts         提醒推迟纯函数（三档预设/锚点 max(原时刻, now)）与标签
+app/syncprogress.ts     同步进度归一化/文案/百分比纯函数（设置页进度条与状态栏共用）
+app/undo.ts             延迟提交删除原语（项目删除 5 秒撤销窗口，对齐 Tauri undo-delete）
+app/layout.ts           工作区可用宽度与列表/表格/日历响应式断点纯函数（扣侧栏/详情栏/页边距）
 app/filterform.ts       保存筛选器条件构建纯函数（14 键/多项目/截止三条件互斥）
 app/syncledger.ts       同步账本纯函数（桶指纹/排序/时钟格式）
 app/backuppreview.ts    备份预览纯函数（表标签/有序计数/样例任务）
@@ -117,8 +120,8 @@ node perf-metrics/nsh-parity.mjs
 - 任务域：`task.*` / `subtask.*` / `comment.*` / `reminder.*` / `attachment.*` / `task.attachments`
 - 组织域：`project.*` / `label.*` / `template.*` / `filter.*`
 - 视图域：`search` / `stats.aggregate` / `trash.*` / `notification.*`
-- 同步/备份：`sync.crypto.*` / `sync.config.*` / `sync.test` / `sync.now` / `sync.history` /
-  `sync.disconnect` / `backup.*`
+- 同步/备份：`sync.crypto.*` / `sync.config.*` / `sync.test` / `sync.now` / `sync.progress` /
+  `sync.cancel` / `sync.status` / `sync.history` / `sync.disconnect` / `backup.*`
 - 导入导出：`import.csv.*` / `export.ics` / `export.plaintext`
 
 新增路由必须同步 `docs/21` §4 与 `perf-metrics/nsh-parity.mjs` 白名单口径。
