@@ -33,7 +33,7 @@ import path from "node:path";
 import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const TAURI_COMMANDS = path.join(ROOT, "apps/desktop/src-tauri/src/commands");
+const TAURI_COMMANDS = path.join(ROOT, "apps/desktop-tauri/src-tauri/src/commands");
 const RUNE_DIRS = [path.join(ROOT, "apps/desktop-rune/src")];
 if (existsSync(path.join(ROOT, "apps/desktop-rune/examples"))) {
   RUNE_DIRS.push(path.join(ROOT, "apps/desktop-rune/examples"));
@@ -232,7 +232,7 @@ const flowChecks = [
   },
   {
     label: "发版护栏测试含 Rune 交叉断言",
-    file: "apps/desktop/src/test/release-consistency.test.ts",
+    file: "apps/desktop-tauri/src/test/release-consistency.test.ts",
     needle: "apps/desktop-rune/Cargo.toml",
   },
   {

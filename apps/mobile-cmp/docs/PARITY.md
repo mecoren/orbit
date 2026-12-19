@@ -371,7 +371,7 @@
 
 | 环节 | 状态 |
 | --- | --- |
-| 版本单一来源 + sync-version | ✅ `apps/desktop/package.json` → androidApp/desktopApp |
+| 版本单一来源 + sync-version | ✅ `apps/desktop-tauri/package.json` → androidApp/desktopApp |
 | CI：版本门禁 + 对标门禁 + 单测 + APK + 日志同源 | ✅ `.github/workflows/mobile-cmp.yml`；第二十二轮起含 `release-readiness` 与 `parity-report` artifact |
 | Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml`：等主链 Release 就绪后 `gh release upload`，挂载 `latest-cmp.json` 与 `SHA256SUMS.cmp-*`；非 tag 禁正式发布 |
 | 签名密钥环境变量注入 | ✅ 仓库不存密钥 |

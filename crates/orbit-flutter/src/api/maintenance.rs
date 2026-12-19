@@ -2,7 +2,7 @@
 //!
 //! 与桌面壳命令一一对应（薄包装，业务全部在
 //! orbit_core::api::db_maintenance_api）：
-//! - [db_maintenance_cmd](../../../../../apps/desktop/src-tauri/src/commands/db_maintenance_cmd.rs)
+//! - [db_maintenance_cmd](../../../../../apps/desktop-tauri/src-tauri/src/commands/db_maintenance_cmd.rs)
 //!   的 db_maintenance（设置页「立即维护」，含 VACUUM）；
 //! - 同文件的轻维护口径（启动路径，不含 VACUUM）在移动端由
 //!   [db_maintenance_routine] 承载。

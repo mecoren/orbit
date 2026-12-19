@@ -20,7 +20,9 @@ import path from "node:path";
 import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
-const read = (rel) => readFileSync(path.join(ROOT, rel), "utf8");
+// 统一 LF：Windows autocrlf 检出的 Cargo.lock/CI 为 CRLF，精确串匹配（如
+// `name = "gpui"\nversion = "0.3.0"`）在 CRLF 下会误报漂移。
+const read = (rel) => readFileSync(path.join(ROOT, rel), "utf8").replaceAll("\r\n", "\n");
 const has = (text, needle) => text.includes(needle);
 
 /** 收集结果：{ id, title, ok, detail }。 */
@@ -149,7 +151,7 @@ check("updater", "应用内更新：独立清单 + 与 Tauri 同值公钥", () =
   assert(has(updater, "latest-gpui.json"), "更新器未指向 latest-gpui.json");
   assert(has(updater, "UPDATE_PUBKEY"), "更新器缺少公钥常量");
   assert(has(updater, "verify_signature"), "更新器缺少验签调用");
-  const conf = read("apps/desktop/src-tauri/tauri.conf.json");
+  const conf = read("apps/desktop-tauri/src-tauri/tauri.conf.json");
   const pubkey = updater.match(/UPDATE_PUBKEY: &str = "([^"]+)"/);
   assert(pubkey, "无法解析 UPDATE_PUBKEY");
   assert(has(conf, pubkey[1]), "GPUI 公钥与 Tauri updater.pubkey 不一致");

@@ -4,12 +4,20 @@
 
 Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目/任务/子任务/标签/提醒/评论）+ 云同步 + 全量备份。业务逻辑全量下沉 Rust 核心（`crates/orbit-core`），桌面 Tauri 壳与移动 Flutter 壳只保留薄 UI 与桥接。无账号、无遥测、端到端加密。
 
+## Tauri 参考项目定位（2026-12-19 起）
+
+- 原 `apps/desktop` 已更名为 `apps/desktop-tauri`，作为功能面/布局/交互/命令面的**只读参考实现（reference project）**。
+- **自 2026-12-19 起不再维护**：不新增功能、不修复缺陷、不跟进发布；仅在其他壳需要对照时查阅代码、文档与历史截图。
+- 当前活跃桌面壳：`apps/desktop-gpui`、`apps/desktop-rune`、`apps/desktop-nsh`（移动端约定不变）。
+- `docs/32` 中的 Tauri 专属优化项（T-P1-1 / T-P2-1 等）转为档案，不执行；跨壳对比中 Tauri 仅作能力/性能基线。共享脚本仍可读取其源码作为 parity 基准（`gpui-parity` / `rune-parity` / `nsh-parity` / `ui-entry-parity`）。
+- 版本真值仍保留在 `apps/desktop-tauri/package.json`（`pnpm bump` 单一来源），仅随发版流程同步，不代表恢复 Tauri 功能维护。
+
 ## 快速原则
 
 - **中文工作**：对话、commit message、文档、CHANGELOG 全部中文。commit 格式 `type(scope): 中文描述`（Conventional Commits + 中文正文要点列表），如 `feat(stats): 完成热力图重构对齐 wait-home——按年视图+年份切换`。
 - **只做待办域，不做生活记录域**：功能面锁死在「项目/任务/子任务/标签/提醒/评论 + 日历 + 统计 + 云同步/备份」（首段与下方[架构边界](#架构边界)的「明确不做」清单是同一口径的两处落点）。蓝本 wait-home 里的非待办业务模块一律**不复刻、也不新造**。判据一句话：**挂不上「任务」或「任务的日期」就是生活记录域**——日历视图的农历/节气/节假日底座**不算**（它是任务日期的语义，不是用户另记的一本账）。**蓝本里有 ≠ 本仓要做**；查蓝本是否存在某功能必须**中文模块名与英文符号并用**（wait-home 的倒数日叫「重要日期 / important_date / important_events」，只 grep `Countdown|倒数|纪念` 会误判成「蓝本零覆盖」——2026-10-05 倒数日被误建、误写「本仓自订规格」的根因）。要加这类模块先在 `docs/07` 立项对照本条；已撤回项见 `docs/07` 的 ⛔ 行。
 - **单一功能单一 commit**：一批工作内每个功能独立成 commit；动 git 前先 `git status --short` 核对全清单，**逐文件 add**（目录通配会混入并发会话 WIP），add 后必查 `git diff --cached --name-only` 再 commit；commit 后核对 `git log` 归属防重复提交。
-- **业务全部下沉 Rust 核心**：新功能逻辑写在 `orbit-core` 的 `api/*_api.rs`，桌面 Tauri command（`apps/desktop/src-tauri/src/commands/`）与移动 FRB 桥（`crates/orbit-flutter/src/api/`）都是薄壳转发，不写业务。命令在 `src-tauri/src/lib.rs` 的 `invoke_handler` 集中注册。
+- **业务全部下沉 Rust 核心**：新功能逻辑写在 `orbit-core` 的 `api/*_api.rs`，桌面 Tauri command（`apps/desktop-tauri/src-tauri/src/commands/`）与移动 FRB 桥（`crates/orbit-flutter/src/api/`）都是薄壳转发，不写业务。命令在 `src-tauri/src/lib.rs` 的 `invoke_handler` 集中注册。
 - **只读聚合不进同步白名单**：统计类新表/新读路径不改 `sync_registry.rs`；新增可同步表必须同步更新 SYNCABLE_TABLES + modules.rs 计数断言。
 - **软删语义**：业务表全带 `uuid`（同步主键，UNIQUE 索引防僵尸行复活）/`is_deleted`/`version`/毫秒时间戳三件套；删除一律软删墓碑进回收站，物理 DELETE 只存在于回收站 purge 路径（ADR 0005 延迟提交边界）。
 - **日期分桶按本地时区日界**：毫秒时间戳在 Rust 侧用 chrono::Local 换算本地日期后再分桶（`local_day_index`），前端 Date/Dart 本地语义对齐；不要在 SQL 里按 UTC 天分组。
@@ -25,7 +33,7 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 - **所有底部弹层一律浮起圆角卡片 + 间距统一口径**（2026-11-04 起，数值与例外见「移动端约定（Flutter）」）：不再有贴边顶圆角抽屉——承载底色透明、遮罩 0.32，卡片由 `OrbitFloatingSheetCard` / `OrbitGlassSheet` / `OrbitSheetScaffold` 自绘（左/右/下各 16 留白、四角 `AppShapes.xl`=28）；形状/动效走 `bottomSheetTopShape`/`bottomSheetMotion`，内容内边距与字段间距一律取 `AppDimens`，离散色板走 `OrbitColorSwatches`；页面不自写 padding、不写裸间距数字、不逐弹层另设档。
 - **无 prettier 约定**：仓库不配 prettier，`npx prettier` 现跑会重排整文件产生巨型噪音 diff；已跑坏的用 `git checkout HEAD --` 恢复后手工重放。
 - **文档同步链**：完成 07 竞品报告任一编号 backlog 项时——07 文档对应行划线补 `✅ 已完成（日期+一句话要点）`、CHANGELOG Unreleased 补条目、文档内过时描述随代码一并修正（07 是 backlog 唯一状态源）。
-- **版本发版走流程而非改数字**：版本真值只在 `apps/desktop/package.json`，同步走 `pnpm bump`；「改版本号」请求按下方[版本发布与更新流程](#版本发布与更新流程改版本号时自动执行)全流程执行（脚本 + 两份更新日志 + 守护测试绿），详见 `docs/08_发布与更新流程.md`。
+- **版本发版走流程而非改数字**：版本真值只在 `apps/desktop-tauri/package.json`，同步走 `pnpm bump`；「改版本号」请求按下方[版本发布与更新流程](#版本发布与更新流程改版本号时自动执行)全流程执行（脚本 + 两份更新日志 + 守护测试绿），详见 `docs/08_发布与更新流程.md`。
 - **尊重并发会话**：同一仓库常有并行会话 WIP；暂存区改动可能被并发 commit 带走或清空，收尾必须核对 HEAD 归属；不回滚非本批改动。**同一文件混有双方改动时按「本批功能可编译的最小完整集」逐文件提交**——交织到同一 hunk、无法拆分的 WIP 一并带入并在回复说明，纯并发 WIP 文件留在工作区不纳入；提交后说明 HEAD 与工作区可能存在的视觉差异（2026-11-04 确认弹层提交踩坑）。
 - **启动与写数据默认用测试环境**：用户未特别说明（如「发布版 / 安装包 / release」）时，GPUI、NSH、Rune、Tauri、移动端等任何壳或应用一律走测试态（桌面 GPUI / Rune 跑 debug 构建（`cargo run`）、NSH 跑 `nsh run apps/desktop-nsh --target windows`、Tauri 跑 `pnpm dev`、移动端跑 `flutter run`），不要直接启动 release 产物或打包好的 exe；启动/测试过程产生的数据也只写入测试环境数据目录（debug 的 `cn.wait.orbit.dev` 或 `ORBIT_DATA_DIR` 指向的临时/测试目录），严禁写入正式数据目录 `cn.wait.orbit`。
 - **返回一律回上一个操作页面，仅无上一页才退系统桌面**（2026-11-09 移动端盘查整改，范围只限 `apps/mobile`）：`StatefulShellRoute.indexedStack` 八个分支各自持栈，`goBranch` / `context.go(模块根)` **不入任何 Navigator 栈**——曾在页签根按返回直接退应用，且经「更多」面板进的模块返回入口不一致。统一口径落在 `core/routing/orbit_nav_history.dart`（纯 Dart 不可变 LIFO、相邻去重、栈深上限）与 `orbit_back_dispatch.dart`（`goToModule` 写历史 / `goBack` 幂等回退 / `orbitNavHistoryProvider`）：换模块一律经 `goToModule`，**禁止**裸 `context.go(模块根)`，也**禁止**用 `pushReplacement` 抹掉上一页（复制任务已改 `push`）；根级与分支内 `push` 页交给 go_router 原生栈，不重复记账。`HomeShell` 是唯一**页级** `PopScope` 决策点：`canPop = !hasPrevious`，有历史时 `doNotPop` → `goBack()`，无历史时放行交框架 `SystemNavigator.pop()` 退系统桌面（**不手搓** `SystemNavigator`）；模块停用兜底切分支后要校验前驱仍在 `enabled`，否则重置基线。分支根页由 `tabRoot` 包 `OrbitBranchRoot`；**底栏模块首页（视图/清单/日历/统计/搜索/四象限/设置）不摆返回箭头**（`tabRoot(..., showBackOnHistory: false)`，页头左槽只留各页自己的 `leading` 与标题）——返回能力不依赖页头按钮，全交系统返回键/手势由 `HomeShell` 的 `PopScope` → `goBack()` 承担；回收站等「更多」面板里的非常驻模块仍按 `hasPrevious` 长出箭头（开启时自定义 `leading` 与箭头并排，不能挤进 44dp 方形槽）。**弹层/菜单是页内瞬态，不算页面**：所有路由页由 `tabRoot` / `pageSlideFromRight` 统一挂 `OrbitTransientPopGuard`，Overlay 菜单（「更多」面板、今天 ▾ 视图菜单、`showOrbitMenuPopup`）必须登记 `orbitTransientPopProvider`，返回先关最上层瞬态、不改页栈——**不要**把兜底只挂在壳层：玻璃形变菜单的 `LocalHistoryEntry` 注册在壳层根路由，分支有子页时 go_router 先 pop 子页，菜单反而留在屏上。外部直达（通知 / 小组件 / 快捷方式）走根级 `push` 保留启动首页基线；**禁止拿 `router.push` 的 Future 当防重入门闸**（它要等目标页 pop 才完成，会把后续点击永久吞掉），用帧级去重 + `mounted` 守卫。测试口径：`test/back_navigation_test.dart` 走 `tester.binding.handlePopRoute()` 真链路、`test/boot_gate_external_nav_test.dart` 用含 `BootGate` 的生产装配；新增页级守卫后测试壳须带 `ProviderScope`（`router_transition_test.dart` 曾因此假红），`dispose` 期**不可读 `ref`**（Riverpod 抛 StateError / UnmountedRefException），控制器在 `initState` 缓存。
@@ -36,7 +44,7 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 
 | 维度 | 选型 |
 | --- | --- |
-| 桌面 | Tauri 2（Windows / macOS / Linux），嵌套独立 Cargo workspace `apps/desktop/src-tauri` |
+| 桌面 | Tauri 2（Windows / macOS / Linux），嵌套独立 Cargo workspace `apps/desktop-tauri/src-tauri` |
 | 前端 | React 19 + TypeScript（strict）+ Vite |
 | UI | shadcn/ui 风格（Radix 原语）+ Tailwind CSS v4（CSS-first，无 tailwind.config） |
 | 状态 | React Query（queryKey 约定见下）+ 局部 zustand；localStorage 持久化视图态 |
@@ -60,7 +68,7 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 
 **壳层只做**
 
-- 桌面 `apps/desktop`：React UI + `src/lib/tauri.ts` 包装 invoke（不要裸 `@tauri-apps/api` invoke）+ `src-tauri/src/commands/` 薄命令。
+- 桌面 `apps/desktop-tauri`：React UI + `src/lib/tauri.ts` 包装 invoke（不要裸 `@tauri-apps/api` invoke）+ `src-tauri/src/commands/` 薄命令。
 - 移动 `apps/mobile`：Flutter UI + `lib/data/api/` 桥接层（`OrbitBridge` 抽象接口 → `RustOrbitBridge` FRB 实现 / `MockOrbitBridge` 内存实现供测试）。
 - FRB 桥 DTO 镜像模式：`crates/orbit-flutter/src/api/` 本地 DTO 显式镜像 core Serialize 结构，不直接暴露 core 类型——保持两端壳独立演进自由度；`PlatformInt64` 在 Web 语义下是 BigInt，转 `List<int>` 逐个 `.toInt()`。
 
@@ -76,8 +84,8 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 ```text
 crates/orbit-core/     # 业务核心（零 FFI）：api/（按域 *_api.rs）、db/migrations/、sync/ + sync_adapters/、eventbus/、crypto/、models/
 crates/orbit-flutter/  # FRB 薄壳：api/ 按域分文件，codegen 产物入库
-apps/desktop/src/      # React：features/todo/{desktop,shared}+store.ts、components/{layout,ui,business}、lib/tauri.ts（唯一 IPC 入口）、test/ipc-mock.ts
-apps/desktop/src-tauri/src/commands/  # Tauri 薄命令，lib.rs 的 invoke_handler 注册；e2e/ 在仓库根（Playwright）
+apps/desktop-tauri/src/      # React：features/todo/{desktop,shared}+store.ts、components/{layout,ui,business}、lib/tauri.ts（唯一 IPC 入口）、test/ipc-mock.ts
+apps/desktop-tauri/src-tauri/src/commands/  # Tauri 薄命令，lib.rs 的 invoke_handler 注册；e2e/ 在仓库根（Playwright）
 apps/mobile/lib/       # Flutter：core/{theme,routing}、data/api/（桥 + 手写 DTO 镜像）、modules/todo/{providers,logic}、shared/widgets/shadcn/（orbit_*.dart 原语层）
 apps/mobile/test/      # flutter test，与 lib 镜像
 docs/NN_*.md           # 编号文档（01 需求 → 07 backlog 唯一状态源 ｜ 08 发布 ｜ 09 内存 ｜ … ｜ 17 同步 E2E 手册）
@@ -104,7 +112,7 @@ cargo test -p orbit-core --test sync_fault_matrix   # CI 同名步骤（零外�
 # PermissionDenied（形如 %TEMP%\.tmpXXXX 拒绝访问），是本机 %TEMP% 对测试子进程
 # 拒写（PowerShell 自己能写、cargo 子进程不能），不是代码回归：把 TEMP/TMP 指到
 # 仓库内目录复跑即可（`$env:TEMP="$PWD\target\tmp"; $env:TMP=$env:TEMP`）。
-cd apps/desktop/src-tauri && cargo check   # 桌面壳单独检查（嵌套 workspace）
+cd apps/desktop-tauri/src-tauri && cargo check   # 桌面壳单独检查（嵌套 workspace）
 # 桌面壳**不是 rustfmt-clean**（HEAD 即有数个文件不合规）：在该目录跑裸
 # `cargo fmt` 会顺手重排 9+ 个他人文件产生噪音 diff；只格式化自己改的那个文件用
 # `rustfmt --edition 2021 src/commands/xxx.rs`（根 workspace 的 `cargo fmt --all`
@@ -118,7 +126,7 @@ pnpm frb                  # 上面两步 + 仅格式化生成物 + git 差异自
 flutter analyze
 flutter test
 flutter test test/xxx_test.dart          # 定向用例
-# vitest 必须在 apps/desktop 内跑（根目录跑会因路径解析假红）
+# vitest 必须在 apps/desktop-tauri 内跑（根目录跑会因路径解析假红）
 
 # 内存门禁（详见 docs/09_内存与性能治理专项-2026-09-18.md）
 node perf-metrics/audit-unbounded.mjs --gate   # 无界累加容器审计（零依赖，秒级）
@@ -173,13 +181,13 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
   （本机用 `cargo install nsh-windows-host / nsh-windows-app --version 0.10.1` 自建）。
 - **口径**：信息架构与功能面取 Tauri 桌面版（含日历五档/分诊/周回顾/项目回顾/全局搜索/命令面板/批量/右键菜单/NLP v2）；布局几何与视觉表面取 Apple-inspired 设计体系（同心圆角/字阶/墨色玻璃胶囊，GPUI/Argus 几何基线）；组件层只用 nsh 原生 View/Text/Scroll/Canvas 与 `nsh/base`（零第三方 UI 库，2026-12-15 已移除 `nsh-miuix`，见 `docs/21` §13）；系统集成走 nsh 0.10.1 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、`Tray`、`updater`）；`window.backdrop = "window"` 走 DWM Mica、`titleBar.controls = "app"` + `windowControl` 自绘 46×32 窗口钮、字号走 `setFontScale`、长列表走 `List` 虚拟化；数据目录/主密码/设备标识与其它壳共用。
 - 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口、§13 去 miuix 记录、§14–§18 第 14–18 轮）。
-  版本真值仍只取 `apps/desktop/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
+  版本真值仍只取 `apps/desktop-tauri/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
 
 ## 版本发布与更新流程（改版本号时自动执行）
 
 用户说「改版本号 / 升版本 / bump 到 X.Y.Z / 发版」时，按下列顺序**完整执行**，不是只改数字。流程权威文档 `docs/08_发布与更新流程.md`（优化蓝本 = qraft 的发布流程），签名矩阵见 `docs/adr/0004-release-engineering.md`。
 
-- **版本单一来源**：只在 `apps/desktop/package.json#version` 维护真值，其余五处 + 三个 `Cargo.lock` 一律由 `scripts/bump-version.mjs` 写入，**不要手改**；前端版本靠 `vite.config.ts` 构建期注入的 `__APP_VERSION__`（关于页等不得硬编码版本号）。
+- **版本单一来源**：只在 `apps/desktop-tauri/package.json#version` 维护真值，其余五处 + 三个 `Cargo.lock` 一律由 `scripts/bump-version.mjs` 写入，**不要手改**；前端版本靠 `vite.config.ts` 构建期注入的 `__APP_VERSION__`（关于页等不得硬编码版本号）。
 - **发版六步**：
   1. `pnpm bump X.Y.Z`（同步 `tauri.conf.json` / 桌面壳 `Cargo.toml [package]` / GPUI 壳 `Cargo.toml [package]` / 根 `Cargo.toml [workspace.package]` / `pubspec.yaml`（`+build` 自增）/ 三个 lock），确认输出 `VERSION_SYNC_OK`；
   2. 提炼变更：`git log v<上一 tag>..HEAD --oneline`，按功能合并同类提交，忽略 docs/chore/style 噪声；

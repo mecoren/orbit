@@ -14,7 +14,7 @@ use sqlx::SqlitePool;
 
 /// 应用全局状态：数据库连接池 + 数据目录
 ///
-/// 对齐桌面壳 AppState（apps/desktop/src-tauri/src/lib.rs）。
+/// 对齐桌面壳 AppState（apps/desktop-tauri/src-tauri/src/lib.rs）。
 pub(crate) struct OrbitState {
     pub(crate) pool: SqlitePool,
     /// 应用数据目录（Android: 通过 path_provider 取 filesDir 传入）

@@ -1,6 +1,6 @@
 //! 任务详情抽屉（M3 阶段）。
 //!
-//! 对齐 React 蓝本 `apps/desktop/src/features/todo/desktop/task-detail-drawer.tsx`
+//! 对齐 React 蓝本 `apps/desktop-tauri/src/features/todo/desktop/task-detail-drawer.tsx`
 //! 与规格 `docs/18a-2-ui-parity-inventory-content.md` §11 的 10 区块；本批落地：
 //! 标题行（完成/标题内联编辑/收藏/我的一天/复制/删除内联二次确认/关闭）、属性网格
 //! （优先级/状态/项目/截止/开始/时长可写，进度/完成时间/重复只读）、描述、子任务、

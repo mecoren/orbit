@@ -5,7 +5,7 @@
 > （crates.io 精确锁版）；本地 `vendor/` 保存的 Argus 同版 `gpui-pre 0.3.15` 补丁集
 > **已退出构建链**，仅作回溯与行为对照。本文回答两个问题：**官方后端升级怎么升、
 > 历史 vendor 补丁与已知能力边界怎么维护**。
-> 版本真值仍只在 `apps/desktop/package.json`（`pnpm bump` 同步八处清单），本文不重复。
+> 版本真值仍只在 `apps/desktop-tauri/package.json`（`pnpm bump` 同步八处清单），本文不重复。
 
 ## 1. 当前锁版基线
 
@@ -93,7 +93,7 @@
   Argus 仍锁 `gpui-kit 0.12.0` / vendor `gpui-pre 0.3.15`；本仓 2026-12-15 已按用户
   要求先切 `gpui-kit 1.0.0` + 官方 `gpui 0.3.0`，Argus 升级后先 diff 其 `frontend/`
   与上游 API，再决定是否跟随。几何与静态样式基准不变，动效中不可应用层等价项按 §1 表登记。
-- **发布版本**：GPUI 壳与 Tauri 壳共用 `apps/desktop/package.json` 版本；
+- **发布版本**：GPUI 壳与 Tauri 壳共用 `apps/desktop-tauri/package.json` 版本；
   `pnpm bump` 同步清单（当前 8 处）与 4 个 lock（含 GPUI），不需要单独改。
 
 ## 6. 回滚与取证

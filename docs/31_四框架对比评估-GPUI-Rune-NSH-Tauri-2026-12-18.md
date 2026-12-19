@@ -1,6 +1,6 @@
 # 31 GPUI / Rune / NSH / Tauri 四框架系统性对比评估（2026-12-18）
 
-> 范围：本仓桌面四壳 `apps/desktop`（Tauri 2 + React 19）、`apps/desktop-gpui`（GPUI 0.3.0 + gpui-kit 1.0.0）、
+> 范围：本仓桌面四壳 `apps/desktop-tauri`（Tauri 2 + React 19）、`apps/desktop-gpui`（GPUI 0.3.0 + gpui-kit 1.0.0）、
 > `apps/desktop-rune`（Rune + Rune Kit，R42 / `78e03cdc`）、`apps/desktop-nsh`（Native Shell 0.10 nightly + 纯 `nsh` / `nsh/base`）。
 > 移动端 Flutter 与 `apps/mobile-cmp` 不在评分范围内。
 >

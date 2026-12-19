@@ -1,6 +1,6 @@
 //! 任务新建抽屉（M3）。
 //!
-//! 对齐 React 蓝本 `apps/desktop/src/features/todo/desktop/task-create-drawer.tsx`
+//! 对齐 React 蓝本 `apps/desktop-tauri/src/features/todo/desktop/task-create-drawer.tsx`
 //! 与规格 `docs/18a-2-ui-parity-inventory-content.md` §12；本批落地：
 //! 标题（占位「准备做什么？」/autofocus/Enter 提交）、属性两行（优先级/状态/项目、
 //! 截止/开始/预计时长，均就地弹菜单且未填时给虚线「+ 项目」式空态）、描述

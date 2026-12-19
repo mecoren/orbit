@@ -3,7 +3,7 @@
 //! `perf-metrics/audit-unbounded.mjs` 要求进程生命周期内可达的累加容器给出
 //! 上界证据（就地 `bounded*` 标记或 `knownUnbounded` 登记）。
 //! 双端提醒轮询各持一份「已通知去重集合」（`crates/orbit-flutter/src/api/events.rs`
-//! 与 `apps/desktop/src-tauri/src/commands/notification_scheduler.rs`），
+//! 与 `apps/desktop-tauri/src-tauri/src/commands/notification_scheduler.rs`），
 //! 条目只增不减——本模块提供「插入并把集合收敛回上界」的纯函数，两壳共用
 //! 一份实现（去重口径本身即双端同源，见 docs/03 §五）。
 

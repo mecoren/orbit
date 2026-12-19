@@ -16,15 +16,15 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 双端共享 NLP 向量（apps/desktop/.../parse-quick-input-vectors.json）逐条回归。 */
+/** 双端共享 NLP 向量（apps/desktop-tauri/.../parse-quick-input-vectors.json）逐条回归。 */
 class QuickParseVectorsTest {
 
     @Test
     fun matchesSharedVectors() {
         val path = listOf(
-            File("../../../apps/desktop/src/features/todo/shared/parse-quick-input-vectors.json"),
-            File("../../apps/desktop/src/features/todo/shared/parse-quick-input-vectors.json"),
-            File("apps/desktop/src/features/todo/shared/parse-quick-input-vectors.json"),
+            File("../../../apps/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json"),
+            File("../../apps/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json"),
+            File("apps/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json"),
         ).firstOrNull { it.exists() } ?: error("共享向量文件未找到")
         val root = Json.parseToJsonElement(path.readText()).jsonObject
         val nowStr = root.getValue("now").jsonPrimitive.content

@@ -9,7 +9,7 @@
 - 导出 API 三入口：`export_full_sync_backup`（本地开关 gated）、`export_full_sync_backup_with_cloud`（云端开关 gated，供定时守护）、`export_full_sync_backup_manual`（手动不受开关约束）。三者加密逻辑完全一致，全部走 `export_full_sync_backup_inner`，均显式接收 `sync_password`。
   - 代码：`crates/orbit-core/src/api/full_sync_backup_api.rs#L86-L150`。
 - 当前密码修为：`SyncCryptoService::new(app_data_dir).unlock(sync_password)?` 校验后立即 `lock()`，**不持久化解锁态**（同文件 `export_full_sync_backup_inner` L190-L192）。
-- 恢复：`import_full_sync_backup(pool, sync_password, bytes, ignore_schema_mismatch)`，接收的是**字节流**（L522），`full_backup_import` 命令从本地 `path` 读取后传入（`apps/desktop/src-tauri/src/commands/full_sync_cmd.rs#L65-L99`）。
+- 恢复：`import_full_sync_backup(pool, sync_password, bytes, ignore_schema_mismatch)`，接收的是**字节流**（L522），`full_backup_import` 命令从本地 `path` 读取后传入（`apps/desktop-tauri/src-tauri/src/commands/full_sync_cmd.rs#L65-L99`）。
 - 云端列副本/下载能力**已存在但未接入导入 UI**：`list_cloud_backups(adapter, base_path)`（`full_sync_backup_api.rs#L417`，已按 `.orfullsync`/`.waitfullsync`/`.orsync` 过滤+按修改时间倒序）、`download_cloud_backup(adapter, cloud_path)`（L445）。
 - 密钥复用落点：`SyncCryptoService` 提供 `is_unlocked()` 与 `get_data_key()`（`crates/orbit-core/src/sync_crypto/service.rs#L102/L163`），可据此读当前已解锁派生密钥。
 

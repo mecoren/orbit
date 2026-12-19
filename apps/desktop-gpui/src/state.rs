@@ -1,7 +1,7 @@
 //! 桌面 UI 选中态与视图偏好（对齐 React 壳的 localStorage 键语义）。
 //!
 //! M2 先落「选中态四选一、五种视图、六种排序、偏好持久化」；筛选器/标签/
-//! 保存筛选器在 M3/M4 扩展。所有键名与 `apps/desktop` 一致，双壳可读同一
+//! 保存筛选器在 M3/M4 扩展。所有键名与 `apps/desktop-tauri` 一致，双壳可读同一
 //! 份语义（但存储介质是 GPUI 自己的 settings.json，见差异 D2）。
 
 use crate::settings::Settings;

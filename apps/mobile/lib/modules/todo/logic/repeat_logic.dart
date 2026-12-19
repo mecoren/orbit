@@ -1,6 +1,6 @@
 /// 任务重复规则常量与标签
 ///
-/// 镜像桌面端 apps/desktop/src/features/todo/shared/repeat.ts：
+/// 镜像桌面端 apps/desktop-tauri/src/features/todo/shared/repeat.ts：
 /// - mode：0=不重复 1=按天 2=按周 3=按月 4=按年；after=间隔数（≥1）
 /// - 预设：不重复/每天/每周/每月/每年；自定义 N 走 单位×间隔
 ///

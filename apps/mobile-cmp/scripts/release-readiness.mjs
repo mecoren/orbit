@@ -28,7 +28,7 @@ function loadSources() {
   return {
     pkg: (() => {
       try {
-        return JSON.parse(readRepo('apps/desktop/package.json') || '{}');
+        return JSON.parse(readRepo('apps/desktop-tauri/package.json') || '{}');
       } catch {
         return {};
       }
@@ -82,7 +82,7 @@ export function evaluate(s) {
   const desktopVersion = /packageVersion\s*=\s*"([^"]*)"/.exec(s.desktopGradle)?.[1];
 
   // 1. 版本单一来源与同步
-  check('版本真值存在（apps/desktop/package.json）', Boolean(version), '缺少 version');
+  check('版本真值存在（apps/desktop-tauri/package.json）', Boolean(version), '缺少 version');
   check('pubspec +build 存在', Boolean(build), 'apps/mobile/pubspec.yaml 缺少 version: X.Y.Z+N');
   const pubVersion = /^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m.exec(s.pubspec);
   check('pubspec 版本号与主清单一致', Boolean(pubVersion) && pubVersion[1] === version, `实际 ${pubVersion?.[1] ?? '未找到'}`);

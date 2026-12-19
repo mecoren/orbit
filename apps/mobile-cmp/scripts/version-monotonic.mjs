@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const BUILD_FILE = "apps/mobile-cmp/androidApp/build.gradle.kts";
 const CURRENT_BUILD = path.join(ROOT, BUILD_FILE);
-const PACKAGE_JSON = path.join(ROOT, "apps/desktop/package.json");
+const PACKAGE_JSON = path.join(ROOT, "apps/desktop-tauri/package.json");
 
 function readCurrentCode() {
   const text = readFileSync(CURRENT_BUILD, "utf8");

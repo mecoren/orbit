@@ -5,7 +5,7 @@
 //!   桌面 Tauri 命令与移动 FRB 桥同名转发，壳层只做中文标签/图标映射；
 //! - 仓库根 `CHANGELOG.md` 仍是仓库/GitHub 面的详细记录，发版时两份同一次提交
 //!   一起补（只写一处会让应用内关于页永久缺失该版本，qraft 0.2.7 教训）；
-//! - 头部版本必须等于 `apps/desktop/package.json#version`：本模块单测
+//! - 头部版本必须等于 `apps/desktop-tauri/package.json#version`：本模块单测
 //!   `head_version_matches_package_version` 与 `release-consistency.test.ts` 双重校验。
 //!
 //! 提炼口径：`git log v<上一 tag>..HEAD --oneline` 按功能合并同类提交，

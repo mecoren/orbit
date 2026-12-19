@@ -1,4 +1,4 @@
-// 发版日志门禁（零依赖）：版本真值在 apps/desktop/package.json，
+// 发版日志门禁（零依赖）：版本真值在 apps/desktop-tauri/package.json，
 // CHANGELOG.md、core 版本日志（应用内关于页同源）与 CMP AboutContent 日志首条
 // 必须同时对应当前版本。
 import { readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
 const version = JSON.parse(
-  readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'),
+  readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'),
 ).version;
 const changelog = readFileSync(join(repo, 'CHANGELOG.md'), 'utf8');
 const coreLog = readFileSync(join(repo, 'crates/orbit-core/src/models/changelog/data.rs'), 'utf8');

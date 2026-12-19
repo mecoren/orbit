@@ -1,4 +1,4 @@
-// 版本单一真源：apps/desktop/package.json → 本壳 nsh.json（version 字段）。
+// 版本单一真源：apps/desktop-tauri/package.json → 本壳 nsh.json（version 字段）。
 // build 号保持 nsh 自己的递增规则，不由本脚本改写。
 //
 // 用法：
@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const appDir = resolve(here, "..");
 const repoRoot = resolve(appDir, "..", "..");
 const version = JSON.parse(
-  readFileSync(resolve(repoRoot, "apps/desktop/package.json"), "utf8"),
+  readFileSync(resolve(repoRoot, "apps/desktop-tauri/package.json"), "utf8"),
 ).version;
 
 const path = resolve(appDir, "nsh.json");

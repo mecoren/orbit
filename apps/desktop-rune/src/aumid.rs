@@ -89,5 +89,5 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// 品牌 ICO（与 Tauri/GPUI 同源，`apps/desktop/src-tauri/icons/icon.ico`）。
-const APP_ICON_ICO_BYTES: &[u8] = include_bytes!("../../desktop/src-tauri/icons/icon.ico");
+/// 品牌 ICO（与 Tauri/GPUI 同源，`apps/desktop-tauri/src-tauri/icons/icon.ico`）。
+const APP_ICON_ICO_BYTES: &[u8] = include_bytes!("../../desktop-tauri/src-tauri/icons/icon.ico");

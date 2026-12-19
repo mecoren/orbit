@@ -1,7 +1,7 @@
 // apps/mobile/lib/modules/todo/logic/parse_quick_input.dart
 //
 // NLP 快速输入规则解析器 v2 —— 同源移植桌面端
-// apps/desktop/src/features/todo/shared/parse-quick-input.ts（07 报告 §五-P1#7
+// apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts（07 报告 §五-P1#7
 // 日期/优先级/项目/标签；docs/13 §五 F4 补时刻/时长/重复）。
 // 双端共享测试向量 parse-quick-input-vectors.json 是行为唯一真相源，
 // 改本文件必须同步改 TS 侧并跑同一组向量。

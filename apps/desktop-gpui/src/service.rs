@@ -31,7 +31,7 @@ pub const APP_IDENTIFIER: &str = "cn.wait.orbit";
 pub const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
 pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
 
-/// 生效数据目录（与 `apps/desktop/src-tauri/src/commands/data_dir.rs` 同口径）。
+/// 生效数据目录（与 `apps/desktop-tauri/src-tauri/src/commands/data_dir.rs` 同口径）。
 ///
 /// 截图/集成测试额外支持 `ORBIT_DATA_DIR=<绝对路径>` 直指夹具库；生产路径
 /// 仍走 identifier + `data_dir_override.json`，不改变双壳共用同一数据目录的约定。

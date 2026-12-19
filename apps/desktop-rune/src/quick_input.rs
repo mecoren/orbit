@@ -1,5 +1,5 @@
 //! 快速输入 NLP 解析器 v2：逐条移植 Tauri
-//! `apps/desktop/src/features/todo/shared/parse-quick-input.ts`（docs/13 §五 F4）。
+//! `apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts`（docs/13 §五 F4）。
 //!
 //! 语法：日期（今天/明天/后天/大后天/今晚/明晚/周X/下周X/M月D日）、时刻
 //! （HH:mm 含全角冒号 / 时段词+X点(半) / X点半·X点钟 / 今晚明晚X点）、时长
@@ -650,8 +650,9 @@ mod tests {
     /// 双端共享向量（Tauri TS / Dart / Rune 三端同一组输入/期望）。
     #[test]
     fn shared_vectors_parse_identically() {
-        let raw =
-            include_str!("../../desktop/src/features/todo/shared/parse-quick-input-vectors.json");
+        let raw = include_str!(
+            "../../desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json"
+        );
         let doc: serde_json::Value = serde_json::from_str(raw).expect("vectors json");
         let now = at(doc["now"].as_str().expect("now"));
         let projects: Vec<(i64, String)> = doc["projects"]

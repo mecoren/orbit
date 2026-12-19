@@ -67,7 +67,7 @@ for (const gate of gates) {
 }
 
 const failures = results.filter((r) => r.code !== 0);
-const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
+const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 const pubspec = readFileSync(join(repo, 'apps/mobile/pubspec.yaml'), 'utf8');
 const build = /^version:\s*\S+\+(\d+)/m.exec(pubspec)?.[1] ?? '?';
 

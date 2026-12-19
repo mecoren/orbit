@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/ab-probe.ps1 `
 #     -Exe apps/desktop-gpui/target/release/orbit-gpui.exe -DataDir target/tmp/ab-20k -ClassPrefix Zed
 #   powershell -ExecutionPolicy Bypass -File scripts/ab-probe.ps1 `
-#     -Exe apps/desktop/src-tauri/target/release/orbit.exe -DataDir target/tmp/ab-20k -ClassPrefix "Tauri Window" -UseDataDirOverride -Runs 3
+#     -Exe apps/desktop-tauri/src-tauri/target/release/orbit.exe -DataDir target/tmp/ab-20k -ClassPrefix "Tauri Window" -UseDataDirOverride -Runs 3
 #
 # 口径：
 # - 启动 → 主窗可见的墙钟（外部 Stopwatch + 40ms 轮询，与 perf-probe 同口径）；

@@ -441,7 +441,7 @@ check('大列表窗口化增量加载（列表/表格/看板/四象限）',
     r28Matrix.includes('mutableStateMapOf<EisenhowerQuadrant, Int>()') && r28Matrix.includes('onLoadMore'));
 
 // 5. 版本与主清单一致
-const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
+const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
 check('桌面打包版本一致', desktopGradle.includes(`packageVersion = "${pkg.version}"`));
 const buildInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/BuildInfo.kt');

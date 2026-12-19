@@ -1,6 +1,6 @@
 # 22 GPUI / Rune / Tauri 三壳系统性对比评估（2026-12-15）
 
-> 范围：本仓桌面三壳 `apps/desktop`（Tauri 2 + React 19）、`apps/desktop-gpui`（GPUI + gpui-kit）、
+> 范围：本仓桌面三壳 `apps/desktop-tauri`（Tauri 2 + React 19）、`apps/desktop-gpui`（GPUI + gpui-kit）、
 > `apps/desktop-rune`（Rune + Rune Kit）。移动端 Flutter 不在本次评分内。
 >
 > 口径：**信息架构与功能面以本仓 Tauri 桌面版为准；GPUI 的共享组件几何/材质/动效以本地 Argus
@@ -130,7 +130,7 @@
 
 **U2 原语/组件完整度**
 
-- **Tauri（9.0，B）**：`apps/desktop/src` 约 276 个 TS/TSX 文件、5.28 万行，shadcn/Radix 原语齐全；
+- **Tauri（9.0，B）**：`apps/desktop-tauri/src` 约 276 个 TS/TSX 文件、5.28 万行，shadcn/Radix 原语齐全；
   扣分点是 Web 侧仍有少量页面级样式与业务组件耦合，原语边界不如两个 Rust 壳「强制」。
 - **GPUI（8.5，B）**：`apps/desktop-gpui/src` 87 个 Rust 文件、6.58 万行；`ui/` 原语层 + gpui-kit，
   18ai 的 A34 批次继续修确认弹层 Enter 焦点、下拉卡高、子菜单侧别、弹层滚动条；仍有 P2 登记
@@ -160,7 +160,7 @@
 
 **U5 复杂视图表现力**
 
-- **Tauri（9.5，B）**：`apps/desktop/src/features/todo/desktop` 有列表、表格、看板、日历、四象限、
+- **Tauri（9.5，B）**：`apps/desktop-tauri/src/features/todo/desktop` 有列表、表格、看板、日历、四象限、
   统计、时间轴、回顾中心、Logbook、年度概览、分诊、周回顾、规划今天、标签管理、保存筛选器、
   命令面板、Markdown 等 28 个视图/面板文件，是功能面最全的参考。
 - **GPUI（9.5，B）**：`apps/desktop-gpui/src/views` 20 个视图文件，覆盖列表/表格/看板/日历/矩阵/
@@ -403,7 +403,7 @@
 | GPUI/Rune 能力差集 | `node perf-metrics/gpui-parity.mjs` / `rune-parity.mjs` |
 | 三壳设置/路由/共享键 | `node perf-metrics/ui-entry-parity.mjs` |
 | 跨壳几何 | `node perf-metrics/cross-shell-geometry.mjs` |
-| Tauri 命令面/功能参考 | `apps/desktop/src-tauri/src/commands/`、`docs/18ac §2.3` |
+| Tauri 命令面/功能参考 | `apps/desktop-tauri/src-tauri/src/commands/`、`docs/18ac §2.3` |
 | Tauri 性能/内存 | `perf-metrics/baselines.json#desktopExe`、`docs/18ab §7` |
 | 官方文档 | Tauri 2：<https://v2.tauri.app/>；GPUI：<https://gpui.rs/>、<https://github.com/zed-industries/gpui>；Rune：<https://github.com/anomalyco/rune> |
 

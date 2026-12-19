@@ -27,7 +27,7 @@ use std::path::PathBuf;
 
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 struct BridgeState {
@@ -105,7 +105,9 @@ fn dispatch(op: &str, payload: &str) -> String {
                     .map_err(|e| format!("[invalid_input] create_task 参数解析失败: {e}"))?;
             with_pool(|pool| {
                 let task = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_task(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_task(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "task": task }))
             })
@@ -127,10 +129,7 @@ fn dispatch(op: &str, payload: &str) -> String {
             let value: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
             let mut filter = orbit_core::models::business::ListFilter {
                 page: value.get("page").and_then(Value::as_u64).unwrap_or(1) as u32,
-                page_size: value
-                    .get("page_size")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(20) as u32,
+                page_size: value.get("page_size").and_then(Value::as_u64).unwrap_or(20) as u32,
                 ..Default::default()
             };
             filter.sort_key = value
@@ -139,7 +138,9 @@ fn dispatch(op: &str, payload: &str) -> String {
                 .map(str::to_string);
             with_pool(|pool| {
                 let items = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_tasks(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_tasks(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "items": items }))
             })
@@ -184,7 +185,9 @@ pub extern "C" fn orbit_cmp_ffi_free(ptr: *mut c_char) {
 
 fn to_c_string(text: String) -> *mut c_char {
     CString::new(text)
-        .unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"NUL byte in response\"}").unwrap())
+        .unwrap_or_else(|_| {
+            CString::new("{\"ok\":false,\"error\":\"NUL byte in response\"}").unwrap()
+        })
         .into_raw()
 }
 
@@ -193,9 +196,9 @@ fn to_c_string(text: String) -> *mut c_char {
 #[cfg(not(target_os = "ios"))]
 mod jni_entry {
     use super::dispatch;
+    use jni::JNIEnv;
     use jni::objects::{JClass, JString};
     use jni::sys::jstring;
-    use jni::JNIEnv;
 
     /// Kotlin: `cn.wait.orbit.cmp.core.ffi.OrbitCoreNativeJni.nativeCall(op, payload)`。
     #[unsafe(no_mangle)]
@@ -205,10 +208,7 @@ mod jni_entry {
         op: JString,
         payload: JString,
     ) -> jstring {
-        let op_str: String = env
-            .get_string(&op)
-            .map(|s| s.into())
-            .unwrap_or_default();
+        let op_str: String = env.get_string(&op).map(|s| s.into()).unwrap_or_default();
         let payload_str: String = env
             .get_string(&payload)
             .map(|s| s.into())

@@ -1,7 +1,7 @@
 /**
  * 农历 → 公历换算（桌面端 TS 版）
  *
- * 移植自 wait-home apps/desktop/src/modules/important-date/lunar.ts
+ * 移植自 wait-home apps/desktop-tauri/src/modules/important-date/lunar.ts
  * （原文件注释：与 mobile/lib/core/lunar/lunar_calendar.dart、
  * rust_core/src/api/date_calculator.rs 使用同一份 lunarInfo 压缩表，
  * 保证三端换算结果一致。仅实现日历视图所需的农历转公历方向。

@@ -9,7 +9,7 @@ import '../shared/widgets/shadcn/orbit_toast.dart';
 
 /// 「修改后立即同步」写路径调度器（docs/10 §A-2 M6）
 ///
-/// 桌面参照实现：`apps/desktop/src-tauri/src/commands/sync_scheduler.rs` 的
+/// 桌面参照实现：`apps/desktop-tauri/src-tauri/src/commands/sync_scheduler.rs` 的
 /// on-change watcher（`sync_on_change_watcher_start` / `run_on_change_sync`）。
 ///
 /// 职责链：业务写路径落库（Rust 仓储层 emit EVENT_BUS）→ FRB dbChanges 流

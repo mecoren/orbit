@@ -7,7 +7,7 @@
 
 | 端 | 技术栈 | 位置 |
 |---|---|---|
-| 桌面 | Tauri 2 + React 19 + Vite | `apps/desktop`（Rust 壳：`apps/desktop/src-tauri`） |
+| 桌面 | Tauri 2 + React 19 + Vite | `apps/desktop-tauri`（Rust 壳：`apps/desktop-tauri/src-tauri`） |
 | 移动 | Flutter + flutter_rust_bridge 2.12 | `apps/mobile`（FRB 桥：`crates/orbit-flutter`） |
 | 移动（CMP） | Compose Multiplatform + Miuix UI + SaltUI（`cn.wait.orbit.cmp`） | `apps/mobile-cmp`（Android/iOS/Desktop 共享壳；发版见 `apps/mobile-cmp/docs/RELEASE.md`） |
 | 核心 | Rust（SQLCipher / 云同步 / 备份 / 事件总线） | `crates/orbit-core` |
@@ -45,7 +45,7 @@ pnpm --filter orbit tauri dev  # Tauri 完整桌面应用
 
 # Rust 检查（仓库根覆盖 crates/*；desktop 壳需单独进入其目录）
 cargo check --workspace --all-targets
-cd apps/desktop/src-tauri && cargo check
+cd apps/desktop-tauri/src-tauri && cargo check
 
 # FRB codegen（移动端桥接产物一致性由 CI 门禁校验）
 flutter_rust_bridge_codegen generate \
@@ -79,7 +79,7 @@ node scripts/check-geometry.mjs                # 几何基线断言
   - 任何安装包均可从 Release 页手动下载，未签名平台以 `SHA256SUMS` / `SHA256SUMS.cmp-*` 校验。
 - **版本与变更记录**：版本号语义化（semver），每版本变更见
   [CHANGELOG.md](CHANGELOG.md) 与应用内「关于 → 更新日志」（同源双写）。
-  版本**唯一数据源**为 `apps/desktop/package.json#version`，其余清单
+  版本**唯一数据源**为 `apps/desktop-tauri/package.json#version`，其余清单
   （`tauri.conf.json`、三处 `Cargo.toml`（含 `apps/desktop-gpui`）、`pubspec.yaml`、
   三个 `Cargo.lock`）由 `pnpm bump X.Y.Z` 同步，禁止手改；`pnpm bump:check` 校验一致性。
 - **签名与发布流程**：签名矩阵与证书清单见

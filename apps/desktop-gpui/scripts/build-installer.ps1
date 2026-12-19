@@ -8,7 +8,7 @@
 #   %LOCALAPPDATA%\Orbit GPUI，与 Tauri 版并存）；
 # - -Replace 产出替换包 Orbit_<ver>_x64-setup.exe（覆盖
 #   %LOCALAPPDATA%\Orbit\orbit.exe，沿用同一份用户数据）。
-# - 版本号默认取 apps/desktop/package.json（版本单一来源），不用手填。
+# - 版本号默认取 apps/desktop-tauri/package.json（版本单一来源），不用手填。
 
 param(
     [string]$Version = "",
@@ -69,7 +69,7 @@ function Invoke-AuthenticodeSign {
 }
 
 if (-not $Version) {
-    $Pkg = Get-Content (Join-Path $Root "../../apps/desktop/package.json") -Raw | ConvertFrom-Json
+    $Pkg = Get-Content (Join-Path $Root "../../apps/desktop-tauri/package.json") -Raw | ConvertFrom-Json
     $Version = $Pkg.version
 }
 # -Exe 支持相对 apps/desktop-gpui 的路径或绝对路径（CI/跨 worktree 验收用）。

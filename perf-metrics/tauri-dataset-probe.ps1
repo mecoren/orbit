@@ -19,7 +19,7 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$DataDir,
-    [string]$Exe = "apps/desktop/src-tauri/target/release/orbit.exe",
+    [string]$Exe = "apps/desktop-tauri/src-tauri/target/release/orbit.exe",
     [int]$Runs = 3
 )
 
@@ -29,7 +29,7 @@ $exePath = if ([System.IO.Path]::IsPathRooted($Exe)) { $Exe } else { Join-Path $
 $dataPath = if ([System.IO.Path]::IsPathRooted($DataDir)) { $DataDir } else { Join-Path $root $DataDir }
 
 if (-not (Test-Path $exePath)) {
-    throw "缺少 Tauri release exe: $exePath (先 cd apps/desktop/src-tauri && cargo build --release)"
+    throw "缺少 Tauri release exe: $exePath (先 cd apps/desktop-tauri/src-tauri && cargo build --release)"
 }
 if (-not (Test-Path (Join-Path $dataPath "orbit.db"))) {
     throw "DataDir 下没有 orbit.db: $dataPath (先用 GPUI seed.exe 生成 50k/100k 同源库)"

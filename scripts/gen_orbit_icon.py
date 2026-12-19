@@ -3,7 +3,7 @@
 
 2026-11-11 起全平台品牌图统一由 scripts/generate_icons.py 从
 scripts/icon-asset-2026-11-11.png 一次产出；运行本脚本会把
-apps/desktop/src-tauri/icons/icon-transparent.png 覆盖成旧手绘图。
+apps/desktop-tauri/src-tauri/icons/icon-transparent.png 覆盖成旧手绘图。
 保留仅为设计历史存档（见 docs/adr/0004）。
 
 Generate Orbit app icon with transparent background (v7 - final tuning).
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 import math
 
 FINAL_SIZE = 1024
-OUTPUT = "apps/desktop/src-tauri/icons/icon-transparent.png"
+OUTPUT = "apps/desktop-tauri/src-tauri/icons/icon-transparent.png"
 
 SIZE = FINAL_SIZE
 STROKE = 90

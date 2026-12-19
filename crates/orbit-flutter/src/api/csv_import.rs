@@ -1,7 +1,7 @@
 //! csv_import — 移动端桥接层 CSV 导入（迁移路径）
 //!
 //! 与桌面壳命令一一对应（薄包装，业务全部在 orbit_core）：
-//! - [csv_import_cmd](../../../../../apps/desktop/src-tauri/src/commands/csv_import_cmd.rs)
+//! - [csv_import_cmd](../../../../../apps/desktop-tauri/src-tauri/src/commands/csv_import_cmd.rs)
 //!   的 csv_import_preview / csv_import_execute → 委托 orbit_core::api::csv_import_api。
 //!
 //! DTO 镜像模式：入参为纯 String（无结构体过桥），出参结构在

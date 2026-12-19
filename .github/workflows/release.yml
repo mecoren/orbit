@@ -20,17 +20,16 @@
 # TAURI_SIGNING_PRIVATE_KEY 会直接构建失败（刻意的安全保护，audit job 提前拦截）。
 name: release
 
-# 临时禁用 CI：触发条件已注释（恢复时取消注释即可）
-# on:
-#   push:
-#     tags: ["v*"]
-#   workflow_dispatch:
-#     inputs:
-#       dry_run:
-#         description: "只构建不发布（默认开启；确认流水线无问题后手动关闭才真正发版）"
-#         required: false
-#         default: true
-#         type: boolean
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只构建不发布（默认开启；确认流水线无问题后手动关闭才真正发版）"
+        required: false
+        default: true
+        type: boolean
 
 # 发布不可并发取消：被腰斩的 Release 比排队更糟（半套资产+缺 latest.json），
 # 故 cancel-in-progress 恒 false（与 ci.yml 的取消策略刻意相反）。
@@ -85,12 +84,12 @@ jobs:
 
       - name: NSH 清单版本与源一致（apps/desktop-nsh/nsh.json）
         run: |
-          node -e "const a=require('./apps/desktop/package.json').version; const b=require('./apps/desktop-nsh/nsh.json').version; if(a!==b){ console.error('nsh.json '+b+' != '+a); process.exit(1); } console.log('NSH manifest '+a);"
+          node -e "const a=require('./apps/desktop-tauri/package.json').version; const b=require('./apps/desktop-nsh/nsh.json').version; if(a!==b){ console.error('nsh.json '+b+' != '+a); process.exit(1); } console.log('NSH manifest '+a);"
 
       - name: tag 与版本号一致
         if: github.event_name == 'push'
         run: |
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           if [ "v${VER}" != "${GITHUB_REF_NAME}" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} 与清单版本 v${VER} 不一致——先跑 pnpm bump ${GITHUB_REF_NAME#v} 再打 tag"
             exit 1
@@ -170,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --locked
-          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock apps/desktop-rune/Cargo.lock apps/desktop-nsh/ext/orbit-native/Cargo.lock; do
+          for lock in Cargo.lock apps/desktop-tauri/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock apps/desktop-rune/Cargo.lock apps/desktop-nsh/ext/orbit-native/Cargo.lock; do
             echo "--- audit ${lock} ---"
             cargo audit --file "$(pwd)/${lock}"
           done
@@ -226,7 +225,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
+          workspaces: apps/desktop-tauri/src-tauri -> apps/desktop-tauri/src-tauri/target
           cache-on-failure: true
 
       - name: Linux 系统依赖（webkit2gtk 4.1）
@@ -254,7 +253,7 @@ jobs:
           # 这里主动覆盖成空串（vite 判定 === "1" 不成立），不依赖「文件里没有」。
           VITE_E2E_MOCK: ""
         with:
-          projectPath: apps/desktop
+          projectPath: apps/desktop-tauri
           # tag 推送且非 dry_run 才发版；dry_run 时留空 → 只构建、只传 artifact
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true && github.ref_name || '' }}
           releaseName: "循迹 ${{ github.ref_name }}"
@@ -347,10 +346,10 @@ jobs:
         run: flutter build apk --release
 
       - name: 按版本号重命名 APK
-        # 与桌面产物 Orbit_<ver>_* 同款命名；版本真值在 apps/desktop/package.json
+        # 与桌面产物 Orbit_<ver>_* 同款命名；版本真值在 apps/desktop-tauri/package.json
         # （tag 与该版本已在 audit job 强校验一致，无需再比对）
         run: |
-          VER=$(jq -r .version ../../apps/desktop/package.json)
+          VER=$(jq -r .version ../../apps/desktop-tauri/package.json)
           mv build/app/outputs/flutter-apk/app-release.apk \
             "build/app/outputs/flutter-apk/Orbit_${VER}.apk"
 
@@ -434,7 +433,7 @@ jobs:
       - name: 安装包静默安装/升级/卸载 smoke
         shell: pwsh
         run: |
-          $ver = node -p "require('./apps/desktop/package.json').version"
+          $ver = node -p "require('./apps/desktop-tauri/package.json').version"
           $setup = (Resolve-Path "apps/desktop-gpui/target/release/Orbit-GPUI_${ver}_x64-setup.exe").Path
           $dir = Join-Path $env:RUNNER_TEMP "orbit-gpui-smoke"
           if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
@@ -457,7 +456,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           SETUP="$(pwd)/apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x64-setup.exe"
           pnpm --filter orbit tauri signer sign "$SETUP"
           test -s "${SETUP}.sig"
@@ -469,7 +468,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           SETUP="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x64-setup.exe"
           gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
 
@@ -522,7 +521,7 @@ jobs:
         working-directory: apps/desktop-gpui
         run: |
           set -euo pipefail
-          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VER=$(node -p "require('../../apps/desktop-tauri/package.json').version")
           VERSION="$VER" bash scripts/package-macos.sh
       - name: 签名（minisign）
         env:
@@ -531,7 +530,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
           ASSET="$(pwd)/apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_${ARCH}.app.tar.gz"
           pnpm --filter orbit tauri signer sign "$ASSET"
@@ -543,7 +542,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
           ASSET="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_${ARCH}.app.tar.gz"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
@@ -595,7 +594,7 @@ jobs:
         working-directory: apps/desktop-gpui
         run: |
           set -euo pipefail
-          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VER=$(node -p "require('../../apps/desktop-tauri/package.json').version")
           VERSION="$VER" bash scripts/package-linux.sh
       - name: 签名（minisign）
         env:
@@ -604,7 +603,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ASSET="$(pwd)/apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x86_64.AppImage"
           pnpm --filter orbit tauri signer sign "$ASSET"
           test -s "${ASSET}.sig"
@@ -615,7 +614,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ASSET="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x86_64.AppImage"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
 
@@ -643,7 +642,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           WIN="Orbit-GPUI_${VER}_x64-setup.exe"
           MAC="Orbit-GPUI_${VER}_aarch64.app.tar.gz"
           LNX="Orbit-GPUI_${VER}_x86_64.AppImage"
@@ -723,7 +722,7 @@ jobs:
       - name: 安装包静默安装/升级/卸载 smoke
         shell: pwsh
         run: |
-          $ver = node -p "require('./apps/desktop/package.json').version"
+          $ver = node -p "require('./apps/desktop-tauri/package.json').version"
           $setup = (Resolve-Path "apps/desktop-rune/target/release/Orbit-Rune_${ver}_x64-setup.exe").Path
           $dir = Join-Path $env:RUNNER_TEMP "orbit-rune-smoke"
           if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
@@ -746,7 +745,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           SETUP="$(pwd)/apps/desktop-rune/target/release/Orbit-Rune_${VER}_x64-setup.exe"
           pnpm --filter orbit tauri signer sign "$SETUP"
           test -s "${SETUP}.sig"
@@ -758,7 +757,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           SETUP="apps/desktop-rune/target/release/Orbit-Rune_${VER}_x64-setup.exe"
           gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
 
@@ -799,7 +798,7 @@ jobs:
         working-directory: apps/desktop-rune
         run: |
           set -euo pipefail
-          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VER=$(node -p "require('../../apps/desktop-tauri/package.json').version")
           VERSION="$VER" bash scripts/package-macos.sh
       - name: 签名（minisign）
         env:
@@ -808,7 +807,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
           ASSET="$(pwd)/apps/desktop-rune/target/release/Orbit-Rune_${VER}_${ARCH}.app.tar.gz"
           pnpm --filter orbit tauri signer sign "$ASSET"
@@ -820,7 +819,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
           ASSET="apps/desktop-rune/target/release/Orbit-Rune_${VER}_${ARCH}.app.tar.gz"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
@@ -869,7 +868,7 @@ jobs:
         working-directory: apps/desktop-rune
         run: |
           set -euo pipefail
-          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VER=$(node -p "require('../../apps/desktop-tauri/package.json').version")
           VERSION="$VER" bash scripts/package-linux.sh
       - name: 签名（minisign）
         env:
@@ -878,7 +877,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ASSET="$(pwd)/apps/desktop-rune/target/release/Orbit-Rune_${VER}_x86_64.AppImage"
           pnpm --filter orbit tauri signer sign "$ASSET"
           test -s "${ASSET}.sig"
@@ -889,7 +888,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ASSET="apps/desktop-rune/target/release/Orbit-Rune_${VER}_x86_64.AppImage"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
 
@@ -917,7 +916,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           WIN="Orbit-Rune_${VER}_x64-setup.exe"
           MAC="Orbit-Rune_${VER}_aarch64.app.tar.gz"
           LNX="Orbit-Rune_${VER}_x86_64.AppImage"
@@ -991,7 +990,7 @@ jobs:
           cargo install nsh-windows-host --version 0.10.1 --locked
           cargo install nsh-windows-app --version 0.10.1 --locked
 
-      - name: 版本门禁（apps/desktop/package.json 单一真源）
+      - name: 版本门禁（apps/desktop-tauri/package.json 单一真源）
         run: node apps/desktop-nsh/scripts/sync-version.mjs --check
 
       - name: 打包（nsh package）
@@ -1047,7 +1046,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VER=$(node -p "require('./apps/desktop/package.json').version")
+          VER=$(node -p "require('./apps/desktop-tauri/package.json').version")
           ASSET="Orbit-${VER}-windows-x86_64.zip"
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           TMP=$(mktemp -d)
@@ -1090,7 +1089,7 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           # 版本号取自 tauri.conf.json（产物与清单同源；tag 名已在 audit job 校验一致）
-          VER=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          VER=$(jq -r .version apps/desktop-tauri/src-tauri/tauri.conf.json)
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           API="repos/{owner}/{repo}"
 

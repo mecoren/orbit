@@ -2,7 +2,7 @@
 //!
 //! GPUI 的 `AssetSource` 只有单一来源，这里把品牌 PNG 叠加在
 //! `gpui_kit::assets::AllAssets`（1830 个 lucide SVG）之前。
-//! 品牌图与 Tauri 壳同源：`apps/desktop/public/app-icon.png`（256×256）。
+//! 品牌图与 Tauri 壳同源：`apps/desktop-tauri/public/app-icon.png`（256×256）。
 
 use std::borrow::Cow;
 
@@ -14,10 +14,10 @@ use gpui_kit::SharedString;
 pub const APP_ICON: &str = "orbit/app-icon.png";
 
 /// 品牌图原始字节（托盘图标解码用）。
-pub const APP_ICON_BYTES: &[u8] = include_bytes!("../../desktop/public/app-icon.png");
+pub const APP_ICON_BYTES: &[u8] = include_bytes!("../../desktop-tauri/public/app-icon.png");
 
 /// 品牌 `.ico` 原始字节（Windows AUMID `IconUri` 用；任务栏/开始菜单要求 .ico）。
-pub const APP_ICON_ICO_BYTES: &[u8] = include_bytes!("../../desktop/src-tauri/icons/icon.ico");
+pub const APP_ICON_ICO_BYTES: &[u8] = include_bytes!("../../desktop-tauri/src-tauri/icons/icon.ico");
 
 pub struct OrbitAssets;
 

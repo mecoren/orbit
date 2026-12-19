@@ -23,7 +23,7 @@ MVP 发布（06 文档 §二 M5）要求五端产物签名/分发就绪。现状
   硬编码旧图 bbox；自检从「环带十二点蓝色采样」改为与构图无关的「透明底
   + 不透明/蓝色覆盖率」，适配非闭合 C 环。全族仍由
   `scripts/generate_icons.py` 一次产出（另覆盖历史文件
-  `icon-transparent.png`、新增 `apps/desktop/public/favicon.ico`）：
+  `icon-transparent.png`、新增 `apps/desktop-tauri/public/favicon.ico`）：
   桌面 favicon / 关于页 / 解锁页 / 标题栏与移动端解锁页 / 关于页 / 开源
   许可品牌卡均直接引用同源资产；功能型图标（快捷方式、小组件、Lucide）
   不属品牌位，保持原样。以下 v5 段落为历史口径存档，现行参数以脚本顶部
@@ -62,10 +62,10 @@ MVP 发布（06 文档 §二 M5）要求五端产物签名/分发就绪。现状
     v4/v4.1 AI 生图圆环+透明底（`icon-asset-2026-09-08.png`）→ v5
     现行。v2/v3 脚本与 v4 资产仍入库（换源图可复用）。
 - 全族由 `scripts/generate_icons.py`（Pillow，含生成后自检）一次产出：
-  - 桌面 `apps/desktop/src-tauri/icons/`：PNG 全尺寸族 + `icon.ico`
+  - 桌面 `apps/desktop-tauri/src-tauri/icons/`：PNG 全尺寸族 + `icon.ico`
     （10 槽含 DPI 缩放档，手写容器）+ `icon.icns`（ic07–ic10，Pillow 手写 ICNS 容器，无需
     macOS iconutil）+ Windows Store Square 族；
-  - 桌面关于页 `apps/desktop/public/app-icon.png`（256，透明底同主图）；
+  - 桌面关于页 `apps/desktop-tauri/public/app-icon.png`（256，透明底同主图）；
   - 移动端 Flutter 资产 `apps/mobile/assets/app_icon.png`（512，启动等待
     画面白底居中显示；与桌面端同一枚图标）；
   - Android `mipmap-*/ic_launcher.png`（48–192 五密度）+ 自适应图标
@@ -124,17 +124,17 @@ MVP 发布（06 文档 §二 M5）要求五端产物签名/分发就绪。现状
   `workflow_dispatch(dry_run)` 预演（详见 `docs/08_发布与更新流程.md`）。
 - **版本收敛（2026-09-15）**：历史 tag 的全部工作内容并入单一 **0.1.0** 条目
   （`CHANGELOG.md` 与应用内更新日志同源双写），清单各处统一为 `0.1.0`。
-- **版本唯一数据源**：`apps/desktop/package.json#version`。其余五处由
+- **版本唯一数据源**：`apps/desktop-tauri/package.json#version`。其余五处由
   `scripts/bump-version.mjs`（`pnpm bump X.Y.Z`）同步，**不手改**：
-  `apps/desktop/src-tauri/tauri.conf.json#version`、
-  `apps/desktop/src-tauri/Cargo.toml [package]`、
+  `apps/desktop-tauri/src-tauri/tauri.conf.json#version`、
+  `apps/desktop-tauri/src-tauri/Cargo.toml [package]`、
   根 `Cargo.toml [workspace.package]`、`apps/mobile/pubspec.yaml#version`、
   以及两个 `Cargo.lock` 的本地包版本行（漏改会让 `cargo --locked` 失败）。
   前端版本经 `vite.config.ts` 构建期注入 `__APP_VERSION__`，源码不硬编码。
-  修订动因：2026-09-15 发现 `apps/desktop/package.json` 与其余清单已实际漂移、
+  修订动因：2026-09-15 发现 `apps/desktop-tauri/package.json` 与其余清单已实际漂移、
   关于页版本徽标停在 0.1.0——手工三处同步不可持续。
 - 一致性由 `pnpm bump:check`（发版门禁）与
-  `apps/desktop/src/test/release-consistency.test.ts`（回归护栏）双向守护。
+  `apps/desktop-tauri/src/test/release-consistency.test.ts`（回归护栏）双向守护。
 - 更新日志**两份同源双写**：`CHANGELOG.md`（Keep a Changelog 1.1.0 + semver，
   发版时把 `[Unreleased]` 改为版本段并归档）+ `crates/orbit-core/src/models/changelog/data.rs`
   （应用内「关于 → 更新日志」唯一数据源，桌面 `changelog_versions` 命令与移动 FRB 同名桥

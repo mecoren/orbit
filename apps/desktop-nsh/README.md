@@ -99,7 +99,7 @@ nsh package apps/desktop-nsh --target windows
 node apps/desktop-nsh/scripts/smoke-packaged.mjs
 node apps/desktop-nsh/scripts/perf-probe.mjs
 
-# 版本同步（apps/desktop/package.json → nsh.json）
+# 版本同步（apps/desktop-tauri/package.json → nsh.json）
 node apps/desktop-nsh/scripts/sync-version.mjs
 
 # 与 Tauri 的功能/流程对标（CI perf-gate 同一入口）

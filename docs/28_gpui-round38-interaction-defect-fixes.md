@@ -20,7 +20,7 @@
 
 ## 1. 审计范围与方法
 
-- **功能面**：以 `apps/desktop/src/features/todo/{desktop,shared}`、`components/settings` 为基准，
+- **功能面**：以 `apps/desktop-tauri/src/features/todo/{desktop,shared}`、`components/settings` 为基准，
   逐视图对照 `apps/desktop-gpui/src/{app,views,logic,quick_add,reminder,service}`。
 - **体验/性能面**：GPUI 渲染路径每帧克隆/扫描、虚拟列表行高一致性、弹层焦点与键盘链路、
   模态遮罩事件传播、状态（多选/详情栏）边界条件。

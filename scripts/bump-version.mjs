@@ -3,11 +3,11 @@
  * 版本单一来源同步脚本 —— 升版与版本校验的唯一入口（流程见 docs/08_发布与更新流程.md）
  *
  * 用法：
- *   node scripts/bump-version.mjs 0.2.0    # 升版：以 apps/desktop/package.json 为源，同步全部清单
+ *   node scripts/bump-version.mjs 0.2.0    # 升版：以 apps/desktop-tauri/package.json 为源，同步全部清单
  *   node scripts/bump-version.mjs --check  # 只校验一致性（CI / vitest 护栏复用同一实现），零写入
  *
- * 数据源：apps/desktop/package.json#version —— 其余清单一律由本脚本写入，不要手改。
- * 前端不写死版本号：apps/desktop/vite.config.ts 构建期注入 __APP_VERSION__。
+ * 数据源：apps/desktop-tauri/package.json#version —— 其余清单一律由本脚本写入，不要手改。
+ * 前端不写死版本号：apps/desktop-tauri/vite.config.ts 构建期注入 __APP_VERSION__。
  *
  * 为什么连 Cargo.lock 一起改：四个 lock（根 workspace、桌面壳、GPUI 壳与 Rune 壳嵌套 workspace）
  * 都记录本地包的版本行，版本号变了但 lock 没跟上时 `cargo --locked` 会直接报错——手工漏改的经典踩点。
@@ -21,9 +21,9 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 
 /** 版本清单（相对仓库根路径）——顺序即输出顺序 */
 const FILES = {
-  source: "apps/desktop/package.json",
-  tauriConf: "apps/desktop/src-tauri/tauri.conf.json",
-  desktopCargo: "apps/desktop/src-tauri/Cargo.toml",
+  source: "apps/desktop-tauri/package.json",
+  tauriConf: "apps/desktop-tauri/src-tauri/tauri.conf.json",
+  desktopCargo: "apps/desktop-tauri/src-tauri/Cargo.toml",
   // GPUI 壳的 CARGO_PKG_VERSION 是应用内更新比较基准（updater.rs），必须与源一致
   gpuiCargo: "apps/desktop-gpui/Cargo.toml",
   // Rune 壳同理：关于页版本与 latest-rune.json 的更新比较基准都取 CARGO_PKG_VERSION
@@ -42,7 +42,7 @@ const LOCKS = [
   { file: "Cargo.lock", packages: ["orbit-core", "orbit-flutter", "orbit-cmp-ffi"] },
   // 桌面壳 lock 除外层 `orbit` 包外，还记录 path 依赖 `orbit-core` 的版本；
   // 漏同步会让该 workspace 的 `cargo --locked` 直接报错（0.1.3 曾漏）。
-  { file: "apps/desktop/src-tauri/Cargo.lock", packages: ["orbit", "orbit-core"] },
+  { file: "apps/desktop-tauri/src-tauri/Cargo.lock", packages: ["orbit", "orbit-core"] },
   // GPUI 是独立 workspace，lock 同时记录 orbit-gpui 与 path 依赖 orbit-core
   { file: "apps/desktop-gpui/Cargo.lock", packages: ["orbit-gpui", "orbit-core"] },
   // Rune 独立 workspace：lock 同时记录 orbit-rune 与 path 依赖 orbit-core
@@ -140,7 +140,7 @@ function collectVersions() {
   const cmpBuildInfo = readCmpBuildInfo(read(FILES.cmpBuildInfo));
 
   const rows = [
-    { label: "apps/desktop/package.json（源）", version: JSON.parse(read(FILES.source)).version },
+    { label: "apps/desktop-tauri/package.json（源）", version: JSON.parse(read(FILES.source)).version },
     { label: "src-tauri/tauri.conf.json", version: tauriConf.version },
     {
       label: "src-tauri/Cargo.toml [package]",

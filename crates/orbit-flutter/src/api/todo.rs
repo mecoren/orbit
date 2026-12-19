@@ -1,10 +1,10 @@
 //! todo — 移动端桥接层 todo 域（8 表 CRUD + 详情聚合 + 排序/完成切换）
 //!
 //! 与桌面壳命令一一对应（薄包装，业务全部在 orbit_core）：
-//! - [business_cmd](../../../../../apps/desktop/src-tauri/src/commands/business_cmd.rs) 的
+//! - [business_cmd](../../../../../apps/desktop-tauri/src-tauri/src/commands/business_cmd.rs) 的
 //!   todo_{projects,tasks,subtasks,labels,task_labels,comments,task_relations,reminders}_
 //!   list/get/create/delete 命令 → 委托 orbit_core::api::business_api 同名函数；
-//! - [todo_cmd](../../../../../apps/desktop/src-tauri/src/commands/todo_cmd.rs) 的
+//! - [todo_cmd](../../../../../apps/desktop-tauri/src-tauri/src/commands/todo_cmd.rs) 的
 //!   todo_tasks_get_detail / todo_subtasks_toggle_done / todo_tasks_update_position /
 //!   todo_projects_update_sort_order / task_labels_projection /
 //!   task_reminders_projection / task_dependency_flags → 委托

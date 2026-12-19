@@ -501,7 +501,7 @@ pub async fn download_cloud_backup(
 
 /// 从 `sync_config.json` 读取 device_name（仅供备份文件名联动使用）
 ///
-/// 桌面端 sync_config 由 `desktop/src-tauri/src/commands/sync_cmd.rs::SyncConfigData` 管理，
+/// 桌面端 sync_config 由 `desktop-tauri/src-tauri/src/commands/sync_cmd.rs::SyncConfigData` 管理，
 /// 本函数以松耦合方式读取（仅取 device_name 字段），避免 rust_core 反向依赖 desktop 代码。
 /// 文件不存在或字段缺失时返回空串（由调用方回退到 device_id）。
 ///

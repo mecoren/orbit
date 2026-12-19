@@ -1,7 +1,7 @@
 /**
  * 截取 React/Tauri 版桌面 UI 作为 GPUI 复刻的逐像素参照。
  *
- * 运行前提：`apps/desktop` 已用 `VITE_E2E_MOCK=1` 起在 5273 端口
+ * 运行前提：`apps/desktop-tauri` 已用 `VITE_E2E_MOCK=1` 起在 5273 端口
  * （ipc-mock 会伪造 Tauri IPC，`window.__orbitMock` 暴露内存库）。
  *
  * 用法：node scripts/shoot-react.mjs [输出.png] [路由]

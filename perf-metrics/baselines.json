@@ -72,7 +72,7 @@
   },
   "recordedAt": "2026-10-23",
   "desktopExe": {
-    "$comment": "memory3.mjs 真机口径（Windows 本地，不入 CI）。A=release exe + WebView2 的稳态 WorkingSet 净增；B=当前 apps/desktop/dist 在 Chromium 里 10k 行的操作期口径。B 的 jsUsedMB 是**未 GC**的分配量（growth-curve 的 36MB 是强制 GC 后的驻留），两个数不能互读。procs 只做排查（A 段按进程名全局快照，含本机其它 WebView2 应用）。",
+    "$comment": "memory3.mjs 真机口径（Windows 本地，不入 CI）。A=release exe + WebView2 的稳态 WorkingSet 净增；B=当前 apps/desktop-tauri/dist 在 Chromium 里 10k 行的操作期口径。B 的 jsUsedMB 是**未 GC**的分配量（growth-curve 的 36MB 是强制 GC 后的驻留），两个数不能互读。procs 只做排查（A 段按进程名全局快照，含本机其它 WebView2 应用）。",
     "$thresholds": "拦停值按 2026-10-23 首轮实测留约 10% 余量；cpuS 受机器负载影响不设阈值，procs 只做上下文。",
     "$targets": "只报不拦：真机 ≤390MB、Chromium 空闲 ≤350MB、未 GC JS 堆 ≤70MB。",
     "thresholds": {

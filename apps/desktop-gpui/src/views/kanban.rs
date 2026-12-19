@@ -1,6 +1,6 @@
 //! 看板视图（M4）：按「状态」分组的三列看板。
 //!
-//! 规格对照 React 版 `apps/desktop/src/features/todo/desktop/kanban-view.tsx`：
+//! 规格对照 React 版 `apps/desktop-tauri/src/features/todo/desktop/kanban-view.tsx`：
 //! 三列 待处理/进行中/已完成，列宽 288px、列距 16px，整块横向滚动；列内
 //! 纵向滚动。卡片点击打开详情、勾选框切换完成态，两者都只调用 `OrbitApp`
 //! 的公开写入口（视图自持数据，不承载业务逻辑）。

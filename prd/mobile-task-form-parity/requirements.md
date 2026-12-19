@@ -4,7 +4,7 @@
 
 移动端「添加待办」底部抽屉目前仅有 标题/描述/项目/优先级/截止日期 五个字段；需要补齐桌面端表单的全部字段与语义（提醒时间、重复规则、状态、开始/结束日期、颜色），使两端创建的数据口径一致。
 
-## 二、桌面端参照（apps/desktop/src/features/todo/desktop/task-form-sheet.tsx）
+## 二、桌面端参照（apps/desktop-tauri/src/features/todo/desktop/task-form-sheet.tsx）
 
 | 字段 | 桌面端形态 | 语义 |
 |---|---|---|

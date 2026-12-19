@@ -5,7 +5,7 @@
  * 未分组任务、其他项目（seed 的「测试项目」）的任务均不入；选中叶子清单只聚到自己。
  *
  * ⚠️ 与 `project-drag-reparent.spec.ts` 分开的原因：本用例断言的是**面板客户端过滤层**
- * （`apps/desktop/src/features/todo/shared/task-filters.ts::projectIds` +
+ * （`apps/desktop-tauri/src/features/todo/shared/task-filters.ts::projectIds` +
  * `task-panel.tsx` 传参）。该文件与并发会话的「工具栏排序方向档」改动同处一个 hunk，
  * 本批未提交（留在工作树），因此本文件随其同批落库——单独提交会让 CI 的
  * `pnpm e2e` 在 HEAD 版面板代码上红（查询谓词聚合已生效、面板会再把后代任务过滤掉）。

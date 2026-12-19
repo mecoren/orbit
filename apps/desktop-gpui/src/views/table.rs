@@ -1,6 +1,6 @@
 //! 表格视图：7 列任务表格（完成/标题/项目/标签/开始/截止/时长 + 行尾收藏）。
 //!
-//! 规格对照 React 版 `apps/desktop/src/features/todo/desktop/task-table-view.tsx`：
+//! 规格对照 React 版 `apps/desktop-tauri/src/features/todo/desktop/task-table-view.tsx`：
 //! 行高 30px（Argus 表格行），走 `v_virtual_list` 虚拟化（只渲染可见行）；数据由
 //! 宿主 `OrbitApp` 在每次快照刷新时通过 [`TableView::set_data`] 推入；视图自持
 //! 只读展示模型，写操作只调 `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏 /

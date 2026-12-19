@@ -102,7 +102,7 @@ fn main() {
 
 ### 2.2 36px 结构（对齐 React）
 
-React 几何：`apps/desktop/src/components/layout/title-bar.tsx:79-117`、`components/ui/window-controls.tsx:101-140`、`apps/desktop/src/index.css:559-607`。
+React 几何：`apps/desktop-tauri/src/components/layout/title-bar.tsx:79-117`、`components/ui/window-controls.tsx:101-140`、`apps/desktop-tauri/src/index.css:559-607`。
 
 - 整条高 `--title-bar-height: 2.25rem` = **36px**（`index.css:12`），底 1px `border-b`；三段：品牌/图标导航 → 中段 drag（`flex-1`）→ 右侧三键容器 `self-stretch`。
 - 单键 **46px 宽 × 撑满 36px 高**、图标 16、hover 提 alpha（12%/20%）、关闭 hover 反色 `var(--destructive)` 白图标、`focus-visible` 内缩 2px ring（`index.css:568-607`）。
@@ -243,9 +243,9 @@ overlay popover popover_foreground group_box group_box_foreground
 
 现状（CSS 是单一来源）：
 
-- 5 套预设：`obsidian`（黑曜石 264）/ `deep-sea`（深海 220）/ `twilight`（暮光 25）/ `emerald-night`（翡翠夜 162）/ `daylight`（日光 light）——`apps/desktop/src/lib/design-tokens.ts:90-138`；生效色值在 `apps/desktop/src/index.css:60-238`（`[data-palette="..."]` 块）。
+- 5 套预设：`obsidian`（黑曜石 264）/ `deep-sea`（深海 220）/ `twilight`（暮光 25）/ `emerald-night`（翡翠夜 162）/ `daylight`（日光 light）——`apps/desktop-tauri/src/lib/design-tokens.ts:90-138`；生效色值在 `apps/desktop-tauri/src/index.css:60-238`（`[data-palette="..."]` 块）。
 - custom 由 accent 派生：`deriveCustomPalette(accent, mode)`（`design-tokens.ts:171-236`），规则 `primary = ring = sidebarPrimary = accent`、`accentBg = color-mix(accent 15%, transparent)`，其余同 obsidian 深基底。
-- 持久化 `color_palette` / `custom_palette_accent` / `theme_mode`（`apps/desktop/src/lib/color-theme.ts:32-39`），切换时给 `<html>` 设 `data-palette` 或 inline override（`:260-310`）。
+- 持久化 `color_palette` / `custom_palette_accent` / `theme_mode`（`apps/desktop-tauri/src/lib/color-theme.ts:32-39`），切换时给 `<html>` 设 `data-palette` 或 inline override（`:260-310`）。
 - 侧栏/图表另有一组 `--sidebar-*`、`--chart-*`（`index.css:84-91` 等）。
 
 GPUI 落点：`apps/desktop-gpui/src/theme/palette.rs`（5 套常量）+ `theme/mod.rs::apply`。
@@ -357,7 +357,7 @@ pub fn apply(p: &Palette, window: Option<&mut Window>, cx: &mut App) {
 
 ### 3.7 双强调色
 
-- React 事实：`TODO_ACCENT = "#3B82F6"` 硬编码（`apps/desktop/src/features/todo/shared/constants.ts:17`，04 §5.1 决策），用于 checkbox/选中态/图表；全局主题色走 `--primary`（`index.css:67` = oklch(0.62 0.19 264)）。
+- React 事实：`TODO_ACCENT = "#3B82F6"` 硬编码（`apps/desktop-tauri/src/features/todo/shared/constants.ts:17`，04 §5.1 决策），用于 checkbox/选中态/图表；全局主题色走 `--primary`（`index.css:67` = oklch(0.62 0.19 264)）。
 - GPUI：`ui/tokens.rs` 加 `pub const TODO_ACCENT: u32 = 0x3B82F6;` + `todo_accent(cx)`（不随主题变）；`theme.primary` 只给 Spinner/FAB/全局强调。**两条路径不互相覆盖**。
 - `#4E8CFF`（AGENTS.md 的 themeAccent）桌面 src 中**无独立常量**，只出现在测试夹具 `kanban-group.test.ts:57`——见 §9 未确认点 2。
 
@@ -816,7 +816,7 @@ div().id("sidebar").test_support().h_full().flex_shrink_0()
 
 React 用 `lucide-react` 的 PascalCase 组件名，GPUI 用 `gpui-kit-assets` 的 kebab-case SVG 文件名（1830 个）。
 
-1. 扫 `apps/desktop/src/**/*.tsx` 的 lucide import 与 JSX 标签收集图标名，转 kebab（`ChevronRight → chevron-right`，注意数字边界 `Trash2 → trash-2`）。
+1. 扫 `apps/desktop-tauri/src/**/*.tsx` 的 lucide import 与 JSX 标签收集图标名，转 kebab（`ChevronRight → chevron-right`，注意数字边界 `Trash2 → trash-2`）。
 2. 与 `assets/icons` 做集合差，缺失列表输出 `docs/18b-icon-missing.txt`，CI 里 `! -f` 即失败（对应「图标空白不报错」坑）。
 3. 可选生成 `src/ui/icons.rs` 常量（`pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";`）；别名表放脚本里（`trash-2`/`history` 在 0.11 资源里已改名，Argus `AGENTS.md:30`），不要散落业务代码。
 
@@ -843,10 +843,10 @@ React 用 `lucide-react` 的 PascalCase 组件名，GPUI 用 `gpui-kit-assets` �
 ## 9. 未确认点（≤5）
 
 1. **任务书引用的 `omnipass/docs/38b-gpui-kit-api-map.md` 不存在**：omnipass `docs/` 只有 `38-gpui-full-plan.md`（350 行）、`38a-ui-parity-inventory.md`（780 行）、`38b-core-api-map.md`（629 行，是 **omni-core 业务 API** 地图）；`38-gpui-full-plan.md` 对本文件的引用是死链。本手册因此以源码 + omnipass 真实代码为准。
-2. **`themeAccent = #4E8CFF` 在桌面 React 源码中无独立常量**：全仓只出现在测试夹具 `apps/desktop/src/features/todo/shared/kanban-group.test.ts:57`；AGENTS.md 的「双强调色」在桌面端实际是 `--primary` 色板 + `TODO_ACCENT`。GPUI 若要 `themeAccent` 常量，需先在 React 侧确认真值来源。
+2. **`themeAccent = #4E8CFF` 在桌面 React 源码中无独立常量**：全仓只出现在测试夹具 `apps/desktop-tauri/src/features/todo/shared/kanban-group.test.ts:57`；AGENTS.md 的「双强调色」在桌面端实际是 `--primary` 色板 + `TODO_ACCENT`。GPUI 若要 `themeAccent` 常量，需先在 React 侧确认真值来源。
 3. **`Theme::update` 的窗口广播范围 / `cx.refresh_windows()` 是否存在**：`Theme::global_mut` doc 推荐 `Theme::update`（`theme/mod.rs:308`），实现体未逐行读；主题切换后的「全窗口重绘」写法需 `cargo check` 实测。
 4. **`CalendarState` / `DatePickerState` 的交互字段与自定义日格能力**：只核对了构造与公开 builder 签名；`Calendar` 是否有自定义日格 hook 未确认（`grep render_day` 无命中，倾向无）。
-5. **orbit 桌面现有日历/日期选择是否自绘**（`apps/desktop/src` 未逐文件核对）——决定日历页「直接用 `Calendar`」还是「自绘月网格」，需在 18a-2 台账补一行证据。
+5. **orbit 桌面现有日历/日期选择是否自绘**（`apps/desktop-tauri/src` 未逐文件核对）——决定日历页「直接用 `Calendar`」还是「自绘月网格」，需在 18a-2 台账补一行证据。
 
 ## 10. 自检
 

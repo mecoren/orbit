@@ -4,10 +4,10 @@
 用法（仓库根）：python scripts/generate_icons.py
 
 产出（均覆盖写入）：
-- 桌面 Tauri：apps/desktop/src-tauri/icons/{icon.png, icon-transparent.png,
+- 桌面 Tauri：apps/desktop-tauri/src-tauri/icons/{icon.png, icon-transparent.png,
   icon.ico, icon.icns, 32x32.png, 128x128.png, 128x128@2x.png, Square*.png,
   StoreLogo.png}
-- 桌面关于页 / 页面图标：apps/desktop/public/{app-icon.png, favicon.ico}
+- 桌面关于页 / 页面图标：apps/desktop-tauri/public/{app-icon.png, favicon.ico}
 - Android 启动器：apps/mobile/android/app/src/main/res/mipmap-{m,hdpi,xhdpi,
   xxhdpi,xxxhdpi}/ic_launcher.png（Flutter 模板同尺寸族）
 - Android 自适应图标（API 26+）：mipmap-anydpi-v26/{ic_launcher,
@@ -328,7 +328,7 @@ def main() -> None:
     master.save(REPO / "docs/adr/assets/orbit-icon-master.png")
 
     # ---- 桌面 Tauri 图标族 ----
-    icons = REPO / "apps/desktop/src-tauri/icons"
+    icons = REPO / "apps/desktop-tauri/src-tauri/icons"
     for size in (32, 64, 128, 512):
         render_master(size).save(icons / f"{size}x{size}.png")
     render_master(256).save(icons / "128x128@2x.png")
@@ -348,7 +348,7 @@ def main() -> None:
     render_master(1024).save(icons / "icon-transparent.png")
 
     # ---- 桌面关于页 / 页面图标（透明底同主图）----
-    public = REPO / "apps/desktop/public"
+    public = REPO / "apps/desktop-tauri/public"
     render_master(256).save(public / "app-icon.png")
     write_ico([16, 32, 48], public / "favicon.ico")
 

@@ -1,7 +1,7 @@
 /**
  * 中国历法副标签（桌面端 TS 版）
  *
- * 移植自 wait-home apps/desktop/src/modules/important-date/almanac.ts
+ * 移植自 wait-home apps/desktop-tauri/src/modules/important-date/almanac.ts
  * （原文件注释：与 mobile/lib/core/lunar/chinese_almanac.dart 同源：
  * - 24 节气（calendar.js 结构 sTermInfo 压缩表，1900–2096，数值已校准）
  * - 公历/农历节日表

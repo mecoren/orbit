@@ -11,7 +11,7 @@ WebView 手势手感、玻璃效果性能与维护成本促使重新决策；omn
 ## 决策
 
 1. **仓库布局**（omnipass 式）：根 workspace 仅管 `crates/*`；
-   `apps/desktop`（React+src-tauri 嵌套独立 workspace）；`apps/mobile`（Flutter，
+   `apps/desktop-tauri`（React+src-tauri 嵌套独立 workspace）；`apps/mobile`（Flutter，
    不在任何 Cargo workspace 内）。旧 React 移动端一次性删除。
 2. **桥接**：`crates/flutter-plugin-orbit`（FRB 2.12.0）——全局状态单例
    （parking_lot 替代 Tauri manage），api 与桌面 `#[tauri::command]` 一一对应。

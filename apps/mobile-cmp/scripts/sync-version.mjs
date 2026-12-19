@@ -1,4 +1,4 @@
-// 版本同步：apps/desktop/package.json 为真值，pubspec 的 +build 提供 versionCode
+// 版本同步：apps/desktop-tauri/package.json 为真值，pubspec 的 +build 提供 versionCode
 // 用法：node scripts/sync-version.mjs [--check]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,10 +9,10 @@ const repo = join(here, '..', '..', '..');
 const appRoot = join(here, '..');
 const check = process.argv.includes('--check');
 
-const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
+const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 const version = pkg.version;
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-  console.error(`VERSION_SYNC_FAIL：apps/desktop/package.json version 非语义化版本：${version}`);
+  console.error(`VERSION_SYNC_FAIL：apps/desktop-tauri/package.json version 非语义化版本：${version}`);
   process.exit(1);
 }
 const pubspec = readFileSync(join(repo, 'apps/mobile/pubspec.yaml'), 'utf8');
@@ -53,7 +53,7 @@ const nextDesktop = replaceExactlyOnce(
   `packageVersion = "${version}"`,
   'desktopApp packageVersion',
 );
-const buildInfoSource = `// 构建期版本常量：由 scripts/sync-version.mjs 从 apps/desktop/package.json 生成，勿手改。
+const buildInfoSource = `// 构建期版本常量：由 scripts/sync-version.mjs 从 apps/desktop-tauri/package.json 生成，勿手改。
 package cn.wait.orbit.cmp
 
 object BuildInfo {

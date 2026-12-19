@@ -287,7 +287,7 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 ## 发版
 
 ```bash
-node scripts/sync-version.mjs          # 从 apps/desktop/package.json 同步版本
+node scripts/sync-version.mjs          # 从 apps/desktop-tauri/package.json 同步版本
 node scripts/sync-version.mjs --check  # CI 校验
 node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix + SaltUI 依赖断言）
 node scripts/token-parity.mjs          # Flutter 现网 ↔ CMP token 逐值对拍（色彩/间距/圆角/组件几何）

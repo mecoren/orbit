@@ -1,6 +1,6 @@
 # CMP 端发布与更新流程（对齐 Flutter / 仓库发版口径）
 
-> 版本真值仍只取 `apps/desktop/package.json#version`；Android `versionCode` 取
+> 版本真值仍只取 `apps/desktop-tauri/package.json#version`；Android `versionCode` 取
 > `apps/mobile/pubspec.yaml` 的 `+build`（两个壳共享同一版本序列）。
 > 本文是 `apps/mobile-cmp` 的可执行发版清单，流程口径与 `docs/08` 一致。
 

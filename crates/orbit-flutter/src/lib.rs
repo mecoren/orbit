@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cmd_* 纯函数（orbit_core）
-//!    ├→ #[tauri::command] 包装（apps/desktop/src-tauri）→ 桌面端
+//!    ├→ #[tauri::command] 包装（apps/desktop-tauri/src-tauri）→ 桌面端
 //!    └→ FRB pub fn 包装（本 crate src/api/*）→ Flutter 移动端
 //! ```
 //!

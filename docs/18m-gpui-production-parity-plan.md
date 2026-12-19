@@ -27,7 +27,7 @@
 
 ## 2. 差距表（三路审计回填，2026-12-07 12:40）
 
-> 审计口径：Argus `src-gpui/src` 源码；Tauri `apps/desktop/src`；GPUI 现状 `apps/desktop-gpui/src`。
+> 审计口径：Argus `src-gpui/src` 源码；Tauri `apps/desktop-tauri/src`；GPUI 现状 `apps/desktop-gpui/src`。
 > 只列**真实可验证**差距，已验收项不重复。
 
 ### 2.1 Argus 共享组件/动效

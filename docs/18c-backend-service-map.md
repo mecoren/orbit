@@ -1,16 +1,16 @@
 # 18c 后端服务映射手册（Tauri 2 壳 → 纯 Rust GPUI 直连）
 
-> 面向「迁移到 GPUI + GPUI Kit」的后端资料：把 `orbit-core` 的业务能力、`apps/desktop/src-tauri` 的壳层编排、运行期状态、事件与持久化，逐项映射成 GPUI 服务层可直接消费的清单。本手册只做资料与设计建议，**不含代码改动**。
+> 面向「迁移到 GPUI + GPUI Kit」的后端资料：把 `orbit-core` 的业务能力、`apps/desktop-tauri/src-tauri` 的壳层编排、运行期状态、事件与持久化，逐项映射成 GPUI 服务层可直接消费的清单。本手册只做资料与设计建议，**不含代码改动**。
 >
-> 证据口径：所有 `文件:行号` 相对仓库根 `C:\Develop\project\00_AI\orbit`，行号按当前 HEAD 实测；命令注册清单以 `apps/desktop/src-tauri/src/lib.rs:479-718` 的 `invoke_handler` 为唯一真相源。类型名默认是 `orbit_core` 侧 `Serialize` 结构体（`Vec<T>` 简写为 `[T]`、`Option<T>` 简写为 `Opt<T>`）。
+> 证据口径：所有 `文件:行号` 相对仓库根 `C:\Develop\project\00_AI\orbit`，行号按当前 HEAD 实测；命令注册清单以 `apps/desktop-tauri/src-tauri/src/lib.rs:479-718` 的 `invoke_handler` 为唯一真相源。类型名默认是 `orbit_core` 侧 `Serialize` 结构体（`Vec<T>` 简写为 `[T]`、`Option<T>` 简写为 `Opt<T>`）。
 
 ## 0. 结论速览
 
 | 指标 | 实测值 | 证据 |
 | --- | --- | --- |
 | 注册的 Tauri 命令 | **186**（任务卡写的「约 139」是旧数，见 §10 未确认点 1） | `lib.rs:479-718` |
-| 命令源文件 | 46 个 `.rs` | `apps/desktop/src-tauri/src/commands/` |
-| 前端 IPC 封装 | 185 个 export，`invoke("...")` 字符串去重 181 | `apps/desktop/src/lib/tauri.ts`（2033 行） |
+| 命令源文件 | 46 个 `.rs` | `apps/desktop-tauri/src-tauri/src/commands/` |
+| 前端 IPC 封装 | 185 个 export，`invoke("...")` 字符串去重 181 | `apps/desktop-tauri/src/lib/tauri.ts`（2033 行） |
 | 注册但无前端封装的命令 | 5：`ping`、`crypto_sha256`、`crypto_random_hex`、`csv_import_execute`、`attachments_gc` | 命令清单与 tauri.ts 交叉比对 |
 | 同名 invoke 多封装 | `sync_crypto_status`×2、`holidays_list`×3、`day_plan_preview`×2 | `tauri.ts:808/830`、`:1376-1382`、`:1553-1594` |
 | core api 模块 | **29** | `crates/orbit-core/src/api/*_api.rs` |
@@ -33,7 +33,7 @@
 | 事件总线 | `crates/orbit-core/src/eventbus/`（`EVENT_BUS`） | 写路径统一广播 db-change | 事件泵改 broadcast 订阅 → 通知 GPUI entity |
 | 桌面命令层 | `src-tauri/src/commands/*.rs`（46 个文件） | 薄转发 + 平台编排 | 薄转发删；编排（R2）上收 `OrbitService` |
 | Tauri 宿主 | `src-tauri/src/lib.rs:322-478`（setup） | 插件/窗口/托盘/调度器启动 | 换 GPUI `Application`/`GPUI Kit`；调度器逻辑整段平移 |
-| 前端 IPC | `apps/desktop/src/lib/tauri.ts`（2033 行） | 唯一 invoke 出口 + DTO 类型 | 整体删除；类型直接换 core 类型 |
+| 前端 IPC | `apps/desktop-tauri/src/lib/tauri.ts`（2033 行） | 唯一 invoke 出口 + DTO 类型 | 整体删除；类型直接换 core 类型 |
 | 前端缓存 | `lib/events.ts:45-147` + `lib/db-invalidation.ts:17-64` | db-change → React Query 失效 | 换 GPUI 实体字段更新/重拉策略（§9.4） |
 
 关键观察：**壳层业务含量极低**。186 条命令里约 143 条是「一行转发」，真正的壳层知识只有四类：① DB 生命周期与密钥暂存；② 钥匙串（CEK/同步密码）；③ 事件泵与进度发送器；④ 平台窗口/托盘/通知。GPUI 迁移的实质是把 ①②③ 抽成一个常驻 service，④ 换成非 WebView 的等价实现。
@@ -125,7 +125,7 @@ GPUI 侧应把它建成显式的 `DbState` 枚举（`Uninitialized | Plaintext |
 
 列说明：
 - **命令**：`#[tauri::command]` 函数名，即前端 `invoke("...")` 字符串。
-- **前端封装**：`apps/desktop/src/lib/tauri.ts` 的 export 名与行号；`—` 表示前端无封装（仅 5 条，见 §0）。
+- **前端封装**：`apps/desktop-tauri/src/lib/tauri.ts` 的 export 名与行号；`—` 表示前端无封装（仅 5 条，见 §0）。
 - **参数 → 返回**：省略 `State<AppState>`/`AppHandle` 等宿主注入参数；`()` 表示无返回值。
 - **core 直连**：命令体实际调用到的 `orbit-core::api` 函数；`—` 表示不调 core（纯壳层编排，逐组说明见 §6）。
 - **定义**：命令原文件与 `#[tauri::command]` 行号。
@@ -681,7 +681,7 @@ GPUI 侧应把它建成显式的 `DbState` 枚举（`Uninitialized | Plaintext |
 
 - **SQLite `cfg_kv`（本机偏好，不同步）**：`day_plan_prefs`、`digest_enabled`/`digest_time`/`digest_last_day`、`holiday_auto_enabled`/`holiday_last_update_ms`/`holiday_failure_count`/`holiday_last_attempt_ms`、`trash_retention_days`/`trash_last_purge_ms`、`sync_clock_ms`（`day_planner_api.rs:439-470`、`digest_api.rs:9`、`holiday_api`、`trash_api`、`db/clock.rs:40`）。
 - **数据目录 JSON**：备份偏好（§8.1）、窗口状态。
-- **localStorage（纯前端视图态，21 键）**：`theme_mode`、`color_palette`、`custom_palette_accent`、`custom_themes`、`current_custom_theme_id`、`font_family`、`font_size_level`、`font_weight_level`、`todo_view_mode`、`todo_sidebar_ungrouped_after`、`todo_sort_key`、`todo_sort_dir`、`todo_hide_done`、`todo_calendar_date_field`、`todo_capacity_budget_minutes`、`todo_constant_interval_default`、`todo_desc_preview_enabled`、`todo_desc_preview_delay`、`todo_planned_collapsed`、`todo_section_collapsed`、`orbit.sidebar.manualCollapsed`、`orbit.tray.closeHinted`（`apps/desktop/src` 全仓 grep）。
+- **localStorage（纯前端视图态，21 键）**：`theme_mode`、`color_palette`、`custom_palette_accent`、`custom_themes`、`current_custom_theme_id`、`font_family`、`font_size_level`、`font_weight_level`、`todo_view_mode`、`todo_sidebar_ungrouped_after`、`todo_sort_key`、`todo_sort_dir`、`todo_hide_done`、`todo_calendar_date_field`、`todo_capacity_budget_minutes`、`todo_constant_interval_default`、`todo_desc_preview_enabled`、`todo_desc_preview_delay`、`todo_planned_collapsed`、`todo_section_collapsed`、`orbit.sidebar.manualCollapsed`、`orbit.tray.closeHinted`（`apps/desktop-tauri/src` 全仓 grep）。
 - GPUI 迁移：这些键**没有进入 core**，需要新建 `UiPrefsStore`（推荐 `{data_dir}/ui_prefs.json`，原子写 + 版本号），否则换壳即丢用户视图态；`orbit.tray.closeHinted` 可随托盘提示一起删。
 
 ## 9. GPUI 服务层设计建议

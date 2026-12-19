@@ -29,7 +29,7 @@
 | # | 切片 | 落点 | 验证 |
 |---|---|---|---|
 | 1 | core：迁移+模型+校验+树序+delete 子树+promote 随迁+克隆保树 | `db/migrations/0007`、`models/business.rs`、`api/{business,todo}_api.rs`、`db/repository/generic_repo.rs` | `cargo test -p orbit-core --lib` |
-| 2 | 桥：FRB DTO + codegen + 桌面 tauri.ts + 双 mock | `crates/orbit-flutter`、`apps/desktop/src/lib/tauri.ts`、`src/test/ipc-mock.ts` | codegen diff 空 + `pnpm typecheck` + vitest |
+| 2 | 桥：FRB DTO + codegen + 桌面 tauri.ts + 双 mock | `crates/orbit-flutter`、`apps/desktop-tauri/src/lib/tauri.ts`、`src/test/ipc-mock.ts` | codegen diff 空 + `pnpm typecheck` + vitest |
 | 3 | 桌面 UI：递归缩进 + 行内「+子任务」+ 「提到顶层」 | `task-detail-drawer.tsx` SubtasksSection | vitest + 浏览器目检 |
 | 4 | 移动 UI：同款 + mock 桥 + test | `detail_screen.dart` `_SubtasksSection`、`mock_orbit_bridge.dart` | `flutter analyze` + `flutter test` |
 | 5 | 文档：docs/10 M10 ✅、CHANGELOG Unreleased | docs | — |

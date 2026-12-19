@@ -14,7 +14,7 @@
 
 | 07 编号 | 勘误 | 证据 |
 |---|---|---|
-| #13 同步触发改造 | **已实现，从本计划剔除**。db-change → 5s 防抖 → push_only(Background) 的 watcher 与 60s tick 兜底均已存在并接线，受设置项 `sync_on_change` 开关控制 | `apps/desktop/src-tauri/src/commands/sync_scheduler.rs:44-130`（`ON_CHANGE_DEBOUNCE_SECS = 5`）、`apps/desktop/src-tauri/src/lib.rs:81` |
+| #13 同步触发改造 | **已实现，从本计划剔除**。db-change → 5s 防抖 → push_only(Background) 的 watcher 与 60s tick 兜底均已存在并接线，受设置项 `sync_on_change` 开关控制 | `apps/desktop-tauri/src-tauri/src/commands/sync_scheduler.rs:44-130`（`ON_CHANGE_DEBOUNCE_SECS = 5`）、`apps/desktop-tauri/src-tauri/src/lib.rs:81` |
 | #9 「移除移动端假搜索按钮」子项 | **已失效**。React 移动端整体删除于 f7ed3d7；现行 Flutter 侧栏顶栏只有设置按钮，无搜索占位 | `git show f7ed3d7`；`apps/mobile/lib/modules/todo/sidebar_screen.dart:276-293`（actions 仅 settings） |
 | #12 移动端屏间转场 | **目标平台改为 Flutter**。原方案针对已删除的 React 移动端 hash 路由；现三屏走 go_router 普通 builder，零自定义转场 | `apps/mobile/lib/core/routing/app_router.dart:22-45` |
 
@@ -22,8 +22,8 @@
 
 ## Global Constraints
 
-- 包管理器只用 pnpm；前端源码在 `apps/desktop/src/`，typecheck/test/build scripts 在 `apps/desktop/package.json`。
-- vitest 仅 node 环境（`apps/desktop/vitest.config.ts`: `include: ["src/**/*.test.ts"]`）——**禁止引入 jsdom / 组件测试**；交互验证一律手工冒烟。
+- 包管理器只用 pnpm；前端源码在 `apps/desktop-tauri/src/`，typecheck/test/build scripts 在 `apps/desktop-tauri/package.json`。
+- vitest 仅 node 环境（`apps/desktop-tauri/vitest.config.ts`: `include: ["src/**/*.test.ts"]`）——**禁止引入 jsdom / 组件测试**；交互验证一律手工冒烟。
 - Rust 单元测试写在被测文件尾部 `#[cfg(test)] mod tests`，orbit-core 不做连真实 DB 的集成测试。
 - react-query queryKey：既有约定不变（`["todo_tasks", keyword]`、`["todo-project","list"]`、`["todo-label","list"]`、`["todo-task-detail", id]`）；本计划新增仅 `["global-search", keyword]`。
 - 全部界面文案为中文；新增文件沿用仓库中文 JSDoc 文件头注释风格。
@@ -38,8 +38,8 @@
 ### Task 1: NLP 快速输入解析器（纯函数 + TDD）
 
 **Files:**
-- Create: `apps/desktop/src/features/todo/shared/parse-quick-input.ts`
-- Test: `apps/desktop/src/features/todo/shared/parse-quick-input.test.ts`
+- Create: `apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts`
+- Test: `apps/desktop-tauri/src/features/todo/shared/parse-quick-input.test.ts`
 
 **Interfaces:**
 - Consumes: 无（纯函数，零依赖）
@@ -53,7 +53,7 @@
 基准时刻取 `2026-08-26（周三）`，全部断言确定性：
 
 ```ts
-// apps/desktop/src/features/todo/shared/parse-quick-input.test.ts
+// apps/desktop-tauri/src/features/todo/shared/parse-quick-input.test.ts
 // parseQuickInput 规则表驱动测试（07 报告 §五-P1#7）
 // 基准时刻 2026-08-26 为周三；日期 token 一律落到当日零点（本地时区），
 // 与 lib/quick-dates.ts 快捷菜单「今天」口径一致。
@@ -166,13 +166,13 @@ describe("parseQuickInput · 兜底语义", () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run（workdir `apps/desktop`）: `pnpm test -- parse-quick-input`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- parse-quick-input`
 Expected: FAIL —— `Cannot find module './parse-quick-input'`。
 
 - [ ] **Step 3: 写实现**
 
 ```ts
-// apps/desktop/src/features/todo/shared/parse-quick-input.ts
+// apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts
 /**
  * NLP 快速输入规则解析器 v1（07 报告 §五-P1#7）
  *
@@ -329,13 +329,13 @@ export function parseQuickInput(raw: string, ctx: QuickInputContext): ParsedQuic
 
 - [ ] **Step 4: 运行确认通过**
 
-Run（workdir `apps/desktop`）: `pnpm test -- parse-quick-input`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- parse-quick-input`
 Expected: 13 passed。
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/features/todo/shared/parse-quick-input.ts apps/desktop/src/features/todo/shared/parse-quick-input.test.ts
+git add apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts apps/desktop-tauri/src/features/todo/shared/parse-quick-input.test.ts
 git commit -m "feat(todo): nlp quick-input parser with tests"
 ```
 
@@ -344,7 +344,7 @@ git commit -m "feat(todo): nlp quick-input parser with tests"
 ### Task 2: QuickAddBar 接入 NLP 解析
 
 **Files:**
-- Modify: `apps/desktop/src/features/todo/desktop/quick-add-bar.tsx`（imports、labels 查询、parsed memo、submit 重写、预览 chips 行）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/quick-add-bar.tsx`（imports、labels 查询、parsed memo、submit 重写、预览 chips 行）
 
 **Interfaces:**
 - Consumes: Task 1 的 `parseQuickInput / QuickInputContext / ParsedQuickInput`；`todoLabelList(filter)` / `todoTaskLabelCreate({task_id,label_id})`（`lib/tauri.ts:300,324`）；queryKey `["todo-label","list"]`
@@ -503,7 +503,7 @@ import { PRIORITY_COLOR, TODO_ACCENT } from "../shared/constants";
 
 - [ ] **Step 5: 验证**
 
-Run（workdir `apps/desktop`）: `pnpm typecheck && pnpm test && pnpm build`
+Run（workdir `apps/desktop-tauri`）: `pnpm typecheck && pnpm test && pnpm build`
 Expected: 全绿。
 手工冒烟（`pnpm dev`，需 Tauri 宿主或接受 invoke 报错仅验证 UI）：
 1. 底部输入 `明天交周报 #工作 @家人 !3` → 上方出现 明天/高/工作/家人 四枚 chips，标题预览剩「交周报」；
@@ -513,7 +513,7 @@ Expected: 全绿。
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/desktop/src/features/todo/desktop/quick-add-bar.tsx
+git add apps/desktop-tauri/src/features/todo/desktop/quick-add-bar.tsx
 git commit -m "feat(todo): wire nlp parsing into quick-add bar"
 ```
 
@@ -522,9 +522,9 @@ git commit -m "feat(todo): wire nlp parsing into quick-add bar"
 ### Task 3: 任务行键盘可达性（j/k · Enter/Space）
 
 **Files:**
-- Create: `apps/desktop/src/features/todo/shared/list-keyboard.ts`
-- Test: `apps/desktop/src/features/todo/shared/list-keyboard.test.ts`
-- Modify: `apps/desktop/src/features/todo/desktop/task-list-view.tsx`（imports、rowRefs/focusRow、行 div 属性）
+- Create: `apps/desktop-tauri/src/features/todo/shared/list-keyboard.ts`
+- Test: `apps/desktop-tauri/src/features/todo/shared/list-keyboard.test.ts`
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx`（imports、rowRefs/focusRow、行 div 属性）
 
 **Interfaces:**
 - Consumes: TaskListView 现有虚拟化结构（`virtualizer.scrollToIndex`，L49-55）
@@ -536,7 +536,7 @@ git commit -m "feat(todo): wire nlp parsing into quick-add bar"
 - [ ] **Step 1: 写失败测试**
 
 ```ts
-// apps/desktop/src/features/todo/shared/list-keyboard.test.ts
+// apps/desktop-tauri/src/features/todo/shared/list-keyboard.test.ts
 // 列表键盘导航语义（07 报告 §五-P1#8）
 import { describe, expect, it } from "vitest";
 
@@ -565,13 +565,13 @@ describe("isListActivationKey", () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run（workdir `apps/desktop`）: `pnpm test -- list-keyboard`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- list-keyboard`
 Expected: FAIL（模块不存在）。
 
 - [ ] **Step 3: 写最小实现**
 
 ```ts
-// apps/desktop/src/features/todo/shared/list-keyboard.ts
+// apps/desktop-tauri/src/features/todo/shared/list-keyboard.ts
 /**
  * 任务列表键盘导航语义（07 报告 §五-P1#8）
  *
@@ -591,7 +591,7 @@ export function isListActivationKey(key: string): boolean {
 }
 ```
 
-Run（workdir `apps/desktop`）: `pnpm test -- list-keyboard`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- list-keyboard`
 Expected: 2 passed。
 
 - [ ] **Step 4: TaskListView 行接线**
@@ -647,14 +647,14 @@ import { isListActivationKey, listNavDirection } from "../shared/list-keyboard";
 
 - [ ] **Step 5: 验证**
 
-Run（workdir `apps/desktop`）: `pnpm typecheck && pnpm test`
+Run（workdir `apps/desktop-tauri`）: `pnpm typecheck && pnpm test`
 Expected: 全绿。
 手工冒烟（`pnpm dev`）：打开 /todo → Tab 聚焦首行（出现 inset 焦点环）→ j/k 连续下移/上移，长列表自动滚动跟随 → Enter 打开详情抽屉 → Esc 关闭 → Space 同效。Tab 序：行 → 行内 checkbox → 星标。
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/desktop/src/features/todo/shared/list-keyboard.ts apps/desktop/src/features/todo/shared/list-keyboard.test.ts apps/desktop/src/features/todo/desktop/task-list-view.tsx
+git add apps/desktop-tauri/src/features/todo/shared/list-keyboard.ts apps/desktop-tauri/src/features/todo/shared/list-keyboard.test.ts apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx
 git commit -m "feat(desktop): keyboard-accessible task rows (j/k, enter/space)"
 ```
 
@@ -663,9 +663,9 @@ git commit -m "feat(desktop): keyboard-accessible task rows (j/k, enter/space)"
 ### Task 4: 命令面板扩容（新建任务 / 切换主题 / 切换视图）
 
 **Files:**
-- Modify: `apps/desktop/src/stores/app-store.ts`（新增两个意图计数器）
-- Modify: `apps/desktop/src/components/layout/command-palette.tsx`（新增「命令」组）
-- Modify: `apps/desktop/src/features/todo/desktop/list-page.tsx`（监听意图计数器）
+- Modify: `apps/desktop-tauri/src/stores/app-store.ts`（新增两个意图计数器）
+- Modify: `apps/desktop-tauri/src/components/layout/command-palette.tsx`（新增「命令」组）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/list-page.tsx`（监听意图计数器）
 
 **Interfaces:**
 - Consumes: `getStoredThemeMode()/setThemeMode(mode)`（`lib/color-theme.ts:363` 及导出）；list-page 既有 `formOpen/viewMode` state（L59-64）
@@ -809,7 +809,7 @@ JSX 中 `<CommandEmpty>无匹配结果</CommandEmpty>` 之后、`groupedRoutes.m
 
 - [ ] **Step 4: 验证**
 
-Run（workdir `apps/desktop`）: `pnpm typecheck && pnpm test && pnpm build`
+Run（workdir `apps/desktop-tauri`）: `pnpm typecheck && pnpm test && pnpm build`
 Expected: 全绿。
 手工冒烟（`pnpm dev`）：
 1. Ctrl+P → 输入「新建」→ 回车：待办页弹出空白九字段表单 Sheet；
@@ -820,7 +820,7 @@ Expected: 全绿。
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/stores/app-store.ts apps/desktop/src/components/layout/command-palette.tsx apps/desktop/src/features/todo/desktop/list-page.tsx
+git add apps/desktop-tauri/src/stores/app-store.ts apps/desktop-tauri/src/components/layout/command-palette.tsx apps/desktop-tauri/src/features/todo/desktop/list-page.tsx
 git commit -m "feat(desktop): expand command palette (new task/theme/view)"
 ```
 
@@ -830,13 +830,13 @@ git commit -m "feat(desktop): expand command palette (new task/theme/view)"
 
 **Files:**
 - Modify: `crates/orbit-core/src/api/business_api.rs`（文件尾追加 search_all + 结果类型 + serde 测试）
-- Modify: `apps/desktop/src-tauri/src/commands/todo_cmd.rs`（新增命令）
-- Modify: `apps/desktop/src-tauri/src/lib.rs`（generate_handler 注册，清单在 L91-203）
-- Modify: `apps/desktop/src/lib/tauri.ts`（comments 段 L346 之后追加绑定）
-- Modify: `apps/desktop/src/stores/app-store.ts`（追加 searchOpen）
-- Modify: `apps/desktop/src/components/layout/title-bar.tsx`（全局 keydown 增 Ctrl+K 分支，现 handler 在 L86-96）
-- Modify: `apps/desktop/src/components/layout/app-shell.tsx`（挂载对话框）
-- Create: `apps/desktop/src/components/layout/global-search-dialog.tsx`
+- Modify: `apps/desktop-tauri/src-tauri/src/commands/todo_cmd.rs`（新增命令）
+- Modify: `apps/desktop-tauri/src-tauri/src/lib.rs`（generate_handler 注册，清单在 L91-203）
+- Modify: `apps/desktop-tauri/src/lib/tauri.ts`（comments 段 L346 之后追加绑定）
+- Modify: `apps/desktop-tauri/src/stores/app-store.ts`（追加 searchOpen）
+- Modify: `apps/desktop-tauri/src/components/layout/title-bar.tsx`（全局 keydown 增 Ctrl+K 分支，现 handler 在 L86-96）
+- Modify: `apps/desktop-tauri/src/components/layout/app-shell.tsx`（挂载对话框）
+- Create: `apps/desktop-tauri/src/components/layout/global-search-dialog.tsx`
 
 **Interfaces:**
 - Consumes: `searchable_fields` 白名单已有 todo_tasks(title/description)、todo_projects(title/description)、todo_comments(content)（generic_repo.rs:131-135）；AppState.pool 字段（sync_scheduler.rs:188 用法佐证）
@@ -958,7 +958,7 @@ Expected: `global_search_tests::global_search_result_serializes_snake_case ... o
 
 - [ ] **Step 3: Tauri 命令 + 注册**
 
-`apps/desktop/src-tauri/src/commands/todo_cmd.rs` 文件末尾追加（若顶部尚无对应 use，则把 `GlobalSearchResult` 并入现有 `orbit_core::models::business::*` 导入；glob 导入则无需改动）：
+`apps/desktop-tauri/src-tauri/src/commands/todo_cmd.rs` 文件末尾追加（若顶部尚无对应 use，则把 `GlobalSearchResult` 并入现有 `orbit_core::models::business::*` 导入；glob 导入则无需改动）：
 
 ```rust
 /// 全局跨表搜索（07 报告 §五-P1#9）：tasks/projects/comments 三路聚合
@@ -974,18 +974,18 @@ pub async fn global_search(
 }
 ```
 
-`apps/desktop/src-tauri/src/lib.rs` 的 `generate_handler![...]`（L91-203）中、其他 `commands::todo_cmd::*` 条目旁追加一行：
+`apps/desktop-tauri/src-tauri/src/lib.rs` 的 `generate_handler![...]`（L91-203）中、其他 `commands::todo_cmd::*` 条目旁追加一行：
 
 ```rust
             commands::todo_cmd::global_search,
 ```
 
-Run（repo 根）: 先读 `apps/desktop/src-tauri/Cargo.toml` 的 `[package] name`（记为 `<crate>`），然后 `cargo check -p <crate>`
+Run（repo 根）: 先读 `apps/desktop-tauri/src-tauri/Cargo.toml` 的 `[package] name`（记为 `<crate>`），然后 `cargo check -p <crate>`
 Expected: 编译通过、无 warning 新增。
 
 - [ ] **Step 4: 前端绑定 + store + 快捷键**
 
-`apps/desktop/src/lib/tauri.ts` 在 `todoCommentDelete`（L346）之后插入：
+`apps/desktop-tauri/src/lib/tauri.ts` 在 `todoCommentDelete`（L346）之后插入：
 
 ```ts
 // ========== global_search（07 报告 §五-P1#9）==========
@@ -1041,7 +1041,7 @@ export const globalSearch = (keyword: string, limit = 20) =>
 - [ ] **Step 5: 新建 GlobalSearchDialog**
 
 ```tsx
-// apps/desktop/src/components/layout/global-search-dialog.tsx
+// apps/desktop-tauri/src/components/layout/global-search-dialog.tsx
 /**
  * GlobalSearchDialog — 全局搜索（07 报告 §五-P1#9）
  *
@@ -1194,7 +1194,7 @@ export function GlobalSearchDialog({ open, onOpenChange }: GlobalSearchDialogPro
 
 - [ ] **Step 6: 验证**
 
-Run（workdir `apps/desktop`）: `pnpm typecheck && pnpm test && pnpm build`
+Run（workdir `apps/desktop-tauri`）: `pnpm typecheck && pnpm test && pnpm build`
 Run（repo 根）: `cargo test -p orbit-core --lib`
 Expected: 全部绿色。
 手工冒烟（`pnpm tauri dev`，需真实 IPC）：
@@ -1207,7 +1207,7 @@ Expected: 全部绿色。
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/orbit-core/src/api/business_api.rs apps/desktop/src-tauri/src/commands/todo_cmd.rs apps/desktop/src-tauri/src/lib.rs apps/desktop/src/lib/tauri.ts apps/desktop/src/stores/app-store.ts apps/desktop/src/components/layout/title-bar.tsx apps/desktop/src/components/layout/app-shell.tsx apps/desktop/src/components/layout/global-search-dialog.tsx
+git add crates/orbit-core/src/api/business_api.rs apps/desktop-tauri/src-tauri/src/commands/todo_cmd.rs apps/desktop-tauri/src-tauri/src/lib.rs apps/desktop-tauri/src/lib/tauri.ts apps/desktop-tauri/src/stores/app-store.ts apps/desktop-tauri/src/components/layout/title-bar.tsx apps/desktop-tauri/src/components/layout/app-shell.tsx apps/desktop-tauri/src/components/layout/global-search-dialog.tsx
 git commit -m "feat(search): global ctrl+k search across tasks/projects/comments"
 ```
 
@@ -1216,14 +1216,14 @@ git commit -m "feat(search): global ctrl+k search across tasks/projects/comments
 ### Task 6: 重复任务真引擎（完成时生成下一实例）
 
 **Files:**
-- Create: `apps/desktop/src/features/todo/shared/repeat-task.ts`
-- Test: `apps/desktop/src/features/todo/shared/repeat-task.test.ts`
-- Modify: `apps/desktop/src/features/todo/shared/task-actions.ts`（全文重写：applyDoneToggle → completeTask 编排）
-- Modify: `apps/desktop/src/features/todo/desktop/task-list-view.tsx:101-108`（toggleDone 接线）
-- Modify: `apps/desktop/src/features/todo/desktop/task-context-menu.tsx:166-174`（菜单完成项接线）
-- Modify: `apps/desktop/src/features/todo/desktop/task-detail-drawer.tsx:210-216 与 327-330`（头部勾选 +状态下拉接线）
-- Modify: `apps/desktop/src/features/todo/desktop/kanban-view.tsx:112-115`（拖入 done 列接线）
-- Modify: `apps/desktop/src/hooks/use-todo-reminder-listener.ts:43-44`（已完成任务不再续排提醒）
+- Create: `apps/desktop-tauri/src/features/todo/shared/repeat-task.ts`
+- Test: `apps/desktop-tauri/src/features/todo/shared/repeat-task.test.ts`
+- Modify: `apps/desktop-tauri/src/features/todo/shared/task-actions.ts`（全文重写：applyDoneToggle → completeTask 编排）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx:101-108`（toggleDone 接线）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/task-context-menu.tsx:166-174`（菜单完成项接线）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/task-detail-drawer.tsx:210-216 与 327-330`（头部勾选 +状态下拉接线）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/kanban-view.tsx:112-115`（拖入 done 列接线）
+- Modify: `apps/desktop-tauri/src/hooks/use-todo-reminder-listener.ts:43-44`（已完成任务不再续排提醒）
 
 **Interfaces:**
 - Consumes: `nextRepeatAt(baseMs, mode, after, fromMs)`（repeat.ts:45，月/年日历语义、5000 步快进上限）；`todoSubtaskCreate({task_id,title,position?})`（tauri.ts:262-275）；detail 聚合含 `subtasks`（`TodoTaskDetail`，tauri.ts:392-406）；db-change 事件粗粒度失效（events.ts）负责刷新 UI
@@ -1236,7 +1236,7 @@ git commit -m "feat(search): global ctrl+k search across tasks/projects/comments
 - [ ] **Step 1: 写失败测试**
 
 ```ts
-// apps/desktop/src/features/todo/shared/repeat-task.test.ts
+// apps/desktop-tauri/src/features/todo/shared/repeat-task.test.ts
 // planNextRecurringInstance / subtasksToClone 纯逻辑测试（07 报告 §五-P1#10）
 import { describe, expect, it } from "vitest";
 
@@ -1353,13 +1353,13 @@ describe("subtasksToClone", () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run（workdir `apps/desktop`）: `pnpm test -- repeat-task`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- repeat-task`
 Expected: FAIL（模块不存在）。
 
 - [ ] **Step 3: 写实现**
 
 ```ts
-// apps/desktop/src/features/todo/shared/repeat-task.ts
+// apps/desktop-tauri/src/features/todo/shared/repeat-task.ts
 /**
  * 重复任务实例推进（07 报告 §五-P1#10）
  *
@@ -1416,7 +1416,7 @@ export function subtasksToClone(subtasks: TodoSubtask[]): { title: string; posit
 }
 ```
 
-Run（workdir `apps/desktop`）: `pnpm test -- repeat-task`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- repeat-task`
 Expected: 7 passed。
 
 - [ ] **Step 4: 重写 task-actions.ts 为 completeTask 编排**
@@ -1532,7 +1532,7 @@ L327-330 `PropertyGrid.setStatus` 替换为（状态切到 done 同样走引擎�
 
 - [ ] **Step 6: 验证**
 
-Run（workdir `apps/desktop`）: `pnpm typecheck && pnpm test && pnpm build`
+Run（workdir `apps/desktop-tauri`）: `pnpm typecheck && pnpm test && pnpm build`
 Expected: 全绿（repeat-task 新增 7 条 + 既有 41 条不变）。
 手工冒烟（`pnpm tauri dev`）：
 1. 新建任务「喝水」，重复=每天，截止=明天，加两个子任务 → 列表勾选完成 → 出现新任务「喝水」（截止=后天、子任务未完成、优先级/项目一致），旧任务进「已完成」视图；
@@ -1544,7 +1544,7 @@ Expected: 全绿（repeat-task 新增 7 条 + 既有 41 条不变）。
 - [ ] **Step 7: Commit**
 
 ```bash
-git add apps/desktop/src/features/todo/shared/repeat-task.ts apps/desktop/src/features/todo/shared/repeat-task.test.ts apps/desktop/src/features/todo/shared/task-actions.ts apps/desktop/src/features/todo/desktop/task-list-view.tsx apps/desktop/src/features/todo/desktop/task-context-menu.tsx apps/desktop/src/features/todo/desktop/task-detail-drawer.tsx apps/desktop/src/features/todo/desktop/kanban-view.tsx apps/desktop/src/hooks/use-todo-reminder-listener.ts
+git add apps/desktop-tauri/src/features/todo/shared/repeat-task.ts apps/desktop-tauri/src/features/todo/shared/repeat-task.test.ts apps/desktop-tauri/src/features/todo/shared/task-actions.ts apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx apps/desktop-tauri/src/features/todo/desktop/task-context-menu.tsx apps/desktop-tauri/src/features/todo/desktop/task-detail-drawer.tsx apps/desktop-tauri/src/features/todo/desktop/kanban-view.tsx apps/desktop-tauri/src/hooks/use-todo-reminder-listener.ts
 git commit -m "feat(todo): recurring tasks spawn next instance on completion"
 ```
 
@@ -1553,10 +1553,10 @@ git commit -m "feat(todo): recurring tasks spawn next instance on completion"
 ### Task 7: position 中值抽共享 + 列表视图拖拽排序
 
 **Files:**
-- Create: `apps/desktop/src/features/todo/shared/position.ts`
-- Test: `apps/desktop/src/features/todo/shared/position.test.ts`
-- Modify: `apps/desktop/src/features/todo/desktop/kanban-view.tsx:45-48`（删除本地 midpoint，改 import）
-- Modify: `apps/desktop/src/features/todo/desktop/task-list-view.tsx`（整文件重写：提取 TaskRow 子组件挂 draggable/droppable + DragOverlay + 手柄）
+- Create: `apps/desktop-tauri/src/features/todo/shared/position.ts`
+- Test: `apps/desktop-tauri/src/features/todo/shared/position.test.ts`
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/kanban-view.tsx:45-48`（删除本地 midpoint，改 import）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx`（整文件重写：提取 TaskRow 子组件挂 draggable/droppable + DragOverlay + 手柄）
 
 **Interfaces:**
 - Consumes: `todoTaskUpdatePosition(id, position)`（tauri.ts:245）；Task 3 的 `rowRefs/focusRow/isListActivationKey/listNavDirection`（重构必须原样保留）；`sortTasks` 固定 position 升序（task-filters.ts:90-97）——写库后 invalidate `["todo_tasks"]` 即可见序
@@ -1567,7 +1567,7 @@ git commit -m "feat(todo): recurring tasks spawn next instance on completion"
 - [ ] **Step 1: 写失败测试**
 
 ```ts
-// apps/desktop/src/features/todo/shared/position.test.ts
+// apps/desktop-tauri/src/features/todo/shared/position.test.ts
 // midpoint 中值公式（03 文档 §一；看板 kanban-view 与列表拖拽共用）
 import { describe, expect, it } from "vitest";
 
@@ -1591,13 +1591,13 @@ describe("midpoint", () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run（workdir `apps/desktop`）: `pnpm test -- position`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- position`
 Expected: FAIL（模块不存在）。
 
 - [ ] **Step 3: 写 position.ts 并切换 kanban-view**
 
 ```ts
-// apps/desktop/src/features/todo/shared/position.ts
+// apps/desktop-tauri/src/features/todo/shared/position.ts
 /** position 取中值公式（03 文档 §一）：prev 缺省视为 0，next 缺省视为 100000。
  *  看板拖拽（kanban-view.tsx）与列表拖拽（task-list-view.tsx）共用。 */
 export function midpoint(prev?: number, next?: number): number {
@@ -1605,7 +1605,7 @@ export function midpoint(prev?: number, next?: number): number {
 }
 ```
 
-Run（workdir `apps/desktop`）: `pnpm test -- position`
+Run（workdir `apps/desktop-tauri`）: `pnpm test -- position`
 Expected: 4 passed。
 
 `kanban-view.tsx`：删除 L45-48 的本地定义：
@@ -2067,7 +2067,7 @@ function CheckSvg() {
 
 - [ ] **Step 5: 验证**
 
-Run（workdir `apps/desktop`）: `pnpm typecheck && pnpm test && pnpm build`
+Run（workdir `apps/desktop-tauri`）: `pnpm typecheck && pnpm test && pnpm build`
 Expected: 全绿。
 手工冒烟（`pnpm dev`）：
 1. hover 任一行左侧出现 ⠿ 手柄；按下拖动 6px 内松开 → 视为点击打开详情（activationConstraint 生效）；
@@ -2079,7 +2079,7 @@ Expected: 全绿。
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/desktop/src/features/todo/shared/position.ts apps/desktop/src/features/todo/shared/position.test.ts apps/desktop/src/features/todo/desktop/kanban-view.tsx apps/desktop/src/features/todo/desktop/task-list-view.tsx
+git add apps/desktop-tauri/src/features/todo/shared/position.ts apps/desktop-tauri/src/features/todo/shared/position.test.ts apps/desktop-tauri/src/features/todo/desktop/kanban-view.tsx apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx
 git commit -m "feat(desktop): drag-to-reorder in list view (shared midpoint)"
 ```
 

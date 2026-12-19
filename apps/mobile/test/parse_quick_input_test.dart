@@ -1,9 +1,9 @@
 // parseQuickInput 规则表驱动测试 —— 桌面端
-// apps/desktop/src/features/todo/shared/parse-quick-input.test.ts 17 用例同源随迁
+// apps/desktop-tauri/src/features/todo/shared/parse-quick-input.test.ts 17 用例同源随迁
 // 基准时刻 2026-08-26 为周三；日期 token 一律落到当日零点（本地时区）。
 //
 // F4（时刻/时长/重复）用例来自双端共享向量
-// apps/desktop/src/features/todo/shared/parse-quick-input-vectors.json
+// apps/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json
 // ——与 TS 侧跑同一组输入/期望，防两套解析器漂移。
 import 'dart:convert';
 import 'dart:io';
@@ -13,14 +13,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/modules/todo/logic/parse_quick_input.dart';
 
 /// 定位共享向量 JSON：flutter test 的工作目录是包根（apps/mobile），
-/// 兼容从仓库根/其它目录发起的运行（向上找 apps/desktop 下该文件）。
+/// 兼容从仓库根/其它目录发起的运行（向上找 apps/desktop-tauri 下该文件）。
 File _findVectorsFile() {
   const rel =
-      'apps/desktop/src/features/todo/shared/parse-quick-input-vectors.json';
+      'apps/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json';
   final cwd = Directory.current;
   final candidates = <String>[
     // cwd=apps/mobile：兄弟目录直连
-    '${cwd.parent.path}/desktop/src/features/todo/shared/parse-quick-input-vectors.json',
+    '${cwd.parent.path}/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json',
     '${cwd.path}/$rel',
     for (var d = cwd; d.parent.path != d.path; d = d.parent) '${d.path}/$rel',
   ];
@@ -29,7 +29,7 @@ File _findVectorsFile() {
     if (f.existsSync()) return f;
   }
   fail(
-    '找不到共享向量 JSON（apps/desktop/src/features/todo/shared/），'
+    '找不到共享向量 JSON（apps/desktop-tauri/src/features/todo/shared/），'
     '当前工作目录：${cwd.path}',
   );
 }

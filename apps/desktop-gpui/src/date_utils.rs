@@ -1,12 +1,12 @@
 //! 日期 / 时间展示纯函数：React 桌面端日期工具的 Rust 移植。
 //!
 //! 真值来源（逐函数对齐，不按记忆重写）：
-//! - `apps/desktop/src/lib/date-utils.ts`：`startOfDay` / `addDays` / `startOfWeek` /
+//! - `apps/desktop-tauri/src/lib/date-utils.ts`：`startOfDay` / `addDays` / `startOfWeek` /
 //!   `formatYmd` / `dayKey` / `relativeLabel` / `dayLabel` / `hasTimePart` /
 //!   `weekRangeLabel`
-//! - `apps/desktop/src/features/todo/shared/time.ts`：`formatRelativeTime` /
+//! - `apps/desktop-tauri/src/features/todo/shared/time.ts`：`formatRelativeTime` /
 //!   `formatDateTime`
-//! - `apps/desktop/src/features/todo/desktop/task-list-view.tsx` 的 `dueText`（与
+//! - `apps/desktop-tauri/src/features/todo/desktop/task-list-view.tsx` 的 `dueText`（与
 //!   `task-table-view.tsx` 的 `dateTextOf` 同口径）：`|due - now| <= 15 天` 走
 //!   date-fns `formatDistanceToNow`（zhCN + addSuffix），否则 `MM-dd`
 //!

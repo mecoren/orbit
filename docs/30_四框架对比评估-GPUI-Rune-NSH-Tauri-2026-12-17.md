@@ -1,6 +1,6 @@
 # 30 GPUI / Rune / NSH / Tauri 四框架系统性对比评估（2026-12-17）
 
-> 范围：本仓桌面四壳 `apps/desktop`（Tauri 2 + React 19）、`apps/desktop-gpui`（GPUI 0.3.0 + gpui-kit 1.0.0）、
+> 范围：本仓桌面四壳 `apps/desktop-tauri`（Tauri 2 + React 19）、`apps/desktop-gpui`（GPUI 0.3.0 + gpui-kit 1.0.0）、
 > `apps/desktop-rune`（Rune + Rune Kit）、`apps/desktop-nsh`（Native Shell 0.9 + 纯 `nsh` / `nsh/base`）。
 > 移动端 Flutter 与 `apps/mobile-cmp` 不在本次评分内。
 >
@@ -139,7 +139,7 @@
 
 **U2 原语/组件完整度**
 
-- **Tauri（9，B）**：`apps/desktop/src` 约 276 个 TS/TSX 文件、5.69 万行，shadcn/Radix 原语齐全；仍有少量页面级样式与业务组件耦合，原语边界不如 Rust 壳强制。
+- **Tauri（9，B）**：`apps/desktop-tauri/src` 约 276 个 TS/TSX 文件、5.69 万行，shadcn/Radix 原语齐全；仍有少量页面级样式与业务组件耦合，原语边界不如 Rust 壳强制。
 - **GPUI（9，B）**：`apps/desktop-gpui/src` 88 个文件/7.41 万行，`ui/` + gpui-kit 1.0.0 经 30+ 轮收口（`gpui-kit = "=1.0.0"`、`gpui = "=0.3.0"`，无 `gpui-pre` 补丁）；仍有少量已登记 P2。
 - **Rune（8，B）**：37 个源文件/4.86 万行，`ui/widgets.rs` 723 行 + rune-kit；R37–R39 已补齐条件面板折叠，R40/R41 已补导航与内容图标动效，但输入框 boxed 面、开关 17×14、菜单 icon16/gap10 等 rune-kit 硬编码仍在外围，`docs/19 §52.3` 继续登记。
 - **NSH（7，B）**：全量移除 `nsh-miuix` 后只用 `nsh` 原生 View/Text/Scroll/Canvas 与 `nsh/base`，`App.tsx` + `app/*.tsx` 约 5.7k 行，自建 `app/kit.tsx` 938 行、28 个导出原语、46 条 Canvas 图标路径；坚持「零第三方 UI 库」是优点，但页面里仍有大量 `h-[..]/px-[..]/rounded-[..]` 一次性和自绘控件，未形成跨壳原语审计门禁，也缺 Mica 等原生材质。

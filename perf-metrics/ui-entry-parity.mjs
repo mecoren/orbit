@@ -4,9 +4,9 @@
  *
  * 口径：信息架构取 Tauri 桌面版，GPUI 与 Rune 壳必须提供等价入口。按钮级清单误报率高，
  * 这里只锁两类稳定入口：
- *   - 设置分类：Tauri `settingsCategories` 的 key → GPUI `SettingsSection` / Rune 导航标签；
+ *   - 设置分类：Tauri `settingsCategories` 的 key → GPUI `SettingsSection` / Rune 导航标签 / NSH `SETTINGS_SECTIONS`；
  *   - 顶层路由：Tauri 命令面板 `ROUTES` 的 /todo·/todo/trash·/todo/stats·/settings·/about
- *     → GPUI 侧栏 `Page` 标签 / Rune `Page` 枚举。
+ *     → GPUI 侧栏 `Page` 标签 / Rune `Page` 枚举（NSH 为壳内视图枚举，尚未纳入顶层路由校验）。
  *
  * 新增设置分类或顶层路由时必须更新 MAP；只增不改时另一侧缺失即拦停。
  * 说明：GPUI 的「测试数据」是诊断分区内的 DEV 卡片，不单列分区；「同步与备份」
@@ -110,29 +110,41 @@ function parseRunePages(source) {
   );
 }
 
+/** NSH 设置分区表：`const SETTINGS_SECTIONS = [{ key, label, icon }, ...]`。 */
+function parseNshSettings(source) {
+  const block = source.match(/const SETTINGS_SECTIONS[\s\S]*?=\s*\[([\s\S]*?)\];/);
+  if (!block) return [];
+  return [...block[1].matchAll(/label:\s*"([^"]+)"/g)].map((match) => match[1]);
+}
+
 const tauriSettings = parseTauriSettings(
-  read("apps/desktop/src/components/settings/categories.ts"),
+  read("apps/desktop-tauri/src/components/settings/categories.ts"),
 );
 const gpuiSettings = parseGpuiSettings(
   read("apps/desktop-gpui/src/views/settings.rs"),
 );
 const tauriRoutes = parseTauriRoutes(
-  read("apps/desktop/src/components/layout/command-palette.tsx"),
+  read("apps/desktop-tauri/src/components/layout/command-palette.tsx"),
 );
 const gpuiPages = parseGpuiPageLabels(read("apps/desktop-gpui/src/app/sidebar.rs"));
 const runeSettings = parseRuneSettings(
   read("apps/desktop-rune/src/views/settings.rs"),
 );
 const runePages = parseRunePages(read("apps/desktop-rune/src/state.rs"));
+const nshSettings = parseNshSettings(
+  read("apps/desktop-nsh/app/settings.tsx"),
+);
 
 const problems = [];
 const tauriKeys = new Set(tauriSettings.map((item) => item.key));
 const gpuiLabels = new Set(gpuiSettings);
 const runeLabels = new Set(runeSettings);
+const nshLabels = new Set(nshSettings);
 
 if (tauriSettings.length === 0) problems.push("未解析到 Tauri settingsCategories");
 if (gpuiSettings.length === 0) problems.push("未解析到 GPUI SettingsSection 标签");
 if (runeSettings.length === 0) problems.push("未解析到 Rune 设置导航标签");
+if (nshSettings.length === 0) problems.push("未解析到 NSH SETTINGS_SECTIONS 标签");
 
 for (const key of SETTINGS_MAP.keys()) {
   if (!tauriKeys.has(key)) problems.push(`SETTINGS_MAP 有 Tauri 已删除分类：${key}`);
@@ -178,6 +190,24 @@ for (const label of runeSettings) {
   }
 }
 
+// NSH：与 Rune 同一组设置分区标签（13 分区；sync → 同步/备份）。
+const claimedNsh = new Set();
+for (const { key } of tauriSettings) {
+  const mapped = RUNE_SETTINGS_MAP.get(key);
+  if (!mapped) continue;
+  for (const label of mapped) {
+    claimedNsh.add(label);
+    if (!nshLabels.has(label)) {
+      problems.push(`Tauri 分类 ${key} 映射的 NSH 分区不存在：${label}`);
+    }
+  }
+}
+for (const label of nshSettings) {
+  if (!claimedNsh.has(label)) {
+    problems.push(`NSH 设置分区无 Tauri 对应入口：${label}`);
+  }
+}
+
 for (const [path, page] of PAGE_MAP) {
   const route = tauriRoutes.find((item) => item.path === path);
   if (!route) problems.push(`Tauri 顶层路由缺失：${path}`);
@@ -202,7 +232,7 @@ for (const route of tauriRoutes) {
 // 双壳共享偏好键：Tauri `UI_PREFERENCE_KEYS` 与 GPUI `SHARED_KEYS` 必须同集
 // （集合比较，顺序不限）；新增/改名一侧漏改即拦停。
 const tauriPrefKeys = parseStringArray(
-  read("apps/desktop/src/lib/ui-preferences.ts"),
+  read("apps/desktop-tauri/src/lib/ui-preferences.ts"),
   /export const UI_PREFERENCE_KEYS = \[([\s\S]*?)\] as const;/,
   "UI_PREFERENCE_KEYS",
 );
@@ -229,7 +259,7 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → GPUI ${gpuiSettings.length} 分区 / Rune ${runeSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项 → 双壳；共享偏好键 ${tauriPrefKeys.length}）`,
+  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → GPUI ${gpuiSettings.length} 分区 / Rune ${runeSettings.length} 分区 / NSH ${nshSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项 → 双壳；共享偏好键 ${tauriPrefKeys.length}）`,
 );
 
 function parseStringArray(source, pattern, label) {

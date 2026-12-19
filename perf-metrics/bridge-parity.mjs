@@ -13,7 +13,7 @@
  * 配不上的必须落进下方白名单并写明「为什么单端合理」。
  *
  * 判据刻意宽松（只查「有没有对应物」，不查签名是否一致）：
- * - 签名一致性由既有契约测试守（`apps/desktop/src/test/ipc-contract.test.ts`
+ * - 签名一致性由既有契约测试守（`apps/desktop-tauri/src/test/ipc-contract.test.ts`
  *   的 mock 覆盖面、移动 `bridge_sync_methods_test` 等），本脚本不重复做；
  * - 只报「缺失对应物」这一种形态，误报率低，适合放进 CI 拦停。
  *
@@ -25,7 +25,7 @@ import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
-const DESKTOP_LIB = path.join(ROOT, "apps/desktop/src-tauri/src/lib.rs");
+const DESKTOP_LIB = path.join(ROOT, "apps/desktop-tauri/src-tauri/src/lib.rs");
 const FRB_API_DIR = path.join(ROOT, "crates/orbit-flutter/src/api");
 
 /**

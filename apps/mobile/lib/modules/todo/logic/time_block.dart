@@ -1,5 +1,5 @@
 /// 时间轴（Timeline）时段块布局纯函数（docs/07 #74；镜像桌面
-/// `apps/desktop/src/features/todo/shared/time-block.ts`）。
+/// `apps/desktop-tauri/src/features/todo/shared/time-block.ts`）。
 ///
 /// 口径（双端共享约定，改这里必须同步桌面端与 docs）：
 /// 1. 块起点：[startDate] 带时刻 → 直接用（用户显式排程最强）；否则

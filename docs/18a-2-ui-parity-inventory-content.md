@@ -4,7 +4,7 @@
 > 目标：GPUI 复刻按本表逐行对照，视觉/功能 1:1；任何「顺手优化」都必须先在本表登记为差异候选（见 §21）。
 >
 > **路径简写（全文一致）**
-> `desktop/` = `apps/desktop/src/features/todo/desktop/`；`shared/` = `apps/desktop/src/features/todo/shared/`；`biz/` = `apps/desktop/src/components/business/`；`ui/` = `apps/desktop/src/components/ui/`；`hooks/` = `apps/desktop/src/hooks/`；`lib/` = `apps/desktop/src/lib/`。
+> `desktop/` = `apps/desktop-tauri/src/features/todo/desktop/`；`shared/` = `apps/desktop-tauri/src/features/todo/shared/`；`biz/` = `apps/desktop-tauri/src/components/business/`；`ui/` = `apps/desktop-tauri/src/components/ui/`；`hooks/` = `apps/desktop-tauri/src/hooks/`；`lib/` = `apps/desktop-tauri/src/lib/`。
 > 行号 = 当前 HEAD 实测（`grep -n` / `sed -n`），表格每行都给 `文件:行号`；跨段引用写作 `:起-止`。
 >
 > **覆盖统计**：`desktop/` 27 个源文件（另 1 个测试 `task-table-view.test.ts:1-36`）逐文件通读；`shared/` 104 个 ts/tsx（58 个非测试共 6713 行 + 46 个 `*.test.*`）全量导出清点、重点实现逐段读；`biz/` 7 个、`ui/` 32 个原语按调用面抽查。GPUI 侧当前仅 `apps/desktop-gpui/`（Cargo.toml + `src/main.rs`，无 view 模块），故「GPUI 落点」列是**建议模块名**，不是既有代码。
@@ -454,7 +454,7 @@
 | `StatsAggregate` | 统计页 | 总览五数、`by_day`（热力图）、`streak{current,longest}`、`by_project` `by_priority` `by_weekday`（`stats-page.tsx:26-241`） |
 | `DayPlan`（`dayPlanPreview`） | 规划今天 | `slots[{task_id,title,start_ms,end_ms,reason}]` `unscheduled[{task_id,title,reason}]` `capacity_minutes` `load_minutes` `overloaded`（`plan-day-dialog.tsx:160-386`） |
 
-**口径**：GPUI 的 DTO 层照抄 `apps/desktop/src/lib/tauri.ts` 的字段名（snake_case 直透），不得改名——桥接签名双端一致性门禁（`perf-metrics/bridge-parity.mjs`）依赖同名同参。
+**口径**：GPUI 的 DTO 层照抄 `apps/desktop-tauri/src/lib/tauri.ts` 的字段名（snake_case 直透），不得改名——桥接签名双端一致性门禁（`perf-metrics/bridge-parity.mjs`）依赖同名同参。
 
 ---
 
@@ -555,10 +555,10 @@
 - shared：104 文件（58 非测试 6713 行 + 46 测试 ≈ 5793 行）；导出清点命令：`for f in shared/*.ts shared/*.tsx; do grep -n '^export ' "$f"; done`。
 - biz：7 文件（month-calendar/date-picker/picker-calendar/quick-date-options/empty-state/error-state/time-hm-select）；ui：32 原语按调用面抽查。
 - 复核命令（全部只读）：
-  - `grep -rn "queryKey:" apps/desktop/src/features/todo | sed 's/^/  /'`
-  - `grep -rn "localStorage" apps/desktop/src/features/todo apps/desktop/src/hooks | sed 's/^/  /'`
-  - `grep -rn "todoTask[A-Z]\|todoReminder\|todoSubtask\|todoProject" apps/desktop/src/features/todo | wc -l`
-  - `cd apps/desktop && pnpm vitest run src/features/todo/shared`（移植前的 TS 基线）
+  - `grep -rn "queryKey:" apps/desktop-tauri/src/features/todo | sed 's/^/  /'`
+  - `grep -rn "localStorage" apps/desktop-tauri/src/features/todo apps/desktop-tauri/src/hooks | sed 's/^/  /'`
+  - `grep -rn "todoTask[A-Z]\|todoReminder\|todoSubtask\|todoProject" apps/desktop-tauri/src/features/todo | wc -l`
+  - `cd apps/desktop-tauri && pnpm vitest run src/features/todo/shared`（移植前的 TS 基线）
 
 ## 附录 B 未确认点（≤5，复刻前需逐条确认）
 

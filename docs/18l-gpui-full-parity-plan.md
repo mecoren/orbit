@@ -2,7 +2,7 @@
 
 > 唯一状态源：本文件。上游差距表见 `docs/18k-gpui-final-parity-plan.md` §2.4；
 > 视觉/组件/动效基准 = Argus（`C:\Develop\project\00_AI\Argus` 源码），
-> 信息架构与功能面基准 = Tauri 桌面版（`apps/desktop`）。
+> 信息架构与功能面基准 = Tauri 桌面版（`apps/desktop-tauri`）。
 > 立项：2026-12-07。基线 HEAD `f422239`（18k 已推 main）。
 
 ## 1. 基线与目标

@@ -5,7 +5,7 @@
 //! `pnpm tauri dev` 起来后，手工点几十条任务只够看首屏：翻页续拉、看板列总数、
 //! 日历范围查询、统计聚合、回收站、标签/提醒徽标全部测不到边界。本模块把
 //! 「一键写一份结构完整的样本库」下沉到核心层，桌面壳只做薄转发（见
-//! `apps/desktop/src-tauri/src/commands/dev_cmd.rs`）。
+//! `apps/desktop-tauri/src-tauri/src/commands/dev_cmd.rs`）。
 //!
 //! ## 环境门禁
 //!

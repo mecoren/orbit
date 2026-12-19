@@ -101,10 +101,10 @@ git commit -m "refactor(core): 移除 todo_tasks.end_date——0004 增量迁移
 ### Task 3: 桌面端（TS/React）
 
 **Files:**
-- Modify: `apps/desktop/src/lib/tauri.ts:191,215,232`（三接口删 end_date；:745 StatsHeatmap 不动）
-- Modify: `apps/desktop/src/features/todo/desktop/task-form-sheet.tsx:94,562`（字段清单删行 + 提交映射删行）
-- Modify: `apps/desktop/src/features/todo/shared/repeat-task.ts:39`（删 end_date 平移）
-- Modify: `apps/desktop/src/test/ipc-mock.ts:49,176,294`（mock 类型/种子/落库删 end_date；:671 heatmap 不动）
+- Modify: `apps/desktop-tauri/src/lib/tauri.ts:191,215,232`（三接口删 end_date；:745 StatsHeatmap 不动）
+- Modify: `apps/desktop-tauri/src/features/todo/desktop/task-form-sheet.tsx:94,562`（字段清单删行 + 提交映射删行）
+- Modify: `apps/desktop-tauri/src/features/todo/shared/repeat-task.ts:39`（删 end_date 平移）
+- Modify: `apps/desktop-tauri/src/test/ipc-mock.ts:49,176,294`（mock 类型/种子/落库删 end_date；:671 heatmap 不动）
 - Modify: 测试 `repeat-task.test.ts:16`、`task-filters.test.ts:20`、`batch-actions.test.ts:36`（fixture 删 `end_date: null,`）
 
 **Interfaces:**
@@ -112,12 +112,12 @@ git commit -m "refactor(core): 移除 todo_tasks.end_date——0004 增量迁移
 - Produces: 无下游依赖。
 
 - [ ] **Step 1: 全部文件删 end_date 相关行**（heatmap 的 `end_date: string` 保留）
-- [ ] **Step 2: 全库 grep 复核** `grep -rn "end_date" apps/desktop/src --include="*.ts*"` 仅剩 tauri.ts:745 附近 StatsHeatmap 一处
+- [ ] **Step 2: 全库 grep 复核** `grep -rn "end_date" apps/desktop-tauri/src --include="*.ts*"` 仅剩 tauri.ts:745 附近 StatsHeatmap 一处
 - [ ] **Step 3: pnpm --filter orbit test 全绿**（repeat-task.test 有断言 next 输入的用例需同步删字段）
 - [ ] **Step 4: Commit**
 
 ```bash
-git add apps/desktop/src
+git add apps/desktop-tauri/src
 git commit -m "refactor(desktop): 移除结束日期——类型/表单/重复平移/mock 收窄 end_date"
 ```
 

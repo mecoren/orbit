@@ -1,7 +1,7 @@
 # 18 GPUI 全量复刻总计划（桌面端）
 
 > 状态：**进行中**（2026-12-02 立项，第 1 轮）。
-> 目标一句话：把 `apps/desktop` 现有 Tauri 2 + React 19 桌面端（274 文件 / 56,281 行）**完整复刻为 GPUI + GPUI Kit 原生桌面端**，功能、交互、视觉 1:1，达到「可直接启动使用」；Argus 只作 GPUI 实现范式与视觉规格参考，omnipass `apps/desktop-gpui` 作已验收的复刻范本。
+> 目标一句话：把 `apps/desktop-tauri` 现有 Tauri 2 + React 19 桌面端（274 文件 / 56,281 行）**完整复刻为 GPUI + GPUI Kit 原生桌面端**，功能、交互、视觉 1:1，达到「可直接启动使用」；Argus 只作 GPUI 实现范式与视觉规格参考，omnipass `apps/desktop-gpui` 作已验收的复刻范本。
 > 本文件 = 总计划与里程碑的唯一状态源；配套：
 > - [`18a-1`](18a-1-ui-parity-inventory-shell.md) 应用壳 / 全局浮层 / 系统集成台账
 > - [`18a-2`](18a-2-ui-parity-inventory-content.md) 待办内容页台账
@@ -26,7 +26,7 @@
 ## 1. 现状与参考
 
 ### 1.1 迁移对象（orbit 现状，2026-12-02）
-- 桌面壳：`apps/desktop/src-tauri`（Tauri 2，独立 workspace，包名 `orbit` 0.1.4）——窗口 1280×832 / min 900×600 / 无边框 / 透明 / 启动隐藏后由前端 show / Mica。
+- 桌面壳：`apps/desktop-tauri/src-tauri`（Tauri 2，独立 workspace，包名 `orbit` 0.1.4）——窗口 1280×832 / min 900×600 / 无边框 / 透明 / 启动隐藏后由前端 show / Mica。
 - 前端：React 19 + TS strict + Vite 8 + Tailwind v4 + shadcn/Radix + React Query + zustand + dnd-kit + react-router 7；`components/ui` 32 个原语、`features/todo/desktop` 27 个视图、`components/settings` 30 个 section。
 - 路由面：`/todo`（TaskPanel / trash / stats / review）、`/settings`、`/about`、`/sync-recovery`；启动门控 `/unlock`（App.tsx 状态机，非路由）。
 - 核心：`crates/orbit-core` 29 个 `api/*_api.rs` 模块；SQLCipher 数据库；`eventbus::EVENT_BUS`（tokio broadcast）→ Tauri 转发 `db-change`。
@@ -50,7 +50,7 @@
 | A4 | 窗口/标题栏：**自绘 36px 标题栏**（视觉与 React 一致），`decorations:false` + `titlebar.appears_transparent:true` + `WindowControlArea::{Drag,Min,Max,Close}`；Windows 用 `MicaBackdrop`，其他平台回退不透明/半透明 | React 版即无边框自绘；GPUI 必须自绘才能 1:1 保留 Win11 三键 hover 行为 |
 | A5 | 主题：把 `index.css` 的 5 套色板（obsidian/deep-sea/twilight/emerald-night/daylight）+ custom 的 **oklch 值直接搬进 Rust 常量**（运行时 oklch→sRGB），灌入自有 `Palette` 结构，同时 `Theme::apply_semantic_tokens` 同步给 gpui-kit 组件 | 像素级色值一致；组件仍可复用 kit 默认交互 |
 | A6 | 字体：默认系统 UI 栈（Windows = `Segoe UI Variable Text` + `Microsoft YaHei UI` 回退；macOS = `SF Pro Text`；Linux = `Noto Sans CJK SC`），保留 `font_family/font_size_level/font_weight_level` 三档设置 | 与 CSS system-ui 渲染一致 |
-| A7 | **设置持久化**：GPUI 壳独立 `settings.json`（数据目录下），不复用 WebView localStorage；键名/语义/默认值与 `apps/desktop/src/lib/*` 一致；任务数据仍走同一 SQLite | GPUI 无 localStorage，直接读 WebView2 LevelDB 不可靠；登记为差异 D2 |
+| A7 | **设置持久化**：GPUI 壳独立 `settings.json`（数据目录下），不复用 WebView localStorage；键名/语义/默认值与 `apps/desktop-tauri/src/lib/*` 一致；任务数据仍走同一 SQLite | GPUI 无 localStorage，直接读 WebView2 LevelDB 不可靠；登记为差异 D2 |
 | A8 | 异步：服务层持有**单例 tokio runtime**（multi-thread），core 的 async API 在 runtime 内执行，结果经 `async_channel` 回 UI，`cx.spawn` 等待后 `cx.notify()`；禁止在 UI 线程 `block_on` | core 全 async（sqlx/reqwest）；GPUI 是 smol 执行器，桥接必须显式 |
 | A9 | 事件：启动时 `EVENT_BUS.subscribe()` 起常驻任务，把 `DbEvent` 翻译为 GPUI 侧 `DataChanged` 事件（`AppEventEmitter`），各视图按域刷新；与 Tauri 的 `db-change` 失效链同语义 | 保证两壳行为一致、缓存不腐 |
 | A10 | 原语层：`src/ui/{tokens,widgets,motion}.rs` 只暴露设计规格控件；页面模块**禁止**直接拼裸 gpui div 的控件级样式/色值；缺件先补原语层 | 与 omnipass/AGENTS 约定一致；便于按台账统一改视觉 |

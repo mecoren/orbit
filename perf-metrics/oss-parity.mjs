@@ -7,7 +7,7 @@
  * 就这么静默缺项（2026-11-25 盘查：npm 缺 18 条、Rust 缺 31 条，无人发现）。
  *
  * 判定口径：
- * - Frontend = `apps/desktop/package.json` 的 runtime dependencies；
+ * - Frontend = `apps/desktop-tauri/package.json` 的 runtime dependencies；
  * - Rust     = 根 workspace / orbit-core / orbit-flutter / desktop 壳 / GPUI 壳
  *              五个 Cargo.toml 的 [dependencies] / [build-dependencies] /
  *              [workspace.dependencies]（不含 dev-dependencies；内部 crate 不进清单）；
@@ -65,7 +65,7 @@ for (const m of read("crates/orbit-core/src/models/oss_components/data.rs").matc
 
 // ---- 期望集合 ----
 const expected = new Set();
-const desktopPkg = JSON.parse(read("apps/desktop/package.json"));
+const desktopPkg = JSON.parse(read("apps/desktop-tauri/package.json"));
 for (const name of Object.keys(desktopPkg.dependencies)) expected.add(`Frontend:${name}`);
 // devDependencies 只做「已登记就不算幽灵」的豁免（如 tailwindcss 是构建期组件，
 // 关于页列它是刻意的）；**不**要求 devDeps 都进清单，避免测试工具污染归属表。
@@ -77,7 +77,7 @@ for (const rel of [
   "Cargo.toml",
   "crates/orbit-core/Cargo.toml",
   "crates/orbit-flutter/Cargo.toml",
-  "apps/desktop/src-tauri/Cargo.toml",
+  "apps/desktop-tauri/src-tauri/Cargo.toml",
   "apps/desktop-gpui/Cargo.toml",
 ]) {
   for (const name of rustDeps(rel)) if (!INTERNAL.has(name)) expected.add(`Rust:${name}`);

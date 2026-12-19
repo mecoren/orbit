@@ -3,7 +3,7 @@ import 'dart:convert';
 /// 数据传输对象（DTO）
 ///
 /// 与 crates/orbit-core serde 模型字段一一对应，snake_case 直传；
-/// 自 apps/desktop/src/lib/tauri.ts 的 TS 接口镜像而来。
+/// 自 apps/desktop-tauri/src/lib/tauri.ts 的 TS 接口镜像而来。
 ///
 /// 时间戳约定：Unix 毫秒（Rust i64）。
 

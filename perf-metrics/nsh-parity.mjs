@@ -26,7 +26,7 @@ import path from "node:path";
 import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const TAURI_COMMANDS = path.join(ROOT, "apps/desktop/src-tauri/src/commands");
+const TAURI_COMMANDS = path.join(ROOT, "apps/desktop-tauri/src-tauri/src/commands");
 const NSH_DIRS = [path.join(ROOT, "apps/desktop-nsh/ext/orbit-native/src")];
 
 function rustFiles(dir) {
@@ -177,7 +177,7 @@ const flowChecks = [
   },
   {
     label: "发版护栏测试含 NSH 交叉断言",
-    file: "apps/desktop/src/test/release-consistency.test.ts",
+    file: "apps/desktop-tauri/src/test/release-consistency.test.ts",
     needle: "apps/desktop-nsh/nsh.json",
   },
   { label: "版本同步脚本存在", file: "apps/desktop-nsh/scripts/sync-version.mjs" },

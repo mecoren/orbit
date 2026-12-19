@@ -24,7 +24,7 @@ fn manifest_url() -> String {
     let file = option_env!("ORBIT_GPUI_UPDATE_MANIFEST").unwrap_or(DEFAULT_MANIFEST);
     format!("{RELEASE_BASE}/{file}")
 }
-/// 与 `apps/desktop/src-tauri/tauri.conf.json#plugins.updater.pubkey` 同值
+/// 与 `apps/desktop-tauri/src-tauri/tauri.conf.json#plugins.updater.pubkey` 同值
 /// （发布签名密钥单一真相源在 CI Secrets；这里只放公钥）。
 pub const UPDATE_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU2OEQyQ0JCOEUyREEzNTkKUldSWm95Mk91eXlONWovS2tld08wYlhWdzZjeXErTFRQT2hSVk5vNEMxRG5MUjZpd0ZTM1BsaE0K";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");

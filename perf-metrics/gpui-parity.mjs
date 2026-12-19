@@ -26,7 +26,7 @@ import path from "node:path";
 import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const TAURI_COMMANDS = path.join(ROOT, "apps/desktop/src-tauri/src/commands");
+const TAURI_COMMANDS = path.join(ROOT, "apps/desktop-tauri/src-tauri/src/commands");
 const GPUI_DIRS = [
   path.join(ROOT, "apps/desktop-gpui/src"),
   path.join(ROOT, "apps/desktop-gpui/examples"),

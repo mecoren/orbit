@@ -227,7 +227,7 @@ powershell -File scripts/ime-probe.ps1 -DataDir target/tmp/gpui1k
 
 # Tauri vs GPUI（Tauri 需 data_dir_override）
 powershell -File scripts/ab-probe.ps1 -Exe target/release/orbit-gpui.exe -DataDir target/tmp/gpui20k -ClassPrefix Zed
-powershell -File scripts/ab-probe.ps1 -Exe <repo>/apps/desktop/src-tauri/target/release/orbit.exe `
+powershell -File scripts/ab-probe.ps1 -Exe <repo>/apps/desktop-tauri/src-tauri/target/release/orbit.exe `
   -DataDir target/tmp/gpui20k -ClassPrefix "Tauri Window" -UseDataDirOverride
 ```
 

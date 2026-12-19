@@ -68,7 +68,7 @@ pub async fn export_full_sync_backup(
 - 私有 `ensure_unlocked(svc)` helper：统一前置校验与错误文案。
 - `list_cloud_backups` / `download_cloud_backup` / `upload_backup_bytes` **不改**（已可复用）。
 
-### 3.2 桌面命令：`apps/desktop/src-tauri/src/commands/full_sync_cmd.rs`
+### 3.2 桌面命令：`apps/desktop-tauri/src-tauri/src/commands/full_sync_cmd.rs`
 
 ```rust
 #[tauri::command]
@@ -94,7 +94,7 @@ async fn full_backup_list_cloud() -> Result<Vec<RemoteFile>, String>;
 - 均在 `lib.rs` 的 `invoke_handler` 集中注册。
 - 复用 `get_active_cloud_config_from_db` 获取云配置。
 
-### 3.3 前端：`apps/desktop/src/components/settings/sync-section.tsx` + `src/lib/tauri.ts`
+### 3.3 前端：`apps/desktop-tauri/src/components/settings/sync-section.tsx` + `src/lib/tauri.ts`
 
 - 合并两张卡片为「全量备份」一张：导出区（立即导出 + 定时自动导开关/频率/保留份数，均来自 backup_prefs）+ 恢复区（来源切换 本地/云端 + 副本列表）。
 - 移除导出/恢复的密码输入；依赖既有「同步密码」解锁状态（设置页顶部 `syncCryptoUnlock`）。
@@ -126,9 +126,9 @@ async fn full_backup_list_cloud() -> Result<Vec<RemoteFile>, String>;
 
 - `crates/orbit-core/src/api/full_sync_backup_api.rs`（核心：origin 合并 + 解锁态复用）
 - `crates/orbit-core/src/full_sync_backup/error.rs`（若补「未解锁」错误变体）
-- `apps/desktop/src-tauri/src/commands/full_sync_cmd.rs`（命令签名 + Cloud 来源恢复）
-- `apps/desktop/src-tauri/src/lib.rs`（invoke_handler 注册新命令）
-- `apps/desktop/src/lib/tauri.ts`（IPC 封装签名）
-- `apps/desktop/src/components/settings/sync-section.tsx`（卡片合并 + 选源 UI）
+- `apps/desktop-tauri/src-tauri/src/commands/full_sync_cmd.rs`（命令签名 + Cloud 来源恢复）
+- `apps/desktop-tauri/src-tauri/src/lib.rs`（invoke_handler 注册新命令）
+- `apps/desktop-tauri/src/lib/tauri.ts`（IPC 封装签名）
+- `apps/desktop-tauri/src/components/settings/sync-section.tsx`（卡片合并 + 选源 UI）
 - `crates/orbit-core/tests/`（若补集成用例）
 - 相关测试文件随改动同步

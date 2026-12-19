@@ -1,7 +1,7 @@
 //! asset — 移动端桥接层：任务附件（迁移路径批次：附件功能）
 //!
 //! 与桌面壳命令一一对应（薄包装，业务全部在 orbit_core::api::asset_api）：
-//! - [asset_cmd](../../../../../apps/desktop/src-tauri/src/commands/asset_cmd.rs)
+//! - [asset_cmd](../../../../../apps/desktop-tauri/src-tauri/src/commands/asset_cmd.rs)
 //!   的 task_attachment_add / task_attachments_list / task_attachment_read /
 //!   task_attachment_remove / attachments_gc / attachments_unused_list /
 //!   attachments_unused_delete。

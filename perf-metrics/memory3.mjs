@@ -3,7 +3,7 @@
  *
  * 两个口径，互不替代：
  * A. Tauri release（orbit + msedgewebview2 子树）：真机稳态 WorkingSet 净增；
- * B. Chromium 同前端（当前 `apps/desktop/dist`，10k 行）：操作期峰值与 JS 堆。
+ * B. Chromium 同前端（当前 `apps/desktop-tauri/dist`，10k 行）：操作期峰值与 JS 堆。
  *
  * 为什么按「启动前后同名进程的净增」：本机常驻的 WebView2/浏览器进程不能算进
  * 指标，否则数字随用户当天开没开浏览器漂移。A 段先快照全系统同名进程、启动后
@@ -15,7 +15,7 @@
  *   node perf-metrics/memory3.mjs --record   # 把 measured 写回 baselines.json#desktopExe
  *
  * 前置：`pnpm --filter orbit build`（B 段需要 dist）、桌面 release exe
- * （`cd apps/desktop/src-tauri && cargo build --release`）。缺任何一项时按 SKIP
+ * （`cd apps/desktop-tauri/src-tauri && cargo build --release`）。缺任何一项时按 SKIP
  * 语义 exit 2 并打印原因——绝不把「没测」读成「通过」。
  */
 import { execSync, spawn } from 'node:child_process';

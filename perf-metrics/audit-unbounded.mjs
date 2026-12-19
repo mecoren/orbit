@@ -32,8 +32,8 @@ const MARKER_WINDOW = 3;
 const SCOPE = [
   { dir: 'crates/orbit-core/src', lang: 'rust' },
   { dir: 'crates/orbit-flutter/src', lang: 'rust', skip: ['frb_generated.rs'] },
-  { dir: 'apps/desktop/src', lang: 'ts', skip: [] },
-  { dir: 'apps/desktop/src-tauri/src', lang: 'rust', skip: [] },
+  { dir: 'apps/desktop-tauri/src', lang: 'ts', skip: [] },
+  { dir: 'apps/desktop-tauri/src-tauri/src', lang: 'rust', skip: [] },
   { dir: 'apps/desktop-rune/src', lang: 'rust', skip: [] },
 ];
 

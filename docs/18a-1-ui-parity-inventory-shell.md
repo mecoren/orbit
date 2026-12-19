@@ -1,9 +1,9 @@
 # 18a-1 应用壳 / 全局浮层 / 系统集成 UI 全量台账（GPUI 1:1 复刻输入）
 
-> 范围：`apps/desktop/src` 的启动入口与路由（`App.tsx` / `main.tsx` / `router.tsx` / `pages/unlock-page.tsx` / `stores/app-store.ts`）、`components/layout/` 全 7 文件、`components/error-boundary.tsx`、`components/theme-mode-toggle.tsx`、`hooks/` 全 12 文件、`lib/` 中与壳层/事件/主题/窗口相关的 9 个文件、`components/ui/` 中承载全局浮层的 12 个原语、`features/todo/desktop/todo-shell.tsx` 与共享件（`shortcut-help` / `list-keyboard` / `undo-stack` / `context-menu`）、`components/settings/` 的两个壳层触点（`updater-section` / `theme-section` 字号段）、`apps/desktop/src-tauri/` 的 17 个壳层 Rust 文件与 `tauri.conf.json`。
+> 范围：`apps/desktop-tauri/src` 的启动入口与路由（`App.tsx` / `main.tsx` / `router.tsx` / `pages/unlock-page.tsx` / `stores/app-store.ts`）、`components/layout/` 全 7 文件、`components/error-boundary.tsx`、`components/theme-mode-toggle.tsx`、`hooks/` 全 12 文件、`lib/` 中与壳层/事件/主题/窗口相关的 9 个文件、`components/ui/` 中承载全局浮层的 12 个原语、`features/todo/desktop/todo-shell.tsx` 与共享件（`shortcut-help` / `list-keyboard` / `undo-stack` / `context-menu`）、`components/settings/` 的两个壳层触点（`updater-section` / `theme-section` 字号段）、`apps/desktop-tauri/src-tauri/` 的 17 个壳层 Rust 文件与 `tauri.conf.json`。
 > 目的：在写任何 GPUI 代码前，把「窗口/标题栏怎么画、壳层怎么装、浮层怎么叠、状态与事件怎么流、系统集成怎么接」逐项钉死，作为 1:1 复刻的验收清单；每一行都必须能在 GPUI 里指到一个落点。
-> 方法：`ops_grep`（grep -n）定位、`ops_inspect_local_file` / `sed -n` 读正文；每行事实后附 `路径:行号`。不含代码实现，只含「现在是什么」。行号基于 2026-12-02 工作区（版本 0.1.4，`apps/desktop/src-tauri/tauri.conf.json:4`）。
-> 图例：`⇒` 表示「动作之后发生什么」；「命令名」指 `apps/desktop/src/lib/tauri.ts` 包装的 Tauri command（GPUI 侧应改为直连 `orbit-core` 同名 API，见 18c）；「路径」默认相对 `apps/desktop/src/`，Rust 侧相对 `apps/desktop/src-tauri/src/`。
+> 方法：`ops_grep`（grep -n）定位、`ops_inspect_local_file` / `sed -n` 读正文；每行事实后附 `路径:行号`。不含代码实现，只含「现在是什么」。行号基于 2026-12-02 工作区（版本 0.1.4，`apps/desktop-tauri/src-tauri/tauri.conf.json:4`）。
+> 图例：`⇒` 表示「动作之后发生什么」；「命令名」指 `apps/desktop-tauri/src/lib/tauri.ts` 包装的 Tauri command（GPUI 侧应改为直连 `orbit-core` 同名 API，见 18c）；「路径」默认相对 `apps/desktop-tauri/src/`，Rust 侧相对 `apps/desktop-tauri/src-tauri/src/`。
 > 配套：[`18-gpui-full-plan.md`](18-gpui-full-plan.md)（模块结构 §3、差异登记 §6、风险 §7）、[`18a-2`](18a-2-ui-parity-inventory-content.md)（内容页）、[`18a-3`](18a-3-ui-parity-inventory-settings.md)（设置页）、[`18b`](18b-gpui-kit-api-map.md)（Kit API）、[`18c`](18c-backend-service-map.md)（服务层映射）。
 
 ---
@@ -12,7 +12,7 @@
 
 ### 0.1 逐文件清单（orbit 侧 72 个文件）
 
-| 板块 | 文件与行数（`apps/desktop/src` 起） | 小计 | 读取度 |
+| 板块 | 文件与行数（`apps/desktop-tauri/src` 起） | 小计 | 读取度 |
 |---|---|---|---|
 | 应用入口/路由/状态 | `App.tsx` 197、`main.tsx` 98、`router.tsx` 71、`pages/unlock-page.tsx` 62、`stores/app-store.ts` 74 | 502 | 全文 |
 | 壳层布局 | `components/layout/app-shell.tsx` 143、`title-bar.tsx` 122、`sync-status-button.tsx` 274、`command-palette.tsx` 162、`global-search-dialog.tsx` 148、`shortcut-help-dialog.tsx` 80、`route-error.tsx` 25；`components/error-boundary.tsx` 54；`components/theme-mode-toggle.tsx` 105 | 1,113 | 全文 |
@@ -21,8 +21,8 @@
 | 浮层原语 | `components/ui/dialog.tsx` 188、`sheet.tsx` 128、`command.tsx` 162、`dropdown-menu.tsx` 260、`alert-dialog.tsx` 148、`dangerous-confirm-dialog.tsx` 226、`popover.tsx` 44、`select.tsx` 181、`tooltip.tsx` 57、`sonner.tsx` 36、`spinner.tsx` 97、`window-controls.tsx` 140 | 1,667 | 全文 |
 | 待办壳层与共享 | `features/todo/desktop/todo-shell.tsx` 528、`features/todo/desktop/context-menu.tsx` 110、`features/todo/shared/shortcut-help.ts` 59、`list-keyboard.ts` 18、`undo-stack.ts` 72 | 787 | 全文 |
 | 设置壳层触点 | `components/settings/updater-section.tsx` 156；`components/settings/theme-section.tsx` 493（只取字号/字重持久化段） | 649 | `updater-section` 全文；`theme-section` 定向 |
-| Tauri 壳 Rust（`apps/desktop/src-tauri/src/`） | `lib.rs` 790、`main.rs` 6、`commands/tray.rs` 443、`commands/mica_cmd.rs` 289、`commands/single_instance_guard.rs` 344、`commands/window_recycler.rs` 606、`commands/notification_scheduler.rs` 491、`commands/sync_scheduler.rs` 260、`commands/holiday_scheduler.rs` 87、`commands/trash_scheduler.rs` 60、`commands/digest_scheduler.rs` 112、`commands/backup_scheduler.rs` 206、`commands/startup_cmd.rs` 96、`commands/webview_low_power.rs` 76、`commands/sync_runtime.rs` 304、`commands/aumid_registry.rs` 158、`commands/scheduled_toast.rs` 174 | 4,502 | 11 全文 + 6 定向（`notification_scheduler` / `sync_scheduler` / `backup_scheduler` / `sync_runtime` / `aumid_registry` / `scheduled_toast`） |
-| 配置文件 | `apps/desktop/src-tauri/tauri.conf.json` 73 | 73 | 全文 |
+| Tauri 壳 Rust（`apps/desktop-tauri/src-tauri/src/`） | `lib.rs` 790、`main.rs` 6、`commands/tray.rs` 443、`commands/mica_cmd.rs` 289、`commands/single_instance_guard.rs` 344、`commands/window_recycler.rs` 606、`commands/notification_scheduler.rs` 491、`commands/sync_scheduler.rs` 260、`commands/holiday_scheduler.rs` 87、`commands/trash_scheduler.rs` 60、`commands/digest_scheduler.rs` 112、`commands/backup_scheduler.rs` 206、`commands/startup_cmd.rs` 96、`commands/webview_low_power.rs` 76、`commands/sync_runtime.rs` 304、`commands/aumid_registry.rs` 158、`commands/scheduled_toast.rs` 174 | 4,502 | 11 全文 + 6 定向（`notification_scheduler` / `sync_scheduler` / `backup_scheduler` / `sync_runtime` / `aumid_registry` / `scheduled_toast`） |
+| 配置文件 | `apps/desktop-tauri/src-tauri/tauri.conf.json` 73 | 73 | 全文 |
 
 参考仓（不计入 72）：`C:\Develop\project\00_AI\Argus\src-gpui\`（模块清单 + `src-gpui/AGENTS.md`）、`C:\Develop\project\00_AI\omnipass\apps\desktop-gpui\`（`src/` 文件清单 + README）。
 
@@ -43,7 +43,7 @@
 
 ## 1. 窗口与自绘标题栏
 
-### 1.1 窗口规格（`apps/desktop/src-tauri/tauri.conf.json`）
+### 1.1 窗口规格（`apps/desktop-tauri/src-tauri/tauri.conf.json`）
 
 | # | 项 | 现值与证据 | GPUI 落点 | 状态 |
 |---|---|---|---|---|

@@ -2,7 +2,7 @@
 //! 快速输入自然语言解析器（TS `parse-quick-input.ts` v2 的 Rust 移植）。
 //!
 //! 纯函数、零框架依赖：GPUI 壳的快速添加栏与任务详情共用同一份解析规则。
-//! 语义与 `apps/desktop/src/features/todo/shared/parse-quick-input.ts` 逐条对齐，
+//! 语义与 `apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts` 逐条对齐，
 //! 双端共享金标向量见 `parse-quick-input-vectors.json`（本文件单测全量断言）。
 //!
 //! 语法（中文优先；大小写敏感仅限拉丁 token）：
@@ -1356,7 +1356,7 @@ mod tests {
     #[test]
     fn gold_vectors_all_pass() {
         let file: VectorFile = serde_json::from_str(include_str!(
-            "../../desktop/src/features/todo/shared/parse-quick-input-vectors.json"
+            "../../desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json"
         ))
         .expect("金标向量 JSON 可解析");
 
