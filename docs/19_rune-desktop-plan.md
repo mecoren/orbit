@@ -3514,3 +3514,66 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 - **外部/宿主边界**：NSIS 安装包未重打（本机缺 `makensis`，installerMB 沿用 R40 18.6）；macOS/Linux 真机、真实 175% DPI、读屏/NVDA、真实签名跨版本升级、>100k keyset 分页未闭环；Windows GPU/Mica 路径因 AMD 驱动空闲 CPU 4.766s/5s 仍不可默认。
 - **rune-kit 硬编码两项**：输入框 boxed 面（`FieldMetrics` 无 face/edge API）、菜单行 icon16/gap10（`MenuMetrics` 无该项）。
 - **说明**：本轮 P2/P3 行 commit 消息/记录中「test ≥ 基线」为阶段快照；最终单测数 **191 passed ×2**。
+
+---
+
+## 五十九、R47 端到端交付：最新上游 a2c59a47、长尾清零、布局动效优化与生产验收（2026-12-20）
+
+触发：用户要求再次执行完整端到端全流程开发任务——互联网最新 rune/rune-kit（含 dev/测试版）、
+先同步 main 与可合并分支、先出分阶段原子计划、以 Tauri 桌面版为唯一功能/布局基准并保持既有 UI、
+参考 darkline / CodeNomad / opencode / rune 上游对 Rune 的使用（性能/功能/UI）、按 Rune 栈特性做
+布局/动效/交互/性能优化、交付可直接编译运行投产的完整可用版本并完成全量测试与性能验证。
+
+### 59.1 完成判据（Oracle，收尾逐条举证）
+
+1. 上游固定本轮抓取的互联网最新 dev rev（`a2c59a478a24bd14e40f8fa09a563a23b5135cd9`，2026-12-20 04:59 +1100，
+   自 `4c426d10` 起 +16 提交：EG1-PR5 空间节点裁剪窗口/平滑滚动纯滚动/虚拟化离屏焦点保持/空间偏移
+   绘制与命中一致/a11y 增量几何等）；`Cargo.toml` 两处 rev 与 About OSS 版本同步且防漂移单测通过；
+2. `cargo fmt --all -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings`
+   退出码 0；`cargo test --lib -- --test-threads=1` 全绿且连跑两遍（≥191，新增用例只增不减）；
+3. 八门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` /
+   `oss-parity --gate` / `bump-version --check` / `rune-style-audit` / `rune-gate --gate`；
+4. §55.5 剩余长尾清零或登记：窄窗自动折叠（手动覆盖持久化）、未分组拖拽排序（前驱项目持久化）、
+   列表/表格 Shift 区间多选、右键快捷日期相对档（一小时后/今天晚些时候/明天 09:00/下周一 09:00 +
+   选择日期和时间/清除）、标签管理行内编辑、云端诊断卡（仅推送/先拉后推 + 孤儿清理说明）；
+   既有 1280×832 / 900×600 × 高 DPI 全表面零 Escape 保持；
+5. 正式无 tooling release 构建成功并记录字节数/sha256 前 16；`perf_interact`、20k/50k/100k 真窗探针、
+   `ORBIT_RUNE_GPU=1` 复测、`present_probe` 按新 rev 复采并回写 `baselines.json#rune`；
+6. 截图目检全视图/最小窗无可见溢出、遮挡、错位；文档同步：docs/19 本节、CHANGELOG Unreleased、README、
+   baselines、`.goal-loop-ledger.md`；每节点独立 commit 并推送 `main`，工作区干净。
+
+### 59.2 阶段计划（原子节点 / 交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收条件 | 预算 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + `origin/main` 快进（仅 main，无其它可合并分支）；R46 P7/P8 收口（`99921d20`）；本节计划入库 | 工作区干净；`HEAD == origin/main`；八门禁基线全绿 | 0.3h |
+| P1 上游追新 | `Cargo.toml`/About OSS 升 `a2c59a47…`；本地 worktree `.refs/rune-a2c59a47`；`cargo check --all-targets` / `cargo test --lib` 复核 | check/fmt/clippy 0；test 191×2；锁文件与上游一致 | 0.7h |
+| P2 侧栏/列表交互 | 窄窗自动折叠（<1024 自动收起，手动覆盖优先并持久化）；未分组拖拽排序（前驱项目 `sidebar_ungrouped_after` 持久化 + 项目顺序落库）；列表/表格 Shift 区间多选（锚点 + 可见行序） | 新增纯逻辑/无头用例通过；全量 test 绿 | 1.2h |
+| P3 菜单/标签/诊断长尾 | 右键「截止日期」相对档补齐（一小时后/今天晚些时候 22:00 隐藏已过/明天 09:00/下周一 09:00 + 选择日期和时间/清除）；标签管理行内编辑（编辑态行内输入 + 回车保存）；诊断云端卡（仅推送/先拉后推 + 孤儿清理 + 说明） | 新增用例通过；`rune-parity` 门禁绿 | 1h |
+| P4 UI/布局/动效优化 | 基于新 rev 与参考项目做布局细节巡检：窄窗/高 DPI 零 Escape、侧栏/右键/弹层对齐、hover/press/焦点反馈统一；截图留证目检 | 全表面零 Escape；截图目检无可见瑕疵 | 0.8h |
+| P5 性能复验 | 正式无 tooling release；`perf_interact` 20k；20k/50k/100k 真窗；`ORBIT_RUNE_GPU=1`；`present_probe`；`baselines.json#rune` 回写 | 读数齐全且 `rune-gate --gate` 通过；默认路径结论有证据 | 1.2h |
+| P6 终验交付 | `cargo test --lib` ×2；八门禁；文档/CHANGELOG/README/账本回填；逐节点 commit + 推送 main | Oracle 1–6 全满足 | 0.6h |
+
+### 59.3 参考项目做法更新（R47 P0 审计）
+
+- **opencode**：最新上游显式特性清单（`cpu-boot` / `retained-paint` / `partial-damage` / `virtual-list` /
+  `text-edit` / `layer-effects` / `animated` 等）+ `RUNE_CPU_FIRST=only` / `--renderer cpu` 回退、
+  `--dual-gpu` 预加载；本仓维持默认特性全开 + `ORBIT_RUNE_GPU=1` / `ORBIT_OPAQUE_WINDOW=1` 逃生开关。
+- **CodeNomad**：`default-features = false` 裁剪 + `rune-style-policy` 编译期样式门禁（本仓 `rune-style-audit.mjs`
+  等价）+ `rune-kit` 按需特性。
+- **darkline**：CPU 默认 + 显式 GPU opt-in、`profile.dev` 依赖 `-O3`、无头探针与同一核心复用；本仓对齐。
+- **rune 上游 `a2c59a47`**：EG1-PR5 系列（空间节点裁剪窗口 `SpatialTree`、纯滚动平滑滑行、虚拟化离屏
+  非输入控件保焦、窗口空间绘制偏移与命中几何一致、a11y 增量几何），以及新公开 API：
+  `El::on_press_with(Mods::SHIFT, …)`（带修饰键按压）与 `Drag::press_mods()`，直接支撑本批 Shift 区间多选。
+
+### 59.4 实施记录（逐节点回填）
+
+| 节点 | 落地 | 验证 | 结果 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` 快进 `79e934bb`；R46 P7/P8 收口提交 `99921d20` 并推送；无其它可合并分支 | 八门禁基线全绿；`git status` 干净 | 通过 |
+| P1 上游追新 | 待填 | 待填 | 待填 |
+| P2 侧栏/列表交互 | 待填 | 待填 | 待填 |
+| P3 菜单/标签/诊断长尾 | 待填 | 待填 | 待填 |
+| P4 UI/布局/动效优化 | 待填 | 待填 | 待填 |
+| P5 性能复验 | 待填 | 待填 | 待填 |
+| P6 终验交付 | 待填 | 待填 | 待填 |
