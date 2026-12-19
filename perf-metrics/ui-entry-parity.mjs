@@ -84,14 +84,15 @@ function parseTauriRoutes(source) {
   );
 }
 
-function parseGpuiPageLabels(source) {
-  const labels = new Map();
-  for (const match of source.matchAll(
-    /Page::(\w+)\s*=>\s*Some\("([^"]+)"\.to_owned\(\)\)/g,
-  )) {
-    labels.set(match[1], match[2]);
-  }
-  return labels;
+// GPUI 页面标签匹配表已随 2026-12-19 Apple 侧栏重构移除；页面真值改为 `app.rs`
+// 的 `enum Page` 变体与路由表 `"stats" => Some(Page::Stats)`。这里解析枚举变体，
+// 保留「顶层入口必须仍存在」的门禁语义，不依赖具体侧栏组件写法。
+function parseGpuiPages(source) {
+  const block = source.match(/enum Page \{([\s\S]*?)\}/);
+  if (!block) return new Set();
+  return new Set(
+    [...block[1].matchAll(/^\s*(\w+),/gm)].map((match) => match[1]),
+  );
 }
 
 /** Rune 设置导航行：`item("set-appearance", "外观", ...)`。 */
@@ -126,7 +127,7 @@ const gpuiSettings = parseGpuiSettings(
 const tauriRoutes = parseTauriRoutes(
   read("apps/desktop-tauri/src/components/layout/command-palette.tsx"),
 );
-const gpuiPages = parseGpuiPageLabels(read("apps/desktop-gpui/src/app/sidebar.rs"));
+const gpuiPages = parseGpuiPages(read("apps/desktop-gpui/src/app.rs"));
 const runeSettings = parseRuneSettings(
   read("apps/desktop-rune/src/views/settings.rs"),
 );
