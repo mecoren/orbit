@@ -265,7 +265,28 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
             s.qa_project_effective().is_some(),
             |s: &mut State, tx: &mut rune::Tx| s.open_qa_project_menu(tx),
         ))
-        .child(widgets::kbd(p, "Enter"));
+        .child(if s.quick_add.text.trim().is_empty() {
+            widgets::kbd(p, "Enter")
+        } else {
+            el().key("quick-add-submit")
+                .role("button")
+                .label("添加任务")
+                .help("添加任务（Enter）")
+                .focusable(true)
+                .h(22.0)
+                .px(SPACE_MD)
+                .center()
+                .radius(RADIUS_PILL)
+                .fill(p.accent)
+                .hover(p.accent)
+                .press(p.press)
+                .on_press(|s: &mut State| s.submit_quick_add())
+                .child(
+                    text("添加")
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                        .color(p.on_accent),
+                )
+        });
 
     let mut header = row()
         .key("card-header")

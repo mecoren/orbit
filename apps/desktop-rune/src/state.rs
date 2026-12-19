@@ -612,7 +612,11 @@ pub enum DateTarget {
     DetailStart,
     CreateDue,
     CreateStart,
+    /// 新建抽屉「提醒」自定义时刻。
+    CreateReminder,
     QuickAdd,
+    /// 快速添加工具条「提醒」自定义时刻。
+    QaReminder,
     /// 右键「设置提醒」弹层的时间输入（回填 `quick_reminder.input`）。
     QuickReminder,
 }
@@ -855,6 +859,8 @@ pub struct State {
     pub create_priority: i32,
     pub create_project: Option<i64>,
     pub create_labels: HashSet<i64>,
+    /// 新建抽屉内联新建标签输入（回车/按钮创建并自动勾选）。
+    pub create_label_input: TextEdit,
     /// 新建抽屉重复草稿（与详情编辑器共用六档轴；落库经 `columns()` 收敛）。
     pub create_repeat: logic::RepeatDraft,
     /// 新建抽屉重复编辑器展开态。
@@ -1337,6 +1343,7 @@ impl Default for State {
             create_priority: 0,
             create_project: None,
             create_labels: HashSet::new(),
+            create_label_input: TextEdit::new(""),
             create_repeat: logic::RepeatDraft::default(),
             create_repeat_open: false,
             create_subtasks: TextEdit::new(""),
@@ -3296,9 +3303,16 @@ impl State {
             DateTarget::CreateStart => {
                 self.create_start = TextEdit::new(logic::format_local_datetime(value));
             }
+            DateTarget::CreateReminder => {
+                self.create_reminder = Some(value);
+            }
             DateTarget::QuickAdd => {
                 self.qa_due = Some(value);
                 self.qa_dismissed.remove(&format!("due:{value}"));
+            }
+            DateTarget::QaReminder => {
+                self.qa_reminder = Some(value);
+                self.qa_dismissed.remove(&format!("reminder:{value}"));
             }
             DateTarget::QuickReminder => {
                 if let Some(editor) = self.quick_reminder.as_mut() {
@@ -3324,7 +3338,9 @@ impl State {
             }
             DateTarget::CreateDue => self.create_due = TextEdit::new(""),
             DateTarget::CreateStart => self.create_start = TextEdit::new(""),
+            DateTarget::CreateReminder => self.create_reminder = None,
             DateTarget::QuickAdd => self.qa_due = None,
+            DateTarget::QaReminder => self.qa_reminder = None,
             DateTarget::QuickReminder => {
                 if let Some(editor) = self.quick_reminder.as_mut() {
                     editor.input = TextEdit::new("");
@@ -3357,6 +3373,7 @@ impl State {
         self.create_priority = 0;
         self.create_project = self.project_filter.flatten();
         self.create_labels.clear();
+        self.create_label_input = TextEdit::new("");
         self.create_repeat = logic::RepeatDraft::default();
         self.create_repeat_open = false;
         self.create_subtasks = TextEdit::new("");
@@ -3449,6 +3466,48 @@ impl State {
         if !self.create_labels.remove(&id) {
             self.create_labels.insert(id);
         }
+    }
+
+    /// 新建抽屉内联新建标签：空名忽略；同名标签直接选中；否则落库并以调色板色创建，
+    /// 写成功后回填标签表并自动勾选（与详情内联新建同口径，不退出新建抽屉）。
+    pub fn create_label_inline(&mut self) {
+        let title = self.create_label_input.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        self.create_label_input = TextEdit::new("");
+        if let Some(existing) = self.snapshot.as_ref().and_then(|snap| {
+            snap.labels
+                .iter()
+                .find(|label| label.title.eq_ignore_ascii_case(&title))
+        }) {
+            self.create_labels.insert(existing.id);
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        let palette = ["#3b82f6", "#f59e0b", "#ef4444", "#10b981", "#8b5cf6"];
+        let index = self
+            .snapshot
+            .as_ref()
+            .map(|snap| snap.labels.len())
+            .unwrap_or(0)
+            % palette.len();
+        let color = palette[index].to_string();
+        service::kick(&rt, &tx, &w, async move {
+            let result = async {
+                let id = service::create_label(&pool, title, Some(color)).await?;
+                let labels = service::load_labels(&pool).await?;
+                Ok((id, labels))
+            }
+            .await;
+            Msg::InlineLabelDone(result)
+        });
     }
 
     pub fn submit_create(&mut self) {
@@ -3606,6 +3665,9 @@ impl State {
         menu = add("reminder:1h", "1 小时后", Some(in_hour), menu);
         let tomorrow = logic::due_at_local(1, 9);
         menu = add("reminder:tomorrow", "明天 9:00", Some(tomorrow), menu);
+        menu = menu
+            .separator()
+            .item(rune::PopupItem::new("reminder:pick", "选择日期和时间…"));
         tx.popup_menu(
             menu,
             "create-reminder",
@@ -3624,6 +3686,12 @@ impl State {
                 }
                 Some("reminder:1h") => s.create_reminder = Some(logic::now_ms() + 3_600_000),
                 Some("reminder:tomorrow") => s.create_reminder = Some(logic::due_at_local(1, 9)),
+                Some("reminder:pick") => {
+                    let initial = s
+                        .create_reminder
+                        .or_else(|| logic::parse_local_datetime(s.create_due.text.trim()));
+                    s.open_date_picker(DateTarget::CreateReminder, initial);
+                }
                 _ => {}
             },
         );
@@ -5081,8 +5149,14 @@ impl State {
                     .checked(current == Some(tomorrow)),
             )
             .separator()
+            .item(rune::PopupItem::new("qa-reminder:pick", "选择日期和时间…"))
             .item(rune::PopupItem::new("qa-reminder:clear", "不提醒").checked(current.is_none()));
         tx.popup_menu(menu, "qa-reminder", |s: &mut State, picked, _| {
+            if picked == Some("qa-reminder:pick") {
+                let initial = s.qa_reminder;
+                s.open_date_picker(DateTarget::QaReminder, initial);
+                return;
+            }
             let value = match picked {
                 Some("qa-reminder:hour") => Some(logic::now_ms() + 3_600_000),
                 Some("qa-reminder:tonight") => Some(logic::due_at_local(0, 18)),
@@ -10473,6 +10547,7 @@ impl State {
         self.create_priority = 0;
         self.create_project = self.project_filter.flatten();
         self.create_labels.clear();
+        self.create_label_input = TextEdit::new("");
         self.create_repeat = logic::RepeatDraft::default();
         self.create_repeat_open = false;
         self.create_subtasks = TextEdit::new("");
@@ -10850,6 +10925,17 @@ impl State {
                 }
             }
             Msg::Reloading => self.busy = true,
+            Msg::InlineLabelDone(result) => match result {
+                Ok((id, labels)) => {
+                    if let Some(snapshot) = self.snapshot.as_mut() {
+                        snapshot.apply_labels(labels);
+                        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+                    }
+                    self.create_labels.insert(id);
+                    self.push_toast("标签已创建", None, ToastKind::Success);
+                }
+                Err(error) => self.push_toast(error, None, ToastKind::Error),
+            },
             Msg::ExitSyncDone(result) => self.finish_exit_sync(result),
             Msg::Trash(tasks) => {
                 self.trash = tasks;

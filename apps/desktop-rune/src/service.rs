@@ -684,6 +684,8 @@ pub enum Msg {
         message: String,
         meta: Option<Box<MetaPatch>>,
     },
+    /// 新建抽屉内联新建标签：返回新标签 id 与重载后的标签表（用于自动勾选）。
+    InlineLabelDone(Result<(i64, Vec<TodoLabel>), String>),
     /// 更新检查完成（`Ok(None)` = 已是最新版本）。
     UpdateChecked(Box<Result<Option<crate::updater::DesktopUpdate>, String>>),
     /// 更新包下载 + 验签完成（字节 + 版本；安装由状态层拉起）。

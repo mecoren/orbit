@@ -1353,6 +1353,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 新建/快速添加共用日期选择器：提醒目标写回与清除（自定义提醒时刻）。
+    #[test]
+    fn reminder_date_picker_targets_write_back_and_clear() {
+        let mut state = State::default();
+        let tomorrow = crate::logic::day_start(crate::logic::now_ms()) + 86_400_000;
+        state.open_date_picker(crate::state::DateTarget::QaReminder, None);
+        state.date_picker_select(tomorrow);
+        state.date_picker_hour(0);
+        state.date_picker_minute(0);
+        state.date_picker_confirm();
+        let picked = state.qa_reminder.expect("快速添加提醒应写回");
+        assert_eq!(picked, tomorrow + 18 * 3_600_000);
+        state.open_date_picker(crate::state::DateTarget::QaReminder, Some(picked));
+        state.date_picker_clear();
+        assert!(state.qa_reminder.is_none(), "清除后快速添加提醒应为空");
+
+        state.open_date_picker(crate::state::DateTarget::CreateReminder, None);
+        state.date_picker_select(tomorrow);
+        state.date_picker_confirm();
+        let picked = state.create_reminder.expect("新建提醒应写回");
+        assert_eq!(picked, tomorrow + 18 * 3_600_000);
+        state.open_date_picker(crate::state::DateTarget::CreateReminder, Some(picked));
+        state.date_picker_clear();
+        assert!(state.create_reminder.is_none(), "清除后新建提醒应为空");
+    }
+
+    /// 新建抽屉内联新建标签：同名标签直接选中（不重复落库）。
+    #[test]
+    fn create_drawer_inline_label_selects_existing() {
+        let mut state = State::default();
+        state.snapshot = Some(crate::service::Snapshot {
+            labels: vec![orbit_core::models::business::TodoLabel {
+                id: 7,
+                uuid: "u-7".to_string(),
+                title: "工作".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 0,
+                updated_at: 0,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..crate::service::Snapshot::default()
+        });
+        state.create_label_input = rune::TextEdit::new("工作");
+        state.create_label_inline();
+        assert!(state.create_labels.contains(&7), "同名标签应自动勾选");
+        assert!(state.create_label_input.text.is_empty(), "输入框应清空");
+    }
+
     /// 完整新建抽屉：动作行/快捷键入口渲染表单，Esc 关闭。
     #[test]
     fn create_drawer_renders_full_form() {
@@ -1368,6 +1418,8 @@ mod tests {
             "create-project",
             "create-repeat",
             "create-subtasks",
+            "create-label-input",
+            "create-label-add",
             "create-submit",
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
@@ -2130,6 +2182,7 @@ mod tests {
             "qa-reminder",
             "qa-priority",
             "qa-project",
+            "quick-add-submit",
             "qa-chips",
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");

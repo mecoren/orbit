@@ -1508,11 +1508,29 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
     }
     if all_labels.is_empty() {
         labels = labels.child(
-            text("暂无标签 · 可稍后在详情里添加")
+            text("暂无标签 · 可在下方新建")
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         );
     }
+    let label_compose = row()
+        .key("create-label-compose")
+        .w_full()
+        .gap(SPACE_SM)
+        .center_y()
+        .child(
+            TextInput::new(&s.create_label_input)
+                .placeholder("新建标签，回车添加")
+                .width(Some(190.0))
+                .height(26.0)
+                .on_edit(|s: &mut State| &mut s.create_label_input)
+                .on_submit(|s: &mut State, _| s.create_label_inline())
+                .build(kit)
+                .key("create-label-input"),
+        )
+        .child(action_button(p, "create-label-add", "新建", false, |s| {
+            s.create_label_inline()
+        }));
 
     let header = row()
         .gap(SPACE_MD)
@@ -1766,7 +1784,17 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 el().key("create-repeat-editor-mount")
             }
         })
-        .child(text_field(p, kit, "标签", labels))
+        .child(text_field(
+            p,
+            kit,
+            "标签",
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(SPACE_SM)
+                .child(labels)
+                .child(label_compose),
+        ))
         .child(
             TextArea::new(&s.create_subtasks)
                 .width(None)
