@@ -240,7 +240,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     // 窄窗横向滚动（对齐 Tauri `overflow-x-auto` + `min-w-[860px]`）：表头与表体
     // 同在一张卡内一起横滚，列宽与表头/行共线不被压缩裁切；宽窗直接铺满可用宽度。
     let card = widgets::card(p).key("table-card").child(head).child(body);
-    let detail_w = if s.detail_open && s.selected.is_some() {
+    let detail_w = if s.detail_open {
         s.detail_width + SPACE_TEN
     } else {
         0.0

@@ -668,6 +668,20 @@ pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
     k
 }
 
+/// 菜单专用 Kit：对齐 GPUI `ui/menu.rs`（26 圆角卡 + 4 内边距、30 高行 + 12 圆角、
+/// 15 号正文）。只用于菜单浮层，不改变其它控件的 `radius.md` / `ui_compact`。
+pub fn build_menu_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
+    let mut k = build_kit(dark, accent);
+    k.radius.md = crate::ui::tokens::RADIUS_CARD;
+    k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
+        height: 30.0,
+        radius: 12.0,
+        selected_fill: None,
+    });
+    k.ty.ui_compact = style(rune::TextStyle::new(15.0, 400.0).lh(20.0));
+    k
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,6 +724,27 @@ mod tests {
         assert_eq!(k.radius.xl, 26.0);
         assert_eq!(k.metrics.field.expect("field").radius, 12.0);
         assert_eq!(k.metrics.popup_row.expect("popup row").radius, 14.0);
+    }
+
+    /// 菜单专用 kit 对齐 GPUI `ui/menu.rs`：卡 26 圆角、行 30 高 12 圆角、15 号字；
+    /// 不影响通用 kit（其它控件仍 14 圆角 / 13 号字）。
+    #[test]
+    fn menu_kit_matches_gpui_menu_geometry() {
+        let base = build_kit(false, None);
+        let menu = build_menu_kit(false, None);
+        assert_eq!(base.radius.md, 14.0);
+        assert_eq!(menu.radius.md, 26.0);
+        let row = menu.metrics.popup_row.expect("popup row");
+        assert_eq!(row.height, 30.0);
+        assert_eq!(row.radius, 12.0);
+        let expected_font = style(rune::TextStyle::new(15.0, 400.0).lh(20.0));
+        assert_eq!(menu.ty.ui_compact.size, expected_font.size);
+        assert_eq!(menu.ty.ui_compact.line_height, expected_font.line_height);
+        assert_eq!(
+            menu.metrics.menu.expect("menu").check_placement,
+            rune_kit::MenuCheckPlacement::Leading
+        );
+        assert!(menu.elevation.floating.is_empty());
     }
 
     /// Mica 半透明合成：透明底透出 top 的 alpha，不透明底退化为普通混合。

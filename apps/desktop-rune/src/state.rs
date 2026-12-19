@@ -1233,6 +1233,8 @@ pub struct State {
 
     kit_light: rune_kit::Kit,
     kit_dark: rune_kit::Kit,
+    menu_kit_light: rune_kit::Kit,
+    menu_kit_dark: rune_kit::Kit,
 }
 
 impl Default for State {
@@ -1590,6 +1592,8 @@ impl Default for State {
             autostart: false,
             kit_light: theme::build_kit(false, None),
             kit_dark: theme::build_kit(true, None),
+            menu_kit_light: theme::build_menu_kit(false, None),
+            menu_kit_dark: theme::build_menu_kit(true, None),
         }
     }
 }
@@ -1615,6 +1619,8 @@ impl State {
         let accent = self.active_accent_hex();
         self.kit_light = theme::build_kit(false, accent);
         self.kit_dark = theme::build_kit(true, accent);
+        self.menu_kit_light = theme::build_menu_kit(false, accent);
+        self.menu_kit_dark = theme::build_menu_kit(true, accent);
     }
 
     /// 应用自定义主题：基底亮暗随主题、强调色覆盖、落盘。
@@ -1738,6 +1744,15 @@ impl State {
             &self.kit_dark
         } else {
             &self.kit_light
+        }
+    }
+
+    /// 菜单专用 kit（GPUI 菜单规格：26 圆角卡 / 12 圆角行 / 15 号字）。
+    pub fn menu_kit(&self, dark: bool) -> &rune_kit::Kit {
+        if dark {
+            &self.menu_kit_dark
+        } else {
+            &self.menu_kit_light
         }
     }
 

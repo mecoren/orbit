@@ -551,7 +551,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     let days = s.calendar_span.clamp(1, 14);
     // 列宽按可用内容宽自适应（日历卡宽 = 窗口 − 侧栏 − 左右页边距 − 详情面板）：
     // 固定 120px 在「两周」或 900 宽最小窗 / 详情展开时会裁掉右侧列（且无法横向滚动）。
-    let detail_w = if s.detail_open && s.selected.is_some() {
+    let detail_w = if s.detail_open {
         s.detail_width + SPACE_TEN
     } else {
         0.0

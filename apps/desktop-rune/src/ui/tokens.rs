@@ -46,7 +46,8 @@ pub const PROJECT_ROW_HEIGHT: f32 = NAV_ROW_HEIGHT;
 pub const STATUS_BAR_HEIGHT: f32 = 31.;
 pub const DETAILS_WIDTH: f32 = 348.;
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
-pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
+// 窗控命中区占满标题栏高（hover 满高），图标居中与相邻动作钮同中线。
+pub const CAPTION_BUTTON_HEIGHT: f32 = TITLE_BAR_HEIGHT;
 pub const TAB_BAR_HEIGHT: f32 = 32.;
 pub const TAB_BAR_GAP: f32 = 6.;
 

@@ -35,12 +35,11 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let header = row()
         .key("detail-header")
         .w_full()
-        .px(SPACE_XXL)
-        .pt(SPACE_XXL)
-        .pb(SPACE_LG)
-        .gap(SPACE_MD)
+        .px(SPACE_XL)
+        .pt(SPACE_XL)
+        .pb(SPACE_SM)
+        .gap(SPACE_SM)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(widgets::checkbox(
             p,
             "detail-check",
@@ -104,9 +103,9 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
-        .px(SPACE_XXL)
+        .px(SPACE_XL)
         .pt(SPACE_LG)
-        .pb(SPACE_XXL)
+        .pb(SPACE_XL)
         .gap(SPACE_LG)
         .child(properties(s, p, id, task, today, kit))
         .child(description(s, p, kit))
@@ -119,16 +118,17 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(activity_section(s, p, s.detail_data.as_ref()))
         .scroll_with_bar(p);
 
+    // Apple 风格浮起详情卡：air 底内嵌 26pt 圆角白卡（hairline + 轻阴影），
+    // 与左侧菜单浮卡同一层次；宽度拖拽把手在卡片左缘外侧（不入裁剪区）。
     col()
-        .key("detail-panel")
+        .key("detail-shell")
         .w(s.detail_width)
         .h_full()
-        .fill(p.card())
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke)
-        // 宽度拖拽把手压在左描边上（5px 热区，负向探入卡片间隙）。
+        .py(SPACE_MD)
+        .pr(SPACE_MD)
         .child(
             el().key("detail-resize")
-                .w(5.0)
+                .w(6.0)
                 .h_full()
                 .absolute(-3.0, 0.0)
                 .hover(p.hover)
@@ -140,38 +140,52 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                     }
                 }),
         )
-        .child(header)
-        .child(body)
-        .on_drop_files(|s: &mut State, files, _| s.add_attachments(files))
-        // 剪贴板图片粘贴（Ctrl+V）：只在详情打开时生效；文本粘贴由输入框自己消费。
-        .on_paste_content(|s: &mut State, content, _| {
-            if let Some(image) = content.image() {
-                s.paste_attachment_png(image.png().to_vec());
-            }
-        })
+        .child(
+            widgets::card(p)
+                .key("detail-panel")
+                .w_full()
+                .h_full()
+                .child(header)
+                .child(body)
+                .on_drop_files(|s: &mut State, files, _| s.add_attachments(files))
+                // 剪贴板图片粘贴（Ctrl+V）：只在详情打开时生效；文本粘贴由输入框自己消费。
+                .on_paste_content(|s: &mut State, content, _| {
+                    if let Some(image) = content.image() {
+                        s.paste_attachment_png(image.png().to_vec());
+                    }
+                }),
+        )
 }
 
 fn empty_panel(s: &State, p: &Palette) -> El {
     col()
-        .key("detail-empty")
+        .key("detail-shell")
         .w(s.detail_width)
         .h_full()
-        .fill(p.card())
-        .center()
-        .child(widgets::empty_state(
-            p,
-            &icons::PANEL_LEFT,
-            "选择一条任务",
-            "点击列表中的任务查看属性、描述与附件。",
-        ))
+        .py(SPACE_MD)
+        .pr(SPACE_MD)
+        .child(
+            widgets::card(p)
+                .key("detail-empty")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .center()
+                .child(widgets::empty_state(
+                    p,
+                    &icons::PANEL_LEFT,
+                    "选择一条任务",
+                    "点击列表中的任务查看属性、描述与附件。",
+                )),
+        )
 }
 
 fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
     let mut panel = col()
         .key("detail-loading")
-        .w(s.detail_width)
-        .h_full()
-        .fill(p.card())
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .gap(SPACE_MD)
         .center();
     if loading {
@@ -188,7 +202,13 @@ fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
             "任务数据尚未就绪，请稍后重试。",
         ));
     }
-    panel
+    col()
+        .key("detail-shell")
+        .w(s.detail_width)
+        .h_full()
+        .py(SPACE_MD)
+        .pr(SPACE_MD)
+        .child(widgets::card(p).w_full().h_full().child(panel))
 }
 
 fn properties(
@@ -850,7 +870,7 @@ fn description(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                 ),
         );
     }
-    section
+    section_panel(p, section)
 }
 
 fn labels_section(
@@ -977,7 +997,7 @@ fn labels_section(
         }
         section = section.child(picker);
     }
-    section
+    section_panel(p, section)
 }
 
 /// 关联任务：搜索候选 + 当前关联列表（双向）。
@@ -1056,8 +1076,6 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
         .key("detail-relations-section")
         .w_full()
         .gap(SPACE_SM)
-        .pt(SPACE_SM)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
         .child(section_title(p, &icons::LINK, "关联任务", None))
         .child(rows)
         .child(
@@ -1092,7 +1110,7 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
         }
         section = section.child(list);
     }
-    section
+    section_panel(p, section)
 }
 
 fn subtasks_section(
@@ -1223,6 +1241,10 @@ fn subtasks_section(
         .key("detail-subtasks-section")
         .w_full()
         .gap(SPACE_SM)
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+        .padding(SPACE_LG)
         .child(section_title(p, &icons::LIST_TODO, "子任务", None))
         .child(
             text(format!("{done}/{}", detail.subtasks.len()))
@@ -1373,6 +1395,10 @@ fn reminders_section(
         .key("detail-reminders-section")
         .w_full()
         .gap(SPACE_SM)
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+        .padding(SPACE_LG)
         .child(section_title(p, &icons::BELL, "提醒", None))
         .child(list)
         .child(
@@ -1610,6 +1636,10 @@ fn attachments_section(s: &State, p: &Palette) -> El {
         .key("detail-attachments-section")
         .w_full()
         .gap(SPACE_SM)
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+        .padding(SPACE_LG)
         .child(section_title(p, &icons::PAPERCLIP, "附件", None))
         .child(list)
         .child(
@@ -1706,6 +1736,10 @@ fn comments_section(
         .key("detail-comments-section")
         .w_full()
         .gap(SPACE_SM)
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+        .padding(SPACE_LG)
         .child(section_title(p, &icons::MESSAGE_SQUARE, "评论", None))
         .child(list)
         .child(
@@ -1815,8 +1849,10 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
         .key("detail-activity-section")
         .w_full()
         .gap(SPACE_SM)
-        .pt(SPACE_SM)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+        .padding(SPACE_LG)
         .child(section_title(p, &icons::CLOCK, "活动", None))
         .child(list);
     if has_more {
@@ -1855,6 +1891,15 @@ fn activity_label(action: &str) -> &'static str {
     }
 }
 
+/// Apple 风格内嵌分组卡：20→18pt 同心圆角、hairline、card_soft tile 底。
+fn section_panel(p: &Palette, section: El) -> El {
+    section
+        .radius(RADIUS_CARD_INNER)
+        .border(1.0, p.stroke)
+        .fill(p.card_soft())
+        .padding(SPACE_LG)
+}
+
 fn prop_row(
     p: &Palette,
     ic: &'static rune::Icon,
@@ -1868,19 +1913,19 @@ fn prop_row(
         .w_full()
         .gap(SPACE_SM)
         .center_y()
-        .child(icon(ic, ICON_XS).color(p.muted))
+        .child(icon(ic, ICON_XS).color(p.faint))
         .child(
             text(label)
-                .font(theme::style(theme::TEXT_XS))
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                 .color(p.muted)
                 .w(56.0),
         )
         .child(
             el().key(format!("prop-value-{label}"))
-                .h(26.0)
-                .px(SPACE_SM)
+                .h(30.0)
+                .px(SPACE_MD)
                 .grow(1.0)
-                .radius(RADIUS)
+                .radius(10.0)
                 .hover(p.hover)
                 .on_press(on_press)
                 .child(
@@ -1901,16 +1946,18 @@ fn small_action(
     el().key(key.into())
         .role("button")
         .label(label)
-        .h(24.0)
-        .px(SPACE_MD)
+        .h(26.0)
+        .px(SPACE_LG)
         .center()
-        .radius(RADIUS)
-        .hover(p.hover)
-        .press(p.press)
+        .radius(RADIUS_PILL)
+        .border(1.0, p.stroke)
+        .fill(p.control)
+        .hover_fill(p.control_hover)
+        .press_fill(p.press)
         .on_press(on_press)
         .child(
             text(label)
-                .font(theme::style(theme::TEXT_CAPTION))
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                 .color(p.muted),
         )
 }
@@ -1927,10 +1974,10 @@ fn section_title(
         .w_full()
         .gap(SPACE_SM)
         .center_y()
-        .child(icon(ic, ICON_SM).color(p.muted))
+        .child(icon(ic, ICON_SM).color(p.faint))
         .child(
             text(label)
-                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                 .color(p.muted),
         )
         .child(el().grow(1.0));

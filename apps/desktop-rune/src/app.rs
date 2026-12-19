@@ -284,6 +284,7 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
         .padding(SPACE_XS)
         .separator_spacing(4.0, 4.0)
         .inner_border(1.0)
+        .border_color(p.stroke_strong)
         .surface_fill(p.flyout)
         .on_close_tx(move |s: &mut State, tx: &mut rune::Tx| {
             close_open.borrow_mut().clear();
@@ -302,7 +303,7 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
         };
     }
     let before = layer.len();
-    menu.build_overlay(s.kit(dark), &mut layer);
+    menu.build_overlay(s.menu_kit(dark), &mut layer);
     // 进场 167ms 淡入（Argus 菜单只做 opacity，不做卡面缩放）；退场即时。
     for overlay in &mut layer[before..] {
         let element = std::mem::replace(overlay, el());
@@ -413,8 +414,8 @@ fn menu_entries(
                 let mut row = rune_kit::MenuItem::new(title.clone())
                     .key(sub_key)
                     .disabled(!*enabled);
-                if let Some(icon) = menu_icon("", title) {
-                    row = row.icon(icon);
+                if let Some(glyph) = menu_icon("", title) {
+                    row = row.lead(icon(glyph, 16.0).color(p.muted));
                 }
                 let path: std::rc::Rc<[usize]> = std::rc::Rc::from(path);
                 let toggle_open = std::rc::Rc::clone(open_path);
@@ -473,7 +474,8 @@ pub(crate) fn menu_icon(id: &str, title: &str) -> Option<&'static rune::Icon> {
         "weekly" => &icons::CALENDAR_DAYS,
         "plan-day" => &icons::SUN_MEDIUM,
         "triage" => &icons::INBOX,
-        "multi" => &icons::CIRCLE_CHECK,
+        "reminder" => &icons::BELL,
+        "comment" => &icons::MESSAGE_SQUARE,
         "stats" => &icons::BAR_CHART_3,
         "trash" => &icons::TRASH_2,
         "refresh" => &icons::REFRESH_CW,
@@ -493,6 +495,7 @@ pub(crate) fn menu_icon(id: &str, title: &str) -> Option<&'static rune::Icon> {
             "优先级" => &icons::FLAG,
             "截止日期" => &icons::CALENDAR,
             "移动到项目" => &icons::FOLDER,
+            "标签" => &icons::TAG,
             _ => {
                 if title.contains("删除") || title.contains("清空") {
                     &icons::TRASH_2
@@ -1359,6 +1362,9 @@ fn titlebar(
         .h(TITLE_BAR_HEIGHT)
         .fill(p.background)
         .center_y()
+        // 整条标题栏可拖拽（含搜索框两侧空白）；搜索框/动作钮/窗控子区自行
+        // no_window_drag，双击最大化与右键窗口菜单交给 rune 的 window_drag。
+        .window_drag()
         .child(brand(s, p))
         .child(
             row()
@@ -1373,6 +1379,7 @@ fn titlebar(
                     let filled = !s.search.text.trim().is_empty();
                     row()
                         .key("global-search")
+                        .no_window_drag()
                         .w(search_width)
                         .h(CONTROL_HEIGHT)
                         .pl(SPACE_TEN)
@@ -1477,6 +1484,7 @@ fn titlebar(
         .child(
             row()
                 .key("titlebar-actions")
+                .no_window_drag()
                 .gap(2.0)
                 .pr(insets.trailing.max(SPACE_XS) + 4.0 * CAPTION_BUTTON_WIDTH)
                 .center_y()
@@ -1544,7 +1552,8 @@ fn titlebar(
         )
 }
 
-/// 窗控组：贴右上角、顶对齐 32 高（Argus caption 走 deferred，始终在遮罩之上）。
+/// 窗控组：贴右上角满高 48（hover 贴满标题栏，图标与动作钮同一中线；Argus caption
+/// 走 deferred，始终在遮罩之上）。
 ///
 /// 从 titlebar 抽出为根级覆盖层：任一 modal/抽屉的全屏 scrim 都在它之下，
 /// 弹层打开时关闭/最小化/最大化/置顶仍可点（2026-12-15 原语审计 P0）。
@@ -1652,7 +1661,7 @@ fn caption_close_red() -> Color {
     theme::rgb(0xd9480f)
 }
 
-/// 自绘窗控按钮：46×32、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
+/// 自绘窗控按钮：46×48 满标题栏高（图标居中）、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
 fn caption_button(
     p: &Palette,
     key: &'static str,
@@ -1928,35 +1937,47 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .focusable(true)
                 .h(NAV_ROW_HEIGHT)
                 .mx(NAV_INSET)
-                .px(SPACE_LG)
-                .gap(SPACE_LG)
+                .px(SPACE_MD)
+                .gap(SPACE_TEN)
                 .center_y()
                 .radius(RADIUS_MENU)
-                .fill(if active { p.sidebar_active() } else { NONE })
-                .hover_fill(if active { p.sidebar_active() } else { p.hover })
+                .fill(if active { p.accent } else { NONE })
+                .hover_fill(if active { p.accent } else { p.hover })
                 .press_fill(p.press)
-                .child(if active {
-                    el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
-                        .w(3.0)
-                        .h(16.0)
-                        .radius(2.0)
-                        .fill(p.accent)
-                } else {
-                    el()
-                })
                 .on_press(move |s: &mut State| s.apply_saved_filter(id))
                 .on_secondary_press(move |s: &mut State, press, tx| {
                     s.open_filter_menu(id, press, tx)
                 })
-                .child(icon(&icons::FILTER, ICON_MD).color(if active { p.ink } else { p.muted }))
+                .child(
+                    el().size(26.0, 26.0)
+                        .radius(8.0)
+                        .center()
+                        .fill(if active {
+                            Color {
+                                a: 0.16,
+                                ..p.on_accent
+                            }
+                        } else {
+                            p.card_soft()
+                        })
+                        .child(icon(&icons::FILTER, ICON_MD).color(if active {
+                            p.on_accent
+                        } else {
+                            p.muted
+                        })),
+                )
                 .child(
                     text(if broken {
                         format!("{title}（条件损坏）")
                     } else {
                         title.to_string()
                     })
-                    .font(theme::style(theme::TEXT_UI))
-                    .color(p.ink)
+                    .font(theme::style(if active {
+                        theme::TEXT_UI_MEDIUM
+                    } else {
+                        theme::TEXT_UI
+                    }))
+                    .color(if active { p.on_accent } else { p.ink })
                     .grow(1.0)
                     .truncate(),
                 ),
@@ -1965,93 +1986,93 @@ fn sidebar(s: &State, p: &Palette) -> El {
         filters = filters.child(filter_row);
     }
 
-    let mut root = col()
+    // Apple 风格浮起侧栏：air 底内嵌 26pt 圆角玻璃卡（hairline + 轻阴影），
+    // 不再是整高平铺 + 右描边的旧壳层；内部导航选中态走墨色胶囊。
+    let root = col()
         .key("sidebar")
         .w(s.sidebar_width)
         .h_full()
         .fill(p.background)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
+        .padding(SPACE_MD)
         .on_layout(|s: &mut State, rect: [f32; 4]| {
             if s.sidebar_root_rect.get() != rect {
                 s.sidebar_root_rect.set(rect);
             }
         })
         .child(
-            col()
-                .key("sidebar-scroll")
+            widgets::card(p)
+                .key("sidebar-card")
+                .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(views)
-                .child(projects)
-                .child(filters)
-                .scroll_with_bar(p),
-        )
-        .child(
-            col()
-                .key("sidebar-footer")
-                .w_full()
-                .padding(SPACE_SM)
-                .gap(2.0)
-                .fill(p.background)
-                .child(el().w_full().h(1.0).fill(p.stroke).a11y_hidden())
-                .child(widgets::nav_row_motion(
-                    p,
-                    "footer-stats",
-                    &icons::BAR_CHART_3,
-                    "统计",
-                    None,
-                    s.page == Page::Stats,
-                    s.icon_pose("footer-stats"),
-                    |s: &mut State| s.page = Page::Stats,
-                ))
-                .child(widgets::nav_row_motion(
-                    p,
-                    "footer-trash",
-                    &icons::TRASH_2,
-                    "回收站",
-                    None,
-                    s.page == Page::Trash,
-                    s.icon_pose("footer-trash"),
-                    |s: &mut State| s.open_trash(),
-                ))
-                .child(widgets::nav_row_motion(
-                    p,
-                    "footer-settings",
-                    &icons::SETTINGS,
-                    "设置",
-                    None,
-                    s.page == Page::Settings,
-                    s.icon_pose("footer-settings"),
-                    |s: &mut State| s.page = Page::Settings,
-                ))
-                .child(widgets::nav_row_motion(
-                    p,
-                    "footer-about",
-                    &icons::INFO,
-                    "关于",
-                    None,
-                    s.page == Page::About,
-                    s.icon_pose("footer-about"),
-                    |s: &mut State| s.page = Page::About,
-                )),
+                .child(
+                    col()
+                        .key("sidebar-scroll")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec::default())
+                        .child(views)
+                        .child(projects)
+                        .child(filters)
+                        .scroll_with_bar(p),
+                )
+                .child(
+                    col()
+                        .key("sidebar-footer")
+                        .w_full()
+                        .pt(SPACE_XS)
+                        .pb(SPACE_XS)
+                        .gap(2.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .px(SPACE_MD)
+                                .py(SPACE_XS)
+                                .child(el().w_full().h(1.0).fill(p.stroke).a11y_hidden()),
+                        )
+                        .child(widgets::nav_row_motion(
+                            p,
+                            "footer-stats",
+                            &icons::BAR_CHART_3,
+                            "统计",
+                            None,
+                            s.page == Page::Stats,
+                            s.icon_pose("footer-stats"),
+                            |s: &mut State| s.page = Page::Stats,
+                        ))
+                        .child(widgets::nav_row_motion(
+                            p,
+                            "footer-trash",
+                            &icons::TRASH_2,
+                            "回收站",
+                            None,
+                            s.page == Page::Trash,
+                            s.icon_pose("footer-trash"),
+                            |s: &mut State| s.open_trash(),
+                        ))
+                        .child(widgets::nav_row_motion(
+                            p,
+                            "footer-settings",
+                            &icons::SETTINGS,
+                            "设置",
+                            None,
+                            s.page == Page::Settings,
+                            s.icon_pose("footer-settings"),
+                            |s: &mut State| s.page = Page::Settings,
+                        ))
+                        .child(widgets::nav_row_motion(
+                            p,
+                            "footer-about",
+                            &icons::INFO,
+                            "关于",
+                            None,
+                            s.page == Page::About,
+                            s.icon_pose("footer-about"),
+                            |s: &mut State| s.page = Page::About,
+                        )),
+                ),
         );
-    // 跨 section 单条选中指示条：视图/项目/筛选器的活动行共用一条，
-    // 换区时按活动行绝对 y 弹簧滑移（250ms），不再「一区消失、另一区出现」。
-    if let Some(rect) = s.sidebar_active_rect.get() {
-        let root_rect = s.sidebar_root_rect.get();
-        let y = (rect[1] - root_rect[1] + (rect[3] - 16.0) / 2.0)
-            .clamp(0.0, (root_rect[3] - 16.0).max(0.0));
-        root = root.child(
-            el().key("sidebar-active-indicator")
-                .absolute(NAV_INSET, y)
-                .size(3.0, 16.0)
-                .radius(1.5)
-                .fill(p.accent)
-                .a11y_hidden()
-                .motion(rune::Spring::new(0.25, 0.0)),
-        );
-    }
     root
 }
 
@@ -2261,23 +2282,14 @@ fn project_row(
         .focusable(true)
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .pl(SPACE_LG + project.depth as f32 * 16.0)
-        .pr(SPACE_LG)
-        .gap(SPACE_LG)
+        .pl(SPACE_MD + project.depth as f32 * 14.0)
+        .pr(SPACE_MD)
+        .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS_MENU)
-        .fill(if active { p.sidebar_active() } else { NONE })
-        .hover_fill(if active { p.sidebar_active() } else { p.hover })
+        .fill(if active { p.accent } else { NONE })
+        .hover_fill(if active { p.accent } else { p.hover })
         .press_fill(p.press)
-        .child(if active {
-            el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
-                .w(3.0)
-                .h(16.0)
-                .radius(2.0)
-                .fill(p.accent)
-        } else {
-            el()
-        })
         .on_press(move |s: &mut State| s.set_project(Some(id)))
         .on_secondary_press(move |s: &mut State, press, tx| s.open_project_menu(id, press, tx))
         .on_drag(
@@ -2303,14 +2315,6 @@ fn project_row(
                 }
             },
         );
-    if active && project.archived {
-        line = line.child(
-            el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
-                .size(3.0, 16.0)
-                .radius(2.0)
-                .fill(p.accent),
-        );
-    }
     if project.has_children {
         let caret = if collapsed {
             &icons::CHEVRON_RIGHT
@@ -2324,30 +2328,60 @@ fn project_row(
                 .size(14.0, 18.0)
                 .center()
                 .on_press(move |s: &mut State| s.toggle_project_collapse(id))
-                .child(icon(caret, 12.0).color(p.faint)),
+                .child(icon(caret, 12.0).color(if active { p.on_accent } else { p.faint })),
         );
     } else {
         line = line.child(el().size(14.0, 1.0));
     }
-    line.child(icon(&icons::FOLDER, 15.0).color(if project.archived { p.faint } else { color }))
-        .child(
-            text(title)
-                .font(theme::style(theme::TEXT_UI))
-                .color(if active {
-                    p.ink
-                } else if project.archived {
-                    p.faint
-                } else {
-                    p.ink
-                })
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(
-            text(project.count.to_string())
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(if active { p.ink } else { p.faint }),
-        )
+    line.child(
+        el().size(26.0, 26.0)
+            .radius(8.0)
+            .center()
+            .fill(if active {
+                Color {
+                    a: 0.16,
+                    ..p.on_accent
+                }
+            } else {
+                p.card_soft()
+            })
+            .child(icon(&icons::FOLDER, 15.0).color(if active {
+                p.on_accent
+            } else if project.archived {
+                p.faint
+            } else {
+                color
+            })),
+    )
+    .child(
+        text(title)
+            .font(theme::style(if active {
+                theme::TEXT_UI_MEDIUM
+            } else {
+                theme::TEXT_UI
+            }))
+            .color(if active {
+                p.on_accent
+            } else if project.archived {
+                p.faint
+            } else {
+                p.ink
+            })
+            .grow(1.0)
+            .truncate(),
+    )
+    .child(
+        text(project.count.to_string())
+            .font(theme::style(theme::TEXT_CAPTION))
+            .color(if active {
+                Color {
+                    a: 0.78,
+                    ..p.on_accent
+                }
+            } else {
+                p.faint
+            }),
+    )
 }
 
 fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active: bool) -> El {
@@ -2358,36 +2392,51 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .focusable(true)
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .pl(SPACE_LG + 16.0)
-        .pr(SPACE_LG)
-        .gap(SPACE_LG)
+        .pl(SPACE_MD + 20.0)
+        .pr(SPACE_MD)
+        .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS_MENU)
-        .fill(if active { p.sidebar_active() } else { NONE })
-        .hover_fill(if active { p.sidebar_active() } else { p.hover })
+        .fill(if active { p.accent } else { NONE })
+        .hover_fill(if active { p.accent } else { p.hover })
         .press_fill(p.press)
-        .child(if active {
-            el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
-                .w(3.0)
-                .h(16.0)
-                .radius(2.0)
-                .fill(p.accent)
-        } else {
-            el()
-        })
         .on_press(|s: &mut State| s.set_project(None))
-        .child(icon(&icons::INBOX, 15.0).color(color))
+        .child(
+            el().size(26.0, 26.0)
+                .radius(8.0)
+                .center()
+                .fill(if active {
+                    Color {
+                        a: 0.16,
+                        ..p.on_accent
+                    }
+                } else {
+                    p.card_soft()
+                })
+                .child(icon(&icons::INBOX, 15.0).color(if active { p.on_accent } else { color })),
+        )
         .child(
             text(title.to_string())
-                .font(theme::style(theme::TEXT_UI))
-                .color(p.ink)
+                .font(theme::style(if active {
+                    theme::TEXT_UI_MEDIUM
+                } else {
+                    theme::TEXT_UI
+                }))
+                .color(if active { p.on_accent } else { p.ink })
                 .grow(1.0)
                 .truncate(),
         )
         .child(
             text(count.to_string())
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(if active { p.ink } else { p.faint }),
+                .color(if active {
+                    Color {
+                        a: 0.78,
+                        ..p.on_accent
+                    }
+                } else {
+                    p.faint
+                }),
         )
 }
 
@@ -2446,14 +2495,18 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .label(title.clone())
                     .help(title)
                     .focusable(true)
-                    .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+                    .size(32.0, 32.0)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.sidebar_active() } else { NONE })
-                    .hover(p.hover)
-                    .press(p.press)
+                    .fill(if active { p.accent } else { NONE })
+                    .hover_fill(if active { p.accent } else { p.hover })
+                    .press_fill(p.press)
                     .on_press(move |s: &mut State| s.set_project(Some(id)))
-                    .child(icon(&icons::FOLDER, ICON_MD).color(color)),
+                    .child(icon(&icons::FOLDER, ICON_MD).color(if active {
+                        p.on_accent
+                    } else {
+                        color
+                    })),
             );
         }
         for filter in &snapshot.saved_filters {
@@ -2469,15 +2522,15 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .label(title.clone())
                     .help(title)
                     .focusable(true)
-                    .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+                    .size(32.0, 32.0)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.sidebar_active() } else { NONE })
-                    .hover(p.hover)
-                    .press(p.press)
+                    .fill(if active { p.accent } else { NONE })
+                    .hover_fill(if active { p.accent } else { p.hover })
+                    .press_fill(p.press)
                     .on_press(move |s: &mut State| s.apply_saved_filter(id))
                     .child(icon(&icons::FILTER, ICON_MD).color(if active {
-                        p.ink
+                        p.on_accent
                     } else {
                         p.muted
                     })),
@@ -2488,57 +2541,65 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
         .key("sidebar-rail")
         .w(NAV_RAIL_WIDTH)
         .h_full()
-        .items_center()
-        .pt(SPACE_MD)
-        .gap(2.0)
         .fill(p.background)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
-        .child(widgets::icon_button(
-            s,
-            p,
-            "rail-expand",
-            &icons::PANEL_LEFT_OPEN,
-            "展开侧栏",
-            false,
-            |s: &mut State| s.sidebar_collapsed = false,
-        ))
+        .padding(SPACE_XS)
         .child(
-            col()
-                .key("rail-scroll")
+            widgets::card(p)
+                .key("sidebar-rail-card")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(middle)
-                .scroll_with_bar(p),
+                .items_center()
+                .pt(SPACE_SM)
+                .pb(SPACE_SM)
+                .gap(2.0)
+                .child(widgets::icon_button(
+                    s,
+                    p,
+                    "rail-expand",
+                    &icons::PANEL_LEFT_OPEN,
+                    "展开侧栏",
+                    false,
+                    |s: &mut State| s.sidebar_collapsed = false,
+                ))
+                .child(
+                    col()
+                        .key("rail-scroll")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec::default())
+                        .child(middle)
+                        .scroll_with_bar(p),
+                )
+                .child(widgets::icon_button(
+                    s,
+                    p,
+                    "rail-trash",
+                    &icons::TRASH_2,
+                    "回收站",
+                    s.page == Page::Trash,
+                    |s: &mut State| s.open_trash(),
+                ))
+                .child(widgets::icon_button(
+                    s,
+                    p,
+                    "rail-stats",
+                    &icons::BAR_CHART_3,
+                    "统计",
+                    s.page == Page::Stats,
+                    |s: &mut State| s.page = Page::Stats,
+                ))
+                .child(widgets::icon_button(
+                    s,
+                    p,
+                    "rail-settings",
+                    &icons::SETTINGS,
+                    "设置",
+                    s.page == Page::Settings,
+                    |s: &mut State| s.page = Page::Settings,
+                )),
         )
-        .child(widgets::icon_button(
-            s,
-            p,
-            "rail-trash",
-            &icons::TRASH_2,
-            "回收站",
-            s.page == Page::Trash,
-            |s: &mut State| s.open_trash(),
-        ))
-        .child(widgets::icon_button(
-            s,
-            p,
-            "rail-stats",
-            &icons::BAR_CHART_3,
-            "统计",
-            s.page == Page::Stats,
-            |s: &mut State| s.page = Page::Stats,
-        ))
-        .child(widgets::icon_button(
-            s,
-            p,
-            "rail-settings",
-            &icons::SETTINGS,
-            "设置",
-            s.page == Page::Settings,
-            |s: &mut State| s.page = Page::Settings,
-        ))
 }
 
 fn quick_icon(q: QuickView) -> &'static rune::Icon {
@@ -2597,7 +2658,7 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         ViewMode::Table => views::table::render(s, p),
         ViewMode::Matrix => views::matrix::render(s, p),
     });
-    if s.detail_open && s.selected.is_some() {
+    if s.detail_open {
         content = content.child(views::detail::render(s, p, dark));
     }
     let mut page = col()
@@ -2804,9 +2865,11 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     s.detail_open,
                     s.icon_pose("toggle-details"),
                     |s: &mut State, _| {
-                        s.detail_open = !s.detail_open;
-                        if !s.detail_open {
-                            s.selected = None;
+                        // 侧栏弹出时再次点击同一开关 = 收起返回；关闭时连清 selected/detail 状态。
+                        if s.detail_open {
+                            s.close_detail();
+                        } else {
+                            s.detail_open = true;
                         }
                     },
                 ))

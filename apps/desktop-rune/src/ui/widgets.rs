@@ -95,8 +95,8 @@ pub(crate) fn icon_hover_play(
     }
 }
 
-/// 工具栏图标钮（侧栏折叠 rail）：40×36、圆角 4、图标 16；选中态与侧栏
-/// 同口径走中性 `hover_strong` + ink（docs/19 §28.3），hover/press 用替换语义。
+/// 工具栏图标钮（侧栏折叠 rail）：36×36 玻璃圆钮、图标 16；选中态走墨色
+/// 胶囊 + on_accent（Apple 选中态 = ink，不是蓝）；hover/press 用替换语义。
 /// 指针进入播一次 Argus 同款图标动作，静止回落 `group_scale` 微缩放。
 pub fn icon_button(
     state: &crate::state::State,
@@ -107,8 +107,8 @@ pub fn icon_button(
     active: bool,
     on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
-    let bg = if active { p.sidebar_active() } else { NONE };
-    let fg = if active { p.ink } else { p.muted };
+    let bg = if active { p.accent } else { NONE };
+    let fg = if active { p.on_accent } else { p.muted };
     let key: String = key.into();
     let glyph = match state.icon_pose(&key) {
         Some(pose) => icon(ic, ICON_MD).color(fg).transform_matrix(pose.matrix()),
@@ -119,11 +119,11 @@ pub fn icon_button(
         .label(name)
         .help(name)
         .focusable(true)
-        .size(40.0, NAV_ROW_HEIGHT)
-        .radius(RADIUS_PILL)
+        .size(36.0, 36.0)
+        .radius(RADIUS)
         .center()
         .fill(bg)
-        .hover_fill(if active { p.sidebar_active() } else { p.hover })
+        .hover_fill(if active { p.accent } else { p.hover })
         .press_fill(p.press)
         .hover_group()
         .on_hover_change(icon_hover_play(key))
@@ -131,8 +131,8 @@ pub fn icon_button(
         .child(glyph)
 }
 
-/// 标题栏 / 分段里的小图标钮：24×24；指针进入播一次 Argus 同款图标动作，
-/// 静止回落 `group_scale` 微缩放（内容区详情/日历/表格/设置行共用）。
+/// 标题栏 / 分段里的小图标钮：24×24 圆形玻璃（hairline + control 面）；指针进入播
+/// 一次 Argus 同款图标动作，静止回落 `group_scale` 微缩放（详情/日历/表格共用）。
 pub fn icon_button_small(
     state: &crate::state::State,
     p: &Palette,
@@ -156,9 +156,14 @@ pub fn icon_button_small(
         .size(CONTROL_SMALL, CONTROL_SMALL)
         .radius(RADIUS_PILL)
         .center()
-        .fill(if active { p.accent_soft() } else { NONE })
-        .hover(p.hover)
-        .press(p.press)
+        .border(1.0, p.stroke)
+        .fill(if active { p.accent_soft() } else { p.control })
+        .hover_fill(if active {
+            p.accent_soft()
+        } else {
+            p.control_hover
+        })
+        .press_fill(p.press)
         .hover_group()
         .on_hover_change(icon_hover_play(key))
         .on_press(on_press)
@@ -208,10 +213,10 @@ pub fn toolbar_icon_button(
         )
 }
 
-/// 侧导航行：36 高、mx 4、px 12、gap 12、圆角 4；选中 `hover_strong` + ink。
-///
-/// 选中态 hover/press 用**替换**语义（Argus 选中项不再叠层加深）；`draw_indicator
-/// = false` 用于外部统一绘制跨行滑移的选中指示条（侧栏视图区）。
+/// 侧导航行：36 高、mx 4、px 8、gap 10、圆角 14；Apple 风格：
+/// - 选中 = 墨色胶囊（`accent` 底 + `on_accent` 字）；
+/// - 图标落在 26×26 圆角 8 的 tile 小格（未选中 `card_soft`，选中 on_accent 16% 洗底）；
+/// - 不再画 Argus 左侧 3px 指示条（选中胶囊即状态）。
 #[allow(clippy::too_many_arguments)] // 原语：key/图标/文案/计数/选中/指示条/动作。
 pub fn nav_row_ex<S: 'static>(
     p: &Palette,
@@ -225,7 +230,7 @@ pub fn nav_row_ex<S: 'static>(
 ) -> El {
     let key: String = key.into();
     let name: String = name.into();
-    let fg = if active { p.ink } else { p.muted };
+    let fg = if active { p.on_accent } else { p.muted };
     let glyph = icon(ic, ICON_MD).color(fg).group_scale(1.1);
     nav_row_shell(p, key, glyph, name, count, active, draw_indicator).on_press(on_press)
 }
@@ -248,7 +253,7 @@ pub fn nav_row_motion_ex(
     let key: String = key.into();
     let motion_key = key.clone();
     let name: String = name.into();
-    let fg = if active { p.ink } else { p.muted };
+    let fg = if active { p.on_accent } else { p.muted };
     let glyph = icon(ic, ICON_MD).color(fg);
     let glyph = match pose {
         Some(pose) => glyph.transform_matrix(pose.matrix()),
@@ -271,7 +276,7 @@ pub fn nav_row_motion(
     pose: Option<crate::icon_motion::Pose>,
     on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
-    nav_row_motion_ex(p, key, ic, name, count, active, true, pose, on_press)
+    nav_row_motion_ex(p, key, ic, name, count, active, false, pose, on_press)
 }
 
 /// 侧导航行的公共壳（不含 on_press / hover 事件，由调用点按 State 形态挂）。
@@ -282,10 +287,18 @@ fn nav_row_shell(
     name: String,
     count: Option<i64>,
     active: bool,
-    draw_indicator: bool,
+    _draw_indicator: bool,
 ) -> El {
-    let bg = if active { p.sidebar_active() } else { NONE };
-    let fg = if active { p.ink } else { p.muted };
+    let bg = if active { p.accent } else { NONE };
+    let fg = if active { p.on_accent } else { p.ink };
+    let well_bg = if active {
+        Color {
+            a: 0.16,
+            ..p.on_accent
+        }
+    } else {
+        p.card_soft()
+    };
     let mut r = row()
         .key(key)
         .role("button")
@@ -293,35 +306,45 @@ fn nav_row_shell(
         .focusable(true)
         .h(NAV_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .px(SPACE_LG)
-        .gap(SPACE_LG)
+        .px(SPACE_MD)
+        .gap(SPACE_TEN)
         .center_y()
         .radius(RADIUS_MENU)
         .fill(bg)
-        .hover_fill(if active { p.sidebar_active() } else { p.hover })
+        .hover_fill(if active { p.accent } else { p.hover })
         .press_fill(p.press)
         .hover_group();
-    if active && draw_indicator {
-        // Argus 选中指示条（3×16 r2）；跨行滑移由 `sidebar_views_indicator` 统一绘制。
-        r = r.child(
-            el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
-                .size(3.0, 16.0)
-                .radius(2.0)
-                .fill(p.accent),
+    r = r
+        .child(
+            el().size(26.0, 26.0)
+                .radius(8.0)
+                .center()
+                .fill(well_bg)
+                .child(glyph),
+        )
+        .child(
+            text(name)
+                .font(crate::theme::style(if active {
+                    crate::theme::TEXT_UI_MEDIUM
+                } else {
+                    crate::theme::TEXT_UI
+                }))
+                .color(fg)
+                .grow(1.0)
+                .truncate(),
         );
-    }
-    r = r.child(glyph).child(
-        text(name)
-            .font(crate::theme::style(crate::theme::TEXT_UI))
-            .color(fg)
-            .grow(1.0)
-            .truncate(),
-    );
     if let Some(count) = count {
         r = r.child(
             text(count.to_string())
                 .font(crate::theme::style(crate::theme::TEXT_CAPTION))
-                .color(if active { p.accent } else { p.faint }),
+                .color(if active {
+                    Color {
+                        a: 0.78,
+                        ..p.on_accent
+                    }
+                } else {
+                    p.faint
+                }),
         );
     }
     r
@@ -340,7 +363,7 @@ pub fn nav_row<S: 'static>(
     nav_row_ex(p, key, ic, name, count, active, true, on_press)
 }
 
-/// 侧栏分组头：28 高、px 12、11px SEMIBOLD、faint；可选尾部 22 高图标钮。
+/// 侧栏分组头：28 高、px 12、12px MEDIUM、faint（Apple 分组标题）；可选尾部 22 高图标钮。
 #[allow(clippy::type_complexity)] // 原语签名：图标 + 无障碍文案 + 动作。
 pub fn nav_section<S: 'static>(
     p: &Palette,
@@ -351,7 +374,8 @@ pub fn nav_section<S: 'static>(
         .key(format!("section-{name}"))
         .w_full()
         .h(NAV_SECTION_HEIGHT)
-        .px(SPACE_LG)
+        .px(SPACE_MD)
+        .pt(SPACE_XS)
         .center_y()
         .justify_between()
         .child(

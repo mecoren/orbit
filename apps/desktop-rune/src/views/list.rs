@@ -103,7 +103,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     });
     // 宽窗直接铺满可用宽（避免 scroll_x 内容按自然宽收缩、右侧留空白）；仅当可用宽
     // 小于卡片最小宽（900 最小窗 + 详情展开）才包横向滚动承接。
-    let detail_w = if s.detail_open && s.selected.is_some() {
+    let detail_w = if s.detail_open {
         s.detail_width + SPACE_TEN
     } else {
         0.0
