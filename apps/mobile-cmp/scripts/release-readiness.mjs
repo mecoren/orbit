@@ -58,6 +58,7 @@ function loadSources() {
       ktlintCheck: existsApp('scripts/ktlint-check.mjs'),
       releaseLogCheck: existsApp('scripts/release-log-check.mjs'),
       parityReport: existsApp('scripts/parity-report.mjs'),
+      releaseRollback: existsApp('scripts/release-rollback.mjs'),
     },
     ios: [
       'iosApp/iosApp/iOSApp.swift',
@@ -179,6 +180,13 @@ export function evaluate(s) {
   // 6. 对标治理物与依赖唯一性
   check('对标表与第二十七轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第二十七轮'));
   check('门禁脚本齐全（含 token-parity）', Object.values(s.scripts).every(Boolean));
+  check(
+    '回滚工具可执行且文档写明命令',
+    s.scripts.releaseRollback &&
+      readApp('scripts/release-rollback.mjs').includes('release-rollback') &&
+      readApp('scripts/release-rollback.mjs').includes('--self-test') &&
+      s.releaseDoc.includes('release-rollback.mjs'),
+  );
   check(
     '依赖为 Compose + Miuix + SaltUI（均精确锁版）',
     s.catalog.includes('io.github.moriafly:salt-ui') &&

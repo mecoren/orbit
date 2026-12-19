@@ -141,8 +141,15 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
      被推坏版本，检查更新返回「已是最新」。
      ```bash
      gh release download v0.1.3 -p latest-cmp.json --dir /tmp/stable-cmp
-     gh release upload vX.Y.Z /tmp/stable-cmp/latest-cmp.json --clobber
+     node apps/mobile-cmp/scripts/release-rollback.mjs \
+       --previous-manifest /tmp/stable-cmp/latest-cmp.json \
+       --current-version X.Y.Z \
+       --out /tmp/stable-cmp/rollback/latest-cmp.json \
+       --apply --tag vX.Y.Z
      ```
+     脚本先强校验上一稳定版清单（版本严格低于当前、APK 命名与版本一致、SHA-256 合法），
+     再生成回滚清单并 `gh release upload --clobber`；本地/CI 可用
+     `node scripts/release-rollback.mjs --self-test` 执行 9 项正/负向断言。
    - 正确修复路径仍是发布更高 versionCode 的修复版并上传新 `latest-cmp.json`：
      `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`。
    - 已安装坏版本的用户：先导出备份；Android 系统安装器**拒绝 versionCode 降级**
@@ -165,7 +172,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 ## 5. 发布检查单
 
 - [ ] `pnpm bump X.Y.Z` 已执行；`sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过；`git tag --list vX.Y.Z` 为空
-- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` 全 0；`parity-report` 生成并归档
+- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` / `release-rollback --self-test` 全 0；`parity-report` 生成并归档
 - [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功（未签名校验显式 `-PorbitCmpAllowUnsignedRelease=true`；正式发布注入签名四件），APK/AAB 证书指纹与 keystore 一致
 - [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
       侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）

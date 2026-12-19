@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+/**
+ * release-rollback.mjs — CMP 应用内更新回滚清单生成/校验（第二十九轮，零依赖）。
+ *
+ * 背景：`latest-cmp.json` 是 CMP 端「检查更新」的唯一清单。坏版本不删除该资产，
+ * 而是把坏版本 Release 上的 `latest-cmp.json` 替换为指向上一稳定版的清单
+ * （`UpdateService` 只提示严格更高的版本，因此已升级用户不会被降级、未升级用户
+ * 也不会被推坏版本）。本脚本把该回滚动作从文档命令变成可校验工具：
+ * - 校验上一稳定版清单（版本号严格低于当前、APK 命名与版本一致、SHA-256 合法）；
+ * - 生成仅含 `version/pub_date/notes/apk/sha256` 的回滚清单；
+ * - `--apply` 时要求输出文件名必须为 `latest-cmp.json`，再经 `gh release upload` 覆盖挂载；
+ * - `--self-test` 用正/负向样例验证校验逻辑（CI/发版前可执行）。
+ *
+ * 用法：
+ *   node scripts/release-rollback.mjs --self-test
+ *   node scripts/release-rollback.mjs --previous-manifest /tmp/stable-cmp/latest-cmp.json \
+ *     --current-version 0.1.4 --out /tmp/stable-cmp/latest-cmp.json
+ *   node scripts/release-rollback.mjs ... --apply --tag v0.1.4
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+function parseVersion(value) {
+  const match = VERSION_RE.exec(String(value ?? '').trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareVersions(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+/** 校验上一稳定版清单并返回清洗后的回滚字段。 */
+export function validateRollbackManifest(previousRaw, currentVersion) {
+  const current = parseVersion(currentVersion);
+  if (!current) throw new Error(`当前版本号非法：${currentVersion}`);
+  let doc;
+  try {
+    doc = JSON.parse(String(previousRaw ?? ''));
+  } catch (error) {
+    throw new Error(`上一稳定版清单不是合法 JSON：${error.message}`);
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error('上一稳定版清单必须是 JSON 对象');
+  }
+  const version = String(doc.version ?? '').trim();
+  const previous = parseVersion(version);
+  if (!previous) throw new Error(`清单 version 非法：${version || '(空)'}`);
+  if (compareVersions(previous, current) >= 0) {
+    throw new Error(`回滚目标必须严格低于当前版本：previous=${version} current=${String(currentVersion).trim()}`);
+  }
+  const expectedApk = `Orbit-CMP_${version}.apk`;
+  const apk = String(doc.apk ?? '').trim();
+  if (apk !== expectedApk) {
+    throw new Error(`清单 apk 与版本不一致：期望 ${expectedApk}，实际 ${apk || '(空)'}`);
+  }
+  const sha256 = String(doc.sha256 ?? '').trim().toLowerCase();
+  if (!SHA256_RE.test(sha256)) throw new Error('清单 sha256 必须是 64 位十六进制');
+  const pubDate = doc.pub_date == null ? '' : String(doc.pub_date);
+  const notes = doc.notes == null ? '' : String(doc.notes);
+  return {
+    version,
+    pub_date: pubDate,
+    notes,
+    apk,
+    sha256,
+  };
+}
+
+export function buildRollbackManifest(previousRaw, currentVersion) {
+  return `${JSON.stringify(validateRollbackManifest(previousRaw, currentVersion), null, 2)}\n`;
+}
+
+function assertThrows(fn, label) {
+  let threw = false;
+  try {
+    fn();
+  } catch {
+    threw = true;
+  }
+  if (!threw) throw new Error(`self-test 失败：${label} 未抛错`);
+}
+
+function selfTest() {
+  const sha = 'a'.repeat(64);
+  const valid = JSON.stringify({
+    version: '0.1.3',
+    pub_date: '2026-12-18T00:00:00Z',
+    notes: '上一稳定版',
+    apk: 'Orbit-CMP_0.1.3.apk',
+    sha256: sha.toUpperCase(),
+  });
+  const out = JSON.parse(buildRollbackManifest(valid, '0.1.4'));
+  if (out.version !== '0.1.3' || out.apk !== 'Orbit-CMP_0.1.3.apk' || out.sha256 !== sha) {
+    throw new Error('self-test 失败：合法回滚清单字段被改变');
+  }
+  assertThrows(() => buildRollbackManifest(valid, '0.1.3'), '同版本回滚');
+  assertThrows(() => buildRollbackManifest(valid, '0.1.2'), '目标高于当前');
+  assertThrows(() => buildRollbackManifest('not-json', '0.1.4'), '非法 JSON');
+  assertThrows(() => buildRollbackManifest(JSON.stringify({ ...JSON.parse(valid), sha256: 'xyz' }), '0.1.4'), '非法 SHA-256');
+  assertThrows(() => buildRollbackManifest(JSON.stringify({ ...JSON.parse(valid), apk: 'Orbit-CMP_0.1.2.apk' }), '0.1.4'), 'APK 命名不一致');
+  assertThrows(() => buildRollbackManifest(JSON.stringify({ ...JSON.parse(valid), version: '0.1' }), '0.1.4'), '非法版本号');
+  assertThrows(() => buildRollbackManifest(valid, 'v0.1.4'), '非法当前版本号');
+  assertThrows(() => buildRollbackManifest('[]', '0.1.4'), '非对象清单');
+  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（9 项正/负向断言）');
+}
+
+function arg(args, name, fallback) {
+  const index = args.indexOf(name);
+  return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--self-test')) {
+    selfTest();
+    return;
+  }
+  const previousPath = arg(args, '--previous-manifest', '');
+  const currentVersion = arg(args, '--current-version', '');
+  if (!previousPath || !currentVersion) {
+    console.error('用法：node scripts/release-rollback.mjs --previous-manifest <file> --current-version <X.Y.Z> [--out <file>] [--apply --tag vX.Y.Z]');
+    process.exit(1);
+  }
+  const outPath = path.resolve(arg(args, '--out', 'latest-cmp.json'));
+  const apply = args.includes('--apply');
+  const tag = arg(args, '--tag', `v${currentVersion.trim()}`);
+  if (apply && tag !== `v${currentVersion.trim()}`) {
+    console.error(`--apply 的 --tag 必须等于 v${currentVersion.trim()}（实际 ${tag}）`);
+    process.exit(1);
+  }
+  if (apply && path.basename(outPath) !== 'latest-cmp.json') {
+    console.error('--apply 时输出文件名必须是 latest-cmp.json（GitHub Release 资产名必须匹配）');
+    process.exit(1);
+  }
+  let manifest;
+  try {
+    manifest = buildRollbackManifest(readFileSync(previousPath, 'utf8'), currentVersion);
+  } catch (error) {
+    console.error(`RELEASE_ROLLBACK_FAIL：${error.message}`);
+    process.exit(1);
+  }
+  mkdirSync(path.dirname(outPath), { recursive: true });
+  writeFileSync(outPath, manifest, 'utf8');
+  const target = JSON.parse(manifest).version;
+  if (!apply) {
+    console.log(`RELEASE_ROLLBACK_MANIFEST_OK ${target}（当前 ${currentVersion}）→ ${outPath}`);
+    console.log(`如需挂载：node scripts/release-rollback.mjs --previous-manifest ${previousPath} --current-version ${currentVersion} --out ${outPath} --apply --tag ${tag}`);
+    return;
+  }
+  const result = spawnSync('gh', ['release', 'upload', tag, outPath, '--clobber'], { stdio: 'inherit' });
+  if (result.status !== 0) {
+    console.error(`RELEASE_ROLLBACK_APPLY_FAIL：gh release upload ${tag} 退出码 ${result.status}`);
+    process.exit(1);
+  }
+  console.log(`RELEASE_ROLLBACK_APPLIED ${tag} ← latest-cmp.json(version=${target})`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main();
+}

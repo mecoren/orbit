@@ -70,6 +70,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/release-log-check.mjs
       - name: Release readiness gate（版本/签名/三端发布/文档/依赖唯一性，含负向自检）
         run: node apps/mobile-cmp/scripts/release-readiness.mjs --self-test
+      - name: Release rollback tool self-test（回滚清单校验/生成工具自检）
+        run: node apps/mobile-cmp/scripts/release-rollback.mjs --self-test
 
   test:
     needs: verify-version
