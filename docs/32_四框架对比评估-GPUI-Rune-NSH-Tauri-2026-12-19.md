@@ -511,6 +511,15 @@
 
 > 复评建议（基于本日新证据，主表仍保留上午快照以便追溯）：NSH P1 7→9（20k 窗口可见 36–61 ms ≤550 ms，代理口径）、P2 7→9（20k 稳态 123.5–126.8 MB ≤130 MB）、P4 7→8（20k 空闲 CPU 0.016–0.55 s/5s 随定时器/负载波动、50k 1.2–1.6 s/5s 偏高，保守落 ≤0.5 的 8 档；远未到 10 档）、P6 6→7（50k 已实测，100k 未做）；则 NSH 运行时性能折算 19.70→**23.10**、总分 71.80→**75.20**（P raw mean 7.50）；其余分项不变（F1 仍 8：同步进度流缺口；OSS 修正不改变分档）。
 
+### 4.9 2026-12-19 晚 G61 续收口（Rune UI 二批 / NSH 时间轴 / 跨壳几何）
+
+- **Rune UI 二批 `66e9a8d`**：新增 `widgets::panel` 20pt 嵌套弱面板与 `kbd` 复合提示拆分；看板/四象限/日历议程与年视图/列表/表格/详情/回收站/设置/日期选择/统计一致性收口；
+  修复日期选择时间行、详情标题输入、列表 600 宽卡头、矩阵虚拟行高 52→50、议程行高偏差；样式审计 28→**32/32**；`cargo fmt/clippy` 0、**179 passed ×2**（12.51s / 10.44s）、`rune-parity`/`ui-entry-parity`/`cross-shell-geometry`/`rune-gate` 全绿。
+- **NSH**：时间轴单列块窗口化（首屏 40、每 40 展开 `+N 条`）+ `taskMap` computed；`TaskList` 的 `taskRows/taskCount` 与 `TodayStrip` 的 `doneTodayCount/todayLoadMinutes` 收敛 computed（消除 50k 渲染期逐帧 O(n) 扫描）；
+  `perf-probe-fixture` 支持 `ORBIT_NSH_SETTLE_SEC`/`ORBIT_NSH_WINDOW_SEC` 参数；`cross-shell-geometry` 纳入 NSH **9/10 项**（`settings_title=13` 设计差异登记）。
+- **分档不变**：本轮无跨档新证据（Rune 仍受 2 项上游硬编码与 CpuPainter 限制；NSH 仍缺 100k/可交互首帧/p95、签名安装更新与语义缺口），四壳总分维持 **GPUI 88.00 > Tauri 84.20（参考）> Rune 83.10 > NSH 75.20**。
+- **外部阻塞不变**：Inno Setup 6 / `NSH_UPDATER_SECRET`、`makensis`、真实签名升级、GPUI/Rune 非 Windows 真机与读屏/175% 仍为宿主边界；Rune `perf_interact`/release 截图待复采。
+
 ## 五、证据索引与复跑命令
 
 | 证据 | 命令/位置 | 本轮结果（2026-12-19） |
@@ -519,10 +528,10 @@
 | Rune 命令差集 | `node perf-metrics/rune-parity.mjs` | 共享 121；Tauri 独有 40（白名单 40）；Rune 独有 12（白名单 12）；流程 20 项全 ok；`RUNE_PARITY_OK` |
 | NSH 命令/流程门禁 | `node perf-metrics/nsh-parity.mjs` | 共享 130；Tauri 独有 31（白名单 31）；NSH 独有 9（白名单 9）；流程 40+ 项 + 零 `nsh-miuix`；`NSH_PARITY_OK` |
 | 三壳入口一致性 | `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 类 → GPUI/Rune 13 分区 / NSH 13 分区；顶层路由 5 项 → 双壳；共享偏好键 20；NSH 已纳入设置分区校验） |
-| 跨壳几何 | `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK`（10 项 × GPUI/Rune；标题栏 48 / tabs 32 / status 31 / nav 184 / details 348 / row 30 / group_header 30 / table_header 34 / settings_row 68 / settings_title 18；NSH 未纳入） |
+| 跨壳几何 | `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK`（10 项 × GPUI/Rune + 9/10 项 × NSH（settings_title=13 设计差异登记）；标题栏 48 / tabs 32 / status 31 / nav 184 / details 348 / row 30 / group_header 30 / table_header 34 / settings_row 68 / settings_title 18） |
 | GPUI 门禁 | `node perf-metrics/gpui-gate.mjs --gate` | `GPUI_GATE_OK` 12 项：20k 600 ms/120 MB、50k 312.5 ms/119.2 MB、100k 180 MB/0.4 ms、p95 0.49 ms、hidden 91.8 MB、exe 59.2 MB/installer 13.8 MB |
 | Rune 门禁 | `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK` 14 项：20k 171 ms/122.8 MB、50k 125 ms/167.8 MB、idle 0 s/5s、exe 73.4 MB/installer 18.6 MB、交互 idle 0.2 / scroll 5.8 / tapList 14.0 / tapBoard 18.8 / openTask 5.9 ms |
-| Rune 样式审计 | `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（28/28）`（含开关 17×14 按压、hover 14×14） |
+| Rune 样式审计 | `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（32/32）`（新增 inner/panel 圆角、CHIP_HEIGHT、panel() 断言；含开关 17×14 按压、hover 14×14） |
 | 无界容器审计 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组（拦停 0、已登记 0、提示 0） |
 | GPUI 对齐报告 | `node apps/desktop-gpui/scripts/parity-report.mjs` | 已修 CRLF 假红（read 统一 LF 归一）；本机复跑 `PARITY_REPORT_OK（12/12）` |
 | NSH 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | 本轮复跑 **67 tests/67 passed ×2**（冷构建 12m33s / 复跑 1m33s；`CARGO_NET_OFFLINE=true` + 缓存 OpenSSL）；窗口化改动后全绿 |

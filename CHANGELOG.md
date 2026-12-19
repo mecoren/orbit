@@ -32,7 +32,9 @@
 - **Rune UI 细节优化**：新增 `RADIUS_CARD_INNER`/`RADIUS_PANEL`/`CHIP_HEIGHT` 与 `Palette::sidebar_active`/`card_soft`/`priority_soft`；`soft_chip`/`neutral_chip` 原语；侧栏活动行统一强调浅底（导航/项目/筛选/rail/设置/搜索）、工具栏圆钮与侧栏页脚内缩分隔；看板列面板/空列占位/计数胶囊/卡片内圆角与标题提示/优先级+截止软胶囊/标签行；列表快加聚焦描边、表头层级、逾期/标签胶囊、批量条；表格表头弱面板、排序激活底、列显隐胶囊、标签胶囊；统计柱状轨道与分布轨底色/分区标题点；日历今日实心徽章与选中强调描边；空态 48 圆形柔和底。179 单测 ×2 + 全表面 7 组零 Escape + 样式审计 28/28。
 - **NSH 计划项**：新增 `perf-probe-fixture.mjs/.ps1` 复用 core 20k/50k 夹具测量窗口可见启动、稳态 WS 与 5s 空闲 CPU（20k 37–54ms/123–127MB；50k 36–89ms/155–157MB）；看板/四象限/周历/日面板/议程首屏窗口化（+显示更多）；`ui-entry-parity` 纳入 NSH 13 设置分区；OSS 缺口核实为与 Tauri 同口径（S3 兼容 endpoint）。
 - **GPUI 门禁健壮性**：`parity-report.mjs` 统一 LF 归一，修复 Windows CRLF 检出下 Cargo.lock 精确匹配误报（12/12）。
-- **文档**：docs/32 增加 2026-12-19 执行回填与 OSS/NSH 性能修正；docs/19 §56、docs/21 §19、docs/README 索引同步。
+- **Rune UI 二批（`66e9a8d`）**：新增 `widgets::panel` 20pt 嵌套弱面板与 `kbd` 复合提示拆分；看板/四象限/日历议程与年视图/列表/表格/详情/回收站/设置/日期选择/统计一致性收口（选中态、计数胶囊、柔和语义胶囊、空态、tooltip、focusable）；修复日期选择时间行与详情标题输入溢出、列表卡头 600 宽溢出、矩阵虚拟行高 52→50、议程行高统一；样式审计扩至 32/32，179 单测 ×2。
+- **NSH 续收口**：时间轴单列块窗口化（首屏 40 块 + `+N 条` 展开）+ `taskMap` computed；`TaskList` 的 `taskRows/taskCount` 与 `TodayStrip` 今日聚合收敛 computed（消除 50k 渲染期逐帧 O(n) 扫描）；`perf-probe-fixture` 支持 `ORBIT_NSH_SETTLE_SEC`/`ORBIT_NSH_WINDOW_SEC`；`cross-shell-geometry` 纳入 NSH 9/10 项几何锚点（`settings_title=13` 设计差异登记）。
+- **文档**：docs/32 增加 2026-12-19 执行回填与 OSS/NSH 性能修正；docs/19 §56–§57、docs/21 §19–§20、docs/README 索引同步。
 
 ### CMP 第二十八轮：剩余体验细项清零、拖拽/通知队列/窗口化与全量收口（2026-12-19）
 
