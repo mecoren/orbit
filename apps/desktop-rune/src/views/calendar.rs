@@ -3,6 +3,8 @@
 //! 分桶按本地日界（`logic::day_start`），与列表/统计同口径；今日用主题色实心块。
 //! 周起始与周数/节假日显示取 `rune_settings.json`；节假日名称来自 core 快照。
 
+use std::hash::{Hash, Hasher};
+
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
 use rune::{Color, El, GrowthSpec, col, el, row, text};
 
@@ -276,7 +278,14 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
                 .child(grid)
                 .scroll_with_bar(p),
         )
-        .child(day_panel(s, p))
+        .child(range_panel(
+            s,
+            p,
+            local_day_ms(first),
+            local_day_ms(add_months(first, 1)),
+            format!("{}年{}月的任务", first.year(), month),
+            "本月",
+        ))
 }
 
 // ── 周 ──────────────────────────────────────────────────────────────────────
@@ -310,7 +319,20 @@ fn week_view(s: &State, p: &Palette) -> El {
                     .font(theme::style(theme::TEXT_MICRO))
                     .color(if task.done { p.faint } else { p.ink })
                     .truncate()
-                    .on_press(move |s: &mut State| s.open_detail(id)),
+                    .on_press(move |s: &mut State| s.open_detail(id))
+                    // 周视图跨列拖拽改期：按真实列宽吸附到目标日。
+                    .on_drag(
+                        move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                            if drag.phase != rune::Phase::Up || drag.cancelled() {
+                                return;
+                            }
+                            let column_w = s.calendar_week_w.max(1.0);
+                            let days = (drag.dx / column_w).round() as i64;
+                            if days != 0 {
+                                s.reschedule_task_in_field(id, days);
+                            }
+                        },
+                    ),
             );
         }
         cols = cols.child(
@@ -324,6 +346,13 @@ fn week_view(s: &State, p: &Palette) -> El {
                 .radius(RADIUS)
                 .border(1.0, if date == today { p.accent } else { p.stroke })
                 .fill(if date == today { p.accent_soft() } else { NONE })
+                .on_layout_tx(|s: &mut State, rect: [f32; 4], _: &mut rune::Tx| {
+                    s.calendar_week_w = rect[2];
+                })
+                // 右键空白处以该日期新建（与月格/详情口径一致）。
+                .on_secondary_press(move |s: &mut State, _press, tx: &mut rune::Tx| {
+                    s.open_create_on_date(local_day_ms(date), tx);
+                })
                 .child(
                     row()
                         .w_full()
@@ -411,75 +440,252 @@ fn week_view(s: &State, p: &Palette) -> El {
                 .child(cols)
                 .scroll_with_bar(p),
         )
-        .child(day_panel(s, p))
+        .child(range_panel(
+            s,
+            p,
+            local_day_ms(start),
+            local_day_ms(start + Duration::days(7)),
+            format!(
+                "{} 月 {} 日 – {} 月 {} 日",
+                start.month(),
+                start.day(),
+                (start + Duration::days(6)).month(),
+                (start + Duration::days(6)).day()
+            ),
+            "本周",
+        ))
 }
 
-/// 日历右栏：选中日（未选中 = 今天）的任务清单；点击行打开详情、底部新建任务。
-///
-/// 与月历同一份 `tasks_by_day` 派生（日期口径跟随「按截止 / 按开始」），
-/// 与 GPUI `calendar_range_panel` 的「选中日」语义对齐；不另开浮层。
-fn day_panel(s: &State, p: &Palette) -> El {
-    let today_ms = logic::day_start(logic::now_ms());
-    let selected = s.calendar_selected_day.unwrap_or(today_ms);
-    let date = Local
-        .timestamp_millis_opt(selected)
-        .single()
-        .map(|dt| dt.date_naive())
-        .unwrap_or_else(|| Local::now().date_naive());
-    let by_day = tasks_by_day(s);
-    let tasks = by_day.get(&selected).map(|v| v.as_slice()).unwrap_or(&[]);
-    let weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        [date.weekday().num_days_from_monday() as usize];
-    let mut content = col().key("cal-day-panel-list").w_full().gap(2.0);
-    if tasks.is_empty() {
-        content = content.child(
-            text("这一天没有任务")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint)
-                .py(SPACE_MD),
-        );
+/// 日历右栏（月/周共用）：按可见范围聚合任务（日头 + 任务行），点日头定位选中日；
+/// 虚拟行拍平自月/周左格同一份 `by_day` 数据，列表只建可见行。
+fn range_version(s: &State, from_ms: i64, to_ms: i64) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    s.rows_gen.hash(&mut hasher);
+    from_ms.hash(&mut hasher);
+    to_ms.hash(&mut hasher);
+    s.calendar_date_field.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 按行表代际/范围/日期口径缓存拍平右栏（行索引落 `task_refs`）。
+fn ensure_range(s: &State, from_ms: i64, to_ms: i64) {
+    let version = range_version(s, from_ms, to_ms);
+    {
+        let cache = s.calendar_range_cache.borrow();
+        if cache.0 == version && cache.1 == from_ms && cache.2 == to_ms {
+            return;
+        }
     }
-    for &idx in tasks.iter().take(200) {
-        let task = &s.task_refs[idx];
-        let id = task.id;
-        let done = task.done;
-        content = content.child(
+    let mut ordered: Vec<(i64, usize)> = s
+        .visible_task_indices()
+        .iter()
+        .copied()
+        .filter_map(|idx| {
+            let task = &s.task_refs[idx];
+            let raw = if s.calendar_date_field == 0 {
+                task.due
+            } else {
+                task.start
+            };
+            let at = raw?;
+            if at < from_ms || at >= to_ms {
+                return None;
+            }
+            Some((logic::day_start(at), idx))
+        })
+        .collect();
+    ordered.sort_by_key(|(day, _)| *day);
+    let mut entries = Vec::with_capacity(ordered.len() + 31);
+    let mut current_day: Option<i64> = None;
+    for (day, idx) in ordered {
+        if current_day != Some(day) {
+            entries.push(AgendaEntry::Day(day));
+            current_day = Some(day);
+        }
+        entries.push(AgendaEntry::Task(idx));
+    }
+    *s.calendar_range_cache.borrow_mut() = (version, from_ms, to_ms, entries);
+}
+
+fn range_key(s: &State, i: usize) -> std::borrow::Cow<'_, str> {
+    match s.calendar_range_cache.borrow().3.get(i).copied() {
+        Some(AgendaEntry::Day(day)) => format!("cal-range-day-{day}").into(),
+        Some(AgendaEntry::Task(idx)) => s
+            .task_refs
+            .get(idx)
+            .map(|task| format!("cal-range-task-{}", task.id))
+            .unwrap_or_else(|| "cal-range-row".to_string())
+            .into(),
+        None => "cal-range-row".into(),
+    }
+}
+
+fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) -> El {
+    match s.calendar_range_cache.borrow().3.get(i).copied() {
+        Some(AgendaEntry::Day(day)) => {
+            let count = {
+                let cache = s.calendar_range_cache.borrow();
+                let mut count = 0usize;
+                for entry in cache.3.iter().skip(i + 1) {
+                    match entry {
+                        AgendaEntry::Day(_) => break,
+                        AgendaEntry::Task(_) => count += 1,
+                    }
+                }
+                count
+            };
+            let date = Local
+                .timestamp_millis_opt(day)
+                .single()
+                .map(|dt| dt.date_naive())
+                .unwrap_or_else(|| Local::now().date_naive());
+            let selected = day == selected_ms;
+            let weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+                [date.weekday().num_days_from_monday() as usize];
             row()
-                .key(format!("cal-day-task-{id}"))
+                .key(format!("cal-range-day-{day}"))
                 .w_full()
-                .min_h(28.0)
-                .px(SPACE_XS)
+                .h(ROW_HEIGHT)
+                .px(SPACE_SM)
                 .gap(SPACE_SM)
                 .center_y()
                 .radius(RADIUS)
+                .fill(if selected {
+                    widgets::selection_fill(p)
+                } else {
+                    p.card_soft()
+                })
                 .hover(p.hover)
+                .on_press(move |s: &mut State| s.select_calendar_day(day))
+                .child(
+                    text(format!("{} 月 {} 日", date.month(), date.day()))
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(if selected { p.accent } else { p.ink }),
+                )
+                .child(
+                    text(weekday)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(if day == today_ms {
+                    widgets::soft_chip(p, "今天", p.accent)
+                } else {
+                    el()
+                })
+                .child(el().grow(1.0))
+                .child(widgets::count_pill(p, count))
+        }
+        Some(AgendaEntry::Task(idx)) => {
+            let task = &s.task_refs[idx];
+            let id = task.id;
+            let selected = s.multi.contains(&id) || s.selected == Some(id);
+            row()
+                .key(format!("cal-range-task-{id}"))
+                .w_full()
+                .h(ROW_HEIGHT)
+                .px(SPACE_SM)
+                .gap(SPACE_MD)
+                .center_y()
+                .radius(RADIUS)
+                .fill(if selected {
+                    widgets::selection_fill(p)
+                } else {
+                    NONE
+                })
+                .hover(widgets::row_hover_fill(p))
                 .on_press(move |s: &mut State| s.open_detail(id))
                 .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
                     s.open_task_menu(id, press, tx);
                 })
-                .child(el().size(6.0, 6.0).radius(3.0).fill(if done {
-                    p.faint
-                } else {
-                    p.priority(task.priority)
-                }))
+                .child(widgets::checkbox(
+                    p,
+                    format!("range-check-{id}"),
+                    task.done,
+                    format!("完成 {}", &*task.title),
+                    None,
+                    move |s: &mut State| s.toggle_complete(id),
+                ))
                 .child(
                     text(&*task.title)
                         .font(theme::style(theme::TEXT_SMALL))
-                        .color(if done { p.faint } else { p.ink })
+                        .color(if task.done { p.faint } else { p.ink })
                         .grow(1.0)
-                        .truncate(),
-                ),
+                        .truncate()
+                        .help((*task.title).to_string()),
+                )
+                .child(widgets::soft_chip(
+                    p,
+                    logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize],
+                    p.priority(task.priority),
+                ))
+        }
+        None => el(),
+    }
+}
+
+/// 月/周右栏：按可见范围聚合任务（虚拟行），点日头定位选中日、底部新建任务。
+fn range_panel(
+    s: &State,
+    p: &Palette,
+    from_ms: i64,
+    to_ms: i64,
+    title: String,
+    period_empty: &'static str,
+) -> El {
+    let p = *p;
+    let today_ms = logic::day_start(logic::now_ms());
+    let selected = s.calendar_selected_day.unwrap_or(today_ms);
+    ensure_range(s, from_ms, to_ms);
+    let (version, count, task_count) = {
+        let cache = s.calendar_range_cache.borrow();
+        let tasks = cache
+            .3
+            .iter()
+            .filter(|entry| matches!(entry, AgendaEntry::Task(_)))
+            .count();
+        (cache.0, cache.3.len(), tasks)
+    };
+    let mut scroll = col()
+        .key("cal-range-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .padding(SPACE_MD);
+    if task_count == 0 {
+        scroll = scroll.child(
+            col()
+                .key("cal-range-empty")
+                .w_full()
+                .grow(1.0)
+                .center()
+                .child(widgets::empty_state(
+                    &p,
+                    &icons::CALENDAR_DAYS,
+                    format!("{period_empty}没有任务"),
+                    "切换日期，或右键日历日期快速新增",
+                )),
         );
+    } else {
+        let rows = col()
+            .key("cal-range-rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(count, ROW_HEIGHT, range_key, move |s: &State, i| {
+                range_row(s, &p, i, today_ms, selected)
+            })
+            .virtual_rows_version(version);
+        scroll = scroll.child(rows);
     }
     col()
-        .key("cal-day-panel")
+        .key("cal-range-panel")
         .w(260.0)
         .h_full()
         .min_h(0.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
         .child(
             row()
-                .key("cal-day-panel-header")
+                .key("cal-range-panel-header")
                 .w_full()
                 .h(40.0)
                 .px(SPACE_LG)
@@ -487,36 +693,23 @@ fn day_panel(s: &State, p: &Palette) -> El {
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(
-                    text(format!(
-                        "{} 月 {} 日 · {}",
-                        date.month(),
-                        date.day(),
-                        weekday
-                    ))
-                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                    .color(p.ink),
+                    text(title)
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.ink)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                 )
-                .child(el().grow(1.0))
-                .child(widgets::count_pill(p, tasks.len())),
+                .child(widgets::count_pill(&p, task_count)),
         )
-        .child(
-            col()
-                .key("cal-day-panel-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .padding(SPACE_MD)
-                .child(content)
-                .scroll_with_bar(p),
-        )
+        .child(scroll)
         .child(
             row()
                 .w_full()
                 .padding(SPACE_MD)
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
                 .child(
-                    el().key("cal-day-create")
+                    el().key("cal-range-create")
                         .role("button")
                         .label("新建任务")
                         .h(28.0)
@@ -675,26 +868,49 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         // 拖拽预览只对正在拖的那一块求值；标题分配移到「当天过滤」之后——
         // 时间轴每帧 D×B 次循环里，绝大多数块都不属于这一天。
         let drag_task_id = s.timeline_drag.as_ref().map(|drag| drag.task_id);
-        for &(orig_start, orig_duration, task_index) in blocks.iter() {
-            let task = &s.task_refs[task_index];
+        let mut day_blocks: Vec<(i64, i64, usize)> = blocks
+            .iter()
+            .filter_map(|&(orig_start, orig_duration, task_index)| {
+                let id = s.task_refs[task_index].id;
+                let (start_ms, duration) = if drag_task_id == Some(id) {
+                    s.timeline_preview(id)
+                        .unwrap_or((orig_start, orig_duration))
+                } else {
+                    (orig_start, orig_duration)
+                };
+                (start_ms >= day_start && start_ms < day_end)
+                    .then_some((start_ms, duration, task_index))
+            })
+            .collect();
+        day_blocks.sort_by_key(|(start_ms, _, _)| *start_ms);
+        // 重叠块按起点贪心分配泳道，同泳道并行不互相覆盖。
+        let mut lane_ends: Vec<i64> = Vec::new();
+        let mut lanes: Vec<usize> = Vec::with_capacity(day_blocks.len());
+        for &(start_ms, duration, _) in &day_blocks {
+            let end_ms = start_ms.saturating_add(duration.saturating_mul(60_000));
+            let lane = lane_ends
+                .iter()
+                .position(|lane_end| *lane_end <= start_ms)
+                .unwrap_or_else(|| {
+                    lane_ends.push(0);
+                    lane_ends.len() - 1
+                });
+            lane_ends[lane] = end_ms;
+            lanes.push(lane);
+        }
+        let lane_count = lane_ends.len().max(1);
+        let lane_w = (col_w - 8.0).max(24.0) / lane_count as f32;
+        for ((start_ms, duration, task_index), lane) in day_blocks.iter().zip(lanes.iter()) {
+            let task = &s.task_refs[*task_index];
             let id = task.id;
-            let (start_ms, duration) = if drag_task_id == Some(id) {
-                s.timeline_preview(id)
-                    .unwrap_or((orig_start, orig_duration))
-            } else {
-                (orig_start, orig_duration)
-            };
-            if start_ms < day_start || start_ms >= day_end {
-                continue;
-            }
             let title = task.title.to_string();
             let dt = Local
-                .timestamp_millis_opt(start_ms)
+                .timestamp_millis_opt(*start_ms)
                 .single()
                 .unwrap_or_else(Local::now);
             let minute = dt.hour() as f32 * 60.0 + dt.minute() as f32;
             let top = minute / 60.0 * HOUR_PX;
-            let height = (duration as f32 / 60.0 * HOUR_PX).max(17.0);
+            let height = (*duration as f32 / 60.0 * HOUR_PX).max(17.0);
             let task_id = id;
             let dragging = s
                 .timeline_drag
@@ -704,8 +920,8 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 el().key(format!("cal-timeline-block-{task_id}"))
                     .role("button")
                     .label(title.clone())
-                    .absolute(3.0, top)
-                    .w((col_w - 8.0).max(24.0))
+                    .absolute(3.0 + *lane as f32 * lane_w, top)
+                    .w((lane_w - 2.0).max(12.0))
                     .h(height)
                     .px(SPACE_XS)
                     .py(1.0)
@@ -754,6 +970,22 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         }
         grid = grid.child(column);
     }
+    // 当前时间线：今天列内按当前时刻画 2px 强调线。
+    if let Some(now_index) = (0..days).position(|offset| anchor + Duration::days(offset) == today) {
+        let now = Local::now();
+        let minute = now.hour() as f32 * 60.0 + now.minute() as f32 + now.second() as f32 / 60.0;
+        grid = grid.child(
+            el().key("cal-timeline-now")
+                .absolute(
+                    TIME_GUTTER + now_index as f32 * col_w,
+                    minute / 60.0 * HOUR_PX,
+                )
+                .w(col_w)
+                .h(2.0)
+                .fill(p.danger)
+                .a11y_hidden(),
+        );
+    }
     // 自绘滚动：Rune 的 .scroll() 在嵌套 grow 链里解析为 0 高（a11y 探针实测），
     // 24h 网格改为「定高视口 + 负偏移内容 + clip」，wheel 直接写偏移。
     // 固定日期表头占 24，视口扣除该项。
@@ -787,6 +1019,22 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .size(4.0, thumb_h)
                 .radius(2.0)
                 .fill(p.scroll_thumb),
+        );
+    }
+    if blocks.is_empty() {
+        viewport = viewport.child(
+            el().key("cal-timeline-empty")
+                .absolute(0.0, 12.0)
+                .w_full()
+                .px(SPACE_LG)
+                .center()
+                .a11y_hidden()
+                .child(
+                    text("本时段没有可排程的任务（带开始/截止时刻的任务显示在这里）")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .truncate(),
+                ),
         );
     }
     col()

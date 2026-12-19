@@ -1888,6 +1888,7 @@ mod tests {
             "cal-span-7",
             "cal-timeline-header",
             "cal-timeline-block-1",
+            "cal-timeline-now",
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
@@ -1911,6 +1912,59 @@ mod tests {
         rt.update(|s, _| s.set_calendar_span(1));
         rt.frame(0.0);
         assert_eq!(rt.state.calendar_span, 1);
+    }
+
+    /// 月/周右栏按可见范围聚合（日头 + 任务行），空范围与时间轴空态有占位。
+    #[test]
+    fn calendar_range_panel_aggregates_month_and_week() {
+        let today_due = crate::logic::due_at_local(0, 18);
+        let today_day = crate::logic::day_start(today_due);
+        let mut task = task_item(1, "今天任务", 0);
+        task.due_date = Some(today_due);
+        let mut later = task_item(2, "明天任务", 0);
+        later.due_date = Some(crate::logic::due_at_local(1, 18));
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task, later],
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        state.page = crate::state::Page::Todo;
+        state.quick = crate::state::QuickView::All;
+        state.view_mode = crate::state::ViewMode::Calendar;
+        state.calendar_mode = crate::state::CalendarMode::Month;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let day_key = format!("cal-range-day-{today_day}");
+        for key in [
+            "cal-range-panel",
+            day_key.as_str(),
+            "cal-range-task-1",
+            "cal-range-task-2",
+            "cal-range-create",
+        ] {
+            assert!(rt.find(key).is_some(), "月右栏缺少 {key}");
+        }
+        rt.update(|s, _| s.calendar_mode = crate::state::CalendarMode::Week);
+        rt.frame(0.0);
+        assert!(rt.find("cal-range-panel").is_some(), "周右栏应存在");
+        assert!(rt.find("cal-range-task-1").is_some(), "周右栏应含任务");
+        // 空月：右栏显示空态占位；空时间轴显示空态提示。
+        rt.update(|s, _| {
+            s.snapshot = Some(crate::service::Snapshot::default());
+            s.rebuild_rows();
+            s.calendar_mode = crate::state::CalendarMode::Month;
+        });
+        rt.frame(0.0);
+        assert!(rt.find("cal-range-empty").is_some(), "空月应显示空态");
+        rt.update(|s, _| s.calendar_mode = crate::state::CalendarMode::Timeline);
+        rt.frame(0.0);
+        assert!(
+            rt.find("cal-timeline-empty").is_some(),
+            "空时间轴应显示空态提示"
+        );
     }
 
     /// 周回顾：三步向导逐条顺延/整批顺延与完成入口。

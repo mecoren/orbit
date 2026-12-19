@@ -815,6 +815,8 @@ pub struct State {
     pub sidebar_active_rect: std::cell::Cell<Option<[f32; 4]>>,
     /// 议程拍平缓存（日头 + 任务；按行表代际/日历月份失效）。
     pub agenda_cache: std::cell::RefCell<(u64, i32, Vec<AgendaEntry>)>,
+    /// 日历月/周右栏聚合缓存（日头 + 任务；按行表代际 + 范围 + 日期口径失效）。
+    pub calendar_range_cache: std::cell::RefCell<(u64, i64, i64, Vec<AgendaEntry>)>,
     /// 日历按日分桶缓存（月/周/年/右栏共用；按行表代际 + 日期口径失效）。
     pub by_day_cache: std::cell::RefCell<(u64, u8, std::collections::HashMap<i64, Vec<usize>>)>,
     /// 统计近 7 天完成柱缓存（按行表代际 + 今日失效）。
@@ -1112,6 +1114,8 @@ pub struct State {
     pub hide_completed: bool,
     pub calendar_cell_w: f32,
     pub calendar_cell_h: f32,
+    /// 周视图列宽（拖拽跨日吸附按真实列宽换算）。
+    pub calendar_week_w: f32,
     pub calendar_month: i32,
     pub calendar_mode: CalendarMode,
     /// 时间轴跨度（1/3/7/14 天）。
@@ -1305,6 +1309,12 @@ impl Default for State {
             sidebar_root_rect: std::cell::Cell::new([0.0; 4]),
             sidebar_active_rect: std::cell::Cell::new(None),
             agenda_cache: std::cell::RefCell::new((u64::MAX, i32::MIN, Vec::new())),
+            calendar_range_cache: std::cell::RefCell::new((
+                u64::MAX,
+                i64::MIN,
+                i64::MIN,
+                Vec::new(),
+            )),
             by_day_cache: std::cell::RefCell::new((
                 u64::MAX,
                 u8::MAX,
@@ -1520,6 +1530,7 @@ impl Default for State {
             hide_completed: false,
             calendar_cell_w: 96.0,
             calendar_cell_h: 90.0,
+            calendar_week_w: 96.0,
             calendar_month: 0,
             calendar_mode: CalendarMode::Month,
             calendar_span: 7,
