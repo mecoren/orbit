@@ -3595,3 +3595,43 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | `present_probe` | 24 samples，p50 **16.97ms** / p95 **33.30ms** / max 39.42ms（首跑受启动/负载影响 p95 719ms 离群，复跑稳定） |
 | 截图目检（gitignored `docs/screenshots/rune/r47-*`） | 1280×832：列表亮/暗（未分组置顶可见）、看板暗（含空列占位）、日历月暗、设置诊断暗、设置关于亮；900×600 列表暗；共 8 张（含菜单脚本帧）；无可见溢出/遮挡/错位；原生右键菜单 headless 脚本不渲染，快捷档由纯逻辑单测覆盖 |
 | 遗留登记 | AMD GPU/Mica 真窗默认仍 CpuPainter（`ORBIT_RUNE_GPU=1` 逃生）；NSIS 本机缺 makensis 沿用 18.6MB；>100k keyset、非 Win/读屏/真实 175%/签名升级为本机宿主边界；rune-kit 两项硬编码未改 |
+
+---
+
+## 六十、R48 端到端交付：最新上游 b8a1011e57、缺口清零与生产验收（2026-12-20）
+
+触发：用户要求再次执行完整端到端全流程开发任务——互联网最新 rune/rune-kit（含 dev/测试版）、
+先同步 main 与可合并分支、先出分阶段原子计划、以 Tauri 桌面版为唯一功能/布局基准并保持既有 UI、
+参考 darkline / CodeNomad / opencode / rune 上游对 Rune 的使用（性能/功能/UI）、按 Rune 栈特性做
+布局/动效/交互/性能优化、交付可直接编译运行投产的完整可用版本并完成全量测试、兼容性与性能验证。
+
+### 60.1 完成判据（Oracle，收尾逐条举证）
+
+1. 上游固定本轮抓取的互联网最新 dev rev（`b8a1011e572cc5a974bc6327de53ef6e90af00bd`，2026-12-20，
+   自 `a2c59a47` 起 +13 提交：空间节点默认启用、损伤矩形 O(dirty)/精确 ScrollBlit、嵌套虚拟列表
+   暖拼接、SplitView 弹层层次、procwatch 分片计数、Linux/Android 修复等）；`Cargo.toml` 两处 rev、
+   `Cargo.lock` 与关于页开源组件版本同步，防漂移单测通过；
+2. `cargo fmt --all -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings`
+   退出码 0；`cargo test --lib -- --test-threads=1` 全绿且连跑两遍（≥198，新增用例只增不减）；
+3. 八门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` /
+   `oss-parity --gate` / `bump-version --check` / `rune-style-audit` / `rune-gate --gate`；
+4. Tauri↔Rune 用户可见功能审计（视图/详情/设置/系统集成）发现的 P0/P1 缺口清零或在文档显式登记；
+   不得有未登记的缺失功能；
+5. UI/布局/交互缺陷审计落地：全表面溢出断言保持零 Escape（1280×832 / 900×600 × 1.0/1.5/1.75），
+   修复项新增/更新测试；截图 `r48-*` 目检无可见溢出、遮挡、错位；
+6. 性能复核：正式无 tooling release 构建成功并记录字节数/sha256 前 16；`perf_interact`、20k/50k/100k
+   真窗探针、`ORBIT_RUNE_GPU=1` 复测、`present_probe` 复采并回写 `baselines.json#rune`；`RUNE_GATE_OK`；
+7. 文档同步：docs/19 本节、CHANGELOG Unreleased、README、baselines、`.goal-loop-ledger.md`；每节点
+   独立 commit 并推送 `main`，工作区干净。
+
+### 60.2 阶段计划（原子节点 / 交付物 / 验收条件 / 预估时间节点）
+
+| 节点 | 交付物 | 验收条件 | 预算 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + `origin/main` 快进（仅 main，无其它可合并分支）；上游差集与三项只读审计（Tauri 功能缺口 / 上游与参考项目 / UI-UX 缺陷）；本节计划入库 | 工作区干净；`HEAD == origin/main`；八门禁基线全绿；计划已提交推送 | 0.4h |
+| P1 上游追新 | `Cargo.toml` 两处 rev 升 `b8a1011e572cc5a974bc6327de53ef6e90af00bd`；`Cargo.lock` 同步；`.cargo/local.toml` 指新 worktree；关于页 OSS 版本 `dev b8a1011e`；必要时最小 API 适配 | `cargo check --all-targets` / `fmt --check` / `clippy -D warnings` 0；`cargo test --lib` ≥198 全绿；防漂移单测通过 | 0.8h |
+| P2 功能缺口清零 | 按 P0 Tauri↔Rune 审计清单关闭 P0/P1 缺口（缺功能补齐、行为不一致对齐、快捷键/菜单/弹窗反馈一致），每项带无头/纯逻辑用例；`rune-parity` 白名单只收紧不放宽 | 审计 P0/P1 项全部关闭或登记；新增用例通过；`cargo test --lib` 全绿；`RUNE_PARITY_OK` | 1.5h |
+| P3 UI/交互与动效修复 | 按 P0 UI-UX 审计与参考项目做法修布局/截断/焦点/hover/press/弹层/滚动/动效问题；保持 Apple-inspired 设计语言与几何基线 | 全表面溢出零 Escape；相关状态/渲染用例通过；`RUNE_STYLE_AUDIT_OK` / `CROSS_SHELL_GEOMETRY_OK` | 1.2h |
+| P4 性能路径复核 | 核对新上游默认能力（`RUNE_SPATIAL_NODES` 默认、暖拼接、损伤矩形/ScrollBlit）在本仓热路径生效；清理失效开关/注释；探针观测对比 | 新默认行为有测试或探针证据；无回归；`cargo test --lib` 全绿 | 0.7h |
+| P5 全量验证 | fmt/check/clippy；`cargo test --lib` ×2；八门禁；正式无 tooling release；tooling release；20k/50k/100k 真窗；GPU 逃生；`perf_interact`；`present_probe`；截图 `r48-*` 目检；baselines 回写 | 全部命令退出码 0；读数不超阈值且如实记录；截图无可见缺陷 | 1.5h |
+| P6 终验交付 | docs/19 §60 实施记录与证据、CHANGELOG Unreleased、README、baselines、账本回填；逐节点 commit 推送 `main`；核对 `git log` 归属 | Oracle 1–7 全满足；工作区干净；`HEAD == origin/main` | 0.5h |
