@@ -1439,6 +1439,80 @@ mod tests {
         assert!(rt.find("simple-confirm-modal").is_none());
     }
 
+    /// 诊断本地未使用附件逐项勾选与列表渲染；日历设置按年缓存分组。
+    #[test]
+    fn diagnostics_unused_attachments_and_holiday_cache_rows() {
+        use orbit_core::api::asset_api::UnusedAttachmentView;
+        use orbit_core::api::holiday_api::HolidayInfo;
+        let items = vec![
+            UnusedAttachmentView {
+                hash: "hash-a".to_string(),
+                original_name: "设计稿.png".to_string(),
+                mime_type: "image/png".to_string(),
+                size_bytes: 2048,
+                is_uploaded: 1,
+                is_local_cached: 1,
+                created_at: 1,
+            },
+            UnusedAttachmentView {
+                hash: "hash-b".to_string(),
+                original_name: "报告.pdf".to_string(),
+                mime_type: "application/pdf".to_string(),
+                size_bytes: 4096,
+                is_uploaded: 0,
+                is_local_cached: 1,
+                created_at: 2,
+            },
+        ];
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 11;
+        state.unused_attachments = Some(items);
+        state.select_all_unused_attachments();
+        assert_eq!(state.unused_attachments_checked.len(), 2, "全选应覆盖全部");
+        state.toggle_unused_attachment("hash-a");
+        assert_eq!(state.unused_attachments_checked.len(), 1);
+        assert!(!state.unused_attachments_checked.contains("hash-a"));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "action-本地未使用附件",
+            "unused-att-hash-a",
+            "unused-att-hash-b",
+            "unused-att-check-hash-a",
+        ] {
+            assert!(rt.find(key).is_some(), "诊断分区缺少 {key}");
+        }
+
+        let mut holiday_state = State::default();
+        holiday_state.boot = crate::state::Boot::Ready;
+        holiday_state.snapshot = Some(crate::service::Snapshot::default());
+        holiday_state.page = crate::state::Page::Settings;
+        holiday_state.settings_section = 3;
+        holiday_state.settings_data = Some(crate::service::SettingsData {
+            holiday_cache: vec![HolidayInfo {
+                date: "2026-01-01".to_string(),
+                year: 2026,
+                is_holiday: true,
+                name: "元旦".to_string(),
+            }],
+            ..crate::service::SettingsData::default()
+        });
+        holiday_state.rebuild_rows();
+        let mut rt = Runtime::new(
+            holiday_state,
+            app::view,
+            (1280.0, 832.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("setting-缓存概览").is_some(), "节假日缓存概览");
+        assert!(rt.find("action-2026 年").is_some(), "按年更新行");
+    }
+
     /// 恢复确认区渲染表计数与任务样例明细。
     #[test]
     fn restore_preview_shows_table_counts_and_samples() {

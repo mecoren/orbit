@@ -3465,6 +3465,18 @@ pub async fn update_holidays(pool: &SqlitePool) -> Result<String, String> {
     ))
 }
 
+/// 单年节假日更新（设置页日历缓存「更新该年」；空响应提示无数据而非报错）。
+pub async fn fetch_holiday_year(pool: &SqlitePool, year: i32) -> Result<String, String> {
+    let outcome = orbit_core::api::holiday_api::fetch_holiday_year(pool, year)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(if outcome.row_count == 0 {
+        format!("{year} 年线上无数据")
+    } else {
+        format!("{year} 年数据已更新（{} 条）", outcome.row_count)
+    })
+}
+
 /// 预取指定年份区间的节假日（「更新三年」；与 GPUI 同口径）。
 pub async fn fetch_holiday_range(
     pool: &SqlitePool,
@@ -3588,6 +3600,8 @@ pub struct SettingsData {
     pub holiday_auto: bool,
     pub holiday_last_update_ms: i64,
     pub holiday_failure_count: i32,
+    /// 节假日缓存全量（设置页日历分区按年分组展示与单年更新）。
+    pub holiday_cache: Vec<orbit_core::api::holiday_api::HolidayInfo>,
     pub diagnostics: Option<orbit_core::api::diagnostics_api::DiagnosticsSnapshot>,
     pub backups: Vec<orbit_core::full_sync_backup::backup_repository::BackupEntry>,
     pub backup_prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
@@ -3609,6 +3623,7 @@ impl Default for SettingsData {
             holiday_auto: true,
             holiday_last_update_ms: 0,
             holiday_failure_count: 0,
+            holiday_cache: Vec::new(),
             diagnostics: None,
             backups: Vec::new(),
             backup_prefs: Default::default(),
@@ -3637,6 +3652,7 @@ pub async fn load_settings(
         history,
         conflicts,
         digest_text,
+        holiday_cache,
     ) = tokio::join!(
         trash_retention_days(pool),
         digest_prefs(pool),
@@ -3648,6 +3664,7 @@ pub async fn load_settings(
         sync_history(pool, history_scope, 50),
         conflict_list(pool, false),
         digest_preview(pool),
+        orbit_core::api::holiday_api::list_holidays(pool),
     );
     let digest = digest.ok();
     let holiday = holiday.ok();
@@ -3660,6 +3677,7 @@ pub async fn load_settings(
         holiday_auto: holiday.as_ref().map(|h| h.auto_enabled).unwrap_or(true),
         holiday_last_update_ms: holiday.as_ref().map(|h| h.last_update_ms).unwrap_or(0),
         holiday_failure_count: holiday.as_ref().map(|h| h.failure_count).unwrap_or(0),
+        holiday_cache: holiday_cache.unwrap_or_default(),
         diagnostics: diagnostics.ok(),
         backups: backups.unwrap_or_default(),
         backup_prefs,

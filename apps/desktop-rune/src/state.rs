@@ -991,6 +991,8 @@ pub struct State {
     pub cloud_orphans_busy: bool,
     /// 本地未使用附件（附件账本无任务引用；诊断分区扫描/确认删除）。
     pub unused_attachments: Option<Vec<orbit_core::api::asset_api::UnusedAttachmentView>>,
+    /// 本地未使用附件逐项勾选集（扫描完成后默认全选；确认删除只删勾选项）。
+    pub unused_attachments_checked: HashSet<String>,
     pub unused_attachments_busy: bool,
     pub settings_message: Option<(bool, String)>,
     /// 设置页搜索框（非空时内容列展示跨分区匹配结果；Argus `section_search` 同口径）。
@@ -1444,6 +1446,7 @@ impl Default for State {
             cloud_orphans: None,
             cloud_orphans_busy: false,
             unused_attachments: None,
+            unused_attachments_checked: HashSet::new(),
             unused_attachments_busy: false,
             settings_message: None,
             settings_query: TextEdit::new(""),
@@ -8061,14 +8064,29 @@ impl State {
             return;
         };
         self.unused_attachments_busy = true;
+        self.unused_attachments_checked.clear();
         self.spawn(async move {
             Msg::UnusedAttachments(Box::new(service::list_unused_attachments(&pool).await))
         });
     }
 
-    /// 删除扫描出的本地未使用附件（core 逐 hash 复验任务引用后删文件与账本行）。
+    /// 勾选/取消勾选单个本地未使用附件。
+    pub fn toggle_unused_attachment(&mut self, hash: &str) {
+        if !self.unused_attachments_checked.remove(hash) {
+            self.unused_attachments_checked.insert(hash.to_string());
+        }
+    }
+
+    /// 全选当前扫描出的本地未使用附件。
+    pub fn select_all_unused_attachments(&mut self) {
+        if let Some(items) = &self.unused_attachments {
+            self.unused_attachments_checked = items.iter().map(|item| item.hash.clone()).collect();
+        }
+    }
+
+    /// 删除勾选的本地未使用附件（core 逐 hash 复验任务引用后删文件与账本行）。
     pub fn delete_unused_attachments_now(&mut self) {
-        let Some(items) = self.unused_attachments.take() else {
+        let Some(items) = self.unused_attachments.as_ref() else {
             return;
         };
         if items.is_empty() || self.unused_attachments_busy {
@@ -8078,7 +8096,14 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
-        let hashes: Vec<String> = items.iter().map(|item| item.hash.clone()).collect();
+        let hashes: Vec<String> = items
+            .iter()
+            .filter(|item| self.unused_attachments_checked.contains(&item.hash))
+            .map(|item| item.hash.clone())
+            .collect();
+        if hashes.is_empty() {
+            return;
+        }
         let count = hashes.len();
         self.unused_attachments_busy = true;
         self.spawn(async move {
@@ -8512,6 +8537,14 @@ impl State {
             return;
         };
         self.spawn_operation(async move { service::update_holidays(&pool).await });
+    }
+
+    /// 单年节假日更新（设置页日历缓存「更新该年」；成功后重载设置数据与快照）。
+    pub fn refresh_holiday_year(&mut self, year: i32) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_settings_write(async move { service::fetch_holiday_year(&pool, year).await });
     }
 
     /// 预取今年起三年节假日（「更新三年」；与 GPUI 日历同口径）。
@@ -11349,9 +11382,15 @@ impl State {
                             ),
                         ));
                         self.unused_attachments = Some(items);
+                        self.unused_attachments_checked = self
+                            .unused_attachments
+                            .as_ref()
+                            .map(|items| items.iter().map(|item| item.hash.clone()).collect())
+                            .unwrap_or_default();
                     }
                     Err(error) => {
                         self.unused_attachments = None;
+                        self.unused_attachments_checked.clear();
                         self.settings_message = Some((false, error));
                     }
                 }
@@ -11359,6 +11398,7 @@ impl State {
             Msg::UnusedAttachmentsDeleted(result) => {
                 self.unused_attachments_busy = false;
                 self.unused_attachments = None;
+                self.unused_attachments_checked.clear();
                 match result {
                     Ok(count) => {
                         self.settings_message =

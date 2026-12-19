@@ -815,6 +815,27 @@ fn todo_card(s: &State, p: &Palette) -> El {
 
 // ── 日历 ────────────────────────────────────────────────────────────────────
 
+/// 节假日缓存汇总（Tauri `summarizeHolidayCache` 同口径）：总数/放假/补班/年数。
+fn holiday_cache_summary(
+    cache: &[orbit_core::api::holiday_api::HolidayInfo],
+) -> (usize, usize, usize, usize) {
+    let off = cache.iter().filter(|item| item.is_holiday).count();
+    let work = cache.len().saturating_sub(off);
+    let mut years: Vec<i32> = cache.iter().map(|item| item.year).collect();
+    years.sort_unstable();
+    years.dedup();
+    (cache.len(), off, work, years.len())
+}
+
+/// 节假日缓存按年份倒序分组计数（组内保持 date 升序）。
+fn holiday_year_groups(cache: &[orbit_core::api::holiday_api::HolidayInfo]) -> Vec<(i32, usize)> {
+    let mut groups: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
+    for item in cache {
+        *groups.entry(item.year).or_insert(0) += 1;
+    }
+    groups.into_iter().rev().collect()
+}
+
 fn calendar_card(s: &State, p: &Palette) -> El {
     let week = widgets::segmented(
         p,
@@ -836,74 +857,96 @@ fn calendar_card(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|d| logic::holiday_status_text(d.holiday_last_update_ms, d.holiday_failure_count))
         .unwrap_or_else(|| "尚未成功更新过".to_string());
-    settings_card(
-        p,
-        "日历",
-        "周起始、周数与节假日",
-        vec![
-            setting_row(s, p, "每周起始", Some(week)),
-            setting_row(
-                s,
+    let holiday_cache = s
+        .settings_data
+        .as_ref()
+        .map(|d| d.holiday_cache.as_slice())
+        .unwrap_or(&[]);
+    let (cache_total, cache_off, cache_work, cache_years) = holiday_cache_summary(holiday_cache);
+    let cache_summary = if cache_total == 0 {
+        "暂无缓存（点「按范围更新」拉取）".to_string()
+    } else {
+        format!(
+            "{cache_total} 条 · 放假 {cache_off} · 补班 {cache_work} · 覆盖 {cache_years} 个年份"
+        )
+    };
+    let mut rows = vec![
+        setting_row(s, p, "每周起始", Some(week)),
+        setting_row(
+            s,
+            p,
+            "显示周数",
+            Some(toggle(
                 p,
+                "show-weeks",
+                s.calendar_show_weeks,
                 "显示周数",
-                Some(toggle(
-                    p,
-                    "show-weeks",
-                    s.calendar_show_weeks,
-                    "显示周数",
-                    |s| {
-                        s.calendar_show_weeks = !s.calendar_show_weeks;
-                        s.set_calendar_prefs();
-                    },
-                )),
-            ),
-            setting_row(
-                s,
+                |s| {
+                    s.calendar_show_weeks = !s.calendar_show_weeks;
+                    s.set_calendar_prefs();
+                },
+            )),
+        ),
+        setting_row(
+            s,
+            p,
+            "农历与节假日",
+            Some(toggle(
                 p,
-                "农历与节假日",
-                Some(toggle(
-                    p,
-                    "show-lunar",
-                    s.calendar_lunar,
-                    "显示农历",
-                    |s| {
-                        s.calendar_lunar = !s.calendar_lunar;
-                        s.set_calendar_prefs();
-                    },
-                )),
-            ),
-            setting_row(
-                s,
+                "show-lunar",
+                s.calendar_lunar,
+                "显示农历",
+                |s| {
+                    s.calendar_lunar = !s.calendar_lunar;
+                    s.set_calendar_prefs();
+                },
+            )),
+        ),
+        setting_row(
+            s,
+            p,
+            "节假日自动更新",
+            Some(toggle(
                 p,
-                "节假日自动更新",
-                Some(toggle(
-                    p,
-                    "holiday-auto",
-                    holiday_auto,
-                    "自动更新",
-                    move |s| {
-                        s.set_holiday_auto(!holiday_auto);
-                    },
-                )),
-            ),
-            action_row(
-                s,
-                p,
-                "上次更新",
-                last_update,
-                "立即刷新",
-                |s: &mut State| s.refresh_holidays(),
-            ),
-            action_row(
-                s,
-                p,
-                "预取节假日",
-                "按范围补写（支持进度与取消；2013 至今年+1）",
-                "按范围更新",
-                |s: &mut State| s.open_holiday_range(),
-            ),
-        ],
-    )
+                "holiday-auto",
+                holiday_auto,
+                "自动更新",
+                move |s| {
+                    s.set_holiday_auto(!holiday_auto);
+                },
+            )),
+        ),
+        action_row(
+            s,
+            p,
+            "上次更新",
+            last_update,
+            "立即刷新",
+            |s: &mut State| s.refresh_holidays(),
+        ),
+        action_row(
+            s,
+            p,
+            "预取节假日",
+            "按范围补写（支持进度与取消；2013 至今年+1）",
+            "按范围更新",
+            |s: &mut State| s.open_holiday_range(),
+        ),
+        setting_row(s, p, "缓存概览", Some(info_text(p, cache_summary))),
+    ];
+    // 节假日缓存按年分组：每组一行可单独更新该年（Tauri 日历分区缓存卡同口径）。
+    for (year, count) in holiday_year_groups(holiday_cache) {
+        let label = format!("{year} 年");
+        rows.push(action_row(
+            s,
+            p,
+            &label,
+            format!("{count} 条缓存"),
+            "更新",
+            move |s: &mut State| s.refresh_holiday_year(year),
+        ));
+    }
+    settings_card(p, "日历", "周起始、周数与节假日", rows)
 }
 
 // ── 通知 ────────────────────────────────────────────────────────────────────
@@ -3516,6 +3559,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             )
         })
         .unwrap_or((0, 0));
+    let checked_unused = s.unused_attachments_checked.len();
     let unused_hint = if s.unused_attachments_busy {
         "处理中…".to_string()
     } else if s.unused_attachments.is_some() {
@@ -3523,9 +3567,10 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             "没有未使用的本地附件".to_string()
         } else {
             format!(
-                "{} 个，共 {}（再次点击删除）",
+                "{} 个，共 {} · 已选 {}（再次点击删除）",
                 unused_count,
-                format_size(unused_bytes)
+                format_size(unused_bytes),
+                checked_unused
             )
         }
     } else {
@@ -3536,24 +3581,90 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         p,
         "本地未使用附件",
         unused_hint,
-        if unused_count > 0 {
+        if unused_count > 0 && checked_unused > 0 {
             "确认删除"
+        } else if unused_count > 0 {
+            "全选"
         } else {
             "扫描"
         },
-        if unused_count > 0 {
+        if unused_count > 0 && checked_unused > 0 {
             |s: &mut State| {
                 s.ask_danger(
                     "unused-attachments",
                     "删除本地未使用附件",
-                    "将删除附件账本中无任务引用、且已无云端副本的本地文件；不可恢复。",
+                    "将删除已勾选、附件账本中无任务引用且已无云端副本的本地文件；不可恢复。",
                     "删除附件",
                 )
             }
+        } else if unused_count > 0 {
+            |s: &mut State| s.select_all_unused_attachments()
         } else {
             |s: &mut State| s.scan_unused_attachments()
         },
     ));
+    // 逐项勾选清单（Tauri unused-attachments-dialog 同口径；截前 20 项，全选仍覆盖全部）。
+    if let Some(items) = &s.unused_attachments {
+        for item in items.iter().take(20) {
+            let hash = item.hash.clone();
+            let name = if item.original_name.trim().is_empty() {
+                item.hash.clone()
+            } else {
+                item.original_name.clone()
+            };
+            let checked = s.unused_attachments_checked.contains(&item.hash);
+            let mut flags = Vec::new();
+            if item.is_uploaded != 0 {
+                flags.push("已上传");
+            }
+            if item.is_local_cached != 0 {
+                flags.push("本地");
+            }
+            rows.push(
+                row_frame(p, false)
+                    .key(format!("unused-att-{}", item.hash))
+                    .child(widgets::checkbox(
+                        p,
+                        format!("unused-att-check-{}", item.hash),
+                        checked,
+                        format!("选择 {name}"),
+                        None,
+                        move |s: &mut State| s.toggle_unused_attachment(&hash),
+                    ))
+                    .child(
+                        el().grow(1.0).min_w(0.0).center_y().child(
+                            text(name)
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.ink)
+                                .truncate(),
+                        ),
+                    )
+                    .child(
+                        text(format!(
+                            "{} · {}",
+                            format_size(item.size_bytes),
+                            flags.join(" / ")
+                        ))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                    ),
+            );
+        }
+        if items.len() > 20 {
+            rows.push(setting_row(
+                s,
+                p,
+                "更多未使用附件",
+                Some(info_text(
+                    p,
+                    format!(
+                        "仅显示前 20 项（共 {} 个）；全选/删除仍覆盖全部",
+                        items.len()
+                    ),
+                )),
+            ));
+        }
+    }
     // 云端孤儿清理（docs/15）：扫描 → 确认删除（epoch CAS）；分桶回收只动 tables/。
     let orphan_count = s
         .cloud_orphans
@@ -4310,7 +4421,35 @@ pub(crate) fn format_size(bytes: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{OSS_COMPONENTS, restore_table_counts};
+    use super::{OSS_COMPONENTS, holiday_cache_summary, holiday_year_groups, restore_table_counts};
+
+    /// 节假日缓存汇总与按年倒序分组。
+    #[test]
+    fn holiday_cache_summary_and_groups() {
+        use orbit_core::api::holiday_api::HolidayInfo;
+        let cache = vec![
+            HolidayInfo {
+                date: "2026-01-01".to_string(),
+                year: 2026,
+                is_holiday: true,
+                name: "元旦".to_string(),
+            },
+            HolidayInfo {
+                date: "2026-02-14".to_string(),
+                year: 2026,
+                is_holiday: false,
+                name: "补班".to_string(),
+            },
+            HolidayInfo {
+                date: "2025-10-01".to_string(),
+                year: 2025,
+                is_holiday: true,
+                name: "国庆".to_string(),
+            },
+        ];
+        assert_eq!(holiday_cache_summary(&cache), (3, 2, 1, 2));
+        assert_eq!(holiday_year_groups(&cache), vec![(2026, 2), (2025, 1)]);
+    }
 
     /// 恢复预览表计数：按业务表顺序、过滤 0 值、未知表尾随。
     #[test]
