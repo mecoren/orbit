@@ -53,7 +53,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，236 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，305 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -279,10 +279,10 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 
 - 列表全部 `LazyColumn` + 稳定 key；统计热力图用 Canvas 单节点绘制（不给 371 个格子建组合节点）。
 - 仓库用不可变快照 + Compose `mutableStateOf`；**写路径后台单飞合并落盘**（16ms 合批窗，同批多次勾选只写最后一次），
-  派生索引（active/trash/project/taskById/openCount）按快照身份缓存，侧栏九视图单遍计数。
-- 搜索 250ms 防抖 + 每类 20 条上限（对齐 Flutter `globalSearch` 默认 limit，结果行 Lazy 虚拟化）；附件单任务 20 个/25MB、Android 缩略图 `inSampleSize` 降采样、冲突留档剥离附件。
+  派生索引（active/allActive/trash/project/taskById/openCount）以不可变对象 + `@Volatile` 整体发布、按业务列表引用复用（设置/主题写入不重建）；聚合视图排除归档项目任务。
+- 搜索 300ms 防抖 + 每类 20 条上限（对齐 Flutter `globalSearch` 默认 limit，结果行 Lazy 虚拟化）；附件单任务 20 个/25MB、Android 缩略图 `inSampleSize` 降采样、冲突留档剥离附件。
 - 图标运行期解析一次后缓存；玻璃由 Miuix `miuix-blur` 按绘制层采样（页头/底栏/FAB 同源兄弟节点；API<33 / 无 shader 回退实色面）。
-- 种子数据 ~600 条历史完成记录，冷启动仍在百毫秒级；20k 过滤 15–19ms / 统计 15–17ms / JSON 30–39ms（性能探针）。
+- 启动/内存以模拟器 Release 实测为准（`perf-metrics/cmp-mobile.mjs`：冷启动 p50 约 0.8–2.0s、warm p50 约 0.5s、PSS 约 32–35MB；software-gpu 下 jank 记 null 并按门禁 SKIP，不伪造真机帧数据）；20k 纯逻辑探针（过滤/统计/JSON）纳入全量测试。
 
 ## 发版
 
@@ -292,15 +292,17 @@ node scripts/sync-version.mjs --check  # CI 校验
 node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix + SaltUI 依赖断言）
 node scripts/token-parity.mjs          # Flutter 现网 ↔ CMP token 逐值对拍（色彩/间距/圆角/组件几何）
 node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检
-node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md
+node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（9 项）
+node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md（9 门禁）
 ```
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-19 第二十八轮复核，本机）
+## 验证记录（2026-12-20 第二十九轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
+| 第二十九轮可发布终局（2026-12-20） | 日期敏感测试修复 + `activity-compose 1.13.1`；派生索引 `@Volatile` 单对象发布 + 按业务列表引用复用、看板/日历/保存筛选器单遍、列表修订号键；审计 8 项 P1 清零（重复完成派生/表单重复字段/归档项目排除/推迟动作时刻/同步业务写序号+前后台强制/回收站 TTL 自动清理/磁贴 context/CSV BOM+core 毫秒日期+ICS 完成态时区+同步凭据剥离+云端备份隔离+文案）与 P2（平台能力门控、摘要精确闹钟、小组件排序/整行点击、通知关闭记历史）；新增 `release-rollback.mjs`（9 项自检）并接入 9 门禁；性能探针 fail-closed + warmStart/设备指纹/自检 9 项；`desktopTest` **305/305 ×2**；Debug **35,264,798 B** / Release unsigned **4,028,803 B** / AAB **8,273,821 B** / desktop app **147,376,434 B**（254 文件）；模拟器 Release：冷启动 p50 **1535ms** / p95 **2323ms**、热启动 p50 **587ms** / p95 **1133ms**、PSS **39.7MB**，jank software-gpu `null` SKIP（默认 `--gate` 实测 exit 2 SKIP，`--gate --allow-jank-skip --record` 通过）；静态门禁 9/9 全 0，Rust CSV 解析测试通过 |
 | 第二十八轮剩余体验细项清零 | 批量九动作/双向派生/改期四档；计划内折叠持久化+行动画+已完成卡动画；议程自动定位今天；项目编辑四张预览卡+页头 ⋮；分享文本直建任务 + 通知完成/推迟后台广播队列；关于页 5 版本 63 条日志 + 28 组件 + Apache/MIT/ISC 全文 + 搜索；跨段拖拽 + 实时预览；列表/表格/看板/四象限窗口化加载更多；`desktopTest` **296/296 ×2**（3m00s / 2m53s）；Debug APK **28,199,465 B** / Release unsigned **4,028,803 B** / AAB **8,263,511 B** / desktop app **147,357,223 B**（254 文件）；模拟器 Release 性能冷启动 p50 **1273ms** / p95 **1550ms** / PSS **32.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate --record` 通过；静态门禁 8/8 全 0，PARITY §二仅余 iOS/桌面平台边界 |
 | 第二十七轮 Flutter 1:1 回归 + SaltUI 融合 + 最新依赖 | Gradle 9.9.4 / Miuix 0.9.5-rc06 / Ktor 3.6.3 / datetime 0.9.0 / fragment 1.9.2；回退 Apple 风格、恢复 Flutter v2 token 并新增 `token-parity.mjs`（118/118）；SaltUI `RoundedColumn` 分组卡 + `ripple` 按压 + `Switcher`；今天页签统一 `TaskListScreen`（逾期置顶/已完成折叠卡/筛选弹层/完整表单 NLP 与重复编辑器/跨模块返回历史）；第三批清零同步改密重传回滚/CSV 跨端/详情行内/日历收周条与时间轴比例/拖拽预览/同步账本/性能热路径/发版门禁；`desktopTest` **282/282 ×2**（8m22s / 9m29s）；Debug APK **27,169,230 B** / Release unsigned **3,996,007 B** / AAB **8,183,231 B** / desktop app **147,261,946 B**（254 文件）；模拟器性能冷启动 p50 **1572ms** / p95 **2683ms** / PSS **39.9MB**（Flutter 参照 2.31–4.59s / 90–97MB；p50/PSS 优于参照，p95 在参照区间内，jank software-gpu SKIP），`cmp-mobile.mjs --gate --record` 通过；静态门禁全 0 |
 | 第二十六轮恢复 SaltUI | 依赖 `salt-ui 3.1.0` + `miuix-ui/miuix-blur 0.9.4`；`OrbitSaltTheme` + SaltUI `Switcher`；`desktopTest` **265/265**（0 fail / 0 skip，本机 20m06s；较慢为测试时钟等待 SaltUI 开关弹簧，CI 超时 45m 内）；Debug APK **26,051,996 B** / Release **3,889,785 B**；desktop app **144,978,748 B**（252 文件）；`OrbitGlassTest` 玻璃仍 Miuix `miuix-blur`；`SettingsSubpagesParityTest` 开源清单含 SaltUI；全部静态门禁 + `parity-report` 全 0；ADR 0019 入库；截图 `25-backup-top.png` 复核 SaltUI 开关形态 |
@@ -323,7 +325,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
-| 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate` 通过：Release 冷启动 p50 **5.5s** / P95 **6.8s** / PSS **37.3MB**（无头 swiftshader，绝对值不外推）；jank 在 software-gpu 环境自动 SKIP |
+| 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` 通过：Release 冷启动 p50 **1535ms** / p95 **2323ms**、热启动 p50 **587ms** / p95 **1133ms**、PSS **39.7MB**（无头 swiftshader，已回写 `measured` 与设备/GPU/版本指纹）；jank 5 场景 software-gpu 记 `null`，默认 `--gate` 实测 exit 2 SKIP（不伪报通过） |
 | UI token/a11y | `scripts/style-check.mjs`：35/95 文件，0 裸 hex / 5 白 / 1 黑 / 0 裸 Duration / 0 println / 0 TODO / 0 Material；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
@@ -340,7 +342,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | Android 加密 | 模拟器实测：开启加密 → 重启出现解锁门 → 错误密码提示 → 正确密码进入 |
 | Android 提醒 | `dumpsys alarm` 确认 `cn.wait.orbit.cmp/.core.platform.ReminderReceiver` RTC_WAKEUP 已注册 |
 | 20k 性能 | 过滤排序 **7ms** / 统计 22ms / JSON 编码 27ms·解码 25ms / 堆 32MB（后台合并落盘 + 派生索引缓存后） |
-| Flutter A/B | CMP Release **3.36MB** vs Flutter universal **95.66MB（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断，未取得同口径基线，需稳定真机复测 |
+| Flutter A/B | CMP Release **4,028,803 B** vs Flutter universal **95,658,288 B（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断；历史「2.31–4.59s / 90–97MB」来自第十五轮不同数据集/采样口吻的手动 A/B（536 vs 1 任务），**不是**同口径脚本基线，仅作旁证；CMP 启动/PSS 阈值与实测已记录在 `perf-metrics/cmp-mobile-baselines.json` |
 
 > 结论（第二十二轮）：依赖收敛为纯 Compose + Miuix，玻璃/开关改 Miuix 原生（`miuix-blur`/`Switch`），
 > 设置主页补齐全量数据操作三卡，新增发版就绪与对标报告门禁；227 例双跑、双 APK、桌面 app/MSI 全绿。

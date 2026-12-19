@@ -25,6 +25,7 @@
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Rune 壳 R46：最新上游 4c426d10、功能长尾对齐与性能复验（2026-12-20）
 
 - **上游追新**：`apps/desktop-rune` Rune / Rune Kit `9442f6c11` → `4c426d10`（2026-12-20 dev HEAD，+317 提交）；零 API 适配；`Cargo.lock` 依赖图同步；关于页开源组件版本 `dev 4c426d10`。
@@ -34,6 +35,26 @@
 - **日历**：月/周右栏改为可见范围聚合虚拟列表（日头+任务行，选中日高亮/点日头定位/空态占位）；周视图跨列拖拽改期与空白列右键新建；时间轴重叠泳道、当前时间线、空态提示。
 - **侧栏/筛选/列表**：侧栏已归档项目组默认折叠可展开；筛选器行内编辑入口；截止快捷档与自定义区间互斥（UI+保存双兜底）；列表行关联数量徽标（`relation_counts`）。
 - **测试与门禁**：`cargo test --lib` 191 passed；fmt/check/clippy 0；八门禁全绿；release/探针读数见 `docs/19 §58`。
+=======
+### NSH 第 21 轮：最新 nightly f82061a、同步进度/项目撤销闭环与生产级交付（2026-12-20）
+
+- **工具链追新**：nsh CLI 与随行 `nsh/base`（nsh-kit）升级到 **nightly 2026-12-19（`f82061a`）**（zip SHA256 `88172d8c…adcbb` 与 GitHub digest 一致；`nsh --version` → `nsh 0.10.0 (f82061a nightly 2026-12-19)`）；CI `nsh-shell`、release `nsh-windows` / `publish-nsh-manifest` 统一改用官方安装脚本拉最新 nightly（`NSH_VERSION=nightly`，SHA256 校验），不再固定 0.10.1 稳定版。
+- **同步逐模块进度**：`ext/orbit-native` 新增 `NshProgressSender` 单槽捕获 core `SyncProgress`（引擎由 `create_engine_noop` 切到 `create_engine` 注入），新增 `sync.progress` 路由（seq/running/percent/text/event）；`app/syncprogress.ts` 归一化 + `runSyncNow` 200ms 轮询，设置页同步卡显示逐模块文案/百分比进度条、状态栏显示同步进度；`nsh-parity` 共享能力 130→**131**（`create_engine` 移出白名单）。
+- **项目删除 5 秒撤销**：新增 `app/undo.ts`（`createDelayedRun` 对齐 Tauri `undo-delete`）；`deleteProject` 乐观隐藏 + 5 秒撤销 toast + 超时真删（`pendingProjectDeletes` 防无关刷新复活）；设置项目删除与侧栏确认统一走该入口，文案统一「5 秒内可撤销」。
+- **布局/响应式修复**：新增 `app/layout.ts` 按真实内容宽（窗口 − 侧栏 − 详情栏 − 页边距）判定断点并接入列表项目/截止列（≥680）、表格附加列/日历双栏（≥880），修复 1040/1100 窗口宽断点在详情展开或折叠轨下挤压、960 宽表格/日历无法并排；任务排序比较器前置读取档位/方向；侧栏 `NavRow`/`DataRow` 单行截断 + 计数 `shrink-0` 修复 5 位计数使「最近 7 天 / 全部任务」换行。
+- **性能探针纠偏与复采**：`perf-probe-fixture.ps1` 的无 BOM UTF-8 中文注释被 Windows PowerShell 5.1 误解析吞掉 settle 的 `Start-Sleep`，此前「50k 空闲 CPU 1.2–1.6 s/5s」实为启动窗读数。改 ASCII-only 注释并加 `windowAtMs >= (settle+window)*1000` 守卫后复采：20k/50k/100k 窗口可见 16/21/33ms、稳态 WS **125.8/157.0/195.3MB**、5s 空闲 CPU **0 / 0.016 / 0 s**；空库启动 426–489ms / RSS 84MB / 4s CPU 0.50–0.55s。
+- **测试与门禁**：新增 4 条无头用例（同步进度归一化/延迟提交/路由空闲帧、项目删除撤销与 5 秒超时落库、真实内容宽断点、时间轴周日日期敏感修复）；`nsh test` **71/71 ×2**；`nsh check` 0/0；`tsc` 0；`ui-entry-parity` 纳入 NSH `ViewKey` 15 项并修 GPUI Page 枚举解析（`b1eb789`）；打包/冒烟/截图见 `docs/21 §21.5`。
+- **文档**：docs/21 §21（计划+终验）、docs/32 §4.10、AGENTS/docs/08、NSH README、账本同步。
+
+### CMP 第二十九轮：可发布终局——稳定性、性能、发版可执行化与审计收口（2026-12-20）
+
+- **稳定性与最新依赖**：日期敏感重复用例改 `todayLocal()`（固定 2026-12-13 在 12-20 成逾期假红）；`activity-compose 1.13.0 → 1.13.1` 同步 AboutContent/README/PARITY；其余依赖经 Maven/Google/Gradle 元数据核对均已是 2026-12-20 最新稳定线。
+- **并发与热路径性能**：`OrbitRepository` 派生索引改不可变单对象 + `@Volatile` 整体发布、按业务列表引用复用（设置/主题写入不重建，20k 场景消除无谓全表重建）；新增 `businessWriteSeq`；看板五档分组单遍构建；日历月/周圆点单遍；列表派生键改修订号；保存筛选器 `today` 单次求值；`Round29LogicTest` 覆盖。
+- **Flutter 审计 P1/P2 清零**：`setStatus`/完整表单/创建即完成统一走完成引擎派生重复下一期；表单补重复结束条件与每月第 N 星期字段；归档项目任务从聚合/计数/搜索/统计排除、主动进入项目视图放行；通知推迟按动作时刻计算并丢弃过期意图；「修改后立即同步」改业务写序号 + 推送期新写入下轮补推 + 进/退前台强制同步；回收站 TTL 启动首轮 + 每日自动清理；快捷磁贴冷启动改用 `applicationContext`；CSV 加 UTF-8 BOM + core `parse_date_ms` 兼容毫秒；ICS 含完成态/VTIMEZONE/UTC DTSTAMP/date-only DUE；云同步载荷剥离全部本机凭据；云端备份列表按 CMP 命名隔离 Flutter 备份并修正文案；设置页桌面隐藏摘要/小组件卡；摘要精确闹钟回退；小组件排序对齐 core + 整行可点；通知关闭时仍记历史轨迹。
+- **发版可执行化**：新增 `scripts/release-rollback.mjs`（9 项正/负向自检）校验上一稳定版清单（版本严格低于当前、APK 命名、SHA-256）→ 生成回滚清单 → `gh release upload --clobber`；接入 CI / release workflow / `release-readiness` / `parity-report`（9 门禁）；RELEASE §4.3 回滚命令与检查单更新。
+- **性能门禁诚实化**：`perf-metrics/cmp-mobile.mjs` fail-closed（阈值/指标缺项 exit 1；jank 无有效样本默认 exit 2 SKIP，仅显式 `--allow-jank-skip` 允许通过）；新增热启动耗时、设备/GPU/版本指纹、精确点击优先、水平翻页场景、SwiftShader 检测、`--self-test` 9 项；阈值校准（冷启动 p50/p95 3500/5000ms、热启动 p50 2500ms、PSS 55MB、jank 3%）。
+- **验证**：`desktopTest` **305/305 ×2**（0 fail / 0 skip）；Debug APK **35,264,798 B** / Release unsigned **4,028,803 B** / AAB **8,273,821 B** / desktop app **147,376,434 B**（254 文件）；模拟器 Release 性能 `--gate --allow-jank-skip --record` 通过：冷启动 p50 **1535ms** / p95 **2323ms**、热启动 p50 **587ms** / p95 **1133ms**、PSS 中位 **39.7MB**、jank software-gpu `null` SKIP（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；静态门禁 9/9 + `pnpm bump:check` 全 0；Rust `csv_import_api::tests::date_formats` 通过。详见 `apps/mobile-cmp/docs/PLAN-2026-12-20-round29.md`。
+>>>>>>> 0e20f64 (docs(cmp): 第二十九轮终验记录、PARITY 边界与对齐报告回填)
 
 ### 四壳计划收口：Tauri 转参考、desktop 更名、CI 恢复与 Rune UI 细节优化（2026-12-19）
 
