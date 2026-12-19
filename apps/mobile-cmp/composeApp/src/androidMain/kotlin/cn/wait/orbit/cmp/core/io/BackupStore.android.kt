@@ -16,6 +16,12 @@ actual object BackupStore {
         return file.absolutePath
     }
 
+    actual fun writeBytes(name: String, bytes: ByteArray): String {
+        val file = File(directory(), name)
+        file.writeBytes(bytes)
+        return file.absolutePath
+    }
+
     actual fun list(): List<BackupFileInfo> =
         directory().listFiles()
             ?.filter { it.isFile }
@@ -24,6 +30,8 @@ actual object BackupStore {
             .orEmpty()
 
     actual fun read(path: String): String? = runCatching { File(path).readText() }.getOrNull()
+
+    actual fun readBytes(path: String): ByteArray? = runCatching { File(path).readBytes() }.getOrNull()
 
     actual fun delete(path: String): Boolean = runCatching { File(path).delete() }.getOrDefault(false)
 }

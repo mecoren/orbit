@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.core.io
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSData
@@ -40,9 +41,11 @@ actual object BackupStore {
 
     actual fun dir(): String = ensureDir()
 
-    actual fun write(name: String, content: String): String {
+    actual fun write(name: String, content: String): String =
+        writeBytes(name, content.encodeToByteArray())
+
+    actual fun writeBytes(name: String, bytes: ByteArray): String {
         val path = "${ensureDir()}/$name"
-        val bytes = content.encodeToByteArray()
         if (bytes.isEmpty()) {
             NSData().writeToFile(path, atomically = true)
         } else {
@@ -70,6 +73,13 @@ actual object BackupStore {
 
     actual fun read(path: String): String? =
         NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
+
+    actual fun readBytes(path: String): ByteArray? {
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        val size = data.length.toInt()
+        if (size == 0) return ByteArray(0)
+        return data.bytes!!.readBytes(size)
+    }
 
     actual fun delete(path: String): Boolean = fm.removeItemAtPath(path, error = null)
 }

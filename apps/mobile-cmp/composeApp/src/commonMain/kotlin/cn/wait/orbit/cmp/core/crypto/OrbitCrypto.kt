@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.core.crypto
 
 import dev.whyoleg.cryptography.BinarySize.Companion.bytes
 import dev.whyoleg.cryptography.CryptographyProvider
+import dev.whyoleg.cryptography.DelicateCryptographyApi
 import dev.whyoleg.cryptography.algorithms.AES
 import dev.whyoleg.cryptography.algorithms.PBKDF2
 import dev.whyoleg.cryptography.algorithms.SHA256
@@ -48,6 +49,28 @@ object OrbitCrypto {
             .keyDecoder()
             .decodeFromByteArrayBlocking(AES.Key.Format.RAW, key)
         return aesKey.cipher().decryptBlocking(ciphertext)
+    }
+
+    /**
+     * 显式 IV + AAD 的 AES-256-GCM 加密（返回 ciphertext || tag）。
+     *
+     * 用于对齐 Rust core 的 OFS2 v2 备份帧：nonce 由帧序号异或派生、AAD 绑定
+     * magic + 帧序号，防重排/截断/拼接；无 AAD 的 [encrypt] 仍服务 CMP 旧信封。
+     */
+    @OptIn(DelicateCryptographyApi::class)
+    fun encryptAad(key: ByteArray, plaintext: ByteArray, nonce: ByteArray, aad: ByteArray): ByteArray {
+        val aesKey = provider.get(AES.GCM)
+            .keyDecoder()
+            .decodeFromByteArrayBlocking(AES.Key.Format.RAW, key)
+        return aesKey.cipher().encryptWithIvBlocking(nonce, plaintext, aad)
+    }
+
+    @OptIn(DelicateCryptographyApi::class)
+    fun decryptAad(key: ByteArray, ciphertext: ByteArray, nonce: ByteArray, aad: ByteArray): ByteArray {
+        val aesKey = provider.get(AES.GCM)
+            .keyDecoder()
+            .decodeFromByteArrayBlocking(AES.Key.Format.RAW, key)
+        return aesKey.cipher().decryptWithIvBlocking(nonce, ciphertext, aad)
     }
 
     /** 同步口令校验器：只在设置/解锁时跑一次，用于「口令是否正确」比对。 */

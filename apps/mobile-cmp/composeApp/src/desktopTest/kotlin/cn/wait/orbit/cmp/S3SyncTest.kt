@@ -168,7 +168,7 @@ class S3SyncTest {
                 "S3 历史应按 key 倒序且排除 latest 槽",
             )
             assertEquals(10L, list[0].sizeBytes)
-            assertEquals("old-backup", service.downloadCloud(config, list[1]))
+            assertEquals("old-backup", service.downloadCloud(config, list[1]).decodeToString())
             assertTrue(requests.any { it.contains("list-type=2") }, requests.toString())
             assertTrue(
                 requests.any { it.contains("prefix=orbit%2Fbackups%2F") || it.contains("prefix=orbit/backups/") },

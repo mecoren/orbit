@@ -17,7 +17,9 @@ data class BackupFileInfo(
 expect object BackupStore {
     fun dir(): String
     fun write(name: String, content: String): String
+    fun writeBytes(name: String, bytes: ByteArray): String
     fun list(): List<BackupFileInfo>
     fun read(path: String): String?
+    fun readBytes(path: String): ByteArray?
     fun delete(path: String): Boolean
 }

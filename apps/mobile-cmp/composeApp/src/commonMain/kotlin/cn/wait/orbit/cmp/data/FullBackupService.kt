@@ -7,6 +7,7 @@ import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.io.BackupStore
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.SyncConfig
+import io.ktor.client.call.body
 import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
@@ -21,11 +22,10 @@ import kotlin.random.Random
 /**
  * 全量加密备份（`.orfullsync`，对齐 Flutter full_sync_backup 语义）。
  *
- * 与「导出 JSON」的区别：备份体先用同步密码做 PBKDF2(210k)+AES-256-GCM，
- * 只有同一同步密码能读；容器头只留创建时间（明文），任务内容不落明文。
- *
- * 本端容器为 JSON 信封 `{magic, createdAt, cipher}`（Flutter 侧是 Rust 二进制
- * 容器，两者不保证字节级互通，见 PARITY 差距表的架构边界）。
+ * 新导出统一写 Flutter/Rust core 同容器的 **OFS2 v2**（PBKDF2 600k 随机盐 +
+ * 分帧 AES-256-GCM + 帧序号 AAD；见 [CoreBackupCodec]），并在 `end` 帧后追加
+ * CMP 扩展帧保留附件/回收站/设置等无损往返数据；core 在 `end` 即停、忽略尾帧。
+ * 旧 CMP JSON 信封（magic `ORFULLSYNC2`）保留读兼容，仅用于恢复历史备份。
  */
 @Serializable
 data class FullBackupEnvelope(
@@ -34,7 +34,7 @@ data class FullBackupEnvelope(
     val cipher: String = "",
     /** 导出设备的稳定标识（仅元数据；旧备份无此字段时回退备份内 settings.deviceId）。 */
     val deviceId: String = "",
-    /** 备份结构版本（当前 1），与 CURRENT_SCHEMA_VERSION 不同则恢复页追加第三段确认。 */
+    /** 旧 CMP 信封结构版本（当前 1）；新 OFS2 用 core schemaVersion（3）。 */
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val appVersion: String = "",
 ) {
@@ -91,7 +91,16 @@ class FullBackupService(private val repo: OrbitRepository) {
 
     private fun key(): ByteArray = repo.requireSyncKey()
 
-    /** 导出为 `.orfullsync` 文本（密文信封；调用方负责落盘/选目录）。 */
+    /** 导出为与 Flutter/core 互通的 OFS2 v2 字节流（`.orfullsync`）。 */
+    fun exportBytes(): ByteArray =
+        CoreBackupCodec.export(
+            data = repo.snapshotForExport(),
+            password = repo.requireSyncPassword(),
+            deviceId = ensureDeviceId(),
+            appVersion = BuildInfo.VERSION,
+        )
+
+    /** 旧 CMP JSON 信封导出（仅测试/兼容验证使用；生产一律走 [exportBytes]）。 */
     fun exportPayload(): String {
         val deviceId = ensureDeviceId()
         val envelope = FullBackupEnvelope(
@@ -114,8 +123,39 @@ class FullBackupService(private val repo: OrbitRepository) {
         return generated
     }
 
-    /** 解析并解密备份；口令错误/损坏/非本格式统一给可读错误。 */
-    fun peek(payload: String): FullBackupPreview {
+    /** 解析并解密备份（OFS2 或旧 CMP 信封）；口令错误/损坏/非本格式统一给可读错误。 */
+    fun peek(payload: ByteArray): FullBackupPreview {
+        if (CoreBackupCodec.isCoreBackup(payload) || CoreBackupCodec.isLegacyCoreV1(payload)) {
+            val read = CoreBackupCodec.read(payload, repo.requireSyncPassword())
+            val summary = CoreBackupCodec.summary(read)
+            return FullBackupPreview(
+                createdAt = summary.createdAt,
+                sourceDevice = summary.sourceDevice,
+                appVersion = summary.appVersion,
+                schemaVersion = summary.schemaVersion,
+                currentSchemaVersion = CoreBackupCodec.CORE_SCHEMA_VERSION,
+                tasks = summary.tasks,
+                alive = summary.alive,
+                done = summary.done,
+                deleted = summary.deleted,
+                projects = summary.projects,
+                labels = summary.labels,
+                templates = summary.templates,
+                savedFilters = summary.savedFilters,
+                attachments = summary.attachments,
+                sampleTitles = summary.sampleTasks.map { it.title },
+                sampleTasks = summary.sampleTasks,
+            )
+        }
+        val text = payload.decodeToString()
+        if (text.trimStart().startsWith("{")) return peekLegacy(text)
+        throw BackupFormatException("不是有效的 .orfullsync 备份")
+    }
+
+    /** 旧 CMP JSON 信封预览（读兼容）。 */
+    fun peek(payload: String): FullBackupPreview = peekLegacy(payload)
+
+    private fun peekLegacy(payload: String): FullBackupPreview {
         val data = decrypt(payload)
         val envelope = runCatching {
             json.decodeFromString(FullBackupEnvelope.serializer(), payload)
@@ -144,8 +184,22 @@ class FullBackupService(private val repo: OrbitRepository) {
         )
     }
 
-    /** 全量覆盖恢复；返回导入任务数（事务性由内存快照一次性替换保证）。 */
-    fun restore(payload: String): Int {
+    /** 全量覆盖恢复（OFS2 或旧 CMP 信封）；返回导入任务数。 */
+    fun restore(payload: ByteArray): Int {
+        if (CoreBackupCodec.isCoreBackup(payload) || CoreBackupCodec.isLegacyCoreV1(payload)) {
+            val read = CoreBackupCodec.read(payload, repo.requireSyncPassword())
+            val target = CoreBackupCodec.toOrbitData(read, repo.data)
+            return repo.importJson(json.encodeToString(OrbitData.serializer(), target))
+        }
+        val text = payload.decodeToString()
+        if (text.trimStart().startsWith("{")) return restoreLegacy(text)
+        throw BackupFormatException("不是有效的 .orfullsync 备份")
+    }
+
+    /** 旧 CMP JSON 信封恢复（读兼容）。 */
+    fun restore(payload: String): Int = restoreLegacy(payload)
+
+    private fun restoreLegacy(payload: String): Int {
         val plain = decryptPlain(payload)
         return repo.importJson(plain)
     }
@@ -166,28 +220,26 @@ class FullBackupService(private val repo: OrbitRepository) {
 
     // ── 本机备份文件 ─────────────────────────────────────
 
-    /** 本机 backups 目录里的 `.orfullsync`（最新在前；本机目录仅本应用可见，不混云端其它端文件）。 */
+    /** 本机 backups 目录里的 `.orfullsync`（最新在前；包含 CMP 与 Flutter/core 生成的备份）。 */
     fun listLocal(): List<cn.wait.orbit.cmp.core.io.BackupFileInfo> =
         BackupStore.list().filter { it.name.endsWith(FullBackupEnvelope.EXTENSION) }
 
-    /** 写入本机 backups 目录；返回文件路径。 */
-    fun saveLocal(payload: String): String {
-        val name = "orbit-cmp-${Clock.System.now().toEpochMilliseconds()}${
-            FullBackupEnvelope.EXTENSION
-        }"
-        return BackupStore.write(name, payload)
+    /** 写入本机 backups 目录；文件名对齐 core `backupYYYY-MM-DD-device.orfullsync`。 */
+    fun saveLocal(payload: ByteArray): String {
+        val name = CoreBackupCodec.backupFileName(ensureDeviceId(), Clock.System.now().toEpochMilliseconds())
+        return BackupStore.writeBytes(name, payload)
     }
 
     fun deleteLocal(path: String): Boolean = BackupStore.delete(path)
 
-    fun readLocal(path: String): String? = BackupStore.read(path)
+    fun readLocal(path: String): ByteArray? = BackupStore.readBytes(path)
 
     // ── 云端备份副本 ─────────────────────────────────────
 
-    /** 备份到云端：WebDAV 时间戳命名 + `latest` 槽；S3 单槽 `latest`。 */
-    suspend fun uploadCloud(config: SyncConfig, payload: String): String {
+    /** 备份到云端：WebDAV 按 core 命名 + `latest` 槽；S3 单槽 `latest`。 */
+    suspend fun uploadCloud(config: SyncConfig, payload: ByteArray): String {
         if (config.isS3) {
-            S3SyncClient(config.copy(remotePath = latestKey(config))).upload(payload.encodeToByteArray())
+            S3SyncClient(config.copy(remotePath = latestKey(config))).upload(payload)
             return "已备份到云端（S3 单槽 latest）"
         }
         val client = cn.wait.orbit.cmp.core.net.createHttpClient()
@@ -196,26 +248,22 @@ class FullBackupService(private val repo: OrbitRepository) {
             val dir = backupDir(config)
             client.mkcol("$base/$dir")
             val stamp = Clock.System.now().toEpochMilliseconds()
-            val name = "orbit-cmp-$stamp${FullBackupEnvelope.EXTENSION}"
-            client.putBytes("$base/$dir/$name", payload.encodeToByteArray(), auth(config))
+            val name = CoreBackupCodec.backupFileName(ensureDeviceId(), stamp)
+            client.putBytes("$base/$dir/$name", payload, auth(config))
             // 单槽 latest：兜底给列表不可用的服务端。
-            client.putBytes("$base/$dir/latest${FullBackupEnvelope.EXTENSION}", payload.encodeToByteArray(), auth(config))
+            client.putBytes("$base/$dir/latest${FullBackupEnvelope.EXTENSION}", payload, auth(config))
             return "已备份到云端：$dir/$name"
         } finally {
             client.close()
         }
     }
 
-    /** 云端可用备份：WebDAV 按文件名倒序；S3 ListObjectsV2 按 key 倒序。 */
+    /** 云端可用备份：WebDAV 按文件名倒序；S3 ListObjectsV2 按 key 倒序（含 Flutter 备份）。 */
     suspend fun listCloud(config: SyncConfig): List<CloudBackupEntry> {
         if (config.isS3) {
             val prefix = backupDir(config).trimEnd('/') + "/"
             val page = S3SyncClient(config).listObjects(prefix)
-            // Flutter 备份命名为 backup<date>-*.orfullsync，CMP 为 orbit-*/latest；只列自家格式，
-            // 避免把 Flutter 二进制容器列进 CMP 恢复列表（恢复必失败）。
-            val all = page.entries.filter {
-                isCmpBackupName(it.key.substringAfterLast('/'))
-            }
+            val all = page.entries.filter { isBackupName(it.key.substringAfterLast('/')) }
             val historical = all
                 .filterNot { it.key.substringAfterLast('/') == "latest${FullBackupEnvelope.EXTENSION}" }
                 .sortedByDescending { it.key }
@@ -237,37 +285,36 @@ class FullBackupService(private val repo: OrbitRepository) {
                 .findAll(body)
                 .map { it.groupValues[1] }
                 .toList()
-            return hrefs
-                .filter { isCmpBackupName(it.substringAfterLast('/')) }
-                .distinct()
-                .sortedDescending()
-                .map { href ->
-                    val name = href.substringAfterLast('/')
-                    CloudBackupEntry(name = name, url = if (href.startsWith("http")) href else "$base/$dir/$name")
-                }
+            val all =
+                hrefs
+                    .map { it.substringAfterLast('/') }
+                    .filter { isBackupName(it) && it != "latest${FullBackupEnvelope.EXTENSION}" }
+                    .distinct()
+                    .sortedDescending()
+            val names = all.ifEmpty { listOf("latest${FullBackupEnvelope.EXTENSION}") }
+            return names.map { name ->
+                CloudBackupEntry(name = name, url = "$base/$dir/$name")
+            }
         } finally {
             client.close()
         }
     }
 
-    /** 仅 CMP 自有备份名（`orbit-*` 历史/新前缀与 `latest` 槽）；排除 Flutter `backup*.orfullsync`。 */
-    private fun isCmpBackupName(name: String): Boolean =
-        name.endsWith(FullBackupEnvelope.EXTENSION) &&
-            (name == "latest${FullBackupEnvelope.EXTENSION}" || name.startsWith("orbit-"))
+    /** 备份文件扩展名过滤（CMP 与 Flutter/core 同为 `.orfullsync`；旧版 `.orkbak` 不在云备份列表）。 */
+    private fun isBackupName(name: String): Boolean = name.endsWith(FullBackupEnvelope.EXTENSION)
 
     /** 从云端恢复：取最新一份（或指定条目），先预览后由调用方确认。 */
-    suspend fun downloadCloud(config: SyncConfig, entry: CloudBackupEntry? = null): String {
+    suspend fun downloadCloud(config: SyncConfig, entry: CloudBackupEntry? = null): ByteArray {
         if (config.isS3) {
             val key = entry?.url?.takeIf { it.isNotBlank() } ?: latestKey(config)
-            val bytes = S3SyncClient(config.copy(remotePath = key)).download()
+            return S3SyncClient(config.copy(remotePath = key)).download()
                 ?: error("云端还没有备份")
-            return bytes.decodeToString()
         }
         val target = entry ?: listCloud(config).firstOrNull() ?: error("云端还没有备份")
         val client = cn.wait.orbit.cmp.core.net.createHttpClient()
         try {
-            val response = client.getBytes(target.url, auth(config))
-            return response ?: error("备份不存在或已被删除")
+            return client.getBytesBody(target.url, auth(config))
+                ?: error("备份不存在或已被删除")
         } finally {
             client.close()
         }
@@ -320,11 +367,11 @@ private suspend fun io.ktor.client.HttpClient.propfind(url: String, auth: String
     return response.bodyAsText()
 }
 
-private suspend fun io.ktor.client.HttpClient.getBytes(url: String, auth: String?): String? {
+private suspend fun io.ktor.client.HttpClient.getBytesBody(url: String, auth: String?): ByteArray? {
     val response = request(url) {
         method = HttpMethod.Get
         if (auth != null) header(HttpHeaders.Authorization, auth)
     }
     if (response.status.value !in 200..299) return null
-    return response.bodyAsText()
+    return response.body<ByteArray>()
 }

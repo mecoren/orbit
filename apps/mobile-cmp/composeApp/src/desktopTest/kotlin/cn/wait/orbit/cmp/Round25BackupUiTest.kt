@@ -175,8 +175,8 @@ class Round25BackupUiTest {
             source.setSyncPassword("secret-123")
             source.createTask(TaskDraft(title = "预览样本"))
             val sourceDevice = FullBackupService(source).ensureDeviceId()
-            val payload = FullBackupService(source).exportPayload()
-            File(dir, "round25-preview.orfullsync").writeText(payload)
+            val payload = FullBackupService(source).exportBytes()
+            File(dir, "round25-preview.orfullsync").writeBytes(payload)
 
             runSkikoComposeUiTest(size = Size(412f, 915f)) {
                 val target = OrbitRepository(Round25Storage())

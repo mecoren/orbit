@@ -127,7 +127,7 @@ for (const label of ['同步密码（端到端加密）', '同步历史']) {
 }
 const backupScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
 for (const label of [
-  '备份是端到端加密的全量数据包（.orfullsync，CMP 自有 JSON 信封格式',
+  '备份是端到端加密的全量数据包（.orfullsync，OFS2 v2 容器',
   '导出本地备份',
   '备份到云端',
   '从本地文件恢复',

@@ -182,7 +182,7 @@ fun BackupScreen(state: OrbitAppState) {
     }
 
     fun previewAndRestore(
-        payload: String,
+        payload: ByteArray,
         sourceLabel: String,
     ) {
         if (busy != null) return
@@ -205,7 +205,7 @@ fun BackupScreen(state: OrbitAppState) {
         scope.launch {
             val outcome =
                 withContext(Dispatchers.Default) {
-                    runCatching { full.saveLocal(full.exportPayload()) }
+                    runCatching { full.saveLocal(full.exportBytes()) }
                 }
             busy = null
             outcome
@@ -222,12 +222,12 @@ fun BackupScreen(state: OrbitAppState) {
         if (busy != null) return
         busy = "exportCloud"
         scope.launch {
-            // 加密（PBKDF2 210k + AES）+ 整库序列化 + 落盘统一放后台线程，
+            // OFS2 v2（PBKDF2 600k + 分帧 AES-GCM）+ 整库映射 + 落盘统一放后台线程，
             // 避免 20k 任务/附件库在主线程造成卡顿。
             val local =
                 withContext(Dispatchers.Default) {
                     runCatching {
-                        val payload = full.exportPayload()
+                        val payload = full.exportBytes()
                         full.saveLocal(payload)
                         payload
                     }
@@ -266,7 +266,7 @@ fun BackupScreen(state: OrbitAppState) {
                     OrbitSettingsTitle("备份")
                     OrbitSettingsCard {
                         OrbitSettingsDesc(
-                            "备份是端到端加密的全量数据包（.orfullsync，CMP 自有 JSON 信封格式，与 Flutter 版不互通；云端备份列表只列 CMP 自有副本；跨端迁移请用 CSV 导出/导入）。只有同一同步密码才能恢复，恢复会覆盖本机全部业务数据。",
+                            "备份是端到端加密的全量数据包（.orfullsync，OFS2 v2 容器，与 Flutter 版双向互通，旧 CMP JSON 信封仍可读；云端列表同时列出两端备份）。只有同一同步密码才能恢复，恢复会覆盖本机全部业务数据。",
                         )
                         Text(
                             if (prefs.lastBackupAt == 0L) {
@@ -341,11 +341,11 @@ fun BackupScreen(state: OrbitAppState) {
                             enabled = busy == null,
                             onClick = {
                                 if (busy != null) return@OrbitSettingsRow
-                                fileIO.importText { text ->
-                                    if (text == null) {
+                                fileIO.importBytes(arrayOf("*/*")) { bytes, _ ->
+                                    if (bytes == null) {
                                         state.showToast("已取消导入")
                                     } else {
-                                        previewAndRestore(text, "本地文件")
+                                        previewAndRestore(bytes, "本地文件")
                                     }
                                 }
                             },
@@ -435,12 +435,12 @@ fun BackupScreen(state: OrbitAppState) {
                                         if (busy != null) return@OrbitSettingsRow
                                         busy = "restore"
                                         scope.launch {
-                                            val text = withContext(Dispatchers.Default) { full.readLocal(file.path) }
+                                            val bytes = withContext(Dispatchers.Default) { full.readLocal(file.path) }
                                             busy = null
-                                            if (text == null) {
+                                            if (bytes == null) {
                                                 state.showToast("备份文件读取失败")
                                             } else {
-                                                previewAndRestore(text, file.name)
+                                                previewAndRestore(bytes, file.name)
                                             }
                                         }
                                     },

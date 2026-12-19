@@ -2166,7 +2166,8 @@ class OrbitRepository(
      * 账号密码、`masterAuth`/`syncCrypto` 含主密码/同步口令校验器，明文备份
      * 分享出去会泄露；业务数据与本地通知轨迹保留以支持整库恢复。
      */
-    fun exportJson(includeDeleted: Boolean = true): String {
+    /** 备份/导出用业务快照（剥离本机凭据与口令校验器，不落明文口令）。 */
+    fun snapshotForExport(includeDeleted: Boolean = true): OrbitData {
         val payload = if (includeDeleted) {
             data
         } else {
@@ -2183,18 +2184,18 @@ class OrbitRepository(
                 savedFilters = data.savedFilters.filter { it.deletedAt == null },
             )
         }
-        return json.encodeToString(
-            OrbitData.serializer(),
-            payload.copy(
-                settings = payload.settings.copy(
-                    masterAuth = MasterAuth(),
-                    syncConfig = SyncConfig(),
-                    syncCrypto = SyncCryptoMeta(),
-                    syncHistory = emptyList(),
-                ),
+        return payload.copy(
+            settings = payload.settings.copy(
+                masterAuth = MasterAuth(),
+                syncConfig = SyncConfig(),
+                syncCrypto = SyncCryptoMeta(),
+                syncHistory = emptyList(),
             ),
         )
     }
+
+    fun exportJson(includeDeleted: Boolean = true): String =
+        json.encodeToString(OrbitData.serializer(), snapshotForExport(includeDeleted))
 
     /**
      * 自动备份载荷：本机加密开启时输出与主库同格式的加密信封
@@ -2226,9 +2227,33 @@ class OrbitRepository(
             ),
         )
 
-    /** 覆盖式导入完整备份；返回导入的任务数。 */
+    /**
+     * 覆盖式导入完整备份；返回导入的任务数。
+     *
+     * 先做形状校验：core 明文导出 JSON（`format=orbit.plaintext-export`）等异形文件
+     * 若直接喂给 `OrbitData` 反序列化会因字段全有默认值而“成功”解出空库，覆盖后
+     * 等于静默清库——必须显式拒绝并给出可读原因。
+     */
     fun importJson(text: String): Int {
-        val rawImported = backfillSyncKeys(json.decodeFromString(OrbitData.serializer(), text))
+        val elem = runCatching { json.parseToJsonElement(text) }.getOrElse {
+            throw IllegalArgumentException("不是有效的 JSON 备份：${it.message ?: "解析失败"}")
+        }
+        val obj = elem as? kotlinx.serialization.json.JsonObject
+            ?: throw IllegalArgumentException("不是有效的 JSON 备份：顶层必须是对象")
+        if (obj.containsKey("format") || obj.containsKey("tables")) {
+            val fmt = (obj["format"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            throw IllegalArgumentException(
+                if (fmt == "orbit.plaintext-export") {
+                    "这是 Flutter/core 明文导出文件（orbit.plaintext-export），不是 CMP 备份；请使用 .orfullsync 备份恢复"
+                } else {
+                    "不是 CMP 备份格式（缺少 tasks/projects/settings 快照字段）"
+                },
+            )
+        }
+        listOf("tasks", "projects", "labels", "settings").firstOrNull { !obj.containsKey(it) }?.let {
+            throw IllegalArgumentException("不是 CMP 备份格式：缺少 `$it` 字段")
+        }
+        val rawImported = backfillSyncKeys(json.decodeFromJsonElement(OrbitData.serializer(), obj))
         val previous = data
         // 本机身份与本机凭据（设备标识/主密码/同步配置与校验器/本地留档/排期）不随
         // JSON 或全量备份恢复被来源设备覆盖；exportJson 本就不导出这些字段。

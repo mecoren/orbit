@@ -30,7 +30,7 @@ object AutoBackupService {
      * 一轮自动备份结果：message 用于轻提示；cloud 非空表示需调用方上传云端
      * （上传是 suspend，tick 本身保持同步以便测试与调度共用）。
      */
-    data class Outcome(val message: String?, val cloudPayload: String? = null)
+    data class Outcome(val message: String?, val cloudPayload: ByteArray? = null)
 
     fun autoFiles(): List<BackupFileInfo> =
         BackupStore.list().filter { it.name.startsWith(PREFIX) && it.name.endsWith(SUFFIX) }
@@ -71,10 +71,10 @@ object AutoBackupService {
         if (prefs.targetLocal) {
             parts += "本机已备份：${writeBackup(repo, now)}"
         }
-        var payload: String? = null
+        var payload: ByteArray? = null
         if (prefs.targetCloud) {
             if (repo.syncCryptoConfigured && repo.syncCryptoUnlocked) {
-                payload = runCatching { FullBackupService(repo).exportPayload() }.getOrNull()
+                payload = runCatching { FullBackupService(repo).exportBytes() }.getOrNull()
                 parts += if (payload != null) "云端备份就绪" else "云端备份失败（同步密码/导出异常）"
             } else {
                 parts += "云端跳过：同步密码未解锁"
