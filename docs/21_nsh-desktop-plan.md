@@ -912,3 +912,29 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   `infer_use_path_style` 识别 OSS 域名），NSH 口径一致，非功能缺口；**仍缺**同步逐模块进度事件流与项目删除 5s 撤销。
 - 外部阻塞：Inno Setup 6（`iscc` 不在 PATH）与 `NSH_UPDATER_SECRET` 未配置，N-P0-1 签名安装/更新未执行；
   50k 空闲 CPU 偏高待 profile（N-P1-2 后续）。
+
+---
+
+## 20. 时间轴块窗口化与跨壳几何门禁纳入 NSH（2026-12-19，GOAL Loop 计划表续收口）
+
+### 20.1 时间轴单列块窗口化
+
+- `app/calendar.tsx` 的 `TimelineGrid`：单列时间轴块首屏 40（`TL_PAGE=40`），列内按 40 递增展开（`+N 条` 按钮，`testID=timeline-more-*`）；溢出列不再一次挂载全部块节点。
+- 同时把 `taskById` 的逐块 `visibleTasks().find(...)` 改为 `taskMap` computed（`Map<id, Task>` 一次构建），时间轴每块取色/取标题不再 O(N) 线性查找。
+- `app/ui.tsx` `TaskList` 的 `taskCount` / `taskRows` 与 `TodayStrip` 的 `doneTodayCount` / `todayLoadMinutes` 由每次 render 全量扫描 `listRows`/`tasks` 收敛为 `computed`（50k 结构下列表重绘/滚动不再每帧 O(n) 扫描）。
+- `scripts/perf-probe-fixture.ps1/.mjs` 支持 `ORBIT_NSH_SETTLE_SEC` / `ORBIT_NSH_WINDOW_SEC`（默认 8s/5s）与返回 `settleSec`/`windowSec`，便于复采首屏装载溢出后的稳态窗口。
+
+### 20.2 跨壳几何门禁
+
+- `perf-metrics/cross-shell-geometry.mjs` 纳入 NSH 几何解析：按 Tailwind 类名锚点提取 9 项共享常量
+  （titlebar 48 / tabs 32 / status 31 / nav 184 / details 348 / row 30 / group_header 30 / table_header 34 / settings_row 68）；
+  `settings_title=13`（SmallTitle）作为已登记设计差异明确输出，不伪装 10/10。
+  门禁输出：`CROSS_SHELL_GEOMETRY_OK（10 项 × GPUI/Rune + 9/10 项 × NSH（settings_title=13 设计差异登记）…）`。
+
+### 20.3 验证
+
+- `npx tsc -p apps/desktop-nsh/tsconfig.json --noEmit`：退出 0。
+- `nsh check .`：`Checking orbit-native… ✓ Checked orbit-native (1m 6s)` → `Building the Rust crate orbit-native… ✓ Built (23m 44s, 2 warnings)` → `✓ No type errors in .`。
+- `node scripts/test.mjs`：**67 tests: 67 passed, 0 failed**（18m 19s 冷构建；时间轴窗口化 + taskMap 已覆盖；TodayStrip/TaskList computed 收口后以 `tsc` 复核）。
+- `node perf-metrics/cross-shell-geometry.mjs`：通过（10 项 × GPUI/Rune + 9/10 项 × NSH（settings_title=13 设计差异登记））。
+- `node perf-metrics/nsh-parity.mjs`：新增 5 条流程断言（时间轴窗口化 / geometry 纳入 NSH / 第 20 段 / 探针参数 / computed 收口）全 ok，`NSH_PARITY_OK`。

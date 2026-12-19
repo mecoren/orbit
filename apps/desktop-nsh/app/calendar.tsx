@@ -955,6 +955,12 @@ function TimelineGrid(props: {
 }) {
   const dragHint = signal<{ dayMs: number; startMs: number; durationMin: number; taskId: number } | null>(null);
   const now = signal(Date.now());
+  // 时间轴单列块窗口化：首屏 40 块，按 40 递增展开（大库同一日排期数百条时避免一次挂满 DOM）。
+  const TL_PAGE = 40;
+  const timelineLimits = signal<Record<number, number>>({});
+  const timelineLimit = (dayMs: number) => timelineLimits()[dayMs] ?? TL_PAGE;
+  const showMoreTimeline = (dayMs: number) =>
+    timelineLimits.set({ ...timelineLimits(), [dayMs]: timelineLimit(dayMs) + TL_PAGE });
   let scrollNode: ScrollRef | null = null;
   let lastScrollKey = "";
 
@@ -992,6 +998,11 @@ function TimelineGrid(props: {
   });
 
   const hasAnyBlock = computed(() => columns().some((col) => col.blocks.length > 0));
+  const taskMap = computed(() => {
+    const map = new Map<number, Task>();
+    for (const row of visibleTasks()) map.set(row.id, row);
+    return map;
+  });
   const gridHeight = HOURS.length * HOUR_PX;
   const todayMs = () => localDayZero(now());
 
@@ -1022,7 +1033,7 @@ function TimelineGrid(props: {
     untracked(scrollToInitial);
   });
 
-  const taskById = (id: number) => visibleTasks().find((row) => row.id === id) ?? null;
+  const taskById = (id: number) => taskMap().get(id) ?? null;
 
   const dropStartMs = (dayMs: number, offsetY: number, durationMin: number): number => {
     const maxStart = Math.max(0, MAX_SLOT_MINUTES - durationMin);
@@ -1234,7 +1245,10 @@ function TimelineGrid(props: {
                       }}
                     />
                   </If>
-                  <Each of={col().blocks} key={(item) => item.block.taskId}>
+                  <Each
+                    of={col().blocks.slice(0, timelineLimit(col().dayMs))}
+                    key={(item) => item.block.taskId}
+                  >
                     {(item) => {
                       const task = () => taskById(item().block.taskId);
                       const color = () => (task() != null ? props.projectColor(task()!) : "#63636a");
@@ -1308,6 +1322,19 @@ function TimelineGrid(props: {
                       );
                     }}
                   </Each>
+                  <If when={col().blocks.length > timelineLimit(col().dayMs)}>
+                    <View
+                      testID={`timeline-more-${ymd(new Date(col().dayMs))}`}
+                      role="button"
+                      accessibilityLabel={`显示更多时间轴任务 ${col().blocks.length - timelineLimit(col().dayMs)} 条`}
+                      class="absolute top-[4px] right-[4px] z-30 h-[22px] flex-row items-center rounded-full border border-border bg-card px-[8px] hover:bg-muted active:bg-accent"
+                      onPress={() => showMoreTimeline(col().dayMs)}
+                    >
+                      <Text class="text-[12px] text-foreground">
+                        +{col().blocks.length - timelineLimit(col().dayMs)} 条
+                      </Text>
+                    </View>
+                  </If>
                 </View>
               )}
             </Each>

@@ -97,6 +97,40 @@ const rune = {
   settings_title: runeSettings.get("SECTION_TITLE_SIZE"),
 };
 
+const nshUi = read("apps/desktop-nsh/app/ui.tsx");
+const nshDetail = read("apps/desktop-nsh/app/detail.tsx");
+const nshMore = read("apps/desktop-nsh/app/more_views.tsx");
+const nshSettings = read("apps/desktop-nsh/app/settings.tsx");
+const firstNumber = (text, re) => {
+  const match = re.exec(text);
+  return match ? Number(match[1]) : undefined;
+};
+// NSH 走 Tailwind 原子类而非 Rust token 常量：按稳定类名锚点提取，settings_title
+// 用 SmallTitle 13px（与 GPUI/Rune 18px 的壳层设计差异登记，不伪装成 10/10）。
+const nsh = {
+  titlebar: firstNumber(nshUi, /testID="titlebar"[^\n]*h-\[(\d+)px\]/),
+  tabs: firstNumber(nshUi, /export function ViewHeader[\s\S]*?h-\[(\d+)px\]/),
+  status: firstNumber(nshUi, /h-\[(\d+)px\][^\n]*border-t border-border bg-transparent/),
+  nav: firstNumber(nshSettings, /testID="settings-nav"[^\n]*w-\[(\d+)px\]/),
+  details: firstNumber(
+    nshDetail,
+    /w-\[(\d+)px\] h-full shrink-0 flex-col bg-card border-l border-border/,
+  ),
+  row: firstNumber(nshUi, /h-\[(\d+)px\][^\n]*data-dragging:opacity-45/),
+  group_header: firstNumber(
+    nshUi,
+    /h-\[(\d+)px\] w-full shrink-0 flex-row items-center gap-\[6px\] px-\[10px\] bg-accent border-b border-border/,
+  ),
+  table_header: firstNumber(
+    nshMore,
+    /h-\[(\d+)px\] shrink-0 flex-row items-center gap-\[8px\] px-\[22px\] border-b border-border/,
+  ),
+  settings_row: firstNumber(
+    nshSettings,
+    /min-h-\[(\d+)px\] py-\[10px\] flex-row items-center gap-\[10px\] px-\[16px\]/,
+  ),
+};
+
 const problems = [];
 const names = Object.keys(EXPECTED);
 // GPUI 壳层几何脚本只覆盖壳层 8 项；设置行/标题两项由本脚本直接对 GPUI/Rune 源码常量。
@@ -137,6 +171,16 @@ for (const [shell, values] of [
   }
 }
 
+const NSH_SHARED = names.filter((name) => name !== "settings_title");
+for (const name of NSH_SHARED) {
+  const got = nsh[name];
+  if (got === undefined) {
+    problems.push(`NSH 缺几何锚点：${name}`);
+  } else if (got !== EXPECTED[name]) {
+    problems.push(`NSH ${name}=${got}，基线=${EXPECTED[name]}`);
+  }
+}
+
 if (problems.length > 0) {
   console.error("[cross-shell-geometry] 失败：");
   for (const problem of problems) console.error(` - ${problem}`);
@@ -144,7 +188,9 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项 × GPUI/Rune；基线 ${names
+  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项 × GPUI/Rune + ${NSH_SHARED.length}/${
+    names.length
+  } 项 × NSH（settings_title=13 设计差异登记）；基线 ${names
     .map((name) => `${name}=${EXPECTED[name]}`)
     .join(" / ")}）`,
 );

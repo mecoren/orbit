@@ -356,6 +356,36 @@ const flowChecks = [
     file: "apps/desktop-nsh/app/repeat.ts",
     needle: "repeatLabel",
   },
+  {
+    label: "时间轴单列块窗口化（首屏 40 + 每 40 展开）",
+    file: "apps/desktop-nsh/app/calendar.tsx",
+    needle: "TL_PAGE = 40",
+  },
+  {
+    label: "跨壳几何门禁纳入 NSH 9/10 项",
+    file: "perf-metrics/cross-shell-geometry.mjs",
+    needle: "NSH_SHARED",
+  },
+  {
+    label: "计划文档登记第 20 段（时间轴窗口化与几何门禁）",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "## 20. 时间轴块窗口化",
+  },
+  {
+    label: "NSH 性能探针支持静置/窗口参数",
+    file: "apps/desktop-nsh/scripts/perf-probe-fixture.mjs",
+    needle: "ORBIT_NSH_SETTLE_SEC",
+  },
+  {
+    label: "列表头 taskRows/taskCount 收敛 computed",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "const taskRows = computed(() => listRows().filter((row) => row.kind === \"task\"));",
+  },
+  {
+    label: "今日条 doneTodayCount/todayLoadMinutes 收敛 computed",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "const todayAgg = computed(() => {",
+  },
 ];
 
 out("流程对标：");

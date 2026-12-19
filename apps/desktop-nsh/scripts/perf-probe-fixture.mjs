@@ -3,8 +3,9 @@
 // 与 perf-probe.mjs（空库代理）区分：本脚本把一个已有 `orbit.db` 夹具复制到
 // 全新临时目录，启动打包版 Orbit.exe 并测量：
 //   - bootMs：进程出现到主窗口句柄可见（PowerShell 轮询 25ms，Node spawn 后计时）
-//   - idleRssMB / steadyRssMB：窗口出现后 1s / 6s 的 WorkingSet64
-//   - idleCpu5s：窗口出现后 1s 到 6s 的 5 秒空闲窗口 CPU 时间
+//   - idleRssMB / steadyRssMB：静置窗口前后 WorkingSet64
+//   - idleCpu5s：静置窗口内累计 CPU 时间（默认静置 8s 后取 5s；可用
+//     ORBIT_NSH_SETTLE_SEC / ORBIT_NSH_WINDOW_SEC 调整以诊断首屏装载溢出）
 // 用法：node apps/desktop-nsh/scripts/perf-probe-fixture.mjs <fixtureDir>
 // fixtureDir 需含 orbit.db（Rune/GPUI 同口径夹具可直接复用）。
 import { existsSync, mkdirSync, rmSync, writeFileSync, readdirSync, copyFileSync, readFileSync } from "node:fs";
@@ -37,6 +38,8 @@ for (const name of readdirSync(fixture)) {
 // 夹具 DB 若带 WAL/SHM 则一并复制；settings.json 不复制，让壳全新生成并校验落库。
 rmSync(join(dataDir, "settings.json"), { force: true });
 
+const settleSec = Math.max(0, Number(process.env.ORBIT_NSH_SETTLE_SEC ?? 8) || 8);
+const windowSec = Math.max(1, Number(process.env.ORBIT_NSH_WINDOW_SEC ?? 5) || 5);
 const helper = spawn(
   "powershell",
   [
@@ -49,6 +52,10 @@ const helper = spawn(
     goFile,
     "-WaitMs",
     "15000",
+    "-SettleSec",
+    String(settleSec),
+    "-WindowSec",
+    String(windowSec),
   ],
   { stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -93,5 +100,5 @@ const result = {
 };
 console.log(JSON.stringify(result));
 console.log(
-  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s}`,
+  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s} settleSec=${result.settleSec} windowSec=${result.windowSec}`,
 );

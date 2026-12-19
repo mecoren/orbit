@@ -1277,7 +1277,9 @@ function TaskRowCell(props: { row: () => ListRow }) {
 /** 任务列表：26 圆角卡 + 卡头 + 快速添加（NLP 解析）+ 34 表头 + 虚拟化 30 行（List）。 */
 export function TaskList() {
   const quickTitle = signal("");
-  const taskCount = () => listRows().filter((row) => row.kind === "task").length;
+  // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
+  const taskRows = computed(() => listRows().filter((row) => row.kind === "task"));
+  const taskCount = () => taskRows().length;
   const parsedQuick = () => {
     const raw = quickTitle();
     if (!raw.trim()) return null;
@@ -1296,8 +1298,6 @@ export function TaskList() {
     return hasHits ? parsed : null;
   };
   let listNode: ListRef | null = null;
-
-  const taskRows = () => listRows().filter((row) => row.kind === "task");
 
   const scrollToActive = (rowIndex: number) => {
     const node = listNode;
@@ -1636,8 +1636,16 @@ export function TodayStrip() {
       if (budgetText() !== next) budgetText.set(next);
     });
   });
-  const doneCount = () => doneTodayCount(tasks(), Date.now());
-  const loadMinutes = () => todayLoadMinutes(tasks(), Date.now());
+  // 大库今日聚合按 tasks/todayZero 代际缓存：原先 render 内多次全表扫描（doneCount/loadMinutes）
+  // 在 50k 列表重绘时每帧 O(n)*5，是 50k 空闲 CPU 的主嫌；收敛成单个 computed。
+  const todayAgg = computed(() => {
+    const list = tasks();
+    todayZero();
+    const now = Date.now();
+    return { doneCount: doneTodayCount(list, now), loadMinutes: todayLoadMinutes(list, now) };
+  });
+  const doneCount = () => todayAgg().doneCount;
+  const loadMinutes = () => todayAgg().loadMinutes;
   const hasContent = () => doneCount() > 0 || loadMinutes() > 0 || capacityBudget() != null;
   const capacityColor = () => {
     const level = capacityStatus(loadMinutes(), capacityBudget()).level;
