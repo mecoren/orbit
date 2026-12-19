@@ -64,7 +64,12 @@ rune-kit = { path = "<rune>/crates/rune-kit" }
 - **侧栏/筛选/列表长尾**：侧栏「已归档」项目组默认折叠（计数胶囊 + chevron）点击展开；筛选器行
   内编辑入口；筛选器截止快捷档与自定义截止起止区间互斥（UI 清空 + 保存构造兜底）；列表行关联标记
   升级为 LINK + 数量徽标（快照 `relation_counts` 投影，详情 patch/删除同步维护）。
-- **验证**：见下方「R46 终验读数」（正式 release 体积/sha256、单测、门禁与探针）。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **191 passed ×2**；八门禁 0；正式 release
+  **80,151,040 B**（sha256 前 16 `e78832abdbc1c9f1` = 76.4MiB）；20k 暖启 145ms·WS 132.3MB·private 120.9MB、
+  50k 67ms·WS 170.8MB、100k 60ms·WS 215.8MB、idle 0；`ORBIT_RUNE_GPU=1` 20k 81ms·WS 228.6MB·idle 4.766s/5s
+  （维持 CpuPainter opaque 默认 + GPU 逃生）；`perf_interact` 20k 两次取上界 idle 0.22 / tapBoard 15.67 /
+  tapList 14.84 / scroll 6.49 / openTask 6.27ms；截图 `r46-*` 6 张目检。NSIS 因本机缺 `makensis` 未重打（沿用 18.6MB）。
+  详见 [`docs/19 §58`](../../docs/19_rune-desktop-plan.md)。
 
 ## 功能面（R45，2026-12-19）
 

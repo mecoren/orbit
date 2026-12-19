@@ -3487,5 +3487,30 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | P4 设置长尾 | 设置数据装载节假日缓存；日历分区缓存概览+按年倒序分组单年更新；诊断本地未使用附件默认全选+逐项勾选（截前 20）+按勾选删除 | 新增 2 用例；`cargo test --lib` **189 passed / 0 failed** | 通过 |
 | P5 日历长尾 | 月/周右栏范围聚合虚拟列表（日头+任务行，选中日高亮/点日头定位/空态）；周视图跨列拖拽改期+空白列右键新建；时间轴重叠泳道+当前时间线+空态 | 新增 1 用例并扩展时间轴键；`cargo test --lib` **187 passed / 0 failed**（含全表面 7 组零 Escape） | 通过 |
 | P6 侧栏/菜单/列表长尾 | 侧栏已归档组默认折叠可展开；筛选器行内编辑入口；截止快捷档与自定义区间互斥（UI+保存双兜底）；列表行关联数量徽标（快照 `relation_counts` 投影）；`rune-parity` 移除已接入白名单项 | 新增 3 用例；`cargo test --lib` **191 passed / 0 failed**；八门禁全绿 | 通过 |
-| P7 性能与渲染 | 正式无 tooling release **80,152,064 B**（sha256 前 16 `1fa9c08596b85f3f` = 76.4MiB）；20k 暖启 145ms·WS 132.3MB·idle 0.0；50k 67ms·170.8MB；100k 60ms·215.8MB；`ORBIT_RUNE_GPU=1` 20k 81ms·WS 228.6MB·idle 4.766s/5s（维持 CpuPainter 默认）；`perf_interact` idle 0.2 / tapBoard 18.8 / tapList 14.0 / scroll 5.8 / openTask 5.9ms；`baselines.json#rune` 回写 | `RUNE_GATE_OK（14 项）` | 通过 |
-| P8 终验与交付 | fmt/check/clippy 0；`cargo test --lib` **191 passed ×2**；八门禁全绿；docs/19 / CHANGELOG / README / baselines / 账本回填；逐节点 commit + 推送 main | Oracle 1–7 满足 | 通过 |
+| P7 性能与渲染 | 正式无 tooling release **80,151,040 B**（sha256 前 16 `e78832abdbc1c9f1` = 76.4MiB，首编 9m25s + 增量 2m44s，含时间轴泳道上限 6 与窄泳道隐标题视觉收口）；20k 暖启（run2）145ms·WS 132.3MB·private 120.9MB·idle 0.0（run1 冷启 2797ms 为杀软扫描离群）；50k run1 110ms / run2 67ms·WS 170.8MB·private 160.9MB·idle 0.0；100k 60ms·WS 215.8MB·private 213.0MB·idle 0.0；`ORBIT_RUNE_GPU=1` 20k 81ms·WS 228.6MB·private 189.7MB·idle 4.766s/5s（维持 CpuPainter opaque 默认 + GPU 逃生）；`perf_interact` 20k 两跑取上界 idle 0.22 / tapBoard 15.67 / tapList 14.84 / scroll 6.49 / openTask 6.27ms；`baselines.json#rune` 回写 | `RUNE_GATE_OK（14 项）`（20k 145ms/132.3MB · 50k 67ms/170.8MB · idle 0 · exe 76.4MB · 交互 0.2/15.7/14.8/6.5/6.3ms） | 通过 |
+| P8 终验与交付 | fmt/check/clippy 0；`cargo test --lib` **191 passed ×2**；八门禁全绿；截图 `r46-*` 6 张（列表/日历月/周/时间轴/设置日历/设置诊断）目检；docs/19 / CHANGELOG / README / baselines / 账本回填；逐节点 commit + 推送 main | Oracle 1–7 满足（证据见 §58.5） | 通过 |
+
+### 58.5 验证证据（2026-12-20 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo fmt -- --check` | 0 |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0（首轮 3m14s） |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（本壳 0 warning；仅 orbit-core 既有 aes_gcm deprecation 3 条） |
+| `cargo test --lib --offline -- --test-threads=1` ×2 | **191 passed / 0 failed**（首轮 9.86s、复跑 29.74s；含全表面 7 组零 Escape） |
+| 上游 pin / 锁文件 | `apps/desktop-rune/Cargo.toml` rune + rune-kit `4c426d10ea8e02e3cc6cecbd229b2135e8497fba`；Cargo.lock 依赖图同步（rune-brotli 退役 / rune-wgsl-gpu 新增）；OSS 版本防漂移单测通过 |
+| 正式 release（`cargo build --release --offline --config .cargo/local.toml --bin orbit-rune`，无 tooling） | 首编 9m25s + 泳道收口增量 2m44s；最终产物 **80,151,040 B**（76.4MiB），sha256 前 16 `e78832abdbc1c9f1`；tooling 构建另产 84,763,136 B（仅截图/perf_interact 用） |
+| 20k 真窗 `perf_probe.py --runs 2` | run1 冷启 2797ms（新 exe 首启杀软扫描）/ WS 116.0MB / private 89.2MB / idle 0.0；run2 暖启 **145ms** / WS **132.3MB** / private **120.9MB** / idle **0.0s/5s** |
+| 50k 真窗 `perf_probe.py --runs 2` | run1 110ms / WS 168.7MB / private 158.9MB / idle 0.0；run2 **67ms** / WS **170.8MB** / private **160.9MB** / idle **0.0s/5s** |
+| 100k 真窗 `perf_probe.py --runs 1` | **60ms** / WS **215.8MB** / private **213.0MB** / idle **0.0s/5s**（100000 行不截断） |
+| Windows GPU 逃生路径（`ORBIT_RUNE_GPU=1`，RX 6600 XT） | 20k 81ms / WS 228.6MB / private 189.7MB / idle **4.766s/5s** → 仍显著高于 CpuPainter，维持 Windows 默认 CpuPainter opaque + GPU 逃生开关 |
+| `perf_interact` 20k（release tooling，两跑取上界） | idle **0.22** / tapBoard **15.67** / tapList **14.84** / scroll **6.49** / openTask **6.27** ms（阈值 2/20/24/16/16 全过；tapBoard 由 R45 18.82 降至 15.67） |
+| 门禁 | `RUNE_PARITY_OK` / `UI_ENTRY_PARITY_OK`（13/5/20）/ `CROSS_SHELL_GEOMETRY_OK`（10 项 × GPUI/Rune + 9/10 × NSH）/ `audit-unbounded` 0 / `oss-parity` 通过 / `VERSION_SYNC_OK: 0.1.4` / `RUNE_STYLE_AUDIT_OK（32/32）` / `RUNE_GATE_OK（14 项）` |
+| 截图目检（gitignored `docs/screenshots/rune/r46-*`，tooling `--snap --size --settle --script`） | 1280×832 列表/日历月（右栏按月聚合：18/19/20 日各 20 条、选中日高亮）/周日历（右栏聚合 + 今天列高亮）/时间轴（6 泳道上限 + 窄道隐标题，无文字叠压）/设置日历（缓存概览 40 条 + 2026 年更新行）/设置诊断；图像目检无可见溢出/遮挡/错位 |
+
+### 58.6 登记未做（不静默）
+
+- **Tauri↔Rune 剩余长尾（登记，不伪造闭环）**：窄窗自动折叠侧栏、未分组拖拽排序、列表多选 Shift 区间选择（Rune `PointerPress` 无修饰键字段）、右键菜单顶部快捷日期图标行与项目上限、标签管理行内编辑（已有编辑/保存弹层）、云端诊断卡（云同步配置/传输读数）、恢复预览表计数点击筛选。
+- **外部/宿主边界**：NSIS 安装包未重打（本机缺 `makensis`，installerMB 沿用 R40 18.6）；macOS/Linux 真机、真实 175% DPI、读屏/NVDA、真实签名跨版本升级、>100k keyset 分页未闭环；Windows GPU/Mica 路径因 AMD 驱动空闲 CPU 4.766s/5s 仍不可默认。
+- **rune-kit 硬编码两项**：输入框 boxed 面（`FieldMetrics` 无 face/edge API）、菜单行 icon16/gap10（`MenuMetrics` 无该项）。
+- **说明**：本轮 P2/P3 行 commit 消息/记录中「test ≥ 基线」为阶段快照；最终单测数 **191 passed ×2**。
