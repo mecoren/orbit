@@ -61,10 +61,14 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         // 小组件勾选队列 / 通知动作队列：广播只入 SharedPreferences，回到前台再落库。
         cn.wait.orbit.cmp.core.platform.WidgetEvents.notifyResume()
         cn.wait.orbit.cmp.core.platform.ReminderActionEvents.notifyResume()
+        // 进前台强制同步（先拉后推；未配置/未解锁时根装配静默跳过）。
+        cn.wait.orbit.cmp.core.platform.SyncLifecycleEvents.notifyForceSync()
     }
 
     override fun onStop() {
         super.onStop()
+        // 退后台尽力同步一次（对齐 Flutter paused 钩子；被系统冻结则放弃）。
+        cn.wait.orbit.cmp.core.platform.SyncLifecycleEvents.notifyForceSync()
         // 后台合批窗内可能还有未落盘的快照：退后台时用独立线程 flush（不阻塞主线程）。
         val repo = cn.wait.orbit.cmp.data.OrbitRepository.active ?: return
         Thread {

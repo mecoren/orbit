@@ -63,7 +63,8 @@ fun WeeklyReviewSheet(
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val nextMonday = dateFromEpochDay(today).startOfWeek().toEpochDays().toInt() + 7
-    val scoped = state.repo.activeTasks.filter { projectId == null || it.projectId == projectId }
+    val scoped = (if (projectId != null) state.repo.allActiveTasks else state.repo.activeTasks)
+        .filter { projectId == null || it.projectId == projectId }
     val buckets = remember(scoped, today) { collectWeeklyReview(scoped, today) }
     var step by remember { mutableStateOf(0) }
     var handled by remember { mutableStateOf(emptySet<Long>()) }

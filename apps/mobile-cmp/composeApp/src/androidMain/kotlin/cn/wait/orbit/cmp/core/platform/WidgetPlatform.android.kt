@@ -181,6 +181,16 @@ class OrbitWidgetProvider : AppWidgetProvider() {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     ),
                 )
+                // 整行可点进详情（勾选区仍有独立广播 PendingIntent 覆盖）。
+                views.setOnClickPendingIntent(
+                    row,
+                    PendingIntent.getActivity(
+                        context,
+                        (item.id * 10 + 3).toInt(),
+                        open,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
 
                 // 勾选 → 广播入队（不拉起 Activity）。
                 val toggle = Intent(context, OrbitWidgetToggleReceiver::class.java).apply {
@@ -216,7 +226,9 @@ class OrbitTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         val tile = qsTile ?: return
-        val context = AndroidAppContext.context
+        // TileService 可被系统在 Activity 未启动时拉起：不能依赖 AndroidAppContext.context
+        // （Activity 才有机会注入，lateinit 直接读会崩）；直接用服务自身 applicationContext。
+        val context = applicationContext
         val count = context.getSharedPreferences(WidgetPlatform.PREFS, Context.MODE_PRIVATE)
             .getInt(WidgetPlatform.KEY_COUNT, 0)
         tile.subtitle = if (count > 0) "$count" else "无待办"

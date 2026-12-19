@@ -40,6 +40,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -181,6 +182,27 @@ class OrbitRepository(
      */
     var localWriteSeq: Long by mutableStateOf(0L)
         private set
+
+    /**
+     * 业务数据写序号：任务/项目/标签/模板/筛选器/关联/节假日变化才自增，
+     * 设置/同步历史/主题写入不自增。自动同步调度据此判断推送期间是否有
+     * 新业务写入（避免同步自身写配置把用户编辑吞掉，也避免 pull 回环）。
+     */
+    var businessWriteSeq: Long by mutableStateOf(0L)
+        private set
+
+    private fun bumpBusinessWrite(previous: OrbitData, next: OrbitData) {
+        if (next.tasks !== previous.tasks ||
+            next.projects !== previous.projects ||
+            next.labels !== previous.labels ||
+            next.templates !== previous.templates ||
+            next.savedFilters !== previous.savedFilters ||
+            next.relations !== previous.relations ||
+            next.holidays !== previous.holidays
+        ) {
+            businessWriteSeq += 1
+        }
+    }
 
     /** 同步口令的进程内会话（lock 即清；永不落明文）。 */
     private var syncPasswordCache: String? = null
@@ -442,6 +464,7 @@ class OrbitRepository(
         if (next === previous) return
         data = next
         bumpRevisions(previous)
+        bumpBusinessWrite(previous, next)
         localWriteSeq += 1
         schedulePersist()
         // 仅任务/通知总开关变化会影响系统闹钟；主题/同步历史等设置写入不再
@@ -458,6 +481,7 @@ class OrbitRepository(
         val previous = data
         data = snapshot
         bumpRevisions(previous)
+        bumpBusinessWrite(previous, snapshot)
         schedulePersist()
         scheduleReminderSync()
     }
@@ -514,6 +538,7 @@ class OrbitRepository(
         val templatesSource: List<TaskTemplate>,
         val filtersSource: List<SavedFilter>,
         val activeTasks: List<Task>,
+        val allActiveTasks: List<Task>,
         val trashTasks: List<Task>,
         val aliveProjects: List<Project>,
         val activeProjects: List<Project>,
@@ -545,7 +570,12 @@ class OrbitRepository(
         ) {
             return cached
         }
+        val aliveProjects = current.projects.filter { it.deletedAt == null }
+        val activeProjects = aliveProjects.filter { !it.archived }
+        val archivedProjects = aliveProjects.filter { it.archived }
+        val archivedIds = archivedProjects.mapTo(HashSet()) { it.id }
         val active = ArrayList<Task>(current.tasks.size)
+        val allActive = ArrayList<Task>(current.tasks.size)
         val trash = ArrayList<Task>()
         val taskById = HashMap<Long, Task>(current.tasks.size * 2)
         val open = HashMap<Long, Int>()
@@ -556,8 +586,13 @@ class OrbitRepository(
             if (task.inTrash) {
                 trash += task
             } else {
+                allActive += task
+                // 聚合视图/计数/统计/搜索排除已归档项目任务（对齐 core generic_repo）；
+                // 项目视图按 spec.projectId 主动进入时改用 allActiveTasks 放行。
+                val pid = task.projectId
+                if (pid != null && pid in archivedIds) continue
                 active += task
-                val pid = task.projectId ?: continue
+                if (pid == null) continue
                 totals[pid] = (totals[pid] ?: 0) + 1
                 if (!task.done) {
                     open[pid] = (open[pid] ?: 0) + 1
@@ -565,9 +600,6 @@ class OrbitRepository(
                 }
             }
         }
-        val aliveProjects = current.projects.filter { it.deletedAt == null }
-        val activeProjects = aliveProjects.filter { !it.archived }
-        val archivedProjects = aliveProjects.filter { it.archived }
         val sortedProjects = activeProjects.sortedWith(
             compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder },
         )
@@ -581,6 +613,7 @@ class OrbitRepository(
             templatesSource = current.templates,
             filtersSource = current.savedFilters,
             activeTasks = active,
+            allActiveTasks = allActive,
             trashTasks = trash,
             aliveProjects = aliveProjects,
             activeProjects = activeProjects,
@@ -608,6 +641,8 @@ class OrbitRepository(
     val settings: AppSettings get() = data.settings
 
     val activeTasks: List<Task> get() = derived().activeTasks
+    /** 非回收站全量任务（含已归档项目；项目视图主动进入时放行，对齐 core project_id 谓词）。 */
+    val allActiveTasks: List<Task> get() = derived().allActiveTasks
     val trashTasks: List<Task> get() = derived().trashTasks
     val activeProjects: List<Project> get() = derived().activeProjects
     val archivedProjects: List<Project> get() = derived().archivedProjects
@@ -637,6 +672,7 @@ class OrbitRepository(
         val now = Clock.System.now().toEpochMilliseconds()
         var next = data.nextId
         val taskId = next++
+        val completesOnCreate = draft.status == TaskStatus.DONE
         val subtasks = draft.subtaskTitles.filter { it.isNotBlank() }.mapIndexed { index, text ->
             Subtask(next++, text, position = index)
         }
@@ -656,8 +692,9 @@ class OrbitRepository(
             description = draft.description?.takeIf { it.isNotBlank() },
             projectId = draft.projectId,
             priority = draft.priority.coerceIn(0, 5),
-            status = draft.status,
-            doneAt = if (draft.status == TaskStatus.DONE) today else null,
+            // 创建即完成：先以未完成落库，再走统一完成引擎派生重复任务下一期。
+            status = if (completesOnCreate) TaskStatus.PENDING else draft.status,
+            doneAt = if (!completesOnCreate && draft.status == TaskStatus.DONE) today else null,
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
             startDate = draft.startDate,
@@ -682,11 +719,16 @@ class OrbitRepository(
             updatedAt = today,
             activities = listOf(Activity(now, "create", "创建了任务", now)),
         )
-        mutate {
-            it.copy(
-                tasks = listOf(task) + it.tasks,
+        mutate { d ->
+            val seeded = d.copy(
+                tasks = listOf(task) + d.tasks,
                 nextId = next,
             )
+            if (completesOnCreate) {
+                toggleDoneIn(seeded, taskId, today, now).first
+            } else {
+                seeded
+            }
         }
         return taskId
     }
@@ -977,6 +1019,12 @@ class OrbitRepository(
     }
 
     fun setStatus(id: Long, status: TaskStatus) {
+        val current = task(id) ?: return
+        // 跨到「已完成」必须走统一完成引擎（重复任务推进下一期、活动流/提醒迁移同源）。
+        if (status == TaskStatus.DONE && !current.done) {
+            toggleDone(id)
+            return
+        }
         val today = todayLocal().epochDay()
         updateTask(id, "状态：${statusLabel(status)}") {
             it.copy(
@@ -1053,6 +1101,7 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         var next = data.nextId
+        val becomesDone = draft.status == TaskStatus.DONE && !existing.done
         val lines = draft.subtaskTitles.filter { it.isNotBlank() }
         val newSubtasks = lines.mapIndexed { index, title ->
             val old = existing.subtasks.getOrNull(index)
@@ -1091,8 +1140,10 @@ class OrbitRepository(
             description = draft.description?.takeIf { it.isNotBlank() },
             projectId = draft.projectId,
             priority = draft.priority.coerceIn(0, 5),
-            status = draft.status,
+            // 跨到 DONE 先保留原状态，由完成引擎统一落 DONE 并派生下一期。
+            status = if (becomesDone) existing.status else draft.status,
             doneAt = when {
+                becomesDone -> existing.doneAt
                 draft.status == TaskStatus.DONE -> existing.doneAt ?: today
                 else -> null
             },
@@ -1105,6 +1156,10 @@ class OrbitRepository(
             repeatWeekdays = draft.repeatWeekdays,
             repeatMode = draft.repeatMode,
             repeatAfter = draft.repeatAfter,
+            repeatEndType = draft.repeatEndType,
+            repeatEndParam = draft.repeatEndParam,
+            repeatMonthMode = draft.repeatMonthMode,
+            repeatNthWeek = draft.repeatNthWeek,
             repeatFromDone = draft.repeatFromDone,
             labelIds = draft.labelIds,
             subtasks = newSubtasks,
@@ -1113,7 +1168,12 @@ class OrbitRepository(
             activities = appendActivity(existing.activities, Activity(now, "edit", "编辑了任务", now)),
         )
         mutate { d ->
-            d.copy(tasks = d.tasks.map { if (it.id == taskId) updated else it }, nextId = next)
+            val base = d.copy(tasks = d.tasks.map { if (it.id == taskId) updated else it }, nextId = next)
+            if (becomesDone) {
+                toggleDoneIn(base, taskId, today, now).first
+            } else {
+                base
+            }
         }
     }
 
@@ -1944,11 +2004,16 @@ class OrbitRepository(
         }
     }
 
-    fun snoozeReminder(taskId: Long, reminderId: Long, minutes: Int) {
+    fun snoozeReminder(
+        taskId: Long,
+        reminderId: Long,
+        minutes: Int,
+        baseMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    ) {
         val current = task(taskId) ?: return
         if (current.inTrash || current.done) return
         val reminder = current.reminders.firstOrNull { it.id == reminderId } ?: return
-        val at = Clock.System.now().toEpochMilliseconds() + minutes * 60_000L
+        val at = baseMillis + minutes * 60_000L
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task else task.copy(
@@ -2142,15 +2207,22 @@ class OrbitRepository(
         return EncryptedPayload.encode(currentSalt, iterations, cipher)
     }
 
-    /** 云同步载荷：剥离本机通知轨迹与冲突留档（两者都不进同步白名单）。 */
+    /** 云同步载荷：剥离本机通知轨迹、冲突留档与全部本机凭据/排期设置（对齐 Flutter 仅同步业务表口径）。 */
     fun exportSyncJson(): String =
         json.encodeToString(
             OrbitData.serializer(),
             data.copy(
                 notificationLog = emptyList(),
                 syncConflicts = emptyList(),
-                // 同步历史与同步口令校验器是本机状态，不上云（对齐 Flutter 本地表口径）。
-                settings = data.settings.copy(syncHistory = emptyList(), syncCrypto = SyncCryptoMeta()),
+                // 凭据/主密码校验器/同步口令校验器/备份排期只属本机，绝不随业务快照上云。
+                settings = data.settings.copy(
+                    deviceId = "",
+                    masterAuth = MasterAuth(),
+                    syncConfig = SyncConfig(),
+                    syncCrypto = SyncCryptoMeta(),
+                    syncHistory = emptyList(),
+                    backup = cn.wait.orbit.cmp.data.model.BackupPrefs(),
+                ),
             ),
         )
 
@@ -2174,6 +2246,7 @@ class OrbitRepository(
             imported.labels.map { it.id } + imported.savedFilters.map { it.id }).maxOrNull() ?: 0L
         data = imported.copy(nextId = maxOf(imported.nextId, maxId + 1))
         bumpRevisions(previous)
+        bumpBusinessWrite(previous, data)
         persist()
         return imported.tasks.size
     }
@@ -2214,7 +2287,8 @@ class OrbitRepository(
                 epochDayStartMillis(task.updatedAt).toString(),
             ).joinToString(",")
         }
-        return header + "\n" + rows
+        // UTF-8 BOM：Excel 直接双击打开中文不乱码（对齐 core plaintext_export）。
+        return "\uFEFF" + header + "\n" + rows
     }
 
     /**
@@ -2328,23 +2402,43 @@ class OrbitRepository(
     fun importCsv(text: String): Int = importCsvPreset(text, CsvImportPreset.ORBIT).success
 
     fun exportIcs(): String {
-        val now = Clock.System.now().toEpochMilliseconds()
+        val instantNow = kotlin.time.Clock.System.now()
+        val nowUtc = icsUtc(instantNow.toEpochMilliseconds())
+        val localNow = instantNow.toLocalDateTime(kotlinx.datetime.TimeZoneContext.System.currentTimeZone())
+        val utcNow = instantNow.toLocalDateTime(kotlinx.datetime.TimeZone.UTC)
+        val localMinutes = localNow.date.epochDay() * 1440 + localNow.hour * 60 + localNow.minute
+        val utcMinutes = utcNow.date.epochDay() * 1440 + utcNow.hour * 60 + utcNow.minute
+        val offsetMinutes = localMinutes - utcMinutes
+        val sign = if (offsetMinutes < 0) "-" else "+"
+        val absOffset = kotlin.math.abs(offsetMinutes)
+        val offset = "$sign${(absOffset / 60).toString().padStart(2, '0')}${(absOffset % 60).toString().padStart(2, '0')}"
         val sb = StringBuilder()
-        sb.append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Orbit//CMP//CN\r\n")
-        activeTasks.filter { !it.done }.forEach { task ->
-            val dt = task.dueDate?.let { day ->
-                val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)
-                val time = task.dueTime ?: (9 * 60)
-                "${date.year}${date.month.number.toString().padStart(2, '0')}${date.day.toString().padStart(2, '0')}T" +
-                    "${(time / 60).toString().padStart(2, '0')}${(time % 60).toString().padStart(2, '0')}00"
-            }
+        sb.append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Orbit//CMP//CN\r\nCALSCALE:GREGORIAN\r\n")
+        // 无条件输出 VTIMEZONE，保证 DUE;TZID=OrbitLocal 引用始终可解析（对齐 core）。
+        sb.append("BEGIN:VTIMEZONE\r\nTZID:OrbitLocal\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n")
+        sb.append("TZOFFSETFROM:").append(offset).append("\r\nTZOFFSETTO:").append(offset)
+        sb.append("\r\nTZNAME:OrbitLocal\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nMETHOD:PUBLISH\r\n")
+        activeTasks.forEach { task ->
             sb.append("BEGIN:VTODO\r\n")
             sb.append("UID:").append(task.uuid).append("\r\n")
+            sb.append("DTSTAMP:").append(nowUtc).append("\r\n")
             sb.append("SUMMARY:").append(escapeIcsText(task.title)).append("\r\n")
             if (task.description != null) sb.append("DESCRIPTION:").append(escapeIcsText(task.description)).append("\r\n")
             val project = project(task.projectId)?.title
             if (project != null) sb.append("CATEGORIES:").append(escapeIcsText(project)).append("\r\n")
-            if (dt != null) sb.append("DUE;TZID=Local:").append(dt).append("\r\n")
+            task.dueDate?.let { day ->
+                val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)
+                val dateText = "${date.year}${date.month.number.toString().padStart(2, '0')}${date.day.toString().padStart(2, '0')}"
+                val time = task.dueTime
+                if (time == null) {
+                    sb.append("DUE;VALUE=DATE:").append(dateText).append("\r\n")
+                } else {
+                    sb.append("DUE;TZID=OrbitLocal:").append(dateText).append("T")
+                        .append((time / 60).toString().padStart(2, '0'))
+                        .append((time % 60).toString().padStart(2, '0'))
+                        .append("00\r\n")
+                }
+            }
             task.startDate?.let { day ->
                 val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)
                 sb.append("DTSTART;VALUE=DATE:")
@@ -2355,12 +2449,26 @@ class OrbitRepository(
             }
             // RFC 5545：1 最高 9 最低；任务 5→1 … 1→5，0 省略
             if (task.priority in 1..5) sb.append("PRIORITY:").append(6 - task.priority).append("\r\n")
-            sb.append(if (task.status == TaskStatus.DOING) "STATUS:IN-PROCESS\r\n" else "STATUS:NEEDS-ACTION\r\n")
-            sb.append("DTSTAMP:").append(now).append("\r\n")
+            if (task.done) {
+                task.doneAt?.let { day ->
+                    sb.append("COMPLETED:").append(icsUtc(epochDayStartMillis(day))).append("\r\n")
+                }
+                sb.append("STATUS:COMPLETED\r\n")
+            } else {
+                sb.append(if (task.status == TaskStatus.DOING) "STATUS:IN-PROCESS\r\n" else "STATUS:NEEDS-ACTION\r\n")
+            }
             sb.append("END:VTODO\r\n")
         }
         sb.append("END:VCALENDAR\r\n")
         return sb.toString()
+    }
+
+    private fun icsUtc(epochMillis: Long): String {
+        val dt = kotlin.time.Instant.fromEpochMilliseconds(epochMillis)
+            .toLocalDateTime(kotlinx.datetime.TimeZone.UTC)
+        return "${dt.year.toString().padStart(4, '0')}${dt.month.number.toString().padStart(2, '0')}" +
+            "${dt.day.toString().padStart(2, '0')}T${dt.hour.toString().padStart(2, '0')}" +
+            "${dt.minute.toString().padStart(2, '0')}${dt.second.toString().padStart(2, '0')}Z"
     }
 
     /**

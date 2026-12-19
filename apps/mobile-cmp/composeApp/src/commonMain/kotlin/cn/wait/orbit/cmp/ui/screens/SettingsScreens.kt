@@ -121,6 +121,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val syncConfig = settings.syncConfig
     val trashCount = state.repo.trashTasks.size
     val today = todayLocal()
+    val supportsSystemAlerts = cn.wait.orbit.cmp.core.platform.ReminderPlatform.showsSystemNotifications
 
     OrbitGlassHeaderPage(
         header = {
@@ -243,30 +244,32 @@ fun SettingsScreen(state: OrbitAppState) {
                     }
                 }
             }
-            // 三、每日摘要提醒卡
-            item(key = "digest-group") {
-                Column {
-                    OrbitSettingsTitle("每日摘要提醒")
-                    OrbitSettingsCard {
-                        OrbitSettingsDesc("每天固定时刻一条汇总通知，回顾今天的待办与逾期；应用不在前台也会准时提醒。")
-                        OrbitSettingsDivider()
-                        OrbitSettingsSwitchRow(
-                            title = "开启摘要提醒",
-                            checked = settings.digestEnabled,
-                            onCheckedChange = { enabled ->
-                                state.repo.updateSettings { it.copy(digestEnabled = enabled) }
-                                state.showToast(if (enabled) "已开启每日摘要" else "已关闭每日摘要")
-                            },
-                        )
-                        OrbitSettingsDivider()
-                        OrbitSettingsRow(
-                            title = "提醒时刻",
-                            value = "${two(settings.digestHour)}:${two(settings.digestMinute)}",
-                            enabled = settings.digestEnabled,
-                            onClick = if (settings.digestEnabled) ({ showDigestEditor(state, overlay) }) else null,
-                        )
-                        OrbitSettingsNote("当前口径：${cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, today.epochDay())}")
-                        OrbitSettingsNote("提醒时刻为本机设置，不随云同步；同一天只提醒一次。", faint = true)
+            // 三、每日摘要提醒卡（桌面无系统通知能力，隐藏）
+            if (supportsSystemAlerts) {
+                item(key = "digest-group") {
+                    Column {
+                        OrbitSettingsTitle("每日摘要提醒")
+                        OrbitSettingsCard {
+                            OrbitSettingsDesc("每天固定时刻一条汇总通知，回顾今天的待办与逾期；应用不在前台也会准时提醒。")
+                            OrbitSettingsDivider()
+                            OrbitSettingsSwitchRow(
+                                title = "开启摘要提醒",
+                                checked = settings.digestEnabled,
+                                onCheckedChange = { enabled ->
+                                    state.repo.updateSettings { it.copy(digestEnabled = enabled) }
+                                    state.showToast(if (enabled) "已开启每日摘要" else "已关闭每日摘要")
+                                },
+                            )
+                            OrbitSettingsDivider()
+                            OrbitSettingsRow(
+                                title = "提醒时刻",
+                                value = "${two(settings.digestHour)}:${two(settings.digestMinute)}",
+                                enabled = settings.digestEnabled,
+                                onClick = if (settings.digestEnabled) ({ showDigestEditor(state, overlay) }) else null,
+                            )
+                            OrbitSettingsNote("当前口径：${cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, today.epochDay())}")
+                            OrbitSettingsNote("提醒时刻为本机设置，不随云同步；同一天只提醒一次。", faint = true)
+                        }
                     }
                 }
             }
@@ -464,44 +467,46 @@ fun SettingsScreen(state: OrbitAppState) {
                     }
                 }
             }
-            // 九、桌面小组件卡
-            item(key = "widget-group") {
-                Column {
-                    OrbitSettingsTitle("桌面小组件")
-                    OrbitSettingsCard {
-                        OrbitSettingsDesc(
-                            "在桌面添加「循迹」小组件，不进应用即可勾掉今天截止或逾期的任务；" +
-                                "勾选与完成语义一致（重复任务自动推进下一实例）。",
-                        )
-                        OrbitSettingsActions {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OrbitTonalButton(
-                                    "刷新小组件",
-                                    onClick = {
-                                        val snapshot = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
-                                            tasks = state.repo.activeTasks,
-                                            today = today.epochDay(),
-                                            now = kotlin.time.Clock.System.now().toEpochMilliseconds(),
-                                        )
-                                        cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
-                                        state.showToast("小组件已刷新")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OrbitTonalButton(
-                                    "添加快捷磁贴",
-                                    onClick = {
-                                        val ok = cn.wait.orbit.cmp.core.platform.WidgetPlatform.requestPinTile()
-                                        state.showToast(if (ok) "已请求添加磁贴" else "请到系统快捷设置里手动添加「今日待办」")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
+            // 九、桌面小组件卡（桌面无系统小组件/磁贴能力，隐藏）
+            if (supportsSystemAlerts) {
+                item(key = "widget-group") {
+                    Column {
+                        OrbitSettingsTitle("桌面小组件")
+                        OrbitSettingsCard {
+                            OrbitSettingsDesc(
+                                "在桌面添加「循迹」小组件，不进应用即可勾掉今天截止或逾期的任务；" +
+                                    "勾选与完成语义一致（重复任务自动推进下一实例）。",
+                            )
+                            OrbitSettingsActions {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OrbitTonalButton(
+                                        "刷新小组件",
+                                        onClick = {
+                                            val snapshot = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
+                                                tasks = state.repo.activeTasks,
+                                                today = today.epochDay(),
+                                                now = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+                                            )
+                                            cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
+                                            state.showToast("小组件已刷新")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OrbitTonalButton(
+                                        "添加快捷磁贴",
+                                        onClick = {
+                                            val ok = cn.wait.orbit.cmp.core.platform.WidgetPlatform.requestPinTile()
+                                            state.showToast(if (ok) "已请求添加磁贴" else "请到系统快捷设置里手动添加「今日待办」")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
+                            OrbitSettingsNote(
+                                "小组件：桌面长按空白处 → 小工具 → 循迹。磁贴：下拉快捷设置面板编辑磁贴中添加「今日待办」（Android 13+ 支持一键添加）。",
+                                faint = true,
+                            )
                         }
-                        OrbitSettingsNote(
-                            "小组件：桌面长按空白处 → 小工具 → 循迹。磁贴：下拉快捷设置面板编辑磁贴中添加「今日待办」（Android 13+ 支持一键添加）。",
-                            faint = true,
-                        )
                     }
                 }
             }
@@ -2195,21 +2200,9 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                             summary = "关闭后仅记历史，不弹窗",
                             checked = enabled,
                             onCheckedChange = { value ->
+                                // 排程/取消统一由仓库 scheduleReminderSync 处理（完成态过滤、
+                                // 持续提醒正文与间隔、归档项目排除与设置页同源）。
                                 state.repo.updateSettings { it.copy(notificationEnabled = value) }
-                                if (value) {
-                                    val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-                                    cn.wait.orbit.cmp.core.platform.ReminderPlatform.rescheduleAll(
-                                        state.repo.activeTasks.flatMap { task ->
-                                            task.reminders.filter { !it.notified && it.remindAt > now }.map {
-                                                cn.wait.orbit.cmp.core.platform.ReminderSchedule(
-                                                    it.id, task.id, it.remindAt, task.title, "提醒时间到",
-                                                )
-                                            }
-                                        },
-                                    )
-                                } else {
-                                    cn.wait.orbit.cmp.core.platform.ReminderPlatform.cancelAll()
-                                }
                                 state.showToast(if (value) "提醒已开启" else "提醒已关闭（仅记历史）")
                             },
                         )

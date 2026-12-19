@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
@@ -142,10 +144,7 @@ class OrbitUiSmokeTest {
         // 备份 / 云同步新页（设置组内直接可见）
         onNode(hasScrollAction()).performScrollToNode(hasText("备份与恢复"))
         waitForIdle()
-        // 悬浮玻璃底栏覆盖屏幕底部：继续把下一行滚入视口，目标行才不被底栏挡住点击。
-        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据缓存"))
-        waitForIdle()
-        onNodeWithText("备份与恢复").performClick()
+        onNodeWithText("备份与恢复").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("导出本地备份"))
         waitForIdle()

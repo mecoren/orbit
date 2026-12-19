@@ -60,6 +60,7 @@ import cn.wait.orbit.cmp.ui.shell.HomeShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.time.Clock
@@ -423,36 +424,80 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    // 云同步调度：5s tick。定时同步按配置间隔；「修改后立即同步」只看本地写序号
-    // （同步合并/历史记账不触发，避免 pull→push 回环）。未配置/未解锁一律跳过。
+    // 回收站 TTL 自动清理（对齐 Flutter startTrashScheduler：启动首轮补清 + 每日一次）。
+    LaunchedEffect(state) {
+        while (true) {
+            withContext(Dispatchers.Default) { runCatching { repo.purgeExpired() } }
+            delay(24L * 60 * 60 * 1000)
+        }
+    }
+
+    // 通知关闭时仍记到期历史（Android 不排系统闹钟，靠前台 30s 轮询补轨迹；对齐
+    // 「关闭后仅记历史，不弹窗」语义）。
+    LaunchedEffect(state.repo.settings.notificationEnabled) {
+        if (!ReminderPlatform.showsSystemNotifications || state.repo.settings.notificationEnabled) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(30_000)
+            val now = Clock.System.now().toEpochMilliseconds()
+            repo.dueReminders(now).forEach { (task, reminder) ->
+                repo.logNotification("reminder_due", task.id, task.title, now)
+                repo.markReminderNotified(task.id, reminder.id, now)
+            }
+        }
+    }
+
+    // 云同步调度：5s tick。定时同步按配置间隔；「修改后立即同步」只看业务写序号
+    // （设置/同步历史/主题写入不自增，避免 pull→push 回环）。进/退前台强制同步走
+    // SyncLifecycleEvents。推送期间的新业务写入通过「只消费推送前序号」在下一轮补推。
     LaunchedEffect(state) {
         val service = cn.wait.orbit.cmp.data.CloudSyncService(repo)
-        var lastWrite = repo.localWriteSeq
+        val syncMutex = kotlinx.coroutines.sync.Mutex()
+        var lastWrite = repo.businessWriteSeq
+
+        suspend fun syncOnce(mode: String): String? {
+            val config = repo.settings.syncConfig
+            if (config.serverUrl.isBlank() || !repo.syncCryptoConfigured || !repo.syncCryptoUnlocked) return null
+            val before = repo.businessWriteSeq
+            return try {
+                withContext(Dispatchers.Default) {
+                    syncMutex.withLock {
+                        if (mode == "push") service.pushOnly(config) else service.sync(config)
+                    }
+                }
+            } finally {
+                // 同步自身写配置/历史不自增 businessWriteSeq；若推送期间用户又写入，
+                // businessWriteSeq > before 保持 lastWrite 落后，下轮自动补推。
+                lastWrite = before
+            }
+        }
+
+        launch {
+            cn.wait.orbit.cmp.core.platform.SyncLifecycleEvents.forces.collect {
+                runCatching { syncOnce("force") }
+            }
+        }
         while (true) {
             delay(5_000)
             val config = repo.settings.syncConfig
             val ready = config.serverUrl.isNotBlank() &&
                 repo.syncCryptoConfigured && repo.syncCryptoUnlocked
             if (!ready) {
-                lastWrite = repo.localWriteSeq
+                lastWrite = repo.businessWriteSeq
                 continue
             }
-            val wrote = repo.localWriteSeq != lastWrite
+            val wrote = repo.businessWriteSeq != lastWrite
             val now = Clock.System.now().toEpochMilliseconds()
             val intervalDue = config.autoSyncEnabled && config.intervalMinutes > 0 &&
                 (config.lastSyncAt <= 0L || now - config.lastSyncAt >= config.intervalMinutes * 60_000L)
             val pushOnChange = config.autoSyncEnabled && config.syncOnChange && wrote
             if (!pushOnChange && !intervalDue) continue
             try {
-                val message = withContext(Dispatchers.Default) {
-                    if (pushOnChange) service.pushOnly(config) else service.sync(config)
-                }
-                state.showToast(message)
+                val message = syncOnce(if (pushOnChange) "push" else "sync")
+                if (message != null) state.showToast(message)
             } catch (e: Throwable) {
                 state.showToast(e.message ?: "自动同步失败")
-            } finally {
-                // 同步自身的设置/历史写入不算业务变更，重置基线避免连续推送。
-                lastWrite = repo.localWriteSeq
             }
         }
     }

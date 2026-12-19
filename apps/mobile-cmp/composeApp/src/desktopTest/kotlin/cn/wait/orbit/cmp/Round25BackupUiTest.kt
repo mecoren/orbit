@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.FullBackupEnvelope
 import cn.wait.orbit.cmp.data.FullBackupService
@@ -69,9 +71,8 @@ class Round25BackupUiTest {
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("备份与恢复"))
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据缓存"))
-        waitForIdle()
-        onNodeWithText("备份与恢复").performClick()
+        // 隐藏桌面摘要/小组件卡后该行贴近底部；直接触发语义点击，避免玻璃底栏覆盖坐标。
+        onNodeWithText("备份与恢复").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
     }
 

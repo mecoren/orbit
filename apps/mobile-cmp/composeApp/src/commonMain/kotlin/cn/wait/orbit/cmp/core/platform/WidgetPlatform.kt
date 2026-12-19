@@ -49,7 +49,7 @@ object WidgetEvents {
     }
 }
 
-/** 小组件快照构建（纯函数）：今日截止 + 逾期未完成，按截止日/优先级排序。 */
+/** 小组件快照构建（纯函数）：今日截止 + 逾期未完成，按优先级降序/截止升序/id 升序（对齐 core widget_api）。 */
 object WidgetSnapshotBuilder {
     const val LIMIT = 5
 
@@ -57,8 +57,8 @@ object WidgetSnapshotBuilder {
         val due = tasks.asSequence()
             .filter { it.deletedAt == null && !it.done && it.dueDate != null && it.dueDate <= today }
             .sortedWith(
-                compareBy<Task> { it.dueDate }
-                    .thenByDescending { it.priority }
+                compareByDescending<Task> { it.priority }
+                    .thenBy { it.dueDate }
                     .thenBy { it.id },
             )
             .toList()

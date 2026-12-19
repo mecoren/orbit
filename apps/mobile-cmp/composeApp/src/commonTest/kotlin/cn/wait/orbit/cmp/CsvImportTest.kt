@@ -77,7 +77,7 @@ class CsvImportTest {
             ),
         )
         val exported = target.exportCsv()
-        assertTrue(exported.startsWith("id,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at"))
+        assertTrue(exported.startsWith("\uFEFFid,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at"))
         val back = importRepo()
         assertEquals(1, back.importCsvPreset(exported, CsvImportPreset.ORBIT).success)
         val roundTrip = back.activeTasks.single()

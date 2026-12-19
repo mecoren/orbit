@@ -162,6 +162,8 @@ fun TaskListScreen(
     val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
+    // 聚合视图排除已归档项目任务；主动进入项目视图（含归档项目）时放行其任务（对齐 core）。
+    val scopedTasks = if (spec.projectId != null) state.repo.allActiveTasks else state.repo.activeTasks
     // 项目视图聚合父项目 + 全部子孙项目任务（对齐 Flutter projectIdsWithDescendants）。
     val projectIds = remember(state.repo.projectsRevision, spec.projectId) {
         val root = spec.projectId
@@ -173,8 +175,8 @@ fun TaskListScreen(
     }
     // 已完成单独拆「已完成」折叠卡，查询时不再用 hideCompleted 过滤掉完成行。
     val listOptions = remember(options) { options.copy(hideCompleted = false) }
-    val filtered = remember(state.repo.tasksRevision, spec, listOptions, projectIds) {
-        TaskQuery.filter(state.repo.activeTasks, spec, listOptions, projectIds)
+    val filtered = remember(state.repo.tasksRevision, state.repo.projectsRevision, spec, listOptions, projectIds) {
+        TaskQuery.filter(scopedTasks, spec, listOptions, projectIds)
     }
     val undone = remember(filtered) { filtered.filter { !it.done } }
     val today = todayLocal()

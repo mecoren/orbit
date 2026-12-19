@@ -45,7 +45,17 @@ object ShareIntake {
  */
 object ReminderActionProcessor {
 
-    fun apply(repo: OrbitRepository, action: PendingReminderAction): String? {
+    /**
+     * 落库一条后台通知动作。[nowMillis] 可注入用于测试；推迟目标时刻按
+     * 动作发生时刻 [PendingReminderAction.atMillis] 计算（与广播接收器立即排的
+     * 闹钟同一目标），避免回前台后二次叠加推迟；目标已过期则丢弃（对齐 Flutter
+     * landSnoozeInDb 的 nextAt <= now 丢弃口径）。
+     */
+    fun apply(
+        repo: OrbitRepository,
+        action: PendingReminderAction,
+        nowMillis: Long = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+    ): String? {
         val task = repo.task(action.taskId) ?: return null
         if (task.inTrash || task.done) return null
         return when (action.action) {
@@ -61,7 +71,9 @@ object ReminderActionProcessor {
                     else -> 60
                 }
                 val reminderId = action.reminderId.takeIf { id -> task.reminders.any { it.id == id } } ?: return null
-                repo.snoozeReminder(action.taskId, reminderId, minutes)
+                val base = action.atMillis.takeIf { it > 0L } ?: nowMillis
+                if (base + minutes * 60_000L <= nowMillis) return null
+                repo.snoozeReminder(action.taskId, reminderId, minutes, baseMillis = base)
                 "已推迟 $minutes 分钟"
             }
             else -> null

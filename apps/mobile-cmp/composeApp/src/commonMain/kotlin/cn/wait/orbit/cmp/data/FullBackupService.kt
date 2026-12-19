@@ -166,13 +166,13 @@ class FullBackupService(private val repo: OrbitRepository) {
 
     // ── 本机备份文件 ─────────────────────────────────────
 
-    /** 本机 backups 目录里的 `.orfullsync`（最新在前）。 */
+    /** 本机 backups 目录里的 `.orfullsync`（最新在前；本机目录仅本应用可见，不混云端其它端文件）。 */
     fun listLocal(): List<cn.wait.orbit.cmp.core.io.BackupFileInfo> =
         BackupStore.list().filter { it.name.endsWith(FullBackupEnvelope.EXTENSION) }
 
     /** 写入本机 backups 目录；返回文件路径。 */
     fun saveLocal(payload: String): String {
-        val name = "orbit-${Clock.System.now().toEpochMilliseconds()}${
+        val name = "orbit-cmp-${Clock.System.now().toEpochMilliseconds()}${
             FullBackupEnvelope.EXTENSION
         }"
         return BackupStore.write(name, payload)
@@ -196,7 +196,7 @@ class FullBackupService(private val repo: OrbitRepository) {
             val dir = backupDir(config)
             client.mkcol("$base/$dir")
             val stamp = Clock.System.now().toEpochMilliseconds()
-            val name = "orbit-$stamp${FullBackupEnvelope.EXTENSION}"
+            val name = "orbit-cmp-$stamp${FullBackupEnvelope.EXTENSION}"
             client.putBytes("$base/$dir/$name", payload.encodeToByteArray(), auth(config))
             // 单槽 latest：兜底给列表不可用的服务端。
             client.putBytes("$base/$dir/latest${FullBackupEnvelope.EXTENSION}", payload.encodeToByteArray(), auth(config))
@@ -211,7 +211,11 @@ class FullBackupService(private val repo: OrbitRepository) {
         if (config.isS3) {
             val prefix = backupDir(config).trimEnd('/') + "/"
             val page = S3SyncClient(config).listObjects(prefix)
-            val all = page.entries.filter { it.key.endsWith(FullBackupEnvelope.EXTENSION) }
+            // Flutter 备份命名为 backup<date>-*.orfullsync，CMP 为 orbit-*/latest；只列自家格式，
+            // 避免把 Flutter 二进制容器列进 CMP 恢复列表（恢复必失败）。
+            val all = page.entries.filter {
+                isCmpBackupName(it.key.substringAfterLast('/'))
+            }
             val historical = all
                 .filterNot { it.key.substringAfterLast('/') == "latest${FullBackupEnvelope.EXTENSION}" }
                 .sortedByDescending { it.key }
@@ -234,7 +238,7 @@ class FullBackupService(private val repo: OrbitRepository) {
                 .map { it.groupValues[1] }
                 .toList()
             return hrefs
-                .filter { it.endsWith(FullBackupEnvelope.EXTENSION) }
+                .filter { isCmpBackupName(it.substringAfterLast('/')) }
                 .distinct()
                 .sortedDescending()
                 .map { href ->
@@ -245,6 +249,11 @@ class FullBackupService(private val repo: OrbitRepository) {
             client.close()
         }
     }
+
+    /** 仅 CMP 自有备份名（`orbit-*` 历史/新前缀与 `latest` 槽）；排除 Flutter `backup*.orfullsync`。 */
+    private fun isCmpBackupName(name: String): Boolean =
+        name.endsWith(FullBackupEnvelope.EXTENSION) &&
+            (name == "latest${FullBackupEnvelope.EXTENSION}" || name.startsWith("orbit-"))
 
     /** 从云端恢复：取最新一份（或指定条目），先预览后由调用方确认。 */
     suspend fun downloadCloud(config: SyncConfig, entry: CloudBackupEntry? = null): String {

@@ -45,14 +45,15 @@ class WidgetSnapshotTest {
     }
 
     @Test
-    fun overdueFirstThenPriority() {
+    fun priorityFirstThenDue() {
         val repo = OrbitRepository(WidgetStorage())
         repo.createTask(TaskDraft(title = "今天低", dueDate = today, priority = 1))
         repo.createTask(TaskDraft(title = "今天高", dueDate = today, priority = 5))
         repo.createTask(TaskDraft(title = "昨天", dueDate = today - 1, priority = 0))
 
         val items = WidgetSnapshotBuilder.build(repo.activeTasks, today).items
-        assertEquals(listOf("昨天", "今天高", "今天低"), items.map { it.title })
+        // 对齐 core widget_api：priority DESC, due_date ASC, id ASC。
+        assertEquals(listOf("今天高", "今天低", "昨天"), items.map { it.title })
     }
 
     @Test

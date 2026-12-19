@@ -243,9 +243,17 @@ fn cell<'a>(header: &HashMap<String, usize>, row: &'a [String], name: &str) -> O
 /// 解析日期字符串为本地零点毫秒
 ///
 /// 支持格式：yyyy-MM-dd / yyyy-M-d / M/d/yyyy（Todoist 默认）/
-/// yyyy-MM-dd HH:mm（TickTick 截断时间取日期）。失败返回 None（不阻断）。
+/// yyyy-MM-dd HH:mm（TickTick 截断时间取日期）/ 毫秒时间戳（Orbit 导出写毫秒，
+/// 与 `parse_datetime_ms` 互操作对齐）。失败返回 None（不阻断）。
 fn parse_date_ms(s: &str) -> Option<i64> {
     let s = s.trim();
+    // CMP/Orbit 导出列与桌面明文导出一致使用毫秒；此前只认日期串导致
+    // due_date/start_date 在 Orbit 预设导入时静默丢失（CMP → Flutter 丢日期）。
+    if let Ok(ms) = s.parse::<i64>() {
+        if ms.abs() >= 100_000_000_000 {
+            return Some(ms);
+        }
+    }
     let date_part = s.split_once(' ').map(|(d, _)| d).unwrap_or(s);
     let naive = NaiveDate::parse_from_str(date_part, "%Y-%m-%d")
         .or_else(|_| NaiveDate::parse_from_str(date_part, "%Y/%m/%d"))
@@ -1016,6 +1024,8 @@ mod tests {
         assert!(parse_date_ms("not a date").is_none());
         // 同一日期不同写法应得到同一零点毫秒
         assert_eq!(parse_date_ms("2026-09-07"), parse_date_ms("2026/9/7"));
+        // Orbit/CMP 导出使用毫秒时间戳，必须原样透传（不再静默丢日期）。
+        assert_eq!(parse_date_ms("1766160000000"), Some(1766160000000));
     }
 
     #[test]

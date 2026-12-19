@@ -1,7 +1,14 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.platform.PendingReminderAction
+import cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.number
+import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.data.CsvImportPreset
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.ReminderActionProcessor
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -12,9 +19,12 @@ import cn.wait.orbit.cmp.ui.screens.boardColumns
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 private class Round29Storage(
     initial: String? = null,
@@ -58,6 +68,193 @@ class Round29LogicTest {
         assertEquals(2, repo.activeTasks.size)
         assertEquals(2, repo.openCount(projectId))
         assertEquals(1, repo.labelsOf(repo.task(taskId)!!).size)
+    }
+
+    @Test
+    fun repeatTaskSpawnsNextViaStatusFormAndCreateDone() {
+        val repo = round29Repo()
+        val today = todayLocal().epochDay()
+        // 1) setStatus(DONE) 走统一完成引擎
+        val a = repo.createTask(TaskDraft(title = "状态完成", dueDate = today, repeatMode = 1, repeatAfter = 1))
+        repo.setStatus(a, TaskStatus.DONE)
+        assertTrue(repo.task(a)!!.done)
+        val aNext = repo.activeTasks.firstOrNull { it.id != a && it.title == "状态完成" }
+        assertEquals(today + 1, aNext?.dueDate)
+
+        // 2) 完整表单编辑：结束条件/每月模式不丢，跨 DONE 派生下一期且次数递减
+        val b =
+            repo.createTask(
+                TaskDraft(title = "表单完成", dueDate = today, repeatMode = 1, repeatAfter = 1),
+            )
+        repo.updateTaskFromForm(
+            b,
+            TaskDraft(
+                title = "表单完成",
+                dueDate = today,
+                repeatMode = 1,
+                repeatAfter = 1,
+                repeatEndType = 2,
+                repeatEndParam = 3,
+                repeatMonthMode = 1,
+                repeatNthWeek = 2,
+                status = TaskStatus.DONE,
+            ),
+        )
+        val bDone = repo.task(b)!!
+        assertTrue(bDone.done)
+        assertEquals(2, bDone.repeatEndType)
+        assertEquals(3, bDone.repeatEndParam)
+        assertEquals(1, bDone.repeatMonthMode)
+        assertEquals(2, bDone.repeatNthWeek)
+        val bNext = repo.activeTasks.firstOrNull { it.id != b && it.title == "表单完成" }
+        assertEquals(today + 1, bNext?.dueDate)
+        assertEquals(2, bNext?.repeatEndParam)
+
+        // 3) 创建即完成同样派生下一期
+        val c =
+            repo.createTask(
+                TaskDraft(
+                    title = "创建完成",
+                    dueDate = today,
+                    repeatMode = 1,
+                    repeatAfter = 1,
+                    status = TaskStatus.DONE,
+                ),
+            )
+        assertTrue(repo.task(c)!!.done)
+        assertEquals(1, repo.activeTasks.count { it.title == "创建完成" && it.id != c })
+    }
+
+    @Test
+    fun archivedProjectTasksExcludedFromAggregatesButVisibleWhenScoped() {
+        val repo = round29Repo()
+        val active = repo.createProject("活跃", "#3B82F6")
+        val archived = repo.createProject("归档", "#6B7280")
+        val visible = repo.createTask(TaskDraft(title = "可见", projectId = active))
+        val hidden = repo.createTask(TaskDraft(title = "归档内", projectId = archived))
+        repo.archiveProject(archived)
+
+        assertEquals(listOf(visible), repo.activeTasks.map { it.id })
+        assertEquals(setOf(visible, hidden), repo.allActiveTasks.map { it.id }.toSet())
+        assertEquals(0, repo.openCount(archived))
+        assertEquals(1, repo.allOpenTaskCount())
+        assertTrue(repo.search("归档内").tasks.isEmpty())
+        assertEquals(listOf(visible), repo.search("可见").tasks.map { it.id })
+        assertEquals(1, repo.activeTasks.size)
+    }
+
+    @Test
+    fun snoozeFromSpoolUsesActionTimeAndDropsStaleIntent() {
+        val repo = round29Repo()
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = repo.createTask(TaskDraft(title = "提醒"))
+        repo.addReminder(id, now - 60_000L)
+        val reminderId =
+            repo
+                .task(id)!!
+                .reminders
+                .first()
+                .id
+        val actionAt = now - 5 * 60_000L
+        val message =
+            ReminderActionProcessor.apply(
+                repo,
+                PendingReminderAction(id, reminderId, "snooze30", actionAt),
+                nowMillis = now,
+            )
+        assertEquals("已推迟 30 分钟", message)
+        assertEquals(
+            actionAt + 30 * 60_000L,
+            repo
+                .task(id)!!
+                .reminders
+                .first()
+                .remindAt,
+        )
+
+        // 动作发生很久以后才回前台：目标已过期，丢弃意图不改写提醒（避免二次叠加推迟）。
+        val before =
+            repo
+                .task(id)!!
+                .reminders
+                .first()
+                .remindAt
+        assertNull(
+            ReminderActionProcessor.apply(
+                repo,
+                PendingReminderAction(id, reminderId, "snooze30", now - 2 * 60 * 60_000L),
+                nowMillis = now,
+            ),
+        )
+        assertEquals(
+            before,
+            repo
+                .task(id)!!
+                .reminders
+                .first()
+                .remindAt,
+        )
+    }
+
+    @Test
+    fun csvHasBomAndIcsCarriesCompletedAndTimezone() {
+        val repo = round29Repo()
+        val today = todayLocal().epochDay()
+        val doneId = repo.createTask(TaskDraft(title = "已完成", dueDate = today, dueTime = 9 * 60))
+        repo.toggleDone(doneId)
+        repo.createTask(TaskDraft(title = "无时刻", dueDate = today + 1))
+        val csv = repo.exportCsv()
+        assertTrue(csv.startsWith("\uFEFFid,title"))
+        assertEquals(2, round29Repo().importCsvPreset(csv, CsvImportPreset.ORBIT).success)
+        // ICS：含完成态、VTIMEZONE、UTC DTSTAMP 与 date-only DUE（不再默认 9:00）。
+        val ics = repo.exportIcs()
+        assertTrue(ics.contains("BEGIN:VTIMEZONE"))
+        assertTrue(ics.contains("DUE;VALUE=DATE:${icsDate(today + 1)}"))
+        assertTrue(ics.contains("STATUS:COMPLETED"))
+        assertTrue(ics.contains("COMPLETED:"))
+        assertTrue(Regex("DTSTAMP:\\d{8}T\\d{6}Z").containsMatchIn(ics))
+        // 只能导入未删除的 2 条（完成 + 未完成）。
+        val preview =
+            cn.wait.orbit.cmp.data
+                .previewCsvImport(ics, CsvImportPreset.ICS)
+        assertEquals(2, preview.stats.success)
+    }
+
+    private fun icsDate(day: Int): String {
+        val d =
+            cn.wait.orbit.cmp.core.time
+                .dateFromEpochDay(day)
+        return "${d.year}${d.month.number.toString().padStart(2, '0')}${d.day.toString().padStart(2, '0')}"
+    }
+
+    @Test
+    fun syncPayloadStripsCredentialsAndBusinessSeqIgnoresSettings() {
+        val repo = round29Repo()
+        val beforeSeq = repo.businessWriteSeq
+        repo.updateSettings {
+            it.copy(
+                deviceId = "my-device-123",
+                syncConfig = it.syncConfig.copy(serverUrl = "https://dav.example", username = "u", password = "secret-sync"),
+            )
+        }
+        assertEquals(beforeSeq, repo.businessWriteSeq)
+        val payload = repo.exportSyncJson()
+        assertFalse(payload.contains("secret-sync"))
+        assertFalse(payload.contains("my-device-123"))
+        assertTrue(payload.contains("syncConfig"))
+        repo.createTask(TaskDraft(title = "业务写"))
+        assertEquals(beforeSeq + 1, repo.businessWriteSeq)
+    }
+
+    @Test
+    fun widgetSnapshotSortsByPriorityThenDue() {
+        val repo = round29Repo()
+        val today = todayLocal().epochDay()
+        val low = repo.createTask(TaskDraft(title = "低", dueDate = today, priority = 1))
+        val highLate = repo.createTask(TaskDraft(title = "高晚", dueDate = today + 2, priority = 5))
+        val highEarly = repo.createTask(TaskDraft(title = "高早", dueDate = today, priority = 5))
+        val snapshot = WidgetSnapshotBuilder.build(repo.activeTasks, today + 2, now = 1L)
+        assertEquals(listOf(highEarly, highLate, low), snapshot.items.map { it.id })
     }
 
     @Test

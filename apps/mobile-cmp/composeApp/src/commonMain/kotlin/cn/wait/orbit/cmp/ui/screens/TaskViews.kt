@@ -174,7 +174,14 @@ internal fun boardColumns(
     BoardGroupBy.PROJECT -> {
         val byProject = HashMap<Long?, MutableList<Task>>()
         tasks.forEach { task -> byProject.getOrPut(task.projectId) { ArrayList() } += task }
-        val groups = state.repo.activeProjects.mapNotNull { project ->
+        // 默认视图只含活跃项目（归档项目任务已被 activeTasks 排除）；主动进入归档项目
+        // 视图时把被任务引用的归档项目补进列，避免整列消失（对齐 core project_id 放行语义）。
+        val known = LinkedHashMap<Long, cn.wait.orbit.cmp.data.model.Project>()
+        state.repo.activeProjects.forEach { known[it.id] = it }
+        byProject.keys.filterNotNull().forEach { pid ->
+            if (pid !in known) state.repo.project(pid)?.let { known[pid] = it }
+        }
+        val groups = known.values.mapNotNull { project ->
             val list = byProject[project.id] ?: return@mapNotNull null
             BoardColumn("p${project.id}", project.title, project.hexColor, list)
         }

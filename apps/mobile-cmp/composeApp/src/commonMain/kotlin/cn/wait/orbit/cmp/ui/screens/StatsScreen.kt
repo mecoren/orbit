@@ -82,7 +82,8 @@ fun StatsScreen(state: OrbitAppState) {
     var refreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
     val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
-        StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
+        // 与默认列表同口径：统计排除已归档项目任务（对齐 core 聚合查询）。
+        StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
     }
 
     OrbitGlassHeaderPage(

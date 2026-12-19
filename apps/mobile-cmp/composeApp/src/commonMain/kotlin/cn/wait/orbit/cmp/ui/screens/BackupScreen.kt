@@ -266,7 +266,7 @@ fun BackupScreen(state: OrbitAppState) {
                     OrbitSettingsTitle("备份")
                     OrbitSettingsCard {
                         OrbitSettingsDesc(
-                            "备份是端到端加密的全量数据包（.orfullsync，CMP 自有 JSON 信封格式，与 Flutter 版不互通；跨端迁移请用设置主页 JSON/CSV 导出导入）。只有同一同步密码才能恢复，恢复会覆盖本机全部业务数据。",
+                            "备份是端到端加密的全量数据包（.orfullsync，CMP 自有 JSON 信封格式，与 Flutter 版不互通；云端备份列表只列 CMP 自有副本；跨端迁移请用 CSV 导出/导入）。只有同一同步密码才能恢复，恢复会覆盖本机全部业务数据。",
                         )
                         Text(
                             if (prefs.lastBackupAt == 0L) {
