@@ -65,8 +65,16 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # MSVC lib.exe 返回 LNK1104。vendor/cc 只在 append 输入改为「文件名 + 切 cwd」。
 cc = { path = "vendor/cc" }
 
+[profile.dev]
+# 本壳 `orbit-rune` 自身也含大量状态重建/视图构造热路径（如 39k 行 rebuild_rows），
+# 不再按 opt-level 0 编译；依赖仍按下方 package."*" 走 opt-level 3。
+opt-level = 2
+
 [profile.dev.package."*"]
+# 对齐 GPUI 壳：debug 构建也按 opt-level 3 编译 Rune/Rune Kit/orbit-core，
+# 否则未优化的布局/文本/软件绘制会让 dev 交互严重掉帧（验收数字均来自 release）。
 debug = false
+opt-level = 3
 
 [profile.test]
 # 与 Rune 上游一致：测试依赖按 opt-level 2 编译，布局/文本用例才跑得动。
