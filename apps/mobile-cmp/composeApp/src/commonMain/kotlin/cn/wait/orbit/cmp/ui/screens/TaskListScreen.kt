@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,8 +61,10 @@ import cn.wait.orbit.cmp.data.BatchActions
 import cn.wait.orbit.cmp.data.BatchReschedule
 import cn.wait.orbit.cmp.data.PlannedGroups
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
 import cn.wait.orbit.cmp.data.TaskGrouping
 import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.nextWindowLimit
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
@@ -217,6 +220,27 @@ fun TaskListScreen(
     }
     val overdueTasks = splitOverdue.first
     val restTasks = splitOverdue.second
+    // 大列表窗口化：首屏只渲染前 TASK_WINDOW_PAGE 条，尾部「加载更多」按页递增。
+    var windowLimit by remember(spec) { mutableIntStateOf(TASK_WINDOW_PAGE) }
+    val shownOverdueTasks = overdueTasks.take(windowLimit)
+    val shownRestTasks = if (overdueTasks.size < windowLimit) {
+        restTasks.take(windowLimit - overdueTasks.size)
+    } else {
+        emptyList()
+    }
+    val shownUndoneCount = shownOverdueTasks.size + shownRestTasks.size
+    val hasMoreTasks = shownUndoneCount < undone.size
+    val windowedGroups = remember(groups, windowLimit) {
+        var remaining = windowLimit
+        groups.map { group ->
+            val take = minOf(remaining, group.tasks.size).coerceAtLeast(0)
+            remaining -= take
+            Triple(group, group.tasks.take(take), group.tasks.size)
+        }
+    }
+    val totalGroupTasks = groups.sumOf { it.tasks.size }
+    val shownGroupTasks = windowedGroups.sumOf { it.second.size }
+    val hasMoreGroupTasks = shownGroupTasks < totalGroupTasks
     val restDividerLabel = when (spec.quickView) {
         QuickView.TODAY -> "今天"
         QuickView.NEXT_7_DAYS -> "近7天"
@@ -507,7 +531,7 @@ fun TaskListScreen(
                     ) {
                         if (isSpecialGroups) {
                             val planned = spec.quickView == QuickView.UPCOMING
-                            groups.forEach { group ->
+                            windowedGroups.forEach { (group, shownTasks, totalInGroup) ->
                                 val bucketKey = PlannedGroups.keyForTitle(group.title)
                                 val collapsed = planned && bucketKey != null && bucketKey in plannedCollapsed
                                 item(key = "h-${group.title}") {
@@ -570,14 +594,14 @@ fun TaskListScreen(
                                             )
                                             Spacer(Modifier.width(8.dp))
                                         }
-                                        Text("${group.tasks.size}", color = colors.deactivatedText, fontSize = 12.sp)
+                                        Text("$totalInGroup", color = colors.deactivatedText, fontSize = 12.sp)
                                     }
                                 }
                                 if (!collapsed) {
-                                    itemsIndexed(group.tasks, key = { _, task -> task.id }) { index, task ->
+                                    itemsIndexed(shownTasks, key = { _, task -> task.id }) { index, task ->
                                         rowContent(
                                             task,
-                                            OrbitCardEdge.of(index, group.tasks.size),
+                                            OrbitCardEdge.of(index, shownTasks.size),
                                             Modifier.animateItem(),
                                             false,
                                         )
@@ -585,16 +609,26 @@ fun TaskListScreen(
                                 }
                                 item(key = "gap-${group.title}") { Spacer(Modifier.height(12.dp)) }
                             }
+                            if (hasMoreGroupTasks) {
+                                item(key = "groups-more") {
+                                    WindowLoadMore(
+                                        shown = shownGroupTasks,
+                                        total = totalGroupTasks,
+                                        onClick = { windowLimit = nextWindowLimit(windowLimit, totalGroupTasks) },
+                                    )
+                                }
+                            }
                         } else {
                             // 逾期置顶 + 其余任务 + 已完成折叠卡（对齐 Flutter 标准列表）。
                             val overdueCount = overdueTasks.size
-                            val restCount = restTasks.size
-                            val dividerCount = if (overdueCount > 0 && restCount > 0) 1 else 0
-                            val cardSegments = (if (overdueCount > 0) 1 else 0) + overdueCount +
-                                dividerCount + restCount
+                            val shownOverdueCount = shownOverdueTasks.size
+                            val shownRestCount = shownRestTasks.size
+                            val dividerCount = if (shownOverdueCount > 0 && shownRestCount > 0) 1 else 0
+                            val cardSegments = (if (shownOverdueCount > 0) 1 else 0) + shownOverdueCount +
+                                dividerCount + shownRestCount
                             if (cardSegments > 0) {
                                 var cursor = 0
-                                if (overdueCount > 0) {
+                                if (shownOverdueCount > 0) {
                                     item(key = "overdue-head") {
                                         TaskOverdueHead(
                                             edge = OrbitCardEdge.of(0, cardSegments),
@@ -606,7 +640,7 @@ fun TaskListScreen(
                                             },
                                         )
                                     }
-                                    itemsIndexed(overdueTasks, key = { _, task -> "o-${task.id}" }) { i, task ->
+                                    itemsIndexed(shownOverdueTasks, key = { _, task -> "o-${task.id}" }) { i, task ->
                                         rowContent(
                                             task,
                                             OrbitCardEdge.of(1 + i, cardSegments),
@@ -618,7 +652,7 @@ fun TaskListScreen(
                                             true,
                                         )
                                     }
-                                    cursor = 1 + overdueCount
+                                    cursor = 1 + shownOverdueCount
                                     if (dividerCount == 1) {
                                         item(key = "rest-divider") {
                                             TaskRestDivider(
@@ -629,7 +663,7 @@ fun TaskListScreen(
                                         cursor += 1
                                     }
                                 }
-                                itemsIndexed(restTasks, key = { _, task -> "r-${task.id}" }) { i, task ->
+                                itemsIndexed(shownRestTasks, key = { _, task -> "r-${task.id}" }) { i, task ->
                                     rowContent(
                                         task,
                                         OrbitCardEdge.of(cursor + i, cardSegments),
@@ -642,6 +676,15 @@ fun TaskListScreen(
                                     )
                                 }
                                 item(key = "main-gap") { Spacer(Modifier.height(12.dp)) }
+                            }
+                            if (hasMoreTasks) {
+                                item(key = "tasks-more") {
+                                    WindowLoadMore(
+                                        shown = shownUndoneCount,
+                                        total = undone.size,
+                                        onClick = { windowLimit = nextWindowLimit(windowLimit, undone.size) },
+                                    )
+                                }
                             }
                             if (spec.quickView != QuickView.DONE && doneForFooter.isNotEmpty()) {
                                 val inlineDone = doneForFooter.take(20)
@@ -903,6 +946,28 @@ private fun TaskRestDivider(edge: OrbitCardEdge, label: String) {
         ) {
             Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
         }
+    }
+}
+
+/** 大列表窗口「加载更多」行：显示已渲染 / 总量，点击按页追加（列表/分组共用）。 */
+@Composable
+private fun WindowLoadMore(shown: Int, total: Int, onClick: () -> Unit) {
+    val colors = OrbitTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "已显示 $shown / $total 条 · 加载更多",
+            color = colors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

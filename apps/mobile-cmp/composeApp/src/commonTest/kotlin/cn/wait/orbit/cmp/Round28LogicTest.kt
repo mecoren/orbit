@@ -1,6 +1,8 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.data.PlannedGroups
+import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
+import cn.wait.orbit.cmp.data.nextWindowLimit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -21,5 +23,14 @@ class Round28LogicTest {
         assertEquals("later", PlannedGroups.keyForTitle("稍后"))
         assertNull(PlannedGroups.keyForTitle("未知"))
         assertTrue(PlannedGroups.parse("today,later").containsAll(listOf("today", "later")))
+    }
+
+    @Test
+    fun windowLimitGrowsByPageAndClampsToTotal() {
+        assertEquals(200, TASK_WINDOW_PAGE)
+        assertEquals(400, nextWindowLimit(200, 500))
+        assertEquals(500, nextWindowLimit(400, 500))
+        assertEquals(120, nextWindowLimit(200, 120))
+        assertEquals(60, nextWindowLimit(0, 80, 60))
     }
 }

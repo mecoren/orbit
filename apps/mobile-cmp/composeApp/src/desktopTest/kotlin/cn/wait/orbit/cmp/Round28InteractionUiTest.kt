@@ -157,4 +157,22 @@ class Round28InteractionUiTest {
             assertTrue(anchor.boundsInRoot.bottom > 0f, "今天分组锚点不应停在视口上方")
             assertEquals(1, onAllNodesWithContentDescription("日历").fetchSemanticsNodes().size)
         }
+
+    @Test
+    fun largeListWindowsInitialPageAndLoadsMore() =
+        runSkikoComposeUiTest(size = Size(412f, 915f)) {
+            val repo = OrbitRepository(Round28UiStorage())
+            val today = todayLocal().epochDay()
+            repeat(230) { repo.createTask(TaskDraft(title = "窗口任务 $it", dueDate = today)) }
+            setContent { OrbitApp(repo) }
+            waitForIdle()
+            onNode(hasScrollAction()).performScrollToNode(hasText("加载更多", substring = true))
+            onNodeWithText("已显示 200 / 230 条 · 加载更多").assertExists()
+            onNodeWithText("已显示 200 / 230 条 · 加载更多").performClick()
+            waitForIdle()
+            assertTrue(
+                onAllNodesWithText("加载更多", substring = true).fetchSemanticsNodes().isEmpty(),
+                "加载完最后一页后尾部按钮应消失",
+            )
+        }
 }

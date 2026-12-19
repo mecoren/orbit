@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import cn.wait.orbit.cmp.data.EisenhowerQuadrant
 import cn.wait.orbit.cmp.data.groupEisenhower
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.nextWindowLimit
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
@@ -106,7 +108,7 @@ fun EisenhowerMatrixBoard(
     val todayDay = today.epochDay()
     val buckets = remember(tasks, todayDay) { groupEisenhower(tasks) }
     val totals = buckets.mapValues { it.value.size }
-    val visible = buckets.mapValues { (_, list) -> list.take(MATRIX_QUADRANT_LIMIT) }
+    val limits = remember { mutableStateMapOf<EisenhowerQuadrant, Int>() }
     val now = Clock.System.now().toEpochMilliseconds()
     Column(
         modifier = modifier.padding(
@@ -125,15 +127,20 @@ fun EisenhowerMatrixBoard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 row.forEach { quadrant ->
+                    val total = totals[quadrant] ?: 0
+                    val limit = limits[quadrant] ?: MATRIX_QUADRANT_LIMIT
                     QuadrantCell(
                         state = state,
                         overlay = overlay,
                         quadrant = quadrant,
-                        tasks = visible[quadrant].orEmpty(),
-                        total = totals[quadrant] ?: 0,
+                        tasks = buckets[quadrant].orEmpty().take(limit),
+                        total = total,
                         today = today,
                         todayDay = todayDay,
                         now = now,
+                        onLoadMore = {
+                            limits[quadrant] = nextWindowLimit(limit, total, MATRIX_QUADRANT_LIMIT)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -154,6 +161,7 @@ private fun QuadrantCell(
     today: LocalDate,
     todayDay: Int,
     now: Long,
+    onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors
@@ -234,10 +242,14 @@ private fun QuadrantCell(
                     if (total > tasks.size) {
                         item {
                             Text(
-                                "还有 ${total - tasks.size} 条（进入列表查看全部）",
-                                color = colors.secondaryText.copy(alpha = 0.7f),
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                "还有 ${total - tasks.size} 条 · 加载更多",
+                                color = colors.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onLoadMore)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
                     }

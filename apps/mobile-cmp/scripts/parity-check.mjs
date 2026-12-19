@@ -271,7 +271,7 @@ check('卡片分段原语', cardSegmentSource.includes('enum class OrbitCardEdge
 const taskRowSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt');
 check('任务行卡片化 + 右列开关/日期', taskRowSource.includes('OrbitCardSegment(') && taskRowSource.includes('dueShortText') && taskRowSource.includes('onToggleFavorite') && taskRowSource.includes('onToggleMyDay') && taskRowSource.includes('FlowRow'));
 check('今天页逾期卡头/今天分隔/分段', taskListScreen.includes('TaskOverdueHead') && taskListScreen.includes('TaskRestDivider') && taskListScreen.includes('OrbitCardEdge.of'));
-check('列表页卡片分段', taskListScreen.includes('OrbitCardEdge.of(index, group.tasks.size)') && taskListScreen.includes('start = 12.dp'));
+check('列表页卡片分段', taskListScreen.includes('OrbitCardEdge.of(index, shownTasks.size)') && taskListScreen.includes('start = 12.dp'));
 const sidebarSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
 check('侧栏快捷行/功能行对齐 Flutter', sidebarSource.includes('SidebarCountBadge') && sidebarSource.includes('SidebarFeatureRow') && sidebarSource.includes('OrbitCardEdge.of(index, quickViews.size)'));
 check('快捷视图标签/图标对齐', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('NEXT_7_DAYS("近7天", OrbitIconName.calendarRange)'));
@@ -432,6 +432,13 @@ check('分享文本直接 NLP 建任务 + 通知动作后台队列',
     r28App.includes('ShareIntake.createTaskFromText(') && r28App.includes('ReminderActionProcessor.applyAll(') &&
     r28Manifest.includes('ReminderActionReceiver') &&
     read('composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/platform/ReminderPlatform.android.kt').includes('PendingIntent.getBroadcast('));
+const r28TaskViews = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt');
+const r28Matrix = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt');
+check('大列表窗口化增量加载（列表/表格/看板/四象限）',
+    r28TaskList.includes('TASK_WINDOW_PAGE') && r28TaskList.includes('WindowLoadMore(') &&
+    r28TaskList.includes('nextWindowLimit(') && r28TaskList.includes('windowedGroups') &&
+    r28TaskViews.includes('BOARD_WINDOW_PAGE') && r28TaskViews.includes('visibleTasks') &&
+    r28Matrix.includes('mutableStateMapOf<EisenhowerQuadrant, Int>()') && r28Matrix.includes('onLoadMore'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));

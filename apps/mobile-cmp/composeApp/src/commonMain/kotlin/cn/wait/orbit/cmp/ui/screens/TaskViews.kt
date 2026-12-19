@@ -23,7 +23,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,8 +52,11 @@ import cn.wait.orbit.cmp.core.time.formatReminderClock
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.BOARD_WINDOW_PAGE
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
 import cn.wait.orbit.cmp.data.model.Label
+import cn.wait.orbit.cmp.data.nextWindowLimit
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -202,6 +209,7 @@ fun TaskBoardView(
     }
     val today = todayLocal()
     val now = Clock.System.now().toEpochMilliseconds()
+    val columnLimits = remember { mutableStateMapOf<String, Int>() }
     Row(
         modifier = modifier
             .fillMaxSize()
@@ -215,7 +223,8 @@ fun TaskBoardView(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         columns.forEach { column ->
-            val visible = column.tasks.take(BOARD_PAGE_LIMIT)
+            val limit = columnLimits[column.key] ?: BOARD_PAGE_LIMIT
+            val visible = column.tasks.take(limit)
             val total = column.tasks.size
             Column(
                 modifier = Modifier
@@ -276,10 +285,16 @@ fun TaskBoardView(
                         if (total > visible.size) {
                             item(key = "more") {
                                 Text(
-                                    "还有 ${total - visible.size} 条（进入列表查看全部）",
-                                    color = colors.secondaryText.copy(alpha = 0.7f),
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                                    "还有 ${total - visible.size} 条 · 加载更多",
+                                    color = colors.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            columnLimits[column.key] = nextWindowLimit(limit, total, BOARD_WINDOW_PAGE)
+                                        }
+                                        .padding(top = 6.dp, bottom = 10.dp),
                                 )
                             }
                         }
@@ -428,6 +443,8 @@ fun TaskTableView(
     val colors = OrbitTheme.colors
     val today = todayLocal()
     val now = Clock.System.now().toEpochMilliseconds()
+    var limit by remember(tasks.size) { mutableIntStateOf(TASK_WINDOW_PAGE) }
+    val visibleTasks = remember(tasks, limit) { tasks.take(limit) }
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -458,7 +475,7 @@ fun TaskTableView(
                 bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
             ),
         ) {
-            items(tasks, key = { it.id }) { task ->
+            items(visibleTasks, key = { it.id }) { task ->
                 TableRow(
                     state = state,
                     task = task,
@@ -472,6 +489,24 @@ fun TaskTableView(
                     },
                     onLongPress = { onLongPress(task.id) },
                 )
+            }
+            if (tasks.size > visibleTasks.size) {
+                item(key = "table-more") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { limit = nextWindowLimit(limit, tasks.size) }
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "已显示 ${visibleTasks.size} / ${tasks.size} 条 · 加载更多",
+                            color = colors.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
             if (tasks.isEmpty()) {
                 item {
