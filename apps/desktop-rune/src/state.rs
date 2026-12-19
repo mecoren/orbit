@@ -766,6 +766,8 @@ pub struct State {
     pub quick: QuickView,
     pub view_mode: ViewMode,
     pub sidebar_collapsed: bool,
+    /// 侧栏「已归档」项目组展开态（默认折叠，与 Tauri 侧栏一致）。
+    pub archived_open: bool,
     /// 标题栏置顶（pin）：会话内生效，经 `WindowHandle::set_always_on_top`。
     pub window_pinned: bool,
     /// 侧栏宽度（拖拽 150–320；持久化到 rune_settings.json）。
@@ -1281,6 +1283,7 @@ impl Default for State {
             quick: QuickView::Today,
             view_mode: ViewMode::List,
             sidebar_collapsed: false,
+            archived_open: false,
             window_pinned: false,
             sidebar_width: 184.0,
             resize_origin: None,
@@ -8944,6 +8947,40 @@ impl State {
         };
     }
 
+    /// 侧栏「已归档」项目组展开/折叠。
+    pub fn toggle_archived_projects(&mut self) {
+        self.archived_open = !self.archived_open;
+    }
+
+    /// 筛选器「截止范围」快捷档：选非「不限」档时清空自定义区间（互斥）。
+    pub fn set_filter_due_range(&mut self, value: u8) {
+        self.filter_editor.due_range = value;
+        if value != 0 {
+            self.filter_editor.due_from = TextEdit::new("");
+            self.filter_editor.due_until = TextEdit::new("");
+        }
+    }
+
+    /// 编辑「截止起」时若区间非空则清空快捷档（互斥）。
+    pub fn filter_due_from(&mut self) -> &mut TextEdit {
+        if !self.filter_editor.due_from.text.trim().is_empty()
+            || !self.filter_editor.due_until.text.trim().is_empty()
+        {
+            self.filter_editor.due_range = 0;
+        }
+        &mut self.filter_editor.due_from
+    }
+
+    /// 编辑「截止止」时若区间非空则清空快捷档（互斥）。
+    pub fn filter_due_until(&mut self) -> &mut TextEdit {
+        if !self.filter_editor.due_from.text.trim().is_empty()
+            || !self.filter_editor.due_until.text.trim().is_empty()
+        {
+            self.filter_editor.due_range = 0;
+        }
+        &mut self.filter_editor.due_until
+    }
+
     pub fn close_filter_editor(&mut self) {
         self.filter_editor = FilterEditor::default();
     }
@@ -12720,6 +12757,12 @@ fn filter_editor_conditions(editor: &FilterEditor) -> Result<logic::SavedFilterC
         2 => (Some(30), None),
         3 => (None, Some(true)),
         _ => (None, None),
+    };
+    // 截止区间（due_from/due_until）与快捷档（7/30 天、仅逾期）互斥：区间非空时快捷档让位。
+    let (due_within_days, due_overdue) = if due_from.is_some() || due_until.is_some() {
+        (None, None)
+    } else {
+        (due_within_days, due_overdue)
     };
     Ok(logic::SavedFilterConditions {
         status: match editor.status {

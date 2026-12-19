@@ -1249,6 +1249,44 @@ mod tests {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
         assert!(rt.find("filter-3").is_some(), "侧栏筛选器行");
+        assert!(rt.find("filter-edit-3").is_some(), "侧栏筛选器编辑入口");
+    }
+
+    /// 侧栏已归档组默认折叠、点击展开；筛选器截止快捷档与自定义区间互斥。
+    #[test]
+    fn sidebar_archived_collapse_and_filter_due_exclusion() {
+        let mut archived = project(9, "uuid-archived", "旧项目", None);
+        archived.is_archived = 1;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            archived_projects: vec![archived],
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("sidebar-archived-toggle").is_some(), "已归档组头");
+        assert!(rt.find("project-9").is_none(), "默认折叠不渲染归档项目");
+        let (x, y) = rt.find("sidebar-archived-toggle").expect("archived toggle");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.find("project-9").is_some(), "展开后显示归档项目");
+
+        let mut state = State::default();
+        state.open_filter_editor();
+        state.set_filter_due_range(3);
+        state.filter_editor.due_from = rune::TextEdit::new("2026-01-01");
+        state.filter_due_from();
+        assert_eq!(state.filter_editor.due_range, 0, "自定义区间应清空快捷档");
+        state.set_filter_due_range(2);
+        assert_eq!(state.filter_editor.due_range, 2);
+        assert!(
+            state.filter_editor.due_from.text.is_empty()
+                && state.filter_editor.due_until.text.is_empty(),
+            "选择快捷档应清空自定义区间"
+        );
     }
 
     /// 详情面板：真实库写入标签/子任务/评论/提醒后，六个分区全部渲染。

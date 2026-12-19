@@ -731,7 +731,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                     .on_press(move |s: &mut State| match key {
                         "filter-status" => s.filter_editor.status = value,
                         "filter-priority" => s.filter_editor.priority = value as i32 - 1,
-                        "filter-due" => s.filter_editor.due_range = value,
+                        "filter-due" => s.set_filter_due_range(value),
                         _ => {}
                     })
                     .child(
@@ -908,7 +908,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("YYYY-MM-DD")
                 .width(None)
                 .height(28.0)
-                .on_edit(|s: &mut State| &mut s.filter_editor.due_from)
+                .on_edit(|s: &mut State| s.filter_due_from())
                 .build(kit),
         ))
         .child(text_field(
@@ -919,7 +919,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("YYYY-MM-DD（不含）")
                 .width(None)
                 .height(28.0)
-                .on_edit(|s: &mut State| &mut s.filter_editor.due_until)
+                .on_edit(|s: &mut State| s.filter_due_until())
                 .build(kit),
         ))
         .child(text_field(

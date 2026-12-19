@@ -1878,17 +1878,55 @@ fn sidebar(s: &State, p: &Palette) -> El {
         let (archived, archived_drag_ids) = project_tree_cached(s, snap, true);
         if !archived.is_empty() {
             projects = projects.child(
-                text("已归档")
-                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                    .color(p.faint)
+                row()
+                    .key("sidebar-archived-toggle")
+                    .role("button")
+                    .label(if s.archived_open {
+                        "折叠已归档项目"
+                    } else {
+                        "展开已归档项目"
+                    })
+                    .help(if s.archived_open {
+                        "折叠已归档项目"
+                    } else {
+                        "展开已归档项目"
+                    })
+                    .focusable(true)
+                    .w_full()
+                    .h(NAV_ROW_HEIGHT)
+                    .mx(NAV_INSET)
                     .px(SPACE_LG)
-                    .pt(SPACE_MD)
-                    .pb(SPACE_XS),
+                    .gap(SPACE_XS)
+                    .center_y()
+                    .radius(RADIUS_MENU)
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(|s: &mut State| s.toggle_archived_projects())
+                    .child(
+                        text("已归档")
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                            .color(p.faint)
+                            .grow(1.0),
+                    )
+                    .child(widgets::count_pill(p, archived.len()))
+                    .child(
+                        icon(
+                            if s.archived_open {
+                                &icons::CHEVRON_DOWN
+                            } else {
+                                &icons::CHEVRON_RIGHT
+                            },
+                            ICON_XS,
+                        )
+                        .color(p.faint),
+                    ),
             );
-            let drag_ids = archived_drag_ids;
-            for (index, row) in archived.iter().enumerate() {
-                let active = s.project_filter == Some(Some(row.id));
-                projects = projects.child(project_row(p, row, active, index, drag_ids.clone()));
+            if s.archived_open {
+                let drag_ids = archived_drag_ids;
+                for (index, row) in archived.iter().enumerate() {
+                    let active = s.project_filter == Some(Some(row.id));
+                    projects = projects.child(project_row(p, row, active, index, drag_ids.clone()));
+                }
             }
         }
     }
@@ -1983,6 +2021,32 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     .color(if active { p.on_accent } else { p.ink })
                     .grow(1.0)
                     .truncate(),
+                )
+                .child(
+                    el().key(format!("filter-edit-{id}"))
+                        .role("button")
+                        .label(format!("编辑筛选器 {title}"))
+                        .help("编辑筛选器")
+                        .focusable(true)
+                        .size(22.0, 22.0)
+                        .center()
+                        .radius(RADIUS_INNER)
+                        .fill(if active {
+                            Color {
+                                a: 0.12,
+                                ..p.on_accent
+                            }
+                        } else {
+                            NONE
+                        })
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(move |s: &mut State| s.begin_filter_edit(id))
+                        .child(icon(&icons::SQUARE_PEN, 12.0).color(if active {
+                            p.on_accent
+                        } else {
+                            p.muted
+                        })),
                 ),
             active,
         );
