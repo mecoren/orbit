@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### 四壳计划收口：Tauri 转参考、desktop 更名、CI 恢复与 Rune UI 细节优化（2026-12-19）
+
+- **Tauri 参考归档**：`apps/desktop` 更名 `apps/desktop-tauri`（全仓活跃引用/脚本/CI/门禁同步）；AGENTS.md 新增「Tauri 参考项目定位」，自 2026-12-19 起不再维护，仅作能力/布局/性能基线；Tauri 专属优化项转档案。
+- **CI 恢复**：取消注释 `.github/workflows/{ci,release,mobile-cmp,mobile-cmp-release}.yml` 的 `on:` 触发块（撤销 `a63b689` 的临时暂停），保留 jobs 定义。
+- **Rune UI 细节优化**：新增 `RADIUS_CARD_INNER`/`RADIUS_PANEL`/`CHIP_HEIGHT` 与 `Palette::sidebar_active`/`card_soft`/`priority_soft`；`soft_chip`/`neutral_chip` 原语；侧栏活动行统一强调浅底（导航/项目/筛选/rail/设置/搜索）、工具栏圆钮与侧栏页脚内缩分隔；看板列面板/空列占位/计数胶囊/卡片内圆角与标题提示/优先级+截止软胶囊/标签行；列表快加聚焦描边、表头层级、逾期/标签胶囊、批量条；表格表头弱面板、排序激活底、列显隐胶囊、标签胶囊；统计柱状轨道与分布轨底色/分区标题点；日历今日实心徽章与选中强调描边；空态 48 圆形柔和底。179 单测 ×2 + 全表面 7 组零 Escape + 样式审计 28/28。
+- **NSH 计划项**：新增 `perf-probe-fixture.mjs/.ps1` 复用 core 20k/50k 夹具测量窗口可见启动、稳态 WS 与 5s 空闲 CPU（20k 37–54ms/123–127MB；50k 36–89ms/155–157MB）；看板/四象限/周历/日面板/议程首屏窗口化（+显示更多）；`ui-entry-parity` 纳入 NSH 13 设置分区；OSS 缺口核实为与 Tauri 同口径（S3 兼容 endpoint）。
+- **GPUI 门禁健壮性**：`parity-report.mjs` 统一 LF 归一，修复 Windows CRLF 检出下 Cargo.lock 精确匹配误报（12/12）。
+- **文档**：docs/32 增加 2026-12-19 执行回填与 OSS/NSH 性能修正；docs/19 §56、docs/21 §19、docs/README 索引同步。
+
 ### CMP 第二十八轮：剩余体验细项清零、拖拽/通知队列/窗口化与全量收口（2026-12-19）
 
 - **批量操作 1:1**：底部工具条改横向滚动九动作（完成/状态/我的一天/收藏/优先级/改期/移项目/加标签/删除）；完成/状态/我的一天/收藏按选中集双向派生；重复任务批量完成同一次写库推进下一期；批量改期四档（今天/明天/下周一 18:00/清除截止）；删除二次确认 + 单次快照撤销。
@@ -2428,7 +2437,7 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
 ### 修复：桌面端多实例——每次双击 exe 都在托盘里多出一个「循迹」图标（2026-11-17）
 
 - **根因**：桌面壳从未注册单实例插件（`tauri-plugin-single-instance` 既不在
-  `apps/desktop/src-tauri/Cargo.toml` 也不在 `lib.rs` 的 Builder 链上），而托盘在
+  `apps/desktop-tauri/src-tauri/Cargo.toml` 也不在 `lib.rs` 的 Builder 链上），而托盘在
   `setup` 里由 `TrayIconBuilder::with_id("orbit-tray")` 无条件创建——该 id 只在
   **单进程内**唯一，跨进程不构成互斥，双击 N 次就有 N 个进程、N 个托盘图标；
   连带的同步 60s 调度器、提醒 20s 轮询、备份调度器、回收站 TTL 与 SQLCipher
@@ -2579,7 +2588,7 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
 - **隐私披露**：`PRIVACY.md` 补 v2 确定性派生口径——密钥强度完全取决于同步密码、同口令用户密钥相同、可离线猜测（每轮 600k PBKDF2）、忘密不可恢复、改密需完成云端 rekey。
 - **生产入口**：`main.tsx` 的 mock IPC 安装加 `import.meta.env.DEV && !__TAURI_INTERNALS__` 守卫（保持同步调用不动启动时序；dist 产物实测已被 Rollup 摇掉 mock 模块）。
 - **刻意未改**：`capabilities/default.json` 的 fs/shell 权限零 scope 未收紧——收紧会破坏「用户自选任意路径导出明文/备份」，且 Tauri 2 空 scope 语义需真机核验，留到发布前权限冒烟再定。
-- **验证**：`cargo test -p orbit-core --lib` 978 绿；`cargo test -p orbit-core --tests` 全绿（lib 978 + 13 个集成目标，含 sync_fault_matrix 14 例，0 failed）；`cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets` 绿；`tsc --noEmit` 绿；vitest 71 文件 / 789 例绿（含新增审计护栏）；`flutter analyze saved_filters_screen.dart` 无 issue。
+- **验证**：`cargo test -p orbit-core --lib` 978 绿；`cargo test -p orbit-core --tests` 全绿（lib 978 + 13 个集成目标，含 sync_fault_matrix 14 例，0 failed）；`cargo check --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml --all-targets` 绿；`tsc --noEmit` 绿；vitest 71 文件 / 789 例绿（含新增审计护栏）；`flutter analyze saved_filters_screen.dart` 无 issue。
 
 ### 文档：Android 系统页图标黑底归因 ROM，保持透明底不处理（2026-11-13）
 
@@ -2592,7 +2601,7 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
 
 ### 修复：上线前代码收口 · 崩溃留痕 / 隐私边界 / 备份轮转 / 门禁补齐（2026-11-12）
 
-- **CI 恢复绿**：`trash_api` 复用 TTL 物理清理路径后，`search_index_guard` 台账仍记 3 处（实际 2 处）导致 `cargo test --workspace --tests` 红，CI `rust-core` 连续失败；台账按实际处数下调并写明收敛原因。新增 `desktop-shell` job（`cargo check --manifest-path apps/desktop/src-tauri`，带 Linux webkit2gtk 依赖）——壳层此前只在发版矩阵首次编译，改坏要等打 tag 才发现。
+- **CI 恢复绿**：`trash_api` 复用 TTL 物理清理路径后，`search_index_guard` 台账仍记 3 处（实际 2 处）导致 `cargo test --workspace --tests` 红，CI `rust-core` 连续失败；台账按实际处数下调并写明收敛原因。新增 `desktop-shell` job（`cargo check --manifest-path apps/desktop-tauri/src-tauri`，带 Linux webkit2gtk 依赖）——壳层此前只在发版矩阵首次编译，改坏要等打 tag 才发现。
 - **崩溃留痕（兑现 PRIVACY 承诺）**：桌面 `run()` 安装 panic hook，`panic = "abort"` 退出前把位置与载荷追加到 `{app_log_dir}/crash.log`（1MB 上限自重建）；Builder 失败由 `.expect()` 改为 `unwrap_or_else` 写同款日志后退 1。移动端 `main.dart` 补 `FlutterError.onError` + `PlatformDispatcher.instance.onError`，落应用数据目录 `crash.log`，不上报远端。
 - **日志窗口可用**：`tauri-plugin-log` 从默认 40KB/KeepOne 改为 4MB/KeepSome(5)，一次同步失败仍可回溯。
 - **锁中毒不再 abort**：`crypto_cmd::PendingDbKey`、桌面提醒轮询、移动端提醒轮询的去重集合改 `unwrap_or_else(|p| p.into_inner())`；`panic = "abort"` 下原 `lock().unwrap()` 会把「少弹一条提醒」升级为整个进程消失。
@@ -2617,7 +2626,7 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
 
 ### 修复：首发前代码缺陷收口（2026-11-12）
 
-- **发布流水线**：`release.yml` 的 Release 资产枚举从不存在的 `releases/assets/{id}/assets` 改为 `releases/{id}/assets`；枚举结果先落变量并显式检查 `gh api` 退出码——原先放在进程替换 `< <(...)` 内，失败不会触发 `set -e`，会被读成「空资产表」再误报成签名密钥不匹配。首发时「上一轮 latest.json 回落签名」必然为空，故该错误必然导致空清单拒绝发布。新增 `apps/desktop/src/test/release-workflow.test.ts` 静态护栏（`dry_run` 不执行 manifest 作业，端点写错在预演里发现不了）。
+- **发布流水线**：`release.yml` 的 Release 资产枚举从不存在的 `releases/assets/{id}/assets` 改为 `releases/{id}/assets`；枚举结果先落变量并显式检查 `gh api` 退出码——原先放在进程替换 `< <(...)` 内，失败不会触发 `set -e`，会被读成「空资产表」再误报成签名密钥不匹配。首发时「上一轮 latest.json 回落签名」必然为空，故该错误必然导致空清单拒绝发布。新增 `apps/desktop-tauri/src/test/release-workflow.test.ts` 静态护栏（`dry_run` 不执行 manifest 作业，端点写错在预演里发现不了）。
 - **加密格式首发定型**：确定性 nonce 从 hex 字符串前 12 个 ASCII 字符（48-bit 有效熵、生日界约 2^24）改为 SHA-256 原始摘要前 12 字节（96-bit）；`crypto/sha256.rs` 新增 `sha256_bytes` 并让 `sha256_hex` 复用；`cloud_sync/crypto_io.rs` 与 `cloud_sync/asset_container.rs` 同口径。读侧从 payload / 容器头取 nonce、不重算派生式，故格式仍为 0x01、旧密文可解（补回归用例），在零存量数据的首发窗口一次定型，不留兼容分支。
 - **KDF 单调不降级**：`sync_crypto/service.rs` 导入云端 `crypto/config` 时，iterations 低于本地 meta 即在 PBKDF2 之前返回 `Bundle`（`force` 不豁免——force 只授权切换 Data Key）；此前降级只会表现为「密码错误」。全局 `MIN_KDF_ITERATIONS` 保持 200k：v1 备份容器头固定写 200k，抬高下限会直接破坏备份读写。
 - **明文残留**：`db/migrate.rs` 新增 `cleanup_orphan_migration_tmp`，`db/pool.rs` 在 `init_pool` 最前面清扫 `*.db.plain_tmp` / `*.db.enc_tmp`，覆盖「导出成功 → rename 前进程崩溃」留下整库明文副本的窗口（F80 此前只清导出失败路径）。
@@ -2675,7 +2684,7 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
 - **口径**：桌面 `sync-section` 与移动 `sync_settings_page` 的历史行改「拉取 N 项 / 推送 N 项」，卡片底部常驻「1 项 = 1 个数据模块或 1 个附件，不是行数」；`SyncHistory` 结构补文档注释（`0001_init.sql` 冻结基线里的「本次拉取行数」注释以代码注释为准）。
 - **排障 toast**：双端「先拉后推完成」补报推送模块数（此前只报拉取，推上去的改动不可见），「仅推送完成」统一为「推送 N 个模块」。
 
-验证：`cargo test -p orbit-core history_` 9 通过；`flutter test test/sync_settings_page_test.dart` 19 通过；`apps/desktop` `pnpm typecheck` 通过。
+验证：`cargo test -p orbit-core history_` 9 通过；`flutter test test/sync_settings_page_test.dart` 19 通过；`apps/desktop-tauri` `pnpm typecheck` 通过。
 
 ### 优化：同步历史/账本自动刷新、移动端日志级别回归 Info（2026-11-11）
 
@@ -3492,7 +3501,7 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
 
 - **新增操作级探针**（`perf-metrics/operation-probe.mjs` + `crates/orbit-core/examples/operation_probe.rs`）：备份导出/导入、CSV 导入、附件写入四场景各跑独立进程，自定义 `GlobalAlloc` 采净分配峰值 + 10ms 采样 RSS，三跑取中位写入 `perf-metrics/operation-baselines.json`；thresholds 拦回归、targets（docs/13 M1/M2/M3 验收线）只报不拦。
 - **首轮数字**（10k 任务 / 20k CSV 行 / 50MB 附件）：备份导出 +5.8MB 堆 / +3.8MB RSS、备份导入 +0.1MB / +5.7MB、CSV 导入 +1.9MB / +4.6MB 均在本规模验收线内；**附件写入 +50.2MB / +50.1MB，未达 32MB 目标**——`add_task_attachment` 仍是整文件读入 + AES-GCM 整包加密，即 M3（T1.1）要消掉的 before 列。
-- **修好真机口径 `memory3.mjs`**：B 段从已不存在的 `perf-snapshots/post/dist` 改到当前 `apps/desktop/dist`，路径改仓库相对，补 `--gate`/`--record` 与 `baselines.json#desktopExe`；缺 exe/dist 时 exit 2 而非假绿。首轮 Tauri release 稳态 385MB、Chromium 10k 空闲 335MB。
+- **修好真机口径 `memory3.mjs`**：B 段从已不存在的 `perf-snapshots/post/dist` 改到当前 `apps/desktop-tauri/dist`，路径改仓库相对，补 `--gate`/`--record` 与 `baselines.json#desktopExe`；缺 exe/dist 时 exit 2 而非假绿。首轮 Tauri release 稳态 385MB、Chromium 10k 空闲 335MB。
 - **三门禁复跑全绿**：`audit-unbounded --gate`（拦停 0）、`growth-curve --gate`（11 项阈值全过，`--record` 刷新 measured 至 36.3MB used / 797 DOM / 351MB RSS）、`memory3 --gate`、`operation-probe --gate`（8 项阈值全过）。口径与缺口见 `docs/09 §八`。
 - **验证**：`pnpm typecheck` 通过、vitest 627 绿、`cargo check --example operation_probe` 通过。
 
@@ -3790,7 +3799,7 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
 
 - **A7 常驻集合有界化**（最后一组 `knownUnbounded` 登记）：双端提醒轮询各持一份「已通知去重集合」`(reminder.id, remind_at)`，只插不删、长驻会话单调增长。新增 core 纯函数 `orbit-core/src/bounded.rs::insert_bounded`（插入后收敛回上界，超限丢**最小**键——键有序，最小即最旧、其提醒行早被 `advance_fired_reminder` 处置；上界钳到 ≥1 保去重语义）＋ 5 例单测；移动 `crates/orbit-flutter/src/api/events.rs`、桌面 `notification_scheduler.rs` 改 `BTreeSet` + 常量 `NOTIFIED_REMINDERS_MAX = 5000`，双端共用同一份实现。去重口径不变（键带 `remind_at`，持续提醒顺延后再弹，docs/03 §五）。`perf-metrics/baselines.json` 的 `knownUnbounded` 据此清空（棘轮只降不升），`audit-unbounded --gate` 拦停违例 0 组、登记 0 组。
 - **A11 墓碑水位线复核收口**（无代码缺口，结论入库）：判据已由 F52（第六轮）改为「所有设备 `last_pulled_at` 的最小值」，四条不变量各有用例钉住——设备数 < 2 归零、取最小值、`push_only` 不抬高水位线、任一设备从未 pull（含存量清单缺字段）归零；GC 的「先上传剔除过期条目的新清单、再删云端墓碑对象」顺序约束与「上一版清单已存在的桶才可回收」豁免都在 `cloud_sync/gc.rs` 模块文档内。剩余是**红线不是缺口**：设备注销（N15）会移出低水位线设备从而抬高水位线，ADR 0010 明示动它前必须先复核本判据。
-- **A12 清掉残留 V8 堆上限参数**：`apps/desktop/src-tauri/src/lib.rs` 的 WebView2 附加参数删掉 `--js-flags=--max-old-space-size=512`，只留 `--disk-cache-size=52428800`（磁盘缓存 50MB 封顶）。依据：V8 老生代限额「治标且可能把 OOM 变成用户可见崩溃」，ADR 0006 §五已否决、ADR 0007 §四把「清存量参数」列为 A12 的全部职责；当初设它的动因（万级任务下堆只增不减）已由 A14 从源头消除，并有 `growth-curve.mjs` 门禁拦回退。
+- **A12 清掉残留 V8 堆上限参数**：`apps/desktop-tauri/src-tauri/src/lib.rs` 的 WebView2 附加参数删掉 `--js-flags=--max-old-space-size=512`，只留 `--disk-cache-size=52428800`（磁盘缓存 50MB 封顶）。依据：V8 老生代限额「治标且可能把 OOM 变成用户可见崩溃」，ADR 0006 §五已否决、ADR 0007 §四把「清存量参数」列为 A12 的全部职责；当初设它的动因（万级任务下堆只增不减）已由 A14 从源头消除，并有 `growth-curve.mjs` 门禁拦回退。
 - **顺带登记当时仍不做的两项**（后续同批落地，见上「A13 附件缓冲零拷贝」与「应用内诊断分区」两条）：A13（附件零拷贝）当时维持第五轮 N40 结论；应用内诊断分区当时缺仓内规格。docs/09 的「未做且已知在下一波」清单随两批工作收敛。
 
 ### 性能：任务列表通道瘦行 DTO 收口（内存治理 A2，2026-10-14）
@@ -4381,7 +4390,7 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
   `frb_generated{,.io}.dart`：镜像结构变更**必须与生成物同批**，否则 Dart 侧 `SseEncode` 与 Rust 侧
   `SseDecode` 字段错位——`todo_projects_list` / `todo_tasks_list` 等 8 个入口共用该结构，错位即全线崩。
   生成后按仓库惯例 `cargo fmt --all` 并做**二次生成幂等校验**（改动文件 md5 零差异）。
-- **mock IPC 边界修正**（`apps/desktop/src/test/ipc-mock.ts`，本批 e2e 的前置）：`todo_projects_update_sort_order`
+- **mock IPC 边界修正**（`apps/desktop-tauri/src/test/ipc-mock.ts`，本批 e2e 的前置）：`todo_projects_update_sort_order`
   长期只在 `ipc-contract.test.ts` 的 `MOCK_ALLOWLIST` 占位、**从未实现**——拖拽在 mock 下第一条落库调用
   即 reject，`handleDragEnd` 整个中断（改层级因此永远走不到）。现补实现并移出 allowlist；同时
   `todo_projects_list` 补 `ORDER BY sort_order ASC, id ASC`（此前返回插入序，与真实链路排序不一致，
@@ -5331,7 +5340,7 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
   前端缓存失效链统一依赖；桌面事件泵只传 `table` + `op` 精简载荷，广播溢出（`Lagged`）
   时补发全量失效哨兵而非终止转发。
 - **monorepo 重组**（omnipass 模式）：根 Cargo workspace 只管 `crates/*`，
-  `apps/desktop/src-tauri` 为嵌套独立 workspace，移动端经 cargokit 复用 core；包名统一
+  `apps/desktop-tauri/src-tauri` 为嵌套独立 workspace，移动端经 cargokit 复用 core；包名统一
   `orbit-core` / `orbit-flutter`，pnpm lockfile 上收仓库根；Rust 工具链与 FRB codegen
   版本双双锁定（1.96 / 2.12.0）。
 - **品牌资产管线**：`scripts/generate_icons.py` 一次产出桌面 PNG/ICO/ICNS（手写 ICNS
