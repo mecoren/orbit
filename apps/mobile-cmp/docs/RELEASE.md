@@ -61,8 +61,8 @@
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease -PorbitCmpAllowUnsignedRelease=true`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
 | mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/Flutter token 逐值对拍/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs --self-test`（负向自检） | 版本同源/签名门禁/三端产物/发布 job/灰度回滚文档/依赖口径缺项即拦停 |
-| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 8 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
-| mobile-cmp / build-test | `cmp-mobile.mjs --gate`（exit 0 通过 / exit 2 无设备显式 SKIP / exit 1 必拦） | 冷启动 p50/p95、PSS 超阈值即失败（已移除 `continue-on-error`） |
+| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 9 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
+| mobile-cmp / build-test | `cmp-mobile.mjs --gate`（fail-closed：exit 0 通过 / exit 1 超阈值或阈值·指标缺项必拦 / exit 2 无设备或 jank 无有效样本显式 SKIP；软件 GPU 模拟器需显式 `--allow-jank-skip` 才按冷/热启动与 PSS 判定） | 冷启动 p50/p95、热启动 p50、PSS 超阈值即失败；jank 需有效设备帧样本，缺项不伪报通过（已移除 `continue-on-error`） |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单/pubspec 漂移 |
 | 上传产物 | `orbit-cmp-debug-apk` | 供真机验收 |
 
@@ -106,9 +106,11 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 | 桌面 MSI/DMG/DEB | GitHub Release | 与 Android 同批 | `desktop-unix`/`desktop` 作业成功 + `SHA256SUMS.cmp-*` 齐全 | 安装/升级/卸载冒烟通过 |
 
 **观测口径**：Play Console Android vitals（崩溃、ANR、启动时间）；有设备时跑
-`node perf-metrics/cmp-mobile.mjs --gate --record` 采冷启动 p50/p95、TOTAL PSS 与 jank
-（脚本先判门禁，超阈值 exit 1 且不覆盖基线；通过后写 `measured`；无设备 exit 2 是 SKIP，
-不读成通过；软件 GPU 下 jank 场景记 `null` 并按 SKIP 记录，不作为 0% jank）。
+`node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` 采冷启动 p50/p95（10 次）、
+热启动 p50/p95（5 次）、TOTAL PSS（3 次中位）与 jank（脚本先判门禁，fail-closed：阈值/指标缺项
+或超阈值 exit 1 且不覆盖基线；无设备或 jank 无有效样本默认 exit 2 是 SKIP，不读成通过；软件 GPU
+模拟器显式 `--allow-jank-skip` 才允许以冷/热启动与 PSS 判定通过，jank 记 `null` SKIP，不等同
+0% jank）；通过后写 `measured` 与设备/GPU/版本指纹。
 `measured` 是环境参考读数，回归拦截以 `thresholds` 为准；每档结束把 Android vitals 与性能读数
 写进 CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
@@ -165,7 +167,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 5. **热修复流程**：从 `main` 切 fix 分支 → 修复 + 回归用例 → 升 patch
    （`pnpm bump X.Y.Z` 同步主清单，再 `node apps/mobile-cmp/scripts/sync-version.mjs`）→
    两份更新日志 → `desktopTest` ×2 + 五门禁 → tag `vX.Y.(Z+1)` 推送 → 重新按 4.1 放量。
-6. **回滚后验证**：采样冷启动/PSS（`cmp-mobile.mjs --gate`）、冒烟主路径
+6. **回滚后验证**：采样冷启动/PSS（`cmp-mobile.mjs --gate --allow-jank-skip`）、冒烟主路径
    （今天勾选→撤销、快速添加 NLP、搜索、同步、恢复备份），Play vitals 连续观察 24h；
    把事故原因、影响版本、回滚时间与验证结果写入当轮计划文档。
 
@@ -176,7 +178,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 - [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功（未签名校验显式 `-PorbitCmpAllowUnsignedRelease=true`；正式发布注入签名四件），APK/AAB 证书指纹与 keystore 一致
 - [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
       侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）
-- [ ] 冷启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate`，有设备时 exit 0；无设备 exit 2 显式 SKIP）不劣于阈值
+- [ ] 冷启动/热启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip`，有设备时 exit 0；无设备或 jank 无有效样本默认 exit 2 显式 SKIP）不劣于阈值
 - [ ] `docs/PARITY.md` 差距表与当轮计划回写（新做/回退/边界）
 - [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本；`release-log-check` 校验版本标题与首条一致
 - [ ] 预演：分别对主 `release.yml` 与 `mobile-cmp-release.yml` 跑 `workflow_dispatch + dry_run=true` 通过后，再打 `vX.Y.Z`（tag 名 = 清单版本）
