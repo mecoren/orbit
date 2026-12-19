@@ -35,7 +35,7 @@
 | 节假日 | ✅ | 内置 2025–2026（NateScarlet/holiday-cn 快照）+ 设置页按年联网更新缓存；月历「休/班」标记 |
 | 左滑 / 右滑 | ✅ | 右滑完成/恢复、左滑删除（确认 + 可撤销），两向统一 56dp 阈值；回弹走 folmeSpring |
 | 拖拽排序 | ✅ | 手动排序档行尾手柄长按拖拽，落库 `reorderTasks`；支持撤销 |
-| 版本最新线（第二十七轮） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc06** + SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.0** + AndroidX activity 1.13.0 / fragment **1.9.2** / biometric 1.4.0（2026-12-19 最新可用版） |
+| 版本最新线（第二十七轮） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc06** + SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.0** + AndroidX activity 1.13.1 / fragment **1.9.2** / biometric 1.4.0（2026-12-20 最新可用版） |
 | 模块结构 | ✅ | AGP 9 官方拆分：`composeApp`(KMP 库) + `androidApp` + `desktopApp` |
 | MSI 安装包 | ✅ | `Orbit-0.1.4.msi` 62MB（jpackage + WiX 3.11；中文控制台需 `chcp 65001`） |
 | Android 真机验收 | ✅ | Pixel_9_Pro_XL 模拟器：安装/启动/今天/设置/清单/看板/表格截图，无崩溃 |

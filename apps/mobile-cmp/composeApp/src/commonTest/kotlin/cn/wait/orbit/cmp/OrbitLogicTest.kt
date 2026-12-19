@@ -278,7 +278,7 @@ class RepositoryTest {
     @Test
     fun repeatTaskSpawnsNextInstance() {
         val repo = emptyRepo()
-        val today = LocalDate(2026, 12, 13).epochDay()
+        val today = todayLocal().epochDay() // 用当前本地日，避免固定日期成逾期任务被引擎快进
         val id = repo.createTask(TaskDraft(title = "写周报", dueDate = today))
         repo.setRepeat(id, 7)
         val result = assertNotNull(repo.toggleDone(id))

@@ -358,7 +358,7 @@ object AboutContent {
             ),
             OssComponent(
                 "AndroidX Activity Compose",
-                "1.13.0",
+                "1.13.1",
                 "Apache-2.0",
                 "https://developer.android.com/jetpack/androidx/releases/activity",
                 "Android 页面承载与结果回调",

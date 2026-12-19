@@ -19,7 +19,7 @@
 | cryptography-kotlin | 0.6.0 | AES-256-GCM + PBKDF2（JDK/Apple provider） |
 | kotlinx-datetime | **0.9.0** | 本地日界日期运算（`kotlin.time.Instant` + `TimeZoneContext` 新 API） |
 | kotlinx-serialization | 1.13.0 | 本机 JSON 持久化 |
-| AndroidX | activity-compose 1.13.0 / fragment 1.9.2 / biometric 1.4.0 | 均为 Google Maven 最新稳定版 |
+| AndroidX | activity-compose 1.13.1 / fragment 1.9.2 / biometric 1.4.0 | 均为 Google Maven 最新稳定版 |
 
 > AGP 9 起 `com.android.application` 不再与 KMP 插件同模块共存，本工程按官方口径拆为
 > `composeApp`（KMP 库 + Compose UI/业务）、`androidApp`（Android 应用壳，仅 manifest/
