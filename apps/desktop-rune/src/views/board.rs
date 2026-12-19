@@ -107,42 +107,57 @@ pub fn render(s: &State, p: &Palette) -> El {
         let build_items = items;
         let build_group_keys = group_keys.clone();
         let build_column_ids = column_ids.clone();
-        // 列内卡表：只构建视口 ± 两屏的卡（原先 60 张硬上限取消）。
-        let cards = col()
-            .key(format!("board-col-list-{}", group.key))
-            .w_full()
-            .gap(SPACE_MD)
-            .growth(GrowthSpec::default())
-            .virtual_rows(
-                count,
-                CARD_ESTIMATE,
-                move |s: &State, i| {
-                    let id = key_items
-                        .get(i)
-                        .and_then(|idx| s.task_refs.get(*idx))
-                        .map(|task| task.id)
-                        .unwrap_or(0);
-                    format!("board-card-{id}").into()
-                },
-                move |s: &State, i| {
-                    let Some(idx) = build_items.get(i).copied() else {
-                        return el();
-                    };
-                    let Some(task) = s.task_refs.get(idx) else {
-                        return el();
-                    };
-                    board_card(
-                        s,
-                        &palette,
-                        task,
-                        now,
-                        build_group_keys.clone(),
-                        column_index,
-                        build_column_ids.clone(),
-                    )
-                },
-            )
-            .virtual_rows_version(s.rows_gen);
+        // 空列不挂虚拟列表/滚动容器（固定空列仅占位可落卡）：少构建一棵滚动子树，
+        // 看板切换动画帧更轻。
+        let cards_body = if count == 0 {
+            el().key(format!("board-cards-empty-{}", group.key))
+                .grow(1.0)
+                .min_h(0.0)
+        } else {
+            // 列内卡表：只构建视口 ± 两屏的卡（原先 60 张硬上限取消）。
+            let cards = col()
+                .key(format!("board-col-list-{}", group.key))
+                .w_full()
+                .gap(SPACE_MD)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    CARD_ESTIMATE,
+                    move |s: &State, i| {
+                        let id = key_items
+                            .get(i)
+                            .and_then(|idx| s.task_refs.get(*idx))
+                            .map(|task| task.id)
+                            .unwrap_or(0);
+                        format!("board-card-{id}").into()
+                    },
+                    move |s: &State, i| {
+                        let Some(idx) = build_items.get(i).copied() else {
+                            return el();
+                        };
+                        let Some(task) = s.task_refs.get(idx) else {
+                            return el();
+                        };
+                        board_card(
+                            s,
+                            &palette,
+                            task,
+                            now,
+                            build_group_keys.clone(),
+                            column_index,
+                            build_column_ids.clone(),
+                        )
+                    },
+                )
+                .virtual_rows_version(s.rows_gen);
+            col()
+                .key(format!("board-cards-scroll-{}", group.key))
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(cards)
+                .scroll_with_bar(p)
+        };
         columns = columns.child(
             col()
                 .key(format!("board-col-{}", group.key))
@@ -168,15 +183,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                 .color(p.faint),
                         ),
                 )
-                .child(
-                    col()
-                        .key(format!("board-cards-scroll-{}", group.key))
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(rune::ScrollSpec::default())
-                        .child(cards)
-                        .scroll_with_bar(p),
-                ),
+                .child(cards_body),
         );
     }
 

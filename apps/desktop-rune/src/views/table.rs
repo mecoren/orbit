@@ -233,22 +233,25 @@ pub fn render(s: &State, p: &Palette) -> El {
     }
 
     // 窄窗横向滚动（对齐 Tauri `overflow-x-auto` + `min-w-[860px]`）：表头与表体
-    // 同在一张卡内一起横滚，列宽与表头/行共线不被压缩裁切；宽窗仍铺满可用宽度。
-    el().key("table-x-scroll")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .h_full()
-        .scroll_x()
-        .child(
-            widgets::card(p)
-                .key("table-card")
-                .w_full()
-                .min_w(TABLE_MIN_WIDTH)
-                .h_full()
-                .child(head)
-                .child(body),
-        )
+    // 同在一张卡内一起横滚，列宽与表头/行共线不被压缩裁切；宽窗直接铺满可用宽度。
+    let card = widgets::card(p).key("table-card").child(head).child(body);
+    let detail_w = if s.detail_open && s.selected.is_some() {
+        s.detail_width + SPACE_TEN
+    } else {
+        0.0
+    };
+    let available_w = s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w;
+    if available_w < TABLE_MIN_WIDTH {
+        el().key("table-x-scroll")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .h_full()
+            .scroll_x()
+            .child(card.w_full().min_w(TABLE_MIN_WIDTH).h_full())
+    } else {
+        card.grow(1.0).h_full()
+    }
 }
 
 fn head_button(

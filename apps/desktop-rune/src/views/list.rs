@@ -24,8 +24,6 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let mut card = widgets::card(p)
         .key("todo-card")
-        .w_full()
-        .min_w(LIST_CARD_MIN_WIDTH)
         .h_full()
         .child(card_header(s, p, kit));
     // 命中单次装载上限（`SNAPSHOT_TASK_LIMIT`）：明确告知列表不完整，收窄范围后自动消失。
@@ -103,13 +101,25 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     } else {
         list_body(s, p)
     });
-    el().key("list-x-scroll")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .h_full()
-        .scroll_x()
-        .child(card)
+    // 宽窗直接铺满可用宽（避免 scroll_x 内容按自然宽收缩、右侧留空白）；仅当可用宽
+    // 小于卡片最小宽（900 最小窗 + 详情展开）才包横向滚动承接。
+    let detail_w = if s.detail_open && s.selected.is_some() {
+        s.detail_width + SPACE_TEN
+    } else {
+        0.0
+    };
+    let available_w = s.viewport_w - s.sidebar_width - 2.0 * SPACE_LG - detail_w;
+    if available_w < LIST_CARD_MIN_WIDTH {
+        el().key("list-x-scroll")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .h_full()
+            .scroll_x()
+            .child(card.w_full().min_w(LIST_CARD_MIN_WIDTH).h_full())
+    } else {
+        card.grow(1.0).shrink().min_w(0.0).h_full()
+    }
 }
 
 /// 快速添加解析 chips：空白文本不显示；每枚可点取消（改词后自动重现）。
@@ -242,6 +252,7 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
     let mut header = row()
         .key("card-header")
         .w_full()
+        .min_w(0.0)
         .h(40.0)
         .px(SPACE_LG)
         .gap(SPACE_MD)
@@ -379,6 +390,7 @@ fn column_header(p: &Palette) -> El {
     row()
         .key("list-column-header")
         .w_full()
+        .min_w(0.0)
         .h(TABLE_HEADER_HEIGHT)
         .px(CELL_PADDING)
         .center_y()
@@ -406,6 +418,7 @@ fn list_body(s: &State, p: &Palette) -> El {
     let rows = col()
         .key("list-rows")
         .w_full()
+        .min_w(0.0)
         .gap(0.0)
         .growth(GrowthSpec::default())
         .virtual_rows(
@@ -443,12 +456,14 @@ fn list_body(s: &State, p: &Palette) -> El {
     let mut body = col()
         .key("list-scroll-wrap")
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .clip_rounded(0.0)
         .child(
             col()
                 .key("list-scroll")
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(rows),
@@ -600,6 +615,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let mut title_cell = row()
         .key("title-cell")
         .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .gap(SPACE_MD)
         .center_y()
@@ -608,6 +624,8 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         .font(theme::style(theme::TEXT_SMALL))
         .color(title_color)
         .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .truncate();
     if done {
         title_text = title_text.strike(0, task.title.len(), None);
