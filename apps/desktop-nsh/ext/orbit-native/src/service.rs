@@ -7,7 +7,8 @@
 //! - 全部读写转发 `orbit-core`，本文件只做参数搬运与错误透传。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
 use chrono::{Local, TimeZone};
@@ -18,6 +19,7 @@ use orbit_core::api::{
     project_review_api, saved_filter_api, stats_api, sync_conflict_api, template_api, todo_api,
     trash_api,
 };
+use orbit_core::cloud_sync::progress::{ProgressSender, SyncProgress};
 use orbit_core::crypto::master_auth::{
     change_master_auth_password, db_key_to_hex, init_master_auth, unlock_master_auth,
     verify_master_auth,
@@ -58,6 +60,58 @@ static SYNC_CRYPTO: Mutex<Option<(PathBuf, orbit_core::sync_crypto::SyncCryptoSe
     Mutex::new(None);
 /// 同步引擎单例：互斥锁/取消令牌/进度状态跨调用持久。
 static SYNC_ENGINE: OnceLock<orbit_core::cloud_sync::engine::SyncEngine> = OnceLock::new();
+
+/// 同步进度单槽（bounded：进程内只保留最新一帧，不累积）。Tauri 用事件流推送
+/// `sync-progress`；NSH 桥是 JSON 请求-响应，壳层用 `sync.progress` 轮询等价拉取。
+static SYNC_PROGRESS: Mutex<Option<(u64, SyncProgress)>> = Mutex::new(None);
+static SYNC_PROGRESS_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 把 core 的 `SyncProgress` 写入单槽（trait 契约：不阻塞同步主流程）。
+struct NshProgressSender;
+
+impl ProgressSender for NshProgressSender {
+    fn send(&self, progress: SyncProgress) {
+        let seq = SYNC_PROGRESS_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Ok(mut slot) = SYNC_PROGRESS.lock() {
+            *slot = Some((seq, progress));
+        }
+    }
+}
+
+fn reset_sync_progress() {
+    if let Ok(mut slot) = SYNC_PROGRESS.lock() {
+        *slot = None;
+    }
+}
+
+/// 最近一帧同步进度的 JSON 形状（`phase`/`origin` 等原样留在 event 内，另加
+/// core 的 `display_text`/`percent` 与壳层 `running`，供设置页进度条与状态栏消费）。
+fn sync_progress_json() -> Value {
+    let current = SYNC_PROGRESS
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().cloned());
+    let Some((seq, progress)) = current else {
+        return json!({
+            "seq": 0,
+            "running": false,
+            "percent": 0,
+            "text": "",
+            "event": Value::Null,
+        });
+    };
+    let running = !matches!(
+        &progress,
+        SyncProgress::Done { .. } | SyncProgress::Error { .. }
+    );
+    json!({
+        "seq": seq,
+        "running": running,
+        "percent": progress.percent(),
+        "text": progress.display_text(),
+        "event": serde_json::to_value(&progress).unwrap_or(Value::Null),
+    })
+}
 
 fn service() -> &'static Service {
     SERVICE.get_or_init(|| {
@@ -971,6 +1025,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             };
             Ok(json!({"cancelled": cancelled}))
         }
+        "sync.progress" => Ok(sync_progress_json()),
         "sync.status" => {
             let pool = take_pool()?;
             let dir = service().data_dir.clone();
@@ -2106,7 +2161,12 @@ fn sync_engine(
     if let Some(engine) = SYNC_ENGINE.get() {
         return Ok(engine.clone());
     }
-    let engine = cloud_sync_api::create_engine_noop(pool.clone(), sync_crypto(data_dir), data_dir);
+    let engine = cloud_sync_api::create_engine(
+        pool.clone(),
+        sync_crypto(data_dir),
+        data_dir,
+        Arc::new(NshProgressSender),
+    );
     Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
 }
 
@@ -2144,6 +2204,9 @@ async fn run_sync_action(
     }
     let device_id = orbit_core::context::require_device_id()?;
     let attachments = dir.join("attachments").to_string_lossy().into_owned();
+    if !cloud_sync_api::is_running(&engine) {
+        reset_sync_progress();
+    }
     let result = match mode {
         "push_only" => {
             cloud_sync_api::push_only(&engine, &config, origin, &device_id, &attachments).await

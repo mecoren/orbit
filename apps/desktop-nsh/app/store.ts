@@ -93,6 +93,12 @@ import {
 } from "./drag";
 import { parseCapacityBudget } from "./capacity";
 import { SNOOZE_PRESETS, snoozeLabel, snoozeTargetMs } from "./reminder";
+import {
+  IDLE_SYNC_PROGRESS,
+  normalizeSyncProgress,
+  type SyncProgressFrame,
+} from "./syncprogress";
+import { createDelayedRun, UNDO_DELETE_MS, type DelayedRun } from "./undo";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -272,6 +278,8 @@ export interface SyncStateView {
 export const syncState = signal<SyncStateView | null>(null);
 export const syncBusy = signal(false);
 export const syncRunning = signal(false);
+/** 当前同步的逐模块进度（Rust `sync.progress` 轮询快照；空闲时为空帧）。 */
+export const syncProgress = signal<SyncProgressFrame>(IDLE_SYNC_PROGRESS);
 export const keyMismatch = signal(false);
 export const backups = signal<BackupEntry[]>([]);
 export const backupPrefs = signal<BackupPrefs | null>(null);
@@ -392,7 +400,13 @@ export async function unlock() {
 function applySnapshot(snap: Snapshot) {
   dataDir.set(snap.dataDir);
   tasks.set(snap.tasks);
-  projects.set(snap.projects.slice().sort((a, b) => a.sort_order - b.sort_order));
+  // 撤销窗口内被乐观隐藏的项目不因无关刷新短暂复活（对齐 Tauri 同注释）。
+  projects.set(
+    snap.projects
+      .filter((project) => !pendingProjectDeletes.has(project.id))
+      .slice()
+      .sort((a, b) => a.sort_order - b.sort_order),
+  );
   archivedProjects.set((snap.archivedProjects ?? []).slice());
   labels.set(snap.labels);
   templates.set((snap.templates ?? []).slice());
@@ -665,19 +679,28 @@ const SORT_BASE: Record<Exclude<SortKey, "manual">, (a: Task, b: Task) => number
   done_at: (a, b) => (b.done_at ?? 0) - (a.done_at ?? 0),
 };
 
-function compareTasks(a: Task, b: Task): number {
-  const key = sortKey();
+/** 按已读出的排序档/方向构造比较器：大库排序时不在每次比较里重复读信号。 */
+function buildTaskComparator(
+  key: SortKey,
+  dir: "asc" | "desc",
+): (a: Task, b: Task) => number {
   if (key !== "manual") {
-    const base = SORT_BASE[key](a, b);
-    if (base !== 0) return sortDir() === "desc" ? -base : base;
-    return a.id - b.id;
+    const base = SORT_BASE[key];
+    const desc = dir === "desc";
+    return (a, b) => {
+      const diff = base(a, b);
+      if (diff !== 0) return desc ? -diff : diff;
+      return a.id - b.id;
+    };
   }
-  if (a.done !== b.done) return a.done - b.done;
-  const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
-  const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
-  if (ad !== bd) return ad - bd;
-  if (a.priority !== b.priority) return b.priority - a.priority;
-  return a.position - b.position || a.id - b.id;
+  return (a, b) => {
+    if (a.done !== b.done) return a.done - b.done;
+    const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
+    const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
+    if (ad !== bd) return ad - bd;
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    return a.position - b.position || a.id - b.id;
+  };
 }
 
 /** 当前激活的保存筛选器（解析一次，避免逐任务 JSON.parse）。 */
@@ -841,12 +864,13 @@ export const visibleTasks = computed(() => {
     list = list.filter((t) => t.done === 0);
   }
   if (cond != null) list = list.filter((t) => matchesConditions(t, cond, today));
-  if (viewKey === "done" && sortKey() === "manual") {
+  const currentSort = sortKey();
+  if (viewKey === "done" && currentSort === "manual") {
     return list
       .slice()
       .sort((a, b) => (b.done_at ?? b.updated_at) - (a.done_at ?? a.updated_at) || a.id - b.id);
   }
-  return list.slice().sort(compareTasks);
+  return list.slice().sort(buildTaskComparator(currentSort, sortDir()));
 });
 
 export interface TaskGroup {
@@ -1467,6 +1491,9 @@ export async function archiveProject(project: Project) {
   }
 }
 
+/** 项目删除撤销窗口（对齐 Tauri：5s 后真删，窗口内点撤销取消提交）。 */
+const pendingProjectDeletes = new Map<number, { run: DelayedRun; project: Project }>();
+
 export async function deleteProject(project: Project) {
   // 删除保护：项目下还有未完成任务时拦截（对齐 Tauri 项目右键口径）。
   const openCount = tasks().filter(
@@ -1476,14 +1503,40 @@ export async function deleteProject(project: Project) {
     showToast(`该项目还有 ${openCount} 条未完成任务，无法删除`);
     return;
   }
-  try {
-    await request("project.delete", { id: project.id });
-    if (activeProjectId() === project.id) selectView("today");
-    await refresh();
-    showToast(`已删除项目「${project.title}」`);
-  } catch (err) {
-    showToast(`删除项目失败：${errText(err)}`);
-  }
+  const wasActive = activeProjectId() === project.id;
+  projects.update((list) => list.filter((row) => row.id !== project.id));
+  if (wasActive) selectView("today");
+  const run = createDelayedRun(async () => {
+    pendingProjectDeletes.delete(project.id);
+    try {
+      await request("project.delete", { id: project.id });
+      await refresh();
+    } catch (err) {
+      await refresh();
+      showToast(`删除项目失败：${errText(err)}`);
+    }
+  }, UNDO_DELETE_MS);
+  pendingProjectDeletes.set(project.id, { run, project });
+  showToast(
+    `已删除项目「${project.title}」`,
+    "撤销",
+    () => {
+      const entry = pendingProjectDeletes.get(project.id);
+      if (entry == null || !entry.run.cancel()) {
+        showToast("已过撤销窗口，删除已提交");
+        return;
+      }
+      pendingProjectDeletes.delete(project.id);
+      projects.update((list) =>
+        list.some((row) => row.id === project.id)
+          ? list
+          : [...list, project].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
+      );
+      showToast(`已撤销删除项目「${project.title}」`);
+    },
+    undefined,
+    UNDO_DELETE_MS,
+  );
 }
 
 export async function toggleFavorite(task: Task) {
@@ -2274,6 +2327,35 @@ function scheduleOnChangeSync() {
 
 export type SyncMode = "now" | "push_only" | "pull_then_push" | "force";
 
+let syncProgressTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopSyncProgressPolling() {
+  if (syncProgressTimer != null) {
+    clearInterval(syncProgressTimer);
+    syncProgressTimer = null;
+  }
+}
+
+/**
+ * 同步期间轮询 Rust `sync.progress`（200ms）：等价 Tauri 的 `sync-progress` 事件流，
+ * 逐模块推送/拉取/合并文案与百分比在设置页进度条与状态栏实时刷新。
+ */
+function startSyncProgressPolling() {
+  stopSyncProgressPolling();
+  syncProgress.set(IDLE_SYNC_PROGRESS);
+  const poll = async () => {
+    if (!syncRunning()) return;
+    try {
+      const frame = normalizeSyncProgress(await request<unknown>("sync.progress"));
+      if (syncRunning()) syncProgress.set(frame);
+    } catch {
+      // 瞬态错误：下一拍再取，不打断同步
+    }
+  };
+  void poll();
+  syncProgressTimer = setInterval(() => void poll(), 200);
+}
+
 export async function runSyncNow(
   silent = false,
   mode: SyncMode = "now",
@@ -2282,6 +2364,7 @@ export async function runSyncNow(
   if (syncBusy()) return;
   syncBusy.set(true);
   syncRunning.set(true);
+  startSyncProgressPolling();
   lastSyncAt = Date.now();
   try {
     const result = await request<{
@@ -2317,8 +2400,10 @@ export async function runSyncNow(
     }
     await loadSyncState();
   } finally {
+    stopSyncProgressPolling();
     syncBusy.set(false);
     syncRunning.set(false);
+    syncProgress.set(IDLE_SYNC_PROGRESS);
     lastSyncAt = Date.now();
   }
 }

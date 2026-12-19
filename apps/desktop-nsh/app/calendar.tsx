@@ -11,6 +11,7 @@ import {
   calendarBasis,
   cancelHolidayUpdate,
   createTaskFromQuickInput,
+  detailPaneOpen,
   dropTaskOnCalendar,
   holidayUpdating,
   holidays,
@@ -21,6 +22,7 @@ import {
   projects,
   selectTask,
   showToast,
+  sidebarCollapsed,
   setCalendarBasis,
   taskContextMenu,
   todayZero,
@@ -29,6 +31,7 @@ import {
 } from "./store";
 import type { HolidayInfo, Task } from "./types";
 import { DAY, formatDueTime, localDayZero, PRIORITY_LABEL } from "./format";
+import { calendarWide, workspaceWidth } from "./layout";
 import { daySubLabel, lunarYearLabel } from "./almanac";
 import { parseSlotResizeDrag, parseTaskDrag } from "./drag";
 import {
@@ -344,7 +347,12 @@ export function CalendarView() {
   };
 
   const todayCount = () => monthTaskCount();
-  const wide = () => windowSize().width >= 1100;
+  const wide = () => {
+    const width = windowSize().width;
+    return calendarWide(
+      workspaceWidth(width, width >= 840, width >= 1200, sidebarCollapsed(), detailPaneOpen()),
+    );
+  };
 
   return (
     <View class="flex-1 min-h-0 flex-col">

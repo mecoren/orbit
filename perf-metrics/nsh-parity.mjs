@@ -95,8 +95,7 @@ const TAURI_ONLY = new Map([
   ["todo_api::update_todo_project_sort_order", "NSH 项目拖拽走 project.update 写 sort_order/parent_uuid（无独立排序命令）"],
   ["trash_api::trash_meta", "NSH 只读保留档位（get_trash_retention_days）"],
   ["db_maintenance_api::db_maintenance_routine", "NSH 维护走 db_maintenance（等价聚合入口）"],
-  // ——— 同步引擎构造 / 序列化：NSH 单入口路由不做 IPC 事件层 ———
-  ["cloud_sync_api::create_engine", "NSH 用 create_engine_noop（引擎由服务装配）"],
+  // ——— 同步引擎序列化：NSH 单入口路由不做 IPC 事件层（引擎构造已接进度发送器）———
   ["cloud_sync_api::result_to_json", "Tauri 事件 payload 序列化；NSH 无 IPC 层"],
   ["csv_import_api::execute_csv_import", "NSH 走可取消作业 start_csv_import_job + 状态轮询"],
   ["csv_import_api::import_limits", "NSH 导入预览/启动由 core 自行校验限额"],
@@ -116,7 +115,6 @@ const NSH_ONLY = new Map([
   ["full_sync_backup_api::peek_backup_preview_from_path", "NSH 恢复前预览（Tauri 同能力在 full_sync_cmd）"],
   ["full_sync_backup_api::delete_backup", "NSH 备份删除（Tauri 在 full_sync_cmd）"],
   ["full_sync_backup_api::import_full_sync_backup_from_path", "NSH 按路径恢复（Tauri 同能力在 full_sync_cmd）"],
-  ["cloud_sync_api::create_engine_noop", "NSH 连接测试/同步不建真实引擎"],
   ["trash_api::get_trash_retention_days", "NSH 回收站保留档位（Tauri trash_meta 的字段子集）"],
   ["full_sync_backup_api::calculate_next_backup", "NSH 备份偏好保存/定时 tick 计算下次触发点（Tauri 同口径）"],
 ]);
@@ -244,7 +242,7 @@ const flowChecks = [
     needle: "第 14 轮",
   },
   {
-    label: "nsh-core 依赖与 nightly 2026-12-18 同线（=0.10.0）",
+    label: "nsh-core 依赖与最新 nightly 同线（=0.10.0）",
     file: "apps/desktop-nsh/ext/orbit-native/Cargo.toml",
     needle: 'nsh-core = "=0.10.0"',
   },
@@ -264,9 +262,19 @@ const flowChecks = [
     needle: "第 15 轮",
   },
   {
-    label: "CI 固定 nsh CLI 0.10.1（最新稳定版）",
+    label: "CI 安装最新 nsh nightly（非固定旧稳定版）",
     file: ".github/workflows/ci.yml",
-    needle: "nsh-cli --version 0.10.1",
+    needle: "NSH_VERSION = 'nightly'",
+  },
+  {
+    label: "release Windows 作业安装最新 nsh nightly",
+    file: ".github/workflows/release.yml",
+    needle: "NSH_VERSION = 'nightly'",
+  },
+  {
+    label: "release 清单作业安装最新 nsh nightly CLI",
+    file: ".github/workflows/release.yml",
+    needle: "export NSH_VERSION=nightly",
   },
   { label: "NLP 快速输入解析器存在", file: "apps/desktop-nsh/app/nlp.ts", needle: "parseQuickInput" },
   { label: "日历五档（月/周/年/议程/时间轴）存在", file: "apps/desktop-nsh/app/calendar.tsx", needle: "timeline" },
@@ -385,6 +393,36 @@ const flowChecks = [
     label: "今日条 doneTodayCount/todayLoadMinutes 收敛 computed",
     file: "apps/desktop-nsh/app/ui.tsx",
     needle: "const todayAgg = computed(() => {",
+  },
+  {
+    label: "计划文档登记第 21 轮（最新 nightly / 同步进度 / 项目撤销）",
+    file: "docs/21_nsh-desktop-plan.md",
+    needle: "## 21. 第 21 轮",
+  },
+  {
+    label: "同步逐模块进度发送器与 sync.progress 路由存在",
+    file: "apps/desktop-nsh/ext/orbit-native/src/service.rs",
+    needle: "NshProgressSender",
+  },
+  {
+    label: "同步进度轮询纯函数存在（syncprogress.ts）",
+    file: "apps/desktop-nsh/app/syncprogress.ts",
+    needle: "normalizeSyncProgress",
+  },
+  {
+    label: "设置页同步进度条与状态栏进度文案接线",
+    file: "apps/desktop-nsh/app/settings.tsx",
+    needle: 'testID="sync-progress"',
+  },
+  {
+    label: "项目删除 5 秒撤销（乐观隐藏 + 延迟提交）",
+    file: "apps/desktop-nsh/app/store.ts",
+    needle: "pendingProjectDeletes",
+  },
+  {
+    label: "延迟提交纯函数存在（undo.ts）",
+    file: "apps/desktop-nsh/app/undo.ts",
+    needle: "createDelayedRun",
   },
 ];
 

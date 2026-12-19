@@ -23,6 +23,7 @@ import {
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import { buildFilterConditions, projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
+import { syncProgressLabel, syncProgressValue } from "./syncprogress";
 import { THEME_PRESETS } from "./themepresets";
 import {
   accentColor,
@@ -64,6 +65,7 @@ import {
   importProgress,
   cancelCsvImport,
   cancelSync,
+  deleteProject,
   keyMismatch,
   lockSyncCrypto,
   rekeyCloud,
@@ -123,6 +125,7 @@ import {
   syncBusy,
   syncConfig,
   syncCrypto,
+  syncProgress,
   syncHistory,
   syncState,
   loadSyncLedger,
@@ -878,6 +881,19 @@ function SyncSection() {
               断开同步
             </Button>
           </View>
+          <If when={syncRunning()}>
+            <View testID="sync-progress" class="px-[16px] pb-[12px] flex-col gap-[6px]">
+              <View class="flex-row items-center gap-[8px]">
+                <Text class="flex-1 text-[12px] text-muted-foreground">
+                  {syncProgressLabel(syncProgress(), true)}
+                </Text>
+                <Text class="text-[12px] text-muted-foreground">
+                  {syncProgress().percent}%
+                </Text>
+              </View>
+              <ProgressIndicator variant="linear" value={syncProgressValue(syncProgress())} />
+            </View>
+          </If>
         </View>
       </Card>
 
@@ -2370,7 +2386,7 @@ function ProjectSection() {
       <Dialog
         open={confirmDelete() != null}
         title="删除项目"
-        summary="项目会进入回收站；其下任务保留。"
+        summary="删除后 5 秒内可撤销；其下任务保留。"
         cancelText="取消"
         confirmText="删除"
         destructive
@@ -2381,12 +2397,7 @@ function ProjectSection() {
           const target = confirmDelete();
           confirmDelete.set(null);
           if (!target) return;
-          try {
-            await request("project.delete", { id: target.id });
-            await refresh();
-          } catch (err) {
-            showToast(`删除项目失败：${String(err)}`);
-          }
+          await deleteProject(target);
         }}
       />
     </View>

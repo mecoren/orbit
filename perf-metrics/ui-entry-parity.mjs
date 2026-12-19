@@ -118,6 +118,13 @@ function parseNshSettings(source) {
   return [...block[1].matchAll(/label:\s*"([^"]+)"/g)].map((match) => match[1]);
 }
 
+/** NSH 壳内顶层视图枚举（`export type ViewKey = "myday" | ...;`）。 */
+function parseNshViews(source) {
+  const block = source.match(/export type ViewKey =([\s\S]*?);/);
+  if (!block) return new Set();
+  return new Set([...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+}
+
 const tauriSettings = parseTauriSettings(
   read("apps/desktop-tauri/src/components/settings/categories.ts"),
 );
@@ -135,6 +142,7 @@ const runePages = parseRunePages(read("apps/desktop-rune/src/state.rs"));
 const nshSettings = parseNshSettings(
   read("apps/desktop-nsh/app/settings.tsx"),
 );
+const nshViews = parseNshViews(read("apps/desktop-nsh/app/store.ts"));
 
 const problems = [];
 const tauriKeys = new Set(tauriSettings.map((item) => item.key));
@@ -146,6 +154,7 @@ if (tauriSettings.length === 0) problems.push("未解析到 Tauri settingsCatego
 if (gpuiSettings.length === 0) problems.push("未解析到 GPUI SettingsSection 标签");
 if (runeSettings.length === 0) problems.push("未解析到 Rune 设置导航标签");
 if (nshSettings.length === 0) problems.push("未解析到 NSH SETTINGS_SECTIONS 标签");
+if (nshViews.size === 0) problems.push("未解析到 NSH ViewKey 视图枚举");
 
 for (const key of SETTINGS_MAP.keys()) {
   if (!tauriKeys.has(key)) problems.push(`SETTINGS_MAP 有 Tauri 已删除分类：${key}`);
@@ -209,14 +218,27 @@ for (const label of nshSettings) {
   }
 }
 
-for (const [path, page] of PAGE_MAP) {
+// NSH 顶层路由 → 壳内 ViewKey（/about 落在设置「关于」分区，分区标签已由设置映射覆盖）。
+const NSH_PAGE_VIEWS = new Map([
+  ["/todo", "today"],
+  ["/todo/trash", "trash"],
+  ["/todo/stats", "stats"],
+  ["/settings", "settings"],
+  ["/about", "settings"],
+]);
+for (const [path] of PAGE_MAP) {
   const route = tauriRoutes.find((item) => item.path === path);
   if (!route) problems.push(`Tauri 顶层路由缺失：${path}`);
+  const page = PAGE_MAP.get(path);
   if (page !== "Todo" && !gpuiPages.has(page)) {
     problems.push(`GPUI 顶层页面缺失：Page::${page}（路由 ${path}）`);
   }
   if (!runePages.has(page)) {
     problems.push(`Rune 顶层页面缺失：Page::${page}（路由 ${path}）`);
+  }
+  const nshView = NSH_PAGE_VIEWS.get(path);
+  if (!nshView || !nshViews.has(nshView)) {
+    problems.push(`NSH 顶层视图缺失：ViewKey.${nshView ?? "?"}（路由 ${path}）`);
   }
 }
 for (const route of tauriRoutes) {
@@ -260,7 +282,7 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → GPUI ${gpuiSettings.length} 分区 / Rune ${runeSettings.length} 分区 / NSH ${nshSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项 → 双壳；共享偏好键 ${tauriPrefKeys.length}）`,
+  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → GPUI ${gpuiSettings.length} 分区 / Rune ${runeSettings.length} 分区 / NSH ${nshSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项 → 三壳（NSH ViewKey ${nshViews.size} 项）；共享偏好键 ${tauriPrefKeys.length}）`,
 );
 
 function parseStringArray(source, pattern, label) {

@@ -113,8 +113,8 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 - 回收站/搜索/统计：`trash.list` / `trash.restore` / `trash.purge` / `trash.empty` /
   `search` / `stats.aggregate`
 - 同步：`sync.crypto.status` / `sync.crypto.init` / `sync.crypto.unlock` /
-  `sync.config.get` / `sync.config.save` / `sync.test` / `sync.now` / `sync.history` /
-  `sync.disconnect`
+  `sync.config.get` / `sync.config.save` / `sync.test` / `sync.now` / `sync.progress` /
+  `sync.cancel` / `sync.status` / `sync.history` / `sync.disconnect`
 - 备份：`backup.list` / `backup.prefs.get` / `backup.prefs.save` / `backup.create` /
   `backup.preview` / `backup.restore` / `backup.delete`
 - 导入导出：`import.csv.preview` / `import.csv.start` / `import.csv.status` /

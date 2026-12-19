@@ -8,6 +8,19 @@ import { repeatLabel, weekdayMaskLabel } from "./app/repeat";
 import { contrastText, customThemeTokens, presetTokens, THEME_PRESETS } from "./app/themepresets";
 import { snoozeTargetMs } from "./app/reminder";
 import { timeslotDropPatch } from "./app/timeblock";
+import {
+  IDLE_SYNC_PROGRESS,
+  normalizeSyncProgress,
+  syncProgressLabel,
+  syncProgressValue,
+} from "./app/syncprogress";
+import { createDelayedRun } from "./app/undo";
+import {
+  calendarWide,
+  listColumnsVisible,
+  tableWide,
+  workspaceWidth,
+} from "./app/layout";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -1515,9 +1528,12 @@ test("reschedules and resizes a task on the timeline", async () => {
   // 09:30 截止倒推 30 分钟块 → 09:00 起点。
   expect(app.texts().some((text) => text.includes("09:00"))).toBe(true);
 
-  // 跨列 +2 小时：块中心 09:15 → 11:15（15 分钟吸附），due 随之改到次日 11:45。
+  // 跨日 +2 小时：块中心 09:15 → 11:15（15 分钟吸附），due 随之改到目标日 11:45。
+  // 7 日时间轴按周一开头；周日时今日在最右列，须向左拖才落在可见列（否则目标越界无落点）。
   const colWidth = Math.max(64, Math.floor((1280 - 460) / 7));
-  await app.drag(`label:时间轴任务 ${title}`, { x: colWidth + 8, y: 96 });
+  const todayColumn = (new Date().getDay() + 6) % 7;
+  const dragDx = (todayColumn === 6 ? -1 : 1) * (colWidth + 8);
+  await app.drag(`label:时间轴任务 ${title}`, { x: dragDx, y: 96 });
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("已改期至") && text.includes("11:15")),
     { timeout: 15000 },
@@ -1711,6 +1727,133 @@ test("manages projects through sidebar menus, collapse and archive", async () =>
   await app.waitFor("label:确认删除项目", { timeout: 15000 });
   await app.press("label:确认删除项目");
   await app.waitFor(`label:${parent} 改`, { state: "gone", timeout: 15000 });
+  // 5s 撤销窗口：立刻撤销可恢复项目并取消延迟提交（避免测试结束遗留计时器）。
+  await app.waitFor("label:撤销", { timeout: 15000 });
+  await app.press("label:撤销");
+  await app.waitFor(`label:${parent} 改`, { timeout: 15000 });
+});
+
+test("normalizes sync progress frames and schedules delayed deletes", async () => {
+  const frame = normalizeSyncProgress({
+    seq: 4,
+    running: true,
+    percent: 42.4,
+    text: "正在上传待办事项...",
+  });
+  expect(frame.seq).toBe(4);
+  expect(frame.percent).toBe(42);
+  expect(syncProgressLabel(frame)).toBe("正在上传待办事项...");
+  expect(Math.round(syncProgressValue(frame) * 100)).toBe(42);
+  expect(syncProgressLabel(normalizeSyncProgress({ running: true, percent: 120 }))).toBe(
+    "正在同步…",
+  );
+  // 调用方已知同步进行中（首帧还没到/拿到空闲帧）也要显示兜底文案。
+  expect(syncProgressLabel(IDLE_SYNC_PROGRESS, true)).toBe("正在同步…");
+  expect(syncProgressLabel(IDLE_SYNC_PROGRESS)).toBe("");
+  expect(syncProgressValue(normalizeSyncProgress({ percent: 150 }))).toBe(1);
+  expect(normalizeSyncProgress(null)).toEqual(IDLE_SYNC_PROGRESS);
+
+  const timers: (() => void)[] = [];
+  let fired = 0;
+  const first = createDelayedRun(
+    () => {
+      fired += 1;
+    },
+    5000,
+    {
+      setTimeout: (fn) => {
+        timers.push(fn);
+        return 1;
+      },
+      clearTimeout: () => {},
+    },
+  );
+  expect(fired).toBe(0);
+  expect(first.cancel()).toBe(true);
+  expect(first.cancel()).toBe(false);
+  timers[0]?.();
+  expect(fired).toBe(0);
+  const second = createDelayedRun(
+    () => {
+      fired += 1;
+    },
+    5000,
+    { setTimeout: () => 1, clearTimeout: () => {} },
+  );
+  second.flush();
+  expect(fired).toBe(1);
+  expect(second.cancel()).toBe(false);
+
+  // 新路由可用：空闲时返回空帧（不依赖数据库）。
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const raw = await OrbitCore.request("sync.progress", "{}");
+  expect(normalizeSyncProgress(JSON.parse(raw))).toEqual(IDLE_SYNC_PROGRESS);
+});
+
+test("undoes project deletion inside the five second window and commits after it", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const name = `撤销删除项目 ${Date.now()}`;
+  await createProjectInSidebar(app, name);
+
+  await app.rightClick(`label:${name}`);
+  await app.waitFor("label:删除项目", { timeout: 15000 });
+  await app.press("label:删除项目");
+  await app.waitFor("label:确认删除项目", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("5 秒内可撤销"))).toBe(true);
+  await app.press("label:确认删除项目");
+  await app.waitFor(`label:${name}`, { state: "gone", timeout: 15000 });
+
+  // 窗口内撤销：项目恢复、延迟提交取消。
+  await app.waitFor("label:撤销", { timeout: 15000 });
+  await app.press("label:撤销");
+  await app.waitFor(`label:${name}`, { timeout: 15000 });
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes(`已撤销删除项目「${name}」`)),
+    { timeout: 15000 },
+  );
+  const kept = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  expect(kept.projects.some((project: { title: string }) => project.title === name)).toBe(true);
+
+  // 二次删除且不撤销：5 秒后真落库，项目与 toast 一同消失。
+  await app.rightClick(`label:${name}`);
+  await app.waitFor("label:删除项目", { timeout: 15000 });
+  await app.press("label:删除项目");
+  await app.waitFor("label:确认删除项目", { timeout: 15000 });
+  await app.press("label:确认删除项目");
+  await app.waitFor(`label:${name}`, { state: "gone", timeout: 15000 });
+  await app.waitFor("label:撤销", { state: "gone", timeout: 12000 });
+  // 撤销窗口到期 → 延迟提交异步落库；等待 Rust 侧删除完成再断言（避免与 refresh 竞态）。
+  let removed = false;
+  for (let attempt = 0; attempt < 40 && !removed; attempt += 1) {
+    const after = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    removed = !after.projects.some((project: { title: string }) => project.title === name);
+    if (!removed) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(removed).toBe(true);
+});
+
+test("computes workspace-aware breakpoints from real content width", () => {
+  // 1280 + 展开侧栏 + 详情栏：内容宽 716，列表列可留但表格附加列/日历双栏收起。
+  const withDetail = workspaceWidth(1280, true, true, false, true);
+  expect(withDetail).toBe(716);
+  expect(listColumnsVisible(withDetail)).toBe(true);
+  expect(tableWide(withDetail)).toBe(false);
+  expect(calendarWide(withDetail)).toBe(false);
+  // 960 折叠轨（48）且无详情：内容宽 880，表格与日历可并排。
+  expect(workspaceWidth(960, true, false, false, false)).toBe(880);
+  expect(tableWide(880)).toBe(true);
+  expect(calendarWide(880)).toBe(true);
+  // 900 折叠轨无详情：内容宽 820，列表列显示、表格附加列不显示。
+  const compact = workspaceWidth(900, true, false, false, false);
+  expect(compact).toBe(820);
+  expect(listColumnsVisible(compact)).toBe(true);
+  expect(tableWide(compact)).toBe(false);
+  // 600 窄窗无侧栏，详情全屏：可用宽 220，不显示附加列。
+  expect(listColumnsVisible(workspaceWidth(600, false, false, false, true))).toBe(false);
+  // 手动折叠侧栏（窗口仍 ≥1200）：按 48 折叠轨计算。
+  expect(workspaceWidth(1280, true, true, true, false)).toBe(1200);
 });
 
 test("builds saved filter conditions with multi-project and exclusive due modes", () => {

@@ -87,6 +87,8 @@ import {
   setSortKey,
   showDone,
   sidebarCollapsed,
+  syncProgress,
+  syncRunning,
   searchQuery,
   sortDir,
   sortKey,
@@ -106,6 +108,8 @@ import type { ListRow, ViewKey } from "./store";
 import type { Project, Task } from "./types";
 import { DAY, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
+import { listColumnsVisible, workspaceWidth } from "./layout";
+import { syncProgressLabel } from "./syncprogress";
 import { planDayOpen } from "./dialogs";
 import { MarkdownView } from "./markdown";
 import {
@@ -1139,6 +1143,19 @@ function EmptyState(props: { title: string; subtitle?: string }) {
 }
 
 /** Argus 30 高单行任务：勾选 18、标题 15、元信息内联 12，选中 accent 软底；批量态左侧改选择框。 */
+/** 列表当前内容宽（扣侧栏/详情栏/页边距）是否够展示项目与截止列。 */
+function listWide(): boolean {
+  return listColumnsVisible(
+    workspaceWidth(
+      windowSize().width,
+      railVisible(),
+      railExpanded(),
+      sidebarCollapsed(),
+      detailPaneOpen(),
+    ),
+  );
+}
+
 function TaskRow(props: { task: Task }) {
   const overdue = () => isOverdue(props.task.due_date, todayZero());
   const project = () =>
@@ -1265,7 +1282,7 @@ function TaskRow(props: { task: Task }) {
         </If>
         <TagChips taskId={props.task.id} />
       </View>
-      <If when={windowSize().width >= 1040}>
+      <If when={listWide()}>
         <Text class="w-[110px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
           {project()}
         </Text>
@@ -1661,7 +1678,7 @@ export function TaskList() {
         <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
           <View class="w-[18px] shrink-0" />
           <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
-          <If when={windowSize().width >= 1040}>
+          <If when={listWide()}>
             <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
             <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
           </If>
@@ -1812,6 +1829,15 @@ export function StatusBar() {
       <StatusFigure label="已完成" value={counts().done} />
       <StatusFigure label="今日" value={counts().today} />
       <View class="flex-1" />
+      <If when={syncRunning()}>
+        <Text
+          testID="status-sync-progress"
+          class="max-w-[260px] text-[12px] text-primary line-clamp-1"
+        >
+          {syncProgressLabel(syncProgress(), true)}
+        </Text>
+        <Text class="text-[12px] text-muted-foreground">{syncProgress().percent}%</Text>
+      </If>
       <If when={windowSize().width >= 840}>
         <View class="flex-row items-center gap-[12px]">
           <Text class="text-[12px] text-muted-foreground">本地优先 · 无遥测</Text>
@@ -2168,7 +2194,7 @@ export function ProjectContextMenuOverlay() {
                         <Text class="text-[13px] font-semibold text-foreground">
                           确定要删除项目「{row().title}」吗？
                         </Text>
-                        <Text class="text-[12px] text-muted-foreground">删除后无法撤销。</Text>
+                        <Text class="text-[12px] text-muted-foreground">删除后 5 秒内可撤销。</Text>
                         <View class="flex-row justify-end gap-[6px] pt-[2px]">
                           <Button
                             size="xs"

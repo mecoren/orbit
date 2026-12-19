@@ -10,6 +10,7 @@ import {
 } from "./kit";
 import {
   batchMode,
+  detailPaneOpen,
   dropTaskOnBoard,
   labelsByTask,
   projects,
@@ -19,6 +20,7 @@ import {
   setSortDir,
   setSortKey,
   showDone,
+  sidebarCollapsed,
   sortDir,
   sortKey,
   taskContextMenu,
@@ -27,6 +29,7 @@ import {
   toggleTask,
   visibleTasks,
 } from "./store";
+import { tableWide, workspaceWidth } from "./layout";
 import type { SortKey } from "./store";
 import type { Task } from "./types";
 import { formatDue, formatDueTime, isOverdue, localDayZero, priorityColor, PRIORITY_LABEL } from "./format";
@@ -80,7 +83,12 @@ function DueText(props: { task: Task }) {
 
 /** 表格：任务 / 项目 / 状态 / 开始 / 截止 / 标签 / 时长 / 优先级；表头点击切换排序方向；虚拟化 List 行高 30。 */
 export function TableView() {
-  const wide = () => windowSize().width >= 1100;
+  const wide = () => {
+    const width = windowSize().width;
+    return tableWide(
+      workspaceWidth(width, width >= 840, width >= 1200, sidebarCollapsed(), detailPaneOpen()),
+    );
+  };
   const toggleSort = (key: SortKey) => {
     if (sortKey() === key) setSortDir(sortDir() === "asc" ? "desc" : "asc");
     else {
