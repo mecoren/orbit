@@ -23,14 +23,19 @@ fn fixture(name: &str) -> Vec<u8> {
 
 async fn setup_db() -> SqlitePool {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    sqlx::migrate!("./src/db/migrations").run(&pool).await.unwrap();
+    sqlx::migrate!("./src/db/migrations")
+        .run(&pool)
+        .await
+        .unwrap();
     pool
 }
 
 #[tokio::test]
 async fn cmp_exported_ofs2_backup_imports_into_core() {
     let bytes = fixture("cmp_core_v2_backup");
-    assert!(orbit_core::api::full_sync_backup_v2_api::is_v2_backup(&bytes));
+    assert!(orbit_core::api::full_sync_backup_v2_api::is_v2_backup(
+        &bytes
+    ));
 
     let meta = peek_v2_meta(&bytes, PASSWORD).expect("peek CMP OFS2 失败");
     assert_eq!(meta.manifest.schema_version, 3);
@@ -42,7 +47,10 @@ async fn cmp_exported_ofs2_backup_imports_into_core() {
     assert_eq!(meta.manifest.table_counts.get("todo_task_labels"), Some(&1));
     assert_eq!(meta.manifest.table_counts.get("todo_comments"), Some(&1));
     assert_eq!(meta.manifest.table_counts.get("todo_reminders"), Some(&1));
-    assert_eq!(meta.manifest.table_counts.get("todo_saved_filters"), Some(&1));
+    assert_eq!(
+        meta.manifest.table_counts.get("todo_saved_filters"),
+        Some(&1)
+    );
     assert_eq!(meta.manifest.table_counts.get("todo_templates"), Some(&1));
 
     let pool = setup_db().await;
@@ -92,11 +100,12 @@ async fn cmp_exported_ofs2_backup_imports_into_core() {
     assert_eq!(end.date_naive().num_days_from_ce() - 719_163, 18_930);
     assert_eq!(duration, Some(45));
 
-    let (proj_title, proj_color, review_days): (String, String, Option<i64>) =
-        sqlx::query_as("SELECT title, hex_color, review_interval_days FROM todo_projects WHERE id = 10")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (proj_title, proj_color, review_days): (String, String, Option<i64>) = sqlx::query_as(
+        "SELECT title, hex_color, review_interval_days FROM todo_projects WHERE id = 10",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(proj_title, "CMP 项目");
     assert_eq!(proj_color, "#123456");
     assert_eq!(review_days, Some(7));
@@ -106,20 +115,25 @@ async fn cmp_exported_ofs2_backup_imports_into_core() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!((sub_task, sub_title.as_str(), sub_done), (20, "CMP 子任务", 1));
+    assert_eq!(
+        (sub_task, sub_title.as_str(), sub_done),
+        (20, "CMP 子任务", 1)
+    );
 
-    let (tl_task, tl_label): (i64, i64) =
-        sqlx::query_as("SELECT task_id, label_id FROM todo_task_labels WHERE task_id = 20 AND label_id = 40")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (tl_task, tl_label): (i64, i64) = sqlx::query_as(
+        "SELECT task_id, label_id FROM todo_task_labels WHERE task_id = 20 AND label_id = 40",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!((tl_task, tl_label), (20, 40));
 
-    let comment: (i64, String) =
-        sqlx::query_as("SELECT task_id, content FROM todo_comments WHERE task_id = 20 AND content = 'CMP 评论'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let comment: (i64, String) = sqlx::query_as(
+        "SELECT task_id, content FROM todo_comments WHERE task_id = 20 AND content = 'CMP 评论'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(comment, (20, "CMP 评论".to_string()));
 
     let reminder: (i64, i64, i64, i64) = sqlx::query_as(
