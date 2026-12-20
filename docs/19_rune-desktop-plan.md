@@ -3700,3 +3700,82 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 - **本机宿主边界**：NSIS 本机缺 `makensis` 沿用 18.6MB；Windows AMD GPU/Mica 真窗默认仍 CpuPainter（`ORBIT_RUNE_GPU=1`
   逃生 idle 1.453s/5s）；>100k keyset 分页、非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级
   未闭环；900×600 响应式仅由 headless 显式 `viewport_w` 断言覆盖。
+
+## 六十一、R49 端到端交付：最新上游 c5cfdca44d、筛选器日期选择器/热力图月份刻度与 20k 内存/交互 p95 收口（2026-12-20）
+
+触发：用户再次要求执行完整端到端全流程开发任务——互联网最新 rune/rune-kit（含 dev/测试版、不得用旧版/稳定版）、
+先拉主分支最新并合并可合并分支、先出分阶段原子计划、以 Tauri 桌面版为唯一基准并保持现有 UI 设计语言、参考
+opencode / CodeNomad / darkline / rune 上游对 Rune 的使用（性能/功能/UI）、按 Rune 栈特性优化布局/动效/交互/性能、
+交付可直接编译运行投产的完整可用版本并完成全量功能/兼容性/性能验证、逐节点提交推送 main。
+
+### 61.1 完成判据（Oracle，收尾逐条举证）
+
+1. 上游固定本轮抓取的互联网最新 dev rev（`c5cfdca44d4fd69710fa1b67bc4db72a05734d17`，2026-12-20 14:42 +1100，
+   自 `b8a1011e57` 起 +27 提交：paint/layout/text 热路径、SpatialNode 纯滚动/损伤批次、焦点模态保焦、
+   LatchOp::Pulse 进场续播、macOS Metal 预编译管线/系统强调色、Linux 滚轮高分辨增量、Markdown 纯 LTR
+   跳过 BiDi 隔离符、idle shadow trim 后 compact glyph 状态修复等）；`Cargo.toml` 两处 rev、`Cargo.lock` 与
+   关于页开源组件版本同步，防漂移单测通过；
+2. `cargo fmt --all -- --check` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings`
+   退出码 0；`cargo test --lib -- --test-threads=1` 全绿且连跑两遍（≥204，新增用例只增不减）；
+3. 八门禁全绿：`rune-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` /
+   `oss-parity --gate` / `bump-version --check` / `rune-style-audit` / `rune-gate --gate`；
+4. Tauri↔Rune 用户可见功能/UX 对齐（本轮）：保存筛选器四个日期字段接日期选择器（不再手填 `YYYY-MM-DD`）、
+   项目/标签候选支持「任意」清空且项目不截前 20；热力图补月份刻度（对齐 Tauri 最小 4 列距）；新增用例通过；
+5. 交互/无障碍接线（本轮）：`cx.reduced_motion(cx.system_reduced_motion())` 接入系统减少动效（`prefers` 语义
+   由 Rune 宿主标志传入）、`App::ambient_fps(60.0).unfocused_fps(30.0)`（参考 opencode）；高对比/文本缩放若
+   Rune API 不可用或影响既有像素基线，则如实登记边界并给出依据；
+6. 性能复核：正式无 tooling release 构建成功并记录字节数/sha256 前 16；`perf_interact`、20k/50k/100k 真窗探针、
+   `ORBIT_RUNE_GPU=1` 复测、`present_probe` 复采并回写 `baselines.json#rune`；`RUNE_GATE_OK`；
+   本轮目标：20k 稳态 WS ≤130MB（R48 133.3–133.5MB）、`perf_interact` tapBoard/tapList update p95 ≤8ms
+   （R48 12.9/13.062ms）——达不到则记录归因与剩余边界，不伪造读数；
+7. 文档同步：docs/19 本节、CHANGELOG Unreleased、README、baselines、`.goal-loop-ledger.md`；每节点独立 commit
+   并推送 `main`，工作区干净。
+
+### 61.2 阶段计划（原子节点 / 交付物 / 验收条件 / 预估时间节点）
+
+| 节点 | 交付物 | 验收条件 | 预算 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + 主分支核对（仅 `main`）；固化未提交 `docs/33` 四框架评估更新；上游差集（+27）与三项只读审计（Tauri 功能/UX 缺口、上游与参考项目做法、UI/无障碍缺陷）；本节计划入库 | 工作区干净；`HEAD == origin/main`；八门禁基线全绿；计划已提交推送 | 0.4h |
+| P1 上游追新 | `Cargo.toml` 两处 rev 升 `c5cfdca44d4fd69710fa1b67bc4db72a05734d17`；`Cargo.lock` 同步；`.cargo/local.toml` 指 `.refs/rune-c5cfdca4`；关于页 OSS `dev c5cfdca44d`；确认 CPU painter spatial 分支仍绕过 localized/tile scroll（保留 `RUNE_SPATIAL_NODES=0` 仅 Windows CPU 真窗）；必要 API 适配 | `cargo check --all-targets` / `fmt --check` / `clippy -D warnings` 0；`cargo test --lib` ≥204 全绿；防漂移单测通过 | 0.8h |
+| P2 功能/UX 对齐 | ① 保存筛选器截止起/截止止/创建起/完成起改日期选择器（`DateTarget::Filter*` 纯日期模式 + 清除）；② 项目/标签候选「任意」清空 + 项目全量（去 `take(20)`，表单滚动承接）；③ 热力图月份刻度（纯函数 `heat_month_labels` + 1月…12月，最小 4 列距，随格阵横滚）；新增用例 | Tauri↔Rune 对应交互可用；新增/更新单测全绿；`RUNE_PARITY_OK` / `RUNE_STYLE_AUDIT_OK` | 1.2h |
+| P3 交互/无障碍/系统 | ① `cx.reduced_motion(cx.system_reduced_motion())` 并验证 reduced-motion 下动效即时落定；② `.ambient_fps(60.0).unfocused_fps(30.0)`；③ 系统高对比（`system_increased_contrast` 可读则强化描边/文本对比，否则登记）；④ 900×600 全表面零 Escape 断言保持并覆盖新 UI | 新行为有测试/探针证据；`cargo test --lib` 全绿；零 Escape | 0.8h |
+| P4 性能/内存 | ① 参考 CodeNomad/darkline 评估 `rune` `default-features = false` + 显式特性裁剪（含跨平台特性、tooling/headless 保留），验证 exe 体积/20k WS/全用例；② 20k WS ≤130MB 归因与优化（快照/派生缓存/特性裁剪至少一项可复算收益）；③ `perf_interact` 帧级 dump 定位视图切换动画帧 update 热点并优化，目标 tapBoard/tapList p95 ≤8ms；④ 新上游 paint 快路径核对 | 读数复采对比；`cargo test --lib` 全绿；`RUNE_GATE_OK`；达不成目标则如实登记 | 1.8h |
+| P5 全量验证 | fmt/check/clippy；`cargo test --lib` ×2；八门禁；正式无 tooling release；tooling release；20k/50k/100k 真窗；GPU 逃生；`perf_interact`；`present_probe`；截图 `r49-*` 目检；baselines 回写 | 全部命令退出码 0；读数真实记录；截图无可见缺陷 | 1.8h |
+| P6 终验交付 | docs/19 §61 实施记录与证据、CHANGELOG Unreleased、README、baselines、账本回填；逐节点 commit 推送 `main`；核对 `git log` 归属 | Oracle 1–7 全满足；工作区干净；`HEAD == origin/main` | 0.5h |
+
+### 61.3 P0 审计结论
+
+- **上游 `c5cfdca44d`（+27，均 perf/fix，无已知破坏性 API）**：`2c94f103df` SVG 默认字体预校验、
+  `90fe8dceb3` GPU atlas 上传线性预算、`7c8a6e632f` 静止 hover_motion 跳过 P_HOVER、`2d290c880c`/`168f403e50`/
+  `f466c3d0f8`/`974f808cfc` 文本覆盖/GPOS/CFF1 缓存、`a0b6e6889c`/`b8fb475a66`/`8b1db34ee4` BankStamp/动画
+  prop 掩码、`1eb32f6e31`/`b03ba284b6`/`7304357a06` SpatialNode 纯滚动作用域/LiveRect/等待轨吸收、
+  `a3877c8494`/`3666764795` live_size 与隐藏子树清理、`91fb5e66eb`/`2ce0f68c6c` plan_layout_shift 与 X cull
+  rect、`32ca207562` idle shadow trim 后 compact glyph 未淡化状态修复、`21f209d022` web_focus 模态容器保焦、
+  `c736315a1a` LatchOp::Pulse 续播、`e25c07b65e` Linux 高分辨滚轮、`78b586b428`/`c5cfdca44d` macOS 强调色/预编译
+  管线、`e715b89aaa` Markdown 纯 LTR 跳过 BiDi 隔离符。`rune-cpu-boot/src/painter.rs` 仍在
+  `scene.has_active_spatial_nodes()` 时跳过 `localized_patch` 与 tile `scroll::plan`（第 403/452 行）→
+  Windows 默认真窗 CpuPainter 继续在 `main.rs` 最早阶段设 `RUNE_SPATIAL_NODES=0`（GPU/无头/`ORBIT_RUNE_GPU=1`
+  保持新默认）。
+- **参考项目**：opencode 显式 `.ambient_fps(60.0).unfocused_fps(30.0)`（失焦可见窗限 30fps、输入/焦点即时解除）
+  并把系统 reduced-motion 标志接入视图；CodeNomad 以 `default-features = false` + 显式特性清单裁剪并配编译期
+  `rune-style-policy`；darkline 同走 `default-features = false`（`cpu-boot`/`layer-effects`/`partial-damage`/
+  `retained-paint`/`a11y-tree`）+ CPU 默认/GPU opt-in 与 `profile.dev` 依赖 -O3。本仓按可迁移部分接入
+  `ambient_fps/unfocused_fps`、系统 reduced-motion、特性裁剪评估。
+- **Tauri↔Rune 缺口（用户可见，本轮关闭）**：① Tauri `saved-filter-dialog.tsx` 四个日期字段用 `DatePicker`，
+  Rune 仍是 `YYYY-MM-DD` 文本输入；② Tauri 项目/标签 chips 带「任意」清空且列全量项目，Rune 项目截前 20 且
+  只能逐个取消；③ Tauri 热力图 `heatmap-calendar.tsx` 有月份标签行（最小 4 列距），Rune 只有星期行标。
+- **UI/无障碍/性能残项**：系统 reduced-motion 未接入（Rune API `cx.system_reduced_motion()` 已可用）；未设
+  `unfocused_fps`；高对比/文本缩放 API 待核实；20k WS 133.5MB 越过 130MB 阈值（docs/33 R-P1-2）；交互
+  tapBoard 12.9 / tapList 13.062ms 高于 8ms 目标（docs/33 R-P1-1）；`default-features` 未裁剪（R48 §60.6）。
+
+### 61.4 实施记录（逐节点回填）
+
+| 节点 | 落地 | 验证 | 结果 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | 待回填 | | |
+| P1 上游追新 | 待回填 | | |
+| P2 功能/UX | 待回填 | | |
+| P3 交互/无障碍 | 待回填 | | |
+| P4 性能/内存 | 待回填 | | |
+| P5 全量验证 | 待回填 | | |
+| P6 终验交付 | 待回填 | | |
