@@ -2491,8 +2491,21 @@ class OrbitRepository(
             data
         } else {
             val aliveIds = data.tasks.filterNot { it.inTrash }.map { it.id }.toSet()
+            val trashedTitles = data.tasks.filter { it.inTrash }.map { it.title }.toSet()
             data.copy(
-                tasks = data.tasks.filterNot { it.inTrash },
+                tasks = data.tasks.filterNot { it.inTrash }.map { task ->
+                    if (trashedTitles.isEmpty()) {
+                        task
+                    } else {
+                        // 关联活动详情里带对方标题：排除回收站导出时同步剔除指向已删除任务的关联轨迹。
+                        task.copy(
+                            activities = task.activities.filterNot { activity ->
+                                (activity.kind == "link_add" || activity.kind == "link_remove") &&
+                                    trashedTitles.any { title -> activity.detail.contains(title) }
+                            },
+                        )
+                    }
+                },
                 relations = data.relations.filter {
                     it.taskId in aliveIds && it.otherTaskId in aliveIds
                 },
