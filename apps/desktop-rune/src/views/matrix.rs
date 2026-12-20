@@ -101,7 +101,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                             .child(
                                                 text(roman)
                                                     .font(theme::style(theme::TEXT_MICRO))
-                                                    .color(theme::rgb(0xffffff)),
+                                                    .color(theme::text_on(color)),
                                             ),
                                     )
                                     .child(
@@ -391,16 +391,18 @@ mod tests {
     #[test]
     fn matrix_renders_bands_badges_and_titles() {
         let today = logic::day_start(logic::local_today_zero());
-        let mut snapshot = Snapshot::default();
-        snapshot.tasks = vec![
-            task(1, 4, Some(today + 3_600_000)),
-            task(2, 4, Some(today + 7 * 86_400_000)),
-            task(3, 1, Some(today + 3_600_000)),
-            task(4, 1, Some(today + 7 * 86_400_000)),
-        ];
-        snapshot.all = 4;
-        snapshot.undone = 4;
-        snapshot.today = 2;
+        let snapshot = Snapshot {
+            tasks: vec![
+                task(1, 4, Some(today + 3_600_000)),
+                task(2, 4, Some(today + 7 * 86_400_000)),
+                task(3, 1, Some(today + 3_600_000)),
+                task(4, 1, Some(today + 7 * 86_400_000)),
+            ],
+            all: 4,
+            undone: 4,
+            today: 2,
+            ..Snapshot::default()
+        };
         for (width, height) in [(1280.0, 832.0), (900.0, 600.0)] {
             let mut state = State::default();
             state.boot = crate::state::Boot::Ready;

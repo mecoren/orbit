@@ -314,6 +314,11 @@ mod tests {
             crate::settings::load(&dir).theme_preset.as_deref(),
             Some("daylight")
         );
+        // 默认预设卡标注「自适应」：点击后恢复跟随系统（不再残留固定亮暗档）。
+        rt.update(|s, _| s.apply_theme_preset("default"));
+        assert_eq!(rt.state.theme_preset, "default");
+        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::System);
+        assert!(rt.state.custom_theme_id.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4309,11 +4314,13 @@ mod tests {
     fn batch_bar_fits_min_window() {
         use crate::state::{Page, QuickView};
 
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.tasks = vec![task_item(1, "批量甲", 0), task_item(2, "批量乙", 0)];
-        snapshot.all = 2;
-        snapshot.undone = 2;
-        snapshot.today = 2;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "批量甲", 0), task_item(2, "批量乙", 0)],
+            all: 2,
+            undone: 2,
+            today: 2,
+            ..crate::service::Snapshot::default()
+        };
         let mut state = State::default();
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(snapshot);

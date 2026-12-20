@@ -21,6 +21,16 @@ pub fn srgb_decode(c: f32) -> f32 {
     }
 }
 
+/// 实色底上的可读文字色：按线性亮度选墨色或白（四象限徽标等彩色圆标用）。
+pub fn text_on(color: Color) -> Color {
+    let luminance = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    if luminance > 0.28 {
+        rgb(0x111114)
+    } else {
+        rgb(0xffffff)
+    }
+}
+
 fn channel(hex: u32, shift: u32) -> f32 {
     ((hex >> shift) & 0xff) as f32 / 255.0
 }
@@ -744,7 +754,13 @@ pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
 /// 带主题预设的通用 Kit（输入框/浮层语义色跟随预设与自定义强调色）。
 pub fn build_kit_with_preset(dark: bool, accent: Option<u32>, preset: &str) -> rune_kit::Kit {
     let p = Palette::of(dark).with_preset(preset).with_accent(accent);
-    let mut k = rune_kit::Kit::neutral(dark);
+    build_kit_for_palette(&p, false)
+}
+
+/// 从已解析的 [`Palette`] 构建 Kit（含高对比/Mica/预设/强调色）；`menu` 为菜单专用变体。
+/// 字号/字重来自全局档位（`style()`），确保输入框与菜单跟随设置页字号档刷新。
+pub fn build_kit_for_palette(p: &Palette, menu: bool) -> rune_kit::Kit {
+    let mut k = rune_kit::Kit::neutral(p.dark);
     let card = p.card();
     k.c.page = p.background;
     k.c.bg_base = card;
@@ -814,11 +830,28 @@ pub fn build_kit_with_preset(dark: bool, accent: Option<u32>, preset: &str) -> r
         lg: 26.0,
         xl: 26.0,
     };
+    // 字号/字重档：Kit 控件（输入框/菜单/按钮）与页面文案同步缩放（R51 审计修复）。
+    let scale = font_scale();
+    let weight = body_weight();
+    k.ty.ui = scaled(k.ty.ui, scale, weight);
+    k.ty.ui_medium = scaled(k.ty.ui_medium, scale, weight);
+    k.ty.ui_compact = scaled(k.ty.ui_compact, scale, weight);
+    k.ty.small = scaled(k.ty.small, scale, weight);
+    k.ty.small_medium = scaled(k.ty.small_medium, scale, weight);
+    k.ty.body = scaled(k.ty.body, scale, weight);
+    k.ty.body_medium = scaled(k.ty.body_medium, scale, weight);
+    k.ty.text_small = scaled(k.ty.text_small, scale, weight);
+    k.ty.text_small_medium = scaled(k.ty.text_small_medium, scale, weight);
+    k.ty.text_xsmall = scaled(k.ty.text_xsmall, scale, weight);
+    k.ty.text_xsmall_medium = scaled(k.ty.text_xsmall_medium, scale, weight);
+    k.ty.mono = scaled(k.ty.mono, scale, weight);
+    let field_height = (32.0 * scale).clamp(32.0, 44.0);
+    let row_height = (30.0 * scale).clamp(30.0, 44.0);
     // 输入框按 Apple 控件面：32 高、px10、12 圆角（kit 默认 28/px8/r8，
     // 与设置页外层框叠加会成双重框；R13 收口为单一 32 高字段面）。
     k.metrics.field = Some(rune_kit::FieldMetrics {
-        height: 32.0,
-        large_height: 32.0,
+        height: field_height,
+        large_height: field_height,
         padding_x: 10.0,
         radius: 12.0,
         focus_width: 1.0,
@@ -826,23 +859,55 @@ pub fn build_kit_with_preset(dark: bool, accent: Option<u32>, preset: &str) -> r
     });
     // 应用内菜单行：Apple 菜单行 30 高、14 圆角（库默认 28 / sm）。
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
-        height: 30.0,
-        radius: 14.0,
+        height: row_height,
+        radius: if menu { 12.0 } else { 14.0 },
         // 选中行只转强调色 + 行首勾（不铺底色），与 Argus 菜单/选择行一致。
         selected_fill: None,
     });
+    if menu {
+        k.radius.md = crate::ui::tokens::RADIUS_CARD;
+        k.ty.ui_compact = style(rune::TextStyle::new(15.0, 400.0).lh(20.0));
+    }
     // 勾选位置：Argus `.menu-item` 的勾在行首 16px 图标槽（menus.rs:
     // `glyph = if checked { CheckIcon } else { icon }`），库默认画在行尾。
     k.metrics.menu = Some(rune_kit::MenuMetrics {
         check_placement: rune_kit::MenuCheckPlacement::Leading,
         ..rune_kit::MenuMetrics::kit(&k)
     });
-    // 菜单卡面：Argus 是「1px stroke_strong 描边、无投影」，库默认浮层阴影会发灰。
+    // 菜单卡面：Argus 是「1px stroke_strong 描边、无投影」，库默认浮层阴影会发灰；
+    // 输入框同样显式清空 elevation.input（否则回落 button_neutral 阴影/描边）。
     k.elevation.floating.clear();
     k.elevation.overlay.clear();
     k.elevation.md.clear();
+    k.elevation = k.elevation.with_input(Vec::<rune::Shadow>::new());
     k.c.std_border = p.stroke_strong;
     k
+}
+
+/// 构建 8 套通用/菜单 Kit（亮暗 × 普通/高对比 × 不透明/Mica），供 `State` 按
+/// 当前帧解析结果索引；顺序与 `State::kit_index` 一致。
+pub fn build_kit_set(
+    preset: &str,
+    accent: Option<u32>,
+) -> (Vec<rune_kit::Kit>, Vec<rune_kit::Kit>) {
+    let mut kits = Vec::with_capacity(8);
+    let mut menu_kits = Vec::with_capacity(8);
+    for dark in [false, true] {
+        for contrast in [false, true] {
+            for backdrop in [false, true] {
+                let mut p = Palette::of(dark).with_preset(preset).with_accent(accent);
+                if contrast {
+                    p = p.with_increased_contrast();
+                }
+                if backdrop {
+                    p = p.with_backdrop();
+                }
+                kits.push(build_kit_for_palette(&p, false));
+                menu_kits.push(build_kit_for_palette(&p, true));
+            }
+        }
+    }
+    (kits, menu_kits)
 }
 
 /// 菜单专用 Kit：对齐 GPUI `ui/menu.rs`（26 圆角卡 + 4 内边距、30 高行 + 12 圆角、
@@ -853,15 +918,8 @@ pub fn build_menu_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
 
 /// 带主题预设的菜单专用 Kit（菜单卡面/行高/字体与默认预设一致）。
 pub fn build_menu_kit_with_preset(dark: bool, accent: Option<u32>, preset: &str) -> rune_kit::Kit {
-    let mut k = build_kit_with_preset(dark, accent, preset);
-    k.radius.md = crate::ui::tokens::RADIUS_CARD;
-    k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
-        height: 30.0,
-        radius: 12.0,
-        selected_fill: None,
-    });
-    k.ty.ui_compact = style(rune::TextStyle::new(15.0, 400.0).lh(20.0));
-    k
+    let p = Palette::of(dark).with_preset(preset).with_accent(accent);
+    build_kit_for_palette(&p, true)
 }
 
 #[cfg(test)]
@@ -1078,5 +1136,34 @@ mod tests {
             "dark card sRGB ≈ ({r:.1}, {g:.1}, {b:.1})，应接近 #1c1d22/#202124"
         );
         assert!(r < 45.0, "dark card 不应退化成灰块: {r:.1}");
+    }
+
+    /// Kit 构建：已解析 Palette（高对比/Mica/预设）、字号缩放与显式清空输入 elevation。
+    #[test]
+    fn kit_uses_resolved_palette_scaled_type_and_clears_input_elevation() {
+        let saved = font_scale();
+        let normal = Palette::of(false);
+        let contrast = normal.with_increased_contrast();
+        let k = build_kit_for_palette(&normal, false);
+        let kc = build_kit_for_palette(&contrast, false);
+        assert!(k.elevation.input().is_empty(), "输入框不应带 Kit 默认阴影");
+        assert_ne!(
+            kc.c.border_strong, k.c.border_strong,
+            "高对比 Palette 应传入 Kit"
+        );
+        assert_ne!(kc.c.text_muted, k.c.text_muted);
+        let (kits, menus) = build_kit_set(DEFAULT_THEME_PRESET_ID, None);
+        assert_eq!(kits.len(), 8, "亮暗 × 高对比 × Mica");
+        assert_eq!(menus.len(), 8);
+        for item in kits.iter().chain(menus.iter()) {
+            assert!(item.elevation.input().is_empty());
+        }
+        set_font_scale(1.5);
+        let scaled = build_kit_for_palette(&normal, false);
+        assert!(
+            scaled.ty.ui_compact.size > k.ty.ui_compact.size,
+            "字号档应作用于 Kit 输入字体"
+        );
+        set_font_scale(saved);
     }
 }

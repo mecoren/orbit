@@ -1311,14 +1311,17 @@ pub struct State {
     /// 开机自启（Windows Run / Linux autostart；`--hidden` 启动）。
     pub autostart: bool,
 
-    kit_light: rune_kit::Kit,
-    kit_dark: rune_kit::Kit,
-    menu_kit_light: rune_kit::Kit,
-    menu_kit_dark: rune_kit::Kit,
+    /// 8 套通用/菜单 Kit 缓存（亮暗 × 普通/高对比 × 不透明/Mica）；按当前帧解析结果索引。
+    kits: Vec<rune_kit::Kit>,
+    menu_kits: Vec<rune_kit::Kit>,
+    /// 当前帧的系统高对比 / Mica 状态（`app::view` 每帧同步，用于选择 kit）。
+    pub kit_contrast: std::cell::Cell<bool>,
+    pub kit_backdrop: std::cell::Cell<bool>,
 }
 
 impl Default for State {
     fn default() -> Self {
+        let (kits, menu_kits) = theme::build_kit_set(theme::DEFAULT_THEME_PRESET_ID, None);
         Self {
             theme_mode: ThemeMode::System,
             theme_preset: theme::DEFAULT_THEME_PRESET_ID.to_string(),
@@ -1689,10 +1692,10 @@ impl Default for State {
             saved_window_size: None,
             saved_layout_fingerprint: None,
             autostart: false,
-            kit_light: theme::build_kit(false, None),
-            kit_dark: theme::build_kit(true, None),
-            menu_kit_light: theme::build_menu_kit(false, None),
-            menu_kit_dark: theme::build_menu_kit(true, None),
+            kits,
+            menu_kits,
+            kit_contrast: std::cell::Cell::new(false),
+            kit_backdrop: std::cell::Cell::new(false),
         }
     }
 }
@@ -1725,24 +1728,32 @@ impl State {
             .and_then(|theme| theme::parse_hex_u32(&theme.accent))
     }
 
-    /// 重建两套 kit（主题预设与自定义强调色同时覆盖输入框/弹层语义色）。
+    /// 重建 8 套 kit（亮暗 × 高对比 × Mica，含主题预设/强调色/字号字重）。
     fn rebuild_kits(&mut self) {
         let accent = self.active_accent_hex();
         let preset = self.theme_preset.clone();
-        self.kit_light = theme::build_kit_with_preset(false, accent, &preset);
-        self.kit_dark = theme::build_kit_with_preset(true, accent, &preset);
-        self.menu_kit_light = theme::build_menu_kit_with_preset(false, accent, &preset);
-        self.menu_kit_dark = theme::build_menu_kit_with_preset(true, accent, &preset);
+        let (kits, menu_kits) = theme::build_kit_set(&preset, accent);
+        self.kits = kits;
+        self.menu_kits = menu_kits;
     }
 
-    /// 应用外观主题预设（R50）：default 保持当前亮暗模式；固定预设切到其亮暗基底，
+    /// 索引顺序与 `theme::build_kit_set` 一致：亮暗 × 高对比 × Mica。
+    fn kit_index(&self, dark: bool) -> usize {
+        ((dark as usize) << 2)
+            | ((self.kit_contrast.get() as usize) << 1)
+            | (self.kit_backdrop.get() as usize)
+    }
+
+    /// 应用外观主题预设（R50）：default 恢复跟随系统；固定预设切到其亮暗基底，
     /// 同时退出自定义主题（两者互斥）。
     pub fn apply_theme_preset(&mut self, id: &str) {
         let Some(preset) = theme::theme_preset(id) else {
             return;
         };
         self.theme_preset = preset.id.to_string();
-        if !preset.is_default() {
+        if preset.is_default() {
+            self.theme_mode = ThemeMode::System;
+        } else {
             self.theme_mode = if preset.dark {
                 ThemeMode::Dark
             } else {
@@ -1904,19 +1915,20 @@ impl State {
     }
 
     pub fn kit(&self, dark: bool) -> &rune_kit::Kit {
-        if dark {
-            &self.kit_dark
-        } else {
-            &self.kit_light
-        }
+        &self.kits[self.kit_index(dark)]
     }
 
     /// 菜单专用 kit（GPUI 菜单规格：26 圆角卡 / 12 圆角行 / 15 号字）。
     pub fn menu_kit(&self, dark: bool) -> &rune_kit::Kit {
-        if dark {
-            &self.menu_kit_dark
+        &self.menu_kits[self.kit_index(dark)]
+    }
+
+    /// 环形 spinner 相位：系统减少动效时冻结起点，避免加载态持续旋转。
+    pub fn spinner_phase(&self) -> f64 {
+        if self.reduced_motion.get() {
+            0.0
         } else {
-            &self.menu_kit_light
+            self.anim_t
         }
     }
 
@@ -11164,20 +11176,22 @@ impl State {
         ));
     }
 
-    /// 字号档（0–4）：更新全局缩放并让虚拟行缓存失效（行内文本样式重建）。
+    /// 字号档（0–4）：更新全局缩放并让虚拟行缓存/Kit 字体失效（行内文本样式重建）。
     pub fn set_font_scale_level(&mut self, level: usize) {
         self.font_scale_level = level.min(4) as u8;
         crate::theme::set_font_scale(
             crate::theme::FONT_SIZE_SCALES[self.font_scale_level as usize],
         );
+        self.rebuild_kits();
         self.rows_gen = self.rows_gen.wrapping_add(1);
         save_prefs(self);
     }
 
-    /// 字重档（0–4）：更新全局裸文字字重并让虚拟行缓存失效。
+    /// 字重档（0–4）：更新全局裸文字字重并让虚拟行缓存/Kit 字体失效。
     pub fn set_font_weight_level(&mut self, level: usize) {
         self.font_weight_level = level.min(4) as u8;
         crate::theme::set_font_weight_level(u32::from(self.font_weight_level));
+        self.rebuild_kits();
         self.rows_gen = self.rows_gen.wrapping_add(1);
         save_prefs(self);
     }
@@ -13028,11 +13042,12 @@ pub fn setup(s: &mut State, waker: Waker) {
             ThemeMode::Light
         };
     }
-    s.rebuild_kits();
     s.font_scale_level = prefs.font_scale_level.unwrap_or(1).min(4);
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
+    // Kit 必须按已恢复的字号/字重与主题重建（R51 审计修复：此前先建 kit 后设字号）。
+    s.rebuild_kits();
     // 与 Tauri `loadHideDone` 同口径：未存过 = 默认隐藏已完成（完成行在「已完成」
     // / Logbook 快捷视图查看）；存量设置文件里的显式 false 仍生效。
     s.hide_completed = prefs.hide_completed.unwrap_or(true);
@@ -13270,8 +13285,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
             tx.request_poll();
         }
     }
-    // 加载期连续动画（环形 spinner）：按 60Hz 重绘（高刷屏省 2/3 重绘），仍每帧续 poll。
-    if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {
+    // 加载期连续动画（环形 spinner）：按 60Hz 重绘（高刷屏省 2/3 重绘），仍每帧续 poll；
+    // 系统减少动效时冻结 spinner 相位并停止动画续帧，数据到达仍由异步消息唤醒。
+    if (s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy)
+        && !s.reduced_motion.get()
+    {
         if logic::spinner_frame_due(s.spinner_tick_at, t) {
             s.spinner_tick_at = t;
             changed = true;

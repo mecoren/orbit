@@ -24,12 +24,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
     // 不支持的机器保持实色底，不会出现透明黑窗（Argus supports_backdrop 同判据）。
     let backdrop_active = cx.window_backdrop().is_active() && !cx.system_reduced_transparency();
+    let increased_contrast = cx.system_increased_contrast();
+    s.kit_contrast.set(increased_contrast);
+    s.kit_backdrop.set(backdrop_active);
     let p = if backdrop_active {
         s.palette(cx.system_dark()).with_backdrop()
     } else {
         s.palette(cx.system_dark())
     };
-    let p = if cx.system_increased_contrast() {
+    let p = if increased_contrast {
         p.with_increased_contrast()
     } else {
         p
@@ -217,7 +220,7 @@ fn exit_sync_overlay(s: &State, p: &Palette) -> El {
                             rune::Curve::tween(0.2, rune::Easing::EASE_OUT),
                             rune::Anim::INSTANT,
                         )
-                        .child(widgets::ring_spinner(p, s.anim_t, 24.0))
+                        .child(widgets::ring_spinner(p, s.spinner_phase(), 24.0))
                         .child(
                             text("正在同步云端…")
                                 .font(theme::style(theme::TEXT_14_SEMIBOLD))
@@ -708,11 +711,12 @@ fn attachment_preview_overlay(s: &State, p: &Palette) -> El {
             .w_full()
             .grow(1.0)
             .center()
-            .child(widgets::ring_spinner(p, s.anim_t, 28.0)),
+            .child(widgets::ring_spinner(p, s.spinner_phase(), 28.0)),
     };
     el().key("attachment-preview")
         .role("dialog")
         .label(name.clone())
+        .modal_trap()
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -1324,7 +1328,7 @@ fn sync_status_pill(s: &State, p: &Palette) -> El {
         .radius(RADIUS_PILL)
         .fill(p.accent_soft())
         .help(&s.sync_stage)
-        .child(widgets::ring_spinner(p, s.anim_t, 12.0))
+        .child(widgets::ring_spinner(p, s.spinner_phase(), 12.0))
         .child(
             text(if s.sync_percent > 0 {
                 format!("{} {}%", s.sync_stage, s.sync_percent)
