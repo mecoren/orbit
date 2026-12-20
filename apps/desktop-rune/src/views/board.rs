@@ -151,15 +151,31 @@ pub fn render(s: &State, p: &Palette) -> El {
                         let Some(task) = s.task_refs.get(idx) else {
                             return el();
                         };
-                        board_card(
-                            s,
-                            &palette,
-                            task,
-                            now,
-                            build_group_keys.clone(),
+                        let id = task.id;
+                        // 卡片记忆化版本：数据代际 / 调色板 / 字阶 / 选中与多选 /
+                        // 5s 时钟桶（逾期与提醒 fired）/ 所在列（拖拽跨列换算）。
+                        let version = (
+                            s.rows_gen,
+                            s.snapshot_gen,
+                            theme::palette_key(&palette),
+                            theme::font_scale().to_bits(),
+                            theme::font_weight_level(),
+                            s.selected == Some(id),
+                            s.multi.contains(&id),
+                            now.div_euclid(5_000),
                             column_index,
-                            build_column_ids.clone(),
-                        )
+                        );
+                        rune::memo(format!("board-card-{id}"), version, || {
+                            board_card(
+                                s,
+                                &palette,
+                                task,
+                                now,
+                                build_group_keys.clone(),
+                                column_index,
+                                build_column_ids.clone(),
+                            )
+                        })
                     },
                 )
                 // 默认 overscan 2 屏（共 5 屏卡）在 8-10 列看板里会挂数百张离屏卡；

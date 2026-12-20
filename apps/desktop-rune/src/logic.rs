@@ -25,7 +25,8 @@ pub struct TaskRef {
     pub title: std::sync::Arc<str>,
     /// 小写标题（`Arc<str>`）：搜索过滤与「按标题」排序直接比较，避免 50k 行
     /// 每次重建逐行 `to_lowercase`（每次比较分配两个 String）。
-    pub title_lower: std::sync::Arc<str>,
+    /// `None` = 原标题已是小写（中文/数字标题无需另存副本），匹配时直接用 `title`。
+    pub title_lower: Option<std::sync::Arc<str>>,
     pub done: bool,
     pub due: Option<i64>,
     /// 截止文案（今天/明天/M月D日/周X），按快照重建日的「今日」预计算。
@@ -47,18 +48,23 @@ pub struct TaskRef {
     pub repeat_mode: i32,
     /// 是否有描述（避免为行内图标克隆整段文本）。
     pub has_description: bool,
-    /// 小写描述（仅关键词过滤使用；快照装载时一次折叠，空/纯空白描述为 None）。
-    pub description_lower: Option<std::sync::Arc<str>>,
 }
 
 impl TaskRef {
+    /// 小写标题视图（`None` 时标题本身已是小写，直接借用）。
+    pub fn title_lower(&self) -> &str {
+        self.title_lower.as_deref().unwrap_or(&self.title)
+    }
+
     pub fn from_item(idx: usize, task: &TodoTaskListItem) -> Self {
+        let title_lower = task.title.to_lowercase();
         Self {
             idx,
             row_idx: idx,
             id: task.id,
             title: std::sync::Arc::from(task.title.as_str()),
-            title_lower: std::sync::Arc::from(task.title.to_lowercase().as_str()),
+            title_lower: (title_lower != task.title)
+                .then(|| std::sync::Arc::from(title_lower.as_str())),
             done: task.done != 0,
             due: task.due_date,
             due_text: std::sync::Arc::from(""),
@@ -80,13 +86,58 @@ impl TaskRef {
                 .description
                 .as_deref()
                 .is_some_and(|text| !text.trim().is_empty()),
-            description_lower: task
-                .description
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-                .map(|text| std::sync::Arc::from(text.to_lowercase().as_str())),
         }
     }
+}
+
+/// 从快照任务表构建基线行：相同状态 / 截止文案共享同一 `Arc<str>`（20k 行仅
+/// ~数百次小字符串分配，避免逐行独立 `Arc` 堆头与重复文本占用常驻内存）。
+pub fn build_task_refs(tasks: &[TodoTaskListItem], today: i64, now: i64) -> Vec<TaskRef> {
+    use std::collections::HashMap;
+    let mut status_intern: HashMap<&str, std::sync::Arc<str>> = HashMap::new();
+    let mut due_intern: HashMap<String, std::sync::Arc<str>> = HashMap::new();
+    tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| {
+            let mut item = TaskRef::from_item(index, task);
+            item.status = status_intern
+                .entry(task.status.as_str())
+                .or_insert_with(|| std::sync::Arc::from(task.status.as_str()))
+                .clone();
+            let (label, _) = due_label(item.due, today, now);
+            item.due_text = due_intern
+                .entry(label)
+                .or_insert_with_key(|label| std::sync::Arc::from(label.as_str()))
+                .clone();
+            item.my_day_today = item.my_day == Some(today);
+            item
+        })
+        .collect()
+}
+
+/// 关键词命中描述的 `TaskRef.idx` 集合（空关键词返回空表）。
+///
+/// 描述原文只留在快照 `Snapshot.tasks` 里，`TaskRef` 不再存小写描述副本；
+/// 仅在有搜索词时按需折叠比较，由 `rebuild_rows` 一次算好传入 `build_rows`。
+pub fn description_keyword_hits(
+    tasks: &[TodoTaskListItem],
+    keyword: &str,
+) -> std::collections::HashSet<usize> {
+    let keyword = keyword.trim().to_lowercase();
+    if keyword.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| {
+            task.description
+                .as_deref()
+                .is_some_and(|description| description.to_lowercase().contains(&keyword))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// 状态位集映射：done 兼容 `done=1` 与 `status='done'`；`doing` 单独成档，
@@ -903,7 +954,7 @@ pub fn sort_task_refs<T: std::borrow::Borrow<TaskRef>>(tasks: &mut [T], key: Sor
         }),
         SortKey::Title => tasks.sort_by(|a, b| {
             let (a, b) = (a.borrow(), b.borrow());
-            dir(a.title_lower.cmp(&b.title_lower)).then(a.id.cmp(&b.id))
+            dir(a.title_lower().cmp(b.title_lower())).then(a.id.cmp(&b.id))
         }),
         SortKey::Created => tasks.sort_by(|a, b| {
             let (a, b) = (a.borrow(), b.borrow());
@@ -921,6 +972,9 @@ pub struct ListQuery<'a> {
     pub now: i64,
     pub hide_completed: bool,
     pub keyword: &'a str,
+    /// 关键词命中描述的 `TaskRef.idx` 集合（`description_keyword_hits` 产出；
+    /// 描述原文留在快照里，`TaskRef` 不再存小写描述副本）。
+    pub description_hits: Option<&'a std::collections::HashSet<usize>>,
     /// `Some(None)` = 未分组；`Some(Some(id))` = 单项目；`None` = 不限。
     pub project: Option<Option<i64>>,
     pub sort: SortKey,
@@ -953,10 +1007,8 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         })
         .filter(|t| {
             keyword.is_empty()
-                || t.title_lower.contains(&keyword)
-                || t.description_lower
-                    .as_deref()
-                    .is_some_and(|description| description.contains(&keyword))
+                || t.title_lower().contains(&keyword)
+                || q.description_hits.is_some_and(|hits| hits.contains(&t.idx))
         })
         .filter(|t| match q.project {
             None => true,
@@ -1643,7 +1695,7 @@ mod tests {
             row_idx: (id - 1) as usize,
             id,
             title: format!("t{id}").into(),
-            title_lower: format!("t{id}").into(),
+            title_lower: None,
             done,
             due,
             due_text: "—".into(),
@@ -1662,7 +1714,6 @@ mod tests {
             percent_done: 0.0,
             repeat_mode: 0,
             has_description: false,
-            description_lower: None,
         }
     }
 
@@ -1695,26 +1746,33 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         };
-        let tasks = vec![
-            TaskRef::from_item(0, &item(1, "写周报", Some("From the corner SHOP"))),
-            TaskRef::from_item(1, &item(2, "Kotlin 学习", None)),
-            TaskRef::from_item(2, &item(3, "空白描述", Some("   "))),
+        let items = vec![
+            item(1, "写周报", Some("From the corner SHOP")),
+            item(2, "Kotlin 学习", None),
+            item(3, "空白描述", Some("   ")),
         ];
+        let tasks: Vec<TaskRef> = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| TaskRef::from_item(index, item))
+            .collect();
         assert!(tasks[0].has_description);
         assert!(!tasks[1].has_description);
         assert!(!tasks[2].has_description, "纯空白描述不算有描述");
-        let query = |keyword: &'static str| ListQuery {
-            view: QuickView::All,
-            today: today(),
-            now: now_ms(),
-            hide_completed: false,
-            keyword,
-            project: None,
-            sort: SortKey::Manual,
-            sort_desc: false,
-        };
-        let ids = |keyword: &'static str| -> Vec<i64> {
-            build_rows(&tasks, query(keyword))
+        let ids = |keyword: &str| -> Vec<i64> {
+            let hits = description_keyword_hits(&items, keyword);
+            let query = ListQuery {
+                view: QuickView::All,
+                today: today(),
+                now: now_ms(),
+                hide_completed: false,
+                keyword,
+                description_hits: (!keyword.is_empty()).then_some(&hits),
+                project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
+            };
+            build_rows(&tasks, query)
                 .iter()
                 .filter_map(|row| match row {
                     ListRow::Task(index) => Some(tasks[*index].id),
@@ -1726,6 +1784,10 @@ mod tests {
         assert_eq!(ids("周报"), vec![1], "标题命中");
         assert_eq!(ids("kotlin"), vec![2]);
         assert!(ids("不存在的关键词").is_empty());
+        // 标题小写缓存：纯小写/中文标题不另存副本，混合大小写标题才存小写副本。
+        assert!(tasks[1].title_lower.is_some(), "Kotlin 需小写副本");
+        assert!(tasks[0].title_lower.is_none(), "纯中文标题无需副本");
+        assert_eq!(tasks[1].title_lower(), "kotlin 学习");
     }
 
     #[test]
@@ -1744,6 +1806,7 @@ mod tests {
                 now: now_ms(),
                 hide_completed: false,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Manual,
                 sort_desc: false,
@@ -1769,6 +1832,7 @@ mod tests {
                 now: now_ms(),
                 hide_completed: true,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Manual,
                 sort_desc: false,
@@ -1800,6 +1864,7 @@ mod tests {
                 now,
                 hide_completed: false,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Due,
                 sort_desc: false,
@@ -1903,6 +1968,7 @@ mod tests {
                 now,
                 hide_completed: false,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Manual,
                 sort_desc: false,
@@ -1927,6 +1993,7 @@ mod tests {
                 now: now_ms(),
                 hide_completed: false,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Manual,
                 sort_desc: false,
@@ -1960,6 +2027,7 @@ mod tests {
                 now: now_ms(),
                 hide_completed: false,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Manual,
                 sort_desc: false,
@@ -2007,6 +2075,7 @@ mod tests {
                 now: now_ms(),
                 hide_completed: false,
                 keyword: "",
+                description_hits: None,
                 project: None,
                 sort: SortKey::Manual,
                 sort_desc: false,
@@ -3265,7 +3334,7 @@ mod r9_logic_tests {
             row_idx: 0,
             id: 1,
             title: std::sync::Arc::from("t"),
-            title_lower: std::sync::Arc::from("t"),
+            title_lower: None,
             done,
             due: None,
             due_text: "—".into(),
@@ -3284,7 +3353,6 @@ mod r9_logic_tests {
             percent_done: 0.0,
             repeat_mode: 0,
             has_description: false,
-            description_lower: None,
         };
         assert_eq!(status_bit(&task(false, "pending")), 1);
         assert_eq!(status_bit(&task(false, "doing")), 2);

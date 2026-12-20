@@ -22,8 +22,53 @@ name = "perf_interact"
 required-features = ["tooling"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1b67bc4db72a05734d17", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1b67bc4db72a05734d17" }
+# 特性裁剪（参考 CodeNomad/darkline 的 `default-features = false` 做法）：只启用本壳
+# 真实消费的能力，裁掉 web-browser / web-video / media(音频视频) / macos-media /
+# windows-media / pdf-preview / spellcheck / hunspell / devtools / json / jspi /
+# svg-raster / icc（`tooling` 特性会按需带回 devtools+headless+json）。
+rune = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1b67bc4db72a05734d17", default-features = false, features = [
+    # 运行时与渲染（桌面壳 / CPU 首帧 / retained paint / 局部损伤 / 虚拟列表 / 弹层特效）
+    "full-runtime",
+    "desktop-shell",
+    "cpu-boot",
+    "layer-effects",
+    "partial-damage",
+    "retained-paint",
+    "virtual-list",
+    "animated-icons",
+    "icons",
+    "uber-shaders",
+    "wgsl-compiler",
+    "native-file-dialog",
+    # 文本与字体（中文排版、可编辑输入与选区、桌面字形渲染）
+    "embedded-fonts",
+    "text-full",
+    "text-edit",
+    "text-selection",
+    "aat",
+    "autohint",
+    "tt-hinting",
+    # 无障碍（UIA / AccessKit 树）与平台集成（Linux 托盘/深色/Wayland、macOS 菜单与 Metal、X11）
+    "a11y-tree",
+    "accessibility",
+    "dbus",
+    "x11",
+    "wayland-csd-frame",
+    "wayland-csd-title",
+    "macos-standard-menus",
+    "metal-backend",
+    "metal-wgsl-compiler",
+    # 附件缩略图/灯箱解码（png/jpeg/gif/webp + 动图；ico/bmp/svg 兜底）
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "ico",
+    "bmp",
+    "animated",
+    "svg",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1b67bc4db72a05734d17", default-features = false, features = ["menu"] }
 orbit-core = { path = "../../crates/orbit-core" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }

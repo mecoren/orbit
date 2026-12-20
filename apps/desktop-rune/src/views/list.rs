@@ -583,6 +583,41 @@ fn row_key<'a>(s: &'a State, i: usize) -> Cow<'a, str> {
     }
 }
 
+/// 图标姿态指纹（行内动作钮 hover 一次性动效参与记忆化版本）。
+fn pose_hash(pose: Option<crate::icon_motion::Pose>) -> u32 {
+    let Some(pose) = pose else {
+        return 0;
+    };
+    let mut hash = 0u32;
+    for value in pose.matrix() {
+        hash = hash.wrapping_mul(31).wrapping_add(value.to_bits());
+    }
+    hash
+}
+
+/// 列表行记忆化版本：覆盖行渲染读取的全部可变输入（数据代际 / 调色板 / 字阶 /
+/// 选中与多选态 / 分钟桶内时钟（逾期与提醒 fired）/ 行动作图标动效姿态）。
+fn row_version(
+    s: &State,
+    task: &crate::logic::TaskRef,
+    p: &Palette,
+    now: i64,
+) -> impl std::hash::Hash {
+    let id = task.id;
+    (
+        s.rows_gen,
+        s.snapshot_gen,
+        theme::palette_key(p),
+        theme::font_scale().to_bits(),
+        theme::font_weight_level(),
+        s.selected == Some(id),
+        s.multi.contains(&id),
+        now.div_euclid(5_000),
+        pose_hash(s.icon_pose(&format!("myday-{id}"))),
+        pose_hash(s.icon_pose(&format!("fav-{id}"))),
+    )
+}
+
 fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
     match &s.rows[i] {
         ListRow::Header {
@@ -590,8 +625,28 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
             title,
             count,
             kind,
-        } => header_row(p, key, title, *count, *kind),
-        ListRow::Task(idx) => task_row(s, *idx, p, now),
+        } => {
+            // 静态分组头：切视图/弹层动画期间同一 rows_gen 内复用上一帧子树。
+            let version = (
+                s.rows_gen,
+                s.snapshot_gen,
+                theme::palette_key(p),
+                theme::font_scale().to_bits(),
+                theme::font_weight_level(),
+            );
+            rune::memo(format!("list-head-{key}"), version, || {
+                header_row(p, key, title, *count, *kind)
+            })
+        }
+        ListRow::Task(idx) => {
+            let task = &s.task_refs[*idx];
+            let version = row_version(s, task, p, now);
+            // 视图切换分段滑块动画期间每帧重建整棵树：行内容未变时直接复用缓存子树
+            // （只重排/重绘，不重跑 build_row），交互 update p95 压回 8ms 内。
+            rune::memo(format!("list-row-{}", task.id), version, || {
+                task_row(s, *idx, p, now)
+            })
+        }
     }
 }
 

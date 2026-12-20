@@ -1922,19 +1922,7 @@ impl State {
         }
         if self.base_gen != self.snapshot_gen {
             let now = logic::now_ms();
-            self.base_refs = std::rc::Rc::new(
-                snapshot
-                    .tasks
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| {
-                        let mut task = TaskRef::from_item(i, t);
-                        task.due_text = logic::due_label(task.due, today, now).0.into();
-                        task.my_day_today = task.my_day == Some(today);
-                        task
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            self.base_refs = std::rc::Rc::new(logic::build_task_refs(&snapshot.tasks, today, now));
             self.base_gen = self.snapshot_gen;
         }
         let narrowed = self.active_filter.is_some()
@@ -1998,6 +1986,11 @@ impl State {
         }
         self.keyword_pending = None;
         let keyword = self.search.text.trim().to_lowercase();
+        let description_hits = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| logic::description_keyword_hits(&snapshot.tasks, &keyword))
+            .unwrap_or_default();
         let rows = logic::build_rows(
             self.task_refs.as_slice(),
             ListQuery {
@@ -2006,6 +1999,7 @@ impl State {
                 now: logic::now_ms(),
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
+                description_hits: (!keyword.is_empty()).then_some(&description_hits),
                 project: None,
                 sort: self.table_sort,
                 sort_desc: self.table_sort_desc,
@@ -2321,6 +2315,7 @@ impl State {
         }
         if let Some(snapshot) = &self.snapshot {
             let keyword = self.search.text.trim().to_lowercase();
+            let description_hits = logic::description_keyword_hits(&snapshot.tasks, &keyword);
             let rows = logic::build_rows(
                 &self.task_refs,
                 ListQuery {
@@ -2329,6 +2324,7 @@ impl State {
                     now: logic::now_ms(),
                     hide_completed: self.hide_completed,
                     keyword: &keyword,
+                    description_hits: (!keyword.is_empty()).then_some(&description_hits),
                     project: None,
                     sort: self.table_sort,
                     sort_desc: self.table_sort_desc,
@@ -2336,7 +2332,6 @@ impl State {
             );
             self.rows = logic::apply_collapsed(rows, &self.collapsed);
             self.rows_gen = self.rows_gen.wrapping_add(1);
-            let _ = snapshot;
         }
     }
 

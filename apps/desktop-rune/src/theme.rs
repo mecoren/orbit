@@ -613,6 +613,55 @@ pub fn parse_hex_u32(hex: &str) -> Option<u32> {
     u32::from_str_radix(raw, 16).ok()
 }
 
+/// 调色板指纹（列表/看板行记忆化的版本键）：覆盖影响渲染的语义色、亮暗与材质档。
+pub fn palette_key(p: &Palette) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let colors = [
+        p.ink,
+        p.muted,
+        p.faint,
+        p.background,
+        p.layer,
+        p.layer_strong,
+        p.flyout,
+        p.stroke,
+        p.stroke_strong,
+        p.control,
+        p.control_hover,
+        p.hover,
+        p.hover_strong,
+        p.press,
+        p.accent,
+        p.on_accent,
+        p.selection,
+        p.danger,
+        p.on_danger,
+        p.ok,
+        p.warn,
+        p.fav,
+        p.scrim,
+        p.tip,
+        p.card(),
+        p.card_soft(),
+        p.accent_soft(),
+    ];
+    for color in colors {
+        for channel in [color.r, color.g, color.b, color.a] {
+            channel.to_bits().hash(&mut h);
+        }
+    }
+    p.dark.hash(&mut h);
+    p.backdrop.hash(&mut h);
+    for level in 0..=5 {
+        let color = p.priority(level);
+        for channel in [color.r, color.g, color.b, color.a] {
+            channel.to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
     let p = Palette::of(dark).with_accent(accent);
     let mut k = rune_kit::Kit::neutral(dark);

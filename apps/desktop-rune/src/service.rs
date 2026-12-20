@@ -4057,23 +4057,25 @@ mod tests {
             .find(|task| task.title == "无描述任务")
             .expect("bare task");
         assert_eq!(bare.description, None);
-        // 走 TaskRef 投影后：有描述位与描述小写缓存都就绪（列表搜索/行内图标）。
-        let tasks: Vec<crate::logic::TaskRef> = snapshot
-            .tasks
-            .iter()
-            .enumerate()
-            .map(|(index, task)| crate::logic::TaskRef::from_item(index, task))
-            .collect();
+        // 走 TaskRef 投影后：有描述位就绪（列表行内图标）；描述关键词命中从快照按需计算。
+        let tasks: Vec<crate::logic::TaskRef> = crate::logic::build_task_refs(
+            &snapshot.tasks,
+            crate::logic::local_today_zero(),
+            crate::logic::now_ms(),
+        );
         let described = tasks
             .iter()
             .find(|task| &*task.title == "带描述任务")
             .expect("described ref");
         assert!(described.has_description);
+        let described_index = snapshot
+            .tasks
+            .iter()
+            .position(|task| task.title == "带描述任务")
+            .expect("described index");
         assert!(
-            described
-                .description_lower
-                .as_deref()
-                .is_some_and(|description| description.contains("描述里的关键词"))
+            crate::logic::description_keyword_hits(&snapshot.tasks, "描述里的关键词")
+                .contains(&described_index)
         );
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
