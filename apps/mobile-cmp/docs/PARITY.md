@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-19（第二十八轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-20（第三十一轮）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮曾按「纯 Compose + Miuix」解释移除（ADR 0018）；
 > **第二十六轮按用户「要包含 SaltUI」要求恢复 SaltUI 3.1.0**——Miuix 组件主体 + SaltUI `Switcher`/主题桥，
@@ -27,7 +27,7 @@
 | S3 / 阿里云 OSS 同步 | ✅ | SigV4 单文件同步（AWS 官方向量校验）；OSS `*.aliyuncs.com` 自动 service=oss，AWS/OSS virtual-host、自建 path-style；STS 会话令牌支持 |
 | 自动备份 | ✅ | 六档频率（时/日/周/月/年）进程内 60s tick + 下次打开补做；加密库写主密码可解信封，保留最新 10 份或仅 1 份；列表可恢复 |
 | 日历周档 / 议程 | ✅ | 月历/周/议程三档；周档单周条 + 本周按日分组（周位移翻页），议程整月按日分组；空日不生成组 |
-| 日历时间轴档 | 🟡 | 24h 时段轴 + 1/3/7/14 天跨度与 15 分钟拖拽已有；仍缺 startDate 优先、无时长 30 分钟块、并行泳道与项目色（第九轮审计登记） |
+| 日历时间轴档 | ✅ | 24h 时段轴 + 1/3/7/14 天跨度 + 15 分钟拖拽；startDate 优先、无时长 30 分钟兜底、并行泳道与项目色；第三十一轮修正截止倒推块拖拽只写 dueTime=起点+时长并夹取起点 |
 | 生物识别解锁 | ✅ Android | BiometricPrompt 闸门 + Android Keystore AES-GCM 保存主密码；启动门「指纹解锁」、设置页开启/关闭、改密/关密自动清理；真机指纹待人工验收 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
@@ -327,7 +327,19 @@
 | 数据语义与同步稳健 | ✅ | 云合并远端 ID 重映射（同 uuid 复用本机 id、新实体新 id，并改写 projectId/labelIds/关系/模板/筛选器引用，消除跨端撞号）；CSV 只匹配存活项目/标签；统计完成数含无 `doneAt` 的行且年份限 1900..当前年；快速解析纯时刻按本地时刻含秒口径顺延；项目回顾按逾期天数降序+标题；`Round30LogicTest` |
 | 发版/性能门禁硬化 | ✅ | `style-check` 规则计数移到扫描后并覆盖全部生产源集+desktopApp；`cmp-mobile` 阈值缺失 exit 1、`--self-test` 10 项接入 CI/release、`--record` 禁止非 CMP 包；`version-monotonic` 浅克隆/解析失败 fail-closed；`sync-version`/`bump-version` 支持预发布版本；`ktlint-check` 覆盖 desktopApp 且 spawn 失败即失败；`release-rollback` 11 项含预发布排序；工作流补 self-test、双跑单测、APK versionCode 校验、等待 `latest.json`、dry-run 不误拦 CMP Secrets、`build-ffi` Unix `llvm-ar` |
 
-## 二、差距与平台边界（第三十轮复核 2026-12-20）
+## 一之十九、第三十一轮：残余交互、OFS2 跨帧、性能热路径、视觉融合与发版门禁（2026-12-20）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 云同步信息/取消 | ✅ | `SyncInfoSheet.kt` 共享面板（状态/上次/下次/失败/阶段进度/立即同步/取消/云同步设置），侧栏云图标就绪时打开；设置主页 `SyncNowControl` 内联取消+进度并向导解锁/错误映射；侧栏下拉刷新改完整双向同步；`Round31UiTest` 覆盖 |
+| 数据语义对齐 | ✅ | 冲突恢复保留附件并支持 label/template/saved_filter/task_relation；子对象活动事件 Flutter 同口径 + `repeat_rule` 格式化；重复结束日/次数与提醒真实时间差平移对齐 core；合并/导入后重排闹钟；CSV 时刻/归档任务往返、ICS IANA 时区；搜索命中子任务；`Round31LogicTest` |
+| OFS2 与性能 | ✅ | 跨帧换行流重组修复 >4MiB 单行读取（大行/空库测试）；`data` 引用相等、单落盘 worker、batchUpdate/Set、batchSetDone 单趟；CSV 哈希索引、日历/侧栏热点；`PerformanceProbeTest` 5k 批量 74ms / 时间轴 3ms |
+| 视觉融合 | ✅ | 轮廓 chip（10dp/1dp/13sp）、任务行 SaltUI ripple、菜单选中态去冲突箭头、底栏 spring + 图标缩放、空态语义文案；`token-parity 118/118`、`style-check` 0、UI 冒烟/截图目检通过 |
+| 发版/性能门禁 | ✅ | `cmp-mobile` 版本绑定/精确包名/record 门禁/warm p95/adb fail-closed/14 项自检；发布先传包后清单+远端复核；`release-readiness` 8 项精确变异+基线版本绑定；`version-monotonic` fail-closed+自检；rollback SemVer 数值排序+上一版资产哈希复核（13 项）；Gradle/ktlint SHA-256；CI perf-emulator |
+| 附件/日期/详情细节 | ✅ | 附件 UI 统一 `AttachmentLimits`（移除 5MB 硬编码）；日期选择器统一透传节假日；详情标签 FlowRow、完成时间恒显；小组件卡仅 Android |
+| 本轮暂缓 | 🟡 | 按用户收尾指令本次未执行 0.1.5 升版、全量 `desktopTest` 双跑、三端产物构建与模拟器性能复测；0.1.4 版本与基线保持原状，留待正式发版前 |
+
+## 二、差距与平台边界（第三十一轮复核 2026-12-20）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |

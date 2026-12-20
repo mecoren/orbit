@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### CMP 第三十一轮：残余交互、OFS2 跨帧正确性、性能热路径、视觉融合与发版门禁硬化（2026-12-20）
+
+- **数据语义与同步**：冲突恢复保留本机附件并支持标签/模板/筛选器/任务关联；子对象写路径补 Flutter 同口径活动事件，`ActivityFormat` 支持 `repeat_rule`；重复引擎结束日/次数判定对齐 core，提醒按真实时间差平移并继承全部存活提醒，按完成日用完成时刻；云端合并/导入后重排闹钟，`rescheduleAll` 先清旧闹钟；CSV 导出含时刻/归档任务并可往返，ICS 用 IANA 时区并导出开始时刻；搜索命中子任务标题。
+- **交互与 UI**：新增共享云同步信息面板（状态/上次/下次/失败/阶段进度/立即同步/取消，侧栏云图标打开）与设置主页内联同步进度+取消；侧栏补下拉刷新双向同步；展开同步配置取消不再被 `runCatching` 吞掉；附件上限统一 `AttachmentLimits`（移除 5MB 硬编码）；详情标签 `FlowRow`/完成时间恒显；日期选择器统一透传节假日；时间轴拖拽按块来源写 `startTime`/`dueTime` 并夹取起点；小组件卡仅 Android 展示。
+- **OFS2 与性能**：`CoreBackupCodec.read` 按换行流重组跨帧表记录，修复 >4MiB 单行导出后无法读回；扩展帧直接拼 JSON 免树拷贝；仓库 `data` 引用相等策略、单落盘 worker + `@Volatile` 代次、`batchUpdate` Set 归一、`batchSetDone` 单趟扫描；CSV 导入哈希索引；日历月点/时间轴/年页缓存与侧栏手势闭包修复；新增 OFS2 大行/空库与 5k 批量/时间轴/搜索探针测试。
+- **视觉融合**：轮廓 squircle chip（10dp/1dp 描边/13sp）、任务行 SaltUI ripple、选中态菜单隐藏冲突箭头、底栏弹簧指示器与选中图标缩放、任务列表空态语义化文案；Flutter token 逐值对拍 118/118 保持通过。
+- **发版/性能门禁**：`cmp-mobile` `--record` 强制 `--gate` + 精确 CMP 包 + `--expect-version/--expect-code` 校验、adb 缺失 exit1、warmStartP95Ms 阈值、自检 14 项；发布流水线先传安装包/校验和后 `latest-cmp.json` 并远端复核；`release-readiness` 干净基线 + 8 项精确变异自检 + 基线版本绑定 + 签名空串守卫；`version-monotonic` 全程 fail-closed + 4 项自检；`release-log-check` 校验首个已发布版本段；`release-rollback` SemVer 数值预发布排序 + `--apply` 前校验上一版资产/SHA-256（13 项自检）；Gradle wrapper/ktlint 固定 SHA-256；CI 增性能模拟器门禁作业。
+- **验证与边界**：定向逻辑/备份/性能/同步/UI 测试与离屏 UI 冒烟全绿（Round31LogicTest、Round31UiTest、CoreBackup*、PerformanceProbe 等）；全部静态门禁与自检 exit 0；本次按用户收尾指令暂未执行 0.1.5 升版与全量双跑/三端构建（留待正式发版前）。OFS2 跨端云同步协议/全量 Rust 业务桥仍属 ADR 0014/0017 架构边界。
+
 ### 四框架对比评估更新（2026-12-20）
 
 - **文档**：新增 `docs/33_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-20.md`，沿用 19 项（UI 6 / 功能 7 / 性能 6）1–10 分锚点与 100% 逐项权重，完整包含填写说明/维度定义与量化标准/权重依据/评分结果四模块，刷新 Rune R48、NSH 第 21 轮续（探针修正后 20k/50k/100k 读数、语义缺口闭环、71/71×2、几何 9/10）、GPUI `d333daa` 与 Tauri 参考基线；本机复跑 11 项门禁全绿。
