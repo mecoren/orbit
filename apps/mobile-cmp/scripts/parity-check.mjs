@@ -406,7 +406,7 @@ check('性能热路径：备份后台化 / 缓存单遍 / 搜索后台 / 统计�
     r27Backup.includes('withContext(Dispatchers.Default)') && r27Backup.includes('exportLocal()') &&
     r27Repo.includes('cached.tasksSource === current.tasks') && r27Repo.includes('private var derivedIndexes') &&
     r27Repo.includes('MAX_TASK_ACTIVITIES') &&
-    r27Search.includes('produceState(') && r27Search.includes('withContext(Dispatchers.Default) { state.repo.search(debounced) }') &&
+    r27Search.includes('runCatching { state.repo.search(debounced) }') && r27Search.includes('var loading by remember') &&
     r27Stats.includes('单遍聚合') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/ui/OrbitIcon.kt').includes('iconPathCache'));
 check('应用内更新：解析 apk/sha256 并在下载流中校验哈希',
     r27Update.includes('fun parseManifest(') && r27Update.includes('sha256') && r27Update.includes('apkName') &&

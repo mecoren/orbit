@@ -274,6 +274,12 @@ private fun showFilterEditor(
         var pickerField by remember { mutableStateOf<FilterDateField?>(null) }
         var pickerYear by remember { mutableStateOf(todayLocal().year) }
         var pickerMonth by remember { mutableStateOf(todayLocal().month.number) }
+        var customDays by remember {
+            val initial = existing?.conditions ?: initialConditions ?: conditions
+            mutableStateOf(
+                initial.dueWithinDays?.takeIf { it > 0 && it !in listOf(7, 30) }?.toString() ?: "",
+            )
+        }
         OrbitSheet(title = if (existing == null) "新建筛选器" else "编辑筛选器", onDismiss = overlay::dismiss) {
             OrbitTextField(name, { name = it }, "筛选器名称（如：本周工作）")
             Spacer(Modifier.height(12.dp))
@@ -348,6 +354,7 @@ private fun showFilterEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(null to "不限", 0 to "今天", 7 to "7 天内", 30 to "30 天内").forEach { (days, label) ->
                     OrbitChip(label, conditions.dueWithinDays == days, onClick = {
+                        customDays = if (days == null || days == 0 || days == 7 || days == 30) "" else days.toString()
                         conditions = conditions.copy(
                             dueWithinDays = days,
                             dueFromMs = null,
@@ -356,6 +363,22 @@ private fun showFilterEditor(
                     })
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            OrbitTextField(
+                value = customDays,
+                onValueChange = { input ->
+                    val digits = input.filter(Char::isDigit).take(4)
+                    customDays = digits
+                    val days = digits.toIntOrNull()?.takeIf { it > 0 }
+                    conditions = conditions.copy(
+                        dueWithinDays = days,
+                        dueFromMs = null,
+                        dueUntilMs = null,
+                    )
+                },
+                placeholder = "自定义天数（如 14）",
+                singleLine = true,
+            )
             Spacer(Modifier.height(8.dp))
             Text("绝对日期", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FilterDateField.entries.forEach { field ->

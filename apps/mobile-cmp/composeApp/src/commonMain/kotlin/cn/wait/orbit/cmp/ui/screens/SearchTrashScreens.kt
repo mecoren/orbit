@@ -89,19 +89,33 @@ fun SearchScreen(state: OrbitAppState) {
             debounced = query
         }
     }
-    // 全表扫描（20k 任务 + 评论）移出主线程，组合线程只收结果；空关键词直接空结果。
-    val result by produceState(
-        initialValue = cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList()),
-        debounced,
-        state.repo.tasksRevision,
-        state.repo.projectsRevision,
-    ) {
-        value = if (debounced.isBlank()) {
-            cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList())
+    // 全表扫描（20k 任务 + 评论）移出主线程；区分加载/失败/空结果，防抖窗口内
+    // 不再拿旧空结果误报「没有找到相关内容」（对齐 Flutter 搜索三态）。
+    var result by remember {
+        mutableStateOf(cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList()))
+    }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(debounced, state.repo.tasksRevision, state.repo.projectsRevision) {
+        if (debounced.isBlank()) {
+            result = cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList())
+            loading = false
+            error = null
         } else {
-            withContext(Dispatchers.Default) { state.repo.search(debounced) }
+            loading = true
+            error = null
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    runCatching { state.repo.search(debounced) }
+                }
+            outcome
+                .onSuccess { result = it }
+                .onFailure { error = it.message ?: "搜索失败" }
+            loading = false
         }
     }
+    val pending = query.isNotBlank() && (query != debounced || loading)
+    val empty = result.tasks.isEmpty() && result.projects.isEmpty() && result.comments.isEmpty()
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "搜索")
@@ -140,7 +154,19 @@ fun SearchScreen(state: OrbitAppState) {
             }
             return@Column
         }
-        if (result.tasks.isEmpty() && result.projects.isEmpty() && result.comments.isEmpty()) {
+        if (error != null && empty) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                OrbitEmptyState(icon = OrbitIconName.triangleAlert, title = "搜索失败", hint = error)
+            }
+            return@Column
+        }
+        if (pending && empty) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                OrbitEmptyState(icon = OrbitIconName.search, title = "搜索中…")
+            }
+            return@Column
+        }
+        if (empty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 OrbitEmptyState(icon = OrbitIconName.search, title = "没有找到相关内容")
             }

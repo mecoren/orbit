@@ -239,7 +239,12 @@ fun CalendarScreen(state: OrbitAppState) {
                 0 -> applyReschedule(task, today)
                 1 -> applyReschedule(task, today + 1)
                 2 -> applyReschedule(task, todayLocal().nextMonday().epochDay())
-                else -> showDatePicker(overlay, task.dueDate, task.dueTime) { day, _ ->
+                else -> showDatePicker(
+                    overlay,
+                    task.dueDate,
+                    task.dueTime,
+                    holidays = state.repo.data.holidays,
+                ) { day, _ ->
                     if (day != null) applyReschedule(task, day)
                 }
             }
@@ -484,6 +489,7 @@ fun CalendarScreen(state: OrbitAppState) {
                                                     state = state,
                                                     task = task,
                                                     rowBackground = colors.surface,
+                                                    descriptionMarker = !task.description.isNullOrBlank(),
                                                     onOpen = { state.openTask(task.id) },
                                                     onLongPress = { showTaskActions(state, overlay, task.id) },
                                                 )
@@ -506,6 +512,7 @@ fun CalendarScreen(state: OrbitAppState) {
                                             state = state,
                                             task = task,
                                             rowBackground = colors.surface,
+                                            descriptionMarker = !task.description.isNullOrBlank(),
                                             onOpen = { state.openTask(task.id) },
                                             onLongPress = { showTaskActions(state, overlay, task.id) },
                                         )
@@ -812,6 +819,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dayGroups(
                             state = state,
                             task = task,
                             rowBackground = OrbitTheme.colors.surface,
+                            descriptionMarker = !task.description.isNullOrBlank(),
                             onOpen = { state.openTask(task.id) },
                             onLongPress = { showTaskActions(state, overlay, task.id) },
                         )

@@ -75,6 +75,7 @@ fun TaskRow(
     showTags: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
     edge: OrbitCardEdge = OrbitCardEdge.NONE,
+    descriptionMarker: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onToggleMyDay: (() -> Unit)? = null,
 ) {
@@ -101,7 +102,7 @@ fun TaskRow(
     val metaColor = if (done) muted else colors.secondaryText
     val relationCount = repo.relationCount(task.id)
     val showMeta = showDetail && (
-        task.repeatMode > 0 || reminder != null ||
+        descriptionMarker || task.repeatMode > 0 || reminder != null ||
             (task.durationMinutes ?: 0) > 0 || task.percentDone in 1..99 || relationCount > 0
         )
     val togglesAvailable = !selectionMode && (onToggleFavorite != null || onToggleMyDay != null)
@@ -192,6 +193,9 @@ fun TaskRow(
                             )
                         }
                         if (showDetail) {
+                            if (descriptionMarker) {
+                                OrbitIcon(OrbitIconName.fileText, metaColor, size = 12.dp)
+                            }
                             if (task.repeatMode > 0) {
                                 OrbitIcon(
                                     OrbitIconName.repeat,

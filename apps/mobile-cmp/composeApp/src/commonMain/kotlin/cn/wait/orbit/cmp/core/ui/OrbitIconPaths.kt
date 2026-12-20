@@ -56,6 +56,7 @@ enum class OrbitIconName {
     trash2,
     triangleAlert,
     trophy,
+    undo,
     x,
 }
 
@@ -327,6 +328,10 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
         "M4 22h16",
         "M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z",
         "M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3",
+    ),
+    OrbitIconName.undo to listOf(
+        "M9 14 4 9l5-5",
+        "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1 -5.5 5.5H11",
     ),
     OrbitIconName.x to listOf(
         "M18 6 6 18",

@@ -198,6 +198,7 @@ fun SwipeableTaskRow(
     selected: Boolean = false,
     edge: OrbitCardEdge = OrbitCardEdge.NONE,
     trailing: (@Composable () -> Unit)? = null,
+    descriptionMarker: Boolean = false,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -215,6 +216,9 @@ fun SwipeableTaskRow(
             ) { state.deleteTaskWithUndo(task.id) }
         },
         modifier = modifier,
+        // 已完成任务左滑入口是「恢复」+ undo 图标（对齐 Flutter sub_list_screen）。
+        startLabel = if (task.done) "恢复" else "完成",
+        startIcon = if (task.done) OrbitIconName.undo else OrbitIconName.check,
         // 卡片行由 TaskRow 的 OrbitCardSegment 自绘 surface/描边，外层让出透明底，
         // 左右滑动时露出的动作面板才在卡片后面。
         rowBackground = if (edge != OrbitCardEdge.NONE) Color.Transparent else rowBackground,
@@ -235,6 +239,7 @@ fun SwipeableTaskRow(
             showTags = showTags,
             trailing = trailing,
             edge = edge,
+            descriptionMarker = descriptionMarker,
             onToggleFavorite = if (selectionMode) null else ({ state.repo.toggleFavorite(task.id) }),
             onToggleMyDay = if (selectionMode) null else ({
                 val today = todayLocal().epochDay()

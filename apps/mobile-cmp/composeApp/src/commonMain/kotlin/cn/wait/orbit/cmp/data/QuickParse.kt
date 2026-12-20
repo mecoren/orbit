@@ -2,10 +2,20 @@ package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
+import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.data.model.Label
 import cn.wait.orbit.cmp.data.model.Project
 import kotlinx.datetime.LocalDate
 import kotlin.math.roundToInt
+
+/**
+ * 当前本地时刻折算的「已过分钟」：当前分钟有秒数时 +1，使纯时刻 token
+ * 落在当前分钟内时与 Flutter `combined.isBefore(now)` 同口径顺延到明天。
+ */
+fun currentParseMinutes(): Int {
+    val now = nowLocalDateTime()
+    return now.hour * 60 + now.minute + if (now.second > 0) 1 else 0
+}
 
 data class ParsedQuickInput(
     val title: String,

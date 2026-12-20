@@ -80,11 +80,11 @@ object StatsCalc {
                 if (task.priority in 0..5) priorityOpen[task.priority]++
                 continue
             }
-            val day = task.doneAt ?: continue
             doneCount++
-            doneDays += day
             projectCounts.getOrPut(task.projectId) { IntArray(2) }[1]++
             if (task.priority in 0..5) priorityDone[task.priority]++
+            val day = task.doneAt ?: continue
+            doneDays += day
             if (day in heatmapStart..heatmapEnd) heatmap[day] = (heatmap[day] ?: 0) + 1
             if (day in (todayDay - 6)..todayDay) doneLast7++
             if (day in (todayDay - 29)..todayDay) doneLast30++
@@ -109,8 +109,9 @@ object StatsCalc {
             previous = day
         }
 
-        // 有完成记录的年份 + 当前年（热力图年份选择只给有意义且可回看的年份）。
+        // 有完成记录的年份 + 当前年（对齐 core：限制 1900..=当前年，过滤脏/未来年份）。
         val availableYears = (doneDays.map { dateFromEpochDay(it).year } + today.year)
+            .filter { it in 1900..today.year }
             .distinct()
             .sorted()
 

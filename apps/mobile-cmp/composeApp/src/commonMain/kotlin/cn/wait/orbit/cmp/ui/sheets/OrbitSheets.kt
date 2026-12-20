@@ -259,13 +259,15 @@ fun showPasswordSheet(
 // ── 日期 / 优先级 / 项目 / 标签 / 提醒 ──────────────────
 
 /**
- * 日期选择：月历 + 快捷档 + 时刻预设。
+ * 日期选择：月历 + 快捷档 + 时刻预设；标题可循环切换 日 → 月 → 年 视图，
+ * 月历叠加节假日休/班标记（对齐 Flutter `orbit_date_picker.dart`）。
  * `onPick(null, null)` 表示清除截止日期。
  */
 fun showDatePicker(
     overlay: OrbitOverlayState,
     initialDay: Int?,
     initialTime: Int?,
+    holidays: List<cn.wait.orbit.cmp.data.model.HolidayEntry> = emptyList(),
     onPick: (Int?, Int?) -> Unit,
 ) {
     overlay.show {
@@ -274,7 +276,28 @@ fun showDatePicker(
         var month by remember { mutableStateOf(initialDay?.let { dateFromEpochDay(it).month.number } ?: today.month.number) }
         var selected by remember { mutableStateOf<Int?>(initialDay) }
         var time by remember { mutableStateOf(initialTime) }
+        // 0 日 / 1 月 / 2 年（Flutter 标题点击循环同款）。
+        var zoom by remember { mutableStateOf(0) }
+        var decadeStart by remember { mutableStateOf((year / 10) * 10) }
+        val holidayMarkers by remember(holidays, year, month, zoom) {
+            mutableStateOf(
+                if (zoom != 0) {
+                    emptyMap()
+                } else {
+                    val prefix = "$year-" + month.toString().padStart(2, '0') + "-"
+                    buildMap {
+                        holidays.filter { it.date.startsWith(prefix) }.forEach { entry ->
+                            entry.date.takeLast(2).toIntOrNull()?.let { put(it, entry) }
+                        }
+                    }
+                },
+            )
+        }
         fun jump(delta: Int) {
+            if (zoom == 1) {
+                year += delta
+                return
+            }
             var m = month + delta
             var y = year
             if (m < 1) { m = 12; y-- }
@@ -287,23 +310,113 @@ fun showDatePicker(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OrbitIconButton(OrbitIconName.chevronLeft, "上个月", onClick = { jump(-1) })
+                OrbitIconButton(
+                    OrbitIconName.chevronLeft,
+                    if (zoom == 0) "上个月" else if (zoom == 1) "上一年" else "上一组年份",
+                    onClick = {
+                        when (zoom) {
+                            0, 1 -> jump(-1)
+                            else -> decadeStart -= 12
+                        }
+                    },
+                )
                 Text(
-                    monthTitle(year, month),
-                    modifier = Modifier.weight(1f),
+                    when (zoom) {
+                        0 -> monthTitle(year, month)
+                        1 -> "$year 年"
+                        else -> "$decadeStart – ${decadeStart + 11}"
+                    },
+                    modifier = Modifier.weight(1f).clickable { zoom = (zoom + 1) % 3 },
                     color = OrbitTheme.colors.titleText,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                OrbitIconButton(OrbitIconName.chevronRight, "下个月", onClick = { jump(1) })
+                OrbitIconButton(
+                    OrbitIconName.chevronRight,
+                    if (zoom == 0) "下个月" else if (zoom == 1) "下一年" else "下一组年份",
+                    onClick = {
+                        when (zoom) {
+                            0, 1 -> jump(1)
+                            else -> decadeStart += 12
+                        }
+                    },
+                )
             }
-            OrbitMonthGrid(
-                year = year,
-                month = month,
-                selectedDay = selected?.let { day -> if (dateFromEpochDay(day).year == year && dateFromEpochDay(day).month.number == month) dateFromEpochDay(day).day else null },
-                onSelectDay = { day -> selected = LocalDate(year, month, day).epochDay() },
-            )
+            when (zoom) {
+                0 -> OrbitMonthGrid(
+                    year = year,
+                    month = month,
+                    selectedDay = selected?.let { day ->
+                        if (dateFromEpochDay(day).year == year && dateFromEpochDay(day).month.number == month) {
+                            dateFromEpochDay(day).day
+                        } else {
+                            null
+                        }
+                    },
+                    holidayMarkers = holidayMarkers,
+                    onSelectDay = { day -> selected = LocalDate(year, month, day).epochDay() },
+                )
+                1 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0 until 4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (1..3).forEach { col ->
+                                val m = row * 3 + col
+                                val active = m == month
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) OrbitTheme.colors.accent else Color.Transparent)
+                                        .clickable {
+                                            month = m
+                                            zoom = 0
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "${m} 月",
+                                        color = if (active) OrbitTheme.colors.onAccent else OrbitTheme.colors.bodyText,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0 until 4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (0 until 3).forEach { col ->
+                                val y = decadeStart + row * 3 + col
+                                val active = y == year
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) OrbitTheme.colors.accent else Color.Transparent)
+                                        .clickable {
+                                            year = y
+                                            decadeStart = (y / 10) * 10
+                                            zoom = 1
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "$y",
+                                        color = if (active) OrbitTheme.colors.onAccent else OrbitTheme.colors.bodyText,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val nextMonday = today.nextMonday()
@@ -579,7 +692,12 @@ fun showTaskActions(
                                 title = "选择日期和时间",
                                 onClick = {
                                     overlay.dismiss()
-                                    showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
+                                    showDatePicker(
+                                        overlay,
+                                        task.dueDate,
+                                        task.dueTime,
+                                        holidays = state.repo.data.holidays,
+                                    ) { day, time ->
                                         state.repo.setDue(taskId, day, time)
                                     }
                                 },
@@ -705,7 +823,7 @@ fun showBatchActions(
             }, trailing = null)
             OrbitActionRow(OrbitIconName.calendar, "改期", onClick = {
                 overlay.dismiss()
-                showDatePicker(overlay, today, null) { day, time ->
+                showDatePicker(overlay, today, null, holidays = state.repo.data.holidays) { day, time ->
                     state.undoable("已改期 ${ids.size} 项") {
                         state.repo.batchUpdate(ids) { it.copy(dueDate = day, dueTime = time) }
                     }

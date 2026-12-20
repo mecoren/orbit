@@ -116,7 +116,8 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
     val task = state.repo.task(taskId) ?: return
     val project = state.repo.project(task.projectId)
     var preview by remember { mutableStateOf<Attachment?>(null) }
-    var showAllActivity by remember { mutableStateOf(false) }
+    // 历史取数档位对齐 Flutter：默认 30 条，满档可展到 core 上限 100。
+    var activityLimit by remember { mutableStateOf(30) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         OrbitGlassHeaderPage(
@@ -608,8 +609,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                 item(key = "activity") {
                     OrbitCardBox {
                         Text("活动", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        val shownActivities = if (showAllActivity) task.activities.reversed()
-                        else task.activities.takeLast(8).reversed()
+                        val shownActivities = task.activities.takeLast(activityLimit).reversed()
                         shownActivities.forEach { activity ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -617,18 +617,31 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             ) {
                                 Box(Modifier.size(5.dp).clip(CircleShape).background(colors.deactivatedText))
                                 Spacer(Modifier.width(8.dp))
-                                Text(activity.detail, color = colors.secondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    cn.wait.orbit.cmp.data.ActivityFormat.describe(activity.kind, activity.detail),
+                                    color = colors.secondaryText,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 Text(formatReminderAt(activity.at), color = colors.deactivatedText, fontSize = 10.sp)
                             }
                         }
-                        if (task.activities.size > 8) {
+                        if (task.activities.size > activityLimit) {
                             Text(
-                                if (showAllActivity) "收起" else "显示全部 ${task.activities.size} 条",
+                                "仅显示最近 $activityLimit 条操作",
+                                color = colors.deactivatedText,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (activityLimit < 100 && task.activities.size > activityLimit) {
+                            Text(
+                                "显示更多",
                                 color = colors.accent,
                                 fontSize = 12.sp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { showAllActivity = !showAllActivity }
+                                    .clickable { activityLimit = 100 }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }

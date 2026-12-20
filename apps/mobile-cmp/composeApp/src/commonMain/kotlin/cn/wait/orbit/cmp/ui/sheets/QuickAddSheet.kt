@@ -51,6 +51,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.QuickActionId
 import cn.wait.orbit.cmp.data.QuickParse
+import cn.wait.orbit.cmp.data.currentParseMinutes
 import cn.wait.orbit.cmp.data.ReminderPresets
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskTemplate
@@ -184,13 +185,12 @@ fun QuickAddSheet(
         }
     }
     val today = todayLocal()
-    val now = nowLocalDateTime()
     val parsed = QuickParse.parse(
         draft.title,
         today,
         state.repo.projects,
         state.repo.labels,
-        nowMinutes = now.hour * 60 + now.minute,
+        nowMinutes = currentParseMinutes(),
     )
     val (enabled, hidden) = state.repo.quickActions()
     val fileIO = remember { createPlatformFileIO() }
@@ -255,7 +255,12 @@ fun QuickAddSheet(
 
     fun handleAction(id: QuickActionId) {
         when (id) {
-            QuickActionId.DUE -> showDatePicker(overlay, draft.dueDate, draft.dueTime) { day, time ->
+            QuickActionId.DUE -> showDatePicker(
+                overlay,
+                draft.dueDate,
+                draft.dueTime,
+                holidays = state.repo.data.holidays,
+            ) { day, time ->
                 draft.dueDate = day
                 draft.dueTime = time
             }
@@ -711,7 +716,7 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     today = todayLocal(),
                     projects = state.repo.projects,
                     labels = state.repo.labels,
-                    nowMinutes = ((kotlin.time.Clock.System.now().toEpochMilliseconds() / 60_000L) % 1440L).toInt(),
+                    nowMinutes = currentParseMinutes(),
                 )
             } else {
                 null
@@ -784,12 +789,22 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 },
             )
             OrbitInfoRow(OrbitIconName.calendar, "开始日期", form.startDate?.let { cn.wait.orbit.cmp.core.time.dateFromEpochDay(it).monthDayText() }, onClick = {
-                showDatePicker(overlay, form.startDate, null) { day, _ ->
+                showDatePicker(
+                    overlay,
+                    form.startDate,
+                    null,
+                    holidays = state.repo.data.holidays,
+                ) { day, _ ->
                     form.startDate = day
                 }
             })
             OrbitInfoRow(OrbitIconName.calendarCheck, "截止日期", cn.wait.orbit.cmp.core.time.dueDateText(form.dueDate, form.dueTime), onClick = {
-                showDatePicker(overlay, form.dueDate, form.dueTime) { day, time ->
+                showDatePicker(
+                    overlay,
+                    form.dueDate,
+                    form.dueTime,
+                    holidays = state.repo.data.holidays,
+                ) { day, time ->
                     form.dueDate = day
                     form.dueTime = time
                 }
