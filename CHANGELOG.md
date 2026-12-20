@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### 四框架对比评估更新（2026-12-20）
+
+- **文档**：新增 `docs/33_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-20.md`，沿用 19 项（UI 6 / 功能 7 / 性能 6）1–10 分锚点与 100% 逐项权重，完整包含填写说明/维度定义与量化标准/权重依据/评分结果四模块，刷新 Rune R48、NSH 第 21 轮续（探针修正后 20k/50k/100k 读数、语义缺口闭环、71/71×2、几何 9/10）、GPUI `d333daa` 与 Tauri 参考基线；本机复跑 11 项门禁全绿。
+- **严格阈值复算**：总分 **GPUI 88.00 > Tauri 84.20（参考基线，不再维护）> Rune 83.00 > NSH 78.00**；Rune P2 因 20k 稳态 WS 133.5MB 越过 130MB 阈值 9→8、P4 0.0 s/5s 严格落 10；NSH F1→9/F7→8/P1→9/P2→9/P4→10/P6→8；GPUI/Tauri 分项不变。
+- **分维度结论**：UI「GPUI 全面对齐+局部超越；Rune 主体对齐未全面；NSH 未对齐、差距明显」；功能「GPUI 基本全面对齐、发行闭环未完成；Rune 核心对齐、长尾有差距；NSH 部分对齐、明显差距」；性能「GPUI / Rune 全面超越；NSH 已测项部分超越但缺可交互首帧与同口径 p95、包体落后，未全面对齐」。
+- **计划表**：剩余 P0 = NSH 签名安装/更新（Inno Setup 6 + `NSH_UPDATER_SECRET`）；P1 = NSH 可交互首帧/p95 与快照分页、系统注册/UIA/IME/DPI、包体，GPUI 签名升级/Unix CI/读屏/175%，Rune GPU/Mica 与 CpuPainter 交互 p95、20k 内存回落 130MB 内/NSIS 重打/keyset/硬编码；P2 = NSH 原语审计与视觉门禁、Rune present/视觉回归、跨壳 token 门禁；`docs/README` 索引已同步。
+
 ### Rune 壳 R48：最新上游 b8a1011e57、功能缺口清零与 UI/交互/性能收口（2026-12-20）
 
 - **上游追新**：`apps/desktop-rune` Rune / Rune Kit `a2c59a47` → `b8a1011e57`（2026-12-20 dev HEAD，+13 提交：`RUNE_SPATIAL_NODES` 默认启用、O(dirty) damage/精确 ScrollBlit、嵌套虚拟列表暖拼接、SplitView 弹层层次、procwatch 分片计数、Linux/Android 修复）；零 API 适配；关于页 `dev b8a1011e`；Windows CPU 真窗按上游 `painter.rs` 分支显式 `RUNE_SPATIAL_NODES=0` 保住 localized/tile scroll 快路径，GPU/无头/`ORBIT_RUNE_GPU=1` 保持新默认。
