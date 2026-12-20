@@ -16,7 +16,7 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   process.exit(1);
 }
 const pubspec = readFileSync(join(repo, 'apps/mobile/pubspec.yaml'), 'utf8');
-const buildMatch = pubspec.match(/^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m);
+const buildMatch = pubspec.match(/^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\+(\d+)\s*$/m);
 if (!buildMatch || Number(buildMatch[2]) <= 0) {
   console.error('VERSION_SYNC_FAIL：apps/mobile/pubspec.yaml 缺少 `version: X.Y.Z+N`（N > 0）');
   process.exit(1);

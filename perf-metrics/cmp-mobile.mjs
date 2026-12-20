@@ -71,7 +71,7 @@ let SOFTWARE_GPU = false;
 
 /** 纯函数：阈值/指标 fail-closed 判定（不依赖 adb，供 --self-test 与主流程共用）。 */
 export function evaluatePerformanceGate({ measured, thresholds, allowJankSkip = false }) {
-  if (!thresholds) return { code: 2, failures: [], skipped: ["缺少 thresholds"], jankMeasured: 0 };
+  if (!thresholds) return { code: 1, failures: ["thresholds 缺失（门禁配置不可缺失）"], skipped: [], jankMeasured: 0 };
   const failures = [];
   const skipped = [];
   const limitOf = (key) => {
@@ -147,6 +147,10 @@ function selfTest() {
     thresholds: { ...baseThresholds, jankPercent: undefined },
   });
   assert(missingThreshold.code === 1 && missingThreshold.failures.some((f) => f.includes("threshold 缺失")), "阈值缺项应 exit 1");
+  assert(
+    evaluatePerformanceGate({ measured: good, thresholds: null }).code === 1,
+    "thresholds 缺失应 exit 1（fail-closed，不得 SKIP）",
+  );
   const missingMetric = evaluatePerformanceGate({
     measured: { ...good, coldStart: { p95: 1500 } },
     thresholds: baseThresholds,
@@ -163,7 +167,7 @@ function selfTest() {
   const badJank = { ...good, jank: { ...goodJank, list_scroll: { ratio: 5, frames: 120, environment: "device" } } };
   assert(evaluatePerformanceGate({ measured: badJank, thresholds: baseThresholds }).code === 1, "jank 超阈值应 exit 1");
   assert(percentile([100, 200, 300], 50) === 200 && percentile([100, 200, 300], 95) === 300, "percentile 计算");
-  console.log("PERF_SELF_TEST_OK（9 项 fail-closed 正/负向断言）");
+  console.log("PERF_SELF_TEST_OK（10 项 fail-closed 正/负向断言）");
 }
 
 function adb(args, opts = {}) {
@@ -502,9 +506,16 @@ function main() {
   console.log(JSON.stringify(result, null, 2));
 
   const baseline = loadBaselines();
+  if (RECORD && !PKG.endsWith(".cmp")) {
+    console.error(`[cmp-mobile] FAIL：--record 只允许写 CMP 基线（当前 pkg=${PKG}，禁止用 --label flutter 污染 CMP measured）`);
+    process.exit(1);
+  }
   let verdict = null;
   if (GATE) {
-    if (!baseline?.thresholds) skip("缺少 cmp-mobile-baselines.json thresholds，先初始化基线");
+    if (!baseline?.thresholds) {
+      console.error("[cmp-mobile] FAIL：缺少 cmp-mobile-baselines.json thresholds（门禁配置缺失不允许 SKIP）");
+      process.exit(1);
+    }
     verdict = evaluatePerformanceGate({ measured: result, thresholds: baseline.thresholds, allowJankSkip: ALLOW_JANK_SKIP });
     if (verdict.failures.length) {
       console.error(`[cmp-mobile] FAIL:\n  ${verdict.failures.join("\n  ")}`);

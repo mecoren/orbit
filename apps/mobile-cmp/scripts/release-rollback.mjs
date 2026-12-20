@@ -22,20 +22,23 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 function parseVersion(value) {
   const match = VERSION_RE.exec(String(value ?? '').trim());
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ?? '' };
 }
 
 function compareVersions(a, b) {
   for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
   }
-  return 0;
+  if (a.pre === b.pre) return 0;
+  if (!a.pre) return 1; // 同核心版本稳定版高于预发布版
+  if (!b.pre) return -1;
+  return a.pre < b.pre ? -1 : 1;
 }
 
 /** 校验上一稳定版清单并返回清洗后的回滚字段。 */
@@ -110,7 +113,17 @@ function selfTest() {
   assertThrows(() => buildRollbackManifest(JSON.stringify({ ...JSON.parse(valid), version: '0.1' }), '0.1.4'), '非法版本号');
   assertThrows(() => buildRollbackManifest(valid, 'v0.1.4'), '非法当前版本号');
   assertThrows(() => buildRollbackManifest('[]', '0.1.4'), '非对象清单');
-  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（9 项正/负向断言）');
+  const rc = JSON.stringify({
+    version: '0.1.4-rc.1',
+    pub_date: '2026-12-19T00:00:00Z',
+    notes: '候选版',
+    apk: 'Orbit-CMP_0.1.4-rc.1.apk',
+    sha256: sha,
+  });
+  const rcOut = JSON.parse(buildRollbackManifest(rc, '0.1.4'));
+  if (rcOut.version !== '0.1.4-rc.1') throw new Error('self-test 失败：预发布版回滚目标被拒');
+  assertThrows(() => buildRollbackManifest(valid, '0.1.3-rc.1'), '稳定版不得回滚到更低的预发布当前版本');
+  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（11 项正/负向断言）');
 }
 
 function arg(args, name, fallback) {

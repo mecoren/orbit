@@ -51,7 +51,21 @@ function main() {
   try {
     tags = git(["tag", "--list", "v*", "--sort=-v:refname"]).split("\n").filter(Boolean);
   } catch {
-    console.log("VERSION_MONOTONIC_SKIP 无 git tag 环境");
+    console.error("VERSION_MONOTONIC_FAIL 无法读取 git 标签（fail-closed；请在完整 git 仓库运行）");
+    return 1;
+  }
+  if (tags.length === 0) {
+    let shallow = "";
+    try {
+      shallow = git(["rev-parse", "--is-shallow-repository"]);
+    } catch {
+      /* 无法判定按非浅仓处理 */
+    }
+    if (shallow === "true") {
+      console.error("VERSION_MONOTONIC_FAIL 浅克隆缺少历史 tag，无法校验单调性（请 fetch-depth: 0 / git fetch --tags）");
+      return 1;
+    }
+    console.log(`VERSION_MONOTONIC_OK ${currentCode}（仓库尚无历史 tag，首个版本）`);
     return 0;
   }
 
@@ -70,11 +84,14 @@ function main() {
     } catch {
       continue; // 该 tag 里还没有 CMP 工程
     }
+    if (!/versionCode\s*=/.test(text)) continue;
     const match = /versionCode\s*=\s*(\d+)/.exec(text);
-    if (match) {
-      previous = { tag, code: Number(match[1]) };
-      break;
+    if (!match) {
+      console.error(`VERSION_MONOTONIC_FAIL ${tag} 内 ${BUILD_FILE} 存在但无法解析 versionCode`);
+      return 1;
     }
+    previous = { tag, code: Number(match[1]) };
+    break;
   }
 
   if (!previous) {

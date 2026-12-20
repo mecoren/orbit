@@ -24,7 +24,8 @@ const baseline = path.join(here, 'ktlint-baseline.xml');
 const url = `https://repo1.maven.org/maven2/com/pinterest/ktlint/ktlint-cli/${VERSION}/ktlint-cli-${VERSION}-all.jar`;
 const update = process.argv.includes('--update-baseline');
 const patterns = ['commonMain', 'androidMain', 'desktopMain', 'iosMain', 'commonTest', 'desktopTest']
-  .map((set) => `composeApp/src/${set}/kotlin/**/*.kt`);
+  .map((set) => `composeApp/src/${set}/kotlin/**/*.kt`)
+  .concat(['desktopApp/src/main/kotlin/**/*.kt']);
 
 async function ensureJar() {
   if (existsSync(jar) && statSync(jar).size > 10_000_000) return;
@@ -47,6 +48,10 @@ if (update && existsSync(baseline)) rmSync(baseline);
 const args = ['-jar', jar, `--baseline=${baseline}`, ...patterns];
 const result = spawnSync(java, args, { cwd: root, stdio: 'inherit' });
 
+if (result.error || result.status === null) {
+  console.error(`[ktlint] 无法启动 ktlint：${result.error?.message ?? 'status=null'}`);
+  process.exit(1);
+}
 if (update) {
   console.log(
     result.status === 0

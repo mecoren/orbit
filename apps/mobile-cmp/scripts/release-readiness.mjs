@@ -165,7 +165,12 @@ export function evaluate(s) {
   check('CI：触发路径覆盖 Flutter token 真值、基线与发布 workflow', ['apps/mobile/lib/core/theme/**', 'apps/mobile/lib/modules/todo/logic/**', 'perf-metrics/cmp-mobile-baselines.json', '.github/workflows/ci.yml', '.github/workflows/release.yml'].every((k) => ci.includes(k)));
   check('CI：对标报告始终上传（if: always）', ci.includes('Upload parity report') && /Upload parity report[\s\S]{0,120}if:\s*always\(\)/.test(ci));
   check('CI：iOS framework job', ci.includes('ios-framework:') && ci.includes('linkDebugFrameworkIosSimulatorArm64') && ci.includes('linkReleaseFrameworkIosArm64') && ci.includes('IOS_SHELL_OK'));
-  check('性能脚本：--gate --record 先判门禁且无效 jank 记 null', readRepo('perf-metrics/cmp-mobile.mjs').includes('[cmp-mobile] FAIL') && readRepo('perf-metrics/cmp-mobile.mjs').includes('if (invalid) return null') && readRepo('perf-metrics/cmp-mobile.mjs').includes('if (!baseline?.thresholds) skip'));
+  check(
+    '性能脚本：--gate --record 先判门禁、阈值缺失 fail-closed、无效 jank 记 null',
+    readRepo('perf-metrics/cmp-mobile.mjs').includes('[cmp-mobile] FAIL') &&
+      readRepo('perf-metrics/cmp-mobile.mjs').includes('if (invalid) return null') &&
+      readRepo('perf-metrics/cmp-mobile.mjs').includes('缺少 cmp-mobile-baselines.json thresholds（门禁配置缺失不允许 SKIP）'),
+  );
   check('性能基线文件含 thresholds/measured', readRepo('perf-metrics/cmp-mobile-baselines.json').includes('"thresholds"') && readRepo('perf-metrics/cmp-mobile-baselines.json').includes('"measured"'));
   check('主发布链审计：CMP 签名 Secrets 门禁就位', s.rootReleaseWorkflow.includes('CMP 发布签名就位') && s.rootReleaseWorkflow.includes('ORBIT_CMP_KEYSTORE_BASE64'));
   check('主 CI（release.yml 复用）：含 mobile-cmp job 与完整构建', s.rootCi.includes('\n  mobile-cmp:') && s.rootCi.includes(':composeApp:desktopTest') && s.rootCi.includes(':androidApp:assembleDebug') && s.rootCi.includes(':androidApp:assembleRelease') && s.rootCi.includes(':desktopApp:createDistributable'));

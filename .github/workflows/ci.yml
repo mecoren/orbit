@@ -571,11 +571,14 @@ jobs:
           node scripts/ktlint-check.mjs
           node scripts/release-log-check.mjs
           node scripts/release-readiness.mjs --self-test
+          node scripts/release-rollback.mjs --self-test
+          node ../../perf-metrics/cmp-mobile.mjs --self-test
           node scripts/parity-report.mjs --out build/parity-report.md
-      - name: CMP Unit tests
+      - name: CMP Unit tests（连跑两遍）
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:desktopTest --console=plain
+          ./gradlew :composeApp:desktopTest --rerun-tasks --console=plain
       - name: CMP Android Debug + Release compile
         run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true --console=plain
       - name: CMP Desktop distributable (Linux)

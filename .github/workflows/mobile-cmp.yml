@@ -115,10 +115,11 @@ jobs:
           path: apps/mobile-cmp/build/parity-report.md
           if-no-files-found: ignore
 
-      - name: Unit tests（纯逻辑 + 仓库 + 离屏 UI + 性能探针）
+      - name: Unit tests（纯逻辑 + 仓库 + 离屏 UI；连跑两遍防偶发）
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:desktopTest --console=plain
+          ./gradlew :composeApp:desktopTest --rerun-tasks --console=plain
 
       - name: Android debug APK
         run: ./gradlew :androidApp:assembleDebug --console=plain
@@ -126,13 +127,16 @@ jobs:
       - name: Android release APK（R8 规则校验，不签名）
         run: ./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true --console=plain
 
-      - name: Android perf probe（有设备时门禁；exit 2 = 无设备 SKIP，exit 1 必拦）
+      - name: 性能门禁自检（阈值缺失/指标缺项 fail-closed 断言）
+        run: node ../../perf-metrics/cmp-mobile.mjs --self-test
+
+      - name: Android perf probe（有设备时门禁；exit 2 = 无设备/无有效 jank 显式 SKIP，exit 1 必拦）
         run: |
           set +e
           node ../../perf-metrics/cmp-mobile.mjs --gate
           rc=$?
           if [ "$rc" -eq 2 ]; then
-            echo "::notice::Android perf probe SKIP（无 online 设备，不等于通过）"
+            echo "::notice::Android perf probe SKIP（无 online 设备，不等于通过；真机/模拟器本地跑 --gate）"
             exit 0
           fi
           exit "$rc"

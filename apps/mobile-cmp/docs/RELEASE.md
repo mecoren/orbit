@@ -62,7 +62,7 @@
 | mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/Flutter token 逐值对拍/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs --self-test`（负向自检） | 版本同源/签名门禁/三端产物/发布 job/灰度回滚文档/依赖口径缺项即拦停 |
 | mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 9 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
-| mobile-cmp / build-test | `cmp-mobile.mjs --gate`（fail-closed：exit 0 通过 / exit 1 超阈值或阈值·指标缺项必拦 / exit 2 无设备或 jank 无有效样本显式 SKIP；软件 GPU 模拟器需显式 `--allow-jank-skip` 才按冷/热启动与 PSS 判定） | 冷启动 p50/p95、热启动 p50、PSS 超阈值即失败；jank 需有效设备帧样本，缺项不伪报通过（已移除 `continue-on-error`） |
+| mobile-cmp / build-test | `cmp-mobile.mjs --self-test` + `--gate`（fail-closed：阈值/指标缺项 exit 1 必拦；exit 0 通过 / exit 2 无设备或 jank 无有效样本显式 SKIP；软件 GPU 模拟器需显式 `--allow-jank-skip` 才按冷/热启动与 PSS 判定；`--record` 仅允许 CMP 包，禁止 `--label flutter` 污染基线） | 冷启动 p50/p95、热启动 p50、PSS 超阈值即失败；jank 需有效设备帧样本，缺项不伪报通过（已移除 `continue-on-error`） |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单/pubspec 漂移 |
 | 上传产物 | `orbit-cmp-debug-apk` | 供真机验收 |
 
@@ -107,17 +107,18 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 
 **观测口径**：Play Console Android vitals（崩溃、ANR、启动时间）；有设备时跑
 `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` 采冷启动 p50/p95（10 次）、
-热启动 p50/p95（5 次）、TOTAL PSS（3 次中位）与 jank（脚本先判门禁，fail-closed：阈值/指标缺项
-或超阈值 exit 1 且不覆盖基线；无设备或 jank 无有效样本默认 exit 2 是 SKIP，不读成通过；软件 GPU
-模拟器显式 `--allow-jank-skip` 才允许以冷/热启动与 PSS 判定通过，jank 记 `null` SKIP，不等同
-0% jank）；通过后写 `measured` 与设备/GPU/版本指纹。
+热启动 p50/p95（5 次）、TOTAL PSS（3 次中位）与 jank（脚本先判门禁，fail-closed：**阈值缺失或指标缺项
+一律 exit 1**（不得 SKIP）或超阈值 exit 1 且不覆盖基线；无设备或 jank 无有效样本默认 exit 2 是 SKIP，
+不读成通过；软件 GPU 模拟器显式 `--allow-jank-skip` 才允许以冷/热启动与 PSS 判定通过，jank 记 `null` SKIP，
+不等同 0% jank）；通过后写 `measured` 与设备/GPU/版本指纹。**`--record` 只允许 CMP 包**，用 `--label flutter`
+测量 Flutter 参照时禁止回写 CMP 基线。CI 每次跑 `--self-test`（10 项正/负向断言），单测/发版作业均连跑两遍。
 `measured` 是环境参考读数，回归拦截以 `thresholds` 为准；每档结束把 Android vitals 与性能读数
 写进 CHANGELOG 备注/当轮计划，超过 24h 未回写视为未验收。
 
 **桌面端**：MSI/DMG/DEB 上传 GitHub Release。CMP Android 端接**手动检查更新**（设置 → 关于与更新）：读自有 `latest-cmp.json`，不轮询、不上报设备标识；下载 APK 后交系统安装器。
-本机 `createDistributable` 会因 Compose 插件下载 WiX 3.11 中断而失败（`~/.gradle/compose-jb/wix311.zip`
-不完整），属环境网络问题；CI 的 windows runner 预置/可重复下载 WiX，按 `mobile-cmp-release.yml` 构建。
-若本机需要出 MSI，先完整下载 WiX 或安装 WiX Toolset 后重跑。
+`:desktopApp:createDistributable` 本身不依赖 WiX（CI 与本机均可直接成功）；只有 `:desktopApp:packageMsi`
+需要 WiX 3.11（本机缺 WiX 时把 `$GRADLE_USER_HOME/compose-jb/wix311.zip` 解压到同级 `wix311/` 并设
+`WIX_PATH`，或安装 WiX Toolset；CI 的 windows runner 预置/可重复下载 WiX，按 `mobile-cmp-release.yml` 构建）。
 
 ### 4.2 回滚触发标准
 
@@ -151,7 +152,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
      ```
      脚本先强校验上一稳定版清单（版本严格低于当前、APK 命名与版本一致、SHA-256 合法），
      再生成回滚清单并 `gh release upload --clobber`；本地/CI 可用
-     `node scripts/release-rollback.mjs --self-test` 执行 9 项正/负向断言。
+     `node scripts/release-rollback.mjs --self-test` 执行 11 项正/负向断言（含预发布版本排序）。
    - 正确修复路径仍是发布更高 versionCode 的修复版并上传新 `latest-cmp.json`：
      `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`。
    - 已安装坏版本的用户：先导出备份；Android 系统安装器**拒绝 versionCode 降级**
@@ -174,11 +175,11 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 ## 5. 发布检查单
 
 - [ ] `pnpm bump X.Y.Z` 已执行；`sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过；`git tag --list vX.Y.Z` 为空
-- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` / `release-rollback --self-test` 全 0；`parity-report` 生成并归档
+- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` / `release-rollback --self-test`（11 项）/ `cmp-mobile --self-test`（10 项）全 0；`parity-report` 生成并归档
 - [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功（未签名校验显式 `-PorbitCmpAllowUnsignedRelease=true`；正式发布注入签名四件），APK/AAB 证书指纹与 keystore 一致
 - [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
       侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）
-- [ ] 冷启动/热启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip`，有设备时 exit 0；无设备或 jank 无有效样本默认 exit 2 显式 SKIP）不劣于阈值
+- [ ] 冷启动/热启动/PSS 采样（`perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record`，有设备时 exit 0；阈值缺失/指标缺项 exit 1 必拦；无设备或 jank 无有效样本默认 exit 2 显式 SKIP；`--record` 仅 CMP 包）不劣于阈值
 - [ ] `docs/PARITY.md` 差距表与当轮计划回写（新做/回退/边界）
 - [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本；`release-log-check` 校验版本标题与首条一致
 - [ ] 预演：分别对主 `release.yml` 与 `mobile-cmp-release.yml` 跑 `workflow_dispatch + dry_run=true` 通过后，再打 `vX.Y.Z`（tag 名 = 清单版本）
@@ -209,7 +210,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（当前 **296 例** ×2）、`androidApp:assembleDebug/Release`、
+37.1）。验证：`desktopTest`（全量双跑）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
 Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.2`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
@@ -241,6 +242,8 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
   `release-readiness` 的断言同步到新门禁并自带负向自检。
 - **回滚语义修正**：坏版本不删 `latest-cmp.json`，改挂指向上一稳定版的清单（200 可用、只升不降）。
 - **仍属外部/架构边界（未伪造）**：主 `release.yml` 创建 Release 即公开，CMP 签名包由同 tag
-  `mobile-cmp-release.yml` 并行挂载，存在短暂窗口（彻底原子化需改草稿发布）；Google Play 分档灰度/
-  Halt rollout 需商店账号与 Play Console 人工操作；iOS framework 链接/真机需 macOS；`.orfullsync`
-  为 CMP 自有 JSON 信封与 Flutter 二进制容器不互通；应用内更新下载安装链路待更高版本发布后真机复验。
+  `mobile-cmp-release.yml` 等待主链 `latest.json` 就绪后挂载，仍存在短暂窗口（彻底原子化需改草稿发布）；
+  Google Play 分档灰度/Halt rollout 需商店账号与 Play Console 人工操作；iOS framework 链接/真机需 macOS
+  （无 Xcode 工程/签名 IPA）；`.orfullsync` 第三十轮已与 Flutter/Rust core OFS2 v2 双向互通（CMP 扩展帧
+  无损保留附件/回收站，core 忽略尾帧），但**云同步协议/明文 JSON 格式仍各端自有**（彻底互通需全景 Rust 桥）；
+  应用内更新下载安装链路待更高版本发布后真机复验。

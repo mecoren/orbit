@@ -141,6 +141,8 @@ jobs:
           echo "Android 发布签名 Secrets 就位：${ANDROID_KEY_ALIAS}"
 
       - name: CMP 发布签名就位（mobile-cmp-release 同 tag 触发，缺一将无法产出已签名安装包）
+        # dry_run 预演允许缺 CMP Secrets：CMP 作业会构建未签名产物并告警，不在这里误拦预演。
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == false }}
         env:
           ORBIT_CMP_KEYSTORE_BASE64: ${{ secrets.ORBIT_CMP_KEYSTORE_BASE64 }}
           ORBIT_CMP_STORE_PASSWORD: ${{ secrets.ORBIT_CMP_STORE_PASSWORD }}

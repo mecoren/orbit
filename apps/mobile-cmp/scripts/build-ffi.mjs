@@ -96,7 +96,7 @@ function buildAndroid() {
     if (!abi) throw new Error(`未知 Android triple: ${triple}`);
     const clang = path.join(binDir, `${triple}26-clang${exe}`);
     const clangxx = path.join(binDir, `${triple}26-clang++${exe}`);
-    const ar = path.join(binDir, 'llvm-ar.exe');
+    const ar = path.join(binDir, process.platform === 'win32' ? 'llvm-ar.exe' : 'llvm-ar');
     if (!existsSync(clang)) throw new Error(`未找到 NDK clang: ${clang}`);
     const envKey = triple.toUpperCase().replaceAll('-', '_');
     const env = {

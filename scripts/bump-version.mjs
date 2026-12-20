@@ -97,12 +97,12 @@ function writeLockVersion(text, pkg, version) {
 
 /** pubspec.yaml 的 `version: x.y.z+build`（Flutter 的 build 号每次发版必须递增） */
 function readPubspecVersion(text) {
-  const m = /^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m.exec(text);
+  const m = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\+(\d+)\s*$/m.exec(text);
   return m ? { version: m[1], build: Number(m[2]) } : null;
 }
 
 function writePubspecVersion(text, version, build) {
-  return text.replace(/^version:\s*\d+\.\d+\.\d+\+\d+\s*$/m, `version: ${version}+${build}`);
+  return text.replace(/^version:\s*\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\+\d+\s*$/m, `version: ${version}+${build}`);
 }
 
 /** CMP 壳的 Android 版本（versionName + versionCode） */

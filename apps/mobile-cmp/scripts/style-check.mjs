@@ -6,7 +6,7 @@
  * 新增：裸 hex 色、裸黑/白扩张、裸 Duration。白字在强调色/玻璃卡上是合法语义，
  * 因此按基线计数只许降不许升。
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +15,7 @@ const COMMON = path.join(ROOT, "composeApp", "src", "commonMain", "kotlin");
 const UI = path.join(COMMON, "cn", "wait", "orbit", "cmp", "ui");
 
 function walk(dir) {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
     return statSync(full).isDirectory() ? walk(full) : full.endsWith(".kt") ? [full] : [];
@@ -22,7 +23,14 @@ function walk(dir) {
 }
 
 const files = walk(UI);
-const allFiles = walk(COMMON);
+// 全生产源集（common/android/desktop/iOS + desktopApp 壳）——测试源集不在此规则内。
+const allFiles = [
+  COMMON,
+  path.join(ROOT, "composeApp", "src", "androidMain", "kotlin"),
+  path.join(ROOT, "composeApp", "src", "desktopMain", "kotlin"),
+  path.join(ROOT, "composeApp", "src", "iosMain", "kotlin"),
+  path.join(ROOT, "desktopApp", "src", "main", "kotlin"),
+].flatMap(walk);
 const counts = { hex: 0, white: 0, black: 0, duration: 0, println: 0, todo: 0, material: 0 };
 const hits = [];
 for (const file of files) {
@@ -43,14 +51,7 @@ for (const file of files) {
   });
 }
 
-const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0 };
-const failures = [];
-for (const key of Object.keys(limits)) {
-  if (counts[key] > limits[key]) {
-    failures.push(`${key}=${counts[key]} > ${limits[key]}`);
-  }
-}
-// 全源集补充规则（零基线）：生产代码不留 println/TODO，不引用 Material 组件。
+// 全生产源集补充规则（零基线）：不留 println/TODO，不引用 Material 组件。
 for (const file of allFiles) {
   const rel = path.relative(ROOT, file).split(path.sep).join("/");
   const text = readFileSync(file, "utf8");
@@ -70,6 +71,13 @@ for (const file of allFiles) {
   });
 }
 
+const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0 };
+const failures = [];
+for (const key of Object.keys(limits)) {
+  if (counts[key] > limits[key]) {
+    failures.push(`${key}=${counts[key]} > ${limits[key]}`);
+  }
+}
 console.log(`[style-check] files=${files.length}/${allFiles.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration} println=${counts.println} todo=${counts.todo} material=${counts.material}`);
 for (const hit of hits.slice(0, 20)) console.log(`  ${hit}`);
 if (failures.length) {

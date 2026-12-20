@@ -72,6 +72,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/release-readiness.mjs --self-test
       - name: Release rollback tool self-test（回滚清单校验/生成工具自检）
         run: node apps/mobile-cmp/scripts/release-rollback.mjs --self-test
+      - name: 性能门禁自检（阈值缺失/指标缺项 fail-closed 断言）
+        run: node perf-metrics/cmp-mobile.mjs --self-test
 
   test:
     needs: verify-version
@@ -89,10 +91,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
       - run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
-      - name: Unit tests（发布前必跑，release 不允许发未测代码）
+      - name: Unit tests（发布前必跑；连跑两遍）
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:desktopTest --console=plain
+          ./gradlew :composeApp:desktopTest --rerun-tasks --console=plain
       - name: Debug + Release compile（R8/元数据校验，不签名）
         run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true --console=plain
 
@@ -205,16 +208,19 @@ jobs:
             exit 1
           fi
           echo "APK/AAB 签名与证书指纹一致：$APK_SHA"
-      - name: 校验产物元数据（包名/版本/minSdk）
+      - name: 校验产物元数据（包名/版本/versionCode/minSdk）
         run: |
           set -euo pipefail
           VERSION="${{ needs.verify-version.outputs.version }}"
+          CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' androidApp/build.gradle.kts | head -1)
+          test -n "$CODE"
           APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -1)
           BADGING=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='cn.wait.orbit.cmp'" >/dev/null
           echo "$BADGING" | grep -F "versionName='${VERSION}'" >/dev/null
+          echo "$BADGING" | grep -F "versionCode='${CODE}'" >/dev/null
           echo "$BADGING" | grep -F "sdkVersion:'26'" >/dev/null
-          echo "APK_BADGING_OK version=${VERSION} minSdk=26"
+          echo "APK_BADGING_OK version=${VERSION} versionCode=${CODE} minSdk=26"
       - name: 产物版本化命名
         run: |
           VERSION="${{ needs.verify-version.outputs.version }}"
@@ -379,19 +385,19 @@ jobs:
           done
           ls dist/*.dmg dist/*.deb >/dev/null 2>&1 || { echo "缺少 DMG/DEB 资产" >&2; exit 1; }
           echo "CMP_ASSETS_OK ${VERSION}"
-      - name: 等待主发版链创建 Release（避免抢跑公开半套）
+      - name: 等待主发版链创建 Release 且 latest.json 就绪（避免抢跑公开半套）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ needs.verify-version.outputs.version }}"
           for _ in $(seq 1 80); do
-            if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
-              echo "Release $TAG 已就绪"
+            if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx 'latest.json'; then
+              echo "Release $TAG 与 latest.json 已就绪"
               exit 0
             fi
             sleep 30
           done
-          echo "等待 $TAG Release 超时：主发版链未完成，本次不挂载（不产出半套 Release）" >&2
+          echo "等待 $TAG Release/latest.json 超时：主发版链未完成，本次不挂载（不产出半套 Release）" >&2
           exit 1
       - name: 挂载 CMP 资产（只上传文件，不创建/不改变 Release 状态）
         env:
