@@ -53,7 +53,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，305 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，318 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -90,7 +90,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   加标签/状态/我的一天/收藏）、状态与标签筛选、逾期整组顺延、顶部轻提示撤销。
 - **加密**：主密码（PBKDF2 600k）→ AES-256-GCM 全库加密存储；启动解锁门；开启/修改/关闭；Android 指纹解锁（Keystore 保存主密码）。
 - **云同步**：WebDAV / S3（含阿里云 OSS）单文件同步 + 同步口令端到端加密（AES-GCM / PBKDF2 210k），按 uuid 合并、远端密文校验，含本地假服务集成测试；真并发冲突本地留档，可恢复败方版本/忽略；云端加密备份历史可选具体副本恢复；同步阶段进度条与取消；项目/标签/模板/筛选器删除保留同步墓碑（90 天回收，旧设备不会复活）。
-- **备份 / 导入导出**：JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；**导入预设四档**（Orbit / Todoist / TickTick / ICS）带预览统计与跳过原因，项目/标签按名称自动创建；导入在后台任务执行并支持进度条/取消；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
+- **备份 / 导入导出**：`.orfullsync` 全量加密备份采用 Flutter/Rust core 同容器 **OFS2 v2**（PBKDF2 600k 随机盐 + 分帧 AES-256-GCM + 帧序号 AAD；11 张 core 表双向映射，`end` 后 CMP 扩展帧无损保留附件/回收站/设置，旧 CMP JSON 信封读兼容；云端列表同时列出两端备份，文件名对齐 `backupYYYY-MM-DD-device.orfullsync`）；JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；**导入预设四档**（Orbit / Todoist / TickTick / ICS）带预览统计与跳过原因，项目/标签按名称自动创建；导入在后台任务执行并支持进度条/取消；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
 - **提醒**：Android AlarmManager 闹钟 + 通知（完成/稍后 1 小时动作）+ 开机恢复；每日摘要任意时分闹钟（正文含今日/逾期/完成计数）；
   启动器三档快捷方式；ACTION_SEND 文本/图片分享；桌面前台轻提示；**通知历史**本地轨迹（到期/推迟/完成/跳过，
   可筛选/分页/清空，不进云同步）。
@@ -146,7 +146,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   数据库维护（`OrbitRepository.maintainStorage()` 裁剪通知历史 500/同步历史 20/冲突留档 500 并规范重写快照，
   不改任务/同步数据）、导入迁移（四档预设 + 后台解析预览 + 复用 `CsvImportPreviewSheet`）。
 - **发版治理**：`release-readiness.mjs` 校验版本同源/签名四件/apksigner/三端产物/发布 job/灰度回滚文档/纯 Miuix 依赖
-  （`--self-test` 负向自检）；`parity-report.mjs` 汇总 7 项静态门禁与 PARITY §二差距生成报告并上传 CI artifact。
+  （`--self-test` 负向自检）；`parity-report.mjs` 汇总 9 项静态门禁与 PARITY §二差距生成报告并上传 CI artifact。
 - **终验（2026-12-17）**：`desktopTest` **227/227 ×2**（0 fail / 0 skip）；Debug APK **18,384,209 B** /
   Release **3,602,835 B**；desktop app **126MB** / MSI **67,689,162 B**；`OrbitGlassTest`、`MaintenanceTest` 3 例、
   `SettingsDataCardsTest` 全绿；截图 `19-settings-data-cards.png` / `probe-miuix-glass.png`。
@@ -282,7 +282,7 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
   派生索引（active/allActive/trash/project/taskById/openCount）以不可变对象 + `@Volatile` 整体发布、按业务列表引用复用（设置/主题写入不重建）；聚合视图排除归档项目任务。
 - 搜索 300ms 防抖 + 每类 20 条上限（对齐 Flutter `globalSearch` 默认 limit，结果行 Lazy 虚拟化）；附件单任务 20 个/25MB、Android 缩略图 `inSampleSize` 降采样、冲突留档剥离附件。
 - 图标运行期解析一次后缓存；玻璃由 Miuix `miuix-blur` 按绘制层采样（页头/底栏/FAB 同源兄弟节点；API<33 / 无 shader 回退实色面）。
-- 启动/内存以模拟器 Release 实测为准（`perf-metrics/cmp-mobile.mjs`：冷启动 p50 约 0.8–2.0s、warm p50 约 0.5s、PSS 约 32–35MB；software-gpu 下 jank 记 null 并按门禁 SKIP，不伪造真机帧数据）；20k 纯逻辑探针（过滤/统计/JSON）纳入全量测试。
+- 启动/内存以模拟器 Release 实测为准（`perf-metrics/cmp-mobile.mjs`：冷启动 p50 约 0.8–2.0s、warm p50 约 0.5–1.0s、PSS 约 32–40MB；阈值缺失/指标缺项 fail-closed exit 1，software-gpu 下 jank 记 null 并按门禁显式 SKIP，不伪造真机帧数据）；20k 纯逻辑探针（过滤/统计/JSON）纳入全量测试。
 
 ## 发版
 
@@ -292,7 +292,8 @@ node scripts/sync-version.mjs --check  # CI 校验
 node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix + SaltUI 依赖断言）
 node scripts/token-parity.mjs          # Flutter 现网 ↔ CMP token 逐值对拍（色彩/间距/圆角/组件几何）
 node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检
-node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（9 项）
+node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（11 项）
+node ../../perf-metrics/cmp-mobile.mjs --self-test # 性能门禁自检（10 项 fail-closed）
 node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md（9 门禁）
 ```
 
@@ -302,6 +303,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 | 项 | 证据 |
 | --- | --- |
+| 第三十轮 OFS2 备份互通 + 对齐/门禁收口（2026-12-20） | **OFS2 v2 双向互通**：`CoreBackupCodec` 11 表映射 + PBKDF2 600k/分帧 AES-GCM/帧序号 AAD + `end` 后 CMP 扩展帧无损往返；旧 JSON 信封读兼容；跨语言夹具 `fixtures/cross-shell/{core_v2_backup,cmp_core_v2_backup}.orfullsync.b64` + Rust `cmp_backup_interop` 2/2；**UI/数据**：搜索三态、日期选择器日/月/年+节假日、保存筛选器自定义天数、已完成左滑「恢复」、日历描述标记、活动流 30/100 分页+格式化、子对象变更回写父任务 updatedAt、云合并远端 ID 重映射、CSV 只匹配存活项、统计/快速解析/项目回顾排序修正；**门禁**：style-check 先扫描后判定+覆盖全生产源集、cmp-mobile 阈值缺失 exit1/自检 10 项/`--record` 防污染、version-monotonic fail-closed、预发布版本支持、ktlint 覆盖 desktopApp、rollback 11 项、工作流补自检/双跑/versionCode/latest.json 等待/dry-run 不误拦；`desktopTest` **318/318 ×2**（4m39s / 4m18s，0 fail/0 skip）；Debug APK **35,264,798 B** / Release unsigned **4,061,571 B** / AAB **8,374,144 B** / desktop app **147,477,451 B**（254 文件）/ MSI **82,958,050 B**；模拟器 Release：冷启动 p50 **964ms** / p95 **1200ms**、热启动 p50 **570ms**、PSS **37.1MB**、jank software-gpu `null` SKIP（`--gate --allow-jank-skip --record` 通过）；静态门禁 10 项 + `pnpm bump:check` 全 0 |
 | 第二十九轮可发布终局（2026-12-20） | 日期敏感测试修复 + `activity-compose 1.13.1`；派生索引 `@Volatile` 单对象发布 + 按业务列表引用复用、看板/日历/保存筛选器单遍、列表修订号键；审计 8 项 P1 清零（重复完成派生/表单重复字段/归档项目排除/推迟动作时刻/同步业务写序号+前后台强制/回收站 TTL 自动清理/磁贴 context/CSV BOM+core 毫秒日期+ICS 完成态时区+同步凭据剥离+云端备份隔离+文案）与 P2（平台能力门控、摘要精确闹钟、小组件排序/整行点击、通知关闭记历史）；新增 `release-rollback.mjs`（9 项自检）并接入 9 门禁；性能探针 fail-closed + warmStart/设备指纹/自检 9 项；`desktopTest` **305/305 ×2**；Debug **35,264,798 B** / Release unsigned **4,028,803 B** / AAB **8,273,821 B** / desktop app **147,376,434 B**（254 文件）；模拟器 Release：冷启动 p50 **1535ms** / p95 **2323ms**、热启动 p50 **587ms** / p95 **1133ms**、PSS **39.7MB**，jank software-gpu `null` SKIP（默认 `--gate` 实测 exit 2 SKIP，`--gate --allow-jank-skip --record` 通过）；静态门禁 9/9 全 0，Rust CSV 解析测试通过 |
 | 第二十八轮剩余体验细项清零 | 批量九动作/双向派生/改期四档；计划内折叠持久化+行动画+已完成卡动画；议程自动定位今天；项目编辑四张预览卡+页头 ⋮；分享文本直建任务 + 通知完成/推迟后台广播队列；关于页 5 版本 63 条日志 + 28 组件 + Apache/MIT/ISC 全文 + 搜索；跨段拖拽 + 实时预览；列表/表格/看板/四象限窗口化加载更多；`desktopTest` **296/296 ×2**（3m00s / 2m53s）；Debug APK **28,199,465 B** / Release unsigned **4,028,803 B** / AAB **8,263,511 B** / desktop app **147,357,223 B**（254 文件）；模拟器 Release 性能冷启动 p50 **1273ms** / p95 **1550ms** / PSS **32.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate --record` 通过；静态门禁 8/8 全 0，PARITY §二仅余 iOS/桌面平台边界 |
 | 第二十七轮 Flutter 1:1 回归 + SaltUI 融合 + 最新依赖 | Gradle 9.9.4 / Miuix 0.9.5-rc06 / Ktor 3.6.3 / datetime 0.9.0 / fragment 1.9.2；回退 Apple 风格、恢复 Flutter v2 token 并新增 `token-parity.mjs`（118/118）；SaltUI `RoundedColumn` 分组卡 + `ripple` 按压 + `Switcher`；今天页签统一 `TaskListScreen`（逾期置顶/已完成折叠卡/筛选弹层/完整表单 NLP 与重复编辑器/跨模块返回历史）；第三批清零同步改密重传回滚/CSV 跨端/详情行内/日历收周条与时间轴比例/拖拽预览/同步账本/性能热路径/发版门禁；`desktopTest` **282/282 ×2**（8m22s / 9m29s）；Debug APK **27,169,230 B** / Release unsigned **3,996,007 B** / AAB **8,183,231 B** / desktop app **147,261,946 B**（254 文件）；模拟器性能冷启动 p50 **1572ms** / p95 **2683ms** / PSS **39.9MB**（Flutter 参照 2.31–4.59s / 90–97MB；p50/PSS 优于参照，p95 在参照区间内，jank software-gpu SKIP），`cmp-mobile.mjs --gate --record` 通过；静态门禁全 0 |
@@ -326,7 +328,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
 | 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` 通过：Release 冷启动 p50 **1535ms** / p95 **2323ms**、热启动 p50 **587ms** / p95 **1133ms**、PSS **39.7MB**（无头 swiftshader，已回写 `measured` 与设备/GPU/版本指纹）；jank 5 场景 software-gpu 记 `null`，默认 `--gate` 实测 exit 2 SKIP（不伪报通过） |
-| UI token/a11y | `scripts/style-check.mjs`：35/95 文件，0 裸 hex / 5 白 / 1 黑 / 0 裸 Duration / 0 println / 0 TODO / 0 Material；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
+| UI token/a11y | `scripts/style-check.mjs`：36/151 文件，0 裸 hex / 5 白 / 1 黑 / 0 裸 Duration / 0 println / 0 TODO / 0 Material；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
@@ -335,7 +337,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |
 | 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验；同步口令只存校验器（`SyncCryptoTest`） |
-| 加密备份 | `.orfullsync` 密文信封导出/预览/覆盖恢复、错误口令拒绝、跨设备同口令恢复（`FullBackupTest`）；云端 WebDAV 时间戳副本 + latest 槽 |
+| 加密备份 | `.orfullsync` OFS2 v2 导出/预览/覆盖恢复、错误口令/篡改/截断/弱 KDF 拒绝、跨设备同口令恢复、11 表映射与 CMP 扩展帧无损往返（`CoreBackupInteropTest` / `CoreBackupFixtureTest`）；Rust core 直接导入 CMP 夹具（`cmp_backup_interop`）；云端 WebDAV/S3 同时列出两端备份 + latest 槽 |
 | Android 小组件 | RemoteViews 今日截止/逾期 5 行 + 勾选广播入队 + 回前台落库（`WidgetSnapshotTest`）；磁贴副标题计数与「今天」跳转 |
 | 自动备份 | 六档排期纯函数断言 + 加密信封恢复（主密码）；本机产出备份文件并从列表恢复 |
 | 生物识别 | Android BiometricPrompt + Keystore 编译/打包通过；真机指纹待人工验收 |

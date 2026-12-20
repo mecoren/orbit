@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### CMP 第三十轮：OFS2 备份互通、UI/数据缺口清零与发版门禁硬化（2026-12-20）
+
+- **OFS2 `.orfullsync` 双向互通**：新增纯 Kotlin `CoreBackupCodec`（PBKDF2 600k 随机盐 + 分帧 AES-256-GCM + 帧序号 AAD + 截断/篡改/弱 KDF/表计数校验）；CMP ↔ Flutter/Rust core 11 张业务表双向映射（项目/任务/子任务/标签/关联/评论/关系/提醒/筛选器/模板；毫秒↔本地日、重复结束条件、ID/外键保留）；`end` 帧后追加加密 `cmp_extension` 帧无损保留附件/回收站/设置（core 读到 `end` 即停、忽略尾帧）；旧 CMP JSON 信封读兼容；备份页/本机文件/云端列表改字节流并同时列出两端备份，文件名对齐 `backupYYYY-MM-DD-device.orfullsync`；跨语言夹具 `fixtures/cross-shell/{core_v2_backup,cmp_core_v2_backup}.orfullsync.b64` + Rust `cmp_backup_interop` 2/2 验证双向导入。
+- **UI/交互对齐**：已完成任务左滑「恢复」+ undo 图标（新增 `undo` 图标）；搜索防抖/加载/错误三态不再闪「没有找到相关内容」；保存筛选器支持自定义 N 天内截止；日期选择器标题点击循环日→月→年层级并叠加节假日休/班标记；日历选中日行保留描述标记；活动流默认 30 条→100 条分页并按 Flutter 同口径格式化结构化 detail；子任务/评论/提醒/附件变更回写父任务 `updatedAt`；恢复任务时解绑已删除项目。
+- **数据/同步稳健性**：`mergeFromRemote` 远端 ID 重映射（同 uuid 复用本机 id，新实体分配新 id，并改写 projectId/labelIds/关系/模板/筛选器条件引用，消除跨端撞号）；`importJson` 先校验快照形状，显式拒绝 core `orbit.plaintext-export` 等异形 JSON（不再静默解成空库覆盖）；CSV 仅匹配存活项目/标签；统计完成数包含无 `doneAt` 行且可用年份限 1900..当前年；快速解析纯时刻按本地时刻含秒口径顺延；项目回顾按逾期天数降序+标题；`Round30LogicTest` 覆盖。
+- **发版/性能门禁硬化**：`style-check` 计数移到扫描后并覆盖全部生产源集 + desktopApp；`cmp-mobile` 阈值缺失 exit 1、`--self-test` 10 项接入 CI/release、`--record` 禁止非 CMP 包污染基线；`version-monotonic` 浅克隆/解析失败 fail-closed；`sync-version`/`bump-version` 支持预发布版本；`ktlint-check` 覆盖 desktopApp 且 spawn 失败即失败；`release-rollback` 11 项（含预发布排序）；工作流补性能/回滚自检、单测双跑、APK `versionCode` 校验、等待主链 `latest.json` 就绪、dry-run 不误拦 CMP Secrets、`build-ffi` 跨平台 `llvm-ar`。
+- **验证**：`desktopTest` **318/318 ×2**（4m39s / 4m18s，0 fail / 0 skip）；静态门禁 10 项 + `pnpm bump:check` 全 0；Rust `cmp_backup_interop` 2/2；Debug APK **35,264,798 B** / Release unsigned **4,061,571 B** / AAB **8,374,144 B** / desktop app **147,477,451 B**（254 文件）/ MSI **82,958,050 B**；模拟器 Release 冒烟通过 + 截图 `r30-today.png` 目检；性能 `--gate --allow-jank-skip --record` 通过：冷启动 p50 **964ms** / p95 **1200ms**、热启动 p50 **570ms**、PSS **37.1MB**、jank software-gpu `null` SKIP（cwd `apps/mobile-cmp`；Flutter 参照包在同 16KB 模拟器启动超时，不伪造同口径 A/B）。详见 `apps/mobile-cmp/docs/PLAN-2026-12-20-round30.md`。
+
 ### Rune 壳 R47：最新上游 a2c59a47、长尾清零与生产验收（2026-12-20）
 
 - **上游追新**：`apps/desktop-rune` Rune / Rune Kit `4c426d10` → `a2c59a47`（2026-12-20 dev HEAD，+16 提交：EG1-PR5 空间节点裁剪窗口、平滑纯滚动、虚拟化离屏焦点保持、空间偏移绘制/命中一致、a11y 增量几何）；零 API 适配；`Cargo.lock` 依赖图不变；关于页开源组件版本同步 `dev a2c59a47`。
