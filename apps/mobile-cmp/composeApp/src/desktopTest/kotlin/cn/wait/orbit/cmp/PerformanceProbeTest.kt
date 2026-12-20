@@ -1,7 +1,10 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.timelineBlocksForDay
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.Task
@@ -85,5 +88,39 @@ class PerformanceProbeTest {
         val heapMb = (rt.totalMemory() - rt.freeMemory()) / 1024 / 1024
         println("PERF heap after 20k tasks ${heapMb}MB")
         assertTrue(heapMb < 512, "20k 任务堆占用异常 ${heapMb}MB")
+    }
+
+    private class ProbeStorage : OrbitStorage {
+        private var text: String? = null
+        override fun read(): String? = text
+        override fun write(text: String) {
+            this.text = text
+        }
+    }
+
+    @Test
+    fun largeBatchAndTimelineProbe() {
+        val tasks = buildTasks(5_000)
+        val today = LocalDate(2026, 12, 13).toEpochDays().toInt()
+        val repo = OrbitRepository(ProbeStorage())
+        repo.restore(OrbitData(tasks = tasks))
+        val ids = tasks.filter { !it.done }.take(2_000).map { it.id }
+        val batchStart = System.nanoTime()
+        val done = repo.batchSetDone(ids)
+        val batchMs = (System.nanoTime() - batchStart) / 1_000_000
+        println("PERF batchSetDone 2k/5k ${batchMs}ms")
+        assertTrue(done.changed > 0)
+        assertTrue(batchMs < 1_500, "批量完成超时 ${batchMs}ms")
+
+        val timelineTasks = tasks.take(1_000).mapIndexed { index, task ->
+            task.copy(dueDate = today, dueTime = 9 * 60 + (index % 300))
+        }
+        val (blocks, timelineMs) = timed("timeline 1k") { timelineBlocksForDay(timelineTasks, today) }
+        assertTrue(blocks.isNotEmpty())
+        assertTrue(timelineMs < 200, "时间轴分桶超时 ${timelineMs}ms")
+
+        val (search, searchMs) = timed("search 5k") { repo.search("性能任务 1") }
+        assertTrue(search.tasks.isNotEmpty())
+        assertTrue(searchMs < 500, "搜索超时 ${searchMs}ms")
     }
 }

@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.data
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import cn.wait.orbit.cmp.core.crypto.EncryptedPayload
 import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
@@ -109,8 +110,15 @@ class OrbitRepository(
     private val writeMutex = Mutex()
 
     /** 主线程每次 mutation 自增；后台按代次判断是否已有更新的快照写过。 */
+    @Volatile
     private var generation = 0L
+
+    @Volatile
     private var writtenGeneration = 0L
+
+    /** 单落盘 worker（同批多次 mutation 合并，不再每次 mutation 起一个协程）。 */
+    @Volatile
+    private var persistJob: Job? = null
 
     private val initialPassword: String? = password
     private var secretKey: ByteArray? = null
@@ -126,7 +134,9 @@ class OrbitRepository(
         private set
 
 
-    var data: OrbitData by mutableStateOf(backfillSyncKeys(load()))
+    // 引用相等策略：每次 mutation 都会产出新 OrbitData 实例，直接跳过 20k 任务的
+    // 结构深比较（默认 structuralEqualityPolicy 会逐字段比较 tasks 列表直到差异点）。
+    var data: OrbitData by mutableStateOf(backfillSyncKeys(load()), referentialEqualityPolicy())
 
     // 分域修订号：派生缓存键用它替代整份 data（O(1) 比较，避免 remember 深比较
     // 整个 OrbitData；且只在对应表引用变化时重算派生）。
@@ -293,18 +303,28 @@ class OrbitRepository(
             persist(data)
             return
         }
-        val target = ++generation
-        saveScope.launch {
-            // 16ms 合批窗：同一帧/同一次批量操作内的多次 mutation 只落最后一次。
-            delay(16)
-            writeMutex.withLock {
-                // 排队期间已有更晚的 mutation → 让更晚代次落盘，本次跳过；
-                // 只按 writtenGeneration 判断会让同批 N 次 mutation 逐个落盘（合批失效）。
-                if (target < generation) return@withLock
-                // 已有同代或更晚代次落盘 → 跳过。
-                if (target <= writtenGeneration) return@withLock
-                persist(data)
-                writtenGeneration = target
+        generation += 1
+        if (persistJob?.isActive == true) return
+        persistJob = saveScope.launch {
+            while (true) {
+                delay(16)
+                var stop = false
+                writeMutex.withLock {
+                    val target = generation
+                    if (writtenGeneration < target) {
+                        persist(data)
+                        writtenGeneration = target
+                    }
+                    if (generation == target) {
+                        persistJob = null
+                        stop = true
+                    }
+                }
+                if (stop) {
+                    // 关掉 worker 后再核对一次代次，覆盖「判断落盘 → 置空」窗口内的新写入。
+                    if (generation > writtenGeneration) schedulePersist()
+                    break
+                }
             }
         }
     }
@@ -761,10 +781,11 @@ class OrbitRepository(
     /** 批量写：一次 mutation 落全部选中任务（撤销为单次快照回滚）。 */
     fun batchUpdate(ids: Collection<Long>, block: (Task) -> Task) {
         if (ids.isEmpty()) return
+        val idSet = ids.toHashSet()
         val today = todayLocal().epochDay()
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
-                if (task.id in ids) block(task).copy(updatedAt = today) else task
+                if (task.id in idSet) block(task).copy(updatedAt = today) else task
             })
         }
     }
@@ -840,29 +861,23 @@ class OrbitRepository(
         val spawned: Int,
     )
 
+    private data class DoneTransition(
+        val completed: Task,
+        val spawned: Task?,
+        val nextId: Long,
+    )
+
     /**
-     * 仅在 [d] 上执行一次完成/取消完成（不落盘）：供单条 toggleDone 与批量完成共用，
-     * 保证重复任务推进下一实例、活动流与提醒迁移只有一份实现。
+     * 单个未完成任务的完成迁移（活动流/重复下一实例/提醒平移），供单条与批量完成共用；
+     * 纯计算不复制整表，批量路径因此可以一趟扫描完成任意数量勾选。
      */
-    private fun toggleDoneIn(
-        d: OrbitData,
-        id: Long,
+    private fun completeTaskTransition(
+        task: Task,
+        nextIdIn: Long,
+        spawnPosition: Int,
         today: Int,
         now: Long,
-    ): Pair<OrbitData, ToggleResult?> {
-        val task = d.tasks.firstOrNull { it.id == id } ?: return d to null
-        if (task.done) {
-            val reopened =
-                task.copy(
-                    status = TaskStatus.PENDING,
-                    doneAt = null,
-                    updatedAt = today,
-                    activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
-                )
-            val next = d.copy(tasks = d.tasks.map { if (it.id == id) reopened else it })
-            return next to ToggleResult(reopened, false, null)
-        }
-
+    ): DoneTransition {
         val nextDue = nextRepeatDue(task, today)
         val completed =
             task.copy(
@@ -880,17 +895,12 @@ class OrbitRepository(
                                     ?: nextDue.toString()
                             appendActivity(
                                 base,
-                                Activity(
-                                    now + 1,
-                                    "repeat_rollover",
-                                    activityField("target", target),
-                                    now,
-                                ),
+                                Activity(now + 1, "repeat_rollover", activityField("target", target), now),
                             )
                         }
                     },
             )
-        var nextId = d.nextId
+        var nextId = nextIdIn
         // 下一实例继承提醒：对齐 core `NextInstancePlan.delta_ms`，按 due 真实
         // 时间差整体平移（兼容 DST，不再用「日差×24h」）；全部存活提醒随系列延续。
         val nextDueTime =
@@ -943,17 +953,51 @@ class OrbitRepository(
                     subtasks = task.subtasks.map { it.copy(id = nextId++, done = false) },
                     createdAt = today,
                     updatedAt = today,
-                    position = (d.tasks.minOfOrNull { it.position } ?: 0) - 1,
+                    position = spawnPosition - 1,
                 )
             } else {
                 null
             }
+        return DoneTransition(completed, spawned, nextId)
+    }
+
+    /**
+     * 仅在 [d] 上执行一次完成/取消完成（不落盘）：供单条 toggleDone 与表单编辑共用，
+     * 保证重复任务推进下一实例、活动流与提醒迁移只有一份实现。
+     */
+    private fun toggleDoneIn(
+        d: OrbitData,
+        id: Long,
+        today: Int,
+        now: Long,
+    ): Pair<OrbitData, ToggleResult?> {
+        val task = d.tasks.firstOrNull { it.id == id } ?: return d to null
+        if (task.done) {
+            val reopened =
+                task.copy(
+                    status = TaskStatus.PENDING,
+                    doneAt = null,
+                    updatedAt = today,
+                    activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
+                )
+            val next = d.copy(tasks = d.tasks.map { if (it.id == id) reopened else it })
+            return next to ToggleResult(reopened, false, null)
+        }
+        val transition =
+            completeTaskTransition(
+                task = task,
+                nextIdIn = d.nextId,
+                spawnPosition = d.tasks.minOfOrNull { it.position } ?: 0,
+                today = today,
+                now = now,
+            )
         val next =
             d.copy(
-                tasks = d.tasks.map { if (it.id == id) completed else it } + listOfNotNull(spawned),
-                nextId = nextId,
+                tasks = d.tasks.map { if (it.id == id) transition.completed else it } +
+                    listOfNotNull(transition.spawned),
+                nextId = transition.nextId,
             )
-        return next to ToggleResult(task, true, spawned)
+        return next to ToggleResult(task, true, transition.spawned)
     }
 
     /**
@@ -975,11 +1019,11 @@ class OrbitRepository(
     /**
      * 批量完成/取消完成（对齐 Flutter `_runBatch(BatchAction.toggleDone)`）：
      * 目标由选中集派生（只要还有未完成就统一完成，否则统一取消完成）；
-     * 完成重复任务按要求推进下一期，整批一次 mutation（撤销走调用方快照）。
+     * 完成重复任务按要求推进下一期，整批一趟扫描一次 mutation（撤销走调用方快照）。
      */
     fun batchSetDone(ids: Collection<Long>): BatchDoneResult {
         if (ids.isEmpty()) return BatchDoneResult(targetDone = false, changed = 0, spawned = 0)
-        val idSet = ids.toSet()
+        val idSet = ids.toHashSet()
         val targets = data.tasks.filter { it.id in idSet }
         val targetDone = BatchActions.toggleDoneTarget(targets)
         val today = todayLocal().epochDay()
@@ -987,18 +1031,48 @@ class OrbitRepository(
         var changed = 0
         var spawned = 0
         mutate { initial ->
-            var cur = initial
-            for (task in targets) {
-                val current = cur.tasks.firstOrNull { it.id == task.id } ?: continue
-                if (current.done == targetDone) continue
-                val (next, res) = toggleDoneIn(cur, task.id, today, now)
-                if (res != null) {
-                    cur = next
+            var nextId = initial.nextId
+            var spawnPosition = initial.tasks.minOfOrNull { it.position } ?: 0
+            val result = ArrayList<Task>(initial.tasks.size + targets.size.coerceAtMost(16))
+            val spawnedTasks = ArrayList<Task>()
+            for (task in initial.tasks) {
+                if (task.id !in idSet || task.done == targetDone) {
+                    result += task
+                    continue
+                }
+                if (!targetDone) {
+                    result +=
+                        task.copy(
+                            status = TaskStatus.PENDING,
+                            doneAt = null,
+                            updatedAt = today,
+                            activities =
+                                appendActivity(
+                                    task.activities,
+                                    Activity(now, "reopen", "重新打开任务", now),
+                                ),
+                        )
                     changed++
-                    if (res.spawned != null) spawned++
+                } else {
+                    val transition =
+                        completeTaskTransition(
+                            task = task,
+                            nextIdIn = nextId,
+                            spawnPosition = spawnPosition,
+                            today = today,
+                            now = now,
+                        )
+                    nextId = transition.nextId
+                    result += transition.completed
+                    changed++
+                    transition.spawned?.let {
+                        spawnedTasks += it
+                        spawned++
+                        spawnPosition -= 1
+                    }
                 }
             }
-            cur
+            initial.copy(tasks = result + spawnedTasks, nextId = nextId)
         }
         return BatchDoneResult(targetDone, changed, spawned)
     }
@@ -2592,6 +2666,11 @@ class OrbitRepository(
         // 仅匹配存活项目/标签（与 core csv_import_api 一致；墓碑同名项不得再挂新任务）。
         val newProjects = data.projects.filter { it.deletedAt == null }.toMutableList()
         val newLabels = data.labels.filter { it.deletedAt == null }.toMutableList()
+        val projectIdsByKey = HashMap<String, Long>(newProjects.size * 2)
+        newProjects.forEach { projectIdsByKey[it.title.lowercase()] = it.id }
+        val labelIdsByKey = HashMap<String, Long>(newLabels.size * 2)
+        newLabels.forEach { labelIdsByKey[it.title.lowercase()] = it.id }
+        val uuidBase = Clock.System.now().toEpochMilliseconds()
         val batch = mutableListOf<Task>()
         val notes = mutableListOf<String>()
         var imported = 0
@@ -2622,9 +2701,11 @@ class OrbitRepository(
                 if (notes.size < 20) notes += "第 ${row.sourceLine} 行跳过：${row.skipReason}"
             } else {
                 val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
-                    newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                    val key = name.lowercase()
+                    projectIdsByKey[key] ?: run {
                         val id = next++
                         newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
+                        projectIdsByKey[key] = id
                         id
                     }
                 }
@@ -2632,9 +2713,11 @@ class OrbitRepository(
                     if (name.isBlank()) {
                         null
                     } else {
-                        newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                        val key = name.lowercase()
+                        labelIdsByKey[key] ?: run {
                             val id = next++
                             newLabels += Label(id, name, "#3B82F6")
+                            labelIdsByKey[key] = id
                             id
                         }
                     }
@@ -2643,7 +2726,7 @@ class OrbitRepository(
                 val status = row.status ?: TaskStatus.PENDING
                 batch += Task(
                     id = id,
-                    uuid = "import-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    uuid = "import-$id-$uuidBase",
                     title = row.title,
                     description = row.description?.takeIf { it.isNotBlank() },
                     projectId = projectId,

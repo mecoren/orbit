@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.ActivityFormat
+import cn.wait.orbit.cmp.data.CoreBackupCodec
 import cn.wait.orbit.cmp.data.CsvImportPreset
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -17,6 +18,7 @@ import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -247,5 +249,28 @@ class Round31LogicTest {
         repo.addSubtask(id, "子任务关键字")
         val hit = repo.search("子任务关键字")
         assertEquals(listOf(id), hit.tasks.map { it.id })
+    }
+
+    @Test
+    fun ofs2ReadsOversizedRowSplitAcrossFrames() {
+        val big = "a".repeat(CoreBackupCodec.FRAME_PLAIN_MAX + 4096)
+        val data =
+            OrbitData(
+                tasks = listOf(
+                    Task(id = 1, uuid = "big-row", title = "超大行", description = big, createdAt = 1, updatedAt = 1),
+                ),
+            )
+        val bytes = CoreBackupCodec.export(data, "secret-123", "dev-test", includeExtension = false)
+        val read = CoreBackupCodec.read(bytes, "secret-123")
+        val row = read.tables["todo_tasks"]!!.single()
+        assertEquals(big.length, row["description"]!!.jsonPrimitive.content.length)
+    }
+
+    @Test
+    fun ofs2EmptyBackupRoundTrips() {
+        val bytes = CoreBackupCodec.export(OrbitData(), "secret-123", "dev-test", includeExtension = false)
+        val read = CoreBackupCodec.read(bytes, "secret-123")
+        assertTrue(read.tableCounts.values.all { it == 0 })
+        assertTrue(read.tables.values.all { it.isEmpty() })
     }
 }

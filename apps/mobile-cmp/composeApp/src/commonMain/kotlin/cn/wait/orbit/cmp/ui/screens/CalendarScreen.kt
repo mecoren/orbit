@@ -145,27 +145,32 @@ fun CalendarScreen(state: OrbitAppState) {
             DayGroup(group.day, dateFromEpochDay(group.day), group.tasks)
         }
     }
-    // 月圆点/每日任务 id/周圆点一次遍历：避免对大列表连续做 3 遍全表扫描。
-    val monthDots = remember(tasks, year, month, weekStart, weekEnd) {
+    // 月圆点一次遍历（按 epochDay 区间比较，不为每条任务构造 LocalDate）；周圆点独立
+    // remember，周位移不再重算整月。
+    val monthStartDay = LocalDate(year, month, 1).epochDay()
+    val monthEndDay = monthStartDay + cn.wait.orbit.cmp.core.time.daysInMonth(year, month)
+    val monthDots = remember(tasks, year, month) {
         val dotDays = HashSet<Int>()
         val dotTasks = HashMap<Int, ArrayList<Task>>()
-        val weekDots = HashSet<Int>()
         tasks.forEach { task ->
             if (task.done) return@forEach
             val due = task.dueDate ?: return@forEach
-            val d = dateFromEpochDay(due)
-            if (d.year == year && d.month.number == month) {
-                dotDays += d.day
-                dotTasks.getOrPut(d.day) { ArrayList() } += task
-            }
-            if (due in weekStart..weekEnd) weekDots += due
+            if (due < monthStartDay || due >= monthEndDay) return@forEach
+            val day = dateFromEpochDay(due).day
+            dotDays += day
+            dotTasks.getOrPut(day) { ArrayList() } += task
         }
-        Triple(dotDays, dotTasks.mapValues { (_, list) -> list.sortedBy { it.id }.map { it.id } }, weekDots)
+        dotDays to dotTasks.mapValues { (_, list) -> list.sortedBy { it.id }.map { it.id } }
     }
     val dotDays = monthDots.first
     // 每日圆点挂的任务 id（最多显示 4 个 +「+N」；点圆点改期）
     val dotTasksByDay = monthDots.second
-    val weekDotDays = monthDots.third
+    val weekDotDays = remember(tasks, weekStart, weekEnd) {
+        tasks.asSequence()
+            .filter { !it.done && it.dueDate != null && it.dueDate in weekStart..weekEnd }
+            .map { it.dueDate!! }
+            .toHashSet()
+    }
     val holidayMarkers = remember(state.repo.data.holidays, year, month) {
         val prefix = "$year-" + month.toString().padStart(2, '0') + "-"
         buildMap {
@@ -183,6 +188,15 @@ fun CalendarScreen(state: OrbitAppState) {
     val dayTasks = remember(tasks, selected) {
         tasks.filter { it.dueDate == selected }
             .sortedWith(compareBy({ it.done }, { it.dueTime ?: Int.MAX_VALUE }))
+    }
+    val timelineBlocks = remember(tasks, selected, timelineSpan, viewMode) {
+        if (viewMode == CalendarViewMode.TIMELINE) {
+            (0 until timelineSpan).associateWith { offset ->
+                timelineBlocksForDay(tasks, selected + offset)
+            }
+        } else {
+            emptyMap()
+        }
     }
 
     fun shiftMonth(delta: Int) {
@@ -565,9 +579,7 @@ fun CalendarScreen(state: OrbitAppState) {
                             }
                         }
                     }
-                    val hasTimeline = (0 until timelineSpan).any {
-                        timelineBlocksForDay(tasks, selected + it).isNotEmpty()
-                    }
+                    val hasTimeline = timelineBlocks.values.any { it.isNotEmpty() }
                     if (!hasTimeline) {
                         item(key = "timeline-empty") {
                             OrbitEmptyState(
@@ -579,7 +591,7 @@ fun CalendarScreen(state: OrbitAppState) {
                     }
                     (0 until timelineSpan).forEach { offset ->
                         val day = selected + offset
-                        val blocks = timelineBlocksForDay(tasks, day)
+                        val blocks = timelineBlocks[day].orEmpty()
                         item(key = "timeline-$day") {
                             Column {
                                 DayHeader(state, dateFromEpochDay(day), blocks.size)
@@ -977,8 +989,10 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
 @Composable
 private fun YearHead(state: OrbitAppState, year: Int) {
     val colors = OrbitTheme.colors
-    val done = state.repo.activeTasks.count {
-        it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year
+    val done = remember(state.repo.tasksRevision, year) {
+        state.repo.activeTasks.count {
+            it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year
+        }
     }
     Row(verticalAlignment = Alignment.Top) {
         Text(

@@ -198,19 +198,22 @@ object CoreBackupCodec {
         }
         writer.writeAndFlush("""{"kind":"end"}""".encodeToByteArray())
         if (includeExtension) {
-            val ext =
-                buildJsonObject {
-                    put("kind", "cmp_extension")
-                    put("version", EXTENSION_VERSION)
-                    put("data", json.encodeToJsonElement(OrbitData.serializer(), data))
-                }
-            writer.write(json.encodeToString(JsonObject.serializer(), ext).encodeToByteArray())
+            // 直接拼字符串避免为整库附件再造一棵 JsonElement 树（与 core 的流式口径一致）。
+            val dataJson = json.encodeToString(OrbitData.serializer(), data)
+            writer.write(
+                """{"kind":"cmp_extension","version":$EXTENSION_VERSION,"data":$dataJson}""".encodeToByteArray(),
+            )
             writer.flushFrame()
         }
         return writer.finish()
     }
 
     /** 读取并校验整份 OFS2 备份（口令错误/篡改/截断/弱 KDF/表计数不一致均拒绝）。 */
+    private fun ByteArray.containsLineBreak(): Boolean {
+        for (b in this) if (b == '\n'.code.toByte()) return true
+        return false
+    }
+
     fun read(
         bytes: ByteArray,
         password: String,
@@ -245,17 +248,23 @@ object CoreBackupCodec {
         var lastTableIndex = -1
         var sawEnd = false
         val tail = ByteSink()
-        while (true) {
-            val frame = reader.nextFrame() ?: break
-            if (sawEnd) {
-                tail.write(frame)
-                continue
-            }
-            val text = frame.decodeToString().trim()
-            if (text.isEmpty()) continue
-            val obj = parseObject(frame, "正文帧")
-            val kind = obj.str("kind")
-            when (kind) {
+        // 表记录是换行分隔的 JSON 流：单行 > frame_plain_max 时 FrameWriter 会拆成多帧，
+        // 读取侧必须按换行重组跨帧记录（与 core `read_records` 同口径）。
+        val carry = ByteSink()
+        val controlKinds = setOf("table", "table_end", "end", "meta")
+
+        fun acceptRecord(obj: JsonObject) {
+            val table = current ?: throw BackupFormatException("记录帧出现在表边界之外")
+            tables.getOrPut(table) { mutableListOf() }.add(obj)
+            rowCounts[table] = (rowCounts[table] ?: 0) + 1
+        }
+
+        fun drainRecordLines() {
+            carry.drainLines { line -> acceptRecord(parseObject(line, "记录帧")) }
+        }
+
+        fun acceptControl(obj: JsonObject) {
+            when (val kind = obj.str("kind")) {
                 "table" -> {
                     val name = obj.str("name") ?: throw BackupFormatException("table 帧缺少表名")
                     if (name !in TABLES) throw BackupFormatException("表 $name 不在恢复白名单")
@@ -278,15 +287,51 @@ object CoreBackupCodec {
                     sawEnd = true
                 }
                 "meta" -> throw BackupFormatException("v2 正文出现重复元数据帧")
-                null -> {
-                    val table = current ?: throw BackupFormatException("记录帧出现在表边界之外")
-                    tables.getOrPut(table) { mutableListOf() }.add(obj)
-                    rowCounts[table] = (rowCounts[table] ?: 0) + 1
-                }
                 else -> throw BackupFormatException("未知控制帧 kind=$kind")
             }
         }
+
+        while (true) {
+            val frame = reader.nextFrame() ?: break
+            if (sawEnd) {
+                tail.write(frame)
+                continue
+            }
+            if (carry.size > 0) {
+                // 跨帧记录收尾前若遇到合法控制帧：先把 carry 残留按完整记录落账。
+                if (!frame.containsLineBreak()) {
+                    val maybeControl = runCatching { parseObject(frame, "正文帧") }.getOrNull()
+                    val kind = maybeControl?.str("kind")
+                    if (maybeControl != null && kind != null && kind in controlKinds) {
+                        val pending = carry.toByteArray()
+                        carry.reset()
+                        if (pending.isNotEmpty()) acceptRecord(parseObject(pending, "记录帧"))
+                        acceptControl(maybeControl)
+                        continue
+                    }
+                }
+                carry.write(frame)
+                drainRecordLines()
+                continue
+            }
+            if (frame.containsLineBreak()) {
+                carry.write(frame)
+                drainRecordLines()
+                continue
+            }
+            if (frame.isEmpty()) continue
+            val maybeObj = runCatching { parseObject(frame, "正文帧") }.getOrNull()
+            val kind = maybeObj?.str("kind")
+            if (maybeObj != null && kind != null && kind in controlKinds) {
+                acceptControl(maybeObj)
+                continue
+            }
+            // 无换行的片段：可能是超大记录的中间帧，或恰好填满 4MiB 待下一帧补换行的记录。
+            if (current == null) throw BackupFormatException("记录帧出现在表边界之外")
+            carry.write(frame)
+        }
         if (!sawEnd) throw BackupFormatException("备份缺少结束标记（可能被截断）")
+        if (carry.size > 0) throw BackupFormatException("表记录缺少换行终止（可能被截断）")
         for ((table, declared) in tableCounts) {
             if (!seen.contains(table)) throw BackupFormatException("$table 清单声明有表但正文缺少表帧")
             val actual = rowCounts[table] ?: 0
@@ -1213,6 +1258,28 @@ object CoreBackupCodec {
         }
 
         fun toByteArray(): ByteArray = buf.copyOf(size)
+
+        fun containsLineBreak(): Boolean {
+            for (i in 0 until size) {
+                if (buf[i] == '\n'.code.toByte()) return true
+            }
+            return false
+        }
+
+        /** 取出全部完整行（以 `\n` 分隔）并保留未完成尾巴；空行跳过。 */
+        fun drainLines(onLine: (ByteArray) -> Unit) {
+            var start = 0
+            for (i in 0 until size) {
+                if (buf[i] != '\n'.code.toByte()) continue
+                if (i > start) onLine(buf.copyOfRange(start, i))
+                start = i + 1
+            }
+            if (start > 0) {
+                val remaining = size - start
+                if (remaining > 0) buf.copyInto(buf, 0, start, size)
+                size = remaining
+            }
+        }
     }
 }
 

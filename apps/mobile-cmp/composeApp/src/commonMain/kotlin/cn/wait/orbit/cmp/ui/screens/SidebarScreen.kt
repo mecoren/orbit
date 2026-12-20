@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,7 +116,7 @@ fun SidebarScreen(state: OrbitAppState) {
     val ungroupedCount = remember(activeTasks) {
         activeTasks.count { !it.done && it.projectId == null && !it.inTrash }
     }
-    val reviewIds = remember(state.repo.tasksRevision, state.repo.projectsRevision) {
+    val reviewIds = remember(state.repo.projectsRevision) {
         state.repo.projectsDueForReview().map { it.id }.toSet()
     }
     val trashCount = state.repo.trashTasks.size
@@ -287,12 +288,14 @@ fun SidebarScreen(state: OrbitAppState) {
                                 )
                             },
                             onLongPress = {
+                                val canIndent = planProjectIndent(visibleProjects, project.id, true) != null
+                                val canOutdent = planProjectIndent(visibleProjects, project.id, false) != null
                                 showProjectActions(
                                     state,
                                     overlay,
                                     project,
-                                    canIndent = planProjectIndent(visibleProjects, project.id, true) != null,
-                                    canOutdent = planProjectIndent(visibleProjects, project.id, false) != null,
+                                    canIndent = canIndent,
+                                    canOutdent = canOutdent,
                                     onIndent = { moveRight -> applyIndent(project, moveRight) },
                                 )
                             },
@@ -545,6 +548,10 @@ private fun ProjectRow(
     var dragDx by remember(project.id) { mutableStateOf(0f) }
     var dragDy by remember(project.id) { mutableStateOf(0f) }
     var dragging by remember(project.id) { mutableStateOf(false) }
+    val latestIndent by rememberUpdatedState(onIndent)
+    val latestMoveBy by rememberUpdatedState(onMoveBy)
+    val latestLongPress by rememberUpdatedState(onLongPress)
+    val latestClick by rememberUpdatedState(onClick)
 
     OrbitCardSegment(
         edge = edge,
@@ -568,16 +575,16 @@ private fun ProjectRow(
                             dragDx += amount
                         },
                         onDragEnd = {
-                            if (abs(dragDx) >= reparentPx) onIndent(dragDx > 0)
+                            if (abs(dragDx) >= reparentPx) latestIndent(dragDx > 0)
                             dragDx = 0f
                         },
                     )
                 }
                 .combinedClickable(
-                    onClick = onClick,
+                    onClick = { latestClick() },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPress()
+                        latestLongPress()
                     },
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -647,7 +654,7 @@ private fun ProjectRow(
                                 val steps = if (rowPx > 0f) round(dragDy / rowPx).toInt() else 0
                                 dragging = false
                                 dragDy = 0f
-                                if (steps != 0) onMoveBy(steps)
+                                if (steps != 0) latestMoveBy(steps)
                             },
                         ) { change, amount ->
                             change.consume()
