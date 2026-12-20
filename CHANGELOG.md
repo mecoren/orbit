@@ -23,6 +23,15 @@
 > 已于 2026-10-27 由 `chore(release)` 全部撤并回 0.1.0 条目；2026-11-16 正式发布 0.1.1
 > 时删除该旧 tag 并重打到本次发版提交，历史工作仍以 0.1.0 条目为准，不重复计数。
 
+## [Unreleased]
+
+### CMP 第三十三轮：重复任务与提醒生命周期、CSV 进度列对齐 core（2026-12-21）
+
+- **提醒生命周期**：完成重复/普通任务时清空已完成实例的提醒（对齐 core `complete_todo_task` 同事务软删旧提醒行），仅下一实例继承按 due 真实时间差平移的提醒副本；`dueReminders` 过滤已完成任务兜底历史/同步僵尸行；`ToggleResult.task` 返回完成后的任务态。
+- **重复实例克隆字段**：下一实例按 core `plan_next_recurring_instance` 口径克隆（标题/描述/项目/优先级/收藏/时长/重复规则 + 子任务标题重置），不复制标签与附件；嵌套子任务父子 ID 全量重映射到新行；已完成实例清空提醒。
+- **CSV 导入**：Orbit 14 列格式解析 `percent_done` 并随任务落库，导出→导入往返保留任务进度。
+- **回归**：`LunarAndHolidayTest` / `RepeatRepositoryTest` / `CsvImportTest` 新增断言；详见 `apps/mobile-cmp/docs/PLAN-2026-12-21-round33.md`。
+
 ## [0.1.5] - 2026-12-21
 
 > 本版归档自 `v0.1.4` 以来全部 `[Unreleased]` 改动（CMP 第二十二至三十二轮、Rune R46–R50、NSH 第 12–21 轮、GPUI 第 29–39 轮与四壳评估文档）。

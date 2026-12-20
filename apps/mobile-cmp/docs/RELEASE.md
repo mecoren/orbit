@@ -270,3 +270,20 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
 - **本机环境注记**：MSI 由 `jpackage` + WiX 3.11 产出；本机 Windows Installer ICE 服务对子进程
   不可访问（`LGHT0217 / Error 1719`），本地以 `light.exe -sval` 包装器跳过 ICE 校验构建成功
   （CI 标准 Windows runner 走正常 `packageMsi`）；Rust 构建改用本机 Strawberry Perl 后完成。
+
+## 9. 第三十三轮数据语义对齐验证记录（2026-12-21，版本 0.1.5 / versionCode 11）
+
+- **修复**：完成重复/普通任务时清空已完成实例提醒（对齐 core 软删旧行）、`dueReminders` 过滤已完成
+  僵尸行、`ToggleResult.task` 返回完成态；重复下一实例只克隆 core 同口径字段（不复制标签/附件，
+  嵌套子任务 `parentId` 全量重映射）；Orbit CSV 导入解析 `percent_done` 并落库。
+- **回归**：`desktopTest --rerun-tasks` **331/331 ×2**（0 fail / 0 skip，93 XML）；Rust
+  `cmp_backup_interop` 2/2、changelog 2/2；Tauri `release-consistency.test.ts` 12/12。
+- **产物**：Debug APK **19,673,228 B** / Release unsigned **3,951,064 B** / AAB **8,473,392 B** /
+  调试证书签名 Release **3,994,179 B**；desktop app **134,997,383 B（242 文件）** / MSI
+  **71,216,785 B**（本机 `packageMsi` 直接成功）。
+- **性能**：隔离模拟器 `emulator-5580`（`sdk_gphone16k_x86_64` API 37 / 16KB / SwiftShader）上
+  `cmp-mobile --gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record` exit 0：
+  冷启 p50 **736ms** / p95 **943ms**、热启 p50 **304ms** / p95 **993ms**、TOTAL PSS 中位
+  **36.0MB**、jank software-gpu `null` SKIP；基线 `measured` 已回写 0.1.5/11 指纹。
+- **门禁**：静态门禁 9/9（含重建 ktlint 基线）、`cmp-mobile --self-test` 14 项、
+  `pnpm bump:check` 与 `parity-report` 9/9 全通过；详见 `docs/PLAN-2026-12-21-round33.md` §四。

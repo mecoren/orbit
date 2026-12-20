@@ -350,13 +350,14 @@
 | 文档/门禁收口 | ✅ | `README` / `RELEASE` / `PARITY` 活跃口径切换纯 Miuix OS4；`androidApp` 注释清理；`release-readiness` 绑定第三十二轮计划；开源组件清单补 Miuix Material / Icons Symbol 并移除 SaltUI |
 | 软件 GPU 玻璃回退（性能） | ✅ | 新增 `orbitNativeGlassSupported()`（Android API<33 或 `ranchu/goldfish/sdk_gphone/generic/swiftshader` 软件环境关闭 RuntimeShader）：`OrbitGlassPanel` / `orbitHeaderGlass` 跳过 `textureBlur`、`OrbitPageHeader` 纯色回退、`GlassNavigationBar(backdrop=null)` 走库内 `surfaceContainer` 实色胶囊、`OrbitFab` 实心强调色、`OrbitGlassHeaderPage` 不录制 `layerBackdrop`；修复 SwiftShader 下 `Shader compilation error 'w' : memory exhausted` 导致的启动慢帧（p95 从 5450/18378ms 降至 1761/588ms），真机与桌面仍走完整 OS4 玻璃 |
 | 终验（R32-3） | ✅ | 全量 `desktopTest --rerun-tasks` **330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / 调试签名 Release **3,994,179 B** / desktop app **134,996,709 B（242 文件）** / MSI **71,220,881 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；模拟器 Release `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null` SKIP；静态门禁 9 项 + `bump:check` 全 0；详见 `docs/PLAN-2026-12-21-round32.md` §四 |
+| 第三十三轮数据语义对齐 | ✅ | 完成重复/普通任务时清空已完成实例提醒（对齐 core 软删旧行）+ `dueReminders` 过滤已完成僵尸行 + `ToggleResult.task` 返回完成态；重复下一实例只克隆 core 同口径字段（不复制标签/附件，子任务标题重置完成态并做嵌套 `parentId` 重映射，提醒按 due 真实时间差平移）；Orbit CSV 导入解析 `percent_done` 并随任务落库（14 列导出往返保留进度）；回归见 `FeatureTests` / `RepeatRepositoryTest` / `CsvImportTest` |
 
-## 二、差距与平台边界（第三十二轮复核 2026-12-21）
+## 二、差距与平台边界（第三十三轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017，`orbit-cmp-ffi` 仅探针）；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 主字段经 BOM + core 毫秒日期兼容可跨端导入（core 暂忽略 labels/percent_done 列）；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
-| 残余体验/语义边界 | 🟡 | 重复任务提醒滚动规则、日粒度 LWW/合并冲突语义、附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）与 Flutter/core 仍有差异；CSV/ICS 极端时区与重复字段差异另列审计报告；核心活动流/子对象事件与 30→100 分页已在第三十一轮对齐 |
+| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017，`orbit-cmp-ffi` 仅探针）；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 主字段经 BOM + core 毫秒日期兼容可跨端导入（CMP 侧已解析 labels/percent_done，core 暂忽略这两列）；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
+| 残余体验/语义边界 | 🟡 | 日粒度 LWW/合并冲突语义（`updatedAt` 仅到天）、附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）与 Flutter/core 仍有差异；重复任务提醒生命周期/下一实例克隆字段与 CSV 进度列已在第三十三轮对齐 core；CSV/ICS 极端时区与重复字段差异另列审计报告；核心活动流/子对象事件与 30→100 分页已在第三十一轮对齐 |
 | 应用商店灰度 / 回滚账号动作 | 🟡 | `release-rollback.mjs` 覆盖 GitHub Release `latest-cmp.json` 回滚清单；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；冷启动/热启动/PSS 有模拟器实测；真机帧耗时与 Android vitals 需真实设备/商店后台 |
 | iOS Xcode 工程 / 真机打包 | 🟡 | K/N 平台能力与 SwiftUI/Widget 源码已备，CI macOS job 链接三套 framework；Xcode 工程/签名 IPA/TestFlight 需 macOS Xcode 人工落地 |
