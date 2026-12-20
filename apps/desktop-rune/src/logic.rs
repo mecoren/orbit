@@ -161,6 +161,9 @@ pub fn sync_interval_index(minutes: i64) -> usize {
         .unwrap_or(STEPS.len() - 1)
 }
 
+/// 默认每日容量预算（8 小时工作日；与 Tauri `DEFAULT_CAPACITY_MINUTES` 同值）。
+pub const DEFAULT_CAPACITY_MINUTES: i64 = 480;
+
 /// 每日容量预算输入：空/非法/非正 = 未设；上限 24 小时（1440 分钟）。
 pub fn parse_capacity_budget(raw: &str) -> Option<i64> {
     raw.trim()

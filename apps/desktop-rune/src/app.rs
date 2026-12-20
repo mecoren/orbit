@@ -2915,6 +2915,11 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
         logic::CapacityLevel::Tight => p.warn,
         _ => p.muted,
     };
+    let tip = match level {
+        logic::CapacityLevel::Over => "已超出每日容量，考虑顺延部分任务或延长预算",
+        logic::CapacityLevel::Tight => "接近每日容量上限",
+        _ => "今日排程量按未完成任务的预计时长合计（未设时长不计）",
+    };
     let kit = s.kit(dark);
     Some(
         row()
@@ -2946,15 +2951,32 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
             )
             .child(el().grow(1.0))
             .child(
-                TextInput::new(&s.capacity_input)
-                    .placeholder("容量预算(分钟)")
-                    .width(Some(120.0))
-                    .height(24.0)
-                    .on_edit(|s: &mut State| &mut s.capacity_input)
-                    .on_change(|s: &mut State, _| crate::state::save_prefs(s))
-                    .on_submit(|s: &mut State, _| crate::state::save_prefs(s))
-                    .build(kit)
-                    .key("capacity-budget"),
+                row()
+                    .key("capacity-field")
+                    .gap(SPACE_XS)
+                    .center_y()
+                    .help(tip)
+                    .child(
+                        text("每日容量")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    )
+                    .child(
+                        TextInput::new(&s.capacity_input)
+                            .placeholder(logic::DEFAULT_CAPACITY_MINUTES.to_string())
+                            .width(Some(64.0))
+                            .height(24.0)
+                            .on_edit(|s: &mut State| &mut s.capacity_input)
+                            .on_change(|s: &mut State, _| crate::state::save_prefs(s))
+                            .on_submit(|s: &mut State, _| crate::state::save_prefs(s))
+                            .build(kit)
+                            .key("capacity-budget"),
+                    )
+                    .child(
+                        text("min")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
             ),
     )
 }

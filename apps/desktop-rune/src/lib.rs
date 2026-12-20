@@ -589,7 +589,17 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.calendar_mode, crate::state::CalendarMode::Week);
 
-        rt.update(|s, _| s.page = crate::state::Page::Stats);
+        rt.update(|s, _| {
+            s.snapshot = Some(crate::service::Snapshot {
+                tasks: vec![task_item(1, "统计任务", 0)],
+                all: 1,
+                undone: 1,
+                today: 1,
+                ..crate::service::Snapshot::default()
+            });
+            s.page = crate::state::Page::Stats;
+            s.rebuild_rows();
+        });
         rt.frame(0.0);
         assert!(rt.find("stats-heatmap").is_some());
         assert!(rt.find("stats-heat-months").is_some());
@@ -4009,5 +4019,65 @@ mod tests {
         // 恢复系统文本缩放，避免全局原子影响后续用例。
         rt.set_system_text_scale(1.0);
         rt.frame(0.0);
+    }
+
+    /// 统计页空库走页面级空态（对齐 Tauri）；今日条有「每日容量 + min」控件且 900×600 零逃逸。
+    #[test]
+    fn stats_empty_and_today_capacity_controls_render() {
+        use crate::state::{Page, QuickView};
+
+        let mut empty = State::default();
+        empty.boot = crate::state::Boot::Ready;
+        empty.snapshot = Some(crate::service::Snapshot::default());
+        empty.page = Page::Stats;
+        empty.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-stats-empty-{}", std::process::id()));
+        empty.rebuild_rows();
+        let mut rt = Runtime::new(empty, app::view, (1280.0, 832.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("stats-empty").is_some(), "空库统计页应走页面级空态");
+        assert!(
+            rt.find("stats-heatmap").is_none(),
+            "空库不应渲染零值热力图卡片"
+        );
+
+        let today = crate::logic::local_today_zero();
+        let mut task = task_item(1, "今日排程任务", 0);
+        task.due_date = Some(today);
+        task.duration_minutes = Some(60);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task],
+            all: 1,
+            undone: 1,
+            today: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-today-strip-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert_eq!(crate::logic::DEFAULT_CAPACITY_MINUTES, 480);
+        assert!(rt.find("today-strip").is_some(), "今日条应渲染");
+        assert!(
+            rt.find("capacity-field").is_some(),
+            "每日容量标签/单位行应渲染"
+        );
+        assert!(rt.find("capacity-budget").is_some(), "容量预算输入应渲染");
+        let escapes: Vec<String> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+            .map(|w| format!("{}（{:.1}pt）", w.message, w.overflow_pt))
+            .collect();
+        assert!(
+            escapes.is_empty(),
+            "900×600 今日条逃逸：{}",
+            escapes.join("; ")
+        );
     }
 }
