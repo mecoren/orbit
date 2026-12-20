@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import kotlinx.datetime.LocalDate
@@ -203,15 +204,17 @@ private fun csvCellAny(header: List<String>, row: List<String>, vararg names: St
 }
 
 /** CMP 旧导出写 epochDay 整数；Flutter/core 导出写毫秒时间戳——按量级区分。 */
-private fun parseFlexibleEpochDay(text: String?): Int? {
+private fun parseFlexibleEpochDay(text: String?): Int? = parseFlexibleDateTime(text)?.first
+
+/** 同时解析日期与时刻（毫秒时间戳/ISO/斜杠格式；纯日期零件返回 null）。 */
+private fun parseFlexibleDateTime(text: String?): Pair<Int, Int?>? {
     val s = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     s.toLongOrNull()?.let { n ->
         if (n > 100_000L || n < -100_000L) {
-            return kotlin.time.Instant.fromEpochMilliseconds(n)
-                .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
-                .date.epochDay()
+            val (day, minutes) = millisToDayAndMinutes(n)
+            return day to minutes.takeIf { it != 0 }
         }
-        return n.toInt()
+        return n.toInt() to null
     }
     val datePart = s.substringBefore(' ').substringBefore('T')
     val sep = when {
@@ -227,7 +230,19 @@ private fun parseFlexibleEpochDay(text: String?): Int? {
     } else {
         Triple(expandYear(nums[2]), nums[0], nums[1])
     }
-    return runCatching { LocalDate(y, m, d).epochDay() }.getOrNull()
+    val day = runCatching { LocalDate(y, m, d).epochDay() }.getOrNull() ?: return null
+    val timePart = s.substringAfter('T', "").ifBlank { s.substringAfter(' ', "") }
+    val clock = timePart.substringBefore('Z').substringBefore('+').take(8)
+    val minutes =
+        if (clock.length >= 5 && ':' in clock) {
+            val hm = clock.split(':')
+            val h = hm.getOrNull(0)?.toIntOrNull()
+            val min = hm.getOrNull(1)?.toIntOrNull()
+            if (h != null && min != null && h in 0..23 && min in 0..59) h * 60 + min else null
+        } else {
+            null
+        }
+    return day to minutes
 }
 
 private fun expandYear(y: Int): Int = when {
@@ -282,6 +297,8 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
         statusText == "doing" -> TaskStatus.DOING
         else -> TaskStatus.PENDING
     }
+    val due = parseFlexibleDateTime(csvCellAny(header, row, "due_date", "dueDate"))
+    val start = parseFlexibleDateTime(csvCellAny(header, row, "start_date", "startDate"))
     return CsvImportRow(
         sourceLine = line,
         projectTitle = csvCell(header, row, "project"),
@@ -291,9 +308,10 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
             ?: csvCell(header, row, "priority")?.toIntOrNull(),
         status = status,
         doneDay = doneDay ?: if (status == TaskStatus.DONE) todayLocal().epochDay() else null,
-        dueDate = parseFlexibleEpochDay(csvCellAny(header, row, "due_date", "dueDate")),
-        dueTime = csvCellAny(header, row, "due_time", "dueTime")?.toIntOrNull(),
-        startDate = parseFlexibleEpochDay(csvCellAny(header, row, "start_date", "startDate")),
+        dueDate = due?.first,
+        dueTime = csvCellAny(header, row, "due_time", "dueTime")?.toIntOrNull() ?: due?.second,
+        startDate = start?.first,
+        startTime = csvCellAny(header, row, "start_time", "startTime")?.toIntOrNull() ?: start?.second,
         myDay = csvCellAny(header, row, "my_day", "myDay") == "1",
         repeatDays = csvCellAny(header, row, "repeat_days", "repeatDays")?.toIntOrNull() ?: 0,
         // Flutter/core 用分号分隔标签（避开 CSV 逗号），CMP 旧导出用竖线：两种都认。

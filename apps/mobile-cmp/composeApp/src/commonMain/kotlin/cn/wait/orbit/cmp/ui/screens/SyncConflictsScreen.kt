@@ -36,6 +36,7 @@ import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.SavedFilter
 import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
@@ -292,6 +293,7 @@ private fun tableLabel(table: String): String = when (table) {
     "label" -> "标签"
     "template" -> "模板"
     "saved_filter" -> "筛选器"
+    "task_relation" -> "任务关联"
     else -> table
 }
 
@@ -436,8 +438,47 @@ private fun diffLines(conflict: SyncConflict): DiffResult {
                 },
             )
         }
+        "task_relation" -> {
+            val winner = runCatching {
+                conflictJson.decodeFromString(TaskRelation.serializer(), conflict.winnerPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            val loser = runCatching {
+                conflictJson.decodeFromString(TaskRelation.serializer(), conflict.loserPayload)
+            }.getOrNull() ?: return DiffResult(broken = true, lines = emptyList())
+            DiffResult(
+                broken = false,
+                lines = buildList {
+                    if (winner.relationType != loser.relationType) {
+                        add(
+                            DiffLine(
+                                "关联类型",
+                                relationTypeLabel(winner.relationType),
+                                relationTypeLabel(loser.relationType),
+                            ),
+                        )
+                    }
+                    if (winner.taskId != loser.taskId || winner.otherTaskId != loser.otherTaskId) {
+                        add(
+                            DiffLine(
+                                "端点",
+                                "#${winner.taskId}→#${winner.otherTaskId}",
+                                "#${loser.taskId}→#${loser.otherTaskId}",
+                            ),
+                        )
+                    }
+                },
+            )
+        }
         else -> DiffResult(broken = false, lines = emptyList())
     }
+}
+
+private fun relationTypeLabel(type: String): String = when (type) {
+    "blocks" -> "阻塞"
+    "blocked_by" -> "被阻塞"
+    "duplicates" -> "重复于"
+    "duplicated_by" -> "重复项"
+    else -> "关联"
 }
 
 private fun fmtMinute(minute: Int?): String {

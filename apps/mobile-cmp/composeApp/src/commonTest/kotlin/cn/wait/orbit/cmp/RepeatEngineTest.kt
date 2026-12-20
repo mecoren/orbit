@@ -112,11 +112,21 @@ class RepeatEngineTest {
     fun endDateAndCountStopGeneration() {
         val base = day(2026, 9, 7)
         val endDate = day(2026, 9, 30)
-        assertNull(
+        // 对齐 core：#34 结束判定看当前 due 是否已越过结束日——当前 due 在结束日前，
+        // 即使下一期越过结束日也生成一次；下一期完成时由当前 due > end 收口。
+        assertEquals(
+            base + 30,
             nextRepeatDue(repeatTask(base, RepeatMode.DAILY, after = 30, endType = RepeatEnd.ON_DATE, endParam = endDate), base),
         )
-        assertTrue(
-            nextRepeatDue(repeatTask(base, RepeatMode.DAILY, after = 1, endType = RepeatEnd.ON_DATE, endParam = endDate), base) != null,
+        assertNull(
+            nextRepeatDue(
+                repeatTask(endDate + 1, RepeatMode.DAILY, after = 1, endType = RepeatEnd.ON_DATE, endParam = endDate),
+                endDate + 1,
+            ),
+        )
+        assertEquals(
+            base + 1,
+            nextRepeatDue(repeatTask(base, RepeatMode.DAILY, after = 1, endType = RepeatEnd.ON_DATE, endParam = endDate), base),
         )
         assertNull(
             nextRepeatDue(repeatTask(base, RepeatMode.DAILY, endType = RepeatEnd.AFTER_COUNT, endParam = 1), base),

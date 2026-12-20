@@ -119,6 +119,7 @@ fun nextRepeatDue(base: Int, repeatDays: Int, repeatWeekdays: Int): Int? {
  * 下一次重复日期；null = 不再生成（未开启、无截止日或已到结束条件）。
  * 语义对齐 core `plan_next_recurring_instance`：
  * - 无 `dueDate` 的重复任务不派生；
+ * - 结束判定看**当前** due 是否已越过结束日 / 剩余次数 <= 1（不预判下一期）；
  * - 非「按完成日」模式从原 due 推进序列并快进到 `> today`（长期逾期落在最近未来序列点）；
  * - 「按完成日」模式从 today 起推进一个完整步长，不做快进。
  */
@@ -127,6 +128,8 @@ fun nextRepeatDue(task: Task, today: Int): Int? {
         return null
     }
     val due = task.dueDate ?: return null
+    if (task.repeatEndType == RepeatEnd.ON_DATE && due > task.repeatEndParam) return null
+    if (task.repeatEndType == RepeatEnd.AFTER_COUNT && task.repeatEndParam <= 1) return null
     fun step(base: Int): Int? = if (task.repeatMode == RepeatMode.NONE) {
         nextRepeatDue(base, task.repeatDays, task.repeatWeekdays)
     } else {
@@ -139,8 +142,8 @@ fun nextRepeatDue(task: Task, today: Int): Int? {
             nthWeek = task.repeatNthWeek,
         )
     }
-    val next = if (task.repeatFromDone) {
-        step(today) ?: return null
+    return if (task.repeatFromDone) {
+        step(today)
     } else {
         var candidate = step(due) ?: return null
         var guard = 0
@@ -148,13 +151,7 @@ fun nextRepeatDue(task: Task, today: Int): Int? {
             candidate = step(candidate) ?: return null
             guard++
         }
-        if (candidate <= today) return null
-        candidate
-    }
-    return when (task.repeatEndType) {
-        RepeatEnd.ON_DATE -> if (next > task.repeatEndParam) null else next
-        RepeatEnd.AFTER_COUNT -> if (task.repeatEndParam <= 1) null else next
-        else -> next
+        if (candidate <= today) null else candidate
     }
 }
 

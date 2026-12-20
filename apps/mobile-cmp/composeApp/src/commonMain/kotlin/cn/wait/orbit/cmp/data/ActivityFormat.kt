@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.data
 
+import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlinx.serialization.json.Json
@@ -139,6 +140,30 @@ object ActivityFormat {
             "status" -> statusLabel(parseStatus(p?.contentOrNull.orEmpty()))
             "done" -> if ((p?.intOrNull ?: p?.booleanOrNull?.let { if (it) 1 else 0 }) == 1) "已完成" else "未完成"
             "is_favorite" -> if ((p?.intOrNull ?: p?.booleanOrNull?.let { if (it) 1 else 0 }) == 1) "是" else "否"
+            "repeat_rule" -> {
+                val ob = elem as? JsonObject
+                if (ob == null) {
+                    "不重复"
+                } else {
+                    repeatLabel(
+                        Task(
+                            id = 0,
+                            uuid = "",
+                            title = "",
+                            createdAt = 0,
+                            updatedAt = 0,
+                            repeatMode = ob.primitiveInt("mode"),
+                            repeatAfter = ob.primitiveInt("after").coerceAtLeast(1),
+                            repeatWeekdays = ob.primitiveInt("weekdays"),
+                            repeatEndType = ob.primitiveInt("end_type"),
+                            repeatEndParam = ob.primitiveInt("end_param"),
+                            repeatFromDone = ob.primitiveInt("from_done") != 0,
+                            repeatMonthMode = ob.primitiveInt("month_mode"),
+                            repeatNthWeek = ob.primitiveInt("nth_week"),
+                        ),
+                    )
+                }
+            }
             "percent_done" -> "${p?.intOrNull ?: p?.doubleOrNull?.toInt() ?: 0}%"
             "position" -> "已调整"
             else -> {
@@ -156,4 +181,7 @@ object ActivityFormat {
         }
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonObject.primitiveInt(key: String): Int =
+        (this[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.booleanOrNull?.let { b -> if (b) 1 else 0 } } ?: 0
 }

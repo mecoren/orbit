@@ -68,6 +68,8 @@ actual object ReminderPlatform {
     }
 
     actual fun rescheduleAll(items: List<ReminderSchedule>) {
+        // 对齐 Flutter cancelAll + 全量重排：云端/同步删除的提醒不能残留旧闹钟。
+        cancelAll()
         items.forEach { schedule(it) }
     }
 
