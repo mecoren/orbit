@@ -1,0 +1,58 @@
+name: rune-probes
+
+# Rune 真机探针无法放进 ubuntu perf-gate；在 Windows runner 上定时跑
+# headless 交互探针（HeadlessStepper 虚拟时钟，不依赖交互桌面）并回写/校验
+# baselines.json#rune.interaction。present_probe 依赖真实交互桌面与 DWM，
+# 仍由本机 perf-metrics/rune-gate.mjs 的 present 趋势段守基线。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * 0"
+
+jobs:
+  rune-probes:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/desktop-rune
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-rune
+
+      - name: 准备 Strawberry Perl / NASM
+        shell: pwsh
+        run: |
+          foreach ($p in @("C:\Strawberry\perl\bin", "C:\Strawberry\c\bin", "C:\Program Files\NASM")) {
+            if (Test-Path $p) { $p | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          }
+
+      - name: 构建 release tooling（含 perf_interact）
+        run: cargo build --release --features tooling
+
+      - name: 生成 20k 夹具
+        run: cargo run --release --features tooling --example seed_demo -- --dir target/tmp/rune20k --count 20000 --reset
+
+      - name: 运行交互帧探针（HeadlessStepper）
+        env:
+          ORBIT_DATA_DIR: ${{ github.workspace }}/apps/desktop-rune/target/tmp/rune20k
+        run: cargo run --release --features tooling --example perf_interact -- --out target/tmp/perf-interact.json
+
+      - name: 回写并校验交互基线
+        run: |
+          node ../../perf-metrics/rune-gate.mjs --record-interaction target/tmp/perf-interact.json
+          node ../../perf-metrics/rune-gate.mjs --gate
+
+      - name: 上传交互探针报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rune-probes-perf-interact
+          path: |
+            apps/desktop-rune/target/tmp/perf-interact.json
+            perf-metrics/baselines.json

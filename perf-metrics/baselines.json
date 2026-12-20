@@ -191,6 +191,20 @@
       },
       "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R49（Rune c5cfdca44d，release tooling，20k 数据集，清晰主机窗口两跑）：run1 idle 0.101 / tapBoard 5.771 / tapList 6.074 / scroll 3.766 / openTask 4.383ms；run2 0.098 / 5.284 / 5.667 / 3.083 / 3.469ms；记录上界并据此收紧阈值至 2/8/8/8/8ms（docs/33 P3 ≤8ms 目标；并行宿主编译期间读数 11.06ms 离群未采纳，见 $knownIssues ⑦）。"
     },
-    "$thresholdsRationale": "2026-12-20 R49 复采收紧：生产无 tooling release（裁未用特性 + TaskRef 瘦身）20k WS 93.8MB / private 59.0MB、50k WS 120.4MB、exe 75.2MiB；阈值按实测与 docs/33 目标收紧（wsMB_20k 220→130、wsMB_50k 260→180、privateMB_20k 200→100、exeMB 85→80，仍留约 20–40% 余量防噪声）；startup/idle/installer 阈值不变。"
+    "$thresholdsRationale": "2026-12-20 R49 复采收紧：生产无 tooling release（裁未用特性 + TaskRef 瘦身）20k WS 93.8MB / private 59.0MB、50k WS 120.4MB、exe 75.2MiB；阈值按实测与 docs/33 目标收紧（wsMB_20k 220→130、wsMB_50k 260→180、privateMB_20k 200→100、exeMB 85→80，仍留约 20–40% 余量防噪声）；startup/idle/installer 阈值不变。",
+    "present": {
+      "measuredAt": "2026-12-20",
+      "measured": {
+        "p50Ms": 9.569,
+        "p95Ms": 25.7,
+        "maxMs": 50.789
+      },
+      "thresholds": {
+        "p50Ms": 12,
+        "p95Ms": 30,
+        "maxMs": 60
+      },
+      "$measuredSource": "apps/desktop-rune/scripts/present_probe.py（24 samples；input_to_present p50/p95/max，含 60Hz 等待；R50 GPU/Mica 真窗 20k 单跑，docs/19 §62）"
+    }
   }
 }

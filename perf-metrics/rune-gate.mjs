@@ -119,6 +119,34 @@ if (recordIndex >= 0) {
   process.exit(0);
 }
 
+// 呈现延迟门禁（`apps/desktop-rune/scripts/present_probe.py` 产出）：
+// 真窗 input_to_present p50/p95/max（含 60Hz 等待），记录趋势防 GPU/Mica 路径退化。
+const PRESENT_REQUIRED = ["p50Ms", "p95Ms", "maxMs"];
+const PRESENT_HARD_LIMITS = { p50Ms: 16.7, p95Ms: 33.4, maxMs: 120 };
+const presentRecordIndex = process.argv.indexOf("--record-present");
+if (presentRecordIndex >= 0) {
+  const file = process.argv[presentRecordIndex + 1];
+  if (!file) {
+    console.error("::error::--record-present 需要 present_probe JSON 路径");
+    process.exit(1);
+  }
+  const payload = JSON.parse(fs.readFileSync(path.resolve(ROOT, file), "utf8"));
+  const presentMeasured = {
+    p50Ms: payload.p50_ms,
+    p95Ms: payload.p95_ms,
+    maxMs: payload.max_ms,
+  };
+  rune.present = {
+    measuredAt: new Date().toISOString().slice(0, 10),
+    measured: presentMeasured,
+    thresholds: rune.present?.thresholds ?? { p50Ms: 12, p95Ms: 30, maxMs: 60 },
+    $measuredSource: `apps/desktop-rune/scripts/present_probe.py（${payload.samples ?? "?"} samples；input_to_present p50/p95/max，含 60Hz 等待；${payload.exe ? "release tooling" : "?"}）`,
+  };
+  fs.writeFileSync(BASELINES, JSON.stringify(baseline, null, 2) + "\n");
+  console.log(`RUNE_PRESENT_RECORDED ${JSON.stringify(presentMeasured)}`);
+  process.exit(0);
+}
+
 if (!rune.measuredAt) errors.push("rune.measuredAt 为空：无法判断基线采样日期");
 if (!rune.$measuredSource) errors.push("rune.$measuredSource 为空：必须写明数据来源");
 
@@ -146,6 +174,34 @@ if (!interaction || typeof interaction !== "object") {
       errors.push(`interaction.thresholds.${key} 有阈值但 measured 缺读数`);
     } else if (value > limit) {
       errors.push(`interaction.measured.${key}=${value} 超过阈值 ${limit}`);
+    }
+  }
+}
+
+const present = rune.present;
+if (!present || typeof present !== "object") {
+  errors.push("rune.present 段缺失：呈现延迟趋势门禁没有基线");
+} else {
+  if (!present.measuredAt) errors.push("rune.present.measuredAt 为空");
+  if (!present.$measuredSource) errors.push("rune.present.$measuredSource 为空");
+  const presentMeasured = present.measured ?? {};
+  const presentThresholds = present.thresholds ?? {};
+  for (const key of PRESENT_REQUIRED) {
+    if (typeof presentMeasured[key] !== "number" || !Number.isFinite(presentMeasured[key])) {
+      errors.push(`present.measured.${key} 缺失或非数值`);
+    }
+  }
+  for (const [key, limit] of Object.entries(presentThresholds)) {
+    if (typeof limit !== "number" || !Number.isFinite(limit)) continue;
+    const cap = PRESENT_HARD_LIMITS[key];
+    if (typeof cap === "number" && limit > cap) {
+      errors.push(`present.thresholds.${key}=${limit} 超过硬上界 ${cap}`);
+    }
+    const value = presentMeasured[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      errors.push(`present.thresholds.${key} 有阈值但 measured 缺读数`);
+    } else if (value > limit) {
+      errors.push(`present.measured.${key}=${value} 超过阈值 ${limit}`);
     }
   }
 }
@@ -186,11 +242,13 @@ const interactionSummary = INTERACTION_REQUIRED.map((key) => {
   const short = key.replace("UpdateP95Ms", "");
   return `${short} ${typeof interactionMeasured[key] === "number" ? Math.round(interactionMeasured[key] * 10) / 10 : "—"}ms`;
 }).join(" · ");
+const presentMeasuredSummary = rune.present?.measured ?? {};
+const presentSummary = `p50 ${presentMeasuredSummary.p50Ms ?? "—"}/p95 ${presentMeasuredSummary.p95Ms ?? "—"}/max ${presentMeasuredSummary.maxMs ?? "—"}ms`;
 const summary =
   `20k ${fmt("startupMs_20k", "ms")}/${fmt("wsMB_20k", "MB")} · ` +
   `50k ${fmt("startupMs_50k", "ms")}/${fmt("wsMB_50k", "MB")} · ` +
   `idle ${fmt("idleCpuS5s", "s/5s")} · idle50k ${fmt("idleCpuS5s_50k", "s/5s")} · ` +
-  `exe ${fmt("exeMB", "MB")}/installer ${fmt("installerMB", "MB")} · 交互 ${interactionSummary}`;
+  `exe ${fmt("exeMB", "MB")}/installer ${fmt("installerMB", "MB")} · 交互 ${interactionSummary} · 呈现 ${presentSummary}`;
 
 if (errors.length > 0) {
   for (const error of errors) console.error(`::error::${error}`);
@@ -198,4 +256,6 @@ if (errors.length > 0) {
   process.exit(GATE ? 1 : 0);
 }
 
-console.log(`RUNE_GATE_OK（${REQUIRED.length + INTERACTION_REQUIRED.length} 项）${summary}`);
+console.log(
+  `RUNE_GATE_OK（${REQUIRED.length + INTERACTION_REQUIRED.length + PRESENT_REQUIRED.length} 项）${summary}`,
+);

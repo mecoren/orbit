@@ -317,6 +317,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// R50-6：900×600 最小窗表格横向滚动（整卡最小宽 1020，表头/表体同卡不裁列）；
+    /// 1280×832 宽窗不包横向滚动容器。
+    #[test]
+    fn table_narrow_window_scrolls_horizontally() {
+        let make = |width: f32, height: f32| {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(crate::service::Snapshot::default());
+            state.page = crate::state::Page::Todo;
+            state.view_mode = crate::state::ViewMode::Table;
+            state.viewport_w = width;
+            state.viewport_h = height;
+            Runtime::new(state, app::view, (width, height), Env::new(false, 1.0))
+        };
+        let mut narrow = make(900.0, 600.0);
+        narrow.frame(0.0);
+        assert!(
+            narrow.find("table-x-scroll").is_some(),
+            "900 宽应出现表格横向滚动容器"
+        );
+        let (rect, _) = narrow.presented("table-card").expect("table card");
+        assert!(
+            rect[2] >= 1020.0 - 1.0,
+            "表格卡片最小宽应 ≥1020，实际 {rect:?}"
+        );
+        let mut wide = make(1280.0, 832.0);
+        wide.frame(0.0);
+        assert!(
+            wide.find("table-x-scroll").is_none(),
+            "1280 宽不应出现横向滚动容器"
+        );
+    }
+
     #[test]
     fn sidebar_navigation_switches_pages_and_rail_toggles() {
         let mut rt = boot();
