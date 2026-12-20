@@ -3865,3 +3865,43 @@ opencode / CodeNomad / darkline / rune 上游对 Rune 的使用（性能/功能/
 - **present_probe** 依赖真实交互桌面与 DWM，未在无头 CI 实跑；由 `rune-gate` present 趋势段守基线，定时工作流只实跑 headless `perf_interact`。
 - **GPU 默认**：旧 AMD 驱动若复现 amdxc64 高 CPU，使用 `ORBIT_RUNE_CPU=1` 回退；并行构建期探针离群需安静窗口复采。
 - **R49 继续沿用边界**：主题预设色板现已接入；回收站改为 3s 时停 + 5s 撤销（单段时停，Tauri 为两段各 3s 时停）；`perf_interact` 数值较 R49 上浮约 1–2ms 但仍 ≤8ms 阈值；系统文本缩放 200%+ 真机矩阵未验。
+
+## 六十三、R51 Rune UI/功能全对齐并局部超出（2026-12-21）
+
+触发：用户要求对 GPUI / Rune / NSH / Tauri 做全面量化对比（UI / 功能 / 性能三维度、19 细分项、1–10 分锚点、
+100 分制权重），并以 Rune 为主按计划表全部优化，使 UI 与功能全面对齐 Tauri 并局部超出；每个独立大步骤
+commit 后合并 main 并推送远端。
+
+### 63.1 完成判据（Oracle）
+
+1. `docs/35` 四框架评估报告落盘，含填写说明/维度定义/权重依据/评分结果四模块、19 项评分与依据、分维度结论、
+   两类框架最优适用场景与 R51 计划表；R50 证据（GPU/Mica 默认、主题预设、3s 冷静期、>100k 键集、NSIS 19.85MiB）
+   纳入复算：Rune U3 7→8、P2 10→9、P3 7→8，总分 84.50；GPUI 87.50、Tauri 84.20、NSH 78.00。
+2. R51-1 四象限对齐：展示名对齐 Tauri（重要且紧急/重要不紧急/不重要但紧急/不重要不紧急）、格头 Ⅰ-Ⅳ 罗马徽标 +
+   语义色圆标、顶缘 3px 色带、象限色标题；无头用例通过。
+3. R51-2 统计页空态：总任务为 0 走页面级 EmptyState（与 Tauri 同口径）；今日条补「每日容量」标签、min 单位、
+   默认占位与 tooltip；900×600 零 Escape。
+4. R51-3 批量操作：补「移入进行中/移回待办」动态状态按钮 + 撤销；批量「我的一天」动态加入/移出 + `BatchUndo::MyDay`
+   撤销；批量移动项目追加目标项目尾序 + 旧 project/position 撤销；修正项目菜单锚点为 `batch-project-btn`、去掉 200 截断；
+   新用例覆盖。
+5. R51-4 搜索/更新细节：全局搜索项目图标/标题按项目色着色；更新可用时补「复制下载链接」动作与 toast。
+6. `cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、`cargo clippy --all-targets --features tooling -D warnings` 0；
+   `cargo test --lib` ×2 全绿且 ≥214；八门禁全绿（`RUNE_PARITY_OK`/`UI_ENTRY_PARITY_OK`/`CROSS_SHELL_GEOMETRY_OK`/
+   `RUNE_STYLE_AUDIT_OK`/`audit-unbounded --gate`/`oss-parity --gate`/`VERSION_SYNC_OK`/`RUNE_GATE_OK`）。
+7. 每节点独立 commit 并推送 `origin/main`；文档/CHANGELOG/README/账本回填；工作区干净。
+
+### 63.2 阶段计划
+
+| 节点 | 交付物 | 验收条件 |
+| --- | --- | --- |
+| R51-0 基线/计划 | docs/35 四框架 R50 复评与 R51 计划；docs/README 索引；本节计划入库 | 报告四模块/19 项/权重/结论/依据/场景/计划齐全；基线测试 214 全绿；八门禁通过 |
+| R51-1 矩阵对齐 | `views/matrix.rs` 象限名/罗马徽标/色带/标题色；用例 | 矩阵新用例 + 零 Escape 七组不回归 |
+| R51-2 空态与今日条 | `views/stats.rs` total==0 页面级空态；`app.rs` 今日条容量标签/单位/占位/tooltip；用例 | 空态/今日条用例 + 900×600 零 Escape |
+| R51-3 批量对齐/超出 | `state.rs`/`service.rs`/`views/list.rs`：状态流转、我的一天动态+撤销、项目尾序+撤销、锚点/全量项目；用例 | 状态/MyDay/尾序/锚点几何用例 + 全量测试 |
+| R51-4 搜索/更新细节 | `app.rs` 项目色点；`views/settings.rs` 复制下载链接；用例 | 搜索项目着色/更新复制动作用例 |
+| R51-5 全量验证/提交 | fmt/check/clippy/test×2/八门禁；逐节点 commit + push；截图目检 | 全部 exit 0；`HEAD == origin/main` |
+| R51-6 收口 | docs/35 状态回填、CHANGELOG、README、账本 | 文档一致；工作区干净 |
+
+### 63.3 实施记录
+
+（见下方逐节点回填）
