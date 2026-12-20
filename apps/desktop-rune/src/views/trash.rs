@@ -52,23 +52,9 @@ pub fn render(s: &State, p: &Palette) -> El {
     let purge_expired = if purge_expired_disabled {
         action_disabled(p, "purge-expired", "清理过期")
     } else {
-        action(
-            p,
-            "purge-expired",
-            if s.trash_purge_expired_confirm {
-                "确认清理"
-            } else {
-                "清理过期"
-            },
-            |s: &mut State| {
-                if s.trash_purge_expired_confirm {
-                    s.purge_expired_trash();
-                } else {
-                    s.trash_purge_expired_confirm = true;
-                    s.trash_confirm = false;
-                }
-            },
-        )
+        action(p, "purge-expired", "清理过期", |s: &mut State| {
+            s.ask_trash_purge_expired();
+        })
     };
     let header = row()
         .key("trash-header")
@@ -99,20 +85,8 @@ pub fn render(s: &State, p: &Palette) -> El {
         .child(action_danger(
             p,
             "purge-all",
-            if s.trash_confirm {
-                "确认清空"
-            } else {
-                "清空回收站"
-            },
-            |s: &mut State| {
-                if s.trash_confirm {
-                    s.trash_confirm = false;
-                    s.purge_all_trash();
-                } else {
-                    s.trash_confirm = true;
-                    s.trash_purge_expired_confirm = false;
-                }
-            },
+            "清空回收站",
+            |s: &mut State| s.ask_trash_purge_all(),
         ));
 
     col()
@@ -302,11 +276,9 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
             move |s: &mut State| {
                 if s.purge_confirm == Some(id) {
                     s.purge_confirm = None;
-                    s.trash_confirm = false;
                     s.purge_trash(id);
                 } else {
                     s.purge_confirm = Some(id);
-                    s.trash_confirm = false;
                 }
             },
         ))

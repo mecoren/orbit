@@ -732,12 +732,15 @@ pub type CalendarRangeCache = (u64, i64, i64, Vec<AgendaEntry>, Vec<usize>, usiz
 /// 不可逆操作的 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）。
 #[derive(Clone, Debug)]
 pub struct DangerConfirm {
-    /// 执行动作：`restore` / `rekey` / `upgrade` / `orphans`。
+    /// 执行动作：`restore` / `rekey` / `upgrade` / `orphans` / `unused-attachments` /
+    /// `trash-purge-all` / `trash-purge-expired`。
     pub kind: &'static str,
     pub title: String,
     pub message: String,
     pub confirm_label: &'static str,
-    /// 弹层打开时刻（秒）；确认钮在 5 秒倒计时走完前禁用。
+    /// 强制冷静期秒数（默认 5s；回收站批量物理删除对齐 Tauri 3s 时停）。
+    pub hold_seconds: f64,
+    /// 弹层打开时刻（秒）；确认钮在 `hold_seconds` 倒计时走完前禁用。
     pub since: f64,
 }
 
@@ -1223,9 +1226,6 @@ pub struct State {
     pub pending_project_delete: Option<(i64, f64)>,
     /// 撤销代次：每次挂起/撤销递增，过期定时器按代次丢弃。
     pub purge_generation: u64,
-    pub trash_confirm: bool,
-    /// 「清理过期」二次确认（过期墓碑删除不会撤销，与清空同档）。
-    pub trash_purge_expired_confirm: bool,
     /// 回收站单行彻底删除的行内确认（行 id）。
     pub purge_confirm: Option<i64>,
     pub last_deleted: Option<(i64, String)>,
@@ -1633,8 +1633,6 @@ impl Default for State {
             pending_purge: None,
             pending_project_delete: None,
             purge_generation: 0,
-            trash_confirm: false,
-            trash_purge_expired_confirm: false,
             purge_confirm: None,
             last_deleted: None,
             field_undo: Vec::new(),
@@ -5871,7 +5869,6 @@ impl State {
     /// 立即清理过期墓碑（Tauri `trash_purge_expired` 同入口；永久保留档 core
     /// 自然跳过，删除尚未同步的墓碑按 guarded 保留并如实提示）。
     pub fn purge_expired_trash(&mut self) {
-        self.trash_purge_expired_confirm = false;
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -7744,25 +7741,76 @@ impl State {
         message: impl Into<String>,
         confirm_label: &'static str,
     ) {
+        self.open_danger(kind, title, message, confirm_label, 5.0);
+    }
+
+    fn open_danger(
+        &mut self,
+        kind: &'static str,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        confirm_label: &'static str,
+        hold_seconds: f64,
+    ) {
         self.danger = Some(DangerConfirm {
             kind,
             title: title.into(),
             message: message.into(),
             confirm_label,
+            hold_seconds: hold_seconds.max(0.0),
             since: self.anim_t,
         });
+    }
+
+    /// 回收站「清空」：对齐 Tauri 3 秒时停确认（先读后果再确认；执行后仍保留 5s 撤销）。
+    pub fn ask_trash_purge_all(&mut self) {
+        let count = self.trash.len();
+        if count == 0 {
+            return;
+        }
+        self.open_danger(
+            "trash-purge-all",
+            "清空回收站",
+            format!(
+                "确定要清空回收站中的 {count} 个任务吗？任务及其子任务、评论、提醒将一并被清除。\
+                 确认后仍保留 5 秒撤销窗口（提示条上点撤销可整批恢复）。"
+            ),
+            "清空回收站",
+            3.0,
+        );
+    }
+
+    /// 回收站「清理过期」：对齐 Tauri 3 秒时停确认；过期物理删除不可撤销。
+    pub fn ask_trash_purge_expired(&mut self) {
+        let retention = self
+            .settings_data
+            .as_ref()
+            .map(|data| data.trash_retention_days)
+            .unwrap_or(30);
+        self.open_danger(
+            "trash-purge-expired",
+            "清理过期任务",
+            format!(
+                "将立即物理删除已超过 {retention} 天保留期的任务（删除尚未同步到云端的会跳过），\
+                 该操作不可撤销。"
+            ),
+            "立即清理",
+            3.0,
+        );
     }
 
     pub fn cancel_danger(&mut self) {
         self.danger = None;
     }
 
-    /// 冷静期剩余秒数（5 档；0 = 可确认）。
+    /// 冷静期剩余秒数（0 = 可确认）。
     pub fn danger_remaining(&self) -> i64 {
         let Some(danger) = &self.danger else {
             return 0;
         };
-        (5.0 - (self.anim_t - danger.since)).ceil().max(0.0) as i64
+        (danger.hold_seconds - (self.anim_t - danger.since))
+            .ceil()
+            .max(0.0) as i64
     }
 
     /// 冷静期走完后执行；动作按 kind 分派到既有写路径。
@@ -7786,6 +7834,8 @@ impl State {
             }
             "orphans" => self.delete_cloud_orphans(),
             "unused-attachments" => self.delete_unused_attachments_now(),
+            "trash-purge-all" => self.purge_all_trash(),
+            "trash-purge-expired" => self.purge_expired_trash(),
             _ => {}
         }
     }
@@ -11408,16 +11458,12 @@ impl State {
             Msg::Trash(tasks) => {
                 self.trash = tasks;
                 self.trash_gen = self.trash_gen.wrapping_add(1);
-                self.trash_confirm = false;
-                self.trash_purge_expired_confirm = false;
                 self.purge_confirm = None;
                 self.busy = false;
             }
             Msg::TrashRefreshed { tasks, message } => {
                 self.trash = tasks;
                 self.trash_gen = self.trash_gen.wrapping_add(1);
-                self.trash_confirm = false;
-                self.trash_purge_expired_confirm = false;
                 self.purge_confirm = None;
                 self.busy = false;
                 self.push_toast(message, None, ToastKind::Success);
@@ -12326,10 +12372,15 @@ impl State {
     /// 打开回收站并投递装载任务。
     pub fn open_trash(&mut self) {
         self.page = Page::Trash;
-        // 每次进入回收站都撤防二次确认：离开再回来不能保留「再点一次即永久删除」。
-        self.trash_confirm = false;
-        self.trash_purge_expired_confirm = false;
+        // 每次进入回收站都撤防行内确认；批量清空确认走 3s 冷静期弹层。
         self.purge_confirm = None;
+        if self
+            .danger
+            .as_ref()
+            .is_some_and(|danger| danger.kind.starts_with("trash-"))
+        {
+            self.danger = None;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };

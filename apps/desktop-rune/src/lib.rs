@@ -3809,17 +3809,66 @@ mod tests {
         });
     }
 
-    /// 进入回收站撤防二次确认；虚拟行代次使用 trash_gen。
+    /// 回收站批量操作：3 秒冷静期（对齐 Tauri 3s 时停）内确认无效；满 3 秒后清空并保留 5s 撤销。
+    #[test]
+    fn trash_purge_requires_three_second_hold_and_keeps_undo() {
+        use orbit_core::models::business::TodoTask;
+        let mut state = State::default();
+        state.trash.push(TodoTask {
+            id: 7,
+            uuid: "t7".to_string(),
+            title: "过期任务".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 1,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: Some(2_000),
+            version: 1,
+        });
+        state.anim_t = 10.0;
+        state.ask_trash_purge_all();
+        assert_eq!(state.danger_remaining(), 3);
+        state.anim_t = 12.9;
+        state.confirm_danger();
+        assert_eq!(state.trash.len(), 1, "3 秒冷静期内不得清空");
+        state.anim_t = 13.0;
+        state.confirm_danger();
+        assert!(state.trash.is_empty(), "满 3 秒后清空");
+        assert!(state.pending_purge.is_some(), "清空后仍进入 5s 撤销窗口");
+        state.anim_t = 20.0;
+        state.ask_trash_purge_expired();
+        assert_eq!(state.danger_remaining(), 3);
+    }
+
+    /// 进入回收站撤防行内确认与回收站危险弹层；虚拟行代次使用 trash_gen。
     #[test]
     fn open_trash_disarms_confirmations() {
         let mut state = State::default();
-        state.trash_confirm = true;
-        state.trash_purge_expired_confirm = true;
         state.purge_confirm = Some(7);
+        state.ask_trash_purge_all();
         state.open_trash();
         assert_eq!(state.page, crate::state::Page::Trash);
-        assert!(!state.trash_confirm);
-        assert!(!state.trash_purge_expired_confirm);
+        assert!(state.danger.is_none());
         assert_eq!(state.purge_confirm, None);
     }
 
