@@ -1,8 +1,8 @@
 {
   "name": "Orbit",
   "id": "cn.wait.orbit.nsh",
-  "version": "0.1.4",
-  "build": 1,
+  "version": "0.1.5",
+  "build": 11,
   "dependencies": {
     "orbit-native": {
       "path": "ext/orbit-native"

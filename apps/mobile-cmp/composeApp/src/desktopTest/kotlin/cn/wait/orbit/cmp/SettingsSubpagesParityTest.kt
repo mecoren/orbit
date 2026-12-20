@@ -279,15 +279,15 @@ class SettingsSubpagesParityTest {
 
         onNodeWithText("查看历史版本").performClick()
         waitForIdle()
-        onNodeWithText("v0.1.4").assertExists()
+        onNodeWithText("v0.1.5").assertExists()
         onAllNodesWithText("项更新", substring = true)[0].assertExists()
-        onNodeWithText("v0.1.4").performClick()
+        onNodeWithText("v0.1.5").performClick()
         waitForIdle()
         onNodeWithText("信息").assertExists()
         onNodeWithText("摘要").assertExists()
         onAllNodesWithText("变更（", substring = true)[0].assertExists()
-        // 0.1.4 为桌面稳定性修复版本：首条徽标为「修复」
-        onAllNodesWithText("修复")[0].assertExists()
+        // 0.1.5 为多壳集中发版：首条徽标为「新增」
+        onAllNodesWithText("新增")[0].assertExists()
         capture("23-r23-changelog-detail")
         back()
         back()

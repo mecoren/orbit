@@ -144,6 +144,10 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 - **组件**：设置/外观页 `Card` + ArrowPreference / SwitchPreference / GlassDropdownPreference
   偏好行；勾选、开关、按钮、输入、弹层、导航统一 Miuix 原语；按压反馈走 `LocalIndication`
   （Miuix 主题提供）；玻璃继续使用 `miuix-blur`（无 shader 时实色回退）。
+- **软件 GPU 回退**：`orbitNativeGlassSupported()` 在 Android API<33 或模拟器软件渲染
+  （`ranchu/goldfish/sdk_gphone/generic/swiftshader`）关闭 RuntimeShader：底栏走
+  `GlassNavigationBar(backdrop=null)` 库内 `surfaceContainer` 实色胶囊、FAB 实心强调色、
+  页头纯色、`OrbitGlassPanel`/`orbitHeaderGlass` 跳过 `textureBlur`；真机 GPU 与桌面启用完整 OS4 玻璃。
 - **去 SaltUI**：依赖/主题桥/Switcher/盐系 ripple 全部移除，`parity-check` / `release-readiness`
   / `token-parity` 固化 Miuix-only 断言与 OS4 基线。
 
@@ -316,10 +320,11 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-20 第二十九轮复核，本机）
+## 验证记录（2026-12-21 第三十二轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
+| 第三十二轮可发布终验（2026-12-21） | **纯 Miuix OS4 + 去 SaltUI**：Miuix 0.9.5-rc06 全家桶为唯一 UI 栈，ADR 0020；软件 GPU/模拟器回退实色玻璃（修复 SwiftShader `Shader compilation error 'w' : memory exhausted` 启动慢帧）；**版本 0.1.5**（versionCode 11 / build 11）三处日志同源；**`desktopTest` 330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / 调试签名 Release **3,994,179 B** / desktop app **134,996,709 B（242 文件）** / MSI **71,220,881 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null` SKIP；静态门禁 9 项 + `bump:check` 全 0；截图 `r32-final-today.png` 目检通过 |
 | 第三十轮 OFS2 备份互通 + 对齐/门禁收口（2026-12-20） | **OFS2 v2 双向互通**：`CoreBackupCodec` 11 表映射 + PBKDF2 600k/分帧 AES-GCM/帧序号 AAD + `end` 后 CMP 扩展帧无损往返；旧 JSON 信封读兼容；跨语言夹具 `fixtures/cross-shell/{core_v2_backup,cmp_core_v2_backup}.orfullsync.b64` + Rust `cmp_backup_interop` 2/2；**UI/数据**：搜索三态、日期选择器日/月/年+节假日、保存筛选器自定义天数、已完成左滑「恢复」、日历描述标记、活动流 30/100 分页+格式化、子对象变更回写父任务 updatedAt、云合并远端 ID 重映射、CSV 只匹配存活项、统计/快速解析/项目回顾排序修正；**门禁**：style-check 先扫描后判定+覆盖全生产源集、cmp-mobile 阈值缺失 exit1/自检 10 项/`--record` 防污染、version-monotonic fail-closed、预发布版本支持、ktlint 覆盖 desktopApp、rollback 11 项、工作流补自检/双跑/versionCode/latest.json 等待/dry-run 不误拦；`desktopTest` **318/318 ×2**（4m39s / 4m18s，0 fail/0 skip）；Debug APK **35,264,798 B** / Release unsigned **4,061,571 B** / AAB **8,374,144 B** / desktop app **147,477,451 B**（254 文件）/ MSI **82,958,050 B**；模拟器 Release：冷启动 p50 **964ms** / p95 **1200ms**、热启动 p50 **570ms**、PSS **37.1MB**、jank software-gpu `null` SKIP（`--gate --allow-jank-skip --record` 通过）；静态门禁 10 项 + `pnpm bump:check` 全 0 |
 | 第二十九轮可发布终局（2026-12-20） | 日期敏感测试修复 + `activity-compose 1.13.1`；派生索引 `@Volatile` 单对象发布 + 按业务列表引用复用、看板/日历/保存筛选器单遍、列表修订号键；审计 8 项 P1 清零（重复完成派生/表单重复字段/归档项目排除/推迟动作时刻/同步业务写序号+前后台强制/回收站 TTL 自动清理/磁贴 context/CSV BOM+core 毫秒日期+ICS 完成态时区+同步凭据剥离+云端备份隔离+文案）与 P2（平台能力门控、摘要精确闹钟、小组件排序/整行点击、通知关闭记历史）；新增 `release-rollback.mjs`（9 项自检）并接入 9 门禁；性能探针 fail-closed + warmStart/设备指纹/自检 9 项；`desktopTest` **305/305 ×2**；Debug **35,264,798 B** / Release unsigned **4,028,803 B** / AAB **8,273,821 B** / desktop app **147,376,434 B**（254 文件）；模拟器 Release：冷启动 p50 **1535ms** / p95 **2323ms**、热启动 p50 **587ms** / p95 **1133ms**、PSS **39.7MB**，jank software-gpu `null` SKIP（默认 `--gate` 实测 exit 2 SKIP，`--gate --allow-jank-skip --record` 通过）；静态门禁 9/9 全 0，Rust CSV 解析测试通过 |
 | 第二十八轮剩余体验细项清零 | 批量九动作/双向派生/改期四档；计划内折叠持久化+行动画+已完成卡动画；议程自动定位今天；项目编辑四张预览卡+页头 ⋮；分享文本直建任务 + 通知完成/推迟后台广播队列；关于页 5 版本 63 条日志 + 28 组件 + Apache/MIT/ISC 全文 + 搜索；跨段拖拽 + 实时预览；列表/表格/看板/四象限窗口化加载更多；`desktopTest` **296/296 ×2**（3m00s / 2m53s）；Debug APK **28,199,465 B** / Release unsigned **4,028,803 B** / AAB **8,263,511 B** / desktop app **147,357,223 B**（254 文件）；模拟器 Release 性能冷启动 p50 **1273ms** / p95 **1550ms** / PSS **32.2MB**（Flutter 参照 2.31–4.59s / 90–97MB），`cmp-mobile.mjs --gate --record` 通过；静态门禁 8/8 全 0，PARITY §二仅余 iOS/桌面平台边界 |

@@ -37,7 +37,7 @@
 | 版本最新线（第二十七轮） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc06**（ui/blur/glass/preference/material/icons-symbol）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.0** + AndroidX activity 1.13.1 / fragment **1.9.2** / biometric 1.4.0（2026-12-20 最新可用版） |
 | 主题与 OS4 视觉（第三十二轮） | ✅ | Miuix `ThemeController`（默认 #3482FF 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 `GlassTopAppBar` 渐进模糊顶栏、OS4 `GlassNavigationBar` 胶囊底栏、Miuix `Card`/偏好行设置页、外观页亮暗预览卡 + 主题色下拉 + 自定义取色、模块根页 `HorizontalPager` 左右滑动切页 |
 | 模块结构 | ✅ | AGP 9 官方拆分：`composeApp`(KMP 库) + `androidApp` + `desktopApp` |
-| MSI 安装包 | ✅ | `Orbit-0.1.4.msi` 62MB（jpackage + WiX 3.11；中文控制台需 `chcp 65001`） |
+| MSI 安装包 | ✅ | `Orbit CMP-0.1.5.msi` **71,220,881 B**（jpackage + WiX 3.11；中文控制台需 `chcp 65001`） |
 | Android 真机验收 | ✅ | Pixel_9_Pro_XL 模拟器：安装/启动/今天/设置/清单/看板/表格截图，无崩溃 |
 | 桌面截图 | ✅ | 锁屏下用离屏 Compose 渲染（15 张），不依赖桌面会话 |
 
@@ -348,7 +348,8 @@
 | 设置/组件统一 Miuix | ✅ | 设置/外观页改 Miuix `Card` + ArrowPreference / SwitchPreference / GlassDropdownPreference 偏好行；`OrbitCheckbox`/`OrbitSwitch`/按钮/输入/弹层/下拉/导航统一 Miuix 原语，按压反馈走 `LocalIndication`；外观页亮暗预览卡 + 主题色种子下拉 + 自定义取色 |
 | 数据修复 | ✅ | `snapshotForExport(includeDeleted=false)` 剔除回收站任务关联轨迹，排除回收站导出不再泄露已删任务标题（`ExportOptionsTest` 恢复通过） |
 | 文档/门禁收口 | ✅ | `README` / `RELEASE` / `PARITY` 活跃口径切换纯 Miuix OS4；`androidApp` 注释清理；`release-readiness` 绑定第三十二轮计划；开源组件清单补 Miuix Material / Icons Symbol 并移除 SaltUI |
-| 终验（R32-3） | ⏳ 待回填 | 全量 `desktopTest --rerun-tasks` ×2、三端构建、Rust `cmp_backup_interop`、模拟器冒烟与性能门禁、`parity-report` 见 `docs/PLAN-2026-12-21-round32.md` 验证记录 |
+| 软件 GPU 玻璃回退（性能） | ✅ | 新增 `orbitNativeGlassSupported()`（Android API<33 或 `ranchu/goldfish/sdk_gphone/generic/swiftshader` 软件环境关闭 RuntimeShader）：`OrbitGlassPanel` / `orbitHeaderGlass` 跳过 `textureBlur`、`OrbitPageHeader` 纯色回退、`GlassNavigationBar(backdrop=null)` 走库内 `surfaceContainer` 实色胶囊、`OrbitFab` 实心强调色、`OrbitGlassHeaderPage` 不录制 `layerBackdrop`；修复 SwiftShader 下 `Shader compilation error 'w' : memory exhausted` 导致的启动慢帧（p95 从 5450/18378ms 降至 1761/588ms），真机与桌面仍走完整 OS4 玻璃 |
+| 终验（R32-3） | ✅ | 全量 `desktopTest --rerun-tasks` **330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / 调试签名 Release **3,994,179 B** / desktop app **134,996,709 B（242 文件）** / MSI **71,220,881 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；模拟器 Release `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null` SKIP；静态门禁 9 项 + `bump:check` 全 0；详见 `docs/PLAN-2026-12-21-round32.md` §四 |
 
 ## 二、差距与平台边界（第三十二轮复核 2026-12-21）
 
@@ -360,7 +361,7 @@
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；冷启动/热启动/PSS 有模拟器实测；真机帧耗时与 Android vitals 需真实设备/商店后台 |
 | iOS Xcode 工程 / 真机打包 | 🟡 | K/N 平台能力与 SwiftUI/Widget 源码已备，CI macOS job 链接三套 framework；Xcode 工程/签名 IPA/TestFlight 需 macOS Xcode 人工落地 |
 | 桌面/iOS 生物识别 | 🟡 | iOS 已接 LAContext + Keychain；桌面无等价系统闸门（显式边界） |
-| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；页头/底栏走 Miuix `miuix-glass`（`GlassTopAppBar` / `GlassNavigationBar`），FAB/局部玻璃走官方 `miuix-blur`（`LayerBackdrop` + `Modifier.textureBlur`）；API<33 / 无 runtime shader 回退实色面（ADR 0020） |
+| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；页头/底栏走 Miuix `miuix-glass`（`GlassTopAppBar` / `GlassNavigationBar`），FAB/局部玻璃走官方 `miuix-blur`（`LayerBackdrop` + `Modifier.textureBlur`）；API<33 / 无 runtime shader / 模拟器软件 GPU（SwiftShader）回退实色面（ADR 0020） |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本；第三十轮起同时列出 CMP 与 Flutter/core 的 `.orfullsync`（无自身格式隔离），文件名对齐 `backupYYYY-MM-DD-device.orfullsync` |
 | iOS 小组件 / 磁贴 | 🟡 | `WidgetPlatform.ios` 已接 App Group 共享 UserDefaults 快照/勾选队列；新增 `iosApp/OrbitWidget` SwiftUI WidgetKit 源码与 entitlements；需 macOS Xcode 建 target 验证 |
 | ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
@@ -432,41 +433,41 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest --rerun-tasks  # 318/318 ×2（0 fail / 0 skip）
-./gradlew :androidApp:assembleDebug      # Debug APK 35,264,798 B
-./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 4,061,571 B（未传属性时默认硬失败；签名走发版密钥）
-./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,374,144 B
-./gradlew :desktopApp:createDistributable # app 目录 147,477,451 B（254 文件，runtime JDK 25）
-./gradlew :desktopApp:packageMsi         # MSI 82,958,050 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
-node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
-node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
-node scripts/parity-check.mjs            # PARITY_OK（Compose + Miuix + SaltUI 断言）
-node scripts/token-parity.mjs            # TOKEN_PARITY_OK（118/118 逐值对拍）
+./gradlew :composeApp:desktopTest --rerun-tasks  # 330/330 ×2（0 fail / 0 skip）
+./gradlew :androidApp:assembleDebug      # Debug APK 20,105,399 B
+./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 3,951,064 B（未传属性时默认硬失败；签名走发版密钥）
+./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,473,357 B
+./gradlew :desktopApp:createDistributable # app 目录 134,996,709 B（242 文件，runtime JDK 25）
+./gradlew :desktopApp:packageMsi         # MSI 71,220,881 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
+node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.5 (11)
+node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK 11
+node scripts/parity-check.mjs            # PARITY_OK（Compose + Miuix 全家桶，禁 SaltUI/Material3/shadcn）
+node scripts/token-parity.mjs            # TOKEN_PARITY_OK（85/85：Miuix OS4 基线 + 功能色/间距/圆角/组件几何）
 node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
 node scripts/ktlint-check.mjs            # KTLINT_OK（基线零新增）
-node scripts/release-log-check.mjs       # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
-node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（负向自检通过）
-node scripts/release-rollback.mjs --self-test  # RELEASE_ROLLBACK_SELF_TEST_OK（11 项）
-node ../../perf-metrics/cmp-mobile.mjs --self-test # PERF_SELF_TEST_OK（10 项 fail-closed）
-node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-20.md
+node scripts/release-log-check.mjs       # RELEASE_LOG_OK 0.1.5（CHANGELOG + core + AboutContent 同源）
+node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（8 项精确负向自检）
+node scripts/release-rollback.mjs --self-test  # RELEASE_ROLLBACK_SELF_TEST_OK（13 项）
+node ../../perf-metrics/cmp-mobile.mjs --self-test # PERF_SELF_TEST_OK（14 项 fail-closed）
+node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-21.md
 ```
 
 ## 六、常态化对齐度校验机制
 
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
-| Flutter token 逐值对拍（第二十七轮新增） | `node scripts/token-parity.mjs`（CI `mobile-cmp.yml` / `ci.yml` / `mobile-cmp-release.yml`） | 每次改动 + CI | 解析 Flutter `core/theme` 与 `task_logic.dart` 现网源码，逐值比对 CMP `OrbitTheme.kt` 色板（亮/暗 16 字段）、双强调色、优先级六档、状态/四象限/快捷视图/10 色板、Dimens 27 项、Shapes 5 项与关键组件几何；`TOKEN_PARITY_OK`，防风格重构偏离 |
-| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix + SaltUI，禁 Material3/shadcn）/SaltUI 主题桥与 Switcher 接入且玻璃仍走 Miuix `miuix-blur`/Google Play 上报关闭/版本/新功能逐项 `PASS` |
+| Token/功能色基线 | `node scripts/token-parity.mjs`（CI `mobile-cmp.yml` / `ci.yml` / `mobile-cmp-release.yml`） | 每次改动 + CI | 校验 Miuix OS4 主题（`ThemeController` 默认色板/18 档种子色/语义色派生）+ Flutter 功能色（优先级六档/状态/四象限/快捷视图/10 色板）+ Dimens 27 项 + Shapes 5 项 + 组件几何，共 **85/85**；`TOKEN_PARITY_OK` |
+| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（仅 Compose + Miuix 全家桶，禁 SaltUI/Material3/shadcn/Haze）/OS4 玻璃与偏好组件接入/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
-| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖逐项 `PASS` |
+| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/第三十二轮计划绑定逐项 `PASS`（8 项精确负向变异） |
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 9 项静态门禁（含 `release-rollback --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
-| 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 11 项正/负向断言（版本严格低于当前、预发布排序、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json` 并经 `gh release upload --clobber` 挂载 |
+| 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 13 项正/负向断言（版本严格低于当前、预发布排序、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **318/318**，连跑两遍） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **35,264,798 B** / Release unsigned **4,061,571 B** / AAB **8,374,144 B** / desktop app **147,477,451 B**（254 文件）/ MSI **82,958,050 B**；未签名 release 默认硬失败（负向 exit 1） |
-| 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 本轮复测（Release 签名包 / Pixel_9_Pro_XL / SwiftShader）：冷启动 p50 **964ms** / p95 **1200ms**、热启动 p50 **570ms** / p95 3626ms（5 次含 1 次抖动）、PSS 中位 **37.1MB**、jank software-gpu `null`（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；阈值 cold 3500/5000ms、warm 2500ms、PSS 55MB、jank 3%；阈值缺失/指标缺项 exit 1 fail-closed；Flutter 参照包在同 16KB 模拟器启动超时，无同口径读数（不伪造 A/B） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **330/330**，连跑两遍，0 fail / 0 skip） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / desktop app **134,996,709 B**（242 文件）/ MSI **71,220,881 B**；未签名 release 默认硬失败（负向 exit 1） |
+| 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 本轮复测（Release 签名包 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：冷启动 p50 **1126ms** / p95 **1761ms**、热启动 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null`（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed；Flutter 参照包在同 16KB 模拟器启动超时，无同口径读数（不伪造 A/B） |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第二十三轮按 Flutter 现网源码逐页复核设置子页并把视觉/交互语言统一到设置分组原语：外观（四行下拉偏好 +

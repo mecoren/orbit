@@ -196,6 +196,9 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 > 亮/暗 + 18 档种子色 Monet 派生），页头/底栏走 `GlassTopAppBar` / `GlassNavigationBar`，
 > 设置/外观页走 `Card` 与 ArrowPreference / SwitchPreference / GlassDropdownPreference 偏好行；
 > FAB/局部玻璃继续使用 `miuix-blur`（`LayerBackdrop` + `textureBlur`，无 shader 时实色回退）。
+> **软件渲染回退**：Android API<33 或模拟器软件 GPU（`ranchu/goldfish/sdk_gphone/generic/swiftshader`）
+> 由 `orbitNativeGlassSupported()` 关闭 RuntimeShader（底栏 `GlassNavigationBar(backdrop=null)` 实色胶囊 /
+> FAB 实心强调色 / 页头纯色），避免 SwiftShader 编译失败拖慢启动；真机 GPU 与桌面保留完整 OS4 玻璃。
 > **Android minSdk 26**：`miuix-blur-android` 清单声明 33（AGSL 需求），本端用
 > `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 保留 26；API<33 库内
 > `isRuntimeShaderSupported()` 返回 false，`OrbitGlass` 提前铺实色回退面，不触发 API 33 调用。
@@ -248,3 +251,22 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
   （无 Xcode 工程/签名 IPA）；`.orfullsync` 第三十轮已与 Flutter/Rust core OFS2 v2 双向互通（CMP 扩展帧
   无损保留附件/回收站，core 忽略尾帧），但**云同步协议/明文 JSON 格式仍各端自有**（彻底互通需全景 Rust 桥）；
   应用内更新下载安装链路待更高版本发布后真机复验。
+
+## 8. 第三十二轮收尾验证记录（2026-12-21，版本 0.1.5 / versionCode 11）
+
+- **静态门禁**：`sync-version --check` 0.1.5 (11)、`version-monotonic` 11、`token-parity` 85/85、
+  `parity-check` PASS、`style-check` 0（material=0）、`ktlint-check` KTLINT_OK、
+  `release-log-check` 0.1.5、`release-readiness --self-test` 8 项精确变异全检出、
+  `release-rollback --self-test` 13 项、`cmp-mobile --self-test` 14 项、`bump:check` 0.1.5 全 0。
+- **回归**：`desktopTest --rerun-tasks` **330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；
+  Rust `cmp_backup_interop` 2/2、changelog 2/2；Tauri `release-consistency.test.ts` 12/12。
+- **产物**：Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** /
+  调试证书签名 Release **3,994,179 B**（`aapt2` 复核包名/版本/minSdk 26）；desktop app
+  **134,996,709 B（242 文件）** / MSI **71,220,881 B**。
+- **性能**：`cmp-mobile --gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`
+  exit 0：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS 中位
+  **33.4MB**、jank software-gpu `null` SKIP（`sdk_gphone16k_x86_64` API 37 / SwiftShader）；
+  基线 `measured` 已写 0.1.5/11 指纹。
+- **本机环境注记**：MSI 由 `jpackage` + WiX 3.11 产出；本机 Windows Installer ICE 服务对子进程
+  不可访问（`LGHT0217 / Error 1719`），本地以 `light.exe -sval` 包装器跳过 ICE 校验构建成功
+  （CI 标准 Windows runner 走正常 `packageMsi`）；Rust 构建改用本机 Strawberry Perl 后完成。

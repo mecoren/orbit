@@ -1,6 +1,6 @@
 [package]
 name = "orbit-rune"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 rust-version = "1.99"
 description = "Orbit desktop shell built with Rune + Rune Kit"

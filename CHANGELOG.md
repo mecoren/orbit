@@ -23,7 +23,16 @@
 > 已于 2026-10-27 由 `chore(release)` 全部撤并回 0.1.0 条目；2026-11-16 正式发布 0.1.1
 > 时删除该旧 tag 并重打到本次发版提交，历史工作仍以 0.1.0 条目为准，不重复计数。
 
-## [Unreleased]
+## [0.1.5] - 2026-12-21
+
+> 本版归档自 `v0.1.4` 以来全部 `[Unreleased]` 改动（CMP 第二十二至三十二轮、Rune R46–R50、NSH 第 12–21 轮、GPUI 第 29–39 轮与四壳评估文档）。
+
+### CMP 第三十二轮：Miuix OS4 纯栈收口、去 SaltUI 与可发布终验（2026-12-21）
+
+- **纯 Miuix OS4 栈**：Compose Multiplatform 1.13.0 + Miuix 0.9.5-rc06 全家桶（`miuix-ui/blur/glass/preference/material/icons-symbol`）为唯一 UI 组件库，彻底移除 SaltUI 依赖/主题桥/Switcher/盐系 ripple；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生），页头/底栏走 `GlassTopAppBar` / `GlassNavigationBar`，模块根页 `HorizontalPager` 弹簧切页，设置/外观页改 `Card` 与 ArrowPreference/SwitchPreference/GlassDropdownPreference 偏好行，外观页亮暗预览卡 + 主题色种子下拉 + 自定义取色；ADR 0020 固化口径。
+- **数据/交互/性能**：OFS2 `.orfullsync` 与 Flutter/Rust core 双向互通（11 表映射 + 扩展帧 + 跨语言夹具）、云同步信息/取消面板、冲突恢复多表与附件保留、附件上限统一、日期选择器节假日、活动流分页/格式化、搜索三态、窗口化加载更多；OFS2 >4MiB 跨帧修复、派生索引 `@Volatile` 发布、单落盘 worker、批量/搜索/日历热路径优化；新增 `orbitNativeGlassSupported()`，Android API<33 与模拟器软件 GPU 关闭 RuntimeShader 回退实色面（修复 SwiftShader `Shader compilation error 'w' : memory exhausted` 启动慢帧）。
+- **发版/门禁/版本**：版本 0.1.5 归档（versionCode 11 / build 11），三处更新日志同源；`cmp-mobile` 版本绑定/14 项自检、`release-readiness` 8 项精确变异、`version-monotonic` fail-closed、`release-rollback` 13 项；文档链（README/RELEASE/PARITY/ADR 0020/对齐报告）同步。
+- **终验（2026-12-21）**：`desktopTest` **330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / 调试签名 Release **3,994,179 B** / desktop app **134,996,709 B（242 文件）** / MSI **71,220,881 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；模拟器 `cmp-mobile --gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS **33.4MB**、jank software-gpu `null` SKIP；静态门禁 9 项 + `bump:check` 全 0。详见 `apps/mobile-cmp/docs/PLAN-2026-12-21-round32.md`。
 
 ### Rune 壳 R50：主题预设/回收站 3s 时停/GPU-Mica 默认/>100k 键集分页与终验（2026-12-20）
 
@@ -56,7 +65,7 @@
 - **OFS2 与性能**：`CoreBackupCodec.read` 按换行流重组跨帧表记录，修复 >4MiB 单行导出后无法读回；扩展帧直接拼 JSON 免树拷贝；仓库 `data` 引用相等策略、单落盘 worker + `@Volatile` 代次、`batchUpdate` Set 归一、`batchSetDone` 单趟扫描；CSV 导入哈希索引；日历月点/时间轴/年页缓存与侧栏手势闭包修复；新增 OFS2 大行/空库与 5k 批量/时间轴/搜索探针测试。
 - **视觉融合**：轮廓 squircle chip（10dp/1dp 描边/13sp）、任务行 SaltUI ripple、选中态菜单隐藏冲突箭头、底栏弹簧指示器与选中图标缩放、任务列表空态语义化文案；Flutter token 逐值对拍 118/118 保持通过。
 - **发版/性能门禁**：`cmp-mobile` `--record` 强制 `--gate` + 精确 CMP 包 + `--expect-version/--expect-code` 校验、adb 缺失 exit1、warmStartP95Ms 阈值、自检 14 项；发布流水线先传安装包/校验和后 `latest-cmp.json` 并远端复核；`release-readiness` 干净基线 + 8 项精确变异自检 + 基线版本绑定 + 签名空串守卫；`version-monotonic` 全程 fail-closed + 4 项自检；`release-log-check` 校验首个已发布版本段；`release-rollback` SemVer 数值预发布排序 + `--apply` 前校验上一版资产/SHA-256（13 项自检）；Gradle wrapper/ktlint 固定 SHA-256；CI 增性能模拟器门禁作业。
-- **验证与边界**：定向逻辑/备份/性能/同步/UI 测试与离屏 UI 冒烟全绿（Round31LogicTest、Round31UiTest、CoreBackup*、PerformanceProbe 等）；全部静态门禁与自检 exit 0；本次按用户收尾指令暂未执行 0.1.5 升版与全量双跑/三端构建（留待正式发版前）。OFS2 跨端云同步协议/全量 Rust 业务桥仍属 ADR 0014/0017 架构边界。
+- **验证与边界**：定向逻辑/备份/性能/同步/UI 测试与离屏 UI 冒烟全绿（Round31LogicTest、Round31UiTest、CoreBackup*、PerformanceProbe 等）；全部静态门禁与自检 exit 0；0.1.5 升版与全量双跑/三端构建已在第三十二轮完成（见上方第三十二轮条目）。OFS2 跨端云同步协议/全量 Rust 业务桥仍属 ADR 0014/0017 架构边界。
 
 ### 四框架对比评估更新（2026-12-20）
 

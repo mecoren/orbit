@@ -3,7 +3,7 @@ package cn.wait.orbit.cmp.data
 /**
  * 关于页内容源（版本日志 / 开源组件 / 许可）。
  *
- * 更新日志与 `crates/orbit-core/src/models/changelog/data.rs` 全量同源（5 个版本 63 条），
+ * 更新日志与 `crates/orbit-core/src/models/changelog/data.rs` 全量同源（6 个版本 71 条），
  * 版本真值来自桌面主清单，由 `scripts/sync-version.mjs` 生成 BuildInfo；
  * 开源组件覆盖实际 Gradle 直接依赖与主要运行时传递依赖；许可为完整全文（非摘要）。
  */
@@ -54,6 +54,33 @@ data class LicenseEntry(
 object AboutContent {
     val changelog: List<ChangelogEntry> =
         listOf(
+            ChangelogEntry(
+                version = "0.1.5",
+                date = "2026-12-21",
+                summary = "多壳集中发版：Compose Multiplatform 移动端切换 Miuix OS4 纯栈（唯一 UI 库 Miuix、移除 SaltUI，OS4 玻璃顶栏/胶囊底栏/偏好设置/主题种子色，OFS2 备份与 Flutter/core 双向互通，性能与发版门禁硬化）；Rune 桌面壳落地 R48–R50（主题预设/回收站 3s 时停/GPU-Mica 默认/>100k 键集分页/探针门禁）；NSH 第 21 轮与 GPUI 第 38/39 轮对齐收口。",
+                changes =
+                    listOf(
+                        "CMP 端切换 Miuix OS4 纯栈并移除 SaltUI：唯一 UI 组件库收敛为 Compose Multiplatform 1.13.0 + Miuix 0.9.5-rc06 全家桶（miuix-ui/blur/glass/preference/material/icons-symbol）；ThemeController 驱动默认 #3482FF 原生亮/暗与 18 档种子色 Monet 派生，语义色全由 Miuix 色板派生；GlassTopAppBar 渐进模糊页头、GlassNavigationBar OS4 胶囊底栏（手势区让位、选中胶囊可拖动）、模块根页 HorizontalPager 弹簧切页；设置/外观页改 Card + ArrowPreference/SwitchPreference/GlassDropdownPreference 偏好行与亮暗预览卡、主题色下拉+自定义取色；按压反馈走 LocalIndication（ADR 0020）。",
+                        "CMP 备份与数据互通：.orfullsync 全量备份采用 Flutter/Rust core 同容器 OFS2 v2（PBKDF2 600k 随机盐 + 分帧 AES-256-GCM + 帧序号 AAD），11 张 core 表双向映射，end 帧后 CMP 扩展帧无损保留附件/回收站/设置；跨语言夹具 + Rust cmp_backup_interop 2/2 双向验证；修复 >4MiB 单行跨帧读取，旧 JSON 信封读兼容，云端备份列表同时列出两端备份。",
+                        "CMP 功能/交互对齐：云同步信息面板与设置内联取消/阶段进度、侧栏下拉双向同步；冲突恢复覆盖标签/模板/筛选器/任务关联并保留本机附件；附件上限统一、日期选择器节假日透传、活动流 30→100 分页与 repeat_rule 文案、子对象活动事件同口径；已完成左滑恢复、搜索三态、保存筛选器自定义天数、项目编辑预览卡、分享直建任务、通知完成/推迟后台队列、大列表窗口化加载更多。",
+                        "Rune 桌面壳 R48–R50：上游追新（b8a1011e57/c5cfdca44d）、外观主题预设（默认墨色 + 5 套 Tauri 预设）、回收站 3s 时停确认、Windows 真窗默认 GPU/Mica 与 ORBIT_RUNE_CPU 回退、>100k 键集分页（上限 200k）、present 趋势门禁与定时探针、900×600 表格横滚、筛选器日期选择器/热力图月份刻度/减少动效/高对比度/文本缩放与 20k/50k/100k/交互/呈现性能复验。",
+                        "NSH 与 GPUI 桌面壳对齐收口：NSH 第 21 轮升级最新 nightly（f82061a）完成同步进度/项目撤销闭环与生产复验；GPUI 第 38/39 轮完成日历五档 1:1、设置全窗模态与 Esc 拦截、详情写后刷新、日历开始日期拖拽、列表排序、表格跨时刷新/统计切年等交互审计修复与性能长尾。",
+                        "CMP 数据语义与性能修复：重复引擎结束日/次数与提醒真实时间差平移对齐 core、CSV/ICS 跨端兼容、子任务搜索、云合并远端 ID 重映射、恢复任务解绑已删项目、明文导出剔除回收站任务关联轨迹；派生索引 @Volatile 整体发布、单落盘 worker、batchUpdate/batchSetDone 单趟、CSV 哈希索引、搜索 top-K、日历/侧栏热路径单遍与缓存。",
+                        "CMP 发版/性能门禁硬化：cmp-mobile --record 强制 --gate、精确 CMP 包名、--expect-version/--expect-code 校验、warm p95 阈值、adb 失败 fail-closed、--self-test 14 项；发布先传安装包/校验和后传 latest-cmp.json 并远端复核；release-readiness 8 项精确负向变异与基线版本绑定；version-monotonic fail-closed；release-rollback SemVer 数值排序与上一版资产哈希复核（13 项）；Gradle wrapper/ktlint SHA-256 固定与 CI 性能模拟器门禁。",
+                        "发版版本 0.1.5 集中归档：十一处版本清单与四个 Cargo.lock 同步至 0.1.5（Android versionCode 11 / pubspec build 11），CHANGELOG.md / core data.rs / CMP AboutContent 三处更新日志同源并补第三十二轮 CMP 收尾；文档链（README/RELEASE/PARITY/ADR 0020/对齐报告）同步。",
+                    ),
+                categories =
+                    listOf(
+                        "feature",
+                        "feature",
+                        "feature",
+                        "feature",
+                        "feature",
+                        "fix",
+                        "chore",
+                        "chore",
+                    ),
+            ),
             ChangelogEntry(
                 version = "0.1.4",
                 date = "2026-11-28",

@@ -11,9 +11,9 @@ class AboutContentTest {
     @Test
     fun currentVersionHeadsChangelogAndMatchesCoreFullLog() {
         assertEquals(BuildInfo.VERSION, AboutContent.changelog.first().version)
-        assertEquals(listOf("0.1.4", "0.1.3", "0.1.2", "0.1.1", "0.1.0"), AboutContent.changelog.map { it.version })
+        assertEquals(listOf("0.1.5", "0.1.4", "0.1.3", "0.1.2", "0.1.1", "0.1.0"), AboutContent.changelog.map { it.version })
         assertEquals("2026-11-20", AboutContent.changelog.first { it.version == "0.1.2" }.date)
-        assertEquals(63, AboutContent.changelog.sumOf { it.changes.size }, "更新日志应与 core data.rs 全量 63 条一致")
+        assertEquals(71, AboutContent.changelog.sumOf { it.changes.size }, "更新日志应与 core data.rs 全量 71 条一致")
         assertTrue(
             AboutContent.changelog.all { it.version.isNotBlank() && it.date.isNotBlank() && it.changes.isNotEmpty() },
         )

@@ -27,7 +27,7 @@ compose.desktop {
             // 与 Tauri 主桌面壳（packageName=Orbit）区分：两者同 Release 分发，
             // 同名会互相覆盖安装目录/开始菜单，故 CMP 壳固定带 CMP 后缀。
             packageName = "Orbit CMP"
-            packageVersion = "0.1.4"
+            packageVersion = "0.1.5"
             description = "循迹 Orbit（CMP 壳）—— 本地优先的任务管理"
             vendor = "cn.wait"
             targetFormats(

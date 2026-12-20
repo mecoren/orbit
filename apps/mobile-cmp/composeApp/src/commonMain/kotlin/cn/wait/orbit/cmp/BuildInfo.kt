@@ -2,6 +2,6 @@
 package cn.wait.orbit.cmp
 
 object BuildInfo {
-    const val VERSION = "0.1.4"
-    const val VERSION_CODE = 10
+    const val VERSION = "0.1.5"
+    const val VERSION_CODE = 11
 }

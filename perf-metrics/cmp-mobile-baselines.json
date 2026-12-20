@@ -38,51 +38,51 @@
   "measured": {
     "label": "cmp",
     "pkg": "cn.wait.orbit.cmp",
-    "measuredAt": "2026-12-20T00:45:11.594Z",
+    "measuredAt": "2026-12-20T19:04:59.388Z",
     "environment": {
       "model": "sdk_gphone16k_x86_64",
       "api": "37",
-      "fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CE2A.260420.019/15611780:user/dev-keys",
+      "fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CP31.260618.005/15731206:user/dev-keys",
       "abi": "x86_64",
       "display": "1344x2992",
       "gpu": "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)",
-      "versionName": "0.1.4",
-      "versionCode": "10"
+      "versionName": "0.1.5",
+      "versionCode": "11"
     },
     "coldStart": {
       "runs": [
-        1200,
-        949,
-        964,
-        857,
-        977,
-        938,
-        1015,
-        953,
-        1132,
-        1036
+        1173,
+        727,
+        1176,
+        1499,
+        1121,
+        1124,
+        1126,
+        1265,
+        1101,
+        1761
       ],
-      "p50": 964,
-      "p95": 1200
+      "p50": 1126,
+      "p95": 1761
     },
     "warmStart": {
       "runs": [
-        3626,
-        505,
-        479,
-        625,
-        570
+        314,
+        228,
+        374,
+        588,
+        437
       ],
-      "p50": 570,
-      "p95": 3626
+      "p50": 374,
+      "p95": 588
     },
     "pssMb": {
       "samples": [
-        37.2,
-        37,
-        37.1
+        33.8,
+        33.4,
+        33.4
       ],
-      "median": 37.1
+      "median": 33.4
     },
     "jank": {
       "list_scroll": null,
@@ -92,5 +92,5 @@
       "menu_morph": null
     }
   },
-  "$measuredAt": "2026-12-20T00:45:11.594Z"
+  "$measuredAt": "2026-12-20T19:04:59.388Z"
 }

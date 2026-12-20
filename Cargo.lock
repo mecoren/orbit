@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-cmp-ffi"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "jni",
  "log",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-flutter"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "android_logger",
  "base64",
