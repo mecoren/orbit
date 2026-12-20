@@ -219,7 +219,12 @@ fun TriageScreen(state: OrbitAppState) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitChip("改日期", false, onClick = {
-                            showDatePicker(overlay, current.dueDate, current.dueTime) { day, time ->
+                            showDatePicker(
+                                overlay,
+                                current.dueDate,
+                                current.dueTime,
+                                holidays = state.repo.data.holidays,
+                            ) { day, time ->
                                 record {
                                     if (day != null) scheduled++
                                     state.undoable("已改日期") { state.repo.setDue(current.id, day, time) }

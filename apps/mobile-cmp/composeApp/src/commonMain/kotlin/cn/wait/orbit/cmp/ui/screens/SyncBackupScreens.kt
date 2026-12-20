@@ -83,16 +83,24 @@ fun SyncSettingsScreen(state: OrbitAppState) {
         result = null
         stage = "准备中"
         job = scope.launch {
-            val outcome = withContext(Dispatchers.Default) {
-                runCatching { action { text -> stage = text } }
+            try {
+                val msg = withContext(Dispatchers.Default) {
+                    action { text -> stage = text }
+                }
+                result = msg
+                state.showToast(msg)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                result = "已取消同步"
+                state.showToast("已取消同步")
+            } catch (e: Throwable) {
+                val msg = e.message ?: "失败"
+                result = msg
+                state.showToast(msg)
+            } finally {
+                busy = false
+                job = null
+                stage = ""
             }
-            busy = false
-            job = null
-            stage = ""
-            result = outcome.getOrElse {
-                if (it is kotlinx.coroutines.CancellationException) "已取消同步" else it.message ?: "失败"
-            }
-            outcome.onSuccess { state.showToast(it) }
         }
     }
 

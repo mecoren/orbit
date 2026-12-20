@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,9 +75,13 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
+import cn.wait.orbit.cmp.ui.sheets.showSyncInfoSheet
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.round
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
@@ -114,6 +119,8 @@ fun SidebarScreen(state: OrbitAppState) {
         state.repo.projectsDueForReview().map { it.id }.toSet()
     }
     val trashCount = state.repo.trashTasks.size
+    val pullScope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
 
     fun applyIndent(project: Project, moveRight: Boolean) {
         val plan = planProjectIndent(visibleProjects, project.id, moveRight) ?: run {
@@ -146,12 +153,20 @@ fun SidebarScreen(state: OrbitAppState) {
             os4 = true,
             leading = {
                 val syncConfig = state.repo.settings.syncConfig
+                val ready = syncConfig.serverUrl.isNotBlank() &&
+                    state.repo.syncCryptoConfigured && state.repo.syncCryptoUnlocked
                 OrbitIconButton(
                     OrbitIconName.cloud,
-                    if (syncConfig.lastError != null) "云同步（最近同步失败）" else "云同步",
+                    when {
+                        syncConfig.lastError != null -> "云同步（最近同步失败）"
+                        !ready && syncConfig.serverUrl.isNotBlank() -> "云同步（已锁定）"
+                        else -> "云同步"
+                    },
                     tint = if (syncConfig.lastError != null) OrbitTheme.colors.destructive else OrbitTheme.colors.secondaryText,
                     compact = true,
-                    onClick = { state.navigate(Screen.SyncSettings) },
+                    onClick = {
+                        if (ready) showSyncInfoSheet(overlay, state) else state.navigate(Screen.SyncSettings)
+                    },
                 )
             },
             actions = {
@@ -162,6 +177,21 @@ fun SidebarScreen(state: OrbitAppState) {
         )
         },
     ) {
+        PullToRefresh(
+            isRefreshing = refreshing,
+            onRefresh = {
+                if (!refreshing) {
+                    refreshing = true
+                    pullScope.launch {
+                        runCatching { state.refreshData() }
+                        delay(300)
+                        refreshing = false
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            color = OrbitTheme.colors.accent,
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -331,6 +361,7 @@ fun SidebarScreen(state: OrbitAppState) {
                     },
                 )
             }
+        }
         }
     }
 }

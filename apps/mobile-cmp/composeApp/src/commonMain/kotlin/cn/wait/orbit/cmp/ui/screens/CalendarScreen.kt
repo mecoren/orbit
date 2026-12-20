@@ -50,6 +50,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.lunar.LunarCalendar
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.formatMinutes
@@ -716,7 +717,7 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                     dragging -> colors.accent.copy(alpha = 0.26f)
                                     block.task.done -> colors.surfaceSecondary
                                     projectColor != null -> projectColor.copy(alpha = 0.16f)
-                                    else -> colors.accent.copy(alpha = 0.10f)
+                                    else -> OrbitTodoAccent.copy(alpha = 0.10f)
                                 },
                             )
                             .pointerInput(block.task.id, block.startMinute, block.endMinute) {
@@ -731,18 +732,26 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                     },
                                     onDragEnd = {
                                         val steps = (dragDy / hourHeightPx * 4).roundToInt()
-                                        val current = block.task.startTime ?: block.task.dueTime
-                                        if (steps != 0 && current != null) {
+                                        if (steps != 0) {
                                             val duration = block.task.durationMinutes?.takeIf { it > 0 }
                                                 ?: cn.wait.orbit.cmp.data.DEFAULT_BLOCK_MINUTES
                                             val maxStart = (1440 - duration).coerceAtLeast(0)
+                                            val current = block.startMinute
                                             val next = (current + steps * 15).coerceIn(0, maxStart)
                                             if (next != current) {
                                                 state.undoable("已调整时段") {
-                                                    if (block.task.startTime != null) {
+                                                    val explicitStart =
+                                                        block.task.startDate != null && block.task.startTime != null
+                                                    if (explicitStart) {
                                                         state.repo.updateTask(block.task.id) { it.copy(startTime = next) }
                                                     } else {
-                                                        state.repo.setDue(block.task.id, block.task.dueDate, next)
+                                                        // 截止倒推块只写 due，绝不种 start_date；
+                                                        // dueTime = 新起点 + 时长（对齐 timeslotDropPatch）。
+                                                        state.repo.setDue(
+                                                            block.task.id,
+                                                            block.task.dueDate,
+                                                            (next + duration).coerceIn(0, 1439),
+                                                        )
                                                     }
                                                 }
                                             }
@@ -775,10 +784,9 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                             // 拖拽中按吸附目标显示新时刻（15 分钟档），松手落库后回显真实值。
                             val shownStart = if (dragging) {
                                 val steps = (dragDy / hourHeightPx * 4).roundToInt()
-                                val current = block.task.startTime ?: block.task.dueTime ?: block.startMinute
                                 val duration = block.task.durationMinutes?.takeIf { it > 0 }
                                     ?: cn.wait.orbit.cmp.data.DEFAULT_BLOCK_MINUTES
-                                (current + steps * 15).coerceIn(0, (1440 - duration).coerceAtLeast(0))
+                                (block.startMinute + steps * 15).coerceIn(0, (1440 - duration).coerceAtLeast(0))
                             } else {
                                 block.startMinute
                             }

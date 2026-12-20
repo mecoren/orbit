@@ -179,12 +179,13 @@ class OrbitAppState(val repo: OrbitRepository) {
         }
     }
 
-    /** 下拉刷新：本地仓库响应式无需重拉；已配置云同步时执行一次后台 pull（失败静默，不打断手势）。 */
+    /** 下拉刷新：已配置云同步时执行一次完整双向同步（拉取+推送；失败静默，不打断手势）。 */
     suspend fun refreshData() {
         val cfg = repo.settings.syncConfig
-        if (!cfg.enabled) return
+        if (!cfg.enabled || cfg.serverUrl.isBlank()) return
+        if (!repo.syncCryptoConfigured || !repo.syncCryptoUnlocked) return
         withContext(Dispatchers.Default) {
-            runCatching { CloudSyncService(repo).pullOnly(cfg) }
+            runCatching { CloudSyncService(repo).sync(cfg) }
         }
     }
 

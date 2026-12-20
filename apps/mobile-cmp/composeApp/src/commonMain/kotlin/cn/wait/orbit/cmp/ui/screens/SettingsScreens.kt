@@ -96,6 +96,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.sheets.SyncNowControl
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showColorPickerSheet
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
@@ -115,9 +116,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val settings = state.repo.settings
-    val scope = rememberCoroutineScope()
     var bioTick by remember { mutableStateOf(0) }
-    var syncing by remember { mutableStateOf(false) }
     val syncConfig = settings.syncConfig
     val trashCount = state.repo.trashTasks.size
     val today = todayLocal()
@@ -177,26 +176,7 @@ fun SettingsScreen(state: OrbitAppState) {
                         )
                         OrbitSettingsDivider()
                         OrbitSettingsActions {
-                            OrbitPrimaryButton(
-                                if (syncing) "同步中…" else "立即同步",
-                                onClick = {
-                                    if (!syncing) {
-                                        syncing = true
-                                        scope.launch {
-                                            val msg = withContext(Dispatchers.Default) {
-                                                runCatching {
-                                                    cn.wait.orbit.cmp.data.CloudSyncService(state.repo)
-                                                        .sync(state.repo.settings.syncConfig)
-                                                }.getOrElse { it.message ?: "同步失败" }
-                                            }
-                                            syncing = false
-                                            state.showToast(msg)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !syncing && syncConfig.serverUrl.isNotBlank(),
-                            )
+                            SyncNowControl(state, Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -467,8 +447,8 @@ fun SettingsScreen(state: OrbitAppState) {
                     }
                 }
             }
-            // 九、桌面小组件卡（桌面无系统小组件/磁贴能力，隐藏）
-            if (supportsSystemAlerts) {
+            // 九、桌面小组件卡（Android 专属：磁贴/RemoteViews 文案与入口只在 Android 生效）
+            if (supportsSystemAlerts && cn.wait.orbit.cmp.core.platform.platformDisplayName().startsWith("Android")) {
                 item(key = "widget-group") {
                     Column {
                         OrbitSettingsTitle("桌面小组件")

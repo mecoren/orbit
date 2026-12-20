@@ -271,6 +271,7 @@ fun QuickAddSheet(
                 draft.startDate,
                 null,
                 draft.durationMinutes,
+                holidays = state.repo.data.holidays,
             ) { at ->
                 draft.reminderAt = at
             }
@@ -552,6 +553,7 @@ fun showReminderPickerAdvanced(
     startDate: Int? = null,
     startTime: Int? = null,
     durationMinutes: Int? = null,
+    holidays: List<cn.wait.orbit.cmp.data.model.HolidayEntry> = emptyList(),
     onPick: (Long?) -> Unit,
 ) {
     overlay.show {
@@ -575,7 +577,7 @@ fun showReminderPickerAdvanced(
                 icon = OrbitIconName.calendar,
                 title = "选择具体日期…",
                 onClick = {
-                    showDatePicker(overlay, dueDate, dueTime) { day, time ->
+                    showDatePicker(overlay, dueDate, dueTime, holidays = holidays) { day, time ->
                         onPick(
                             day?.let {
                                 epochDayStartMillis(it) + (time ?: (9 * 60)).toLong() * 60_000L
@@ -832,6 +834,7 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     form.startDate,
                     null,
                     form.durationMinutes,
+                    holidays = state.repo.data.holidays,
                 ) { at ->
                     form.reminderAt = at
                     if (at == null) form.reminderConstant = false

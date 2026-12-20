@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +66,7 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.AttachmentLimits
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.repeatLabel
 import cn.wait.orbit.cmp.data.flattenSubtasks
@@ -109,6 +112,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
 /** 任务详情：标题、信息、描述、标签、子任务、提醒、评论、活动。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(state: OrbitAppState, taskId: Long) {
     val overlay = LocalOverlay.current
@@ -200,7 +204,12 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         "截止日期",
                         dueDateText(task.dueDate, task.dueTime),
                         onClick = {
-                            showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
+                            showDatePicker(
+                                overlay,
+                                task.dueDate,
+                                task.dueTime,
+                                holidays = state.repo.data.holidays,
+                            ) { day, time ->
                                 state.repo.setDue(taskId, day, time)
                             }
                         },
@@ -215,7 +224,12 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                 (task.startTime?.let { " ${formatMinutes(it)}" } ?: "")
                         },
                         onClick = {
-                            showDatePicker(overlay, task.startDate, null) { day, _ ->
+                            showDatePicker(
+                                overlay,
+                                task.startDate,
+                                null,
+                                holidays = state.repo.data.holidays,
+                            ) { day, _ ->
                                 state.repo.updateTask(taskId) {
                                     it.copy(startDate = day, startTime = if (day == null) null else it.startTime)
                                 }
@@ -254,10 +268,13 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         onClick = null,
                         trailingIcon = OrbitIconName.circle,
                     )
-                    if (task.doneAt != null) {
-                        OrbitDivider(Modifier.padding(start = 44.dp))
-                        OrbitInfoRow(OrbitIconName.checkCircle2, "完成时间", dateFromEpochDay(task.doneAt).monthDayText(), onClick = null)
-                    }
+                    OrbitDivider(Modifier.padding(start = 44.dp))
+                    OrbitInfoRow(
+                        OrbitIconName.checkCircle2,
+                        "完成时间",
+                        task.doneAt?.let { dateFromEpochDay(it).monthDayText() } ?: "无",
+                        onClick = null,
+                    )
                     OrbitDivider(Modifier.padding(start = 44.dp))
                     OrbitInfoRow(OrbitIconName.repeat, "重复", repeatLabel(task), onClick = {
                         showRepeatEditor(overlay, cn.wait.orbit.cmp.data.RepeatDraft.fromTask(task)) { draft ->
@@ -342,7 +359,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     if (task.labelIds.isEmpty()) {
                         Text("无标签", color = colors.deactivatedText, fontSize = 12.sp)
                     } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.repo.labelsOf(task).forEach { label ->
                                 OrbitChip(label.title, true, onClick = { showLabelPicker(state, overlay, taskId) }, dotColor = hexColor(label.hexColor))
                             }
@@ -362,15 +379,13 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         OrbitIconButton(OrbitIconName.plus, "添加附件", onClick = {
                             fun addBytes(bytes: ByteArray?, fileName: String?) {
                                 if (bytes == null) return
-                                if (bytes.size > 5 * 1024 * 1024) {
-                                    state.showToast("附件超过 5MB，暂不支持")
+                                val name = fileName ?: "附件"
+                                val currentBytes = task.attachments.sumOf { it.size }
+                                if (!AttachmentLimits.canAdd(task.attachments.size, currentBytes, bytes.size.toLong())) {
+                                    state.showToast("附件超限：单任务最多 20 个 / 25MB")
                                 } else {
-                                    val name = fileName ?: "附件"
                                     val ok = state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
-                                    state.showToast(
-                                        if (ok) "已添加附件：$name"
-                                        else "附件超限：单任务最多 20 个 / 25MB",
-                                    )
+                                    state.showToast(if (ok) "已添加附件：$name" else "附件超限：单任务最多 20 个 / 25MB")
                                 }
                             }
                             overlay.show {
@@ -457,6 +472,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                 task.startDate,
                                 task.startTime,
                                 task.durationMinutes,
+                                holidays = state.repo.data.holidays,
                             ) { at ->
                                 if (at != null) state.repo.addReminder(taskId, at)
                             }
@@ -475,7 +491,12 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             Column(
                                 modifier = Modifier.weight(1f).clickable {
                                     val (day, minutes) = millisToDayAndMinutes(reminder.remindAt)
-                                    showDatePicker(overlay, day, minutes) { pickedDay, pickedTime ->
+                                    showDatePicker(
+                                        overlay,
+                                        day,
+                                        minutes,
+                                        holidays = state.repo.data.holidays,
+                                    ) { pickedDay, pickedTime ->
                                         if (pickedDay != null) {
                                             state.repo.updateReminder(
                                                 taskId = taskId,
