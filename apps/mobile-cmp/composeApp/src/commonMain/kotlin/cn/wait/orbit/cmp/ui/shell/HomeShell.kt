@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.platform.orbitNativeGlassSupported
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -116,6 +117,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
     val showChrome = current.showsModuleChrome()
     val colors = OrbitTheme.colors
     val glassSource = rememberOrbitGlassSource()
+    val glassEnabled = remember { orbitNativeGlassSupported() }
     val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val contentInsets = if (showChrome && !wideLayout) {
         baseInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
@@ -144,7 +146,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
-                        .then(if (showChrome) Modifier.layerBackdrop(glassSource) else Modifier),
+                        .then(if (showChrome && glassEnabled) Modifier.layerBackdrop(glassSource) else Modifier),
                 ) {
                     val bottomModules = state.bottomModules
                     val atRootPage = state.stack().size == 1 &&
@@ -230,7 +232,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                 OrbitBottomNav(
                     state = state,
                     onMore = { showMoreSheet(state, overlay) },
-                    glassSource = glassSource,
+                    glassSource = if (glassEnabled) glassSource else null,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -244,7 +246,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                 OrbitFab(
                     onClick = { showQuickAdd(state, overlay) },
                     onLongClick = { showTemplatesForQuickAdd(state, overlay) },
-                    glassSource = glassSource,
+                    glassSource = if (glassEnabled) glassSource else null,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 16.dp, bottom = fabBottom + if (wideLayout) navInset else 0.dp),
@@ -290,7 +292,7 @@ private fun Screen.showsModuleChrome(): Boolean = when (this) {
 private fun OrbitBottomNav(
     state: OrbitAppState,
     onMore: () -> Unit,
-    glassSource: LayerBackdrop,
+    glassSource: LayerBackdrop?,
     modifier: Modifier = Modifier,
 ) {
     val today = todayLocal().epochDay()

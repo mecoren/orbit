@@ -20,3 +20,12 @@ expect fun platformRssBytes(): Long?
  * iOS 取 Platform.isDebugBinary。
  */
 expect fun isDebugBuild(): Boolean
+
+/**
+ * 是否启用 Miuix 原生玻璃（RuntimeShader 模糊/折射）。
+ *
+ * 真实 GPU 且 API 33+ 时开启；Android 软件渲染（模拟器 SwiftShader / API<33）关闭：
+ * RuntimeShader 在 SwiftShader 上编译会报 `memory exhausted` 并拖慢首帧与热启数秒，
+ * 此时底栏回退 `surfaceContainer` 实色胶囊、FAB 回退实心强调色、页头回退纯色面。
+ */
+expect fun orbitNativeGlassSupported(): Boolean

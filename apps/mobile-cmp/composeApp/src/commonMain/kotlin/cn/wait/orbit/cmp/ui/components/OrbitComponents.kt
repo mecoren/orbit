@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.platform.orbitNativeGlassSupported
 import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
@@ -168,8 +169,10 @@ fun OrbitPageHeader(
 ) {
     val colors = OrbitTheme.colors
     val glassSource = LocalOrbitGlassSource.current
+    val glassSupported = remember { orbitNativeGlassSupported() }
+    val useGlass = glass && glassSupported
     Column(modifier = modifier.fillMaxWidth()) {
-        if (glass && glassSource != null && titleWidget == null && leading == null && !os4) {
+        if (useGlass && glassSource != null && titleWidget == null && leading == null && !os4) {
             // OS4 页头：Miuix GlassTopAppBar 渐进模糊带 + 居中标题 + 玻璃控件。
             GlassTopAppBar(
                 title = title,
@@ -187,7 +190,7 @@ fun OrbitPageHeader(
                 actions = actions,
             )
         } else {
-            val headerSurface = if (glass && glassSource != null) {
+            val headerSurface = if (useGlass && glassSource != null) {
                 Modifier.orbitHeaderGlass(source = glassSource, tint = colors.background.copy(alpha = 0.72f))
             } else {
                 Modifier.background(colors.background)
@@ -1093,12 +1096,13 @@ fun OrbitGlassDropdownPreference(
     enabled: Boolean = true,
     startIcon: OrbitIconName? = null,
 ) {
+    val glassBackdrop = LocalOrbitGlassSource.current?.takeIf { orbitNativeGlassSupported() }
     GlassDropdownPreference(
         title = title,
         items = items,
         selectedIndex = selectedIndex,
         onSelectedIndexChange = onSelectedIndexChange,
-        backdrop = LocalOrbitGlassSource.current,
+        backdrop = glassBackdrop,
         modifier = modifier,
         enabled = enabled,
         summary = summary,
@@ -1168,9 +1172,14 @@ fun OrbitGlassHeaderPage(
     content: @Composable () -> Unit,
 ) {
     val source = rememberOrbitGlassSource()
-    CompositionLocalProvider(LocalOrbitGlassSource provides source) {
+    val glassSupported = remember { orbitNativeGlassSupported() }
+    CompositionLocalProvider(LocalOrbitGlassSource provides if (glassSupported) source else null) {
         Box(modifier = modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().layerBackdrop(source)) { content() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (glassSupported) Modifier.layerBackdrop(source) else Modifier),
+            ) { content() }
             overlay()
             Box(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) { header() }
         }

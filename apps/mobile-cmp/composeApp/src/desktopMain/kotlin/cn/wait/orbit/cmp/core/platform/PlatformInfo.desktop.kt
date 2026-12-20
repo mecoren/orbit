@@ -26,3 +26,6 @@ actual fun isDebugBuild(): Boolean {
     }.getOrDefault("")
     return path.contains("/build/") || path.contains("\\build\\")
 }
+
+/** 桌面默认启用 Miuix 玻璃（可用 `-Dorbit.glass=false` 关闭做性能对照）。 */
+actual fun orbitNativeGlassSupported(): Boolean = System.getProperty("orbit.glass") != "false"

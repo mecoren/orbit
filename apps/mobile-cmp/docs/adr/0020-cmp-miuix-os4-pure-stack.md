@@ -28,10 +28,16 @@ Miuix 0.9.5-rc06 已提供的 OS4 能力（`miuix-glass` / `miuix-preference` / 
    `GlassDropdownPreference`；勾选、开关、按钮、输入、弹层、下拉、导航均走 Miuix 组件；
    按压反馈统一 `LocalIndication`（Miuix 主题提供）；自绘仅限 Miuix 无等价物且属产品规格的
    日历/热力图/轻提示等原语层组件。
-5. **上架硬化沿用**：`dependenciesInfo` 保持关闭（APK/Bundle 均不写依赖元数据块）；
+5. **软件渲染回退**：新增 `orbitNativeGlassSupported()`——Android API<33 或软件渲染环境
+   （`ranchu` / `goldfish` / `sdk_gphone` / `generic` / `swiftshader`）关闭 RuntimeShader：
+   底栏走 `GlassNavigationBar(backdrop = null)` 库内 `surfaceContainer` 实色胶囊、
+   FAB 回退实心强调色、页头纯色、`OrbitGlassPanel` / `orbitHeaderGlass` 跳过 `textureBlur`；
+   避免 SwiftShader 编译 RuntimeShader 失败（`memory exhausted`）导致数秒启动慢帧。
+   真机 GPU 与桌面仍启用完整 OS4 玻璃。
+6. **上架硬化沿用**：`dependenciesInfo` 保持关闭（APK/Bundle 均不写依赖元数据块）；
    Android minSdk 26 通过 `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 保留，
    API<33 自动回退实色。
-6. **门禁固化**：`parity-check` / `release-readiness` / `token-parity` 强制上述 Miuix 模块与
+7. **门禁固化**：`parity-check` / `release-readiness` / `token-parity` 强制上述 Miuix 模块与
    禁 SaltUI/Material3/shadcn；开源组件清单同步 Miuix Blur/Glass/Preference/Material/Icons Symbol
    条目，不再列 SaltUI。
 

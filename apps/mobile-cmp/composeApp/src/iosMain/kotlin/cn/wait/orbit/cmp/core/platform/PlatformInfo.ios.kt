@@ -11,3 +11,5 @@ actual fun platformRssBytes(): Long? = null
 
 @OptIn(ExperimentalNativeApi::class)
 actual fun isDebugBuild(): Boolean = Platform.isDebugBinary
+
+actual fun orbitNativeGlassSupported(): Boolean = true

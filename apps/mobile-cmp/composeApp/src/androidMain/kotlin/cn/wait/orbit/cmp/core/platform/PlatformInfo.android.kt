@@ -25,3 +25,20 @@ actual fun isDebugBuild(): Boolean = runCatching {
     (AndroidAppContext.context.applicationInfo.flags and
         android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 }.getOrDefault(false)
+
+/** 软件渲染环境（模拟器 SwiftShader / 低 API）禁用 RuntimeShader 玻璃，回退实色面。 */
+private val orbitNativeGlassSupportedValue: Boolean by lazy {
+    if (Build.VERSION.SDK_INT < 33) return@lazy false
+    val hardware = Build.HARDWARE.lowercase()
+    val model = Build.MODEL.lowercase()
+    val fingerprint = Build.FINGERPRINT.lowercase()
+    !(
+        hardware.contains("ranchu") ||
+            hardware.contains("goldfish") ||
+            model.contains("sdk_gphone") ||
+            fingerprint.startsWith("generic") ||
+            fingerprint.contains("swiftshader")
+    )
+}
+
+actual fun orbitNativeGlassSupported(): Boolean = orbitNativeGlassSupportedValue

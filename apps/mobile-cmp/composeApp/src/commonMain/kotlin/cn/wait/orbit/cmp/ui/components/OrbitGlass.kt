@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cn.wait.orbit.cmp.core.platform.orbitNativeGlassSupported
 import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
@@ -58,20 +59,26 @@ fun OrbitGlassPanel(
 ) {
     val colors = OrbitTheme.colors
     val dark = LocalOrbitDark.current
+    val glassEnabled = remember { orbitNativeGlassSupported() }
     val surfaceTint = tint ?: colors.surface.copy(alpha = if (dark) 0.66f else 0.72f)
     val blurColors = remember(surfaceTint) {
         BlurColors(blendColors = listOf(BlendColorEntry(surfaceTint)))
     }
+    val backdropModifier = if (glassEnabled) {
+        Modifier.textureBlur(
+            backdrop = source,
+            shape = shape,
+            blurRadius = blurRadius,
+            colors = blurColors,
+        )
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .clip(shape)
-            .background(colors.surface.copy(alpha = 0.90f), shape)
-            .textureBlur(
-                backdrop = source,
-                shape = shape,
-                blurRadius = blurRadius,
-                colors = blurColors,
-            ),
+            .background(if (glassEnabled) colors.surface.copy(alpha = 0.90f) else colors.surface, shape)
+            .then(backdropModifier),
         content = content,
     )
 }
@@ -87,16 +94,23 @@ internal fun Modifier.orbitHeaderGlass(
     blurRadius: Float = OrbitGlassBlurRadius,
 ): Modifier {
     val colors = OrbitTheme.colors
+    val glassEnabled = remember { orbitNativeGlassSupported() }
     val blurColors = remember(tint) {
         BlurColors(blendColors = listOf(BlendColorEntry(tint)))
     }
     return this
         .background(colors.background)
-        .textureBlur(
-            backdrop = source,
-            shape = RectangleShape,
-            blurRadius = blurRadius,
-            colors = blurColors,
+        .then(
+            if (glassEnabled) {
+                Modifier.textureBlur(
+                    backdrop = source,
+                    shape = RectangleShape,
+                    blurRadius = blurRadius,
+                    colors = blurColors,
+                )
+            } else {
+                Modifier
+            },
         )
 }
 
