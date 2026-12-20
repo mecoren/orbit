@@ -4346,4 +4346,56 @@ mod tests {
             escapes.join("; ")
         );
     }
+
+    /// 全局搜索项目命中渲染项目色行；更新可用时关于页给复制下载链接动作。
+    #[test]
+    fn search_project_row_and_update_copy_link_render() {
+        use crate::state::{Page, QuickView};
+        use orbit_core::api::business_api::GlobalSearchResult;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.search_open = true;
+        state.search = rune::TextEdit::new("季度");
+        state.search_results = Some(GlobalSearchResult {
+            tasks: Vec::new(),
+            projects: vec![project(7, "p7", "季度复盘项目", None)],
+            comments: Vec::new(),
+        });
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-search-color-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(
+            rt.find("search-project-7").is_some(),
+            "全局搜索项目命中应渲染"
+        );
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Settings;
+        state.settings_section = 12;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.update_available = Some(crate::updater::DesktopUpdate {
+            version: "9.9.9".to_string(),
+            notes: Some("测试更新".to_string()),
+            url: "https://example.invalid/Orbit-Rune-setup.exe".to_string(),
+            signature: String::new(),
+        });
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-update-copy-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("action-发现新版本").is_some(), "发现新版本行");
+        assert!(
+            rt.find("action-复制下载链接").is_some(),
+            "复制下载链接行（对齐 Tauri 手动下载回退）"
+        );
+    }
 }

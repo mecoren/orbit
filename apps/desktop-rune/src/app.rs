@@ -888,6 +888,8 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
             let idx = index;
             index += 1;
             let on = idx == selected;
+            // 对齐 Tauri 全局搜索：项目图标与标题按项目色着色（无项目色回落 muted）。
+            let tint = parse_hex(&project.hex_color, p.muted);
             rows = rows.child(
                 row()
                     .key(format!("search-project-{}", project.id))
@@ -905,11 +907,11 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         s.search_selected = idx;
                         s.activate_search();
                     })
-                    .child(icon(&icons::FOLDER, ICON_MD).color(p.muted))
+                    .child(icon(&icons::FOLDER, ICON_MD).color(tint))
                     .child(
                         text(project.title.clone())
                             .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.ink)
+                            .color(tint)
                             .grow(1.0)
                             .truncate(),
                     )

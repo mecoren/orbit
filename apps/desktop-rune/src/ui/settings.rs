@@ -183,6 +183,7 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (12, "本地优先"),
     (12, "技术栈"),
     (12, "发现新版本"),
+    (12, "复制下载链接"),
     (12, "检查更新"),
     (12, "发布页"),
     (12, "版本详情"),
@@ -529,6 +530,7 @@ pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
             Some("Rune + Rune Kit · orbit-core 业务核心"),
         ),
         "发现新版本" => (&icons::CLOUD_DOWNLOAD, Some("发现可安装的新版本")),
+        "复制下载链接" => (&icons::COPY, Some("复制当前平台更新包地址（手动下载）")),
         "检查更新" => (&icons::REFRESH_CW, Some("手动检查应用更新")),
         "发布页" => (
             &icons::EXTERNAL_LINK,

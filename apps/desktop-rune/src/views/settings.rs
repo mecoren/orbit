@@ -4390,6 +4390,19 @@ fn about_card(s: &State, p: &Palette) -> El {
                     },
                     |s: &mut State| s.install_update(),
                 ));
+                // 对齐 Tauri 更新失败回退：复制当前平台安装包直链，便于手动下载/转存。
+                let url = update.url.clone();
+                rows.push(action_row_tx(
+                    s,
+                    p,
+                    "复制下载链接",
+                    "复制当前平台更新包地址（手动下载 / 转存）",
+                    "复制",
+                    move |s: &mut State, tx: &mut rune::Tx| {
+                        tx.copy(url.clone());
+                        s.push_toast("下载链接已复制", None, crate::state::ToastKind::Success);
+                    },
+                ));
             } else {
                 rows.push(action_row(
                     s,
