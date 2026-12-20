@@ -23,12 +23,12 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `b8a1011e57`，
+> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `c5cfdca44d`，
 > 2026-12-20 最新 dev；该版已退役 wgpu/winit/parley fork，Windows 直连原生
 > DX12/Win32 后端，不再需要 `[patch.crates-io]` 的 vendor 补丁）；`Cargo.lock`
 > 固定依赖图。本机弱网可用 `.cargo/local.toml` 指向**同一 rev** 的本地
 > checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> b8a1011e572cc5a974bc6327de53ef6e90af00bd`，再把
+> `git -C <rune> worktree add <dir> c5cfdca44d4fd69710fa1b67bc4db72a05734d17`，再把
 > `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
@@ -43,6 +43,34 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R49，2026-12-20）
+
+- **上游追新 c5cfdca44d（2026-12-20 14:42 +1100 dev HEAD）**：Rune / Rune Kit `b8a1011e57` →
+  `c5cfdca44d`（+27 提交：paint/layout/text 热路径、SpatialNode 纯滚动作用域/LiveRect/等待轨吸收、
+  BankStamp/动画 prop 掩码、idle shadow trim 后 compact glyph 状态修复、web_focus 模态保焦、
+  LatchOp::Pulse 进场续播、macOS 预编译管线/系统强调色、Linux 高分辨滚轮、Markdown 纯 LTR
+  跳过 BiDi 隔离符）；零 API 适配；关于页开源组件 `dev c5cfdca4`；复核 CPU painter 仍跳过
+  localized/tile scroll（Windows CPU 真窗保留 `RUNE_SPATIAL_NODES=0`，GPU/无头保持新默认）。
+- **功能/UX 对齐 Tauri**：保存筛选器四个日期字段（截止起/截止止/创建起/完成起）改日期选择弹层
+  （仅日期、隐藏时分、写回 `YYYY-MM-DD`、有值显示清除钮、与截止快捷档互斥）；项目/标签候选
+  「任意」清空、项目全量不截前 20、chip 自动折行；热力图月份刻度（`heatmap_month_labels`
+  月首所在列「M月」+ 最小 4 列距，随格阵横滚）。
+- **交互/无障碍/系统**：系统减少动效停播自定义图标 hover 微动效（Rune 动效由 runtime 即时落定）；
+  系统提高对比度强化描边/控件/文字对比（色相与几何不动）；系统文本缩放 × 字号档收敛 0.75–1.6；
+  `ambient_fps(60)` + `unfocused_fps(30)`（参考 opencode）。
+- **性能/内存**：特性裁剪（`rune` `default-features=false` 显式特性、`rune-kit` 仅 `menu`）；
+  `TaskRef` 瘦身（状态/截止文案 `Arc` 共享、纯小写标题不存副本、描述关键词命中按需计算）；
+  列表行/分组头/看板卡片 `rune::memo` 记忆化；`perf_interact` 探针补 memo/paint 计数与
+  `ORBIT_PERF_DUMP` 逐帧 dump。
+- **验证**：fmt/check/clippy（含 tooling）0；`cargo test --lib` **209 passed ×2**；八门禁全绿
+  （`RUNE_GATE_OK（14 项）`，阈值收紧：20k WS 130 / 50k 180 / private 100 / exe 80 / 交互 8ms）；
+  正式无 tooling release **78,811,648 B**（75.2MiB，sha256 前 16 `4e46cfd95afee226`）；
+  tooling release 84,609,536 B；真窗生产 exe 空库 68.7/32.5MB、20k 暖启 **65ms** / WS **93.8MB** /
+  private 59.0MB / idle 0、50k 169ms / 120.4MB、100k 164.7MB、GPU 逃生 138.4MB / idle 0.0；
+  `perf_interact` 干净窗口两跑上界 idle 0.101 / tapBoard **5.771** / tapList **6.074** /
+  scroll 3.766 / openTask 4.383ms；`present_probe` 20k 复跑 p50 8.32 / p95 20.14ms、demo
+  p50 8.97 / p95 16.42ms；截图 `r49-*` 目检见 [`docs/19 §61`](../../docs/19_rune-desktop-plan.md)。
 
 ## 功能面（R48，2026-12-20）
 

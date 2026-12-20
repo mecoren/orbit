@@ -3736,7 +3736,7 @@ opencode / CodeNomad / darkline / rune 上游对 Rune 的使用（性能/功能/
 | 节点 | 交付物 | 验收条件 | 预算 |
 | --- | --- | --- | --- |
 | P0 同步与基线 | `git fetch` + 主分支核对（仅 `main`）；固化未提交 `docs/33` 四框架评估更新；上游差集（+27）与三项只读审计（Tauri 功能/UX 缺口、上游与参考项目做法、UI/无障碍缺陷）；本节计划入库 | 工作区干净；`HEAD == origin/main`；八门禁基线全绿；计划已提交推送 | 0.4h |
-| P1 上游追新 | `Cargo.toml` 两处 rev 升 `c5cfdca44d4fd69710fa1b67bc4db72a05734d17`；`Cargo.lock` 同步；`.cargo/local.toml` 指 `.refs/rune-c5cfdca4`；关于页 OSS `dev c5cfdca44d`；确认 CPU painter spatial 分支仍绕过 localized/tile scroll（保留 `RUNE_SPATIAL_NODES=0` 仅 Windows CPU 真窗）；必要 API 适配 | `cargo check --all-targets` / `fmt --check` / `clippy -D warnings` 0；`cargo test --lib` ≥204 全绿；防漂移单测通过 | 0.8h |
+| P1 上游追新 | `Cargo.toml` 两处 rev 升 `c5cfdca44d4fd69710fa1b67bc4db72a05734d17`；本地 worktree（仓库外 `C:/Develop/project/00_AI/rune-c5cfdca4`，`local.toml` 不入库）；关于页 OSS `dev c5cfdca4`；确认 CPU painter spatial 分支仍绕过 localized/tile scroll（保留 `RUNE_SPATIAL_NODES=0` 仅 Windows CPU 真窗）；必要 API 适配 | `cargo check --all-targets` / `fmt --check` / `clippy -D warnings` 0；`cargo test --lib` ≥204 全绿；防漂移单测通过 | 0.8h |
 | P2 功能/UX 对齐 | ① 保存筛选器截止起/截止止/创建起/完成起改日期选择器（`DateTarget::Filter*` 纯日期模式 + 清除）；② 项目/标签候选「任意」清空 + 项目全量（去 `take(20)`，表单滚动承接）；③ 热力图月份刻度（纯函数 `heat_month_labels` + 1月…12月，最小 4 列距，随格阵横滚）；新增用例 | Tauri↔Rune 对应交互可用；新增/更新单测全绿；`RUNE_PARITY_OK` / `RUNE_STYLE_AUDIT_OK` | 1.2h |
 | P3 交互/无障碍/系统 | ① `cx.reduced_motion(cx.system_reduced_motion())` 并验证 reduced-motion 下动效即时落定；② `.ambient_fps(60.0).unfocused_fps(30.0)`；③ 系统高对比（`system_increased_contrast` 可读则强化描边/文本对比，否则登记）；④ 900×600 全表面零 Escape 断言保持并覆盖新 UI | 新行为有测试/探针证据；`cargo test --lib` 全绿；零 Escape | 0.8h |
 | P4 性能/内存 | ① 参考 CodeNomad/darkline 评估 `rune` `default-features = false` + 显式特性裁剪（含跨平台特性、tooling/headless 保留），验证 exe 体积/20k WS/全用例；② 20k WS ≤130MB 归因与优化（快照/派生缓存/特性裁剪至少一项可复算收益）；③ `perf_interact` 帧级 dump 定位视图切换动画帧 update 热点并优化，目标 tapBoard/tapList p95 ≤8ms；④ 新上游 paint 快路径核对 | 读数复采对比；`cargo test --lib` 全绿；`RUNE_GATE_OK`；达不成目标则如实登记 | 1.8h |
@@ -3772,10 +3772,37 @@ opencode / CodeNomad / darkline / rune 上游对 Rune 的使用（性能/功能/
 
 | 节点 | 落地 | 验证 | 结果 |
 | --- | --- | --- | --- |
-| P0 同步与基线 | 待回填 | | |
-| P1 上游追新 | 待回填 | | |
-| P2 功能/UX | 待回填 | | |
-| P3 交互/无障碍 | 待回填 | | |
-| P4 性能/内存 | 待回填 | | |
-| P5 全量验证 | 待回填 | | |
-| P6 终验交付 | 待回填 | | |
+| P0 同步与基线 | `git fetch`（仅 `main`，无其它分支可合并）；固化未提交 `docs/33` 四框架评估更新（`53585de`）；上游差集 `b8a1011e57 → c5cfdca44d`（+27）；三项只读审计（Tauri 功能/UX 缺口、上游与 opencode/CodeNomad/darkline 做法、UI/无障碍/性能残项）；本节计划入库 `025fc85` / 账本开账 `e1440cf` | 基线八门禁全绿；`docs/33` 与计划已推送 `origin/main` | 通过 |
+| P1 上游追新 | `Cargo.toml` 两处 rev / About OSS `dev c5cfdca4`（防漂移单测要求 8 位前缀）/ 仓库外 worktree `C:/Develop/project/00_AI/rune-c5cfdca4` + `.cargo/local.toml`；零 API 适配；`rune-cpu-boot/src/painter.rs` 复核仍跳过 localized/tile scroll（保留 Windows CPU 真窗 `RUNE_SPATIAL_NODES=0`，GPU/无头保持新默认）；`Cargo.lock` 依赖图不变 | `cargo check --all-targets` 0（首编 26m23s，含 OpenSSL/依赖冷编）；`cargo fmt --check` 0；`cargo clippy --all-targets -- -D warnings` 0；`cargo test --lib` **204 passed**；提交 `5e7c4d3` | 通过 |
+| P2 功能/UX | ① 保存筛选器截止起/截止止/创建起/完成起改日期选择弹层（`DateTarget::Filter*` 仅日期：隐藏时分、写回 `YYYY-MM-DD`、有值出清除钮、截止区间与快捷档互斥）；② 项目/标签候选「任意」清空 + 项目全量（去 `take(20)`）+ chip 自动折行；③ 热力图月份刻度（`logic::heatmap_month_labels`：月首所在列「M月」+ 最小 4 列距，置格阵上方随格阵横滚）；新增 3 条用例 | `cargo test --lib` **207 passed**；clippy 0；提交 `901f333` | 通过 |
+| P3 交互/无障碍 | ① 系统减少动效（`Cx::is_reduced_motion` → `State.reduced_motion`，停播自定义图标 hover 微动效并清播放表；Rune 自身动效由 runtime 即时落定）；② 系统提高对比度（`Palette::with_increased_contrast`：描边/控件/文字对比强化，色相/背景/强调色/几何不动）；③ 系统文本缩放（`Cx::system_text_scale` 与字号档相乘并收敛 0.75–1.6）；④ `ambient_fps(60)` + `unfocused_fps(30)`（参考 opencode）；新增 2 条用例（含 900×600 高对比+1.25 零 Escape） | `cargo test --lib` **209 passed**；clippy 0；提交 `a9eb5a3` | 通过 |
+| P4 性能/内存 | ① 参考 CodeNomad/darkline 特性裁剪：`rune` `default-features = false` + 显式特性（保留桌面/渲染/CPU 首帧/retained-paint/virtual-list/text/无障碍/图片解码/平台集成；裁 web-browser/web-video/media/macos-media/windows-media/pdf-preview/spellcheck/hunspell/devtools/json/jspi/svg-raster/icc）；`rune-kit` 仅 `menu`（裁 syntax/studio）；`Cargo.lock` −54 行（`1fc257d`）；② `TaskRef` 瘦身：`build_task_refs` 共享状态/截止文案 `Arc<str>`、纯小写/中文标题不存小写副本、描述关键词命中改快照按需计算（`description_keyword_hits` + `ListQuery.description_hits`）；③ 列表行/分组头/看板卡片 `rune::memo` 记忆化（版本含 rows_gen/snapshot_gen/`palette_key`/字阶/选中多选/5s 时钟桶/列序）；④ 探针补 memo/paint 命中累计与逐帧 dump（`ORBIT_PERF_DUMP`，`a1104b6`）；⑤ 验证性试错（回退不采用）：逐图标 Live 变换绑定会毒化 paint-keep（实测更慢）、去掉滑块/图标动效只验证归因 | `cargo test --lib` **209 passed**；clippy（含 `--features tooling`）0；tooling `check --all-targets` 0；提交 `5c001c6` + `1fc257d` + `a1104b6` | 通过 |
+| P5 全量验证 | 见 §61.5：fmt/check/clippy 0；test 209 ×2；八门禁全绿；正式无 tooling release 78,811,648 B（75.2MiB）/ tooling release 84,609,536 B；真窗 CpuPainter 空库/20k/50k/100k/工具链对照/GPU 逃生复采；`perf_interact` 干净窗口两跑 ≤8ms；`present_probe` demo/20k；截图 `r49-*` 目检；`baselines.json#rune` 回写并收紧阈值 | 全部命令 exit 0；`RUNE_GATE_OK（14 项）`；无可见溢出/遮挡 | 通过 |
+| P6 终验交付 | docs/19 §61、CHANGELOG Unreleased、README、baselines、`.goal-loop-ledger.md` 回填；逐节点 commit 推送 `main` | 工作区干净；`HEAD == origin/main` | 通过 |
+
+### 61.5 终验证据（2026-12-20 本机）
+
+| 项目 | 结果 |
+| --- | --- |
+| 上游 | Rune / Rune Kit 固定 `c5cfdca44d4fd69710fa1b67bc4db72a05734d17`（2026-12-20 14:42 +1100 dev HEAD，自 `b8a1011e57` +27）；`Cargo.toml` 两处 rev 与 About `dev c5cfdca4` 一致，防漂移单测通过 |
+| 源码检查 | `cargo fmt --check` 0；`cargo check --all-targets --offline --config .cargo/local.toml` 0；`cargo clippy --all-targets --features tooling --offline --config .cargo/local.toml -- -D warnings` 0（仅上游依赖 rune-kit-core 1 条与 orbit-core 既有 aes_gcm 3 条非本壳 warning） |
+| 单测 | `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **209 passed / 0 failed ×2**（8.37s / 7.19s；R49 新增 5 条：筛选器日期选择器写回、项目全量+任意清空、热力图月份刻度、系统减少动效+对比度+文本缩放零 Escape、色板/文本缩放单测） |
+| 八门禁 | `RUNE_PARITY_OK`（共 123 / Tauri 38 白名单 / Rune 12 白名单）；`UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`（10 项）；`audit-unbounded --gate` 0；`oss-parity --gate` 通过；`bump-version --check` `VERSION_SYNC_OK 0.1.4`；`RUNE_STYLE_AUDIT_OK（32/32）`；`RUNE_GATE_OK（14 项）20k 65ms/93.8MB · 50k 169ms/120.4MB · idle 0 · exe 75.2MB/installer 18.6MB · 交互 0.1/5.8/6.1/3.8/4.4ms` |
+| 正式 release（无 tooling） | **78,811,648 B**（75.2MiB）/ sha256 前 16 `4e46cfd95afee226`；构建 33m37s（OpenSSL 冷编 + 并行宿主争用） |
+| tooling release | 84,609,536 B / sha256 前 16 `99bd262848ee67a7`；`perf_interact` 80,772,096 B / sha256 前 16 `28fe02a8c7019dca` |
+| 真窗 `perf_probe.py`（生产无 tooling exe，CpuPainter） | 空库 68.7MB WS / 32.5MB private；20k run1 冷 3685ms（首次杀软）/ run2 **65ms** / WS **93.8/93.6MB** / private 58.7/59.0MB / idle 0.0；50k 62/169ms / WS 119.6/120.4MB / private 86.8/87.5MB / idle 0.0；100k 113ms / WS **164.7MB**（复跑 164.6）/ private 135.2–135.3MB / idle 0.547（宿主并行噪声）→ 复跑 **0.0**；tooling release 20k 对照 87ms / WS 94.9MB / private 59.0MB / idle 0.0 |
+| GPU 逃生 `ORBIT_RUNE_GPU=1` 20k | 单跑 93ms / WS 138.4MB / private 122.7MB / idle 0.0（仍维持生产 CpuPainter opaque 默认；不做长时/Mica 宣称） |
+| `perf_interact`（tooling，20k，干净窗口两跑） | run1 idle 0.101 / tapBoard **5.771** / tapList **6.074** / scroll 3.766 / openTask 4.383ms；run2 0.098 / 5.284 / 5.667 / 3.083 / 3.469ms → 记录上界并收紧阈值至 2/8/8/8/8ms（并行宿主编译离群 tapBoard 11.06ms 未采纳） |
+| `present_probe` | 20k 复跑 24 samples：p50 **8.32** / p95 **20.14** / max 42.60ms（首跑含 1 次冷 GPU 管线编译离群 1306ms 未采纳）；demo 25 samples p50 **8.97** / p95 **16.42** / max 16.99ms |
+| 截图目检（gitignored `docs/screenshots/rune/r49-*`，15 张） | 1280×832：列表亮/暗、看板亮/暗、日历暗、统计亮/暗（热力图月份刻度「12月…12月」+ 星期行标）、筛选器编辑亮/暗（任意 chip、项目/标签折行、日期行「不限」日历钮）、筛选器日期选择器亮（「2026 年 12 月 · 截止起」无时分步进、今天/清除/取消/确定）、关于亮、关于·开源组件亮（rune / rune-kit `dev c5cfdca4`）；900×600 列表亮/暗；目检无可见溢出/遮挡/错位 |
+| 遗留登记 | 见 §61.6 |
+
+### 61.6 登记未做 / 设计边界（不静默）
+
+- **内存降幅未逐特性二分归因**：R48 133.5MB WS / 121.7MB private → R49 93.8/59.0MB（tooling 构建 94.9/59.0 同量级），聚合收益来自特性裁剪（rune 未用特性 + rune-kit 仅 menu）+ `TaskRef` 瘦身 + 上游 27 提交 paint/内存路径优化；本轮未做「逐个特性开关」的二分测量，不宣称单一成因。
+- **逐图标 Live 变换方案验证后不采用**：`with_icon_motion`（live_scale/rotation/offset/opacity + 滑块 live_offset）虽免视图重建，但给整树图标加 Live 绑定会毒化 paint-keep（paint 命中 205→138、每帧 misses 1237→1304，tapBoard p95 反升至 10.2ms），且滑块/图标动效帧实测仍 <8ms（干净窗口）；已完整回退，保留 `rune::memo` 行级记忆化（view 构建降，动画帧 paint 仍全量——Rune 在动效期对重建/陈述节点重设 epoch）。修复/重构动效时先在本机 `perf_interact ORBIT_PERF_DUMP=1` 复核，不以静态推断替代实测。
+- **动效期 paint 仍全量**：滑块弹簧与自定义图标 hover 动效的活跃帧中 Rune paint-keep 对非 memo 节点仍全量重绘（~4–5ms/帧）——R48 已作为已知特性；本轮的交互阈值按干净窗口实测收紧至 8ms，宿主并行编译时读数可升至 ~11ms，复采需在无并行构建窗口。
+- **系统文本缩放边界**：按 `Cx::system_text_scale` 与字号档相乘后收敛 0.75–1.6；系统 200%+ 与字号「超大」组合未做真机 DPI 矩阵验收；`rune-kit` 输入框字体来自 Kit（未随系统缩放逐帧重建）。
+- **present_probe 冷启动离群**：GPU 路径首跑出现单次 1306ms 冷管线编译（复跑/ demo 均正常）；生产 Windows 默认 CpuPainter opaque 不经过 GPU 管线；未单独归因上游编译缓存。
+- **筛选器编辑器窄高**：表单 `max_h(360)` 内滚动，项目 >20 或窗口高度较小时日期行需滚动后可见（截图用 1 项目 demo 展示日期行）；日期选择器只取日期（无时分），不再提供手输 `YYYY-MM-DD`（非法格式错误路径保留在 state 解析，兼容旧值/JSON 导入）。
+- **沿用 R48 §60.6 边界**：主题预设色板不引入、破坏性确认节奏（两段确认+5s 撤销）、>`100k` keyset 分页、非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级、NSIS 重打（本机缺 `makensis`，installerMB 沿用 18.6）、rune-kit 两项硬编码、Windows AMD GPU/Mica 默认维持 CpuPainter（`ORBIT_RUNE_GPU=1` 仅单跑复核，未做长时/Mica 复验）。

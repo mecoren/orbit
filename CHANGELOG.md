@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### Rune 壳 R49：最新上游 c5cfdca44d、筛选器日期选择器/热力图月份刻度与 20k 内存/交互 p95 收口（2026-12-20）
+
+- **上游追新**：`apps/desktop-rune` Rune / Rune Kit `b8a1011e57` → `c5cfdca44d`（2026-12-20 dev HEAD，+27 提交：paint/layout/text 热路径、SpatialNode 纯滚动作用域/LiveRect/等待轨吸收、BankStamp/动画 prop 掩码、idle shadow trim 后 compact glyph 状态修复、web_focus 模态保焦、LatchOp::Pulse 进场续播、macOS 预编译管线/系统强调色、Linux 高分辨滚轮、Markdown 纯 LTR 跳过 BiDi 隔离符）；零 API 适配；关于页 `dev c5cfdca4`；复核 `rune-cpu-boot/src/painter.rs` 仍跳过 localized/tile scroll（Windows CPU 真窗保留 `RUNE_SPATIAL_NODES=0`，GPU/无头保持新默认）。
+- **功能/UX 对齐 Tauri**：保存筛选器四个日期字段（截止起/截止止/创建起/完成起）改日期选择弹层（仅日期、隐藏时分、写回 `YYYY-MM-DD`、有值显示清除钮、截止区间与快捷档互斥）；项目/标签候选支持「任意」清空且项目不再截前 20、chip 自动折行；热力图补月份刻度（`heatmap_month_labels`：月首所在列「M月」、最小 4 列距防重叠、随格阵横滚）。
+- **交互/无障碍/系统**：系统减少动效（`Cx::is_reduced_motion` → 停播自定义图标 hover 微动效，Rune 动效由 runtime 即时落定）；系统提高对比度（`Palette::with_increased_contrast` 强化描边/控件/文字对比，色相与几何不动）；系统文本缩放与设置页字号档相乘收敛 0.75–1.6；`ambient_fps(60)` + `unfocused_fps(30)`（参考 opencode）。
+- **性能/内存**：特性裁剪（`rune` `default-features=false` 显式特性裁 web-browser/web-video/media/pdf/spellcheck/hunspell/devtools/json 等；`rune-kit` 仅 `menu` 裁 syntax/studio；`Cargo.lock` −54 行）；`TaskRef` 瘦身（`build_task_refs` 共享状态/截止文案 `Arc<str>`、纯小写/中文标题不存副本、描述关键词命中按需从快照计算）；列表行/分组头/看板卡片 `rune::memo` 记忆化 + `perf_interact` 探针补 memo/paint 计数与逐帧 dump。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **209 passed ×2**；八门禁全绿（`rune-gate` 阈值收紧：20k WS 220→130、50k 260→180、private 100、exe 80、交互 8ms）；正式无 tooling release **78,811,648 B**（75.2MiB，sha 前 16 `4e46cfd95afee226`）；tooling release 84,609,536 B；真窗生产 exe 空库 68.7/32.5MB、20k 暖启 **65ms**/WS **93.8MB**/private 59.0MB/idle 0、50k 169ms/120.4MB、100k 164.7MB、GPU 逃生 138.4MB/idle 0.0；`perf_interact` 上界 idle 0.101/tapBoard **5.771**/tapList **6.074**/scroll 3.766/openTask 4.383ms（≤8ms；R48 12.9/13.062）；`present_probe` 20k 复跑 p50 8.32/p95 20.14ms、demo p50 8.97/p95 16.42ms；截图 `r49-*` 15 张目检通过；边界见 `docs/19 §61.6`。
+
 ### CMP 第三十一轮：残余交互、OFS2 跨帧正确性、性能热路径、视觉融合与发版门禁硬化（2026-12-20）
 
 - **数据语义与同步**：冲突恢复保留本机附件并支持标签/模板/筛选器/任务关联；子对象写路径补 Flutter 同口径活动事件，`ActivityFormat` 支持 `repeat_rule`；重复引擎结束日/次数判定对齐 core，提醒按真实时间差平移并继承全部存活提醒，按完成日用完成时刻；云端合并/导入后重排闹钟，`rescheduleAll` 先清旧闹钟；CSV 导出含时刻/归档任务并可往返，ICS 用 IANA 时区并导出开始时刻；搜索命中子任务标题。
