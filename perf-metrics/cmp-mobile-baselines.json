@@ -5,12 +5,14 @@
     "coldStartP50Ms": 3500,
     "coldStartP95Ms": 5000,
     "warmStartP50Ms": 2500,
+    "warmStartP95Ms": 5000,
     "pssMedianMb": 55,
     "jankPercent": 3
   },
   "targets": {
     "coldStartP95Ms": 2500,
     "warmStartP50Ms": 800,
+    "warmStartP95Ms": 1800,
     "pssMedianMb": 45,
     "jankPercent": 2
   },
@@ -18,6 +20,7 @@
     "coldStartP50Ms": "无头 swiftshader 实测 0.8–2.0s（2026-12-20 复测 828ms / 1535ms）；阈值 3500ms 拦 3.5× 级回归，同时容忍首次冷机波动。",
     "coldStartP95Ms": "实测 1.4–2.6s（2026-12-20 复测 1407ms / 2323ms）；阈值 5000ms 拦明显超时/启动卡死（Flutter 参照 2.31–4.59s 来自不同数据集的手动 A/B，非脚本化同口径基线，仅作旁证）。",
     "warmStartP50Ms": "HOME 后回前台响应耗时（2026-12-20 实测中位 526ms / 587ms）；门禁看 p50 2500ms 守回归，target 800ms。",
+    "warmStartP95Ms": "热启动 p95 防偶发卡顿（2026-12-20 实测 1133ms / 3626ms 含 1 次模拟器暖启抖动）；阈值 5000ms 拦明显卡死，target 1800ms。",
     "pssMedianMb": "Release PSS 实测 32–40MB；阈值 55MB 留约 1.4–1.7× 余量（仍显著低于 Flutter 参照 90–97MB）。",
     "jankPercent": "Flutter mobile-jank 以 2% 为门禁；CMP 阈值 3%。software-gpu 无有效帧记 null，默认 --gate exit 2 SKIP，只有显式 --allow-jank-skip 才允许以 cold/PSS 判定通过，真机有数据后再收紧。"
   },

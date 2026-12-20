@@ -18,9 +18,16 @@ const aboutLog = readFileSync(
 );
 
 const failures = [];
+const cleanChangelog = changelog.replace(/\r\n/g, '\n');
 const esc = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// 顶层顺序：Unreleased 之后的首个版本段必须是当前版本（防止旧版本段里同名条目假通过）。
+const releasedHeads = [...cleanChangelog.matchAll(/^## \[(?!Unreleased\])([^\]]+)\][^\n]*$/gm)].map((m) => m[0]);
+const topReleased = [...cleanChangelog.matchAll(/^## \[(?!Unreleased\])([^\]]+)\]/gm)][0]?.[1];
+if (topReleased !== version) {
+  failures.push(`CHANGELOG.md 首个已发布版本段 ${topReleased ?? '未找到'} ≠ ${version}`);
+}
 const changelogHead = new RegExp(`^## \\[${esc}\\] - \\d{4}-\\d{2}-\\d{2}$`, 'm');
-if (!changelogHead.test(changelog.replace(/\r\n/g, '\n'))) {
+if (!changelogHead.test(cleanChangelog) || !releasedHeads.some((h) => h.startsWith(`## [${version}]`))) {
   failures.push(`CHANGELOG.md 缺少 ## [${version}] - YYYY-MM-DD 标题段`);
 }
 // core 日志首条（ALL_VERSIONS 头部）必须等于当前版本，避免旧条目/注释里的

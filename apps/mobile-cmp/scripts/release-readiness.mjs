@@ -48,7 +48,9 @@ function loadSources() {
     rootReleaseWorkflow: readRepo('.github/workflows/release.yml'),
     releaseDoc: readApp('docs/RELEASE.md'),
     parityDoc: readApp('docs/PARITY.md'),
-    plan: readApp('docs/PLAN-2026-12-19-round27.md'),
+    plan: readApp('docs/PLAN-2026-12-20-round31.md'),
+    perfScript: readRepo('perf-metrics/cmp-mobile.mjs'),
+    baseline: readRepo('perf-metrics/cmp-mobile-baselines.json'),
     scripts: {
       syncVersion: existsApp('scripts/sync-version.mjs'),
       versionMonotonic: existsApp('scripts/version-monotonic.mjs'),
@@ -85,7 +87,7 @@ export function evaluate(s) {
   // 1. 版本单一来源与同步
   check('版本真值存在（apps/desktop-tauri/package.json）', Boolean(version), '缺少 version');
   check('pubspec +build 存在', Boolean(build), 'apps/mobile/pubspec.yaml 缺少 version: X.Y.Z+N');
-  const pubVersion = /^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m.exec(s.pubspec);
+  const pubVersion = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\+(\d+)\s*$/m.exec(s.pubspec);
   check('pubspec 版本号与主清单一致', Boolean(pubVersion) && pubVersion[1] === version, `实际 ${pubVersion?.[1] ?? '未找到'}`);
   check('Android versionName 同源', Boolean(version) && androidName === version, `实际 ${androidName}`);
   check('Android versionCode 同源', Boolean(build) && androidCode === build, `实际 ${androidCode}，期望 ${build}`);
@@ -94,6 +96,7 @@ export function evaluate(s) {
   const aboutHead = /ChangelogEntry\(\s*version = "([^"]+)"/.exec(s.about)?.[1];
   check('关于页日志首条为当前版本', Boolean(version) && aboutHead === version, `首条 ${aboutHead ?? '未找到'}`);
   check('Android release 签名环境变量注入', ['ORBIT_CMP_KEYSTORE', 'ORBIT_CMP_STORE_PASSWORD', 'ORBIT_CMP_KEY_ALIAS', 'ORBIT_CMP_KEY_PASSWORD'].every((k) => s.androidGradle.includes(k)));
+  check('Android 签名配置四件齐全且拒绝空字符串', s.androidGradle.includes('takeIf { it.isNotBlank() }') && s.androidGradle.includes('storePassword != null && keyAlias != null && keyPassword != null'));
   check('Release 构建未签名硬失败门禁（显式属性才放行）', s.androidGradle.includes('orbitCmpAllowUnsignedRelease') && s.androidGradle.includes('throw GradleException'));
   check('R8 规则含 kotlinx-datetime 0.9 ZoneRulesProvider dontwarn', readApp('androidApp/proguard-rules.pro').includes('-dontwarn java.time.zone.ZoneRulesProvider'));
   check('Android 关闭系统备份/迁移', s.manifest.includes('android:allowBackup="false"') && s.manifest.includes('dataExtractionRules') && s.manifest.includes('fullBackupContent="false"'));
@@ -154,6 +157,19 @@ export function evaluate(s) {
   );
   check('发布流水线：latest-cmp.json 生成', rw.includes('latest-cmp.json') && rw.includes('"version"') && rw.includes('"sha256"'));
   check('发布流水线：等待主 Release 后只挂载资产', rw.includes('gh release view') && rw.includes('gh release upload') && !rw.includes('gh release create'));
+  const publishBlock = rw.split(/\n  publish:/)[1] || '';
+  check(
+    '发布流水线：publish 仅 tag/非 dry-run 且依赖全部构建作业',
+    publishBlock.includes("if: ${{ github.event_name == 'push' || inputs.dry_run == false }}") &&
+      publishBlock.includes('needs: [verify-version, ios, android, desktop, desktop-unix]'),
+  );
+  check(
+    '发布流水线：先安装包/校验和后 latest-cmp.json 并远端复核',
+    rw.includes("find dist -type f ! -name 'latest-cmp.json'") &&
+      rw.includes('RELEASE_UPLOAD_OK') &&
+      rw.includes('RELEASE_REMOTE_VERIFY_OK') &&
+      rw.includes('cmp -s "$RUNNER_TEMP/remote-check/latest-cmp.json" dist/latest-cmp.json'),
+  );
   check('主发布链存在（同一 v* tag 序列）', /tags:\s*\[?\s*["']v\*/.test(s.rootReleaseWorkflow));
 
   // 4. 日常 CI 门禁
@@ -167,11 +183,29 @@ export function evaluate(s) {
   check('CI：iOS framework job', ci.includes('ios-framework:') && ci.includes('linkDebugFrameworkIosSimulatorArm64') && ci.includes('linkReleaseFrameworkIosArm64') && ci.includes('IOS_SHELL_OK'));
   check(
     '性能脚本：--gate --record 先判门禁、阈值缺失 fail-closed、无效 jank 记 null',
-    readRepo('perf-metrics/cmp-mobile.mjs').includes('[cmp-mobile] FAIL') &&
-      readRepo('perf-metrics/cmp-mobile.mjs').includes('if (invalid) return null') &&
-      readRepo('perf-metrics/cmp-mobile.mjs').includes('缺少 cmp-mobile-baselines.json thresholds（门禁配置缺失不允许 SKIP）'),
+    s.perfScript.includes('[cmp-mobile] FAIL') &&
+      s.perfScript.includes('if (invalid) return null') &&
+      s.perfScript.includes('缺少 cmp-mobile-baselines.json thresholds（门禁配置缺失不允许 SKIP）') &&
+      s.perfScript.includes('--record 必须与 --gate 同用') &&
+      s.perfScript.includes('已安装包 versionName=') &&
+      s.perfScript.includes('adb 不可用') &&
+      s.perfScript.includes('warmStartP95Ms') &&
+      s.perfScript.includes('PKG !== "cn.wait.orbit.cmp"'),
   );
-  check('性能基线文件含 thresholds/measured', readRepo('perf-metrics/cmp-mobile-baselines.json').includes('"thresholds"') && readRepo('perf-metrics/cmp-mobile-baselines.json').includes('"measured"'));
+  let baseline = null;
+  try {
+    baseline = JSON.parse(s.baseline);
+  } catch {
+    baseline = null;
+  }
+  check('性能基线文件含 thresholds/measured', Boolean(baseline?.thresholds) && Boolean(baseline?.measured));
+  check(
+    '性能基线 measured 版本与当前安装包一致（防陈旧基线）',
+    Boolean(baseline) &&
+      baseline.measured?.environment?.versionName === version &&
+      String(baseline.measured?.environment?.versionCode ?? '') === String(build),
+    `基线 ${baseline?.measured?.environment?.versionName ?? '?'}(${baseline?.measured?.environment?.versionCode ?? '?'})，期望 ${version}(${build ?? '?'})`,
+  );
   check('主发布链审计：CMP 签名 Secrets 门禁就位', s.rootReleaseWorkflow.includes('CMP 发布签名就位') && s.rootReleaseWorkflow.includes('ORBIT_CMP_KEYSTORE_BASE64'));
   check('主 CI（release.yml 复用）：含 mobile-cmp job 与完整构建', s.rootCi.includes('\n  mobile-cmp:') && s.rootCi.includes(':composeApp:desktopTest') && s.rootCi.includes(':androidApp:assembleDebug') && s.rootCi.includes(':androidApp:assembleRelease') && s.rootCi.includes(':desktopApp:createDistributable'));
 
@@ -183,7 +217,7 @@ export function evaluate(s) {
   check('发版文档：回滚动作覆盖三端', ['Google Play', 'GitHub Release', 'MSI/DMG/DEB', 'latest-cmp.json', 'Halt rollout'].every((k) => s.releaseDoc.includes(k)));
 
   // 6. 对标治理物与依赖唯一性
-  check('对标表与第二十七轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第二十七轮'));
+  check('对标表与第三十一轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第三十一轮'));
   check('门禁脚本齐全（含 token-parity）', Object.values(s.scripts).every(Boolean));
   check(
     '回滚工具可执行且文档写明命令',
@@ -207,19 +241,84 @@ function main() {
   const failures = evaluate(sources);
   for (const line of failures) console.error(`FAIL  ${line}`);
   if (process.argv.includes('--self-test')) {
-    const tampered = { ...sources, releaseWorkflow: sources.releaseWorkflow.replace(/apksigner/g, 'apksign') };
-    const badA = evaluate(tampered);
-    const tamperedB = { ...sources, releaseDoc: sources.releaseDoc.replace('### 4.3 回滚动作', '### 4.3 removed') };
-    const badB = evaluate(tamperedB);
-    const tamperedC = { ...sources, rootCi: sources.rootCi.replace('\n  mobile-cmp:', '\n  mobile-cmp-disabled:') };
-    const badC = evaluate(tamperedC);
-    const tamperedD = { ...sources, releaseWorkflow: sources.releaseWorkflow.replace('SHA256SUMS.cmp-unix-${RUNNER_OS}', 'SHA256SUMS.cmp-unix') };
-    const badD = evaluate(tamperedD);
-    if (badA.length === 0 || badB.length === 0 || badC.length === 0 || badD.length === 0) {
-      console.error('FAIL  self-test：破坏关键项后未检出失败');
+    if (failures.length > 0) {
+      console.error(`FAIL  self-test：干净基线仍有 ${failures.length} 项失败`);
       process.exit(1);
     }
-    console.log(`RELEASE_READINESS_SELF_TEST_OK（负向检出 ${badA.length + badB.length + badC.length + badD.length} 项）`);
+    const cases = [
+      {
+        label: 'apksigner 验签',
+        needle: 'apksigner',
+        mutate: (s) => ({ ...s, releaseWorkflow: s.releaseWorkflow.replace(/apksigner/g, 'apksign') }),
+      },
+      {
+        label: '回滚章节缺失',
+        needle: '### 4.3 回滚动作',
+        mutate: (s) => ({ ...s, releaseDoc: s.releaseDoc.replace('### 4.3 回滚动作', '### 4.3 removed') }),
+      },
+      {
+        label: '主 CI 禁用 mobile-cmp',
+        needle: '主 CI',
+        mutate: (s) => ({ ...s, rootCi: s.rootCi.replace('\n  mobile-cmp:', '\n  mobile-cmp-disabled:') }),
+      },
+      {
+        label: 'unix 校验和覆盖',
+        needle: '校验和按平台分文件',
+        mutate: (s) => ({
+          ...s,
+          releaseWorkflow: s.releaseWorkflow.replace('SHA256SUMS.cmp-unix-${RUNNER_OS}', 'SHA256SUMS.cmp-unix'),
+        }),
+      },
+      {
+        label: 'publish 条件',
+        needle: 'publish 仅 tag/非 dry-run',
+        mutate: (s) => {
+          const cond = "if: ${{ github.event_name == 'push' || inputs.dry_run == false }}";
+          const idx = s.releaseWorkflow.lastIndexOf(cond);
+          return {
+            ...s,
+            releaseWorkflow:
+              idx < 0
+                ? s.releaseWorkflow
+                : `${s.releaseWorkflow.slice(0, idx)}if: true${s.releaseWorkflow.slice(idx + cond.length)}`,
+          };
+        },
+      },
+      {
+        label: '上传顺序',
+        needle: '先安装包/校验和后 latest-cmp.json',
+        mutate: (s) => ({
+          ...s,
+          releaseWorkflow: s.releaseWorkflow.replace("find dist -type f ! -name 'latest-cmp.json'", 'find dist -type f'),
+        }),
+      },
+      {
+        label: '性能脚本 record 门禁',
+        needle: '性能脚本',
+        mutate: (s) => ({ ...s, perfScript: s.perfScript.replace('--record 必须与 --gate 同用', '--record 可单独使用') }),
+      },
+      {
+        label: '性能基线陈旧版本',
+        needle: '性能基线 measured 版本',
+        mutate: (s) => ({
+          ...s,
+          baseline: s.baseline.replace(
+            /"versionName":\s*"[^"]+"/,
+            '"versionName": "0.0.0-stale"',
+          ),
+        }),
+      },
+    ];
+    let detected = 0;
+    for (const c of cases) {
+      const bad = evaluate(c.mutate(sources));
+      if (!bad.some((line) => line.includes(c.needle))) {
+        console.error(`FAIL  self-test：${c.label} 变异未被精确检出（命中 ${bad.length} 项）`);
+        process.exit(1);
+      }
+      detected += bad.length;
+    }
+    console.log(`RELEASE_READINESS_SELF_TEST_OK（${cases.length} 项精确负向变异，检出 ${detected} 项）`);
   }
   if (failures.length > 0) {
     console.error(`RELEASE_READINESS_FAIL：${failures.length} 项不通过`);

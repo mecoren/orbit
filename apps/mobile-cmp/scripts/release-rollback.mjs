@@ -17,7 +17,9 @@
  *     --current-version 0.1.4 --out /tmp/stable-cmp/latest-cmp.json
  *   node scripts/release-rollback.mjs ... --apply --tag v0.1.4
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -31,14 +33,35 @@ function parseVersion(value) {
   return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ?? '' };
 }
 
+function comparePre(a, b) {
+  if (a === b) return 0;
+  if (!a) return 1; // 同核心版本稳定版高于预发布版
+  if (!b) return -1;
+  const as = a.split('.');
+  const bs = b.split('.');
+  for (let i = 0; i < Math.max(as.length, bs.length); i++) {
+    if (as[i] === undefined) return -1;
+    if (bs[i] === undefined) return 1;
+    if (as[i] === bs[i]) continue;
+    const an = /^\d+$/.test(as[i]);
+    const bn = /^\d+$/.test(bs[i]);
+    if (an && bn) {
+      const d = Number(as[i]) - Number(bs[i]);
+      if (d !== 0) return d > 0 ? 1 : -1;
+    } else if (an !== bn) {
+      return an ? -1 : 1; // 数字标识符 < 字母数字标识符（SemVer 2.0）
+    } else {
+      return as[i] < bs[i] ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 function compareVersions(a, b) {
   for (let i = 0; i < 3; i++) {
     if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
   }
-  if (a.pre === b.pre) return 0;
-  if (!a.pre) return 1; // 同核心版本稳定版高于预发布版
-  if (!b.pre) return -1;
-  return a.pre < b.pre ? -1 : 1;
+  return comparePre(a.pre, b.pre);
 }
 
 /** 校验上一稳定版清单并返回清洗后的回滚字段。 */
@@ -120,10 +143,20 @@ function selfTest() {
     apk: 'Orbit-CMP_0.1.4-rc.1.apk',
     sha256: sha,
   });
+  const rc3 = JSON.stringify({
+    version: '0.1.4-rc.10',
+    pub_date: '2026-12-19T00:00:00Z',
+    notes: '候选版',
+    apk: 'Orbit-CMP_0.1.4-rc.10.apk',
+    sha256: sha,
+  });
   const rcOut = JSON.parse(buildRollbackManifest(rc, '0.1.4'));
   if (rcOut.version !== '0.1.4-rc.1') throw new Error('self-test 失败：预发布版回滚目标被拒');
+  const rcNumeric = JSON.parse(buildRollbackManifest(rc, '0.1.4-rc.10'));
+  if (rcNumeric.version !== '0.1.4-rc.1') throw new Error('self-test 失败：rc.1 应低于 rc.10（数值排序）');
+  assertThrows(() => buildRollbackManifest(rc3, '0.1.4-rc.2'), 'rc.10 不得低于 rc.2');
   assertThrows(() => buildRollbackManifest(valid, '0.1.3-rc.1'), '稳定版不得回滚到更低的预发布当前版本');
-  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（11 项正/负向断言）');
+  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（13 项正/负向断言）');
 }
 
 function arg(args, name, fallback) {
@@ -169,12 +202,37 @@ function main() {
     console.log(`如需挂载：node scripts/release-rollback.mjs --previous-manifest ${previousPath} --current-version ${currentVersion} --out ${outPath} --apply --tag ${tag}`);
     return;
   }
+  // 回滚前校验上一稳定版 Release 资产真实存在且 SHA-256 与清单一致。
+  const targetManifest = JSON.parse(manifest);
+  const verifyDir = mkdtempSync(path.join(tmpdir(), 'orbit-rollback-'));
+  try {
+    const dl = spawnSync(
+      'gh',
+      ['release', 'download', `v${targetManifest.version}`, '-p', targetManifest.apk, '-D', verifyDir, '--clobber'],
+      { encoding: 'utf8' },
+    );
+    if (dl.status !== 0) {
+      console.error(
+        `RELEASE_ROLLBACK_APPLY_FAIL：无法下载上一稳定版资产 v${targetManifest.version}/${targetManifest.apk}（${(dl.stderr || '').trim()}）`,
+      );
+      process.exit(1);
+    }
+    const actual = createHash('sha256')
+      .update(readFileSync(path.join(verifyDir, targetManifest.apk)))
+      .digest('hex');
+    if (actual !== targetManifest.sha256) {
+      console.error(`RELEASE_ROLLBACK_APPLY_FAIL：上一稳定版 APK SHA-256 不匹配（实际 ${actual}，清单 ${targetManifest.sha256}）`);
+      process.exit(1);
+    }
+  } finally {
+    rmSync(verifyDir, { recursive: true, force: true });
+  }
   const result = spawnSync('gh', ['release', 'upload', tag, outPath, '--clobber'], { stdio: 'inherit' });
   if (result.status !== 0) {
     console.error(`RELEASE_ROLLBACK_APPLY_FAIL：gh release upload ${tag} 退出码 ${result.status}`);
     process.exit(1);
   }
-  console.log(`RELEASE_ROLLBACK_APPLIED ${tag} ← latest-cmp.json(version=${target})`);
+  console.log(`RELEASE_ROLLBACK_APPLIED ${tag} ← latest-cmp.json(version=${target})（上一稳定版资产/哈希已复核）`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

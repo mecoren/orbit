@@ -50,6 +50,8 @@ const arg = (name, fallback) => {
 const PKG = arg("--pkg", process.env.MOBILE_PKG || "cn.wait.orbit.cmp");
 const ACTIVITY = arg("--activity", ".MainActivity");
 const LABEL = arg("--label", PKG.includes(".cmp") ? "cmp" : "flutter");
+const EXPECT_VERSION = arg("--expect-version", process.env.ORBIT_CMP_EXPECT_VERSION || "");
+const EXPECT_CODE = arg("--expect-code", process.env.ORBIT_CMP_EXPECT_CODE || "");
 
 const SCENARIOS = [
   { key: "list_scroll", label: "列表滚动", action: "scroll" },
@@ -63,6 +65,7 @@ const REQUIRED_THRESHOLDS = [
   "coldStartP50Ms",
   "coldStartP95Ms",
   "warmStartP50Ms",
+  "warmStartP95Ms",
   "pssMedianMb",
   "jankPercent",
 ];
@@ -70,10 +73,26 @@ const REQUIRED_THRESHOLDS = [
 let SOFTWARE_GPU = false;
 
 /** 纯函数：阈值/指标 fail-closed 判定（不依赖 adb，供 --self-test 与主流程共用）。 */
-export function evaluatePerformanceGate({ measured, thresholds, allowJankSkip = false }) {
+export function evaluatePerformanceGate({
+  measured,
+  thresholds,
+  allowJankSkip = false,
+  expectedVersion = "",
+  expectedCode = "",
+}) {
   if (!thresholds) return { code: 1, failures: ["thresholds 缺失（门禁配置不可缺失）"], skipped: [], jankMeasured: 0 };
   const failures = [];
   const skipped = [];
+  if (expectedVersion && measured?.environment?.versionName !== String(expectedVersion)) {
+    failures.push(
+      `安装包 versionName=${measured?.environment?.versionName || "(空)"} ≠ 期望 ${expectedVersion}`,
+    );
+  }
+  if (expectedCode && String(measured?.environment?.versionCode ?? "") !== String(expectedCode)) {
+    failures.push(
+      `安装包 versionCode=${measured?.environment?.versionCode || "(空)"} ≠ 期望 ${expectedCode}`,
+    );
+  }
   const limitOf = (key) => {
     const value = thresholds[key];
     if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -94,6 +113,7 @@ export function evaluatePerformanceGate({ measured, thresholds, allowJankSkip = 
   check("coldStart.p50", measured?.coldStart?.p50, "coldStartP50Ms");
   check("coldStart.p95", measured?.coldStart?.p95, "coldStartP95Ms");
   check("warmStart.p50", measured?.warmStart?.p50, "warmStartP50Ms");
+  check("warmStart.p95", measured?.warmStart?.p95, "warmStartP95Ms");
   check("pss.median", measured?.pssMb?.median, "pssMedianMb");
   const jankLimit = limitOf("jankPercent");
   let jankMeasured = 0;
@@ -118,6 +138,7 @@ function selfTest() {
     coldStartP50Ms: 3000,
     coldStartP95Ms: 5000,
     warmStartP50Ms: 2000,
+    warmStartP95Ms: 4500,
     pssMedianMb: 50,
     jankPercent: 3,
   };
@@ -126,11 +147,14 @@ function selfTest() {
   );
   const good = {
     coldStart: { p50: 1000, p95: 1500 },
-    warmStart: { p50: 200 },
+    warmStart: { p50: 200, p95: 400 },
     pssMb: { median: 30 },
     jank: goodJank,
+    environment: { versionName: "0.1.5", versionCode: "11" },
   };
+  let checks = 0;
   const assert = (cond, label) => {
+    checks += 1;
     if (!cond) throw new Error(`self-test 失败：${label}`);
   };
   assert(evaluatePerformanceGate({ measured: good, thresholds: baseThresholds }).code === 0, "全部达标应 exit 0");
@@ -139,8 +163,30 @@ function selfTest() {
     "冷启动超阈值应 exit 1",
   );
   assert(
+    evaluatePerformanceGate({ measured: { ...good, warmStart: { p50: 200, p95: 5000 } }, thresholds: baseThresholds }).code === 1,
+    "热启动 p95 超阈值应 exit 1",
+  );
+  assert(
     evaluatePerformanceGate({ measured: { ...good, pssMb: { median: 80 } }, thresholds: baseThresholds }).code === 1,
     "PSS 超阈值应 exit 1",
+  );
+  assert(
+    evaluatePerformanceGate({
+      measured: good,
+      thresholds: baseThresholds,
+      expectedVersion: "0.1.6",
+      expectedCode: "12",
+    }).code === 1,
+    "安装包版本不符应 exit 1",
+  );
+  assert(
+    evaluatePerformanceGate({
+      measured: good,
+      thresholds: baseThresholds,
+      expectedVersion: "0.1.5",
+      expectedCode: "11",
+    }).code === 0,
+    "安装包版本匹配应放行",
   );
   const missingThreshold = evaluatePerformanceGate({
     measured: good,
@@ -167,7 +213,7 @@ function selfTest() {
   const badJank = { ...good, jank: { ...goodJank, list_scroll: { ratio: 5, frames: 120, environment: "device" } } };
   assert(evaluatePerformanceGate({ measured: badJank, thresholds: baseThresholds }).code === 1, "jank 超阈值应 exit 1");
   assert(percentile([100, 200, 300], 50) === 200 && percentile([100, 200, 300], 95) === 300, "percentile 计算");
-  console.log("PERF_SELF_TEST_OK（10 项 fail-closed 正/负向断言）");
+  console.log(`PERF_SELF_TEST_OK（${checks} 项 fail-closed 正/负向断言）`);
 }
 
 function adb(args, opts = {}) {
@@ -180,16 +226,19 @@ function adb(args, opts = {}) {
 }
 
 function onlineSerials() {
+  let out;
   try {
-    return adb(["devices"])
-      .split(/\r?\n/)
-      .slice(1)
-      .map((line) => line.trim())
-      .filter((line) => /\tdevice$/.test(line))
-      .map((line) => line.split("\t")[0]);
-  } catch {
-    return [];
+    out = adb(["devices"]);
+  } catch (e) {
+    console.error(`[cmp-mobile] FAIL：adb 不可用（ADB=${ADB}）：${e.message}`);
+    process.exit(1);
   }
+  return out
+    .split(/\r?\n/)
+    .slice(1)
+    .map((line) => line.trim())
+    .filter((line) => /\tdevice$/.test(line))
+    .map((line) => line.split("\t")[0]);
 }
 
 function deviceOnline() {
@@ -460,9 +509,33 @@ function main() {
     return;
   }
   if (!deviceOnline()) skip("没有 online 的 Android 设备");
+  if (RECORD && !GATE) {
+    console.error("[cmp-mobile] FAIL：--record 必须与 --gate 同用（先判门禁再写基线，禁止绕过阈值）");
+    process.exit(1);
+  }
+  if (RECORD && PKG !== "cn.wait.orbit.cmp") {
+    console.error(`[cmp-mobile] FAIL：--record 只允许精确 CMP 包 cn.wait.orbit.cmp（当前 pkg=${PKG}，禁止污染基线）`);
+    process.exit(1);
+  }
 
   console.log(`[cmp-mobile] label=${LABEL} pkg=${PKG} activity=${ACTIVITY} device=${DEVICE}`);
   const environment = deviceMeta();
+  if (EXPECT_VERSION && environment.versionName !== String(EXPECT_VERSION)) {
+    console.error(
+      `[cmp-mobile] FAIL：已安装包 versionName=${environment.versionName || "(空)"} ≠ 期望 ${EXPECT_VERSION}（先安装目标 Release 包）`,
+    );
+    process.exit(1);
+  }
+  if (EXPECT_CODE && String(environment.versionCode) !== String(EXPECT_CODE)) {
+    console.error(
+      `[cmp-mobile] FAIL：已安装包 versionCode=${environment.versionCode || "(空)"} ≠ 期望 ${EXPECT_CODE}`,
+    );
+    process.exit(1);
+  }
+  if (GATE && (!environment.versionName || !environment.versionCode)) {
+    console.error("[cmp-mobile] FAIL：无法从设备读取已安装包 versionName/versionCode（包未安装或 dumpsys 异常）");
+    process.exit(1);
+  }
   SOFTWARE_GPU = /swiftshader|software|angle \(google/i.test(environment.gpu);
   const cold = [];
   for (let i = 0; i < COLD_RUNS; i++) {
@@ -506,17 +579,19 @@ function main() {
   console.log(JSON.stringify(result, null, 2));
 
   const baseline = loadBaselines();
-  if (RECORD && !PKG.endsWith(".cmp")) {
-    console.error(`[cmp-mobile] FAIL：--record 只允许写 CMP 基线（当前 pkg=${PKG}，禁止用 --label flutter 污染 CMP measured）`);
-    process.exit(1);
-  }
   let verdict = null;
   if (GATE) {
     if (!baseline?.thresholds) {
       console.error("[cmp-mobile] FAIL：缺少 cmp-mobile-baselines.json thresholds（门禁配置缺失不允许 SKIP）");
       process.exit(1);
     }
-    verdict = evaluatePerformanceGate({ measured: result, thresholds: baseline.thresholds, allowJankSkip: ALLOW_JANK_SKIP });
+    verdict = evaluatePerformanceGate({
+      measured: result,
+      thresholds: baseline.thresholds,
+      allowJankSkip: ALLOW_JANK_SKIP,
+      expectedVersion: EXPECT_VERSION,
+      expectedCode: EXPECT_CODE,
+    });
     if (verdict.failures.length) {
       console.error(`[cmp-mobile] FAIL:\n  ${verdict.failures.join("\n  ")}`);
       process.exit(1);

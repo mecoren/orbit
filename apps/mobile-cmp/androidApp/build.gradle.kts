@@ -16,14 +16,18 @@ android {
     }
 
     signingConfigs {
-        // 正式签名从环境变量注入（CI Secrets），本地缺省时不启用 release 签名。
-        val keystore = System.getenv("ORBIT_CMP_KEYSTORE")
-        if (keystore != null) {
+        // 正式签名从环境变量注入（CI Secrets），四件齐全才创建配置：缺任一项按未签名
+        // 处理，由下方 release 硬门禁给出可读失败信息，空字符串环境变量不会误建配置。
+        val keystore = System.getenv("ORBIT_CMP_KEYSTORE")?.takeIf { it.isNotBlank() }
+        val storePassword = System.getenv("ORBIT_CMP_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        val keyAlias = System.getenv("ORBIT_CMP_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        val keyPassword = System.getenv("ORBIT_CMP_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+        if (keystore != null && storePassword != null && keyAlias != null && keyPassword != null) {
             create("release") {
                 storeFile = file(keystore)
-                storePassword = System.getenv("ORBIT_CMP_STORE_PASSWORD")
-                keyAlias = System.getenv("ORBIT_CMP_KEY_ALIAS")
-                keyPassword = System.getenv("ORBIT_CMP_KEY_PASSWORD")
+                this.storePassword = storePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
             }
         }
     }

@@ -58,6 +58,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/sync-version.mjs --check
       - name: versionCode 单调校验（对照上一含 CMP 的 tag）
         run: node apps/mobile-cmp/scripts/version-monotonic.mjs
+      - name: versionCode 单调校验自检
+        run: node apps/mobile-cmp/scripts/version-monotonic.mjs --self-test
       - name: Feature parity check
         run: node apps/mobile-cmp/scripts/parity-check.mjs
       - name: Flutter token 逐值对拍（色彩/间距/圆角/字阶）
@@ -399,11 +401,37 @@ jobs:
           done
           echo "等待 $TAG Release/latest.json 超时：主发版链未完成，本次不挂载（不产出半套 Release）" >&2
           exit 1
-      - name: 挂载 CMP 资产（只上传文件，不创建/不改变 Release 状态）
+      - name: 挂载 CMP 资产（先安装包/校验和，最后 latest-cmp.json；只上传不改 Release 状态）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="v${{ needs.verify-version.outputs.version }}"
-          mapfile -t FILES < <(find dist -type f)
-          printf '上传 %s 个文件到 %s\n' "${#FILES[@]}" "$TAG"
-          gh release upload "$TAG" "${FILES[@]}" --clobber
+          mapfile -t ASSETS < <(find dist -type f ! -name 'latest-cmp.json' | sort)
+          printf '上传 %s 个资产（不含 latest-cmp.json）到 %s\n' "${#ASSETS[@]}" "$TAG"
+          gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          gh release upload "$TAG" dist/latest-cmp.json --clobber
+          echo "RELEASE_UPLOAD_OK ${#ASSETS[@]} + latest-cmp.json"
+      - name: 复核远端资产齐全且 latest-cmp.json 与本地一致（防止半套/旧清单）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ needs.verify-version.outputs.version }}"
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > "$RUNNER_TEMP/remote-assets.txt"
+          missing=0
+          while IFS= read -r -d '' f; do
+            name="$(basename "$f")"
+            if ! grep -qx "$name" "$RUNNER_TEMP/remote-assets.txt"; then
+              echo "远端缺少资产：$name" >&2
+              missing=1
+            fi
+          done < <(find dist -type f -print0)
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+          mkdir -p "$RUNNER_TEMP/remote-check"
+          gh release download "$TAG" -p latest-cmp.json -D "$RUNNER_TEMP/remote-check" --clobber
+          cmp -s "$RUNNER_TEMP/remote-check/latest-cmp.json" dist/latest-cmp.json || {
+            echo "远端 latest-cmp.json 与本次构建产物不一致" >&2
+            exit 1
+          }
+          echo "RELEASE_REMOTE_VERIFY_OK $TAG"

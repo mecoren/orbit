@@ -10,7 +10,8 @@
  *   node scripts/ktlint-check.mjs --update-baseline # 重建基线（仅存量收敛后使用）
  */
 import { spawnSync } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
@@ -19,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const VERSION = '1.6.0';
+const SHA256 = '049afbda7706aa53a314a0d93b416e5ef5d3cc7a90ff5884818843a5bcbc9485';
 const jar = path.join(root, '.tools', `ktlint-cli-${VERSION}-all.jar`);
 const baseline = path.join(here, 'ktlint-baseline.xml');
 const url = `https://repo1.maven.org/maven2/com/pinterest/ktlint/ktlint-cli/${VERSION}/ktlint-cli-${VERSION}-all.jar`;
@@ -27,14 +29,24 @@ const patterns = ['commonMain', 'androidMain', 'desktopMain', 'iosMain', 'common
   .map((set) => `composeApp/src/${set}/kotlin/**/*.kt`)
   .concat(['desktopApp/src/main/kotlin/**/*.kt']);
 
+function sha256Of(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
 async function ensureJar() {
-  if (existsSync(jar) && statSync(jar).size > 10_000_000) return;
+  if (existsSync(jar) && statSync(jar).size > 10_000_000 && sha256Of(jar) === SHA256) return;
+  if (existsSync(jar)) rmSync(jar, { force: true });
   mkdirSync(path.dirname(jar), { recursive: true });
-  console.log(`[ktlint] 下载 ${url}`);
+  console.log(`[ktlint] 下载 ${url}（校验 SHA-256）`);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`下载 ktlint 失败：HTTP ${res.status}`);
   const tmp = `${jar}.tmp`;
   await pipeline(Readable.fromWeb(res.body), createWriteStream(tmp));
+  const got = sha256Of(tmp);
+  if (got !== SHA256) {
+    rmSync(tmp, { force: true });
+    throw new Error(`ktlint JAR SHA-256 不匹配：期望 ${SHA256}，实际 ${got}`);
+  }
   renameSync(tmp, jar);
 }
 
