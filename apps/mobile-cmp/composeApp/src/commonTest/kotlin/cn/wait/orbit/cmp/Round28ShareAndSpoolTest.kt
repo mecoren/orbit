@@ -44,6 +44,10 @@ class Round28ShareAndSpoolTest {
         assertEquals(projectId, task.projectId)
         assertTrue(labelId in task.labelIds)
         assertNull(ShareIntake.createTaskFromText(repo, "   "))
+        // 纯触发词剥离后标题为空：回退原始文本（对齐 Flutter ShareReceiver）。
+        val fallbackId = ShareIntake.createTaskFromText(repo, "明天")
+        assertNotNull(fallbackId)
+        assertEquals("明天", repo.task(fallbackId)!!.title)
     }
 
     @Test

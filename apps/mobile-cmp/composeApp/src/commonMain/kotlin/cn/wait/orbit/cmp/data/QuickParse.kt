@@ -41,7 +41,8 @@ private data class ParsedQuickRepeat(val mode: Int, val after: Int, val weekdays
  * 下周X、M月d日/号；时刻：HH:mm（含全角冒号）、时段词+X点(半)、X点半/点钟、
  * 今晚/明晚X点、纯时刻已过顺延明天；时长：N小时M分钟/N小时/N分钟/Nh/半小时；
  * 重复：每天/每周X/每周/每月N号/每月；优先级 !1-!5；#项目 @标签（精确优先，
- * 其次前缀，可多个去重）。命中片段剥离并收敛空白；仅触发词回落「未命名任务」。
+ * 其次前缀，可多个去重）。命中片段剥离并收敛空白；仅触发词返回空标题
+ * （由调用方决定拒绝创建或回退原文，对齐 Flutter）。
  * [nowMinutes] 为当日已过分钟数（0..1439），仅用于纯时刻/按天重复的已过顺延判断。
  */
 object QuickParse {
@@ -336,7 +337,7 @@ object QuickParse {
             cursor = end
         }
         buf.append(raw, cursor, raw.length)
-        val title = buf.toString().replace(Regex("\\s{2,}"), " ").trim().ifEmpty { "未命名任务" }
+        val title = buf.toString().replace(Regex("\\s{2,}"), " ").trim()
         val mode = repeat?.mode ?: 0
         return ParsedQuickInput(
             title = title,

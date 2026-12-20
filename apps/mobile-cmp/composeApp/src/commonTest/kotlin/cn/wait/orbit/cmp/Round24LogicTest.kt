@@ -110,29 +110,35 @@ class Round24LogicTest {
     }
 
     @Test
-    fun updateTaskFromFormKeepsSubtaskIdsAndReminderConstant() {
+    fun updateTaskFromFormKeepsSubtaskTreeAndEditsFirstReminderOnly() {
         val repo = OrbitRepository(Round24Storage())
         val at = dayAndMinutesToMillis(todayLocal().epochDay(), 15 * 60)
+        val labelId = repo.createLabel("标签", "#3B82F6")
         val id = repo.createTask(
             TaskDraft(
                 title = "原任务",
+                labelIds = listOf(labelId),
                 subtaskTitles = listOf("甲", "乙"),
                 reminderAt = at,
                 reminderConstant = true,
                 reminderIntervalMs = 10 * 60_000L,
             ),
         )
+        repo.addReminder(id, at + 3_600_000L)
         val created = repo.task(id)!!
+        val extraReminderId = created.reminders.single { it.remindAt == at + 3_600_000L }.id
         val firstSubtaskId = created.subtasks[0].id
-        val reminderId = created.reminders.single().id
-        assertTrue(created.reminders.single().isConstant)
-        assertEquals(10 * 60_000L, created.reminders.single().intervalMs)
+        val reminderId = created.reminders.single { it.remindAt == at }.id
+        assertTrue(created.reminders.single { it.id == reminderId }.isConstant)
+        assertEquals(10 * 60_000L, created.reminders.single { it.id == reminderId }.intervalMs)
 
+        // 编辑表单不暴露标签/子任务（由详情页维护），提交的扁平文本不应改动原树。
         repo.updateTaskFromForm(
             id,
             TaskDraft(
                 title = "改后任务",
                 status = TaskStatus.DOING,
+                labelIds = emptyList(),
                 subtaskTitles = listOf("甲", "丙"),
                 reminderAt = at,
                 reminderConstant = false,
@@ -142,10 +148,16 @@ class Round24LogicTest {
         val updated = repo.task(id)!!
         assertEquals("改后任务", updated.title)
         assertEquals(TaskStatus.DOING, updated.status)
-        assertEquals(firstSubtaskId, updated.subtasks[0].id, "同名子任务应复用原 id")
-        assertEquals("丙", updated.subtasks[1].title)
-        assertEquals(reminderId, updated.reminders.single().id)
-        assertFalse(updated.reminders.single().isConstant)
-        assertEquals(10 * 60_000L, updated.reminders.single().intervalMs)
+        assertEquals(listOf(firstSubtaskId, created.subtasks[1].id), updated.subtasks.map { it.id })
+        assertEquals(listOf("甲", "乙"), updated.subtasks.map { it.title })
+        assertEquals(listOf(labelId), updated.labelIds)
+        assertEquals(setOf(reminderId, extraReminderId), updated.reminders.map { it.id }.toSet())
+        val edited = updated.reminders.single { it.id == reminderId }
+        assertFalse(edited.isConstant)
+        assertEquals(10 * 60_000L, edited.intervalMs)
+
+        // 清空提醒只删除表单编辑的那一条，详情页另加的提醒保留。
+        repo.updateTaskFromForm(id, TaskDraft(title = "再改", reminderAt = null))
+        assertEquals(listOf(extraReminderId), repo.task(id)!!.reminders.map { it.id })
     }
 }

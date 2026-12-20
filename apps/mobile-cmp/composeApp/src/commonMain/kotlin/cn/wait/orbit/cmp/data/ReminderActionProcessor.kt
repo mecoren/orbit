@@ -1,7 +1,6 @@
 package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.platform.PendingReminderAction
-import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.TaskDraft
 
@@ -12,13 +11,12 @@ object ShareIntake {
         val raw = text.trim()
         if (raw.isEmpty()) return null
         val today = todayLocal()
-        val now = nowLocalDateTime()
         val parsed = QuickParse.parse(
             input = raw,
             today = today,
             projects = repo.projects,
             labels = repo.labels,
-            nowMinutes = now.hour * 60 + now.minute,
+            nowMinutes = currentParseMinutes(),
         )
         val title = parsed.title.trim().ifBlank { raw }
         return repo.createTask(

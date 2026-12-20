@@ -75,6 +75,29 @@ class ReminderTest {
     }
 
     @Test
+    fun constantIntervalLabelRoundsToNearestMinute() {
+        // 对齐 Flutter `(normalized / 60000).round()`。
+        assertEquals("每 2 分钟", ConstantInterval.label(90_000L))
+        assertEquals("每 5 分钟", ConstantInterval.label(ConstantInterval.DEFAULT_MS))
+        assertEquals("每 1 小时", ConstantInterval.label(60 * 60_000L))
+    }
+
+    @Test
+    fun formEditReplacesOnlyFirstReminderByTime() {
+        val repo = repo()
+        val taskId = repo.createTask(TaskDraft(title = "提醒任务"))
+        repo.addReminder(taskId, now)
+        repo.addReminder(taskId, now + 3_600_000L)
+        val (first, second) = repo.task(taskId)!!.reminders.map { it.id }
+        repo.updateTaskFromForm(taskId, TaskDraft(title = "提醒任务", reminderAt = now + 7_200_000L))
+        val reminders = repo.task(taskId)!!.reminders
+        assertEquals(2, reminders.size)
+        assertEquals(listOf(first, second), reminders.map { it.id }, "编辑首条后其余提醒顺序与 id 不变")
+        assertEquals(now + 7_200_000L, reminders.first { it.id == first }.remindAt)
+        assertEquals(now + 3_600_000L, reminders.first { it.id == second }.remindAt)
+    }
+
+    @Test
     fun deleteRemovesReminder() {
         val repo = repo()
         val taskId = repo.createTask(TaskDraft(title = "提醒任务"))

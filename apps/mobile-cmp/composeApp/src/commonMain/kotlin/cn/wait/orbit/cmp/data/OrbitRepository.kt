@@ -1262,45 +1262,53 @@ class OrbitRepository(
         return id2
     }
 
-    /** 完整表单编辑保存：沿用现有子任务/提醒 id 稳定复用，写一条编辑活动。 */
+    /**
+     * 完整表单编辑保存：写一条编辑活动。
+     *
+     * - 提醒：表单只预填/编辑第一条提醒（对齐 Flutter `syncTaskReminder`）——
+     *   清空仅删该条、变更原地更新该条、未动跳过，详情页另加的其他提醒保持不动；
+     * - 标签 / 子任务：编辑表单不暴露这两段（对齐 Flutter，由详情页专项维护），
+     *   保存时原样保留，避免把子任务树按扁平文本重建丢完成态与父子关系。
+     */
     fun updateTaskFromForm(taskId: Long, draft: TaskDraft) {
         val existing = task(taskId) ?: return
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         var next = data.nextId
         val becomesDone = draft.status == TaskStatus.DONE && !existing.done
-        val lines = draft.subtaskTitles.filter { it.isNotBlank() }
-        val newSubtasks = lines.mapIndexed { index, title ->
-            val old = existing.subtasks.getOrNull(index)
-            if (old != null && old.title == title) old.copy(position = index)
-            else Subtask(next++, title = title, position = index)
-        }
+        val editedReminder = existing.reminders.firstOrNull()
+        val targetInterval = draft.reminderIntervalMs ?: editedReminder?.intervalMs
         val reminders = when {
-            draft.reminderAt == null -> emptyList()
-            else -> {
-                val idx = existing.reminders.indexOfFirst { it.remindAt == draft.reminderAt }
-                if (idx >= 0) {
-                    existing.reminders.mapIndexed { i, r ->
-                        if (i == idx) {
-                            r.copy(
-                                isConstant = draft.reminderConstant,
-                                intervalMs = draft.reminderIntervalMs ?: r.intervalMs,
-                                notified = false,
-                            )
-                        } else {
-                            r
-                        }
-                    }
+            draft.reminderAt == null ->
+                if (editedReminder != null) {
+                    existing.reminders.filterNot { it.id == editedReminder.id }
                 } else {
-                    existing.reminders + Reminder(
-                        id = next++,
+                    existing.reminders
+                }
+            editedReminder != null &&
+                editedReminder.remindAt == draft.reminderAt &&
+                editedReminder.isConstant == draft.reminderConstant &&
+                targetInterval == editedReminder.intervalMs -> existing.reminders
+            editedReminder != null -> existing.reminders.map { r ->
+                if (r.id == editedReminder.id) {
+                    r.copy(
                         remindAt = draft.reminderAt,
-                        intervalMs = draft.reminderIntervalMs,
+                        intervalMs = targetInterval,
                         isConstant = draft.reminderConstant,
-                        title = draft.title,
+                        notified = false,
+                        title = draft.title.trim().ifBlank { r.title },
                     )
+                } else {
+                    r
                 }
             }
+            else -> existing.reminders + Reminder(
+                id = next++,
+                remindAt = draft.reminderAt,
+                intervalMs = targetInterval,
+                isConstant = draft.reminderConstant,
+                title = draft.title,
+            )
         }
         val updated = existing.copy(
             title = draft.title.trim(),
@@ -1328,8 +1336,8 @@ class OrbitRepository(
             repeatMonthMode = draft.repeatMonthMode,
             repeatNthWeek = draft.repeatNthWeek,
             repeatFromDone = draft.repeatFromDone,
-            labelIds = draft.labelIds,
-            subtasks = newSubtasks,
+            labelIds = existing.labelIds,
+            subtasks = existing.subtasks,
             reminders = reminders,
             updatedAt = today,
             activities = appendActivity(existing.activities, Activity(now, "edit", "编辑了任务", now)),

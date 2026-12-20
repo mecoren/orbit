@@ -140,8 +140,9 @@ class QuickParseTest {
     }
 
     @Test
-    fun tokenOnlyFallsBackToUntitled() {
-        assertEquals("未命名任务", QuickParse.parse("明天", today, projects, labels).title)
+    fun tokenOnlyLeavesBlankTitle() {
+        // 对齐 Flutter：纯触发词剥离后标题为空，由调用方拒绝创建或回退原文。
+        assertEquals("", QuickParse.parse("明天", today, projects, labels).title)
     }
 
     @Test

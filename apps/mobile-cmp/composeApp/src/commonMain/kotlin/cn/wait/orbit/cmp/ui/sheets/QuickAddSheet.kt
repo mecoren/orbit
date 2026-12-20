@@ -298,8 +298,11 @@ fun QuickAddSheet(
     }
 
     fun submit() {
-        if (draft.title.isBlank()) return
-        val title = parsed.title.ifBlank { draft.title.trim() }
+        val title = parsed.title.trim()
+        if (title.isEmpty()) {
+            state.showToast("请输入任务标题")
+            return
+        }
         // 注入优先级对齐 Flutter：NLP 显式值 > 手动选择 > 本视图默认。
         val parsedDueDate = parsed.dueDate
         val dueDate = parsedDueDate ?: draft.dueDate
@@ -867,9 +870,13 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     }
                 }
             }
-            OrbitInfoRow(OrbitIconName.tag, "标签", if (form.labelIds.isEmpty()) null else "${form.labelIds.size} 个", onClick = {
-                showDraftLabelPicker(state, overlay, form)
-            })
+            // 编辑态隐藏标签/子任务（对齐 Flutter：标签与子任务树在详情页专项维护，
+            // 表单不把树压扁成文本重建，避免丢完成态与父子关系）。
+            if (!editing) {
+                OrbitInfoRow(OrbitIconName.tag, "标签", if (form.labelIds.isEmpty()) null else "${form.labelIds.size} 个", onClick = {
+                    showDraftLabelPicker(state, overlay, form)
+                })
+            }
             Spacer(Modifier.height(8.dp))
             Text("预计时长", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
@@ -932,17 +939,19 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     }
                 }
             })
-            Spacer(Modifier.height(12.dp))
-            Text("子任务（每行一个）", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            OrbitTextField(
-                form.subtasks,
-                { form.subtasks = it },
-                "拆成更小的步骤",
-                singleLine = false,
-                minLines = 2,
-                maxLines = 5,
-            )
+            if (!editing) {
+                Spacer(Modifier.height(12.dp))
+                Text("子任务（每行一个）", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                OrbitTextField(
+                    form.subtasks,
+                    { form.subtasks = it },
+                    "拆成更小的步骤",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 5,
+                )
+            }
             Spacer(Modifier.height(16.dp))
             OrbitPrimaryButton(
                 if (editing) "保存修改" else "创建任务",

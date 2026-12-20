@@ -17,7 +17,8 @@ object ConstantInterval {
     }
 
     fun label(ms: Long): String {
-        val minutes = normalize(ms) / 60_000L
+        // 对齐 Flutter `(normalized / 60000).round()`：非整分钟值按最近分钟取整。
+        val minutes = (normalize(ms) + 30_000L) / 60_000L
         return if (minutes % 60 == 0L) "每 ${minutes / 60} 小时" else "每 $minutes 分钟"
     }
 }
