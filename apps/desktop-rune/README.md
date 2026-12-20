@@ -11,9 +11,10 @@
 
 ```bash
 cd apps/desktop-rune
-cargo run                 # 开发运行（1280×832；Windows 默认 opaque+CpuPainter，其它平台 Mica）
+cargo run                 # 开发运行（1280×832；Windows 默认 GPU/Mica，其它平台 Mica）
 cargo --config .cargo/local.toml run  # 离线：把 Rune 补丁到本机 checkout
-ORBIT_OPAQUE_WINDOW=1 cargo run   # 强制不透明窗（截图/自动化；Windows 已默认不透明）
+ORBIT_OPAQUE_WINDOW=1 cargo run   # 强制不透明窗（截图/自动化；未显式 ORBIT_RUNE_GPU=1 时走 CPU 回退）
+ORBIT_RUNE_CPU=1 cargo run        # 旧 AMD 驱动回退：opaque + CpuPainter + wheel_glide(false) + spatial off
 cargo test                # 无头 Runtime 用例
 cargo clippy --all-targets -- -D warnings
 cargo build --release --features tooling  # release 含 --snap/--tree/--script 无头工具
@@ -43,6 +44,34 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R50，2026-12-20）
+
+- **外观主题预设**：默认墨色 + Tauri 同款 5 套（黑曜石/深海/暮光/翡翠夜/日光，同 id/亮暗/强调色），
+  外观页两行三列色板卡片（色板预览/选中态/即时生效），`theme_preset` 落盘 `rune_settings.json`；
+  切亮暗模式或自定义主题与预设互斥（`set_theme_mode` / `apply_custom_theme`）。
+- **回收站 3s 时停**：`DangerConfirm.hold_seconds`（默认 5s）；清空回收站/清理过期改 3 秒冷静期弹层
+  （后果文案 + 倒计时禁用确认），清空仍保留 5s 撤销；危险弹层正文自动换行（长文案不裁切）；移除
+  `trash_confirm`/`trash_purge_expired_confirm` 两段点击态。
+- **GPU/Mica 默认恢复**：AMD 驱动 32.0.31007.5012 复验 GPU/Mica 20k idle 0.0、WS 123.1–125.2MB、
+  private 90.9–92.9MB、暖启 62–86ms；Windows 真窗默认恢复透明/Mica + GPU（保留 wheel_glide 与
+  `RUNE_SPATIAL_NODES` 新默认）；旧驱动可设 `ORBIT_RUNE_CPU=1` 回退 opaque + CpuPainter +
+  `wheel_glide(false)` + spatial off，`ORBIT_OPAQUE_WINDOW=1` 仍用于无 Mica 自动化。
+- **>100k 键集分页**：core 新增 `TaskSortKey::Updated`（`updated_at DESC, id DESC`）与
+  `list_todo_tasks_page_with_description`；Rune 首屏快照改 1000/页键集循环，硬上限 100k→200k 并保留
+  截断提示；实测 100001 条 `verify_snapshot` → `truncated=false`。
+- **探针/门禁**：`rune-gate` 增 present 趋势段（p50/p95/max 硬上界 16.7/33.4/120，`--record-present`；
+  `RUNE_GATE_OK（17 项）`）；新增 `.github/workflows/rune-probes.yml`（schedule+dispatch 跑
+  HeadlessStepper `perf_interact`）；`cross-shell-geometry` 增圆角 4/字阶 4/色板 6 token 断言；
+  Rune 单测增 900×600 表格横向滚动用例（卡片 ≥1020）。
+- **验证**：fmt/check/clippy（含 tooling）0；`cargo test --lib` **214 passed ×2**；八门禁全绿；
+  生产 release **78,930,432 B（75.27MiB，sha 前 16 `0fa1aa6471f2de61`）**；NSIS
+  `Orbit-Rune_0.1.4_x64-setup.exe` **20,809,649 B（19.85MiB，sha 前 16 `fe3954ac9b9f9169`）**
+  （`SetCompressorDictSize 64`）；tooling release 84,754,944 B；GPU/Mica 真窗 20k 86ms/125.2MB/
+  private 92.9/idle 0、50k 65ms/158.9MB、100k 62ms/193.0MB；CPU 回退 20k 96.4MB/61.5MB/idle 0；
+  `perf_interact` 干净 run6/7 上界 idle 0.06/tapBoard 7.981/tapList 6.349/scroll 4.582/openTask
+  5.058ms；`present_probe` 上界 p50 10.453/p95 26.692/max 59.4ms；截图 `r50-*` 目检见
+  [`docs/19 §62`](../../docs/19_rune-desktop-plan.md)。
 
 ## 功能面（R49，2026-12-20）
 

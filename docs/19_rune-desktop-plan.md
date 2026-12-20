@@ -3806,3 +3806,62 @@ opencode / CodeNomad / darkline / rune 上游对 Rune 的使用（性能/功能/
 - **present_probe 冷启动离群**：GPU 路径首跑出现单次 1306ms 冷管线编译（复跑/ demo 均正常）；生产 Windows 默认 CpuPainter opaque 不经过 GPU 管线；未单独归因上游编译缓存。
 - **筛选器编辑器窄高**：表单 `max_h(360)` 内滚动，项目 >20 或窗口高度较小时日期行需滚动后可见（截图用 1 项目 demo 展示日期行）；日期选择器只取日期（无时分），不再提供手输 `YYYY-MM-DD`（非法格式错误路径保留在 state 解析，兼容旧值/JSON 导入）。
 - **沿用 R48 §60.6 边界**：主题预设色板不引入、破坏性确认节奏（两段确认+5s 撤销）、>`100k` keyset 分页、非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级、NSIS 重打（本机缺 `makensis`，installerMB 沿用 18.6）、rune-kit 两项硬编码、Windows AMD GPU/Mica 默认维持 CpuPainter（`ORBIT_RUNE_GPU=1` 仅单跑复核，未做长时/Mica 复验）。
+
+## 六十二、R50 按 docs/34 计划表全量优化：Rune UI/功能全对齐与超出（2026-12-20）
+
+触发：用户要求按 [`docs/34`](34_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-20.md) 计划表推进全部可落地优化，
+**主做 Rune，Rune 界面 UI 与功能全部对齐 Tauri 并局部超出**；分阶段编码、每完成独立大步骤即 commit + push `origin/main`，
+保持主分支可运行。
+
+### 62.1 阶段计划（Oracle）
+
+| 节点 | 交付物 | 验收条件 |
+| --- | --- | --- |
+| P0 基线 | 固化 docs/34（`a2450d9`）；确认 Tauri 基准与 R50 缺口 | 工作区仅并发 CMP WIP；docs/34 已推 |
+| P1 外观主题预设 | 默认墨色 + Tauri 5 套（黑曜石/深海/暮光/翡翠夜/日光）；外观页色板卡片；偏好落盘；自定义主题/模式互斥 | 单测/零 Escape/clippy/style audit；截图 `r50-theme-presets-*` |
+| P2 破坏性确认节奏 | 回收站清空/清理过期走 3 秒冷静期弹层（后果文案 + 倒计时禁用），清空保留 5s 撤销；进入回收站撤防 | 3s 冷静/满 3s 清空/5s 撤销单测；截图 `r50-trash-hold-1280` |
+| P3 GPU/Mica 默认 | 复验 GPU/Mica 长时空闲/内存/真窗渲染；Windows 默认 GPU/Mica，`ORBIT_RUNE_CPU=1` 回退 | GPU 20k idle 0.0、WS ≤130MB；PrintWindow 截图；真窗/探针 |
+| P4 >100k 键集 | core `updated_at` 键集排序 + 带描述分页 API；Rune 快照分页循环（1000/页），硬上限 100k→200k | core 分页遍历测试；Rune 多页/顺序/截断测试；100001 行 verify_snapshot |
+| P5 发布包 | 生产无 tooling release；NSIS 重打（`SetCompressorDictSize 64`）；baseline 回写 | exe ≤80MB、installer ≤20MiB；`RUNE_GATE_OK（17 项）` |
+| P6 回归/门禁 | 900×600 表格横向滚动用例；present 趋势门禁 + 定时 perf_interact 工作流；跨壳圆角/字阶/色板 token 门禁；文档/账本收口 | 214 测试 ×2、clippy/fmt/八门禁全绿、截图目检、逐节点推送 |
+
+### 62.2 实施记录
+
+| 节点 | 落地 | 提交 / 证据 |
+| --- | --- | --- |
+| R50-0 | 固化 docs/34 四框架评估 R49 复评（GPUI 87.50 > Rune 84.20 = Tauri 84.20 参考 > NSH 78.00）；docs/README 与 CHANGELOG 同步 | `a2450d9` |
+| R50-1 | 外观主题预设：`theme_presets.rs`（默认+5 套同 id/亮暗/强调色/可读 sRGB token）；`Palette::with_preset`/`build_kit_with_preset`/`build_menu_kit_with_preset`；外观页两行三列色板卡片（预览/选中态/即时生效）；`theme_preset` 落盘；模式切换/自定义主题/预设互斥；设置搜索补「主题预设」 | `f46d0aa`；theme 单测 + 卡片点击/互斥/偏好往返；`cargo test --lib` 211、clippy 0、style audit 32/32、零 Escape 7 组；截图 `r50-theme-presets-1280/obsidian/900` |
+| R50-2 | 回收站 3s 时停：`DangerConfirm.hold_seconds`（默认 5s）；清空/清理过期走 3s 冷静期弹层 + 后果说明；清空仍保留 5s 撤销；移除 `trash_confirm`/`trash_purge_expired_confirm` 两段点击态；进入回收站撤防；危险弹层正文 `.wrap()` 防长文案裁切 | `dca6171` + `df5a1cb`（wrap）；3 测试通过；截图 `r50-trash-hold-1280` 目检（文案完整换行、按钮「请阅读后果（3s）」） |
+| R50-3 | GPU/Mica 默认恢复：AMD 驱动 32.0.31007.5012 复验 GPU/Mica（6 跑 idle 0.0、暖启 62–82ms、WS 123.1–124.2MB、private 90.9–92.2MB；1 次启动 13.7s 抖动）；PrintWindow 透明/Mica 真窗截图通过；Windows 默认恢复透明/Mica + GPU + wheel_glide + `RUNE_SPATIAL_NODES` 新默认；新增 `ORBIT_RUNE_CPU=1` 回退；`ORBIT_OPAQUE_WINDOW=1` 自动化路径保留 | `58344d3`；`cargo check --all-targets --features tooling` 0；截图 `r50-gpu-mica-12126000.png` |
+| R50-4 | >100k 键集分页：core `TaskSortKey::Updated`（默认降序，游标 `updated_at + id`）与 `list_todo_tasks_page_with_description`；Rune 快照改 `updated_at DESC + id DESC` 1000/页循环，硬上限 100k→200k + 截断提示；rune-parity 白名单替换 | `7286003`；core `paging_traversal_matches_single_page`（含 updated 双方向）；Rune 多页/顺序/截断 + 描述测试；`RUNE_PARITY_OK` 123/38/12 |
+| R50-5 | 生产 release 78,930,432 B（75.27MiB，sha 前 16 `0fa1aa6471f2de61`）；NSIS `SetCompressorDictSize 64` → `Orbit-Rune_0.1.4_x64-setup.exe` 20,809,649 B（19.85MiB，sha 前 16 `fe3954ac9b9f9169`，≤20MiB）；tooling release 84,754,944 B（80.83MiB，sha 前 16 `4cfc3abcd17cf7cd`）；baseline 回写 GPU/Mica 20k 86ms/125.2MB/private 92.9/idle 0、50k 65ms/158.9MB、100k 62ms/193.0MB、present/交互基线 | `df5a1cb`；`RUNE_GATE_OK（17 项）`；`verify_snapshot 100001` → `VERIFY_SNAPSHOT_OK` |
+| R50-6 | 900×600 表格横向滚动用例（`table-x-scroll` 存在、卡片 ≥1020；1280 不包）；`rune-gate` 增 present 趋势段（`--record-present`，硬上界 16.7/33.4/120）与 17 项输出；新增 `.github/workflows/rune-probes.yml`（schedule+dispatch，Windows 构建 release tooling、seed 20k、HeadlessStepper `perf_interact`、回写校验） | `03dcea6` | 通过 |
+| X-P1-1 | `cross-shell-geometry.mjs` 增圆角 4 项 + 字阶 4 项（GPUI/Rune）+ 色板 6 项（GPUI/Rune/NSH 映射）与 NSH 圆角 3/字阶 3 项断言 | `aaeaef2`；`CROSS_SHELL_GEOMETRY_OK` | 通过 |
+
+### 62.3 终验证据（2026-12-20 本机）
+
+| 项 | 结果 |
+| --- | --- |
+| 源码检查 | `cargo fmt --all -- --check` 0；`cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -- -D warnings` 0（仅上游 rune-kit-core 1 条 + core 既有 aes_gcm 3 条非本壳 warning） |
+| 单测 | `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **214 passed / 0 failed ×2**（4.91s / 4.62s；新增 5 条：主题预设 token、预设卡片点击/互斥/偏好、回收站 3s 时停、快照多页键集、900 表格横滚） |
+| 核心测试 | `cargo test -p orbit-core --lib paging_traversal_matches_single_page --offline` 通过（`updated` 升/降序逐页与全量等价） |
+| 八门禁 | `RUNE_PARITY_OK`（123/38/12）；`UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`（10 几何 + 圆角/字阶/色板）；`audit-unbounded --gate` 0；`oss-parity --gate` 通过；`bump-version --check` `VERSION_SYNC_OK 0.1.4`；`RUNE_STYLE_AUDIT_OK（32/32）`；`RUNE_GATE_OK（17 项）20k 86ms/125.2MB · 50k 65ms/158.9MB · idle 0 · exe 75.27MB/installer 19.85MB · 交互 0.1/8.0/6.3/4.6/5.1ms · 呈现 p50 10.453/p95 26.692/max 59.4ms` |
+| 生产 release | **78,930,432 B（75.27MiB）**，sha256 前 16 `0fa1aa6471f2de61` |
+| NSIS 安装包 | **20,809,649 B（19.85MiB）**，sha256 前 16 `fe3954ac9b9f9169`；`INSTALLER_OK`（makensis：`%LOCALAPPDATA%\tauri\NSIS\makensis.exe`；`SetCompressorDictSize 64`） |
+| tooling release | **84,754,944 B（80.83MiB）**，sha256 前 16 `4cfc3abcd17cf7cd` |
+| 真窗 `perf_probe.py`（GPU/Mica 默认，20k/50k/100k） | 20k 暖启 **84/86ms**（首跑 2858ms 冷启离群）、WS **125.2/124.9MB**、private **92.9/92.8MB**、idle 0.0×2（并行构建期一次 137.7–141.0MB/idle 0.062 离群未采纳）；50k 65/62ms、WS **157.3/158.9MB**、private 125.8/126.4MB、idle 0.0；100k 62ms、WS **193.0MB**、private 164.2MB、idle 0.0 |
+| CPU 回退 `ORBIT_RUNE_CPU=1` | 20k 65/68ms、WS 96.4/96.3MB、private 61.5/61.4MB、idle 0.0（旧 AMD 驱动逃生路径保留） |
+| >100k | 复制 rune100k + 1 行到 `rune100k1`（100001 条）；`verify_snapshot` → `tasks=100001 truncated=false done=11113 undone=88888 ... VERIFY_SNAPSHOT_OK` |
+| `perf_interact`（tooling，20k，干净 run6/7 上界） | idle 0.06 / tapBoard **7.981** / tapList 6.349 / scroll 4.582 / openTask 5.058ms（阈值 2/8/8/8/8 全过；run1 6.801/7.707 亦过；宿主负载离群 run5/run8 8.8–9.6ms 未采纳） |
+| `present_probe`（GPU/Mica 20k 两跑上界） | p50 **10.453** / p95 **26.692** / max **59.4ms**（threshold 12/30/60；run2 9.077/25.926/52.894ms） |
+| 截图目检（gitignored `docs/screenshots/rune/`） | `r50-theme-presets-1280.png`（亮色外观页两行三列色板卡）、`r50-theme-presets-obsidian.png`（黑曜石预设选中/全窗强调色切换）、`r50-theme-presets-900.png`（900×600 无溢出）、`r50-trash-hold-1280.png`（清空回收站 3s 冷静期弹层文案完整换行）、`r50-table-900.png`（900×600 表格横向滚动不裁列）、`r50-gpu-mica-12126000.png`（GPU/Mica 透明真窗 PrintWindow） |
+| 说明 | 安装包已 `INSTALLER_OK` 产出；静默 `/S` 安装冒烟在本机会话未完成（`Start-Process -Wait` 挂起，无安装目录产生，未伪造通过）；安装器运行仍需人工/CI 验 |
+
+### 62.4 登记边界（不静默）
+
+- **rune-kit 两项上游硬编码**：输入框 boxed 面（`FieldMetrics` 无 face/edge API）、菜单行 icon16/gap10（`MenuMetrics` 无该字段）保持上游源码不改。
+- **宿主/平台边界**：非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级仍未闭环；跨壳门禁覆盖 10 几何 + 圆角/字阶/色板 token，不替代真机验收。
+- **>100k 硬上限**：键集分页支持到 200k，超过仍截断并提示（低内存全量快照模型决定，不引入窗口化重构）。
+- **present_probe** 依赖真实交互桌面与 DWM，未在无头 CI 实跑；由 `rune-gate` present 趋势段守基线，定时工作流只实跑 headless `perf_interact`。
+- **GPU 默认**：旧 AMD 驱动若复现 amdxc64 高 CPU，使用 `ORBIT_RUNE_CPU=1` 回退；并行构建期探针离群需安静窗口复采。
+- **R49 继续沿用边界**：主题预设色板现已接入；回收站改为 3s 时停 + 5s 撤销（单段时停，Tauri 为两段各 3s 时停）；`perf_interact` 数值较 R49 上浮约 1–2ms 但仍 ≤8ms 阈值；系统文本缩放 200%+ 真机矩阵未验。

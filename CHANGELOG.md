@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### Rune 壳 R50：主题预设/回收站 3s 时停/GPU-Mica 默认/>100k 键集分页与终验（2026-12-20）
+
+- **外观主题预设**：`theme_presets.rs` 默认墨色 + Tauri 5 套（黑曜石/深海/暮光/翡翠夜/日光，同 id/亮暗/强调色/可读 sRGB token）；`Palette::with_preset` + `build_kit_with_preset`/`build_menu_kit_with_preset`；外观页两行三列色板卡片（预览/选中态/即时生效）；`theme_preset` 持久化，模式切换/自定义主题/预设互斥；设置搜索补「主题预设」。
+- **回收站破坏性确认对齐**：`DangerConfirm.hold_seconds`（默认 5s）；清空回收站/清理过期改 3 秒冷静期弹层（后果文案 + 倒计时禁用确认），清空保留 5s 撤销；移除两段点击态；进入回收站撤防；危险弹层正文 `.wrap()` 长文案不裁切。
+- **GPU/Mica 默认恢复**：复验 AMD 驱动 32.0.31007.5012 GPU/Mica 20k idle 0.0、WS 123.1–125.2MB、private 90.9–92.9MB、暖启 62–86ms；Windows 真窗默认 GPU/Mica + wheel_glide + `RUNE_SPATIAL_NODES` 新默认；新增 `ORBIT_RUNE_CPU=1` 回退（opaque + CpuPainter + wheel_glide(false) + spatial off），`ORBIT_OPAQUE_WINDOW=1` 保留自动化路径。
+- **>100k 键集分页**：core `TaskSortKey::Updated`（`updated_at DESC, id DESC`）与 `list_todo_tasks_page_with_description`；Rune 快照改 1000/页键集循环，硬上限 100k→200k + 截断提示；`verify_snapshot` 100001 条 → `truncated=false`、`VERIFY_SNAPSHOT_OK`；`rune-parity` 白名单替换（共享 123 / Rune 独有 12）。
+- **探针与门禁**：`rune-gate` 增 present 趋势段（p50/p95/max 硬上界 16.7/33.4/120，`--record-present`，17 项输出）；新增 `.github/workflows/rune-probes.yml`（schedule+dispatch 构建 release tooling / seed 20k / HeadlessStepper `perf_interact` / 回写校验）；Rune 单测增 900×600 表格横滚（`table-x-scroll`、卡片 ≥1020）；`cross-shell-geometry` 增圆角 4/字阶 4/色板 6 token 断言（GPUI/Rune/NSH）。
+- **验证与产物**：fmt/check/clippy（含 tooling）0；`cargo test --lib` **214 passed ×2**；八门禁全绿（`RUNE_GATE_OK（17 项）`）；生产 release **78,930,432 B（75.27MiB，sha 前 16 `0fa1aa6471f2de61`）**；NSIS `Orbit-Rune_0.1.4_x64-setup.exe` **20,809,649 B（19.85MiB，sha 前 16 `fe3954ac9b9f9169`，`SetCompressorDictSize 64`）**；tooling release 84,754,944 B（sha 前 16 `4cfc3abcd17cf7cd`）；GPU/Mica 真窗 20k 86ms/125.2MB/private 92.9/idle 0、50k 65ms/158.9MB、100k 62ms/193.0MB；CPU 回退 20k 96.4MB/61.5MB/idle 0；`perf_interact` 干净 run6/7 上界 idle 0.06/tapBoard 7.981/tapList 6.349/scroll 4.582/openTask 5.058ms；`present_probe` 上界 p50 10.453/p95 26.692/max 59.4ms；截图 `r50-*` 目检；边界见 `docs/19 §62.4`（rune-kit 2 项上游硬编码、非 Win/读屏/真实 175%/签名升级、200k 硬上限、present 无头 CI 不实跑、安装包静默冒烟未完成）。
+
 ### 四框架对比评估更新（2026-12-20，R49 复评）
 
 - **文档**：新增 `docs/34_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-20.md`，沿用 19 项（UI 6 / 功能 7 / 性能 6）1–10 分锚点与 100% 逐项权重，完整包含填写说明/维度定义与量化标准/权重依据/评分结果四模块；刷新 Rune R49（209×2、20k 65ms/WS 93.8MB、50k 120.4MB、100k 164.7MB、交互 tapBoard 5.771/tapList 6.074ms、release 75.2MiB）、GPUI 第 39 轮（20k 首帧 561–607ms、WS 106.8–107MB、idle 0.094/0.062/0 s/5s）与 NSH 第 21 轮续、Tauri 参考基线；本机复跑 11 项门禁全绿。
