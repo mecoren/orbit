@@ -249,7 +249,7 @@ pub fn format_minutes_short(minutes: i64) -> String {
     }
 }
 
-/// 容量提示文案（与 Tauri `capacityHint` 同一措辞）。
+/// 访问器：容量提示文案（与 Tauri `capacityHint` 同一措辞）。
 pub fn capacity_hint(load_minutes: i64, budget: Option<i64>) -> String {
     let load = format_minutes_short(load_minutes);
     match capacity_status(load_minutes, budget) {
@@ -263,6 +263,32 @@ pub fn capacity_hint(load_minutes: i64, budget: Option<i64>) -> String {
             format_minutes_short(budget.unwrap_or(0))
         ),
     }
+}
+
+/// 批量移动到项目的尾序位置（对齐 Tauri `batchMoveToProject` 的 `midpoint` 推进）：
+/// 以目标项目现有任务（排除被移动集合）最大 position 为游标起点，逐条取
+/// `(cursor + 100000) / 2`，保证严格递增且不撞现有行；`ids` 顺序即目标尾序。
+pub fn plan_batch_project_positions(
+    ids: &[i64],
+    target_project: Option<i64>,
+    tasks: &[TodoTaskListItem],
+) -> Vec<(i64, f64)> {
+    let selected: HashSet<i64> = ids.iter().copied().collect();
+    let mut cursor = tasks
+        .iter()
+        .filter(|task| {
+            task.is_deleted == 0
+                && task.project_id == target_project
+                && !selected.contains(&task.id)
+        })
+        .map(|task| task.position)
+        .fold(0.0_f64, f64::max);
+    ids.iter()
+        .map(|&id| {
+            cursor = (cursor + 100_000.0) / 2.0;
+            (id, cursor)
+        })
+        .collect()
 }
 
 /// 保存筛选器条件（`todo_saved_filters.conditions` 的 14 个白名单键）。
@@ -3453,6 +3479,37 @@ mod r9_logic_tests {
         assert_eq!(parse_capacity_budget("abc"), None);
         assert_eq!(parse_capacity_budget("480"), Some(480));
         assert_eq!(parse_capacity_budget(" 9999 "), Some(1440));
+    }
+
+    /// 批量移动项目尾序：排除被移动任务自身，接在目标项目最大 position 之后，顺序稳定递增。
+    #[test]
+    fn batch_project_positions_append_after_target_tail() {
+        let mut existing = item(0, None, None, None);
+        existing.id = 10;
+        existing.project_id = Some(2);
+        existing.position = 4.0;
+        let mut selected = item(0, None, None, None);
+        selected.id = 1;
+        selected.project_id = Some(2);
+        selected.position = 99.0;
+        let mut other = item(0, None, None, None);
+        other.id = 11;
+        other.project_id = Some(1);
+        other.position = 500.0;
+        let tasks = vec![existing, selected.clone(), other];
+
+        let plan = plan_batch_project_positions(&[1, 2], Some(2), &tasks);
+        assert_eq!(
+            plan.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert!(plan[0].1 > 4.0, "必须接在目标项目现有尾序之后");
+        assert!(plan[1].1 > plan[0].1, "多条移动顺序严格递增");
+
+        // 空目标项目从 0 起步；目标项目仅有被移动任务时也按同一游标规则。
+        let plan_empty = plan_batch_project_positions(&[1, 2], None, &tasks);
+        assert_eq!(plan_empty[0].1, 50_000.0);
+        assert!(plan_empty[1].1 > plan_empty[0].1);
     }
 
     fn folder_project(

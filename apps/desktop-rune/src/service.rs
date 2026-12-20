@@ -1462,11 +1462,20 @@ pub async fn set_favorite(pool: &SqlitePool, id: i64, favorite: bool) -> Result<
 }
 
 pub async fn set_my_day(pool: &SqlitePool, id: i64, on: bool) -> Result<(), String> {
+    restore_my_day(pool, id, if on { Some(local_today_zero()) } else { None }).await
+}
+
+/// 批量撤销「我的一天」：写回原始 my_day_date（与 `set_my_day` 共用写入口）。
+pub async fn restore_my_day(
+    pool: &SqlitePool,
+    id: i64,
+    my_day_date: Option<i64>,
+) -> Result<(), String> {
     business_api::update_todo_task(
         pool,
         id,
         &TodoTaskUpdateInput {
-            my_day_date: Some(if on { Some(local_today_zero()) } else { None }),
+            my_day_date: Some(my_day_date),
             ..empty_task_update()
         },
     )
@@ -1723,6 +1732,50 @@ pub async fn set_status(pool: &SqlitePool, id: i64, status: String) -> Result<()
             status: Some(status),
             done: Some(0),
             done_at: Some(None),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 批量状态流转撤销：写回原始 status/done/done_at（不派生重复实例）。
+pub async fn restore_status(
+    pool: &SqlitePool,
+    id: i64,
+    status: String,
+    done: bool,
+    done_at: Option<i64>,
+) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            status: Some(status),
+            done: Some(i32::from(done)),
+            done_at: Some(done_at),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 批量移动项目：project_id 与尾序 position 原子写入（Tauri `batchMoveToProject` 同语义）。
+pub async fn move_to_project(
+    pool: &SqlitePool,
+    id: i64,
+    project_id: Option<i64>,
+    position: f64,
+) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            project_id: Some(project_id),
+            position: Some(position),
             ..empty_task_update()
         },
     )

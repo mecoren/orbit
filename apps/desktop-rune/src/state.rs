@@ -473,13 +473,24 @@ pub enum BatchUndo {
     Favorite(Vec<(i64, bool)>),
     Due(Vec<(i64, Option<i64>)>),
     Priority(Vec<(i64, i32)>),
-    Project(Vec<(i64, Option<i64>)>),
+    Status(Vec<BatchStatusItem>),
+    MyDay(Vec<(i64, Option<i64>)>),
+    /// 项目归属 + 位置（批量移动项目按 Tauri 追加到目标项目尾序，撤销需一并还原）。
+    Project(Vec<(i64, Option<i64>, f64)>),
     /// 标签差异（added = 本批新增，removed = 本批移除；撤销反向操作）。
     Labels {
         added: Vec<(i64, i64)>,
         removed: Vec<(i64, i64)>,
     },
     Delete(Vec<i64>),
+}
+
+/// 批量状态流转撤销项（`移入进行中/移回待办` 前快照）。
+pub struct BatchStatusItem {
+    pub task_id: i64,
+    pub previous_status: String,
+    pub previous_done: bool,
+    pub previous_done_at: Option<i64>,
 }
 
 /// 批量完成一条：旧完成态 + 重复任务推进生成的下一期 id（异步回填）。
@@ -5787,11 +5798,42 @@ impl State {
                         Ok(())
                     });
                 }
-                BatchUndo::Project(items) => {
+                BatchUndo::Status(items) => {
+                    let patch_ids: Vec<i64> = items.iter().map(|item| item.task_id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
+                        for item in items {
+                            service::restore_status(
+                                &pool,
+                                item.task_id,
+                                item.previous_status,
+                                item.previous_done,
+                                item.previous_done_at,
+                            )
+                            .await?;
+                        }
+                        Ok(())
+                    });
+                }
+                BatchUndo::MyDay(items) => {
                     let patch_ids: Vec<i64> = items.iter().map(|(id, _)| *id).collect();
                     self.spawn_tasks_patch(patch_ids, async move {
                         for (id, previous) in items {
-                            service::set_project(&pool, id, previous).await?;
+                            service::restore_my_day(&pool, id, previous).await?;
+                        }
+                        Ok(())
+                    });
+                }
+                BatchUndo::Project(items) => {
+                    let patch_ids: Vec<i64> = items.iter().map(|(id, _, _)| *id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
+                        for (id, previous_project, previous_position) in items {
+                            service::move_to_project(
+                                &pool,
+                                id,
+                                previous_project,
+                                previous_position,
+                            )
+                            .await?;
                         }
                         Ok(())
                     });
@@ -10098,6 +10140,83 @@ impl State {
                 .all(|id| self.task(*id).is_some_and(|task| task.is_favorite != 0))
     }
 
+    /// 多选集合是否全部在「我的一天」（批量条「我的一天/移出我的一天」动态标签）。
+    pub fn multi_all_my_day(&self) -> bool {
+        let today = logic::local_today_zero();
+        !self.multi.is_empty()
+            && self.multi.iter().all(|id| {
+                self.task(*id)
+                    .is_some_and(|task| task.my_day_date == Some(today))
+            })
+    }
+
+    /// 多选 id 按当前可见行序输出（Tauri 批量动作按列表顺序处理；隐藏选中项按 id 兜底）。
+    fn multi_ids_ordered(&self) -> Vec<i64> {
+        let mut ids = Vec::new();
+        for &idx in &self.visible_indices {
+            if let Some(task) = self.task_refs.get(idx)
+                && self.multi.contains(&task.id)
+            {
+                ids.push(task.id);
+            }
+        }
+        let mut rest: Vec<i64> = self
+            .multi
+            .iter()
+            .copied()
+            .filter(|id| !ids.contains(id))
+            .collect();
+        rest.sort_unstable();
+        ids.extend(rest);
+        ids
+    }
+
+    /// 批量状态流转目标（批量条同源）：全已完成 → 移回待办；否则 → 移入进行中。
+    pub fn batch_status_target(&self) -> &'static str {
+        if self.multi_all_done() {
+            "pending"
+        } else {
+            "doing"
+        }
+    }
+
+    /// 批量状态流转（对齐 Tauri 批量条）：全已完成 → 移回待办；否则 → 移入进行中。
+    /// `set_status` 对 pending/doing 均清完成态；撤销写回原 status/done/done_at。
+    pub fn batch_toggle_status(&mut self) {
+        let ids = self.multi_ids_ordered();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let target = self.batch_status_target();
+        let previous: Vec<BatchStatusItem> = ids
+            .iter()
+            .filter_map(|id| {
+                self.task(*id).map(|task| BatchStatusItem {
+                    task_id: *id,
+                    previous_status: task.status.clone(),
+                    previous_done: task.done != 0,
+                    previous_done_at: task.done_at,
+                })
+            })
+            .collect();
+        if !previous.is_empty() {
+            self.push_field_undo(FieldUndo::Batch(BatchUndo::Status(previous)));
+        }
+        self.multi.clear();
+        self.multi_anchor = None;
+        self.multi_mode = false;
+        let target = target.to_string();
+        self.spawn_tasks_patch(ids.clone(), async move {
+            for id in ids {
+                service::set_status(&pool, id, target.clone()).await?;
+            }
+            Ok(())
+        });
+    }
+
     pub fn batch_complete(&mut self) {
         let ids: Vec<i64> = self.multi.iter().copied().collect();
         if ids.is_empty() {
@@ -10312,27 +10431,38 @@ impl State {
     }
 
     pub fn batch_set_project(&mut self, project_id: Option<i64>) {
-        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        let ids = self.multi_ids_ordered();
         if ids.is_empty() {
             return;
         }
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        let previous: Vec<(i64, Option<i64>)> = ids
+        let previous: Vec<(i64, Option<i64>, f64)> = ids
             .iter()
-            .filter_map(|id| self.task(*id).map(|task| (*id, task.project_id)))
+            .filter_map(|id| {
+                self.task(*id)
+                    .map(|task| (*id, task.project_id, task.position))
+            })
             .collect();
-        if !previous.is_empty() {
-            self.push_field_undo(FieldUndo::Batch(BatchUndo::Project(previous)));
+        if previous.len() != ids.len() {
+            return;
         }
+        let plan = self
+            .snapshot
+            .as_ref()
+            .map(|snap| logic::plan_batch_project_positions(&ids, project_id, &snap.tasks))
+            .unwrap_or_default();
+        if plan.len() != ids.len() {
+            return;
+        }
+        self.push_field_undo(FieldUndo::Batch(BatchUndo::Project(previous)));
         self.multi.clear();
         self.multi_anchor = None;
         self.multi_mode = false;
-        let patch_ids = ids.clone();
-        self.spawn_tasks_patch(patch_ids, async move {
-            for id in ids {
-                service::set_project(&pool, id, project_id).await?;
+        self.spawn_tasks_patch(ids, async move {
+            for (id, position) in plan {
+                service::move_to_project(&pool, id, project_id, position).await?;
             }
             Ok(())
         });
@@ -10370,7 +10500,7 @@ impl State {
         let mut menu =
             rune::PopupMenu::new().item(rune::PopupItem::new("batch-project:none", "未分组"));
         if let Some(snapshot) = &self.snapshot {
-            for project in snapshot.projects.iter().take(200) {
+            for project in &snapshot.projects {
                 menu = menu.item(rune::PopupItem::new(
                     format!("batch-project:{}", project.id),
                     project.title.clone(),
@@ -10379,7 +10509,7 @@ impl State {
         }
         tx.popup_menu(
             menu,
-            "batch-priority-btn",
+            "batch-project-btn",
             move |s: &mut State, picked, _| {
                 if let Some(picked) = picked
                     && let Some(raw) = picked.strip_prefix("batch-project:")
@@ -10391,21 +10521,30 @@ impl State {
         );
     }
 
+    /// 批量「我的一天」：选中集合全部已在今天 → 移出，否则加入；记录原 my_day_date 供撤销。
     pub fn batch_my_day(&mut self) {
-        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        let ids = self.multi_ids_ordered();
         if ids.is_empty() {
             return;
         }
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let join = !self.multi_all_my_day();
+        let previous: Vec<(i64, Option<i64>)> = ids
+            .iter()
+            .filter_map(|id| self.task(*id).map(|task| (*id, task.my_day_date)))
+            .collect();
+        if previous.len() != ids.len() {
+            return;
+        }
+        self.push_field_undo(FieldUndo::Batch(BatchUndo::MyDay(previous)));
         self.multi.clear();
         self.multi_anchor = None;
         self.multi_mode = false;
-        let patch_ids = ids.clone();
-        self.spawn_tasks_patch(patch_ids, async move {
+        self.spawn_tasks_patch(ids.clone(), async move {
             for id in ids {
-                service::set_my_day(&pool, id, true).await?;
+                service::set_my_day(&pool, id, join).await?;
             }
             Ok(())
         });

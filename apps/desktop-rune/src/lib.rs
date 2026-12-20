@@ -4080,4 +4080,270 @@ mod tests {
             escapes.join("; ")
         );
     }
+
+    /// 批量操作撤销载荷：状态流转 / 我的一天动态增删 / 项目移动（含旧位置）。
+    #[test]
+    fn batch_actions_record_status_myday_project_undo() {
+        use crate::state::{BatchUndo, FieldUndo, Page, QuickView};
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-batch-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+
+        let today = crate::logic::local_today_zero();
+        let mut base = crate::service::Snapshot::default();
+        let mut a = task_item(1, "甲", 0);
+        a.project_id = Some(10);
+        a.position = 1.0;
+        let mut b = task_item(2, "乙", 0);
+        b.position = 2.0;
+        let mut c = task_item(3, "丙", 0);
+        c.project_id = Some(20);
+        c.position = 5.0;
+        base.tasks = vec![a, b, c];
+        for (index, task) in base.tasks.iter().enumerate() {
+            base.task_by_id.insert(task.id, index);
+        }
+        base.all = 3;
+        base.undone = 3;
+        base.today = 3;
+
+        let make = |snapshot: crate::service::Snapshot, multi: &[i64]| {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(snapshot);
+            state.page = Page::Todo;
+            state.quick = QuickView::All;
+            state.pool = Some(pool.clone());
+            state.multi_mode = true;
+            state.multi = multi.iter().copied().collect();
+            state.data_dir = dir.clone();
+            state.rebuild_rows();
+            state
+        };
+
+        // 全部未完成 → 目标 doing；撤销记录旧状态。
+        let mut state = make(base.clone(), &[1, 2]);
+        assert_eq!(state.batch_status_target(), "doing");
+        state.batch_toggle_status();
+        assert!(state.multi.is_empty(), "批量动作后退出多选");
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::Status(items))) => {
+                assert_eq!(items.len(), 2);
+                assert_eq!(items[0].previous_status, "pending");
+                assert!(!items[0].previous_done);
+            }
+            _ => panic!("缺少批量状态撤销载荷"),
+        }
+
+        // 全部已完成 → 目标 pending；撤销保留 done/status/done_at。
+        let mut done_snapshot = base.clone();
+        done_snapshot.tasks[0].done = 1;
+        done_snapshot.tasks[0].status = "done".to_string();
+        done_snapshot.tasks[0].done_at = Some(77);
+        let mut state = make(done_snapshot, &[1]);
+        assert_eq!(state.batch_status_target(), "pending");
+        state.batch_toggle_status();
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::Status(items))) => {
+                assert!(items[0].previous_done);
+                assert_eq!(items[0].previous_status, "done");
+                assert_eq!(items[0].previous_done_at, Some(77));
+            }
+            _ => panic!("缺少已完成任务的批量状态撤销载荷"),
+        }
+
+        // 我的一天：未加入 → 加入（撤销 None）；全部已在今天 → 移出（撤销保留原时间）。
+        let mut state = make(base.clone(), &[1, 2]);
+        assert!(!state.multi_all_my_day());
+        state.batch_my_day();
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::MyDay(items))) => {
+                assert_eq!(items, &vec![(1, None), (2, None)]);
+            }
+            _ => panic!("缺少批量我的一天撤销载荷"),
+        }
+        let mut my_snapshot = base.clone();
+        my_snapshot.tasks[0].my_day_date = Some(today);
+        my_snapshot.tasks[1].my_day_date = Some(today);
+        let mut state = make(my_snapshot, &[1, 2]);
+        assert!(state.multi_all_my_day());
+        state.batch_my_day();
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::MyDay(items))) => {
+                assert_eq!(items, &vec![(1, Some(today)), (2, Some(today))]);
+            }
+            _ => panic!("缺少移出我的一天的撤销载荷"),
+        }
+
+        // 批量移动项目：撤销记录旧 project_id + position；新位置由纯逻辑按目标项目尾序计算。
+        let mut state = make(base.clone(), &[2]);
+        state.batch_set_project(Some(20));
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::Project(items))) => {
+                assert_eq!(items, &vec![(2, None, 2.0)]);
+            }
+            _ => panic!("缺少批量移动项目撤销载荷"),
+        }
+        let plan = crate::logic::plan_batch_project_positions(&[2], Some(20), &base.tasks);
+        assert!(
+            plan[0].1 > 5.0,
+            "移动后的位置应接在目标项目现有尾序 5.0 之后"
+        );
+
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 服务层批量写入口径：项目+位置原子写、状态恢复、我的一天恢复均可往返。
+    #[test]
+    fn batch_service_helpers_round_trip() {
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+        use orbit_core::models::business::{TodoProjectCreateInput, TodoTaskCreateInput};
+
+        let dir = std::env::temp_dir().join(format!("orbit-rune-batch-svc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let project = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_project(
+                &pool,
+                &TodoProjectCreateInput {
+                    title: "目标项目".to_string(),
+                    description: None,
+                    hex_color: None,
+                    sort_order: None,
+                    parent_uuid: None,
+                },
+            ))
+            .expect("project");
+        let task = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "批处理任务".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let task_row = |pool: &sqlx::SqlitePool| {
+            let snapshot = tokio_rt
+                .block_on(crate::service::load_snapshot(pool))
+                .expect("snapshot");
+            snapshot
+                .tasks
+                .into_iter()
+                .find(|item| item.id == task.id)
+                .expect("task row")
+        };
+
+        tokio_rt
+            .block_on(crate::service::move_to_project(
+                &pool,
+                task.id,
+                Some(project.id),
+                123.5,
+            ))
+            .expect("move project");
+        let row = task_row(&pool);
+        assert_eq!(row.project_id, Some(project.id));
+        assert!((row.position - 123.5).abs() < 1e-9);
+
+        tokio_rt
+            .block_on(crate::service::set_status(
+                &pool,
+                task.id,
+                "doing".to_string(),
+            ))
+            .expect("set doing");
+        let row = task_row(&pool);
+        assert_eq!(row.status, "doing");
+        assert_eq!(row.done, 0);
+
+        tokio_rt
+            .block_on(crate::service::restore_status(
+                &pool,
+                task.id,
+                "done".to_string(),
+                true,
+                Some(777),
+            ))
+            .expect("restore status");
+        let row = task_row(&pool);
+        assert_eq!(row.status, "done");
+        assert_eq!(row.done, 1);
+        assert_eq!(row.done_at, Some(777));
+
+        tokio_rt
+            .block_on(crate::service::set_my_day(&pool, task.id, true))
+            .expect("set my day");
+        assert!(task_row(&pool).my_day_date.is_some());
+        tokio_rt
+            .block_on(crate::service::restore_my_day(&pool, task.id, None))
+            .expect("restore my day");
+        assert_eq!(task_row(&pool).my_day_date, None);
+
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 批量条（含新增状态按钮/动态标签）在 900×600 最小窗下不横向逃逸。
+    #[test]
+    fn batch_bar_fits_min_window() {
+        use crate::state::{Page, QuickView};
+
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.tasks = vec![task_item(1, "批量甲", 0), task_item(2, "批量乙", 0)];
+        snapshot.all = 2;
+        snapshot.undone = 2;
+        snapshot.today = 2;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.multi_mode = true;
+        state.multi.insert(1);
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-batch-bar-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "batch-status",
+            "batch-myday",
+            "batch-project-btn",
+            "batch-cancel",
+        ] {
+            assert!(rt.find(key).is_some(), "批量条缺少 {key}");
+        }
+        let escapes: Vec<String> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+            .map(|w| format!("{}（{:.1}pt）", w.message, w.overflow_pt))
+            .collect();
+        assert!(
+            escapes.is_empty(),
+            "900×600 批量条逃逸：{}",
+            escapes.join("; ")
+        );
+    }
 }
