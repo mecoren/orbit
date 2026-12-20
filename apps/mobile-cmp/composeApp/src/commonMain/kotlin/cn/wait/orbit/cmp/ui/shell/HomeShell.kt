@@ -31,9 +31,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -292,7 +292,7 @@ private fun OrbitBottomNav(
                 val slot = (maxWidth - OrbitDimens.space16) / itemCount
                 val indicatorLeft by animateDpAsState(
                     targetValue = OrbitDimens.space8 + slot * selectedIndex - 5.dp,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 560f),
                     label = "orbitBottomNavIndicator",
                 )
                 Box(
@@ -349,6 +349,11 @@ private fun RowScope.OrbitBottomNavItem(
         animationSpec = tween(durationMillis = 100),
         label = "orbitBottomNavItemPress",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
+        label = "orbitBottomNavItemScale",
+    )
     Box(
         modifier = Modifier
             .weight(1f)
@@ -364,7 +369,11 @@ private fun RowScope.OrbitBottomNavItem(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.graphicsLayer { alpha = contentAlpha },
+            modifier = Modifier.graphicsLayer {
+                alpha = contentAlpha
+                scaleX = iconScale
+                scaleY = iconScale
+            },
             contentAlignment = Alignment.Center,
         ) {
             OrbitIcon(

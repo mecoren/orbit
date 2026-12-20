@@ -130,6 +130,26 @@ fun Modifier.orbitClickable(
     )
 }
 
+/** 列表行长按/点击共用 SaltUI ripple（Salt Player 列表按压反馈）。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.orbitCombinedClickable(
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    role: Role? = null,
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    return combinedClickable(
+        interactionSource = interactionSource,
+        indication = ripple(),
+        enabled = enabled,
+        role = role,
+        onClick = onClick,
+        onLongClick = onLongClick,
+    )
+}
+
 @Composable
 fun OrbitPageHeader(
     title: String,
@@ -357,10 +377,12 @@ fun OrbitChip(
     dotColor: Color? = null,
 ) {
     val colors = OrbitTheme.colors
+    val shape = OrbitShapes.small
     Row(
         modifier = modifier
-            .clip(OrbitShapes.full)
-            .background(if (selected) colors.accent.copy(alpha = 0.14f) else colors.surfaceSecondary)
+            .clip(shape)
+            .background(if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(1.dp, if (selected) colors.accent.copy(alpha = 0.55f) else colors.outline, shape)
             .orbitClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -377,7 +399,7 @@ fun OrbitChip(
         Text(
             text = text,
             color = if (selected) colors.accent else colors.bodyText,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
         )
@@ -644,6 +666,7 @@ fun OrbitActionRow(
     trailing: String? = null,
     danger: Boolean = false,
     iconTint: Color? = null,
+    showChevron: Boolean = true,
 ) {
     val colors = OrbitTheme.colors
     Row(
@@ -672,8 +695,11 @@ fun OrbitActionRow(
         if (trailing != null) {
             Text(trailing, color = colors.secondaryText, fontSize = 13.sp, maxLines = 1)
         }
-        Spacer(Modifier.width(6.dp))
-        OrbitIcon(OrbitIconName.chevronRight, colors.deactivatedText, size = 16.dp)
+        // 选中态行（✓ / 当前）不再叠导航箭头，避免「✓ ›」语义冲突。
+        if (showChevron && trailing != "✓" && trailing != "当前") {
+            Spacer(Modifier.width(6.dp))
+            OrbitIcon(OrbitIconName.chevronRight, colors.deactivatedText, size = 16.dp)
+        }
     }
 }
 
@@ -744,7 +770,7 @@ fun OrbitSheet(
         backgroundColor = colors.surface,
         cornerRadius = OrbitShapes.radiusXl.dp,
         onDismissRequest = onDismiss,
-        outsideMargin = DpSize(OrbitDimens.space16, 0.dp),
+        outsideMargin = DpSize(OrbitDimens.space16, OrbitDimens.space16),
         insideMargin = contentPadding,
         dragHandleColor = colors.iconText,
     ) {

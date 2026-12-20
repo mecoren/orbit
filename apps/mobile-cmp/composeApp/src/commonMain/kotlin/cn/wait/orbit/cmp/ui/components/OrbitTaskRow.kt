@@ -2,7 +2,6 @@ package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,7 +124,7 @@ fun TaskRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .combinedClickable(
+                .orbitCombinedClickable(
                     onClick = if (selectionMode) onToggle else onOpen,
                     onLongClick = onLongPress,
                 )

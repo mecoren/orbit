@@ -730,7 +730,11 @@ fun TaskListScreen(
                                 OrbitEmptyState(
                                     icon = if (spec.quickView == QuickView.DONE) OrbitIconName.checkCircle2 else OrbitIconName.listTodo,
                                     title = if (spec.quickView == QuickView.DONE) "还没有已完成任务" else "这里还没有任务",
-                                    hint = "点击右下角 + 快速添加",
+                                    hint = when {
+                                        hasActiveFilter -> "当前筛选条件下没有匹配任务"
+                                        spec.quickView == QuickView.DONE -> "完成任务后会出现在这里"
+                                        else -> "点击右下角 + 快速添加"
+                                    },
                                     actionLabel = if (hasActiveFilter) "清除筛选" else "新建任务",
                                     onAction = {
                                         if (hasActiveFilter) {
