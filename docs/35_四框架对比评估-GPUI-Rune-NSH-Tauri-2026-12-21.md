@@ -516,12 +516,12 @@
 
 | 编号 | 优先级 | 壳 | 当前缺口 / 证据（2026-12-21 R50 复评） | 优化动作 | 验收指标 | 工作量 | 状态 |
 |---|---|---|---|---|---|---|---|
-| R51-1 | P1 | Rune | 四象限标签仍为旧口径「紧急且重要/重要不紧急/紧急不重要/不紧急不重要」，且缺 Tauri/GPUI 的 Ⅰ-Ⅳ 罗马徽标、顶缘 3px 色带、象限色标题（`views/matrix.rs`） | 对齐展示名为「重要且紧急/重要不紧急/不重要但紧急/不重要不紧急」；格头罗马徽标 Ⅰ-Ⅳ + 语义色圆标；面板顶缘 3px 色带；标题用象限语义色；补无头用例断言标签/徽标/色带节点 | 矩阵渲染用例 + 零 Escape 七组不回归；截图目检；`cargo test --lib` 全绿 | S | 待执行 |
-| R51-2 | P1 | Rune | 统计页 `total == 0` 仍渲染零值指标卡，Tauri 是页面级 EmptyState（`views/stats.rs`）；今日条缺「每日容量 + min」显式标签/默认占位/tooltip（`app.rs`） | 统计页无快照或 total=0 走页面级空态（与 Tauri 文案/图标语义对齐）；今日条补「每日容量」标签、`min` 单位、默认容量占位、容量提示 tooltip；补空态与 900×600 零 Escape 用例 | 空库统计页渲染 `stats-empty`；900×600/1280 零 Escape；截图目检 | S | 待执行 |
-| R51-3 | P1 | Rune | 批量条缺 Tauri 的「移入进行中/移回待办」状态流转；「我的一天」批量只能加入不能移出且无撤销；批量移动项目未追加到目标项目尾序（Tauri `batchMoveToProject` 用 `midpoint` 推进）；批量项目菜单误用 `batch-priority-btn` 锚点且项目截断 200（`views/list.rs` / `state.rs` / `service.rs`） | 补 `batch-set-status` 动态按钮与撤销；`batch_my_day` 按选中集合动态「加入/移出」并记录 `BatchUndo::MyDay` 撤销；批量移动项目写目标项目尾序 position 并记录旧 project/position 撤销；修正菜单锚点为 `batch-project-btn`、移除 200 截断；补状态/撤销/尾序/锚点几何单测 | 新用例覆盖状态流转、MyDay 移出+撤销、项目尾序+撤销、锚点 rect 与 priority 按钮分离；全量测试与零 Escape | M | 待执行 |
-| R51-4 | P2 | Rune | 全局搜索项目命中沿用灰色文件夹图标/中性标题，Tauri 用项目色点与标题着色；更新可用行只有「下载并安装」，缺 Tauri 的「复制下载链接」回退（`app.rs` / `views/settings.rs`） | 搜索结果项目图标/标题按 `hex_color` 着色；更新可用时增「复制下载链接」动作（复制 `update.url` + toast「下载链接已复制」），复刻 Tauri 失败手动下载口径；补单测/渲染用例 | 搜索项目行颜色与更新复制动作测试通过；`cargo test --lib` 全绿 | S | 待执行 |
-| R51-5 | P1 | Rune | 需以最终代码复跑全部验证并分步提交 | `cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、`clippy --all-targets --features tooling -D warnings`、`cargo test --lib` ×2、八门禁（parity/入口/跨壳几何/样式/无界/OSS/版本/rune-gate）、零 Escape 与截图目检；每节点 commit + push | 全部 exit 0；`HEAD == origin/main`；工作区干净 | M | 待执行 |
-| R51-6 | P2 | 文档/四壳 | 本报告为 R50 复评快照，实施后需回填 R51 结果；README/CHANGELOG/账本需同步 | 回填 `docs/35` R51 实施记录、CHANGELOG Unreleased、README、`.goal-loop-ledger.md`；保留 docs/30–34 历史原样 | 文档门禁/版本一致性通过；账本可追溯 | S | 待执行 |
+| R51-1 | P1 | Rune | 四象限标签仍为旧口径「紧急且重要/重要不紧急/紧急不重要/不紧急不重要」，且缺 Tauri/GPUI 的 Ⅰ-Ⅳ 罗马徽标、顶缘 3px 色带、象限色标题（`views/matrix.rs`） | 对齐展示名为「重要且紧急/重要不紧急/不重要但紧急/不重要不紧急」；格头罗马徽标 Ⅰ-Ⅳ + 语义色圆标；面板顶缘 3px 色带；标题用象限语义色；补无头用例断言标签/徽标/色带节点 | 矩阵渲染用例 + 零 Escape 七组不回归；截图目检；`cargo test --lib` 全绿 | S | 已完成 |
+| R51-2 | P1 | Rune | 统计页 `total == 0` 仍渲染零值指标卡，Tauri 是页面级 EmptyState（`views/stats.rs`）；今日条缺「每日容量 + min」显式标签/默认占位/tooltip（`app.rs`） | 统计页无快照或 total=0 走页面级空态（与 Tauri 文案/图标语义对齐）；今日条补「每日容量」标签、`min` 单位、默认容量占位、容量提示 tooltip；补空态与 900×600 零 Escape 用例 | 空库统计页渲染 `stats-empty`；900×600/1280 零 Escape；截图目检 | S | 已完成 |
+| R51-3 | P1 | Rune | 批量条缺 Tauri 的「移入进行中/移回待办」状态流转；「我的一天」批量只能加入不能移出且无撤销；批量移动项目未追加到目标项目尾序（Tauri `batchMoveToProject` 用 `midpoint` 推进）；批量项目菜单误用 `batch-priority-btn` 锚点且项目截断 200（`views/list.rs` / `state.rs` / `service.rs`） | 补 `batch-set-status` 动态按钮与撤销；`batch_my_day` 按选中集合动态「加入/移出」并记录 `BatchUndo::MyDay` 撤销；批量移动项目写目标项目尾序 position 并记录旧 project/position 撤销；修正菜单锚点为 `batch-project-btn`、移除 200 截断；补状态/撤销/尾序/锚点几何单测 | 新用例覆盖状态流转、MyDay 移出+撤销、项目尾序+撤销、锚点 rect 与 priority 按钮分离；全量测试与零 Escape | M | 已完成 |
+| R51-4 | P2 | Rune | 全局搜索项目命中沿用灰色文件夹图标/中性标题，Tauri 用项目色点与标题着色；更新可用行只有「下载并安装」，缺 Tauri 的「复制下载链接」回退（`app.rs` / `views/settings.rs`） | 搜索结果项目图标/标题按 `hex_color` 着色；更新可用时增「复制下载链接」动作（复制 `update.url` + toast「下载链接已复制」），复刻 Tauri 失败手动下载口径；补单测/渲染用例 | 搜索项目行颜色与更新复制动作测试通过；`cargo test --lib` 全绿 | S | 已完成 |
+| R51-5 | P1 | Rune | 需以最终代码复跑全部验证并分步提交 | `cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、`clippy --all-targets --features tooling -D warnings`、`cargo test --lib` ×2、八门禁（parity/入口/跨壳几何/样式/无界/OSS/版本/rune-gate）、零 Escape 与截图目检；每节点 commit + push | 全部 exit 0；`HEAD == origin/main`；工作区干净 | M | 已完成 |
+| R51-6 | P2 | 文档/四壳 | 本报告为 R50 复评快照，实施后需回填 R51 结果；README/CHANGELOG/账本需同步 | 回填 `docs/35` R51 实施记录、CHANGELOG Unreleased、README、`.goal-loop-ledger.md`；保留 docs/30–34 历史原样 | 文档门禁/版本一致性通过；账本可追溯 | S | 已完成 |
 | G-P1-1 | P1 | GPUI | 真实签名跨版本升级未跑、`gpui-shell-unix` CI 未验、mac/Linux 与 NVDA/VoiceOver/Orca/175% 未验；Apple 风格缺独立视觉回归 | 跑签名 vN-1→vN 升级；修绿 Unix CI；补 175% 亮暗截图/几何断言与读屏验收；补 Apple 风格截图/几何基线 | 签名升级成功；Unix CI 绿；读屏可读勾选/按钮名；175% 几何通过 | M/L | 跟踪（非本轮 Rune） |
 | G-P1-2 | P1 | GPUI | 基线与最新读数漂移：`docs/29` 第 39 轮 idle 0.094/0.062/0s/5s，`baselines.json#gpui` 仍为旧值 0.32%（≈0.016s/5s） | 重采 20k/50k/100k/scroll/hidden/wake/exe/installer，更新 baseline/gate；排查 gpui 0.3.0 后空闲 CPU 上升根因 | baseline measuredAt 与当前 release 一致；idle ≤0.05 s/5s | S/M | 跟踪 |
 | N-P0-1 | P0 | NSH | 签名安装/更新不可用：`.iss` 未编译、`NSH_UPDATER_SECRET` 未配置、仅便携 zip | 配置密钥、编译 Inno Setup 6 安装器、上传签名清单并实跑升级 | 签名安装器可安装；更新验签升级成功 | L | 跟踪（缺外部密钥/工具） |
@@ -531,25 +531,51 @@
 > 说明：Tauri 专属项（原 T-P1-1 / T-P2-1）随 2026-12-19 转参考项目归档，不再执行；本轮执行范围 = R51-1…R51-6，
 > 其余条目保持跟踪且不伪造闭环。
 
-### 4.8 2026-12-21 复跑与验证记录（基线）
+### 4.8 2026-12-21 复跑与验证记录（R50 基线 + R51 终验）
 
-- **Rune 单测**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` → **214 passed / 0 failed**（5.74s）。
+- **Rune 单测（R50 基线）**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` → **214 passed / 0 failed**（5.74s）。- **Rune 单测（R51 终验）**：**228 passed / 0 failed ×2**；新增矩阵象限（2）、统计空态/今日条、批量状态/我的那一天/项目尾序/服务往返/900 批量条、搜索项目/更新复制、Kit 解析态/字号/输入 elevation、折叠减少动效、主题默认跟随系统、归档项目/日历滚轮跳日浮层/批量删除确认、损坏偏好隔离等用例。
+- **Rune 检查（R51 终验）**：`cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、`cargo clippy --all-targets --features tooling -- -D warnings` 全部 exit 0（仅上游依赖及 core 既有非本壳 warning）。
 - **门禁复跑**：`rune-parity` → 共 123 / Tauri 38 白名单 / Rune 12 白名单，流程 20 项 ok，`RUNE_PARITY_OK`；
   `ui-entry-parity` → `UI_ENTRY_PARITY_OK`（13 设置分区/5 路由/20 共享偏好键）；`cross-shell-geometry` →
   `CROSS_SHELL_GEOMETRY_OK`（10 几何 + 圆角/字阶/色板）；`rune-style-audit` → `RUNE_STYLE_AUDIT_OK（32/32）`；
-  `rune-gate --gate` → `RUNE_GATE_OK（17 项）20k 86ms/125.2MB · 50k 65ms/158.9MB · idle 0 · exe 75.27MB/installer 19.85MB ·
-  交互 0.1/8.0/6.3/4.6/5.1ms · 呈现 p50 10.453/p95 26.692/max 59.4ms`。
-- **R50 证据引用**：`docs/19 §62.3` —— 生产 release 78,930,432 B（75.27MiB，sha256 前 16 `0fa1aa6471f2de61`）、
+  `audit-unbounded --gate` 0 命中；`oss-parity --gate` 通过；`bump-version --check` `VERSION_SYNC_OK 0.1.4`；
+  `rune-gate --gate` → **`RUNE_GATE_OK（20 项）`**（新增 100k 启动/内存/空闲；`--record-*` 路径改 `process.cwd()` 修复定时工作流）。
+- **R50 性能证据（沿用，2026-12-20）**：生产 release 78,930,432 B（75.27MiB，sha256 前 16 `0fa1aa6471f2de61`）、
   NSIS 20,809,649 B（19.85MiB，sha 前 16 `fe3954ac9b9f9169`）、tooling 84,754,944 B（80.83MiB，sha 前 16
   `4cfc3abcd17cf7cd`）、GPU/Mica 20k 86/84ms/125.2/124.9MB/private 92.9/92.8/idle 0、50k 65/62ms/158.9/157.3MB、
   100k 62ms/193.0MB/private 164.2MB、CPU 回退 96.4/96.3MB、100001 行 `VERIFY_SNAPSHOT_OK`、`perf_interact` 干净窗口
-  两跑上界、`present_probe` 两跑、截图 `r50-*` 目检。
+  两跑上界、`present_probe` 两跑、截图 `r50-*` 目检；R51 仅做壳层逻辑/UI 改动，未改快照/绘制热路径，未重跑发布包。
+- **R51 截图目检（本机 gitignored `docs/screenshots/rune/`）**：`r51-matrix-1280.png`（四象限新标签/Ⅰ-Ⅳ 圆标/顶缘色带/
+  着色标题/今日条「每日容量 480 min」）、`r51-stats-empty-1280.png`（空库统计页页面级空态）；无可见溢出/遮挡/错位。
 - **GPUI 证据引用**：`docs/29` 第 39 轮、`docs/18aj` 第 35 轮、`perf-metrics/baselines.json#gpui`。
 - **NSH 证据引用**：`docs/21 §22.3`（71/71 ×2、最终包、性能读数、冒烟）。
 - **Tauri 证据引用**：`docs/33`/`docs/30`/`docs/18ab`（参考基线；187 命令、839 vitest+86 e2e、20k 1309–2464ms、
   WS 359–472MB、idle 0.18–0.43s/5s）。
 - **评分复算**：19 项权重和 = 100；折算 = 原始×权重/10；总分 **Tauri 84.20 / GPUI 87.50 / Rune 84.50 / NSH 78.00**
   （维度折算：Tauri 26.60/38.70/18.90、GPUI 26.60/34.00/26.90、Rune 24.70/33.10/26.70、NSH 22.10/31.30/24.60）。
+
+### 4.9 R51 实施结果（2026-12-21，Rune 对齐/超出审计补强）
+
+| 步骤 | 提交 | 落地内容 | 验证 |
+| --- | --- | --- | --- |
+| R51-0 基线/计划 | `6091350` | 本报告四模块、19 项评分/权重/依据、分维度结论、适用场景与 R51 计划；docs/19 §63；docs/README 索引 | 报告落盘；基线条目全绿 |
+| R51-1 矩阵对齐 | `fa96368` | 象限展示名对齐 Tauri；格头 Ⅰ-Ⅳ 罗马圆标、顶缘 3px 色带、象限色标题；`Palette::quadrant` 四色；测试含 900×600 零 Escape | 矩阵 2 用例；截图 `r51-matrix-1280.png` |
+| R51-2 空态/今日条 | `36e230d` | 统计页 total=0 页面级空态；今日条「每日容量」标签 + 默认 480 占位 + `min` 单位 + 容量 tooltip | 空态/今日条用例；截图 `r51-stats-empty-1280.png` |
+| R51-3 批量对齐/超出 | `db267be` | 批量「移入进行中/移回待办」+ 撤销；批量「我的一天」动态加入/移出 + 撤销；批量移动项目尾序 midpoint + 旧 project/position 撤销；修正项目菜单锚点 `batch-project-btn`、移除 200 截断；服务层 `restore_status`/`restore_my_day`/`move_to_project` | 状态/MyDay/尾序/服务往返/900 批量条 6 用例 |
+| R51-4 搜索/更新 | `fe629a2` | 全局搜索项目图标/标题按项目色；更新可用时「复制下载链接」+ toast；设置搜索元数据同步 | 搜索/更新行渲染用例 |
+| R51-5 审计补强（Kit/动效/无障碍/门禁） | `d9054b9` | 8 套 Kit（亮暗×高对比×Mica×字号）从已解析 Palette 构建；setup 先恢复字号再建 Kit；字号/字重切换即时重建；清空输入 elevation；`ui_compact` 等字阶缩放；减少动效 fold 即时落定 + spinner 相位冻结/停续帧；主题预设「默认」恢复跟随系统；附件预览 `modal_trap`+焦点；分段 `radiogroup/radio/focus_group`；导航 `Current::Page`；`rune-gate` 记录路径修复 + 100k 基线（20 项） | Kit/折叠/预设用例；clippy 0；`RUNE_GATE_OK（20 项）` |
+| R51-6 功能对齐 | `851001b` | 归档项目取消归档/当前项目清除过滤/`project_of` 解析归档；同步提示去重前缀、跳过转 info、完成刷新设置/账本/云备份、后台失败 toast、云端备份错误透出、同步卡进度+取消；日历头部滚轮翻页（阈值+冷却）、「+N 条」展开当天任务浮层、年视图日期点击直达；日期选择器休/班+农历/节气/节日副标；新建/快速添加/右键提醒相对截止档；批量删除确认；规划今天保留弹层+start/my_day 撤销；Esc 退出多选；通知历史 100 条 | 归档/滚轮跳日浮层/批量删除确认等用例；228×2 全绿 |
+| R51-7 收口 | 本提交 | 损坏 `rune_settings.json` 隔离 `.corrupt-*` + 回落默认；docs/35、docs/19 §63、CHANGELOG、README、账本回填 | 偏好隔离用例；文档/门禁复核 |
+
+**R51 后仍登记为后续项（不伪造闭环）**：
+- 上游 Rune Kit 两项硬编码（输入框 boxed 面/focus 形状、菜单行 icon16/gap10）需上游 API 或 fork patch；Rune 侧已通过
+  elevation 清空与现有 lead 适配降低观感差异。
+- 跨壳偏好镜像（`ui_preferences_api`）未接入 Rune（Rune 独立 `rune_settings.json` 已补损坏隔离）；无真实 175% DPI 矩阵、
+  读屏/NVDA、非 Windows 真机、真实签名跨版本升级（宿主边界）。
+- 审计 P2/P3 候选：云端孤儿附件逐项勾选、诊断环境/设备标识区、关于页 OSS 来源筛选/排序/详情、DEV-only 测试数据区、
+  表格排序方向/分组折叠持久化、部分二次确认（附件移除/子任务删除等）、跨字号档控件几何全面自适应、持久化视觉/树回归基线；
+  这些不影响 R51 主路径对齐结论，保留为下一批候选。
+- 评分沿用 §4.1（Rune 84.50）：R51 的 UI/功能补强主要消除长尾交互差异，未新增跨档硬件指标，故不改原始分。
 
 ## 五、证据索引与复跑命令
 
@@ -558,12 +584,13 @@
 | Rune 命令差集 | `node perf-metrics/rune-parity.mjs` | 共享 123；Tauri 独有 38（白名单 38）；Rune 独有 12（白名单 12）；流程 20 项；`RUNE_PARITY_OK` |
 | 三壳入口一致性 | `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（13 设置分区/5 路由/20 共享偏好键） |
 | 跨壳几何与 token | `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK`（10 项几何 + 圆角 4 + 字阶 4 + 色板 6；NSH 9/10 几何 + 3/3/6） |
-| Rune 门禁 | `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（17 项）`（20k/50k/idle/exe/installer/交互 5 项/呈现 3 项） |
+| Rune 门禁 | `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（20 项）`（20k/50k/100k 启动/内存/空闲 + exe/installer + 交互 5 项 + 呈现 3 项） |
 | Rune 样式审计 | `node perf-metrics/rune-style-audit.mjs` | `RUNE_STYLE_AUDIT_OK（32/32）` |
 | GPUI 命令差集/门禁 | `node perf-metrics/gpui-parity.mjs`；`node perf-metrics/gpui-gate.mjs --gate` | 共享 131 / Tauri 独有 30 / GPUI 独有 13；`GPUI_GATE_OK` 12 项（docs/34 记录） |
 | NSH 命令差集/入口 | `node perf-metrics/nsh-parity.mjs` | 共享 131 / Tauri 独有 30 / NSH 独有 8；流程 50+；`NSH_PARITY_OK`（docs/34 记录） |
 | 无界容器/OSS/版本 | `audit-unbounded --gate`；`oss-parity --gate`；`bump-version --check` | 0 命中；清单一致；`VERSION_SYNC_OK 0.1.4`（docs/19 §62.3） |
-| Rune 单测/性能 | `docs/19 §62.3`；`apps/desktop-rune` `cargo test --lib` | 214×2；20k 86ms/125.2MB/idle 0；50k 65ms/158.9MB；100k 62ms/193.0MB；交互 0.06/7.981/6.349/4.582/5.058ms；present 10.453/26.692/59.4ms |
+| Rune 单测/性能 | `docs/19 §62.3`、`docs/19 §63`；`apps/desktop-rune` `cargo test --lib` | R51 **228×2**；R50 性能沿用：20k 86ms/125.2MB/idle 0；50k 65ms/158.9MB；100k 62ms/193.0MB；交互 0.06/7.981/6.349/4.582/5.058ms；present 10.453/26.692/59.4ms |
+| R51 提交链 | `git log --oneline 6091350^..851001b` + 收口提交 | `6091350`（评估/计划）→ `fa96368`（矩阵）→ `36e230d`（空态/今日条）→ `db267be`（批量）→ `fe629a2`（搜索/更新）→ `d9054b9`（Kit/动效/无障碍/门禁）→ `851001b`（功能对齐）→ 收口文档 |
 | 基线文件 | `perf-metrics/baselines.json` | `rune` measuredAt 2026-12-20（GPU/Mica 默认 + interaction + present）；`gpui` measuredAt 2026-12-16 待刷新 |
 
 > 更新规则：任何数字变化必须同时写「日期 + 数据集 + 脚本 + 基线文件」；只改表格数字不写来源视为无效修改。

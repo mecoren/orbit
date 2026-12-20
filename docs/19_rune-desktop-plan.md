@@ -3886,8 +3886,8 @@ commit 后合并 main 并推送远端。
    新用例覆盖。
 5. R51-4 搜索/更新细节：全局搜索项目图标/标题按项目色着色；更新可用时补「复制下载链接」动作与 toast。
 6. `cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、`cargo clippy --all-targets --features tooling -D warnings` 0；
-   `cargo test --lib` ×2 全绿且 ≥214；八门禁全绿（`RUNE_PARITY_OK`/`UI_ENTRY_PARITY_OK`/`CROSS_SHELL_GEOMETRY_OK`/
-   `RUNE_STYLE_AUDIT_OK`/`audit-unbounded --gate`/`oss-parity --gate`/`VERSION_SYNC_OK`/`RUNE_GATE_OK`）。
+   `cargo test --lib` ×2 全绿且 ≥214（终验 228）；八门禁全绿（`RUNE_PARITY_OK`/`UI_ENTRY_PARITY_OK`/`CROSS_SHELL_GEOMETRY_OK`/
+   `RUNE_STYLE_AUDIT_OK`/`audit-unbounded --gate`/`oss-parity --gate`/`VERSION_SYNC_OK`/`RUNE_GATE_OK（20 项）`）。
 7. 每节点独立 commit 并推送 `origin/main`；文档/CHANGELOG/README/账本回填；工作区干净。
 
 ### 63.2 阶段计划
@@ -3902,6 +3902,38 @@ commit 后合并 main 并推送远端。
 | R51-5 全量验证/提交 | fmt/check/clippy/test×2/八门禁；逐节点 commit + push；截图目检 | 全部 exit 0；`HEAD == origin/main` |
 | R51-6 收口 | docs/35 状态回填、CHANGELOG、README、账本 | 文档一致；工作区干净 |
 
-### 63.3 实施记录
+### 63.3 实施记录（2026-12-21）
 
-（见下方逐节点回填）
+| 节点 | 落地 | 提交 / 验证 |
+| --- | --- | --- |
+| R51-0 | 固化 docs/35（四框架 R50 复评：Rune U3 7→8/P2 10→9/P3 7→8，总分 84.50，排序 GPUI 87.50 > Rune 84.50 > Tauri 84.20 > NSH 78.00）；docs/README 索引与本节计划 | `6091350`；基线 214 全绿、门禁全绿 |
+| R51-1 | 四象限对齐：展示名对齐 Tauri（重要且紧急/重要不紧急/不重要但紧急/不重要不紧急）、Ⅰ-Ⅳ 罗马圆标、顶缘 3px 色带、象限色标题；`Palette::quadrant`；徽标按亮度取字色（`theme::text_on`） | `fa96368`；矩阵 2 用例（含 900×600 零 Escape）；截图 `r51-matrix-1280.png` |
+| R51-2 | 统计页 total=0 页面级空态；今日条「每日容量」标签 + 默认 480 占位 + min 单位 + tooltip | `36e230d`；空态/今日条 900×600 零 Escape 用例；截图 `r51-stats-empty-1280.png` |
+| R51-3 | 批量操作：状态流转（移入进行中/移回待办）+ `BatchUndo::Status`；批量我的一天动态加入/移出 + `BatchUndo::MyDay`；批量移动项目尾序 midpoint + 旧 project/position 撤销；修正 batch-project 菜单锚点、去 200 截断；服务 `restore_status`/`restore_my_day`/`move_to_project` | `db267be`；6 条状态/MyDay/尾序/服务往返/900 批量条用例 |
+| R51-4 | 全局搜索项目图标/标题按项目色；更新可用时「复制下载链接」+ toast + 设置搜索元数据 | `fe629a2`；搜索/更新行渲染用例 |
+| R51-5 | 审计补强：8 套 Kit（亮暗×高对比×Mica×字号）按已解析 Palette 构建；setup 先恢复字号/字重再重建 Kit、字号/字重切换即时重建；清空输入 elevation、字阶缩放；减少动效 fold 即时落定 + spinner 相位冻结；默认主题预设恢复跟随系统；附件预览 modal_trap+焦点；分段 radiogroup/radio/focus_group；导航 Current::Page；rune-gate `--record-*` 路径改 cwd + 100k 基线（20 项） | `d9054b9`；Kit/fold/预设用例；clippy 0；`RUNE_GATE_OK（20 项）` |
+| R51-6 | 功能对齐：归档项目可取消归档/project_of 解析归档/归档当前项目退出过滤；同步去双前缀、跳过转 info、完成刷新设置+账本+云备份、自动/仅推失败 toast、云端备份错误透出、同步卡内进度+取消；日历头部滚轮翻页（24 阈值/180ms 冷却）、+N 展开当天任务浮层、年视图日期点击直达、Esc 关闭；日期选择器休/班+农历/节气/节日副标；新建/快速添加/右键提醒相对截止档；批量删除确认；规划今天保留弹层+`BatchUndo::PlanDay` 撤销；Esc 退出多选；通知历史 100 条 | `851001b`；新增归档/滚轮跳日浮层/批量删除确认等用例 |
+| R51-7 | 收口：损坏 `rune_settings.json` 隔离 `.corrupt-<ts>.json` + 回落默认；docs/35 §4.9、CHANGELOG、README、账本回填 | 本提交；228×2、clippy/fmt/check 0、八门禁 + rune-gate 20 项 |
+
+### 63.4 R51 终验证据（2026-12-21 本机）
+
+- **源码检查**：`cargo fmt --all -- --check` 0；`cargo check --all-targets --features tooling --offline --config .cargo/local.toml` 0；
+  `cargo clippy --all-targets --features tooling --offline --config .cargo/local.toml -- -D warnings` 0。
+- **单测**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **228 passed / 0 failed ×2**。
+- **门禁**：`RUNE_PARITY_OK`（123/38/12）；`UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`（10 几何 + 圆角/字阶/色板）；
+  `RUNE_STYLE_AUDIT_OK（32/32）`；`audit-unbounded --gate` 0；`oss-parity --gate` 通过；`VERSION_SYNC_OK 0.1.4`；
+  `RUNE_GATE_OK（20 项）20k 86ms/125.2MB · 50k 65ms/158.9MB · 100k 62ms/193MB · idle 0/0/0 · exe 75.27MB/installer 19.85MB ·
+  交互 0.1/8.0/6.3/4.6/5.1ms · 呈现 p50 10.453/p95 26.692/max 59.4ms`（性能读数沿用 R50 终验，R51 未动快照/绘制热路径）。
+- **截图目检**：`docs/screenshots/rune/r51-matrix-1280.png`（四象限新标签/徽标/色带、今日容量条）、
+  `r51-stats-empty-1280.png`（空库统计页空态）；无可见溢出/遮挡/错位。
+- **提交链**：`6091350` → `fa96368` → `36e230d` → `db267be` → `fe629a2` → `d9054b9` → `851001b` → 收口文档提交；逐节点推送 `origin/main`。
+
+### 63.5 登记边界（不静默）
+
+- **上游 Rune Kit 两项硬编码**：输入框 boxed 面/focus 形状（`FieldMetrics` 无 face/edge/focus sides API）与菜单行 icon16/gap10
+  （`MenuMetrics` 无该字段）需上游 API 或 fork patch；Rune 已清空输入 elevation 并按亮度修正徽标字色，观感差异降低但未消除。
+- **宿主/平台边界**：非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级仍未闭环；跨壳偏好镜像
+  （`ui_preferences_api`）未接入 Rune（Rune 独立 `rune_settings.json`，已补损坏 `.corrupt-*` 隔离）；`rune-gate` 已纳入 100k
+  基线并修复 record 路径，但源版本/二进制 sha 新鲜度门禁与视觉/树回归基线未建。
+- **后续 P2/P3 候选（不影响主路径对齐判定）**：云端孤儿附件逐项勾选、诊断环境/设备标识区、关于页 OSS 来源筛选/排序/详情、
+  DEV-only 测试数据区、表格排序方向/分组折叠持久化、附件移除/子任务删除等二次确认、跨字号档列表行高/控件几何全面自适应。

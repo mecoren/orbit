@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### Rune 壳 R51：四框架复评与 UI/功能全面对齐（2026-12-21）
+
+- **四框架复评**：新增 `docs/35_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-21.md`（19 项 1–10 分锚点与 100% 权重，含填写说明/维度定义/权重依据/评分结果四模块、逐项依据、分维度结论、两类框架适用场景与 R51 计划）；纳入 Rune R50 证据（GPU/Mica 默认 20k 86ms/125.2MB、交互 p95 ≤7.981ms、present p95 26.692ms、100k 193MB/100001 行、NSIS 19.85MiB），Rune U3 7→8、P2 10→9、P3 7→8，总分 **84.50**；排序 **GPUI 87.50 > Rune 84.50 > Tauri 84.20（参考）> NSH 78.00**。
+- **UI 对齐/超出**：矩阵象限展示名对齐 Tauri 并补 Ⅰ-Ⅳ 罗马圆标、顶缘 3px 色带、象限色标题（徽标按亮度取字色）；统计页空库走页面级空态；今日条补「每日容量 / 480 占位 / min / tooltip」；全局搜索项目行按项目色；更新页补「复制下载链接」；损坏 `rune_settings.json` 隔离 `.corrupt-*`。
+- **交互/无障碍/门禁**：Kit 改 8 套（亮暗×高对比×Mica×字号）从已解析 Palette 构建、setup 先恢复字号字重、切换字号/字重即时重建、清空输入 elevation、字阶缩放；系统减少动效下 fold 即时落定 + spinner 相位冻结；默认主题预设恢复跟随系统；附件预览 modal_trap+焦点；分段 radiogroup/radio/focus_group；导航 Current::Page；`rune-gate` 修复 `--record-*` 相对路径并纳入 100k 基线（20 项）。
+- **批量与安全**：批量条补「移入进行中/移回待办」状态流转+撤销；批量「我的一天」动态加入/移出+撤销；批量移动项目按 Tauri midpoint 追加目标项目尾序+旧 project/position 撤销；修正项目菜单锚点并去 200 截断；批量删除先确认；规划今天保留弹层并记录 start/my_day 撤销；Esc 退出多选模式；通知历史渲染 100 条。
+- **归档/同步/日历/提醒**：已归档项目可取消归档、归档当前项目退出过滤视图；同步提示去双前缀/跳过转 info、完成后刷新设置+账本+云备份、后台失败 toast、云端备份错误显式透出、同步卡内进度+取消；日历头部滚轮翻月/周/年（阈值+冷却）、「+N 条」展开当天任务浮层、年视图日期点击直达；日期选择器休/班+农历/节气/节日副标；新建/快速添加/右键提醒补相对截止档位。
+- **验证**：`cargo fmt/check/clippy --features tooling` 0；`cargo test --lib` **228 passed ×2**；八门禁 + `RUNE_GATE_OK（20 项）` 全绿；截图 `r51-matrix-1280.png` / `r51-stats-empty-1280.png` 目检；逐节点提交 `6091350`→`fa96368`→`36e230d`→`db267be`→`fe629a2`→`d9054b9`→`851001b` 已推送 `origin/main`；边界见 `docs/19 §63.5`。
+
 ### Rune 壳 R50：主题预设/回收站 3s 时停/GPU-Mica 默认/>100k 键集分页与终验（2026-12-20）
 
 - **外观主题预设**：`theme_presets.rs` 默认墨色 + Tauri 5 套（黑曜石/深海/暮光/翡翠夜/日光，同 id/亮暗/强调色/可读 sRGB token）；`Palette::with_preset` + `build_kit_with_preset`/`build_menu_kit_with_preset`；外观页两行三列色板卡片（预览/选中态/即时生效）；`theme_preset` 持久化，模式切换/自定义主题/预设互斥；设置搜索补「主题预设」。
