@@ -6,7 +6,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -69,7 +68,7 @@ class Round25BackupUiTest {
         waitForIdle()
         onNodeWithText("设置").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("备份与恢复"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("备份与恢复"))
         waitForIdle()
         // 隐藏桌面摘要/小组件卡后该行贴近底部；直接触发语义点击，避免玻璃底栏覆盖坐标。
         onNodeWithText("备份与恢复").performSemanticsAction(SemanticsActions.OnClick)
@@ -77,7 +76,7 @@ class Round25BackupUiTest {
     }
 
     private fun ComposeUiTest.scrollTo(label: String) {
-        onNode(hasScrollAction()).performScrollToNode(hasText(label))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText(label))
         waitForIdle()
     }
 
@@ -110,7 +109,7 @@ class Round25BackupUiTest {
                 onNodeWithText("备份到云端").assertExists()
                 onNodeWithText("从本地文件恢复").assertExists()
                 onNodeWithText("从云端副本恢复").assertExists()
-                onNode(hasScrollAction()).performScrollToNode(hasText("自动备份"))
+                onNode(hasVerticalScrollAction).performScrollToNode(hasText("自动备份"))
                 waitForIdle()
                 onNodeWithText("频率").assertExists()
                 onNodeWithText("写入本机备份目录").assertExists()

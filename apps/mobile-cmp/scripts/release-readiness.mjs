@@ -227,10 +227,12 @@ export function evaluate(s) {
       s.releaseDoc.includes('release-rollback.mjs'),
   );
   check(
-    '依赖为 Compose + Miuix + SaltUI（均精确锁版）',
-    s.catalog.includes('io.github.moriafly:salt-ui') &&
-      s.catalog.includes('saltui = "3.1.0"') &&
-      s.catalog.includes('top.yukonga.miuix.kmp:miuix-blur'),
+    '依赖为 Compose + Miuix 全家桶（均精确锁版）',
+    s.catalog.includes('top.yukonga.miuix.kmp:miuix-ui') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-blur') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-glass') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-preference') &&
+      !s.catalog.includes('moriafly'),
   );
 
   return failures;

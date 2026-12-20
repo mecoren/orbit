@@ -2,7 +2,6 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,7 +46,7 @@ class MatrixParityTest {
         labels.forEach { onNodeWithText(it).assertExists() }
         assertEquals(4, onAllNodesWithText("没有任务").fetchSemanticsNodes().size)
         // 2×2 常驻满视口：整页无可滚动容器（空象限无格内列表）
-        assertEquals(0, onAllNodes(hasScrollAction()).fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodes(hasVerticalScrollAction).fetchSemanticsNodes().size)
         // 第四象限也在视口内（不靠整页滚动才能看到）
         val bottom = onNodeWithText("不重要不紧急").fetchSemanticsNode().boundsInRoot.bottom
         assertTrue(bottom < 915f, "第四象限应在首屏内：bottom=$bottom")

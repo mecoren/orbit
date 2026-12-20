@@ -2,7 +2,6 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -46,7 +45,7 @@ class ViewModesParityTest {
         waitForIdle()
         onNodeWithContentDescription("清单").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("全部任务"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("全部任务"))
         onNodeWithText("全部任务").performClick()
         waitForIdle()
 
@@ -111,7 +110,7 @@ class ViewModesParityTest {
         waitForIdle()
         onNodeWithContentDescription("清单").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("搜索"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("搜索"))
         onNodeWithText("搜索").performClick()
         waitForIdle()
         onNodeWithText("输入关键词，搜索任务、项目或评论").assertExists()

@@ -20,7 +20,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -59,8 +58,8 @@ private class GlassMemoryStorage : OrbitStorage {
 }
 
 /**
- * Miuix 原生玻璃（`miuix-blur`）与壳层几何回归（玻璃保持 Miuix `miuix-blur`；
- * 开关经 `OrbitSaltTheme` + SaltUI `Switcher` 融合，见 ADR 0019）。
+ * Miuix OS4 玻璃与壳层几何回归（GlassTopAppBar 渐进模糊 + GlassNavigationBar 胶囊底栏；
+ * 勾选与开关统一走 Miuix 原生组件）。
  *
  * 1. 玻璃采样：离屏渲染彩色内容 + `OrbitGlassPanel`（`textureBlur`）底栏，断言
  *    栏体区域像素随背后内容变化（若退化为实色面，标准差会接近 0）。
@@ -109,13 +108,13 @@ class OrbitGlassTest {
 
         val today = onNodeWithContentDescription("视图").fetchSemanticsNode().boundsInRoot
         val more = onNodeWithContentDescription("更多").fetchSemanticsNode().boundsInRoot
-        // 底栏 54 高、左右 12、下 12（无系统栏 inset 的测试环境）。
-        assertTrue(kotlin.math.abs(today.height - 54f) < 0.6f, "底栏项高应 54，实际 ${today.height}")
-        assertTrue(kotlin.math.abs(today.bottom - (915f - 12f)) < 0.6f, "底栏底边应距屏底 12，实际 ${today.bottom}")
-        assertTrue(kotlin.math.abs(today.left - 20f) < 0.6f, "底栏首项应距屏左 20（12 留白 + 8 内边距），实际 ${today.left}")
-        assertTrue(kotlin.math.abs(more.right - (412f - 20f)) < 0.6f, "底栏末项应距屏右 20，实际 ${more.right}")
-        // 5 项等分：栏宽 388 - 16 内边距 = 372 / 5 = 74.4（对齐 Flutter MiuixGlassNavigationBar）。
-        assertTrue(kotlin.math.abs(today.width - 74.4f) < 0.8f, "底栏项宽应 74.4，实际 ${today.width}")
+        // OS4 底栏：胶囊高 54、项内容区高 42、外距 24 + 内容 8 + 指示过冲 5、距屏底 32 + 6。
+        assertTrue(kotlin.math.abs(today.height - 42f) < 0.8f, "底栏项高应 42，实际 ${today.height}")
+        assertTrue(kotlin.math.abs(today.bottom - (915f - 38f)) < 0.8f, "底栏项底边应距屏底 38（32 留白 + 6 内距），实际 ${today.bottom}")
+        assertTrue(kotlin.math.abs(today.left - 37f) < 0.8f, "底栏首项内容应距屏左 37（24 + 8 + 5 过冲），实际 ${today.left}")
+        assertTrue(kotlin.math.abs(more.right - (412f - 37f)) < 0.8f, "底栏末项内容应距屏右 37，实际 ${more.right}")
+        // 5 项等分：胶囊宽 412 - 48 = 364，内容宽 348 / 5 = 69.6，扣过冲 10 = 59.6。
+        assertTrue(kotlin.math.abs(today.width - 59.6f) < 0.8f, "底栏项宽应 59.6，实际 ${today.width}")
 
         val fab = onNodeWithContentDescription("新建任务").fetchSemanticsNode().boundsInRoot
         assertTrue(kotlin.math.abs(fab.width - 56f) < 0.6f && kotlin.math.abs(fab.height - 56f) < 0.6f, "FAB 应为 56")
@@ -157,18 +156,20 @@ class OrbitGlassTest {
         onNodeWithText("设置").performClick()
         waitForIdle()
 
-        // 根页面无返回钮：标题起点 = 页头左右 16dp。
+        // OS4 玻璃页头标题居中（空间足够时在左右控件之间居中）。
         val rootTitle = onNodeWithText("设置").fetchSemanticsNode().boundsInRoot
-        assertTrue(kotlin.math.abs(rootTitle.left - 16f) < 1.5f, "设置页标题 left 应 16，实际 ${rootTitle.left}")
+        val rootCenter = (rootTitle.left + rootTitle.right) / 2f
+        assertTrue(kotlin.math.abs(rootCenter - 206f) < 2f, "设置页 OS4 标题应居中，实际 centerX=$rootCenter")
 
-        // 推入页有返回钮（48）：标题起点 = 16 + 48 = 64dp。
-        onNode(hasScrollAction()).performScrollToNode(hasText("外观设置"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("外观设置"))
         waitForIdle()
         onNodeWithText("外观设置").performClick()
         waitForIdle()
         // 外观页有页头「外观」与卡外分组标题「外观」两处：取最上方（页头）节点。
         val pushedTitle = onAllNodesWithText("外观").fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
-        assertTrue(kotlin.math.abs(pushedTitle.left - 64f) < 1.5f, "外观页标题 left 应 64，实际 ${pushedTitle.left}")
+        val pushedCenter = (pushedTitle.left + pushedTitle.right) / 2f
+        assertTrue(kotlin.math.abs(pushedCenter - 206f) < 2f, "外观页 OS4 标题应居中，实际 centerX=$pushedCenter")
+        assertTrue(pushedTitle.left > 60f, "返回钮不应与居中标题重叠，标题 left=${pushedTitle.left}")
     }
 
     @Composable

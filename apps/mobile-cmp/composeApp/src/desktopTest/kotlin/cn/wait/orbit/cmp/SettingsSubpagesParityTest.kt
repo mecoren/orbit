@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -17,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -60,7 +60,7 @@ class SettingsSubpagesParityTest {
     }
 
     private fun ComposeUiTest.scrollSettingsTo(label: String) {
-        onNode(hasScrollAction()).performScrollToNode(hasText(label))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText(label))
         waitForIdle()
         // performScrollToNode 只把目标滚到视口底缘：若落入悬浮底栏遮挡区，
         // 点击会被底栏吞掉（甚至切走模块），先轻拖一档抬进安全区再点。
@@ -75,7 +75,7 @@ class SettingsSubpagesParityTest {
 
     /** 缓慢上拖 260px（无惯性），把落在悬浮底栏下方的行抬进可点区域。 */
     private fun ComposeUiTest.nudgeUp() {
-        onNode(hasScrollAction()).performTouchInput {
+        onNode(hasVerticalScrollAction).performTouchInput {
             swipe(
                 start = center,
                 end = Offset(center.x, center.y - 260f),
@@ -104,44 +104,48 @@ class SettingsSubpagesParityTest {
         onNodeWithText("主题模式").assertExists()
         onNodeWithText("字号").assertExists()
         onNodeWithText("字重").assertExists()
-        onNodeWithText("强调色").assertExists()
+        onNodeWithText("主题色").assertExists()
+        onAllNodesWithText("跟随系统")[0].assertExists()
         onNodeWithText("亮暗随系统或手动指定").assertExists()
         onNodeWithText("全文文本缩放档位").assertExists()
         onNodeWithText("标题与正文的笔画粗细").assertExists()
-        onNodeWithText("Fab、载入指示与链接").assertExists()
+        onNodeWithText("强调色与整套表面配色").assertExists()
+        onAllNodesWithText("浅色")[0].assertExists()
+        onAllNodesWithText("深色")[0].assertExists()
 
-        onNodeWithText("主题模式").performClick()
-        waitForIdle()
-        onNodeWithText("深色").performClick()
+        // 顶部亮/暗预览卡直接切换主题模式
+        onAllNodesWithText("深色")[0].performClick()
         waitForIdle()
         assertEquals(ThemeMode.DARK, repo.settings.themeMode)
         assertEquals("深色", repo.settings.themeMode.label())
 
+        // 字号下拉：小 / 标准 / 大
         onNodeWithText("字号").performClick()
         waitForIdle()
         onNodeWithText("大").performClick()
         waitForIdle()
         assertEquals(1.15f, repo.settings.fontScale)
 
+        // 字重下拉：常规 / 适中 / 加粗
         onNodeWithText("字重").performClick()
         waitForIdle()
         onNodeWithText("适中").performClick()
         waitForIdle()
         assertEquals(500, repo.settings.fontWeight)
 
-        // 强调色 → 自定义（嵌套取色弹层可开可取消）→ 选预设色
-        onNodeWithText("强调色").performClick()
+        // 主题色 → 自定义（嵌套取色弹层可开可取消）→ 选预设色
+        onNodeWithText("主题色").performClick()
         waitForIdle()
-        onNodeWithText("自定义…").performClick()
+        onNodeWithText("自定义…").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("自定义颜色").assertExists()
         onNodeWithText("取消").performClick()
         waitForIdle()
-        onNodeWithText("强调色").performClick()
+        onNodeWithText("主题色").performClick()
         waitForIdle()
-        onNodeWithText("#EF4444").performClick()
+        onNodeWithText("红").performClick()
         waitForIdle()
-        assertEquals("#EF4444", repo.settings.accentHex)
+        assertEquals("#F44336", repo.settings.accentHex)
         capture("20-r23-appearance")
     }
 
@@ -245,7 +249,7 @@ class SettingsSubpagesParityTest {
         }
         onNodeWithText("本地存储").assertExists()
         onNodeWithText("刷新").assertExists()
-        onNode(hasScrollAction()).performScrollToNode(hasText("采样场景"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("采样场景"))
         waitForIdle()
         onAllNodesWithText("采样场景")[0].assertExists()
         back()
@@ -293,7 +297,7 @@ class SettingsSubpagesParityTest {
         onNodeWithText("筛选与排序").assertExists()
         onNodeWithText("来源").assertExists()
         onNodeWithText("排序").assertExists()
-        onNodeWithText("SaltUI").assertExists()
+        onNodeWithText("Miuix Glass").assertExists()
         onNodeWithText("Miuix UI").performClick()
         waitForIdle()
         onNodeWithText("基础信息").assertExists()

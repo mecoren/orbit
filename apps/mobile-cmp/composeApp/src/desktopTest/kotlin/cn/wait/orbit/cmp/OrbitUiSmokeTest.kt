@@ -8,7 +8,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -94,7 +93,7 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithText("循迹").assertExists()
         onNodeWithText("我的一天").assertExists()
-        onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("工作"))
         onNodeWithText("工作").assertExists()
         capture("02-sidebar")
 
@@ -132,7 +131,7 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithText("连续完成").assertExists()
         // 统计页新增热力图横向滚动容器：取第一个可滚动节点（页面 LazyColumn）。
-        onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("完成热力图"))
+        onAllNodes(hasVerticalScrollAction).onFirst().performScrollToNode(hasText("完成热力图"))
         onNodeWithText("完成热力图").assertExists()
         capture("04-stats")
 
@@ -142,20 +141,20 @@ class OrbitUiSmokeTest {
         onNodeWithText("设置").performClick()
         waitForIdle()
         // 备份 / 云同步新页（设置组内直接可见）
-        onNode(hasScrollAction()).performScrollToNode(hasText("备份与恢复"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("备份与恢复"))
         waitForIdle()
         onNodeWithText("备份与恢复").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("导出本地备份"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("导出本地备份"))
         waitForIdle()
         onNodeWithText("导出本地备份").assertExists()
-        onNode(hasScrollAction()).performScrollToNode(hasText("自动备份"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("自动备份"))
         waitForIdle()
         onNodeWithText("自动备份").assertExists()
         capture("05a-backup-auto")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("云同步设置"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("云同步设置"))
         waitForIdle()
         onNodeWithText("云同步设置").performClick()
         waitForIdle()
@@ -164,7 +163,7 @@ class OrbitUiSmokeTest {
         capture("05b-sync-s3")
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("外观设置"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("外观设置"))
         onNodeWithText("外观设置").performClick()
         waitForIdle()
         // 页头「外观」+ 分组标题「外观」两处（对齐 Flutter appearance_page.dart）
@@ -198,10 +197,10 @@ class OrbitUiSmokeTest {
         // 看板 / 表格：清单 → 项目 → 视图切换
         onNodeWithContentDescription("清单").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("工作"))
         waitForIdle()
         // 悬浮底栏覆盖底部：把下一行滚入视口后，「工作」行才在底栏之上可点。
-        onNode(hasScrollAction()).performScrollToNode(hasText("个人"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("个人"))
         waitForIdle()
         onNodeWithText("工作").performClick()
         waitForIdle()
@@ -228,7 +227,7 @@ class OrbitUiSmokeTest {
         waitForIdle()
 
         // 筛选器空态 + 分诊入口（侧栏未分组独立卡 → 列表 ⋮ 菜单「分诊未分组」）
-        onNode(hasScrollAction()).performScrollToNode(hasText("未分组"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("未分组"))
         onNodeWithText("未分组").performClick()
         waitForIdle()
         onNodeWithContentDescription("列表选项").performClick()
@@ -245,7 +244,7 @@ class OrbitUiSmokeTest {
         // 分诊从列表菜单进入：退回列表页后再返回侧栏
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("筛选器"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("筛选器"))
         onNodeWithText("筛选器").performClick()
         waitForIdle()
         onNodeWithText("还没有筛选器").assertExists()

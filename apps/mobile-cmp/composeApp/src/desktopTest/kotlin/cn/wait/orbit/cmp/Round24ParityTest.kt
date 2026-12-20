@@ -2,7 +2,6 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
@@ -106,7 +105,7 @@ class Round24ParityTest {
 
         onNodeWithContentDescription("清单").performClick()
         waitForIdle()
-        onNode(hasScrollAction()).performScrollToNode(hasText("回收站"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("回收站"))
         waitForIdle()
         onNodeWithText("回收站").performClick()
         waitForIdle()

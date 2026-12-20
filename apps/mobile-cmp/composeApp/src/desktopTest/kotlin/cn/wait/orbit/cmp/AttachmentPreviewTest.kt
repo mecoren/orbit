@@ -7,7 +7,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -53,7 +52,7 @@ class AttachmentPreviewTest {
         }
         waitForIdle()
 
-        onNode(hasScrollAction()).performScrollToNode(hasText("dot.png"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("dot.png"))
         onNodeWithText("dot.png").assertExists()
         onNodeWithText("dot.png").performClick()
         waitForIdle()

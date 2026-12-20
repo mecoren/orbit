@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -56,7 +55,7 @@ class SettingsDataCardsTest {
         waitForIdle()
 
         fun scrollTo(label: String) {
-            onNode(hasScrollAction()).performScrollToNode(hasText(label))
+            onNode(hasVerticalScrollAction).performScrollToNode(hasText(label))
             waitForIdle()
         }
 
@@ -76,7 +75,7 @@ class SettingsDataCardsTest {
 
         scrollTo("数据库维护")
         // performScrollToNode 可能把按钮停在悬浮底栏下方；上滑露出卡片中段再点。
-        onNode(hasScrollAction()).performTouchInput { swipeUp() }
+        onNode(hasVerticalScrollAction).performTouchInput { swipeUp() }
         waitForIdle()
         onNodeWithText("立即维护").assertExists()
         onNodeWithText("立即维护").performClick()

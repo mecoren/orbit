@@ -71,36 +71,35 @@ if (existsSync(flutterNav)) {
   }
 }
 
-// 4. UI 依赖唯一性：只允许 Compose + Miuix + SaltUI（含官方 miuix-blur；禁止 Material3/shadcn/其他组件库）
+// 4. UI 依赖唯一性：只允许 Compose + Miuix 全家桶（禁止 Material3/shadcn/其他组件库/SaltUI）
 const gradle = read('composeApp/build.gradle.kts');
 const androidGradle = read('androidApp/build.gradle.kts');
 const desktopGradle = read('desktopApp/build.gradle.kts');
 const catalog = read('gradle/libs.versions.toml');
-const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
+const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter', 'moriafly', 'salt-ui'];
 for (const f of forbidden) {
-  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix + SaltUI');
+  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
 }
 check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
 check('Miuix 原生模糊模块存在', catalog.includes('top.yukonga.miuix.kmp:miuix-blur') && gradle.includes('libs.miuix.blur'));
 check(
-  'SaltUI 依赖存在（3.1.0）',
-  catalog.includes('io.github.moriafly:salt-ui') &&
-    catalog.includes('saltui = "3.1.0"') &&
-    gradle.includes('libs.salt.ui'),
+  'Miuix OS4 玻璃/偏好模块存在',
+  ['miuix-glass', 'miuix-preference', 'miuix-material', 'miuix-icons-symbol'].every((m) => catalog.includes(`top.yukonga.miuix.kmp:${m}`)) &&
+    ['libs.miuix.glass', 'libs.miuix.preference', 'libs.miuix.material', 'libs.miuix.icons.symbol'].every((m) => gradle.includes(m)),
 );
 const themeSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
 check(
-  '主题层同时装配 Miuix + SaltUI 主题桥',
-  themeSource.includes('MiuixTheme') &&
-    themeSource.includes('SaltTheme') &&
-    themeSource.includes('fun OrbitSaltTheme'),
+  '主题层走 Miuix ThemeController + Orbit 语义 token 派生',
+  themeSource.includes('ThemeController(') &&
+    themeSource.includes('MiuixThemeHost(controller = controller)') &&
+    themeSource.includes('fun orbitColorsFrom(') &&
+    themeSource.includes('OrbitSeedColors'),
 );
 const uiSources = [gradle, catalog, read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt'), read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt')].join(String.fromCharCode(10));
 const orbitComponentsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
 check(
-  'SaltUI Switcher 已接入，玻璃仍走 Miuix miuix-blur（无 Haze 直用）',
-  orbitComponentsSource.includes('OrbitSaltTheme') &&
-    orbitComponentsSource.includes('Switcher(') &&
+  '按压指示走 Miuix LocalIndication，玻璃走 Miuix miuix-blur（无 Haze 直用）',
+  orbitComponentsSource.includes('LocalIndication.current') &&
     !/dev\.chrisbanes\.haze|GlassEffect/.test(uiSources),
 );
 check('Google Play 依赖上报关闭', androidGradle.includes('includeInApk = false') && androidGradle.includes('includeInBundle = false'));
@@ -230,42 +229,41 @@ for (const token of ['VIBRATE', 'MY_PACKAGE_REPLACED', 'QUICKBOOT_POWERON', 'and
 }
 check('第九轮实施计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-14-round9.md')));
 
-// 第十四/二十二轮：Miuix 原生玻璃（miuix-blur）+ 壳层 1:1 几何 + OS4 清单页头
+// 第十四/二十二轮：Miuix OS4 玻璃（miuix-blur + miuix-glass）+ 壳层几何 + 居中页头
 const glassSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt');
 check('Miuix 原生玻璃底座', glassSource.includes('textureBlur') && glassSource.includes('LayerBackdrop') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
 const homeShellSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
-check('主壳接线玻璃采样源', homeShellSource.includes('rememberOrbitGlassSource') && homeShellSource.includes('layerBackdrop(glassSource)') && homeShellSource.includes('OrbitGlassPanel'));
-check('底栏改用自绘玻璃（移除实色 FloatingNavigationBar）', !homeShellSource.includes('FloatingNavigationBar'));
+check('主壳接线玻璃采样源', homeShellSource.includes('rememberOrbitGlassSource') && homeShellSource.includes('layerBackdrop(glassSource)') && homeShellSource.includes('GlassNavigationBar'));
+check('底栏改用 Miuix OS4 玻璃（移除实色 FloatingNavigationBar）', !homeShellSource.includes('FloatingNavigationBar'));
 const orbitDimensSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
-for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 12.dp', 'bottomNavTopGap = 8.dp', 'bottomNavBottomGap = 12.dp', 'bottomNavMaxWidth = 520.dp']) {
+for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 16.dp', 'bottomNavTopGap = 8.dp', 'bottomNavBottomGap = 12.dp', 'bottomNavMaxWidth = 520.dp']) {
   check(`底栏几何：${token}`, orbitDimensSource.includes(token));
 }
 check('玻璃 FAB', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt').includes('OrbitGlassPanel('));
 check('带壳页面滚动尾部净空', taskListScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
-check('OS4 居中页头', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt').includes('os4: Boolean') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
+check('OS4 居中页头', orbitComponentsSource.includes('GlassTopAppBar(') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
 check('今天页头视图菜单标题', taskListScreen.includes('openViewMenu') && taskListScreen.includes('OrbitIconName.chevronDown') && todayScreen.includes('showViewMenu = true'));
 check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('miuixBlurGlassSamplesContentBehindBar'));
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
 
-// 第十五轮：Flutter 现网 UI 1:1 对齐（原语几何 + 卡片任务行 + 侧栏列表 + 底栏选中胶囊）
-check('勾选框方角自绘（对齐 Flutter OrbitCheckbox）', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('RoundedCornerShape(4.dp)') && !orbitComponentsSource.includes('top.yukonga.miuix.kmp.basic.Checkbox'));
-check('按钮几何 48/14/17sp（对齐 Flutter OrbitButton）', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
+// 第十五轮：Miuix 原生组件（卡片任务行 + 侧栏列表 + OS4 底栏）
+check('勾选框走 Miuix Checkbox', orbitComponentsSource.includes('fun OrbitCheckbox') && orbitComponentsSource.includes('Checkbox(') && orbitComponentsSource.includes('CheckboxDefaults.checkboxColors('));
+check('按钮几何 48/14/17sp', orbitComponentsSource.includes('fontSize = 17.sp') && orbitComponentsSource.includes('cornerRadius = OrbitShapes.radiusMedium.dp') && orbitComponentsSource.includes('minHeight = OrbitDimens.touchTarget'));
 check(
-  'SaltUI 融合：设置分组卡 RoundedColumn + 按压 ripple + 主题桥',
-  orbitComponentsSource.includes('RoundedColumn(') &&
-    orbitComponentsSource.includes('indication = ripple()') &&
-    orbitComponentsSource.includes('fun Modifier.orbitClickable') &&
-    orbitComponentsSource.includes('Switcher(state = checked, onChange = onCheckedChange'),
+  '设置分组卡走 Miuix Card + 按压指示走 LocalIndication',
+  orbitComponentsSource.includes('Card(') &&
+    orbitComponentsSource.includes('CardDefaults.defaultColors(MiuixTheme.colorScheme.surfaceContainer)') &&
+    orbitComponentsSource.includes('LocalIndication.current') &&
+    orbitComponentsSource.includes('fun Modifier.orbitClickable'),
 );
 check(
-  '开关使用 SaltUI Switcher + OrbitSaltTheme',
+  '开关使用 Miuix Switch / SwitchPreference',
   orbitComponentsSource.includes('fun OrbitSwitch') &&
-    orbitComponentsSource.includes('Switcher(state = checked') &&
-    orbitComponentsSource.includes('OrbitSaltTheme') &&
-    !orbitComponentsSource.includes('SwitchDefaults.switchColors'),
+    orbitComponentsSource.includes('Switch(checked = checked, onCheckedChange = onCheckedChange') &&
+    orbitComponentsSource.includes('SwitchPreference('),
 );
-check('页头 16 留白 + 主题色渐变', orbitComponentsSource.includes('.padding(horizontal = 16.dp)') && orbitComponentsSource.includes('headerTint'));
-check('底栏选中胶囊（对齐 MiuixGlassNavigationBar）', orbitDimensSource.includes('val navIndicator: Color') && homeShellSource.includes('orbitBottomNavIndicator') && homeShellSource.includes('colors.navIndicator'));
+check('页头玻璃材质（Miuix textureBlur + 72% 底色压底）', orbitComponentsSource.includes('orbitHeaderGlass(source = glassSource, tint = colors.background.copy(alpha = 0.72f))'));
+check('底栏为 Miuix GlassNavigationBar（OS4）', orbitDimensSource.includes('val navIndicator: Color') && homeShellSource.includes('GlassNavigationBar(') && homeShellSource.includes('GlassNavigationItem('));
 const cardSegmentSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');
 check('卡片分段原语', cardSegmentSource.includes('enum class OrbitCardEdge') && cardSegmentSource.includes('fun OrbitCardSegment') && cardSegmentSource.includes('OrbitCardEdge.SINGLE'));
 const taskRowSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt');
@@ -297,7 +295,7 @@ const r23Ops = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/scree
 const r23Conflicts = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncConflictsScreen.kt');
 const r23TestData = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TestDataScreen.kt');
 const r23PlatformInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/PlatformInfo.kt');
-check('外观页四行下拉偏好', ['OrbitDropdownPreferenceRow(', '主题模式', '亮暗随系统或手动指定', '全文文本缩放档位', '标题与正文的笔画粗细', 'Fab、载入指示与链接', '自定义…', 'LabelPaletteHexes'].every((t) => settingsScreenSource.includes(t)));
+check('外观页主题预览 + 下拉偏好', ['OrbitThemeModeSelector', 'OrbitGlassDropdownPreference', '主题模式', '亮暗随系统或手动指定', '全文文本缩放档位', '标题与正文的笔画粗细', '强调色与整套表面配色', '自定义…', 'OrbitSeedColors'].every((t) => settingsScreenSource.includes(t)));
 check('标签/模板管理分组卡与行内操作', ['fun LabelManagerScreen', 'fun LabelRow', '更换颜色', '新建标签', 'fun TemplateManagerScreen', 'fun TemplateRow', '不预填'].every((t) => settingsScreenSource.includes(t)));
 check('节假日缓存独立页与更新范围修复', r23Screens.includes('data object HolidayCache') && settingsScreenSource.includes('fun HolidayCacheScreen') && r23HolidayService.includes('fun holidayUpdateScopeYears') && ['缓存概览', '立即更新', '按年份范围获取', '更新该年', '每月自动更新'].every((t) => settingsScreenSource.includes(t)));
 check('通知历史分组与下拉偏好', ['提醒设置', '历史记录', 'OrbitDropdownPreferenceRow(', 'formatMonthDayTime'].every((t) => settingsScreenSource.includes(t)));

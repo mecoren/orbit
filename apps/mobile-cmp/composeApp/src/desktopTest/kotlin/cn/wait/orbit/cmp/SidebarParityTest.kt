@@ -2,7 +2,6 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -43,13 +42,13 @@ class SidebarParityTest {
         waitForIdle()
 
         // 功能卡四行；未分组不再是功能卡行（独立单段卡在项目段之后）。
-        onNode(hasScrollAction()).performScrollToNode(hasText("项目"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("项目"))
         onNodeWithText("项目").assertExists()
-        onNode(hasScrollAction()).performScrollToNode(hasText("新建项目"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("新建项目"))
         onNodeWithText("新建项目").assertExists()
         // 项目行拖拽把手（每个项目一个）+ 已归档/未分组独立卡
         assertEquals(4, onAllNodesWithContentDescription("拖动排序").fetchSemanticsNodes().size)
-        onNode(hasScrollAction()).performScrollToNode(hasText("未分组"))
+        onNode(hasVerticalScrollAction).performScrollToNode(hasText("未分组"))
         onNodeWithText("未分组").assertExists()
         // 点击未分组进入「未分组」任务列表
         onNodeWithText("未分组").performClick()

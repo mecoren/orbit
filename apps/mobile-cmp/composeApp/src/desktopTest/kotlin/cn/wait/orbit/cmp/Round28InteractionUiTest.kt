@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -71,7 +70,7 @@ class Round28InteractionUiTest {
             waitForIdle()
             onNodeWithContentDescription("清单").performClick()
             waitForIdle()
-            onNode(hasScrollAction()).performScrollToNode(hasText("计划内"))
+            onNode(hasVerticalScrollAction).performScrollToNode(hasText("计划内"))
             onNodeWithText("计划内").performClick()
             waitForIdle()
 
@@ -166,7 +165,7 @@ class Round28InteractionUiTest {
             repeat(230) { repo.createTask(TaskDraft(title = "窗口任务 $it", dueDate = today)) }
             setContent { OrbitApp(repo) }
             waitForIdle()
-            onNode(hasScrollAction()).performScrollToNode(hasText("加载更多", substring = true))
+            onNode(hasVerticalScrollAction).performScrollToNode(hasText("加载更多", substring = true))
             onNodeWithText("已显示 200 / 230 条 · 加载更多").assertExists()
             onNodeWithText("已显示 200 / 230 条 · 加载更多").performClick()
             waitForIdle()

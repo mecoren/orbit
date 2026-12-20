@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -46,7 +45,7 @@ class SettingsOpsUiTest {
         waitForIdle()
 
         fun scrollTo(label: String) {
-            onNode(hasScrollAction()).performScrollToNode(hasText(label))
+            onNode(hasVerticalScrollAction).performScrollToNode(hasText(label))
         }
 
         scrollTo("编辑操作")
