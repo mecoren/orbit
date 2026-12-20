@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### 四框架对比评估更新（2026-12-20，R49 复评）
+
+- **文档**：新增 `docs/34_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-20.md`，沿用 19 项（UI 6 / 功能 7 / 性能 6）1–10 分锚点与 100% 逐项权重，完整包含填写说明/维度定义与量化标准/权重依据/评分结果四模块；刷新 Rune R49（209×2、20k 65ms/WS 93.8MB、50k 120.4MB、100k 164.7MB、交互 tapBoard 5.771/tapList 6.074ms、release 75.2MiB）、GPUI 第 39 轮（20k 首帧 561–607ms、WS 106.8–107MB、idle 0.094/0.062/0 s/5s）与 NSH 第 21 轮续、Tauri 参考基线；本机复跑 11 项门禁全绿。
+- **评分校正与总评**：Rune P2 8→10（20k WS 93.8MB ≤100MB）；GPUI P4 10→9（第 39 轮 idle 中位 0.062s/5s 不满足 ≤0.05，`docs/33` 引用的是 gpui 0.3.0 升级前旧读数，`baselines.json#gpui` 的 `idleCpuPct=0.32` 亦为旧值，已登记 G-P1-2）；其余分项维持。总分 **GPUI 87.50 > Rune 84.20 = Tauri 84.20（参考基线，不再维护）> NSH 78.00**（活跃三壳 GPUI > Rune > NSH）。
+- **分维度结论**：UI「GPUI 全面对齐+局部超越；Rune 主体对齐未全面；NSH 未对齐、差距明显」；功能「GPUI 基本全面对齐、发行闭环未完成；Rune 核心对齐、长尾有差距；NSH 部分对齐、明显差距」；性能「GPUI / Rune 全面超越（折算 26.90 vs 26.80 同档）；NSH 已测项部分超越但缺可交互首帧与同口径 p95、包体落后，未全面对齐」。
+- **计划表**：P0 = NSH 签名安装/更新（Inno Setup 6 + `NSH_UPDATER_SECRET`）；P1 = GPUI 签名升级/Unix CI/读屏/175% 与 baseline 重采（含 idle CPU 回退排查）、Rune GPU/Mica 与 P3 口径/NSIS 重打/keyset/硬编码/探针入 CI、NSH 可交互首帧/p95 与快照分页/系统注册/UIA/IME/DPI/包体、跨壳 token 门禁；P2 = GPUI/Rune 视觉回归、NSH 原语审计与视觉/DPI 门禁、文档状态源同步；`docs/README` 索引已同步。
+
 ### Rune 壳 R49：最新上游 c5cfdca44d、筛选器日期选择器/热力图月份刻度与 20k 内存/交互 p95 收口（2026-12-20）
 
 - **上游追新**：`apps/desktop-rune` Rune / Rune Kit `b8a1011e57` → `c5cfdca44d`（2026-12-20 dev HEAD，+27 提交：paint/layout/text 热路径、SpatialNode 纯滚动作用域/LiveRect/等待轨吸收、BankStamp/动画 prop 掩码、idle shadow trim 后 compact glyph 状态修复、web_focus 模态保焦、LatchOp::Pulse 进场续播、macOS 预编译管线/系统强调色、Linux 高分辨滚轮、Markdown 纯 LTR 跳过 BiDi 隔离符）；零 API 适配；关于页 `dev c5cfdca4`；复核 `rune-cpu-boot/src/painter.rs` 仍跳过 localized/tile scroll（Windows CPU 真窗保留 `RUNE_SPATIAL_NODES=0`，GPU/无头保持新默认）。
