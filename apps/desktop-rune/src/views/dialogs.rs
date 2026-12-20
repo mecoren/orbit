@@ -67,7 +67,8 @@ fn dialog_frame(p: &Palette, title: &str, body: &str, buttons: Vec<El>) -> El {
                 .child(
                     text(body.to_string())
                         .font(theme::style(theme::TEXT_UI))
-                        .color(p.muted),
+                        .color(p.muted)
+                        .wrap(),
                 ),
         )
         .child(footer)

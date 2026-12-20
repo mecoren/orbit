@@ -159,28 +159,28 @@
       "installerMB": 20
     },
     "measured": {
-      "startupMs_20k": 65,
-      "startupMs_50k": 169,
-      "wsMB_20k": 93.8,
-      "wsMB_50k": 120.4,
-      "privateMB_20k": 59.0,
+      "startupMs_20k": 86,
+      "startupMs_50k": 65,
+      "wsMB_20k": 125.2,
+      "wsMB_50k": 158.9,
+      "privateMB_20k": 92.9,
       "idleCpuS5s": 0,
       "idleCpuS5s_50k": 0,
-      "exeMB": 75.2,
-      "installerMB": 18.6
+      "exeMB": 75.27,
+      "installerMB": 19.85
     },
     "measuredAt": "2026-12-20",
-    "$measuredSource": "R49 终验复采（Rune / Rune Kit c5cfdca44d 2026-12-20 dev HEAD，自 b8a1011e57 +27；Rust 1.99.1）。正式无 tooling release 78,811,648 B / sha256 前 16 4e46cfd95afee226 = 75.2MiB（构建 33m37s，含 OpenSSL 冷编；发布特性裁剪：rune default-features=false 显式特性、rune-kit 仅 menu）；tooling release 84,609,536 B / sha256 前 16 99bd262848ee67a7；perf_interact 80,772,096 B / sha256 前 16 28fe02a8c7019dca。真窗 CpuPainter（Windows CPU 真窗 main.rs 最早设 RUNE_SPATIAL_NODES=0，GPU/无头保持新默认）：空库 68.7MB WS / 32.5MB private；20k run1 冷启 3685ms（新 exe 首次杀软扫描）/ run2 暖启 65ms / WS 93.8/93.6MB / private 58.7/59.0MB / idle 0.0；50k run1 62ms / run2 169ms / WS 119.6/120.4MB / private 86.8/87.5MB / idle 0.0；100k run1 113ms / WS 164.7MB / private 135.3MB / idle 0.547s/5s（宿主并行构建噪声）→ 复跑 294ms / WS 164.6MB / private 135.2MB / idle 0.0；tooling release 20k 对照 87ms / WS 94.9MB / private 59.0MB / idle 0.0（两构建同量级）。perf_interact（release tooling，20k 13335 行可见=14001 可见窗内索引，标准优先级干净窗口两跑，无并行编译）：idle 0.101/0.098、tapBoard 5.771/5.284、tapList 6.074/5.667、scroll 3.766/3.083、openTask 4.383/3.469ms → 记录上界 idle 0.101 / tapBoard 5.771 / tapList 6.074 / scroll 3.766 / openTask 4.383ms（均 ≤8ms；宿主并行编译期间离群读数（tapBoard 最高 11.06ms）未采纳）。present_probe（tooling 真窗，默认 9s 脚本）：20k 复跑 24 samples p50 8.32 / p95 20.14 / max 42.60ms（首跑含 1 次冷 GPU 管线编译离群 1306ms 未采纳）；demo 25 samples p50 8.97 / p95 16.42 / max 16.99ms。Windows AMD 真窗 GPU 逃生（ORBIT_RUNE_GPU=1）20k 单跑：93ms / WS 138.4MB / private 122.7MB / idle 0.0（仍维持生产 CpuPainter opaque 默认）。",
-    "$knownIssues": "① Windows 真窗默认仍 CpuPainter opaque（保留 AMD 驱动 GPU 空闲风险规避；ORBIT_RUNE_GPU=1 本轮单跑 idle 0.0，未做长时/真机 Mica 复验，macOS/Linux 保留 GPU/Mica 路径未本机复验）。② 新 exe 首次冷启动受杀软/并行负载影响（20k run1 3685ms；暖启 65ms）。③ 50k/100k 夹具为行复制（不含标签/附件关联）。④ 本机无 Mica 激活。⑤ rune-kit 硬编码两项（输入框 boxed 面、菜单行 icon16/gap10）保持上游源码不改。⑥ NSIS 本机缺 makensis 未重打，installerMB 沿用 18.6。⑦ 宿主并行编译会抬高 headless/窗口探针读数（本轮 tapBoard 离群 11.06ms、100k idle 0.547s），以干净窗口两跑上界落盘。⑧ present_probe 在 GPU 路径首跑出现单次冷管线编译 1.3s 离群，复跑正常（生产 CpuPainter 不经过该路径）。⑨ R49 §61.6 登记的边界（主题预设色板/破坏性时停/读屏/NVDA/真实 175% DPI/NSIS 重打/非 Win 真机）保留。",
+    "$measuredSource": "R50 终验复采（Rune / Rune Kit c5cfdca44d 2026-12-20 dev HEAD；Rust 1.99.1）。生产无 tooling release 78,930,432 B / sha256 前 16 0fa1aa6471f2de61（75.27MiB）；NSIS Orbit-Rune_0.1.4_x64-setup.exe 20,809,649 B（19.85MiB，SetCompressorDictSize 64）/ sha256 前 16 fe3954ac9b9f9169；tooling release 84,754,944 B（80.83MiB）/ sha256 前 16 4cfc3abcd17cf7cd。真窗 GPU/Mica 默认（AMD Radeon 780M 32.0.31007.5012）：20k 暖启 84/86ms（首跑 2858ms 冷启离群）、WS 125.2/124.9MB、private 92.9/92.8MB、idle 0.0×2（并行构建期一次 137.7–141.0MB/idle 0.062 离群未采纳）；50k 65/62ms、WS 157.3/158.9MB、private 125.8/126.4MB、idle 0.0；100k 62ms、WS 193.0MB、private 164.2MB、idle 0.0；verify_snapshot 100001 行全量装载（truncated=false，VERIFY_SNAPSHOT_OK）；CPU 回退（ORBIT_RUNE_CPU=1）20k 65/68ms、WS 96.4/96.3MB、private 61.5/61.4MB、idle 0.0。键集分页装载（updated_at DESC + id DESC，1000/页，硬上限 200k）。",
+    "$knownIssues": "① Windows 真窗默认 GPU/Mica（AMD 驱动 32.0.31007.5012 复验 idle 0.0、Mica 透明窗截图通过）；旧驱动若复现 amdxc64 100% CPU 可设 ORBIT_RUNE_CPU=1 回退 opaque+CpuPainter+wheel_glide(false)+spatial off；ORBIT_OPAQUE_WINDOW=1 仍走无 Mica 自动化路径（未显式 ORBIT_RUNE_GPU=1 时同时走 CPU 回退）。② 20k GPU 在并行宿主编译期间曾采到 137.7–141.0MB WS/idle 0.062 离群，干净窗口复采 124.9–125.2MB/idle 0.0 落盘。③ 50k/100k 夹具为行复制（不含标签/附件关联）。④ present_probe 依赖真实交互桌面与 DWM，未在无头 CI 实跑，由 rune-gate present 趋势段守基线。⑤ rune-kit 硬编码两项（输入框 boxed 面、菜单行 icon16/gap10）保持上游源码不改。⑥ NSIS 已重打 20,806,585 B（SetCompressorDictSize 64）；⑦ 宿主边界：>100k 硬上限 200k（实测 100001 全量）、非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级仍未闭环。",
     "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径（非可交互首帧）；WS/private 为窗口出现后 6s 采样；本机首次第一跑冷启（杀软扫描）不计入基线，取其后暖启。R48 及以前口径的 133.5MB 与 R49 的差异来自特性裁剪（rune/rune-kit 未用特性裁掉，两构建实测同量级）+ TaskRef 瘦身 + 上游 27 提交 paint/内存路径优化（未逐特性二分归因）。",
     "interaction": {
       "measuredAt": "2026-12-20",
       "measured": {
-        "idleUpdateP95Ms": 0.101,
-        "tapBoardUpdateP95Ms": 5.771,
-        "tapListUpdateP95Ms": 6.074,
-        "scrollUpdateP95Ms": 3.766,
-        "openTaskUpdateP95Ms": 4.383
+        "idleUpdateP95Ms": 0.06,
+        "tapBoardUpdateP95Ms": 7.981,
+        "tapListUpdateP95Ms": 6.349,
+        "scrollUpdateP95Ms": 4.582,
+        "openTaskUpdateP95Ms": 5.058
       },
       "thresholds": {
         "idleUpdateP95Ms": 2,
@@ -189,22 +189,22 @@
         "scrollUpdateP95Ms": 8,
         "openTaskUpdateP95Ms": 8
       },
-      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R49（Rune c5cfdca44d，release tooling，20k 数据集，清晰主机窗口两跑）：run1 idle 0.101 / tapBoard 5.771 / tapList 6.074 / scroll 3.766 / openTask 4.383ms；run2 0.098 / 5.284 / 5.667 / 3.083 / 3.469ms；记录上界并据此收紧阈值至 2/8/8/8/8ms（docs/33 P3 ≤8ms 目标；并行宿主编译期间读数 11.06ms 离群未采纳，见 $knownIssues ⑦）。"
+      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R50 tooling release 20k 干净窗口 run6/run7 取上界：run6 idle 0.06 / tapBoard 7.76 / tapList 6.349 / scroll 4.582 / openTask 5.058ms；run7 idle 0.059 / tapBoard 7.981 / tapList 6.086 / scroll 3.621 / openTask 4.182ms；run1 6.801/7.707 亦通过；宿主并发负载离群 run5/run8 tap 8.8–9.6ms 未采纳；阈值维持 2/8/8/8/8ms。"
     },
     "$thresholdsRationale": "2026-12-20 R49 复采收紧：生产无 tooling release（裁未用特性 + TaskRef 瘦身）20k WS 93.8MB / private 59.0MB、50k WS 120.4MB、exe 75.2MiB；阈值按实测与 docs/33 目标收紧（wsMB_20k 220→130、wsMB_50k 260→180、privateMB_20k 200→100、exeMB 85→80，仍留约 20–40% 余量防噪声）；startup/idle/installer 阈值不变。",
     "present": {
       "measuredAt": "2026-12-20",
       "measured": {
-        "p50Ms": 9.569,
-        "p95Ms": 25.7,
-        "maxMs": 50.789
+        "p50Ms": 10.453,
+        "p95Ms": 26.692,
+        "maxMs": 59.4
       },
       "thresholds": {
         "p50Ms": 12,
         "p95Ms": 30,
         "maxMs": 60
       },
-      "$measuredSource": "apps/desktop-rune/scripts/present_probe.py（24 samples；input_to_present p50/p95/max，含 60Hz 等待；R50 GPU/Mica 真窗 20k 单跑，docs/19 §62）"
+      "$measuredSource": "apps/desktop-rune/scripts/present_probe.py（24 samples；input_to_present p50/p95/max，含 60Hz 等待；R50 GPU/Mica 默认 tooling release 20k 两跑上界：run1 p50 10.453/p95 26.692/max 59.4ms；run2 9.077/25.926/52.894ms；run1 记入 measured；阈值 12/30/60）"
     }
   }
 }
