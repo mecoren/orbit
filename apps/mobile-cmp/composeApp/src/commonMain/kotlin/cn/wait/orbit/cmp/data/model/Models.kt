@@ -366,7 +366,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
     val fontWeight: Int = 400,
-    val accentHex: String = "#4E8CFF",
+    val accentHex: String = "#3482FF",
     val hideCompleted: Boolean = true,
     /** 列表显示偏好（对齐 Flutter display_prefs，本机偏好）。 */
     val showDetail: Boolean = true,

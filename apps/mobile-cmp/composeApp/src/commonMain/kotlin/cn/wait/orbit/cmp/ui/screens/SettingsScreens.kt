@@ -603,24 +603,22 @@ private fun showDigestEditor(state: OrbitAppState, overlay: OrbitOverlayState) {
     }
 }
 
-/** 外观：主题三态 / 字号 / 字重 / 强调色（对齐 Flutter appearance_page.dart 四行下拉偏好）。 */
+/** 外观：亮暗预览选择 / 主题模式 / 主题色（种子色板 + 自定义）/ 字号 / 字重。 */
 @Composable
 fun AppearanceScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val overlay = LocalOverlay.current
     val settings = state.repo.settings
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val themeOptions = listOf(ThemeMode.SYSTEM to "跟随系统", ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色")
     val fontSizeOptions = listOf(0.9f to "小", 1.0f to "标准", 1.15f to "大")
     val fontWeightOptions = listOf(400 to "常规", 500 to "适中", 600 to "加粗")
     val accentHex = settings.accentHex.uppercase()
-    // 当前强调色若不在 10 色预设板里（默认 #4E8CFF 就不在）补一行「当前」，
-    // 否则行内尾随值与弹层对勾双双落空（对齐 Flutter）。
-    val accentOptions = buildList {
-        if (accentHex !in LabelPaletteHexes) add(accentHex)
-        addAll(LabelPaletteHexes)
-        add(CUSTOM_ACCENT)
+    val seedIndex = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.indexOfFirst {
+        it.hex.equals(accentHex, ignoreCase = true)
     }
-    val accentLabels = accentOptions.map { if (it == CUSTOM_ACCENT) "自定义…" else it }
+    val themeColorItems = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.map { it.label } + "自定义…"
+    val selectedThemeColor = if (seedIndex >= 0) seedIndex else cn.wait.orbit.cmp.core.theme.OrbitSeedColors.size
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "外观", onBack = { state.back() })
@@ -628,85 +626,96 @@ fun AppearanceScreen(state: OrbitAppState) {
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 56.dp + 16.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 56.dp + 8.dp, bottom = 32.dp),
         ) {
+            item(key = "theme-preview") {
+                cn.wait.orbit.cmp.ui.components.OrbitThemeModeSelector(
+                    themeMode = settings.themeMode,
+                    systemDark = systemDark,
+                    onThemeModeChange = { mode ->
+                        state.repo.updateSettings { it.copy(themeMode = mode) }
+                        state.showToast("主题已切换")
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                )
+            }
             item(key = "appearance") {
                 Column {
                     OrbitSettingsTitle("外观")
                     OrbitSettingsCard {
-                        OrbitDropdownPreferenceRow(
+                        OrbitSettingsSwitchRow(
+                            title = "跟随系统",
+                            summary = "亮暗随系统外观自动切换",
+                            checked = settings.themeMode == ThemeMode.SYSTEM,
+                            onCheckedChange = { follow ->
+                                val mode = if (follow) {
+                                    ThemeMode.SYSTEM
+                                } else if (systemDark) {
+                                    ThemeMode.DARK
+                                } else {
+                                    ThemeMode.LIGHT
+                                }
+                                state.repo.updateSettings { it.copy(themeMode = mode) }
+                                state.showToast("主题已切换")
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference(
                             title = "主题模式",
                             summary = "亮暗随系统或手动指定",
-                            value = themeOptions.firstOrNull { it.first == settings.themeMode }?.second,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "主题模式",
-                                    themeOptions.map { it.second },
-                                    themeOptions.indexOfFirst { it.first == settings.themeMode }.coerceAtLeast(0),
-                                ) { index ->
-                                    state.repo.updateSettings { it.copy(themeMode = themeOptions[index].first) }
-                                    state.showToast("主题已切换")
-                                }
+                            items = themeOptions.map { it.second },
+                            selectedIndex = themeOptions.indexOfFirst { it.first == settings.themeMode }.coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                state.repo.updateSettings { it.copy(themeMode = themeOptions[index].first) }
+                                state.showToast("主题已切换")
                             },
                         )
                         OrbitSettingsDivider()
-                        OrbitDropdownPreferenceRow(
+                        cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference(
+                            title = "主题色",
+                            summary = "强调色与整套表面配色",
+                            items = themeColorItems,
+                            selectedIndex = selectedThemeColor,
+                            onSelectedIndexChange = { index ->
+                                if (index >= cn.wait.orbit.cmp.core.theme.OrbitSeedColors.size) {
+                                    showColorPickerSheet(overlay, accentHex) { hex ->
+                                        state.repo.updateSettings { it.copy(accentHex = hex) }
+                                        state.showToast("主题色已更新")
+                                    }
+                                } else {
+                                    state.repo.updateSettings {
+                                        it.copy(accentHex = cn.wait.orbit.cmp.core.theme.OrbitSeedColors[index].hex)
+                                    }
+                                    state.showToast("主题色已更新")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            item(key = "typography") {
+                Column {
+                    OrbitSettingsTitle("显示")
+                    OrbitSettingsCard {
+                        cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference(
                             title = "字号",
                             summary = "全文文本缩放档位",
-                            value = fontSizeOptions.firstOrNull { it.first == settings.fontScale }?.second,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "字号",
-                                    fontSizeOptions.map { it.second },
-                                    fontSizeOptions.indexOfFirst { it.first == settings.fontScale }.coerceAtLeast(0),
-                                ) { index ->
-                                    state.repo.updateSettings { it.copy(fontScale = fontSizeOptions[index].first) }
-                                    state.showToast("字号已切换")
-                                }
+                            items = fontSizeOptions.map { it.second },
+                            selectedIndex = fontSizeOptions.indexOfFirst { it.first == settings.fontScale }.coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                state.repo.updateSettings { it.copy(fontScale = fontSizeOptions[index].first) }
+                                state.showToast("字号已切换")
                             },
                         )
                         OrbitSettingsDivider()
-                        OrbitDropdownPreferenceRow(
+                        cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference(
                             title = "字重",
                             summary = "标题与正文的笔画粗细",
-                            value = fontWeightOptions.firstOrNull { it.first == settings.fontWeight }?.second,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "字重",
-                                    fontWeightOptions.map { it.second },
-                                    fontWeightOptions.indexOfFirst { it.first == settings.fontWeight }.coerceAtLeast(0),
-                                ) { index ->
-                                    state.repo.updateSettings { it.copy(fontWeight = fontWeightOptions[index].first) }
-                                    state.showToast("字重已切换")
-                                }
-                            },
-                        )
-                        OrbitSettingsDivider()
-                        OrbitDropdownPreferenceRow(
-                            title = "强调色",
-                            summary = "Fab、载入指示与链接",
-                            value = accentHex,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "强调色",
-                                    accentLabels,
-                                    accentOptions.indexOf(accentHex).coerceAtLeast(0),
-                                ) { index ->
-                                    if (accentOptions[index] == CUSTOM_ACCENT) {
-                                        showColorPickerSheet(overlay, accentHex) { hex ->
-                                            state.repo.updateSettings { it.copy(accentHex = hex) }
-                                            state.showToast("强调色已更新")
-                                        }
-                                    } else {
-                                        state.repo.updateSettings { it.copy(accentHex = accentOptions[index]) }
-                                        state.showToast("强调色已更新")
-                                    }
-                                }
+                            items = fontWeightOptions.map { it.second },
+                            selectedIndex = fontWeightOptions.indexOfFirst { it.first == settings.fontWeight }.coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                state.repo.updateSettings { it.copy(fontWeight = fontWeightOptions[index].first) }
+                                state.showToast("字重已切换")
                             },
                         )
                     }
@@ -714,7 +723,7 @@ fun AppearanceScreen(state: OrbitAppState) {
                         "预览：字号与字重即时作用于全文，主题即时切换亮暗（默认跟随系统）。",
                         color = colors.secondaryText,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(start = 28.dp, top = 4.dp, end = 28.dp),
+                        modifier = Modifier.padding(start = 28.dp, top = 8.dp, end = 28.dp),
                     )
                 }
             }
@@ -722,9 +731,7 @@ fun AppearanceScreen(state: OrbitAppState) {
     }
 }
 
-private const val CUSTOM_ACCENT = "__custom__"
-
-/** 标签/预设 10 色（对齐 Flutter labelPaletteHexes）。 */
+/** 标签/预设 10 色。 */
 val LabelPaletteHexes = listOf(
     "#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6",
     "#EC4899", "#14B8A6", "#F97316", "#6366F1", "#6B7280",
@@ -736,10 +743,7 @@ val ProjectPaletteHexes = listOf(
     "#EC4899", "#14B8A6", "#F97316", "#6366F1", "#6B7280",
 )
 
-val AccentPalette = listOf(
-    "#4E8CFF", "#3B82F6", "#8B5CF6", "#EC4899", "#EF4444", "#F97316",
-    "#F59E0B", "#22C55E", "#14B8A6", "#06B6D4", "#6366F1", "#6B7280",
-)
+val AccentPalette = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.map { it.hex }
 
 @Composable
 fun ColorSwatchRow(

@@ -45,7 +45,6 @@ import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
-import cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.formatReminderClock
@@ -355,7 +354,7 @@ private fun BoardCard(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surface)
-            .border(1.dp, if (selected) OrbitTodoAccent else colors.outline, shape)
+            .border(1.dp, if (selected) colors.accent else colors.outline, shape)
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
             .padding(12.dp),
     ) {
@@ -367,7 +366,7 @@ private fun BoardCard(
                 ) {
                     OrbitIcon(
                         if (selected) OrbitIconName.checkCircle2 else OrbitIconName.circle,
-                        if (selected) OrbitTodoAccent else colors.secondaryText,
+                        if (selected) colors.accent else colors.secondaryText,
                         size = 20.dp,
                     )
                 }

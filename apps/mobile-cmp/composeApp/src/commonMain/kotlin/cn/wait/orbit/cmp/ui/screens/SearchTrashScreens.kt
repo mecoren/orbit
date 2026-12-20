@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
-import cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -255,7 +254,7 @@ private fun SearchTaskResultRow(task: Task, state: OrbitAppState, onClick: () ->
     val done = task.done
     val overdue = !done && task.dueDate != null && task.dueDate < today
     val project = state.repo.project(task.projectId)
-    val ring = if (done) OrbitTodoAccent else Priority.ringColor(task.priority)?.let(::hexColor) ?: colors.secondaryText
+    val ring = if (done) colors.accent else Priority.ringColor(task.priority)?.let(::hexColor) ?: colors.secondaryText
     val dueLabel = dueShortText(task, todayLocal())
     Column(
         modifier = Modifier

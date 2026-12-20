@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
-import cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -490,7 +489,7 @@ private fun ArchivedProjectRow(
     onRestore: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
-    val tint = if (project.hexColor.isBlank()) OrbitTodoAccent else hexColor(project.hexColor)
+    val tint = if (project.hexColor.isBlank()) colors.accent else hexColor(project.hexColor)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -544,7 +543,7 @@ private fun ProjectRow(
     val density = LocalDensity.current
     val reparentPx = with(density) { 48.dp.toPx() }
     val rowPx = with(density) { 72.dp.toPx() }
-    val folderTint = if (project.hexColor.isBlank()) OrbitTodoAccent else hexColor(project.hexColor)
+    val folderTint = if (project.hexColor.isBlank()) colors.accent else hexColor(project.hexColor)
     var dragDx by remember(project.id) { mutableStateOf(0f) }
     var dragDy by remember(project.id) { mutableStateOf(0f) }
     var dragging by remember(project.id) { mutableStateOf(false) }

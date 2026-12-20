@@ -8,37 +8,66 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.moriafly.salt.ui.SaltColors
-import com.moriafly.salt.ui.SaltConfigs
-import com.moriafly.salt.ui.SaltDimens
-import com.moriafly.salt.ui.SaltDynamicColors
-import com.moriafly.salt.ui.SaltShapes
-import com.moriafly.salt.ui.SaltTextStyles
-import com.moriafly.salt.ui.SaltTheme
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors as MiuixColors
+import top.yukonga.miuix.kmp.theme.MiuixTheme as MiuixThemeHost
+import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 /**
- * Orbit 设计 token —— 与 Flutter 端 `core/theme` 单一来源逐值对齐。
+ * Orbit 设计 token —— 由 Miuix 主题色板（Material 3 动态色体系）派生。
  *
- * 移植口径：Flutter 的 AppColorSet / AppDimens / AppShapes / OrbitAccents
- * 全部原值平移；页面只读本文件的 token，不写裸色值/裸间距。
+ * 全部语义色都取当前 Miuix `Colors` 角色：强调色 = primary，卡面 = surfaceContainer，
+ * 背景 = background，描边 = outline，危险色 = error。切换主题模式或强调色种子时整棵
+ * 界面随 Miuix 调色板联动，页面只读 [OrbitTheme.colors]，不写裸色值/裸间距。
  */
 
-// ── 双强调色与状态色（Flutter OrbitAccents）──
+// ── 双强调色与状态色 ──
 val OrbitTodoAccent = Color(0xFF3B82F6)
-val OrbitThemeAccentDefault = Color(0xFF4E8CFF)
+
+/** 默认强调色（Miuix 亮色默认 primary；与未选种子时的原生色板一致）。 */
+val OrbitThemeAccentDefault = Color(0xFF3482FF)
 val OrbitOverdueRed = Color(0xFFF44336)
 val OrbitStarYellow = Color(0xFFFACC15)
 val OrbitMyDayAmber = Color(0xFFF59E0B)
 val OrbitDoneGreen = Color(0xFF22C55E)
 
-/** 亮/暗两套分层表面 + 三级文字（Flutter AppColorSet）。 */
+/** 主题色档位：名称 + 十六进制种子色（用于基于种子生成整套 Material 3 色板）。 */
+data class OrbitSeedColor(val label: String, val hex: String)
+
+// 外观页亮/暗主题预览插画色
+val OrbitThemePreviewTop = Color(0xFF406EFF)
+val OrbitThemePreviewBottom = Color(0xFF55B9FA)
+fun orbitPreviewPanelColor(dark: Boolean): Color = if (dark) Color(0x33000000) else Color(0x33FFFFFF)
+fun orbitPreviewLineColor(dark: Boolean): Color = if (dark) Color(0x59FFFFFF) else Color(0x99285ABC)
+
+/** 预设主题色档位：默认原生色板 + 18 档种子色。 */
+val OrbitSeedColors: List<OrbitSeedColor> = listOf(
+    OrbitSeedColor("默认", "#3482FF"),
+    OrbitSeedColor("红", "#F44336"),
+    OrbitSeedColor("粉", "#E91E63"),
+    OrbitSeedColor("紫", "#9C27B0"),
+    OrbitSeedColor("靛蓝", "#3F51B5"),
+    OrbitSeedColor("蓝", "#2196F3"),
+    OrbitSeedColor("浅蓝", "#03A9F4"),
+    OrbitSeedColor("青", "#00BCD4"),
+    OrbitSeedColor("蓝绿", "#009688"),
+    OrbitSeedColor("绿", "#4FAF50"),
+    OrbitSeedColor("浅绿", "#8BC3A4"),
+    OrbitSeedColor("青柠", "#CDDC39"),
+    OrbitSeedColor("黄", "#FFEB3B"),
+    OrbitSeedColor("琥珀", "#FFC107"),
+    OrbitSeedColor("橙", "#FF9800"),
+    OrbitSeedColor("深橙", "#FF5722"),
+    OrbitSeedColor("棕", "#795548"),
+    OrbitSeedColor("蓝灰", "#607D8F"),
+    OrbitSeedColor("樱粉", "#FF9CA8"),
+)
+
+/** 语义色集合：亮/暗两套均由当前 Miuix 主题色板派生。 */
 data class OrbitColors(
     val background: Color,
     val surface: Color,
@@ -56,17 +85,19 @@ data class OrbitColors(
     val success: Color,
     val warning: Color,
     val destructive: Color,
-    /** 月历周末/休息日识别蓝（Flutter ChineseCalendarColors.weekend）。 */
+    /** 月历周末/休息日识别蓝。 */
     val calendarWeekend: Color,
-    /** 月历调休上班日徽标橙（Flutter ChineseCalendarColors.workdayBadge）。 */
+    /** 月历调休上班日徽标橙。 */
     val calendarWorkdayBadge: Color,
-    /** 悬浮玻璃底栏选中态胶囊：亮 6% 黑 / 暗 12% 白（对齐 Flutter MiuixGlassNavigationBar）。 */
+    /** 悬浮玻璃底栏选中态胶囊：亮 6% 黑 / 暗 12% 白。 */
     val navIndicator: Color,
+    /** 强调色/危险色实心块上的前景色（取主题 onPrimary）。 */
+    val onAccentColor: Color = Color.White,
 ) {
     /** 强调色/危险色实心块上的前景色（白字语义，集中 token 化）。 */
-    val onAccent: Color get() = Color.White
+    val onAccent: Color get() = onAccentColor
 
-    /** 弹层底色（v2：与 surfaceElevated 同色，靠阴影分离）。 */
+    /** 弹层底色（与 surfaceElevated 同色，靠阴影分离）。 */
     val popup: Color get() = surfaceElevated
 
     /** 升起表面（卡片悬浮/强调态）：4% 强调色叠在 surface 上。 */
@@ -76,49 +107,32 @@ data class OrbitColors(
     val pressed: Color get() = Color.Black.copy(alpha = 0.045f).compositeOver(surface)
 }
 
-val OrbitLightColors = OrbitColors(
-    background = Color(0xFFF5F6F8),
-    surface = Color(0xFFFFFFFF),
-    surfaceSecondary = Color(0xFFF2F4F7),
-    surfaceElevated = Color(0xFFFFFFFF),
-    outline = Color(0xFFE4E8EF),
-    accent = Color(0xFF4E8CFF),
-    titleText = Color(0xFF171A21),
-    bodyText = Color(0xFF303642),
-    secondaryText = Color(0xFF5F6875),
-    iconText = Color(0xFF8A93A1),
-    deactivatedText = Color(0xFFA8B0BC),
-    divider = Color(0xFFECEEF3),
-    dismissibleBackground = Color(0xFF3A4556),
-    success = Color(0xFF16A34A),
-    warning = Color(0xFFF59E0B),
-    destructive = Color(0xFFE11D48),
+/** 由 Miuix 色板派生 Orbit 语义色。 */
+fun orbitColorsFrom(scheme: MiuixColors, dark: Boolean): OrbitColors = OrbitColors(
+    background = scheme.surface,
+    surface = scheme.surfaceContainer,
+    surfaceSecondary = scheme.surfaceContainerHighest,
+    surfaceElevated = scheme.surfaceContainerHigh,
+    outline = scheme.outline,
+    accent = scheme.primary,
+    titleText = scheme.onSurface,
+    bodyText = scheme.onBackground,
+    secondaryText = scheme.onSurfaceVariantSummary,
+    iconText = scheme.onSurfaceVariantActions,
+    deactivatedText = scheme.disabledOnSurface,
+    divider = scheme.dividerLine,
+    dismissibleBackground = scheme.surfaceContainerHighest,
+    success = OrbitDoneGreen,
+    warning = OrbitMyDayAmber,
+    destructive = scheme.error,
     calendarWeekend = Color(0xFF4C7DF0),
     calendarWorkdayBadge = Color(0xFFF97316),
-    navIndicator = Color(0x0F000000),
+    navIndicator = if (dark) Color(0x1FFFFFFF) else Color(0x0F000000),
+    onAccentColor = scheme.onPrimary,
 )
 
-val OrbitDarkColors = OrbitColors(
-    background = Color(0xFF0F1115),
-    surface = Color(0xFF181B21),
-    surfaceSecondary = Color(0xFF21252C),
-    surfaceElevated = Color(0xFF22262E),
-    outline = Color(0xFF2E343D),
-    accent = Color(0xFF6E9BFF),
-    titleText = Color(0xFFEDEFF3),
-    bodyText = Color(0xFFC7CDD8),
-    secondaryText = Color(0xFF98A1B0),
-    iconText = Color(0xFF6F7889),
-    deactivatedText = Color(0xFF545C6B),
-    divider = Color(0xFF262B33),
-    dismissibleBackground = Color(0xFF1A1D24),
-    success = Color(0xFF22C55E),
-    warning = Color(0xFFF59E0B),
-    destructive = Color(0xFFF43F5E),
-    calendarWeekend = Color(0xFF4C7DF0),
-    calendarWorkdayBadge = Color(0xFFF97316),
-    navIndicator = Color(0x1FFFFFFF),
-)
+val OrbitLightColors = orbitColorsFrom(lightColorScheme(), dark = false)
+val OrbitDarkColors = orbitColorsFrom(darkColorScheme(), dark = true)
 
 val LocalOrbitColors = staticCompositionLocalOf { OrbitLightColors }
 val LocalOrbitDark = staticCompositionLocalOf { false }
@@ -127,72 +141,6 @@ object OrbitTheme {
     val colors: OrbitColors
         @Composable @ReadOnlyComposable
         get() = LocalOrbitColors.current
-}
-
-/**
- * SaltUI 主题桥：把 Orbit token 映射成 SaltUI 色板。
- *
- * 只包 SaltUI 组件子树（如 `OrbitSwitch` 的 Switcher、其它 SaltUI 原语）。
- * SaltTheme 会覆盖 LocalContentColor 与 LocalTextStyle，若在根层包会改动
- * Miuix 组件的默认字色字号，因此不进入 OrbitTheme 根。色板/字阶按引用缓存，
- * 避免同一屏多个开关触发 SaltUI 子树重复重组。
- */
-@Composable
-fun OrbitSaltTheme(content: @Composable () -> Unit) {
-    val colors = LocalOrbitColors.current
-    val dark = LocalOrbitDark.current
-    val saltColors = remember(colors) {
-        SaltColors(
-            highlight = colors.accent,
-            text = colors.titleText,
-            subText = colors.secondaryText,
-            background = colors.background,
-            subBackground = colors.surface,
-            popup = colors.surfaceElevated,
-            stroke = colors.outline,
-            onHighlight = colors.onAccent,
-            success = colors.success,
-            warning = colors.warning,
-            error = colors.destructive,
-        )
-    }
-    val configs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
-    val dynamicColors = remember(saltColors) { SaltDynamicColors(light = saltColors, dark = saltColors) }
-    // 字阶对齐 Flutter Typography：行标题 16/500、副说明 12、正文 14/21、页面标题 20/600。
-    val textStyles = remember {
-        SaltTextStyles(
-            main = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-            sub = TextStyle(fontSize = 12.sp),
-            paragraph = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
-            largeTitle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-        )
-    }
-    val dimens = remember {
-        SaltDimens(
-            item = OrbitDimens.listItemHeight,
-            itemIcon = OrbitDimens.iconSizeMd,
-            corner = OrbitShapes.radiusMedium.dp,
-            dialogCorner = OrbitShapes.radiusXl.dp,
-            padding = OrbitDimens.space16,
-            subPadding = OrbitDimens.space8,
-        )
-    }
-    val shapes = remember {
-        // 对齐 Flutter AppShapes：10 / 14 / 20（SaltUI RoundedColumn 走 medium = 14）。
-        SaltShapes(
-            small = OrbitShapes.small,
-            medium = OrbitShapes.medium,
-            large = OrbitShapes.large,
-        )
-    }
-    SaltTheme(
-        configs = configs,
-        dynamicColors = dynamicColors,
-        textStyles = textStyles,
-        dimens = dimens,
-        shapes = shapes,
-        content = content,
-    )
 }
 
 /** Flutter AppDimens 全量平移。 */
@@ -221,10 +169,9 @@ object OrbitDimens {
     val titleBarHeight = 56.dp
     val fabSize = 56.dp
     val splashLogoSize = 96.dp
-    // 悬浮底栏几何（与 Flutter OrbitBottomNav 常量逐值对齐）：54 高、左右 12、
-    // 上 8、下 12 + 系统手势区、宽屏 520 封顶居中。
+    // 悬浮底栏几何（OS4 玻璃导航栏）：高 54、左右 16、手势区自动避让。
     val bottomNavHeight = 54.dp
-    val bottomNavSideGap = 12.dp
+    val bottomNavSideGap = 16.dp
     val bottomNavTopGap = 8.dp
     val bottomNavBottomGap = 12.dp
     val bottomNavMaxWidth = 520.dp
@@ -237,7 +184,7 @@ object OrbitDimens {
     val iconSizeXl = 28.dp
 }
 
-/** Flutter AppShapes 全量平移（半径 6/10/14/20/28）。 */
+/** 圆角刻度（半径 6/10/14/20/28）。 */
 object OrbitShapes {
     const val radiusXs = 6f
     const val radiusSmall = 10f
@@ -255,146 +202,54 @@ object OrbitShapes {
 }
 
 /**
- * 由 Orbit token 派生 Miuix 54 角色色板（移植 Flutter `buildMiuixColors`）。
+ * 应用级主题：Miuix ThemeController 驱动整套 Material 3 调色板。
  *
- * 关键点：`primary` 恒取全局强调色（Switch/选中态/主按钮），`secondary`
- * 取次要表面而非模块蓝（避免按钮全部发蓝）；遮罩亮 45% / 暗 60% 黑。
+ * - 默认强调色：直接走 Miuix 原生 lightColorScheme / darkColorScheme（与系统原生 Miuix 色板一致）；
+ * - 选择主题色种子：以种子生成 Monet 色板（TonalSpot 调色风格），整屏表面/描边/文字
+ *   全部随主题色联动；
+ * - [LocalOrbitColors] 从当前 Miuix 色板派生，页面既有 `OrbitTheme.colors.*` 自动跟随。
  */
-fun orbitMiuixColors(dark: Boolean, accent: Color) = run {
-    val c = if (dark) OrbitDarkColors else OrbitLightColors
-    fun tint(base: Color, alpha: Float): Color =
-        base.copy(alpha = alpha).compositeOver(c.surface)
-
-    val primaryContainer = tint(accent, if (dark) 0.20f else 0.12f)
-    val errorContainer = tint(c.destructive, if (dark) 0.22f else 0.12f)
-
-    if (dark) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            primaryVariant = primaryContainer,
-            onPrimaryVariant = tint(accent, 0.85f),
-            error = c.destructive,
-            onError = Color.White,
-            errorContainer = errorContainer,
-            onErrorContainer = c.destructive,
-            disabledPrimary = c.deactivatedText,
-            disabledOnPrimary = c.surface,
-            disabledPrimaryButton = c.divider,
-            disabledOnPrimaryButton = c.deactivatedText,
-            disabledPrimarySlider = c.deactivatedText,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = c.titleText,
-            secondary = c.surfaceSecondary,
-            onSecondary = c.bodyText,
-            secondaryVariant = c.surfaceSecondary,
-            onSecondaryVariant = c.secondaryText,
-            disabledSecondary = c.surfaceSecondary,
-            disabledOnSecondary = c.deactivatedText,
-            disabledSecondaryVariant = c.surfaceSecondary,
-            disabledOnSecondaryVariant = c.deactivatedText,
-            secondaryContainer = c.surfaceSecondary,
-            onSecondaryContainer = c.bodyText,
-            secondaryContainerVariant = c.surfaceSecondary,
-            onSecondaryContainerVariant = c.secondaryText,
-            tertiaryContainer = c.surfaceSecondary,
-            onTertiaryContainer = c.bodyText,
-            tertiaryContainerVariant = c.surfaceSecondary,
-            background = c.background,
-            onBackground = c.titleText,
-            onBackgroundVariant = c.secondaryText,
-            surface = c.surface,
-            onSurface = c.titleText,
-            surfaceVariant = c.surfaceSecondary,
-            onSurfaceSecondary = c.secondaryText,
-            onSurfaceVariantSummary = c.secondaryText,
-            onSurfaceVariantActions = c.iconText,
-            disabledOnSurface = c.deactivatedText,
-            surfaceContainer = c.surface,
-            onSurfaceContainer = c.titleText,
-            onSurfaceContainerVariant = c.secondaryText,
-            surfaceContainerHigh = c.surfaceElevated,
-            onSurfaceContainerHigh = c.titleText,
-            surfaceContainerHighest = c.surfaceSecondary,
-            onSurfaceContainerHighest = c.bodyText,
-            outline = c.outline,
-            dividerLine = c.divider,
-            windowDimming = Color.Black.copy(alpha = 0.60f),
-            sliderKeyPoint = c.outline,
-            sliderKeyPointForeground = c.secondaryText,
-            sliderBackground = c.surfaceSecondary,
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            primaryVariant = primaryContainer,
-            onPrimaryVariant = tint(accent, 0.85f),
-            error = c.destructive,
-            onError = Color.White,
-            errorContainer = errorContainer,
-            onErrorContainer = c.destructive,
-            disabledPrimary = c.deactivatedText,
-            disabledOnPrimary = c.surface,
-            disabledPrimaryButton = c.divider,
-            disabledOnPrimaryButton = c.deactivatedText,
-            disabledPrimarySlider = c.deactivatedText,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = tint(accent, 0.85f),
-            secondary = c.surfaceSecondary,
-            onSecondary = c.bodyText,
-            secondaryVariant = c.surfaceSecondary,
-            onSecondaryVariant = c.secondaryText,
-            disabledSecondary = c.surfaceSecondary,
-            disabledOnSecondary = c.deactivatedText,
-            disabledSecondaryVariant = c.surfaceSecondary,
-            disabledOnSecondaryVariant = c.deactivatedText,
-            secondaryContainer = c.surfaceSecondary,
-            onSecondaryContainer = c.bodyText,
-            secondaryContainerVariant = c.surfaceSecondary,
-            onSecondaryContainerVariant = c.secondaryText,
-            tertiaryContainer = c.surfaceSecondary,
-            onTertiaryContainer = c.bodyText,
-            tertiaryContainerVariant = c.surfaceSecondary,
-            background = c.background,
-            onBackground = c.titleText,
-            onBackgroundVariant = c.secondaryText,
-            surface = c.surface,
-            onSurface = c.titleText,
-            surfaceVariant = c.surfaceSecondary,
-            onSurfaceSecondary = c.secondaryText,
-            onSurfaceVariantSummary = c.secondaryText,
-            onSurfaceVariantActions = c.iconText,
-            disabledOnSurface = c.deactivatedText,
-            surfaceContainer = c.surface,
-            onSurfaceContainer = c.titleText,
-            onSurfaceContainerVariant = c.secondaryText,
-            surfaceContainerHigh = c.surfaceElevated,
-            onSurfaceContainerHigh = c.titleText,
-            surfaceContainerHighest = c.surfaceSecondary,
-            onSurfaceContainerHighest = c.bodyText,
-            outline = c.outline,
-            dividerLine = c.divider,
-            windowDimming = Color.Black.copy(alpha = 0.45f),
-            sliderKeyPoint = c.outline,
-            sliderKeyPointForeground = c.secondaryText,
-            sliderBackground = c.surfaceSecondary,
-        )
-    }
-}
-
-/** 应用级主题：Orbit token 局部量 + Miuix 组件主题（同一份来源）。 */
 @Composable
 fun OrbitTheme(
     darkTheme: Boolean,
     accent: Color = OrbitThemeAccentDefault,
     content: @Composable () -> Unit,
 ) {
-    val colors = (if (darkTheme) OrbitDarkColors else OrbitLightColors).let {
-        if (accent == OrbitThemeAccentDefault) it else it.copy(accent = accent)
+    val nativeDefault = accent == OrbitThemeAccentDefault
+    val controller = remember(darkTheme, accent, nativeDefault) {
+        ThemeController(
+            colorSchemeMode = when {
+                nativeDefault && darkTheme -> ColorSchemeMode.Dark
+                nativeDefault -> ColorSchemeMode.Light
+                darkTheme -> ColorSchemeMode.MonetDark
+                else -> ColorSchemeMode.MonetLight
+            },
+            keyColor = if (nativeDefault) null else accent,
+            paletteStyle = ThemePaletteStyle.TonalSpot,
+        )
     }
-    CompositionLocalProvider(LocalOrbitColors provides colors, LocalOrbitDark provides darkTheme) {
-        MiuixTheme(colors = orbitMiuixColors(darkTheme, accent)) {
+    MiuixThemeHost(controller = controller) {
+        val scheme = MiuixThemeHost.colorScheme
+        val colors = remember(
+            scheme.surface,
+            scheme.surfaceContainer,
+            scheme.surfaceContainerHighest,
+            scheme.surfaceContainerHigh,
+            scheme.outline,
+            scheme.primary,
+            scheme.onSurface,
+            scheme.onBackground,
+            scheme.onSurfaceVariantSummary,
+            scheme.onSurfaceVariantActions,
+            scheme.disabledOnSurface,
+            scheme.dividerLine,
+            scheme.error,
+            scheme.onPrimary,
+            darkTheme,
+        ) {
+            orbitColorsFrom(scheme, darkTheme)
+        }
+        CompositionLocalProvider(LocalOrbitColors provides colors, LocalOrbitDark provides darkTheme) {
             content()
         }
     }

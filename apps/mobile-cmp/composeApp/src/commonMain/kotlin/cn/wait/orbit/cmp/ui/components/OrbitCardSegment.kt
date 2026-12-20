@@ -7,10 +7,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import kotlin.math.min
 
@@ -88,15 +86,14 @@ private fun roundedRectPath(
 }
 
 /**
- * 列表卡片分段容器：填充 surface，外缘画 1dp outline、段间画 1dp divider。
- * 圆角默认 medium（14dp，与卡片/按钮同档）；参数据 Flutter
- * `orbit_list_card.dart` 的 CustomPainter 逐笔对齐（0.5dp 内缩避免半像素发虚）。
+ * 列表卡片分段容器：surfaceContainer 填充、16dp 连续卡片圆角、段间细线，
+ * 与 Miuix 卡片（无描边、靠表面分层）保持同一种视觉语言。
  */
 @Composable
 fun OrbitCardSegment(
     edge: OrbitCardEdge,
     modifier: Modifier = Modifier,
-    radius: Dp = OrbitShapes.radiusMedium.dp,
+    radius: Dp = 16.dp,
     content: @Composable () -> Unit,
 ) {
     if (edge == OrbitCardEdge.NONE) {
@@ -105,7 +102,6 @@ fun OrbitCardSegment(
     }
     val colors = OrbitTheme.colors
     val fill = colors.surface
-    val outline = colors.outline
     val divider = colors.divider
     Box(
         modifier = modifier.drawBehind {
@@ -121,78 +117,8 @@ fun OrbitCardSegment(
                 roundedRectPath(0f, 0f, w, h, topR, topR, bottomR, bottomR),
                 fill,
             )
-            val inset = 0.5.dp.toPx()
-            val l = inset
-            val t = inset
-            val rg = w - inset
-            val b = h - inset
-            val innerR = (r - inset).coerceAtLeast(0f)
-            val strokeWidth = 1.dp.toPx()
-            val stroke = Stroke(width = strokeWidth)
-            when (edge) {
-                OrbitCardEdge.SINGLE -> drawPath(
-                    roundedRectPath(l, t, rg, b, innerR, innerR, innerR, innerR),
-                    outline,
-                    style = stroke,
-                )
-                OrbitCardEdge.FIRST -> {
-                    val path = Path()
-                    path.moveTo(l, b)
-                    path.lineTo(l, t + innerR)
-                    if (innerR > 0f) {
-                        path.arcTo(
-                            Rect(l, t, l + 2 * innerR, t + 2 * innerR),
-                            startAngleDegrees = 180f,
-                            sweepAngleDegrees = 90f,
-                            forceMoveTo = false,
-                        )
-                    }
-                    path.lineTo(rg - innerR, t)
-                    if (innerR > 0f) {
-                        path.arcTo(
-                            Rect(rg - 2 * innerR, t, rg, t + 2 * innerR),
-                            startAngleDegrees = -90f,
-                            sweepAngleDegrees = 90f,
-                            forceMoveTo = false,
-                        )
-                    }
-                    path.lineTo(rg, b)
-                    drawPath(path, outline, style = stroke)
-                    drawLine(divider, Offset(l, b), Offset(rg, b), strokeWidth = strokeWidth)
-                }
-                OrbitCardEdge.LAST -> {
-                    val path = Path()
-                    path.moveTo(l, t)
-                    path.lineTo(l, b - innerR)
-                    if (innerR > 0f) {
-                        path.arcTo(
-                            Rect(l, b - 2 * innerR, l + 2 * innerR, b),
-                            // 当前点在左下角圆弧的左端（180°），顺时针绘图坐标下
-                            // 向左下底边（90°）走是 -90° 扫掠。
-                            startAngleDegrees = 180f,
-                            sweepAngleDegrees = -90f,
-                            forceMoveTo = false,
-                        )
-                    }
-                    path.lineTo(rg - innerR, b)
-                    if (innerR > 0f) {
-                        path.arcTo(
-                            Rect(rg - 2 * innerR, b - 2 * innerR, rg, b),
-                            // 当前点在右下角圆弧的下端（90°），走向右竖边（0°）。
-                            startAngleDegrees = 90f,
-                            sweepAngleDegrees = -90f,
-                            forceMoveTo = false,
-                        )
-                    }
-                    path.lineTo(rg, t)
-                    drawPath(path, outline, style = stroke)
-                }
-                OrbitCardEdge.MIDDLE -> {
-                    drawLine(outline, Offset(l, t), Offset(l, b), strokeWidth = strokeWidth)
-                    drawLine(outline, Offset(rg, t), Offset(rg, b), strokeWidth = strokeWidth)
-                    drawLine(divider, Offset(l, b), Offset(rg, b), strokeWidth = strokeWidth)
-                }
-                OrbitCardEdge.NONE -> Unit
+            if (edge == OrbitCardEdge.FIRST || edge == OrbitCardEdge.MIDDLE) {
+                drawLine(divider, Offset(0f, h), Offset(w, h), strokeWidth = 1.dp.toPx())
             }
         },
     ) { content() }

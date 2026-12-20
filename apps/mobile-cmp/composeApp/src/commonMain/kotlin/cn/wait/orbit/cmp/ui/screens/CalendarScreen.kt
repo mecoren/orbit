@@ -50,7 +50,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.lunar.LunarCalendar
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
-import cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.formatMinutes
@@ -729,7 +728,7 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                     dragging -> colors.accent.copy(alpha = 0.26f)
                                     block.task.done -> colors.surfaceSecondary
                                     projectColor != null -> projectColor.copy(alpha = 0.16f)
-                                    else -> OrbitTodoAccent.copy(alpha = 0.10f)
+                                    else -> colors.accent.copy(alpha = 0.10f)
                                 },
                             )
                             .pointerInput(block.task.id, block.startMinute, block.endMinute) {

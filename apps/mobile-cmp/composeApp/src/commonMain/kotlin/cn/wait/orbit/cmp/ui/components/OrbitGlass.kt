@@ -101,14 +101,14 @@ internal fun Modifier.orbitHeaderGlass(
 }
 
 /**
- * 带悬浮底栏页面滚动尾部的净空：栏体 54 + 上 8 + 下 12 + 系统手势区 + 额外呼吸。
+ * 带悬浮底栏页面滚动尾部的净空：栏体 54 + 底部留白（无手势区 32 / 有手势区 16 + inset）+ 额外呼吸。
  *
  * 壳层把内容铺到屏幕底边（玻璃才能采样到内容），末行要留出这段净空才不会被
- * 底栏盖住；数值口径与 Flutter `OrbitBottomNav.clearanceOf` 相同。
+ * 底栏盖住。
  */
 @Composable
 fun orbitBottomNavClearance(extra: Dp = 0.dp): Dp {
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return OrbitDimens.bottomNavHeight + OrbitDimens.bottomNavTopGap +
-        OrbitDimens.bottomNavBottomGap + inset + extra
+    val bottom = if (inset == 0.dp) 32.dp else inset + 16.dp
+    return OrbitDimens.bottomNavHeight + bottom + extra
 }

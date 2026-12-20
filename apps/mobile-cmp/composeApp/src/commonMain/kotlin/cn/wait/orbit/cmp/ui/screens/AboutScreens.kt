@@ -231,7 +231,7 @@ private fun ChangelogCategoryBadge(category: String) {
     when (category) {
         "feature" -> {
             label = "新增"
-            fg = cn.wait.orbit.cmp.core.theme.OrbitTodoAccent
+            fg = colors.accent
             bg = fg.copy(alpha = 0.12f)
             borderColor = null
         }
