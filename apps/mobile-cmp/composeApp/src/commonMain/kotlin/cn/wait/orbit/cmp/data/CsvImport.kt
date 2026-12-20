@@ -48,6 +48,7 @@ data class CsvImportRow(
     val startTime: Int? = null,
     val myDay: Boolean = false,
     val repeatDays: Int = 0,
+    val percentDone: Int? = null,
     val labelNames: List<String> = emptyList(),
     val skipReason: String? = null,
 )
@@ -314,6 +315,8 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
         startTime = csvCellAny(header, row, "start_time", "startTime")?.toIntOrNull() ?: start?.second,
         myDay = csvCellAny(header, row, "my_day", "myDay") == "1",
         repeatDays = csvCellAny(header, row, "repeat_days", "repeatDays")?.toIntOrNull() ?: 0,
+        // 对齐 Flutter/core 14 列导出：percent_done 0..100（缺失回落 0）。
+        percentDone = csvCell(header, row, "percent_done")?.toIntOrNull()?.coerceIn(0, 100),
         // Flutter/core 用分号分隔标签（避开 CSV 逗号），CMP 旧导出用竖线：两种都认。
         labelNames = csvCell(header, row, "labels")
             ?.split(Regex("[;|]"))

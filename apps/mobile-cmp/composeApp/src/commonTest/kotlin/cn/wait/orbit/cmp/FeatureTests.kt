@@ -58,15 +58,67 @@ class LunarAndHolidayTest {
     fun repeatSpawnCarriesRemindersShiftedToNextInstance() {
         val repo = emptyRepo()
         val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
+        val labelId = repo.createLabel("重复标签", "#111111")
         val taskId = repo.createTask(
-            TaskDraft(title = "每日站会", dueDate = today, repeatMode = 1),
+            TaskDraft(
+                title = "每日站会",
+                dueDate = today,
+                repeatMode = 1,
+                labelIds = listOf(labelId),
+                subtaskTitles = listOf("准备议程"),
+            ),
         )
+        assertTrue(repo.addAttachment(taskId, "note.txt", "text/plain", "aGVsbG8="))
+        val parentSubtask = repo.task(taskId)!!.subtasks.single()
+        repo.addSubtask(taskId, "确认纪要", parentId = parentSubtask.id)
         val remindAt = kotlin.time.Clock.System.now().toEpochMilliseconds() + 3_600_000L
         repo.addReminder(taskId, remindAt)
-        val spawned = assertNotNull(repo.toggleDone(taskId)?.spawned)
+        val result = assertNotNull(repo.toggleDone(taskId))
+        val spawned = assertNotNull(result.spawned)
         assertEquals(1, spawned.reminders.size)
         assertEquals(remindAt + 86_400_000L, spawned.reminders.first().remindAt)
         assertTrue(spawned.reminders.first().id > taskId)
+        assertTrue(result.task.reminders.isEmpty(), "已完成实例不再持有提醒（对齐 core 软删旧行）")
+        assertTrue(
+            repo.dueReminders(Long.MAX_VALUE).none { it.first.id == taskId },
+            "已完成任务不进入到期提醒（仅下一实例可提醒）",
+        )
+        // 对齐 core plan_next_recurring_instance：下一实例只克隆子任务标题，不复制标签/附件。
+        assertTrue(spawned.labelIds.isEmpty(), "下一实例不复制标签")
+        assertTrue(spawned.attachments.isEmpty(), "下一实例不复制附件")
+        assertEquals(listOf("准备议程", "确认纪要"), spawned.subtasks.map { it.title })
+        assertTrue(spawned.subtasks.all { !it.done })
+        val clonedParent = spawned.subtasks.first { it.title == "准备议程" }
+        val clonedChild = spawned.subtasks.first { it.title == "确认纪要" }
+        assertEquals(clonedParent.id, clonedChild.parentId, "嵌套子任务 parentId 应重映射到新父行")
+        assertTrue(spawned.subtasks.none { it.id == parentSubtask.id })
+        assertTrue(spawned.subtasks.none { it.id == clonedParent.parentId || it.id == parentSubtask.id })
+    }
+
+    @Test
+    fun completingPlainTaskDropsRemindersAndDueQuerySkipsDoneZombies() {
+        val repo = emptyRepo()
+        val taskId = repo.createTask(TaskDraft(title = "一次性任务"))
+        val remindAt = kotlin.time.Clock.System.now().toEpochMilliseconds() - 1_000L
+        repo.addReminder(taskId, remindAt)
+        val done = assertNotNull(repo.toggleDone(taskId))
+        assertTrue(done.task.reminders.isEmpty(), "普通任务完成同样清空提醒")
+        assertTrue(repo.dueReminders(Long.MAX_VALUE).isEmpty())
+
+        // 历史/同步遗留的「已完成 + 未通知提醒」僵尸行：dueReminders 过滤兜底。
+        val zombie = Task(
+            id = 7,
+            uuid = "zombie-7",
+            title = "已完成遗留",
+            status = TaskStatus.DONE,
+            reminders = listOf(cn.wait.orbit.cmp.data.model.Reminder(id = 70, remindAt = 1L)),
+            createdAt = 0,
+            updatedAt = 0,
+        )
+        val withZombie = OrbitRepository(
+            MemStorage(Json.encodeToString(OrbitData.serializer(), OrbitData(tasks = listOf(zombie), nextId = 100))),
+        )
+        assertTrue(withZombie.dueReminders(Long.MAX_VALUE).isEmpty())
     }
 
     @Test

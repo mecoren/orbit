@@ -884,6 +884,9 @@ class OrbitRepository(
                 status = TaskStatus.DONE,
                 doneAt = today,
                 updatedAt = today,
+                // 对齐 core complete_todo_task：完成实例的存活提醒软删，仅由下一实例
+                // 继承平移副本（旧提醒不再挂在已完成任务上）。
+                reminders = emptyList(),
                 // 对齐 core：完成任务不改 percent_done（进度只由子任务勾选派生）。
                 activities =
                     appendActivity(task.activities, Activity(now, "done", "完成了任务", now)).let { base ->
@@ -927,6 +930,21 @@ class OrbitRepository(
             } else {
                 emptyList()
             }
+        val clonedSubtasks =
+            if (nextDue != null) {
+                // 父子 ID 全量重映射后再克隆（对齐 core subtasks_to_clone 的 uuid_map）：
+                // 先一次分配新 ID，再把 parentId 指到新父行，避免下一实例挂到旧任务子任务上。
+                val newSubtaskIds = task.subtasks.associate { it.id to nextId++ }
+                task.subtasks.map { subtask ->
+                    subtask.copy(
+                        id = newSubtaskIds.getValue(subtask.id),
+                        done = false,
+                        parentId = subtask.parentId?.let { newSubtaskIds[it] },
+                    )
+                }
+            } else {
+                emptyList()
+            }
         val spawned =
             if (nextDue != null) {
                 val id2 = nextId++
@@ -947,10 +965,14 @@ class OrbitRepository(
                             task.repeatEndParam
                         },
                     myDayDate = null,
+                    // 对齐 core plan_next_recurring_instance：标签/附件/评论不随下一实例克隆，
+                    // 仅提醒按 due 差值平移克隆、子任务复制标题并重置完成态。
+                    labelIds = emptyList(),
+                    attachments = emptyList(),
                     reminders = carriedReminders,
                     comments = emptyList(),
                     activities = listOf(Activity(now + 1, "create", "由重复任务创建", now + 1)),
-                    subtasks = task.subtasks.map { it.copy(id = nextId++, done = false) },
+                    subtasks = clonedSubtasks,
                     createdAt = today,
                     updatedAt = today,
                     position = spawnPosition - 1,
@@ -997,12 +1019,12 @@ class OrbitRepository(
                     listOfNotNull(transition.spawned),
                 nextId = transition.nextId,
             )
-        return next to ToggleResult(task, true, transition.spawned)
+        return next to ToggleResult(transition.completed, true, transition.spawned)
     }
 
     /**
      * 勾选完成/取消完成。重复任务在完成时派生下一实例（同日/周/月），
-     * 下一实例保留标签与子任务结构但清空完成态，并重置提醒。
+     * 下一实例复制子任务结构并清空完成态、标签/附件/评论，提醒按 due 差值平移重置。
      */
     fun toggleDone(id: Long): ToggleResult? {
         val today = todayLocal().epochDay()
@@ -2279,9 +2301,10 @@ class OrbitRepository(
 
     // ── 提醒调度 ──────────────────────────────────────────
 
-    /** 到期且未通知的 (task, reminder) 对；按时间升序。 */
+    /** 到期且未通知的 (task, reminder) 对；按时间升序。已完成任务不再提醒（对齐 core）。 */
     fun dueReminders(now: Long): List<Pair<Task, cn.wait.orbit.cmp.data.model.Reminder>> =
         activeTasks.flatMap { task ->
+            if (task.done) return@flatMap emptyList()
             task.reminders.filter { !it.notified && it.remindAt <= now }.map { task to it }
         }.sortedBy { it.second.remindAt }
 
@@ -2752,6 +2775,7 @@ class OrbitRepository(
                     startTime = row.startTime,
                     myDayDate = if (row.myDay) today else null,
                     repeatDays = row.repeatDays.coerceAtLeast(0),
+                    percentDone = (row.percentDone ?: 0).coerceIn(0, 100),
                     labelIds = labelIds,
                     createdAt = today,
                     updatedAt = today,

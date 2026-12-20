@@ -60,13 +60,14 @@ class CsvImportTest {
         assertEquals(4, imported.priority)
         assertEquals("描述,带逗号", imported.description)
         assertEquals(setOf("标签A", "标签B"), repo.labelsOf(imported).map { it.title }.toSet())
+        assertEquals(50, imported.percentDone)
         assertEquals(TaskStatus.DONE, imported.status)
 
         // CMP 导出的表头与 Flutter/core 14 列一致，可被 Flutter 按 Orbit 预设直接读回。
         val target = importRepo()
         val pid = target.createProject("工作", "#3B82F6")
         val lid = target.createLabel("重要", "#F59E0B")
-        target.createTask(
+        val taskId = target.createTask(
             TaskDraft(
                 title = "CMP 导出",
                 projectId = pid,
@@ -76,6 +77,7 @@ class CsvImportTest {
                 labelIds = listOf(lid),
             ),
         )
+        target.updateTask(taskId) { it.copy(percentDone = 40) }
         val exported = target.exportCsv()
         assertTrue(exported.startsWith("\uFEFFid,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at"))
         val back = importRepo()
@@ -85,6 +87,7 @@ class CsvImportTest {
         assertEquals(due, roundTrip.dueDate)
         assertEquals(start, roundTrip.startDate)
         assertEquals(3, roundTrip.priority)
+        assertEquals(40, roundTrip.percentDone)
         assertEquals(listOf("重要"), back.labelsOf(roundTrip).map { it.title })
     }
 
