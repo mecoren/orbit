@@ -127,6 +127,11 @@ struct Scenario {
     instances: u32,
     cache_hits: u32,
     cache_misses: u32,
+    /// 本场景全部录制帧的 memo / paint-keep 命中与重建累计（定位动画帧重建热点）。
+    memo_hits: u64,
+    memo_misses: u64,
+    paint_hits: u64,
+    paint_misses: u64,
 }
 
 /// 跑一个场景：先注入一次输入（如有），再空步 `frames` 帧，聚合各阶段耗时。
@@ -155,6 +160,36 @@ fn measure(
     let mut encode: Vec<f64> = history.iter().map(|t| t.encode_ms).collect();
     let mut gpu: Vec<f64> = history.iter().filter_map(|t| t.gpu_ms).collect();
     let last = history.last();
+    let memo_hits: u64 = history
+        .iter()
+        .map(|t| u64::from(t.cache_counts.memo_hits))
+        .sum();
+    let memo_misses: u64 = history
+        .iter()
+        .map(|t| u64::from(t.cache_counts.memo_misses))
+        .sum();
+    let paint_hits: u64 = history
+        .iter()
+        .map(|t| u64::from(t.cache_counts.paint_hits))
+        .sum();
+    let paint_misses: u64 = history
+        .iter()
+        .map(|t| u64::from(t.cache_counts.paint_misses))
+        .sum();
+    if std::env::var_os("ORBIT_PERF_DUMP").is_some() {
+        for (index, timing) in history.iter().enumerate() {
+            eprintln!(
+                "{name} f{index}: upd={:.2} layout={:.2} paint={:.2} memo={}/{} paint={}/{}",
+                timing.update_ms,
+                timing.layout_ms,
+                timing.paint_ms,
+                timing.cache_counts.memo_hits,
+                timing.cache_counts.memo_misses,
+                timing.cache_counts.paint_hits,
+                timing.cache_counts.paint_misses,
+            );
+        }
+    }
     report.push(Scenario {
         name,
         frames: history.len(),
@@ -168,6 +203,10 @@ fn measure(
         instances: last.map_or(0, |t| t.instance_count),
         cache_hits: last.map_or(0, |t| t.cache_hits),
         cache_misses: last.map_or(0, |t| t.cache_misses),
+        memo_hits,
+        memo_misses,
+        paint_hits,
+        paint_misses,
     });
 }
 
