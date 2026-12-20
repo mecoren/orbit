@@ -4068,13 +4068,13 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev b8a1011e",
+        "dev c5cfdca4",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev b8a1011e",
+        "dev c5cfdca4",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),

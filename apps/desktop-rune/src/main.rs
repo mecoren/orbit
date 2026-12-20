@@ -11,7 +11,8 @@ use rune::{App, ColorScheme, Titlebar, WindowBackdrop, WindowOptions};
 
 fn main() {
     // Rune b8a1011e57 起 `RUNE_SPATIAL_NODES` 默认开启（GPU 路径的 48B 空间偏移/纯滚动快路径）；
-    // 但 Rune 的 CpuPainter 在 spatial 激活时会跳过 localized_patch 与 tile scroll::plan 快路径。
+    // 但 Rune 的 CpuPainter 在 spatial 激活时会跳过 localized_patch 与 tile scroll::plan 快路径
+    // （c5cfdca44d 复核仍适用）。
     // Windows 默认真窗走 CpuFirst::Only：在 Rune 首次读取该 OnceLock 前显式关闭以保住 CPU 局部更新
     // 与滚动优化；GPU/离屏（含无头工具与 ORBIT_RUNE_GPU=1）保持新默认。
     // SAFETY: 启动最早阶段、尚未创建任何 Rune runtime/线程，且只写一次进程环境变量。
