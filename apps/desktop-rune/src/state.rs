@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 
-use chrono::{Local, TimeZone, Timelike};
+use chrono::{Datelike, Local, TimeZone, Timelike};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -475,6 +475,8 @@ pub enum BatchUndo {
     Priority(Vec<(i64, i32)>),
     Status(Vec<BatchStatusItem>),
     MyDay(Vec<(i64, Option<i64>)>),
+    /// 规划今天：旧 (task_id, start_date, my_day_date)，撤销写回两个字段。
+    PlanDay(Vec<(i64, Option<i64>, Option<i64>)>),
     /// 项目归属 + 位置（批量移动项目按 Tauri 追加到目标项目尾序，撤销需一并还原）。
     Project(Vec<(i64, Option<i64>, f64)>),
     /// 标签差异（added = 本批新增，removed = 本批移除；撤销反向操作）。
@@ -1119,6 +1121,7 @@ pub struct State {
     pub active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
     /// 设置「数据」/「冲突记录」分区的瞬态状态。
     pub cloud_backups_loading: bool,
+    pub cloud_backups_error: Option<String>,
     /// CSV / ICS 导入弹层（文件内容、预设、预览与忙碌态）。
     pub csv_import: CsvImportState,
     /// 统计页 core 聚合（只读；年份 None/0 = 当前年）。
@@ -1152,6 +1155,11 @@ pub struct State {
     /// 日历日期口径（0 按截止 / 1 按开始）与右栏选中日（本地日首毫秒；None = 今天）。
     pub calendar_date_field: u8,
     pub calendar_selected_day: Option<i64>,
+    /// 月格「+N 条」展开浮层日期（本地日首毫秒；None = 关闭）。
+    pub calendar_day_popup: Option<i64>,
+    /// 日历头部滚轮翻页累计位移与上次翻页时刻（18ms 阈值/180ms 冷却）。
+    pub calendar_wheel_accum: f32,
+    pub calendar_wheel_at: f64,
     /// 附件图片：解码缓存（内容哈希 → Image 句柄）、缩略图表、lightbox 预览。
     pub images: Option<std::sync::Arc<rune::ImageCache>>,
     /// 标题栏品牌图（与 Tauri/移动端同一枚图标，编译期嵌入）。
@@ -1564,6 +1572,7 @@ impl Default for State {
             filter_editor: FilterEditor::default(),
             active_filter: None,
             cloud_backups_loading: false,
+            cloud_backups_error: None,
             csv_import: CsvImportState::default(),
             stats_data: None,
             stats_loading: false,
@@ -1589,6 +1598,9 @@ impl Default for State {
             calendar_lunar: true,
             calendar_date_field: 0,
             calendar_selected_day: None,
+            calendar_day_popup: None,
+            calendar_wheel_accum: 0.0,
+            calendar_wheel_at: 0.0,
             images: None,
             brand_icon: None,
             attachment_thumbs: std::collections::HashMap::new(),
@@ -2125,11 +2137,16 @@ impl State {
         &self.visible_indices
     }
 
-    /// 行内项目解析（O(1)，走快照 project_index）。
+    /// 行内项目解析（O(1)，走快照 project_index；已归档项目回落链式检索）。
     pub fn project_of(&self, id: i64) -> Option<&orbit_core::models::business::TodoProject> {
         let snapshot = self.snapshot.as_ref()?;
-        let index = *snapshot.project_index.get(&id)?;
-        snapshot.projects.get(index)
+        if let Some(index) = snapshot.project_index.get(&id) {
+            return snapshot.projects.get(*index);
+        }
+        snapshot
+            .archived_projects
+            .iter()
+            .find(|project| project.id == id)
     }
 
     /// 行内提醒徽标数据（未来最近/全过期最早；完成实例不警示）。
@@ -3809,38 +3826,51 @@ impl State {
         }
     }
 
-    /// 新建抽屉提醒档位：不提醒 / 截止时 / 提前 1 小时 / 提前 1 天 / 1 小时后 /
-    /// 明天 9:00；持续提醒作为独立开关随行保留。
+    /// 新建抽屉提醒档位：不提醒 / 相对截止（结束时、当天 09:00、前 1h·30m·15m）/
+    /// 1 小时后 / 明天 9:00；持续提醒作为独立开关随行保留（与详情相对档同源）。
     pub fn open_create_reminder_menu(&mut self, tx: &mut rune::Tx) {
         let due = logic::parse_local_datetime(self.create_due.text.trim());
+        let start = logic::parse_local_datetime(self.create_start.text.trim());
+        let duration = self
+            .create_duration
+            .text
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|minutes| *minutes > 0);
         let now = logic::now_ms();
         let mut menu = rune::PopupMenu::new().item(
             rune::PopupItem::new("reminder:none", "不提醒").checked(self.create_reminder.is_none()),
         );
-        let add = |id: &str, label: &str, at: Option<i64>, menu: rune::PopupMenu| match at {
-            Some(at) => {
-                menu.item(rune::PopupItem::new(id, label).checked(self.create_reminder == Some(at)))
+        let mut added = false;
+        for (label, time, at) in logic::reminder_presets(due, start, duration) {
+            if at <= now {
+                continue;
             }
-            None => menu,
-        };
-        menu = add("reminder:due", "截止时", due.filter(|at| *at > now), menu);
-        menu = add(
-            "reminder:1h-before",
-            "提前 1 小时",
-            due.map(|at| at - 3_600_000).filter(|at| *at > now),
-            menu,
-        );
-        menu = add(
-            "reminder:1d-before",
-            "提前 1 天",
-            due.map(|at| at - 86_400_000).filter(|at| *at > now),
-            menu,
-        );
+            added = true;
+            let text = match time {
+                Some(time) => format!("{label} {time}"),
+                None => label,
+            };
+            menu = menu.item(
+                rune::PopupItem::new(format!("reminder:at:{at}"), text)
+                    .checked(self.create_reminder == Some(at)),
+            );
+        }
+        if added {
+            menu = menu.separator();
+        }
         let in_hour = now + 3_600_000;
-        menu = add("reminder:1h", "1 小时后", Some(in_hour), menu);
         let tomorrow = logic::due_at_local(1, 9);
-        menu = add("reminder:tomorrow", "明天 9:00", Some(tomorrow), menu);
         menu = menu
+            .item(
+                rune::PopupItem::new("reminder:1h", "1 小时后")
+                    .checked(self.create_reminder == Some(in_hour)),
+            )
+            .item(
+                rune::PopupItem::new("reminder:tomorrow", "明天 9:00")
+                    .checked(self.create_reminder == Some(tomorrow)),
+            )
             .separator()
             .item(rune::PopupItem::new("reminder:pick", "选择日期和时间…"));
         tx.popup_menu(
@@ -3848,17 +3878,6 @@ impl State {
             "create-reminder",
             |s: &mut State, picked, _| match picked {
                 Some("reminder:none") => s.create_reminder = None,
-                Some("reminder:due") => {
-                    s.create_reminder = logic::parse_local_datetime(s.create_due.text.trim());
-                }
-                Some("reminder:1h-before") => {
-                    s.create_reminder = logic::parse_local_datetime(s.create_due.text.trim())
-                        .map(|at| at - 3_600_000);
-                }
-                Some("reminder:1d-before") => {
-                    s.create_reminder = logic::parse_local_datetime(s.create_due.text.trim())
-                        .map(|at| at - 86_400_000);
-                }
                 Some("reminder:1h") => s.create_reminder = Some(logic::now_ms() + 3_600_000),
                 Some("reminder:tomorrow") => s.create_reminder = Some(logic::due_at_local(1, 9)),
                 Some("reminder:pick") => {
@@ -3867,7 +3886,15 @@ impl State {
                         .or_else(|| logic::parse_local_datetime(s.create_due.text.trim()));
                     s.open_date_picker(DateTarget::CreateReminder, initial);
                 }
-                _ => {}
+                Some(id) => {
+                    if let Some(at) = id
+                        .strip_prefix("reminder:at:")
+                        .and_then(|value| value.parse::<i64>().ok())
+                    {
+                        s.create_reminder = Some(at);
+                    }
+                }
+                None => {}
             },
         );
     }
@@ -4140,12 +4167,17 @@ impl State {
         false
     }
 
-    /// 项目行右键菜单：编辑 / 新建子项目 / 归档 / 删除。
+    /// 项目行右键菜单：编辑 / 新建子项目 / 归档/取消归档 / 删除（含已归档项目）。
     pub fn open_project_menu(&mut self, id: i64, press: rune::PointerPress, tx: &mut rune::Tx) {
         let Some(project) = self
             .snapshot
             .as_ref()
-            .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+            .and_then(|snap| {
+                snap.projects
+                    .iter()
+                    .chain(snap.archived_projects.iter())
+                    .find(|p| p.id == id)
+            })
             .cloned()
         else {
             return;
@@ -4168,15 +4200,7 @@ impl State {
         tx.popup_menu(menu, press, move |s: &mut State, picked, tx| match picked {
             Some("edit") => s.open_project_editor(Some(id), tx),
             Some("child") => s.open_project_editor(None, tx),
-            Some("archive") => {
-                let Some(pool) = s.pool.clone() else {
-                    return;
-                };
-                let next = if archived { 0 } else { 1 };
-                s.spawn_write_projects(async move {
-                    service::update_project(&pool, id, None, None, Some(next), None).await
-                });
-            }
+            Some("archive") => s.set_project_archived(id, !archived),
             Some("delete") => {
                 s.project_edit_id = Some(id);
                 s.project_confirm_delete = true;
@@ -4187,6 +4211,23 @@ impl State {
                 s.delete_project_editor();
             }
             _ => {}
+        });
+    }
+
+    /// 归档/取消归档项目（右侧菜单与已归档行按钮共用）；归档当前项目时退出项目视图。
+    pub fn set_project_archived(&mut self, id: i64, archived: bool) {
+        if archived && self.project_filter == Some(Some(id)) {
+            self.project_filter = None;
+            self.project_scope = None;
+            self.page = Page::Todo;
+            self.rebuild_rows();
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let next = i32::from(archived);
+        self.spawn_write_projects(async move {
+            service::update_project(&pool, id, None, None, Some(next), None).await
         });
     }
 
@@ -4884,8 +4925,18 @@ impl State {
         }
         let count = slots.len();
         let task_ids: Vec<i64> = slots.iter().map(|slot| slot.task_id).collect();
+        let previous: Vec<(i64, Option<i64>, Option<i64>)> = task_ids
+            .iter()
+            .filter_map(|id| {
+                self.task(*id)
+                    .map(|task| (*id, task.start_date, task.my_day_date))
+            })
+            .collect();
+        if previous.len() == task_ids.len() {
+            self.push_field_undo(FieldUndo::Batch(BatchUndo::PlanDay(previous)));
+        }
         let day_start = plan.day_start_ms;
-        self.plan_day = PlanDayState::default();
+        self.plan_day.message = Some(format!("已应用 {count} 个排程（Ctrl+Z 撤销）"));
         self.spawn_tasks_patch(task_ids, async move {
             service::apply_day_plan(&pool, day_start, &slots).await?;
             Ok(())
@@ -5305,13 +5356,34 @@ impl State {
         });
     }
 
-    /// 提醒工具菜单：1 小时后 / 今晚 18:00 / 明早 09:00 / 不提醒。
+    /// 提醒工具菜单：相对截止（结束时/当天 09:00/前 1h·30m·15m）+ 1 小时后 /
+    /// 今晚 18:00 / 明早 09:00 / 不提醒（与 Tauri 相对提醒菜单同口径）。
     pub fn open_qa_reminder_menu(&mut self, tx: &mut rune::Tx) {
-        let hour = logic::now_ms() + 3_600_000;
+        let now = logic::now_ms();
+        let hour = now + 3_600_000;
         let tonight = logic::due_at_local(0, 18);
         let tomorrow = logic::due_at_local(1, 9);
         let current = self.qa_reminder;
-        let menu = rune::PopupMenu::new()
+        let mut menu = rune::PopupMenu::new();
+        let mut added = false;
+        for (label, time, at) in logic::reminder_presets(self.qa_due, None, None) {
+            if at <= now {
+                continue;
+            }
+            added = true;
+            let text = match time {
+                Some(time) => format!("{label} {time}"),
+                None => label,
+            };
+            menu = menu.item(
+                rune::PopupItem::new(format!("qa-reminder:at:{at}"), text)
+                    .checked(current == Some(at)),
+            );
+        }
+        if added {
+            menu = menu.separator();
+        }
+        let menu = menu
             .item(
                 rune::PopupItem::new("qa-reminder:hour", "1 小时后").checked(current == Some(hour)),
             )
@@ -5337,7 +5409,10 @@ impl State {
                 Some("qa-reminder:tonight") => Some(logic::due_at_local(0, 18)),
                 Some("qa-reminder:tomorrow") => Some(logic::due_at_local(1, 9)),
                 Some("qa-reminder:clear") => None,
-                _ => return,
+                Some(id) => id
+                    .strip_prefix("qa-reminder:at:")
+                    .and_then(|value| value.parse::<i64>().ok()),
+                None => return,
             };
             if let Some(remind_at) = value {
                 s.qa_dismissed.remove(&format!("reminder:{remind_at}"));
@@ -5831,6 +5906,16 @@ impl State {
                     self.spawn_tasks_patch(patch_ids, async move {
                         for (id, previous) in items {
                             service::restore_my_day(&pool, id, previous).await?;
+                        }
+                        Ok(())
+                    });
+                }
+                BatchUndo::PlanDay(items) => {
+                    let patch_ids: Vec<i64> = items.iter().map(|(id, _, _)| *id).collect();
+                    self.spawn_tasks_patch(patch_ids, async move {
+                        for (id, previous_start, previous_my_day) in items {
+                            service::restore_plan_slot(&pool, id, previous_start, previous_my_day)
+                                .await?;
                         }
                         Ok(())
                     });
@@ -7633,13 +7718,8 @@ impl State {
         }
         self.cloud_backups_loading = true;
         self.spawn(async move {
-            match service::cloud_backup_list(&pool).await {
-                Ok(entries) => Msg::CloudBackups(entries),
-                Err(error) => {
-                    log::debug!("cloud backups: {error}");
-                    Msg::CloudBackups(Vec::new())
-                }
-            }
+            // 读取失败保留错误状态，不再伪装成「云端暂无备份」。
+            Msg::CloudBackups(service::cloud_backup_list(&pool).await)
         });
     }
 
@@ -8210,10 +8290,20 @@ impl State {
             }
             .await;
             match result {
-                Ok(message) => Msg::Toast(
-                    format!("同步完成：{message}"),
-                    crate::state::ToastKind::Success,
-                ),
+                Ok(message) => {
+                    // 服务层已完成文案带「同步完成：」前缀，跳过/进行中文案不再二次加前缀。
+                    let (message, kind) = if message.starts_with("已有同步") {
+                        (message, crate::state::ToastKind::Info)
+                    } else if message.starts_with("同步完成") {
+                        (message, crate::state::ToastKind::Success)
+                    } else {
+                        (
+                            format!("同步完成：{message}"),
+                            crate::state::ToastKind::Success,
+                        )
+                    };
+                    Msg::SyncFinished { message, kind }
+                }
                 Err(error) => {
                     let key_mismatch = error.contains("[key_mismatch]");
                     if key_mismatch {
@@ -8222,7 +8312,10 @@ impl State {
                             key_mismatch,
                         }
                     } else {
-                        Msg::Toast(format!("同步失败：{error}"), crate::state::ToastKind::Error)
+                        Msg::SyncFinished {
+                            message: format!("同步失败：{error}"),
+                            kind: crate::state::ToastKind::Error,
+                        }
                     }
                 }
             }
@@ -8301,18 +8394,28 @@ impl State {
             }
             .await;
             match result {
-                Ok(message) => Msg::Toast(
-                    format!("诊断同步完成：{message}"),
-                    crate::state::ToastKind::Success,
-                ),
+                Ok(message) => {
+                    let (message, kind) = if message.starts_with("已有同步") {
+                        (message, crate::state::ToastKind::Info)
+                    } else if message.starts_with("同步完成") || message.starts_with("诊断同步")
+                    {
+                        (message, crate::state::ToastKind::Success)
+                    } else {
+                        (
+                            format!("诊断同步完成：{message}"),
+                            crate::state::ToastKind::Success,
+                        )
+                    };
+                    Msg::SyncFinished { message, kind }
+                }
                 Err(error) if error.contains("[key_mismatch]") => Msg::SyncOutcome {
                     message: error,
                     key_mismatch: true,
                 },
-                Err(error) => Msg::Toast(
-                    format!("诊断同步失败：{error}"),
-                    crate::state::ToastKind::Error,
-                ),
+                Err(error) => Msg::SyncFinished {
+                    message: format!("诊断同步失败：{error}"),
+                    kind: crate::state::ToastKind::Error,
+                },
             }
         });
     }
@@ -8679,6 +8782,7 @@ impl State {
         match confirm.kind {
             "disconnect" => self.disconnect_sync(),
             "plaintext-export" => self.export_plaintext(tx, confirm.aux),
+            "batch-delete" => self.confirm_batch_delete(),
             _ => {}
         }
     }
@@ -10394,8 +10498,23 @@ impl State {
         });
     }
 
+    /// 批量删除：先弹确认（对齐 Tauri list/table 批量删除确认），确认后走 5s 撤销。
     pub fn batch_delete(&mut self) {
-        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        let count = self.multi.len();
+        if count == 0 {
+            return;
+        }
+        self.simple_confirm = Some(SimpleConfirm {
+            kind: "batch-delete",
+            title: "删除任务",
+            message: format!("确定要删除选中的 {count} 条任务吗？删除后 5 秒内可撤销。"),
+            confirm_label: "删除",
+            aux: false,
+        });
+    }
+
+    fn confirm_batch_delete(&mut self) {
+        let ids = self.multi_ids_ordered();
         if ids.is_empty() {
             return;
         }
@@ -11201,6 +11320,55 @@ impl State {
         self.calendar_selected_day = Some(logic::day_start(day_ms));
     }
 
+    pub fn close_calendar_day_popup(&mut self) {
+        self.calendar_day_popup = None;
+    }
+
+    /// 年视图日期点击：切到该日期所在月并选中该日（Tauri year-overview 同口径）。
+    pub fn jump_calendar_day(&mut self, day_ms: i64) {
+        let day = logic::day_start(day_ms);
+        let today = logic::local_today_zero();
+        if let (Some(current), Some(target)) = (
+            Local.timestamp_millis_opt(today).single(),
+            Local.timestamp_millis_opt(day).single(),
+        ) {
+            self.calendar_month = (target.year() - current.year()) * 12 + target.month() as i32
+                - current.month() as i32;
+        }
+        self.calendar_selected_day = Some(day);
+        self.calendar_mode = CalendarMode::Month;
+        self.calendar_day_popup = None;
+    }
+
+    /// 日历头部滚轮翻页（Tauri `wheel-nav.ts` 语义）：累计位移达 24 才翻一档，
+    /// 180ms 冷却防止触控板惯性连跳；时间轴仍交内层纵向滚动。
+    pub fn calendar_wheel_step(&mut self, dy: f32) -> bool {
+        if matches!(self.calendar_mode, CalendarMode::Timeline) {
+            return false;
+        }
+        if self.anim_t - self.calendar_wheel_at < 0.18 {
+            return true;
+        }
+        self.calendar_wheel_accum += dy;
+        if self.calendar_wheel_accum.abs() < 24.0 {
+            return true;
+        }
+        let dir = if self.calendar_wheel_accum > 0.0 {
+            1
+        } else {
+            -1
+        };
+        self.calendar_wheel_accum = 0.0;
+        self.calendar_wheel_at = self.anim_t;
+        match self.calendar_mode {
+            CalendarMode::Month | CalendarMode::Agenda => self.calendar_month += dir,
+            CalendarMode::Week => self.calendar_week_offset += dir,
+            CalendarMode::Year => self.calendar_year += dir,
+            CalendarMode::Timeline => {}
+        }
+        true
+    }
+
     /// 右栏「新建任务」：打开新建抽屉并把日期预填到选中日 18:00。
     pub fn open_create_on_day(&mut self, day_ms: i64) {
         self.create_title = TextEdit::new("");
@@ -11338,6 +11506,8 @@ impl State {
             return;
         }
         let data_dir = self.data_dir.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
         rt.spawn(async move {
             match service::auto_sync_once(&pool, &data_dir).await {
                 Ok(()) => {
@@ -11346,6 +11516,13 @@ impl State {
                 }
                 Err(error) => {
                     log::warn!("auto sync failed: {error}");
+                    if let (Some(tx), Some(waker)) = (tx, waker) {
+                        let _ = tx.send(Msg::Toast(
+                            format!("自动同步失败：{error}"),
+                            crate::state::ToastKind::Error,
+                        ));
+                        waker();
+                    }
                     let failures = SYNC_FAILURES.load(Ordering::Relaxed).saturating_add(1);
                     SYNC_FAILURES.store(failures, Ordering::Relaxed);
                     let shift = (failures.saturating_sub(1) as u32).min(4);
@@ -11853,10 +12030,24 @@ impl State {
             Msg::Toast(message, kind) => {
                 self.push_toast(message, None, kind);
             }
+            Msg::SyncFinished { message, kind } => {
+                self.sync_running = false;
+                self.push_toast(message.clone(), None, kind);
+                // 对齐 Tauri sync-finished：完成提示落地后立刻刷新设置/账本/云备份，
+                // 避免「上次同步」、历史与账本停在旧读数（服务层已完成拉取）。
+                self.load_settings();
+                self.load_sync_ledger();
+                self.refresh_cloud_backups();
+            }
             Msg::PushOnlyDone(result) => {
-                // 后台仅推送：成功不打扰；失败只留日志（密钥不匹配已在 spawn 里转 SyncOutcome）。
+                // 后台仅推送：成功不打扰；失败提示并记日志（密钥不匹配已在 spawn 里转 SyncOutcome）。
                 if let Err(error) = result {
                     log::warn!("[sync-on-change] push 失败: {error}");
+                    self.push_toast(
+                        format!("同步失败：{error}"),
+                        None,
+                        crate::state::ToastKind::Error,
+                    );
                 }
                 self.sync_running = false;
             }
@@ -12096,9 +12287,17 @@ impl State {
                 }
                 self.busy = false;
             }
-            Msg::CloudBackups(entries) => {
-                if let Some(data) = &mut self.settings_data {
-                    data.cloud_backups = entries;
+            Msg::CloudBackups(result) => {
+                match result {
+                    Ok(entries) => {
+                        if let Some(data) = &mut self.settings_data {
+                            data.cloud_backups = entries;
+                        }
+                        self.cloud_backups_error = None;
+                    }
+                    Err(error) => {
+                        self.cloud_backups_error = Some(error);
+                    }
                 }
                 self.cloud_backups_loading = false;
                 self.busy = false;
@@ -12200,6 +12399,7 @@ impl State {
                 key_mismatch,
             } => {
                 self.busy = false;
+                self.sync_running = false;
                 if key_mismatch {
                     // 与 Tauri 同步状态钮同口径：密钥不匹配直接落到设置「同步」分区的
                     // 恢复面板（原实现只改 settings_section，用户停在待办页看不到）。
@@ -12663,6 +12863,13 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
+    if s.calendar_day_popup.is_some() {
+        if ev.key == Key::Escape {
+            s.close_calendar_day_popup();
+            return true;
+        }
+        return false;
+    }
     if s.batch_labels_open {
         if ev.key == Key::Escape {
             s.close_batch_labels();
@@ -12989,6 +13196,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         Key::Escape if s.multi_mode && !s.multi.is_empty() => {
             s.multi.clear();
             s.multi_anchor = None;
+            s.multi_mode = false;
             true
         }
         _ => false,

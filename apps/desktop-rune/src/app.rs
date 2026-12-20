@@ -122,6 +122,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.date_picker.open {
         modal_layers.push(views::date_picker::overlay(s, &p, dark));
     }
+    if s.calendar_day_popup.is_some() {
+        modal_layers.push(views::calendar::day_popup_overlay(s, &p));
+    }
     if s.theme_editor_open {
         modal_layers.push(views::dialogs::theme_editor_modal(s, &p, dark));
     }
@@ -2536,7 +2539,25 @@ fn project_row(
     } else {
         el()
     })
-    .child(
+    .child(if project.archived {
+        el().key(format!("project-unarchive-{id}"))
+            .role("button")
+            .focusable(true)
+            .label("取消归档")
+            .help("取消归档")
+            .h(20.0)
+            .px(SPACE_SM)
+            .center()
+            .radius(RADIUS)
+            .hover(p.hover)
+            .press(p.press)
+            .on_press(move |s: &mut State| s.set_project_archived(id, false))
+            .child(
+                text("取消归档")
+                    .font(theme::style(theme::TEXT_MICRO))
+                    .color(p.muted),
+            )
+    } else {
         text(project.count.to_string())
             .font(theme::style(theme::TEXT_CAPTION))
             .color(if active {
@@ -2546,8 +2567,8 @@ fn project_row(
                 }
             } else {
                 p.faint
-            }),
-    )
+            })
+    })
 }
 
 fn project_row_plain(

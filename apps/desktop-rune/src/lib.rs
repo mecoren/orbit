@@ -4405,4 +4405,127 @@ mod tests {
             "复制下载链接行（对齐 Tauri 手动下载回退）"
         );
     }
+
+    /// 已归档项目可被 project_of 解析、可从归档区取消归档；归档当前项目退出过滤视图。
+    #[test]
+    fn archived_project_can_be_unarchived_and_clears_active_filter() {
+        use crate::state::Page;
+
+        let mut archived = project(7, "p7", "归档项目", None);
+        archived.is_archived = 1;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            archived_projects: vec![archived],
+            ..crate::service::Snapshot::default()
+        });
+        state.archived_open = true;
+        state.page = Page::Todo;
+        state.quick = crate::state::QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-archive-{}", std::process::id()));
+        assert!(state.project_of(7).is_some(), "归档项目应可按 id 解析");
+        state.project_filter = Some(Some(7));
+        state.project_scope = Some(std::collections::HashSet::from([7]));
+        state.page = Page::Settings;
+        state.set_project_archived(7, true);
+        assert_eq!(state.page, Page::Todo, "归档当前项目应回待办页");
+        assert!(state.project_filter.is_none(), "归档当前项目应清除过滤");
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(
+            rt.find("project-unarchive-7").is_some(),
+            "归档区项目行应提供取消归档入口"
+        );
+    }
+
+    /// 日历滚轮翻页（阈值 + 冷却）、年视图跳日与「+N 条」展开浮层。
+    #[test]
+    fn calendar_wheel_jump_and_day_popup_work() {
+        use crate::state::{CalendarMode, Page, QuickView, ViewMode};
+
+        let today = crate::logic::local_today_zero();
+        let mut task = task_item(1, "溢出任务", 0);
+        task.due_date = Some(today);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task],
+            all: 1,
+            undone: 1,
+            today: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.view_mode = ViewMode::Calendar;
+        state.calendar_mode = CalendarMode::Month;
+        state.anim_t = 1.0;
+        assert!(state.calendar_wheel_step(10.0));
+        assert_eq!(state.calendar_month, 0, "小位移不翻页");
+        assert!(state.calendar_wheel_step(20.0));
+        assert_eq!(state.calendar_month, 1, "累计 ≥24 翻到下月");
+        assert!(state.calendar_wheel_step(40.0));
+        assert_eq!(state.calendar_month, 1, "180ms 冷却内连滚不连跳");
+        state.anim_t = 2.0;
+        assert!(state.calendar_wheel_step(-30.0));
+        assert_eq!(state.calendar_month, 0);
+
+        let target = crate::logic::day_start(today + 40 * 86_400_000);
+        state.jump_calendar_day(target);
+        assert_eq!(state.calendar_mode, CalendarMode::Month);
+        assert_eq!(state.calendar_selected_day, Some(target));
+
+        state.calendar_mode = CalendarMode::Month;
+        state.calendar_month = 0;
+        state.calendar_day_popup = Some(today);
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-cal-popup-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("calendar-day-popup").is_some(), "展开浮层应渲染");
+        assert!(rt.find("calendar-day-popup-card").is_some());
+        assert!(
+            rt.find("calendar-popup-task-1").is_some(),
+            "浮层列出当天任务"
+        );
+    }
+
+    /// 批量删除先弹确认（未确认不退出多选）；Esc 清空多选并退出多选模式。
+    #[test]
+    fn batch_delete_requires_confirmation() {
+        use crate::state::{Page, QuickView};
+
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "批删甲", 0), task_item(2, "批删乙", 0)],
+            all: 2,
+            undone: 2,
+            today: 2,
+            ..crate::service::Snapshot::default()
+        };
+        for (index, task) in snapshot.tasks.iter().enumerate() {
+            snapshot.task_by_id.insert(task.id, index);
+        }
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.multi_mode = true;
+        state.multi = [1, 2].into_iter().collect();
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-batch-del-{}", std::process::id()));
+        state.rebuild_rows();
+        state.batch_delete();
+        assert!(!state.multi.is_empty(), "未确认前不执行删除");
+        assert_eq!(
+            state.simple_confirm.as_ref().map(|confirm| confirm.kind),
+            Some("batch-delete")
+        );
+        state.cancel_simple_confirm();
+        assert!(state.simple_confirm.is_none());
+        assert_eq!(state.multi.len(), 2);
+    }
 }

@@ -681,6 +681,11 @@ pub enum Msg {
     },
     /// 轻提示（异步动作的即时反馈，如提醒推迟结果）。
     Toast(String, crate::state::ToastKind),
+    /// 手动/诊断同步收尾：提示 + 刷新设置/账本/云备份（对齐 Tauri sync-finished 链）。
+    SyncFinished {
+        message: String,
+        kind: crate::state::ToastKind,
+    },
     /// 改后即同步（仅推送）收尾：成功静默，失败只留日志/密钥错误走恢复页。
     PushOnlyDone(Result<(), String>),
     /// 附件图片解码句柄（缩略图 / lightbox；解码在 ImageCache worker 上完成）。
@@ -715,8 +720,8 @@ pub enum Msg {
     Notifications(NotificationPoll),
     /// 同步冲突记录装载完成。
     Conflicts(Vec<orbit_core::api::sync_conflict_api::SyncConflict>),
-    /// 云端备份列表装载完成。
-    CloudBackups(Vec<CloudBackupEntry>),
+    /// 云端备份列表装载完成（失败保留错误文案，不伪装成空列表）。
+    CloudBackups(Result<Vec<CloudBackupEntry>, String>),
     /// 恢复预览完成（确认前不写库）。
     RestorePreview(Box<crate::state::PendingRestore>),
     /// 通知历史装载完成（设置「通知」分区）。
@@ -1575,6 +1580,27 @@ pub async fn apply_day_plan(
     orbit_core::api::day_planner_api::apply_day_plan(pool, day_start_ms, slots)
         .await
         .map_err(|e| format!("[plan] 应用排程失败：{e}"))
+}
+
+/// 规划今天撤销：写回槽位应用前的 start_date / my_day_date。
+pub async fn restore_plan_slot(
+    pool: &SqlitePool,
+    id: i64,
+    start_date: Option<i64>,
+    my_day_date: Option<i64>,
+) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            start_date: Some(start_date),
+            my_day_date: Some(my_day_date),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// 排程偏好（工作时段/午休/粒度/默认时长/是否含逾期）。

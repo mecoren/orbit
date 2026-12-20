@@ -2391,6 +2391,63 @@ pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
         return el().key("quick-reminder-empty");
     };
     let kit = s.kit(dark);
+    let mut preset_block = col().key("quick-reminder-presets").w_full().gap(SPACE_XS);
+    let now = logic::now_ms();
+    if let Some(task) = s
+        .snapshot
+        .as_ref()
+        .and_then(|snap| snap.tasks.iter().find(|task| task.id == editor.task_id))
+    {
+        let presets: Vec<_> =
+            logic::reminder_presets(task.due_date, task.start_date, task.duration_minutes)
+                .into_iter()
+                .filter(|(_, _, at)| *at > now)
+                .collect();
+        if !presets.is_empty() {
+            preset_block = preset_block.child(
+                text("相对时间（任务日期）")
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            );
+            for (chunk_index, chunk) in presets.chunks(2).enumerate() {
+                let mut line = row().w_full().gap(SPACE_XS);
+                for (index, (label, time, at)) in chunk.iter().enumerate() {
+                    let at = *at;
+                    let text_label = match time {
+                        Some(time) => format!("{label} {time}"),
+                        None => label.clone(),
+                    };
+                    line = line.child(
+                        el().key(format!("quick-reminder-preset-{chunk_index}-{index}-{at}"))
+                            .role("button")
+                            .focusable(true)
+                            .label(text_label.clone())
+                            .h(24.0)
+                            .px(SPACE_MD)
+                            .center()
+                            .radius(RADIUS)
+                            .border(1.0, p.stroke)
+                            .fill(p.control)
+                            .hover(p.control_hover)
+                            .press(p.press)
+                            .on_press(move |s: &mut State| {
+                                if let Some(editor) = s.quick_reminder.as_mut() {
+                                    editor.input =
+                                        rune::TextEdit::new(logic::format_local_datetime(at));
+                                    editor.error = None;
+                                }
+                            })
+                            .child(
+                                text(text_label)
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.muted),
+                            ),
+                    );
+                }
+                preset_block = preset_block.child(line);
+            }
+        }
+    }
     let card = col()
         .key("quick-reminder-card")
         .w(420.0)
@@ -2415,6 +2472,7 @@ pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
                 )
                 .child(widgets::kbd(p, "Esc")),
         )
+        .child(preset_block)
         .child(
             text("提醒时间")
                 .font(theme::style(theme::TEXT_SMALL))

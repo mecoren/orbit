@@ -1147,7 +1147,7 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
                         .color(p.faint),
                 ),
         );
-        for row_data in s.notifications.iter().take(50) {
+        for row_data in s.notifications.iter().take(100) {
             history = history.child(
                 row()
                     .key(format!("notification-{}", row_data.id))
@@ -1723,53 +1723,81 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         ));
     }
     let mut card = settings_card(p, "同步", "WebDAV / S3 / OSS", fields);
-    card = card.child(
-        col()
-            .key("sync-status")
-            .w_full()
-            .px(SPACE_XL)
-            .py(SPACE_LG)
-            .gap(SPACE_SM)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-            .child(
-                text(status)
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(if config.is_some() { p.ink } else { p.faint })
-                    .wrap(),
-            )
+    let mut status_col = col()
+        .key("sync-status")
+        .w_full()
+        .px(SPACE_XL)
+        .py(SPACE_LG)
+        .gap(SPACE_SM)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            text(status)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(if config.is_some() { p.ink } else { p.faint })
+                .wrap(),
+        );
+    if s.sync_running {
+        status_col = status_col
             .child(
                 row()
-                    .gap(SPACE_MD)
-                    .child(action_button(
-                        p,
-                        "sync-save",
-                        "保存配置",
-                        true,
-                        |s: &mut State| s.save_sync_form(),
-                    ))
-                    .child(action_button(
-                        p,
-                        "sync-test",
-                        "测试连接",
-                        false,
-                        |s: &mut State| s.test_sync_connection(),
-                    ))
-                    .child(action_button(
-                        p,
-                        "sync-run",
-                        "立即同步",
-                        false,
-                        |s: &mut State| s.run_sync_now(),
-                    ))
-                    .child(action_button(
-                        p,
-                        "sync-disconnect",
-                        "断开同步",
-                        false,
-                        |s: &mut State| s.ask_disconnect_sync(),
-                    )),
-            ),
-    );
+                    .key("sync-progress")
+                    .w_full()
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(
+                        text(format!("{} · {}%", s.sync_stage, s.sync_percent))
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.accent)
+                            .grow(1.0)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                el().w_full().h(4.0).radius(2.0).fill(p.control).child(
+                    el().w_frac((s.sync_percent as f32 / 100.0).clamp(0.0, 1.0))
+                        .h_full()
+                        .radius(2.0)
+                        .fill(p.accent),
+                ),
+            );
+    }
+    let mut status_buttons = row()
+        .gap(SPACE_MD)
+        .child(action_button(
+            p,
+            "sync-save",
+            "保存配置",
+            true,
+            |s: &mut State| s.save_sync_form(),
+        ))
+        .child(action_button(
+            p,
+            "sync-test",
+            "测试连接",
+            false,
+            |s: &mut State| s.test_sync_connection(),
+        ));
+    status_buttons = if s.sync_running {
+        status_buttons.child(action_button(
+            p,
+            "sync-cancel",
+            "取消同步",
+            false,
+            |s| s.cancel_sync(),
+        ))
+    } else {
+        status_buttons.child(action_button(p, "sync-run", "立即同步", false, |s| {
+            s.run_sync_now()
+        }))
+    };
+    status_buttons = status_buttons.child(action_button(
+        p,
+        "sync-disconnect",
+        "断开同步",
+        false,
+        |s: &mut State| s.ask_disconnect_sync(),
+    ));
+    card = card.child(status_col.child(status_buttons));
     // KeyMismatch 恢复：重输密码无效（密码本身正确，是本机与云端 Data Key 不同），
     // 唯一出口是导入正确密钥包或以本机为准重加密云端。
     let recovery_block = {
@@ -2761,6 +2789,15 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                     .color(p.faint)
                     .px(SPACE_XL)
                     .py(SPACE_MD),
+            );
+        } else if let Some(error) = &s.cloud_backups_error {
+            cloud_list = cloud_list.child(
+                text(format!("读取云端备份列表失败：{error}"))
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.danger)
+                    .px(SPACE_XL)
+                    .py(SPACE_MD)
+                    .wrap(),
             );
         } else {
             for entry in data.map(|d| d.cloud_backups.as_slice()).unwrap_or(&[]) {
