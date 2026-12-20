@@ -533,7 +533,8 @@
 
 ### 4.8 2026-12-21 复跑与验证记录（R50 基线 + R51 终验）
 
-- **Rune 单测（R50 基线）**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` → **214 passed / 0 failed**（5.74s）。- **Rune 单测（R51 终验）**：**228 passed / 0 failed ×2**；新增矩阵象限（2）、统计空态/今日条、批量状态/我的那一天/项目尾序/服务往返/900 批量条、搜索项目/更新复制、Kit 解析态/字号/输入 elevation、折叠减少动效、主题默认跟随系统、归档项目/日历滚轮跳日浮层/批量删除确认、损坏偏好隔离等用例。
+- **Rune 单测（R50 基线）**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` → **214 passed / 0 failed**（5.74s）。
+- **Rune 单测（R51 终验）**：**228 passed / 0 failed ×2**；新增矩阵象限（2）、统计空态/今日条、批量状态/我的一天/项目尾序/服务往返/900 批量条、搜索项目/更新复制、Kit 解析态/字号/输入 elevation、折叠减少动效、主题默认跟随系统、归档项目/日历滚轮跳日浮层/批量删除确认、损坏偏好隔离等用例。
 - **Rune 检查（R51 终验）**：`cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、`cargo clippy --all-targets --features tooling -- -D warnings` 全部 exit 0（仅上游依赖及 core 既有非本壳 warning）。
 - **门禁复跑**：`rune-parity` → 共 123 / Tauri 38 白名单 / Rune 12 白名单，流程 20 项 ok，`RUNE_PARITY_OK`；
   `ui-entry-parity` → `UI_ENTRY_PARITY_OK`（13 设置分区/5 路由/20 共享偏好键）；`cross-shell-geometry` →
