@@ -162,8 +162,8 @@ const RUNE_ONLY = new Map([
     "Rune 详情双向关联谓词下推（关系表超一页不漏行）；Tauri 详情走命令内联查询",
   ],
   [
-    "business_api::list_todo_tasks_with_description",
-    "Rune 首屏快照带 description 原文（行内描述图标、标题或描述关键词过滤、详情描述初值）；Tauri 列表按页裁剪 description 由详情命令按需取",
+    "business_api::list_todo_tasks_page_with_description",
+    "Rune 首屏快照 >100k 键集分页装载（updated_at DESC + id DESC，带 description 原文；R50 硬上限 200k）；Tauri 仍走瘦行分页通道 list_todo_tasks_page",
   ],
 ]);
 

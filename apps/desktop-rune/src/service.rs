@@ -31,9 +31,11 @@ use crate::settings;
 pub const APP_IDENTIFIER: &str = "cn.wait.orbit";
 pub const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
 pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
-/// 首屏快照单次装载上限（与 GPUI `SNAPSHOT_TASK_LIMIT` 同口径）。
-/// 超过上限才截断并出提示条；100k 是已验收的大库档，不再以 50k 静默截断。
-pub const SNAPSHOT_TASK_LIMIT: usize = 100_000;
+/// 首屏快照单次装载上限（R50：>100k 键集分页装载，硬上限 200k 防常驻内存失控；
+/// 超过上限才截断并出提示条）。
+pub const SNAPSHOT_TASK_LIMIT: usize = 200_000;
+/// 快照键集分页每页条数（core 分页上限 1000；20k=20 页、100k=100 页、200k=200 页）。
+const SNAPSHOT_PAGE_SIZE: u32 = 1000;
 
 /// 项目域局部装载：口径与 `load_snapshot` 的项目三块完全一致（500 上限/归档/待回顾）。
 pub async fn load_project_patch(pool: &SqlitePool) -> Result<ProjectPatch, String> {
@@ -1028,28 +1030,57 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
 
 /// 以指定上限装载快照（测试可注入小上限验证截断语义，生产固定走常量）。
 async fn load_snapshot_with_limit(pool: &SqlitePool, limit: usize) -> Result<Snapshot, String> {
+    load_snapshot_with_limit_and_page(pool, limit, SNAPSHOT_PAGE_SIZE).await
+}
+
+/// 键集分页装载快照（R50）：`updated_at DESC, id DESC` 游标循环，保留与旧单页
+/// `list_with_description` 相同的倒序语义；`limit` 仅作硬上限，超过才截断。
+async fn load_snapshot_with_limit_and_page(
+    pool: &SqlitePool,
+    limit: usize,
+    page_size: u32,
+) -> Result<Snapshot, String> {
     let today_zero = local_today_zero();
     let today_end = today_zero + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
 
-    let page_size = u32::try_from(limit)
-        .unwrap_or(u32::MAX - 1)
-        .saturating_add(1);
-    // 与 GPUI 同口径：首屏快照带 description 真值——行内「有描述」图标、
-    // 列表关键词命中描述、详情打开时的描述初值都依赖它（list_todo_tasks 会裁剪该列）。
-    let mut tasks = business_api::list_todo_tasks_with_description(
-        pool,
-        &ListFilter {
-            page: 1,
-            page_size,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    let tasks_truncated = tasks.len() > limit;
-    if tasks_truncated {
-        tasks.truncate(limit);
+    let filter = ListFilter {
+        sort_key: Some("updated".to_string()),
+        sort_dir: Some("desc".to_string()),
+        ..Default::default()
+    };
+    let mut tasks: Vec<TodoTaskListItem> = Vec::new();
+    let mut cursor: Option<orbit_core::models::business::ListCursor> = None;
+    let mut tasks_truncated = false;
+    let budget = limit.saturating_add(1);
+    let page_size = page_size.clamp(1, 1000) as usize;
+    loop {
+        let want = budget.saturating_sub(tasks.len()).min(page_size);
+        if want == 0 {
+            break;
+        }
+        let page = business_api::list_todo_tasks_page_with_description(
+            pool,
+            &filter,
+            cursor.as_ref(),
+            want as u32,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let got = page.items.len();
+        tasks.extend(page.items);
+        if tasks.len() > limit {
+            tasks.truncate(limit);
+            tasks_truncated = true;
+            break;
+        }
+        if got == 0 || !page.has_more {
+            break;
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
     }
 
     let mut undone = 0i64;
@@ -3985,7 +4016,7 @@ mod tests {
     /// 快照截断语义：等于上限不截断，超过才截断并置提示位。
     #[test]
     fn snapshot_truncates_only_above_limit() {
-        assert_eq!(SNAPSHOT_TASK_LIMIT, 100_000);
+        assert_eq!(SNAPSHOT_TASK_LIMIT, 200_000);
         let dir = unique_dir("limit");
         let rt = runtime();
         let pool = rt
@@ -4014,6 +4045,50 @@ mod tests {
         assert_eq!(capped.tasks.len(), 1);
         assert!(capped.tasks_truncated);
 
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 键集分页装载（R50）：小页多轮拼装全部任务、顺序为 updated_at DESC + id DESC，
+    /// 超过上限才截断；用于验证 >100k 分页通道（每页 2 条 × 3 页）。
+    #[test]
+    fn snapshot_keyset_pages_assemble_all_tasks_in_order() {
+        let dir = unique_dir("keyset");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        for idx in 0..5 {
+            rt.block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: format!("分页任务-{idx}"),
+                    ..Default::default()
+                },
+            ))
+            .expect("seed task");
+        }
+        let full = rt
+            .block_on(load_snapshot_with_limit_and_page(&pool, 5, 2))
+            .expect("paged snapshot");
+        assert_eq!(full.tasks.len(), 5, "2 条/页 × 3 页应全部装载");
+        assert!(!full.tasks_truncated);
+        let ids: std::collections::HashSet<i64> = full.tasks.iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), 5, "分页不得重复或丢行");
+        for pair in full.tasks.windows(2) {
+            assert!(
+                pair[0].updated_at > pair[1].updated_at
+                    || (pair[0].updated_at == pair[1].updated_at && pair[0].id > pair[1].id),
+                "应为 updated_at DESC, id DESC：{:?} → {:?}",
+                (pair[0].id, pair[0].updated_at),
+                (pair[1].id, pair[1].updated_at)
+            );
+        }
+        let capped = rt
+            .block_on(load_snapshot_with_limit_and_page(&pool, 3, 2))
+            .expect("paged snapshot above limit");
+        assert_eq!(capped.tasks.len(), 3);
+        assert!(capped.tasks_truncated);
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
     }

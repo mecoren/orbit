@@ -192,6 +192,8 @@ enum TaskSortKey {
     Priority,
     /// 创建时间：默认降序
     Created,
+    /// 更新时间：默认降序（Rune 全量快照分页键集装载；与 list_with_description 同序）
+    Updated,
     /// 完成时间（Logbook 通道）：无完成时间恒沉底，默认降序
     DoneAt,
 }
@@ -204,6 +206,7 @@ impl TaskSortKey {
             Some("start") => Ok(Self::Start),
             Some("priority") => Ok(Self::Priority),
             Some("created") => Ok(Self::Created),
+            Some("updated") => Ok(Self::Updated),
             Some("done_at") => Ok(Self::DoneAt),
             Some("title") => Err(CoreError::Other(
                 "title 排序不支持键集分页（中文拼音序无法在 SQL 侧复刻），请走全量通道".into(),
@@ -219,6 +222,7 @@ impl TaskSortKey {
             Self::Start => "start",
             Self::Priority => "priority",
             Self::Created => "created",
+            Self::Updated => "updated",
             Self::DoneAt => "done_at",
         }
     }
@@ -228,7 +232,10 @@ impl TaskSortKey {
         match raw.map(str::trim) {
             Some("asc") => false,
             Some("desc") => true,
-            _ => matches!(self, Self::Priority | Self::Created | Self::DoneAt),
+            _ => matches!(
+                self,
+                Self::Priority | Self::Created | Self::Updated | Self::DoneAt
+            ),
         }
     }
 
@@ -244,6 +251,8 @@ impl TaskSortKey {
             (Self::Priority, true) => "ORDER BY priority DESC, position ASC, id ASC",
             (Self::Created, false) => "ORDER BY created_at ASC, id ASC",
             (Self::Created, true) => "ORDER BY created_at DESC, id DESC",
+            (Self::Updated, false) => "ORDER BY updated_at ASC, id ASC",
+            (Self::Updated, true) => "ORDER BY updated_at DESC, id DESC",
             (Self::DoneAt, false) => "ORDER BY (done_at IS NULL) ASC, done_at ASC, id ASC",
             (Self::DoneAt, true) => "ORDER BY (done_at IS NULL) ASC, done_at DESC, id DESC",
         }
@@ -369,15 +378,20 @@ fn cursor_predicate(sort: TaskSortKey, desc: bool, c: &ListCursor) -> (String, V
             binds.push(BindVal::Int(c.id));
             " AND (position > ? OR (position = ? AND id > ?))".to_string()
         }
-        TaskSortKey::Created => {
+        TaskSortKey::Created | TaskSortKey::Updated => {
             let ts = c.key.unwrap_or(0.0);
             binds.push(BindVal::Real(ts));
             binds.push(BindVal::Real(ts));
             binds.push(BindVal::Int(c.id));
-            if desc {
-                " AND (created_at < ? OR (created_at = ? AND id < ?))".to_string()
+            let column = if sort == TaskSortKey::Updated {
+                "updated_at"
             } else {
-                " AND (created_at > ? OR (created_at = ? AND id > ?))".to_string()
+                "created_at"
+            };
+            if desc {
+                format!(" AND ({column} < ? OR ({column} = ? AND id < ?))")
+            } else {
+                format!(" AND ({column} > ? OR ({column} = ? AND id > ?))")
             }
         }
         TaskSortKey::Priority => {
@@ -428,6 +442,7 @@ fn cursor_from_task(
         TaskSortKey::Start => (t.start_date.map(|v| v as f64), None),
         TaskSortKey::Priority => (Some(t.priority as f64), Some(t.position)),
         TaskSortKey::Created => (Some(t.created_at as f64), None),
+        TaskSortKey::Updated => (Some(t.updated_at as f64), None),
         // 游标里 done_at 可能为空（历史数据）——真实空值不能折成 0，
         // 否则会落进「有完成时间」段而不是 NULL 尾段
         TaskSortKey::DoneAt => (t.done_at.map(|v| v as f64), None),
@@ -443,8 +458,8 @@ fn cursor_from_task(
 
 /// 任务键集分页查询（P1 50k 规模档）。
 ///
-/// 与 [list] 的区别：排序键下推到 SQL（manual/due/start/priority/created/done_at
-/// 六档）、用游标代替 OFFSET、返回
+/// 与 [list] 的区别：排序键下推到 SQL（manual/due/start/priority/created/updated/done_at
+/// 七档）、用游标代替 OFFSET、返回
 /// `has_more` 与下一页游标。`limit` 上限 1000（窗口化首屏 200～500 足够；
 /// 大值只会让单次 IPC 传输变大，失去窗口化意义）。
 ///
@@ -455,6 +470,26 @@ pub async fn list_tasks_page(
     filter: &ListFilter,
     cursor: Option<&ListCursor>,
     limit: u32,
+) -> CoreResult<TodoTaskPage> {
+    list_tasks_page_inner(pool, filter, cursor, limit, false).await
+}
+
+/// 带 description 真值的键集分页（Rune 全量快照分页装载用；Tauri 列表仍走瘦行通道）。
+pub async fn list_tasks_page_with_description(
+    pool: &SqlitePool,
+    filter: &ListFilter,
+    cursor: Option<&ListCursor>,
+    limit: u32,
+) -> CoreResult<TodoTaskPage> {
+    list_tasks_page_inner(pool, filter, cursor, limit, true).await
+}
+
+async fn list_tasks_page_inner(
+    pool: &SqlitePool,
+    filter: &ListFilter,
+    cursor: Option<&ListCursor>,
+    limit: u32,
+    include_description: bool,
 ) -> CoreResult<TodoTaskPage> {
     let sort = TaskSortKey::parse(filter.sort_key.as_deref())?;
     let desc = sort.is_desc(filter.sort_dir.as_deref());
@@ -483,7 +518,7 @@ pub async fn list_tasks_page(
         .as_deref()
         .map(str::trim)
         .is_some_and(|k| !k.is_empty());
-    let select_expr = task_list_columns(has_keyword);
+    let select_expr = task_list_columns(include_description || has_keyword);
     let sql = format!(
         "SELECT {} FROM todo_tasks WHERE is_deleted = 0{} {} LIMIT ?",
         select_expr,
@@ -2542,6 +2577,8 @@ mod keyset_paging_tests {
             ("priority", None),
             ("priority", Some("asc")),
             ("created", None),
+            ("updated", None),
+            ("updated", Some("asc")),
         ] {
             let f = filter(key, dir);
             let full: Vec<i64> = list_tasks_page(&pool, &f, None, 1000)

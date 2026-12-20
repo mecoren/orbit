@@ -226,7 +226,7 @@ pub async fn list_todo_tasks_with_description(
 
 /// 任务键集分页（P1 50k 规模档）：列表窗口化/增量加载的唯一读通道。
 ///
-/// - `filter.sort_key` 只接受 manual/due/start/priority/created/done_at（title 走旧通道）；
+/// - `filter.sort_key` 只接受 manual/due/start/priority/created/updated/done_at（title 走旧通道）；
 /// - `cursor` 为上一页返回的 [ListCursor]，首页传 None；
 /// - `limit` 内部钳制到 1..=1000。
 ///
@@ -238,6 +238,19 @@ pub async fn list_todo_tasks_page(
     limit: u32,
 ) -> CoreResult<TodoTaskPage> {
     generic_repo::list_tasks_page(pool, filter, cursor, limit).await
+}
+
+/// 带 description 真值的任务键集分页（R50：Rune 快照 >100k 分页装载）。
+///
+/// 与 [list_todo_tasks_page] 同口径与排序档，额外回 `description` 真值；
+/// Tauri 列表仍走瘦行通道，仅 Rune 快照装载调用。
+pub async fn list_todo_tasks_page_with_description(
+    pool: &SqlitePool,
+    filter: &ListFilter,
+    cursor: Option<&ListCursor>,
+    limit: u32,
+) -> CoreResult<TodoTaskPage> {
+    generic_repo::list_tasks_page_with_description(pool, filter, cursor, limit).await
 }
 
 /// 任务总览（P1 窗口化配套）：总数 + 按项目的未完成计数。
