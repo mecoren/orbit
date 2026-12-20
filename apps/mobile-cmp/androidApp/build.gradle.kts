@@ -48,9 +48,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // CMP 端仅使用 Compose + Miuix + SaltUI。SaltUI 动画依赖 ART 内部 API 兜底路径
-    // （AndroidHiddenApiBypass）；按 SaltUI 官方口径关闭依赖信息上报，避免依赖元数据
-    // 被 Google Play 拒收（APK/Bundle 均不写入 dependencies 块）。
+    // CMP 端仅使用 Compose Multiplatform + Miuix 全家桶（无第三方 UI 组件库）。
+    // 沿用上架硬化口径关闭依赖元数据上报（APK/Bundle 均不写入 dependencies 块）。
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false

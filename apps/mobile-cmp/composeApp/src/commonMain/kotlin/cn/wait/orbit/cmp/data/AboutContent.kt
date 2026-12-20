@@ -288,6 +288,22 @@ object AboutContent {
                 OssSource.COMPOSE,
             ),
             OssComponent(
+                "Miuix Material",
+                "0.9.5-rc06",
+                "Apache-2.0",
+                "https://github.com/compose-miuix-ui/miuix",
+                "主题与材质桥（ThemeController / Material 3 色板）",
+                OssSource.COMPOSE,
+            ),
+            OssComponent(
+                "Miuix Icons Symbol",
+                "0.9.5-rc06",
+                "Apache-2.0",
+                "https://github.com/compose-miuix-ui/miuix",
+                "Miuix 符号图标依赖（OS4 顶栏/偏好组件配套）",
+                OssSource.COMPOSE,
+            ),
+            OssComponent(
                 "Material Color Utilities",
                 "6.1.0",
                 "Apache-2.0",

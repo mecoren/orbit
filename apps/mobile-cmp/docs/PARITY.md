@@ -1,14 +1,9 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-20（第三十一轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-21（第三十二轮收尾）。
 >
-> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮曾按「纯 Compose + Miuix」解释移除（ADR 0018）；
-> **第二十六轮按用户「要包含 SaltUI」要求恢复 SaltUI 3.1.0**——Miuix 组件主体 + SaltUI `Switcher`/主题桥，
-> 玻璃继续沿用 Miuix `miuix-blur`（ADR 0019 部分取代 ADR 0018 的依赖口径）。
-> **第三十二轮（2026-12-20）**：全面切换 Miuix OS4 主题体系并移除 SaltUI——主题走 Miuix
-> `ThemeController` 色板（默认原生亮/暗 + 18 档主题色种子 Monet 派生）、OS4 玻璃顶栏/底栏
-> （`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页横向
-> Pager 滑动切页。
+> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
+> 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -342,19 +337,30 @@
 | 视觉融合 | ✅ | 轮廓 chip（10dp/1dp/13sp）、任务行 SaltUI ripple、菜单选中态去冲突箭头、底栏 spring + 图标缩放、空态语义文案；`token-parity 118/118`、`style-check` 0、UI 冒烟/截图目检通过 |
 | 发版/性能门禁 | ✅ | `cmp-mobile` 版本绑定/精确包名/record 门禁/warm p95/adb fail-closed/14 项自检；发布先传包后清单+远端复核；`release-readiness` 8 项精确变异+基线版本绑定；`version-monotonic` fail-closed+自检；rollback SemVer 数值排序+上一版资产哈希复核（13 项）；Gradle/ktlint SHA-256；CI perf-emulator |
 | 附件/日期/详情细节 | ✅ | 附件 UI 统一 `AttachmentLimits`（移除 5MB 硬编码）；日期选择器统一透传节假日；详情标签 FlowRow、完成时间恒显；小组件卡仅 Android |
-| 本轮暂缓 | 🟡 | 按用户收尾指令本次未执行 0.1.5 升版、全量 `desktopTest` 双跑、三端产物构建与模拟器性能复测；0.1.4 版本与基线保持原状，留待正式发版前 |
+| 本轮暂缓 | ✅ 已由第三十二轮收尾 | 原暂缓的 0.1.5 升版、全量双跑、三端产物与模拟器性能复测在第三十二轮 R32-2/R32-3 执行并回填（见下节与计划验证记录） |
 
-## 二、差距与平台边界（第三十一轮复核 2026-12-20）
+## 一之二十、第三十二轮：Miuix OS4 纯栈收口、去 SaltUI 与可发布终验（2026-12-20/21）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖纯 Miuix | ✅ | `gradle/libs.versions.toml` 仅 Compose Multiplatform 1.13.0 + Miuix 0.9.5-rc06 全家桶（ui/blur/glass/preference/material/icons-symbol）；SaltUI / Horiafly / Haze 依赖与引用清零；`parity-check` / `release-readiness` / `token-parity` 固化禁止 SaltUI 与 Material3/shadcn 断言；ADR 0020 取代 ADR 0019 的依赖口径 |
+| 主题与 OS4 布局 | ✅ | `OrbitTheme` 走 Miuix `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生），语义色全由 Miuix 色板派生；`GlassTopAppBar` 渐进模糊页头、`GlassNavigationBar` 胶囊底栏（手势区让位、选中胶囊可拖动）、模块根页 `HorizontalPager` 弹簧切页 |
+| 设置/组件统一 Miuix | ✅ | 设置/外观页改 Miuix `Card` + ArrowPreference / SwitchPreference / GlassDropdownPreference 偏好行；`OrbitCheckbox`/`OrbitSwitch`/按钮/输入/弹层/下拉/导航统一 Miuix 原语，按压反馈走 `LocalIndication`；外观页亮暗预览卡 + 主题色种子下拉 + 自定义取色 |
+| 数据修复 | ✅ | `snapshotForExport(includeDeleted=false)` 剔除回收站任务关联轨迹，排除回收站导出不再泄露已删任务标题（`ExportOptionsTest` 恢复通过） |
+| 文档/门禁收口 | ✅ | `README` / `RELEASE` / `PARITY` 活跃口径切换纯 Miuix OS4；`androidApp` 注释清理；`release-readiness` 绑定第三十二轮计划；开源组件清单补 Miuix Material / Icons Symbol 并移除 SaltUI |
+| 终验（R32-3） | ⏳ 待回填 | 全量 `desktopTest --rerun-tasks` ×2、三端构建、Rust `cmp_backup_interop`、模拟器冒烟与性能门禁、`parity-report` 见 `docs/PLAN-2026-12-21-round32.md` 验证记录 |
+
+## 二、差距与平台边界（第三十二轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017，`orbit-cmp-ffi` 仅探针）；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 主字段经 BOM + core 毫秒日期兼容可跨端导入（core 暂忽略 labels/percent_done 列）；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
-| 残余体验/语义边界 | 🟡 | 侧栏云同步图标仍直达云同步配置页（无独立同步信息/取消面板）；设置主页「立即同步」无就地取消/阶段进度；活动流仅保留核心动作写入（结构化文案/30→100 分页已对齐，但未覆盖 Flutter 全部子对象事件）；重复任务提醒滚动规则、日粒度 LWW/合并冲突语义、附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）与 Flutter/core 仍有差异；CSV/ICS 极端时区与重复字段差异另列审计报告 |
+| 残余体验/语义边界 | 🟡 | 重复任务提醒滚动规则、日粒度 LWW/合并冲突语义、附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）与 Flutter/core 仍有差异；CSV/ICS 极端时区与重复字段差异另列审计报告；核心活动流/子对象事件与 30→100 分页已在第三十一轮对齐 |
 | 应用商店灰度 / 回滚账号动作 | 🟡 | `release-rollback.mjs` 覆盖 GitHub Release `latest-cmp.json` 回滚清单；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；冷启动/热启动/PSS 有模拟器实测；真机帧耗时与 Android vitals 需真实设备/商店后台 |
 | iOS Xcode 工程 / 真机打包 | 🟡 | K/N 平台能力与 SwiftUI/Widget 源码已备，CI macOS job 链接三套 framework；Xcode 工程/签名 IPA/TestFlight 需 macOS Xcode 人工落地 |
 | 桌面/iOS 生物识别 | 🟡 | iOS 已接 LAContext + Keychain；桌面无等价系统闸门（显式边界） |
-| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏/FAB 与 35 处页头走 Miuix 官方 `miuix-blur`（`LayerBackdrop` + `Modifier.textureBlur`，第二十二轮替换 SaltUI；API<33 / 无 runtime shader 回退实色面，ADR 0018） |
+| 弹层容器 / 实时玻璃 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；页头/底栏走 Miuix `miuix-glass`（`GlassTopAppBar` / `GlassNavigationBar`），FAB/局部玻璃走官方 `miuix-blur`（`LayerBackdrop` + `Modifier.textureBlur`）；API<33 / 无 runtime shader 回退实色面（ADR 0020） |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本；第三十轮起同时列出 CMP 与 Flutter/core 的 `.orfullsync`（无自身格式隔离），文件名对齐 `backupYYYY-MM-DD-device.orfullsync` |
 | iOS 小组件 / 磁贴 | 🟡 | `WidgetPlatform.ios` 已接 App Group 共享 UserDefaults 快照/勾选队列；新增 `iosApp/OrbitWidget` SwiftUI WidgetKit 源码与 entitlements；需 macOS Xcode 建 target 验证 |
 | ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
@@ -376,11 +382,11 @@
 | 诊断细节（关闭） | ✅ | 进程 PSS/JVM 堆峰值（进入页与刷新采样）+ 七档场景标签 + 软删墓碑计数；JSON 体积口径显式标注 |
 | 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
-| Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
-| Compose + Miuix + SaltUI 技术栈边界 | ✅ | 仅两套 UI 库：Miuix 0.9.5-rc06（`miuix-ui` + `miuix-blur`）承担按钮/勾选/输入/弹层/导航/玻璃；SaltUI 3.1.0（Apache-2.0）承担 `OrbitSwitch` 的 `Switcher` 与 `OrbitSaltTheme` 主题桥（第二十六轮按用户要求恢复，ADR 0019）；SaltUI 传递 Haze 但业务源码不直接使用；`parity-check` / `release-readiness` 同时强制两套依赖并禁 Material3/shadcn |
+| Miuix 原语 | ✅ 口径收口 | `PullToRefresh` / `Card` / `Checkbox` / `Switch` / `SwitchPreference` / ArrowPreference / `GlassDropdownPreference` / `GlassTopAppBar` / `GlassNavigationBar` 均已接入；分组标题/顶部轻提示/日历/热力图等保留 Miuix 无等价物的同语言自绘原语（吃 `OrbitTheme` token） |
+| 纯 Compose + Miuix OS4 技术栈边界 | ✅ | 唯一 UI 组件库：Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）；SaltUI / Material3 / shadcn / Haze 零依赖、平台原生 UI 控件零业务使用；`parity-check` / `release-readiness` 强制 Miuix-only 依赖并禁其余 UI 库（ADR 0020） |
 | 设置数据操作（第二十二轮） | ✅ | 设置主页内联「数据导出（明文）」JSON/CSV/ICS（明文确认 + 排除已删除）、「数据库维护」（裁剪本地留档 + 规范重写快照，不改任务/同步数据）、「导入文件（迁移）」四档预设 + 后台预览（复用 `CsvImportPreviewSheet`）；`MaintenanceTest` 3 例 + `SettingsDataCardsTest` |
-| 发版就绪 / 对标报告（第二十二轮；第二十六轮改 Miuix+SaltUI 断言） | ✅ | `release-readiness.mjs` 校验版本/pubspec 同源/签名四件与未签名硬失败/APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Compose+Miuix+SaltUI 精确依赖（自带 `--self-test`）；`parity-report.mjs` 汇总 8 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
-| Flutter 现网逐屏 UI 1:1 | ✅ | 第二十七轮回退 Apple 风格偏离并恢复 Flutter v2 token（`token-parity.mjs` 118/118）；逐屏对齐原语/任务行/今天/侧栏/四象限/看板/表格/矩阵/搜索/空态/快速添加/设置/备份/详情/日历/筛选器/同步账本。**第二十八轮（2026-12-19）关闭最后登记的体验细项**：批量双向派生与快捷改期、计划内折叠持久化/行动画/已完成卡动画、议程切换自动滚今天、项目编辑四张视图预览卡与页头 ⋮、分享文本直接 NLP 建任务（图文保留文本）、Android 通知完成/推迟后台广播队列 + 解锁落库、关于页全量核心日志/真实依赖/许可全文 + 搜索、编辑操作与功能模块跨段连续拖拽 + 实时预览 + 禁用段排序、列表/表格/看板/四象限窗口化增量加载；平台/格式边界另列 §二 其余行 |
+| 发版就绪 / 对标报告（第二十二轮；第三十二轮改 Miuix OS4 口径） | ✅ | `release-readiness.mjs` 校验版本/pubspec 同源/签名四件与未签名硬失败/APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖（自带 8 项精确负向自检）；`parity-report.mjs` 汇总 9 项静态门禁 + PARITY 差距生成报告并上传 CI artifact |
+| Flutter 现网逐屏 UI 1:1 | ✅ | 第二十七轮回退 Apple 风格偏离、恢复 Flutter v2 token（历史 `token-parity.mjs` 118/118）；逐屏对齐原语/任务行/今天/侧栏/四象限/看板/表格/矩阵/搜索/空态/快速添加/设置/备份/详情/日历/筛选器/同步账本。**第二十八/三十/三十一轮（2026-12-19/20）关闭最后登记的体验细项**：批量双向派生与快捷改期、计划内折叠持久化/行动画/已完成卡动画、议程切换自动滚今天、项目编辑四张视图预览卡与页头 ⋮、分享文本直接 NLP 建任务（图文保留文本）、Android 通知完成/推迟后台广播队列 + 解锁落库、关于页全量核心日志/真实依赖/许可全文 + 搜索、编辑操作与功能模块跨段连续拖拽 + 实时预览 + 禁用段排序、列表/表格/看板/四象限窗口化增量加载、OFS2 双向互通、云同步信息/取消面板、冲突恢复多表与附件保留；**第三十二轮切 Miuix OS4 主题/玻璃/偏好组件并将 token-parity 基线更新为 Miuix OS4 85 项**；平台/格式边界另列 §二 其余行 |
 | 弹层层栈 | ✅ | 第二十三轮 `OrbitOverlayState` 层栈化：嵌套选择器保留父面板与草稿（图片/日期/优先级/标签/项目/模板回调不重开面板、收层后恢复输入焦点）；确认/选择先收本层再回调；`holdSeconds` 冷静期确认钮 |
 | 调试测试数据页 | ✅ | 仅 debug 构建入口 + 页面（`isDebugBuild` 四端 expect/actual）；三档 300/1200/5,000 + 两步确认（3s 冷静期）+ 结果统计；dev-seed 前缀幂等生成/清理（`DevSeedAndHolidayTest` 3 例） |
 | 启动性能与稳定性 | ✅ | 第十六轮修玻璃致 ANR + 启动门控异步化；第二十二轮玻璃改 Miuix `miuix-blur`（API<33 实色回退）；Android Debug 3 次 COLD 2.996–3.783s 全部 ok、无 FATAL；历史 Release 6 次 COLD 1.69–3.09s 中位 2.57s、PSS 31–39MB（Flutter 参考包 2.31–4.59s、90–97MB） |

@@ -59,7 +59,7 @@
 | --- | --- | --- |
 | mobile-cmp / build-test | `desktopTest`（全量逻辑/仓库/同步/UI，连跑门禁口径） | 版本漂移、逻辑回归 |
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease -PorbitCmpAllowUnsignedRelease=true`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
-| mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix + SaltUI）/Flutter token 逐值对拍/样式/静态风格/日志同源 |
+| mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix 全家桶，禁 SaltUI/Material3/shadcn）/OS4 基线与功能 token 校验/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs --self-test`（负向自检） | 版本同源/签名门禁/三端产物/发布 job/灰度回滚文档/依赖口径缺项即拦停 |
 | mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 9 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `cmp-mobile.mjs --self-test` + `--gate`（fail-closed：阈值/指标缺项 exit 1 必拦；exit 0 通过 / exit 2 无设备或 jank 无有效样本显式 SKIP；软件 GPU 模拟器需显式 `--allow-jank-skip` 才按冷/热启动与 PSS 判定；`--record` 仅允许 CMP 包，禁止 `--label flutter` 污染基线） | 冷启动 p50/p95、热启动 p50、PSS 超阈值即失败；jank 需有效设备帧样本，缺项不伪报通过（已移除 `continue-on-error`） |
@@ -188,13 +188,14 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.5-rc06（`miuix-ui` + 官方 `miuix-blur 0.9.5-rc06`）+ SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**。
 
-> **Compose + Miuix + SaltUI 技术栈（ADR 0019）**：第二十六轮按用户要求恢复 SaltUI 3.1.0 与
-> `OrbitSaltTheme` 主题桥；依赖只允许 Compose Multiplatform + Miuix（`miuix-ui` / `miuix-blur`）
-> + SaltUI（`salt-ui`，Apache-2.0），禁止 Material3/shadcn 等其它 UI 框架。玻璃仍走
-> `LayerBackdrop` + `Modifier.textureBlur`（不恢复软件 GPU ANR 的 SaltUI Haze 玻璃），
-> 开关走 SaltUI `Switcher`（Miuix 主体 + SaltUI 择优融合）。
+> **纯 Compose + Miuix OS4 技术栈（ADR 0020）**：唯一 UI 组件库为 Miuix，第二十六轮曾恢复的
+> SaltUI 已在第三十二轮彻底移除（依赖/主题桥/Switcher/盐系 ripple 清零）；禁止 SaltUI、Material3、
+> shadcn 等其它 UI 框架与平台原生 UI 控件。主题走 Miuix `ThemeController`（默认 `#3482FF` 原生
+> 亮/暗 + 18 档种子色 Monet 派生），页头/底栏走 `GlassTopAppBar` / `GlassNavigationBar`，
+> 设置/外观页走 `Card` 与 ArrowPreference / SwitchPreference / GlassDropdownPreference 偏好行；
+> FAB/局部玻璃继续使用 `miuix-blur`（`LayerBackdrop` + `textureBlur`，无 shader 时实色回退）。
 > **Android minSdk 26**：`miuix-blur-android` 清单声明 33（AGSL 需求），本端用
 > `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 保留 26；API<33 库内
 > `isRuntimeShaderSupported()` 返回 false，`OrbitGlass` 提前铺实色回退面，不触发 API 33 调用。
@@ -221,7 +222,7 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
 
 **MSI 中文控制台注意**：jpackage 解析 WiX `light.exe -?` 的中文输出会乱码并报
 "version ?? required 3.0"。用 `chcp 65001` 的批处理调用 jpackage 即可（本机已验证，
-产物 `Orbit CMP-0.1.4.msi` 67,689,162 B）。本机若提示找不到 WiX：把
+产物 `Orbit CMP-<版本>.msi`，大小见当轮验证记录）。本机若提示找不到 WiX：把
 `%GRADLE_USER_HOME%/compose-jb/wix311.zip` 解压到同级 `wix311/` 并设 `WIX_PATH` 指向该目录
 （或加入 PATH）。CI 的 windows runner 为 en-US，不受影响。
 

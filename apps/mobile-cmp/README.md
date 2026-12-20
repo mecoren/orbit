@@ -1,8 +1,11 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
-用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.5-rc06（含官方 `miuix-blur 0.9.5-rc06`）+ SaltUI 3.1.0** 复刻 Orbit Flutter 移动端的原生多平台实现；
-严格只使用这两套 UI 库，不引入其他 UI 框架或第三方组件库（ADR 0019：Miuix 主体 + SaltUI Switcher/主题桥，玻璃继续走 Miuix `miuix-blur`）。
-业务口径、版式、色彩 token 与 `apps/mobile`（Flutter）逐值对齐；数据层暂时为 Kotlin 本地仓库
+用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.5-rc06 全家桶**（`miuix-ui` / `miuix-blur` /
+`miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）复刻 Orbit Flutter
+移动端的原生多平台实现；**唯一 UI 组件库为 Miuix**，不引入 SaltUI、Material3、shadcn 或其它第三方
+UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
+主题、OS4 玻璃顶栏/胶囊底栏、偏好设置行、勾选、开关、按钮、输入、弹层与导航全部由 Miuix 原语承载；
+业务口径与数据语义对齐 `apps/mobile`（Flutter），数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
 
 ## 技术栈（2026-12 稳定矩阵）
@@ -11,8 +14,7 @@
 | --- | --- | --- |
 | Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
-| Miuix UI | **0.9.5-rc06** | Maven Central 最新发布版（2026-12-19；0.9.4 为上一稳定，rc06 经编译/单测验证）：`miuix-ui` 组件主体 + 官方 `miuix-blur` 原生背景模糊 |
-| SaltUI | **3.1.0** | Maven Central 最新稳定版（Apache-2.0）：`OrbitSaltTheme` 主题桥 + `OrbitSwitch` 的 `Switcher` 融合（第二十六轮恢复） |
+| Miuix UI | **0.9.5-rc06** | Maven Central 最新发布版（2026-12-19；0.9.4 为上一稳定，rc06 经编译/单测验证）：`miuix-ui` 组件主体 + `miuix-blur` 原生背景模糊 + `miuix-glass` OS4 玻璃顶栏/胶囊底栏/下拉偏好 + `miuix-preference` 偏好行 + `miuix-material` ThemeController 色板 + `miuix-icons-symbol` |
 | Gradle / AGP | **9.9.4** / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
 | JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21） |
 | Ktor | **3.6.3** | WebDAV 同步 / 节假日更新 |
@@ -53,7 +55,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，318 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，330 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -130,9 +132,24 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   `iOSApp.swift` 前台通知 delegate；iOS 实际实现经 `kotlinc-native ios_simulator_arm64`
   类型检查通过。Rust/FRB 桥仍为架构边界（ADR 0014）。
 
+## Miuix OS4 主题与玻璃布局体系（第三十二轮，现行口径）
+
+- **唯一 UI 栈**：Compose Multiplatform 1.13.0 + Miuix 0.9.5-rc06 全家桶
+  （`ui/blur/glass/preference/material/icons-symbol`）；无 SaltUI / Material3 / shadcn /
+  其他第三方 UI 组件库，无平台原生 UI 控件（ADR 0020，取代 ADR 0019 的依赖口径）。
+- **主题**：`ThemeController` 驱动（默认 `#3482FF` 原生亮/暗 + 18 档主题色种子 Monet 派生），
+  Orbit 语义色全部由 Miuix 色板派生；外观页提供亮暗预览卡、主题色种子下拉与自定义取色。
+- **壳层**：`GlassTopAppBar` 渐进模糊页头、`GlassNavigationBar` OS4 胶囊底栏（手势区让位、
+  选中胶囊可拖动）、模块根页 `HorizontalPager` 弹簧左右滑动切页。
+- **组件**：设置/外观页 `Card` + ArrowPreference / SwitchPreference / GlassDropdownPreference
+  偏好行；勾选、开关、按钮、输入、弹层、导航统一 Miuix 原语；按压反馈走 `LocalIndication`
+  （Miuix 主题提供）；玻璃继续使用 `miuix-blur`（无 shader 时实色回退）。
+- **去 SaltUI**：依赖/主题桥/Switcher/盐系 ripple 全部移除，`parity-check` / `release-readiness`
+  / `token-parity` 固化 Miuix-only 断言与 OS4 基线。
+
 ## 纯 Miuix 技术栈与设置数据操作（第二十二轮）
 
-> 沿革：第二十二轮曾移除 SaltUI；**第二十六轮按用户「要包含 SaltUI」要求恢复 SaltUI 3.1.0 依赖/主题桥/Switcher**（玻璃仍为 Miuix `miuix-blur`，见 ADR 0019 与下文第二十六轮小节）；本节保留为当时决策记录。
+> 沿革：第二十二轮首次移除 SaltUI（ADR 0018）；第二十六轮曾按当时用户口径恢复 SaltUI 3.1.0（ADR 0019，历史）；**第三十二轮再次并最终移除 SaltUI**，切换 Miuix OS4 纯栈（ADR 0020，现行口径）。本节保留为当时决策记录。
 
 - **依赖收敛**：移除 SaltUI 3.1.0、`OrbitSaltTheme` 与全部 `com.moriafly.*`；仅保留 Compose 1.13.0 + Miuix 0.9.4
   （`miuix-ui` + 官方 `miuix-blur` + 传递的 `miuix-shader`/`miuix-squircle`）；`parity-check` / `release-readiness`
@@ -197,7 +214,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 - **回归**：`FullBackupTest` 8 例、`BackupSchedulerTest` 6 例、`Round25BackupUiTest` 3 例（四段结构/下拉偏好、
   两段 5s + 设备身份保留、schema 第三段）；`desktopTest` **265/265 ×2**；离屏截图 `25-backup-*.png`。
 
-## 恢复 SaltUI：Miuix 主体 + SaltUI Switcher 融合（第二十六轮）
+## 恢复 SaltUI：Miuix 主体 + SaltUI Switcher 融合（第二十六轮，历史：第三十二轮已移除）
 
 - **依赖**：`gradle/libs.versions.toml` 恢复 `saltui = "3.1.0"` 与 `io.github.moriafly:salt-ui`；
   commonMain 同时依赖 `miuix-ui` + `miuix-blur` + `salt-ui`，仅两套 UI 库，无 Material3/shadcn/其它框架。
@@ -211,7 +228,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   `SettingsSubpagesParityTest` 断言关于页开源清单出现 SaltUI；新增 `docs/adr/0019-cmp-saltui-fusion.md`，
   ADR 0018 标注部分被取代。
 
-## Flutter 1:1 回归、SaltUI 融合与最新依赖（第二十七轮）
+## Flutter 1:1 回归、SaltUI 融合与最新依赖（第二十七轮，历史：第三十二轮已迁 OS4 纯 Miuix）
 
 - **依赖最新线**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、
   kotlinx-datetime **0.9.0**（迁移 `kotlin.time.Instant` / `TimeZoneContext` / `month.number`）、
@@ -289,11 +306,11 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 ```bash
 node scripts/sync-version.mjs          # 从 apps/desktop-tauri/package.json 同步版本
 node scripts/sync-version.mjs --check  # CI 校验
-node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix + SaltUI 依赖断言）
-node scripts/token-parity.mjs          # Flutter 现网 ↔ CMP token 逐值对拍（色彩/间距/圆角/组件几何）
-node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检
-node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（11 项）
-node ../../perf-metrics/cmp-mobile.mjs --self-test # 性能门禁自检（10 项 fail-closed）
+node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix 全家桶依赖断言，禁 SaltUI/Material3）
+node scripts/token-parity.mjs          # Miuix OS4 基线 + 功能色/间距/圆角/组件几何逐值校验（85 项）
+node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检（8 项精确变异）
+node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（13 项）
+node ../../perf-metrics/cmp-mobile.mjs --self-test # 性能门禁自检（14 项 fail-closed）
 node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md（9 门禁）
 ```
 
