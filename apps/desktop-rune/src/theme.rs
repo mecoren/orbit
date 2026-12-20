@@ -202,6 +202,8 @@ pub const FONT_WEIGHT_LABELS: [&str; 5] = ["细", "常规", "中等", "半粗", 
 
 static FONT_SCALE_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0f32
+static SYSTEM_TEXT_SCALE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0f32
 static FONT_WEIGHT_LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 pub fn set_font_scale(scale: f32) {
@@ -213,8 +215,24 @@ pub fn set_font_scale(scale: f32) {
     FONT_SCALE_BITS.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// 系统文本缩放（无障碍「文字大小」：`Cx::system_text_scale`，默认 1.0）；
+/// 与设置页字号档相乘后整体收敛在 0.75..=1.6，防止极端组合撑爆既有布局。
+pub fn set_system_text_scale(scale: f32) {
+    let scale = if scale.is_finite() {
+        scale.clamp(0.75, 1.6)
+    } else {
+        1.0
+    };
+    SYSTEM_TEXT_SCALE_BITS.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn system_text_scale() -> f32 {
+    f32::from_bits(SYSTEM_TEXT_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 pub fn font_scale() -> f32 {
-    f32::from_bits(FONT_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+    let base = f32::from_bits(FONT_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed));
+    (base * system_text_scale()).clamp(0.75, 1.6)
 }
 
 /// 字重档位（0..=4）；越界夹到 0..=4。
@@ -522,6 +540,36 @@ impl Palette {
         }
     }
 
+    /// 系统「提高对比度」：强化描边/控件边界与弱化文字对比（色相、背景与强调色不动，
+    /// 不改变任何几何）。由 `app::view` 按 `Cx::system_increased_contrast` 叠加。
+    pub fn with_increased_contrast(mut self) -> Self {
+        if self.dark {
+            self.muted = rgb(0xc7c7cf);
+            self.faint = rgb(0x9e9ea8);
+            self.stroke = rgba(0xffffff, 0.28);
+            self.stroke_strong = rgba(0xffffff, 0.48);
+            self.control = rgba(0xffffff, 0.14);
+            self.control_hover = rgba(0xffffff, 0.22);
+            self.control_checked = rgba(0xffffff, 0.28);
+            self.hover = rgba(0xffffff, 0.12);
+            self.hover_strong = rgba(0xffffff, 0.20);
+            self.press = rgba(0xffffff, 0.26);
+        } else {
+            self.muted = rgb(0x3f3f46);
+            self.faint = rgb(0x6b6b73);
+            self.stroke = rgba(0x111114, 0.26);
+            self.stroke_strong = rgba(0x111114, 0.46);
+            self.control = rgba(0xffffff, 0.92);
+            self.control_hover = rgb(0xffffff);
+            self.control_checked = rgb(0xffffff);
+            self.hover = rgba(0x111114, 0.10);
+            self.hover_strong = rgba(0x111114, 0.16);
+            self.press = rgba(0x111114, 0.20);
+        }
+        self.control_edge = remainder(self.stroke, self.stroke_strong);
+        self
+    }
+
     /// 优先级六档（1 灰 / 2 蓝 / 3 橙 / 4 红 / 5 深红 / 0 无）。
     pub fn priority(&self, level: i32) -> Color {
         match level {
@@ -685,6 +733,26 @@ pub fn build_menu_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 系统文本缩放与字号档相乘并整体收敛（0.75..=1.6）；提高对比度增强描边。
+    #[test]
+    fn system_text_scale_and_increased_contrast_tune_theme() {
+        let base = font_scale();
+        set_system_text_scale(1.25);
+        let expected = (base * 1.25).clamp(0.75, 1.6);
+        assert!((font_scale() - expected).abs() < 1e-4);
+        set_system_text_scale(f32::NAN);
+        assert!((font_scale() - base).abs() < 1e-4, "非法值回落 1.0");
+        let normal = Palette::of(false);
+        let contrast = normal.with_increased_contrast();
+        assert_ne!(contrast.stroke, normal.stroke);
+        assert_ne!(contrast.muted, normal.muted);
+        assert_ne!(contrast.control_edge, normal.control_edge);
+        assert_eq!(contrast.background, normal.background);
+        assert_eq!(contrast.accent, normal.accent);
+        let dark_contrast = Palette::of(true).with_increased_contrast();
+        assert_ne!(dark_contrast.stroke, Palette::of(true).stroke);
+    }
 
     /// 自定义强调色覆盖 accent/selection/on_accent，且解析容错。
     #[test]

@@ -16,6 +16,10 @@ use crate::ui::widgets::{self, NONE, ScrollWithBar};
 use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // 系统可访问性偏好：减少动效（停播自定义图标微动效；Rune 动效由 runtime
+    // 自动即时落定）、文本缩放（与字号档相乘）、提高对比度（强化描边/弱化文字）。
+    s.reduced_motion.set(cx.is_reduced_motion());
+    crate::theme::set_system_text_scale(cx.system_text_scale());
     let dark = s.theme_mode.resolve(cx.system_dark());
     // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
     // 不支持的机器保持实色底，不会出现透明黑窗（Argus supports_backdrop 同判据）。
@@ -24,6 +28,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         s.palette(cx.system_dark()).with_backdrop()
     } else {
         s.palette(cx.system_dark())
+    };
+    let p = if cx.system_increased_contrast() {
+        p.with_increased_contrast()
+    } else {
+        p
     };
     cx.focus_ring(2.0, 2.0, p.accent);
     // 桌面口径：tooltip 用主题色底 + 白字（AGENTS「悬浮提示统一主题色底白字」）。

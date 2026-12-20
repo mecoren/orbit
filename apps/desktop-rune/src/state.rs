@@ -828,6 +828,9 @@ pub struct State {
     /// 图标一次性 hover 动效（控件键 → 播放起点；空 = 零动画开销）。
     // bounded: 512 条上限，超出清空（与 Argus `IconMotions` 同策略）
     pub icon_plays: std::collections::HashMap<String, crate::icon_motion::IconPlay>,
+    /// 系统「减少动效」标志（`app::view` 每帧从 `Cx::is_reduced_motion` 同步；
+    /// 为真时停播自定义图标微动效，Rune 自身动效由 runtime 即时落定）。
+    pub reduced_motion: std::cell::Cell<bool>,
     /// 最近一帧窗口外层高度（时间轴等定高滚动区用；poll 更新）。
     pub viewport_h: f32,
     /// 最近一帧窗口外层宽度（Toast 宽度钳制用）。
@@ -1341,6 +1344,7 @@ impl Default for State {
             anim_t: 0.0,
             spinner_tick_at: 0.0,
             icon_plays: std::collections::HashMap::new(),
+            reduced_motion: std::cell::Cell::new(false),
             viewport_h: 832.0,
             viewport_w: 1280.0,
             desc_preview_enabled: true,
@@ -12892,6 +12896,9 @@ pub fn setup(s: &mut State, waker: Waker) {
 impl State {
     /// 启动一次图标动效（指针进入控件时；再次进入重新计时）。
     pub fn start_icon_play(&mut self, key: &str, motion: crate::icon_motion::Motion) {
+        if self.reduced_motion.get() {
+            return;
+        }
         if self.icon_plays.len() > 512 && !self.icon_plays.contains_key(key) {
             self.icon_plays.clear();
         }
@@ -12906,6 +12913,9 @@ impl State {
 
     /// 当前帧的图标姿态；没有播放在跑返回 None（按静止绘制，不建动画层）。
     pub fn icon_pose(&self, key: &str) -> Option<crate::icon_motion::Pose> {
+        if self.reduced_motion.get() {
+            return None;
+        }
         let play = self.icon_plays.get(key)?;
         let t = play.motion.played(Some(play.since), self.anim_t)?;
         Some(play.motion.pose(t))
@@ -12913,6 +12923,10 @@ impl State {
 
     /// poll 用：还有播放在跑 → 续帧；已结束的条目顺手清掉。
     pub fn tick_icon_motions(&mut self) -> bool {
+        if self.reduced_motion.get() {
+            self.icon_plays.clear();
+            return false;
+        }
         if self.icon_plays.is_empty() {
             return false;
         }

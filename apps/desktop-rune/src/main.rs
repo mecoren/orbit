@@ -45,6 +45,10 @@ fn main() {
     let mut app = App::new(desktop_spec())
         .titlebar(Titlebar::new(48.0).controls(false))
         .color_scheme(ColorScheme::System)
+        // 帧率上限（参考 opencode：活跃 60fps / 失焦可见窗 30fps，输入或重新聚焦即时解除；
+        // 空闲无动画时 runtime 自行停帧，不增加常驻功耗）。
+        .ambient_fps(60.0)
+        .unfocused_fps(30.0)
         // 键盘可达性：Tab 进入并遍历所有 focusable 控件（默认只在全键盘访问时启用）。
         .tab_visits_controls(true)
         // 全局热键：Alt+Shift+O 唤起主窗并聚焦快速添加（与 Tauri/GPUI 同档）。

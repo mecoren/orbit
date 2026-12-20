@@ -3810,4 +3810,60 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("project-review-1").is_some(), "待回顾徽标缺失");
     }
+
+    /// 系统「减少动效」停播自定义图标动效；「提高对比度 / 文本缩放」接入主题并零逃逸。
+    #[test]
+    fn system_reduced_motion_and_contrast_are_honored() {
+        use crate::state::{Page, QuickView, ViewMode};
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "高对比任务", 0), task_item(2, "已完成", 1)],
+            all: 2,
+            undone: 1,
+            done: 1,
+            today: 1,
+            week: 1,
+            projects: vec![project(1, "p1", "工作", None)],
+            ..crate::service::Snapshot::default()
+        });
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-a11y-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.set_system_reduced_motion(true);
+        rt.set_system_increased_contrast(true);
+        rt.set_system_text_scale(1.25);
+        rt.update(|s, _| s.start_icon_play("view-board", crate::icon_motion::Motion::Pop));
+        rt.frame(0.0);
+        assert!(rt.state.reduced_motion.get(), "视图应读取系统减少动效标志");
+        assert!(
+            rt.state.icon_pose("view-board").is_none(),
+            "减少动效下不播自定义图标动效"
+        );
+        // 高对比 + 文本缩放 1.25：主视图与统计页在 900×600 下仍零横向逃逸。
+        rt.update(|s, _| {
+            s.page = Page::Todo;
+            s.view_mode = ViewMode::Board;
+        });
+        rt.frame(0.0);
+        rt.update(|s, _| s.page = Page::Stats);
+        rt.frame(0.0);
+        let escapes: Vec<String> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+            .map(|w| format!("{}（{:.1}pt）", w.message, w.overflow_pt))
+            .collect();
+        assert!(
+            escapes.is_empty(),
+            "高对比/文本缩放下横向逃逸：{}",
+            escapes.join("; ")
+        );
+        // 恢复系统文本缩放，避免全局原子影响后续用例。
+        rt.set_system_text_scale(1.0);
+        rt.frame(0.0);
+    }
 }
