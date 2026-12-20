@@ -637,6 +637,23 @@ impl Palette {
         };
         rgb(hex)
     }
+
+    /// 四象限识别色（R51 对齐 Tauri `QUADRANT_COLOR` 语义：①红橙 ②琥珀 ③强调
+    /// ④绿；取 Apple 色板可读值，不引入旧蓝/饱和强调色）。
+    pub fn quadrant(&self, slot: usize) -> Color {
+        match slot % 4 {
+            0 => self.danger,
+            1 => {
+                if self.dark {
+                    rgb(0xf2b84b)
+                } else {
+                    rgb(0xc4851a)
+                }
+            }
+            2 => self.accent,
+            _ => self.ok,
+        }
+    }
 }
 
 // ── 主题预设（对齐 Tauri 5 套预设 + 默认墨色）────────────────────────────────
