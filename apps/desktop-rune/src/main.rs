@@ -10,17 +10,18 @@ use orbit_rune::{desktop_spec, state::State};
 use rune::{App, ColorScheme, Titlebar, WindowBackdrop, WindowOptions};
 
 fn main() {
-    // Rune b8a1011e57 起 `RUNE_SPATIAL_NODES` 默认开启（GPU 路径的 48B 空间偏移/纯滚动快路径）；
-    // 但 Rune 的 CpuPainter 在 spatial 激活时会跳过 localized_patch 与 tile scroll::plan 快路径
-    // （c5cfdca44d 复核仍适用）。
-    // Windows 默认真窗走 CpuFirst::Only：在 Rune 首次读取该 OnceLock 前显式关闭以保住 CPU 局部更新
-    // 与滚动优化；GPU/离屏（含无头工具与 ORBIT_RUNE_GPU=1）保持新默认。
+    // R50：AMD 驱动更新（32.0.31007.5012）后复验 GPU/Mica 路径 20k 暖启 62–82ms、
+    // WS 123.3–124.2MB、idle 0.0 s/5s（6 跑 1 次启动抖动）；Windows 真窗默认恢复
+    // 透明/Mica + GPU（保留滚轮滑行与 `RUNE_SPATIAL_NODES` 新默认）。
+    // 旧驱动若复现 amdxc64 着色器编译线程 100% CPU，设 `ORBIT_RUNE_CPU=1` 回退
+    // CpuPainter opaque + `wheel_glide(false)`，并在 Rune 首次读取 OnceLock 前关 spatial；
+    // `ORBIT_OPAQUE_WINDOW=1` 仍用于无 Mica 截图/自动化（未显式 `ORBIT_RUNE_GPU=1` 时走 CPU 回退）。
+    let force_cpu = std::env::var_os("ORBIT_RUNE_CPU").is_some()
+        || (std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some()
+            && std::env::var_os("ORBIT_RUNE_GPU").is_none());
     // SAFETY: 启动最早阶段、尚未创建任何 Rune runtime/线程，且只写一次进程环境变量。
     #[cfg(target_os = "windows")]
-    if !is_headless_tool()
-        && std::env::var_os("ORBIT_RUNE_GPU").is_none()
-        && std::env::var_os("RUNE_SPATIAL_NODES").is_none()
-    {
+    if !is_headless_tool() && force_cpu && std::env::var_os("RUNE_SPATIAL_NODES").is_none() {
         unsafe { std::env::set_var("RUNE_SPATIAL_NODES", "0") };
     }
     init_logging();
@@ -32,13 +33,8 @@ fn main() {
         return;
     }
 
-    // Windows 默认不透明 + CPU-first：最新 Rune 的 DX12 sRGB/透明合成管线在当前 AMD 驱动上
-    // 会让 amdxc64 着色器编译线程常驻 100% CPU；CpuPainter 保持空闲 0 CPU 且内存更低（约 123MB）。
-    // 其它平台保留透明/Mica 与 GPU 路径；`ORBIT_OPAQUE_WINDOW=1` 仍可强制不透明（截图/自动化），
-    // `ORBIT_RUNE_GPU=1` 可强制 Windows 真窗走 GPU 路径（非 AMD 驱动/上游修复后验证用）。
-    let force_gpu = std::env::var_os("ORBIT_RUNE_GPU").is_some();
     let opaque = std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some()
-        || (cfg!(target_os = "windows") && !force_gpu);
+        || (cfg!(target_os = "windows") && force_cpu);
     // 窗口位置恢复（物理像素）：上次退出/移动时落盘 `window_placement.json`。
     let data_dir = orbit_rune::service::resolve_data_dir();
     let saved_placement = orbit_rune::settings::load_placement(&data_dir);
@@ -140,10 +136,9 @@ fn main() {
     orbit_rune::scheduled_toast::clear_schedule_on_startup_async();
     #[cfg(target_os = "windows")]
     {
-        // 无头截图/脚本（--snap / --script / --window-script 等）走 Rune 的 GPU 离屏/脚本路径
-        // （GPU 离屏不会触发真实窗口的 AMD 编译线程问题，且脚本按键检索需要 GPU 路径）；
-        // 仅真实交互窗口启用 CpuPainter + 关闭滚轮滑行（见上）。
-        if !is_headless_tool() && !force_gpu {
+        // 无头截图/脚本（--snap / --script / --window-script 等）走 GPU 离屏/脚本路径；
+        // 真实交互窗口默认 GPU/Mica；仅 CPU 回退（旧 AMD 驱动 / 截图自动化）关 spatial + CpuPainter。
+        if !is_headless_tool() && force_cpu {
             app = app.cpu_first(rune::CpuFirst::Only).wheel_glide(false);
         }
     }
