@@ -509,14 +509,12 @@ fn appearance_card(s: &State, p: &Palette) -> El {
         &THEME_LABELS,
         theme_index,
         |s: &mut State, index| {
-            s.theme_mode = match index {
+            let mode = match index {
                 1 => ThemeMode::Light,
                 2 => ThemeMode::Dark,
                 _ => ThemeMode::System,
             };
-            // 手动切换预设档即退出自定义主题（强调色回到主题基线）。
-            s.clear_custom_theme();
-            state::save_prefs(s);
+            s.set_theme_mode(mode);
         },
     );
     let mut card = settings_card(
@@ -596,8 +594,124 @@ fn appearance_card(s: &State, p: &Palette) -> El {
             ),
         ],
     );
+    card = card.child(theme_preset_rows(s, p));
     card = card.child(custom_theme_rows(s, p));
     card
+}
+
+/// 外观页「主题预设」区：默认墨色 + Tauri 同款 5 套（4 深色 + 日光），
+/// 两行三列色板卡片；点选即应用并切到预设亮暗基底（自定义主题互斥）。
+fn theme_preset_rows(s: &State, p: &Palette) -> El {
+    const ROWS: [[&str; 3]; 2] = [
+        ["default", "obsidian", "deep-sea"],
+        ["twilight", "emerald-night", "daylight"],
+    ];
+    let mut grid = col()
+        .key("theme-preset-grid")
+        .w_full()
+        .gap(SPACE_MD)
+        .px(SPACE_XL)
+        .pb(SPACE_MD);
+    for ids in ROWS {
+        let mut line = row().w_full().gap(SPACE_MD);
+        for id in ids {
+            line = line.child(theme_preset_card(s, p, id));
+        }
+        grid = grid.child(line);
+    }
+    col()
+        .key("theme-preset-section")
+        .w_full()
+        .gap(0.0)
+        .child(
+            row()
+                .key("theme-preset-head")
+                .w_full()
+                .h(36.0)
+                .px(SPACE_XL)
+                .center_y()
+                .child(
+                    text("主题预设")
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.muted),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    text("切换即时生效")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                ),
+        )
+        .child(grid)
+}
+
+fn theme_preset_card(s: &State, p: &Palette, id: &'static str) -> El {
+    let Some(preset) = theme::theme_preset(id) else {
+        return el();
+    };
+    let active = s.theme_preset == preset.id && s.custom_theme_id.is_none();
+    let [accent, background] = theme::preset_preview(preset.id, p.dark);
+    let mode_label = if preset.is_default() {
+        "自适应"
+    } else if preset.dark {
+        "深色"
+    } else {
+        "浅色"
+    };
+    col()
+        .key(format!("theme-preset-{}", preset.id))
+        .role("button")
+        .label(preset.label)
+        .help(preset.label)
+        .focusable(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(64.0)
+        .padding(SPACE_MD)
+        .gap(SPACE_SM)
+        .radius(RADIUS_MENU)
+        .fill(if active {
+            p.sidebar_active()
+        } else {
+            p.card_soft()
+        })
+        .border(1.0, if active { p.accent } else { p.stroke })
+        .hover(p.hover_strong)
+        .on_press(move |s: &mut State| s.apply_theme_preset(preset.id))
+        .child(
+            row()
+                .w_full()
+                .h(24.0)
+                .gap(2.0)
+                .radius(6.0)
+                .clip_rounded(6.0)
+                .child(el().grow(1.0).h_full().fill(accent))
+                .child(el().grow(1.0).h_full().fill(background)),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_XS)
+                .center_y()
+                .child(
+                    text(preset.label)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(if active { p.accent } else { p.ink })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    text(mode_label)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(if active {
+                    icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.accent)
+                } else {
+                    el()
+                }),
+        )
 }
 
 /// 外观页「自定义主题」区：列表点选即应用，行尾编辑；新增/编辑走弹层。

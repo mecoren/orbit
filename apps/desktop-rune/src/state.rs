@@ -773,6 +773,8 @@ type RelationEntry = (i64, std::sync::Arc<str>, std::sync::Arc<str>);
 
 pub struct State {
     pub theme_mode: ThemeMode,
+    /// 主题预设 id（R50：default + Tauri 5 套；与 custom_theme_id 互斥）。
+    pub theme_preset: String,
     /// 自定义主题列表与当前激活项（强调色 + 基底亮暗）。
     pub custom_themes: Vec<crate::settings::CustomTheme>,
     pub custom_theme_id: Option<String>,
@@ -1308,6 +1310,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
+            theme_preset: theme::DEFAULT_THEME_PRESET_ID.to_string(),
             custom_themes: Vec::new(),
             custom_theme_id: None,
             theme_editor_open: false,
@@ -1687,7 +1690,9 @@ impl Default for State {
 
 impl State {
     pub fn palette(&self, system_dark: bool) -> Palette {
-        Palette::of(self.theme_mode.resolve(system_dark)).with_accent(self.active_accent_hex())
+        Palette::of(self.theme_mode.resolve(system_dark))
+            .with_preset(&self.theme_preset)
+            .with_accent(self.active_accent_hex())
     }
 
     /// 侧栏实际占宽：折叠成 rail 时为 48，否则为可拖拽宽度。
@@ -1711,13 +1716,42 @@ impl State {
             .and_then(|theme| theme::parse_hex_u32(&theme.accent))
     }
 
-    /// 重建两套 kit（自定义强调色同时覆盖输入框/弹层语义色）。
+    /// 重建两套 kit（主题预设与自定义强调色同时覆盖输入框/弹层语义色）。
     fn rebuild_kits(&mut self) {
         let accent = self.active_accent_hex();
-        self.kit_light = theme::build_kit(false, accent);
-        self.kit_dark = theme::build_kit(true, accent);
-        self.menu_kit_light = theme::build_menu_kit(false, accent);
-        self.menu_kit_dark = theme::build_menu_kit(true, accent);
+        let preset = self.theme_preset.clone();
+        self.kit_light = theme::build_kit_with_preset(false, accent, &preset);
+        self.kit_dark = theme::build_kit_with_preset(true, accent, &preset);
+        self.menu_kit_light = theme::build_menu_kit_with_preset(false, accent, &preset);
+        self.menu_kit_dark = theme::build_menu_kit_with_preset(true, accent, &preset);
+    }
+
+    /// 应用外观主题预设（R50）：default 保持当前亮暗模式；固定预设切到其亮暗基底，
+    /// 同时退出自定义主题（两者互斥）。
+    pub fn apply_theme_preset(&mut self, id: &str) {
+        let Some(preset) = theme::theme_preset(id) else {
+            return;
+        };
+        self.theme_preset = preset.id.to_string();
+        if !preset.is_default() {
+            self.theme_mode = if preset.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+        }
+        self.custom_theme_id = None;
+        self.rebuild_kits();
+        save_prefs(self);
+    }
+
+    /// 切换亮暗模式（R50）：与 Tauri `setThemeMode` 同口径，回落到默认预设基线。
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) {
+        self.theme_mode = mode;
+        self.theme_preset = theme::DEFAULT_THEME_PRESET_ID.to_string();
+        self.custom_theme_id = None;
+        self.rebuild_kits();
+        save_prefs(self);
     }
 
     /// 应用自定义主题：基底亮暗随主题、强调色覆盖、落盘。
@@ -1730,6 +1764,7 @@ impl State {
         } else {
             ThemeMode::Light
         };
+        self.theme_preset = theme::DEFAULT_THEME_PRESET_ID.to_string();
         self.custom_theme_id = Some(id.to_string());
         self.rebuild_kits();
         save_prefs(self);
@@ -1828,6 +1863,7 @@ impl State {
                     dark: self.theme_editor_dark,
                 });
                 self.custom_theme_id = Some(id);
+                self.theme_preset = theme::DEFAULT_THEME_PRESET_ID.to_string();
                 self.theme_mode = if self.theme_editor_dark {
                     ThemeMode::Dark
                 } else {
@@ -12246,8 +12282,8 @@ impl State {
             11 => self.page = Page::Settings,
             12 => self.page = Page::About,
             13 => {
-                self.theme_mode = self.theme_mode.cycle();
-                save_prefs(self);
+                let next = self.theme_mode.cycle();
+                self.set_theme_mode(next);
             }
             14 => {
                 self.page = Page::Todo;
@@ -12772,10 +12808,36 @@ pub fn setup(s: &mut State, waker: Waker) {
     }
     let prefs = crate::settings::load(&dir);
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
+    s.theme_preset = prefs
+        .theme_preset
+        .filter(|id| theme::theme_preset(id).is_some())
+        .unwrap_or_else(|| theme::DEFAULT_THEME_PRESET_ID.to_string());
     s.custom_themes = prefs.custom_themes.unwrap_or_default();
     s.custom_theme_id = prefs
         .custom_theme_id
         .filter(|id| s.custom_themes.iter().any(|theme| &theme.id == id));
+    if s.custom_theme_id.is_some() {
+        s.theme_preset = theme::DEFAULT_THEME_PRESET_ID.to_string();
+        if let Some(theme) = s
+            .custom_theme_id
+            .as_deref()
+            .and_then(|id| s.custom_themes.iter().find(|theme| theme.id == id))
+        {
+            s.theme_mode = if theme.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+        }
+    } else if let Some(preset) = theme::theme_preset(&s.theme_preset)
+        && !preset.is_default()
+    {
+        s.theme_mode = if preset.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+    }
     s.rebuild_kits();
     s.font_scale_level = prefs.font_scale_level.unwrap_or(1).min(4);
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
@@ -13340,6 +13402,7 @@ pub fn save_prefs(s: &State) {
     }
     let mut prefs = crate::settings::load(&s.data_dir);
     prefs.theme_mode = Some(s.theme_mode.pref().to_string());
+    prefs.theme_preset = Some(s.theme_preset.clone());
     prefs.font_scale_level = Some(s.font_scale_level);
     prefs.font_weight_level = Some(s.font_weight_level);
     prefs.hide_completed = Some(s.hide_completed);

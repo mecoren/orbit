@@ -16,6 +16,7 @@ pub mod service;
 pub mod settings;
 pub mod state;
 pub mod theme;
+pub mod theme_presets;
 pub mod ui;
 pub mod updater;
 pub mod views;
@@ -253,6 +254,67 @@ mod tests {
         }
         assert_eq!(rt.state.theme_mode, start);
         assert_eq!(rt.state.theme_mode.cycle().cycle().cycle(), start);
+    }
+
+    /// 主题预设卡片：点击即应用并切到预设亮暗；自定义主题与亮暗切换互斥；偏好往返。
+    #[test]
+    fn theme_preset_cards_apply_and_roundtrip() {
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-theme-preset-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut rt = boot();
+        rt.update(|s, _| {
+            s.page = crate::state::Page::Settings;
+            s.settings_section = 0;
+            s.settings_data = Some(crate::service::SettingsData::default());
+            s.data_dir = dir.clone();
+        });
+        rt.frame(0.0);
+        let (x, y) = rt
+            .find("theme-preset-obsidian")
+            .expect("obsidian preset card");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.theme_preset, "obsidian");
+        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Dark);
+        assert_eq!(
+            rt.state.palette(false).background,
+            crate::theme::rgb(0x0d1018)
+        );
+        assert_eq!(
+            crate::settings::load(&dir).theme_preset.as_deref(),
+            Some("obsidian")
+        );
+
+        // 应用自定义主题：退出预设（default），强调色覆盖。
+        rt.update(|s, _| {
+            s.custom_themes.push(crate::settings::CustomTheme {
+                id: "c1".to_string(),
+                name: "自定义".to_string(),
+                accent: "#f5d90a".to_string(),
+                dark: true,
+            });
+            s.apply_custom_theme("c1");
+        });
+        assert_eq!(rt.state.theme_preset, "default");
+        assert_eq!(rt.state.custom_theme_id.as_deref(), Some("c1"));
+        assert_eq!(rt.state.palette(false).accent, crate::theme::rgb(0xf5d90a));
+
+        // 亮暗模式切换回默认预设并退出自定义主题（Tauri setThemeMode 同口径）。
+        rt.update(|s, _| s.set_theme_mode(crate::state::ThemeMode::Light));
+        assert_eq!(rt.state.theme_preset, "default");
+        assert!(rt.state.custom_theme_id.is_none());
+        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Light);
+
+        // 日光预设切浅色基底并落盘。
+        rt.update(|s, _| s.apply_theme_preset("daylight"));
+        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Light);
+        assert_eq!(
+            crate::settings::load(&dir).theme_preset.as_deref(),
+            Some("daylight")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

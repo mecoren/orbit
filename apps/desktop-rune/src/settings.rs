@@ -27,6 +27,9 @@ pub struct Prefs {
     /// "system" / "light" / "dark"
     #[serde(default)]
     pub theme_mode: Option<String>,
+    /// 主题预设 id（default / obsidian / deep-sea / twilight / emerald-night / daylight）。
+    #[serde(default)]
+    pub theme_preset: Option<String>,
     /// 手动覆盖的侧栏折叠态（None = 未干预，按窄窗断点自动；R47）。
     #[serde(default)]
     pub sidebar_collapsed: Option<bool>,

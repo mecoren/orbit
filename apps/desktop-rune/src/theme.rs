@@ -498,6 +498,46 @@ impl Palette {
         self
     }
 
+    /// 主题预设覆盖（R50）：Tauri 5 套预设（黑曜石/深海/暮光/翡翠夜/日光）
+    /// 的表面/文字/强调 token；`default` 保持 Apple 墨色基线。
+    /// 自定义主题强调色仍由 [`Self::with_accent`] 后置覆盖。
+    pub fn with_preset(mut self, id: &str) -> Self {
+        let Some(preset) = theme_preset(id) else {
+            return self;
+        };
+        let Some(tokens) = preset.tokens else {
+            return self;
+        };
+        self.background = rgb(tokens.background);
+        self.ink = rgb(tokens.ink);
+        self.muted = rgb(tokens.muted);
+        self.faint = rgb(tokens.faint);
+        self.layer = rgba(tokens.card, 0.92);
+        self.layer_strong = rgba(tokens.card_strong, 0.96);
+        self.flyout = rgb(tokens.flyout);
+        self.stroke = rgba(tokens.ink, if self.dark { 0.10 } else { 0.08 });
+        self.stroke_strong = rgba(tokens.ink, if self.dark { 0.16 } else { 0.14 });
+        self.control_edge = remainder(self.stroke, self.stroke_strong);
+        if self.dark {
+            self.control = rgba(0xffffff, 0.08);
+            self.control_hover = rgba(0xffffff, 0.12);
+            self.control_checked = rgba(0xffffff, 0.16);
+            self.hover = rgba(0xffffff, 0.06);
+            self.hover_strong = rgba(0xffffff, 0.10);
+            self.press = rgba(0xffffff, 0.14);
+        } else {
+            self.control = rgba(0xffffff, 0.78);
+            self.control_hover = rgba(0xffffff, 0.94);
+            self.control_checked = rgb(0xffffff);
+            self.hover = rgba(tokens.ink, 0.04);
+            self.hover_strong = rgba(tokens.ink, 0.07);
+            self.press = rgba(tokens.ink, 0.09);
+        }
+        self = self.with_accent(Some(tokens.accent));
+        self.fav = self.accent;
+        self
+    }
+
     /// 控件面上的强调选中底：`mix(control, accent, .15)`。
     pub fn accent_on_control(&self) -> Color {
         mix(self.control, self.accent, 0.15)
@@ -599,6 +639,24 @@ impl Palette {
     }
 }
 
+// ── 主题预设（对齐 Tauri 5 套预设 + 默认墨色）────────────────────────────────
+
+pub use crate::theme_presets::{DEFAULT_THEME_PRESET_ID, THEME_PRESETS, ThemePreset, theme_preset};
+
+/// 预设卡片预览双色：`[accent, background]`；`default` 取当前亮暗下的墨色基线。
+pub fn preset_preview(id: &str, fallback_dark: bool) -> [Color; 2] {
+    match theme_preset(id) {
+        Some(preset) if !preset.is_default() => {
+            let p = Palette::of(preset.dark).with_preset(preset.id);
+            [p.accent, p.background]
+        }
+        _ => {
+            let p = Palette::of(fallback_dark);
+            [p.accent, p.background]
+        }
+    }
+}
+
 // ── Rune Kit 适配 ────────────────────────────────────────────────────────────
 
 /// 用 Orbit/Argus 令牌覆盖 `Kit::neutral` 的语义色，供 rune-kit 输入框/浮层使用。
@@ -663,7 +721,12 @@ pub fn palette_key(p: &Palette) -> u64 {
 }
 
 pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
-    let p = Palette::of(dark).with_accent(accent);
+    build_kit_with_preset(dark, accent, DEFAULT_THEME_PRESET_ID)
+}
+
+/// 带主题预设的通用 Kit（输入框/浮层语义色跟随预设与自定义强调色）。
+pub fn build_kit_with_preset(dark: bool, accent: Option<u32>, preset: &str) -> rune_kit::Kit {
+    let p = Palette::of(dark).with_preset(preset).with_accent(accent);
     let mut k = rune_kit::Kit::neutral(dark);
     let card = p.card();
     k.c.page = p.background;
@@ -768,7 +831,12 @@ pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
 /// 菜单专用 Kit：对齐 GPUI `ui/menu.rs`（26 圆角卡 + 4 内边距、30 高行 + 12 圆角、
 /// 15 号正文）。只用于菜单浮层，不改变其它控件的 `radius.md` / `ui_compact`。
 pub fn build_menu_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
-    let mut k = build_kit(dark, accent);
+    build_menu_kit_with_preset(dark, accent, DEFAULT_THEME_PRESET_ID)
+}
+
+/// 带主题预设的菜单专用 Kit（菜单卡面/行高/字体与默认预设一致）。
+pub fn build_menu_kit_with_preset(dark: bool, accent: Option<u32>, preset: &str) -> rune_kit::Kit {
+    let mut k = build_kit_with_preset(dark, accent, preset);
     k.radius.md = crate::ui::tokens::RADIUS_CARD;
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
         height: 30.0,
@@ -821,6 +889,48 @@ mod tests {
             Palette::of(true).with_accent(Some(0x1d4ed8)).on_accent,
             rgb(0xffffff)
         );
+    }
+
+    /// 主题预设：默认 + Tauri 同 id 5 套；预设 token/强调色生效、自定义强调色后置覆盖。
+    #[test]
+    fn theme_presets_override_tokens_and_keep_custom_accent_precedence() {
+        let ids: Vec<&str> = THEME_PRESETS.iter().map(|p| p.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "default",
+                "obsidian",
+                "deep-sea",
+                "twilight",
+                "emerald-night",
+                "daylight"
+            ]
+        );
+        let base = Palette::of(true);
+        assert_eq!(
+            Palette::of(true).with_preset("default").background,
+            base.background
+        );
+        let obsidian = Palette::of(true).with_preset("obsidian");
+        assert_eq!(obsidian.background, rgb(0x0d1018));
+        assert_eq!(obsidian.accent, rgb(0x3b82f6));
+        assert_eq!(obsidian.selection, rgb(0x3b82f6));
+        assert_ne!(obsidian.background, base.background);
+        let custom = Palette::of(true)
+            .with_preset("obsidian")
+            .with_accent(Some(0xf5d90a));
+        assert_eq!(custom.accent, rgb(0xf5d90a));
+        assert_eq!(custom.background, rgb(0x0d1018));
+        assert_eq!(
+            Palette::of(false).with_preset("unknown").background,
+            Palette::of(false).background
+        );
+        let day = Palette::of(false).with_preset("daylight");
+        assert_eq!(day.background, rgb(0xf8f7f4));
+        assert_eq!(day.accent, rgb(0x2563eb));
+        let k = build_kit_with_preset(true, None, "obsidian");
+        assert_eq!(k.c.page, rgb(0x0d1018));
+        assert_eq!(preset_preview("obsidian", false)[0], rgb(0x3b82f6));
     }
 
     /// 菜单勾选与 Argus 同口径：行首 16px 图标槽（库默认行尾）。
