@@ -1242,6 +1242,39 @@ pub fn heat_level(value: i64, max_value: i64) -> u8 {
     }
 }
 
+/// 热力图月份刻度（列下标 0 基，按周一起始列划分；「M月」文案）。
+///
+/// 与 Tauri `heatmap.ts::layoutHeatmap` 同口径：某月首日所在列打一枚标签，
+/// 最小列距 4 列防「10月/11月」等相邻月文字重叠；窗口首月恒保留。
+pub fn heatmap_month_labels(start_date: NaiveDate, end_date: NaiveDate) -> Vec<(usize, String)> {
+    if end_date < start_date {
+        return Vec::new();
+    }
+    let start_weekday = start_date.weekday().num_days_from_monday() as i64;
+    let mut raw: Vec<(usize, String)> = Vec::new();
+    let mut last_month = 0u32;
+    let mut cursor = start_date;
+    while cursor <= end_date {
+        let month = cursor.month();
+        if month != last_month {
+            let offset = (cursor - start_date).num_days();
+            let column = ((start_weekday + offset) / 7) as usize;
+            raw.push((column, format!("{month}月")));
+            last_month = month;
+        }
+        cursor += chrono::Duration::days(1);
+    }
+    let mut labels = Vec::with_capacity(raw.len());
+    let mut last_kept: i64 = -4;
+    for (column, text) in raw {
+        if column as i64 - last_kept >= 4 {
+            labels.push((column, text));
+            last_kept = column as i64;
+        }
+    }
+    labels
+}
+
 /// 子任务树 DFS 拍平（返回 `(subtasks 下标, 缩进深度)`；父 uuid 缺失/悬空
 /// 按顶层，环兜底深度上限 64）。返回下标而非复制行，供详情装载时一次计算。
 pub fn flatten_subtask_indices(
@@ -3533,6 +3566,37 @@ mod r9_logic_tests {
         assert_eq!(heat_level(6, 8), 3);
         assert_eq!(heat_level(7, 8), 4);
         assert_eq!(heat_level(8, 8), 4);
+    }
+
+    /// 热力图月份刻度：某月首日所在列、最小 4 列距过滤重叠（Tauri 同口径）。
+    #[test]
+    fn heatmap_month_labels_mark_month_starts_with_min_gap() {
+        // 2026-01-01 是周四：start_weekday = 3 → 列 0。
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).expect("date");
+        let end = NaiveDate::from_ymd_opt(2026, 3, 31).expect("date");
+        let labels = heatmap_month_labels(start, end);
+        assert_eq!(
+            labels,
+            vec![
+                (0, "1月".to_string()),
+                (4, "2月".to_string()),
+                (8, "3月".to_string())
+            ]
+        );
+        // 短窗口：2 月 25 日（周三）起窗，3 月 1 日落在同一列 → 重叠被滤掉。
+        let labels = heatmap_month_labels(
+            NaiveDate::from_ymd_opt(2026, 2, 25).expect("date"),
+            NaiveDate::from_ymd_opt(2026, 3, 3).expect("date"),
+        );
+        assert_eq!(labels, vec![(0, "2月".to_string())]);
+        // 相邻月份落在同一列（列距 < 4）时只保留先出现的标签。
+        let close = heatmap_month_labels(
+            NaiveDate::from_ymd_opt(2026, 1, 29).expect("date"),
+            NaiveDate::from_ymd_opt(2026, 2, 5).expect("date"),
+        );
+        assert_eq!(close, vec![(0, "1月".to_string())]);
+        // 倒序窗口为空。
+        assert!(heatmap_month_labels(end, start).is_empty());
     }
 
     /// spinner 节流：60Hz 栅格内不重提交（高刷屏省重绘），跨栅格才重绘。

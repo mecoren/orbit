@@ -27,6 +27,10 @@ fn target_title(target: DateTarget) -> &'static str {
         DateTarget::QuickAdd => "快速添加截止",
         DateTarget::QaReminder => "快速添加提醒",
         DateTarget::QuickReminder => "提醒时间",
+        DateTarget::FilterDueFrom => "截止起",
+        DateTarget::FilterDueUntil => "截止止（不含）",
+        DateTarget::FilterCreatedFrom => "创建起",
+        DateTarget::FilterDoneFrom => "完成起",
     }
 }
 
@@ -297,7 +301,12 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
                     false,
                     |s: &mut State| s.date_picker_today(),
                 ))
-                .child(time_row),
+                // 筛选器日期字段只取日期：不显示时/分步进（确认写回 YYYY-MM-DD）。
+                .child(if picker.target.is_date_only() {
+                    el()
+                } else {
+                    time_row
+                }),
         )
         .child(
             row()

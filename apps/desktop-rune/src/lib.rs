@@ -497,6 +497,7 @@ mod tests {
         rt.update(|s, _| s.page = crate::state::Page::Stats);
         rt.frame(0.0);
         assert!(rt.find("stats-heatmap").is_some());
+        assert!(rt.find("stats-heat-months").is_some());
         assert!(rt.find("stats-priority").is_some());
     }
 
@@ -1244,12 +1245,91 @@ mod tests {
             "filter-has-reminder",
             "filter-has-attachment",
             "filter-has-subtask",
+            "filter-project-any",
+            "filter-label-any",
+            "filter-due-from",
+            "filter-due-until",
+            "filter-created-from",
+            "filter-done-from",
             "filter-save",
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
         assert!(rt.find("filter-3").is_some(), "侧栏筛选器行");
         assert!(rt.find("filter-edit-3").is_some(), "侧栏筛选器编辑入口");
+    }
+
+    /// 保存筛选器：项目候选全量（不截前 20）且「任意」chip 清空多选。
+    #[test]
+    fn filter_editor_lists_all_projects_and_any_chip_clears() {
+        let mut snapshot = crate::service::Snapshot::default();
+        for i in 1..=22 {
+            snapshot
+                .projects
+                .push(project(i, &format!("u-{i}"), &format!("项目{i}"), None));
+        }
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.open_filter_editor();
+        state.filter_editor.projects.insert(1);
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("filter-project-22").is_some(), "项目候选不截前 20");
+        let (x, y) = rt.find("filter-project-any").expect("任意项目 chip");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.state.filter_editor.projects.is_empty(),
+            "任意应清空项目选择"
+        );
+    }
+
+    /// 保存筛选器：四个日期字段走日期选择器（仅日期，写回 YYYY-MM-DD）并支持清除。
+    #[test]
+    fn filter_editor_date_picker_writes_back_local_date() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.open_filter_editor();
+        state.set_filter_due_range(3);
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find("filter-due-from").expect("截止起日期钮");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.find("date-picker-card").is_some(), "日期选择弹层应打开");
+        assert!(
+            rt.find("picker-hour-input").is_none(),
+            "筛选器日期字段只取日期，不应渲染时分输入"
+        );
+        let (x, y) = rt.find("picker-confirm").expect("确定");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        let picked = rt.state.filter_editor.due_from.text.clone();
+        assert!(
+            crate::logic::parse_local_date(&picked).is_some(),
+            "应写回 YYYY-MM-DD：{picked}"
+        );
+        assert_eq!(
+            rt.state.filter_editor.due_range, 0,
+            "自定义截止区间清空快捷档"
+        );
+        assert!(
+            rt.find("filter-due-from-clear").is_some(),
+            "有值时显示清除钮"
+        );
+        let (x, y) = rt.find("filter-due-from-clear").expect("清除日期");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.state.filter_editor.due_from.text.is_empty(),
+            "清除日期字段"
+        );
     }
 
     /// 列表行关联数量徽标：relation_counts 命中显示 LINK + 数量。

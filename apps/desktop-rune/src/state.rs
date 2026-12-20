@@ -605,7 +605,7 @@ struct QaEffective {
     favorite: bool,
 }
 
-/// 日期选择弹层写回目标（详情截止/开始、新建截止、快速添加）。
+/// 日期选择弹层写回目标（详情截止/开始、新建截止、快速添加、筛选器日期字段）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateTarget {
     DetailDue,
@@ -619,6 +619,27 @@ pub enum DateTarget {
     QaReminder,
     /// 右键「设置提醒」弹层的时间输入（回填 `quick_reminder.input`）。
     QuickReminder,
+    /// 保存筛选器「截止起」（仅日期，`YYYY-MM-DD`）。
+    FilterDueFrom,
+    /// 保存筛选器「截止止（不含）」（仅日期）。
+    FilterDueUntil,
+    /// 保存筛选器「创建起」（仅日期）。
+    FilterCreatedFrom,
+    /// 保存筛选器「完成起」（仅日期）。
+    FilterDoneFrom,
+}
+
+impl DateTarget {
+    /// 仅日期目标（保存筛选器日期字段）：弹层隐藏时分步进，确认写回 `YYYY-MM-DD`。
+    pub fn is_date_only(self) -> bool {
+        matches!(
+            self,
+            Self::FilterDueFrom
+                | Self::FilterDueUntil
+                | Self::FilterCreatedFrom
+                | Self::FilterDoneFrom
+        )
+    }
 }
 
 /// 日期选择器运行态（月历 6×7 + 时/分；GPUI `views/date_picker.rs` 同口径）。
@@ -3408,6 +3429,12 @@ impl State {
                     editor.error = None;
                 }
             }
+            DateTarget::FilterDueFrom
+            | DateTarget::FilterDueUntil
+            | DateTarget::FilterCreatedFrom
+            | DateTarget::FilterDoneFrom => {
+                self.set_filter_date(picker.target, Some(picker.day));
+            }
         }
     }
 
@@ -3434,6 +3461,10 @@ impl State {
                     editor.input = TextEdit::new("");
                 }
             }
+            DateTarget::FilterDueFrom
+            | DateTarget::FilterDueUntil
+            | DateTarget::FilterCreatedFrom
+            | DateTarget::FilterDoneFrom => self.set_filter_date(target, None),
         }
     }
 
@@ -9137,6 +9168,37 @@ impl State {
             self.filter_editor.due_range = 0;
         }
         &mut self.filter_editor.due_until
+    }
+
+    /// 筛选器日期字段当前值的本地零点毫秒（空/非法 → None；弹层初值用）。
+    pub fn filter_date_value(&self, target: DateTarget) -> Option<i64> {
+        let raw = match target {
+            DateTarget::FilterDueFrom => &self.filter_editor.due_from.text,
+            DateTarget::FilterDueUntil => &self.filter_editor.due_until.text,
+            DateTarget::FilterCreatedFrom => &self.filter_editor.created_from.text,
+            DateTarget::FilterDoneFrom => &self.filter_editor.done_from.text,
+            _ => return None,
+        };
+        logic::parse_local_date(raw)
+    }
+
+    /// 日期选择器写回筛选器日期字段（`None` = 清除）；截止区间与快捷档互斥。
+    pub fn set_filter_date(&mut self, target: DateTarget, day: Option<i64>) {
+        let text = day.map(logic::format_local_date).unwrap_or_default();
+        self.filter_editor.message = None;
+        match target {
+            DateTarget::FilterDueFrom => {
+                self.filter_editor.due_from = TextEdit::new(text);
+                self.filter_due_from();
+            }
+            DateTarget::FilterDueUntil => {
+                self.filter_editor.due_until = TextEdit::new(text);
+                self.filter_due_until();
+            }
+            DateTarget::FilterCreatedFrom => self.filter_editor.created_from = TextEdit::new(text),
+            DateTarget::FilterDoneFrom => self.filter_editor.done_from = TextEdit::new(text),
+            _ => {}
+        }
     }
 
     pub fn close_filter_editor(&mut self) {

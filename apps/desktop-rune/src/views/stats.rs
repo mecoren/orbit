@@ -632,6 +632,31 @@ pub fn render(s: &State, p: &Palette) -> El {
         .items_start()
         .child(weekday_labels)
         .child(heat);
+    // 月份刻度（对齐 Tauri `heatmap-calendar.tsx`：某月首日所在列打「M月」，
+    // 最小 4 列距防重叠；放格阵正上方，随格阵一起横滚，左侧让出星期行标列宽）。
+    const HEAT_COL_PITCH: f32 = 14.0 + 3.0;
+    let months_width = (weeks as f32 * HEAT_COL_PITCH - 3.0).max(0.0);
+    let mut months = el().key("stats-heat-months").w(months_width).h(14.0);
+    for (column, label) in logic::heatmap_month_labels(start_date, end_date) {
+        months = months.child(
+            text(label)
+                .font(theme::style(theme::TEXT_MICRO))
+                .color(p.faint)
+                .absolute(column as f32 * HEAT_COL_PITCH, 0.0),
+        );
+    }
+    let months_line = row()
+        .key("stats-heat-months-line")
+        .gap(SPACE_SM)
+        .items_start()
+        .child(el().w(16.0).h(1.0))
+        .child(months);
+    let heat_block = col()
+        .key("stats-heat-block")
+        .items_start()
+        .gap(SPACE_XS)
+        .child(months_line)
+        .child(heat_grid);
     let mut legend = row()
         .key("stats-heat-legend")
         .gap(SPACE_XS)
@@ -714,7 +739,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .w_full()
                             .min_w(0.0)
                             .scroll_x()
-                            .child(heat_grid),
+                            .child(heat_block),
                     )
                     .child(legend),
             ))

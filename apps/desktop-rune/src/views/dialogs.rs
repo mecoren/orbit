@@ -825,9 +825,38 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
         ],
     );
 
-    let mut projects = row().key("filter-projects").gap(SPACE_XS);
+    let mut projects = row()
+        .key("filter-projects")
+        .w_full()
+        .flex_wrap()
+        .gap(SPACE_XS);
+    let any_project = editor.projects.is_empty();
+    projects = projects.child(
+        el().key("filter-project-any")
+            .role("button")
+            .label("任意项目")
+            .checked(any_project)
+            .focusable(true)
+            .h(24.0)
+            .px(SPACE_MD)
+            .center()
+            .radius(RADIUS)
+            .fill(if any_project {
+                p.accent_soft()
+            } else {
+                p.control
+            })
+            .hover(p.hover)
+            .press(p.press)
+            .on_press(|s: &mut State| s.filter_editor.projects.clear())
+            .child(
+                text("任意")
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                    .color(if any_project { p.accent } else { p.muted }),
+            ),
+    );
     if let Some(snap) = &s.snapshot {
-        for project in snap.projects.iter().take(20) {
+        for project in snap.projects.iter() {
             let id = project.id;
             let on = editor.projects.contains(&id);
             projects = projects.child(
@@ -855,7 +884,36 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             );
         }
     }
-    let mut labels = row().key("filter-labels").gap(SPACE_XS);
+    let mut labels = row()
+        .key("filter-labels")
+        .w_full()
+        .flex_wrap()
+        .gap(SPACE_XS);
+    let any_label = editor.labels.is_empty();
+    labels = labels.child(
+        el().key("filter-label-any")
+            .role("button")
+            .label("任意标签")
+            .checked(any_label)
+            .focusable(true)
+            .h(24.0)
+            .px(SPACE_MD)
+            .center()
+            .radius(RADIUS)
+            .fill(if any_label {
+                p.accent_soft()
+            } else {
+                p.control
+            })
+            .hover(p.hover)
+            .press(p.press)
+            .on_press(|s: &mut State| s.filter_editor.labels.clear())
+            .child(
+                text("任意")
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                    .color(if any_label { p.accent } else { p.muted }),
+            ),
+    );
     if let Some(snap) = &s.snapshot {
         for label in snap.labels.iter() {
             let id = label.id;
@@ -918,6 +976,64 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
         row_
     };
 
+    let date_row = |key: &'static str,
+                    label: &'static str,
+                    target: crate::state::DateTarget,
+                    value: &str|
+     -> El {
+        let trimmed = value.trim();
+        let has_value = !trimmed.is_empty();
+        let display = if has_value {
+            trimmed.to_string()
+        } else {
+            "不限".to_string()
+        };
+        let mut control = row().gap(SPACE_XS).center_y().child(
+            el().key(key)
+                .role("button")
+                .label(format!("{label}：{display}"))
+                .help("选择日期")
+                .focusable(true)
+                .h(28.0)
+                .min_w(132.0)
+                .px(SPACE_MD)
+                .gap(SPACE_SM)
+                .center_y()
+                .radius(RADIUS)
+                .border(1.0, p.stroke)
+                .fill(p.control)
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| {
+                    let initial = s.filter_date_value(target);
+                    s.open_date_picker(target, initial)
+                })
+                .child(icon(&icons::CALENDAR, ICON_XS).color(p.faint))
+                .child(
+                    text(display)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(if has_value { p.ink } else { p.faint }),
+                ),
+        );
+        if has_value {
+            control = control.child(
+                el().key(format!("{key}-clear"))
+                    .role("button")
+                    .label(format!("清除{label}"))
+                    .help("清除日期")
+                    .focusable(true)
+                    .size(24.0, 24.0)
+                    .center()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| s.set_filter_date(target, None))
+                    .child(icon(&icons::X, ICON_SM).color(p.muted)),
+            );
+        }
+        condition_row(p, label, control)
+    };
+
     let form = col()
         .key("filter-form")
         .w_full()
@@ -949,51 +1065,31 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 |s| s.filter_editor.favorite = !s.filter_editor.favorite,
             ),
         ))
-        .child(condition_row(p, "项目", projects))
-        .child(condition_row(p, "标签", labels))
-        .child(text_field(
-            p,
-            kit,
+        .child(condition_wrap_row(p, "项目", projects))
+        .child(condition_wrap_row(p, "标签", labels))
+        .child(date_row(
+            "filter-due-from",
             "截止起",
-            TextInput::new(&editor.due_from)
-                .placeholder("YYYY-MM-DD")
-                .width(None)
-                .height(28.0)
-                .on_edit(|s: &mut State| s.filter_due_from())
-                .build(kit),
+            crate::state::DateTarget::FilterDueFrom,
+            &editor.due_from.text,
         ))
-        .child(text_field(
-            p,
-            kit,
+        .child(date_row(
+            "filter-due-until",
             "截止止",
-            TextInput::new(&editor.due_until)
-                .placeholder("YYYY-MM-DD（不含）")
-                .width(None)
-                .height(28.0)
-                .on_edit(|s: &mut State| s.filter_due_until())
-                .build(kit),
+            crate::state::DateTarget::FilterDueUntil,
+            &editor.due_until.text,
         ))
-        .child(text_field(
-            p,
-            kit,
+        .child(date_row(
+            "filter-created-from",
             "创建起",
-            TextInput::new(&editor.created_from)
-                .placeholder("YYYY-MM-DD")
-                .width(None)
-                .height(28.0)
-                .on_edit(|s: &mut State| &mut s.filter_editor.created_from)
-                .build(kit),
+            crate::state::DateTarget::FilterCreatedFrom,
+            &editor.created_from.text,
         ))
-        .child(text_field(
-            p,
-            kit,
+        .child(date_row(
+            "filter-done-from",
             "完成起",
-            TextInput::new(&editor.done_from)
-                .placeholder("YYYY-MM-DD")
-                .width(None)
-                .height(28.0)
-                .on_edit(|s: &mut State| &mut s.filter_editor.done_from)
-                .build(kit),
+            crate::state::DateTarget::FilterDoneFrom,
+            &editor.done_from.text,
         ))
         .child(condition_row(
             p,
@@ -1112,6 +1208,23 @@ fn condition_row(p: &Palette, label: &'static str, control: El) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .child(control),
         )
+}
+
+/// 可换行条件行：项目/标签多选 chip 全量展示并自动折行（不截断、不横滚）。
+fn condition_wrap_row(p: &Palette, label: &'static str, control: El) -> El {
+    row()
+        .w_full()
+        .min_h(30.0)
+        .gap(SPACE_MD)
+        .items_start()
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted)
+                .w(88.0)
+                .pt(SPACE_XS),
+        )
+        .child(el().grow(1.0).min_w(0.0).child(control))
 }
 
 fn text_field(p: &Palette, _kit: &rune_kit::Kit, label: &'static str, input: El) -> El {
