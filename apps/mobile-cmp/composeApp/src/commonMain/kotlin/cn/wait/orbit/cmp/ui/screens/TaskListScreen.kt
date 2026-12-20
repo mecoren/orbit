@@ -462,7 +462,7 @@ fun TaskListScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(40.dp)
-                                                .pointerInput(task.id, filtered) {
+                                                .pointerInput(task.id, undone) {
                                                     detectDragGesturesAfterLongPress(
                                                         onDragStart = {
                                                             draggingId = task.id
@@ -473,11 +473,13 @@ fun TaskListScreen(
                                                             dragOffset += amount.y
                                                         },
                                                         onDragEnd = {
-                                                            val from = filtered.indexOfFirst { it.id == task.id }
+                                                            // 以可见未完成列表为拖拽序列（不含已完成隐藏行），
+                                                            // 避免把已完成行拖进可见顺序或索引错位。
+                                                            val from = undone.indexOfFirst { it.id == task.id }
                                                             val delta = (dragOffset / rowHeightPx).roundToInt()
-                                                            val to = (from + delta).coerceIn(0, filtered.lastIndex)
+                                                            val to = (from + delta).coerceIn(0, undone.lastIndex)
                                                             if (from >= 0 && to != from) {
-                                                                val ids = filtered.map { it.id }.toMutableList()
+                                                                val ids = undone.map { it.id }.toMutableList()
                                                                 ids.add(to, ids.removeAt(from))
                                                                 state.undoable("已调整顺序") { state.repo.reorderTasks(ids) }
                                                             }

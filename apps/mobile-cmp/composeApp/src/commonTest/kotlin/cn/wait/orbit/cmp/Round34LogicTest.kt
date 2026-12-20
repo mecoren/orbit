@@ -5,8 +5,12 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.ActivityFormat
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.TaskGrouping
 import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
@@ -15,11 +19,22 @@ import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.navigation.Screen
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+private class Round34Storage : OrbitStorage {
+    private var text: String? = Json.encodeToString(OrbitData.serializer(), OrbitData())
+    override fun read(): String? = text
+    override fun write(text: String) {
+        this.text = text
+    }
+}
 
 /** 第三十四轮：列表/分组/保存筛选器/活动文案/截止日期语义对齐 Flutter。 */
 class Round34LogicTest {
@@ -105,6 +120,17 @@ class Round34LogicTest {
         assertEquals("unknown_action", ActivityFormat.describe("unknown_action", "raw"))
         assertEquals("更新", ActivityFormat.describe("update", "not-json"))
         assertEquals("编辑了任务", ActivityFormat.describe("edit", "编辑了任务"))
+    }
+
+    @Test
+    fun reselectingActiveModulePopsToRoot() {
+        val state = OrbitAppState(OrbitRepository(Round34Storage()))
+        state.selectModule(NavModule.SIDEBAR)
+        state.navigate(Screen.TaskList(TaskListSpec(title = "项目", projectId = 1L)))
+        assertTrue(state.canGoBack)
+        state.selectModule(NavModule.SIDEBAR)
+        assertEquals(Screen.Sidebar, state.currentScreen)
+        assertFalse(state.canGoBack)
     }
 
     @Test

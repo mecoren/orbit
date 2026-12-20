@@ -86,12 +86,20 @@ class OrbitAppState(val repo: OrbitRepository) {
         get() = moduleHistory.any { it != activeModule && it in enabledModules }
 
     fun selectModule(module: NavModule) {
-        if (module != activeModule) {
-            moduleHistory.remove(module)
-            if (moduleHistory.lastOrNull() != activeModule) {
-                moduleHistory.add(activeModule)
-                if (moduleHistory.size > 32) moduleHistory.removeAt(0)
+        if (module == activeModule) {
+            // 重复点击当前页签：弹回该模块根页（对齐 Flutter 同分支
+            // `goToModule(initialLocation: true)` 的语义）。
+            val current = stack(module)
+            if (current.size > 1) {
+                current.clear()
+                current.add(rootOf(module))
             }
+            return
+        }
+        moduleHistory.remove(module)
+        if (moduleHistory.lastOrNull() != activeModule) {
+            moduleHistory.add(activeModule)
+            if (moduleHistory.size > 32) moduleHistory.removeAt(0)
         }
         activeModule = module
         stack(module)

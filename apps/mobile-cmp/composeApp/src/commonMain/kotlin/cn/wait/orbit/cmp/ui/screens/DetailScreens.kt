@@ -83,6 +83,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
+import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
@@ -117,7 +118,24 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 fun DetailScreen(state: OrbitAppState, taskId: Long) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
-    val task = state.repo.task(taskId) ?: return
+    val task = state.repo.task(taskId)
+    if (task == null) {
+        // 已删除/不存在的任务（通知、关系、小组件可能残留旧 id）：给出空态与返回，
+        // 不再渲染空白页。
+        OrbitGlassHeaderPage(
+            header = {
+                OrbitPageHeader(title = "任务详情", onBack = { state.back() })
+            },
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(top = 56.dp + 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                OrbitEmptyState(OrbitIconName.listTodo, "任务不存在或已删除")
+            }
+        }
+        return
+    }
     val project = state.repo.project(task.projectId)
     var preview by remember { mutableStateOf<Attachment?>(null) }
     // 历史取数档位对齐 Flutter：默认 30 条，满档可展到 core 上限 100。
@@ -1056,6 +1074,22 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val existing = projectId?.let { id -> state.repo.projects.firstOrNull { it.id == id } }
+    if (projectId != null && existing == null) {
+        // 路由携带的项目 id 已删除/不存在：不再退化成「新建项目」表单。
+        OrbitGlassHeaderPage(
+            header = {
+                OrbitPageHeader(title = "编辑项目", onBack = { state.back() })
+            },
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(top = 56.dp + 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                OrbitEmptyState(OrbitIconName.folderOpen, "项目不存在或已删除")
+            }
+        }
+        return
+    }
     var name by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#3B82F6") }
     var parentId by remember(existing, initialParentId) {
@@ -1067,23 +1101,34 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
     }
 
     fun save() {
-        if (name.isBlank()) return
-        if (existing == null) {
-            val id = state.repo.createProject(name, colorHex, parentId)
-            state.repo.setProjectReviewInterval(id, reviewDays)
-            viewMode?.let { state.repo.setProjectViewMode(id, it) }
-        } else {
-            state.repo.updateProject(existing.id) {
-                it.copy(title = name.trim(), hexColor = colorHex, parentId = parentId)
-            }
-            state.repo.setProjectReviewInterval(existing.id, reviewDays)
-            if (viewMode == null) {
-                state.repo.clearProjectViewMode(existing.id)
-            } else {
-                state.repo.setProjectViewMode(existing.id, viewMode!!)
-            }
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            state.showToast("项目名称不能为空")
+            return
         }
-        state.back()
+        val ok = runCatching {
+            if (existing == null) {
+                val id = state.repo.createProject(trimmed, colorHex, parentId)
+                state.repo.setProjectReviewInterval(id, reviewDays)
+                viewMode?.let { state.repo.setProjectViewMode(id, it) }
+            } else {
+                state.repo.updateProject(existing.id) {
+                    it.copy(title = trimmed, hexColor = colorHex, parentId = parentId)
+                }
+                state.repo.setProjectReviewInterval(existing.id, reviewDays)
+                if (viewMode == null) {
+                    state.repo.clearProjectViewMode(existing.id)
+                } else {
+                    state.repo.setProjectViewMode(existing.id, viewMode!!)
+                }
+            }
+        }.isSuccess
+        if (ok) {
+            state.showToast(if (existing == null) "项目已创建" else "已保存")
+            state.back()
+        } else {
+            state.showToast("保存失败")
+        }
     }
 
     OrbitGlassHeaderPage(
@@ -1153,7 +1198,8 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
                                             ) {
                                                 state.repo.deleteProject(existing.id)
                                                 state.showToast("项目已删除")
-                                                state.back()
+                                                // 被删项目仍在栈上会留下空列表：回清单根（对齐 Flutter）。
+                                                state.selectModule(cn.wait.orbit.cmp.data.model.NavModule.SIDEBAR)
                                             }
                                         }
                                     },
