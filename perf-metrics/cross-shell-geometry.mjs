@@ -181,6 +181,123 @@ for (const name of NSH_SHARED) {
   }
 }
 
+// ── 圆角 / 字阶 / 色板 token（X-P1-1，2026-12-20）────────────────────────────
+// Tauri 参考不参与；GPUI / Rune 锁同心圆角与字阶常量，NSH 按其主题 token 同口径。
+const RADIUS_BASELINE = { control: 12, menu: 14, card: 26, pill: 999 };
+const TYPE_BASELINE = { caption: 12, body: 15, title: 32, metric: 56 };
+const PALETTE_BASELINE = {
+  air: "#f3f4f6",
+  ink: "#111114",
+  titanium: "#63636a",
+  titanium2: "#9c9ca3",
+  jade: "#1a9e6f",
+  ember: "#d9480f",
+};
+const gpuiRadii = {
+  control: gpuiTokens.get("RADIUS"),
+  menu: gpuiTokens.get("RADIUS_MENU"),
+  card: gpuiTokens.get("RADIUS_CARD"),
+  pill: gpuiTokens.get("RADIUS_PILL"),
+};
+const runeRadii = {
+  control: runeTokens.get("RADIUS"),
+  menu: runeTokens.get("RADIUS_MENU"),
+  card: runeTokens.get("RADIUS_CARD"),
+  pill: runeTokens.get("RADIUS_PILL"),
+};
+const gpuiTypes = {
+  caption: gpuiTokens.get("FONT_CAPTION"),
+  body: gpuiTokens.get("FONT_SM"),
+  title: gpuiTokens.get("FONT_TITLE"),
+  metric: gpuiTokens.get("FONT_METRIC"),
+};
+const runeTypes = {
+  caption: runeTokens.get("FONT_CAPTION"),
+  body: runeTokens.get("FONT_SM"),
+  title: runeTokens.get("FONT_TITLE"),
+  metric: runeTokens.get("FONT_METRIC"),
+};
+for (const [shell, values] of [
+  ["GPUI", gpuiRadii],
+  ["Rune", runeRadii],
+]) {
+  for (const [name, expected] of Object.entries(RADIUS_BASELINE)) {
+    const got = values[name];
+    if (got !== expected) problems.push(`${shell} 圆角 ${name}=${got}，基线=${expected}`);
+  }
+}
+for (const [shell, values] of [
+  ["GPUI", gpuiTypes],
+  ["Rune", runeTypes],
+]) {
+  for (const [name, expected] of Object.entries(TYPE_BASELINE)) {
+    const got = values[name];
+    if (got !== expected) problems.push(`${shell} 字阶 ${name}=${got}，基线=${expected}`);
+  }
+}
+
+// 色板：GPUI/Rune 源码常量 vs NSH 主题 JSON（light 语义 token）。
+const gpuiThemeSrc = read("apps/desktop-gpui/src/theme.rs").split("#[cfg(test)]")[0].toLowerCase();
+const runeThemeSrc = read("apps/desktop-rune/src/theme.rs").split("#[cfg(test)]")[0].toLowerCase();
+for (const [name, hex] of Object.entries(PALETTE_BASELINE)) {
+  const rustHex = hex.slice(1);
+  if (!gpuiThemeSrc.includes(`0x${rustHex}`)) problems.push(`GPUI 色板缺 ${name}=${hex}`);
+  if (!runeThemeSrc.includes(`0x${rustHex}`)) problems.push(`Rune 色板缺 ${name}=${hex}`);
+}
+let nshTheme = {};
+try {
+  nshTheme = JSON.parse(read("apps/desktop-nsh/themes/orbit.json"));
+} catch {
+  problems.push("NSH 主题 JSON 解析失败：apps/desktop-nsh/themes/orbit.json");
+}
+const nshCss = nshTheme.cssVars ?? {};
+const nshLight = nshCss.light ?? {};
+const nshThemeVars = nshCss.theme ?? {};
+const px = (v) => {
+  const next = v === undefined ? undefined : Number.parseFloat(String(v));
+  return Number.isFinite(next) ? next : undefined;
+};
+const nshRadii = {
+  control: px(nshThemeVars["radius-sm"]),
+  card: px(nshThemeVars["radius-xl"]),
+  pill: px(nshThemeVars["radius-full"]) === 9999 ? 999 : px(nshThemeVars["radius-full"]),
+};
+for (const [name, expected] of [
+  ["control", RADIUS_BASELINE.control],
+  ["card", RADIUS_BASELINE.card],
+  ["pill", RADIUS_BASELINE.pill],
+]) {
+  if (nshRadii[name] !== expected) {
+    problems.push(`NSH 圆角 ${name}=${nshRadii[name]}，基线=${expected}`);
+  }
+}
+const nshTypes = {
+  caption: px(nshThemeVars["text-footnote2"]),
+  body: px(nshThemeVars["text-body1"]),
+  title: px(nshThemeVars["text-title1"]),
+};
+for (const [name, expected] of [
+  ["caption", TYPE_BASELINE.caption],
+  ["body", TYPE_BASELINE.body],
+  ["title", TYPE_BASELINE.title],
+]) {
+  if (nshTypes[name] !== expected) {
+    problems.push(`NSH 字阶 ${name}=${nshTypes[name]}，基线=${expected}`);
+  }
+}
+const nshPalette = {
+  air: nshLight["surface"],
+  ink: nshLight["on-surface"],
+  titanium: nshLight["on-surface-variant-summary"],
+  titanium2: nshLight["on-surface-variant-actions"],
+  jade: nshLight["success"],
+  ember: nshLight["error"],
+};
+for (const [name, expected] of Object.entries(PALETTE_BASELINE)) {
+  const got = String(nshPalette[name] ?? "").toLowerCase();
+  if (got !== expected) problems.push(`NSH 色板 ${name}=${got || "缺"}，基线=${expected}`);
+}
+
 if (problems.length > 0) {
   console.error("[cross-shell-geometry] 失败：");
   for (const problem of problems) console.error(` - ${problem}`);
@@ -188,9 +305,9 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项 × GPUI/Rune + ${NSH_SHARED.length}/${
+  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项几何 × GPUI/Rune + ${NSH_SHARED.length}/${
     names.length
-  } 项 × NSH（settings_title=13 设计差异登记）；基线 ${names
+  } 项 × NSH（settings_title=13 设计差异登记）；圆角 4 项 + 字阶 4 项 + 色板 6 项 × GPUI/Rune，NSH 圆角 3 项/字阶 3 项/色板 6 项；基线 ${names
     .map((name) => `${name}=${EXPECTED[name]}`)
     .join(" / ")}）`,
 );
