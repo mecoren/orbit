@@ -159,28 +159,28 @@
       "installerMB": 20
     },
     "measured": {
-      "startupMs_20k": 69,
-      "startupMs_50k": 62,
-      "wsMB_20k": 132.7,
-      "wsMB_50k": 171.2,
-      "privateMB_20k": 121.2,
+      "startupMs_20k": 94,
+      "startupMs_50k": 110,
+      "wsMB_20k": 133.5,
+      "wsMB_50k": 176.4,
+      "privateMB_20k": 121.7,
       "idleCpuS5s": 0,
       "idleCpuS5s_50k": 0,
-      "exeMB": 76.9,
+      "exeMB": 77.2,
       "installerMB": 18.6
     },
     "measuredAt": "2026-12-20",
-    "$measuredSource": "R47 终验复采（Rune a2c59a47 2026-12-20 dev HEAD；正式无 tooling release 80,662,016 B / sha256 前 16 41925af5c00a4da7 = 76.9MiB；release --features tooling 22m50s + 增量 7m30s，无 tooling release 7m15s；上游 EG1-PR5 空间节点裁剪/平滑纯滚动/虚拟化离屏保焦；功能长尾：窄窗自动折叠、未分组拖拽排序默认置顶、Shift 区间多选、右键相对快捷日期、标签行内编辑、诊断云端卡）。CpuPainter 干净复采：20k run1 冷启 3682ms（新 exe 首启杀软扫描）、run2 暖启 69ms / WS 132.7MB / private 121.2MB / idle 0.0；50k run1 62ms / run2 94ms / WS 171.2MB / private 161.1MB / idle 0.0；100k 90ms / WS 216.2MB / private 213.1MB / idle 0.0。perf_interact（tooling）机器安静后两次干净复采：idle 0.249/0.157、tapBoard 17.784/15.415、tapList 15.176/10.478、scroll 5.631/5.292、openTask 7.194/5.234ms；present_probe 24 samples p50 16.97 / p95 33.30 / max 39.42ms。Windows AMD 真窗 GPU 逃生路径复测（ORBIT_RUNE_GPU=1，RX 6600 XT）：20k 启动 78ms / WS 191.5MB / private 159.8MB / idle 4.219s/5s，仍显著高于 CpuPainter，维持 CpuPainter opaque 默认 + GPU 逃生开关。NSIS 未重打（本机缺 makensis），installerMB 沿用 R40 18.6。",
-    "$knownIssues": "① Rune a2c59a47 在 Windows AMD DX12（RX 6600 XT / 驱动 32.0.21045.35002）真窗 GPU 路径空闲 CPU 仍高（ORBIT_RUNE_GPU=1 20k idle 4.219s/5s、WS 191.5MB vs CpuPainter 0.0 / 132.7MB），默认 Windows 真窗维持 CpuPainter opaque；ORBIT_RUNE_GPU=1 留给非 AMD/上游修复后验证；macOS/Linux 保留 GPU/Mica 路径（未本机实机复验）。② 新 exe 首次冷启动受杀软扫描影响可达 3.7s（20k run1 3682ms），暖启 69ms。③ 50k/100k 夹具为行复制（不含标签/附件关联）。④ 本机无 Mica 激活（CpuPainter opaque 默认）。⑤ rune-kit 硬编码两项：输入框 boxed 面、菜单行 icon16/gap10。⑥ NSIS 本机缺 makensis 未重打，installerMB 沿用 R40 18.6。⑦ host 后台应用占 CPU 时 perf_interact/present_probe 会现离群（R47 多次采集中间 3 轮受干扰），取机器安静后两次干净复采上界；R46/R47 §55.5 所列 Tauri 长尾 6 项本轮全部清零。",
+    "$measuredSource": "R48 终验复采（Rune / Rune Kit b8a1011e57 2026-12-20 dev HEAD，自 a2c59a47 +13：spatial 默认/损伤矩形/暖拼接/SplitView 修复；正式无 tooling release 80,986,112 B / sha256 前 16 124dbeef388dedaf = 77.2MiB；tooling release 21m41s）。真窗 CpuPainter（Windows CPU 路径按上游 painter.rs 分支设 RUNE_SPATIAL_NODES=0）：20k run1 86ms / run2 94ms / WS 133.3–133.5MB / private 121.7MB / idle 0.0；50k run1 110ms / run2 83ms / WS 173.6–176.4MB / private 162.5–165.0MB / idle 0.0；100k run1 93ms / WS 220.3MB / private 216.9MB / idle 0.0。perf_interact（tooling，标准优先级干净窗口两跑，20k 14001 可见行）：idle 0.246/0.144、tapBoard 12.9/11.689、tapList 11.841/13.062、scroll 4.968/6.167、openTask 7.475/5.86ms（记录上界 idle 0.246 / tapBoard 12.9 / tapList 13.062 / scroll 6.167 / openTask 7.475ms；并行宿主编译致 100% CPU 期间的离群读数未采纳）。present_probe（tooling 真窗 24 samples，标准优先级）：p50 16.99 / p95 26.64 / max 27.01ms。Windows AMD 真窗 GPU 逃生（ORBIT_RUNE_GPU=1）：20k 403ms / WS 191.0MB / private 159.7MB / idle 1.453s/5s，仍维持 CpuPainter opaque 默认。",
+    "$knownIssues": "① Windows AMD RX 6600 XT / 驱动 32.0.21045.35002 真窗 GPU 路径空闲 CPU 仍高（ORBIT_RUNE_GPU=1 20k idle 1.453s/5s、WS 191.0MB vs CpuPainter 0.0 / 133.5MB），默认 Windows 真窗维持 CpuPainter opaque；macOS/Linux 保留 GPU/Mica 路径（未本机实机复验）。② new exe 首次冷启动受杀软/并行负载影响：本轮先期 20k 199–406ms、稳定后 86/94ms。③ 50k/100k 夹具为行复制（不含标签/附件关联）。④ 本机无 Mica 激活（CpuPainter opaque 默认）。⑤ rune-kit 硬编码两项：输入框 boxed 面、菜单行 icon16/gap10。⑥ NSIS 本机缺 makensis 未重打，installerMB 沿用 R40 18.6。⑦ 宿主并行构建使 perf_interact/present_probe 出现离群读数，取负载回落后的标准优先级两跑上界。⑧ §60.6 登记的 P2 差异（主题预设色板/筛选器日期选择器/破坏性时停等）按设计语言与本机边界保留。",
     "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径，不是可交互首帧；首帧见 docs/19 §25.5（20k 135–158ms、50k 暖机 347–352ms）。",
     "interaction": {
       "measuredAt": "2026-12-20",
       "measured": {
-        "idleUpdateP95Ms": 0.25,
-        "tapBoardUpdateP95Ms": 17.78,
-        "tapListUpdateP95Ms": 15.18,
-        "scrollUpdateP95Ms": 5.63,
-        "openTaskUpdateP95Ms": 7.19
+        "idleUpdateP95Ms": 0.246,
+        "tapBoardUpdateP95Ms": 12.9,
+        "tapListUpdateP95Ms": 13.062,
+        "scrollUpdateP95Ms": 6.167,
+        "openTaskUpdateP95Ms": 7.475
       },
       "thresholds": {
         "idleUpdateP95Ms": 2,
@@ -189,7 +189,7 @@
         "scrollUpdateP95Ms": 16,
         "openTaskUpdateP95Ms": 16
       },
-      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R47（Rune a2c59a47，release tooling，20k 数据集 14001 行可见）机器安静后两次干净复采集上界：idle 0.249/0.157、tapBoard 17.784/15.415、tapList 15.176/10.478、scroll 5.631/5.292、openTask 7.194/5.234 → 记录上界 idle 0.25 / tapBoard 17.78 / tapList 15.18 / scroll 5.63 / openTask 7.19ms；全部低于既有阈值（2/20/24/16/16）。采集期间另有数轮受并发 cargo/宿主应用负载干扰的离群读数（tapBoard 最高 65ms）未采纳；安静窗口复测恢复稳定。"
+      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R48（Rune b8a1011e57，release tooling，20k 数据集 14001 行可见）宿主并行编译离群后、负载回落干净窗口标准优先级两跑：idle 0.246/0.144、tapBoard 12.9/11.689、tapList 11.841/13.062、scroll 4.968/6.167、openTask 7.475/5.86ms → 记录上界 idle 0.246 / tapBoard 12.9 / tapList 13.062 / scroll 6.167 / openTask 7.475ms；全部低于既有阈值（2/20/24/16/16）。"
     }
   }
 }

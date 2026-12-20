@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### Rune 壳 R48：最新上游 b8a1011e57、功能缺口清零与 UI/交互/性能收口（2026-12-20）
+
+- **上游追新**：`apps/desktop-rune` Rune / Rune Kit `a2c59a47` → `b8a1011e57`（2026-12-20 dev HEAD，+13 提交：`RUNE_SPATIAL_NODES` 默认启用、O(dirty) damage/精确 ScrollBlit、嵌套虚拟列表暖拼接、SplitView 弹层层次、procwatch 分片计数、Linux/Android 修复）；零 API 适配；关于页 `dev b8a1011e`；Windows CPU 真窗按上游 `painter.rs` 分支显式 `RUNE_SPATIAL_NODES=0` 保住 localized/tile scroll 快路径，GPU/无头/`ORBIT_RUNE_GPU=1` 保持新默认。
+- **Tauri 功能对齐（P1 缺口清零）**：非列表四视图底部复用快速添加栏；自动备份补每小时分钟/每周星期/每月日期/每年月份+日期；提醒推迟锚点改 `max(remind_at, now)+minutes`（站内+系统通知同源）并逐条展示到期站内卡、详情打开时非相关 db-change 刷新详情；每日容量预算输入即时落盘；关联候选排除已关联任务；回收站剩余天数/即将清除、永久档禁用清理过期、进入复位确认、`trash_gen` 虚拟行；通知文案对齐（提醒到期/推迟/跳过/每日摘要）、历史 100 条、摘要通知点击唤起主窗；关于页数据库模式；侧栏项目待回顾徽标；已保存筛选器截止窗口扩 1/3/7/14/30/90 天+仅逾期；主题编辑器任意 HEX；`Ctrl+Shift+M` 多选；评论多行 TextArea（Enter 换行 / Ctrl+Enter 提交）；热力图日期/完成数 tooltip + 星期行标 + 少/多图例。
+- **UI/布局/交互修复**：设置侧导航独立滚动（900×600 全条目可达）；规划今天弹层单滚动区+视口自适应高度；日历响应式（窄窗头部折行/右栏按宽隐藏/年视图 2 列/时间轴横滚+实测视口高/窄日格隐农历副标）；全模态键盘门控 + palette/search 短路；状态栏窄窗隐藏装饰文案且撤销块可收缩；侧栏有效宽统一标题栏/列表/表格/日历/统计；统计指标卡大字号收缩；看板列 Rc 共享+缓存补 `snapshot_gen`；分诊/日历右栏 O(1)；48 处交互角色补 focusable、Tab 可达、focus ring、reduced transparency；评论/日历/议程/年视图/回收站虚拟列表 overscan 收紧 0.75/0.35。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **204 passed ×2**；八门禁全绿；正式无 tooling release 80,986,112 B（sha256 前 16 `124dbeef388dedaf` = 77.2MiB）；tooling release 85,625,856 B；20k 86/94ms·WS 133.3–133.5MB·idle 0；50k 110/83ms·WS 173.6–176.4MB·idle 0；100k 93ms·WS 220.3MB·idle 0；GPU 逃生 20k 403ms·WS 191.0MB·idle 1.453s/5s（维持 CpuPainter 默认）；`perf_interact` 上界 idle 0.246/tapBoard 12.9/tapList 13.062/scroll 6.167/openTask 7.475ms；`present_probe` p50 16.99/p95 26.64/max 27.01ms；截图 `r48-*` 目检通过；读数与未做边界见 `docs/19 §60.5/§60.6`。
+
 ### CMP 第三十轮：OFS2 备份互通、UI/数据缺口清零与发版门禁硬化（2026-12-20）
 
 - **OFS2 `.orfullsync` 双向互通**：新增纯 Kotlin `CoreBackupCodec`（PBKDF2 600k 随机盐 + 分帧 AES-256-GCM + 帧序号 AAD + 截断/篡改/弱 KDF/表计数校验）；CMP ↔ Flutter/Rust core 11 张业务表双向映射（项目/任务/子任务/标签/关联/评论/关系/提醒/筛选器/模板；毫秒↔本地日、重复结束条件、ID/外键保留）；`end` 帧后追加加密 `cmp_extension` 帧无损保留附件/回收站/设置（core 读到 `end` 即停、忽略尾帧）；旧 CMP JSON 信封读兼容；备份页/本机文件/云端列表改字节流并同时列出两端备份，文件名对齐 `backupYYYY-MM-DD-device.orfullsync`；跨语言夹具 `fixtures/cross-shell/{core_v2_backup,cmp_core_v2_backup}.orfullsync.b64` + Rust `cmp_backup_interop` 2/2 验证双向导入。

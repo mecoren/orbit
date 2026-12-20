@@ -3635,3 +3635,68 @@ CodeNomad / opencode / rune 上游对 Rune 的使用方式（特性裁剪、CPU/
 | P4 性能路径复核 | 核对新上游默认能力（`RUNE_SPATIAL_NODES` 默认、暖拼接、损伤矩形/ScrollBlit）在本仓热路径生效；清理失效开关/注释；探针观测对比 | 新默认行为有测试或探针证据；无回归；`cargo test --lib` 全绿 | 0.7h |
 | P5 全量验证 | fmt/check/clippy；`cargo test --lib` ×2；八门禁；正式无 tooling release；tooling release；20k/50k/100k 真窗；GPU 逃生；`perf_interact`；`present_probe`；截图 `r48-*` 目检；baselines 回写 | 全部命令退出码 0；读数不超阈值且如实记录；截图无可见缺陷 | 1.5h |
 | P6 终验交付 | docs/19 §60 实施记录与证据、CHANGELOG Unreleased、README、baselines、账本回填；逐节点 commit 推送 `main`；核对 `git log` 归属 | Oracle 1–7 全满足；工作区干净；`HEAD == origin/main` | 0.5h |
+
+### 60.3 参考项目与上游做法结论（P0 审计）
+
+- **opencode**：`rune` / `rune-kit` 显式特性裁剪、`ambient_fps`/`unfocused_fps` 帧率约束、系统
+  reduced-motion / reduced-transparency 接入、`tab_visits_controls` / `focus_ring` / `focus_when_shown`、
+  `Live<f32>` 拖拽尺寸、虚拟列表收紧 overscan；本仓按可迁移部分接入焦点环、Tab 可达、reduced
+  transparency 与更紧 overscan，拖拽 Live 与帧率上限未纳入本批（登记 §60.6）。
+- **CodeNomad**：`default-features = false` 特性裁剪 + `rune-style-policy` 编译期样式门禁；本仓继续以
+  `rune-style-audit.mjs` 静态门禁等价覆盖，暂不裁剪默认特性（附件图像/字体/无障碍特性需逐项验证）。
+- **darkline**：CPU 默认 + 显式 GPU opt-in、无头同核、`profile.dev` 依赖 `-O3`；本仓沿用 CPU 默认 +
+  `ORBIT_RUNE_GPU=1` 逃生与本壳 `-O2`（依赖 `-O3`）。
+- **rune 上游 `b8a1011e57`**：`df92b734a0` 起 `RUNE_SPATIAL_NODES` 默认开启（GPU 路径 48B 空间偏移/
+  纯滚动快路径，`66e15b2a99` 提供 O(dirty) damage 与精确 ScrollBlit）；但 `rune-cpu-boot/src/painter.rs`
+  在 spatial 激活时跳过 `localized_patch` 与 tile `scroll::plan`，因此 Windows 默认真窗 `CpuFirst::Only`
+  路径在 `main.rs` 最早阶段显式设 `RUNE_SPATIAL_NODES=0`（仅未设该环境变量时），GPU/无头/`ORBIT_RUNE_GPU=1`
+  保持新默认；`dbc123fea7` 嵌套虚拟列表暖拼接与 `61ddc2ebce` SplitView 层次自动受益 / 本仓未用 SplitView。
+
+### 60.4 实施记录（逐节点回填）
+
+| 节点 | 落地 | 验证 | 结果 |
+| --- | --- | --- | --- |
+| P0 同步与基线 | `git fetch` + `origin/main` 快进（`67d405ee`→`49c14887`，后 rebase 并发 NSH `99c8e8e8`；仅 main 无其它可合并分支）；三项只读审计（Tauri/Rune 功能缺口、上游+参考项目、UI/UX 缺陷）；本节计划入库推送 | 基线八门禁全绿；计划提交 `0a927ffa` | 通过 |
+| P1 上游追新 | `Cargo.toml` 两处 rev / 关于页 OSS `dev b8a1011e` 升 `b8a1011e572cc5a974bc6327de53ef6e90af00bd`；本地 worktree `.refs/rune-b8a1011e57`；零 API 适配；`Cargo.lock` 依赖图不变 | `cargo check --all-targets` 0（4m42s）；`fmt` 0；`clippy -D warnings` 0（44s）；`cargo test --lib` **198 passed ×2**；防漂移单测通过；提交 `bedc3bcb` | 通过 |
+| P2 功能缺口 | ① 非列表四视图底部复用 `quick_add_bar`（`todo_page` 非 List 挂 `view-quick-add`）；② 自动备份调度补齐每小时分钟 / 每周星期 / 每月日期 / 每年月份+日期（`backup-weekday` 分段 + `backup_stepper`，`set_backup_schedule_field` 即时落盘+重算下次）；③ 提醒推迟锚点 `max(remind_at, now)+minutes`（`logic::snooze_target_ms`，站内卡与系统通知共用）；④ 到期提醒逐条站内提醒条（上限保留最近 4 张）+ 非 relevant db-change 在详情打开时刷新详情包；⑤ 每日容量预算输入即时 `save_prefs`；⑥ 关联候选排除已关联任务；⑦ 回收站行显示剩余天数/即将清除、永久保留档禁用清理过期，进入回收站复位二次确认并用 `trash_gen` 刷新虚拟行；⑧ 通知类型文案对齐 Tauri（提醒到期/推迟/跳过/每日摘要）与历史 100 条、摘要通知点击唤起主窗；⑨ 关于页数据库模式实时展示；⑩ 侧栏项目行待回顾徽标（可点击直达项目回顾）；⑪ 已保存筛选器截止窗口扩为 1/3/7/14/30/90 天 + 仅逾期；⑫ 主题编辑器任意 HEX 色值输入（#RRGGBB）；⑬ 快捷键手册 `Ctrl+Shift+M` 真正接通多选模式；⑭ 评论输入改多行 `TextArea`（Enter 换行 / Ctrl+Enter 提交）；⑮ 热力图逐格日期/完成数 tooltip + 星期行标 + 少/多图例 | 新增用例（非列表快加、模态键盘门控、回收站撤防、备份细项渲染、项目待回顾徽标、提醒推迟锚点、侧栏宽度、日历详情零 Escape 等）→ `cargo test --lib` **204 passed / 0 failed**；`rune-parity` 持平无新白名单 | 通过 |
+| P3 UI/布局/交互 | ① 设置侧导航列表独立纵向滚动（900×600 底部条目可达）；② 规划今天弹层改「头部/底部固定 + 中间单一滚动区」、卡片最大高随视口收口、去掉重复嵌套滚动、复选框 focusable+hover；③ 日历响应式：内容宽 <620 头部折两行（日期口径单独行）、<720 隐藏月/周/年右栏、年视图 3→2 列、时间轴横向滚动+实测视口高（去掉 `-208` 魔法数）、窄日格隐藏农历副标、时间轴工具栏提示可收缩截断；④ 全量模态键盘门控（weekly/plan/csv/date_picker/quick_reminder/quick_comment/simple_confirm/detail_delete/comment_delete/reminder_delete/holiday_range/attachment_preview/popup）与 palette/search 未处理键短路；⑤ 状态栏窄窗/大字号隐藏装饰文案、撤销块可收缩、补 focusable/help；⑥ 侧栏实际占宽 `sidebar_effective_width()` 统一标题栏/列表/表格/日历/统计；⑦ 统计指标卡大字号最小宽与数字收缩；⑧ 看板分组缓存改 Rc 共享、缓存键补 `snapshot_gen`；⑨ 分诊当前任务走 `task_by_id` O(1)（测试注入缺索引时回退线性）、日历右栏日头/任务总数缓存化；⑩ 48 处缺 focusable 交互角色统一补齐、`tab_visits_controls(true)`、`cx.focus_ring`、系统 reduced transparency 关闭 Mica 半透明；⑪ 评论/日历右栏/议程/年右栏/回收站 overscan 收紧至 0.75/0.35 | 全表面溢出用例扩展至「日历五档+详情并排 + 状态栏长撤销块」并回到 **0 Escape**；`RUNE_STYLE_AUDIT_OK(32/32)` / `CROSS_SHELL_GEOMETRY_OK`；`clippy -D warnings` 0；提交 `0562f5ed` | 通过 |
+| P4 性能路径 | Windows CPU 真窗按上游 `painter.rs` 分支设 `RUNE_SPATIAL_NODES=0`（保留 localized/tile scroll 快路径），GPU/无头/`ORBIT_RUNE_GPU=1` 保留新默认；看板列 Rc 共享与缓存补 snapshot_gen；分诊/日历 O(1) 化；overscan 收紧；焦点环/Tab 可达/reduced transparency | 标准优先级干净窗口读数：20k 86/94ms·WS 133.3–133.5MB·private 121.7MB·idle 0；50k 110/83ms·WS 173.6–176.4MB·idle 0；100k 93ms·WS 220.3MB·idle 0；GPU 逃生 403ms·WS 191.0MB·idle 1.453s/5s；`perf_interact` 上界 0.246/12.9/13.062/6.167/7.475ms；`present_probe` p95 26.64ms；`RUNE_GATE_OK(14)` | 通过 |
+
+
+### 60.5 终验证据（2026-12-20 本机）
+
+| 项目 | 结果 |
+| --- | --- |
+| 上游 | Rune / Rune Kit 固定 `b8a1011e572cc5a974bc6327de53ef6e90af00bd`（2026-12-20 dev HEAD，自 `a2c59a47` +13 提交）；`Cargo.toml` 两处 rev 与 About `dev b8a1011e` 一致，防漂移单测通过 |
+| 源码检查 | `cargo fmt --all -- --check` 0；`cargo check --all-targets --offline --config .cargo/local.toml` 0；`cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` 0（仅 orbit-core 既有 aes_gcm deprecation 3 条） |
+| 单测 | `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **204 passed / 0 failed ×2**（25.84s / 20.43s；R48 新增 6 条：非列表快加、模态键盘门控、回收站撤防、备份细项渲染、项目待回顾徽标、提醒推迟锚点；并扩展日历+详情/状态栏撤销零 Escape 断言） |
+| 八门禁 | `RUNE_PARITY_OK`（共 123 / Tauri 38 白名单 / Rune 12 白名单）；`UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`（10 项）；`audit-unbounded --gate` 0；`oss-parity --gate` 一致；`bump-version --check` `VERSION_SYNC_OK 0.1.4`；`RUNE_STYLE_AUDIT_OK（32/32）`；`RUNE_GATE_OK（14 项）` |
+| 正式 release（无 tooling） | **80,986,112 B**（77.2MiB）/ sha256 前 16 `124dbeef388dedaf`；构建 22m23s |
+| tooling release | 85,625,856 B / sha256 前 16 `9e17e1b3bb64f278`；构建 21m41s（截图/`perf_interact`/`present_probe` 用） |
+| 20k 真窗 `perf_probe.py --runs 2`（CpuPainter，串行） | run1 86ms / WS 133.5MB / private 121.7MB / idle 0.0；run2 94ms / WS 133.3MB / private 121.7MB / idle 0.0 |
+| 50k 真窗 `perf_probe.py --runs 2` | run1 110ms / WS 173.6MB / private 162.5MB / idle 0.0；run2 83ms / WS 176.4MB / private 165.0MB / idle 0.0 |
+| 100k 真窗 `perf_probe.py --runs 1` | **93ms** / WS **220.3MB** / private 216.9MB / idle 0.0（100000 行不截断） |
+| GPU 逃生 `ORBIT_RUNE_GPU=1` 20k | 403ms / WS 191.0MB / private 159.7MB / idle **1.453s/5s**（仍显著高于 CpuPainter 0.0 / 133.5MB，维持 CpuPainter opaque 默认） |
+| `perf_interact`（tooling，20k） | 标准优先级干净窗口两跑：run10 idle 0.246 / tapBoard 12.9 / tapList 11.841 / scroll 4.968 / openTask 7.475ms；run11 0.144 / 11.689 / 13.062 / 6.167 / 5.86ms；记录上界 **0.246 / 12.9 / 13.062 / 6.167 / 7.475ms**（阈值 2/20/24/16/16；宿主并行构建 100% CPU 期间离群读数未采纳） |
+| `present_probe` | 24 samples，p50 **16.986ms** / p95 **26.644ms** / max 27.009ms（标准优先级；宿主负载回落窗口复采） |
+| 截图目检（gitignored `docs/screenshots/rune/r48-*`） | 1280×832：列表亮/暗、看板暗（底部快速添加栏）、日历月/年/时间轴暗、统计暗（热力图星期标+格阵）、设置数据亮（选择「每月」显示每月日期 stepper）、设置关于亮（数据库模式行）；900×600 列表暗；目检无可见溢出/遮挡/错位；900×600 日历+详情响应式由无头零 Escape 断言覆盖（headless `--snap` 无 WINDOW 时 `viewport_w` 保持默认，不以该口径截图替代） |
+| 遗留登记 | 见 §60.6 |
+
+### 60.6 登记未做 / 设计边界（不静默）
+
+- **主题预设色板**：Tauri 的 5 套颜色预设（黑曜石/深海/暮光/翡翠夜/日光）未复刻——本仓 Rune/GPUI 壳现行设计基线是
+  Apple-inspired 单一色板 + 自定义强调色（AGENTS 双强调色与 `rune-style-audit` 门禁）；本轮补了主题编辑器任意
+  HEX 色值输入，预设整包调色板不引入以避免风格偏离。
+- **保存筛选器日期字段**：截止起止/创建起/完成起仍为 `YYYY-MM-DD` 文本输入（未接日期选择弹层）；截止窗口快捷档已
+  扩为 1/3/7/14/30/90 天 + 仅逾期（与 Tauri 同档）；项目候选仍截前 20。
+- **破坏性确认节奏**：回收站清空/清理过期沿用「两段点击确认 + 5s 撤销 / 永久档禁用 + 进入复位」，未复刻 Tauri
+  3s 时停 Hold 弹层；任务删除/批量删除沿用 5s 撤销 Toast（不额外弹确认）；项目归档不弹确认。
+- **热力图月份标签**：本轮补了逐格日期/完成数 tooltip、星期行标与少/多图例；月份刻度未画（格阵/年份切换已具备）。
+- **rune-kit 硬编码两项**：输入框 boxed 面（`FieldMetrics` 无 face/edge API）、菜单行 icon16/gap10（`MenuMetrics`
+  无该项）；保持上游源码不改。
+- **上游/运行时未采用项**：`default-features = false` 特性裁剪、`Live<f32>` 拖拽尺寸、`ambient_fps`/`unfocused_fps`
+  帧率上限、完整系统高对比/文本缩放接入、声明式 Portal/EscapeBand 迁移、`SplitView`（本仓未用）；登记为后续
+  性能/无障碍优化候选。
+- **本机宿主边界**：NSIS 本机缺 `makensis` 沿用 18.6MB；Windows AMD GPU/Mica 真窗默认仍 CpuPainter（`ORBIT_RUNE_GPU=1`
+  逃生 idle 1.453s/5s）；>100k keyset 分页、非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级
+  未闭环；900×600 响应式仅由 headless 显式 `viewport_w` 断言覆盖。

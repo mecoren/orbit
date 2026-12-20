@@ -23,11 +23,12 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=9442f6c1…`，2026-12-19 最新 dev；
-> 该版已退役 wgpu/winit/parley fork，Windows 直连原生 DX12/Win32 后端，不再需要
-> `[patch.crates-io]` 的 vendor 补丁），干净机器 `cargo build` 按 lock 解析；本机弱网可用
-> `.cargo/local.toml` 指向**同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 9442f6c11187a699213ac916d8ad6d8c14334227`，再把
+> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `b8a1011e57`，
+> 2026-12-20 最新 dev；该版已退役 wgpu/winit/parley fork，Windows 直连原生
+> DX12/Win32 后端，不再需要 `[patch.crates-io]` 的 vendor 补丁）；`Cargo.lock`
+> 固定依赖图。本机弱网可用 `.cargo/local.toml` 指向**同一 rev** 的本地
+> checkout/worktree（路径不提交）。离线构建时先
+> `git -C <rune> worktree add <dir> b8a1011e572cc5a974bc6327de53ef6e90af00bd`，再把
 > `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
@@ -42,6 +43,35 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R48，2026-12-20）
+
+- **上游追新 b8a1011e57（2026-12-20 dev HEAD）**：Rune / Rune Kit `a2c59a47` → `b8a1011e57`
+  （+13 提交：空间节点默认启用、O(dirty) damage/精确 ScrollBlit、嵌套虚拟列表暖拼接、
+  SplitView 弹层层次、procwatch 分片计数、Linux/Android 修复）；零 API 适配；关于页开源组件
+  版本 `dev b8a1011e`；Windows CpuPainter 真窗在 `main.rs` 最早阶段显式设 `RUNE_SPATIAL_NODES=0`
+  以保住 localized/tile scroll 快路径，GPU/无头/`ORBIT_RUNE_GPU=1` 保持上游新默认。
+- **功能缺口清零（Tauri 基准）**：非列表四视图底部复用同款快速添加栏；自动备份补齐每小时分钟 /
+  每周星期 / 每月日期 / 每年月份+日期；提醒推迟以 `max(remind_at, now)` 为锚（站内卡+系统通知同源）
+  并逐条展示到期站内提醒 + 详情打开时非相关 db-change 刷新详情；每日容量预算输入即时落盘；
+  关联候选排除已关联；回收站显示剩余天数/即将清除、永久档禁用清理过期、进入复位二次确认并用
+  `trash_gen` 刷新虚拟行；通知类型文案对齐 Tauri（含每日摘要）/历史 100 条/摘要点击唤起主窗；
+  关于页数据库模式实时展示；侧栏项目行待回顾徽标；已保存筛选器截止窗口扩 1/3/7/14/30/90 天 +
+  仅逾期；主题编辑器任意 HEX 色值输入；快捷键 `Ctrl+Shift+M` 多选；评论改多行 `TextArea`
+  （Enter 换行 / Ctrl+Enter 提交）；热力图逐格日期/完成数 tooltip + 星期行标 + 少/多图例。
+- **UI / 交互 / 布局**：设置侧导航独立滚动（900×600 全条目可达）；规划今天弹层单滚动区 +
+  视口自适应高度；日历响应式（窄窗头部折行/右栏按宽隐藏/年视图 2 列/时间轴横向滚动+实测视口高/
+  窄日格隐农历副标）；全模态键盘门控 + palette/search 短路；状态栏窄窗隐藏装饰文案且撤销块可收缩；
+  侧栏有效宽统一标题栏/列表/表格/日历/统计；指标卡大字号收缩；看板列 Rc 共享 + 缓存键补
+  `snapshot_gen`；分诊/日历右栏 O(1)；48 处交互角色补 focusable + Tab 可达 + focus ring +
+  reduced transparency；虚拟列表 overscan 收紧至 0.75/0.35。
+- **验证**：fmt/check/clippy 0；`cargo test --lib` **204 passed ×2**；八门禁全绿；正式无 tooling
+  release **80,986,112 B**（sha256 前 16 `124dbeef388dedaf` = 77.2MiB）；20k 86/94ms /
+  WS 133.3–133.5MB / private 121.7MB / idle 0；50k 110/83ms / WS 173.6–176.4MB / idle 0；
+  100k 93ms / WS 220.3MB / idle 0；GPU 逃生 20k 403ms / WS 191.0MB / idle 1.453s/5s
+  （维持 CpuPainter 默认）；`perf_interact` 上界 idle 0.246 / tapBoard 12.9 / tapList 13.062 /
+  scroll 6.167 / openTask 7.475ms；`present_probe` p50 16.99 / p95 26.64ms；截图 `r48-*` 目检见
+  [`docs/19 §60`](../../docs/19_rune-desktop-plan.md)。
 
 ## 功能面（R47，2026-12-20）
 
