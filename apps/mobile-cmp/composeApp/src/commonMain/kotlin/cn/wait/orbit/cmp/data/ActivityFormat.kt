@@ -94,10 +94,10 @@ object ActivityFormat {
         action: String,
         detail: String,
     ): String {
-        val base = actionLabels[action] ?: return detail.ifBlank { action }
+        val base = actionLabels[action] ?: return action
         val obj =
             runCatching { json.parseToJsonElement(detail).jsonObject }.getOrNull()
-                ?: return detail.ifBlank { base }
+                ?: return base
         if (action == "label_add" || action == "label_remove") {
             val label = obj.str("label")
             return if (!label.isNullOrEmpty()) "$base「$label」" else base

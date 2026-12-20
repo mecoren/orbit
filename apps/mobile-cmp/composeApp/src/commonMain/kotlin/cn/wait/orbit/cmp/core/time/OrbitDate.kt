@@ -56,29 +56,22 @@ fun LocalDate.weekdayText(): String = when (dayOfWeek.isoDayNumber) {
 
 fun LocalDate.weekdayShort(): String = weekdayText().removePrefix("周")
 
-/** 相对日期文案（对齐 Flutter formatDueShort 的口语化口径）。 */
+/** 相对日期文案（对齐 Flutter formatDueLabel：仅今天/明天/昨天相对，其余同日历年月日）。 */
 fun LocalDate.relativeText(today: LocalDate = todayLocal()): String {
     val diff = epochDay() - today.epochDay()
     return when (diff) {
         0 -> "今天"
         1 -> "明天"
-        2 -> "后天"
         -1 -> "昨天"
-        -2 -> "前天"
-        else -> if (year == today.year) {
-            if (diff in 3..6) weekdayText() else monthDayText()
-        } else {
-            "${year}年${monthDayText()}"
-        }
+        else -> if (year == today.year) monthDayText() else "${year}年${monthDayText()}"
     }
 }
 
-/** 截止文案：今天/明天+时刻；逾期日期保持绝对日期不显示「昨天」以免误导。 */
+/** 截止文案（对齐 Flutter formatDueShort）：相对口径 + 非零时刻才补 HH:mm。 */
 fun dueDateText(epochDay: Int?, dueTime: Int?, today: LocalDate = todayLocal()): String? {
     if (epochDay == null) return null
-    val date = dateFromEpochDay(epochDay)
-    val base = if (epochDay < today.epochDay()) date.monthDayText() else date.relativeText(today)
-    return if (dueTime != null) "$base ${formatMinutes(dueTime)}" else base
+    val base = dateFromEpochDay(epochDay).relativeText(today)
+    return if (dueTime != null && dueTime != 0) "$base ${formatMinutes(dueTime)}" else base
 }
 
 fun formatMinutes(minutes: Int): String {

@@ -75,7 +75,7 @@ object TaskGrouping {
 
     /**
      * 计划内四桶（Flutter `paged_query` 口径）：先前（逾期）/ 今天 / 明天 / 稍后。
-     * 空桶省略，固定顺序；组内按截止日升序、position 升序、创建日倒序。
+     * 空桶省略，固定顺序；组内按「截止日+时刻」复合键升序、position 升序、创建日倒序。
      */
     fun groupPlanned(tasks: List<Task>, today: Int = todayLocal().epochDay()): List<TaskGroup> {
         val buckets = linkedMapOf(
@@ -97,7 +97,9 @@ object TaskGrouping {
             TaskGroup(
                 title,
                 list.sortedWith(
-                    compareBy<Task> { it.dueDate ?: Int.MAX_VALUE }
+                    compareBy<Task> { task ->
+                        task.dueDate?.let { it * 1440 + (task.dueTime ?: 0) } ?: Int.MAX_VALUE
+                    }
                         .thenBy { it.position }
                         .thenByDescending { it.createdAt },
                 ),

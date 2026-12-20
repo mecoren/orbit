@@ -331,7 +331,7 @@ internal fun dueShortText(task: Task, today: LocalDate): String? {
             "${date.year}年${date.month.number}月${date.day}日"
         }
     }
-    return if (task.dueTime != null) "$base ${formatClock(task.dueTime)}" else base
+    return if (task.dueTime != null && task.dueTime != 0) "$base ${formatClock(task.dueTime)}" else base
 }
 
 private fun formatClock(minutes: Int): String =

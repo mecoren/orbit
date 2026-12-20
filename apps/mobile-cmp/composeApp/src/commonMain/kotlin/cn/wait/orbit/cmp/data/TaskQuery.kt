@@ -1,7 +1,7 @@
 package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.epochDayOfMillis
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
@@ -72,7 +72,11 @@ object TaskQuery {
             .filter { options.statusFilter.isEmpty() || it.status in options.statusFilter }
             .filter { options.priorityFilter.isEmpty() || it.priority in options.priorityFilter }
             .filter { options.labelFilter.isEmpty() || it.labelIds.any(options.labelFilter::contains) }
-            .filter { options.keyword.isBlank() || it.title.contains(options.keyword, ignoreCase = true) }
+            .filter {
+                options.keyword.isBlank() ||
+                    it.title.contains(options.keyword, ignoreCase = true) ||
+                    it.description?.contains(options.keyword, ignoreCase = true) == true
+            }
             .sortedWith(comparator(spec, options, today))
             .toList()
     }
@@ -108,7 +112,8 @@ object TaskQuery {
                 }
             }
             SortKey.TITLE -> Comparator { a, b ->
-                val c = a.title.lowercase().compareTo(b.title.lowercase())
+                // 对齐 Dart `String.compareTo`（码元序、大小写敏感）。
+                val c = a.title.compareTo(b.title)
                 if (desc) -c else c
             }
             SortKey.CREATED -> Comparator { a, b ->
@@ -177,21 +182,23 @@ object TaskQuery {
             if (due < today || due >= today + days) return false
         }
         // 绝对日期区间：due_from 含 / due_until 不含；created/done 为下限（对齐 Flutter）。
+        // Flutter 直接比较毫秒时间戳；CMP 日粒度字段按本地日首毫秒换算比较，
+        // 使非午夜边界（如 10:00）与 Flutter 口径一致。
         c.dueFromMs?.let { from ->
             val due = task.dueDate ?: return false
-            if (due < epochDayOfMillis(from)) return false
+            if (epochDayStartMillis(due) < from) return false
         }
         c.dueUntilMs?.let { until ->
             val due = task.dueDate ?: return false
-            if (due >= epochDayOfMillis(until)) return false
+            if (epochDayStartMillis(due) >= until) return false
         }
         c.createdFromMs?.let { from ->
-            if (task.createdAt < epochDayOfMillis(from)) return false
+            if (epochDayStartMillis(task.createdAt) < from) return false
         }
         c.doneFromMs?.let { from ->
             if (!task.done) return false
             val doneAt = task.doneAt ?: return false
-            if (doneAt < epochDayOfMillis(from)) return false
+            if (epochDayStartMillis(doneAt) < from) return false
         }
         if (!c.includeNoDate && task.dueDate == null && c.dueWithinDays != null) return false
         return true
