@@ -808,6 +808,10 @@ pub struct State {
     /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
     pub font_scale_level: u8,
     pub font_weight_level: u8,
+    /// 自定义字体族（空串 = 默认；与共享键 `font_family` 镜像）。
+    pub font_family: String,
+    /// 外观页字体族输入框（回车/「应用」提交，避免逐键写盘）。
+    pub font_family_input: TextEdit,
     pub page: Page,
     pub quick: QuickView,
     pub view_mode: ViewMode,
@@ -1357,6 +1361,8 @@ impl Default for State {
             theme_editor_confirm_delete: false,
             font_scale_level: 1,
             font_weight_level: 1,
+            font_family: String::new(),
+            font_family_input: TextEdit::new(""),
             page: Page::Todo,
             quick: QuickView::Today,
             view_mode: ViewMode::List,
@@ -11456,6 +11462,32 @@ impl State {
         save_prefs(self);
     }
 
+    /// 应用外观页字体族输入（空串恢复系统默认）；落盘并镜像共享键。
+    pub fn apply_font_family_input(&mut self) {
+        let family = self.font_family_input.text.trim().to_string();
+        self.apply_font_family_value(family);
+    }
+
+    /// 清除自定义字体族并恢复默认 sans 槽。
+    pub fn clear_font_family(&mut self) {
+        self.font_family_input = TextEdit::new("");
+        self.apply_font_family_value(String::new());
+    }
+
+    fn apply_font_family_value(&mut self, family: String) {
+        self.font_family = family.trim().to_string();
+        crate::theme::set_font_family(&self.font_family);
+        self.rebuild_kits();
+        self.rows_gen = self.rows_gen.wrapping_add(1);
+        save_prefs(self);
+        let message = if self.font_family.is_empty() {
+            "已恢复系统默认字体族".to_string()
+        } else {
+            format!("字体族已设为 {}", self.font_family)
+        };
+        self.settings_message = Some((true, message));
+    }
+
     /// 选中日历某天（右栏据此列任务；本地日首毫秒）。
     pub fn select_calendar_day(&mut self, day_ms: i64) {
         self.calendar_selected_day = Some(logic::day_start(day_ms));
@@ -13453,8 +13485,11 @@ pub fn setup(s: &mut State, waker: Waker) {
     }
     s.font_scale_level = prefs.font_scale_level.unwrap_or(1).min(4);
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
+    s.font_family = prefs.font_family.clone().unwrap_or_default();
+    s.font_family_input = TextEdit::new(&s.font_family);
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
+    crate::theme::set_font_family(&s.font_family);
     // Kit 必须按已恢复的字号/字重与主题重建（R51 审计修复：此前先建 kit 后设字号）。
     s.rebuild_kits();
     // 与 Tauri `loadHideDone` 同口径：未存过 = 默认隐藏已完成（完成行在「已完成」
@@ -14040,6 +14075,13 @@ pub fn save_prefs(s: &State) {
     prefs.theme_preset = Some(s.theme_preset.clone());
     prefs.font_scale_level = Some(s.font_scale_level);
     prefs.font_weight_level = Some(s.font_weight_level);
+    let family = s.font_family.trim();
+    if !family.is_empty() {
+        prefs.font_family = Some(family.to_string());
+    } else if prefs.font_family.is_some() {
+        // 用户显式清空：写空串镜像以清掉 Tauri/GPUI 侧自定义字体。
+        prefs.font_family = Some(String::new());
+    }
     prefs.hide_completed = Some(s.hide_completed);
     prefs.sidebar_collapsed = s.sidebar_manual_collapsed;
     prefs.sidebar_ungrouped_after = s.ungrouped_after;

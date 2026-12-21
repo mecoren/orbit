@@ -1919,6 +1919,76 @@ mod tests {
         );
     }
 
+    /// 外观页字体族：输入应用/清除、全局 sans 生效、落盘与共享镜像往返、搜索可命中。
+    #[test]
+    fn appearance_font_family_applies_clears_and_mirrors_shared() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-rune-font-family-{}-{}",
+            std::process::id(),
+            crate::logic::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 0;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.data_dir = dir.clone();
+        state.font_family_input = rune::TextEdit::new("霞鹜文楷, Microsoft YaHei UI");
+        state.apply_font_family_input();
+        assert_eq!(state.font_family, "霞鹜文楷, Microsoft YaHei UI");
+        assert_eq!(
+            crate::theme::font_family(),
+            rune::Family::Named("霞鹜文楷, Microsoft YaHei UI")
+        );
+        assert_eq!(
+            crate::theme::style(crate::theme::TEXT_UI).family,
+            rune::Family::Named("霞鹜文楷, Microsoft YaHei UI")
+        );
+        let prefs = crate::settings::load(&dir);
+        assert_eq!(
+            prefs.font_family.as_deref(),
+            Some("霞鹜文楷, Microsoft YaHei UI")
+        );
+        let shared = orbit_core::api::ui_preferences_api::read(&dir)
+            .expect("read shared")
+            .expect("shared exists");
+        assert_eq!(
+            shared.values.get("font_family").map(String::as_str),
+            Some("霞鹜文楷, Microsoft YaHei UI")
+        );
+
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "field-字体族",
+            "font-family-input",
+            "font-family-apply",
+            "font-family-clear",
+        ] {
+            assert!(rt.find(key).is_some(), "外观页缺少 {key}");
+        }
+        let (x, y) = rt.find("font-family-clear").expect("clear button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.font_family.is_empty(), "清除后应回到系统默认");
+        assert_eq!(crate::theme::font_family(), rune::Family::Sans);
+        let prefs = crate::settings::load(&dir);
+        assert_eq!(prefs.font_family.as_deref(), Some(""), "显式清空写空串镜像");
+        let shared = orbit_core::api::ui_preferences_api::read(&dir)
+            .expect("read shared")
+            .expect("shared exists");
+        assert_eq!(
+            shared.values.get("font_family").map(String::as_str),
+            Some("")
+        );
+        crate::theme::set_font_family("");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 恢复确认区渲染表计数与任务样例明细。
     #[test]
     fn restore_preview_shows_table_counts_and_samples() {

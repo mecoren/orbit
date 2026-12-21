@@ -518,6 +518,36 @@ fn appearance_card(s: &State, p: &Palette) -> El {
             s.set_theme_mode(mode);
         },
     );
+    let kit = s.kit(p.dark);
+    let font_family_input = TextInput::new(&s.font_family_input)
+        .placeholder("系统默认（留空）；可逗号分隔多个候选字体")
+        .width(None)
+        .height(32.0)
+        .on_edit(|s: &mut State| &mut s.font_family_input)
+        .on_submit(|s: &mut State, _| s.apply_font_family_input())
+        .build(kit)
+        .key("font-family-input");
+    let mut font_family_control = row()
+        .w_full()
+        .gap(SPACE_MD)
+        .center_y()
+        .child(el().grow(1.0).min_w(0.0).child(font_family_input))
+        .child(widgets::action_button(
+            p,
+            "font-family-apply",
+            "应用",
+            false,
+            |s: &mut State| s.apply_font_family_input(),
+        ));
+    if !s.font_family_input.text.trim().is_empty() {
+        font_family_control = font_family_control.child(widgets::action_button(
+            p,
+            "font-family-clear",
+            "清除",
+            false,
+            |s: &mut State| s.clear_font_family(),
+        ));
+    }
     let mut card = settings_card(
         p,
         "外观",
@@ -548,6 +578,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                     |s: &mut State, index| s.set_font_weight_level(index),
                 )),
             ),
+            text_field_row(s, p, "字体族", font_family_control),
             setting_row(
                 s,
                 p,

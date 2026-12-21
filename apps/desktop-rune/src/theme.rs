@@ -259,10 +259,60 @@ pub fn body_weight() -> f32 {
     FONT_WEIGHT_VALUES[font_weight_level() as usize]
 }
 
+// 自定义字体族（设置页「外观」；Tauri `applyFontFamily` / 共享键 `font_family` 同语义）：
+// `Family::intern` 把动态字体名放进 Rune 有界排版池并返回 `&'static str`；这里只缓存
+// 指针/长度，`style()` 每文本只读两次原子（无锁、无分配）。空/空白 = 恢复默认 sans 槽。
+static FONT_FAMILY_PTR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FONT_FAMILY_LEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 设置全局自定义字体族（支持逗号分隔的 CSS 候选族列表；空串恢复默认）。
+pub fn set_font_family(name: &str) {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        FONT_FAMILY_PTR.store(0, std::sync::atomic::Ordering::Release);
+        return;
+    }
+    match rune::Family::intern(trimmed) {
+        rune::Family::Named(interned) => {
+            // 先写长度再 Release 写指针：读者 Acquire 读到新指针时必然看到对应长度。
+            FONT_FAMILY_LEN.store(interned.len(), std::sync::atomic::Ordering::Relaxed);
+            FONT_FAMILY_PTR.store(
+                interned.as_ptr() as usize,
+                std::sync::atomic::Ordering::Release,
+            );
+        }
+        _ => {
+            FONT_FAMILY_PTR.store(0, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+/// 当前全局自定义字体族（未设置返回 `Family::Sans`）。
+pub fn font_family() -> rune::Family {
+    let ptr = FONT_FAMILY_PTR.load(std::sync::atomic::Ordering::Acquire);
+    if ptr == 0 {
+        return rune::Family::Sans;
+    }
+    let len = FONT_FAMILY_LEN.load(std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: 非空指针与长度来自 `Family::intern` 返回的 `&'static str`（进程级有界
+    // 排版池，不释放），写入顺序保证读到新指针时长度已落定；内容必为合法 UTF-8。
+    let name: &'static str =
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr as *const u8, len)) };
+    rune::Family::Named(name)
+}
+
 /// 按当前全局档位缩放文本样式（字号/行高乘倍率；**仅常规字重**跟随字重档，
 /// MEDIUM/SEMIBOLD 等显式字重保持绝对值，与 CSS 显式 `font-weight` 覆盖根值一致）。
 pub fn style(base: TextStyle) -> TextStyle {
-    scaled(base, font_scale(), body_weight())
+    let styled = scaled(base, font_scale(), body_weight());
+    // 只接管默认 sans 槽：显式 Mono / Display 等字族保持各自设定。
+    if styled.family == rune::Family::Sans {
+        let family = font_family();
+        if family != rune::Family::Sans {
+            return styled.family(family);
+        }
+    }
+    styled
 }
 
 /// Display 字族样式（Argus `display_font()`：Segoe UI Variable Display）：
@@ -1165,5 +1215,34 @@ mod tests {
             "字号档应作用于 Kit 输入字体"
         );
         set_font_scale(saved);
+    }
+
+    /// 自定义字体族：Family::intern 往返、仅接管默认 sans 槽、清空恢复默认。
+    #[test]
+    fn font_family_applies_to_sans_slot_and_clears() {
+        set_font_family("");
+        assert_eq!(font_family(), rune::Family::Sans);
+        assert_eq!(style(TEXT_UI).family, rune::Family::Sans);
+
+        set_font_family("  Microsoft YaHei UI  ");
+        assert_eq!(font_family(), rune::Family::Named("Microsoft YaHei UI"));
+        assert_eq!(
+            style(TEXT_UI).family,
+            rune::Family::Named("Microsoft YaHei UI")
+        );
+        assert_eq!(style(TEXT_UI.mono()).family, rune::Family::Mono);
+        assert_eq!(
+            display_style(TEXT_UI).family,
+            rune::Family::Named("Segoe UI Variable Display"),
+            "Display 展示字体不被自定义 sans 覆盖"
+        );
+        assert_eq!(
+            style(TEXT_UI_SEMIBOLD).family,
+            rune::Family::Named("Microsoft YaHei UI")
+        );
+
+        set_font_family("   ");
+        assert_eq!(font_family(), rune::Family::Sans);
+        assert_eq!(style(TEXT_UI).family, rune::Family::Sans);
     }
 }

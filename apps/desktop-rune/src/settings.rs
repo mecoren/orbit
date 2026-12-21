@@ -70,6 +70,9 @@ pub struct Prefs {
     pub font_scale_level: Option<u8>,
     #[serde(default)]
     pub font_weight_level: Option<u8>,
+    /// 自定义字体族（None = 未设置；Some("") = 用户显式清空，跨壳镜像空串以清掉他壳值）。
+    #[serde(default)]
+    pub font_family: Option<String>,
     #[serde(default)]
     pub hide_completed: Option<bool>,
     /// 自定义主题列表与当前激活项（R13）。
@@ -354,6 +357,9 @@ pub fn shared_values(prefs: &Prefs) -> BTreeMap<String, Option<String>> {
     if let Some(level) = prefs.font_weight_level {
         values.insert("font_weight_level".into(), Some(level.min(4).to_string()));
     }
+    if let Some(family) = prefs.font_family.as_ref() {
+        values.insert("font_family".into(), Some(family.trim().to_string()));
+    }
     if let Some(mode) = prefs.view_mode.as_deref().and_then(view_key_out) {
         values.insert("todo_view_mode".into(), Some(mode.to_string()));
     }
@@ -450,6 +456,9 @@ pub fn apply_shared_values(prefs: &mut Prefs, values: &BTreeMap<String, String>)
         && matches!(mode.as_str(), "system" | "light" | "dark")
     {
         prefs.theme_mode = Some(mode.clone());
+    }
+    if let Some(family) = values.get("font_family") {
+        prefs.font_family = Some(family.trim().to_string());
     }
     if let Some(level) = values
         .get("font_size_level")
@@ -818,6 +827,7 @@ mod tests {
             theme_preset: Some("default".to_string()),
             font_scale_level: Some(3),
             font_weight_level: Some(2),
+            font_family: Some("  Microsoft YaHei UI  ".to_string()),
             view_mode: Some("board".to_string()),
             table_sort: Some("截止".to_string()),
             table_sort_desc: Some(true),
@@ -853,6 +863,7 @@ mod tests {
         assert_eq!(get("custom_palette_accent"), Some("#123456"));
         assert_eq!(get("font_size_level"), Some("3"));
         assert_eq!(get("font_weight_level"), Some("2"));
+        assert_eq!(get("font_family"), Some("Microsoft YaHei UI"));
         assert_eq!(get("todo_view_mode"), Some("kanban"));
         assert_eq!(get("todo_sort_key"), Some("due"));
         assert_eq!(get("todo_sort_dir"), Some("desc"));
@@ -882,6 +893,7 @@ mod tests {
         let mut prefs = Prefs::default();
         let values: BTreeMap<String, String> = [
             ("theme_mode", "light"),
+            ("font_family", " 霞鹜文楷, Microsoft YaHei UI "),
             ("font_size_level", "4"),
             ("font_weight_level", "3"),
             ("todo_view_mode", "kanban"),
@@ -913,6 +925,10 @@ mod tests {
         assert_eq!(prefs.custom_theme_id.as_deref(), Some("t1"));
         assert_eq!(prefs.font_scale_level, Some(4));
         assert_eq!(prefs.font_weight_level, Some(3));
+        assert_eq!(
+            prefs.font_family.as_deref(),
+            Some("霞鹜文楷, Microsoft YaHei UI")
+        );
         assert_eq!(prefs.view_mode.as_deref(), Some("board"));
         assert_eq!(prefs.table_sort.as_deref(), Some("优先级"));
         assert_eq!(prefs.table_sort_desc, Some(true));

@@ -45,6 +45,7 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (0, "主题预设"),
     (0, "字号"),
     (0, "字重"),
+    (0, "字体族"),
     (0, "侧栏折叠"),
     (0, "数据目录"),
     (0, "开机自启"),
@@ -369,6 +370,10 @@ pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
         }
         "字号" => (&icons::TYPE, Some("全局界面文字大小")),
         "字重" => (&icons::TYPE, Some("全局界面文字粗细")),
+        "字体族" => (
+            &icons::TYPE,
+            Some("自定义界面字体族；留空使用系统默认，逗号分隔多个候选字体"),
+        ),
         "侧栏折叠" => (&icons::PANEL_LEFT, Some("折叠为窄图标栏，留出更多内容宽度")),
         "数据目录" => (&icons::FOLDER, Some("数据库、附件与备份的存放位置")),
         "开机自启" => (&icons::SETTINGS, Some("登录后静默驻留，可从托盘唤起")),
