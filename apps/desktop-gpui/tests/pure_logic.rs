@@ -3365,3 +3365,78 @@ fn reschedule_start_date_preserves_time_and_defaults_to_midnight() {
         .timestamp_millis();
     assert_eq!(reschedule_start_date(Some(same_day), target_day), None);
 }
+
+#[test]
+fn theme_presets_cover_tauri_five_palettes_and_build_readable_variants() {
+    let ids: Vec<&str> = theme::PALETTE_PRESETS.iter().map(|p| p.id).collect();
+    assert_eq!(
+        ids,
+        vec!["obsidian", "deep-sea", "twilight", "emerald-night", "daylight"]
+    );
+    let labels: Vec<&str> = theme::PALETTE_PRESETS.iter().map(|p| p.label).collect();
+    assert_eq!(labels, vec!["黑曜石", "深海", "暮光", "翡翠夜", "日光"]);
+
+    theme::set_palette_preset("system");
+    let base_dark = theme::Palette::of(true);
+    for preset in &theme::PALETTE_PRESETS {
+        assert_eq!(theme::preset_info(preset.id).map(|p| p.id), Some(preset.id));
+        theme::set_palette_preset(preset.id);
+        let palette = theme::Palette::of(preset.dark);
+        assert_eq!(palette.dark, preset.dark, "{} 亮暗基底", preset.id);
+        assert!(
+            theme::contrast_ratio(palette.ink, palette.background) >= 7.0,
+            "{} 正文对比度不足",
+            preset.id
+        );
+        assert!(
+            theme::contrast_ratio(palette.accent, palette.background) >= 3.0,
+            "{} 强调色对比度不足",
+            preset.id
+        );
+        assert_ne!(
+            palette.background, base_dark.background,
+            "{} 应覆盖默认 Apple 基底",
+            preset.id
+        );
+    }
+    theme::set_palette_preset("system");
+    assert!(theme::palette_preset().is_none());
+    assert_eq!(theme::Palette::of(true).background, base_dark.background);
+}
+
+#[test]
+fn settings_preserve_theme_preset_across_shared_sync() {
+    let mut settings = gpui_settings::Settings::default();
+    settings.theme_mode = "dark".into();
+    settings.color_palette = "deep-sea".into();
+    assert_eq!(settings.dark_mode(), Some(true));
+    let values = gpui_settings::shared_values(&settings);
+    assert_eq!(
+        values.get("color_palette").and_then(|v| v.as_deref()),
+        Some("deep-sea")
+    );
+
+    let mut incoming = gpui_settings::Settings::default();
+    let mut shared = BTreeMap::new();
+    shared.insert("color_palette".into(), "twilight".into());
+    shared.insert("theme_mode".into(), "system".into());
+    gpui_settings::apply_shared_values(&mut incoming, &shared);
+    assert_eq!(incoming.color_palette, "twilight");
+    assert_eq!(incoming.theme_mode, "dark");
+    assert_eq!(incoming.dark_mode(), Some(true));
+    assert!(!incoming.follow_system_accent);
+    assert_eq!(incoming.accent_color, None);
+
+    let mut custom = gpui_settings::Settings::default();
+    custom.color_palette = "custom".into();
+    custom.accent_color = Some("#112233".into());
+    let values = gpui_settings::shared_values(&custom);
+    assert_eq!(
+        values.get("color_palette").and_then(|v| v.as_deref()),
+        Some("custom")
+    );
+    assert_eq!(
+        values.get("custom_palette_accent").and_then(|v| v.as_deref()),
+        Some("#112233")
+    );
+}

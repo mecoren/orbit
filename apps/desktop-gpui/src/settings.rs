@@ -27,6 +27,9 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// `theme_mode`：system / dark / light。
     pub theme_mode: String,
+    /// 主题预设：`system`（默认 Apple 基底）/ obsidian / deep-sea / twilight /
+    /// emerald-night / daylight；`custom` 仅作共享值写出口径（由 accent/custom 主题派生）。
+    pub color_palette: String,
     pub font_family: Option<String>,
     /// 0..=4，与 React 的 font_size_level 档位一致。
     pub font_size_level: u32,
@@ -105,6 +108,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme_mode: "system".into(),
+            color_palette: "system".into(),
             font_family: None,
             font_size_level: 1,
             font_weight_level: 1,
@@ -141,7 +145,12 @@ impl Default for Settings {
 
 impl Settings {
     /// 用户明确指定的暗色；`system` 返回 None 交给窗口外观判定。
+    ///
+    /// 预设自带固定亮暗基底（对齐 Tauri 预设 `.dark` 语义），优先于 theme_mode。
     pub fn dark_mode(&self) -> Option<bool> {
+        if let Some(preset) = crate::theme::preset_info(&self.color_palette) {
+            return Some(preset.dark);
+        }
         match self.theme_mode.as_str() {
             "dark" => Some(true),
             "light" => Some(false),
@@ -309,9 +318,9 @@ pub fn shared_values(settings: &Settings) -> BTreeMap<String, Option<String>> {
             Some(after.to_string()),
         );
     }
-    // 主题：GPUI 只有 custom / system / 默认亮暗三态；Tauri 预设色板
-    // （obsidian/deep-sea/...）无法无损映射，按亮暗默认落。当前激活自定义
-    // 主题时 Tauri 必须看到 color_palette=custom（它优先按主题 id 还原 accent）。
+    // 主题：显式保留 GPUI 选择的 5 套预设（与 NSH/Tauri 同 id）；当前激活
+    // 自定义主题或自选强调色时写 color_palette=custom（Tauri 按主题 id 还原 accent）；
+    // 其余（默认 Apple 基底 / 跟随系统）写 system，不再把预设静默折叠成亮暗默认。
     let active_theme = settings
         .current_custom_theme_id
         .as_ref()
@@ -324,12 +333,10 @@ pub fn shared_values(settings: &Settings) -> BTreeMap<String, Option<String>> {
                 .clone()
                 .or_else(|| active_theme.map(|theme| theme.accent.clone())),
         )
-    } else if settings.follow_system_accent {
-        ("system", None)
-    } else if settings.theme_mode == "dark" {
-        ("obsidian", None)
+    } else if crate::theme::preset_info(&settings.color_palette).is_some() {
+        (settings.color_palette.as_str(), None)
     } else {
-        ("daylight", None)
+        ("system", None)
     };
     values.insert("color_palette".into(), Some(palette.into()));
     if let Some(accent) = accent {
@@ -445,18 +452,24 @@ pub fn apply_shared_values(settings: &mut Settings, values: &BTreeMap<String, St
     if let Some(palette) = values.get("color_palette") {
         match palette.as_str() {
             "custom" => {
+                settings.color_palette = "custom".into();
                 settings.follow_system_accent = false;
                 if let Some(accent) = values.get("custom_palette_accent") {
                     settings.accent_color = (!accent.trim().is_empty()).then(|| accent.clone());
                 }
             }
             "system" => {
+                settings.color_palette = "system".into();
                 settings.follow_system_accent = true;
                 settings.accent_color = None;
             }
-            "obsidian" | "deep-sea" | "twilight" | "emerald-night" | "daylight" => {
+            id if crate::theme::preset_info(id).is_some() => {
+                let preset = crate::theme::preset_info(id).expect("preset_info checked");
+                settings.color_palette = id.to_string();
                 settings.follow_system_accent = false;
                 settings.accent_color = None;
+                settings.current_custom_theme_id = None;
+                settings.theme_mode = if preset.dark { "dark" } else { "light" }.into();
             }
             _ => {}
         }
@@ -722,6 +735,9 @@ pub fn parse_hex_color(value: &str) -> Option<u32> {
 pub fn save_theme_mode(mode: &str) {
     let mut settings = load();
     settings.theme_mode = mode.to_string();
+    // 手动切亮暗模式即退出预设与自定义主题（与 Tauri setThemeMode 同语义）。
+    settings.color_palette = "system".into();
+    settings.current_custom_theme_id = None;
     if let Err(err) = save(&settings) {
         log::warn!("保存外观偏好失败：{err}");
     }

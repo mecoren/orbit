@@ -8,6 +8,9 @@
 //! 交互口径：点日期只改日期、保留已有时分；确定才写回；遮罩/取消关闭不写回；
 //! 今日高亮、选中主题色实心。
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
@@ -21,6 +24,25 @@ use crate::ui::widgets::{self, ButtonKind};
 
 const DAY_MS: i64 = 86_400_000;
 const CELL: f32 = 34.0;
+const CELL_HEIGHT: f32 = 42.0;
+
+/// 节假日表（快照装载时注入；日期弹层与日历视图共用同一份 holiday 数据）。
+// bounded-by-data: core 内置节假日 + 本地缓存，数百行量级，随快照整体替换。
+static HOLIDAYS: OnceLock<Mutex<HashMap<String, (bool, String)>>> = OnceLock::new();
+
+/// 注入/替换节假日映射（`YYYY-MM-DD → (是否放假日, 名称)`）。
+pub fn set_holidays(holidays: &HashMap<String, (bool, String)>) {
+    let slot = HOLIDAYS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = holidays.clone();
+    }
+}
+
+fn holiday_for(key: &str) -> Option<(bool, String)> {
+    let slot = HOLIDAYS.get()?;
+    let guard = slot.lock().ok()?;
+    guard.get(key).cloned()
+}
 
 /// 选择结果事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +194,7 @@ impl DatePicker {
         cx.notify();
     }
 
-    /// 单个日期格（月历 6×7）。
+    /// 单个日期格（月历 6×7）：公历日 + 农历/节气/节日副标签 + 休/班徽标（对齐 Tauri picker-calendar）。
     fn day_cell(
         &self,
         p: &Palette,
@@ -184,15 +206,21 @@ impl DatePicker {
         let dt = local_date(day);
         let is_today = day == date_utils::start_of_day(crate::logic::today_zero());
         let is_selected = self.day == day;
-        div()
+        let lunar_label = crate::lunar::day_sub_label(dt).unwrap_or_default();
+        let holiday = holiday_for(&date_utils::day_key(day));
+        let is_off_day = holiday.as_ref().is_some_and(|(is_holiday, _)| *is_holiday);
+        let mut cell = div()
             .id(("picker-day", index))
+            .relative()
             .flex()
+            .flex_col()
             .items_center()
             .justify_center()
-            .h(px(CELL))
+            .gap(px(1.))
+            .w(px(CELL))
+            .h(px(CELL_HEIGHT))
             .rounded(px(theme::RADIUS_SM))
             .cursor_pointer()
-            .text_size(crate::theme::font(FONT_XS))
             .text_color(if is_selected {
                 p.on_accent
             } else if is_today {
@@ -206,6 +234,10 @@ impl DatePicker {
                 p.accent
             } else if is_today {
                 p.accent_soft()
+            } else if is_off_day {
+                p.accent_soft()
+            } else if holiday.is_some() {
+                p.hover
             } else {
                 p.hover.opacity(0.)
             })
@@ -219,9 +251,52 @@ impl DatePicker {
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.day = day;
                 cx.notify();
-            }))
-            .child(dt.day().to_string())
-            .into_any_element()
+            }));
+        if let Some((is_holiday, _)) = &holiday {
+            cell = cell.child(
+                div()
+                    .absolute()
+                    .top(px(1.))
+                    .right(px(1.))
+                    .size(px(13.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::RADIUS_PILL))
+                    .bg(if *is_holiday {
+                        Hsla::from(gpui_kit::rgb(0x4c7df0))
+                    } else {
+                        Hsla::from(gpui_kit::rgb(0xff7043))
+                    })
+                    .text_size(px(8.))
+                    .font_weight(FontWeight(800.))
+                    .text_color(Hsla::from(gpui_kit::rgb(0xffffff)))
+                    .child(if *is_holiday { "休" } else { "班" }),
+            );
+        }
+        cell.child(
+            div()
+                .text_size(crate::theme::font(FONT_XS))
+                .font_weight(FontWeight::MEDIUM)
+                .child(dt.day().to_string()),
+        )
+        .child(
+            div()
+                .max_w(px(CELL - 2.))
+                .min_h(px(10.))
+                .truncate()
+                .text_size(px(9.))
+                .text_color(if is_selected {
+                    p.on_accent.opacity(0.9)
+                } else if is_today {
+                    p.accent
+                } else {
+                    p.muted
+                })
+                .when(!in_month, |style| style.opacity(0.5))
+                .child(lunar_label),
+        )
+        .into_any_element()
     }
 
     fn render_overlay(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {

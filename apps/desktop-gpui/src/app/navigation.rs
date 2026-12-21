@@ -389,6 +389,8 @@ impl OrbitApp {
         };
         self.theme_mode = mode.to_string();
         self.dark = dark;
+        // 手动切亮暗模式退出主题预设，回 Apple 默认基底（save_theme_mode 同步落盘）。
+        theme::set_palette_preset("system");
         settings::save_theme_mode(mode);
         theme::apply(dark, Some(window), cx);
         // Tauri `use-mica-effect` 同口径：暗色关闭 Mica（发灰会压低对比度）、

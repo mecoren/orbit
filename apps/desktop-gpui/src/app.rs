@@ -1240,6 +1240,7 @@ impl OrbitApp {
             .and_then(|value| value.parse().ok())
             .unwrap_or(settings.font_weight_level);
         theme::set_font_weight_level(weight_level);
+        theme::set_palette_preset(&settings.color_palette);
         theme::set_follow_system_accent(settings.follow_system_accent);
         theme::set_accent_override(
             settings
@@ -1799,6 +1800,38 @@ impl OrbitApp {
                     };
                     this.set_theme_mode(mode, window, cx);
                 }
+                SettingsEvent::PaletteChanged(id) => {
+                    theme::set_palette_preset(id);
+                    let settings = crate::settings::load();
+                    let dark = settings.dark_mode().unwrap_or_else(|| {
+                        matches!(
+                            window.appearance(),
+                            WindowAppearance::Dark | WindowAppearance::VibrantDark
+                        )
+                    });
+                    this.dark = dark;
+                    this.theme_mode = settings.theme_mode.clone();
+                    theme::set_accent_override(
+                        settings
+                            .accent_color
+                            .as_deref()
+                            .and_then(settings::parse_hex_color),
+                    );
+                    theme::set_follow_system_accent(settings.follow_system_accent);
+                    theme::apply(dark, Some(window), cx);
+                    if !theme::high_contrast() && std::env::var_os("ORBIT_OPAQUE_WINDOW").is_none() {
+                        window.set_background_appearance(if dark {
+                            WindowBackgroundAppearance::Opaque
+                        } else {
+                            WindowBackgroundAppearance::MicaBackdrop
+                        });
+                    }
+                    this.stats_view.update(cx, |page, cx| {
+                        page.set_palette(dark);
+                        cx.notify();
+                    });
+                    cx.notify();
+                }
                 SettingsEvent::FontSizeChanged(level) => {
                     // 设置页走 300ms 去抖写盘，这里按事件携带的档位直接换算，
                     // 不能读文件（可能尚未落盘）。
@@ -1822,6 +1855,7 @@ impl OrbitApp {
                     cx.notify();
                 }
                 SettingsEvent::AccentChanged(value) => {
+                    theme::set_palette_preset("system");
                     theme::set_accent_override(
                         value.as_deref().and_then(settings::parse_hex_color),
                     );
@@ -1992,6 +2026,7 @@ impl OrbitApp {
                     });
                 }
                 crate::scheduler::start_on_change_watcher(self.service.handle(), deps);
+                crate::views::date_picker::set_holidays(&snapshot.holidays);
                 self.snapshot = Some(snapshot);
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
                 self.phase = Phase::Ready;
@@ -3348,7 +3383,12 @@ impl OrbitApp {
         if let Some(minutes) = parsed.duration_minutes {
             let key = format!("duration:{minutes}");
             if !self.qa_dismissed.contains(&key) {
-                chips.push((key, format!("{minutes} 分钟")));
+                let label = if minutes >= 60 && minutes % 60 == 0 {
+                    format!("{} 小时", minutes / 60)
+                } else {
+                    format!("{minutes} 分钟")
+                };
+                chips.push((key, label));
             }
         }
         if let Some(repeat) = parsed.repeat {

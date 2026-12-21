@@ -317,6 +317,8 @@ pub struct DataStats {
 pub enum SettingsEvent {
     /// 主题模式改变（"system" / "light" / "dark"），宿主可据此重建主题并刷新窗口。
     ThemeModeChanged(String),
+    /// 主题预设切换（"system" / obsidian / deep-sea / twilight / emerald-night / daylight）。
+    PaletteChanged(String),
     /// 字号档位改变（0..=4 对应 settings.font_size_level）。
     FontSizeChanged(u8),
     /// 字重档位改变（0..=4 对应 settings.font_weight_level）。
@@ -489,6 +491,10 @@ pub struct SettingsPage {
     /// 读取到激活同步配置后，下一渲染帧把连接字段回填进输入框。
     sync_prefill_pending: bool,
     sync_message: Option<String>,
+    /// 安全分区独立反馈（不再借用同步卡片提示位）。
+    security_message: Option<String>,
+    /// 主密码启用/清除完成后要求重启（展示「立即重启」）。
+    security_restart_required: bool,
     /// 明文 HTTP 安全警告（保存成功后常驻；改用 https/断开时清除）。
     sync_warning: Option<String>,
     /// 手动同步在途：150ms 轮询 core 进度并刷新文案。
@@ -771,6 +777,8 @@ impl SettingsPage {
             record: None,
             sync_status: (false, false),
             sync_message: None,
+            security_message: None,
+            security_restart_required: false,
             sync_warning: None,
             sync_running: false,
             sync_history: Vec::new(),
@@ -3966,12 +3974,12 @@ impl SettingsPage {
         let new = self.new_password.read(cx).value().to_string();
         let confirm = self.confirm_password.read(cx).value().to_string();
         if new.len() < 4 {
-            self.sync_message = Some("新密码至少 4 位".into());
+            self.security_message = Some("新密码至少 4 位".into());
             cx.notify();
             return;
         }
         if new != confirm {
-            self.sync_message = Some("两次输入的新密码不一致".into());
+            self.security_message = Some("两次输入的新密码不一致".into());
             cx.notify();
             return;
         }
@@ -3983,7 +3991,8 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
-                this.sync_message = Some(match result {
+                this.security_restart_required = false;
+                this.security_message = Some(match result {
                     Ok(()) => "主密码已修改，下次启动使用新密码".into(),
                     Err(error) => error,
                 });
@@ -3997,34 +4006,35 @@ impl SettingsPage {
     /// 首次启用数据库加密：设置主密码并把明文库迁移成 SQLCipher 库。
     fn setup_master_password(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
-            self.sync_message = Some("数据库未初始化".into());
+            self.security_message = Some("数据库未初始化".into());
             cx.notify();
             return;
         };
         let password = self.new_password.read(cx).value().to_string();
         let confirm = self.confirm_password.read(cx).value().to_string();
         if password.len() < 4 {
-            self.sync_message = Some("主密码至少 4 位".into());
+            self.security_message = Some("主密码至少 4 位".into());
             cx.notify();
             return;
         }
         if password != confirm {
-            self.sync_message = Some("两次输入的主密码不一致".into());
+            self.security_message = Some("两次输入的主密码不一致".into());
             cx.notify();
             return;
         }
         let dir = self.data_dir.clone();
         let handle = self.service.clone();
         self.confirm_setup_password = false;
-        self.sync_message = Some("正在把数据库迁移为加密库…".into());
+        self.security_message = Some("正在把数据库迁移为加密库…".into());
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::setup_master_password(&pool, &dir, &password).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
-                this.sync_message = Some(match result {
-                    Ok(()) => "已启用主密码并完成加密迁移；请重启应用后解锁".into(),
+                this.security_restart_required = result.is_ok();
+                this.security_message = Some(match result {
+                    Ok(()) => "已启用主密码并完成加密迁移；请立即重启应用后解锁".into(),
                     Err(error) => error,
                 });
                 cx.notify();
@@ -4037,28 +4047,29 @@ impl SettingsPage {
     /// 清除主密码：校验当前密码后把加密库迁移回明文库。
     fn clear_master_password(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
-            self.sync_message = Some("数据库未初始化".into());
+            self.security_message = Some("数据库未初始化".into());
             cx.notify();
             return;
         };
         let password = self.clear_password.read(cx).value().to_string();
         if password.is_empty() {
-            self.sync_message = Some("请输入当前主密码".into());
+            self.security_message = Some("请输入当前主密码".into());
             cx.notify();
             return;
         }
         let dir = self.data_dir.clone();
         let handle = self.service.clone();
         self.confirm_clear_password = false;
-        self.sync_message = Some("正在把数据库迁移为明文库…".into());
+        self.security_message = Some("正在把数据库迁移为明文库…".into());
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::clear_master_password(&pool, &dir, &password).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
-                this.sync_message = Some(match result {
-                    Ok(()) => "已清除主密码；请重启应用以明文模式打开".into(),
+                this.security_restart_required = result.is_ok();
+                this.security_message = Some(match result {
+                    Ok(()) => "已清除主密码；请立即重启应用以明文模式打开".into(),
                     Err(error) => error,
                 });
                 cx.notify();
@@ -4076,8 +4087,10 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.settings.theme_mode = mode.to_string();
-        // 手动切主题模式即退出「自定义主题」选中态（apply_custom_theme 会在调用后写回）。
+        // 手动切主题模式即退出「主题预设」与「自定义主题」选中态。
+        self.settings.color_palette = "system".into();
         self.settings.current_custom_theme_id = None;
+        theme::set_palette_preset("system");
         let dark = match mode {
             "dark" => true,
             "light" => false,
@@ -4090,6 +4103,52 @@ impl SettingsPage {
         theme::apply(dark, Some(window), cx);
         self.persist(cx);
         cx.emit(SettingsEvent::ThemeModeChanged(mode.to_string()));
+    }
+
+    /// 切换主题预设：`system` = 默认 Apple 基底；其余 5 套固定亮暗基底并退出
+    /// 自定义主题/强调色/系统强调色（对齐 Tauri `setPalette` 语义）。
+    fn choose_palette_preset(
+        &mut self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if id == "system" {
+            self.settings.color_palette = "system".into();
+            self.settings.current_custom_theme_id = None;
+            theme::set_palette_preset("system");
+            let dark = self
+                .settings
+                .dark_mode()
+                .unwrap_or_else(|| {
+                    matches!(
+                        window.appearance(),
+                        WindowAppearance::Dark | WindowAppearance::VibrantDark
+                    )
+                });
+            self.palette = dark;
+            theme::apply(dark, Some(window), cx);
+            self.persist(cx);
+            cx.emit(SettingsEvent::PaletteChanged("system".into()));
+            cx.notify();
+            return;
+        }
+        let Some(preset) = theme::preset_info(id) else {
+            return;
+        };
+        self.settings.color_palette = preset.id.into();
+        self.settings.theme_mode = if preset.dark { "dark" } else { "light" }.into();
+        self.settings.accent_color = None;
+        self.settings.current_custom_theme_id = None;
+        self.settings.follow_system_accent = false;
+        theme::set_palette_preset(preset.id);
+        theme::set_accent_override(None);
+        theme::set_follow_system_accent(false);
+        self.palette = preset.dark;
+        theme::apply(preset.dark, Some(window), cx);
+        self.persist(cx);
+        cx.emit(SettingsEvent::PaletteChanged(preset.id.to_string()));
+        cx.notify();
     }
 
     /// 切换字号档位。
@@ -4110,12 +4169,18 @@ impl SettingsPage {
         }
     }
 
-    /// 切换强调色（None = 恢复亮暗主题的 Argus 默认蓝）。
+    /// 切换强调色（None = 恢复亮暗主题的默认强调色）。
     fn choose_accent(&mut self, hex: Option<&'static str>, cx: &mut Context<Self>) {
         let next = hex.map(str::to_string);
         if self.settings.accent_color != next {
             self.settings.accent_color = next.clone();
+            self.settings.color_palette = if next.is_some() {
+                "custom".into()
+            } else {
+                "system".into()
+            };
             self.settings.current_custom_theme_id = None;
+            theme::set_palette_preset("system");
             self.persist(cx);
             cx.emit(SettingsEvent::AccentChanged(next));
         }
@@ -4246,11 +4311,19 @@ impl SettingsPage {
         } else {
             "dark"
         };
-        self.choose_theme_mode(mode, window, cx);
+        let dark = mode == "dark";
+        self.settings.theme_mode = mode.to_string();
+        self.settings.color_palette = "custom".into();
         self.settings.accent_color = Some(theme.accent.clone());
         self.settings.current_custom_theme_id = Some(theme.id.clone());
+        self.settings.follow_system_accent = false;
+        theme::set_palette_preset("system");
+        theme::set_accent_override(settings::parse_hex_color(&theme.accent));
+        theme::set_follow_system_accent(false);
+        self.palette = dark;
+        theme::apply(dark, Some(window), cx);
         self.persist(cx);
-        cx.emit(SettingsEvent::AccentChanged(Some(theme.accent)));
+        cx.emit(SettingsEvent::PaletteChanged("custom".into()));
         cx.notify();
     }
 
@@ -4260,6 +4333,10 @@ impl SettingsPage {
         if self.settings.current_custom_theme_id.as_deref() == Some(id) {
             self.settings.current_custom_theme_id = None;
             self.settings.accent_color = None;
+            if self.settings.color_palette == "custom" {
+                self.settings.color_palette = "system".into();
+            }
+            theme::set_palette_preset("system");
             self.persist(cx);
             cx.emit(SettingsEvent::AccentChanged(None));
         } else {
@@ -5503,7 +5580,7 @@ impl SettingsPage {
         }
         card = card.child(card_footer(
             p,
-            "新建/编辑在这里完成；任务详情里的「存为模板」仍可直接沉淀当前任务。",
+            "在这里新增、编辑或删除任务模板（名称 + 默认项目/标签/优先级/截止偏移/描述）。",
         ));
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
@@ -6728,6 +6805,131 @@ impl SettingsPage {
         section.into_any_element()
     }
 
+    /// 主题预设区：默认（Apple 基底）+ 5 套预设（黑曜石/深海/暮光/翡翠夜/日光）。
+    fn palette_presets_section(
+        &mut self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = theme::preset_info(&self.settings.color_palette);
+        let custom_active = self.settings.current_custom_theme_id.is_some()
+            || self.settings.accent_color.is_some();
+        let current_label = if let Some(preset) = active {
+            preset.label.to_string()
+        } else if custom_active {
+            "自定义".to_string()
+        } else {
+            "默认".to_string()
+        };
+        let mut chips = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(SPACE_SM))
+            .px(px(SPACE_LG))
+            .pb(px(SPACE_MD));
+        let system_selected = active.is_none() && !custom_active;
+        chips = chips.child(Self::palette_chip(
+            p,
+            "system",
+            "默认",
+            p.muted,
+            system_selected,
+            cx,
+        ));
+        for preset in theme::PALETTE_PRESETS.iter() {
+            let selected = active.is_some_and(|row| row.id == preset.id);
+            chips = chips.child(Self::palette_chip(
+                p,
+                preset.id,
+                preset.label,
+                Hsla::from(rgb(preset.accent)),
+                selected,
+                cx,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .pt(px(SPACE_MD))
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .pb(px(SPACE_SM))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child("主题预设"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child("预设固定明暗基底与强调色；切模式或选强调色会回到默认"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(current_label),
+                    ),
+            )
+            .child(chips)
+            .into_any_element()
+    }
+
+    /// 主题预设胶囊：色点 + 名称；选中描边/文字取强调色。
+    fn palette_chip(
+        p: &Palette,
+        id: &'static str,
+        label: &'static str,
+        swatch: Hsla,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(SharedString::from(format!("settings-preset-{id}")))
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(theme::RADIUS_PILL))
+            .border_1()
+            .border_color(if selected { p.accent } else { p.stroke })
+            .bg(if selected { p.accent_soft() } else { p.hover.opacity(0.0) })
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.hover))
+            .child(
+                div()
+                    .size(px(12.))
+                    .rounded(px(theme::RADIUS_PILL))
+                    .bg(swatch),
+            )
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(if selected { p.accent } else { p.ink })
+                    .child(label),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.choose_palette_preset(id, window, cx)
+            }))
+            .into_any_element()
+    }
+
     /// 外观分区：主题模式 / 字号 / 字重 / 强调色（真实读写）。
     fn appearance_card(
         &mut self,
@@ -6735,10 +6937,15 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mode = match self.settings.theme_mode.as_str() {
-            "dark" => "dark",
-            "light" => "light",
-            _ => "system",
+        let preset_active = theme::preset_info(&self.settings.color_palette);
+        let mode = if let Some(preset) = preset_active {
+            if preset.dark { "dark" } else { "light" }
+        } else {
+            match self.settings.theme_mode.as_str() {
+                "dark" => "dark",
+                "light" => "light",
+                _ => "system",
+            }
         };
         let size = self.settings.font_size_level.min(4) as u8;
         let weight = weight_option(self.settings.font_weight_level);
@@ -6750,7 +6957,8 @@ impl SettingsPage {
         // 截图钩子 ORBIT_START_ACCENT_LOCKED=1 只影响展示，不改用户设置。
         let accent_locked = std::env::var_os("ORBIT_START_ACCENT_LOCKED").is_some()
             || current_accent.is_some()
-            || self.settings.current_custom_theme_id.is_some();
+            || self.settings.current_custom_theme_id.is_some()
+            || preset_active.is_some();
         let follow_system = self.settings.follow_system_accent;
         let follow_row = div()
             .flex()
@@ -6791,7 +6999,7 @@ impl SettingsPage {
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child(if accent_locked {
-                                        "已选择自选强调色/自定义主题，系统强调色不生效"
+                                        "已选择主题预设/自选强调色/自定义主题，系统强调色不生效"
                                     } else {
                                         "取 Windows 个性化强调色（Argus 同口径）"
                                     }),
@@ -6980,6 +7188,7 @@ impl SettingsPage {
             ))
             .child(accent_row)
             .child(follow_row)
+            .child(self.palette_presets_section(p, cx))
             .child(self.custom_themes_section(p, window, cx))
             .child(card_footer(p, format!("设置文件：{settings_path}")))
             .into_any_element()
@@ -8341,8 +8550,21 @@ impl SettingsPage {
             p,
             "主密码同时用于 SQLCipher 数据库解锁；修改密码不重加密，启用/清除会整体迁移并要求重启。",
         ));
-        if let Some(message) = &self.sync_message {
+        if let Some(message) = &self.security_message {
             card = card.child(message_line(p, message));
+        }
+        if self.security_restart_required {
+            card = card.child(
+                row_frame(p, false).child(label_cell(p, "重启生效")).child(
+                    div().flex().flex_1().items_center().justify_end().child(
+                        widgets::button(p, "security-restart", "立即重启", ButtonKind::Primary)
+                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                Self::relaunch_app();
+                                cx.quit();
+                            })),
+                    ),
+                ),
+            );
         }
         card.into_any_element()
     }
@@ -8952,12 +9174,37 @@ impl SettingsPage {
                         ),
                 )
             })
-            .child(self.input_row(p, "服务器", &self.endpoint_input, false, window, cx))
-            .child(self.input_row(p, "存储桶", &self.bucket_input, false, window, cx))
-            .child(self.input_row(p, "区域", &self.region_input, false, window, cx))
-            .child(self.input_row(p, "用户名", &self.username_input, false, window, cx))
-            .child(self.input_row(p, "密码", &self.password_input, false, window, cx))
-            .child(self.input_row(p, "根路径", &self.base_path_input, false, window, cx))
+            .child(self.input_row(
+                p,
+                if current == "s3" { "Endpoint" } else { "服务器地址" },
+                &self.endpoint_input,
+                false,
+                window,
+                cx,
+            ))
+            .when(current == "s3", |card| {
+                card.child(
+                    self.input_row(p, "存储桶", &self.bucket_input, false, window, cx),
+                )
+                .child(self.input_row(p, "Region", &self.region_input, false, window, cx))
+            })
+            .child(self.input_row(
+                p,
+                if current == "s3" { "Access Key" } else { "用户名" },
+                &self.username_input,
+                false,
+                window,
+                cx,
+            ))
+            .child(self.input_row(
+                p,
+                if current == "s3" { "Secret Key" } else { "密码" },
+                &self.password_input,
+                false,
+                window,
+                cx,
+            ))
+            .child(self.input_row(p, "远端路径", &self.base_path_input, false, window, cx))
             .child(self.input_row(p, "间隔(分钟)", &self.interval_input, false, window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "自动同步")).child(
@@ -9040,7 +9287,9 @@ impl SettingsPage {
                         }),
                 ),
             )
-            .child(self.input_row(p, "会话令牌", &self.session_input, false, window, cx))
+            .when(current == "s3", |card| {
+                card.child(self.input_row(p, "会话令牌", &self.session_input, false, window, cx))
+            })
             .child(
                 row_frame(p, true).child(label_cell(p, "操作")).child(
                     div()

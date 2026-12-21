@@ -144,6 +144,133 @@ fn follow_system_accent() -> bool {
     FOLLOW_SYSTEM_ACCENT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// 主题预设元数据（对齐 Tauri `PRESET_PALETTES` / NSH `THEME_PRESETS` 的 5 套：
+/// 黑曜石 / 深海 / 暮光 / 翡翠夜 / 日光）。`system`（跟随系统）是 GPUI 的默认
+/// Apple-inspired 双模式基底，不在此表内。
+///
+/// 预设同时固定亮暗基底（与 Tauri 的 `.dark` 同语义）：选中预设会写 `theme_mode`
+/// 并退出自定义主题/强调色；切换模式或选强调色会回到 `system` 档。
+pub struct PalettePreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub dark: bool,
+    pub accent: u32,
+    pub background: u32,
+    card: (u32, f32),
+    high: u32,
+    flyout: u32,
+    input: u32,
+    ink: u32,
+    muted: u32,
+    border: (u32, f32),
+    hover_tint: (u32, f32),
+}
+
+pub const PALETTE_PRESETS: [PalettePreset; 5] = [
+    PalettePreset {
+        id: "obsidian",
+        label: "黑曜石",
+        dark: true,
+        accent: 0x3b82f6,
+        background: 0x0d1018,
+        card: (0x181c27, 0.92),
+        high: 0x1b2030,
+        flyout: 0x181c27,
+        input: 0x1c2233,
+        ink: 0xf5f5f7,
+        muted: 0x9aa3b2,
+        border: (0x94a3ff, 0.12),
+        hover_tint: (0x94a3ff, 0.10),
+    },
+    PalettePreset {
+        id: "deep-sea",
+        label: "深海",
+        dark: true,
+        accent: 0x38bdf8,
+        background: 0x0b1622,
+        card: (0x111e2e, 0.92),
+        high: 0x142438,
+        flyout: 0x101d2e,
+        input: 0x16283a,
+        ink: 0xe6f1ff,
+        muted: 0x7f98b3,
+        border: (0x94c5ff, 0.12),
+        hover_tint: (0x93c5fd, 0.10),
+    },
+    PalettePreset {
+        id: "twilight",
+        label: "暮光",
+        dark: true,
+        accent: 0xf97316,
+        background: 0x1a1210,
+        card: (0x221814, 0.92),
+        high: 0x2a1c17,
+        flyout: 0x221814,
+        input: 0x2e201b,
+        ink: 0xf7ece6,
+        muted: 0xa68a7d,
+        border: (0xffbe96, 0.12),
+        hover_tint: (0xffb482, 0.10),
+    },
+    PalettePreset {
+        id: "emerald-night",
+        label: "翡翠夜",
+        dark: true,
+        accent: 0x10b981,
+        background: 0x0c1612,
+        card: (0x10201a, 0.92),
+        high: 0x13261e,
+        flyout: 0x10201a,
+        input: 0x172a20,
+        ink: 0xe6f6ef,
+        muted: 0x7a9c8c,
+        border: (0xa0ffd2, 0.12),
+        hover_tint: (0xa0ffd2, 0.08),
+    },
+    PalettePreset {
+        id: "daylight",
+        label: "日光",
+        dark: false,
+        accent: 0x2563eb,
+        background: 0xf8f7f4,
+        card: (0xffffff, 0.95),
+        high: 0xffffff,
+        flyout: 0xffffff,
+        input: 0xf1efe9,
+        ink: 0x1f1c16,
+        muted: 0x8a8378,
+        border: (0x3c321e, 0.10),
+        hover_tint: (0x3c321e, 0.06),
+    },
+];
+
+/// 当前主题预设编码：0 = system（Apple 默认基底），1..=5 = [`PALETTE_PRESETS`] 下标 + 1。
+static PALETTE_PRESET_CODE: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+/// 按 id 查预设定档（`system` / `custom` / 未知值返回 None）。
+pub fn preset_info(id: &str) -> Option<&'static PalettePreset> {
+    PALETTE_PRESETS.iter().find(|preset| preset.id == id)
+}
+
+/// 切换当前预设（`system` / `custom` / 未知值均回落 Apple 默认基底）。
+pub fn set_palette_preset(id: &str) {
+    let code = PALETTE_PRESETS
+        .iter()
+        .position(|preset| preset.id == id)
+        .map(|index| index as u32 + 1)
+        .unwrap_or(0);
+    PALETTE_PRESET_CODE.store(code, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 当前生效的预设（None = `system` Apple 默认基底）。
+pub fn palette_preset() -> Option<&'static PalettePreset> {
+    let code = PALETTE_PRESET_CODE.load(std::sync::atomic::Ordering::Relaxed);
+    (code > 0)
+        .then(|| PALETTE_PRESETS.get(code as usize - 1))
+        .flatten()
+}
+
 /// 系统强调色（亮色模式取 AccentDark1、暗色取 AccentLight2，Argus 同源）。
 ///
 /// WinRT `UISettings` 在进程内只读一次；取不到（非 Windows/精简系统）回落
@@ -482,7 +609,8 @@ impl Palette {
             } else {
                 0
             }
-            ^ if high_contrast() { 0x4000_0000 } else { 0 };
+            ^ if high_contrast() { 0x4000_0000 } else { 0 }
+            ^ (PALETTE_PRESET_CODE.load(std::sync::atomic::Ordering::Relaxed) << 8);
         let cell = if dark { &DARK } else { &LIGHT };
         cell.with(|slot| {
             let mut slot = slot.borrow_mut();
@@ -494,11 +622,13 @@ impl Palette {
     }
 
     fn build(dark: bool) -> Self {
-        let mut palette = if high_contrast() {
-            Self::high_contrast_palette(dark)
-        } else {
-            Self::build_base(dark)
-        };
+        if high_contrast() {
+            return Self::high_contrast_palette(dark);
+        }
+        if let Some(preset) = palette_preset() {
+            return Self::build_preset(preset);
+        }
+        let mut palette = Self::build_base(dark);
         // 用户自选强调色 > 自定义主题已写 override > 系统强调色 > Argus 默认蓝。
         let accent = accent_override().or_else(|| {
             if follow_system_accent() {
@@ -516,6 +646,48 @@ impl Palette {
                 rgb(0xffffff).into()
             };
         }
+        palette
+    }
+
+    /// 5 套主题预设在 Apple-inspired 令牌上的落地（色值取自 NSH `themepresets.ts`）。
+    fn build_preset(preset: &PalettePreset) -> Self {
+        let mut palette = Self::build_base(preset.dark);
+        let accent: Hsla = rgb(preset.accent).into();
+        let ink: Hsla = rgb(preset.ink).into();
+        palette.dark = preset.dark;
+        palette.background = rgb(preset.background).into();
+        palette.layer = rgba(preset.card.0, preset.card.1);
+        palette.layer_strong = rgba(preset.high, 0.96);
+        palette.flyout = rgb(preset.flyout).into();
+        palette.ink = ink;
+        palette.muted = rgb(preset.muted).into();
+        palette.faint = mix(palette.muted, palette.background, 0.55);
+        palette.stroke = rgba(preset.border.0, preset.border.1);
+        palette.stroke_strong = rgba(preset.border.0, (preset.border.1 + 0.12).min(0.45));
+        palette.control_edge = remainder(palette.stroke, palette.stroke_strong);
+        palette.control = rgba(preset.input, 0.86);
+        palette.control_hover = mix(palette.control, ink, 0.08);
+        palette.control_checked = mix(palette.control, accent, 0.22);
+        palette.hover = rgba(preset.hover_tint.0, preset.hover_tint.1);
+        palette.hover_strong = rgba(
+            preset.hover_tint.0,
+            (preset.hover_tint.1 + 0.06).min(0.50),
+        );
+        palette.press = rgba(
+            preset.hover_tint.0,
+            (preset.hover_tint.1 + 0.10).min(0.50),
+        );
+        palette.accent = accent;
+        palette.on_accent = if relative_luminance(preset.accent) > 0.55 {
+            rgb(0x111114).into()
+        } else {
+            rgb(0xffffff).into()
+        };
+        palette.selection = accent;
+        palette.fav = accent;
+        palette.scroll_thumb = rgba(preset.ink, if preset.dark { 0.20 } else { 0.22 });
+        palette.scroll_thumb_hover = rgba(preset.ink, if preset.dark { 0.34 } else { 0.38 });
+        palette.tip = rgba(preset.flyout, 0.96);
         palette
     }
 

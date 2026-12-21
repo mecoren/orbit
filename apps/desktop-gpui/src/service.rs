@@ -1555,12 +1555,14 @@ pub async fn run_sync(
     let device_id = orbit_core::context::require_device_id()?;
     let attachments = data_dir.join("attachments");
     let attachments = attachments.to_string_lossy().into_owned();
-    let result = cloud_sync_api::sync_now(
+    // 忙时等待引擎空闲再执行（与 Tauri `force_sync` 同口径，避免手动/退出同步被静默跳过）。
+    let result = cloud_sync_api::force_sync(
         engine,
         &config,
         SyncOrigin::Manual,
         &device_id,
         &attachments,
+        3_000,
     )
     .await
     .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
