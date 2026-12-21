@@ -83,6 +83,7 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .key(key)
             .role("button")
             .label(name)
+            .help(name)
             .focusable(true)
             .w_full()
             // Argus 设置分区轨：行 36、选中 sidebar_active 同款强调色浅底 +
@@ -725,12 +726,17 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
         list = list.child(
             row()
                 .key(format!("theme-row-{id}"))
+                .role("button")
+                .label(format!("应用自定义主题 {}", theme.name))
+                .help(format!("应用自定义主题：{}", theme.name))
+                .focusable(true)
                 .w_full()
                 .h(40.0)
                 .px(SPACE_XL)
                 .gap(SPACE_MD)
                 .center_y()
                 .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.apply_custom_theme(&id))
                 .child(el().size(12.0, 12.0).radius(6.0).fill(accent))
                 .child(
@@ -761,10 +767,12 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
                         .role("button")
                         .focusable(true)
                         .label("编辑主题")
+                        .help("编辑主题")
                         .size(24.0, 24.0)
                         .center()
                         .radius(RADIUS)
                         .hover(p.hover)
+                        .press(p.press)
                         .hover_group()
                         .on_hover_change(widgets::icon_hover_play(edit_key))
                         .on_press(move |s: &mut State, tx: &mut rune::Tx| {

@@ -865,6 +865,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .center_y()
                     .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
+                    .press(p.press)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
                         s.activate_search();
@@ -910,6 +911,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .center_y()
                     .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
+                    .press(p.press)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
                         s.activate_search();
@@ -1132,6 +1134,10 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                 list = list.child(
                     row()
                         .key(format!("palette-row-{idx}"))
+                        .role("button")
+                        .label(label)
+                        .help(label)
+                        .focusable(true)
                         .w_full()
                         .h(36.0)
                         .px(SPACE_LG)
@@ -1140,6 +1146,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         .radius(RADIUS)
                         .fill(if selected { p.accent_soft() } else { NONE })
                         .hover(p.hover)
+                        .press(p.press)
                         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                             s.run_command(idx, tx);
                         })
@@ -1167,9 +1174,14 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .find(|(task_id, _)| *task_id == id)
                     .map(|(_, title)| title.clone())
                     .unwrap_or_default();
+                let recent_label = format!("打开最近任务 {title}");
                 list = list.child(
                     row()
                         .key(format!("palette-recent-{id}"))
+                        .role("button")
+                        .label(recent_label.clone())
+                        .help(recent_label)
+                        .focusable(true)
                         .w_full()
                         .h(36.0)
                         .px(SPACE_LG)
@@ -1178,6 +1190,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         .radius(RADIUS)
                         .fill(if selected { p.accent_soft() } else { NONE })
                         .hover(p.hover)
+                        .press(p.press)
                         .on_press(move |s: &mut State, _: &mut rune::Tx| {
                             s.open_recent_from_palette(id);
                         })

@@ -231,11 +231,14 @@ pub(crate) fn theme_editor_modal(s: &State, p: &Palette, dark: bool) -> El {
             el().key(format!("theme-color-{name}"))
                 .role("button")
                 .focusable(true)
-                .label(name)
+                .label(format!("主题颜色 {name}"))
+                .help(format!("选择主题强调色：{name}"))
                 .size(32.0, 32.0)
                 .radius(16.0)
                 .border(2.0, if on { p.ink } else { p.stroke })
                 .fill(parse_hex(hex, p.accent))
+                .hover_border(p.accent)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.set_theme_editor_accent(&hex_owned)),
         );
     }
@@ -581,6 +584,8 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                     if selected { 2.0 } else { 1.0 },
                     if selected { p.ink } else { p.stroke },
                 )
+                .hover_border(p.accent)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.set_label_color(hex)),
         );
     }
@@ -1556,11 +1561,14 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
             el().key(format!("project-color-{name}"))
                 .role("button")
                 .focusable(true)
-                .label(name)
+                .label(format!("项目颜色 {name}"))
+                .help(format!("选择项目颜色：{name}"))
                 .size(36.0, 36.0)
                 .radius(18.0)
                 .border(2.0, if on { p.ink } else { p.stroke })
                 .fill(parse_hex(hex, p.accent))
+                .hover_border(p.accent)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.project_color = hex_owned.clone())
                 .child(if on {
                     icon(&icons::CHECK, 14.0).color(p.on_accent)
