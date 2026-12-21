@@ -3953,12 +3953,13 @@ commit 后合并 main 并推送远端。
 | R52-4 | 日历年视图迷你格/月标题/任务 chip/日期格/+N 条/议程/范围/年面板交互与焦点；看板收藏 dynamic label/help；表格排序头/列开关 press + 空表 EmptyState；矩阵行 press；详情标签/重复编辑/关联/子任务/附件补交互反馈 | Rune 236 用例；全表面零 Escape 随套件通过 |
 | R52-5 | 设置导航/自定义主题行角色/焦点/按压/help；主题/标签/项目色板 hover 描边/press/help；回收站 action help；搜索/命令面板行 press/role/label/help/focusable | Rune 236 用例 |
 | R52-6 | `rune-style-audit` 扩至 38 项（共享键/镜像/持久化字段/save_synced/分组箭头/表格空态）；新增表格空态用例 | `RUNE_STYLE_AUDIT_OK（38/38）`；Rune 237 用例 |
+| R52-7 | 跨字号几何收口：新增 900×600 + 字号档 4 全表面零 Escape 用例并修 10 处设置页逃逸（`setting_row` ≥1.15× 改上下两段 + 控件区横向滚动；`info_text`/提醒文案截断；同步按钮组纵向堆叠） | 新用例通过；Rune 238 用例 |
 
 ### 64.2 终验（2026-12-21）
 
 - `cargo fmt --all -- --check` 0；`cargo check --all-targets --features tooling` 0；
   `cargo clippy --all-targets --features tooling -- -D warnings` 0；
-  `cargo test --lib` **237 passed / 0 failed ×2**（39.53s / 25.74s）。
+  `cargo test --lib` **238 passed / 0 failed ×2**（7.22s / 8.91s）。
 - 八门禁全绿：`RUNE_PARITY_OK`（共享 125 / Tauri 独有 36 / Rune 独有 12）；
   `UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`；`RUNE_STYLE_AUDIT_OK（38/38）`；
   `audit-unbounded --gate` 0；`oss-parity --gate` 通过；`VERSION_SYNC_OK: 0.1.5`；

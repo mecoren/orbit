@@ -1285,7 +1285,9 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
                     Some(
                         text("提醒时间由任务详情维护；到期项在应用内提示")
                             .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.faint),
+                            .color(p.faint)
+                            .max_w(420.0)
+                            .truncate(),
                     ),
                 ),
             ],
@@ -1769,22 +1771,26 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 ),
             );
     }
-    let mut status_buttons = row()
-        .gap(SPACE_MD)
-        .child(action_button(
-            p,
-            "sync-save",
-            "保存配置",
-            true,
-            |s: &mut State| s.save_sync_form(),
-        ))
-        .child(action_button(
-            p,
-            "sync-test",
-            "测试连接",
-            false,
-            |s: &mut State| s.test_sync_connection(),
-        ));
+    let compact = settings_compact_rows();
+    let mut status_buttons = if compact {
+        col().w_full().gap(SPACE_SM)
+    } else {
+        row().gap(SPACE_MD)
+    }
+    .child(action_button(
+        p,
+        "sync-save",
+        "保存配置",
+        true,
+        |s: &mut State| s.save_sync_form(),
+    ))
+    .child(action_button(
+        p,
+        "sync-test",
+        "测试连接",
+        false,
+        |s: &mut State| s.test_sync_connection(),
+    ));
     status_buttons = if s.sync_running {
         status_buttons.child(action_button(
             p,
@@ -4873,12 +4879,34 @@ fn located_row(s: &State, p: &Palette, label: &str, body: El) -> El {
         }))
 }
 
+/// 大字号档（≥1.15×）设置行改上下两段：标题占满整行、控件区独立横向滚动，
+/// 避免 900×600 最小窗里「标题被压缩 + 分段/按钮行横向逃逸」。
+fn settings_compact_rows() -> bool {
+    theme::font_scale() > 1.1
+}
+
 fn setting_row(s: &State, p: &Palette, label: &str, control: Option<El>) -> El {
-    let mut r = row_frame(p, true)
-        .key(format!("setting-{label}"))
-        .child(label_cell_ex(p, label, s.settings_error_for(label)));
+    let compact = settings_compact_rows();
+    let label_cell = label_cell_ex(p, label, s.settings_error_for(label));
+    let mut r = if compact {
+        col()
+            .w_full()
+            .key(format!("setting-{label}"))
+            .px(SPACE_XL)
+            .py(SPACE_MD)
+            .gap(SPACE_SM)
+            .child(label_cell.w_full())
+    } else {
+        row_frame(p, true)
+            .key(format!("setting-{label}"))
+            .child(label_cell)
+    };
     if let Some(control) = control {
-        r = r.child(control);
+        r = if compact {
+            r.child(row().w_full().min_w(0.0).scroll_x().child(control))
+        } else {
+            r.child(control)
+        };
     }
     located_row(s, p, label, r)
 }
@@ -4986,6 +5014,8 @@ fn info_text(p: &Palette, value: String) -> El {
     text(value)
         .font(theme::style(theme::TEXT_SMALL))
         .color(p.muted)
+        .max_w(420.0)
+        .truncate()
 }
 
 fn toggle(

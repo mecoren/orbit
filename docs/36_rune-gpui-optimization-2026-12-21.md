@@ -59,6 +59,7 @@
 | R52-4 | 完成 | `a6faa67a` 日历迷你格/月标题/任务 chip/日期格/议程/范围/年面板交互反馈与焦点、看板收藏 dynamic label/help、表格排序/列开关 press + 空表 EmptyState、矩阵行 press、详情标签/重复/关联/子任务/附件交互反馈；Rune 236 用例 |
 | R52-5 | 完成 | `35c54c9a` 设置导航/自定义主题行、色板 hover/press/help、回收站 help、搜索与命令面板行 press/role/focusable；Rune 236 用例 |
 | R52-6 | 完成 | `0c1c8bf4` `rune-style-audit` 扩至 **38/38**（偏好键/镜像/持久化字段/save_synced/分组箭头/表格空态）、新增表格空态用例；Rune 237 用例 |
+| R52-7 | 完成 | 跨字号几何收口：900×600 + 字号档 4 全表面零 Escape 用例暴露设置页 10 处横向逃逸；`setting_row` 在 ≥1.15× 字号改上下两段 + 控件区横向滚动、`info_text`/提醒文案截断、同步按钮组纵向堆叠；Rune 238 用例 |
 | N52-1 | 完成 | `a22cb376` 新增 `perf-metrics/nsh-style-audit.mjs`（**17/17**）并接入 CI perf-gate；NSH 宿主边界保留登记 |
 | G52-1 | 完成（复采待宿主） | `4cf45d26` `baselines.json#gpui` 对齐第 39 轮（20k 569ms/107MB、idle 1.24%、p95 0.49ms、measuredAt 2026-12-17）；`tray.rs` 100ms 轮询改事件驱动唤醒（idle CPU 根因修复）；阈值 1.0→1.5 暂留停 + targets 1.0；`GPUI_GATE_OK（12 项）`，`targetGaps: idleCpuPct=1.24>1`；`cargo check --lib` 0 |
 | G52-2 | 完成（真机 UIA 待宿主） | `e9c17fb0` `uia-probe.ps1` 增 Button/Edit 快照与「新建」按钮断言；`pure_logic.rs` 增折叠键兼容用例；`cargo test --test pure_logic` **147 passed**；mac/Linux、175%、读屏/签名升级登记宿主边界 |
@@ -67,7 +68,7 @@
 ### 4.1 最终验证证据（2026-12-21）
 
 - **Rune**：`cargo fmt --all -- --check` 0；`cargo check --all-targets --features tooling` 0；
-  `cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo test --lib` **237 passed / 0 failed ×2**
+  `cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo test --lib` **238 passed / 0 failed ×2**
   （39.53s / 25.74s）；`RUNE_PARITY_OK`（共享 125 / Tauri 独有 36 / Rune 独有 12）；
   `UI_ENTRY_PARITY_OK`（三壳 13 分区 / 5 路由 / 20 共享键）；`CROSS_SHELL_GEOMETRY_OK`；
   `RUNE_STYLE_AUDIT_OK（38/38）`；`RUNE_GATE_OK（20 项）`；`audit-unbounded --gate` 0；`oss-parity --gate` 通过；

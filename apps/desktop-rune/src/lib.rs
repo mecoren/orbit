@@ -4704,4 +4704,84 @@ mod tests {
         assert!(rt.find("table-empty").is_some(), "空表应渲染 EmptyState");
         assert!(rt.find("table-card").is_some());
     }
+
+    /// 跨字号几何：900×600 + 字号档 4（1.23x）下主视图/页面/设置分区零横向逃逸。
+    #[test]
+    fn max_font_scale_surfaces_have_no_escape() {
+        use crate::state::{CalendarMode, Page, QuickView, ViewMode};
+
+        let mut task = task_item(1, "超大字号任务标题用于检查换行与截断", 0);
+        task.due_date = Some(crate::logic::local_today_zero());
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            projects: vec![project(1, "p1", "工作项目", None)],
+            all: 1,
+            undone: 1,
+            today: 1,
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.task_by_id.insert(1, 0);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-font-max-{}", std::process::id()));
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.set_font_scale_level(4);
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, _| {
+            s.viewport_w = 900.0;
+            s.viewport_h = 600.0;
+        });
+        rt.frame(0.0);
+        let mut failures = Vec::new();
+        let check = |rt: &Runtime<State>, label: &str, failures: &mut Vec<String>| {
+            for warning in rt.overflow_warnings() {
+                if matches!(warning.kind, rune::OverflowKind::Escape) {
+                    failures.push(format!(
+                        "[{label}] {}（{:.1}pt）",
+                        warning.message, warning.overflow_pt
+                    ));
+                }
+            }
+        };
+        for view in ViewMode::ALL {
+            rt.update(|s, _| {
+                s.page = Page::Todo;
+                s.view_mode = view;
+            });
+            if view == ViewMode::Calendar {
+                for mode in CalendarMode::ALL {
+                    rt.update(|s, _| s.calendar_mode = mode);
+                    rt.frame(0.0);
+                    check(&rt, &format!("Calendar/{}", mode.label()), &mut failures);
+                }
+            } else {
+                rt.frame(0.0);
+                check(&rt, view.key(), &mut failures);
+            }
+        }
+        for page in [Page::Stats, Page::Trash, Page::About] {
+            rt.update(|s, _| s.page = page);
+            rt.frame(0.0);
+            check(&rt, &format!("{page:?}"), &mut failures);
+        }
+        for section in 0..=12u8 {
+            rt.update(|s, _| {
+                s.page = Page::Settings;
+                s.settings_section = section;
+            });
+            rt.frame(0.0);
+            check(&rt, &format!("Settings/{section}"), &mut failures);
+        }
+        rt.update(|s, _| s.set_font_scale_level(1));
+        assert!(
+            failures.is_empty(),
+            "字号档 4 / 900×600 横向逃逸：{}",
+            failures.join("; ")
+        );
+    }
 }
