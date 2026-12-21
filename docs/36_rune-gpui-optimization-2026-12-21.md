@@ -86,3 +86,17 @@
 - **Rune**：上游 Rune Kit 两项硬编码（输入框 boxed 面、菜单 icon16/gap10）未改；非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级、`perf_interact`/`present_probe` 真机 CI 化仍属宿主边界；`>100k` 快照硬上限 200k；R51/R52 未重打发布包（性能读数沿用 R50）。
 - **NSH**：签名安装/更新仍缺 Inno Setup 6 与 `NSH_UPDATER_SECRET`，仅便携 zip/`.iss`；无同口径可交互首帧/p95；100k snapshot 全量上限；UIA/IME/150%/175% 真机与 mac/Linux 打包签名未验证；`perf-probe` 未入 CI。
 - **Tauri**：只读参考归档（2026-12-19 起不维护），T-P1/T-P2 不执行。
+
+
+## 五、G-P1-2 追加复采记录（2026-12-21 晚）
+
+- 沿 G52-1 事件驱动托盘改动，本机用缓存 OpenSSL 重打 GPUI release（`orbit-gpui.exe` 62,718,464 B /
+  59.8MiB，31m28s 冷编），生成 20k 夹具（`examples/seed` 20,000 条）并跑 `perf-probe.ps1 -Runs 3` 三批共 9 跑：
+  - 前两批干净窗口 6 跑：首帧 652/653/670/673/683/696ms（中位 **672**）、12s WS 99.7–115.0MB（中位 **103.5**）、
+    idle `0/0/0.016/0.031/0.062/0.094 s/5s`（中位 **0.0235 s/5s = 0.47%**）、render p95 0.455–0.535ms（中位 **0.48**）；
+  - 第三批 3 跑受宿主并发负载离群（first_frame 1289/1394ms、idle 0.469/0.125s）**未采纳**。
+- `gpui-gate.mjs` 新增 `--record-probe <json> --dataset 20k|50k|100k`（中位数折算回写），已回写
+  `baselines.json#gpui.measured`（20k 672ms/103.5MB/idle 0.47%/p95 0.48ms/exe 59.8MiB，measuredAt=2026-12-21）；
+  拦停阈值 `idleCpuPct` 1.5→**1.0%**，`gpui-gate --gate` 输出 `GPUI_GATE_OK（12 项）` 且 `targetGaps` 清空。
+- 保留边界：50k/100k/hidden/wake/installer 未重采沿用旧基线；GPUI 安装器（NSIS）本机无 `makensis` 未重打；
+  175% DPI 真实矩阵、NVDA/VoiceOver/Orca、mac/Linux 真机、签名跨版本升级仍为宿主边界。

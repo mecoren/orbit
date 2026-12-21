@@ -53,6 +53,65 @@ if (!gpui || typeof gpui !== "object") {
   process.exit(1);
 }
 
+// ── 真机探针回写（G-P1-2）：把 perf-probe.ps1 的 JSON 数组折算成基线 ─────────
+// 用法：node perf-metrics/gpui-gate.mjs --record-probe target/tmp/perf-orbit.json --dataset 20k
+// 只写该数据集对应的 measured 字段，其余读数（隐藏/唤醒/包体等）保持原值。
+const recordIndex = process.argv.indexOf("--record-probe");
+if (recordIndex >= 0) {
+  const file = process.argv[recordIndex + 1];
+  const datasetIndex = process.argv.indexOf("--dataset");
+  const dataset = datasetIndex >= 0 ? process.argv[datasetIndex + 1] : "20k";
+  if (!file || !["20k", "50k", "100k"].includes(dataset)) {
+    console.error("::error::用法 --record-probe <perf-orbit.json> --dataset 20k|50k|100k");
+    process.exit(1);
+  }
+  const payload = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), file), "utf8"),
+  );
+  const runs = Array.isArray(payload) ? payload : [payload];
+  if (runs.length === 0) {
+    console.error("::error::探针 JSON 为空，拒绝回写");
+    process.exit(1);
+  }
+  const numbers = (key) =>
+    runs.map((run) => run[key]).filter((value) => typeof value === "number" && Number.isFinite(value));
+  const median = (values) => {
+    if (values.length === 0) return undefined;
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+  const round = (value, digits = 2) =>
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.round(value * 10 ** digits) / 10 ** digits
+      : undefined;
+  const measured = { ...(gpui.measured ?? {}) };
+  const updates = {};
+  if (dataset === "20k") {
+    updates.startupMs_20k = round(median(numbers("first_frame_ms").length ? numbers("first_frame_ms") : numbers("startup_ms")), 0);
+    updates.wsMB_20k = round(median(numbers("ws_late_mb").length ? numbers("ws_late_mb") : numbers("ws_mb")), 1);
+    const idle = median(numbers("idle_cpu_s"));
+    if (idle !== undefined) updates.idleCpuPct = round((idle / 5) * 100, 2);
+    updates.renderUs_p95 = round(median(numbers("render_p95_ms")), 2);
+  } else if (dataset === "50k") {
+    updates.startupMs_50k = round(median(numbers("first_frame_ms").length ? numbers("first_frame_ms") : numbers("startup_ms")), 1);
+    updates.wsMB_50k = round(median(numbers("ws_late_mb").length ? numbers("ws_late_mb") : numbers("ws_mb")), 1);
+  } else {
+    updates.wsMB_100k = round(median(numbers("ws_late_mb").length ? numbers("ws_late_mb") : numbers("ws_mb")), 1);
+    updates.renderUs_p95_100k = round(median(numbers("render_p95_ms")), 2);
+  }
+  for (const [key, value] of Object.entries(updates)) {
+    if (typeof value === "number" && Number.isFinite(value)) measured[key] = value;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  gpui.measured = measured;
+  gpui.measuredAt = today;
+  gpui.$measuredSource = `${gpui.$measuredSource ?? ""}；${today} ${file}（--dataset ${dataset}）回写`.trim();
+  fs.writeFileSync(BASELINES, JSON.stringify(baseline, null, 2) + "\n");
+  console.log(`GPUI_PROBE_RECORDED dataset=${dataset} ${JSON.stringify(updates)}`);
+  process.exit(0);
+}
+
 const measured = gpui.measured ?? {};
 const thresholds = gpui.thresholds ?? {};
 const targets = gpui.targets ?? {};
