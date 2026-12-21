@@ -125,6 +125,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [37_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-21.md](37_四框架对比评估-GPUI-Rune-NSH-Tauri-2026-12-21.md) | 2026-12-21 第七十四轮最新产物/代码复评：核验 HEAD `3b0ffcff` + 0.1.5/build 11（GPUI release 59.8MiB、NSH exe 54,386,176B/zip 32,760,506B、Rune 0.1.5 未重打）；复跑 12 门禁；GPUI P4 9→10（idle 0.47%）、NSH P6 8→9（键集分页 200k），总评 **GPUI 88.00 > Rune 84.50 > Tauri 84.20（参考）> NSH 78.50**；四模块、19 项依据、两类框架适用场景与剩余优化计划表 |
 | [38_rune-end-to-end-delivery-2026-12-22.md](38_rune-end-to-end-delivery-2026-12-22.md) | 2026-12-22 R53 端到端全流程交付：Rune/Rune Kit 追新至互联网最新 dev `4093099a`（含 SVG/ICC/BlurAtlas 等性能提交）；三阶段 12 节点全部落地——云端孤儿附件逐项勾选、字体族跨壳对齐（`Family::intern` 无锁热路径）、DEV 测试数据区、900×600 × 字号档 0/2/4 零 Escape 矩阵、设置搜索缓存、`rune-style-audit` 48/48；`cargo test --lib` **245 passed ×2**、八门禁全绿、提交链逐节点推送 |
 | [38b_gpui-nsh-e2e-2026-12-22.md](38b_gpui-nsh-e2e-2026-12-22.md) | 2026-12-22 第七十五轮 GPUI / NSH 端到端全流程开发：最新 gpui-kit 1.1.0（gpui 0.3.0）与 nsh nightly `31e5a00` 追新；功能对齐（NSH 快照计数/右键菜单/全局快加/撤销栈/键盘分诊/系统集成，GPUI 按审计补齐）→ UI 优化（GPUI 5 套主题预设与共享偏好、两壳视觉打磨）→ 性能优化（NSH 虚拟化/可交互首帧与滚动 p95 探针、GPUI 50k/100k/hidden/wake 复采）|
+| [39_rune-e2e-r54-2026-12-22.md](39_rune-e2e-r54-2026-12-22.md) | 2026-12-22 R54 Rune 端到端全流程交付：Rune/Rune Kit 追新至最新 dev `9c801146`（+59 性能/修复提交）；功能对齐（项目候选全量、快捷键手册同源分组、sRGB 色值/乐观缓存修复）→ UI 优化（大字号月历/日期卡/手册行响应式、fold/reduced-motion 生命周期）→ 性能优化（分组折叠快路径、时间轴按日分桶、年视图计数缓存、同步卡状态缓存、搜索命中零克隆）；逐节点提交推送 main |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
