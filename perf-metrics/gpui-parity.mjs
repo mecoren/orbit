@@ -101,7 +101,6 @@ const TAURI_ONLY = new Map([
   // —— 壳层序列化 / 事件流：GPUI 直接消费 core 类型，无 IPC 层 ——
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；GPUI 直接读 SyncState"],
   ["cloud_sync_api::result_to_json", "同上"],
-  ["cloud_sync_api::force_sync", "GPUI sync_now 直接驱动 SyncEngine（service.rs）"],
   ["changelog_api::changelog_versions", "GPUI 关于页直接读 models::changelog::data::ALL_VERSIONS"],
   ["oss_components_api::oss_components", "GPUI 关于页只列本壳直接依赖（about_data.rs，刻意非共享目录）"],
   ["todo_api::task_description_flags", "GPUI 列表行直接读快照字段，无批量标志位 IPC"],
