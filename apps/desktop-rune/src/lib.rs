@@ -730,8 +730,8 @@ mod tests {
         assert!(rt.find("search-input-row").is_some(), "input row");
         assert!(rt.find("search-overlay-input").is_some(), "overlay input");
         assert!(rt.find("search-footer").is_some(), "footer");
-        assert_eq!(crate::state::COMMANDS.len(), 28);
-        assert!(rt.state.palette_rows().len() <= 28);
+        assert_eq!(crate::state::COMMANDS.len(), 30);
+        assert!(rt.state.palette_rows().len() <= 30);
     }
 
     /// Ctrl+K 空态浮层：没有结果也保留卡片（输入占位 + 底栏结果 0）。
@@ -5566,5 +5566,30 @@ mod tests {
         assert!(rt.state.search_error.is_none(), "重新输入应清除旧错误");
         rt.update(|s, _| s.close_search());
         assert!(rt.state.search_error.is_none());
+    }
+
+    #[test]
+    fn command_palette_can_switch_back_to_list_and_cycle_views() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.view_mode = crate::state::ViewMode::Board;
+        state.page = crate::state::Page::Settings;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        let list_idx = crate::state::COMMANDS
+            .iter()
+            .position(|(label, _, _)| *label == "切换到列表")
+            .expect("切换到列表命令");
+        let next_idx = crate::state::COMMANDS
+            .iter()
+            .position(|(label, _, _)| *label == "切换视图（下一档）")
+            .expect("切换视图命令");
+        rt.update(|s, tx| s.run_command(list_idx, tx));
+        assert_eq!(rt.state.page, crate::state::Page::Todo);
+        assert_eq!(rt.state.view_mode, crate::state::ViewMode::List);
+        rt.update(|s, tx| s.run_command(next_idx, tx));
+        assert_eq!(rt.state.view_mode, crate::state::ViewMode::Board);
+        rt.update(|s, tx| s.run_command(next_idx, tx));
+        assert_eq!(rt.state.view_mode, crate::state::ViewMode::Calendar);
     }
 }

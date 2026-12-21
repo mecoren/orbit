@@ -12993,7 +12993,7 @@ pub const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// 静态命令表（标签, 快捷键提示, 分组下标）。
-pub const COMMANDS: [(&str, &str, u8); 28] = [
+pub const COMMANDS: [(&str, &str, u8); 30] = [
     ("新建任务", "Ctrl+N", 0),
     ("我的一天", "Ctrl+1", 1),
     ("全部任务", "Ctrl+2", 1),
@@ -13022,6 +13022,8 @@ pub const COMMANDS: [(&str, &str, u8); 28] = [
     ("周回顾", "", 0),
     ("规划今天", "", 0),
     ("分诊", "", 0),
+    ("切换到列表", "", 1),
+    ("切换视图（下一档）", "", 1),
 ];
 
 impl State {
@@ -13143,6 +13145,18 @@ impl State {
             25 => self.open_weekly_review(),
             26 => self.open_plan_day(),
             27 => self.open_triage(),
+            28 => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::List;
+            }
+            29 => {
+                self.page = Page::Todo;
+                let index = ViewMode::ALL
+                    .iter()
+                    .position(|mode| *mode == self.view_mode)
+                    .unwrap_or(0);
+                self.view_mode = ViewMode::ALL[(index + 1) % ViewMode::ALL.len()];
+            }
             _ => {}
         }
         self.palette_open = false;
