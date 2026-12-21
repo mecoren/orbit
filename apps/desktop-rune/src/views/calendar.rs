@@ -75,17 +75,16 @@ fn header(s: &State, p: &Palette) -> El {
         .shrink()
         .min_w(0.0)
         .truncate();
-    // 月/周提供日期口径切换（时间轴按块起点语义，年/议程不提供；GPUI A24 同口径）。
-    let date_field =
-        matches!(s.calendar_mode, CalendarMode::Month | CalendarMode::Week).then(|| {
-            widgets::segmented(
-                p,
-                "cal-date-field",
-                &["按截止", "按开始"],
-                usize::from(s.calendar_date_field.min(1)),
-                |s: &mut State, index| s.set_calendar_date_field(index as u8),
-            )
-        });
+    // 月/周/年/议程提供日期口径切换（时间轴按块起点语义，不提供；Tauri 同口径）。
+    let date_field = (s.calendar_mode != CalendarMode::Timeline).then(|| {
+        widgets::segmented(
+            p,
+            "cal-date-field",
+            &["按截止", "按开始"],
+            usize::from(s.calendar_date_field.min(1)),
+            |s: &mut State, index| s.set_calendar_date_field(index as u8),
+        )
+    });
     // 节假日手动更新（Tauri 日历头部动作同口径；tooltip 带上次成功与自动更新口径）。
     let holiday_auto = s
         .settings_data
@@ -1209,36 +1208,39 @@ fn agenda_view(s: &State, p: &Palette) -> El {
 fn agenda_version(s: &State) -> u64 {
     s.rows_gen
         .wrapping_add((s.calendar_month as i64 as u64) << 32)
+        .wrapping_add((u64::from(s.calendar_date_field)) << 48)
 }
 
-/// 按行表代际/月份缓存拍平议程（行索引仍落在 `task_refs`）。
+/// 按行表代际/月份/日期口径缓存拍平议程（行索引仍落在 `task_refs`）。
 fn ensure_agenda(s: &State) {
     let version = agenda_version(s);
-    {
-        let cache = s.agenda_cache.borrow();
-        if cache.0 == version && cache.1 == s.calendar_month {
-            return;
-        }
+    if s.agenda_cache.borrow().0 == version && s.agenda_cache.borrow().1 == s.calendar_month {
+        return;
     }
     let today = Local::now().date_naive();
     let first = add_months(month_first(today.year(), today.month()), s.calendar_month);
     let start = local_day_ms(first);
     let end = local_day_ms(add_months(first, 1));
+    let date_of = |task: &crate::logic::TaskRef| {
+        if s.calendar_date_field == 1 {
+            task.start
+        } else {
+            task.due
+        }
+    };
     let mut ordered: Vec<usize> = s
         .visible_task_indices()
         .iter()
         .copied()
         .filter(|idx| {
-            s.task_refs[*idx]
-                .due
-                .is_some_and(|due| due >= start && due < end)
+            date_of(&s.task_refs[*idx]).is_some_and(|day| day >= start && day < end)
         })
         .collect();
-    ordered.sort_by_key(|idx| s.task_refs[*idx].due.unwrap_or(0));
+    ordered.sort_by_key(|idx| date_of(&s.task_refs[*idx]).unwrap_or(0));
     let mut entries = Vec::with_capacity(ordered.len() + 31);
     let mut current_day: Option<i64> = None;
     for idx in ordered {
-        let day = s.task_refs[idx].due.map(logic::day_start).unwrap_or(0);
+        let day = date_of(&s.task_refs[idx]).map(logic::day_start).unwrap_or(0);
         if current_day != Some(day) {
             entries.push(AgendaEntry::Day(day));
             current_day = Some(day);
@@ -2159,7 +2161,9 @@ pub fn day_popup_overlay(s: &State, p: &Palette) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::month_chip_capacity;
+    use super::{AgendaEntry, ensure_agenda, month_chip_capacity};
+    use chrono::{Datelike, Local, NaiveDate};
+    use orbit_core::models::business::TodoTaskListItem;
 
     #[test]
     fn month_chip_capacity_fits_rows_with_more_indicator() {
@@ -2172,5 +2176,70 @@ mod tests {
         // 小字号档可容纳同样不超过 3 行。
         let small = month_chip_capacity(84.0, 0.875);
         assert!((2..=3).contains(&small));
+    }
+
+    #[test]
+    fn agenda_respects_selected_date_field() {
+        let today = Local::now().date_naive();
+        let start_day = NaiveDate::from_ymd_opt(today.year(), today.month(), 5).unwrap();
+        let due_day = NaiveDate::from_ymd_opt(today.year(), today.month(), 10).unwrap();
+        let start = super::local_day_ms(start_day) + 10 * 3_600_000;
+        let due = super::local_day_ms(due_day) + 10 * 3_600_000;
+        let task = TodoTaskListItem {
+            id: 1,
+            title: "双日期任务".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: Some(due),
+            start_date: Some(start),
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.tasks = vec![task];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.all = 1;
+        snapshot.undone = 1;
+        let mut state = crate::state::State::default();
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+
+        state.calendar_date_field = 0;
+        ensure_agenda(&state);
+        let due_header = state
+            .agenda_cache
+            .borrow()
+            .2
+            .iter()
+            .find_map(|entry| match entry {
+                AgendaEntry::Day(day) => Some(*day),
+                _ => None,
+            });
+        assert_eq!(due_header, Some(crate::logic::day_start(due)));
+
+        state.calendar_date_field = 1;
+        ensure_agenda(&state);
+        let start_header = state
+            .agenda_cache
+            .borrow()
+            .2
+            .iter()
+            .find_map(|entry| match entry {
+                AgendaEntry::Day(day) => Some(*day),
+                _ => None,
+            });
+        assert_eq!(start_header, Some(crate::logic::day_start(start)));
     }
 }

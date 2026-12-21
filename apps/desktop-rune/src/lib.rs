@@ -5484,4 +5484,35 @@ mod tests {
         assert!(rt.find("shortcut-help-group-1").is_some());
         assert!(rt.find("shortcut-help-group-2").is_some());
     }
+
+    #[test]
+    fn calendar_date_field_toggle_available_in_year_and_agenda() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Todo;
+        state.view_mode = crate::state::ViewMode::Calendar;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        for mode in [
+            crate::state::CalendarMode::Year,
+            crate::state::CalendarMode::Agenda,
+            crate::state::CalendarMode::Month,
+            crate::state::CalendarMode::Week,
+        ] {
+            rt.update(|s, _| s.calendar_mode = mode);
+            rt.frame(0.0);
+            assert!(
+                rt.find("cal-date-field").is_some(),
+                "{} 应提供日期口径切换",
+                mode.label()
+            );
+        }
+        rt.update(|s, _| s.calendar_mode = crate::state::CalendarMode::Timeline);
+        rt.frame(0.0);
+        assert!(
+            rt.find("cal-date-field").is_none(),
+            "时间轴按块起点语义不提供日期口径切换"
+        );
+    }
 }
