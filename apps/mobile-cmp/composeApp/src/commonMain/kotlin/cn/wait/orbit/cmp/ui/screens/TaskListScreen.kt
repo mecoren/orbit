@@ -87,6 +87,8 @@ import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
+import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
@@ -446,7 +448,9 @@ fun TaskListScreen(
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = OrbitPageHeaderHeight + 8.dp),
                     color = colors.accent,
+                    refreshTexts = OrbitPullToRefreshTexts,
                 ) {
                     val rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit =
                         { task, edge, rowModifier, draggable ->

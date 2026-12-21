@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runSkikoComposeUiTest
@@ -129,10 +130,10 @@ class Round25BackupUiTest {
                 onNodeWithText("分钟").assertExists()
                 onNodeWithText("03 时").assertExists()
 
-                // 小时：03 时 → 12 时
+                // 小时：03 时 → 12 时（Miuix 玻璃下拉可滚动，目标项先滚入可视区）
                 onNodeWithText("小时").performClick()
                 waitForIdle()
-                onNodeWithText("12 时").performClick()
+                onNodeWithText("12 时").performScrollTo().performClick()
                 waitForIdle()
                 assertEquals(12, repo.settings.backup.hour)
                 assertEquals(0, repo.settings.backup.minute)

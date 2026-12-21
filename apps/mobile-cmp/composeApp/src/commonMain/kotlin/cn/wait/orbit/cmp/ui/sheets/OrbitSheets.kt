@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -46,7 +45,11 @@ import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
+import cn.wait.orbit.cmp.ui.components.OrbitCheckChoice
+import cn.wait.orbit.cmp.ui.components.OrbitCheckboxList
 import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitChoice
+import cn.wait.orbit.cmp.ui.components.OrbitChoiceList
 import cn.wait.orbit.cmp.ui.components.OrbitConfirmSheet
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
@@ -454,65 +457,67 @@ fun showDatePicker(
 fun showPriorityPicker(overlay: OrbitOverlayState, current: Int, onPick: (Int) -> Unit) {
     overlay.show {
         OrbitSheet(title = "优先级", onDismiss = overlay::dismiss) {
-            (0..5).forEach { level ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { overlay.dismiss(); onPick(level) }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(12.dp).clip(CircleShape).background(hexColor(Priority.color(level))),
+            OrbitChoiceList(
+                options = (0..5).map { level ->
+                    OrbitChoice(
+                        label = Priority.label(level),
+                        selected = level == current,
+                        leading = {
+                            Box(
+                                Modifier
+                                    .padding(end = 4.dp)
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(hexColor(Priority.color(level))),
+                            )
+                        },
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        Priority.label(level),
-                        color = if (level == current) OrbitTheme.colors.accent else OrbitTheme.colors.bodyText,
-                        fontSize = 15.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (level == current) {
-                        OrbitIcon(OrbitIconName.check, OrbitTheme.colors.accent, size = 18.dp)
-                    }
-                }
-            }
+                },
+                onSelect = { level ->
+                    overlay.dismiss()
+                    onPick(level)
+                },
+            )
         }
     }
 }
 
 fun showProjectPicker(state: OrbitAppState, overlay: OrbitOverlayState, current: Long?, onPick: (Long?) -> Unit) {
     overlay.show {
+        val colors = OrbitTheme.colors
         OrbitSheet(title = "选择项目", onDismiss = overlay::dismiss) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { overlay.dismiss(); onPick(null) }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OrbitIcon(OrbitIconName.inbox, OrbitTheme.colors.iconText, size = 18.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("无项目", color = OrbitTheme.colors.bodyText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                if (current == null) OrbitIcon(OrbitIconName.check, OrbitTheme.colors.accent, size = 18.dp)
-            }
-            state.repo.activeProjects.forEach { project ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { overlay.dismiss(); onPick(project.id) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(hexColor(project.hexColor)))
-                    Spacer(Modifier.width(10.dp))
-                    Text(project.title, color = OrbitTheme.colors.bodyText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    if (current == project.id) OrbitIcon(OrbitIconName.check, OrbitTheme.colors.accent, size = 18.dp)
-                }
-            }
+            val projects = state.repo.activeProjects
+            OrbitChoiceList(
+                options = listOf(
+                    OrbitChoice(
+                        label = "无项目",
+                        selected = current == null,
+                        leading = {
+                            Box(Modifier.padding(end = 4.dp)) {
+                                OrbitIcon(OrbitIconName.inbox, colors.iconText, size = 20.dp)
+                            }
+                        },
+                    ),
+                ) + projects.map { project ->
+                    OrbitChoice(
+                        label = project.title,
+                        selected = current == project.id,
+                        leading = {
+                            Box(
+                                Modifier
+                                    .padding(end = 4.dp)
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(hexColor(project.hexColor)),
+                            )
+                        },
+                    )
+                },
+                onSelect = { index ->
+                    overlay.dismiss()
+                    onPick(if (index == 0) null else projects[index - 1].id)
+                },
+            )
         }
     }
 }
@@ -522,24 +527,30 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
         val task = state.repo.task(taskId) ?: return@show
         var newLabel by remember { mutableStateOf("") }
         OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
-            if (state.repo.labels.isEmpty()) {
+            val labels = state.repo.labels
+            if (labels.isEmpty()) {
                 Text("还没有标签，可在下方直接新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
-            }
-            state.repo.labels.forEach { label ->
-                val checked = label.id in task.labelIds
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { state.repo.toggleLabel(taskId, label.id) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(hexColor(label.hexColor)))
-                    Spacer(Modifier.width(10.dp))
-                    Text(label.title, color = OrbitTheme.colors.bodyText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    if (checked) OrbitIcon(OrbitIconName.check, OrbitTheme.colors.accent, size = 18.dp)
-                }
+            } else {
+                OrbitCheckboxList(
+                    options = labels.map { label ->
+                        OrbitCheckChoice(
+                            label = label.title,
+                            checked = label.id in task.labelIds,
+                            leading = {
+                                Box(
+                                    Modifier
+                                        .padding(end = 4.dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(hexColor(label.hexColor)),
+                                )
+                            },
+                        )
+                    },
+                    onCheckedChange = { index, _ ->
+                        state.repo.toggleLabel(taskId, labels[index].id)
+                    },
+                )
             }
             Spacer(Modifier.height(10.dp))
             OrbitTextField(newLabel, { newLabel = it }, "新建标签…")
@@ -884,24 +895,38 @@ fun showLabelMultiPicker(
     onDone: (Set<Long>) -> Unit,
 ) {
     overlay.show {
-        val selected = initial.toMutableSet()
+        var selected by remember { mutableStateOf(initial) }
         OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
-            if (state.repo.labels.isEmpty()) {
+            val labels = state.repo.labels
+            if (labels.isEmpty()) {
                 Text("还没有标签，可在「设置 → 标签管理」新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
-            }
-            state.repo.labels.forEach { label ->
-                OrbitActionRow(
-                    icon = OrbitIconName.tag,
-                    title = label.title,
-                    onClick = { if (label.id in selected) selected -= label.id else selected += label.id },
-                    trailing = if (label.id in selected) "✓" else null,
-                    iconTint = hexColor(label.hexColor),
+            } else {
+                OrbitCheckboxList(
+                    options = labels.map { label ->
+                        OrbitCheckChoice(
+                            label = label.title,
+                            checked = label.id in selected,
+                            leading = {
+                                Box(
+                                    Modifier
+                                        .padding(end = 4.dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(hexColor(label.hexColor)),
+                                )
+                            },
+                        )
+                    },
+                    onCheckedChange = { index, checked ->
+                        val id = labels[index].id
+                        selected = if (checked) selected + id else selected - id
+                    },
                 )
             }
             Spacer(Modifier.height(12.dp))
             OrbitPrimaryButton("应用", onClick = {
                 overlay.dismiss()
-                onDone(selected.toSet())
+                onDone(selected)
             }, modifier = Modifier.fillMaxWidth())
         }
     }

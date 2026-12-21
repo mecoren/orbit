@@ -75,7 +75,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitColorSwatches
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
-import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
+import cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
@@ -99,7 +99,6 @@ import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.SyncNowControl
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showColorPickerSheet
-import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.NumberPicker
@@ -189,18 +188,14 @@ fun SettingsScreen(state: OrbitAppState) {
                         OrbitSettingsDesc("删除的任务进入回收站，超过保留时间后自动清除。保留时间为本机设置，不随云同步。")
                         OrbitSettingsDivider()
                         val retention = settings.trashRetentionDays
-                        OrbitSettingsRow(
+                        val retentionOptions = trashRetentionOptions(retention)
+                        OrbitGlassDropdownPreference(
                             title = "保留时间",
-                            value = trashRetentionLabel(retention),
-                            onClick = {
-                                val options = trashRetentionOptions(retention)
-                                showSelectSheet(
-                                    overlay,
-                                    "回收站保留时间",
-                                    options.map { trashRetentionLabel(it) },
-                                    options.indexOf(retention).coerceAtLeast(0),
-                                ) { index ->
-                                    state.repo.updateSettings { it.copy(trashRetentionDays = options[index]) }
+                            items = retentionOptions.map { trashRetentionLabel(it) },
+                            selectedIndex = retentionOptions.indexOf(retention).coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                retentionOptions.getOrNull(index)?.let { days ->
+                                    state.repo.updateSettings { it.copy(trashRetentionDays = days) }
                                 }
                             },
                         )
@@ -292,18 +287,14 @@ fun SettingsScreen(state: OrbitAppState) {
                                     emptyList()
                                 }
                             ).distinct().sorted()
-                        OrbitSettingsRow(
+                        OrbitGlassDropdownPreference(
                             title = "默认提醒间隔",
-                            value = cn.wait.orbit.cmp.data.ConstantInterval.label(intervalMs),
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "默认提醒间隔",
-                                    options.map { cn.wait.orbit.cmp.data.ConstantInterval.label(it * 60_000L) },
-                                    options.indexOf(currentMinutes).coerceAtLeast(0),
-                                ) { index ->
+                            items = options.map { cn.wait.orbit.cmp.data.ConstantInterval.label(it * 60_000L) },
+                            selectedIndex = options.indexOf(currentMinutes).coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                options.getOrNull(index)?.let { minutes ->
                                     state.repo.updateSettings {
-                                        it.copy(reminderIntervalMs = options[index] * 60_000L)
+                                        it.copy(reminderIntervalMs = minutes * 60_000L)
                                     }
                                 }
                             },
@@ -1189,32 +1180,20 @@ private fun showTemplateEditor(
             Spacer(Modifier.height(12.dp))
             OrbitTextField(title, { title = it }, "任务标题")
             Spacer(Modifier.height(12.dp))
-            OrbitDropdownPreferenceRow(
+            OrbitGlassDropdownPreference(
                 title = "优先级",
-                value = priorityLabels[priorityOptions.indexOf(priority).coerceAtLeast(0)],
-                horizontalPadding = 0.dp,
-                onClick = {
-                    showSelectSheet(
-                        overlay,
-                        "优先级",
-                        priorityLabels,
-                        priorityOptions.indexOf(priority).coerceAtLeast(0),
-                    ) { index -> priority = priorityOptions[index] }
-                },
+                items = priorityLabels,
+                selectedIndex = priorityOptions.indexOf(priority).coerceAtLeast(0),
+                insideMargin = PaddingValues(0.dp),
+                onSelectedIndexChange = { index -> priority = priorityOptions[index] },
             )
             Spacer(Modifier.height(12.dp))
-            OrbitDropdownPreferenceRow(
+            OrbitGlassDropdownPreference(
                 title = "截止偏移",
-                value = offsetLabels[offsetOptions.indexOf(offset).coerceAtLeast(0)],
-                horizontalPadding = 0.dp,
-                onClick = {
-                    showSelectSheet(
-                        overlay,
-                        "截止偏移",
-                        offsetLabels,
-                        offsetOptions.indexOf(offset).coerceAtLeast(0),
-                    ) { index -> offset = offsetOptions[index] }
-                },
+                items = offsetLabels,
+                selectedIndex = offsetOptions.indexOf(offset).coerceAtLeast(0),
+                insideMargin = PaddingValues(0.dp),
+                onSelectedIndexChange = { index -> offset = offsetOptions[index] },
             )
             Spacer(Modifier.height(12.dp))
             OrbitTextField(
@@ -2254,19 +2233,13 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                         },
                     )
                     OrbitSettingsCard {
-                        OrbitDropdownPreferenceRow(
+                        OrbitGlassDropdownPreference(
                             title = "类型",
-                            value = kinds.firstOrNull { it == kind }?.let { notificationKindLabel(it!!) } ?: "全部",
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "类型",
-                                    kinds.map { notificationKindLabel(it) },
-                                    kinds.indexOf(kind).coerceAtLeast(0),
-                                ) { index ->
-                                    kind = kinds[index]
-                                    limit = 50
-                                }
+                            items = kinds.map { notificationKindLabel(it) },
+                            selectedIndex = kinds.indexOf(kind).coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                kind = kinds[index]
+                                limit = 50
                             },
                         )
                         Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {

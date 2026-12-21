@@ -16,14 +16,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,7 +87,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CheckboxDefaults
-import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -96,9 +101,13 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.preference.CheckboxLocation
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonLocation
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
+import top.yukonga.miuix.kmp.squircle.squircleClip
 
 /** 十六进制色值（#RRGGBB）→ Compose Color。 */
 fun hexColor(hex: String): Color {
@@ -115,6 +124,9 @@ fun colorToHex(color: Color): String {
 
 /** 非 OS4 页头高度（内容让位 / 叠层布局共用）。 */
 val OrbitPageHeaderHeight: Dp = 56.dp
+
+/** 下拉刷新四态中文文案（Miuix PullToRefresh 默认英文，全量显式传中文）。 */
+val OrbitPullToRefreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新成功")
 
 /** 点击反馈沿用当前 Miuix 主题的按压指示。 */
 @Composable
@@ -164,42 +176,24 @@ fun OrbitPageHeader(
     os4: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier,
-    /** 有玻璃采样源时启用 Miuix 原生渐进模糊页头（内容从页头下方滚过时实时采样）。 */
+    /** 有玻璃采样源时启用 Miuix 原生玻璃页头（居中标题 + 72% 底色压底）。 */
     glass: Boolean = true,
 ) {
     val colors = OrbitTheme.colors
     val glassSource = LocalOrbitGlassSource.current
     val glassSupported = remember { orbitNativeGlassSupported() }
-    val useGlass = glass && glassSupported
+    val headerSurface = if (glass && glassSupported && glassSource != null) {
+        Modifier.orbitHeaderGlass(source = glassSource, tint = colors.background.copy(alpha = 0.72f))
+    } else {
+        Modifier.background(colors.background)
+    }
     Column(modifier = modifier.fillMaxWidth()) {
-        if (useGlass && glassSource != null && titleWidget == null && leading == null && !os4) {
-            // OS4 页头：Miuix GlassTopAppBar 渐进模糊带 + 居中标题 + 玻璃控件。
-            GlassTopAppBar(
-                title = title,
-                modifier = Modifier.fillMaxWidth(),
-                expandable = false,
-                progressiveBlur = true,
-                backdrop = glassSource,
-                subtitle = subtitle ?: "",
-                buttonSize = 48.dp,
-                navigationIcon = {
-                    if (onBack != null) {
-                        OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack)
-                    }
-                },
-                actions = actions,
-            )
-        } else {
-            val headerSurface = if (useGlass && glassSource != null) {
-                Modifier.orbitHeaderGlass(source = glassSource, tint = colors.background.copy(alpha = 0.72f))
-            } else {
-                Modifier.background(colors.background)
-            }
-            Column(
-                modifier = Modifier.fillMaxWidth().then(headerSurface),
-            ) {
-                if (os4) {
-                    // 居中大标题形态：标题 20sp 与 12sp 副标居中，左右 44dp 槽。
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // 玻璃材质层与内容分层：textureBlur 的离屏内容合成在部分 GPU（MuMu/SwiftShader）
+            // 上重录时会把标题/图标本体残留成灰块，背景层保持无内容、文字走独立普通绘制。
+            Box(modifier = Modifier.matchParentSize().then(headerSurface))
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (titleWidget != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -207,15 +201,47 @@ fun OrbitPageHeader(
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                            if (leading != null) {
+                        if (leading != null) {
+                            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                                 leading()
-                            } else if (onBack != null) {
-                                OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack, compact = true)
                             }
+                        } else if (onBack != null) {
+                            OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack)
+                        }
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            titleWidget()
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+                    }
+                } else {
+                    // 居中玻璃页头（MiuixHeader / OS4 形态）：标题在整栏
+                    // 水平居中、左右动作槽绝对贴边。不再使用 GlassTopAppBar 的渐进模糊带——
+                    // 其背景带按窗口原始状态栏高度计算，而外壳 Scaffold 已消费状态栏内边距，
+                    // 会向下溢出约 40dp 把正文首行（分组标题）糊掉/裁切。
+                    Box(modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                        if (leading != null) {
+                            Box(
+                                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                leading()
+                            }
+                        } else if (onBack != null) {
+                            OrbitIconButton(
+                                OrbitIconName.chevronLeft,
+                                "返回",
+                                onClick = onBack,
+                                modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp),
+                            )
                         }
                         Column(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth()
+                                .padding(horizontal = 64.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
@@ -240,56 +266,14 @@ fun OrbitPageHeader(
                             }
                         }
                         Row(
-                            modifier = Modifier.height(44.dp),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .height(44.dp)
+                                .padding(end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             content = actions,
                         )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (leading != null) {
-                            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                leading()
-                            }
-                        } else if (onBack != null) {
-                            OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack)
-                        }
-                        if (titleWidget != null) {
-                            Box(
-                                modifier = Modifier.weight(1f).padding(start = 0.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                titleWidget()
-                            }
-                        } else {
-                            Column(modifier = Modifier.weight(1f).padding(start = 0.dp)) {
-                                Text(
-                                    text = title,
-                                    color = colors.titleText,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (subtitle != null) {
-                                    Text(
-                                        text = subtitle,
-                                        color = colors.secondaryText,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
                     }
                 }
             }
@@ -715,10 +699,10 @@ fun OrbitInfoRow(
 }
 
 /**
- * 底部弹层卡：承载库内 Miuix [OverlayBottomSheet]。
+ * 底部弹层卡：承载 Miuix `miuix-glass` [GlassBottomSheet]（MiuixBottomSheet 形态）。
  *
- * 遮罩、上滑 folme 弹簧、拖拽下滑关闭、返回键与 IME 避让全部交给库内实现；
- * 本层只保留 Orbit 的标题行（副标题 + 关闭钮）与内容区。弹层渲染在根
+ * 贴底通栏、顶部 28 圆角、库内拖拽柄与 OS4 弹出动效；遮罩/下滑关闭/返回键/IME
+ * 避让全交库内实现，不再自绘关闭钮（点遮罩、下滑或返回关闭）。弹层渲染在根
  * Miuix Scaffold 的弹层宿主里（`App.kt` 已提供）。
  */
 @Composable
@@ -728,39 +712,69 @@ fun OrbitSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    contentPadding: DpSize = DpSize(OrbitDimens.space20, OrbitDimens.space16),
+    contentPadding: DpSize = DpSize(OrbitDimens.space16, OrbitDimens.space12),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = OrbitTheme.colors
-    OverlayBottomSheet(
-        show = true,
+    var visible by remember { mutableStateOf(true) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    GlassBottomSheet(
+        show = visible,
+        onDismissRequest = { visible = false },
+        onDismissFinished = { currentOnDismiss() },
+        backdrop = null,
         modifier = modifier,
-        backgroundColor = colors.surface,
-        cornerRadius = OrbitShapes.radiusXl.dp,
-        onDismissRequest = onDismiss,
-        outsideMargin = DpSize(OrbitDimens.space16, OrbitDimens.space16),
-        insideMargin = contentPadding,
-        dragHandleColor = colors.iconText,
-    ) {
-        if (title != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    if (subtitle != null) {
-                        Text(subtitle, color = colors.secondaryText, fontSize = 12.sp)
+        progressiveBlur = false,
+        stroke = null,
+        containerColor = MiuixTheme.colorScheme.surface.copy(alpha = 1f),
+        dragHandleColor = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.2f),
+        insideMargin = DpSize(0.dp, 0.dp),
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(innerPadding)
+                .windowInsetsPadding(
+                    WindowInsets.systemBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom),
+                ),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (title != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            color = colors.titleText,
+                            style = MiuixTheme.textStyles.title4,
+                        )
+                        if (subtitle != null) {
+                            Text(
+                                text = subtitle,
+                                color = colors.secondaryText,
+                                style = MiuixTheme.textStyles.body2,
+                            )
+                        }
                     }
                 }
-                OrbitIconButton(OrbitIconName.x, "关闭", onClick = onDismiss, size = 18.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = contentPadding.width,
+                            end = contentPadding.width,
+                            top = if (title == null) contentPadding.height else 0.dp,
+                            bottom = contentPadding.height,
+                        )
+                        .verticalScroll(rememberScrollState()),
+                    content = content,
+                )
             }
-            Spacer(Modifier.height(8.dp))
         }
-        Column(
-            modifier = Modifier
-                .heightIn(max = 620.dp)
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState()),
-            content = content,
-        )
     }
 }
 
@@ -804,35 +818,79 @@ fun OrbitConfirmSheet(
     }
 }
 
-/** 单选项列表（选择器）：行高 48、选中强调色。 */
+/** 单选列表条目：标题 + 选中态 + 可选前置内容（色点 / 图标）。 */
+data class OrbitChoice(
+    val label: String,
+    val selected: Boolean,
+    val leading: (@Composable () -> Unit)? = null,
+)
+
+/** Miuix 单选列表（Card + RadioButtonPreference）：底部弹层选择器统一版式。 */
+@Composable
+fun OrbitChoiceList(
+    options: List<OrbitChoice>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        options.forEachIndexed { index, option ->
+            RadioButtonPreference(
+                title = option.label,
+                selected = option.selected,
+                onClick = { onSelect(index) },
+                startAction = option.leading,
+                radioButtonLocation = RadioButtonLocation.End,
+                modifier = Modifier.squircleClip(16.dp),
+            )
+        }
+    }
+}
+
+/** 多选列表条目：标题 + 勾选态 + 可选前置内容（色点 / 图标）。 */
+data class OrbitCheckChoice(
+    val label: String,
+    val checked: Boolean,
+    val leading: (@Composable () -> Unit)? = null,
+)
+
+/** Miuix 多选列表（Card + CheckboxPreference，勾选在行尾）。 */
+@Composable
+fun OrbitCheckboxList(
+    options: List<OrbitCheckChoice>,
+    onCheckedChange: (Int, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        options.forEachIndexed { index, option ->
+            CheckboxPreference(
+                title = option.label,
+                checked = option.checked,
+                onCheckedChange = { checked -> onCheckedChange(index, checked) },
+                startAction = option.leading,
+                checkboxLocation = CheckboxLocation.End,
+                modifier = Modifier.squircleClip(16.dp),
+            )
+        }
+    }
+}
+
+/** 单选项列表（选择器）：Card + Miuix RadioButtonPreference，选中项强调色。 */
 @Composable
 fun OrbitOptionList(
     options: List<Pair<String, Boolean>>,
     onSelect: (Int) -> Unit,
 ) {
-    val colors = OrbitTheme.colors
-    Column {
-        options.forEachIndexed { index, (label, selected) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(OrbitShapes.small)
-                    .clickable { onSelect(index) }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    label,
-                    color = if (selected) colors.accent else colors.bodyText,
-                    fontSize = 15.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                if (selected) {
-                    OrbitIcon(OrbitIconName.check, colors.accent, size = 18.dp)
-                }
-            }
-        }
-    }
+    OrbitChoiceList(options.map { (label, selected) -> OrbitChoice(label, selected) }, onSelect)
 }
 
 @Composable
@@ -1041,49 +1099,8 @@ fun OrbitSettingsSwitchRow(
 }
 
 /**
- * 下拉偏好行（对齐 Flutter `OrbitDropdownPreference`）：行内常驻当前值 + 上下双箭头，
- * 点击由调用方弹出选择弹层（Miuix `OverlayBottomSheet`）。设置/配置页档位选择统一用它。
- */
-@Composable
-fun OrbitDropdownPreferenceRow(
-    title: String,
-    value: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    summary: String? = null,
-    enabled: Boolean = true,
-    horizontalPadding: Dp = 16.dp,
-) {
-    val colors = OrbitTheme.colors
-    BasicComponent(
-        modifier = modifier,
-        title = title,
-        summary = summary,
-        insideMargin = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
-        endActions = {
-            if (value != null) {
-                Text(
-                    text = value,
-                    color = colors.secondaryText,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-            DropdownArrowEndAction(
-                actionColor = if (enabled) MiuixTheme.colorScheme.onSurfaceVariantActions
-                else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-            )
-        },
-        onClick = if (enabled) onClick else null,
-        enabled = enabled,
-        role = Role.DropdownList,
-    )
-}
-
-/**
- * 内联玻璃下拉偏好行：行内常驻当前值 + 上下双箭头，点击就地展开 Miuix 玻璃选项面板。
+ * 内联玻璃下拉偏好行（Miuix 玻璃下拉形态）：行内常驻当前值 + 上下双箭头，
+ * 点击就地展开 Miuix 玻璃选项面板。设置页所有固定枚举档位统一用它。
  */
 @Composable
 fun OrbitGlassDropdownPreference(
@@ -1095,6 +1112,7 @@ fun OrbitGlassDropdownPreference(
     summary: String? = null,
     enabled: Boolean = true,
     startIcon: OrbitIconName? = null,
+    insideMargin: PaddingValues = BasicComponentDefaults.InsideMargin,
 ) {
     val glassBackdrop = LocalOrbitGlassSource.current?.takeIf { orbitNativeGlassSupported() }
     GlassDropdownPreference(
@@ -1107,6 +1125,7 @@ fun OrbitGlassDropdownPreference(
         enabled = enabled,
         summary = summary,
         startAction = startIcon?.let { { OrbitPreferenceLeadingIcon(it, enabled) } },
+        insideMargin = insideMargin,
     )
 }
 

@@ -66,6 +66,8 @@ import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
+import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -105,7 +107,9 @@ fun StatsScreen(state: OrbitAppState) {
                 }
             },
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = OrbitPageHeaderHeight + 8.dp),
             color = colors.accent,
+            refreshTexts = OrbitPullToRefreshTexts,
         ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

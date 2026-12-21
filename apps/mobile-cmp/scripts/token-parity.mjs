@@ -6,7 +6,7 @@
  * - 主题：Miuix ThemeController 生成的 Material 3 色板（默认原生亮/暗色板 +
  *   主题色种子衍生 Monet 色板），Orbit 语义色全部由 Miuix 色板派生；
  * - 主题色档位：默认 Miuix 主色 #3482FF + 18 档种子色（红/粉/紫/…/樱粉）；
- * - 视觉组件：OS4 玻璃顶栏（Miuix GlassTopAppBar 渐进模糊）、OS4 玻璃底栏
+ * - 视觉组件：OS4 居中玻璃顶栏（Miuix 玻璃材质 + 居中标题）、OS4 玻璃底栏
  *   （Miuix GlassNavigationBar）、Miuix 偏好组件设置页、横向 Pager 切页；
  * - 功能色（优先级/状态/四象限/标签/快捷视图）与间距/圆角刻度继续逐值校验。
  *
@@ -151,7 +151,7 @@ for (const m of theme.slice(theme.indexOf('object OrbitShapes')).matchAll(/const
 for (const k of Object.keys(flutterShapes)) eq(`圆角 ${k}`, cmpShapes[k], flutterShapes[k]);
 
 // ── 7. OS4 / Miuix 视觉基线 ──
-check('OS4 玻璃页头（Miuix GlassTopAppBar 渐进模糊）', components.includes('GlassTopAppBar(') && components.includes('progressiveBlur = true') && components.includes('expandable = false'));
+check('OS4 居中玻璃页头（Miuix 玻璃材质 + 全栏居中标题）', components.includes('居中玻璃页头') && components.includes('orbitHeaderGlass(source = glassSource, tint = colors.background.copy(alpha = 0.72f))') && components.includes('textAlign = androidx.compose.ui.text.style.TextAlign.Center'));
 check('页头玻璃材质（Miuix textureBlur + 72% 底色压底）', components.includes('orbitHeaderGlass(source = glassSource, tint = colors.background.copy(alpha = 0.72f))'));
 check('按钮 48/14/17sp', components.includes('fontSize = 17.sp') && components.includes('minHeight = OrbitDimens.touchTarget') && components.includes('cornerRadius = OrbitShapes.radiusMedium.dp'));
 check('勾选框走 Miuix Checkbox', components.includes('Checkbox(') && components.includes('CheckboxDefaults.checkboxColors('));

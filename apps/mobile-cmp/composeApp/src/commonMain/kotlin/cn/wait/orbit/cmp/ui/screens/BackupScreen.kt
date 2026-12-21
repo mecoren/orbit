@@ -35,7 +35,7 @@ import cn.wait.orbit.cmp.data.model.BackupPrefs
 import cn.wait.orbit.cmp.data.nextBackupAt
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
-import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
+import cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
@@ -517,153 +517,98 @@ private fun AutoBackupSettingsCard(
                 "按频率自动生成加密备份。应用未运行（进程被杀）时不会执行，下次打开会补做当天缺额。",
             )
             OrbitSettingsDivider()
-            OrbitDropdownPreferenceRow(
+            OrbitGlassDropdownPreference(
                 title = "频率",
-                value = scheduleLabels.firstOrNull { it.first == effectiveType }?.second ?: "关闭",
+                items = scheduleLabels.map { it.second },
+                selectedIndex = scheduleLabels.indexOfFirst { it.first == effectiveType }.coerceAtLeast(0),
                 enabled = busy == null,
-                onClick = {
-                    showSelectSheet(
-                        overlay,
-                        "频率",
-                        scheduleLabels.map { it.second },
-                        scheduleLabels.indexOfFirst { it.first == effectiveType }.coerceAtLeast(0),
-                    ) { index ->
-                        val type = scheduleLabels.getOrNull(index)?.first ?: return@showSelectSheet
+                onSelectedIndexChange = { index ->
+                    scheduleLabels.getOrNull(index)?.let { (type, _) ->
                         onSave(prefs.copy(enabled = type != "off", scheduleType = type))
                     }
                 },
             )
             if (effectiveType == "hourly") {
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                val options = ((0 until 60 step 5) + hourlyMinute).distinct().sorted()
+                OrbitGlassDropdownPreference(
                     title = "分钟",
-                    value = "$hourlyMinute 分",
+                    items = options.map { "$it 分" },
+                    selectedIndex = options.indexOf(hourlyMinute).coerceAtLeast(0),
                     enabled = busy == null,
-                    onClick = {
-                        val options = (0 until 60 step 5).toList()
-                        showSelectSheet(
-                            overlay,
-                            "分钟",
-                            options.map { "$it 分" },
-                            options.indexOf(hourlyMinute),
-                        ) { index ->
-                            options.getOrNull(index)?.let { m ->
-                                onSave(prefs.copy(scheduleMinute = m))
-                            }
-                        }
+                    onSelectedIndexChange = { index ->
+                        options.getOrNull(index)?.let { m -> onSave(prefs.copy(scheduleMinute = m)) }
                     },
                 )
             }
             if (showTime) {
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                val hours = (0 until 24).toList()
+                OrbitGlassDropdownPreference(
                     title = "小时",
-                    value = "${two(hour)} 时",
+                    items = hours.map { "${two(it)} 时" },
+                    selectedIndex = hours.indexOf(hour).coerceAtLeast(0),
                     enabled = busy == null,
-                    onClick = {
-                        val options = (0 until 24).toList()
-                        showSelectSheet(
-                            overlay,
-                            "小时",
-                            options.map { "${two(it)} 时" },
-                            hour,
-                        ) { index ->
-                            options.getOrNull(index)?.let { h ->
-                                onSave(prefs.copy(hour = h, minute = minuteSlot))
-                            }
-                        }
+                    onSelectedIndexChange = { index ->
+                        hours.getOrNull(index)?.let { h -> onSave(prefs.copy(hour = h, minute = minuteSlot)) }
                     },
                 )
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                val minutes = (0 until 60 step 15).toList()
+                OrbitGlassDropdownPreference(
                     title = "分钟",
-                    value = "${two(minuteSlot)} 分",
+                    items = minutes.map { "${two(it)} 分" },
+                    selectedIndex = minutes.indexOf(minuteSlot).coerceAtLeast(0),
                     enabled = busy == null,
-                    onClick = {
-                        val options = (0 until 60 step 15).toList()
-                        showSelectSheet(
-                            overlay,
-                            "分钟",
-                            options.map { "${two(it)} 分" },
-                            options.indexOf(minuteSlot),
-                        ) { index ->
-                            options.getOrNull(index)?.let { m ->
-                                onSave(prefs.copy(minute = m))
-                            }
-                        }
+                    onSelectedIndexChange = { index ->
+                        minutes.getOrNull(index)?.let { m -> onSave(prefs.copy(minute = m)) }
                     },
                 )
             }
             if (effectiveType == "weekly") {
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                OrbitGlassDropdownPreference(
                     title = "星期",
-                    value = weekdays[prefs.weekday.coerceIn(0, 6)],
+                    items = weekdays,
+                    selectedIndex = prefs.weekday.coerceIn(0, 6),
                     enabled = busy == null,
-                    onClick = {
-                        showSelectSheet(
-                            overlay,
-                            "星期",
-                            weekdays,
-                            prefs.weekday.coerceIn(0, 6),
-                        ) { index ->
-                            onSave(prefs.copy(weekday = index.coerceIn(0, 6)))
-                        }
-                    },
+                    onSelectedIndexChange = { index -> onSave(prefs.copy(weekday = index.coerceIn(0, 6))) },
                 )
             }
             if (effectiveType == "monthly") {
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                val days = (1..28).toList()
+                OrbitGlassDropdownPreference(
                     title = "日期",
-                    value = "${prefs.dayOfMonth.coerceIn(1, 28)} 日",
+                    items = days.map { "$it 日" },
+                    selectedIndex = prefs.dayOfMonth.coerceIn(1, 28) - 1,
                     enabled = busy == null,
-                    onClick = {
-                        val options = (1..28).toList()
-                        showSelectSheet(
-                            overlay,
-                            "日期",
-                            options.map { "$it 日" },
-                            prefs.dayOfMonth.coerceIn(1, 28) - 1,
-                        ) { index ->
-                            options.getOrNull(index)?.let { d -> onSave(prefs.copy(dayOfMonth = d)) }
-                        }
+                    onSelectedIndexChange = { index ->
+                        days.getOrNull(index)?.let { d -> onSave(prefs.copy(dayOfMonth = d)) }
                     },
                 )
             }
             if (effectiveType == "yearly") {
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                val months = (1..12).toList()
+                OrbitGlassDropdownPreference(
                     title = "月",
-                    value = "${prefs.month.coerceIn(1, 12)} 月",
+                    items = months.map { "$it 月" },
+                    selectedIndex = prefs.month.coerceIn(1, 12) - 1,
                     enabled = busy == null,
-                    onClick = {
-                        val options = (1..12).toList()
-                        showSelectSheet(
-                            overlay,
-                            "月",
-                            options.map { "$it 月" },
-                            prefs.month.coerceIn(1, 12) - 1,
-                        ) { index ->
-                            options.getOrNull(index)?.let { m -> onSave(prefs.copy(month = m)) }
-                        }
+                    onSelectedIndexChange = { index ->
+                        months.getOrNull(index)?.let { m -> onSave(prefs.copy(month = m)) }
                     },
                 )
                 OrbitSettingsDivider()
-                OrbitDropdownPreferenceRow(
+                val days = (1..28).toList()
+                OrbitGlassDropdownPreference(
                     title = "日",
-                    value = "${prefs.dayOfMonth.coerceIn(1, 28)} 日",
+                    items = days.map { "$it 日" },
+                    selectedIndex = prefs.dayOfMonth.coerceIn(1, 28) - 1,
                     enabled = busy == null,
-                    onClick = {
-                        val options = (1..28).toList()
-                        showSelectSheet(
-                            overlay,
-                            "日",
-                            options.map { "$it 日" },
-                            prefs.dayOfMonth.coerceIn(1, 28) - 1,
-                        ) { index ->
-                            options.getOrNull(index)?.let { d -> onSave(prefs.copy(dayOfMonth = d)) }
-                        }
+                    onSelectedIndexChange = { index ->
+                        days.getOrNull(index)?.let { d -> onSave(prefs.copy(dayOfMonth = d)) }
                     },
                 )
             }

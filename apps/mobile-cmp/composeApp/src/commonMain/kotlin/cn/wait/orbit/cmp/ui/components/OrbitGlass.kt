@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.Dp
@@ -23,6 +25,8 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 
@@ -84,30 +88,45 @@ fun OrbitGlassPanel(
 }
 
 /**
- * 页头实时玻璃表面：对整宽矩形做 Miuix 原生背景模糊；72% 底色由调用方作为
- * 内层背景叠在模糊层之上，runtime shader 不可用时仍由底层背景色兜底。
+ * 页头实时渐变玻璃表面：整宽矩形做 Miuix 原生渐进模糊（顶部最强、向下逐级淡到清晰），
+ * 叠加自上而下淡出的底色遮罩保证标题可读；runtime shader 不可用时由底层背景色兜底。
  */
 @Composable
 internal fun Modifier.orbitHeaderGlass(
     source: LayerBackdrop,
     tint: Color,
-    blurRadius: Float = OrbitGlassBlurRadius,
+    /** 页头渐进模糊最大半径（dp，取 Miuix 玻璃顶栏渐进带半径 32dp）。 */
+    blurRadius: Float = 32f,
 ): Modifier {
     val colors = OrbitTheme.colors
     val glassEnabled = remember { orbitNativeGlassSupported() }
-    val blurColors = remember(tint) {
-        BlurColors(blendColors = listOf(BlendColorEntry(tint)))
+    val baseColor = tint.copy(alpha = 1f)
+    val tintAlpha = tint.alpha
+    val scrimBrush = remember(baseColor, tintAlpha) {
+        Brush.verticalGradient(
+            0f to baseColor.copy(alpha = tintAlpha),
+            0.25f to baseColor.copy(alpha = tintAlpha * 0.85f),
+            0.5f to baseColor.copy(alpha = tintAlpha * 0.60f),
+            0.75f to baseColor.copy(alpha = tintAlpha * 0.28f),
+            0.9f to baseColor.copy(alpha = tintAlpha * 0.08f),
+            1f to Color.Transparent,
+        )
     }
+    val gradient = remember { ProgressiveBlur.Top.copy(curve = 0.6f) }
     return this
         .background(colors.background)
         .then(
             if (glassEnabled) {
-                Modifier.textureBlur(
-                    backdrop = source,
-                    shape = RectangleShape,
-                    blurRadius = blurRadius,
-                    colors = blurColors,
-                )
+                Modifier
+                    .progressiveTextureBlur(
+                        backdrop = source,
+                        shape = RectangleShape,
+                        blurRadius = blurRadius,
+                        gradient = gradient,
+                    ).drawWithContent {
+                        drawContent()
+                        drawRect(brush = scrimBrush)
+                    }
             } else {
                 Modifier
             },

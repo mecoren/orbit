@@ -241,7 +241,9 @@ for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 16.dp', 'bot
 }
 check('玻璃 FAB', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt').includes('OrbitGlassPanel('));
 check('带壳页面滚动尾部净空', taskListScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
-check('OS4 居中页头', orbitComponentsSource.includes('GlassTopAppBar(') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
+check('OS4 居中玻璃页头（MiuixHeader 形态）', orbitComponentsSource.includes('居中玻璃页头') && orbitComponentsSource.includes('orbitHeaderGlass(source = glassSource') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
+check('底部弹层走 Miuix GlassBottomSheet（MiuixBottomSheet 形态）', orbitComponentsSource.includes('GlassBottomSheet(') && orbitComponentsSource.includes('onDismissFinished'));
+check('底栏「更多」走 Miuix 下拉菜单', homeShellSource.includes('OverlayListPopup(') && homeShellSource.includes('ListPopupColumn') && homeShellSource.includes('DropdownImpl(') && !homeShellSource.includes('showMoreSheet'));
 check('今天页头视图菜单标题', taskListScreen.includes('openViewMenu') && taskListScreen.includes('OrbitIconName.chevronDown') && todayScreen.includes('showViewMenu = true'));
 check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('miuixBlurGlassSamplesContentBehindBar'));
 check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
@@ -298,12 +300,12 @@ const r23PlatformInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp
 check('外观页主题预览 + 下拉偏好', ['OrbitThemeModeSelector', 'OrbitGlassDropdownPreference', '主题模式', '亮暗随系统或手动指定', '全文文本缩放档位', '标题与正文的笔画粗细', '强调色与整套表面配色', '自定义…', 'OrbitSeedColors'].every((t) => settingsScreenSource.includes(t)));
 check('标签/模板管理分组卡与行内操作', ['fun LabelManagerScreen', 'fun LabelRow', '更换颜色', '新建标签', 'fun TemplateManagerScreen', 'fun TemplateRow', '不预填'].every((t) => settingsScreenSource.includes(t)));
 check('节假日缓存独立页与更新范围修复', r23Screens.includes('data object HolidayCache') && settingsScreenSource.includes('fun HolidayCacheScreen') && r23HolidayService.includes('fun holidayUpdateScopeYears') && ['缓存概览', '立即更新', '按年份范围获取', '更新该年', '每月自动更新'].every((t) => settingsScreenSource.includes(t)));
-check('通知历史分组与下拉偏好', ['提醒设置', '历史记录', 'OrbitDropdownPreferenceRow(', 'formatMonthDayTime'].every((t) => settingsScreenSource.includes(t)));
+check('通知历史分组与下拉偏好', ['提醒设置', '历史记录', 'OrbitGlassDropdownPreference(', 'formatMonthDayTime'].every((t) => settingsScreenSource.includes(t)));
 check('弹层层栈（嵌套选择器保草稿）', r23Overlay.includes('class OrbitOverlayState') && r23Overlay.includes('layerEntries') && r23Overlay.includes('fun clear()'));
 check('确认弹层冷静期 holdSeconds', orbitComponentsSource.includes('holdSeconds') && r23Sheets.includes('holdSeconds'));
 check('测试数据页（仅 debug）', r23TestData.includes('fun TestDataScreen') && ['生成规模', '一键生成', '清除示例', '生成示例数据（第 1 步 / 共 2 步）'].every((t) => r23TestData.includes(t)) && repoSource.includes('fun devSeedDemoData') && repoSource.includes('fun devSeedClear') && r23PlatformInfo.includes('expect fun isDebugBuild'));
 check('关于/日志/开源版式', ['ChangelogCategoryBadge', 'OrbitCardSegment', '筛选与排序', '基础信息'].every((t) => r23About.includes(t)) && ['查看历史版本', '查看开源组件', '查看开源许可'].every((t) => settingsScreenSource.includes(t)));
-check('诊断/存储/冲突版式', ['采样场景', 'OrbitDropdownPreferenceRow('].every((t) => r23Ops.includes(t)) && r23Conflicts.includes('查看差异') && r23Conflicts.includes('载荷损坏'));
+check('诊断/存储/冲突版式', ['采样场景', 'OrbitGlassDropdownPreference('].every((t) => r23Ops.includes(t)) && r23Conflicts.includes('查看差异') && r23Conflicts.includes('载荷损坏'));
 check('设置子页回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/SettingsSubpagesParityTest.kt')) && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DevSeedAndHolidayTest.kt')));
 check('第二十三轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-17-round23.md')));
 

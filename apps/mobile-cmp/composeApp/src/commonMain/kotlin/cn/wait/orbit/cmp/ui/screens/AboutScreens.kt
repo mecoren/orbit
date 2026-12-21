@@ -43,12 +43,11 @@ import cn.wait.orbit.cmp.data.OssSort
 import cn.wait.orbit.cmp.data.OssSource
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
-import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
 import cn.wait.orbit.cmp.ui.components.OrbitCardSegment
-import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
+import cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
@@ -56,7 +55,6 @@ import cn.wait.orbit.cmp.ui.components.OrbitSettingsDivider
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsRow
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
-import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 更新日志列表（对齐 Flutter changelog_list_page.dart：版本分段行 + 日期/条目数右列）。 */
@@ -278,7 +276,6 @@ private fun ChangelogCategoryBadge(category: String) {
 @Composable
 fun OssComponentsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    val overlay = LocalOverlay.current
     var source by remember { mutableStateOf<OssSource?>(null) }
     var sort by remember { mutableStateOf(OssSort.DEFAULT) }
     var query by remember { mutableStateOf("") }
@@ -307,30 +304,18 @@ fun OssComponentsScreen(state: OrbitAppState) {
                     )
                     Spacer(Modifier.height(12.dp))
                     OrbitSettingsCard {
-                        OrbitDropdownPreferenceRow(
+                        OrbitGlassDropdownPreference(
                             title = "来源",
-                            value = source?.label ?: "全部来源",
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "来源",
-                                    sourceLabels,
-                                    sourceOptions.indexOf(source).coerceAtLeast(0),
-                                ) { index -> source = sourceOptions[index] }
-                            },
+                            items = sourceLabels,
+                            selectedIndex = sourceOptions.indexOf(source).coerceAtLeast(0),
+                            onSelectedIndexChange = { index -> source = sourceOptions[index] },
                         )
                         OrbitSettingsDivider()
-                        OrbitDropdownPreferenceRow(
+                        OrbitGlassDropdownPreference(
                             title = "排序",
-                            value = sort.label,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "排序",
-                                    OssSort.entries.map { it.label },
-                                    OssSort.entries.indexOf(sort).coerceAtLeast(0),
-                                ) { index -> sort = OssSort.entries[index] }
-                            },
+                            items = OssSort.entries.map { it.label },
+                            selectedIndex = OssSort.entries.indexOf(sort).coerceAtLeast(0),
+                            onSelectedIndexChange = { index -> sort = OssSort.entries[index] },
                         )
                     }
                     Spacer(Modifier.height(12.dp))

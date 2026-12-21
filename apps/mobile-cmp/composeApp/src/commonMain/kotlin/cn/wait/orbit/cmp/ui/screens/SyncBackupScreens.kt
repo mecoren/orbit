@@ -34,7 +34,7 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
-import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
+import cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsActions
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
@@ -47,7 +47,6 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showPasswordSheet
-import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -122,18 +121,12 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                     OrbitSettingsTitle("云同步连接")
                     OrbitSettingsCard {
                         OrbitSettingsDesc("数据以 AES-256-GCM 端到端加密后上传，服务商无法读取内容。")
-                        OrbitDropdownPreferenceRow(
+                        OrbitGlassDropdownPreference(
                             title = "引擎",
-                            value = if (config.isS3) "S3 / OSS" else "WebDAV",
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "引擎",
-                                    listOf("WebDAV", "S3 / OSS"),
-                                    if (config.isS3) 1 else 0,
-                                ) { index ->
-                                    save(config.copy(protocol = if (index == 1) "s3" else "webdav"))
-                                }
+                            items = listOf("WebDAV", "S3 / OSS"),
+                            selectedIndex = if (config.isS3) 1 else 0,
+                            onSelectedIndexChange = { index ->
+                                save(config.copy(protocol = if (index == 1) "s3" else "webdav"))
                             },
                         )
                         OrbitSettingsDivider()
@@ -178,17 +171,17 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         OrbitSettingsDivider()
                         val intervalOptions = listOf(10, 30, 60, 120, 360)
                         val intervalLabels = listOf("10 分钟", "30 分钟", "1 小时", "2 小时", "6 小时")
-                        OrbitDropdownPreferenceRow(
+                        val intervalIndex = intervalOptions.indexOf(config.intervalMinutes)
+                            .takeIf { it >= 0 } ?: intervalOptions.size
+                        OrbitGlassDropdownPreference(
                             title = "同步间隔",
-                            value = intervalLabels.getOrElse(intervalOptions.indexOf(config.intervalMinutes)) { "${config.intervalMinutes} 分钟" },
+                            items = intervalLabels + "${config.intervalMinutes} 分钟",
+                            selectedIndex = intervalIndex,
                             enabled = config.autoSyncEnabled,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "同步间隔",
-                                    intervalLabels,
-                                    intervalOptions.indexOf(config.intervalMinutes).coerceAtLeast(0),
-                                ) { index -> save(config.copy(intervalMinutes = intervalOptions[index])) }
+                            onSelectedIndexChange = { index ->
+                                if (index in intervalOptions.indices) {
+                                    save(config.copy(intervalMinutes = intervalOptions[index]))
+                                }
                             },
                         )
                         OrbitSettingsDivider()

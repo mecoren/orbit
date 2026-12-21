@@ -29,7 +29,7 @@ import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
-import cn.wait.orbit.cmp.ui.components.OrbitDropdownPreferenceRow
+import cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
@@ -40,7 +40,6 @@ import cn.wait.orbit.cmp.ui.components.OrbitSettingsRow
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
 import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
-import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import top.yukonga.miuix.kmp.basic.Text
 
 private fun formatBytes(bytes: Long): String = when {
@@ -59,7 +58,6 @@ private fun formatBytes(bytes: Long): String = when {
 @Composable
 fun DiagnosticsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    val overlay = LocalOverlay.current
     var refresh by remember { mutableIntStateOf(0) }
     // 峰值 = 自进入本页（或点刷新）以来的最大观测值，不做后台常驻采样。
     var peakRss by remember { mutableStateOf(0L) }
@@ -147,18 +145,12 @@ fun DiagnosticsScreen(state: OrbitAppState) {
                 Column {
                     OrbitSettingsTitle("采样场景")
                     OrbitSettingsCard {
-                        OrbitDropdownPreferenceRow(
+                        OrbitGlassDropdownPreference(
                             title = "采样场景",
                             summary = "仅本页标签，不上报",
-                            value = scene,
-                            onClick = {
-                                showSelectSheet(
-                                    overlay,
-                                    "采样场景",
-                                    scenes,
-                                    scenes.indexOf(scene).coerceAtLeast(0),
-                                ) { index -> scene = scenes[index] }
-                            },
+                            items = scenes,
+                            selectedIndex = scenes.indexOf(scene).coerceAtLeast(0),
+                            onSelectedIndexChange = { index -> scene = scenes[index] },
                         )
                     }
                     OrbitSettingsNote("只读快照，点右上「刷新」重新采集；诊断不写库、不发事件。", faint = true)

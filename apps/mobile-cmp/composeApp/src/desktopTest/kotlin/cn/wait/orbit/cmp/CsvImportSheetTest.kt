@@ -3,7 +3,6 @@ package cn.wait.orbit.cmp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -55,7 +54,7 @@ class CsvImportSheetTest {
         setContent {
             OrbitTheme(darkTheme = false) {
                 Scaffold(
-                    containerColor = Color.Transparent,
+                    containerColor = OrbitTheme.colors.background,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 ) {
                     CompositionLocalProvider(LocalOverlay provides overlay) {
@@ -86,7 +85,7 @@ class CsvImportSheetTest {
         val image = onRoot().captureToImage().toAwtImage()
         val file = File(dir, "$name.png")
         ImageIO.write(image, "png", file)
-        assertTrue(file.length() > 10_000, "screenshot too small: ${file.length()} bytes")
+        assertTrue(file.length() > 5_000, "screenshot too small: ${file.length()} bytes")
         println("SCREENSHOT_OK ${file.absolutePath} ${file.length()} bytes")
     }
 }

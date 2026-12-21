@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -23,7 +24,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,10 +45,7 @@ import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
-import cn.wait.orbit.cmp.ui.components.OrbitActionRow
-import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitFab
-import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
 import cn.wait.orbit.cmp.ui.screens.AboutScreen
@@ -86,14 +86,21 @@ import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showTemplatesForQuickAdd
 import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.basic.Badge
+import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
@@ -118,6 +125,8 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
     val colors = OrbitTheme.colors
     val glassSource = rememberOrbitGlassSource()
     val glassEnabled = remember { orbitNativeGlassSupported() }
+    // 「更多」改锚定底栏上方的 Miuix 下拉菜单，不再弹底部抽屉。
+    var moreExpanded by remember { mutableStateOf(false) }
     val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val contentInsets = if (showChrome && !wideLayout) {
         baseInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
@@ -139,7 +148,8 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                 if (showChrome && wideLayout) {
                     OrbitNavigationRail(
                         state = state,
-                        onMore = { showMoreSheet(state, overlay) },
+                        moreExpanded = moreExpanded,
+                        onMoreExpandedChange = { moreExpanded = it },
                     )
                 }
                 Box(
@@ -231,7 +241,8 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
             if (showChrome && !wideLayout) {
                 OrbitBottomNav(
                     state = state,
-                    onMore = { showMoreSheet(state, overlay) },
+                    moreExpanded = moreExpanded,
+                    onMoreExpandedChange = { moreExpanded = it },
                     glassSource = if (glassEnabled) glassSource else null,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -291,7 +302,8 @@ private fun Screen.showsModuleChrome(): Boolean = when (this) {
 @Composable
 private fun OrbitBottomNav(
     state: OrbitAppState,
-    onMore: () -> Unit,
+    moreExpanded: Boolean,
+    onMoreExpandedChange: (Boolean) -> Unit,
     glassSource: LayerBackdrop?,
     modifier: Modifier = Modifier,
 ) {
@@ -353,12 +365,18 @@ private fun OrbitBottomNav(
                     if (index < modules.size) {
                         state.selectModule(modules[index])
                     } else {
-                        onMore()
+                        onMoreExpandedChange(true)
                     }
                 },
                 backdrop = glassSource,
                 modifier = Modifier.fillMaxWidth(),
                 defaultWindowInsetsPadding = false,
+            )
+            MoreMenuPopup(
+                state = state,
+                show = moreExpanded,
+                onDismiss = { onMoreExpandedChange(false) },
+                alignment = PopupPositionProvider.Align.End,
             )
         }
     }
@@ -366,7 +384,11 @@ private fun OrbitBottomNav(
 
 /** 平板/桌面常驻导航轨：与悬浮底栏同源模块集合与选中态。 */
 @Composable
-private fun OrbitNavigationRail(state: OrbitAppState, onMore: () -> Unit) {
+private fun OrbitNavigationRail(
+    state: OrbitAppState,
+    moreExpanded: Boolean,
+    onMoreExpandedChange: (Boolean) -> Unit,
+) {
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val todayCount = remember(state.repo.tasksRevision, today) {
@@ -395,39 +417,94 @@ private fun OrbitNavigationRail(state: OrbitAppState, onMore: () -> Unit) {
                 modifier = Modifier.semantics { contentDescription = module.label },
             )
         }
-        NavigationRailItem(
-            selected = state.activeModule in state.moreModules,
-            onClick = onMore,
-            icon = orbitIconVector(OrbitIconName.ellipsis),
-            label = "更多",
-            modifier = Modifier.semantics { contentDescription = "更多" },
-        )
+        Box {
+            NavigationRailItem(
+                selected = state.activeModule in state.moreModules,
+                onClick = { onMoreExpandedChange(true) },
+                icon = orbitIconVector(OrbitIconName.ellipsis),
+                label = "更多",
+                modifier = Modifier.semantics { contentDescription = "更多" },
+            )
+            MoreMenuPopup(
+                state = state,
+                show = moreExpanded,
+                onDismiss = { onMoreExpandedChange(false) },
+                alignment = PopupPositionProvider.Align.Start,
+            )
+        }
     }
 }
 
-/** 「更多」面板：未进底栏的模块 + 编辑入口。 */
-private fun showMoreSheet(state: OrbitAppState, overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState) {
-    overlay.show {
-        OrbitSheet(title = "更多", onDismiss = overlay::dismiss) {
-            state.moreModules.forEach { module ->
-                OrbitActionRow(
-                    icon = module.icon,
-                    title = module.label,
-                    subtitle = module.description,
-                    onClick = {
-                        overlay.dismiss()
+/**
+ * 「更多」下拉菜单（Miuix [OverlayListPopup] + [ListPopupColumn] + [DropdownImpl]）：
+ * 形式上与设置页下拉偏好同源，锚定在底栏 / 导航轨上方，点外或返回即关。
+ * 需直接放在触发件所在父布局里，ListPopup 以父布局 bounds 作为锚点。
+ */
+@Composable
+private fun MoreMenuPopup(
+    state: OrbitAppState,
+    show: Boolean,
+    onDismiss: () -> Unit,
+    alignment: PopupPositionProvider.Align,
+) {
+    OverlayListPopup(
+        show = show,
+        alignment = alignment,
+        onDismissRequest = onDismiss,
+    ) {
+        val modules = state.moreModules
+        val colors = MiuixTheme.colorScheme
+        ListPopupColumn {
+            modules.forEachIndexed { index, module ->
+                DropdownImpl(
+                    item = DropdownItem(
+                        text = module.label,
+                        summary = module.description,
+                        icon = { modifier ->
+                            Icon(
+                                imageVector = orbitIconVector(module.icon),
+                                contentDescription = null,
+                                modifier = modifier.size(22.dp),
+                                tint = colors.onSurfaceVariantActions,
+                            )
+                        },
+                    ),
+                    optionSize = modules.size + 1,
+                    isSelected = false,
+                    index = index,
+                    isFirst = index == 0,
+                    isLast = false,
+                    onSelectedIndexChange = {
+                        onDismiss()
                         state.selectModule(module)
                     },
-                    trailing = null,
                 )
             }
-            OrbitDivider()
-            OrbitActionRow(
-                icon = OrbitIconName.settings,
-                title = "编辑功能模块",
-                subtitle = "调整底栏与「更多」中的模块顺序",
-                onClick = {
-                    overlay.dismiss()
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp),
+                thickness = 0.5.dp,
+                color = colors.dividerLine,
+            )
+            DropdownImpl(
+                item = DropdownItem(
+                    text = "编辑功能模块",
+                    summary = "调整底栏与「更多」中的模块顺序",
+                    icon = { modifier ->
+                        Icon(
+                            imageVector = orbitIconVector(OrbitIconName.settings),
+                            contentDescription = null,
+                            modifier = modifier.size(22.dp),
+                            tint = colors.onSurfaceVariantActions,
+                        )
+                    },
+                ),
+                optionSize = modules.size + 1,
+                isSelected = false,
+                index = modules.size,
+                isFirst = false,
+                isLast = true,
+                onSelectedIndexChange = {
+                    onDismiss()
                     state.selectModule(NavModule.SETTINGS)
                     state.navigate(Screen.NavModules)
                 },
