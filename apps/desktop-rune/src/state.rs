@@ -745,8 +745,8 @@ pub type CalendarRangeCache = (u64, i64, i64, Vec<AgendaEntry>, Vec<usize>, usiz
 /// 不可逆操作的 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）。
 #[derive(Clone, Debug)]
 pub struct DangerConfirm {
-    /// 执行动作：`restore` / `rekey` / `upgrade` / `orphans` / `unused-attachments` /
-    /// `trash-purge-all` / `trash-purge-expired`。
+    /// 执行动作：`restore` / `rekey` / `upgrade` / `orphans` / `orphans-all` /
+    /// `unused-attachments` / `trash-purge-all` / `trash-purge-expired`。
     pub kind: &'static str,
     pub title: String,
     pub message: String,
@@ -1046,8 +1046,12 @@ pub struct State {
     pub holiday_range_busy: bool,
     /// 范围进度 `(已结算年份, 总年份)`。
     pub holiday_range_progress: Option<(u32, u32)>,
-    /// 云端孤儿附件扫描结果（诊断分区；点「删除」带 epoch CAS）。
+    /// 云端孤儿附件扫描结果（诊断分区逐项勾选；删除带 epoch CAS）。
     pub cloud_orphans: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
+    /// 云端孤儿附件逐项勾选集（扫描后默认为空；全选/逐项切换）。
+    pub cloud_orphans_checked: HashSet<String>,
+    /// 删除成功后的重扫通知：保留操作结果横幅，避免被「扫描完成」覆盖。
+    pub cloud_orphans_rescan_notice: Option<(bool, String)>,
     pub cloud_orphans_busy: bool,
     /// 本地未使用附件（附件账本无任务引用；诊断分区扫描/确认删除）。
     pub unused_attachments: Option<Vec<orbit_core::api::asset_api::UnusedAttachmentView>>,
@@ -1528,6 +1532,8 @@ impl Default for State {
             holiday_range_busy: false,
             holiday_range_progress: None,
             cloud_orphans: None,
+            cloud_orphans_checked: HashSet::new(),
+            cloud_orphans_rescan_notice: None,
             cloud_orphans_busy: false,
             unused_attachments: None,
             unused_attachments_checked: HashSet::new(),
@@ -8013,7 +8019,8 @@ impl State {
                 self.sync_upgrade_confirm = false;
                 self.upgrade_sync_v2();
             }
-            "orphans" => self.delete_cloud_orphans(),
+            "orphans" => self.delete_selected_cloud_orphans(),
+            "orphans-all" => self.delete_all_cloud_orphans(),
             "unused-attachments" => self.delete_unused_attachments_now(),
             "trash-purge-all" => self.purge_all_trash(),
             "trash-purge-expired" => self.purge_expired_trash(),
@@ -8494,37 +8501,110 @@ impl State {
         });
     }
 
-    /// 删除扫描出的孤儿附件（沿用扫描 epoch 做 CAS；云端已变则提示重扫）。
-    pub fn delete_cloud_orphans(&mut self) {
-        let Some(scan) = self.cloud_orphans.take() else {
+    /// 勾选/取消勾选单个云端孤儿附件。
+    pub fn toggle_cloud_orphan(&mut self, hash: &str) {
+        if !self.cloud_orphans_checked.remove(hash) {
+            self.cloud_orphans_checked.insert(hash.to_string());
+        }
+    }
+
+    /// 全选 / 取消全选当前扫描出的云端孤儿附件。
+    pub fn toggle_all_cloud_orphans(&mut self) {
+        let (_, _, all_selected) = self.cloud_orphans_selection();
+        if all_selected {
+            self.cloud_orphans_checked.clear();
+            return;
+        }
+        if let Some(scan) = &self.cloud_orphans {
+            self.cloud_orphans_checked = scan.items.iter().map(|item| item.hash.clone()).collect();
+        }
+    }
+
+    /// 当前勾选汇总：`(已选数, 字节合计, 是否全选)`。
+    pub fn cloud_orphans_selection(&self) -> (usize, u64, bool) {
+        self.cloud_orphans
+            .as_ref()
+            .map(|scan| logic::cloud_selection_summary(&scan.items, &self.cloud_orphans_checked))
+            .unwrap_or((0, 0, false))
+    }
+
+    /// 打开「删除已选云端孤儿」5 秒冷静期确认；未勾选时不打开。
+    pub fn ask_delete_selected_cloud_orphans(&mut self) {
+        let (count, bytes, _) = self.cloud_orphans_selection();
+        if count == 0 {
+            return;
+        }
+        let bytes_text = crate::views::settings::format_size(bytes as i64);
+        self.ask_danger(
+            "orphans",
+            "永久删除云端附件",
+            format!(
+                "将从云端删除 {count} 个附件对象（合计 {bytes_text}），不可恢复。\
+                 其他设备若仍持有本地副本，会在下次同步时自动重新上传；\
+                 所有设备都没有本地副本的附件将永久丢失。"
+            ),
+            "删除",
+        );
+    }
+
+    /// 打开「全部删除云端孤儿」5 秒冷静期确认。
+    pub fn ask_delete_all_cloud_orphans(&mut self) {
+        let Some(scan) = self.cloud_orphans.as_ref() else {
+            return;
+        };
+        if scan.items.is_empty() {
+            return;
+        }
+        let count = scan.items.len();
+        let bytes: u64 = scan
+            .items
+            .iter()
+            .map(|item| logic::cloud_item_bytes(item.cipher_bytes, item.size_bytes))
+            .sum();
+        let bytes_text = crate::views::settings::format_size(bytes as i64);
+        self.ask_danger(
+            "orphans-all",
+            "永久删除云端附件",
+            format!(
+                "将从云端删除全部 {count} 个附件对象（合计 {bytes_text}），不可恢复。\
+                 其他设备若仍持有本地副本，会在下次同步时自动重新上传；\
+                 所有设备都没有本地副本的附件将永久丢失。"
+            ),
+            "删除",
+        );
+    }
+
+    /// 删除勾选的云端孤儿附件（epoch CAS；成功后自动重扫）。
+    pub fn delete_selected_cloud_orphans(&mut self) {
+        self.delete_cloud_orphans_inner(false);
+    }
+
+    /// 删除本次扫描出的全部云端孤儿附件（epoch CAS；成功后自动重扫）。
+    pub fn delete_all_cloud_orphans(&mut self) {
+        self.delete_cloud_orphans_inner(true);
+    }
+
+    fn delete_cloud_orphans_inner(&mut self, all: bool) {
+        let Some(scan) = self.cloud_orphans.as_ref() else {
             return;
         };
         if scan.items.is_empty() || self.cloud_orphans_busy {
             return;
         }
+        let hashes = logic::cloud_delete_hashes(&scan.items, &self.cloud_orphans_checked, all);
+        if hashes.is_empty() {
+            return;
+        }
+        let epoch = scan.epoch;
         let Some(pool) = self.pool.clone() else {
             return;
         };
         let data_dir = self.data_dir.clone();
-        let hashes: Vec<String> = scan.items.iter().map(|item| item.hash.clone()).collect();
-        let count = hashes.len();
-        let epoch = scan.epoch;
         self.cloud_orphans_busy = true;
         self.spawn(async move {
-            let result = service::cloud_orphans_delete(&pool, &data_dir, hashes, epoch).await;
-            Msg::Operation {
-                ok: result.is_ok(),
-                message: match result {
-                    Ok(deleted) if deleted.stale_manifest => {
-                        "云端清单已变化，请重新扫描后再删除".to_string()
-                    }
-                    Ok(deleted) => format!(
-                        "已删除 {count} 个云端孤儿附件（对象 {} 个，账本收尾 {} 行）",
-                        deleted.deleted_objects, deleted.local_rows_cleaned
-                    ),
-                    Err(error) => error,
-                },
-            }
+            let result =
+                service::cloud_orphans_delete(&pool, &data_dir, hashes.clone(), epoch).await;
+            Msg::CloudOrphansDeleted(Box::new((hashes, result)))
         });
     }
 
@@ -12182,18 +12262,78 @@ impl State {
                 self.cloud_orphans_busy = false;
                 match *result {
                     Ok(scan) => {
-                        let count = scan.items.len();
-                        self.settings_message = Some((
-                            true,
-                            format!(
-                                "扫描完成：{count} 个云端孤儿附件（仅 {} 天前的对象）",
-                                scan.min_age_secs / 86_400
-                            ),
-                        ));
+                        let notice = self.cloud_orphans_rescan_notice.take().unwrap_or_else(|| {
+                            (
+                                true,
+                                format!(
+                                    "扫描完成：{} 个云端孤儿附件（仅 {} 天前的对象）",
+                                    scan.items.len(),
+                                    scan.min_age_secs / 86_400
+                                ),
+                            )
+                        });
+                        self.settings_message = Some(notice);
                         self.cloud_orphans = Some(scan);
+                        self.cloud_orphans_checked.clear();
                     }
                     Err(error) => {
                         self.cloud_orphans = None;
+                        self.cloud_orphans_checked.clear();
+                        self.cloud_orphans_rescan_notice = None;
+                        self.settings_message = Some((false, error));
+                    }
+                }
+            }
+            Msg::CloudOrphansDeleted(payload) => {
+                self.cloud_orphans_busy = false;
+                let (requested, result) = *payload;
+                let count = requested.len();
+                match result {
+                    Ok(deleted) => {
+                        let ok = deleted.errors.is_empty() && !deleted.stale_manifest;
+                        let message = if deleted.stale_manifest {
+                            "云端清单已变化，请重新扫描后再删除".to_string()
+                        } else if deleted.deleted_assets == 0 && deleted.errors.is_empty() {
+                            "没有可清理的云端附件（清单已刷新）".to_string()
+                        } else {
+                            let skipped = if deleted.skipped_referenced > 0 {
+                                format!(
+                                    " · {} 个仍被其他设备引用已跳过",
+                                    deleted.skipped_referenced
+                                )
+                            } else {
+                                String::new()
+                            };
+                            let error_tail = deleted
+                                .errors
+                                .first()
+                                .map(|error| format!(" · {error}"))
+                                .unwrap_or_default();
+                            format!(
+                                "已清理 {} 个云端附件（请求 {count} 个 · 删除 {} 个对象 · 账本 {} 行{}）{}",
+                                deleted.deleted_assets,
+                                deleted.deleted_objects,
+                                deleted.local_rows_cleaned,
+                                skipped,
+                                error_tail
+                            )
+                        };
+                        self.settings_message = Some((ok, message.clone()));
+                        self.push_toast(
+                            message.clone(),
+                            None,
+                            if deleted.deleted_assets > 0 && deleted.errors.is_empty() {
+                                ToastKind::Success
+                            } else {
+                                ToastKind::Info
+                            },
+                        );
+                        self.cloud_orphans = None;
+                        self.cloud_orphans_checked.clear();
+                        self.cloud_orphans_rescan_notice = Some((ok, message));
+                        self.scan_cloud_orphans();
+                    }
+                    Err(error) => {
                         self.settings_message = Some((false, error));
                     }
                 }

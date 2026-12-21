@@ -1762,6 +1762,163 @@ mod tests {
         assert!(rt.find("action-2026 年").is_some(), "按年更新行");
     }
 
+    /// 云端孤儿附件逐项勾选：列表渲染、勾选/全选汇总、5s 冷静期确认、删除后重扫保留横幅。
+    #[test]
+    fn diagnostics_cloud_orphans_select_delete_and_rescan() {
+        use orbit_core::api::cloud_sync_api::{
+            CloudUnusedAttachmentView, CloudUnusedDeleteResult, CloudUnusedScanResult,
+        };
+
+        let make = |hash: &str, cipher: u64, size: i64, kind: &str, name: &str| {
+            CloudUnusedAttachmentView {
+                hash: hash.to_string(),
+                cipher_bytes: cipher,
+                last_modified: 1_797_293_600,
+                kind: kind.to_string(),
+                original_name: name.to_string(),
+                size_bytes: size,
+                is_local_cached: i32::from(hash == "orphan-a"),
+                is_uploaded: 1,
+            }
+        };
+        let scan = CloudUnusedScanResult {
+            items: vec![
+                make("orphan-a", 2048, 4096, "whole", "设计稿.png"),
+                make("orphan-b", 0, 1024, "chunked", ""),
+            ],
+            epoch: 7,
+            min_age_secs: 30 * 86_400,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 11;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.cloud_orphans = Some(scan.clone());
+        state.rebuild_rows();
+        // 诊断分区行数较多：用加高视口让云端孤儿清单全部落在可点击区域。
+        let mut rt = Runtime::new(state, app::view, (1280.0, 1600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "action-云端孤儿附件",
+            "action-已选云端孤儿",
+            "cloud-orphan-orphan-a",
+            "cloud-orphan-orphan-b",
+            "cloud-orphan-check-orphan-a",
+            "cloud-orphan-check-orphan-b",
+            "action-删除全部云端孤儿",
+        ] {
+            assert!(rt.find(key).is_some(), "诊断分区缺少 {key}");
+        }
+        assert!(
+            rt.find("action-删除已选云端孤儿").is_none(),
+            "未勾选时不显示删除已选行"
+        );
+
+        let (x, y) = rt
+            .find("cloud-orphan-check-orphan-a")
+            .expect("orphan checkbox");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.cloud_orphans_checked.contains("orphan-a"));
+        assert_eq!(rt.state.cloud_orphans_selection(), (1, 2048, false));
+        assert!(
+            rt.find("action-删除已选云端孤儿").is_some(),
+            "勾选后出现删除已选行"
+        );
+
+        rt.update(|s, _| s.toggle_all_cloud_orphans());
+        assert_eq!(rt.state.cloud_orphans_selection(), (2, 3072, true));
+        rt.update(|s, _| s.toggle_all_cloud_orphans());
+        assert_eq!(rt.state.cloud_orphans_selection(), (0, 0, false));
+
+        // 已选删除走 5 秒冷静期：标题/文案与 Tauri 同口径，取消不触发删除。
+        rt.update(|s, _| {
+            s.toggle_cloud_orphan("orphan-b");
+            s.ask_delete_selected_cloud_orphans();
+        });
+        let danger = rt.state.danger.as_ref().expect("danger confirm");
+        assert_eq!(danger.kind, "orphans");
+        assert_eq!(danger.title, "永久删除云端附件");
+        assert!(danger.message.contains("1 个附件对象"));
+        assert!(danger.message.contains("1.0 KB"));
+        assert!(danger.message.contains("永久丢失"));
+        assert!(rt.state.danger_remaining() > 0, "确认钮在冷静期内禁用");
+        rt.update(|s, _| s.cancel_danger());
+        assert!(rt.state.danger.is_none());
+        assert!(rt.state.cloud_orphans.is_some());
+
+        rt.update(|s, _| s.ask_delete_all_cloud_orphans());
+        let danger = rt.state.danger.as_ref().expect("danger confirm all");
+        assert_eq!(danger.kind, "orphans-all");
+        assert!(danger.message.contains("全部 2 个附件对象"));
+        rt.update(|s, _| s.cancel_danger());
+
+        // 删除成功：清空清单、横幅保留结果、随后重扫恢复。
+        let requested = vec!["orphan-a".to_string()];
+        let deleted = CloudUnusedDeleteResult {
+            deleted_assets: 1,
+            deleted_objects: 2,
+            skipped_referenced: 0,
+            local_rows_cleaned: 1,
+            stale_manifest: false,
+            errors: Vec::new(),
+        };
+        rt.update(|s, _| {
+            s.cloud_orphans_checked.insert("orphan-a".to_string());
+            s.apply(crate::service::Msg::CloudOrphansDeleted(Box::new((
+                requested.clone(),
+                Ok(deleted.clone()),
+            ))));
+        });
+        assert!(rt.state.cloud_orphans.is_none(), "删除成功后清空旧清单");
+        assert!(rt.state.cloud_orphans_checked.is_empty());
+        assert_eq!(
+            rt.state.cloud_orphans_rescan_notice,
+            Some((true, rt.state.settings_message.clone().unwrap().1.clone()))
+        );
+        assert!(
+            rt.state
+                .settings_message
+                .as_ref()
+                .is_some_and(|(ok, message)| *ok && message.contains("已清理 1 个云端附件"))
+        );
+        rt.update(|s, _| {
+            s.apply(crate::service::Msg::CloudOrphans(Box::new(
+                Ok(scan.clone()),
+            )));
+        });
+        assert!(rt.state.cloud_orphans.is_some(), "重扫后恢复清单");
+        assert!(rt.state.cloud_orphans_rescan_notice.is_none());
+        assert!(
+            rt.state
+                .settings_message
+                .as_ref()
+                .is_some_and(|(ok, message)| *ok && message.contains("已清理 1 个云端附件")),
+            "重扫不覆盖删除结果横幅"
+        );
+
+        // stale manifest：标记失败并提示重扫，清单清空。
+        rt.update(|s, _| {
+            s.apply(crate::service::Msg::CloudOrphansDeleted(Box::new((
+                vec!["orphan-b".to_string()],
+                Ok(CloudUnusedDeleteResult {
+                    stale_manifest: true,
+                    ..deleted.clone()
+                }),
+            ))));
+        });
+        assert!(rt.state.cloud_orphans.is_none());
+        assert!(
+            rt.state
+                .settings_message
+                .as_ref()
+                .is_some_and(|(ok, message)| !*ok && message.contains("云端清单已变化"))
+        );
+    }
+
     /// 恢复确认区渲染表计数与任务样例明细。
     #[test]
     fn restore_preview_shows_table_counts_and_samples() {

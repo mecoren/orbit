@@ -769,8 +769,15 @@ pub enum Msg {
     },
     /// 退出前同步完成（成功/失败/超时都继续退出，失败原因只进日志）。
     ExitSyncDone(Result<String, String>),
-    /// 云端孤儿附件扫描结果（诊断分区展示「删除 N 个」）。
+    /// 云端孤儿附件扫描结果（诊断分区展示逐项勾选清单）。
     CloudOrphans(Box<Result<orbit_core::api::cloud_sync_api::CloudUnusedScanResult, String>>),
+    /// 云端孤儿附件删除结果：请求的 hash 列表 + 删除结果（随后刷新扫描清单）。
+    CloudOrphansDeleted(
+        Box<(
+            Vec<String>,
+            Result<orbit_core::api::cloud_sync_api::CloudUnusedDeleteResult, String>,
+        )>,
+    ),
     /// 本地未使用附件扫描结果。
     UnusedAttachments(Box<Result<Vec<orbit_core::api::asset_api::UnusedAttachmentView>, String>>),
     /// 本地未使用附件删除结果（删除条数）。

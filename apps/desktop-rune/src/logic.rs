@@ -2609,6 +2609,77 @@ pub fn format_local_datetime(ms: i64) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
+/// 云端孤儿附件单行体积口径（Tauri `cloud-unused-attachments-selection.ts` 同口径）：
+/// 密文体积优先，WebDAV 分片形态拿不到长度时回退本地账本明文体积；两者都缺记 0。
+pub fn cloud_item_bytes(cipher_bytes: u64, size_bytes: i64) -> u64 {
+    if cipher_bytes > 0 {
+        cipher_bytes
+    } else {
+        size_bytes.max(0) as u64
+    }
+}
+
+/// 云端孤儿附件形态文案。
+pub fn cloud_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "chunked" => "分片",
+        "both" => "整包+分片",
+        _ => "整包",
+    }
+}
+
+/// 云端孤儿附件显示名：账本无原始文件名时用 hash 前 12 位兜底。
+pub fn cloud_attachment_label(hash: &str, original_name: &str) -> String {
+    let name = original_name.trim();
+    if name.is_empty() {
+        format!("{}…", hash.chars().take(12).collect::<String>())
+    } else {
+        name.to_string()
+    }
+}
+
+/// 云端对象最后修改日期（本地时区 `YYYY-MM-DD`；服务端未给 mtime 时不造假时间）。
+pub fn format_cloud_last_modified(secs: i64) -> String {
+    if secs <= 0 {
+        return "时间未知".to_string();
+    }
+    Local
+        .timestamp_opt(secs, 0)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "时间未知".to_string())
+}
+
+/// 已选云端孤儿汇总：`(项数, 字节合计, 是否全选；空清单不算全选)`。
+pub fn cloud_selection_summary(
+    items: &[orbit_core::api::cloud_sync_api::CloudUnusedAttachmentView],
+    selected: &HashSet<String>,
+) -> (usize, u64, bool) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for item in items {
+        if !selected.contains(&item.hash) {
+            continue;
+        }
+        count += 1;
+        bytes += cloud_item_bytes(item.cipher_bytes, item.size_bytes);
+    }
+    (count, bytes, !items.is_empty() && count == items.len())
+}
+
+/// 云端孤儿删除请求的 hash 列表：`all=true` 取全量，否则只取已勾选项（保持扫描顺序）。
+pub fn cloud_delete_hashes(
+    items: &[orbit_core::api::cloud_sync_api::CloudUnusedAttachmentView],
+    selected: &HashSet<String>,
+    all: bool,
+) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| all || selected.contains(&item.hash))
+        .map(|item| item.hash.clone())
+        .collect()
+}
+
 /// 节假日记账状态文案（与 Tauri `holiday-meta.ts` 同口径）：
 /// `last_update_ms <= 0` 表示从未成功更新（不把 0 渲染成 1970-01-01）；
 /// 连续失败次数 > 0 时附失败提示，旧缓存仍可用。
@@ -3832,5 +3903,73 @@ mod r9_logic_tests {
         );
         assert_eq!(snooze_target_ms(1_000, 5_000, 10), 5_000 + 600_000);
         assert_eq!(snooze_target_ms(9_000, 5_000, 30), 9_000 + 1_800_000);
+    }
+
+    /// 云端孤儿附件展示/汇总纯函数（对齐 Tauri cloud-unused-attachments-selection.ts）。
+    #[test]
+    fn cloud_orphan_labels_and_selection_summary_match_tauri() {
+        use orbit_core::api::cloud_sync_api::CloudUnusedAttachmentView;
+
+        let make = |hash: &str, cipher: u64, size: i64, kind: &str, name: &str| {
+            CloudUnusedAttachmentView {
+                hash: hash.to_string(),
+                cipher_bytes: cipher,
+                last_modified: 0,
+                kind: kind.to_string(),
+                original_name: name.to_string(),
+                size_bytes: size,
+                is_local_cached: 0,
+                is_uploaded: 0,
+            }
+        };
+        let items = vec![
+            make("abcdef1234567890", 2048, 4096, "whole", "设计稿.png"),
+            make("fedcba0987654321", 0, 1024, "chunked", ""),
+            make("0123456789abcdef", 0, 0, "both", "   "),
+        ];
+        assert_eq!(cloud_item_bytes(2048, 4096), 2048, "密文优先");
+        assert_eq!(cloud_item_bytes(0, 1024), 1024, "缺密文回退明文");
+        assert_eq!(cloud_item_bytes(0, -1), 0, "负值记 0");
+        assert_eq!(cloud_kind_label("chunked"), "分片");
+        assert_eq!(cloud_kind_label("both"), "整包+分片");
+        assert_eq!(cloud_kind_label("weird"), "整包");
+        assert_eq!(
+            cloud_attachment_label("abcdef1234567890", " 设计稿.png "),
+            "设计稿.png"
+        );
+        assert_eq!(
+            cloud_attachment_label("abcdef1234567890", "  "),
+            "abcdef123456…"
+        );
+        assert_eq!(format_cloud_last_modified(0), "时间未知");
+        assert_eq!(format_cloud_last_modified(-5), "时间未知");
+        let expected = Local
+            .with_ymd_and_hms(2026, 12, 21, 8, 0, 0)
+            .single()
+            .expect("dt")
+            .timestamp();
+        assert_eq!(format_cloud_last_modified(expected), "2026-12-21");
+
+        let mut selected = HashSet::new();
+        assert_eq!(cloud_selection_summary(&items, &selected), (0, 0, false));
+        selected.insert("abcdef1234567890".to_string());
+        selected.insert("fedcba0987654321".to_string());
+        assert_eq!(cloud_selection_summary(&items, &selected), (2, 3072, false));
+        selected.insert("0123456789abcdef".to_string());
+        assert_eq!(cloud_selection_summary(&items, &selected), (3, 3072, true));
+        assert_eq!(
+            cloud_selection_summary(&[], &selected),
+            (0, 0, false),
+            "空清单不算全选"
+        );
+        selected.remove("fedcba0987654321");
+        assert_eq!(
+            cloud_delete_hashes(&items, &selected, false),
+            vec!["abcdef1234567890", "0123456789abcdef"]
+        );
+        assert_eq!(
+            cloud_delete_hashes(&items, &selected, true),
+            vec!["abcdef1234567890", "fedcba0987654321", "0123456789abcdef"]
+        );
     }
 }
