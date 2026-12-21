@@ -1819,7 +1819,8 @@ impl OrbitApp {
                     );
                     theme::set_follow_system_accent(settings.follow_system_accent);
                     theme::apply(dark, Some(window), cx);
-                    if !theme::high_contrast() && std::env::var_os("ORBIT_OPAQUE_WINDOW").is_none() {
+                    if !theme::high_contrast() && std::env::var_os("ORBIT_OPAQUE_WINDOW").is_none()
+                    {
                         window.set_background_appearance(if dark {
                             WindowBackgroundAppearance::Opaque
                         } else {

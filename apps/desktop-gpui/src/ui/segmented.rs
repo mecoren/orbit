@@ -178,7 +178,11 @@ pub fn segments_at_epoch<T: 'static>(
 
     for (index, item) in items.iter().enumerate() {
         let chosen = index == selected;
-        let color = if chosen { palette.on_accent } else { palette.muted };
+        let color = if chosen {
+            palette.on_accent
+        } else {
+            palette.muted
+        };
         let hover = palette.hover;
         let ink = palette.ink;
         let handler = on_click.clone();

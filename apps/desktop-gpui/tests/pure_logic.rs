@@ -3371,7 +3371,13 @@ fn theme_presets_cover_tauri_five_palettes_and_build_readable_variants() {
     let ids: Vec<&str> = theme::PALETTE_PRESETS.iter().map(|p| p.id).collect();
     assert_eq!(
         ids,
-        vec!["obsidian", "deep-sea", "twilight", "emerald-night", "daylight"]
+        vec![
+            "obsidian",
+            "deep-sea",
+            "twilight",
+            "emerald-night",
+            "daylight"
+        ]
     );
     let labels: Vec<&str> = theme::PALETTE_PRESETS.iter().map(|p| p.label).collect();
     assert_eq!(labels, vec!["黑曜石", "深海", "暮光", "翡翠夜", "日光"]);
@@ -3436,7 +3442,9 @@ fn settings_preserve_theme_preset_across_shared_sync() {
         Some("custom")
     );
     assert_eq!(
-        values.get("custom_palette_accent").and_then(|v| v.as_deref()),
+        values
+            .get("custom_palette_accent")
+            .and_then(|v| v.as_deref()),
         Some("#112233")
     );
 }

@@ -245,8 +245,7 @@ pub const PALETTE_PRESETS: [PalettePreset; 5] = [
 ];
 
 /// 当前主题预设编码：0 = system（Apple 默认基底），1..=5 = [`PALETTE_PRESETS`] 下标 + 1。
-static PALETTE_PRESET_CODE: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(0);
+static PALETTE_PRESET_CODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// 按 id 查预设定档（`system` / `custom` / 未知值返回 None）。
 pub fn preset_info(id: &str) -> Option<&'static PalettePreset> {
@@ -669,14 +668,8 @@ impl Palette {
         palette.control_hover = mix(palette.control, ink, 0.08);
         palette.control_checked = mix(palette.control, accent, 0.22);
         palette.hover = rgba(preset.hover_tint.0, preset.hover_tint.1);
-        palette.hover_strong = rgba(
-            preset.hover_tint.0,
-            (preset.hover_tint.1 + 0.06).min(0.50),
-        );
-        palette.press = rgba(
-            preset.hover_tint.0,
-            (preset.hover_tint.1 + 0.10).min(0.50),
-        );
+        palette.hover_strong = rgba(preset.hover_tint.0, (preset.hover_tint.1 + 0.06).min(0.50));
+        palette.press = rgba(preset.hover_tint.0, (preset.hover_tint.1 + 0.10).min(0.50));
         palette.accent = accent;
         palette.on_accent = if relative_luminance(preset.accent) > 0.55 {
             rgb(0x111114).into()
