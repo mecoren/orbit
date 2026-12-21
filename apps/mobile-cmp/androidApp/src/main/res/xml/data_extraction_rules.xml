@@ -2,7 +2,7 @@
 <!--
   Android 12+（API 31）备份/迁移规则：全量排除。
 
-  与 Flutter 端 apps/mobile 的 data_extraction_rules.xml 同口径：
+  与 Flutter 端 apps/mobile-flutter 的 data_extraction_rules.xml 同口径：
   allowBackup=false 在部分 OEM 上会被忽略，dataExtractionRules 是系统层
   第二道闸。本地库、同步凭据、通知历史、小组件快照只能留在本机；跨设备
   迁移走应用内 .orfullsync。

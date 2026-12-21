@@ -1,6 +1,6 @@
 /// 农历 ↔ 公历换算（1900–2100）
 ///
-/// 移植自 wait-home apps/mobile/lib/core/lunar/lunar_calendar.dart（同源说明
+/// 移植自 wait-home apps/mobile-flutter/lib/core/lunar/lunar_calendar.dart（同源说明
 /// 见原文注释：与桌面 TS / Rust 侧同一份 lunarInfo 压缩表）。
 ///
 /// 采用业界通用 calendar.js lunarInfo 位压缩表方案：

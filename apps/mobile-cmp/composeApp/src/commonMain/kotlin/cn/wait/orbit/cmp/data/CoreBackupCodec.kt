@@ -551,6 +551,7 @@ object CoreBackupCodec {
                     priority = (row.long("priority") ?: 0L).toInt(),
                     status = status,
                     doneAt = msToDay(row.long("done_at")),
+                    doneAtMs = row.long("done_at"),
                     dueDate = due.first,
                     dueTime = due.second,
                     startDate = start.first,
@@ -710,7 +711,7 @@ object CoreBackupCodec {
                     put("priority", t.priority)
                     put("status", t.status.name.lowercase())
                     put("done", if (t.done) 1 else 0)
-                    putLong("done_at", dayToMs(t.doneAt))
+                    putLong("done_at", t.doneAtMs ?: dayToMs(t.doneAt))
                     putLong("due_date", dayAndTimeToMs(t.dueDate, t.dueTime))
                     putLong("start_date", dayAndTimeToMs(t.startDate, t.startTime))
                     put("repeat_after", repeatAfter)

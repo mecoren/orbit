@@ -1,6 +1,6 @@
 //! 农历 / 节气 / 节日副标签（桌面日历底座）。
 //!
-//! 移植自 `apps/mobile/lib/core/lunar/{lunar_calendar,chinese_almanac}.dart`，
+//! 移植自 `apps/mobile-flutter/lib/core/lunar/{lunar_calendar,chinese_almanac}.dart`，
 //! 与桌面 TS 版 `features/todo/shared/{lunar,almanac}.ts` 同一份压缩表与算法；
 //! 修改任一侧必须同步其它两端（三端换算结果必须一致）。
 //!

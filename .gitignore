@@ -6,7 +6,7 @@ target/
 node_modules/
 dist/
 
-# Flutter / Dart（顶层通配：apps/mobile 等任意层级均覆盖）
+# Flutter / Dart（顶层通配：apps/mobile-flutter 等任意层级均覆盖）
 .dart_tool/
 build/
 

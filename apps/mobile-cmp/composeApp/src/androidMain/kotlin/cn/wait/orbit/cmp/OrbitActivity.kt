@@ -93,7 +93,7 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         intent.getStringExtra("orbit_shortcut")?.let { PendingNavigation.emit(NavIntent.Shortcut(it)) }
     }
 
-    /** 分享入口：文本 → 直接 NLP 建任务；图片 ≤5MB → 待挂附件（图文并存保留文本）。 */
+    /** 分享入口：文本 → 直接 NLP 建任务；图片 ≤50MB → 待挂附件（图文并存保留文本）。 */
     @Suppress("DEPRECATION")
     private fun handleShare(intent: Intent) {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -101,7 +101,7 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         if (uri != null) {
             runCatching {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-                if (bytes.size > 5 * 1024 * 1024) {
+                if (bytes.size > cn.wait.orbit.cmp.data.AttachmentLimits.MAX_SINGLE_BYTES) {
                     if (!text.isNullOrBlank()) PendingNavigation.emit(NavIntent.ShareText(text))
                     return
                 }

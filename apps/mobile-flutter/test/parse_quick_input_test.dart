@@ -12,14 +12,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:orbit/modules/todo/logic/parse_quick_input.dart';
 
-/// 定位共享向量 JSON：flutter test 的工作目录是包根（apps/mobile），
+/// 定位共享向量 JSON：flutter test 的工作目录是包根（apps/mobile-flutter），
 /// 兼容从仓库根/其它目录发起的运行（向上找 apps/desktop-tauri 下该文件）。
 File _findVectorsFile() {
   const rel =
       'apps/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json';
   final cwd = Directory.current;
   final candidates = <String>[
-    // cwd=apps/mobile：兄弟目录直连
+    // cwd=apps/mobile-flutter：兄弟目录直连
     '${cwd.parent.path}/desktop-tauri/src/features/todo/shared/parse-quick-input-vectors.json',
     '${cwd.path}/$rel',
     for (var d = cwd; d.parent.path != d.path; d = d.parent) '${d.path}/$rel',

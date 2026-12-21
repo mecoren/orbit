@@ -2,14 +2,21 @@
 
 > 本文件是本项目 AI 编码工具的**单一真相源**。其它工具入口若存在，只应引用本文件，不要重复维护规则。
 
-Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目/任务/子任务/标签/提醒/评论）+ 云同步 + 全量备份。业务逻辑全量下沉 Rust 核心（`crates/orbit-core`），桌面 Tauri 壳与移动 Flutter 壳只保留薄 UI 与桥接。无账号、无遥测、端到端加密。
+Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目/任务/子任务/标签/提醒/评论）+ 云同步 + 全量备份。业务逻辑全量下沉 Rust 核心（`crates/orbit-core`），桌面 Tauri 壳与移动 Flutter 参考壳只保留薄 UI 与桥接。无账号、无遥测、端到端加密。当前活跃移动壳为 `apps/mobile-cmp`（Compose Multiplatform + Miuix）；`apps/mobile-flutter`（原 `apps/mobile`）自 2026-12-21 起仅作只读参考。
 
 ## Tauri 参考项目定位（2026-12-19 起）
 
 - 原 `apps/desktop` 已更名为 `apps/desktop-tauri`，作为功能面/布局/交互/命令面的**只读参考实现（reference project）**。
 - **自 2026-12-19 起不再维护**：不新增功能、不修复缺陷、不跟进发布；仅在其他壳需要对照时查阅代码、文档与历史截图。
-- 当前活跃桌面壳：`apps/desktop-gpui`、`apps/desktop-rune`、`apps/desktop-nsh`（移动端约定不变）。
-- `docs/32` 中的 Tauri 专属优化项（T-P1-1 / T-P2-1 等）转为档案，不执行；跨壳对比中 Tauri 仅作能力/性能基线。共享脚本仍可读取其源码作为 parity 基准（`gpui-parity` / `rune-parity` / `nsh-parity` / `ui-entry-parity`）。
+- 当前活跃桌面壳：`apps/desktop-gpui`、`apps/desktop-rune`、`apps/desktop-nsh`；当前活跃移动壳为 `apps/mobile-cmp`（Flutter 移动壳转只读参考，见下节）。
+
+## Flutter 移动端参考项目定位（2026-12-21 起）
+
+- 原 `apps/mobile` 已更名为 `apps/mobile-flutter`，作为移动端功能面/页面布局/交互与桥接面的**只读参考实现（reference project）**。
+- **自 2026-12-21 起不再维护**：不新增 Flutter 功能、不修复 Flutter 缺陷、不跟进 Flutter 发布；仅在其他壳需要对照时查阅代码、文档与历史截图。
+- 当前活跃移动壳：`apps/mobile-cmp`（Compose Multiplatform + Miuix，Android / 桌面 JVM / iOS 目标）。移动端新功能、修复与发布一律落 `apps/mobile-cmp`。
+- 共享脚本仍可读取 `apps/mobile-flutter` 源码作为 parity/Token 基准（`apps/mobile-cmp/scripts/token-parity.mjs`、`parity-check.mjs`、`perf-metrics/oss-parity.mjs` 等）；仅允许为参照/门禁做路径维护，不代表恢复 Flutter 功能维护。
+- 版本真值仍通过 `pnpm bump` 同步 `apps/mobile-flutter/pubspec.yaml`（仅随发版流程同步），不代表恢复 Flutter 功能维护。
 - 版本真值仍保留在 `apps/desktop-tauri/package.json`（`pnpm bump` 单一来源），仅随发版流程同步，不代表恢复 Tauri 功能维护。
 
 ## 快速原则
@@ -35,8 +42,8 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 - **文档同步链**：完成 07 竞品报告任一编号 backlog 项时——07 文档对应行划线补 `✅ 已完成（日期+一句话要点）`、CHANGELOG Unreleased 补条目、文档内过时描述随代码一并修正（07 是 backlog 唯一状态源）。
 - **版本发版走流程而非改数字**：版本真值只在 `apps/desktop-tauri/package.json`，同步走 `pnpm bump`；「改版本号」请求按下方[版本发布与更新流程](#版本发布与更新流程改版本号时自动执行)全流程执行（脚本 + 两份更新日志 + 守护测试绿），详见 `docs/08_发布与更新流程.md`。
 - **尊重并发会话**：同一仓库常有并行会话 WIP；暂存区改动可能被并发 commit 带走或清空，收尾必须核对 HEAD 归属；不回滚非本批改动。**同一文件混有双方改动时按「本批功能可编译的最小完整集」逐文件提交**——交织到同一 hunk、无法拆分的 WIP 一并带入并在回复说明，纯并发 WIP 文件留在工作区不纳入；提交后说明 HEAD 与工作区可能存在的视觉差异（2026-11-04 确认弹层提交踩坑）。
-- **启动与写数据默认用测试环境**：用户未特别说明（如「发布版 / 安装包 / release」）时，GPUI、NSH、Rune、Tauri、移动端等任何壳或应用一律走测试态（桌面 GPUI / Rune 跑 debug 构建（`cargo run`）、NSH 跑 `nsh run apps/desktop-nsh --target windows`、Tauri 跑 `pnpm dev`、移动端跑 `flutter run`），不要直接启动 release 产物或打包好的 exe；启动/测试过程产生的数据也只写入测试环境数据目录（debug 的 `cn.wait.orbit.dev` 或 `ORBIT_DATA_DIR` 指向的临时/测试目录），严禁写入正式数据目录 `cn.wait.orbit`。
-- **返回一律回上一个操作页面，仅无上一页才退系统桌面**（2026-11-09 移动端盘查整改，范围只限 `apps/mobile`）：`StatefulShellRoute.indexedStack` 八个分支各自持栈，`goBranch` / `context.go(模块根)` **不入任何 Navigator 栈**——曾在页签根按返回直接退应用，且经「更多」面板进的模块返回入口不一致。统一口径落在 `core/routing/orbit_nav_history.dart`（纯 Dart 不可变 LIFO、相邻去重、栈深上限）与 `orbit_back_dispatch.dart`（`goToModule` 写历史 / `goBack` 幂等回退 / `orbitNavHistoryProvider`）：换模块一律经 `goToModule`，**禁止**裸 `context.go(模块根)`，也**禁止**用 `pushReplacement` 抹掉上一页（复制任务已改 `push`）；根级与分支内 `push` 页交给 go_router 原生栈，不重复记账。`HomeShell` 是唯一**页级** `PopScope` 决策点：`canPop = !hasPrevious`，有历史时 `doNotPop` → `goBack()`，无历史时放行交框架 `SystemNavigator.pop()` 退系统桌面（**不手搓** `SystemNavigator`）；模块停用兜底切分支后要校验前驱仍在 `enabled`，否则重置基线。分支根页由 `tabRoot` 包 `OrbitBranchRoot`；**底栏模块首页（视图/清单/日历/统计/搜索/四象限/设置）不摆返回箭头**（`tabRoot(..., showBackOnHistory: false)`，页头左槽只留各页自己的 `leading` 与标题）——返回能力不依赖页头按钮，全交系统返回键/手势由 `HomeShell` 的 `PopScope` → `goBack()` 承担；回收站等「更多」面板里的非常驻模块仍按 `hasPrevious` 长出箭头（开启时自定义 `leading` 与箭头并排，不能挤进 44dp 方形槽）。**弹层/菜单是页内瞬态，不算页面**：所有路由页由 `tabRoot` / `pageSlideFromRight` 统一挂 `OrbitTransientPopGuard`，Overlay 菜单（「更多」面板、今天 ▾ 视图菜单、`showOrbitMenuPopup`）必须登记 `orbitTransientPopProvider`，返回先关最上层瞬态、不改页栈——**不要**把兜底只挂在壳层：玻璃形变菜单的 `LocalHistoryEntry` 注册在壳层根路由，分支有子页时 go_router 先 pop 子页，菜单反而留在屏上。外部直达（通知 / 小组件 / 快捷方式）走根级 `push` 保留启动首页基线；**禁止拿 `router.push` 的 Future 当防重入门闸**（它要等目标页 pop 才完成，会把后续点击永久吞掉），用帧级去重 + `mounted` 守卫。测试口径：`test/back_navigation_test.dart` 走 `tester.binding.handlePopRoute()` 真链路、`test/boot_gate_external_nav_test.dart` 用含 `BootGate` 的生产装配；新增页级守卫后测试壳须带 `ProviderScope`（`router_transition_test.dart` 曾因此假红），`dispose` 期**不可读 `ref`**（Riverpod 抛 StateError / UnmountedRefException），控制器在 `initState` 缓存。
+- **启动与写数据默认用测试环境**：用户未特别说明（如「发布版 / 安装包 / release」）时，GPUI、NSH、Rune、Tauri、移动端等任何壳或应用一律走测试态（桌面 GPUI / Rune 跑 debug 构建（`cargo run`）、NSH 跑 `nsh run apps/desktop-nsh --target windows`、Tauri 跑 `pnpm dev`、移动端 CMP 跑 debug 构建（`./gradlew :androidApp:assembleDebug` / `:desktopApp:run`），Flutter 参考壳只读不改），不要直接启动 release 产物或打包好的 exe；启动/测试过程产生的数据也只写入测试环境数据目录（debug 的 `cn.wait.orbit.dev` 或 `ORBIT_DATA_DIR` 指向的临时/测试目录），严禁写入正式数据目录 `cn.wait.orbit`。
+- **返回一律回上一个操作页面，仅无上一页才退系统桌面**（2026-11-09 移动端盘查整改，范围只限 `apps/mobile-flutter`）：`StatefulShellRoute.indexedStack` 八个分支各自持栈，`goBranch` / `context.go(模块根)` **不入任何 Navigator 栈**——曾在页签根按返回直接退应用，且经「更多」面板进的模块返回入口不一致。统一口径落在 `core/routing/orbit_nav_history.dart`（纯 Dart 不可变 LIFO、相邻去重、栈深上限）与 `orbit_back_dispatch.dart`（`goToModule` 写历史 / `goBack` 幂等回退 / `orbitNavHistoryProvider`）：换模块一律经 `goToModule`，**禁止**裸 `context.go(模块根)`，也**禁止**用 `pushReplacement` 抹掉上一页（复制任务已改 `push`）；根级与分支内 `push` 页交给 go_router 原生栈，不重复记账。`HomeShell` 是唯一**页级** `PopScope` 决策点：`canPop = !hasPrevious`，有历史时 `doNotPop` → `goBack()`，无历史时放行交框架 `SystemNavigator.pop()` 退系统桌面（**不手搓** `SystemNavigator`）；模块停用兜底切分支后要校验前驱仍在 `enabled`，否则重置基线。分支根页由 `tabRoot` 包 `OrbitBranchRoot`；**底栏模块首页（视图/清单/日历/统计/搜索/四象限/设置）不摆返回箭头**（`tabRoot(..., showBackOnHistory: false)`，页头左槽只留各页自己的 `leading` 与标题）——返回能力不依赖页头按钮，全交系统返回键/手势由 `HomeShell` 的 `PopScope` → `goBack()` 承担；回收站等「更多」面板里的非常驻模块仍按 `hasPrevious` 长出箭头（开启时自定义 `leading` 与箭头并排，不能挤进 44dp 方形槽）。**弹层/菜单是页内瞬态，不算页面**：所有路由页由 `tabRoot` / `pageSlideFromRight` 统一挂 `OrbitTransientPopGuard`，Overlay 菜单（「更多」面板、今天 ▾ 视图菜单、`showOrbitMenuPopup`）必须登记 `orbitTransientPopProvider`，返回先关最上层瞬态、不改页栈——**不要**把兜底只挂在壳层：玻璃形变菜单的 `LocalHistoryEntry` 注册在壳层根路由，分支有子页时 go_router 先 pop 子页，菜单反而留在屏上。外部直达（通知 / 小组件 / 快捷方式）走根级 `push` 保留启动首页基线；**禁止拿 `router.push` 的 Future 当防重入门闸**（它要等目标页 pop 才完成，会把后续点击永久吞掉），用帧级去重 + `mounted` 守卫。测试口径：`test/back_navigation_test.dart` 走 `tester.binding.handlePopRoute()` 真链路、`test/boot_gate_external_nav_test.dart` 用含 `BootGate` 的生产装配；新增页级守卫后测试壳须带 `ProviderScope`（`router_transition_test.dart` 曾因此假红），`dispose` 期**不可读 `ref`**（Riverpod 抛 StateError / UnmountedRefException），控制器在 `initState` 缓存。
 
 - **测试截图与本地私有数据不入库**：验收/对比截图统一输出到 `docs/screenshots/`（已 gitignore，仅本机留存；文档里的截图路径只是本机证据引用，不要 `git add -f`）；E2E 配置快照（服务器地址/凭据片段/salt/设备串号）、本地数据库与同步/备份产物（`*.db` / `*.orfullsync` / `*.waitfullsync` / `*.orsync`）以及真实凭据一律不得提交，需要留证的脱敏后写成文字进 `docs/` 或 `CHANGELOG`；误带进过 commit 的先脱敏并从索引移除，历史提交仍含数据时单独评估是否重写历史。
 
@@ -48,8 +55,9 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 | 前端 | React 19 + TypeScript（strict）+ Vite |
 | UI | shadcn/ui 风格（Radix 原语）+ Tailwind CSS v4（CSS-first，无 tailwind.config） |
 | 状态 | React Query（queryKey 约定见下）+ 局部 zustand；localStorage 持久化视图态 |
-| 移动 | Flutter（stable，CI 锁 3.44.2）+ flutter_rust_bridge 2.12（codegen 锁 2.12.0） |
-| 状态(移动) | Riverpod；移动 UI 组件体系 = **flutter_miuix 1.3.0（精确锁版，HyperOS/OS4 玻璃，组件主体）** + shadcn_flutter 0.0.53（精确锁版，**仅 LucideIcons 图标字体源**）+ table_calendar，库内无等价物的组件自绘同风格并沉淀 `shared/widgets/shadcn/`（统计图表与热力图自绘，无 fl_chart 依赖） |
+| 移动（活跃） | Compose Multiplatform 1.13.0 + Kotlin 2.5.0 + Miuix 0.9.5-rc06 全家桶（`apps/mobile-cmp`） |
+| 移动（只读参考） | Flutter（stable，CI 锁 3.44.2）+ flutter_rust_bridge 2.12（codegen 锁 2.12.0）（`apps/mobile-flutter`） |
+| 状态(移动参考) | Riverpod；Flutter 参考 UI 组件体系 = **flutter_miuix 1.3.0（精确锁版，HyperOS/OS4 玻璃，组件主体）** + shadcn_flutter 0.0.53（精确锁版，**仅 LucideIcons 图标字体源**）+ table_calendar；活跃 CMP 壳走 Miuix-only（见 `apps/mobile-cmp/docs/PARITY.md`） |
 | 核心 | Rust edition 工具链锁 `rust-toolchain.toml` 1.96，clippy + rustfmt |
 | 加密 | SQLCipher 本地库 + AES-256-GCM 云同步 E2E（PBKDF2 600k 单调不降级） |
 | 质量 | tsc / vitest 4 / Playwright 冒烟 / cargo test / flutter analyze+test；内存门禁（`perf-metrics/`）；CI 六 job（web/rust-core/desktop-shell 壳层编译/gpui-shell 编译+纯逻辑/flutter-mobile 含 FRB codegen 一致性门禁/perf-gate） |
@@ -69,7 +77,7 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 **壳层只做**
 
 - 桌面 `apps/desktop-tauri`：React UI + `src/lib/tauri.ts` 包装 invoke（不要裸 `@tauri-apps/api` invoke）+ `src-tauri/src/commands/` 薄命令。
-- 移动 `apps/mobile`：Flutter UI + `lib/data/api/` 桥接层（`OrbitBridge` 抽象接口 → `RustOrbitBridge` FRB 实现 / `MockOrbitBridge` 内存实现供测试）。
+- 移动活跃 `apps/mobile-cmp`：Compose Multiplatform + Miuix UI（Kotlin 本地仓库 / `orbit-cmp-ffi` 桥）；移动参考 `apps/mobile-flutter`（只读参考）：Flutter UI + `lib/data/api/` 桥接层（`OrbitBridge` 抽象接口 → `RustOrbitBridge` FRB 实现 / `MockOrbitBridge` 内存实现供测试）。
 - FRB 桥 DTO 镜像模式：`crates/orbit-flutter/src/api/` 本地 DTO 显式镜像 core Serialize 结构，不直接暴露 core 类型——保持两端壳独立演进自由度；`PlatformInt64` 在 Web 语义下是 BigInt，转 `List<int>` 逐个 `.toInt()`。
 
 **跨端契约**
@@ -86,8 +94,9 @@ crates/orbit-core/     # 业务核心（零 FFI）：api/（按域 *_api.rs）�
 crates/orbit-flutter/  # FRB 薄壳：api/ 按域分文件，codegen 产物入库
 apps/desktop-tauri/src/      # React：features/todo/{desktop,shared}+store.ts、components/{layout,ui,business}、lib/tauri.ts（唯一 IPC 入口）、test/ipc-mock.ts
 apps/desktop-tauri/src-tauri/src/commands/  # Tauri 薄命令，lib.rs 的 invoke_handler 注册；e2e/ 在仓库根（Playwright）
-apps/mobile/lib/       # Flutter：core/{theme,routing}、data/api/（桥 + 手写 DTO 镜像）、modules/todo/{providers,logic}、shared/widgets/shadcn/（orbit_*.dart 原语层）
-apps/mobile/test/      # flutter test，与 lib 镜像
+apps/mobile-cmp/         # 活跃移动壳：Compose Multiplatform + Miuix（Android/桌面 JVM/iOS）
+apps/mobile-flutter/lib/       # Flutter 只读参考：core/{theme,routing}、data/api/（桥 + 手写 DTO 镜像）、modules/todo/{providers,logic}、shared/widgets/shadcn/（orbit_*.dart 原语层）
+apps/mobile-flutter/test/      # flutter test（只读参考基线），与 lib 镜像
 docs/NN_*.md           # 编号文档（01 需求 → 07 backlog 唯一状态源 ｜ 08 发布 ｜ 09 内存 ｜ … ｜ 17 同步 E2E 手册）
 docs/adr/              # 架构决策记录（0001-0007、0010-0013；0008/0009 为历史预留号）
 ```
@@ -122,7 +131,7 @@ flutter_rust_bridge_codegen generate \
 pnpm frb                  # 上面两步 + 仅格式化生成物 + git 差异自检（等价 CI 门禁，改了桥层就跑这个；
                           # 漏跑 fmt 时 CI 必红的差异永远只是那两行 use 排序，见 scripts/frb-codegen.mjs）
 
-# 移动端（apps/mobile）
+# 移动端 Flutter 只读参考（apps/mobile-flutter）；活跃移动壳为 apps/mobile-cmp
 flutter analyze
 flutter test
 flutter test test/xxx_test.dart          # 定向用例
@@ -209,7 +218,7 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 - 时间运算在本地时区整数域做（day index = `num_days_from_ce() - 719_163`）；**不要**用 ordinal0+year*366 拼接（跨年边界不单调，曾致 366 格错位）。
 - 单元测试写对应 crate 内 `#[cfg(test)] mod tests` + 纯函数独立 `mod xxx_fn_tests`；内存库 `sqlite::memory:` + `migrate!` 建 fixture。
 - FRB：改桥接 API 后必须跑 codegen + `cargo fmt --all` 再提交（CI 门禁校验生成物一致性；直接 `pnpm frb` 一次跑完 codegen + 生成物格式化 + 差异自检）；codegen 会顺带同步 rust 源注释到 dart 产物。
-- FRB 生成物不只看 `pub` 函数面：`api/<domain>.rs` 里**增删/改名任何函数（含私有 fn）**都会改写 dart 产物首行那句「ignored because they are not marked as `pub`」注释清单，漏重生成即门禁红（F24 删桥层私有 `now_ms` 未重生成踩坑）。判据：跑完 codegen 后 `git diff apps/mobile/lib/src/rust crates/orbit-flutter/src/frb_generated.rs` 必须为空；收尾**只 add 生成物路径**——`cargo fmt --all` 会顺带重排 orbit-core 若干既有非 rustfmt-clean 文件（噪音 diff，不属于本批改动）。
+- FRB 生成物不只看 `pub` 函数面：`api/<domain>.rs` 里**增删/改名任何函数（含私有 fn）**都会改写 dart 产物首行那句「ignored because they are not marked as `pub`」注释清单，漏重生成即门禁红（F24 删桥层私有 `now_ms` 未重生成踩坑）。判据：跑完 codegen 后 `git diff apps/mobile-flutter/lib/src/rust crates/orbit-flutter/src/frb_generated.rs` 必须为空；收尾**只 add 生成物路径**——`cargo fmt --all` 会顺带重排 orbit-core 若干既有非 rustfmt-clean 文件（噪音 diff，不属于本批改动）。
 
 ## 桌面前端约定
 
@@ -241,7 +250,9 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 - 浏览器目检：`pnpm dev`（或 vite --port 5273）+ `window.__orbitMock` 直改内存库 + `emitDbChange()` 触发刷新（绕 IPC 链）；几何断言用 `page.evaluate` 读 getBoundingClientRect 对齐（IAB 里 Playwright click 常超时，改 evaluate 直点；hover 需 cua.move 真实移动触发合成事件）。
 - e2e 冒烟（根 `e2e/smoke.spec.ts`）跑 mock IPC 纯浏览器环境；改 IPC 契约必须同步 `src/test/ipc-mock.ts`。
 
-## 移动端约定（Flutter）
+## 移动端参考约定（Flutter，只读参考）
+
+> 自 2026-12-21 起 `apps/mobile-flutter` 仅作只读参考（不新增功能、不修复缺陷、不跟进发布）；当前活跃移动壳为 `apps/mobile-cmp`。以下条款仅用于查阅/对照，新增移动端实现以 `apps/mobile-cmp` 口径为准。
 
 - 路由 `core/routing/app_router.dart`（栈式导航）；页面结构 = OrbitPageHeader（Stack 顶部，**OS4 液态玻璃页头**，`shared/widgets/shadcn/orbit_page_header.dart`）+ 整页 ListView 滚动（**必须整页滚动，不要 Column+Expanded 固定高度**——曾致内容溢出）。页头几何（56dp 单行 + 状态栏避让 + `titleWidget` 槽 + 进度线）**逐像素保留**，只换表面材质（见下条 OS4 玻璃）。
 - Riverpod：Provider 按 `modules/todo/providers/`；`FutureProvider.family` 家族化参数缓存（如 statsProvider(year)）；db-change 后 `invalidateBusinessCaches` 统一失效。

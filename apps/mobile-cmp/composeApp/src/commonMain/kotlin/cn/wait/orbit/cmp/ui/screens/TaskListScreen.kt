@@ -799,13 +799,13 @@ fun TaskListScreen(
                                             if (task.done || task.status == TaskStatus.DOING) {
                                                 task
                                             } else {
-                                                task.copy(status = TaskStatus.DOING, doneAt = null)
+                                                task.copy(status = TaskStatus.DOING, doneAt = null, doneAtMs = null)
                                             }
                                         } else {
                                             if (!task.done && task.status == TaskStatus.PENDING) {
                                                 task
                                             } else {
-                                                task.copy(status = TaskStatus.PENDING, doneAt = null)
+                                                task.copy(status = TaskStatus.PENDING, doneAt = null, doneAtMs = null)
                                             }
                                         }
                                     }

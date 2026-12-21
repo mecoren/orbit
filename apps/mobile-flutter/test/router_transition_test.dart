@@ -1,4 +1,4 @@
-// apps/mobile/test/router_transition_test.dart
+// apps/mobile-flutter/test/router_transition_test.dart
 // 转场路由冒烟：pageSlideFromRight 构建的页面可正常入栈、动画收敛后渲染目标内容。
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

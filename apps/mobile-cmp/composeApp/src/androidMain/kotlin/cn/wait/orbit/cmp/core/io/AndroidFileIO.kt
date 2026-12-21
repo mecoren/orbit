@@ -68,6 +68,28 @@ object AndroidFileIO : PlatformFileIO {
         }.onFailure { onResult(null, null) }
     }
 
+    override fun openBytes(fileName: String, bytes: ByteArray, mimeType: String, onDone: (Boolean) -> Unit) {
+        val ok = runCatching {
+            val dir = File(AndroidAppContext.context.cacheDir, "open").apply { mkdirs() }
+            val safeName = fileName.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "attachment" }
+            val file = File(dir, safeName).apply { writeBytes(bytes) }
+            val uri = FileProvider.getUriForFile(
+                AndroidAppContext.context,
+                "${AndroidAppContext.context.packageName}.fileprovider",
+                file,
+            )
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            }
+            AndroidAppContext.context.startActivity(intent)
+        }.isSuccess
+        onDone(ok)
+    }
+
     fun onCameraResult(success: Boolean) {
         val file = pendingCameraFile
         val callback = pendingCameraCallback

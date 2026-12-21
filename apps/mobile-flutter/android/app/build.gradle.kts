@@ -18,7 +18,7 @@ if (keystorePropertiesFile.exists()) {
 val isReleaseTask = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 if (!keystorePropertiesFile.exists() && isReleaseTask) {
     throw GradleException(
-        "[signing] 缺少 apps/mobile/android/key.properties，拒绝用 debug keystore 产出 release 包。" +
+        "[signing] 缺少 apps/mobile-flutter/android/key.properties，拒绝用 debug keystore 产出 release 包。" +
             "随机 debug 签名会让后续版本无法覆盖安装（INSTALL_FAILED_UPDATE_INCOMPATIBLE）。" +
             "本地请运行 `pnpm keystore:android` 生成正式 keystore；CI 请配置 " +
             "ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD 四个 Secrets。",

@@ -9,6 +9,14 @@ interface PlatformFileIO {
     fun importBytes(mimeTypes: Array<String>, onResult: (bytes: ByteArray?, fileName: String?) -> Unit)
 
     /**
+     * 用系统关联应用打开附件（非图片附件的「打开」端口）：Android 走
+     * FileProvider + ACTION_VIEW，桌面走 Desktop.open；无能力平台回落为另存。
+     */
+    fun openBytes(fileName: String, bytes: ByteArray, mimeType: String, onDone: (Boolean) -> Unit = {}) {
+        exportBytes(fileName, bytes, mimeType, onDone)
+    }
+
+    /**
      * 拍照取图；平台无相机端口时回落为文件选择（桌面/iOS）。
      * 回调语义与 [importBytes] 一致：null = 取消。
      */

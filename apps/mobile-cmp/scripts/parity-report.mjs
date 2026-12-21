@@ -69,7 +69,7 @@ for (const gate of gates) {
 
 const failures = results.filter((r) => r.code !== 0);
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
-const pubspec = readFileSync(join(repo, 'apps/mobile/pubspec.yaml'), 'utf8');
+const pubspec = readFileSync(join(repo, 'apps/mobile-flutter/pubspec.yaml'), 'utf8');
 const build = /^version:\s*\S+\+(\d+)/m.exec(pubspec)?.[1] ?? '?';
 
 function currentGaps() {
@@ -96,7 +96,7 @@ const md = [
   '',
   `- 版本：\`${pkg.version}\`（versionCode ${build}）`,
   `- 生成时间：${now}`,
-  `- 对标对象：\`apps/mobile\`（Flutter 移动端）+ 仓库发版口径 \`docs/08\``,
+  `- 对标对象：\`apps/mobile-flutter\`（Flutter 移动端）+ 仓库发版口径 \`docs/08\``,
   `- 静态门禁结论：${failures.length === 0 ? `全部通过（${results.length}/${results.length}）` : `未通过 ${failures.length} 项`}`,
   '',
   '## 一、静态门禁结果',

@@ -3,7 +3,7 @@
 //! 维护口径：
 //! - npm 与 Rust 条目沿用桌面关于页既有手工清单（版本为 `package.json` /
 //!   `Cargo.toml` 的约束，不是 lockfile 的解析结果）；
-//! - Flutter 条目来自 `apps/mobile/pubspec.yaml` 的直接依赖（不含
+//! - Flutter 条目来自 `apps/mobile-flutter/pubspec.yaml` 的直接依赖（不含
 //!   `dev_dependencies` 与本地 path 包 `rust_lib_orbit`）；
 //! - 许可证按各包仓库 `LICENSE` 文件填写；新增依赖时同步补一行。
 use std::sync::LazyLock;

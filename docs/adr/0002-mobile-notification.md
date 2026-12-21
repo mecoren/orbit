@@ -116,7 +116,7 @@ adb logcat -d | Select-String -Pattern "notify|notification"
 **flutter_local_notifications 22.3 系统闹钟**而非 §二核查的
 tauri-plugin-notification schedule API（该核查随移动端拆分归档失效）：
 
-1. **调度面**：`ReminderScheduler`（apps/mobile/lib/services/reminder_scheduler.dart）
+1. **调度面**：`ReminderScheduler`（apps/mobile-flutter/lib/services/reminder_scheduler.dart）
    启动 + dbChanges 防抖 2s → DB 全部未来提醒（join 任务标题）全量
    重排 `zonedSchedule(AndroidScheduleMode.alarmClock)`；无精确闹钟
    权限逐级回落 exactAllowWhileIdle → inexactAllowWhileIdle。

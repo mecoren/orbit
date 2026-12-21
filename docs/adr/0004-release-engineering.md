@@ -66,7 +66,7 @@ MVP 发布（06 文档 §二 M5）要求五端产物签名/分发就绪。现状
     （10 槽含 DPI 缩放档，手写容器）+ `icon.icns`（ic07–ic10，Pillow 手写 ICNS 容器，无需
     macOS iconutil）+ Windows Store Square 族；
   - 桌面关于页 `apps/desktop-tauri/public/app-icon.png`（256，透明底同主图）；
-  - 移动端 Flutter 资产 `apps/mobile/assets/app_icon.png`（512，启动等待
+  - 移动端 Flutter 资产 `apps/mobile-flutter/assets/app_icon.png`（512，启动等待
     画面白底居中显示；与桌面端同一枚图标）；
   - Android `mipmap-*/ic_launcher.png`（48–192 五密度）+ 自适应图标
     `mipmap-anydpi-v26/{ic_launcher,ic_launcher_round}.xml`（**白色**背景层
@@ -128,7 +128,7 @@ MVP 发布（06 文档 §二 M5）要求五端产物签名/分发就绪。现状
   `scripts/bump-version.mjs`（`pnpm bump X.Y.Z`）同步，**不手改**：
   `apps/desktop-tauri/src-tauri/tauri.conf.json#version`、
   `apps/desktop-tauri/src-tauri/Cargo.toml [package]`、
-  根 `Cargo.toml [workspace.package]`、`apps/mobile/pubspec.yaml#version`、
+  根 `Cargo.toml [workspace.package]`、`apps/mobile-flutter/pubspec.yaml#version`、
   以及两个 `Cargo.lock` 的本地包版本行（漏改会让 `cargo --locked` 失败）。
   前端版本经 `vite.config.ts` 构建期注入 `__APP_VERSION__`，源码不硬编码。
   修订动因：2026-09-15 发现 `apps/desktop-tauri/package.json` 与其余清单已实际漂移、
@@ -180,7 +180,7 @@ MVP 发布（06 文档 §二 M5）要求五端产物签名/分发就绪。现状
 
 - [ ] Windows：决定是否购买 OV 代码签名证书（否 → 维持哈希校验过渡）
 - [ ] macOS：Apple Developer Program 账号（$99/年）→ Developer ID 证书
-- [ ] Android：运行 `pnpm keystore:android` 生成 release keystore + `apps/mobile/android/key.properties`，并配置 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 四个 Secrets。release 构建缺 `key.properties` 时已改为硬失败（2026-10-28），禁止 debug keystore 兜底——随机签名会让跨版本覆盖安装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。keystore 丢失 = 存量用户卸载重装。
+- [ ] Android：运行 `pnpm keystore:android` 生成 release keystore + `apps/mobile-flutter/android/key.properties`，并配置 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 四个 Secrets。release 构建缺 `key.properties` 时已改为硬失败（2026-10-28），禁止 debug keystore 兜底——随机签名会让跨版本覆盖安装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。keystore 丢失 = 存量用户卸载重装。
 - [x] tauri artifacts 签名密钥 + updater 公钥 —— 2026-09-13 落地（07 #20）：
   `plugins.updater.pubkey` 入库、`release.yml` 开 `includeUpdaterJson`；
   2026-09-15 进一步开 `bundle.createUpdaterArtifacts` 并把清单合成单点化。

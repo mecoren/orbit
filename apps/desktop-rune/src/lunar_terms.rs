@@ -1,5 +1,5 @@
 // 历法压缩表（自动生成，勿手改）。
-// 来源：`apps/mobile/lib/core/lunar/{lunar_calendar,chinese_almanac}.dart`，
+// 来源：`apps/mobile-flutter/lib/core/lunar/{lunar_calendar,chinese_almanac}.dart`，
 // 与桌面 TS 同源；三端换算结果必须一致（修改需同步三处）。
 
 /// lunarInfo 压缩表（1900–2100，共 201 项）。

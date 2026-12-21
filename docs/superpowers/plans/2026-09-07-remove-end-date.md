@@ -12,8 +12,8 @@
 
 - 迁移执行机制：`sqlx::migrate!("./src/db/migrations")`（`crates/orbit-core/src/db/pool.rs:55`），按文件名序号排序应用。
 - **禁止修改 0001_init.sql**（已发布版本的库 checksum 不可变）。
-- FRB 生成物（`crates/orbit-flutter/src/frb_generated.rs`、`apps/mobile/lib/src/rust/**`）只能由 `flutter_rust_bridge_codegen generate --config-file crates/orbit-flutter/flutter_rust_bridge.yaml`（仓库根目录执行）重新生成，禁止手改；移动端桥接产物一致性由 CI 门禁校验。
-- 测试命令：Rust `cargo test --workspace`（仓库根）；桌面 `pnpm --filter orbit test`（或仓库根 `pnpm test`）；移动 `cd apps/mobile && flutter test`。
+- FRB 生成物（`crates/orbit-flutter/src/frb_generated.rs`、`apps/mobile-flutter/lib/src/rust/**`）只能由 `flutter_rust_bridge_codegen generate --config-file crates/orbit-flutter/flutter_rust_bridge.yaml`（仓库根目录执行）重新生成，禁止手改；移动端桥接产物一致性由 CI 门禁校验。
+- 测试命令：Rust `cargo test --workspace`（仓库根）；桌面 `pnpm --filter orbit test`（或仓库根 `pnpm test`）；移动 `cd apps/mobile-flutter && flutter test`。
 - 文档惯例（用户记忆 docs-sync-convention）：CHANGELOG Unreleased 追加条目 + docs 04/05 划线✅；单功能单 commit。
 
 ---
@@ -74,11 +74,11 @@ Expected: 编译通过（frb_generated.rs 此时会红——Task 2 修），若 
 
 **Files:**
 - Modify: `crates/orbit-flutter/src/api/dto.rs:134,162,194,214,598,632`（删 TodoTask/CreateInput/Detail 的 end_date 字段与映射；:181 注释行去掉 end_date 字样）
-- Regenerate: `crates/orbit-flutter/src/frb_generated.rs`、`apps/mobile/lib/src/rust/**`（codegen 产物）
+- Regenerate: `crates/orbit-flutter/src/frb_generated.rs`、`apps/mobile-flutter/lib/src/rust/**`（codegen 产物）
 
 **Interfaces:**
 - Consumes: Task 1 的 Rust 模型签名（无 end_date）。
-- Produces: `apps/mobile/lib/src/rust/api/dto.dart` 中 TodoTask/CreateInput/UpdateInput/Detail 不再含 `endDate`（供 Task 4 的桥接层编译）。
+- Produces: `apps/mobile-flutter/lib/src/rust/api/dto.dart` 中 TodoTask/CreateInput/UpdateInput/Detail 不再含 `endDate`（供 Task 4 的桥接层编译）。
 
 - [ ] **Step 1: 删 dto.rs 六处字段/映射 + 注释**
 
@@ -92,7 +92,7 @@ Expected: 成功；`git diff` 确认 frb_generated.rs 与 lib/src/rust/** 变更
 - [ ] **Step 4: Commit Task 1+2**
 
 ```bash
-git add crates/ apps/mobile/lib/src/rust/
+git add crates/ apps/mobile-flutter/lib/src/rust/
 git commit -m "refactor(core): 移除 todo_tasks.end_date——0004 增量迁移删列 + 模型/仓储/CSV/FRB 全链路收窄"
 ```
 
@@ -126,12 +126,12 @@ git commit -m "refactor(desktop): 移除结束日期——类型/表单/重复�
 ### Task 4: 移动端（Dart）
 
 **Files:**
-- Modify: `apps/mobile/lib/data/api/dto.dart:109,135,161,201,218,560,591`（TodoTask/CreateInput/Detail 删 endDate；:834 StatsHeatmap 不动）
-- Modify: `apps/mobile/lib/data/api/rust_orbit_bridge.dart:133,168,672`（桥接映射删行）
-- Modify: `apps/mobile/lib/data/api/mock_orbit_bridge.dart:155,219`（mock 映射删行；:857 heatmap 不动）、`mock_store.dart:122`（种子删 `'end_date': null,`）
-- Modify: `apps/mobile/lib/modules/todo/form_bottom_sheet.dart`（`_endDate` state :117、编辑回填 :178、新建提交 :226、patch :245、UI tile :592-607 及其前 _tileDivider :590）
-- Modify: `apps/mobile/lib/modules/todo/detail_screen.dart:483-491`（结束日期 InfoTile + `end_date` patch）、:514 注释改「开始日期行点击」
-- Modify: `apps/mobile/test/slidable_test.dart:38`、`task_logic_test.dart:37`（fixture 删 `endDate: null,`）
+- Modify: `apps/mobile-flutter/lib/data/api/dto.dart:109,135,161,201,218,560,591`（TodoTask/CreateInput/Detail 删 endDate；:834 StatsHeatmap 不动）
+- Modify: `apps/mobile-flutter/lib/data/api/rust_orbit_bridge.dart:133,168,672`（桥接映射删行）
+- Modify: `apps/mobile-flutter/lib/data/api/mock_orbit_bridge.dart:155,219`（mock 映射删行；:857 heatmap 不动）、`mock_store.dart:122`（种子删 `'end_date': null,`）
+- Modify: `apps/mobile-flutter/lib/modules/todo/form_bottom_sheet.dart`（`_endDate` state :117、编辑回填 :178、新建提交 :226、patch :245、UI tile :592-607 及其前 _tileDivider :590）
+- Modify: `apps/mobile-flutter/lib/modules/todo/detail_screen.dart:483-491`（结束日期 InfoTile + `end_date` patch）、:514 注释改「开始日期行点击」
+- Modify: `apps/mobile-flutter/test/slidable_test.dart:38`、`task_logic_test.dart:37`（fixture 删 `endDate: null,`）
 - Regenerate: FRB 产物已在 Task 2 覆盖。
 
 **Interfaces:**
@@ -139,12 +139,12 @@ git commit -m "refactor(desktop): 移除结束日期——类型/表单/重复�
 - Produces: 无。
 
 - [ ] **Step 1: 逐文件删**（表单里结束日期 tile 删除后注意 `_tileDivider` 数量配平——删 tile 必删其前面的分隔线）
-- [ ] **Step 2: 全库 grep 复核** `grep -rn "endDate\|end_date" apps/mobile/lib apps/mobile/test` 仅剩 StatsHeatmap/stats 桥接的区间语义
+- [ ] **Step 2: 全库 grep 复核** `grep -rn "endDate\|end_date" apps/mobile-flutter/lib apps/mobile-flutter/test` 仅剩 StatsHeatmap/stats 桥接的区间语义
 - [ ] **Step 3: flutter test 全绿**（form_bottom_sheet_test/detail_screen_edit_test 若有日期字段断言需同步）
 - [ ] **Step 4: Commit**
 
 ```bash
-git add apps/mobile
+git add apps/mobile-flutter
 git commit -m "refactor(mobile): 移除结束日期——DTO/桥接/mock/表单/详情页收窄 endDate"
 ```
 
@@ -166,7 +166,7 @@ grep -rn "end_date" --include="*.rs" --include="*.ts" --include="*.tsx" --includ
 ```
 Expected: 仅 StatsHeatmap 区间语义（stats_api.rs / stats.dart / tauri.ts / dto.dart:834 / 桥接 heatmap 映射）+ docs 历史记录（CHANGELOG/07 对比文档如提及属历史记录可保留）。
 
-- [ ] **Step 3: 三套件终验** `cargo test --workspace` + `pnpm --filter orbit test` + `cd apps/mobile && flutter test` 全绿
+- [ ] **Step 3: 三套件终验** `cargo test --workspace` + `pnpm --filter orbit test` + `cd apps/mobile-flutter && flutter test` 全绿
 - [ ] **Step 4: Commit**
 
 ```bash

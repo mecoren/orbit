@@ -7,7 +7,7 @@
  * 故用静态清单把它变成可拦截的规则。
  *
  * 规则：
- * - 桥接口（`apps/mobile/lib/data/api/orbit_bridge.dart`）中，形如
+ * - 桥接口（`apps/mobile-flutter/lib/data/api/orbit_bridge.dart`）中，形如
  *   `Future<X> name(List<int> ...)` 的方法视为「整包过桥」；
  * - 已有白名单（`ALLOWED`）只允许**已经过评估**的少数几条（附件上传/读取——
  *   附件有 50MB 单文件上限且是内容寻址的必然整块）；
@@ -21,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BRIDGE = path.join(ROOT, "apps", "mobile", "lib", "data", "api", "orbit_bridge.dart");
+const BRIDGE = path.join(ROOT, "apps", "mobile-flutter", "lib", "data", "api", "orbit_bridge.dart");
 
 /**
  * 已评估并允许的整包过桥方法。

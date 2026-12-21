@@ -5,7 +5,7 @@
 移动端的原生多平台实现；**唯一 UI 组件库为 Miuix**，不引入 SaltUI、Material3、shadcn 或其它第三方
 UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
 主题、OS4 玻璃顶栏/胶囊底栏、偏好设置行、勾选、开关、按钮、输入、弹层与导航全部由 Miuix 原语承载；
-业务口径与数据语义对齐 `apps/mobile`（Flutter），数据层暂时为 Kotlin 本地仓库
+业务口径与数据语义对齐 `apps/mobile-flutter`（Flutter），数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
 
 ## 技术栈（2026-12 稳定矩阵）

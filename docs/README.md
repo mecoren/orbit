@@ -18,7 +18,7 @@
 
 > **状态说明（2026-11-25 补）**：本节记录的是 2026-08 立项时的原始决策，**已被
 > [ADR 0003](adr/0003-mobile-split-flutter.md) 取代**——移动端最终拆为 Flutter 应用
-> （`apps/mobile`，经 `crates/orbit-flutter` 的 FRB 桥复用核心），本节「全五端单前端（React）」
+> （`apps/mobile-flutter`，经 `crates/orbit-flutter` 的 FRB 桥复用核心），本节「全五端单前端（React）」
 > 的表决结论不再是现状。保留原文仅为决策沿革，落地口径以 ADR 与 `AGENTS.md` 为准。
 
 **决策（历史）：采用 B 方案 —— Tauri 2 全五端单前端（React）+ 共享 Rust 核心。**

@@ -198,8 +198,8 @@ fun QuickAddSheet(
 
     fun addImage(bytes: ByteArray?, name: String?) {
         if (bytes == null) return
-        if (bytes.size > 5 * 1024 * 1024) {
-            state.showToast("图片超过 5MB，暂不支持")
+        if (bytes.size > cn.wait.orbit.cmp.data.AttachmentLimits.MAX_SINGLE_BYTES) {
+            state.showToast("图片超过 50MB，暂不支持")
             return
         }
         val fileName = name ?: "图片"

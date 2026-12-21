@@ -2690,7 +2690,7 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
 
 - **P0 CI 两个 job 红灯（推 tag 会被发布链的 `needs: [audit, ci]` 直接挡住）**：`8746af50` 的 `ci` run `43579100108` 里 `rust-core` / `web` / `desktop-shell` 绿，`perf-gate` step 9「内存增长曲线与泄漏门禁」4 秒失败、`flutter-mobile` step 7「FRB codegen 一致性校验」失败。
   - `perf-gate` 根因不是内存回归：第一批给 `main.tsx` 的 `installBrowserIpc()` 加了 `import.meta.env.DEV` 守卫，生产构建时 Rollup 把整个 mock 分支摇掉，而 `growth-curve.mjs --gate` 量的**正是生产 dist 口径**、首步就要 `window.__orbitMock` 预置万行数据，缺桩即 `GROWTH_CURVE_FAIL` 秒退。现给 `main.tsx` 增加显式开关 `VITE_E2E_MOCK === "1"`，只在 `ci.yml` 的 perf-gate 生产构建步骤注入；`release.yml` 与正式发布构建不设该变量，dist 仍无 mock 特征字符串（已实测）。`ipc-contract.test.ts` 护栏改为「只在 DEV / 显式内存门禁构建生效」，并断言 `ci.yml` 有开关、`release.yml` 绝无开关。
-  - `flutter-mobile` 根因是第四批新增私有函数 `current_device_id()` 未同步 FRB 生成物：`apps/mobile/lib/src/rust/api/sync.dart` 的 ignored functions 注释漏了该名字，CI 重新 codegen 后 `git diff --exit-code` 失败。本地用同一版本 `flutter_rust_bridge_codegen v2.12.0` 重生成并 `cargo fmt --all` 后补齐；`frb_generated.rs` 仅 import 顺序抖动，rustfmt 后无差异。
+  - `flutter-mobile` 根因是第四批新增私有函数 `current_device_id()` 未同步 FRB 生成物：`apps/mobile-flutter/lib/src/rust/api/sync.dart` 的 ignored functions 注释漏了该名字，CI 重新 codegen 后 `git diff --exit-code` 失败。本地用同一版本 `flutter_rust_bridge_codegen v2.12.0` 重生成并 `cargo fmt --all` 后补齐；`frb_generated.rs` 仅 import 顺序抖动，rustfmt 后无差异。
 - **P2-A 读取失败伪装成业务状态（第五轮只读复核的 5 处漏网）**：`about-page.tsx` 的「数据库模式」、 `security-section.tsx` 的主密码状态原先把 `masterAuthHas()` 读失败 `.catch(() => setHasMasterAuth(false))`，会把加密库误报成「明文 / 未设置主密码」并摆出设置按钮——安全状态误报最危险。现改三态（`null` = 未知）+ `toast.error` + `console.error` + 错误卡与重试按钮；`sync-status-button.tsx` 的 `syncCryptoStatus().catch(() => null)` 会让点「立即同步」被莫名带到设置页且零提示，现明确报错并中止；`use-startup-sync.ts` 两处启动 catch 补日志（仍不阻断启动）。
 - **P2-B device_id 前置校验覆盖全部云端入口（更正上一批口径）**：上一条 CHANGELOG 写「rekey / 改密 / 升级 v2 三条路径刻意保持 `unwrap_or_default()` 原口径，提前 `?` 会跳过失败补偿文案」——复核后该判断过于保守：`engine_config_of_record` 在这三条路径里都位于本机状态变更与云端写入**之前**，由它统一校验即可，完全不影响 `rekey_cloud` 失败时的补偿文案 / 密码回滚。现把 `engine_config_of_record` 改为返回 `Result<Option<SyncConfig>, String>` 并在构造时取 `current_device_id()?`，8 个调用点（now / force / 孤儿扫描 / 孤儿删除 / 分桶 GC / 升级 v2 / rekey / v2 改密）全部传播 `?`；三处 `context::get_device_id().unwrap_or_default()` 换成 `current_device_id()?`。v1 改密只换本机包装、不构造 SyncConfig，故仍不被拦。新增 `mobile-device-id-guard.test.ts` 4 例静态护栏锁住「无静默回落 / 每个调用点带 `?` / v1 分支不受影响」。
 - **P3 裸 invoke 与重复实现**：`use-mica-effect.ts` 是全仓唯一绕过 `OrbitIpcError` 的裸 `invoke`（`apply_mica` / `disable_mica`），现由 `tauri.ts` 的 `micaApply()` / `micaDisable()` 包装层统一；两处组件各写一份、注释口径还相反的 `errMsg` 抽到 `@/lib/error-text`，`ipc-error-tag.test.ts` 护栏要求两处都从共享模块导入。
@@ -2978,7 +2978,7 @@ S3 端到端实测：三端「测试连接」全绿，但「立即同步」必�
 
 ### 新增：移动端帧耗时门禁 `mobile-jank`（2026-11-08）
 
-移动端此前只有内存门禁（`mobile-mem.mjs`，PSS 口径），「卡不卡」长期靠手感判断。新增 `perf-metrics/mobile-jank.mjs` + `apps/mobile/integration_test/perf_jank_test.dart`（五个动画场景，`SchedulerBinding.addTimingsCallback` 采 `FrameTiming`），经 `flutter drive --profile` 落盘后按基线判阈值：
+移动端此前只有内存门禁（`mobile-mem.mjs`，PSS 口径），「卡不卡」长期靠手感判断。新增 `perf-metrics/mobile-jank.mjs` + `apps/mobile-flutter/integration_test/perf_jank_test.dart`（五个动画场景，`SchedulerBinding.addTimingsCallback` 采 `FrameTiming`），经 `flutter drive --profile` 落盘后按基线判阈值：
 
 - **只卡 build 侧**（丢帧率与 P99 构建耗时），raster 只记录不拦——本仓只有 x64 模拟器，玻璃模糊的 raster 耗时与真机无可比性；
 - 三退出码与 `mobile-mem.mjs` 同语义：**无设备 / drive 失败 / 阈值未校准一律 exit 2 SKIP，不得读成通过**；profile 之外整组 skip；
@@ -3429,9 +3429,9 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
 
 ### 构建：Android 发布签名固定化——禁止 debug 兜底，支持跨版本覆盖安装（2026-10-28）
 
-- **Gradle 硬失败**：`apps/mobile/android/app/build.gradle.kts` 在 release 任务缺 `key.properties` 时抛 `GradleException`，不再回落 debug keystore。随机 debug 签名会让不同机器/不同 CI 运行产出不同签名的 APK，覆盖安装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`；debug 构建不受影响。
+- **Gradle 硬失败**：`apps/mobile-flutter/android/app/build.gradle.kts` 在 release 任务缺 `key.properties` 时抛 `GradleException`，不再回落 debug keystore。随机 debug 签名会让不同机器/不同 CI 运行产出不同签名的 APK，覆盖安装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`；debug 构建不受影响。
 - **CI 注入**：`release.yml` 的 audit job 校验 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 四项 Secrets；android job 构建前还原 `android/app/ci-release.keystore` 并写 `key.properties`（`storeFile=app/ci-release.keystore`）。
-- **生成工具**：新增 `pnpm keystore:android`（`scripts/generate-android-keystore.mjs`）与 `apps/mobile/android/key.properties.sample`；脚本在 `~/.orbit/orbit-release.keystore` 生成 RSA-2048 keystore、写 `key.properties`，并打印四个 Secrets 与 base64 命令。keystore 与密码必须离线备份——丢失后存量用户只能卸载重装。
+- **生成工具**：新增 `pnpm keystore:android`（`scripts/generate-android-keystore.mjs`）与 `apps/mobile-flutter/android/key.properties.sample`；脚本在 `~/.orbit/orbit-release.keystore` 生成 RSA-2048 keystore、写 `key.properties`，并打印四个 Secrets 与 base64 命令。keystore 与密码必须离线备份——丢失后存量用户只能卸载重装。
 - **文档**：ADR 0004 证书 TODO、`docs/08 §3.6/§6`、README 安装与更新口径同步。
 
 ### 功能：双端未完成缺口收口——筛选器下推 / 桌面零入口 / 移动存储与平板适配 / 检查更新（2026-10-27，docs/07 #107–#113）
@@ -3978,10 +3978,10 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
 
 - **CI 唯一失败**：时间轴空态用例随跑测时刻漂移——种子任务 due 原用 `now() + N 天`，而时间轴档按
   「块起点日」分桶，明天截止 −90 分钟的倒推块在 00:00–01:30 窗口会落回今天，把空态用例挤成有数据。
-- **改法**：`apps/mobile/lib/data/api/mock_store.dart` 新增 `int dueIn(int offsetDays)`，按
+- **改法**：`apps/mobile-flutter/lib/data/api/mock_store.dart` 新增 `int dueIn(int offsetDays)`，按
   `DateTime(n.year, n.month, n.day + offsetDays).millisecondsSinceEpoch` 生成**纯日期**截止，
   与跑测时刻无关。
-- **守卫**：`apps/mobile/test/calendar_screen_test.dart` 补「seed 任务 due 均为纯日期」断言，
+- **守卫**：`apps/mobile-flutter/test/calendar_screen_test.dart` 补「seed 任务 due 均为纯日期」断言，
   防止再退回「时刻参与分桶」。
 
 ### 桌面侧栏：小窗高度下整栏统一滚动（2026-10-10）
@@ -5139,7 +5139,7 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
 
 ### 移动端底部快速添加面板 + 「编辑操作」设置页（2026-09-23）
 
-- **底部快速添加面板**（新文件 `apps/mobile/lib/modules/todo/quick_add_sheet.dart`）：任务子列表右下加号
+- **底部快速添加面板**（新文件 `apps/mobile-flutter/lib/modules/todo/quick_add_sheet.dart`）：任务子列表右下加号
   点击即弹（空态「新建任务」同一入口）——输入框「准备做什么？」+ 已选条件 chips（日期/优先级/清单/标签/图片数，
   点 x 单项清除）+ 快捷操作图标行 +「...」更多 + 发送圆钮。Modal 抽屉承载（`OrbitSheetScaffold` 骨架，
   键盘避让 + 0.7 屏高上限），**不做常驻输入栏**（窄屏会吃掉列表可视区，docs/05 §八）。
@@ -5172,7 +5172,7 @@ dnd-kit 的 internal context 在指针跨卡时更新，`useDraggable/useDroppab
   编辑项目（仅项目视图，push 编辑页）/ 视图（就地展开列表·看板·表格）/ 看板分组（仅看板档）/
   隐藏已完成（开关项，与已完成卡头行同源同态）；「怎么操作」：筛选（行尾回显已启用档数）/
   排序方式（就地展开五档）/ 批量选择（进多选并预选首条未完成任务）。
-- **「编辑项目」由对话框升级为整页**（`apps/mobile/lib/modules/todo/project_edit_page.dart`，路由
+- **「编辑项目」由对话框升级为整页**（`apps/mobile-flutter/lib/modules/todo/project_edit_page.dart`，路由
   `/todo/projects/:id/edit`）：页头 `X` + 标题 + `✓`（无改动置灰、保存中转圈）+ `⋮` 更多；
   主体 = 名称行（文件夹图标按当前色染色 + 无边框输入）/「清单颜色」（无颜色 + 10 色预设 + 自定义取色）/
   「视图类型」（列表·看板·表格三张灰底线框预览卡，选中 accent 描边 + 右上打勾）。删除 / 归档与侧栏

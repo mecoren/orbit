@@ -9,7 +9,7 @@
 #   - ANDROID_HOME 环境变量（adb 在 $ANDROID_HOME/platform-tools/adb.exe）
 #   - 本机跑 WebDAV 探针（可选，仅 5.3 用）：cd .m4-evidence && python dav_probe.py
 #     （或直接用用户自己的 WebDAV/Nutstore，手动在设备上配置）
-#   - APK：apps/mobile/build/app/outputs/flutter-apk/app-release.apk（v0.1.1）
+#   - APK：apps/mobile-flutter/build/app/outputs/flutter-apk/app-release.apk（v0.1.1）
 #
 # 本脚本自动完成：
 #   0. 设备检测与信息回显（确认 arm64 真机）
@@ -26,7 +26,7 @@ set -uo pipefail
 
 ADB="${ANDROID_HOME:-C:/Develop/env/Android/Sdk}/platform-tools/adb.exe"
 AAPT="${ANDROID_HOME:-C:/Develop/env/Android/Sdk}/build-tools/37.0.0/aapt2.exe"
-APK="apps/mobile/build/app/outputs/flutter-apk/app-release.apk"
+APK="apps/mobile-flutter/build/app/outputs/flutter-apk/app-release.apk"
 OUT=".m4-device-evidence"
 SERIAL="${1:-}"
 

@@ -2,7 +2,7 @@
  * router — 桌面端路由（createBrowserRouter）
  *
  * MVP 路由面：/todo + /settings + /about + /sync-recovery。
- * 移动端已拆分为独立 Flutter 应用（apps/mobile），本文件仅服务桌面。
+ * 移动端已拆分为独立 Flutter 应用（apps/mobile-flutter），本文件仅服务桌面。
  * P0 性能治理：React.lazy 路由级分包——首屏仅加载当前页。
  */
 import { Suspense, lazy, type ReactNode } from "react";

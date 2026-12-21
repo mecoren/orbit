@@ -51,7 +51,7 @@ describe("损坏的 JSON 数据不得被空值覆盖", () => {
     expect(desktop).toContain("restoreMutation.isPending || payloadBroken");
 
     const dart = readRepo(
-      "apps/mobile/lib/modules/settings/sync_conflicts_page.dart",
+      "apps/mobile-flutter/lib/modules/settings/sync_conflicts_page.dart",
     );
     expect(dart).toContain("static Map<String, Object?>? _parse(String raw)");
     expect(dart).toContain("(_busy || payloadBroken)");

@@ -5,6 +5,6 @@
 # 注：rust_root / dart_output 相对本配置文件所在目录解析。
 rust_root: .
 rust_input: crate::api
-dart_output: ../../apps/mobile/lib/src/rust
+dart_output: ../../apps/mobile-flutter/lib/src/rust
 full_dep: false
 web: false

@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 const ROOT = path.resolve(import.meta.dirname, "..");
 
 /** 生成物路径：codegen 的唯一产物集合，CI 门禁的比对范围与提交时的 add 范围都以此为准 */
-const GENERATED = ["crates/orbit-flutter/src/frb_generated.rs", "apps/mobile/lib/src/rust"];
+const GENERATED = ["crates/orbit-flutter/src/frb_generated.rs", "apps/mobile-flutter/lib/src/rust"];
 
 /** Rust 侧生成物（dart 侧由 codegen 内部调用 dart format，无需二次格式化） */
 const GENERATED_RS = "crates/orbit-flutter/src/frb_generated.rs";

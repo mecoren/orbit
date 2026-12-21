@@ -13,7 +13,7 @@
 //! ## v1 范围（明确不做）
 //! 仅手动触发命令面。桌面端的后台 60s tick 调度器与定时备份**不移植**——移动端
 //! 定时自动同步由后续版本配合 OS 后台任务另行设计。**「修改后立即同步」不在此列**：
-//! 它与桌面同为壳层调度（移动实现见 `apps/mobile/lib/services/sync_on_change_scheduler.dart`
+//! 它与桌面同为壳层调度（移动实现见 `apps/mobile-flutter/lib/services/sync_on_change_scheduler.dart`
 //! ——写路径 db-change → 5s 防抖 → 本层 [cloud_sync_push_only]），本层只存取配置。
 //!
 //! ## keyring 降级策略（与桌面 sync_runtime.rs 的差异）

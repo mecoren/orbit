@@ -31,7 +31,7 @@ const FILES = {
   // NSH 壳清单：version/build 是 nsh 包与 latest-nsh.json 的更新比较基准
   nshManifest: "apps/desktop-nsh/nsh.json",
   rootCargo: "Cargo.toml",
-  pubspec: "apps/mobile/pubspec.yaml",
+  pubspec: "apps/mobile-flutter/pubspec.yaml",
   cmpAndroid: "apps/mobile-cmp/androidApp/build.gradle.kts",
   cmpDesktop: "apps/mobile-cmp/desktopApp/build.gradle.kts",
   cmpBuildInfo: "apps/mobile-cmp/composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/BuildInfo.kt",
@@ -156,7 +156,7 @@ function collectVersions() {
     },
     { label: "apps/desktop-nsh/nsh.json", version: nshManifest.version, build: nshManifest.build },
     { label: "Cargo.toml [workspace.package]", version: readCargoVersion(rootCargo, "[workspace.package]") },
-    { label: "apps/mobile/pubspec.yaml", version: pubspec?.version ?? null, build: pubspec?.build ?? null },
+    { label: "apps/mobile-flutter/pubspec.yaml", version: pubspec?.version ?? null, build: pubspec?.build ?? null },
     { label: "apps/mobile-cmp/androidApp/build.gradle.kts", version: cmpAndroid.version, build: cmpAndroid.build, matchBuild: true },
     { label: "apps/mobile-cmp/desktopApp/build.gradle.kts", version: cmpDesktop },
     { label: "apps/mobile-cmp BuildInfo.kt", version: cmpBuildInfo.version, build: cmpBuildInfo.build, matchBuild: true },

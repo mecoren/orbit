@@ -15,8 +15,8 @@
 | 07 编号 | 勘误 | 证据 |
 |---|---|---|
 | #13 同步触发改造 | **已实现，从本计划剔除**。db-change → 5s 防抖 → push_only(Background) 的 watcher 与 60s tick 兜底均已存在并接线，受设置项 `sync_on_change` 开关控制 | `apps/desktop-tauri/src-tauri/src/commands/sync_scheduler.rs:44-130`（`ON_CHANGE_DEBOUNCE_SECS = 5`）、`apps/desktop-tauri/src-tauri/src/lib.rs:81` |
-| #9 「移除移动端假搜索按钮」子项 | **已失效**。React 移动端整体删除于 f7ed3d7；现行 Flutter 侧栏顶栏只有设置按钮，无搜索占位 | `git show f7ed3d7`；`apps/mobile/lib/modules/todo/sidebar_screen.dart:276-293`（actions 仅 settings） |
-| #12 移动端屏间转场 | **目标平台改为 Flutter**。原方案针对已删除的 React 移动端 hash 路由；现三屏走 go_router 普通 builder，零自定义转场 | `apps/mobile/lib/core/routing/app_router.dart:22-45` |
+| #9 「移除移动端假搜索按钮」子项 | **已失效**。React 移动端整体删除于 f7ed3d7；现行 Flutter 侧栏顶栏只有设置按钮，无搜索占位 | `git show f7ed3d7`；`apps/mobile-flutter/lib/modules/todo/sidebar_screen.dart:276-293`（actions 仅 settings） |
+| #12 移动端屏间转场 | **目标平台改为 Flutter**。原方案针对已删除的 React 移动端 hash 路由；现三屏走 go_router 普通 builder，零自定义转场 | `apps/mobile-flutter/lib/core/routing/app_router.dart:22-45` |
 
 因此本计划含 **8 个 Task**（#7 拆两步、#8 拆两步），覆盖 P1 六个有效项。
 
@@ -2088,8 +2088,8 @@ git commit -m "feat(desktop): drag-to-reorder in list view (shared midpoint)"
 ### Task 8: Flutter 屏间转场（方向随入栈/出栈）
 
 **Files:**
-- Modify: `apps/mobile/lib/core/routing/app_router.dart`（三个 GoRoute 改 pageBuilder + 公共转场助手）
-- Create: `apps/mobile/test/router_transition_test.dart`
+- Modify: `apps/mobile-flutter/lib/core/routing/app_router.dart`（三个 GoRoute 改 pageBuilder + 公共转场助手）
+- Create: `apps/mobile-flutter/test/router_transition_test.dart`
 
 **Interfaces:**
 - Consumes: go_router ^17 `CustomTransitionPage`；现路由表 `/todo`、`/todo/tasks`、`/todo/:id`、`/settings`（app_router.dart:22-45，均为普通 builder）
@@ -2100,7 +2100,7 @@ git commit -m "feat(desktop): drag-to-reorder in list view (shared midpoint)"
 - [ ] **Step 1: 写失败测试**
 
 ```dart
-// apps/mobile/test/router_transition_test.dart
+// apps/mobile-flutter/test/router_transition_test.dart
 // 转场路由冒烟：pageSlideFromRight 构建的页面可正常入栈、动画收敛后渲染目标内容。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2139,12 +2139,12 @@ void main() {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run（workdir `apps/mobile`）: `flutter test test/router_transition_test.dart`
+Run（workdir `apps/mobile-flutter`）: `flutter test test/router_transition_test.dart`
 Expected: FAIL —— `pageSlideFromRight` 未定义。
 
 - [ ] **Step 3: 实现 pageSlideFromRight 并接入路由**
 
-`apps/mobile/lib/core/routing/app_router.dart` 顶层（`appRouter` 定义之前）加：
+`apps/mobile-flutter/lib/core/routing/app_router.dart` 顶层（`appRouter` 定义之前）加：
 
 ```dart
 /// 入栈自右滑入（07 报告 §五-P1#12：方向随入栈/出栈，pop 时反向播放）。
@@ -2189,18 +2189,18 @@ CustomTransitionPage<void> pageSlideFromRight(Widget child, {LocalKey? key}) =>
 
 - [ ] **Step 4: 运行测试**
 
-Run（workdir `apps/mobile`）: `flutter test`
+Run（workdir `apps/mobile-flutter`）: `flutter test`
 Expected: 既有 smoke/logic 测试 + 新增 router_transition_test 全部 passed。
 
 - [ ] **Step 5: 真机/模拟器冒烟（可选但建议）**
 
-Run（workdir `apps/mobile`）: `flutter run`
+Run（workdir `apps/mobile-flutter`）: `flutter run`
 人工核对：侧栏 → 任一快捷视图（滑入）→ 点任务卡片进详情（再滑入）→ 连续返回两级（逐级反向滑出）；快速连点返回无动画错乱。
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/mobile/lib/core/routing/app_router.dart apps/mobile/test/router_transition_test.dart
+git add apps/mobile-flutter/lib/core/routing/app_router.dart apps/mobile-flutter/test/router_transition_test.dart
 git commit -m "feat(mobile): directional screen transitions via go_router"
 ```
 

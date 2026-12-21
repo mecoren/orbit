@@ -3,7 +3,7 @@
 > 本文是「把 `flutter_miuix` 全部可用组件映射到本项目移动端」的落地记录：
 > 组件清单 → 本项目现有实现的映射 → 替换范围 → 保留的兼容处理 → 验证证据。
 > 组件库版本：**flutter_miuix 1.3.0**（pub.dev，精确锁版；OS4 玻璃自 1.2.0 起随包发布）。
-> 代码入口：`apps/mobile/lib/core/theme/miuix_theme.dart`（主题桥）+ `apps/mobile/lib/shared/widgets/shadcn/orbit_*.dart`（原语层）。
+> 代码入口：`apps/mobile-flutter/lib/core/theme/miuix_theme.dart`（主题桥）+ `apps/mobile-flutter/lib/shared/widgets/shadcn/orbit_*.dart`（原语层）。
 
 ## 一、为什么是「原语层换承载」而不是「页面重写」
 

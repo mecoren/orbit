@@ -8,7 +8,7 @@
 | 端 | 技术栈 | 位置 |
 |---|---|---|
 | 桌面 | Tauri 2 + React 19 + Vite | `apps/desktop-tauri`（Rust 壳：`apps/desktop-tauri/src-tauri`） |
-| 移动 | Flutter + flutter_rust_bridge 2.12 | `apps/mobile`（FRB 桥：`crates/orbit-flutter`） |
+| 移动 | Flutter + flutter_rust_bridge 2.12 | `apps/mobile-flutter`（FRB 桥：`crates/orbit-flutter`） |
 | 移动（CMP） | Compose Multiplatform + Miuix UI + SaltUI（`cn.wait.orbit.cmp`） | `apps/mobile-cmp`（Android/iOS/Desktop 共享壳；发版见 `apps/mobile-cmp/docs/RELEASE.md`） |
 | 核心 | Rust（SQLCipher / 云同步 / 备份 / 事件总线） | `crates/orbit-core` |
 
@@ -71,7 +71,7 @@ node scripts/check-geometry.mjs                # 几何基线断言
     安装 → 重启）。按本地优先口径**不自动轮询**，更新时机归用户掌控；
   - 移动端：APK 覆盖安装（同包名 `cn.wait.orbit` + **同一 release keystore 签名**，
     本地数据目录不受影响）。发布流水线用固定 keystore；本地 release 构建需先运行
-    `pnpm keystore:android` 生成 `apps/mobile/android/key.properties`，否则 Gradle 直接失败；
+    `pnpm keystore:android` 生成 `apps/mobile-flutter/android/key.properties`，否则 Gradle 直接失败；
   - 移动端 CMP 壳（`cn.wait.orbit.cmp`，Compose Multiplatform）：APK/AAB/MSI/DMG/DEB 随同一
     `v*` tag 由 `mobile-cmp-release.yml` 构建挂载，应用内更新读取 `latest-cmp.json` 并校验
     APK SHA-256；发起版清单/灰度/回滚与检查单见
@@ -103,6 +103,6 @@ node scripts/check-geometry.mjs                # 几何基线断言
   desktop 壳为嵌套独立 workspace；mobile 不入任何 workspace
 - **测试位置**：Rust 单元测试写在对应 crate 内（`#[cfg(test)]`）、集成测试放
   `crates/orbit-core/tests/`；桌面前端测试与源码共置 `*.test.ts`；Playwright e2e
-  在**仓库根 `e2e/`**（跑 mock IPC，不启动 Tauri 壳）；移动端在 `apps/mobile/test/`
+  在**仓库根 `e2e/`**（跑 mock IPC，不启动 Tauri 壳）；移动端在 `apps/mobile-flutter/test/`
 - **文档**：`docs/NN_主题.md` 编号递增；架构决策写 `docs/adr/`；
   功能规格按 `prd/<功能>/{requirements,design}.md` 两件套存放

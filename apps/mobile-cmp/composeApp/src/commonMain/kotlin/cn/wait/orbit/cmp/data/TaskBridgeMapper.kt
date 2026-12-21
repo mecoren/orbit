@@ -54,6 +54,7 @@ object TaskBridgeMapper {
             priority = optInt("priority") ?: 0,
             status = status,
             doneAt = msToEpochDay(optLong("done_at")),
+            doneAtMs = optLong("done_at"),
             dueDate = msToEpochDay(optLong("due_date")),
             dueTime = null,
             startDate = msToEpochDay(optLong("start_date")),
