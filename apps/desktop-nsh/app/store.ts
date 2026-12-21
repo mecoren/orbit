@@ -250,7 +250,7 @@ let perfProbeMarked = false;
 export function armPerfProbe() {
   if (perfProbeArmed) return;
   perfProbeArmed = true;
-  requestAnimationFrame(() => {
+  const mark = () => {
     if (perfProbeMarked) return;
     perfProbeMarked = true;
     void request<{ probe?: boolean }>("perf.mark", {
@@ -265,7 +265,10 @@ export function armPerfProbe() {
         }
       })
       .catch(() => {});
-  });
+  };
+  requestAnimationFrame(mark);
+  // 后台/未聚焦窗口 rAF 可能不触发：80ms 兜底仍落盘可交互标记。
+  setTimeout(mark, 80);
 }
 
 /** 滚动帧间隔采样结果上报（仅探针激活时由 Rust 侧落盘）。 */

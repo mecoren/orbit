@@ -37,6 +37,8 @@ for (const name of readdirSync(fixture)) {
 }
 // 夹具 DB 若带 WAL/SHM 则一并复制；settings.json 不复制，让壳全新生成并校验落库。
 rmSync(join(dataDir, "settings.json"), { force: true });
+// 探针开关文件（打包版不依赖宿主环境变量透传；Rust 侧同时接受 env/flag）。
+writeFileSync(join(dataDir, "perf-probe.flag"), "1");
 
 const settleSec = Math.max(0, Number(process.env.ORBIT_NSH_SETTLE_SEC ?? 8) || 8);
 const windowSec = Math.max(1, Number(process.env.ORBIT_NSH_WINDOW_SEC ?? 5) || 5);

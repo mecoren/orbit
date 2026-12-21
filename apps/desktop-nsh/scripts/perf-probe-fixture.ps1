@@ -15,16 +15,32 @@ while (-not (Test-Path $GoFile)) {
   Start-Sleep -Milliseconds 10
 }
 $procId = [int](Get-Content $GoFile -Raw)
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class OrbitProbeWin {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int cmd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $boot = $null
+$hwnd = [IntPtr]::Zero
 while ($sw.ElapsedMilliseconds -lt $WaitMs) {
   $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
   if ($null -eq $p) { break }
   if ($p.MainWindowHandle -ne 0) {
     $boot = $sw.ElapsedMilliseconds
+    $hwnd = $p.MainWindowHandle
     break
   }
   Start-Sleep -Milliseconds 25
+}
+# Bring the window to the foreground so requestAnimationFrame is serviced for
+# the interactive/scroll probes.
+if ($hwnd -ne [IntPtr]::Zero) {
+  [OrbitProbeWin]::ShowWindowAsync($hwnd, 9) | Out-Null
+  [OrbitProbeWin]::SetForegroundWindow($hwnd) | Out-Null
 }
 # Let the first snapshot / render / startup timers settle for $SettleSec, then sample
 # CPU and steady WorkingSet over $WindowSec (defaults 8s/5s; override settle via

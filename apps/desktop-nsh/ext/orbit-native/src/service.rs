@@ -2217,6 +2217,7 @@ fn str_field(body: &Value, key: &str) -> String {
 /// 性能探针开关：外部探针以 `ORBIT_PERF_PROBE=1` 启动打包版时才落盘标记/报告。
 fn perf_probe_enabled() -> bool {
     std::env::var("ORBIT_PERF_PROBE").is_ok_and(|value| value == "1")
+        || service().data_dir.join("perf-probe.flag").exists()
 }
 
 /// 把探针 JSON 写到当前数据目录（附带写入时刻，便于外部对流程归因）。

@@ -130,21 +130,21 @@
       "wakeMs": 100
     },
     "measured": {
-      "startupMs_20k": 672,
-      "startupMs_50k": 312.5,
+      "startupMs_20k": 441,
+      "startupMs_50k": 458,
       "idleCpuPct": 0.47,
-      "rssMB_hidden": 91.8,
-      "renderUs_p95": 0.48,
-      "wsMB_20k": 103.5,
-      "wsMB_50k": 119.2,
-      "wsMB_100k": 180,
-      "renderUs_p95_100k": 0.4,
-      "wakeMs": 46,
-      "exeMB": 59.8,
+      "rssMB_hidden": 89.0,
+      "renderUs_p95": 0.515,
+      "wsMB_20k": 89.1,
+      "wsMB_50k": 111.8,
+      "wsMB_100k": 149.6,
+      "renderUs_p95_100k": 0.529,
+      "wakeMs": 15,
+      "exeMB": 56.5,
       "installerMB": 13.8
     },
-    "measuredAt": "2026-12-21",
-    "$measuredSource": "2026-12-21 G52 后 release 复采（orbit-gpui.exe 62,718,464 B / 59.8MiB）：20k 三批共 9 跑；前两批干净窗口 6 跑首帧 652/653/670/673/683/696ms 中位 672、12s WS 99.7–115.0MB 中位 103.5、idle 0/0/0.016/0.031/0.062/0.094s 中位 0.0235s/5s=0.47%、render p95 0.455–0.535ms 中位 0.48ms；第三批 3 跑受宿主并发负载离群（first_frame 1289/1394ms、idle 0.469/0.125s）未采纳。50k 312.5ms/119.2MB、100k 180MB/0.4ms、隐藏 91.8MB/唤醒 46ms、installer 13.8MiB 沿用 2026-12-17 第 39 轮/2026-12-16 第 35 轮；exe 59.8MiB 为 2026-12-21 本机 release 实测（旧 59.2MiB 基线被本版替代）。",
+    "measuredAt": "2026-12-22",
+    "$measuredSource": "2026-12-22 第七十五轮 gpui-kit 1.1.0 release 复采（orbit-gpui.exe 59,272,704 B / 56.5MiB）：20k 三跑（seed 结束后干净系统）first_frame 455/441/423ms 中位 441、12s WS 88.9/93.8/89.1MB 中位 89.1、render p95 0.523/0.494/0.515ms 中位 0.515；50k 三跑 507/458/458ms 中位 458、WS 121/108.9/111.8MB 中位 111.8、render p95 中位 0.512；100k 三跑 443/444/490ms 中位 444、WS 154.3/147.1/149.6MB 中位 149.6、render p95 中位 0.529；hidden/wake 20k 一跑：隐藏 WS 89.0MB、唤醒可见 17/15/15ms 中位 15ms（锁屏会话 foreground_all=false）；exe 59,272,704 B 为本轮 release 实测。idleCpuPct 仍采用 2026-12-21 解锁桌面 G52 复采 0.47%（0.0235s/5s）：本机会话处于锁屏（LockApp 前台）时可见窗 12s 空闲窗读数 0.062–0.297s/5s（中位 0.094s=1.88%，空库同测 0.125s；同进程隐藏后 0.016s/5s=0.32%），属锁屏/呈现空转环境边界，未用于收紧或放宽阈值；待解锁桌面复采。installerMB 13.8 沿用 2026-12-17 基线（本机无 makensis 未重打）。",
     "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95；idleCpuPct = idle_cpu_s / 5 × 100。"
   },
   "rune": {

@@ -4116,7 +4116,11 @@ impl SettingsPage {
         if id == "system" {
             self.settings.color_palette = "system".into();
             self.settings.current_custom_theme_id = None;
+            self.settings.accent_color = None;
+            self.settings.follow_system_accent = true;
             theme::set_palette_preset("system");
+            theme::set_accent_override(None);
+            theme::set_follow_system_accent(true);
             let dark = self
                 .settings
                 .dark_mode()

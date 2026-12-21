@@ -71,6 +71,9 @@ test("exposes core trash metadata and csv import limits", async () => {
   const meta = JSON.parse(await OrbitCore.request("trash.meta", "{}"));
   expect(typeof meta.retentionDays).toBe("number");
   expect(typeof meta.lastPurgeMs).toBe("number");
+  // 性能探针默认 no-op（未设置 ORBIT_PERF_PROBE/flag 时不落盘）。
+  const mark = JSON.parse(await OrbitCore.request("perf.mark", JSON.stringify({ stage: "interactive" })));
+  expect(mark.probe).toBe(false);
 });
 
 test("creates a task through the core bridge", async () => {
