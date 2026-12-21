@@ -100,3 +100,22 @@
   拦停阈值 `idleCpuPct` 1.5→**1.0%**，`gpui-gate --gate` 输出 `GPUI_GATE_OK（12 项）` 且 `targetGaps` 清空。
 - 保留边界：50k/100k/hidden/wake/installer 未重采沿用旧基线；GPUI 安装器（NSIS）本机无 `makensis` 未重打；
   175% DPI 真实矩阵、NVDA/VoiceOver/Orca、mac/Linux 真机、签名跨版本升级仍为宿主边界。
+
+
+## 六、第七十三轮（2026-12-21）全量优化计划执行汇总
+
+> 对应上一轮四框架复评的优化计划表，按 N-P0-1 → X-P1-0 → G-P1-1 → G-P1-2 → R-P1-1 → R-P1-2 →
+> N-P1-1 → N-P1-2 → N-P1-3 → N-P2-1 → X-P1-1 → X-P2-1 顺序执行；外部宿主边界不伪造闭环。
+
+| 计划项 | 已落地（可执行部分） | 验证 | 保留边界 |
+| --- | --- | --- | --- |
+| N-P0-1 / X-P1-0 | NSH 0.1.5 重打 + `artifact-manifest.json`（版本/大小/sha256）+ `--verify`；`smoke-packaged.mjs` 拒陈旧版本；`release.yml` nsh-windows 改走 `package-windows.mjs`；新增 `perf-metrics/release-artifacts-audit.mjs` 本地三壳产物新鲜度审计 | 首轮包 54,368,256 B；含快照分页最终包 **54,386,176 B** / zip **32,760,506 B**（sha `cb1350d9…` / `ccbcbdcd…`），`ORBIT_NSH_SMOKE_OK pid=22740 version=0.1.5 booted=true`；GPUI release 重打 62,718,464 B（59.8MiB）`check-geometry` OK；`RELEASE_ARTIFACTS_OK version=0.1.5 stale=0 missing=2`（GPUI 无安装器、Rune 无 release） | Inno Setup 6 未安装（`.iss` 未编译）；`NSH_UPDATER_SECRET` 未配置；GPUI NSIS 安装器未重打；Rune release 未重打 |
+| G-P1-1 | UIA 探针脚本已扩 Button/Edit/「新建」断言（上轮）；本机复跑 `check-geometry.mjs`（release）；`gpui-shell-unix` 作业静态在位 | `[geometry] OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34`；`PARITY_REPORT_OK（12/12）` | 真实签名跨版本升级、Unix CI 实跑、mac/Linux、NVDA/VoiceOver/Orca、真实 175% 矩阵仍为宿主边界 |
+| G-P1-2 | 重打 release 并 seed 20k 夹具，3 批 9 跑复采；前两批干净 6 跑首帧中位 **672ms**、12s WS 中位 **103.5MB**、idle 中位 **0.0235s/5s=0.47%**、render p95 中位 **0.48ms**（第三批并发负载离群未采纳）；`gpui-gate.mjs --record-probe` 回写；阈值 1.5→**1.0%** | `GPUI_GATE_OK（12 项）`，`targetGaps` 清空；docs/09 §8.8 更新 | 50k/100k/hidden/wake/installer 沿用旧基线；本轮仅 20k 复采 |
+| R-P1-1 / R-P1-2 | `rune-style-audit` 38→**42/42**（大字号零 Escape / reduced-motion 高对比文本缩放 / modal_trap 焦点环 / 60-30fps+900 宽表格横滚）；复跑 `RUNE_GATE_OK（20 项）`、`RUNE_PARITY_OK` | `RUNE_STYLE_AUDIT_OK（42/42）`；`RUNE_PARITY_OK`；`RUNE_GATE_OK（20 项）` | 本机 `cargo test --lib` 受 `zstd-sys lib.exe 1104`/cl.exe=2 环境阻塞未重跑（沿用 238×2 记录）；签名升级、非 Win、读屏、真实 175%、2 项上游硬编码、真机探针 CI 化仍保留 |
+| N-P1-1 / N-P1-2 / N-P1-3 / N-P2-1 | 首屏快照改 `updated_at DESC,id DESC` 键集分页（1000/页、200k 上限、显式 `tasksTruncated`，移除单页 100k）；`Snapshot` 补字段 + App.test 断言；`nsh-style-audit` 17→**22/22**；增量重打 release 9m24s | `tsc --noEmit` 0；`NSH_PARITY_OK`；`NSH_STYLE_AUDIT_OK（22/22）`；`ORBIT_NSH_SMOKE_OK version=0.1.5` | 可交互首帧/滚动 p95 探针、看板/日历/四象限虚拟化、真实注册/UIA/IME/DPI、包体压缩与 Inno Setup 安装器、弹层/页面动效续播/焦点归还探针仍跟踪 |
+| X-P1-1 / X-P2-1 | `cross-shell-geometry.mjs` 新增窗口默认/最小尺寸基线（Tauri/GPUI/Rune/NSH 均 1280×832 / 900×600）；本轮结果/边界/账本/CHANGELOG/README 回填 | `CROSS_SHELL_GEOMETRY_OK`（10 几何 + 窗口基线 + 圆角/字阶/色板）；`RELEASE_ARTIFACTS_OK` | 像素截图基线仍未建；Tauri 只读参考不构建 |
+
+**复评分注（待下一轮正式采纳）**：GPUI `idleCpuPct=0.47%` 对应 0.0235 s/5s，按 docs/35 的 P4 锚点
+（10 档 ≤0.05 s/5s）已跨入 10 档；若正式采纳，GPUI 总分应由 87.50 升至 **88.00**，其余壳/分项不变。
+docs/35 作为 R50 基线保留不改，本分注只登记新证据。

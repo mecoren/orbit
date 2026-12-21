@@ -181,6 +181,58 @@ for (const name of NSH_SHARED) {
   }
 }
 
+// ── 窗口尺寸基线（X-P1-1 补强）：Tauri/GPUI/Rune/NSH 默认 1280×832、最小 900×600 ──
+const WINDOW_BASELINE = { width: 1280, height: 832, minWidth: 900, minHeight: 600 };
+let tauriWindow = {};
+try {
+  const tauriConf = JSON.parse(read("apps/desktop-tauri/src-tauri/tauri.conf.json"));
+  tauriWindow = tauriConf.app?.windows?.find((w) => w.label === "main") ?? {};
+} catch {
+  problems.push("Tauri 窗口配置解析失败：apps/desktop-tauri/src-tauri/tauri.conf.json");
+}
+const nshWindow = (() => {
+  try {
+    const nshConf = JSON.parse(read("apps/desktop-nsh/nsh.json"));
+    return {
+      width: nshConf.window?.defaultSize?.width,
+      height: nshConf.window?.defaultSize?.height,
+      minWidth: nshConf.window?.minSize?.width,
+      minHeight: nshConf.window?.minSize?.height,
+    };
+  } catch {
+    return {};
+  }
+})();
+const runeSpecSrc = read("apps/desktop-rune/src/lib.rs");
+const runeWindow = (() => {
+  const app = runeSpecSrc.match(/AppSpec::new\("循迹", \((\d+(?:\.\d+)?), (\d+(?:\.\d+)?)\)/);
+  const min = runeSpecSrc.match(/min_size: Some\(\((\d+(?:\.\d+)?), (\d+(?:\.\d+)?)\)\)/);
+  return {
+    width: app ? Number(app[1]) : undefined,
+    height: app ? Number(app[2]) : undefined,
+    minWidth: min ? Number(min[1]) : undefined,
+    minHeight: min ? Number(min[2]) : undefined,
+  };
+})();
+const gpuiWindow = {
+  width: gpuiTheme.get("WINDOW_WIDTH"),
+  height: gpuiTheme.get("WINDOW_HEIGHT"),
+  minWidth: gpuiTheme.get("WINDOW_MIN_WIDTH"),
+  minHeight: gpuiTheme.get("WINDOW_MIN_HEIGHT"),
+};
+for (const [shell, values] of [
+  ["Tauri", tauriWindow],
+  ["GPUI", gpuiWindow],
+  ["Rune", runeWindow],
+  ["NSH", nshWindow],
+]) {
+  for (const [key, expected] of Object.entries(WINDOW_BASELINE)) {
+    if (values[key] !== expected) {
+      problems.push(`窗口 ${shell}.${key}=${values[key]}，基线=${expected}`);
+    }
+  }
+}
+
 // ── 圆角 / 字阶 / 色板 token（X-P1-1，2026-12-20）────────────────────────────
 // Tauri 参考不参与；GPUI / Rune 锁同心圆角与字阶常量，NSH 按其主题 token 同口径。
 const RADIUS_BASELINE = { control: 12, menu: 14, card: 26, pill: 999 };
