@@ -93,12 +93,10 @@ const TAURI_ONLY = new Map([
   // ——— 壳层序列化 / 事件流：NSH 无 Tauri IPC 层 ———
   ["todo_api::recalc_task_percent_done", "core 子任务写路径内部已重算；NSH 无独立 UI 命令"],
   ["todo_api::update_todo_project_sort_order", "NSH 项目拖拽走 project.update 写 sort_order/parent_uuid（无独立排序命令）"],
-  ["trash_api::trash_meta", "NSH 只读保留档位（get_trash_retention_days）"],
   ["db_maintenance_api::db_maintenance_routine", "NSH 维护走 db_maintenance（等价聚合入口）"],
   // ——— 同步引擎序列化：NSH 单入口路由不做 IPC 事件层（引擎构造已接进度发送器）———
   ["cloud_sync_api::result_to_json", "Tauri 事件 payload 序列化；NSH 无 IPC 层"],
   ["csv_import_api::execute_csv_import", "NSH 走可取消作业 start_csv_import_job + 状态轮询"],
-  ["csv_import_api::import_limits", "NSH 导入预览/启动由 core 自行校验限额"],
   ["dev_seed_api::seed_demo_data", "开发辅助命令；NSH 无 seed 入口"],
   ["dev_seed_api::clear_demo_data", "同上"],
   ["holiday_api::subscribe_holiday_progress", "NSH 以更新中状态 + 取消按钮替代事件流订阅"],
@@ -116,7 +114,6 @@ const NSH_ONLY = new Map([
   ["full_sync_backup_api::peek_backup_preview_from_path", "NSH 恢复前预览（Tauri 同能力在 full_sync_cmd）"],
   ["full_sync_backup_api::delete_backup", "NSH 备份删除（Tauri 在 full_sync_cmd）"],
   ["full_sync_backup_api::import_full_sync_backup_from_path", "NSH 按路径恢复（Tauri 同能力在 full_sync_cmd）"],
-  ["trash_api::get_trash_retention_days", "NSH 回收站保留档位（Tauri trash_meta 的字段子集）"],
   ["full_sync_backup_api::calculate_next_backup", "NSH 备份偏好保存/定时 tick 计算下次触发点（Tauri 同口径）"],
 ]);
 
@@ -444,6 +441,51 @@ const flowChecks = [
     label: "计划文档登记第 21 轮续收口（第 22 节）",
     file: "docs/21_nsh-desktop-plan.md",
     needle: "## 22. 第 21 轮续",
+  },
+  {
+    label: "全局快速添加条 QuickAddBar 在任务视图底部常驻",
+    file: "apps/desktop-nsh/App.tsx",
+    needle: "<QuickAddBar />",
+  },
+  {
+    label: "任务右键菜单补标签/提醒/评论/自定义时间面板",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "选择截止时间…",
+  },
+  {
+    label: "批量/删除/顺延统一撤销栈（Ctrl+Z + toast 同入口）",
+    file: "apps/desktop-nsh/app/store.ts",
+    needle: "export async function undoLast",
+  },
+  {
+    label: "分诊键盘流与 Backspace 撤销",
+    file: "apps/desktop-nsh/app/actions.tsx",
+    needle: 'keymap.bind("backspace"',
+  },
+  {
+    label: "托盘不可用关闭主窗退化为退出",
+    file: "apps/desktop-nsh/App.tsx",
+    needle: "!trayAvailable()",
+  },
+  {
+    label: "看板/四象限/日历周·日·议程接 List 虚拟化",
+    file: "apps/desktop-nsh/app/calendar.tsx",
+    needle: "agenda-day-list",
+  },
+  {
+    label: "可交互首帧/滚动帧间隔探针（perf.mark/perf.report）",
+    file: "apps/desktop-nsh/ext/orbit-native/src/service.rs",
+    needle: '"perf.report"',
+  },
+  {
+    label: "NSH 定点探针 workflow（nsh-probes.yml）",
+    file: ".github/workflows/nsh-probes.yml",
+    needle: "perf-probe-fixture.mjs",
+  },
+  {
+    label: "第七十五轮 GPUI/NSH 端到端计划与执行文档",
+    file: "docs/38b_gpui-nsh-e2e-2026-12-22.md",
+    needle: "## 二、分阶段计划与原子节点",
   },
 ];
 

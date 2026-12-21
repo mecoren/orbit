@@ -284,9 +284,9 @@ check("argus-parity", "Argus 原语对齐：滚动条几何 + 设置搜索/定�
   return "滚动条 RTL/贴框/轨道内缩 + 设置目录/搜索/定位高亮/全窗模态/纯逻辑/截图锚点齐备";
 });
 
-check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致、无 vendor patch", () => {
+check("engine", "引擎锁版：gpui-kit 1.1.0 + 官方 gpui 0.3.0 全链一致、无 vendor patch", () => {
   const manifest = read("apps/desktop-gpui/Cargo.toml");
-  assert(has(manifest, 'gpui-kit = "=1.0.0"'), "Cargo.toml 未精确锁 gpui-kit =1.0.0");
+  assert(has(manifest, 'gpui-kit = "=1.1.0"'), "Cargo.toml 未精确锁 gpui-kit =1.1.0");
   assert(has(manifest, 'gpui = "=0.3.0"'), "Cargo.toml 未精确锁 gpui =0.3.0");
   assert(!has(manifest, "[patch.crates-io]"), "Cargo.toml 不应再含 [patch.crates-io]");
   assert(
@@ -297,7 +297,7 @@ check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致�
   for (const [name, version] of [
     ["gpui", "0.3.0"],
     ["gpui_platform", "0.3.0"],
-    ["gpui-kit", "1.0.0"],
+    ["gpui-kit", "1.1.0"],
   ]) {
     assert(
       lock.includes(`name = "${name}"\nversion = "${version}"`),
@@ -312,17 +312,17 @@ check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致�
   }
   const about = read("apps/desktop-gpui/src/about_data.rs");
   assert(
-    has(about, "GPUI 0.3.0 · GPUI Kit 1.0.0"),
+    has(about, "GPUI 0.3.0 · GPUI Kit 1.1.0"),
     "about_data ENGINE_LABEL 与锁版不一致",
   );
-  assert(has(about, 'name: "gpui-kit"') && has(about, 'version: "1.0.0"'), "about_data 缺 gpui-kit 1.0.0");
+  assert(has(about, 'name: "gpui-kit"') && has(about, 'version: "1.1.0"'), "about_data 缺 gpui-kit 1.1.0");
   assert(has(about, 'name: "gpui"') && has(about, 'version: "0.3.0"'), "about_data 缺 gpui 0.3.0");
   const oss = read("crates/orbit-core/src/models/oss_components/data.rs");
-  assert(/"gpui-kit",\s*"1\.0\.0"/.test(oss), "core oss_components 未登记 gpui-kit 1.0.0");
+  assert(/"gpui-kit",\s*"1\.1\.0"/.test(oss), "core oss_components 未登记 gpui-kit 1.1.0");
   assert(/"gpui",\s*"0\.3\.0"/.test(oss), "core oss_components 未登记 gpui 0.3.0");
   const docs20 = read("docs/20_gpui上游维护与升级策略.md");
   assert(
-    has(docs20, "`gpui-kit` | `=1.0.0`") && has(docs20, "`gpui` / `gpui_platform` | `=0.3.0`"),
+    has(docs20, "`gpui-kit` | `=1.1.0`") && has(docs20, "`gpui` / `gpui_platform` | `=0.3.0`"),
     "docs/20 锁版表与 Cargo.toml 不一致",
   );
   // 已退出 vendor 后端 API 的代码调用残留（剥掉行注释后扫描）。
@@ -393,7 +393,7 @@ check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致�
     coreNotify && aboutNotify && coreNotify[1] === aboutNotify[1],
     `notify-rust 版本不一致：core=${coreNotify?.[1]} about=${aboutNotify?.[1]}`,
   );
-  return "gpui-kit 1.0.0 + gpui/gpui_platform 0.3.0；about/oss/docs20/lock 一致；无 vendor patch/API 残留";
+  return "gpui-kit 1.1.0 + gpui/gpui_platform 0.3.0；about/oss/docs20/lock 一致；无 vendor patch/API 残留";
 });
 
 const failed = results.filter((r) => !r.ok);

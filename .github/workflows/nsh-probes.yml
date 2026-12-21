@@ -1,0 +1,77 @@
+name: nsh-probes
+
+# NSH 真机探针（可交互首帧 / 滚动帧间隔 p95 / 稳态内存与空闲 CPU）依赖 Windows
+# 交互桌面，不进 ubuntu perf-gate；在 Windows runner 上定时/手动跑并上传报告。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 19 * * 0"
+
+jobs:
+  nsh-probes:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: apps/desktop-nsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - name: 安装 GPUI 夹具生成工具链（1.100）
+        run: rustup toolchain install 1.100 --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop-nsh
+            apps/desktop-gpui
+
+      # vendored OpenSSL（SQLCipher）需要 Perl 与 NASM；runner 默认 PATH 只含部分目录。
+      - name: 准备 Strawberry Perl / NASM
+        shell: pwsh
+        run: |
+          foreach ($p in @("C:\Strawberry\perl\bin", "C:\Strawberry\c\bin", "C:\Program Files\NASM")) {
+            if (Test-Path $p) { $p | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          }
+
+      # 与 CI/release 同口径：官方安装脚本拉取最新 nsh nightly 并校验 SHA256。
+      - name: 安装最新 nsh nightly 与 Windows 宿主
+        shell: pwsh
+        run: |
+          $env:NSH_VERSION = 'nightly'
+          $env:NSH_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'nsh'
+          irm https://nsh.dev/install.ps1 | iex
+          Join-Path $env:NSH_INSTALL_DIR 'bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $env:NSH_INSTALL_DIR 'bin\nsh.exe') --version
+
+      - name: 样式/对齐静态审计
+        run: |
+          node ../../perf-metrics/nsh-style-audit.mjs
+          node ../../perf-metrics/nsh-parity.mjs
+
+      - name: 生成 20k 夹具（core dev_seed）
+        working-directory: apps/desktop-gpui
+        run: cargo run --example seed -- ../../apps/desktop-nsh/.nsh/ci-20k 20000
+
+      - name: 打包 Windows release 产物
+        run: node scripts/package-windows.mjs
+
+      - name: 产物冒烟
+        run: node scripts/smoke-packaged.mjs
+
+      - name: 20k 夹具探针（可交互首帧 + 滚动 p95 + 稳态内存/空闲 CPU）
+        env:
+          ORBIT_NSH_SETTLE_SEC: "8"
+          ORBIT_NSH_WINDOW_SEC: "5"
+        run: node scripts/perf-probe-fixture.mjs .nsh/ci-20k | Tee-Object -FilePath .nsh/out/perf-fixture.txt
+
+      - name: 上传探针报告与产物清单
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nsh-probes-report
+          path: |
+            apps/desktop-nsh/.nsh/out/perf-fixture.txt
+            apps/desktop-nsh/.nsh/out/artifact-manifest.json

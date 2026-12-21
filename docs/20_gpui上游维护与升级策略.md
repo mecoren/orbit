@@ -1,7 +1,7 @@
 # 20 GPUI 上游维护与升级策略
 
 > 适用：`apps/desktop-gpui`（独立 Cargo workspace，包名 `orbit-gpui`）。
-> 当前构建链（2026-12-15 起）：`gpui-kit =1.0.0` + 官方 `gpui 0.3.0` / `gpui_platform`
+> 当前构建链（2026-12-15 起）：`gpui-kit =1.1.0` + 官方 `gpui 0.3.0` / `gpui_platform`
 > （crates.io 精确锁版）；本地 `vendor/` 保存的 Argus 同版 `gpui-pre 0.3.15` 补丁集
 > **已退出构建链**，仅作回溯与行为对照。本文回答两个问题：**官方后端升级怎么升、
 > 历史 vendor 补丁与已知能力边界怎么维护**。
@@ -11,14 +11,14 @@
 
 | 组件 | 版本 | 来源 | 说明 |
 | --- | --- | --- | --- |
-| `gpui-kit` | `=1.0.0` | crates.io 精确锁版 | 组件主体；1.x 起 Kit API 按 semver 稳定 |
+| `gpui-kit` | `=1.1.0` | crates.io 精确锁版 | 组件主体；1.x 起 Kit API 按 semver 稳定 |
 | `gpui` / `gpui_platform` | `=0.3.0` | crates.io 官方独立发布 | 1.0 起默认后端（Windows：`gpui_platform_windows` + `gpui_renderer_d3d11`） |
 | `gpui-pre` 补丁集 | `0.3.15`（冻结） | `apps/desktop-gpui/vendor/` | **已退出构建链**，仅作回溯参考；不再参与 `[patch.crates-io]` |
 | Rust | `1.100` | `apps/desktop-gpui/rust-toolchain.toml` | 目录级工具链，不进根 workspace |
 
 **硬约束（历史）**：`gpui-pre` 与 `gpui-pre-windows` 曾是同一补丁集的两半（新增 atlas
 变体等），版本、源码修订必须一起动；只升一个会在 Windows 链接期或渲染路径炸。
-2026-12-15 升级 `gpui-kit =1.0.0` 后默认后端切到官方 `gpui 0.3.0`，vendor 补丁集
+2026-12-15 升级 `gpui-kit =1.0.0` 后默认后端切到官方 `gpui 0.3.0`（2026-12-22 升到 `1.1.0` 保持同后端），vendor 补丁集
 整体退出构建链，这条约束只在回退到 0.13 及以下时适用。
 
 **1.0 后端切换的行为差异与处置（2026-12-15，18aj 第 35 轮更新）**：

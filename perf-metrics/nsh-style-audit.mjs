@@ -154,7 +154,7 @@ ok(
 );
 ok(
   "撤销栈/分诊键盘/托盘降级接线",
-  (await import("node:fs")).readFileSync(path.join(APP, "app/store.ts"), "utf8").includes("pushUndo") &&
+  fs.readFileSync(path.join(APP, "app/store.ts"), "utf8").includes("pushUndo") &&
     appEntry.includes("canUndo()") &&
     actions.includes('keymap.bind("t"') &&
     actions.includes('keymap.bind("backspace"') &&

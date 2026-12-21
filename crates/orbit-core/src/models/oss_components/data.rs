@@ -935,7 +935,7 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
         // ================= GPUI 壳（crates.io / vendor） =================
         c(
             "gpui-kit",
-            "1.0.0",
+            "1.1.0",
             S::Rust,
             "GPUI 桌面应用组件库（标题栏/菜单/输入/虚拟列表）",
             "Apache-2.0",
