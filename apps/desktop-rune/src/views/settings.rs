@@ -4172,14 +4172,18 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
                 rows.push(
                     row_frame(p, false)
                         .key(format!("cloud-orphan-{}", item.hash))
-                        .child(widgets::checkbox(
-                            p,
-                            format!("cloud-orphan-check-{}", item.hash),
-                            checked,
-                            format!("选择 {label}"),
-                            None,
-                            move |s: &mut State| s.toggle_cloud_orphan(&hash),
-                        ))
+                        .hover(p.hover)
+                        .child(
+                            widgets::checkbox(
+                                p,
+                                format!("cloud-orphan-check-{}", item.hash),
+                                checked,
+                                format!("选择 {label}"),
+                                None,
+                                move |s: &mut State| s.toggle_cloud_orphan(&hash),
+                            )
+                            .help(format!("选择 {label}")),
+                        )
                         .child(
                             col()
                                 .grow(1.0)

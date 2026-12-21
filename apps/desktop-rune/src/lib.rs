@@ -5088,10 +5088,12 @@ mod tests {
         assert!(rt.find("table-card").is_some());
     }
 
-    /// 跨字号几何：900×600 + 字号档 4（1.23x）下主视图/页面/设置分区零横向逃逸。
+    /// 跨字号几何：900×600 + 字号档 0/2/4 下主视图/页面/设置分区零横向逃逸；
+    /// 夹具覆盖云端孤儿逐项清单、字体族清除钮与 DEV 测试数据确认条等新行。
     #[test]
     fn max_font_scale_surfaces_have_no_escape() {
         use crate::state::{CalendarMode, Page, QuickView, ViewMode};
+        use orbit_core::api::cloud_sync_api::{CloudUnusedAttachmentView, CloudUnusedScanResult};
 
         let mut task = task_item(1, "超大字号任务标题用于检查换行与截断", 0);
         task.due_date = Some(crate::logic::local_today_zero());
@@ -5110,9 +5112,30 @@ mod tests {
         state.page = Page::Todo;
         state.quick = QuickView::All;
         state.data_dir =
-            std::env::temp_dir().join(format!("orbit-rune-font-max-{}", std::process::id()));
+            std::env::temp_dir().join(format!("orbit-rune-font-matrix-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&state.data_dir);
         state.settings_data = Some(crate::service::SettingsData::default());
-        state.set_font_scale_level(4);
+        state.font_family_input = rune::TextEdit::new("霞鹜文楷, Microsoft YaHei UI");
+        state.dev_seed_confirm = Some((false, 2));
+        state.cloud_orphans = Some(CloudUnusedScanResult {
+            items: vec![CloudUnusedAttachmentView {
+                hash: "0123456789abcdef0123456789abcdef".to_string(),
+                cipher_bytes: 2_097_152,
+                last_modified: 1_797_293_600,
+                kind: "both".to_string(),
+                original_name:
+                    "一个非常非常长的云端孤儿附件文件名用于验证在大字号与最小窗下不会横向逃逸.png"
+                        .to_string(),
+                size_bytes: 4_194_304,
+                is_local_cached: 1,
+                is_uploaded: 1,
+            }],
+            epoch: 1,
+            min_age_secs: 30 * 86_400,
+        });
+        state
+            .cloud_orphans_checked
+            .insert("0123456789abcdef0123456789abcdef".to_string());
         state.rebuild_rows();
         let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(false, 1.0));
         rt.update(|s, _| {
@@ -5131,39 +5154,51 @@ mod tests {
                 }
             }
         };
-        for view in ViewMode::ALL {
+        for scale in [0u8, 2, 4] {
             rt.update(|s, _| {
-                s.page = Page::Todo;
-                s.view_mode = view;
+                s.set_font_scale_level(scale as usize);
+                s.rebuild_rows();
             });
-            if view == ViewMode::Calendar {
-                for mode in CalendarMode::ALL {
-                    rt.update(|s, _| s.calendar_mode = mode);
+            rt.frame(0.0);
+            for view in ViewMode::ALL {
+                rt.update(|s, _| {
+                    s.page = Page::Todo;
+                    s.view_mode = view;
+                });
+                if view == ViewMode::Calendar {
+                    for mode in CalendarMode::ALL {
+                        rt.update(|s, _| s.calendar_mode = mode);
+                        rt.frame(0.0);
+                        check(
+                            &rt,
+                            &format!("s{scale}/Calendar/{}", mode.label()),
+                            &mut failures,
+                        );
+                    }
+                } else {
                     rt.frame(0.0);
-                    check(&rt, &format!("Calendar/{}", mode.label()), &mut failures);
+                    check(&rt, &format!("s{scale}/{}", view.key()), &mut failures);
                 }
-            } else {
+            }
+            for page in [Page::Stats, Page::Trash, Page::About] {
+                rt.update(|s, _| s.page = page);
                 rt.frame(0.0);
-                check(&rt, view.key(), &mut failures);
+                check(&rt, &format!("s{scale}/{page:?}"), &mut failures);
+            }
+            for section in 0..=12u8 {
+                rt.update(|s, _| {
+                    s.page = Page::Settings;
+                    s.settings_section = section;
+                });
+                rt.frame(0.0);
+                check(&rt, &format!("s{scale}/Settings/{section}"), &mut failures);
             }
         }
-        for page in [Page::Stats, Page::Trash, Page::About] {
-            rt.update(|s, _| s.page = page);
-            rt.frame(0.0);
-            check(&rt, &format!("{page:?}"), &mut failures);
-        }
-        for section in 0..=12u8 {
-            rt.update(|s, _| {
-                s.page = Page::Settings;
-                s.settings_section = section;
-            });
-            rt.frame(0.0);
-            check(&rt, &format!("Settings/{section}"), &mut failures);
-        }
         rt.update(|s, _| s.set_font_scale_level(1));
+        let _ = std::fs::remove_dir_all(&rt.state.data_dir);
         assert!(
             failures.is_empty(),
-            "字号档 4 / 900×600 横向逃逸：{}",
+            "字号档 0/2/4 / 900×600 横向逃逸：{}",
             failures.join("; ")
         );
     }
