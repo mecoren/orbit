@@ -25,9 +25,15 @@
 
 ## [Unreleased]
 
-### Rune R53：端到端全流程交付——上游追新 c43facd4、云端孤儿逐项选择、字体族对齐与布局/性能收口（2026-12-22）
+### Rune R53：端到端全流程交付——上游追新 4093099a、云端孤儿逐项选择、字体族对齐与布局/性能收口（2026-12-22）
 
-- **上游追新**：`apps/desktop-rune` Rune / Rune Kit `c5cfdca44d` → `c43facd477`（2026-12-22 dev HEAD，+601 提交：paint/layout/text/runtime 热路径性能优化、a11y/input 修复、virtual-list/retain/partial-damage 修复）；零 API 适配；关于页/诊断版本串同步 `dev c43facd4`；README 补 TEMP/TMP 构建说明；三阶段计划落 `docs/38`。
+- **功能对齐（Tauri 基准）**：云端孤儿附件逐项勾选（全选/取消全选、已选汇总、5s 冷静期、选中/全部删除按 hash+epoch CAS、stale/部分失败/跳过文案、删后自动重扫）；`logic.rs` 新增体积/形态/显示名/日期/汇总/删除 hash 纯函数与用例。
+- **字体族跨壳对齐**：`Prefs.font_family` 与共享 `ui_preferences` 往返（显式清空写空串）；外观页新增「字体族」输入/应用/清除；`theme::set_font_family` 用 Rune `Family::intern` 有界排版池接管默认 sans 槽（Mono/Display 不覆盖），热路径无锁原子读。
+- **DEV 测试数据区**：诊断分区新增仅开发构建可见的测试数据区（300/1,200/5,000 规模、两步确认、生成/清除与结果提示），service release 返回不可用；`rune-parity` 收回 `dev_seed_api` 两条白名单（共享 127 / Tauri 独有 34 / Rune 独有 12）。
+- **UI/布局/守卫**：云端孤儿行 hover/tooltip；900×600 × 字号档 0/2/4 全表面零 Escape 矩阵覆盖新行；表格方向/分组折叠/项目折叠/字体族持久化回归；`rune-style-audit` 42→**48/48**。
+- **性能**：设置搜索命中缓存（查询串+动态来源指纹，单条有界，切分区/清搜索释放），搜索页每帧不再重建/排序动态目录。
+- **验证**：`cargo test --lib` **245 passed ×2**；`cargo fmt -p orbit-rune -- --check` / `cargo check --all-targets --features tooling` / `cargo clippy --all-targets --features tooling -- -D warnings` 0；八门禁全绿；提交链 `402b41f6 → 515660ed → f2b2f204 → c9625e3f → 2822bff4 → 166b3f17 → 831203cb → c3904298 → 7f97638b`（逐节点推送 `origin/main`）。
+- **上游追新**：`apps/desktop-rune` Rune / Rune Kit `c5cfdca44d` → `c43facd477`（+601 提交：paint/layout/text/runtime 热路径性能优化、a11y/input 修复、virtual-list/retain/partial-damage 修复），终验前再追新至互联网最新 dev `4093099add`（2026-12-22 05:09 +1100：SVG 渐变 LUT、ICC TRC LUT、BlurAtlas 复用、AAC/Opus 解码表缓存等性能提交）；零 API 适配；`Cargo.lock` 补 `rune-text-types` 依赖；关于页/诊断版本串同步 `dev 4093099a`；README 补 TEMP/TMP 构建说明；三阶段计划落 `docs/38`。
 
 ### CMP 第三十五轮：优化计划落地与 Flutter 转只读参考（2026-12-21）
 

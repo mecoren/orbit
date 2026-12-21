@@ -3988,3 +3988,15 @@ commit 后合并 main 并推送远端。
   真实 175% DPI 矩阵、`>100k` 硬上限 200k、2 项 rune-kit 上游硬编码（输入框 boxed 面 / 菜单 icon16/gap10）、
   `perf_interact`/`present_probe` 真机路径未入 CI（headless `rune-probes.yml` 已在位）、无独立像素基线。
   本轮只补静态回归守卫，不宣称这些宿主边界已闭环；R51/R52 未重打 release，性能仍引用 R50 读数。
+
+## 六十六、R53 端到端全流程交付（2026-12-22）
+
+> 计划与逐节点结果、边界见 [`docs/38`](38_rune-end-to-end-delivery-2026-12-22.md) §四–§五；本节为状态源摘要。
+
+- **上游追新**：Rune / Rune Kit `c5cfdca44d` → `c43facd477`（2026-12-22 02:18 +1100 dev HEAD，自旧 pin **+601 提交**；paint/layout/text/runtime 性能优化与 a11y/input 修复），终验前再追新至互联网最新 dev `4093099add`（2026-12-22 05:09 +1100：SVG 渐变/ICC LUT/BlurAtlas/AAC·Opus 解码缓存等性能提交）；零 API 适配；`Cargo.lock` 补 `rune-text-types`；关于页/诊断版本串 `dev 4093099a`；README 更新 rev 与 Windows `TEMP/TMP`+OpenSSL 构建说明（`TEMP=/tmp` 导致 MSVC `lib.exe` 1104 的根因已记）。
+- **阶段 1 功能对齐**：① 云端孤儿附件逐项勾选（对齐 Tauri `cloud-unused-attachments-dialog`：逐项复选框/全选-取消全选/已选汇总、5s 冷静期、选中/全部删除 hash+epoch CAS、stale/部分失败/跳过文案、删后自动重扫；`logic.rs` 6 个纯函数 + 纯函数/无头交互用例）；② 字体族跨壳对齐（`Prefs.font_family` + `ui_preferences` 往返（显式清空写空串）、外观页「字体族」输入/应用/清除、设置搜索目录/元数据、`theme::set_font_family` 经 Rune 有界 `Family::intern` 接管默认 sans 槽，Mono/Display 不覆盖）；③ DEV-only 测试数据区（300/1,200/5,000、两步确认、生成/清除、release 无入口且 service 返回不可用；移除 `rune-parity` 两条 `dev_seed_api` 白名单，**共享 127 / Tauri 34 / Rune 12**）；④ 表格排序方向/分组折叠/项目折叠/字体族持久化回归用例。
+- **阶段 2 UI 优化**：云端孤儿行 hover 反馈 + 复选框 tooltip + 两行截断；900×600 × 字号档 0/2/4 × 全视图/页面/13 设置分区零横向 Escape（夹具包含云端孤儿长文件名、字体族清除钮、DEV 测试数据确认条）；`rune-style-audit` 42→**48/48**（新增云端孤儿逐项、字体族跨壳/无锁热路径、DEV 测试数据、布局矩阵、搜索缓存 6 项）。
+- **阶段 3 性能优化**：字体族热路径无锁（`FONT_FAMILY_PTR/LEN` 原子 Acquire/Release 缓存 interned `&'static str`，`style()` 每文本零锁零分配）；设置搜索命中缓存（查询串 + 动态来源指纹 → 命中列表，单条有界，切分区/清搜索释放），搜索页每帧不再重建/排序动态目录；上游 +601 提交含大量 paint/layout/text 性能优化。
+- **验证**：`cargo fmt -p orbit-rune -- --check` 0 + 改动文件 `rustfmt --edition 2024 --check` 0；`cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -D warnings` 0；`cargo test --lib` **245 passed / 0 failed ×2**；八门禁全绿：`RUNE_PARITY_OK`（127/34/12）、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`RUNE_STYLE_AUDIT_OK（48/48）`、`audit-unbounded --gate` 0、`oss-parity --gate`、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`。
+- **提交链**：`402b41f6` → `515660ed` → `f2b2f204` → `c9625e3f` → `2822bff4` → `166b3f17` → `831203cb` → `c3904298` → `7f97638b`（终验前追新 `4093099a`）→ docs 收口提交；全部推送 `origin/main`。
+- **保留边界**：真实签名跨版本升级、非 Windows 真机/keyring/IME/托盘、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 快照硬上限、rune-kit 两项上游硬编码、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包（沿用 R50 0.1.4 性能读数，版本 0.1.5）。

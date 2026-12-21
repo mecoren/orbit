@@ -15,7 +15,7 @@
 | 项 | 取值 |
 | --- | --- |
 | 代码基线 | `main` @ `a48108e8`（`git fetch` 后已是最新；远程仅 `main`，无其他分支可合并） |
-| Rune / Rune Kit | 从 `c5cfdca44d` 升级到互联网最新 dev `c43facd477adbae0c5ea95717e046e9df0780620`（2026-12-22 02:18 +1100，自旧 pin +601 提交；含大量 paint/layout/text/runtime 性能提交与 a11y/input 修复） |
+| Rune / Rune Kit | 从 `c5cfdca44d` 升级到 `c43facd477adbae0c5ea95717e046e9df0780620`（2026-12-22 02:18 +1100 dev HEAD，自旧 pin +601 提交），终验前再次追新至互联网最新 dev `4093099addc2f708d949d522ac76e7f7194f5a95`（2026-12-22 05:09 +1100：SVG 渐变 LUT / ICC TRC LUT / BlurAtlas 复用 / AAC·Opus 解码表缓存等性能提交） |
 | 依赖写法 | 参考 `darkline` / `CodeNomad` / `opencode` / `rune`：`git = "https://github.com/anomalyco/rune"` 固定同一 `rev`，`default-features = false` 按本壳真实消费裁剪特性；本地离线用同 rev worktree path patch |
 | 工具链 | Rust 1.99.1（本目录 `rust-toolchain.toml`）；Windows 构建：`TEMP`/`TMP` 指向仓库内绝对路径 + 复用缓存 OpenSSL（`OPENSSL_NO_VENDOR=1`） |
 | 功能基准 | `apps/desktop-tauri`（React 19 + Tauri 2，2026-12-19 起只读参考） |
@@ -23,8 +23,8 @@
 
 ### 完成判据（Oracle）
 
-1. `cargo fmt --all -- --check`、`cargo check --all-targets --features tooling`、
-   `cargo clippy --all-targets --features tooling -- -D warnings` 退出码 0；
+1. `cargo fmt -p orbit-rune -- --check`（及改动文件 `rustfmt --check`）、`cargo check --all-targets --features tooling`、
+   `cargo clippy --all-targets --features tooling -- -D warnings` 退出码 0（`cargo fmt --all` 会带入路径依赖 `crates/orbit-cmp-ffi` 既有未格式化文件，非本批范围）；
 2. `cargo test --lib` 全绿且用例数只增不减（基线 238，终验 ≥242）两遍复跑通过；
 3. 八门禁通过：`rune-parity`、`ui-entry-parity`、`cross-shell-geometry`、`rune-style-audit`、
    `audit-unbounded --gate`、`oss-parity --gate`、`bump-version --check`、`rune-gate --gate`；
@@ -36,8 +36,8 @@
 
 - 基线测试：修复 MSVC `lib.exe` 的 `TEMP=/tmp` 环境问题后，
   `cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` → **238 passed / 0 failed**。
-- 上游 API 兼容性：`cargo check --all-targets --features tooling --offline` 在 `c43facd4` 上零 API 适配通过；
-  `Cargo.lock` 依赖图无需重解析（仅 rev/关于页版本文案随行更新）。
+- 上游 API 兼容性：`cargo check --all-targets --features tooling --offline` 在当前最终 pin `4093099add` 上零 API 适配通过；
+  `Cargo.lock` 仅补 `rune-text-types` 依赖（其余依赖图不变，rev/关于页版本文案随行更新）。
 
 ## 二、三阶段原子节点计划
 
@@ -78,26 +78,42 @@
 
 ## 三、风险与边界
 
-- **Rune 为 dev 分支**：API 可能漂移；本轮已固定 `c43facd4` 并通过全量编译检查，后续升级须单独批次。
+- **Rune 为 dev 分支**：API 可能漂移；本轮已固定互联网最新 dev `4093099add` 并通过全量编译检查，后续升级须单独批次。
 - **宿主边界（不伪造闭环）**：真实签名跨版本升级、非 Windows 真机（macOS/Linux keyring/IME/托盘）、读屏/NVDA、
   真实 175% DPI 矩阵、`>200k` 任务快照硬上限、上游 rune-kit 两项硬编码（输入框 boxed 面、菜单 icon16/gap10）
   仍登记为边界；本轮只交付可执行项与静态/无头回归证据。
 - **本机环境**：MSVC `lib.exe`/`zstd-sys` 需 `TEMP`/`TMP` 指向仓库内绝对路径；OpenSSL 复用既有缓存；
   测试默认 `--offline --config .cargo/local.toml`，提交清单仍为官方 git rev。
 
-## 四、实施结果（执行中回填）
+## 四、实施结果
 
 | 节点 | 状态 | 落地与验证 |
 | --- | --- | --- |
-| R53-0-1 | 进行中 | 待回填 |
-| R53-0-2 | 待开始 | — |
-| R53-1-1 | 待开始 | — |
-| R53-1-2 | 待开始 | — |
-| R53-1-3 | 待开始 | — |
-| R53-2-1 | 待开始 | — |
-| R53-2-2 | 待开始 | — |
-| R53-2-3 | 待开始 | — |
-| R53-2-4 | 待开始 | — |
-| R53-3-1 | 待开始 | — |
-| R53-3-2 | 待开始 | — |
-| R53-3-3 | 待开始 | — |
+| R53-0-1 | 完成 | `402b41f6`：基线 `git fetch/pull`（仅 main，无其他分支）；上游 rev `c5cfdca44d → c43facd477`（+601 提交）→ 终验前追新至互联网最新 `4093099add`（2026-12-22 05:09 +1100）；`Cargo.lock` 补 `rune-text-types`；关于页/诊断版本串同步 `dev 4093099a`；README 更新 rev 与 Windows TEMP/TMP+OpenSSL 构建说明；`cargo check --all-targets --features tooling` 0 |
+| R53-0-2 | 完成 | `515660ed`：`docs/38` 三阶段计划落盘、docs/README 索引、CHANGELOG 与账本开轮 |
+| R53-1-1 | 完成 | `f2b2f204`：云端孤儿附件逐项勾选（对齐 Tauri `cloud-unused-attachments-dialog`）：逐项复选框/全选-取消全选/已选汇总、5s 冷静期确认、选中/全部删除按 hash+epoch CAS、stale/部分失败/跳过文案、删后自动重扫；`logic.rs` 体积/形态/显示名/日期/汇总/删除 hash 纯函数；新增 2 类用例（纯函数 + 无头渲染/点击/冷静期/重扫）；**240 passed** |
+| R53-1-2 | 完成 | `c9625e3f`：字体族跨壳对齐：`Prefs.font_family` + 共享镜像往返（空串显式清空）；外观页「字体族」输入/应用/清除/回车提交；`theme::set_font_family` 用 `Family::intern` 有界池并接管默认 sans 槽（Mono/Display 不覆盖）；设置搜索目录/元数据/动态目录补充；新增共享往返、外观交互、主题字族用例；**242 passed**；`UI_ENTRY_PARITY_OK` |
+| R53-1-3 | 完成 | `2822bff4`：DEV-only 测试数据区（300/1,200/5,000 规模、两步确认、生成/清除、结果提示，release 无入口且 service 返回不可用）；移除 `rune-parity` 两条 `dev_seed_api` 白名单；表格排序方向/分组折叠/项目折叠/字体族持久化回归用例；**244 passed**；`RUNE_PARITY_OK` |
+| R53-2-1 | 完成 | `166b3f17`：云端孤儿行 hover 反馈与复选框 tooltip、两行截断保持卡片节奏；新增长文件名/字体族清除钮/DEV 测试数据确认条夹具并验证零 Escape |
+| R53-2-2 | 完成 | `166b3f17`/`c9625e3f`：外观页字体族行接入 `field-字体族` 行原语，900×600 字号 0/2/4 矩阵无溢出；搜索可定位「字体族」与开发构建测试数据 |
+| R53-2-3 | 完成 | `166b3f17`：900×600 × 字号档 0/2/4 × 全视图/全页面/13 设置分区零横向 Escape（含新行夹具）；新增 `preferences_persist_table_sort_and_collapsed_state` 回归 |
+| R53-2-4 | 完成 | `c3904298`：`rune-style-audit` 42→**48/48**（云端孤儿逐项、字体族跨壳/无锁热路径、DEV 测试数据、布局矩阵、搜索缓存 6 项）；clippy `collapsible_if` 修复 |
+| R53-3-1 | 完成 | `c9625e3f`：`theme::style()` 字体族热路径无锁（`FONT_FAMILY_PTR/LEN` 原子 Acquire/Release，interned `&'static str`，无锁无分配）；`font_family_applies_to_sans_slot_and_clears` 用例 |
+| R53-3-2 | 完成 | `831203cb`：设置搜索命中缓存（查询串 + 动态来源指纹 → 命中列表，单条有界，切分区/清搜索释放）；搜索页每帧不再重建动态目录；缓存复用/数据变化失效/清空用例；**245 passed** |
+| R53-3-3 | 完成 | 本提交：fmt（`cargo fmt -p orbit-rune -- --check` + 改动文件 `rustfmt --check` 0）、check 0、clippy `-D warnings` 0、`cargo test --lib` **245 passed ×2**、八门禁全绿；文档/CHANGELOG/README/账本回填（release 产物见 §五） |
+
+## 五、终验证据（2026-12-22）
+
+- **提交链**：`402b41f6` → `515660ed` → `f2b2f204` → `c9625e3f` → `2822bff4` → `166b3f17` → `831203cb` → `c3904298` → `7f97638b`（终验前追新 `4093099a`）→ 本提交；均已推送 `origin/main`。
+- **源码检查**：`cargo fmt -p orbit-rune -- --check` 0、改动文件 `rustfmt --edition 2024 --check` 0；
+  `cargo check --all-targets --features tooling --offline --config .cargo/local.toml` 0；
+  `cargo clippy --all-targets --features tooling --offline --config .cargo/local.toml -- -D warnings` 0。
+  说明：`cargo fmt --all -- --check` 会递归格式化路径依赖 `crates/orbit-cmp-ffi/src/lib.rs`（HEAD 既有未格式化文件，非本批改动，不顺手修改），故以 `-p orbit-rune` + 改动文件校验为准。
+- **单测**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **245 passed / 0 failed ×2**（基线 238，新增 7 条：云端孤儿纯函数/交互、字体族共享往返/外观交互/主题字族、DEV 测试数据、偏好持久化回归、搜索缓存；终验在最终 pin `4093099a` 上复跑通过）。
+- **八门禁**：`RUNE_PARITY_OK`（共享 127 / Tauri 独有 34 / Rune 独有 12；`dev_seed_api` 两条转入共享）；
+  `UI_ENTRY_PARITY_OK`（13 分区 / 5 路由 / 20 共享键）；`CROSS_SHELL_GEOMETRY_OK`；
+  `RUNE_STYLE_AUDIT_OK（48/48）`；`audit-unbounded --gate` 0 命中；`oss-parity --gate` 通过；
+  `VERSION_SYNC_OK: 0.1.5`；`RUNE_GATE_OK（20 项）`（性能基线沿用 R50 真机读数，本轮未改快照/绘制热路径；上游 +601 提交含大量 paint/layout/text 性能优化）。
+- **持久化/跨壳回归**：`preferences_persist_table_sort_and_collapsed_state` 覆盖 `table_sort_desc`/`collapsed_groups`/`collapsed_projects`/`font_family` 经 `save_prefs → load_synced → ui_preferences → apply_shared_values` 往返；`font_family` 显式清空写空串镜像。
+- **构建环境**：MSVC `lib.exe` 需 `TEMP/TMP` 指向仓库内绝对路径（否则 `zstd-sys` 报 1104）；OpenSSL 复用缓存 + `OPENSSL_NO_VENDOR=1`；离线构建使用 `.cargo/local.toml` 指向同 rev 本地 worktree（不提交），提交清单仍为官方 git rev。
+- **保留边界（不伪造）**：真实签名跨版本升级、非 Windows 真机（macOS/Linux keyring/IME/托盘）、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 任务快照硬上限、rune-kit 上游两项硬编码（输入框 boxed 面、菜单 icon16/gap10）、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包（沿用 R50 0.1.4 读数；版本 0.1.5）。
