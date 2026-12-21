@@ -983,4 +983,32 @@ mod tests {
         assert_eq!(tasks["items"].as_array().unwrap().len(), 1);
         assert_eq!(tasks["items"][0]["title"], "备份任务");
     }
+
+    #[test]
+    fn core_task_json_covers_cross_shell_fixture_keys() {
+        let _guard = TEST_LOCK.lock();
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/cross-shell/task_flutter_dto_v1.json"
+        ))
+        .expect("跨端 DTO 夹具必须是合法 JSON");
+        let fixture_keys: Vec<&String> = fixture
+            .as_object()
+            .expect("夹具应为 JSON 对象")
+            .keys()
+            .collect();
+
+        let dir = tempfile::tempdir().unwrap();
+        init_temp(&dir);
+        let created = call_ok(
+            "create_task",
+            json!({ "title": "schema fixture task", "priority": 4, "duration_minutes": 45 }),
+        );
+        let task = created["task"].as_object().expect("task 应为 JSON 对象");
+        for key in fixture_keys {
+            assert!(
+                task.contains_key(key),
+                "core TodoTask 输出缺少跨端夹具字段 `{key}`"
+            );
+        }
+    }
 }

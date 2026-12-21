@@ -463,6 +463,38 @@ for (const label of ['编辑操作', '诊断', '存储清理', '更新日志', '
   check(`设置入口：${label}`, settingsSource.includes(label));
 }
 
+// 6.5 跨端桥/附件/时间精度与无障碍回归（2026-12-21 优化批次）
+const ffiLib = readFileSync(join(repo, 'crates/orbit-cmp-ffi/src/lib.rs'), 'utf8');
+const ffiKotlin = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/ffi/OrbitCoreNative.kt');
+check('CMP FFI 业务域 ops 覆盖 todo/备份（48 ops）',
+  ffiLib.includes('export_backup_v2') && ffiLib.includes('import_backup_v2') &&
+  ffiLib.includes('complete_task') && ffiLib.includes('create_subtask') &&
+  ffiLib.includes('OPS.len()') && ffiKotlin.includes('object OrbitCoreBridge') &&
+  ffiKotlin.includes('fun exportBackupV2('));
+check('跨壳语义/格式夹具存在且双向对拍',
+  existsSync(join(repo, 'fixtures/cross-shell/task_flutter_dto_v1.json')) &&
+  existsSync(join(repo, 'fixtures/cross-shell/task_cmp_expected_v1.json')) &&
+  existsSync(join(repo, 'fixtures/cross-shell/core_v2_backup.orfullsync.b64')) &&
+  existsSync(join(repo, 'fixtures/cross-shell/cmp_core_v2_backup.orfullsync.b64')) &&
+  existsSync(join(repo, 'crates/orbit-core/tests/cmp_backup_interop.rs')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/CoreBackupFixtureTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitCoreBridgeTest.kt')));
+check('附件上限 50MB + 非图片打开端口',
+  r27Repo.includes('MAX_SINGLE_BYTES = 50L') && r27Repo.includes('MAX_BYTES_PER_TASK = 50L') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt').includes('点按打开') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/io/PlatformFileIO.kt').includes('fun openBytes(') &&
+  read('composeApp/src/androidMain/kotlin/cn/wait/orbit/cmp/core/io/AndroidFileIO.kt').includes('ACTION_VIEW') &&
+  read('androidApp/src/main/res/xml/file_paths.xml').includes('path="open/"'));
+check('完成时刻毫秒精度贯通 ICS/OFS2/CSV',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val doneAtMs: Long? = null') &&
+  r27Repo.includes('task.doneAtMs ?: task.doneAt?.let { epochDayStartMillis(it) }') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CoreBackupCodec.kt').includes('doneAtMs = row.long("done_at")') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/TimestampPrecisionTest.kt')));
+check('无障碍回归 4 例（页头/色板/勾选语义与 48dp）',
+  read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitA11yTest.kt').includes('pageHeaderBackButtonExposesDescriptionAnd48DpTarget') &&
+  read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitA11yTest.kt').includes('colorSwatchesKeep48DpTargetsAndSelectOnTap') &&
+  read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitA11yTest.kt').includes('assertIsToggleable()'));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
