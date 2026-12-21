@@ -252,8 +252,8 @@ for (const route of tauriRoutes) {
   }
 }
 
-// 双壳共享偏好键：Tauri `UI_PREFERENCE_KEYS` 与 GPUI `SHARED_KEYS` 必须同集
-// （集合比较，顺序不限）；新增/改名一侧漏改即拦停。
+// 三壳共享偏好键：Tauri `UI_PREFERENCE_KEYS` / GPUI `SHARED_KEYS` / Rune `SHARED_KEYS`
+// 必须同集（集合比较，顺序不限）；新增/改名一侧漏改即拦停。
 const tauriPrefKeys = parseStringArray(
   read("apps/desktop-tauri/src/lib/ui-preferences.ts"),
   /export const UI_PREFERENCE_KEYS = \[([\s\S]*?)\] as const;/,
@@ -264,14 +264,25 @@ const gpuiPrefKeys = parseStringArray(
   /pub const SHARED_KEYS: \[&str; \d+\] = \[([\s\S]*?)\];/,
   "SHARED_KEYS",
 );
+const runePrefKeys = parseStringArray(
+  read("apps/desktop-rune/src/settings.rs"),
+  /pub const SHARED_KEYS: \[&str; \d+\] = \[([\s\S]*?)\];/,
+  "Rune SHARED_KEYS",
+);
 if (tauriPrefKeys.length === 0) problems.push("未解析到 Tauri UI_PREFERENCE_KEYS");
 if (gpuiPrefKeys.length === 0) problems.push("未解析到 GPUI SHARED_KEYS");
+if (runePrefKeys.length === 0) problems.push("未解析到 Rune SHARED_KEYS");
 const tauriPrefSet = new Set(tauriPrefKeys);
 const gpuiPrefSet = new Set(gpuiPrefKeys);
+const runePrefSet = new Set(runePrefKeys);
 for (const key of tauriPrefSet) {
   if (!gpuiPrefSet.has(key)) problems.push(`共享偏好键 GPUI 缺失：${key}`);
+  if (!runePrefSet.has(key)) problems.push(`共享偏好键 Rune 缺失：${key}`);
 }
 for (const key of gpuiPrefSet) {
+  if (!tauriPrefSet.has(key)) problems.push(`共享偏好键 Tauri 缺失：${key}`);
+}
+for (const key of runePrefSet) {
   if (!tauriPrefSet.has(key)) problems.push(`共享偏好键 Tauri 缺失：${key}`);
 }
 

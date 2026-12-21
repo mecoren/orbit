@@ -161,6 +161,8 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (10, "今日摘要预览"),
     (10, "提醒"),
     // 诊断
+    (11, "运行环境"),
+    (11, "设备标识"),
     (11, "数据库体积"),
     (11, "附件缓存"),
     (11, "墓碑行"),
@@ -190,6 +192,10 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (12, "摘要"),
     (12, "变更"),
     (12, "来源"),
+    (12, "筛选组件"),
+    (12, "来源筛选"),
+    (12, "排序"),
+    (12, "匹配组件"),
 ];
 
 /// 分区卡标题块：18px 标题 + 12px 说明。
@@ -497,6 +503,11 @@ pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
         "今日摘要预览" => (&icons::BELL, Some("立即生成一条摘要预览")),
         "提醒" => (&icons::BELL, Some("到期提醒与持续提醒")),
         // 诊断
+        "运行环境" => (&icons::INFO, Some("操作系统、架构与当前壳层版本")),
+        "设备标识" => (
+            &icons::INFO,
+            Some("本机设备唯一标识（云同步清单与备份命名使用）"),
+        ),
         "数据库体积" => (&icons::DATABASE, Some("SQLite 文件占用")),
         "附件缓存" => (&icons::HARD_DRIVE, Some("本地附件内容寻址缓存占用")),
         "墓碑行" => (&icons::ARCHIVE, Some("软删等待同步的行数")),
@@ -518,6 +529,17 @@ pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
             &icons::FILE_TEXT,
             Some("logs/orbit.log（env_logger 文件目标）"),
         ),
+        // 关于 · 开源组件筛选/排序
+        "筛选组件" => (&icons::FILTER, Some("按组件名、许可证或来源筛选开源组件")),
+        "来源筛选" => (
+            &icons::FILTER,
+            Some("按来源归类筛选：全部 / Rune / 第三方 / Orbit"),
+        ),
+        "排序" => (
+            &icons::ARROW_UP_DOWN,
+            Some("按名称、许可证或来源排序，可切换升/降序"),
+        ),
+        "匹配组件" => (&icons::LAYERS, Some("当前筛选与排序下的开源组件数量")),
         // 关于
         "分区" => (
             &icons::LAYERS,

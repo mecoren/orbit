@@ -622,7 +622,16 @@ fn board_card(
                     el().key(format!("board-fav-{id}"))
                         .role("button")
                         .focusable(true)
-                        .label("收藏")
+                        .label(if task.favorite {
+                            "取消收藏"
+                        } else {
+                            "收藏"
+                        })
+                        .help(if task.favorite {
+                            "取消收藏"
+                        } else {
+                            "收藏"
+                        })
                         .size(22.0, 22.0)
                         .center()
                         .radius(RADIUS)

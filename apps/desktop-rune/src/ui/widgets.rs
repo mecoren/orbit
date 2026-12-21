@@ -303,6 +303,7 @@ fn nav_row_shell(
         .key(key)
         .role("button")
         .label(name.clone())
+        .help(name.clone())
         .focusable(true)
         .h(NAV_ROW_HEIGHT)
         .mx(NAV_INSET)

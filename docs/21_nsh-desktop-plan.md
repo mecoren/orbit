@@ -1067,3 +1067,36 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 
 - 沿用 §21.5.2：无 Inno Setup 6 / `NSH_UPDATER_SECRET`，仅便携 zip 与 `.iss`；macOS/Linux 打包、真实系统注册/UIA/IME、150%/175% 真机矩阵属宿主人工验收边界；`bootMs` 为窗口句柄可见（≠可交互首帧），无滚动/render p95；100k 快照仍全量读取上限。
 - 并行会话共享 Cargo 目标目录时偶发 `LNK1318` PDB 争用，属构建环境问题（重试即绿），不伪造为代码通过。
+
+## 23. N52 静态设计令牌审计与 CI 接入（2026-12-21）
+
+触发：用户要求按 docs/36 计划对 Rune / GPUI 主做并完成 NSH 可执行项；NSH 签名安装/外部密钥属宿主边界，
+本轮补可静态防漂移的设计令牌与组件门禁。
+
+- 新增 `perf-metrics/nsh-style-audit.mjs`（零依赖，17 项）：窗口默认 1280×832 / 最小 900×600；标题栏 48 +
+  `controls: "app"` + `backdrop: "window"`；单实例/更新清单；`themes/orbit.json` token（控件 32 / 卡片 26 /
+  触控 44 / 遮罩 0.32）；5 套主题预设 + 默认预设/自定义模型；`app/` 仅允许 `nsh` / `nsh/base` / `orbit-native` /
+  相对导入（零第三方 UI 库、零 `nsh-miuix`）；`kit.tsx` 原语入口；窗口钮 46×48；`setFontScale` 五档；
+  任务列表/表格/回收站 `List` 虚拟化；13 设置分区顺序与 GPUI/Tauri 一致。
+- 已接入 `.github/workflows/ci.yml` perf-gate（与 `rune-style-audit` 同列）；本地复跑 `NSH_STYLE_AUDIT_OK（17/17）`。
+- 宿主边界沿用 §22.4（Inno Setup 6 / `NSH_UPDATER_SECRET` / mac/Linux 打包 / 真实 UIA/IME/DPI），不伪造闭环。
+
+
+## 24. N-P0/X-P1：NSH 0.1.5 重打包、产物清单与冒烟防陈旧（2026-12-21）
+
+- 背景：`nsh.json` 已升到 `0.1.5`（build 11），但本机 `.nsh/out` 仍是 `0.1.4` 旧包；`smoke-packaged.mjs`
+  只闻进程落库、不校验版本，旧包可冒烟通过造成「已交付 0.1.5」假象。
+- 落地：`package-windows.mjs` 改为打包后校验 `Orbit/Orbit.exe`、`Orbit-<version>-windows-x86_64.zip`、
+  `Orbit.zip` 存在且非空，生成 `.nsh/out/artifact-manifest.json`（version/build/bytes/sha256/updaterSecretConfigured）；
+  支持 `--verify` 只校验现有产物。`smoke-packaged.mjs` 读取清单并拒绝与当前 `nsh.json` 版本不一致的陈旧包，
+  成功输出带 `version=0.1.5`。`release.yml` 的 `nsh-windows` 改走 `scripts/package-windows.mjs`，确保发版也落清单。
+- 重打包（2026-12-21）：`nsh 0.10.0 (f82061a)` + 本机缓存 OpenSSL（`OPENSSL_NO_VENDOR=1` +
+  `OPENSSL_DIR=...openssl-sys.../install`）重打 0.1.5；release runner 30m16s（首次冷编），产物
+  `Orbit.exe` **54,368,256 B**（sha256 前 16 `dc61c14adfc6cf37`）、`Orbit-0.1.5-windows-x86_64.zip` /
+  `Orbit.zip` **32,752,936 B**（sha256 前 16 `1bf8d794328a80e5`）；`Orbit.iss` 已生成但本机无 Inno Setup 6
+  未编译安装器，`NSH_UPDATER_SECRET` 未配置（manifest `updaterSecretConfigured=false`），签名安装/应用内更新仍为宿主边界。
+- 验证：`node apps/desktop-nsh/scripts/package-windows.mjs --verify` →
+  `NSH_PACKAGE_OK version=0.1.5 build=11 ...`；`node apps/desktop-nsh/scripts/smoke-packaged.mjs` →
+  `ORBIT_NSH_SMOKE_OK pid=10000 version=0.1.5 booted=true`。已清理 `.nsh/out` 旧 0.1.4 zip。
+- 说明：本机 MSYS perl 触发 `openssl-src` 失败，重打包用 NSH 原生 crate 缓存 OpenSSL 复用；CI 继续使用
+  runner 自带 Strawberry Perl/NASM。GPUI/Rune 当前仍无本机 release 产物，留待 X-P1-0 后续处理。

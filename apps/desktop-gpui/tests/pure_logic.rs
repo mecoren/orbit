@@ -2320,6 +2320,49 @@ fn shared_preferences_export_active_custom_theme_as_custom_palette() {
     );
 }
 
+#[test]
+fn shared_collapsed_keys_use_tauri_comma_format_and_parse_both() {
+    let mut settings = gpui_settings::Settings {
+        collapsed_sections: vec!["overdue".into(), "planned-1".into()],
+        ..Default::default()
+    };
+    let updates = gpui_settings::shared_values(&settings);
+    assert_eq!(
+        updates.get("todo_section_collapsed"),
+        Some(&Some("overdue".to_string()))
+    );
+    assert_eq!(
+        updates.get("todo_planned_collapsed"),
+        Some(&Some("today".to_string()))
+    );
+
+    let mut values = BTreeMap::new();
+    values.insert("todo_section_collapsed".to_string(), "overdue".to_string());
+    values.insert("todo_planned_collapsed".to_string(), "tomorrow".to_string());
+    let mut target = gpui_settings::Settings::default();
+    gpui_settings::apply_shared_values(&mut target, &values);
+    assert_eq!(
+        target.collapsed_sections,
+        vec!["overdue".to_string(), "planned-2".to_string()]
+    );
+
+    // 旧版 GPUI JSON 数组与 Rune 并存时仍可解析。
+    values.insert(
+        "todo_planned_collapsed".to_string(),
+        r#"["planned-0","planned-3"]"#.to_string(),
+    );
+    gpui_settings::apply_shared_values(&mut target, &values);
+    assert_eq!(
+        target.collapsed_sections,
+        vec![
+            "overdue".to_string(),
+            "planned-0".to_string(),
+            "planned-3".to_string()
+        ]
+    );
+    settings.collapsed_sections.clear();
+}
+
 // ---------------------------------------------------------------------------
 // 日历滚轮步进（Tauri shared/wheel-nav.ts 同口径）
 // ---------------------------------------------------------------------------

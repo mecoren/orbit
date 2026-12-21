@@ -268,10 +268,29 @@ pub fn shared_values(settings: &Settings) -> BTreeMap<String, Option<String>> {
         "desc_preview_delay".into(),
         Some(settings.desc_preview_delay_ms.to_string()),
     );
-    values.insert(
-        "todo_section_collapsed".into(),
-        serde_json::to_string(&settings.collapsed_sections).ok(),
-    );
+    // 折叠键与 Tauri 同口径：section 逗号串（overdue…），planned 用 bucket 名
+    // （earlier/today/tomorrow/later）；同时兼容读取旧版 JSON 数组与 Rune 的逗号串。
+    let section_collapsed = settings
+        .collapsed_sections
+        .iter()
+        .filter(|key| !key.starts_with("planned-"))
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(",");
+    values.insert("todo_section_collapsed".into(), Some(section_collapsed));
+    let planned_collapsed = settings
+        .collapsed_sections
+        .iter()
+        .filter_map(|key| match key.as_str() {
+            "planned-0" | "earlier" | "planned-先前" => Some("earlier"),
+            "planned-1" | "today" | "planned-今天" => Some("today"),
+            "planned-2" | "tomorrow" | "planned-明天" => Some("tomorrow"),
+            "planned-3" | "later" | "planned-稍后" => Some("later"),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    values.insert("todo_planned_collapsed".into(), Some(planned_collapsed));
     if let Some(font) = &settings.font_family {
         values.insert("font_family".into(), Some(font.clone()));
     }
@@ -442,20 +461,49 @@ pub fn apply_shared_values(settings: &mut Settings, values: &BTreeMap<String, St
             _ => {}
         }
     }
-    if let Some(raw) = values.get("todo_section_collapsed")
-        && let Ok(sections) = serde_json::from_str::<Vec<String>>(raw)
-    {
-        settings.collapsed_sections = sections;
-    }
-    if let Some(raw) = values.get("todo_planned_collapsed")
-        && let Ok(planned) = serde_json::from_str::<Vec<String>>(raw)
-    {
-        for section in planned {
+    if let Some(raw) = values.get("todo_section_collapsed") {
+        settings
+            .collapsed_sections
+            .retain(|section| section.starts_with("planned-"));
+        for section in parse_shared_list(raw) {
             if !settings.collapsed_sections.contains(&section) {
                 settings.collapsed_sections.push(section);
             }
         }
     }
+    if let Some(raw) = values.get("todo_planned_collapsed") {
+        settings
+            .collapsed_sections
+            .retain(|section| !section.starts_with("planned-"));
+        for token in parse_shared_list(raw) {
+            let section = match token.as_str() {
+                "earlier" | "planned-0" | "planned-先前" => "planned-0",
+                "today" | "planned-1" | "planned-今天" => "planned-1",
+                "tomorrow" | "planned-2" | "planned-明天" => "planned-2",
+                "later" | "planned-3" | "planned-稍后" => "planned-3",
+                _ => continue,
+            };
+            if !settings.collapsed_sections.iter().any(|key| key == section) {
+                settings.collapsed_sections.push(section.to_string());
+            }
+        }
+    }
+}
+
+/// 共享列表值兼容 Tauri/Rune 逗号分隔与 GPUI 旧版 JSON 数组两种形态。
+fn parse_shared_list(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if trimmed.starts_with('[') {
+        return serde_json::from_str::<Vec<String>>(trimmed).unwrap_or_default();
+    }
+    trimmed
+        .split(',')
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
 }
 
 fn now_ms() -> i64 {
@@ -766,5 +814,49 @@ mod tests {
         let settings = Settings::default();
         assert!(settings.sync_on_exit);
         assert_eq!(settings.accent_color, None);
+    }
+
+    #[test]
+    fn shared_collapsed_keys_use_tauri_comma_format_and_parse_both() {
+        let mut settings = Settings::default();
+        settings.collapsed_sections = vec!["overdue".into(), "planned-1".into()];
+        let values = shared_values(&settings);
+        assert_eq!(
+            values
+                .get("todo_section_collapsed")
+                .and_then(Option::as_deref),
+            Some("overdue")
+        );
+        assert_eq!(
+            values
+                .get("todo_planned_collapsed")
+                .and_then(Option::as_deref),
+            Some("today")
+        );
+
+        let mut parsed = Settings::default();
+        let mut values = BTreeMap::new();
+        values.insert("todo_section_collapsed".into(), "overdue".into());
+        values.insert("todo_planned_collapsed".into(), "tomorrow".into());
+        apply_shared_values(&mut parsed, &values);
+        assert_eq!(
+            parsed.collapsed_sections,
+            vec!["overdue".to_string(), "planned-2".to_string()]
+        );
+
+        values.insert("todo_section_collapsed".into(), r#"["overdue"]"#.into());
+        values.insert(
+            "todo_planned_collapsed".into(),
+            r#"["planned-0","planned-3"]"#.into(),
+        );
+        apply_shared_values(&mut parsed, &values);
+        assert_eq!(
+            parsed.collapsed_sections,
+            vec![
+                "overdue".to_string(),
+                "planned-0".to_string(),
+                "planned-3".to_string()
+            ]
+        );
     }
 }

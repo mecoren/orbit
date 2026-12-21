@@ -2011,6 +2011,7 @@ mod tests {
                 rows: vec![CsvImportRow {
                     source_line: 2,
                     project_title: None,
+                    labels: vec!["工作".to_string()],
                     input: TodoTaskCreateInput {
                         title: "示例任务".to_string(),
                         ..Default::default()
@@ -2019,6 +2020,7 @@ mod tests {
                 }],
                 stats: CsvImportStats {
                     success: 1,
+                    notes: vec!["第 3 行：标题为空，已跳过".to_string()],
                     ..Default::default()
                 },
             }),
@@ -2038,6 +2040,8 @@ mod tests {
             "csv-preset-opt-2",
             "csv-preset-opt-3",
             "csv-preview-stats",
+            "csv-preview-notes",
+            "csv-row-labels-2",
             "csv-confirm",
             "csv-cancel",
         ] {
@@ -4527,5 +4531,257 @@ mod tests {
         state.cancel_simple_confirm();
         assert!(state.simple_confirm.is_none());
         assert_eq!(state.multi.len(), 2);
+    }
+
+    /// 关于页开源组件：查询/来源筛选/排序/详情展开均可交互。
+    #[test]
+    fn about_oss_filter_sort_and_detail_render() {
+        use crate::state::Page;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::About;
+        state.about_tab = 3;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-about-oss-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "about-oss-query",
+            "about-oss-filter",
+            "about-oss-sort",
+            "about-oss-dir",
+            "setting-rune",
+            "setting-tokio",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+
+        rt.update(|s, _| s.about_oss_filter = 1);
+        rt.frame(0.0);
+        assert!(rt.find("setting-rune").is_some());
+        assert!(rt.find("setting-rune-kit").is_some());
+        assert!(
+            rt.find("setting-tokio").is_none(),
+            "来源筛选应隐藏第三方组件"
+        );
+
+        rt.update(|s, _| {
+            s.about_oss_filter = 0;
+            s.about_oss_query = rune::TextEdit::new("serde");
+        });
+        rt.frame(0.0);
+        assert!(rt.find("setting-serde").is_some());
+        assert!(rt.find("setting-serde_json").is_some());
+        assert!(rt.find("setting-tokio").is_none(), "查询应过滤组件");
+
+        rt.update(|s, _| {
+            s.about_oss_filter = 1;
+            s.about_oss_query = rune::TextEdit::new("");
+            s.about_oss_sort = 0;
+            s.about_oss_desc = false;
+        });
+        rt.frame(0.0);
+        let (x, y) = rt
+            .find("about-oss-toggle-rune")
+            .expect("rune detail toggle");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find("about-oss-detail-rune").is_some(),
+            "点击详情应展开组件明细"
+        );
+    }
+
+    /// 诊断分区补齐运行环境与设备标识（可复制）行。
+    #[test]
+    fn diagnostics_shows_environment_and_device_id() {
+        use crate::state::Page;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Settings;
+        state.settings_section = 11;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-diagnostics-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "setting-运行环境",
+            "action-设备标识",
+            "setting-数据库体积",
+            "setting-附件缓存",
+            "setting-墓碑行",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
+    /// 附件移除与子任务删除先走二次确认弹层（R52）。
+    #[test]
+    fn attachment_and_subtask_delete_require_confirmation() {
+        let mut state = State::default();
+        state.ask_remove_attachment(9);
+        let confirm = state.simple_confirm.as_ref().expect("attachment confirm");
+        assert_eq!(confirm.kind, "attachment-remove");
+        assert_eq!(confirm.target, Some(9));
+        state.cancel_simple_confirm();
+        assert!(state.simple_confirm.is_none());
+
+        state.ask_delete_subtask(7, "子任务甲");
+        let confirm = state.simple_confirm.as_ref().expect("subtask confirm");
+        assert_eq!(confirm.kind, "subtask-delete");
+        assert_eq!(confirm.target, Some(7));
+        assert!(confirm.message.contains("子任务甲"));
+    }
+
+    /// 列表分组头可点击折叠/展开：折叠后任务行隐藏，再点恢复。
+    #[test]
+    fn list_group_header_click_toggles_collapsed_rows() {
+        use crate::state::{Page, QuickView};
+
+        let mut task = task_item(1, "逾期任务", 0);
+        task.due_date = Some(crate::logic::now_ms() - 3_600_000);
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            all: 1,
+            undone: 1,
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.task_by_id.insert(1, 0);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-group-toggle-{}", std::process::id()));
+        state.rebuild_rows();
+        assert!(!state.collapsed.contains("overdue"));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(
+            matches!(
+                rt.state.rows.first(),
+                Some(crate::logic::ListRow::Header { key, .. }) if key == "overdue"
+            ),
+            "首行应为逾期分组头：{:?}",
+            rt.state.rows.len()
+        );
+        let (x, y) = rt.find("overdue").expect("overdue header");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.collapsed.contains("overdue"), "点击分组头应折叠");
+        assert!(rt.find("task-1").is_none(), "折叠后任务行隐藏");
+        let (x, y) = rt.find("overdue").expect("overdue header");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(!rt.state.collapsed.contains("overdue"), "再点应展开");
+        assert!(rt.find("task-1").is_some(), "展开后任务行恢复");
+    }
+
+    /// 表格空库显示页面级 EmptyState（不再是一张空白卡）。
+    #[test]
+    fn table_empty_state_renders_inside_card() {
+        use crate::state::{Page, ViewMode};
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.view_mode = ViewMode::Table;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-table-empty-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("table-empty").is_some(), "空表应渲染 EmptyState");
+        assert!(rt.find("table-card").is_some());
+    }
+
+    /// 跨字号几何：900×600 + 字号档 4（1.23x）下主视图/页面/设置分区零横向逃逸。
+    #[test]
+    fn max_font_scale_surfaces_have_no_escape() {
+        use crate::state::{CalendarMode, Page, QuickView, ViewMode};
+
+        let mut task = task_item(1, "超大字号任务标题用于检查换行与截断", 0);
+        task.due_date = Some(crate::logic::local_today_zero());
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            projects: vec![project(1, "p1", "工作项目", None)],
+            all: 1,
+            undone: 1,
+            today: 1,
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.task_by_id.insert(1, 0);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-font-max-{}", std::process::id()));
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.set_font_scale_level(4);
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, _| {
+            s.viewport_w = 900.0;
+            s.viewport_h = 600.0;
+        });
+        rt.frame(0.0);
+        let mut failures = Vec::new();
+        let check = |rt: &Runtime<State>, label: &str, failures: &mut Vec<String>| {
+            for warning in rt.overflow_warnings() {
+                if matches!(warning.kind, rune::OverflowKind::Escape) {
+                    failures.push(format!(
+                        "[{label}] {}（{:.1}pt）",
+                        warning.message, warning.overflow_pt
+                    ));
+                }
+            }
+        };
+        for view in ViewMode::ALL {
+            rt.update(|s, _| {
+                s.page = Page::Todo;
+                s.view_mode = view;
+            });
+            if view == ViewMode::Calendar {
+                for mode in CalendarMode::ALL {
+                    rt.update(|s, _| s.calendar_mode = mode);
+                    rt.frame(0.0);
+                    check(&rt, &format!("Calendar/{}", mode.label()), &mut failures);
+                }
+            } else {
+                rt.frame(0.0);
+                check(&rt, view.key(), &mut failures);
+            }
+        }
+        for page in [Page::Stats, Page::Trash, Page::About] {
+            rt.update(|s, _| s.page = page);
+            rt.frame(0.0);
+            check(&rt, &format!("{page:?}"), &mut failures);
+        }
+        for section in 0..=12u8 {
+            rt.update(|s, _| {
+                s.page = Page::Settings;
+                s.settings_section = section;
+            });
+            rt.frame(0.0);
+            check(&rt, &format!("Settings/{section}"), &mut failures);
+        }
+        rt.update(|s, _| s.set_font_scale_level(1));
+        assert!(
+            failures.is_empty(),
+            "字号档 4 / 900×600 横向逃逸：{}",
+            failures.join("; ")
+        );
     }
 }

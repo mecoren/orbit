@@ -156,6 +156,10 @@ jobs:
       - name: 跨壳能力与流程对标审计（Tauri ↔ NSH）
         run: node perf-metrics/nsh-parity.mjs --report nsh-parity-report.md
 
+      # NSH 设计令牌/组件审计：窗口几何 / token / 主题预设 / 零第三方 UI 库 / 虚拟化 / 13 分区（静态防漂移）。
+      - name: NSH 设计令牌审计
+        run: node perf-metrics/nsh-style-audit.mjs
+
       - name: 上传 NSH 对标报告
         if: always()
         uses: actions/upload-artifact@v4

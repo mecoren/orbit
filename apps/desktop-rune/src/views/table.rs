@@ -160,6 +160,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .border(1.0, if hidden { NONE } else { p.stroke })
                 .fill(if hidden { NONE } else { p.on_card(p.hover) })
                 .hover(p.hover_strong)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.toggle_table_column(column))
                 .child(
                     text(*label)
@@ -187,7 +188,22 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(rows),
+                .child(if count == 0 {
+                    col()
+                        .key("table-empty")
+                        .w_full()
+                        .h_full()
+                        .center()
+                        .gap(SPACE_MD)
+                        .child(widgets::empty_state(
+                            p,
+                            &icons::INBOX,
+                            "没有符合条件的任务",
+                            "调整筛选条件，或用上方「新建」/快速添加创建任务。",
+                        ))
+                } else {
+                    rows
+                }),
         );
     if max > 0.0 {
         body = body.child(
@@ -276,7 +292,11 @@ fn head_button(
     el().key(format!("table-sort-{key}"))
         .role("button")
         .label(label)
-        .help("按此列排序")
+        .help(if active {
+            "切换排序方向"
+        } else {
+            "按此列排序"
+        })
         .focusable(true)
         .w(width)
         .h_full()
@@ -285,6 +305,7 @@ fn head_button(
         .radius(RADIUS)
         .fill(if active { p.on_card(p.hover) } else { NONE })
         .hover(p.hover)
+        .press(p.press)
         .on_press(move |s: &mut State| {
             if s.table_sort == target {
                 s.table_sort_desc = !s.table_sort_desc;

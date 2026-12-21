@@ -3937,3 +3937,38 @@ commit 后合并 main 并推送远端。
   基线并修复 record 路径，但源版本/二进制 sha 新鲜度门禁与视觉/树回归基线未建。
 - **后续 P2/P3 候选（不影响主路径对齐判定）**：云端孤儿附件逐项勾选、诊断环境/设备标识区、关于页 OSS 来源筛选/排序/详情、
   DEV-only 测试数据区、表格排序方向/分组折叠持久化、附件移除/子任务删除等二次确认、跨字号档列表行高/控件几何全面自适应。
+
+## 六十四、R52 Rune 界面与功能深度优化（2026-12-21）
+
+触发：用户要求按 `docs/36` 计划对 Rune 界面布局/样式做多批细节优化、补齐功能并主做 Rune/GPUI；
+每个独立大步骤提交推送 main。
+
+### 64.1 完成清单
+
+| 节点 | 落地 | 验证 |
+| --- | --- | --- |
+| R52-1 | 跨壳共享 UI 偏好镜像：`SHARED_KEYS` 20 键接入 `ui_preferences_api`（启动 mtime/updated_at 对账、`save_synced` 导出）；主题预设/自定义主题 Tauri/GPUI schema 映射；视图 kanban↔board/排序键向/折叠键双向；`table_sort_desc`、`collapsed_groups`、`collapsed_projects` 持久化；GPUI 折叠键 Tauri 逗号兼容；`ui-entry-parity` 增 Rune 键集；`rune-parity` 移除 ui_preferences 两条白名单 | Rune 231 用例；`RUNE_PARITY_OK`（共享 125 / Tauri 36 / Rune 12）；`UI_ENTRY_PARITY_OK`（三壳 20 键） |
+| R52-2 | CSV 预览标签 chips + `stats.notes`；诊断运行环境 + 可复制设备标识；关于页 OSS 查询/来源筛选（全部/Rune/第三方/Orbit）/名称-许可证-来源排序/升降序/详情展开；附件移除与子任务删除 `simple_confirm` 二次确认 | Rune 235 用例（含新增 OSS/诊断/确认测试） |
+| R52-3 | 列表分组头折叠态右/下箭头 + role/label/help/focusable/press；侧栏项目 caret 18×22 热区/hover/press/help、待回顾/取消归档/筛选编辑反馈；标题栏清空 press；主/次按钮与导航 help | Rune 236 用例（新增分组头折叠/展开交互） |
+| R52-4 | 日历年视图迷你格/月标题/任务 chip/日期格/+N 条/议程/范围/年面板交互与焦点；看板收藏 dynamic label/help；表格排序头/列开关 press + 空表 EmptyState；矩阵行 press；详情标签/重复编辑/关联/子任务/附件补交互反馈 | Rune 236 用例；全表面零 Escape 随套件通过 |
+| R52-5 | 设置导航/自定义主题行角色/焦点/按压/help；主题/标签/项目色板 hover 描边/press/help；回收站 action help；搜索/命令面板行 press/role/label/help/focusable | Rune 236 用例 |
+| R52-6 | `rune-style-audit` 扩至 38 项（共享键/镜像/持久化字段/save_synced/分组箭头/表格空态）；新增表格空态用例 | `RUNE_STYLE_AUDIT_OK（38/38）`；Rune 237 用例 |
+| R52-7 | 跨字号几何收口：新增 900×600 + 字号档 4 全表面零 Escape 用例并修 10 处设置页逃逸（`setting_row` ≥1.15× 改上下两段 + 控件区横向滚动；`info_text`/提醒文案截断；同步按钮组纵向堆叠） | 新用例通过；Rune 238 用例 |
+
+### 64.2 终验（2026-12-21）
+
+- `cargo fmt --all -- --check` 0；`cargo check --all-targets --features tooling` 0；
+  `cargo clippy --all-targets --features tooling -- -D warnings` 0；
+  `cargo test --lib` **238 passed / 0 failed ×2**（7.22s / 8.91s）。
+- 八门禁全绿：`RUNE_PARITY_OK`（共享 125 / Tauri 独有 36 / Rune 独有 12）；
+  `UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`；`RUNE_STYLE_AUDIT_OK（38/38）`；
+  `audit-unbounded --gate` 0；`oss-parity --gate` 通过；`VERSION_SYNC_OK: 0.1.5`；
+  `RUNE_GATE_OK（20 项）`（性能沿用 R50 终验，R52 仅壳层 UI/交互/偏好逻辑，未动快照/绘制热路径）。
+- 提交链：`d9a8ace7` → `729358d6` → `2846fba0` → `a6faa67a` → `35c54c9a` → `0c1c8bf4`，均已推送 `origin/main`。
+
+### 64.3 保留边界
+
+- 上游 Rune Kit 两项硬编码（输入框 boxed 面、菜单 icon16/gap10）仍需上游 API/fork patch；
+  非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级仍属宿主边界；
+  `perf_interact`/`present_probe` 真机路径未入 CI；跨壳偏好镜像已接入（R52-1），Rune 头发/图标 2 项上游硬编码未消除；
+  视觉/树回归基线仍以 `rune-style-audit` 38 项静态守卫 + 全表面零 Escape 用例替代（未建像素基线）。

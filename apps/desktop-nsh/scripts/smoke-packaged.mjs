@@ -4,7 +4,7 @@
 // 数据目录放在包输出目录旁而非 %TEMP%：本机实测该 release runner 写 %TEMP% 会被环境
 // 拦下（SQLite code 14，页面显示「数据库初始化失败」），与代码无关；CI/全新机器上两者
 // 都可写，就近目录更可复现。
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -14,6 +14,23 @@ const appDir = resolve(here, "..");
 const exe = resolve(appDir, ".nsh/out/Orbit/Orbit.exe");
 if (!existsSync(exe)) {
   console.error(`missing package: ${exe} (run scripts/package-windows.mjs first)`);
+  process.exit(2);
+}
+
+// 防陈旧包：冒烟必须对应当前 nsh.json 版本；artifact-manifest.json 由 package-windows.mjs 产出。
+const expected = JSON.parse(readFileSync(resolve(appDir, "nsh.json"), "utf8"));
+const artifactManifestPath = resolve(appDir, ".nsh/out/artifact-manifest.json");
+if (!existsSync(artifactManifestPath)) {
+  console.error(
+    `ORBIT_NSH_SMOKE_FAILED missing artifact-manifest.json — run scripts/package-windows.mjs (or --verify) first`,
+  );
+  process.exit(2);
+}
+const artifact = JSON.parse(readFileSync(artifactManifestPath, "utf8"));
+if (artifact.version !== expected.version) {
+  console.error(
+    `ORBIT_NSH_SMOKE_FAILED stale package version=${artifact.version} manifest=${expected.version} — rebuild package first`,
+  );
   process.exit(2);
 }
 
@@ -56,5 +73,5 @@ if (exited != null || !booted) {
   process.exit(1);
 }
 
-console.log(`ORBIT_NSH_SMOKE_OK pid=${child.pid} booted=true`);
+console.log(`ORBIT_NSH_SMOKE_OK pid=${child.pid} version=${expected.version} booted=true`);
 await cleanup();

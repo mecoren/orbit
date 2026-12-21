@@ -760,13 +760,16 @@ pub struct DangerConfirm {
 /// 普通二次确认（不断库的轻量动作：断开同步 / 明文导出风险告知），无 5s 冷静期。
 #[derive(Clone, Debug)]
 pub struct SimpleConfirm {
-    /// 执行动作：`disconnect` / `plaintext-export`。
+    /// 执行动作：`disconnect` / `plaintext-export` / `batch-delete` /
+    /// `attachment-remove` / `subtask-delete`。
     pub kind: &'static str,
     pub title: &'static str,
     pub message: String,
     pub confirm_label: &'static str,
     /// 明文导出是否为 CSV（`plaintext-export` 动作使用）。
     pub aux: bool,
+    /// 目标行 id（附件关联 / 子任务删除使用）。
+    pub target: Option<i64>,
 }
 
 /// 时间轴缓存条目：(起始毫秒, 时长分钟, task_refs 下标)。
@@ -1064,6 +1067,12 @@ pub struct State {
     pub settings_error: Option<(String, String)>,
     /// 关于页更新日志：选中的版本（None = 版本列表；Some = 原地详情）。
     pub about_version: Option<String>,
+    /// 关于页开源组件筛选/排序/详情（R52）：查询串、来源档、排序档、倒序、展开项。
+    pub about_oss_query: TextEdit,
+    pub about_oss_filter: u8,
+    pub about_oss_sort: u8,
+    pub about_oss_desc: bool,
+    pub about_oss_detail: Option<String>,
     /// 明文导出是否排除软删墓碑行（默认 true；设置页开关）。
     pub export_exclude_deleted: bool,
     /// 摘要时刻输入（HH:mm，任意时刻；设置装载时同步为当前值）。
@@ -1529,6 +1538,11 @@ impl Default for State {
             fold_animations: std::cell::RefCell::new(std::collections::HashMap::new()),
             settings_error: None,
             about_version: None,
+            about_oss_query: TextEdit::new(""),
+            about_oss_filter: 0,
+            about_oss_sort: 0,
+            about_oss_desc: false,
+            about_oss_detail: None,
             export_exclude_deleted: true,
             digest_time_input: TextEdit::new("09:00"),
             sync_protocol: 0,
@@ -2407,6 +2421,7 @@ impl State {
             self.rows = logic::apply_collapsed(rows, &self.collapsed);
             self.rows_gen = self.rows_gen.wrapping_add(1);
         }
+        save_prefs(self);
     }
 
     // ── 数据动作 ────────────────────────────────────────────────────────────
@@ -3978,6 +3993,7 @@ impl State {
         if !self.collapsed_projects.remove(&id) {
             self.collapsed_projects.insert(id);
         }
+        save_prefs(self);
     }
 
     /// 侧栏拖拽：记录起点（0 = 侧栏）。
@@ -5575,6 +5591,7 @@ impl State {
                 s.label_filter = None;
             }
             s.rebuild_rows();
+            save_prefs(s);
         });
     }
 
@@ -6583,10 +6600,27 @@ impl State {
                 }
                 Some("subtask:up") => s.move_subtask_up(id, grandparent_uuid.clone()),
                 Some("subtask:promote") => s.promote_subtask(id),
-                Some("subtask:delete") => s.delete_subtask(id),
+                Some("subtask:delete") => s.ask_delete_subtask(id, &title),
                 _ => {}
             },
         );
+    }
+
+    /// 子任务删除二次确认（R52：与附件移除一样先确认再写库）。
+    pub fn ask_delete_subtask(&mut self, id: i64, title: &str) {
+        let name = if title.trim().is_empty() {
+            "该子任务".to_string()
+        } else {
+            format!("「{}」", title.trim())
+        };
+        self.simple_confirm = Some(SimpleConfirm {
+            kind: "subtask-delete",
+            title: "删除子任务",
+            message: format!("确定删除子任务{name}吗？删除后不可恢复。"),
+            confirm_label: "删除",
+            aux: false,
+            target: Some(id),
+        });
     }
 
     pub fn toggle_subtask(&mut self, id: i64, done: bool) {
@@ -7272,6 +7306,19 @@ impl State {
         let name = format!("pasted-{}.png", logic::now_ms());
         self.spawn_detail_write(async move {
             service::add_attachment_bytes(&pool, &data_dir, task_id, name, png).await
+        });
+    }
+
+    /// 附件移除二次确认（R52：先确认再写库）。
+    pub fn ask_remove_attachment(&mut self, link_id: i64) {
+        self.simple_confirm = Some(SimpleConfirm {
+            kind: "attachment-remove",
+            title: "移除附件",
+            message: "确定从当前任务移除该附件吗？无其他任务引用时，本地缓存会在维护时清理。"
+                .to_string(),
+            confirm_label: "移除",
+            aux: false,
+            target: Some(link_id),
         });
     }
 
@@ -8752,6 +8799,7 @@ impl State {
                 .to_string(),
             confirm_label: "断开同步",
             aux: false,
+            target: None,
         });
     }
 
@@ -8768,6 +8816,7 @@ impl State {
                 .to_string(),
             confirm_label: "继续导出",
             aux: csv,
+            target: None,
         });
     }
 
@@ -8783,6 +8832,16 @@ impl State {
             "disconnect" => self.disconnect_sync(),
             "plaintext-export" => self.export_plaintext(tx, confirm.aux),
             "batch-delete" => self.confirm_batch_delete(),
+            "attachment-remove" => {
+                if let Some(link_id) = confirm.target {
+                    self.remove_attachment(link_id);
+                }
+            }
+            "subtask-delete" => {
+                if let Some(subtask_id) = confirm.target {
+                    self.delete_subtask(subtask_id);
+                }
+            }
             _ => {}
         }
     }
@@ -10510,6 +10569,7 @@ impl State {
             message: format!("确定要删除选中的 {count} 条任务吗？删除后 5 秒内可撤销。"),
             confirm_label: "删除",
             aux: false,
+            target: None,
         });
     }
 
@@ -11200,6 +11260,7 @@ impl State {
         self.quick.key().hash(&mut hasher);
         self.board_group.label().hash(&mut hasher);
         self.table_sort.label().hash(&mut hasher);
+        self.table_sort_desc.hash(&mut hasher);
         self.table_widths
             .iter()
             .for_each(|width| width.to_bits().hash(&mut hasher));
@@ -13218,7 +13279,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     if let Ok(ledger) = service::sync_ledger(&dir) {
         s.sync_ledger = Some(ledger);
     }
-    let prefs = crate::settings::load(&dir);
+    let prefs = crate::settings::load_synced(&dir);
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
     s.theme_preset = prefs
         .theme_preset
@@ -13314,6 +13375,13 @@ pub fn setup(s: &mut State, waker: Waker) {
             .find(|sort| sort.label() == label)
     {
         s.table_sort = sort;
+    }
+    s.table_sort_desc = prefs.table_sort_desc.unwrap_or(false);
+    if let Some(groups) = prefs.collapsed_groups.as_ref() {
+        s.collapsed = groups.iter().cloned().collect();
+    }
+    if let Some(projects) = prefs.collapsed_projects.as_ref() {
+        s.collapsed_projects = projects.iter().copied().collect();
     }
     if let Some(widths) = prefs.table_widths.as_ref()
         && widths.len() == 6
@@ -13574,6 +13642,17 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
                     prefs.quick_view = Some(s.quick.key().to_string());
                     prefs.board_group = Some(s.board_group.label().to_string());
                     prefs.table_sort = Some(s.table_sort.label().to_string());
+                    prefs.table_sort_desc = Some(s.table_sort_desc);
+                    prefs.collapsed_groups = Some({
+                        let mut groups: Vec<String> = s.collapsed.iter().cloned().collect();
+                        groups.sort();
+                        groups
+                    });
+                    prefs.collapsed_projects = Some({
+                        let mut projects: Vec<i64> = s.collapsed_projects.iter().copied().collect();
+                        projects.sort_unstable();
+                        projects
+                    });
                     prefs.table_widths = Some(s.table_widths.to_vec());
                     prefs.table_hidden = Some(s.table_hidden.to_vec());
                     prefs.calendar_mode = Some(s.calendar_mode.label().to_string());
@@ -13581,7 +13660,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
                     prefs.autostart = Some(s.autostart);
                     prefs.detail_width = Some(s.detail_width);
                 }
-                crate::settings::save(&s.data_dir, &prefs);
+                crate::settings::save_synced(&s.data_dir, &prefs);
             }
         }
     }
@@ -13829,7 +13908,14 @@ pub fn save_prefs(s: &State) {
     prefs.desc_preview_delay_ms = Some(s.desc_preview_delay_ms);
     prefs.custom_themes = Some(s.custom_themes.clone());
     prefs.custom_theme_id = s.custom_theme_id.clone();
-    crate::settings::save(&s.data_dir, &prefs);
+    prefs.table_sort_desc = Some(s.table_sort_desc);
+    let mut groups: Vec<String> = s.collapsed.iter().cloned().collect();
+    groups.sort();
+    prefs.collapsed_groups = Some(groups);
+    let mut projects: Vec<i64> = s.collapsed_projects.iter().copied().collect();
+    projects.sort_unstable();
+    prefs.collapsed_projects = Some(projects);
+    crate::settings::save_synced(&s.data_dir, &prefs);
 }
 
 /// 文件名清洗（预览导出用；仅取最后一段并替换非法字符）。

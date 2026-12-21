@@ -111,6 +111,36 @@ function Read-Checkboxes {
     return $rows
 }
 
+# 辅助控件快照：按钮/编辑框名称与可聚焦状态（G52：按钮无障碍名回归）。
+function Read-Controls([System.Windows.Automation.ControlType]$Type) {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    $cond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        $Type
+    )
+    $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    $items = @()
+    foreach ($el in $found) {
+        $name = ""
+        $id = ""
+        $enabled = $false
+        $focusable = $false
+        try {
+            $name = $el.Current.Name
+            $id = $el.Current.AutomationId
+            $enabled = $el.Current.IsEnabled
+            $focusable = $el.Current.IsKeyboardFocusable
+        } catch { }
+        $items += [pscustomobject]@{
+            name = $name
+            id = $id
+            enabled = $enabled
+            focusable = $focusable
+        }
+    }
+    return $items
+}
+
 # 勾选后动作是异步写库 + reload + 行重建；固定 700/2000ms 都会撞上重建窗口。
 # 轮询到状态变化，返回 ok / missing（行被重排移出可见窗） / timeout。
 function Wait-CheckboxState([string]$Name, [string]$Expected, [int]$TimeoutMs = 10000) {
@@ -242,6 +272,19 @@ if ($keyboardTarget) {
         $keyboardNote = "focus-not-focusable"
     }
 }
+
+# 额外无障碍断言：核心交互按钮（新建）在 UIA 树中按名称可见且可用。
+$buttons = @(Read-Controls ([System.Windows.Automation.ControlType]::Button))
+$edits = @(Read-Controls ([System.Windows.Automation.ControlType]::Edit))
+$newButton = $buttons | Where-Object { $_.name -match "新建" -and $_.enabled } | Select-Object -First 1
+$buttonNames = ($buttons | Where-Object { $_.name } | Select-Object -First 8 | ForEach-Object { $_.name }) -join " | "
+$editNames = ($edits | Where-Object { $_.name } | Select-Object -First 3 | ForEach-Object { $_.name }) -join " | "
+if (-not $newButton) {
+    Write-Host ("UIA_EXTRA_FAIL buttons={0} edits={1} new_button=missing samples=[{2}]" -f $buttons.Count, $edits.Count, $buttonNames)
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    exit 1
+}
+Write-Host ("UIA_EXTRA_OK buttons={0} edits={1} new_button=True button_samples=[{2}] edit_samples=[{3}]" -f $buttons.Count, $edits.Count, $buttonNames, $editNames)
 
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 # 退出进程后再读库：运行期 WAL 可能让 32 位 sqlite3 读到空结果；

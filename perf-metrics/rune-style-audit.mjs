@@ -116,6 +116,66 @@ ok(
     /pub fn panel\(p: &Palette\) -> El \{[\s\S]*?\.border\(1\.0, p\.stroke\)/.test(widgets),
 );
 
+// ── 5. R52 跨壳偏好镜像 / 布局状态持久化 / 交互细节回归守卫 ──────────────
+const settings = stripTests(read("settings.rs"));
+const state = read("state.rs");
+const listView = read("views/list.rs");
+const tableView = read("views/table.rs");
+const requiredPrefKeys = [
+  "theme_mode",
+  "color_palette",
+  "custom_palette_accent",
+  "font_family",
+  "font_size_level",
+  "font_weight_level",
+  "todo_view_mode",
+  "todo_sort_key",
+  "todo_sort_dir",
+  "todo_hide_done",
+  "todo_calendar_date_field",
+  "todo_capacity_budget_minutes",
+  "todo_constant_interval_default",
+  "todo_sidebar_ungrouped_after",
+  "todo_planned_collapsed",
+  "todo_section_collapsed",
+  "desc_preview_enabled",
+  "desc_preview_delay",
+  "color_theme_custom_themes",
+  "color_theme_current_custom_id",
+];
+const sharedBlock =
+  settings.match(/pub const SHARED_KEYS: \[&str; 20\] = \[([\s\S]*?)\];/)?.[1] ?? "";
+const sharedKeys = [...sharedBlock.matchAll(/"([^"]+)"/g)].map((item) => item[1]);
+ok(
+  "共享偏好键 SHARED_KEYS 20 键与 Tauri/GPUI 同集",
+  sharedKeys.length === 20 && requiredPrefKeys.every((key) => sharedKeys.includes(key)),
+  `缺 ${requiredPrefKeys.filter((key) => !sharedKeys.includes(key)).join(", ")}`,
+);
+ok(
+  "共享偏好镜像读写接入 core ui_preferences_api",
+  /ui_preferences_api::read/.test(settings) && /ui_preferences_api::merge/.test(settings),
+);
+ok(
+  "表格方向/分组折叠/项目折叠持久化字段齐全",
+  /pub table_sort_desc: Option<bool>/.test(settings) &&
+    /pub collapsed_groups: Option<Vec<String>>/.test(settings) &&
+    /pub collapsed_projects: Option<Vec<i64>>/.test(settings),
+);
+ok(
+  "偏好保存出口走 save_synced 镜像导出",
+  /crate::settings::save_synced\(&s\.data_dir, &prefs\)/.test(state),
+);
+ok(
+  "列表分组头支持折叠态双箭头",
+  /if collapsed \{[\s\S]{0,80}&icons::CHEVRON_RIGHT[\s\S]{0,80}&icons::CHEVRON_DOWN/.test(
+    listView,
+  ),
+);
+ok(
+  "表格空态走 EmptyState 原语",
+  /key\("table-empty"\)/.test(tableView) && /empty_state\(/.test(tableView),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

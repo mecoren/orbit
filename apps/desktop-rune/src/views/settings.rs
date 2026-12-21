@@ -83,6 +83,7 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .key(key)
             .role("button")
             .label(name)
+            .help(name)
             .focusable(true)
             .w_full()
             // Argus 设置分区轨：行 36、选中 sidebar_active 同款强调色浅底 +
@@ -725,12 +726,17 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
         list = list.child(
             row()
                 .key(format!("theme-row-{id}"))
+                .role("button")
+                .label(format!("应用自定义主题 {}", theme.name))
+                .help(format!("应用自定义主题：{}", theme.name))
+                .focusable(true)
                 .w_full()
                 .h(40.0)
                 .px(SPACE_XL)
                 .gap(SPACE_MD)
                 .center_y()
                 .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.apply_custom_theme(&id))
                 .child(el().size(12.0, 12.0).radius(6.0).fill(accent))
                 .child(
@@ -761,10 +767,12 @@ fn custom_theme_rows(s: &State, p: &Palette) -> El {
                         .role("button")
                         .focusable(true)
                         .label("编辑主题")
+                        .help("编辑主题")
                         .size(24.0, 24.0)
                         .center()
                         .radius(RADIUS)
                         .hover(p.hover)
+                        .press(p.press)
                         .hover_group()
                         .on_hover_change(widgets::icon_hover_play(edit_key))
                         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
@@ -1277,7 +1285,9 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
                     Some(
                         text("提醒时间由任务详情维护；到期项在应用内提示")
                             .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.faint),
+                            .color(p.faint)
+                            .max_w(420.0)
+                            .truncate(),
                     ),
                 ),
             ],
@@ -1761,22 +1771,26 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 ),
             );
     }
-    let mut status_buttons = row()
-        .gap(SPACE_MD)
-        .child(action_button(
-            p,
-            "sync-save",
-            "保存配置",
-            true,
-            |s: &mut State| s.save_sync_form(),
-        ))
-        .child(action_button(
-            p,
-            "sync-test",
-            "测试连接",
-            false,
-            |s: &mut State| s.test_sync_connection(),
-        ));
+    let compact = settings_compact_rows();
+    let mut status_buttons = if compact {
+        col().w_full().gap(SPACE_SM)
+    } else {
+        row().gap(SPACE_MD)
+    }
+    .child(action_button(
+        p,
+        "sync-save",
+        "保存配置",
+        true,
+        |s: &mut State| s.save_sync_form(),
+    ))
+    .child(action_button(
+        p,
+        "sync-test",
+        "测试连接",
+        false,
+        |s: &mut State| s.test_sync_connection(),
+    ));
     status_buttons = if s.sync_running {
         status_buttons.child(action_button(
             p,
@@ -3728,47 +3742,76 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         .settings_data
         .as_ref()
         .and_then(|d| d.diagnostics.as_ref());
-    let mut rows = vec![
-        setting_row(
-            s,
+    let mut rows = vec![setting_row(
+        s,
+        p,
+        "运行环境",
+        Some(info_text(
             p,
-            "数据库体积",
-            Some(info_text(
-                p,
-                diagnostics
-                    .map(|d| format_size(d.db_size_bytes))
-                    .unwrap_or_else(|| "—".to_string()),
-            )),
-        ),
-        setting_row(
-            s,
+            format!(
+                "{} {} · 循迹 v{} · Rune dev c5cfdca4",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                env!("CARGO_PKG_VERSION")
+            ),
+        )),
+    )];
+    let device_id = orbit_core::context::get_device_id()
+        .map(str::to_string)
+        .unwrap_or_else(|_| "—".to_string());
+    let device_copy = device_id.clone();
+    rows.push(action_row_tx(
+        s,
+        p,
+        "设备标识",
+        device_id,
+        "复制",
+        move |s: &mut State, tx: &mut rune::Tx| {
+            if device_copy != "—" {
+                tx.copy(device_copy.clone());
+                s.push_toast("设备标识已复制", None, crate::state::ToastKind::Success);
+            }
+        },
+    ));
+    rows.push(setting_row(
+        s,
+        p,
+        "数据库体积",
+        Some(info_text(
             p,
-            "附件缓存",
-            Some(info_text(
-                p,
-                diagnostics
-                    .map(|d| {
-                        format!(
-                            "{}（{} 个文件）",
-                            format_size(d.attachment_cache_bytes),
-                            d.attachment_cache_files
-                        )
-                    })
-                    .unwrap_or_else(|| "—".to_string()),
-            )),
-        ),
-        setting_row(
-            s,
+            diagnostics
+                .map(|d| format_size(d.db_size_bytes))
+                .unwrap_or_else(|| "—".to_string()),
+        )),
+    ));
+    rows.push(setting_row(
+        s,
+        p,
+        "附件缓存",
+        Some(info_text(
             p,
-            "墓碑行",
-            Some(info_text(
-                p,
-                diagnostics
-                    .map(|d| d.tombstone_rows.to_string())
-                    .unwrap_or_else(|| "—".to_string()),
-            )),
-        ),
-    ];
+            diagnostics
+                .map(|d| {
+                    format!(
+                        "{}（{} 个文件）",
+                        format_size(d.attachment_cache_bytes),
+                        d.attachment_cache_files
+                    )
+                })
+                .unwrap_or_else(|| "—".to_string()),
+        )),
+    ));
+    rows.push(setting_row(
+        s,
+        p,
+        "墓碑行",
+        Some(info_text(
+            p,
+            diagnostics
+                .map(|d| d.tombstone_rows.to_string())
+                .unwrap_or_else(|| "—".to_string()),
+        )),
+    ));
     if let Some(diagnostics) = diagnostics {
         let mut tables = diagnostics.table_rows.clone();
         tables.sort_by_key(|row| std::cmp::Reverse(row.rows));
@@ -4329,6 +4372,61 @@ const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// 开源组件来源归类：Rune / Orbit / 第三方（与 `homepage` 对应）。
+fn oss_source(homepage: &str) -> &'static str {
+    if homepage.contains("anomalyco/rune") {
+        "Rune"
+    } else if homepage.contains("mecoren/orbit") {
+        "Orbit"
+    } else {
+        "第三方"
+    }
+}
+
+/// 开源组件列表按查询词、来源档、排序档与方向过滤排序（纯函数，可无头测试）。
+fn oss_rows(
+    query: &str,
+    filter: u8,
+    sort: u8,
+    desc: bool,
+) -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
+    let needle = query.trim().to_lowercase();
+    let mut rows: Vec<_> = OSS_COMPONENTS
+        .iter()
+        .copied()
+        .filter(|(name, version, license, homepage)| {
+            let source_ok = match filter {
+                1 => oss_source(homepage) == "Rune",
+                2 => oss_source(homepage) == "第三方",
+                3 => oss_source(homepage) == "Orbit",
+                _ => true,
+            };
+            let query_ok = needle.is_empty()
+                || name.to_lowercase().contains(&needle)
+                || version.to_lowercase().contains(&needle)
+                || license.to_lowercase().contains(&needle)
+                || homepage.to_lowercase().contains(&needle);
+            source_ok && query_ok
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        let by_name =
+            |x: &(&'static str, &'static str, &'static str, &'static str),
+             y: &(&'static str, &'static str, &'static str, &'static str)| {
+                x.0.to_lowercase().cmp(&y.0.to_lowercase())
+            };
+        let order = match sort {
+            1 => a.2.cmp(b.2).then_with(|| by_name(a, b)),
+            2 => oss_source(a.3)
+                .cmp(oss_source(b.3))
+                .then_with(|| by_name(a, b)),
+            _ => by_name(a, b),
+        };
+        if desc { order.reverse() } else { order }
+    });
+    rows
+}
+
 /// 独立「关于」页（侧栏/标题栏入口）：与设置第 12 分区同一张卡，含更新检查。
 pub fn about_page(s: &State, p: &Palette) -> El {
     col()
@@ -4592,23 +4690,146 @@ fn about_card(s: &State, p: &Palette) -> El {
             }
         }
         _ => {
+            const FILTERS: [&str; 4] = ["全部", "Rune", "第三方", "Orbit"];
+            const SORTS: [&str; 3] = ["名称", "许可证", "来源"];
+            let filter = s.about_oss_filter.min(3) as usize;
+            let sort = s.about_oss_sort.min(2) as usize;
+            let kit = s.kit(p.dark);
             rows.push(setting_row(
                 s,
                 p,
-                "来源",
-                Some(info_text(p, "Rust 直接依赖（桌面壳）".to_string())),
+                "筛选组件",
+                Some(
+                    TextInput::new(&s.about_oss_query)
+                        .placeholder("组件名 / 许可证 / 来源")
+                        .plain()
+                        .width(Some(220.0))
+                        .height(28.0)
+                        .on_edit(|s: &mut State| &mut s.about_oss_query)
+                        .on_change(|s: &mut State, _| s.about_oss_detail = None)
+                        .build(kit)
+                        .key("about-oss-query"),
+                ),
             ));
-            for (name, version, license, _) in OSS_COMPONENTS {
+            rows.push(setting_row(
+                s,
+                p,
+                "来源筛选",
+                Some(widgets::segmented(
+                    p,
+                    "about-oss-filter",
+                    &FILTERS,
+                    filter,
+                    |s: &mut State, index| {
+                        s.about_oss_filter = index as u8;
+                        s.about_oss_detail = None;
+                    },
+                )),
+            ));
+            rows.push(setting_row(
+                s,
+                p,
+                "排序",
+                Some(
+                    row()
+                        .gap(SPACE_SM)
+                        .center_y()
+                        .child(widgets::segmented(
+                            p,
+                            "about-oss-sort",
+                            &SORTS,
+                            sort,
+                            |s: &mut State, index| s.about_oss_sort = index as u8,
+                        ))
+                        .child(widgets::action_button(
+                            p,
+                            "about-oss-dir",
+                            if s.about_oss_desc { "降序" } else { "升序" },
+                            false,
+                            |s: &mut State| s.about_oss_desc = !s.about_oss_desc,
+                        )),
+                ),
+            ));
+            let filtered = oss_rows(
+                &s.about_oss_query.text,
+                s.about_oss_filter,
+                s.about_oss_sort,
+                s.about_oss_desc,
+            );
+            rows.push(setting_row(
+                s,
+                p,
+                "匹配组件",
+                Some(info_text(p, format!("{} 项", filtered.len()))),
+            ));
+            if filtered.is_empty() {
                 rows.push(setting_row(
                     s,
                     p,
-                    name,
-                    Some(
-                        text(format!("{version} · {license}"))
-                            .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.faint),
-                    ),
+                    "开源组件",
+                    Some(info_text(p, "没有匹配的组件".to_string())),
                 ));
+            }
+            for (name, version, license, homepage) in filtered {
+                let source = oss_source(homepage);
+                let open = s.about_oss_detail.as_deref() == Some(name);
+                let name_owned = name.to_string();
+                let toggle_key = format!("about-oss-toggle-{name}");
+                let body = row_frame(p, true)
+                    .key(format!("setting-{name}"))
+                    .child(label_cell_ex(p, name, None))
+                    .child(
+                        el().grow(1.0).min_w(0.0).child(
+                            text(format!("{version} · {license} · {source} · {homepage}"))
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.faint)
+                                .truncate(),
+                        ),
+                    )
+                    .child(widgets::action_button(
+                        p,
+                        toggle_key,
+                        if open { "收起" } else { "详情" },
+                        false,
+                        move |s: &mut State| {
+                            if s.about_oss_detail.as_deref() == Some(name_owned.as_str()) {
+                                s.about_oss_detail = None;
+                            } else {
+                                s.about_oss_detail = Some(name_owned.clone());
+                            }
+                        },
+                    ));
+                rows.push(located_row(s, p, name, body));
+                if open {
+                    rows.push(
+                        col()
+                            .key(format!("about-oss-detail-{name}"))
+                            .w_full()
+                            .px(SPACE_XL)
+                            .pb(SPACE_LG)
+                            .gap(2.0)
+                            .child(
+                                text(format!("{name} {version}"))
+                                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                                    .color(p.ink),
+                            )
+                            .child(
+                                text(format!("许可证：{license}"))
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.muted),
+                            )
+                            .child(
+                                text(format!("来源：{source}"))
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.muted),
+                            )
+                            .child(
+                                text(format!("主页：{homepage}"))
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.muted),
+                            ),
+                    );
+                }
             }
         }
     }
@@ -4658,12 +4879,34 @@ fn located_row(s: &State, p: &Palette, label: &str, body: El) -> El {
         }))
 }
 
+/// 大字号档（≥1.15×）设置行改上下两段：标题占满整行、控件区独立横向滚动，
+/// 避免 900×600 最小窗里「标题被压缩 + 分段/按钮行横向逃逸」。
+fn settings_compact_rows() -> bool {
+    theme::font_scale() > 1.1
+}
+
 fn setting_row(s: &State, p: &Palette, label: &str, control: Option<El>) -> El {
-    let mut r = row_frame(p, true)
-        .key(format!("setting-{label}"))
-        .child(label_cell_ex(p, label, s.settings_error_for(label)));
+    let compact = settings_compact_rows();
+    let label_cell = label_cell_ex(p, label, s.settings_error_for(label));
+    let mut r = if compact {
+        col()
+            .w_full()
+            .key(format!("setting-{label}"))
+            .px(SPACE_XL)
+            .py(SPACE_MD)
+            .gap(SPACE_SM)
+            .child(label_cell.w_full())
+    } else {
+        row_frame(p, true)
+            .key(format!("setting-{label}"))
+            .child(label_cell)
+    };
     if let Some(control) = control {
-        r = r.child(control);
+        r = if compact {
+            r.child(row().w_full().min_w(0.0).scroll_x().child(control))
+        } else {
+            r.child(control)
+        };
     }
     located_row(s, p, label, r)
 }
@@ -4771,6 +5014,8 @@ fn info_text(p: &Palette, value: String) -> El {
     text(value)
         .font(theme::style(theme::TEXT_SMALL))
         .color(p.muted)
+        .max_w(420.0)
+        .truncate()
 }
 
 fn toggle(
@@ -4795,7 +5040,39 @@ pub(crate) fn format_size(bytes: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{OSS_COMPONENTS, holiday_cache_summary, holiday_year_groups, restore_table_counts};
+    use super::{
+        OSS_COMPONENTS, holiday_cache_summary, holiday_year_groups, oss_rows, oss_source,
+        restore_table_counts,
+    };
+
+    /// 开源组件筛选/排序纯函数：来源归类、查询串、排序档与方向。
+    #[test]
+    fn oss_rows_filters_and_sorts_components() {
+        assert_eq!(oss_source("github.com/anomalyco/rune"), "Rune");
+        assert_eq!(oss_source("github.com/mecoren/orbit"), "Orbit");
+        assert_eq!(oss_source("github.com/serde-rs/serde"), "第三方");
+
+        let all = oss_rows("", 0, 0, false);
+        assert_eq!(all.len(), OSS_COMPONENTS.len());
+        assert!(all.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+
+        let rune = oss_rows("", 1, 0, false);
+        assert_eq!(rune.len(), 2, "Rune 来源应为 rune + rune-kit");
+        assert!(rune.iter().all(|row| oss_source(row.3) == "Rune"));
+
+        let orbit = oss_rows("", 3, 0, false);
+        assert_eq!(orbit.len(), 1);
+        assert_eq!(orbit[0].0, "orbit-core");
+
+        let by_query = oss_rows("serde", 0, 0, false);
+        assert!(by_query.iter().any(|row| row.0 == "serde_json"));
+        assert!(!by_query.iter().any(|row| row.0 == "tokio"));
+
+        let by_license = oss_rows("", 0, 1, true);
+        assert!(by_license.windows(2).all(|pair| pair[0].2 >= pair[1].2));
+        let desc_names = oss_rows("", 0, 0, true);
+        assert_eq!(desc_names[0].0, all.last().unwrap().0);
+    }
 
     /// 节假日缓存汇总与按年倒序分组。
     #[test]
