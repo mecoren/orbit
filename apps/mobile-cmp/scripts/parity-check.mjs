@@ -63,7 +63,7 @@ const quickViews = ['我的一天', '今天', '计划内', '近7天', '全部任
 for (const q of quickViews) check(`快捷视图：${q}`, models.includes(`"${q}"`));
 
 // 3. Flutter 侧模块池仍存在这些中文模块名（防止参照漂移）
-const flutterNav = join(repo, 'apps/mobile/lib/modules/shell/nav_modules.dart');
+const flutterNav = join(repo, 'apps/mobile-flutter/lib/modules/shell/nav_modules.dart');
 if (existsSync(flutterNav)) {
   const flutter = readFileSync(flutterNav, 'utf8');
   for (const m of ['视图', '清单', '日历', '四象限', '统计', '搜索', '回收站', '设置']) {

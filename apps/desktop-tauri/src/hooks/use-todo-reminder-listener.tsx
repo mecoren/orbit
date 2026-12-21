@@ -15,7 +15,7 @@
  * 本 hook 只负责呈现，不再操作 todo_reminders 数据。
  *
  * 桌面端无运行时通知权限概念（移动端已拆分为 Flutter 应用，
- * 其权限流程由 apps/mobile 自行实现）。
+ * 其权限流程由 apps/mobile-flutter 自行实现）。
  */
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";

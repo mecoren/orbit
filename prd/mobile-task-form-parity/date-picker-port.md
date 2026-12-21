@@ -6,7 +6,7 @@
 
 ## 二、关键技术决策
 
-1. **来源**：`wait-home/apps/mobile/lib/shared/widgets/wait_date_picker.dart` + `app_month_calendar.dart`。orbit 的 `AppDimens/AppShapes/AppColors` 本就自 wait-home 移植，同名常量可直接对上。
+1. **来源**：`wait-home/apps/mobile-flutter/lib/shared/widgets/wait_date_picker.dart` + `app_month_calendar.dart`。orbit 的 `AppDimens/AppShapes/AppColors` 本就自 wait-home 移植，同名常量可直接对上。
 2. **裁剪移植**（只带表单所需能力）：
    - 月历：保留 6×7 网格、今天/选中/周末/范围禁用；去掉节假日徽标、农历副标签、事件圆点、dayCellBuilder（依赖 wait-home 的 chinese_calendar_colors 等，不引入）。
    - 选择器：保留 `WaitDatePicker.pick(context, ...)` 编程式入口与整个 `_DatePickerSheet`；去掉表单字段形态的 widget（依赖 wait-home 的 colorThemeProvider/WaitFieldLabel）。

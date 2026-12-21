@@ -1,4 +1,4 @@
-// apps/mobile/lib/modules/todo/logic/markdown_lite.dart
+// apps/mobile-flutter/lib/modules/todo/logic/markdown_lite.dart
 //
 // 轻量 Markdown 渲染器（纯 Widget 构建，零第三方渲染库）—— 同源移植桌面端
 // apps/desktop-tauri/src/features/todo/shared/markdown-lite.tsx（小而美批次③）。

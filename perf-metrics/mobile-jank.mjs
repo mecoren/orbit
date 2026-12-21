@@ -4,9 +4,9 @@
  *
  * 与 `mobile-mem.mjs` 同构（同三退出码语义），但口径不同：那边量进程 PSS，
  * 这边量 **Flutter 帧构建耗时**。被测端是
- * `apps/mobile/integration_test/perf_jank_test.dart`，经
+ * `apps/mobile-flutter/integration_test/perf_jank_test.dart`，经
  * `flutter drive --profile` 跑五个动画场景，`watchPerformance` 把统计写进
- * `apps/mobile/build/integration_response_data.json`，本脚本只做解析、判阈值
+ * `apps/mobile-flutter/build/integration_response_data.json`，本脚本只做解析、判阈值
  * 与基线回写。
  *
  * 三种退出码（**关键语义**）：
@@ -37,7 +37,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MOBILE_DIR = path.join(ROOT, "apps", "mobile");
+const MOBILE_DIR = path.join(ROOT, "apps", "mobile-flutter");
 const RESPONSE = path.join(
   MOBILE_DIR,
   "build",

@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const ANDROID_DIR = path.join(ROOT, "apps", "mobile", "android");
+const ANDROID_DIR = path.join(ROOT, "apps", "mobile-flutter", "android");
 // 签名物料集中放在用户目录，避免误提交；keystore 丢失 = 存量用户卸载重装
 const DEFAULT_KEYSTORE = path.join(homedir(), ".orbit", "orbit-release.keystore");
 const KEY_PROPERTIES = path.join(ANDROID_DIR, "key.properties");
@@ -165,7 +165,7 @@ function main() {
     process.exit(1);
   }
 
-  // storeFile 相对 apps/mobile/android/（build.gradle.kts 的 rootProject.file 基准）；
+  // storeFile 相对 apps/mobile-flutter/android/（build.gradle.kts 的 rootProject.file 基准）；
   // 输出在 android/ 之外（如用户目录 .orbit）时写绝对路径，避免一长串 ../
   const relative = path.relative(ANDROID_DIR, output);
   const storeFile = (relative.startsWith("..") ? output : relative).split(path.sep).join("/");

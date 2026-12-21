@@ -302,7 +302,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/mobile
+        working-directory: apps/mobile-flutter
     steps:
       - uses: actions/checkout@v4
 
@@ -330,7 +330,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          # 工作目录是 apps/mobile；build.gradle.kts 的 storeFile 以 android/ 为根
+          # 工作目录是 apps/mobile-flutter；build.gradle.kts 的 storeFile 以 android/ 为根
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/ci-release.keystore
           test -s android/app/ci-release.keystore
           # 提前校验 base64/密码/alias 三者配套，别等 Gradle 构建到签名阶段才失败
@@ -359,7 +359,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: orbit-apk
-          path: apps/mobile/build/app/outputs/flutter-apk/Orbit_*.apk
+          path: apps/mobile-flutter/build/app/outputs/flutter-apk/Orbit_*.apk
           if-no-files-found: error
           retention-days: 7
 

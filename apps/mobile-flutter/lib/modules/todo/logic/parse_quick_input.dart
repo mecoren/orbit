@@ -1,4 +1,4 @@
-// apps/mobile/lib/modules/todo/logic/parse_quick_input.dart
+// apps/mobile-flutter/lib/modules/todo/logic/parse_quick_input.dart
 //
 // NLP 快速输入规则解析器 v2 —— 同源移植桌面端
 // apps/desktop-tauri/src/features/todo/shared/parse-quick-input.ts（07 报告 §五-P1#7

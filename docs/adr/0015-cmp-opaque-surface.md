@@ -1,7 +1,7 @@
 # ADR 0015：CMP 壳暂不接 OS4 实时玻璃（壳层部分已于 2026-12-15 被 SaltUI 玻璃取代）
 
 - 状态：**壳层部分 Superseded（2026-12-15，见文末「第十四轮更新」）**；背景与页头部分仍有效
-- 相关：`apps/mobile-cmp`、`apps/mobile`、`docs/16`、`docs/05`
+- 相关：`apps/mobile-cmp`、`apps/mobile-flutter`、`docs/16`、`docs/05`
 - 触发：CMP vs Flutter 对比评估 P1-1「玻璃/弹层决策」
 
 ## 背景

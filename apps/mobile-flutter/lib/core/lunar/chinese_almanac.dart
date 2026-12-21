@@ -2,7 +2,7 @@ import 'lunar_calendar.dart';
 
 /// 中国历法副标签（农历日 / 节气 / 节日）
 ///
-/// 移植自 wait-home apps/mobile/lib/core/lunar/chinese_almanac.dart
+/// 移植自 wait-home apps/mobile-flutter/lib/core/lunar/chinese_almanac.dart
 /// （原注释：与桌面端 TS 同源，修改任一侧时必须同步另一侧）。
 ///
 /// 为日历视图提供每日副标签，优先级（参考主流日历应用）：

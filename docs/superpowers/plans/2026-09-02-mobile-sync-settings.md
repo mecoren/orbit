@@ -15,30 +15,30 @@
 - `OrbitBridge.syncConfigSave` 入参保持 `Map<String, Object?>` snake_case 键（与桌面 invoke 载荷同语义：缺省=默认值、密码留空=沿用已存凭据）。
 - Mock 延迟 120ms：测试统一 `await tester.pump(300ms)` + `pumpAndSettle()` 越过。
 - 移动端差异（crates/orbit-flutter/src/api/sync.rs 模块注释）：无 keyring（重启需重输同步密码）、无调度器（`interval_minutes`/`sync_on_change` 仅存档）、无事件流（保存后手动刷新）。
-- 门禁：`flutter analyze` + `flutter test`（apps/mobile），CI 另有 FRB codegen 一致性校验（本次不触 lib/src/rust/**）。
+- 门禁：`flutter analyze` + `flutter test`（apps/mobile-flutter），CI 另有 FRB codegen 一致性校验（本次不触 lib/src/rust/**）。
 
 ## 文件结构
 
 | 文件 | 职责 |
 |---|---|
-| `apps/mobile/lib/data/api/orbit_bridge.dart` | 抽象新增 4 方法：`syncTestConnection` / `syncDisconnect` / `syncCryptoInit` / `syncCryptoLock` |
-| `apps/mobile/lib/data/api/mock_orbit_bridge.dart` | Mock 实现 4 方法（测试/开发沙盒） |
-| `apps/mobile/lib/data/api/rust_orbit_bridge.dart` | FRB 映射 4 方法（复用 `_toGenConfigInput`） |
-| `apps/mobile/lib/modules/settings/sync_settings_page.dart` | 新：云同步配置页（连接表单卡 + 同步密码卡） |
-| `apps/mobile/lib/modules/settings/settings_screen.dart` | 同步卡：未配置/已配置均提供「云同步设置」入口行 |
-| `apps/mobile/lib/core/routing/app_router.dart` | 新路由 `/settings/sync`（pageSlideFromRight） |
-| `apps/mobile/test/settings_sync_test.dart` | 已存在的 RED 测试（入口→表单页，≥4 TextFormField） |
-| `apps/mobile/test/sync_settings_page_test.dart` | 新：表单行为测试（回读/保存/测试连接/断开/密码卡） |
+| `apps/mobile-flutter/lib/data/api/orbit_bridge.dart` | 抽象新增 4 方法：`syncTestConnection` / `syncDisconnect` / `syncCryptoInit` / `syncCryptoLock` |
+| `apps/mobile-flutter/lib/data/api/mock_orbit_bridge.dart` | Mock 实现 4 方法（测试/开发沙盒） |
+| `apps/mobile-flutter/lib/data/api/rust_orbit_bridge.dart` | FRB 映射 4 方法（复用 `_toGenConfigInput`） |
+| `apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart` | 新：云同步配置页（连接表单卡 + 同步密码卡） |
+| `apps/mobile-flutter/lib/modules/settings/settings_screen.dart` | 同步卡：未配置/已配置均提供「云同步设置」入口行 |
+| `apps/mobile-flutter/lib/core/routing/app_router.dart` | 新路由 `/settings/sync`（pageSlideFromRight） |
+| `apps/mobile-flutter/test/settings_sync_test.dart` | 已存在的 RED 测试（入口→表单页，≥4 TextFormField） |
+| `apps/mobile-flutter/test/sync_settings_page_test.dart` | 新：表单行为测试（回读/保存/测试连接/断开/密码卡） |
 | `docs/superpowers/plans/2026-09-02-mobile-sync-settings.md` | 本计划 |
 | `CHANGELOG.md` | Unreleased/Added 一行 |
 
 ## Task 1: 桥接层扩展（syncTestConnection / syncDisconnect / syncCryptoInit / syncCryptoLock）
 
 **Files:**
-- Modify: `apps/mobile/lib/data/api/orbit_bridge.dart:130-148`
-- Modify: `apps/mobile/lib/data/api/mock_orbit_bridge.dart`（同步节）
-- Modify: `apps/mobile/lib/data/api/rust_orbit_bridge.dart:345-421`
-- Test: `apps/mobile/test/bridge_sync_methods_test.dart`（新）
+- Modify: `apps/mobile-flutter/lib/data/api/orbit_bridge.dart:130-148`
+- Modify: `apps/mobile-flutter/lib/data/api/mock_orbit_bridge.dart`（同步节）
+- Modify: `apps/mobile-flutter/lib/data/api/rust_orbit_bridge.dart:345-421`
+- Test: `apps/mobile-flutter/test/bridge_sync_methods_test.dart`（新）
 
 **Interfaces:**
 - Produces（后续 Task 依赖的精确签名）:
@@ -50,7 +50,7 @@
   ```
   （与既有 `syncConfigSave(Map)` 同风格；input 键同 `_toGenConfigInput`。）
 
-- [ ] **Step 1: 写失败测试**（`apps/mobile/test/bridge_sync_methods_test.dart`）
+- [ ] **Step 1: 写失败测试**（`apps/mobile-flutter/test/bridge_sync_methods_test.dart`）
 
 ```dart
 // 桥抽象面扩展回归：4 个新方法在 Mock 与抽象契约上的行为。
@@ -123,7 +123,7 @@ void main() {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd apps/mobile && flutter test test/bridge_sync_methods_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/bridge_sync_methods_test.dart`
 Expected: FAIL — `syncTestConnection`/`syncDisconnect`/`syncCryptoInit`/`syncCryptoLock` 方法不存在（编译错误即 RED）。
 
 - [ ] **Step 3: 最小实现**
@@ -256,23 +256,23 @@ Expected: FAIL — `syncTestConnection`/`syncDisconnect`/`syncCryptoInit`/`syncC
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd apps/mobile && flutter test test/bridge_sync_methods_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/bridge_sync_methods_test.dart`
 Expected: PASS（5 个用例全绿）。
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/mobile/lib/data/api/orbit_bridge.dart apps/mobile/lib/data/api/mock_orbit_bridge.dart apps/mobile/lib/data/api/mock_store.dart apps/mobile/lib/data/api/rust_orbit_bridge.dart apps/mobile/test/bridge_sync_methods_test.dart
+git add apps/mobile-flutter/lib/data/api/orbit_bridge.dart apps/mobile-flutter/lib/data/api/mock_orbit_bridge.dart apps/mobile-flutter/lib/data/api/mock_store.dart apps/mobile-flutter/lib/data/api/rust_orbit_bridge.dart apps/mobile-flutter/test/bridge_sync_methods_test.dart
 git commit -m "feat(mobile): 桥抽象扩展云同步设置命令面（测试连接/断开/密码初始化/锁定）"
 ```
 
 ## Task 2: 设置页入口 + 路由 + 配置页骨架
 
 **Files:**
-- Create: `apps/mobile/lib/modules/settings/sync_settings_page.dart`
-- Modify: `apps/mobile/lib/modules/settings/settings_screen.dart`
-- Modify: `apps/mobile/lib/core/routing/app_router.dart`
-- Test: `apps/mobile/test/settings_sync_test.dart`（已有 RED 测试）
+- Create: `apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart`
+- Modify: `apps/mobile-flutter/lib/modules/settings/settings_screen.dart`
+- Modify: `apps/mobile-flutter/lib/core/routing/app_router.dart`
+- Test: `apps/mobile-flutter/test/settings_sync_test.dart`（已有 RED 测试）
 
 **Interfaces:**
 - Consumes: Task 1 的 4 方法；既有 `syncConfigGet/syncConfigSave/cloudSyncNow/syncCryptoStatus/syncCryptoUnlock`。
@@ -280,7 +280,7 @@ git commit -m "feat(mobile): 桥抽象扩展云同步设置命令面（测试连
 
 - [ ] **Step 1: 确认 RED**（已有 `settings_sync_test.dart`）
 
-Run: `cd apps/mobile && flutter test test/settings_sync_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/settings_sync_test.dart`
 Expected: FAIL — `云同步设置` 0 个匹配（入口不存在）。
 
 - [ ] **Step 2: 实现**
@@ -364,7 +364,7 @@ class SyncSettingsPage extends ConsumerStatefulWidget {
 
 - [ ] **Step 3: 运行确认通过**
 
-Run: `cd apps/mobile && flutter test test/settings_sync_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/settings_sync_test.dart`
 Expected: PASS——`云同步设置` 可点开 → `云同步配置` 标题 + ≥4 TextFormField。
 
 （注意：现有测试用 `MaterialApp(home: SettingsScreen())` 直挂无路由，`context.push` 需要 Router 注入。入口行改用 `context.push('/settings/sync')` 时测试环境无 GoRouter——需将测试改为 `MaterialApp.router` 挂 `appRouter`（或复用现有「直挂 + onGenerateRoute」模式）。若现有测试不便改，入口 onTap 也可改 `Navigator.of(context).push(MaterialPageRoute)`，但路由表同步注册保证从设置页跳转语义一致；测试侧采用 `_wrap` 挂真实 `appRouter`，初始 `/settings`。）
@@ -372,15 +372,15 @@ Expected: PASS——`云同步设置` 可点开 → `云同步配置` 标题 + �
 - [ ] **Step 4: Commit**
 
 ```bash
-git add apps/mobile/lib/modules/settings/sync_settings_page.dart apps/mobile/lib/modules/settings/settings_screen.dart apps/mobile/lib/core/routing/app_router.dart apps/mobile/test/settings_sync_test.dart
+git add apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart apps/mobile-flutter/lib/modules/settings/settings_screen.dart apps/mobile-flutter/lib/core/routing/app_router.dart apps/mobile-flutter/test/settings_sync_test.dart
 git commit -m "feat(mobile): 设置页云同步设置入口与云同步配置页骨架（/settings/sync）"
 ```
 
 ## Task 3: 连接表单完整行为（回读 / 引擎切换 / 校验 / 保存 / 测试连接 / 断开）
 
 **Files:**
-- Modify: `apps/mobile/lib/modules/settings/sync_settings_page.dart`
-- Test: `apps/mobile/test/sync_settings_page_test.dart`（新）
+- Modify: `apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart`
+- Test: `apps/mobile-flutter/test/sync_settings_page_test.dart`（新）
 
 **Interfaces:**
 - Consumes: `SyncConfigView`（回读）、`syncConfigSave(Map)`、`syncTestConnection(Map)`、`syncDisconnect()`、`syncConfigProvider`、`WaitToast`、`AppColors`。
@@ -497,7 +497,7 @@ void main() {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd apps/mobile && flutter test test/sync_settings_page_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/sync_settings_page_test.dart`
 Expected: FAIL——`SyncSettingsPage` 无表单字段/按钮（Task 2 骨架只有卡片壳）。
 
 - [ ] **Step 3: 实现表单**
@@ -513,21 +513,21 @@ Expected: FAIL——`SyncSettingsPage` 无表单字段/按钮（Task 2 骨架只
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd apps/mobile && flutter test test/sync_settings_page_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/sync_settings_page_test.dart`
 Expected: PASS（4 用例）。
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/mobile/lib/modules/settings/sync_settings_page.dart apps/mobile/test/sync_settings_page_test.dart
+git add apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart apps/mobile-flutter/test/sync_settings_page_test.dart
 git commit -m "feat(mobile): 云同步配置页连接表单（引擎/凭据/定时/超时/TLS + 测试连接/保存/断开）"
 ```
 
 ## Task 4: 同步密码卡（设置 / 解锁 / 锁定）
 
 **Files:**
-- Modify: `apps/mobile/lib/modules/settings/sync_settings_page.dart`
-- Test: `apps/mobile/test/sync_settings_page_test.dart`（追加用例）
+- Modify: `apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart`
+- Test: `apps/mobile-flutter/test/sync_settings_page_test.dart`（追加用例）
 
 **Interfaces:**
 - Consumes: `syncCryptoStatus/syncCryptoInit/syncCryptoUnlock/syncCryptoLock`。
@@ -608,7 +608,7 @@ git commit -m "feat(mobile): 云同步配置页连接表单（引擎/凭据/定�
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd apps/mobile && flutter test test/sync_settings_page_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/sync_settings_page_test.dart`
 Expected: FAIL——密码卡区域未实现（无「未设置」/「已解锁」等文案）。
 
 - [ ] **Step 3: 实现**
@@ -623,13 +623,13 @@ State 追加：`_cryptoStatus(SyncCryptoStatus?)`、`_pw/_confirm/_unlockPw` con
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd apps/mobile && flutter test test/sync_settings_page_test.dart`
+Run: `cd apps/mobile-flutter && flutter test test/sync_settings_page_test.dart`
 Expected: PASS（8 用例全绿）。
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/mobile/lib/modules/settings/sync_settings_page.dart apps/mobile/test/sync_settings_page_test.dart
+git add apps/mobile-flutter/lib/modules/settings/sync_settings_page.dart apps/mobile-flutter/test/sync_settings_page_test.dart
 git commit -m "feat(mobile): 云同步配置页同步密码卡（设置/解锁/锁定 + 移动端无钥匙串提示）"
 ```
 
@@ -637,7 +637,7 @@ git commit -m "feat(mobile): 云同步配置页同步密码卡（设置/解锁/�
 
 **Files:**
 - Modify: `CHANGELOG.md`（Unreleased/Added）
-- Modify: `apps/mobile/lib/modules/settings/settings_screen.dart` 头注释（若 Task 2 未更新）
+- Modify: `apps/mobile-flutter/lib/modules/settings/settings_screen.dart` 头注释（若 Task 2 未更新）
 
 - [ ] **Step 1: CHANGELOG 追加**
 
@@ -652,7 +652,7 @@ git commit -m "feat(mobile): 云同步配置页同步密码卡（设置/解锁/�
 
 Run:
 ```bash
-cd apps/mobile
+cd apps/mobile-flutter
 flutter analyze
 flutter test
 ```

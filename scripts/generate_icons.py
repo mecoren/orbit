@@ -8,14 +8,14 @@
   icon.ico, icon.icns, 32x32.png, 128x128.png, 128x128@2x.png, Square*.png,
   StoreLogo.png}
 - 桌面关于页 / 页面图标：apps/desktop-tauri/public/{app-icon.png, favicon.ico}
-- Android 启动器：apps/mobile/android/app/src/main/res/mipmap-{m,hdpi,xhdpi,
+- Android 启动器：apps/mobile-flutter/android/app/src/main/res/mipmap-{m,hdpi,xhdpi,
   xxhdpi,xxxhdpi}/ic_launcher.png（Flutter 模板同尺寸族）
 - Android 自适应图标（API 26+）：mipmap-anydpi-v26/{ic_launcher,
   ic_launcher_round}.xml（**白色**背景层 @color/ic_launcher_background
   + 前景分层）+ mipmap-*/ic_launcher_foreground.png（108dp 画布，
   内容缩入安全区）
 - Android 启动屏：mipmap-xxxhdpi/launch_image.png（512，无圆角全出血）
-- 移动端 Flutter 资产：apps/mobile/assets/app_icon.png（512，启动等待
+- 移动端 Flutter 资产：apps/mobile-flutter/assets/app_icon.png（512，启动等待
   画面白底居中显示，与桌面同源图标）
 - Android 通知小图标：drawable-*/ic_stat_orbit.png（白色剪影，API 21+ 语义）
 - 设计源文件：docs/adr/assets/orbit-icon-master.png
@@ -353,7 +353,7 @@ def main() -> None:
     write_ico([16, 32, 48], public / "favicon.ico")
 
     # ---- Android 启动器图标 ----
-    res = REPO / "apps/mobile/android/app/src/main/res"
+    res = REPO / "apps/mobile-flutter/android/app/src/main/res"
     for bucket, size in ANDROID_DENSITIES.items():
         render_master(size).save(res / bucket / "ic_launcher.png")
 
@@ -364,7 +364,7 @@ def main() -> None:
     render_launch(512).save(res / "mipmap-xxxhdpi/launch_image.png")
 
     # ---- 移动端 Flutter 资产（启动等待画面白底居中，与桌面同源图标）----
-    mobile_assets = REPO / "apps/mobile/assets"
+    mobile_assets = REPO / "apps/mobile-flutter/assets"
     mobile_assets.mkdir(parents=True, exist_ok=True)
     render_master(512).save(mobile_assets / "app_icon.png")
 

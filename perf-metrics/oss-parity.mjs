@@ -11,7 +11,7 @@
  * - Rust     = 根 workspace / orbit-core / orbit-flutter / desktop 壳 / GPUI 壳
  *              五个 Cargo.toml 的 [dependencies] / [build-dependencies] /
  *              [workspace.dependencies]（不含 dev-dependencies；内部 crate 不进清单）；
- * - Flutter  = `apps/mobile/pubspec.yaml` 的 dependencies（本地 path 包 rust_lib_orbit 除外）。
+ * - Flutter  = `apps/mobile-flutter/pubspec.yaml` 的 dependencies（本地 path 包 rust_lib_orbit 除外）。
  *
  * 用法：`node perf-metrics/oss-parity.mjs` 打印差异；`--gate` 有缺项即 exit 1。
  */
@@ -83,7 +83,7 @@ for (const rel of [
   for (const name of rustDeps(rel)) if (!INTERNAL.has(name)) expected.add(`Rust:${name}`);
 }
 {
-  const m = /^dependencies:\s*\n([\s\S]*?)^[A-Za-z]/m.exec(read("apps/mobile/pubspec.yaml"));
+  const m = /^dependencies:\s*\n([\s\S]*?)^[A-Za-z]/m.exec(read("apps/mobile-flutter/pubspec.yaml"));
   for (const hit of (m?.[1] ?? "").matchAll(/^  ([a-z0-9_]+):/gm)) {
     if (hit[1] === "rust_lib_orbit") continue; // 本地 path 包，不是第三方组件
     expected.add(`Flutter:${hit[1]}`);

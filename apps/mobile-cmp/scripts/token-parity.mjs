@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = join(here, '..');
 const repo = join(here, '..', '..', '..');
-const readFlutter = (rel) => readFileSync(join(repo, 'apps/mobile/lib', rel), 'utf8');
+const readFlutter = (rel) => readFileSync(join(repo, 'apps/mobile-flutter/lib', rel), 'utf8');
 const readCmp = (rel) => readFileSync(join(appRoot, rel), 'utf8');
 
 let failures = 0;

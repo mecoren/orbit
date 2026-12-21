@@ -5,8 +5,8 @@
 >
 > **2026-09-03 执行准备更新**：workspace 测试现为 291 通过（+6 明文导出）、
 > 移动端 77 通过、桌面 72 通过、`flutter analyze` 0 issue；release APK 产出
-> 命令为 `cd apps/mobile && flutter build apk --release`（产物
-> `apps/mobile/build/app/outputs/flutter-apk/app-release.apk`；release
+> 命令为 `cd apps/mobile-flutter && flutter build apk --release`（产物
+> `apps/mobile-flutter/build/app/outputs/flutter-apk/app-release.apk`；release
 > 签名 key.properties 未配置时为 debug 签名，真机覆盖安装可用）。
 > 本清单 20 项**须真机人工执行**——应用图标/启动屏/通知小图标已品牌化
 > （M5），四屏观感走查以最新 APK 为准。全部通过后 M4 Gate 方可勾销，

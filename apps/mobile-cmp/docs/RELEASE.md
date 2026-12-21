@@ -1,7 +1,7 @@
 # CMP 端发布与更新流程（对齐 Flutter / 仓库发版口径）
 
 > 版本真值仍只取 `apps/desktop-tauri/package.json#version`；Android `versionCode` 取
-> `apps/mobile/pubspec.yaml` 的 `+build`（两个壳共享同一版本序列）。
+> `apps/mobile-flutter/pubspec.yaml` 的 `+build`（两个壳共享同一版本序列）。
 > 本文是 `apps/mobile-cmp` 的可执行发版清单，流程口径与 `docs/08` 一致。
 
 ## 1. 六步发版
@@ -10,7 +10,7 @@
    ```bash
    pnpm bump X.Y.Z
    ```
-   根脚本同步版本真值、`apps/mobile/pubspec.yaml` 的 `X.Y.Z+N`、CMP 的 Gradle/BuildInfo
+   根脚本同步版本真值、`apps/mobile-flutter/pubspec.yaml` 的 `X.Y.Z+N`、CMP 的 Gradle/BuildInfo
    与各 Cargo.lock；`sync-version.mjs` 会强校验 `pubspec` 的 `X.Y.Z` 与主清单一致。
 1. **同步版本（CMP 侧复核/写入）**
    ```bash
@@ -66,7 +66,7 @@
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单/pubspec 漂移 |
 | 上传产物 | `orbit-cmp-debug-apk` | 供真机验收 |
 
-触发路径覆盖 Flutter token 真值（`apps/mobile/lib/core/theme/**` 等）、CMP 全套源码、`perf-metrics/cmp-mobile-baselines.json` 与相关 workflow 文件。
+触发路径覆盖 Flutter token 真值（`apps/mobile-flutter/lib/core/theme/**` 等）、CMP 全套源码、`perf-metrics/cmp-mobile-baselines.json` 与相关 workflow 文件。
 
 发布流水线（`mobile-cmp-release.yml`）在 tag 触发时额外强制：
 `verify-version`（版本/单调/对标/token/样式/ktlint/日志/就绪自检）→ `desktopTest` →

@@ -1,7 +1,7 @@
 # ADR 0014：CMP 壳数据层的 Rust 核心边界
 
 - 状态：Accepted（2026-12-14）
-- 相关：`apps/mobile-cmp`、`crates/orbit-core`、`crates/orbit-flutter`、`apps/mobile`
+- 相关：`apps/mobile-cmp`、`crates/orbit-core`、`crates/orbit-flutter`、`apps/mobile-flutter`
 - 触发：CMP vs Flutter 对比评估 P0-1「Rust 桥可行性 spike + 契约夹具/ADR」
 
 ## 背景

@@ -181,7 +181,7 @@ pub(crate) fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
     StateFlags::all() & !StateFlags::VISIBLE
 }
 
-// 移动端已拆分为独立 Flutter 应用（apps/mobile），本壳仅服务桌面，
+// 移动端已拆分为独立 Flutter 应用（apps/mobile-flutter），本壳仅服务桌面，
 // 不再声明 tauri::mobile_entry_point。
 pub fn run() {
     // 崩溃留痕先于一切：builder 失败、守护线程 panic 都要在 abort 前落到

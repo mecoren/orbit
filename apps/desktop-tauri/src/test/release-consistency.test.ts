@@ -96,7 +96,7 @@ describe("发版一致性", () => {
 
   it("移动端 pubspec.yaml 与源一致（+build 号每次发版自增）", () => {
     const m = /^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m.exec(
-      read(path.join(ROOT, "apps/mobile/pubspec.yaml")),
+      read(path.join(ROOT, "apps/mobile-flutter/pubspec.yaml")),
     );
     expect(m, "pubspec.yaml 应形如 version: x.y.z+build").not.toBeNull();
     expect(m?.[1]).toBe(sourceVersion);
@@ -133,7 +133,7 @@ describe("发版一致性", () => {
   });
 
   it("CMP 壳版本清单与构建号与源一致（Android/桌面/BuildInfo/关于日志首条）", () => {
-    const pubspec = read(path.join(ROOT, "apps/mobile/pubspec.yaml"));
+    const pubspec = read(path.join(ROOT, "apps/mobile-flutter/pubspec.yaml"));
     const build = /^version:\s*\d+\.\d+\.\d+\+(\d+)\s*$/m.exec(pubspec)?.[1];
     expect(build, "pubspec.yaml 应形如 version: x.y.z+build").toBeTruthy();
 

@@ -33,7 +33,7 @@ function loadSources() {
         return {};
       }
     })(),
-    pubspec: readRepo('apps/mobile/pubspec.yaml'),
+    pubspec: readRepo('apps/mobile-flutter/pubspec.yaml'),
     androidGradle: readApp('androidApp/build.gradle.kts'),
     desktopGradle: readApp('desktopApp/build.gradle.kts'),
     buildInfo: readApp('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/BuildInfo.kt'),
@@ -86,7 +86,7 @@ export function evaluate(s) {
 
   // 1. 版本单一来源与同步
   check('版本真值存在（apps/desktop-tauri/package.json）', Boolean(version), '缺少 version');
-  check('pubspec +build 存在', Boolean(build), 'apps/mobile/pubspec.yaml 缺少 version: X.Y.Z+N');
+  check('pubspec +build 存在', Boolean(build), 'apps/mobile-flutter/pubspec.yaml 缺少 version: X.Y.Z+N');
   const pubVersion = /^version:\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\+(\d+)\s*$/m.exec(s.pubspec);
   check('pubspec 版本号与主清单一致', Boolean(pubVersion) && pubVersion[1] === version, `实际 ${pubVersion?.[1] ?? '未找到'}`);
   check('Android versionName 同源', Boolean(version) && androidName === version, `实际 ${androidName}`);
@@ -178,7 +178,7 @@ export function evaluate(s) {
   check('CI：发版就绪（含 --self-test）与对标报告门禁', ci.includes('release-readiness.mjs --self-test') && ci.includes('parity-report.mjs'));
   check('CI：桌面单测 + 双 APK + 桌面分发包', ci.includes(':composeApp:desktopTest') && ci.includes(':androidApp:assembleDebug') && ci.includes(':androidApp:assembleRelease') && ci.includes(':desktopApp:createDistributable'));
   check('CI：性能探针步骤不再 continue-on-error（exit 1 必拦，exit 2 显式 SKIP）', ci.includes('cmp-mobile.mjs --gate') && !ci.includes('continue-on-error: true') && ci.includes('rc=$?') && ci.includes('exit "$rc"'));
-  check('CI：触发路径覆盖 Flutter token 真值、基线与发布 workflow', ['apps/mobile/lib/core/theme/**', 'apps/mobile/lib/modules/todo/logic/**', 'perf-metrics/cmp-mobile-baselines.json', '.github/workflows/ci.yml', '.github/workflows/release.yml'].every((k) => ci.includes(k)));
+  check('CI：触发路径覆盖 Flutter token 真值、基线与发布 workflow', ['apps/mobile-flutter/lib/core/theme/**', 'apps/mobile-flutter/lib/modules/todo/logic/**', 'perf-metrics/cmp-mobile-baselines.json', '.github/workflows/ci.yml', '.github/workflows/release.yml'].every((k) => ci.includes(k)));
   check('CI：对标报告始终上传（if: always）', ci.includes('Upload parity report') && /Upload parity report[\s\S]{0,120}if:\s*always\(\)/.test(ci));
   check('CI：iOS framework job', ci.includes('ios-framework:') && ci.includes('linkDebugFrameworkIosSimulatorArm64') && ci.includes('linkReleaseFrameworkIosArm64') && ci.includes('IOS_SHELL_OK'));
   check(
