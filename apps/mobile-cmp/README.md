@@ -55,7 +55,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，331 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，349 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -320,10 +320,11 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 
-## 验证记录（2026-12-21 第三十二轮复核，本机）
+## 验证记录（2026-12-21 第三十四轮复核，本机）
 
 | 项 | 证据 |
 | --- | --- |
+| 第三十四轮交互与数据语义收口（2026-12-21） | 表单编辑提醒只定位首条并保留其余提醒、快速添加纯触发词拒绝空标题/分享回退原文、编辑态隐藏标签/子任务保留原任务树；列表关键词含描述/标题码元序/计划内时刻排序/保存筛选器毫秒边界/活动回退/截止文案零点；项目编辑缺失态与空名校验/当前页签重按回根/拖拽按可见未完成序列/详情缺失任务空态；Rust core CSV 导入 labels+percent_done（标签自动建复用并关联）、CMP 小数进度/空行跳过/CR 转义、ICS UID `@orbit`/空描述/午夜归一与 core 同形 DUE；小组件 7 行、回收站自定义保留值、清理过期两段 3s 时停、自定义主题色显示、重复编辑器「下次」预览、详情提醒相对时间/重复徽标/预设编辑。**`desktopTest` 349/349 ×2**（4m41s / 4m47s，0 fail/0 skip，95 XML）；静态门禁 10 项全 0 + `bump:check` 0.1.5；Rust `csv_import` 28/28、`cmp_backup_interop` 2/2、changelog 2/2、`cargo fmt --check`；Debug APK **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / 调试签名 Release **3,994,179 B** / desktop app **135,007,948 B（242 文件）** / MSI **71,229,071 B**；模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1076ms** / p95 **1883ms**、热启 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null` SKIP；截图 `r34-final-today.png` 目检通过 |
 | 第三十三轮数据语义对齐（2026-12-21） | 对齐 core 完成/重复任务提醒生命周期：完成实例清空提醒（仅下一实例继承平移副本）、`dueReminders` 过滤已完成僵尸行、`ToggleResult.task` 返回完成态；下一实例只克隆 core 同口径字段（不复制标签/附件，嵌套子任务 `parentId` 全量重映射，子任务标题重置完成态）；Orbit CSV 导入解析 `percent_done` 并落库（14 列导出往返保留进度）；新增/扩展 `FeatureTests` / `CsvImportTest` 断言，**`desktopTest` 331/331 ×2**（0 fail / 0 skip）；Debug APK **19,673,228 B** / Release unsigned **3,951,064 B** / AAB **8,473,392 B** / 调试签名 Release **3,994,179 B** / desktop app **134,997,383 B（242 文件）** / MSI **71,216,785 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；隔离模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record` 通过：冷启 p50 **736ms** / p95 **943ms**、热启 p50 **304ms** / p95 **993ms**、PSS 中位 **36.0MB**、jank software-gpu `null` SKIP；静态门禁 9/9 + `bump:check` 全 0；`docs/对齐报告-CMP-2026-12-21.md` 9/9 通过；截图 `r33-final-today.png` 目检通过 |
 | 第三十二轮可发布终验（2026-12-21） | **纯 Miuix OS4 + 去 SaltUI**：Miuix 0.9.5-rc06 全家桶为唯一 UI 栈，ADR 0020；软件 GPU/模拟器回退实色玻璃（修复 SwiftShader `Shader compilation error 'w' : memory exhausted` 启动慢帧）；**版本 0.1.5**（versionCode 11 / build 11）三处日志同源；**`desktopTest` 330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / 调试签名 Release **3,994,179 B** / desktop app **134,996,709 B（242 文件）** / MSI **71,220,881 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null` SKIP；静态门禁 9 项 + `bump:check` 全 0；截图 `r32-final-today.png` 目检通过 |
 | 第三十轮 OFS2 备份互通 + 对齐/门禁收口（2026-12-20） | **OFS2 v2 双向互通**：`CoreBackupCodec` 11 表映射 + PBKDF2 600k/分帧 AES-GCM/帧序号 AAD + `end` 后 CMP 扩展帧无损往返；旧 JSON 信封读兼容；跨语言夹具 `fixtures/cross-shell/{core_v2_backup,cmp_core_v2_backup}.orfullsync.b64` + Rust `cmp_backup_interop` 2/2；**UI/数据**：搜索三态、日期选择器日/月/年+节假日、保存筛选器自定义天数、已完成左滑「恢复」、日历描述标记、活动流 30/100 分页+格式化、子对象变更回写父任务 updatedAt、云合并远端 ID 重映射、CSV 只匹配存活项、统计/快速解析/项目回顾排序修正；**门禁**：style-check 先扫描后判定+覆盖全生产源集、cmp-mobile 阈值缺失 exit1/自检 10 项/`--record` 防污染、version-monotonic fail-closed、预发布版本支持、ktlint 覆盖 desktopApp、rollback 11 项、工作流补自检/双跑/versionCode/latest.json 等待/dry-run 不误拦；`desktopTest` **318/318 ×2**（4m39s / 4m18s，0 fail/0 skip）；Debug APK **35,264,798 B** / Release unsigned **4,061,571 B** / AAB **8,374,144 B** / desktop app **147,477,451 B**（254 文件）/ MSI **82,958,050 B**；模拟器 Release：冷启动 p50 **964ms** / p95 **1200ms**、热启动 p50 **570ms**、PSS **37.1MB**、jank software-gpu `null` SKIP（`--gate --allow-jank-skip --record` 通过）；静态门禁 10 项 + `pnpm bump:check` 全 0 |
@@ -361,7 +362,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 | 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |
 | 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验；同步口令只存校验器（`SyncCryptoTest`） |
 | 加密备份 | `.orfullsync` OFS2 v2 导出/预览/覆盖恢复、错误口令/篡改/截断/弱 KDF 拒绝、跨设备同口令恢复、11 表映射与 CMP 扩展帧无损往返（`CoreBackupInteropTest` / `CoreBackupFixtureTest`）；Rust core 直接导入 CMP 夹具（`cmp_backup_interop`）；云端 WebDAV/S3 同时列出两端备份 + latest 槽 |
-| Android 小组件 | RemoteViews 今日截止/逾期 5 行 + 勾选广播入队 + 回前台落库（`WidgetSnapshotTest`）；磁贴副标题计数与「今天」跳转 |
+| Android 小组件 | RemoteViews 今日截止/逾期 7 行 + 勾选广播入队 + 回前台落库（`WidgetSnapshotTest`）；磁贴副标题计数与「今天」跳转 |
 | 自动备份 | 六档排期纯函数断言 + 加密信封恢复（主密码）；本机产出备份文件并从列表恢复 |
 | 生物识别 | Android BiometricPrompt + Keystore 编译/打包通过；真机指纹待人工验收 |
 | Android 加密 | 模拟器实测：开启加密 → 重启出现解锁门 → 错误密码提示 → 正确密码进入 |

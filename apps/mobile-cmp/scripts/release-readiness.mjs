@@ -48,7 +48,7 @@ function loadSources() {
     rootReleaseWorkflow: readRepo('.github/workflows/release.yml'),
     releaseDoc: readApp('docs/RELEASE.md'),
     parityDoc: readApp('docs/PARITY.md'),
-    plan: readApp('docs/PLAN-2026-12-21-round32.md'),
+    plan: readApp('docs/PLAN-2026-12-21-round34.md'),
     perfScript: readRepo('perf-metrics/cmp-mobile.mjs'),
     baseline: readRepo('perf-metrics/cmp-mobile-baselines.json'),
     scripts: {
@@ -217,7 +217,7 @@ export function evaluate(s) {
   check('发版文档：回滚动作覆盖三端', ['Google Play', 'GitHub Release', 'MSI/DMG/DEB', 'latest-cmp.json', 'Halt rollout'].every((k) => s.releaseDoc.includes(k)));
 
   // 6. 对标治理物与依赖唯一性
-  check('对标表与第三十二轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第三十二轮'));
+  check('对标表与第三十四轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第三十四轮'));
   check('门禁脚本齐全（含 token-parity）', Object.values(s.scripts).every(Boolean));
   check(
     '回滚工具可执行且文档写明命令',

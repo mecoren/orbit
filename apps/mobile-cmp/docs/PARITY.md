@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-21（第三十二轮收尾）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-21（第三十四轮收尾）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -352,12 +352,23 @@
 | 终验（R32-3） | ✅ | 全量 `desktopTest --rerun-tasks` **330/330 ×2**（5m43s / 5m38s，0 fail / 0 skip）；Debug APK **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / 调试签名 Release **3,994,179 B** / desktop app **134,996,709 B（242 文件）** / MSI **71,220,881 B**；Rust `cmp_backup_interop` 2/2 + changelog 2/2、`release-consistency.test.ts` 12/12；模拟器 Release `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1126ms** / p95 **1761ms**、热启 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null` SKIP；静态门禁 9 项 + `bump:check` 全 0；详见 `docs/PLAN-2026-12-21-round32.md` §四 |
 | 第三十三轮数据语义对齐 | ✅ | 完成重复/普通任务时清空已完成实例提醒（对齐 core 软删旧行）+ `dueReminders` 过滤已完成僵尸行 + `ToggleResult.task` 返回完成态；重复下一实例只克隆 core 同口径字段（不复制标签/附件，子任务标题重置完成态并做嵌套 `parentId` 重映射，提醒按 due 真实时间差平移）；Orbit CSV 导入解析 `percent_done` 并随任务落库（14 列导出往返保留进度）；回归见 `FeatureTests` / `RepeatRepositoryTest` / `CsvImportTest` |
 
-## 二、差距与平台边界（第三十三轮复核 2026-12-21）
+## 一之二十一、第三十四轮：交互与数据语义收口（2026-12-21）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 提醒/快加/编辑表单数据安全（P1） | ✅ | 表单编辑提醒只定位首条：清空仅删该条、变更原地更新（保留 id/顺序/其余提醒）、未动跳过（`OrbitRepository.updateTaskFromForm`）；`QuickParse` 空标题返回空串，快加拒绝并提示「请输入任务标题」，`ShareIntake` 回退原文且分钟口径用 `currentParseMinutes()`；编辑态隐藏标签/子任务并原样保留任务树与标签；`ConstantInterval.label` 90s→每 2 分钟；回归 `ReminderTest` / `Round24LogicTest` / `OrbitLogicTest` / `Round28ShareAndSpoolTest` / `QuickAddFlowTest` |
+| 列表/日期/活动语义 | ✅ | 列表关键词匹配 title+description、标题排序码元序大小写敏感；计划内组内按截止日+时刻复合键排序；保存筛选器毫秒边界按本地日首毫秒换算；`ActivityFormat` 未知动作回退动作名/非法 JSON 回退基础文案；`relativeText` 仅今天/明天/昨天，`dueDateText`/`dueShortText` 零点不显示 00:00；`Round34LogicTest` 覆盖 |
+| 项目/导航/详情/拖拽（P1） | ✅ | `ProjectEditScreen` 无效项目 id 显示「项目不存在或已删除」空态（不再误建）、空名校验 toast、保存/创建/失败提示、删除后回 `SIDEBAR` 根；重复点击当前底栏/导航轨页签弹回模块根（`selectModule`）；手动排序拖拽按可见未完成列表重排；`DetailScreen` 缺失任务显示空态+页头返回；`Round34LogicTest` / `Round34UiTest` 覆盖 |
+| CSV/ICS 与 core 互通 | ✅ | Rust core `CsvImportRow.labels` + `TodoTaskCreateInput.percent_done`：Orbit 预设解析 labels/小数进度，执行时按标题自动建/复用标签并关联（同行去重）；CMP 小数进度四舍五入、跳过全空字段行、CSV 转义补 CR；ICS UID `@orbit`、跳过空描述、纯日期 DUE 本地时区 00:00 与导入午夜归一；Rust `csv_import` 28 passed + CMP `CsvImportTest` |
+| 设置/组件/提醒详情 P2 | ✅ | 小组件快照上限 7 并补布局行 5/6；回收站保留时间含非预设自定义值置顶；「立即清理过期」两段 3s 时停确认；自定义主题色作为下拉首项显示真实 hex；重复编辑器「下次 M月d日（周X）」预览（`previewNextRepeatDay`）；详情提醒行相对时间+重复徽标+预设/自定义编辑；`Round34UiTest` / `WidgetSnapshotTest` / `Round34LogicTest` 覆盖 |
+| 终验 | ✅ | `desktopTest --rerun-tasks` **349/349 ×2**（4m41s / 4m47s，0 fail/0 skip，95 XML）；静态门禁 10 项全 0（ktlint 基线随行号位移重建）+ `bump:check` 0.1.5 + Rust `csv_import` 28/28 + `cmp_backup_interop` 2/2 + changelog 2/2 + `cargo fmt --check`；Debug APK **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / 调试签名 Release **3,994,179 B** / desktop app **135,007,948 B（242 文件）** / MSI **71,229,071 B**；模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1076ms** / p95 **1883ms**、热启 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null` SKIP；详见 `docs/PLAN-2026-12-21-round34.md` §四 |
+
+## 二、差距与平台边界（第三十四轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017，`orbit-cmp-ffi` 仅探针）；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 主字段经 BOM + core 毫秒日期兼容可跨端导入（CMP 侧已解析 labels/percent_done，core 暂忽略这两列）；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
-| 残余体验/语义边界 | 🟡 | 日粒度 LWW/合并冲突语义（`updatedAt` 仅到天）、附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）与 Flutter/core 仍有差异；重复任务提醒生命周期/下一实例克隆字段与 CSV 进度列已在第三十三轮对齐 core；CSV/ICS 极端时区与重复字段差异另列审计报告；核心活动流/子对象事件与 30→100 分页已在第三十一轮对齐 |
+| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017，`orbit-cmp-ffi` 仅探针）；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐（core 导入自动建/复用标签并关联、小数进度落库）；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
+| 残余体验/语义边界 | 🟡 | 日粒度 LWW/合并冲突语义与日粒度时间戳（`updatedAt`/`doneAt` 为本地 epochDay）导致周回顾 7 天边界、ICS COMPLETED 精确时刻与 Flutter/core 毫秒口径存在固有差异；附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）、非图片附件仅支持另存（系统「打开」端口待补）与 Flutter 仍有差异；重复任务提醒生命周期/下一实例克隆字段/CSV labels 与进度已在前两轮对齐；CSV/ICS 极端时区与重复字段差异另列审计报告；核心活动流/子对象事件与 30→100 分页已在第三十一轮对齐 |
 | 应用商店灰度 / 回滚账号动作 | 🟡 | `release-rollback.mjs` 覆盖 GitHub Release `latest-cmp.json` 回滚清单；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；冷启动/热启动/PSS 有模拟器实测；真机帧耗时与 Android vitals 需真实设备/商店后台 |
 | iOS Xcode 工程 / 真机打包 | 🟡 | K/N 平台能力与 SwiftUI/Widget 源码已备，CI macOS job 链接三套 framework；Xcode 工程/签名 IPA/TestFlight 需 macOS Xcode 人工落地 |
@@ -434,12 +445,12 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest --rerun-tasks  # 330/330 ×2（0 fail / 0 skip）
-./gradlew :androidApp:assembleDebug      # Debug APK 20,105,399 B
-./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 3,951,064 B（未传属性时默认硬失败；签名走发版密钥）
-./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,473,357 B
-./gradlew :desktopApp:createDistributable # app 目录 134,996,709 B（242 文件，runtime JDK 25）
-./gradlew :desktopApp:packageMsi         # MSI 71,220,881 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
+./gradlew :composeApp:desktopTest --rerun-tasks  # 349/349 ×2（0 fail / 0 skip）
+./gradlew :androidApp:assembleDebug      # Debug APK 20,255,835 B
+./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 3,951,500 B（未传属性时默认硬失败；签名走发版密钥）
+./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,478,134 B
+./gradlew :desktopApp:createDistributable # app 目录 135,007,948 B（242 文件，runtime JDK 25）
+./gradlew :desktopApp:packageMsi         # MSI 71,229,071 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.5 (11)
 node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK 11
 node scripts/parity-check.mjs            # PARITY_OK（Compose + Miuix 全家桶，禁 SaltUI/Material3/shadcn）
@@ -462,13 +473,13 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
-| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/第三十二轮计划绑定逐项 `PASS`（8 项精确负向变异） |
+| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/第三十四轮计划绑定逐项 `PASS`（8 项精确负向变异） |
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 9 项静态门禁（含 `release-rollback --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 13 项正/负向断言（版本严格低于当前、预发布排序、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **330/330**，连跑两遍，0 fail / 0 skip） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,105,399 B** / Release unsigned **3,951,064 B** / AAB **8,473,357 B** / desktop app **134,996,709 B**（242 文件）/ MSI **71,220,881 B**；未签名 release 默认硬失败（负向 exit 1） |
-| 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 本轮复测（Release 签名包 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：冷启动 p50 **1126ms** / p95 **1761ms**、热启动 p50 **374ms** / p95 **588ms**、PSS 中位 **33.4MB**、jank software-gpu `null`（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed；Flutter 参照包在同 16KB 模拟器启动超时，无同口径读数（不伪造 A/B） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **349/349**，连跑两遍，0 fail / 0 skip） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / desktop app **135,007,948 B**（242 文件）/ MSI **71,229,071 B**；未签名 release 默认硬失败（负向 exit 1） |
+| 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 本轮复测（Release 签名包 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：冷启动 p50 **1076ms** / p95 **1883ms**、热启动 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null`（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed；Flutter 参照包在同 16KB 模拟器启动超时，无同口径读数（不伪造 A/B） |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第二十三轮按 Flutter 现网源码逐页复核设置子页并把视觉/交互语言统一到设置分组原语：外观（四行下拉偏好 +

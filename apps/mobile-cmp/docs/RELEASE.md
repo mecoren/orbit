@@ -287,3 +287,27 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
   **36.0MB**、jank software-gpu `null` SKIP；基线 `measured` 已回写 0.1.5/11 指纹。
 - **门禁**：静态门禁 9/9（含重建 ktlint 基线）、`cmp-mobile --self-test` 14 项、
   `pnpm bump:check` 与 `parity-report` 9/9 全通过；详见 `docs/PLAN-2026-12-21-round33.md` §四。
+
+## 10. 第三十四轮交互与数据语义收口验证记录（2026-12-21，版本 0.1.5 / versionCode 11）
+
+- **P1 修复**：表单编辑提醒只定位首条（清空仅删该条/变更原地更新/未动跳过，保留详情页另加提醒）；
+  `QuickParse` 纯触发词返回空标题（快加拒绝提示「请输入任务标题」，分享回退原文并统一分钟口径）；
+  编辑态隐藏标签/子任务并保留任务树与标签；项目编辑缺失态空态 + 空名校验 + 保存/删除前提示与回侧栏根；
+  重复点击当前页签回模块根；手动排序拖拽按可见未完成列表重排；任务详情缺失任务空态。
+- **语义/互通**：列表关键词含描述、标题排序码元序、计划内按日+时刻排序、保存筛选器毫秒边界、
+  活动文案回退与截止日期文案对齐 Flutter；Rust core CSV 导入支持 labels/percent_done（标签自动建/复用
+  并关联），CMP 小数进度四舍五入、跳过全空行、CR 转义；ICS UID `@orbit`/空描述/午夜归一与 core 同形。
+- **P2 对齐**：小组件 7 行、回收站自定义保留值、清理过期两段 3s 时停、自定义主题色显示、
+  重复编辑器「下次」预览、详情提醒相对时间/重复徽标/预设编辑。
+- **回归**：`desktopTest --rerun-tasks` **349/349 ×2**（4m41s / 4m47s，0 fail / 0 skip，95 XML）；
+  Rust `csv_import` 28/28、`cmp_backup_interop` 2/2、changelog 2/2、`cargo fmt --check` 0；
+  `pnpm bump:check` 0.1.5。
+- **产物**：Debug APK **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** /
+  调试证书签名 Release **3,994,179 B**；desktop app **135,007,948 B（242 文件）** / MSI **71,229,071 B**
+  （本机 `WIX_PATH=D:\DevTools\tools\.gradle\compose-jb\wix311` + 新 env 构建成功）。
+- **性能**：`emulator-5554`（`sdk_gphone16k_x86_64` API 37 / 16KB / SwiftShader）上
+  `cmp-mobile --gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record` exit 0：
+  冷启 p50 **1076ms** / p95 **1883ms**、热启 p50 **279ms** / p95 **1026ms**、TOTAL PSS 中位
+  **33.5MB**、jank software-gpu `null` SKIP；基线已回写 0.1.5/11 指纹。
+- **门禁**：静态门禁 10 项全 0（ktlint 基线随行号位移重建）、`parity-report` 9/9；
+  详见 `docs/PLAN-2026-12-21-round34.md` §四。

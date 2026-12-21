@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### CMP 第三十四轮：交互与数据语义收口（2026-12-21）
+
+- **P1 数据安全/交互**：表单编辑提醒仅定位首条（清空只删该条、变更原地更新、未动跳过，详情页另加提醒保留）；`QuickParse` 纯触发词返回空标题，快加拒绝并提示「请输入任务标题」，分享回退原文且分钟口径统一；编辑态隐藏标签/子任务并保留原子任务树与标签；项目编辑缺失态显示「项目不存在或已删除」/空名提示/保存提示/删除回清单根；重复点击当前底栏页签回模块根；手动排序拖拽按可见未完成列表重排；任务详情缺失任务显示空态。
+- **列表/日期/活动语义**：列表关键词匹配标题+描述、标题排序码元序大小写敏感；计划内组内按截止日+时刻排序；保存筛选器毫秒边界按日首毫秒换算；活动文案未知动作/非法 JSON 回退基础文案；相对日期仅今天/明天/昨天，截止文案零点不显示 00:00；持续提醒文案四舍五入。
+- **CSV/ICS 与 core 互通**：Rust core `CsvImportRow.labels` + `TodoTaskCreateInput.percent_done`，Orbit 预设解析 labels/小数进度并在导入时按标题自动建/复用标签关联任务；CMP 小数进度四舍五入、跳过全空字段行、CSV 导出转义 CR；ICS UID 补 `@orbit`、跳过空描述、纯日期 DUE 本地时区 00:00 与导入午夜归一。
+- **设置/组件/详情 P2**：小组件快照上限 5→7（含布局行 5/6）；回收站保留时间含自定义当前值；「立即清理过期」两段 3s 时停确认；自定义主题色作为下拉首项显示真实 hex；重复编辑器「下次 M月d日（周X）」预览（`previewNextRepeatDay`）；详情提醒行相对时间+重复徽标+预设/自定义编辑。
+- **终验（2026-12-21）**：`desktopTest --rerun-tasks` **349/349 ×2**（4m41s / 4m47s，0 fail / 0 skip，95 XML）；静态门禁 10 项全 0 + `bump:check` 0.1.5；Rust `csv_import` 28/28、`cmp_backup_interop` 2/2、changelog 2/2、`cargo fmt --check`；Debug APK **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / 调试签名 Release **3,994,179 B** / desktop app **135,007,948 B（242 文件）** / MSI **71,229,071 B**；模拟器 `cmp-mobile --gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1076ms** / p95 **1883ms**、热启 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null` SKIP。详见 `apps/mobile-cmp/docs/PLAN-2026-12-21-round34.md`。
+
 ### CMP 第三十三轮：重复任务与提醒生命周期、CSV 进度列对齐 core（2026-12-21）
 
 - **提醒生命周期**：完成重复/普通任务时清空已完成实例的提醒（对齐 core `complete_todo_task` 同事务软删旧提醒行），仅下一实例继承按 due 真实时间差平移的提醒副本；`dueReminders` 过滤已完成任务兜底历史/同步僵尸行；`ToggleResult.task` 返回完成后的任务态。
