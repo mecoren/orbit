@@ -285,6 +285,14 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
             icon: &icons::FILE_TEXT,
         });
     }
+    if cfg!(debug_assertions) {
+        out.push(DynamicSetting {
+            section: 11,
+            title: "测试数据（仅开发构建）".to_string(),
+            description: "开发辅助 · 一键生成/清除示例任务库（两步确认，不碰手工数据）".to_string(),
+            icon: &icons::DATABASE,
+        });
+    }
     out
 }
 
@@ -4240,6 +4248,130 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "打开日志目录",
         |s: &mut State| s.open_log_dir(),
     ));
+    // DEV-only 测试数据（Tauri test-data-section / GPUI dev_seed_section 同口径）：
+    // 仅开发构建展示；release 常量折叠不出现入口，service 侧也返回不可用。
+    if cfg!(debug_assertions) {
+        const SCALES: [i64; 3] = [300, 1_200, 5_000];
+        const SCALE_LABELS: [&str; 3] = ["300", "1,200", "5,000"];
+        rows.push(setting_row(
+            s,
+            p,
+            "测试数据（仅开发构建）",
+            Some(info_text(
+                p,
+                "一键写入覆盖列表/看板/日历/统计/回收站的示例项目、标签、任务、子任务、提醒、评论与关联；生成前先清上一批，不碰手工数据。".to_string(),
+            )),
+        ));
+        let scale_index = SCALES
+            .iter()
+            .position(|tasks| *tasks == s.dev_seed_tasks)
+            .unwrap_or(1);
+        rows.push(setting_row(
+            s,
+            p,
+            "生成规模",
+            Some(widgets::segmented(
+                p,
+                "dev-seed-scale",
+                &SCALE_LABELS,
+                scale_index,
+                |s: &mut State, index| s.set_dev_seed_tasks(SCALES[index]),
+            )),
+        ));
+        rows.push(action_row(
+            s,
+            p,
+            "生成示例数据",
+            format!(
+                "将写入约 {} 条示例任务及按固定比例派生的子任务/提醒/评论/关联；需两步确认",
+                s.dev_seed_tasks
+            ),
+            if s.dev_seed_busy {
+                "处理中…"
+            } else {
+                "生成"
+            },
+            |s: &mut State| s.ask_dev_seed(false),
+        ));
+        rows.push(action_row(
+            s,
+            p,
+            "清除示例数据",
+            "删除库中 uuid 以 dev-seed- 开头的全部示例行；需两步确认",
+            "清除",
+            |s: &mut State| s.ask_dev_seed(true),
+        ));
+        if let Some((clear, step)) = s.dev_seed_confirm {
+            let title = if clear {
+                if step == 1 {
+                    "清除示例数据（第 1 步 / 共 2 步）"
+                } else {
+                    "再次确认清除（第 2 步 / 共 2 步）"
+                }
+            } else if step == 1 {
+                "生成示例数据（第 1 步 / 共 2 步）"
+            } else {
+                "再次确认生成（第 2 步 / 共 2 步）"
+            };
+            let description = if clear {
+                if step == 1 {
+                    "将删除库中 uuid 以 dev-seed- 开头的全部示例行（项目、标签、任务、子任务、提醒、评论、关联），手工数据不受影响。"
+                } else {
+                    "再确认一次：删除是物理删除、不可撤销，确认后需重新生成才能恢复示例数据。"
+                }
+            } else if step == 1 {
+                "将写入示例任务，以及按固定比例派生的子任务、提醒、评论、标签关联与任务关联；生成前会先清掉上一批示例数据，手工数据不受影响。"
+            } else {
+                "再确认一次：本次会先删掉上一批示例数据，再写入示例任务；写入后可在本页用「清除示例数据」撤销。"
+            };
+            let confirm_label = if step == 1 {
+                "继续"
+            } else if clear {
+                "确认清除"
+            } else {
+                "确认生成"
+            };
+            rows.push(
+                col()
+                    .key("dev-seed-confirm-row")
+                    .w_full()
+                    .px(SPACE_XL)
+                    .py(SPACE_MD)
+                    .gap(SPACE_MD)
+                    .child(
+                        text(title)
+                            .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                            .color(p.ink),
+                    )
+                    .child(
+                        text(description.to_string())
+                            .font(theme::style(theme::TEXT_SMALL))
+                            .color(p.muted)
+                            .wrap(),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(SPACE_MD)
+                            .justify_end()
+                            .child(widgets::action_button(
+                                p,
+                                "dev-seed-cancel",
+                                "取消",
+                                false,
+                                |s: &mut State| s.cancel_dev_seed_confirm(),
+                            ))
+                            .child(widgets::action_button(
+                                p,
+                                "dev-seed-confirm",
+                                confirm_label,
+                                false,
+                                |s: &mut State| s.confirm_dev_seed_step(),
+                            )),
+                    ),
+            );
+        }
+    }
     settings_card(p, "诊断", "本地库读数与维护（只读聚合）", rows)
 }
 

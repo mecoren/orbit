@@ -126,8 +126,6 @@ const TAURI_ONLY = new Map([
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；Rune 无 IPC 层"],
   ["cloud_sync_api::result_to_json", "同上"],
   ["csv_import_api::import_limits", "Rune 本地文件选择后 check_import_bytes 自校验"],
-  ["dev_seed_api::seed_demo_data", "开发辅助命令；Rune 无 seed example"],
-  ["dev_seed_api::clear_demo_data", "同上"],
   ["holiday_api::is_holiday_on", "Rune 日历一次取全年 holiday_map，按日查表"],
 ]);
 

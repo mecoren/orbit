@@ -782,6 +782,11 @@ pub enum Msg {
     UnusedAttachments(Box<Result<Vec<orbit_core::api::asset_api::UnusedAttachmentView>, String>>),
     /// 本地未使用附件删除结果（删除条数）。
     UnusedAttachmentsDeleted(Result<usize, String>),
+    /// DEV-only 示例数据生成/清除结果：`(写入/清除行数, 耗时 ms, 生成前清掉的行数)`。
+    DevSeedDone {
+        clear: bool,
+        result: Result<(i64, i64, i64), String>,
+    },
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -3568,6 +3573,33 @@ pub async fn delete_unused_attachments(
     orbit_core::api::asset_api::delete_unused_attachments(pool, &attachments, hashes)
         .await
         .map_err(|error| format!("[asset] {error}"))
+}
+
+/// DEV-only 测试数据：生成示例库（release 构建直接返回不可用，与 Tauri `dev_cmd` 同口径）。
+/// 业务（单事务批量写入 + uuid 前缀幂等清理）全在 core `dev_seed_api`。
+pub async fn dev_seed_demo(
+    pool: &SqlitePool,
+    tasks: i64,
+) -> Result<orbit_core::api::dev_seed_api::DevSeedResult, String> {
+    if !cfg!(debug_assertions) {
+        return Err("测试数据仅在开发构建可用".to_string());
+    }
+    let plan = orbit_core::api::dev_seed_api::DevSeedPlan { tasks };
+    orbit_core::api::dev_seed_api::seed_demo_data(pool, &plan)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// DEV-only 测试数据：仅清除 `dev-seed-` 前缀的示例行（release 不可用）。
+pub async fn dev_clear_demo(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::dev_seed_api::DevSeedClearResult, String> {
+    if !cfg!(debug_assertions) {
+        return Err("测试数据仅在开发构建可用".to_string());
+    }
+    orbit_core::api::dev_seed_api::clear_demo_data(pool)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// 启动空闲轻维护（与 Tauri `spawn_idle_maintenance` / GPUI 同口径）：

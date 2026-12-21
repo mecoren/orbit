@@ -1062,6 +1062,10 @@ pub struct State {
     /// 本地未使用附件逐项勾选集（扫描完成后默认全选；确认删除只删勾选项）。
     pub unused_attachments_checked: HashSet<String>,
     pub unused_attachments_busy: bool,
+    /// DEV-only 测试数据：写入规模（默认 1,200）、忙态、两步确认 `(是否清除, 步骤 1|2)`。
+    pub dev_seed_tasks: i64,
+    pub dev_seed_busy: bool,
+    pub dev_seed_confirm: Option<(bool, u8)>,
     pub settings_message: Option<(bool, String)>,
     /// 设置页搜索框（非空时内容列展示跨分区匹配结果；Argus `section_search` 同口径）。
     pub settings_query: TextEdit,
@@ -1544,6 +1548,9 @@ impl Default for State {
             unused_attachments: None,
             unused_attachments_checked: HashSet::new(),
             unused_attachments_busy: false,
+            dev_seed_tasks: 1_200,
+            dev_seed_busy: false,
+            dev_seed_confirm: None,
             settings_message: None,
             settings_query: TextEdit::new(""),
             settings_located: None,
@@ -8674,6 +8681,69 @@ impl State {
         });
     }
 
+    /// 设置 DEV-only 示例数据规模（夹取 1..=100_000）。
+    pub fn set_dev_seed_tasks(&mut self, tasks: i64) {
+        self.dev_seed_tasks = tasks.clamp(1, 100_000);
+    }
+
+    /// 打开两步确认（false = 生成示例数据，true = 清除示例数据）。
+    pub fn ask_dev_seed(&mut self, clear: bool) {
+        if self.dev_seed_busy {
+            return;
+        }
+        self.dev_seed_confirm = Some((clear, 1));
+    }
+
+    pub fn cancel_dev_seed_confirm(&mut self) {
+        self.dev_seed_confirm = None;
+    }
+
+    /// 推进两步确认：第 1 步 → 第 2 步，第 2 步确认后执行。
+    pub fn confirm_dev_seed_step(&mut self) {
+        let Some((clear, step)) = self.dev_seed_confirm else {
+            return;
+        };
+        if step == 1 {
+            self.dev_seed_confirm = Some((clear, 2));
+            return;
+        }
+        self.dev_seed_confirm = None;
+        self.run_dev_seed(clear);
+    }
+
+    /// DEV-only 播种/清除（大档位在后台事务里跑；完成后重载快照）。
+    fn run_dev_seed(&mut self, clear: bool) {
+        if self.dev_seed_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            self.settings_message = Some((false, "数据库尚未就绪".to_string()));
+            return;
+        };
+        let tasks = self.dev_seed_tasks;
+        self.dev_seed_busy = true;
+        self.settings_message = Some((
+            true,
+            if clear {
+                "正在清除示例数据…".to_string()
+            } else {
+                format!("正在写入 {tasks} 条示例任务…（大档位需要一段时间）")
+            },
+        ));
+        self.spawn(async move {
+            let result = if clear {
+                service::dev_clear_demo(&pool)
+                    .await
+                    .map(|done| (done.removed.total(), done.elapsed_ms, 0))
+            } else {
+                service::dev_seed_demo(&pool, tasks)
+                    .await
+                    .map(|done| (done.created.total(), done.elapsed_ms, done.cleared.total()))
+            };
+            Msg::DevSeedDone { clear, result }
+        });
+    }
+
     /// 回收云端孤儿数据分桶（`tables/` 下清单未引用且早于 24h）。
     pub fn gc_cloud_orphan_chunks(&mut self) {
         if self.cloud_orphans_busy {
@@ -12408,6 +12478,37 @@ impl State {
                         self.reload();
                     }
                     Err(error) => self.settings_message = Some((false, error)),
+                }
+            }
+            Msg::DevSeedDone { clear, result } => {
+                self.dev_seed_busy = false;
+                match result {
+                    Ok((rows, elapsed_ms, cleared_rows)) => {
+                        let message = if clear {
+                            format!("已清除 {rows} 行示例数据（用时 {elapsed_ms} ms）")
+                        } else if cleared_rows > 0 {
+                            format!(
+                                "已写入 {rows} 行示例数据（用时 {elapsed_ms} ms，先清掉上一批 {cleared_rows} 行）"
+                            )
+                        } else {
+                            format!("已写入 {rows} 行示例数据（用时 {elapsed_ms} ms）")
+                        };
+                        self.settings_message = Some((true, message));
+                        self.reload();
+                    }
+                    Err(error) => {
+                        self.settings_message = Some((
+                            false,
+                            format!(
+                                "{}失败：{error}",
+                                if clear {
+                                    "清除测试数据"
+                                } else {
+                                    "生成测试数据"
+                                }
+                            ),
+                        ));
+                    }
                 }
             }
             Msg::EditorDone {

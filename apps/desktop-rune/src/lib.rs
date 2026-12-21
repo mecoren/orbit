@@ -1989,6 +1989,162 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// DEV-only 测试数据区：规模分段/两步确认/取消；池未就绪时给出提示；清除需第二步。
+    #[test]
+    fn diagnostics_dev_seed_two_step_confirm_and_scale() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 11;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.set_dev_seed_tasks(5_000);
+        state.rebuild_rows();
+        // 诊断卡片在测试中行数较多，加高视口确保开发区整段可见。
+        let mut rt = Runtime::new(state, app::view, (1280.0, 2200.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "setting-测试数据（仅开发构建）",
+            "setting-生成规模",
+            "action-生成示例数据",
+            "action-清除示例数据",
+        ] {
+            assert!(rt.find(key).is_some(), "诊断分区缺少 {key}");
+        }
+        assert!(
+            rt.find("dev-seed-confirm-row").is_none(),
+            "未发起操作时不应显示两步确认区"
+        );
+        assert_eq!(rt.state.dev_seed_tasks, 5_000);
+
+        rt.update(|s, _| s.ask_dev_seed(false));
+        rt.frame(0.0);
+        assert!(rt.find("dev-seed-confirm-row").is_some());
+        assert!(rt.find("dev-seed-cancel").is_some());
+        assert!(rt.find("dev-seed-confirm").is_some());
+        assert_eq!(rt.state.dev_seed_confirm, Some((false, 1)));
+        rt.update(|s, _| s.confirm_dev_seed_step());
+        assert_eq!(
+            rt.state.dev_seed_confirm,
+            Some((false, 2)),
+            "第一步进第二步"
+        );
+        rt.update(|s, _| s.cancel_dev_seed_confirm());
+        assert!(rt.state.dev_seed_confirm.is_none());
+
+        // 第二步确认后执行：测试无数据库池 → 给出可读错误而不崩溃。
+        rt.update(|s, _| {
+            s.ask_dev_seed(true);
+            s.confirm_dev_seed_step();
+            s.confirm_dev_seed_step();
+        });
+        assert!(rt.state.dev_seed_confirm.is_none());
+        assert!(!rt.state.dev_seed_busy);
+        assert_eq!(
+            rt.state.settings_message,
+            Some((false, "数据库尚未就绪".to_string()))
+        );
+
+        // apply 结果消息格式化（成功/失败）。
+        rt.update(|s, _| {
+            s.apply(crate::service::Msg::DevSeedDone {
+                clear: false,
+                result: Ok((123, 45, 10)),
+            });
+        });
+        assert!(
+            rt.state
+                .settings_message
+                .as_ref()
+                .is_some_and(|(ok, message)| *ok
+                    && message.contains("已写入 123 行")
+                    && message.contains("先清掉上一批 10 行"))
+        );
+        rt.update(|s, _| {
+            s.apply(crate::service::Msg::DevSeedDone {
+                clear: true,
+                result: Err("boom".to_string()),
+            });
+        });
+        assert!(
+            rt.state
+                .settings_message
+                .as_ref()
+                .is_some_and(|(ok, message)| !*ok && message.contains("清除测试数据失败：boom"))
+        );
+    }
+
+    /// 表格排序方向/分组折叠/项目折叠跨 save_prefs → load_synced 与共享镜像一致性回归。
+    #[test]
+    fn preferences_persist_table_sort_and_collapsed_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-rune-prefs-{}-{}",
+            std::process::id(),
+            crate::logic::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut state = State::default();
+        state.data_dir = dir.clone();
+        state.table_sort_desc = true;
+        state.collapsed = ["overdue", "planned-今天", "done-7"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        state.collapsed_projects = [3, 9].into_iter().collect();
+        state.font_family = "霞鹜文楷".to_string();
+        crate::state::save_prefs(&state);
+
+        let prefs = crate::settings::load_synced(&dir);
+        assert_eq!(prefs.table_sort_desc, Some(true));
+        let groups = prefs.collapsed_groups.as_ref().expect("groups");
+        for key in ["overdue", "planned-今天", "done-7"] {
+            assert!(groups.iter().any(|item| item == key), "缺折叠组 {key}");
+        }
+        assert_eq!(prefs.collapsed_projects, Some(vec![3, 9]));
+        assert_eq!(prefs.font_family.as_deref(), Some("霞鹜文楷"));
+
+        let shared = orbit_core::api::ui_preferences_api::read(&dir)
+            .expect("read shared")
+            .expect("shared exists");
+        assert_eq!(
+            shared.values.get("todo_sort_dir").map(String::as_str),
+            Some("desc")
+        );
+        assert_eq!(
+            shared
+                .values
+                .get("todo_section_collapsed")
+                .map(String::as_str),
+            Some("overdue")
+        );
+        assert_eq!(
+            shared
+                .values
+                .get("todo_planned_collapsed")
+                .map(String::as_str),
+            Some("today")
+        );
+        assert_eq!(
+            shared.values.get("font_family").map(String::as_str),
+            Some("霞鹜文楷")
+        );
+
+        // 重新读共享值能还原到 Prefs（跨壳另一方向）。
+        let mut restored = crate::settings::Prefs::default();
+        let values: std::collections::BTreeMap<String, String> =
+            shared.values.into_iter().collect();
+        crate::settings::apply_shared_values(&mut restored, &values);
+        assert_eq!(restored.table_sort_desc, Some(true));
+        assert!(
+            restored
+                .collapsed_groups
+                .as_ref()
+                .is_some_and(|groups| groups.iter().any(|g| g == "planned-今天"))
+        );
+        assert_eq!(restored.font_family.as_deref(), Some("霞鹜文楷"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 恢复确认区渲染表计数与任务样例明细。
     #[test]
     fn restore_preview_shows_table_counts_and_samples() {
