@@ -2423,17 +2423,9 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
 }
 
 pub(crate) fn parse_hex(hex: &str, fallback: Color) -> Color {
-    let hex = hex.trim_start_matches('#');
-    if hex.len() < 6 {
-        return fallback;
-    }
-    let value = u32::from_str_radix(&hex[0..6], 16).unwrap_or(0);
-    Color {
-        r: ((value >> 16) & 0xff) as f32 / 255.0,
-        g: ((value >> 8) & 0xff) as f32 / 255.0,
-        b: (value & 0xff) as f32 / 255.0,
-        a: 1.0,
-    }
+    crate::theme::parse_hex_u32(hex)
+        .map(crate::theme::rgb)
+        .unwrap_or(fallback)
 }
 
 /// 右键「设置提醒」弹层（列表/看板/日历通用；与详情提醒区同一创建路径）。

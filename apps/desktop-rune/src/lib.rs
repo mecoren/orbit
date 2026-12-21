@@ -5429,4 +5429,22 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("detail-project-项目45").is_some());
     }
+
+    #[test]
+    fn dialogs_parse_hex_uses_srgb_and_falls_back_safely() {
+        let fallback = crate::theme::rgb(0x112233);
+        assert_eq!(
+            crate::views::dialogs::parse_hex("#3B82F6", fallback),
+            crate::theme::rgb(0x3B82F6)
+        );
+        assert_eq!(
+            crate::views::dialogs::parse_hex("3b82f6", fallback),
+            crate::theme::rgb(0x3B82F6)
+        );
+        assert_eq!(
+            crate::views::dialogs::parse_hex("这是一个非法颜色", fallback),
+            fallback
+        );
+        assert_eq!(crate::views::dialogs::parse_hex("#12345", fallback), fallback);
+    }
 }

@@ -3121,8 +3121,10 @@ impl State {
 
     fn task_mut(&mut self, id: i64) -> Option<&mut orbit_core::models::business::TodoTaskListItem> {
         let index = *self.snapshot.as_ref()?.task_by_id.get(&id)?;
-        // 原地改快照（乐观 patch）后基线行必须重建成新内容。
+        // 原地改快照（乐观 patch）后基线行必须重建成新内容，且今日条/关联索引/
+        // 命令面板最近任务等按 snapshot_gen 缓存的派生数据同步失效。
         self.base_gen = u64::MAX;
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.snapshot.as_mut()?.tasks.get_mut(index)
     }
 
@@ -14271,4 +14273,58 @@ pub enum SearchHit {
     Task(i64),
     Project(i64),
     Comment(i64),
+}
+
+
+#[cfg(test)]
+mod state_cache_tests {
+    use super::*;
+    use orbit_core::models::business::TodoTaskListItem;
+
+    fn today_task() -> TodoTaskListItem {
+        TodoTaskListItem {
+            id: 1,
+            title: "今日缓存".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: Some(logic::local_today_zero() + 3_600_000),
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: Some(90),
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        }
+    }
+
+    #[test]
+    fn task_mut_bumps_generation_and_refreshes_today_load_cache() {
+        let mut state = State::default();
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.tasks = vec![today_task()];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.all = 1;
+        snapshot.undone = 1;
+        state.snapshot = Some(snapshot);
+        state.rebuild_rows();
+        assert_eq!(state.today_load_cache.as_ref().unwrap().1.load_minutes, 90);
+        let before = state.snapshot_gen;
+
+        state.task_mut(1).expect("task").duration_minutes = Some(45);
+        state.rebuild_rows();
+        assert!(state.snapshot_gen > before, "乐观 patch 必须推进快照代际");
+        assert_eq!(
+            state.today_load_cache.as_ref().unwrap().1.load_minutes,
+            45,
+            "今日容量缓存应随乐观 patch 即时刷新"
+        );
+    }
 }
