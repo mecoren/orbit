@@ -43,6 +43,8 @@ data class CsvImportRow(
     val priority: Int? = null,
     val status: TaskStatus? = null,
     val doneDay: Int? = null,
+    /** 完成时刻毫秒（Orbit 14 列 `done_at` 数字原值，保留精确秒）。 */
+    val doneAtMs: Long? = null,
     val dueDate: Int? = null,
     val dueTime: Int? = null,
     val startDate: Int? = null,
@@ -295,7 +297,9 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
         ?: return CsvImportRow(line, null, "", skipReason = "标题为空")
     val statusText = csvCell(header, row, "status")?.lowercase()
     val doneFlag = csvCell(header, row, "done") == "1"
-    val doneDay = parseCompletedDay(csvCell(header, row, "done_at"))
+    val doneRaw = csvCell(header, row, "done_at")?.trim()
+    val doneDay = parseCompletedDay(doneRaw)
+    val doneAtMs = doneRaw?.toLongOrNull()?.takeIf { kotlin.math.abs(it) >= 100_000_000_000L }
     val status = when {
         doneFlag || doneDay != null || statusText == "done" -> TaskStatus.DONE
         statusText == "doing" -> TaskStatus.DOING
@@ -312,6 +316,7 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
             ?: csvCell(header, row, "priority")?.toIntOrNull(),
         status = status,
         doneDay = doneDay ?: if (status == TaskStatus.DONE) todayLocal().epochDay() else null,
+        doneAtMs = doneAtMs,
         dueDate = due?.first,
         dueTime = csvCellAny(header, row, "due_time", "dueTime")?.toIntOrNull() ?: due?.second,
         startDate = start?.first,

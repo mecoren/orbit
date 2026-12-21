@@ -157,6 +157,8 @@ data class Task(
     val priority: Int = 0,
     val status: TaskStatus = TaskStatus.PENDING,
     val doneAt: Int? = null,
+    /** 完成时刻毫秒（精确到秒，ICS COMPLETED/OFS2 往返用；旧数据缺省回退 doneAt 日零点）。 */
+    val doneAtMs: Long? = null,
     val dueDate: Int? = null,
     val dueTime: Int? = null,
     val startDate: Int? = null,

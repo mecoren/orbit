@@ -743,6 +743,7 @@ class OrbitRepository(
             // 创建即完成：先以未完成落库，再走统一完成引擎派生重复任务下一期。
             status = if (completesOnCreate) TaskStatus.PENDING else draft.status,
             doneAt = if (!completesOnCreate && draft.status == TaskStatus.DONE) today else null,
+            doneAtMs = if (!completesOnCreate && draft.status == TaskStatus.DONE) now else null,
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
             startDate = draft.startDate,
@@ -886,6 +887,7 @@ class OrbitRepository(
             task.copy(
                 status = TaskStatus.DONE,
                 doneAt = today,
+                doneAtMs = now,
                 updatedAt = today,
                 // 对齐 core complete_todo_task：完成实例的存活提醒软删，仅由下一实例
                 // 继承平移副本（旧提醒不再挂在已完成任务上）。
@@ -956,6 +958,7 @@ class OrbitRepository(
                     uuid = "task-$id2-${now + 1}",
                     status = TaskStatus.PENDING,
                     doneAt = null,
+                    doneAtMs = null,
                     percentDone = 0,
                     dueDate = nextDue,
                     dueTime = nextDueTime,
@@ -1002,6 +1005,7 @@ class OrbitRepository(
                 task.copy(
                     status = TaskStatus.PENDING,
                     doneAt = null,
+                    doneAtMs = null,
                     updatedAt = today,
                     activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
                 )
@@ -1070,6 +1074,7 @@ class OrbitRepository(
                         task.copy(
                             status = TaskStatus.PENDING,
                             doneAt = null,
+                            doneAtMs = null,
                             updatedAt = today,
                             activities =
                                 appendActivity(
@@ -1187,10 +1192,12 @@ class OrbitRepository(
             return
         }
         val today = todayLocal().epochDay()
+        val now = Clock.System.now().toEpochMilliseconds()
         updateTask(id, "状态：${statusLabel(status)}") {
             it.copy(
                 status = status,
                 doneAt = if (status == TaskStatus.DONE) (it.doneAt ?: today) else null,
+                doneAtMs = if (status == TaskStatus.DONE) (it.doneAtMs ?: now) else null,
             )
         }
     }
@@ -1249,6 +1256,7 @@ class OrbitRepository(
             title = "${source.title}（副本）",
             status = TaskStatus.PENDING,
             doneAt = null,
+            doneAtMs = null,
             percentDone = 0,
             favorite = false,
             myDayDate = null,
@@ -1323,6 +1331,11 @@ class OrbitRepository(
             doneAt = when {
                 becomesDone -> existing.doneAt
                 draft.status == TaskStatus.DONE -> existing.doneAt ?: today
+                else -> null
+            },
+            doneAtMs = when {
+                becomesDone -> existing.doneAtMs
+                draft.status == TaskStatus.DONE -> existing.doneAtMs ?: now
                 else -> null
             },
             dueDate = draft.dueDate,
@@ -2673,7 +2686,7 @@ class OrbitRepository(
                 task.priority.toString(),
                 task.status.name.lowercase(),
                 if (task.done) "1" else "0",
-                dayToMs(task.doneAt),
+                task.doneAtMs?.toString() ?: dayToMs(task.doneAt),
                 dayTimeToMs(task.dueDate, task.dueTime),
                 dayTimeToMs(task.startDate, task.startTime),
                 task.percentDone.toString(),
@@ -2780,6 +2793,7 @@ class OrbitRepository(
                     priority = (row.priority ?: 0).coerceIn(0, 5),
                     status = status,
                     doneAt = row.doneDay ?: if (status == TaskStatus.DONE) today else null,
+                    doneAtMs = row.doneAtMs,
                     dueDate = row.dueDate,
                     dueTime = row.dueTime,
                     startDate = row.startDate,
@@ -2861,8 +2875,9 @@ class OrbitRepository(
             // RFC 5545：1 最高 9 最低；任务 5→1 … 1→5，0 省略
             if (task.priority in 1..5) sb.append("PRIORITY:").append(6 - task.priority).append("\r\n")
             if (task.done) {
-                task.doneAt?.let { day ->
-                    sb.append("COMPLETED:").append(icsUtc(epochDayStartMillis(day))).append("\r\n")
+                val doneMillis = task.doneAtMs ?: task.doneAt?.let { epochDayStartMillis(it) }
+                if (doneMillis != null) {
+                    sb.append("COMPLETED:").append(icsUtc(doneMillis)).append("\r\n")
                 }
                 sb.append("STATUS:COMPLETED\r\n")
             } else {
