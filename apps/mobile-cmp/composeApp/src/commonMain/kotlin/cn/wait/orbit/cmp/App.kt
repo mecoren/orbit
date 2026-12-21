@@ -387,7 +387,10 @@ private fun OrbitRoot(repo: OrbitRepository) {
                 val now = Clock.System.now().toEpochMilliseconds()
                 val due = repo.dueReminders(now)
                 due.forEach { (task, reminder) ->
-                    if (repo.settings.notificationEnabled) state.showToast("提醒：${task.title}")
+                    if (repo.settings.notificationEnabled) {
+                        ReminderPlatform.notifyNow("提醒：${task.title}", "提醒时间到")
+                        state.showToast("提醒：${task.title}")
+                    }
                     repo.logNotification("reminder_due", task.id, task.title, now)
                     repo.markReminderNotified(task.id, reminder.id, now)
                 }

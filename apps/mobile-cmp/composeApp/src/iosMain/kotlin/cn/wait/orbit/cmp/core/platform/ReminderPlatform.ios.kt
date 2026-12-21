@@ -76,4 +76,6 @@ actual object ReminderPlatform {
             }
         }
     }
+
+    actual fun notifyNow(title: String, body: String) = Unit
 }

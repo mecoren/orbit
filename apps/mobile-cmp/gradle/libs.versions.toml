@@ -2,6 +2,8 @@
 kotlin = "2.5.0"
 composeMultiplatform = "1.13.0"
 agp = "9.5.3"
+# 2026-12-21 复核 Maven Central metadata：最新 release 仍为 0.9.5-rc06（无 0.9.5 正式版），
+# 继续保持精确锁版；升正式版须过 token-parity/parity-check 与全量回归。
 miuix = "0.9.5-rc06"
 coroutines = "1.11.0"
 serialization = "1.13.0"

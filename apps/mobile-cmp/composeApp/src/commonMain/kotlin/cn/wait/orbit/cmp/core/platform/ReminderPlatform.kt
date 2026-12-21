@@ -48,7 +48,8 @@ object ReminderActionEvents {
  *
  * Android：AlarmManager 闹钟 + NotificationReceiver（应用被杀仍触发；
  * 为免特殊权限使用 setAndAllowWhileIdle，可能有分钟级延迟；重启后由
- * BootReceiver 从本地闹钟表恢复）。桌面/iOS：foreground 调度器用轻提示兜底。
+ * BootReceiver 从本地闹钟表恢复）。桌面：foreground 轮询兜底并优先走系统托盘通知；
+ * iOS：UNUserNotificationCenter 调度。
  */
 expect object ReminderPlatform {
     val showsSystemNotifications: Boolean
@@ -64,4 +65,7 @@ expect object ReminderPlatform {
 
     /** 关闭提醒总开关时撤销全部闹钟并清空本地闹钟表。 */
     fun cancelAll()
+
+    /** 前台轮询命中到期提醒时的即时系统提示（桌面走托盘通知；Android/iOS 恒 no-op，由系统调度兜底）。 */
+    fun notifyNow(title: String, body: String)
 }

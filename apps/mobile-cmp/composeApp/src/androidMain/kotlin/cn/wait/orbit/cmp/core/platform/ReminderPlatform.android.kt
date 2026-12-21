@@ -81,6 +81,8 @@ actual object ReminderPlatform {
         ReminderAlarmStore.all().forEach { cancel(it.reminderId) }
         ReminderAlarmStore.clear()
     }
+
+    actual fun notifyNow(title: String, body: String) = Unit
 }
 
 /** 闹钟表：应用被杀/重启后由 BootReceiver 恢复。 */
