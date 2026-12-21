@@ -68,12 +68,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await sleep(250);
 
 const child = spawn(exe, [], {
-  env: { ...process.env, ORBIT_DATA_DIR: dataDir },
+  env: { ...process.env, ORBIT_DATA_DIR: dataDir, ORBIT_PERF_PROBE: "1" },
   stdio: "ignore",
 });
+const startedAt = performance.now();
 writeFileSync(goFile, String(child.pid));
 
+// 可交互首帧：应用 phase=ready 后下一帧经 orbit-native 写 perf-interactive.json。
+const interactivePath = join(dataDir, "perf-interactive.json");
+let interactiveMs = null;
+const pollInteractive = (async () => {
+  while (performance.now() - startedAt < 15000) {
+    if (existsSync(interactivePath)) {
+      interactiveMs = Math.round(performance.now() - startedAt);
+      break;
+    }
+    await sleep(20);
+  }
+})();
+
 const code = await new Promise((resolve) => helper.on("exit", (c) => resolve(c)));
+await pollInteractive;
+// 滚动帧间隔 p95：探针激活后应用切到「全部任务」并采样 120 帧，写 perf-report.json。
+let scrollReport = null;
+try {
+  scrollReport = JSON.parse(readFileSync(join(dataDir, "perf-report.json"), "utf8"));
+} catch {
+  scrollReport = null;
+}
 spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
 await sleep(1200);
 try {
@@ -107,8 +129,14 @@ const result = {
   generatedAt: new Date().toISOString(),
   fixture: fixture.replaceAll("\\", "/"),
   ...report,
+  interactiveMs,
+  scrollP50Ms: scrollReport?.p50Ms ?? null,
+  scrollP95Ms: scrollReport?.p95Ms ?? null,
+  scrollMaxMs: scrollReport?.maxMs ?? null,
+  scrollFrames: scrollReport?.frames ?? null,
+  scrollDroppedFrames: scrollReport?.droppedFrames ?? null,
 };
 console.log(JSON.stringify(result));
 console.log(
-  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s} settleSec=${result.settleSec} windowSec=${result.windowSec}`,
+  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} interactiveMs=${result.interactiveMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s} scrollP95Ms=${result.scrollP95Ms} settleSec=${result.settleSec} windowSec=${result.windowSec}`,
 );

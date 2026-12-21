@@ -125,9 +125,40 @@ const sectionKeys = [
   "diagnostics",
   "about",
 ];
+const sectionPositions = sectionKeys.map((key) => sectionBlock.indexOf(`key: "${key}"`));
 ok(
-  "13 设置分区齐全（与 GPUI/Tauri 顺序一致）",
-  sectionKeys.every((key) => sectionBlock.includes(`key: "${key}"`)),
+  "13 设置分区齐全且顺序与 GPUI/Tauri 一致",
+  sectionPositions.every((pos) => pos >= 0) &&
+    sectionPositions.every((pos, index) => index === 0 || pos > sectionPositions[index - 1]),
+  JSON.stringify(sectionPositions),
+);
+const calendar = read("app/calendar.tsx");
+const actions = read("app/actions.tsx");
+const appEntry = read("App.tsx");
+ok(
+  "看板列/四象限/日历周·日·议程走 List 虚拟化",
+  moreViews.includes("board-list-") &&
+    moreViews.includes("matrix-list-") &&
+    calendar.includes("week-day-list-") &&
+    calendar.includes("calendar-day-list") &&
+    calendar.includes("agenda-day-list"),
+);
+ok(
+  "全局快速添加条与任务右键菜单面板齐全",
+  ui.includes("export function QuickAddBar") &&
+    appEntry.includes("<QuickAddBar />") &&
+    ui.includes("修改标签") &&
+    ui.includes("设置提醒") &&
+    ui.includes("添加评论") &&
+    ui.includes("选择截止时间…"),
+);
+ok(
+  "撤销栈/分诊键盘/托盘降级接线",
+  (await import("node:fs")).readFileSync(path.join(APP, "app/store.ts"), "utf8").includes("pushUndo") &&
+    appEntry.includes("canUndo()") &&
+    actions.includes('keymap.bind("t"') &&
+    actions.includes('keymap.bind("backspace"') &&
+    appEntry.includes("!trayAvailable()"),
 );
 
 // ── 5. 大库快照/原语使用/交互语义/产物防陈旧（N-P1/N-P2 静态守卫） ──────────
@@ -142,6 +173,24 @@ ok(
 ok(
   "移除首屏任务单页 100k 全量读取",
   !/page_size:\s*100_000\s*,/.test(service),
+);
+ok(
+  "计数改全库 SQL 聚合（inbox/planned + myDay）且补 trash.meta/import.limits 路由",
+  service.includes("任务计数失败") &&
+    service.includes('"inbox": inbox') &&
+    service.includes('"trash.meta"') &&
+    service.includes('"import.limits"'),
+);
+const perfFixtureScript = read("scripts/perf-probe-fixture.mjs");
+ok(
+  "可交互首帧/滚动帧间隔探针接线（perf.mark / perf.report / ORBIT_PERF_PROBE）",
+  service.includes('"perf.mark"') &&
+    service.includes('"perf.report"') &&
+    ui.includes("reportPerfScroll") &&
+    appEntry.includes("armPerfProbe") &&
+    perfFixtureScript.includes("ORBIT_PERF_PROBE") &&
+    perfFixtureScript.includes("perf-interactive.json") &&
+    perfFixtureScript.includes("scrollP95Ms"),
 );
 const rawControls = [];
 for (const file of appFiles) {

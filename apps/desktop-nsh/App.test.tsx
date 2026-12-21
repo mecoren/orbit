@@ -113,6 +113,8 @@ test("switches list layouts", async () => {
   await app.waitFor("text:看板");
   await app.press("text:看板");
   await app.waitFor("text:未开始");
+  // 全局快速添加条在看板等任务视图底部常驻（对齐 Tauri QuickAddBar）。
+  await app.waitFor("label:快速添加");
 
   await app.press("label:更多操作");
   await app.press("text:列表");
@@ -1043,6 +1045,62 @@ test("triages inbox tasks one card at a time", async () => {
   await app.waitFor("text:移动到项目", { state: "gone", timeout: 15000 });
 });
 
+test("triage supports keyboard actions and backspace undo", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  // 共享库里可能已有未分组任务；取分诊队列队首作为键盘操作目标。
+  let snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  let queue = snapshot.tasks
+    .filter((task: { project_id: number | null; done: number }) => task.project_id == null && task.done === 0)
+    .slice()
+    .sort(
+      (a: { position: number; created_at: number; id: number }, b: { position: number; created_at: number; id: number }) =>
+        a.position - b.position || b.created_at - a.created_at || a.id - b.id,
+    );
+  if (queue.length === 0) {
+    const seed = `键盘分诊 ${Date.now()}`;
+    await app.type("label:快速添加", seed);
+    await app.submit("label:快速添加");
+    await app.waitFor(`text:${seed}`, { timeout: 15000 });
+    snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    queue = snapshot.tasks
+      .filter((task: { project_id: number | null; done: number }) => task.project_id == null && task.done === 0)
+      .slice()
+      .sort(
+        (a: { position: number; created_at: number; id: number }, b: { position: number; created_at: number; id: number }) =>
+          a.position - b.position || b.created_at - a.created_at || a.id - b.id,
+      );
+  }
+  const target = queue[0];
+  const beforeDue = target.due_date ?? null;
+  const expectedTomorrow = snapshot.todayZero + 86_400_000 + 18 * 3_600_000;
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:分诊未分组");
+  await app.press("text:分诊未分组");
+  await app.waitFor("text:移动到项目", { timeout: 15000 });
+  // M = 排到明天 18:00；Backspace 撤销回原截止。
+  await app.keyboard.press("m");
+  let movedDue: number | null = null;
+  for (let attempt = 0; attempt < 40 && movedDue !== expectedTomorrow; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snap.tasks.find((task: { id: number }) => task.id === target.id);
+    movedDue = row?.due_date ?? null;
+    if (movedDue !== expectedTomorrow) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(movedDue).toBe(expectedTomorrow);
+  await app.keyboard.press("backspace");
+  let restored: number | null | undefined = undefined;
+  for (let attempt = 0; attempt < 40 && restored !== beforeDue; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snap.tasks.find((task: { id: number }) => task.id === target.id);
+    restored = row?.due_date ?? null;
+    if (restored !== beforeDue) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(restored).toBe(beforeDue);
+  await app.press("text:关闭");
+});
+
 test("runs the weekly review wizard to completion", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("text:全部任务");
@@ -1116,6 +1174,21 @@ test("selects and completes tasks in batch mode", async () => {
     () => app.texts().some((text) => text.includes("已完成 1 项")),
     { timeout: 15000 },
   );
+  // 批量操作进统一撤销栈：toast「撤销」与 Ctrl+Z 同一入口回退。
+  await app.waitFor("label:撤销", { timeout: 15000 });
+  await app.press("label:撤销");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已撤销：批量完成")),
+    { timeout: 15000 },
+  );
+  let restored = false;
+  for (let attempt = 0; attempt < 40 && !restored; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snap.tasks.find((task: { title: string }) => task.title === title);
+    restored = row != null && row.done === 0;
+    if (!restored) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(restored).toBe(true);
 });
 
 /** 在侧栏新建项目（用于隔离当前视图的任务集合）。 */
@@ -2041,7 +2114,14 @@ test("creates a multi-project saved filter and applies it", async () => {
   await app.press("label:收件箱 >> nth=0");
   await app.type("label:快速添加", t0);
   await app.submit("label:快速添加");
-  await app.waitFor(`text:${t0}`, { timeout: 15000 });
+  // 大库虚拟列表里新任务可能在折叠下方；用快照确认落库后再继续筛选流程。
+  let t0Saved = false;
+  for (let attempt = 0; attempt < 40 && !t0Saved; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    t0Saved = snap.tasks.some((task: { title: string }) => task.title === t0);
+    if (!t0Saved) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(t0Saved).toBe(true);
 
   // 命令面板打开 设置：模板（内含保存筛选器）。
   await app.keyboard.press("mod+p");

@@ -419,6 +419,27 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             "dataDir": service().data_dir.to_string_lossy(),
             "unlockRequired": lifecycle::has_master_auth(&service().data_dir),
         })),
+        // 性能探针标记（仅 ORBIT_PERF_PROBE=1 时落盘；生产启动默认 no-op）。
+        "perf.mark" => {
+            if !perf_probe_enabled() {
+                return Ok(json!({"ok": true, "probe": false}));
+            }
+            let stage = str_field(&body, "stage");
+            let name = match stage.as_str() {
+                "interactive" => "perf-interactive.json",
+                "scroll" => "perf-scroll.json",
+                _ => "perf-mark.json",
+            };
+            write_perf_json(name, &body)?;
+            Ok(json!({"ok": true, "probe": true}))
+        }
+        "perf.report" => {
+            if !perf_probe_enabled() {
+                return Ok(json!({"ok": true, "probe": false}));
+            }
+            write_perf_json("perf-report.json", &body)?;
+            Ok(json!({"ok": true, "probe": true}))
+        }
         "task.create" => {
             let pool = take_pool()?;
             let input: TodoTaskCreateInput = from_body(body)?;
@@ -2191,6 +2212,26 @@ fn str_field(body: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// 性能探针开关：外部探针以 `ORBIT_PERF_PROBE=1` 启动打包版时才落盘标记/报告。
+fn perf_probe_enabled() -> bool {
+    std::env::var("ORBIT_PERF_PROBE").is_ok_and(|value| value == "1")
+}
+
+/// 把探针 JSON 写到当前数据目录（附带写入时刻，便于外部对流程归因）。
+fn write_perf_json(name: &str, body: &Value) -> Result<(), String> {
+    let dir = &service().data_dir;
+    std::fs::create_dir_all(dir).map_err(|e| format!("perf 目录创建失败：{e}"))?;
+    let mut payload = body.clone();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "writtenAt".into(),
+            json!(Local::now().timestamp_millis()),
+        );
+    }
+    std::fs::write(dir.join(name), payload.to_string())
+        .map_err(|e| format!("perf 写入 {name} 失败：{e}"))
 }
 
 /// 进程内同步加密服务（Data Key 内存态跨路由存活；目录切换时重建）。

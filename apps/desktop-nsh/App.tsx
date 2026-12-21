@@ -1,6 +1,6 @@
 // Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全部由 nsh 原生原语 + nsh/base 组件承载。
-import { effect, keymap, mount, Text, View, windowSize } from "nsh";
-import { Window } from "nsh/desktop";
+import { effect, keymap, mount, Storage, Text, View, windowSize } from "nsh";
+import { Application, Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
 import {
   EditProjectDialog,
@@ -20,7 +20,10 @@ import {
 import { DetailPanel } from "./app/detail";
 import {
   appearanceMode,
+  armPerfProbe,
   batchMode,
+  canUndo,
+  undoLast,
   clearSelection,
   commandPaletteOpen,
   detailPaneOpen,
@@ -36,11 +39,13 @@ import {
   phase,
   dismissToast,
   selectTask,
+  showToast,
   shortcutHelpOpen,
   startBackgroundServices,
   taskContextMenu,
   themeTokens,
   toast,
+  trayAvailable,
   triageOpen,
   view,
   weeklyReviewOpen,
@@ -52,6 +57,7 @@ import {
   ProjectContextMenuOverlay,
   Sidebar,
   StatusBar,
+  QuickAddBar,
   TaskContextMenuOverlay,
   TaskList,
   Titlebar,
@@ -120,6 +126,7 @@ function Content() {
           <If when={layout() === "matrix"}>
             <MatrixView />
           </If>
+          <QuickAddBar />
         </If>
       </View>
       </If>
@@ -208,6 +215,9 @@ function App() {
   ensureBoot();
   startBackgroundServices();
   effect(() => {
+    if (phase() === "ready") armPerfProbe();
+  });
+  effect(() => {
     const offs = [
       keymap.bind("mod+f", () => focusTitlebarSearch()),
       keymap.bind("mod+n", () => newTaskOpen.set(true), { when: "notEditing" }),
@@ -217,6 +227,10 @@ function App() {
       keymap.bind(
         "mod+z",
         () => {
+          if (canUndo()) {
+            void undoLast();
+            return;
+          }
           const current = toast();
           if (current?.onAction != null) {
             dismissToast();
@@ -319,12 +333,22 @@ mount(() => (
     id="main"
     closeOnPress={false}
     onClosePress={() => {
-      // 关闭主窗收进托盘（与 GPUI/Tauri 驻留口径一致）；托盘「退出」走 Application.quit。
+      // 关闭主窗收进托盘（与 GPUI/Tauri 驻留口径一致）；托盘不可用时退出应用，
+      // 避免窗口隐藏后既看不到界面也没有托盘图标可唤回。
+      if (!trayAvailable()) {
+        Application.quit();
+        return;
+      }
       try {
         Window.get("main")?.hide();
       } catch {
         // 无窗口环境
       }
+      void Storage.getItem("orbit_tray_hint_shown").then((shown) => {
+        if (shown === "1") return;
+        void Storage.setItem("orbit_tray_hint_shown", "1");
+        showToast("已收进系统托盘；可从托盘菜单显示 Orbit 或退出");
+      });
     }}
   >
     <App />

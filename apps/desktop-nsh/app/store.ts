@@ -238,6 +238,44 @@ export const autoStartEnabled = signal(false);
 export const autoStartSupported = signal(true);
 export const autoStartBusy = signal(false);
 export const quickAddHotkeyRegistered = signal<boolean | null>(null);
+/** 系统托盘是否注册成功（失败时关闭主窗退化为退出应用，避免隐入无托盘黑洞）。 */
+export const trayAvailable = signal(true);
+/** 性能探针已激活（ORBIT_PERF_PROBE=1 且交互首帧已落盘）；滚动探针据此启动。 */
+export const perfProbeActive = signal(false);
+
+let perfProbeArmed = false;
+let perfProbeMarked = false;
+
+/** 首次可交互帧标记：phase=ready 后下一帧写入标记；探针激活时切到全部任务供滚动采样。 */
+export function armPerfProbe() {
+  if (perfProbeArmed) return;
+  perfProbeArmed = true;
+  requestAnimationFrame(() => {
+    if (perfProbeMarked) return;
+    perfProbeMarked = true;
+    void request<{ probe?: boolean }>("perf.mark", {
+      stage: "interactive",
+      sinceStartMs: Math.round(performance.now() * 100) / 100,
+      tasks: tasks().length,
+    })
+      .then((result) => {
+        if (result?.probe === true) {
+          perfProbeActive.set(true);
+          if (view() !== "all") selectView("all");
+        }
+      })
+      .catch(() => {});
+  });
+}
+
+/** 滚动帧间隔采样结果上报（仅探针激活时由 Rust 侧落盘）。 */
+export async function reportPerfScroll(report: Record<string, unknown>) {
+  try {
+    await request("perf.report", { kind: "scroll", ...report });
+  } catch {
+    // 探针失败不影响主路径
+  }
+}
 export const masterPasswordEnabled = signal(false);
 export const shortcutHelpOpen = signal(false);
 export const cloudUnused = signal<CloudUnusedScanResult | null>(null);
@@ -1076,10 +1114,55 @@ export function selectedTasks(): Task[] {
   return tasks().filter((task) => ids.has(task.id));
 }
 
+export interface UndoEntry {
+  id: number;
+  label: string;
+  run: () => Promise<void> | void;
+}
+
+/** 全局撤销栈（对齐 Tauri undo-stack：30 条上限，批量/删除/顺延可 Ctrl+Z 回退）。 */
+const undoStack = signal<UndoEntry[]>([]);
+let undoSeq = 0;
+
+export function canUndo(): boolean {
+  return undoStack().length > 0;
+}
+
+export async function pushUndo(label: string, run: () => Promise<void> | void): Promise<UndoEntry> {
+  const entry: UndoEntry = { id: ++undoSeq, label, run };
+  undoStack.update((list) => {
+    const next = [...list, entry];
+    return next.length > 30 ? next.slice(next.length - 30) : next;
+  });
+  return entry;
+}
+
+export async function runUndoEntry(entry: UndoEntry): Promise<boolean> {
+  try {
+    await entry.run();
+    await refresh();
+    showToast(`已撤销：${entry.label}`);
+    return true;
+  } catch (err) {
+    showToast(`撤销失败：${errText(err)}`);
+    await refresh();
+    return false;
+  }
+}
+
+export async function undoLast(): Promise<boolean> {
+  const list = undoStack();
+  const entry = list[list.length - 1];
+  if (!entry) return false;
+  undoStack.set(list.slice(0, -1));
+  return runUndoEntry(entry);
+}
+
 async function runBatch(
   label: string,
   items: Task[],
   action: (task: Task) => Promise<unknown>,
+  undo?: () => Promise<void>,
 ) {
   if (items.length === 0) return;
   try {
@@ -1089,7 +1172,12 @@ async function runBatch(
     selectedIds.set(new Set());
     batchMode.set(false);
     await refresh();
-    showToast(`已${label} ${items.length} 项`);
+    const entry = undo ? await pushUndo(`批量${label}（${items.length} 项）`, undo) : null;
+    showToast(
+      `已${label} ${items.length} 项`,
+      entry ? "撤销" : undefined,
+      entry ? () => void runUndoEntry(entry) : undefined,
+    );
   } catch (err) {
     showToast(`批量${label}失败：${errText(err)}`);
     await refresh();
@@ -1098,66 +1186,137 @@ async function runBatch(
 
 export async function batchComplete(complete = true): Promise<void> {
   const items = selectedTasks().filter((task) => (complete ? task.done === 0 : task.done !== 0));
-  await runBatch(complete ? "完成" : "取消完成", items, (task) =>
-    request(complete ? "task.complete" : "task.uncomplete", { id: task.id }),
+  await runBatch(
+    complete ? "完成" : "取消完成",
+    items,
+    (task) => request(complete ? "task.complete" : "task.uncomplete", { id: task.id }),
+    async () => {
+      for (const task of items) {
+        await request(complete ? "task.uncomplete" : "task.complete", { id: task.id });
+      }
+    },
   );
 }
 
 export async function batchDelete(): Promise<void> {
   const items = selectedTasks();
-  await runBatch("删除", items, (task) => request("task.delete", { id: task.id }));
+  await runBatch(
+    "删除",
+    items,
+    (task) => request("task.delete", { id: task.id }),
+    async () => {
+      for (const task of items) {
+        await request("trash.restore", { id: task.id });
+      }
+    },
+  );
 }
 
 export async function batchSetDue(due: number | null): Promise<void> {
   const items = selectedTasks();
-  await runBatch("改期", items, (task) =>
-    request("task.update", { id: task.id, input: { due_date: due } }),
+  const before = items.map((task) => ({ id: task.id, due_date: task.due_date ?? null }));
+  await runBatch(
+    "改期",
+    items,
+    (task) => request("task.update", { id: task.id, input: { due_date: due } }),
+    async () => {
+      for (const row of before) {
+        await request("task.update", { id: row.id, input: { due_date: row.due_date } });
+      }
+    },
   );
 }
 
 export async function batchSetPriority(priority: number): Promise<void> {
   const items = selectedTasks();
-  await runBatch("改优先级", items, (task) =>
-    request("task.update", { id: task.id, input: { priority } }),
+  const before = items.map((task) => ({ id: task.id, priority: task.priority }));
+  await runBatch(
+    "改优先级",
+    items,
+    (task) => request("task.update", { id: task.id, input: { priority } }),
+    async () => {
+      for (const row of before) {
+        await request("task.update", { id: row.id, input: { priority: row.priority } });
+      }
+    },
   );
 }
 
 export async function batchMoveToProject(projectId: number | null): Promise<void> {
   const items = selectedTasks();
-  await runBatch("移动项目", items, (task) =>
-    request("task.update", { id: task.id, input: { project_id: projectId } }),
+  const before = items.map((task) => ({ id: task.id, project_id: task.project_id ?? null }));
+  await runBatch(
+    "移动项目",
+    items,
+    (task) => request("task.update", { id: task.id, input: { project_id: projectId } }),
+    async () => {
+      for (const row of before) {
+        await request("task.update", { id: row.id, input: { project_id: row.project_id } });
+      }
+    },
   );
 }
 
 export async function batchSetFavorite(favorite: boolean): Promise<void> {
   const items = selectedTasks();
-  await runBatch(favorite ? "收藏" : "取消收藏", items, (task) =>
-    request("task.update", { id: task.id, input: { is_favorite: favorite ? 1 : 0 } }),
+  const before = items.map((task) => ({ id: task.id, is_favorite: task.is_favorite }));
+  await runBatch(
+    favorite ? "收藏" : "取消收藏",
+    items,
+    (task) => request("task.update", { id: task.id, input: { is_favorite: favorite ? 1 : 0 } }),
+    async () => {
+      for (const row of before) {
+        await request("task.update", { id: row.id, input: { is_favorite: row.is_favorite } });
+      }
+    },
   );
 }
 
 export async function batchSetMyDay(join: boolean): Promise<void> {
   const items = selectedTasks();
   const today = todayZero();
-  await runBatch(join ? "加入我的一天" : "移出我的一天", items, (task) =>
-    request("task.update", {
-      id: task.id,
-      input: { my_day_date: join ? today : null },
-    }),
+  const before = items.map((task) => ({ id: task.id, my_day_date: task.my_day_date ?? null }));
+  await runBatch(
+    join ? "加入我的一天" : "移出我的一天",
+    items,
+    (task) =>
+      request("task.update", {
+        id: task.id,
+        input: { my_day_date: join ? today : null },
+      }),
+    async () => {
+      for (const row of before) {
+        await request("task.update", { id: row.id, input: { my_day_date: row.my_day_date } });
+      }
+    },
   );
 }
 
 export async function batchSetStatus(status: "pending" | "doing" | "done"): Promise<void> {
   const items = selectedTasks();
   const label = status === "done" ? "完成" : status === "doing" ? "设为进行中" : "设为待办";
-  await runBatch(label, items, async (task) => {
-    if (status === "done") {
-      if (task.done === 0) await request("task.complete", { id: task.id });
-    } else {
-      if (task.done !== 0) await request("task.uncomplete", { id: task.id });
-      await request("task.update", { id: task.id, input: { status } });
-    }
-  });
+  const before = items.map((task) => ({ id: task.id, done: task.done, status: task.status }));
+  await runBatch(
+    label,
+    items,
+    async (task) => {
+      if (status === "done") {
+        if (task.done === 0) await request("task.complete", { id: task.id });
+      } else {
+        if (task.done !== 0) await request("task.uncomplete", { id: task.id });
+        await request("task.update", { id: task.id, input: { status } });
+      }
+    },
+    async () => {
+      for (const row of before) {
+        if (row.done !== 0) await request("task.complete", { id: row.id });
+        else await request("task.uncomplete", { id: row.id });
+        if (row.status !== "done") {
+          await request("task.update", { id: row.id, input: { status: row.status } });
+        }
+      }
+    },
+  );
 }
 
 /** 逾期任务顺延：逾期未完成 → 顺延到今天 18:00（跳过无日期）。 */
@@ -1172,12 +1331,22 @@ export async function rolloverOverdue(): Promise<void> {
     showToast("没有需要顺延的逾期任务");
     return;
   }
+  const before = items.map((task) => ({ id: task.id, due_date: task.due_date ?? null }));
   try {
     for (const task of items) {
       await request("task.update", { id: task.id, input: { due_date: due } });
     }
     await refresh();
-    showToast(`已将 ${items.length} 项逾期任务顺延到今天 18:00`);
+    const entry = await pushUndo(`顺延 ${items.length} 项逾期任务`, async () => {
+      for (const row of before) {
+        await request("task.update", { id: row.id, input: { due_date: row.due_date } });
+      }
+    });
+    showToast(
+      `已将 ${items.length} 项逾期任务顺延到今天 18:00`,
+      "撤销",
+      () => void runUndoEntry(entry),
+    );
   } catch (err) {
     showToast(`顺延失败：${errText(err)}`);
     await refresh();
@@ -1370,10 +1539,10 @@ export async function deleteTask(task: Task) {
       detail.set(null);
     }
     await refresh();
-    showToast(`已删除「${task.title}」`, "撤销", async () => {
+    const entry = await pushUndo(`删除「${task.title}」`, async () => {
       await request("trash.restore", { id: task.id });
-      await refresh();
     });
+    showToast(`已删除「${task.title}」`, "撤销", () => void runUndoEntry(entry));
   } catch (err) {
     showToast(`删除失败：${errText(err)}`);
   }
@@ -3183,7 +3352,9 @@ export function startBackgroundServices() {
           { label: "退出", onSelect: () => Application.quit() },
         ],
       });
+      trayAvailable.set(true);
     } catch (err) {
+      trayAvailable.set(false);
       console.warn("托盘不可用", err);
     }
   }

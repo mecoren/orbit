@@ -424,17 +424,7 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
 export function BoardView() {
   const group = signal<BoardGroup>("status");
   const columns = computed(() => boardTasks(group()));
-  // 大库列内窗口化：每列首屏只挂 40 张卡，点「显示更多」按 40 递增展开，
-  // 避免 20k/50k 任务库在看板一次性创建数万行（对齐 Tauri/GPUI 虚拟窗口径）。
-  const page = 40;
-  const limits = signal<Record<string, number>>({});
-  const limitOf = (key: string) => limits()[key] ?? page;
-  const showMore = (key: string, total: number) => {
-    limits.update((prev) => ({
-      ...prev,
-      [key]: Math.min(total, (prev[key] ?? page) + page),
-    }));
-  };
+  // 列内走 List 虚拟化（与任务列表/表格同口径）：大库不一次挂载全部卡片。
   const acceptsTask = (value: unknown) => parseTaskDrag(value) != null;
   return (
     <View class="flex-1 min-h-0 flex-col">
@@ -447,7 +437,6 @@ export function BoardView() {
             checked={group() === "status"}
             onSelect={() => {
               group.set("status");
-              limits.set({});
             }}
           >
             按状态
@@ -456,7 +445,6 @@ export function BoardView() {
             checked={group() === "priority"}
             onSelect={() => {
               group.set("priority");
-              limits.set({});
             }}
           >
             按优先级
@@ -465,7 +453,6 @@ export function BoardView() {
             checked={group() === "project"}
             onSelect={() => {
               group.set("project");
-              limits.set({});
             }}
           >
             按项目
@@ -496,24 +483,29 @@ export function BoardView() {
                   void dropTaskOnBoard(group(), payload.id, column().key, null);
                 }}
                 class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted border border-transparent data-drag-over:border-primary data-drag-over:bg-accent/60 transition-colors duration-150"
+                style={{ height: Math.max(260, windowSize().height - 250) }}
               >
-                <View class="flex-row items-center justify-between px-[4px]">
+                <View class="shrink-0 flex-row items-center justify-between px-[4px]">
                   <Text class="text-[13px] font-semibold text-foreground">{column().label}</Text>
                   <Text class="text-[12px] text-muted-foreground">{column().tasks.length}</Text>
                 </View>
                 <If when={column().tasks.length === 0}>
                   <Text class="px-[4px] py-[12px] text-[12px] text-muted-foreground">暂无任务</Text>
                 </If>
-                <Each of={column().tasks.slice(0, limitOf(column().key))} key={(task) => task.id}>
-                  {(task) => <BoardCard task={task()} boardGroup={group()} />}
-                </Each>
-                <If when={column().tasks.length > limitOf(column().key)}>
-                  <Button
-                    size="xs"
-                    onPress={() => showMore(column().key, column().tasks.length)}
+                <If when={column().tasks.length > 0}>
+                  <List
+                    testID={`board-list-${column().key}`}
+                    class="flex-1 min-h-0"
+                    each={column().tasks}
+                    keyExtractor={(task) => String(task.id)}
+                    estimatedItemSize={76}
                   >
-                    显示更多（剩余 {column().tasks.length - limitOf(column().key)}）
-                  </Button>
+                    {(task) => (
+                      <View class="pb-[6px]">
+                        <BoardCard task={task()} boardGroup={group()} />
+                      </View>
+                    )}
+                  </List>
                 </If>
               </View>
             )}
@@ -544,16 +536,9 @@ export function MatrixView() {
     { title: "不重要但紧急", color: token("ember") },
     { title: "不重要不紧急", color: token("titanium-2") },
   ];
-  // 四象限窗口化：每象限首屏 30 条，按 30 递增展开（大库不再一次挂载全部任务）。
-  const page = 30;
-  const limits = signal<Record<number, number>>({});
-  const limitOf = (index: number) => limits()[index] ?? page;
-  const showMore = (index: number, total: number) => {
-    limits.update((prev) => ({
-      ...prev,
-      [index]: Math.min(total, (prev[index] ?? page) + page),
-    }));
-  };
+  // 四象限走 List 虚拟化：每格按可用高度定高滚动，大库不一次挂载全部卡片。
+  const listHeight = (count: number) =>
+    Math.min(Math.max(140, count * 76), Math.max(220, Math.floor((windowSize().height - 360) / 2)));
   return (
     <ScrollArea class="flex-1 min-h-0">
       <View class="flex-row flex-wrap gap-[10px] p-[16px]">
@@ -575,16 +560,25 @@ export function MatrixView() {
               <If when={(quadrants()[index()]?.length ?? 0) === 0}>
                 <Text class="px-[4px] py-[10px] text-[12px] text-muted-foreground">暂无任务</Text>
               </If>
-              <Each of={(quadrants()[index()] ?? []).slice(0, limitOf(index()))} key={(task) => task.id}>
-                {(task) => <BoardCard task={task()} />}
-              </Each>
-              <If when={(quadrants()[index()]?.length ?? 0) > limitOf(index())}>
-                <Button
-                  size="xs"
-                  onPress={() => showMore(index(), quadrants()[index()]?.length ?? 0)}
+              <If when={(quadrants()[index()]?.length ?? 0) > 0}>
+                <View
+                  class="min-h-0"
+                  style={{ height: listHeight(quadrants()[index()]?.length ?? 0) }}
                 >
-                  显示更多（剩余 {(quadrants()[index()]?.length ?? 0) - limitOf(index())}）
-                </Button>
+                  <List
+                    testID={`matrix-list-${index()}`}
+                    class="flex-1 min-h-0"
+                    each={quadrants()[index()] ?? []}
+                    keyExtractor={(task) => String(task.id)}
+                    estimatedItemSize={76}
+                  >
+                    {(task) => (
+                      <View class="pb-[6px]">
+                        <BoardCard task={task()} />
+                      </View>
+                    )}
+                  </List>
+                </View>
               </If>
             </View>
           )}

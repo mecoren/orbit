@@ -72,6 +72,8 @@ import {
   newTaskOpen,
   openSettings,
   patchTask,
+  perfProbeActive,
+  reportPerfScroll,
   projectCount,
   projects,
   projectTree,
@@ -1373,12 +1375,9 @@ function TaskRowCell(props: { row: () => ListRow }) {
   return <TaskRow task={props.row().task!} />;
 }
 
-/** 任务列表：26 圆角卡 + 卡头 + 快速添加（NLP 解析）+ 34 表头 + 虚拟化 30 行（List）。 */
-export function TaskList() {
+/** 全局快速添加条（Tauri QuickAddBar 同口径）：所有任务视图底部常驻，NLP 解析预览。 */
+export function QuickAddBar() {
   const quickTitle = signal("");
-  // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
-  const taskRows = computed(() => listRows().filter((row) => row.kind === "task"));
-  const taskCount = () => taskRows().length;
   const parsedQuick = () => {
     const raw = quickTitle();
     if (!raw.trim()) return null;
@@ -1396,7 +1395,133 @@ export function TaskList() {
       parsed.repeat != null;
     return hasHits ? parsed : null;
   };
+  return (
+    <View class="w-full shrink-0 px-[16px] pb-[12px]">
+      <View class="rounded-[18px] border border-border bg-card px-[10px] py-[6px] shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
+        <TextField
+          placeholder="添加任务，回车创建"
+          accessibilityLabel="快速添加"
+          value={quickTitle()}
+          onChange={(e) => quickTitle.set(e.value)}
+          onSubmit={async (e) => {
+            const text = e.value.trim();
+            if (!text) return;
+            quickTitle.set("");
+            await createTaskFromQuickInput(text);
+          }}
+        />
+        <If when={parsedQuick() != null}>
+          <View class="flex-row items-center flex-wrap gap-[6px] mt-[6px] px-[4px]">
+            <If when={parsedQuick()?.dueDate != null}>
+              <Text class="text-[12px] text-primary">
+                {formatDue(parsedQuick()!.dueDate!.getTime(), todayZero())}
+                {parsedQuick()!.dueHasTime
+                  ? ` ${formatDueTime(parsedQuick()!.dueDate!.getTime())}`
+                  : ""}
+              </Text>
+            </If>
+            <If when={(parsedQuick()?.priority ?? 0) > 0}>
+              <Text class="text-[12px] text-destructive">
+                优先级 {PRIORITY_LABEL[parsedQuick()!.priority]}
+              </Text>
+            </If>
+            <If when={parsedQuick()?.projectId != null}>
+              <Text class="text-[12px] text-muted-foreground">
+                #{projects().find((p) => p.id === parsedQuick()!.projectId)?.title ?? "项目"}
+              </Text>
+            </If>
+            <If when={(parsedQuick()?.labelIds.length ?? 0) > 0}>
+              <Text class="text-[12px] text-muted-foreground">
+                @{parsedQuick()!.labelIds
+                  .map((id) => labels().find((l) => l.id === id)?.title ?? "")
+                  .filter(Boolean)
+                  .join(" @")}
+              </Text>
+            </If>
+            <If when={parsedQuick()?.durationMinutes != null}>
+              <Text class="text-[12px] text-muted-foreground">
+                时长 {parsedQuick()!.durationMinutes} 分钟
+              </Text>
+            </If>
+            <If when={parsedQuick()?.repeat != null}>
+              <Text class="text-[12px] text-muted-foreground">
+                {parsedQuick()!.repeat!.mode === 1
+                  ? "每天"
+                  : parsedQuick()!.repeat!.mode === 2
+                    ? "每周"
+                    : "每月"}
+              </Text>
+            </If>
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+/** 任务列表：26 圆角卡 + 卡头 + 34 表头 + 虚拟化 30 行（List）。 */
+export function TaskList() {
+  // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
+  const taskRows = computed(() => listRows().filter((row) => row.kind === "task"));
+  const taskCount = () => taskRows().length;
   let listNode: ListRef | null = null;
+
+  // 性能探针滚动采样：仅在 ORBIT_PERF_PROBE=1 激活后执行（rAF 帧间隔 p50/p95/max）。
+  effect(() => {
+    if (!perfProbeActive()) return;
+    let cancelled = false;
+    const rafIds: number[] = [];
+    const schedule = (fn: () => void) => {
+      rafIds.push(requestAnimationFrame(fn));
+    };
+    const run = () => {
+      if (cancelled) return;
+      const node = listNode;
+      if (node == null || taskRows().length === 0) {
+        schedule(run);
+        return;
+      }
+      const totalSteps = 120;
+      const samples: number[] = [];
+      let last = performance.now();
+      let step = 0;
+      const stepFrame = (now: number) => {
+        if (cancelled) return;
+        samples.push(now - last);
+        last = now;
+        if (step >= totalSteps) {
+          const usable = samples.length > 12 ? samples.slice(12) : samples;
+          const sorted = usable.slice().sort((a, b) => a - b);
+          const at = (ratio: number) =>
+            sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * ratio)))] ??
+            0;
+          const round = (value: number) => Math.round(value * 100) / 100;
+          void reportPerfScroll({
+            frames: usable.length,
+            p50Ms: round(at(0.5)),
+            p95Ms: round(at(0.95)),
+            maxMs: round(sorted[sorted.length - 1] ?? 0),
+            droppedFrames: usable.filter((ms) => ms > 25).length,
+            rows: taskRows().length,
+          });
+          return;
+        }
+        step += 1;
+        const maxOffset = Math.max(0, taskRows().length * 30 - 480);
+        node.scrollToOffset({
+          offset: Math.round((maxOffset * step) / totalSteps),
+          animated: false,
+        });
+        schedule(() => stepFrame(performance.now()));
+      };
+      schedule(() => stepFrame(performance.now()));
+    };
+    run();
+    return () => {
+      cancelled = true;
+      for (const id of rafIds) cancelAnimationFrame(id);
+    };
+  });
 
   const scrollToActive = (rowIndex: number) => {
     const node = listNode;
@@ -1540,70 +1665,6 @@ export function TaskList() {
               任务总数超过 20 万条，仅加载最近 20 万条；侧栏与状态栏计数仍为全库口径。
             </Text>
           </View>
-        </If>
-        <If when={view() !== "done"}>
-        <View class="w-full shrink-0 px-[10px] py-[4px] border-b border-border">
-          <TextField
-            placeholder="添加任务，回车创建"
-            accessibilityLabel="快速添加"
-            value={quickTitle()}
-            onChange={(e) => quickTitle.set(e.value)}
-            onSubmit={async (e) => {
-              const text = e.value.trim();
-              if (!text) return;
-              quickTitle.set("");
-              await createTaskFromQuickInput(text);
-            }}
-          />
-          <If when={parsedQuick() != null}>
-            <View class="flex-row items-center flex-wrap gap-[6px] mt-[6px] px-[4px]">
-              <If when={parsedQuick()?.dueDate != null}>
-                <Text class="text-[12px] text-primary">
-                  {formatDue(parsedQuick()!.dueDate!.getTime(), todayZero())}
-                  {parsedQuick()!.dueHasTime
-                    ? ` ${formatDueTime(parsedQuick()!.dueDate!.getTime())}`
-                    : ""}
-                </Text>
-              </If>
-              <If when={(parsedQuick()?.priority ?? 0) > 0}>
-                <Text class="text-[12px] text-destructive">
-                  优先级 {PRIORITY_LABEL[parsedQuick()!.priority]}
-                </Text>
-              </If>
-              <If when={parsedQuick()?.projectId != null}>
-                <Text class="text-[12px] text-muted-foreground">
-                  #{
-                    projects().find((p) => p.id === parsedQuick()!.projectId)?.title ?? "项目"
-                  }
-                </Text>
-              </If>
-              <If when={(parsedQuick()?.labelIds.length ?? 0) > 0}>
-                <Text class="text-[12px] text-muted-foreground">
-                  @{
-                    parsedQuick()!.labelIds
-                      .map((id) => labels().find((l) => l.id === id)?.title ?? "")
-                      .filter(Boolean)
-                      .join(" @")
-                  }
-                </Text>
-              </If>
-              <If when={parsedQuick()?.durationMinutes != null}>
-                <Text class="text-[12px] text-muted-foreground">
-                  时长 {parsedQuick()!.durationMinutes} 分钟
-                </Text>
-              </If>
-              <If when={parsedQuick()?.repeat != null}>
-                <Text class="text-[12px] text-muted-foreground">
-                  {parsedQuick()!.repeat!.mode === 1
-                    ? "每天"
-                    : parsedQuick()!.repeat!.mode === 2
-                      ? "每周"
-                      : "每月"}
-                </Text>
-              </If>
-            </View>
-          </If>
-        </View>
         </If>
         <If when={batchMode()}>
           <View class="min-h-[40px] w-full shrink-0 flex-row items-center flex-wrap gap-[6px] px-[12px] py-[4px] bg-accent border-b border-border">

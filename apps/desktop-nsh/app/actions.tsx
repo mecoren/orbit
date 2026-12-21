@@ -74,6 +74,14 @@ function nextTriagePriority(current: number): number {
   return TRIAGE_PRIORITY_CYCLE[(idx + 1) % TRIAGE_PRIORITY_CYCLE.length];
 }
 
+interface TriageHistoryEntry {
+  taskId: number;
+  queueIndex: number;
+  kind: "move" | "schedule" | "edit";
+  before: Partial<Task>;
+  label: string;
+}
+
 export function TriageDialog() {
   const queue = signal<Task[]>([]);
   const index = signal(0);
@@ -81,6 +89,7 @@ export function TriageDialog() {
   const scheduled = signal(0);
   const skipped = signal(0);
   const deleted = signal(0);
+  const history = signal<TriageHistoryEntry[]>([]);
   let seeded = false;
 
   effect(() => {
@@ -103,34 +112,74 @@ export function TriageDialog() {
       scheduled.set(0);
       skipped.set(0);
       deleted.set(0);
+      history.set([]);
     });
   });
   const current = () => queue()[index()] ?? null;
   const done = () => queue().length > 0 && index() >= queue().length;
+  const activeProjects = () => projects().filter((p) => p.is_archived === 0);
   const drop = (task: Task, next: Partial<Task> = {}) => {
     queue.update((list) =>
       list.map((row) => (row.id === task.id ? { ...row, ...next } : row)),
     );
   };
   const advance = () => index.update((value) => value + 1);
+  const pushHistory = (entry: TriageHistoryEntry) =>
+    history.update((list) => [...list, entry]);
 
+  /** 归入项目：归属动作（出队）。数字键 1-9 与鼠标下拉同路。 */
   const move = async (task: Task, projectId: number) => {
+    const project = projects().find((p) => p.id === projectId);
+    const before = { project_id: task.project_id ?? null };
     await patchTask(task.id, { project_id: projectId });
+    pushHistory({
+      taskId: task.id,
+      queueIndex: index(),
+      kind: "move",
+      before,
+      label: `已归入「${project?.title ?? "项目"}」`,
+    });
     moved.update((v) => v + 1);
     advance();
   };
   const schedule = async (task: Task, offset: 0 | 1) => {
+    const before = { due_date: task.due_date ?? null };
     await patchTask(task.id, { due_date: at18(todayZero() + offset * DAY) });
+    pushHistory({
+      taskId: task.id,
+      queueIndex: index(),
+      kind: "schedule",
+      before,
+      label: offset === 0 ? "已排到今天" : "已排到明天",
+    });
     scheduled.update((v) => v + 1);
     advance();
   };
   const clearDate = async (task: Task) => {
+    if (task.due_date == null) return;
+    const before = { due_date: task.due_date };
     await patchTask(task.id, { due_date: null });
+    pushHistory({
+      taskId: task.id,
+      queueIndex: index(),
+      kind: "edit",
+      before,
+      label: "已清除日期",
+    });
     drop(task, { due_date: null });
   };
   const cyclePriority = async (task: Task) => {
     const next = nextTriagePriority(task.priority);
+    if (next === task.priority) return;
+    const before = { priority: task.priority };
     await patchTask(task.id, { priority: next });
+    pushHistory({
+      taskId: task.id,
+      queueIndex: index(),
+      kind: "edit",
+      before,
+      label: `优先级 → ${PRIORITY_LABEL[next] ?? "无"}`,
+    });
     drop(task, { priority: next });
   };
   const remove = async (task: Task) => {
@@ -138,6 +187,62 @@ export function TriageDialog() {
     deleted.update((v) => v + 1);
     advance();
   };
+  const skip = () => {
+    if (current() == null) return;
+    skipped.update((v) => v + 1);
+    advance();
+  };
+  /** Backspace：回滚最近一次字段动作；归属动作的撤销把卡片拉回队首。 */
+  const undoLast = async () => {
+    const list = history();
+    const entry = list[list.length - 1];
+    if (!entry) return;
+    history.set(list.slice(0, -1));
+    await patchTask(entry.taskId, entry.before as Record<string, unknown>);
+    if (entry.kind === "move") moved.update((v) => Math.max(0, v - 1));
+    if (entry.kind === "schedule") scheduled.update((v) => Math.max(0, v - 1));
+    if (entry.kind !== "edit") index.set(entry.queueIndex);
+    queue.update((rows) =>
+      rows.map((row) => (row.id === entry.taskId ? { ...row, ...entry.before } : row)),
+    );
+  };
+
+  // 键盘流（弹窗打开期间挂载；T 今天 / M 明天 / N 清日期 / P 优先级 /
+  // D 删除 / S 或 Enter 跳过 / Backspace 撤销 / 1-9 归入第 N 个活动项目）。
+  effect(() => {
+    if (!triageOpen()) return;
+    const offs: (() => void)[] = [];
+    for (let slot = 0; slot < 9; slot += 1) {
+      offs.push(
+        keymap.bind(
+          String(slot + 1),
+          () => {
+            const task = current();
+            const project = activeProjects()[slot];
+            if (task && project) void move(task, project.id);
+          },
+          { when: "notEditing" },
+        ),
+      );
+    }
+    const withCurrent = (action: (task: Task) => void | Promise<void>) => {
+      const task = current();
+      if (task) void action(task);
+    };
+    offs.push(
+      keymap.bind("t", () => withCurrent((task) => schedule(task, 0)), { when: "notEditing" }),
+      keymap.bind("m", () => withCurrent((task) => schedule(task, 1)), { when: "notEditing" }),
+      keymap.bind("n", () => withCurrent((task) => clearDate(task)), { when: "notEditing" }),
+      keymap.bind("p", () => withCurrent((task) => cyclePriority(task)), { when: "notEditing" }),
+      keymap.bind("d", () => withCurrent((task) => remove(task)), { when: "notEditing" }),
+      keymap.bind("s", () => skip(), { when: "notEditing" }),
+      keymap.bind("enter", () => skip(), { when: "notEditing" }),
+      keymap.bind("backspace", () => void undoLast(), { when: "notEditing" }),
+    );
+    return () => {
+      for (const off of offs) off();
+    };
+  });
 
   return (
     <Dialog
@@ -194,16 +299,19 @@ export function TriageDialog() {
                 </View>
               </View>
             </Card>
+            <Text class="text-[12px] text-muted-foreground">
+              键盘：1-9 归入项目 · T 今天 · M 明天 · N 清日期 · P 优先级 · S/Enter 跳过 · D 删除 · Backspace 撤销
+            </Text>
             <View class="flex-row flex-wrap items-center gap-[6px]">
               <DropdownMenu trigger={<Button size="sm" variant="primary">移动到项目</Button>}>
-                <Each of={projects()} key={(project) => project.id}>
+                <Each of={activeProjects()} key={(project) => project.id}>
                   {(project) => (
                     <DropdownMenuItem onSelect={() => void move(task(), project().id)}>
-                      {project().title}
+                      {`${activeProjects().findIndex((row) => row.id === project().id) + 1}. ${project().title}`}
                     </DropdownMenuItem>
                   )}
                 </Each>
-                <If when={projects().length === 0}>
+                <If when={activeProjects().length === 0}>
                   <DropdownMenuItem disabled>还没有项目</DropdownMenuItem>
                 </If>
               </DropdownMenu>
@@ -219,14 +327,15 @@ export function TriageDialog() {
               <Button size="sm" onPress={() => void cyclePriority(task())}>
                 优先级：{PRIORITY_LABEL[task().priority] ?? "无"}
               </Button>
+              <Button size="sm" onPress={() => skip()}>
+                跳过
+              </Button>
               <Button
                 size="sm"
-                onPress={() => {
-                  skipped.update((v) => v + 1);
-                  advance();
-                }}
+                disabled={history().length === 0}
+                onPress={() => void undoLast()}
               >
-                跳过
+                撤销
               </Button>
               <Button size="sm" variant="destructive" onPress={() => void remove(task())}>
                 删除

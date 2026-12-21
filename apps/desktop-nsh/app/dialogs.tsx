@@ -792,25 +792,29 @@ export function ShortcutHelpDialog() {
       onOpenChange={(e) => shortcutHelpOpen.set(e.open)}
     >
       <View class="flex-col gap-[8px]">
-        <Each of={SHORTCUT_GROUPS} key={(group) => group.title}>
-          {(group) => (
-            <View class="flex-col gap-[4px]">
-              <Text class="text-[12px] font-semibold text-muted-foreground">
-                {group().title}
-              </Text>
-              <Each of={group().items} key={(item) => item.keys}>
-                {(item) => (
-                  <View class="h-[28px] flex-row items-center gap-[10px]">
-                    <View class="min-w-[132px] shrink-0 rounded-[10px] border border-border bg-muted px-[8px] py-[2px]">
-                      <Text class="text-[12px] text-foreground">{item().keys}</Text>
-                    </View>
-                    <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          )}
-        </Each>
+        <ScrollArea class="max-h-[420px] w-full">
+          <View class="flex-col gap-[8px]">
+            <Each of={SHORTCUT_GROUPS} key={(group) => group.title}>
+              {(group) => (
+                <View class="flex-col gap-[4px]">
+                  <Text class="text-[12px] font-semibold text-muted-foreground">
+                    {group().title}
+                  </Text>
+                  <Each of={group().items} key={(item) => item.keys}>
+                    {(item) => (
+                      <View class="h-[28px] flex-row items-center gap-[10px]">
+                        <View class="min-w-[132px] shrink-0 rounded-[10px] border border-border bg-muted px-[8px] py-[2px]">
+                          <Text class="text-[12px] text-foreground">{item().keys}</Text>
+                        </View>
+                        <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </View>
+        </ScrollArea>
         <Text class="text-[12px] text-muted-foreground">{SHORTCUT_PLATFORM_NOTE}</Text>
       </View>
     </Dialog>
