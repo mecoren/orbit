@@ -34,6 +34,7 @@
 - **NSH 静态门禁**：新增 `nsh-style-audit.mjs`（17/17：窗口几何/标题栏/Mica、token、5 套主题预设、零第三方 UI 库/零 nsh-miuix、kit 原语、46×48 窗口钮、setFontScale、List 虚拟化、13 设置分区）并接入 CI perf-gate；签名安装/外部密钥等宿主边界保留登记。
 - **NSH 0.1.5 重打包与防陈旧**：`package-windows.mjs` 校验版本化产物并落 `artifact-manifest.json`（字节/sha256），`smoke-packaged.mjs` 拒绝与 `nsh.json` 版本不一致的旧包；`release.yml` 改走该脚本。重打 0.1.5：`Orbit.exe` 54,368,256 B、zip 32,752,936 B，冒烟 `ORBIT_NSH_SMOKE_OK version=0.1.5`；安装器仍缺 Inno Setup 6，更新密钥仍未配置（边界登记）。
 - **GPUI G52 复采收口**：重打 release（59.8MiB）并用 20k 夹具复采 9 跑（干净窗口 6 跑：首帧中位 672ms、12s WS 中位 103.5MB、idle 中位 0.47%、render p95 中位 0.48ms，第三批并发负载离群未采纳）；`gpui-gate.mjs` 新增 `--record-probe`，基线回写 2026-12-21，`idleCpuPct` 拦停阈值收紧回 1.0%，`targetGaps` 清空。
+- **Rune R-P1 静态回归守卫**：`rune-style-audit` 38→42/42（900×600+字号档4零逃逸用例、reduced-motion/高对比/文本缩放、modal_trap/焦点环/减少动效落定、60/30fps 上限+900 宽表格横滚）；本机 `cargo test` 受 `zstd-sys lib.exe 1104` 环境阻塞未重跑，沿用最新 238×2 记录；签名升级/非 Win/读屏/真实 175%/上游硬编码/探针 CI 化保留宿主边界。
 - **验证（2026-12-21）**：Rune `cargo fmt/check/clippy --features tooling` 0；`cargo test --lib` **238 passed ×2**（新增 900×600 + 字号档 4 全表面零 Escape 用例并修设置页 10 处大字号横向逃逸：`setting_row` 改上下两段 + 控件区横向滚动/文本截断/同步按钮纵向堆叠）；八门禁 + `RUNE_STYLE_AUDIT_OK（38/38）` + `RUNE_GATE_OK（20 项）`；GPUI `cargo check --lib` 0、`pure_logic` **147 passed**、`GPUI_GATE_OK（12 项）`（`targetGaps: idleCpuPct=1.24>1`）、`GPUI_PARITY_OK`；NSH `NSH_STYLE_AUDIT_OK（17/17）`/`NSH_PARITY_OK`；`audit-unbounded` 0、`oss-parity`/`VERSION_SYNC_OK: 0.1.5` 通过；逐节点提交推送 `origin/main`。详见 `docs/36`、`docs/19 §64`、`docs/21 §23`。
 
 ### CMP 第三十四轮：交互与数据语义收口（2026-12-21）

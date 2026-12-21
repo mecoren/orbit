@@ -176,6 +176,36 @@ ok(
   /key\("table-empty"\)/.test(tableView) && /empty_state\(/.test(tableView),
 );
 
+// ── 6. 无像素基线时的树/动效/无障碍静态回归守卫（R-P1-2） ──────────────────
+const libSource = read("lib.rs");
+const appView = read("app.rs");
+const mainSource = read("main.rs");
+const dialogs = read("views/dialogs.rs");
+ok(
+  "900×600 + 字号档 4 全表面零 Escape 用例在位",
+  /max_font_scale_surfaces_have_no_escape/.test(libSource) &&
+    /set_font_scale_level\(4\)/.test(libSource),
+);
+ok(
+  "系统 reduced-motion / 高对比 / 文本缩放接入并有测试",
+  /system_reduced_motion_and_contrast_are_honored/.test(libSource) &&
+    /is_reduced_motion\(\)/.test(appView) &&
+    /set_system_text_scale\(/.test(appView),
+);
+ok(
+  "模态焦点陷阱 + 焦点环 + 减少动效落定守卫",
+  /modal_trap\(\)/.test(appView) &&
+    /modal_trap\(\)/.test(dialogs) &&
+    /focus_ring\(/.test(appView) &&
+    /reduced_motion/.test(read("ui/fold.rs")),
+);
+ok(
+  "环境/失焦帧率上限 60/30 + 900 宽表格横向滚动守卫",
+  /\.ambient_fps\(60\.0\)/.test(mainSource) &&
+    /\.unfocused_fps\(30\.0\)/.test(mainSource) &&
+    /table-x-scroll/.test(tableView),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

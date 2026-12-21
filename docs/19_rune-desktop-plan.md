@@ -3972,3 +3972,19 @@ commit 后合并 main 并推送远端。
   非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级仍属宿主边界；
   `perf_interact`/`present_probe` 真机路径未入 CI；跨壳偏好镜像已接入（R52-1），Rune 头发/图标 2 项上游硬编码未消除；
   视觉/树回归基线仍以 `rune-style-audit` 38 项静态守卫 + 全表面零 Escape 用例替代（未建像素基线）。
+
+
+## 六十五、R-P1 阶段复评与静态回归守卫（2026-12-21）
+
+- **静态守卫补强**：`rune-style-audit` 38→**42/42**，新增 4 项（无像素基线时的树/动效/无障碍回归替代）：
+  ① 900×600 + 字号档 4 全表面零 Escape 用例在位；② 系统 reduced-motion / 高对比 / 文本缩放接入且有测试；
+  ③ 模态 `modal_trap()` + 焦点环 + `fold` 减少动效即时落定守卫；④ `ambient_fps(60)` / `unfocused_fps(30)`
+  与 900 宽表格 `table-x-scroll` 守卫。`node perf-metrics/rune-style-audit.mjs` → `RUNE_STYLE_AUDIT_OK（42/42）`。
+- **本机复跑边界**：`cargo test --lib` 本轮尝试复用 NSH 原生 crate 缓存 OpenSSL 绕过 MSYS perl 失败后，卡在
+  `zstd-sys v2.2.0` 的 `lib.exe` 返回 1104（同命令手动执行 success，疑本机构建环境/并发锁；非用例断言失败），
+  未重跑成功；沿用 `docs/36 §4.1` 最新记录 **238 passed ×2**。`RUNE_PARITY_OK`（125/36/12）、
+  `UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`RUNE_GATE_OK（20 项）` 复跑全绿。
+- **R-P1-1 / R-P1-2 保留边界（不伪造）**：真实签名跨版本升级、非 Windows 真机/keyring/IME/托盘、读屏/NVDA、
+  真实 175% DPI 矩阵、`>100k` 硬上限 200k、2 项 rune-kit 上游硬编码（输入框 boxed 面 / 菜单 icon16/gap10）、
+  `perf_interact`/`present_probe` 真机路径未入 CI（headless `rune-probes.yml` 已在位）、无独立像素基线。
+  本轮只补静态回归守卫，不宣称这些宿主边界已闭环；R51/R52 未重打 release，性能仍引用 R50 读数。
