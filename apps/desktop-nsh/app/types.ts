@@ -133,6 +133,8 @@ export interface Attachment {
 export interface Snapshot {
   dataDir: string;
   tasks: Task[];
+  /** true = 超过 200k 首屏任务上限被截断（core 键集分页）；正常小库为 false/缺省。 */
+  tasksTruncated?: boolean;
   projects: Project[];
   archivedProjects: Project[];
   labels: Label[];

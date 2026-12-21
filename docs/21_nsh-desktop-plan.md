@@ -1078,7 +1078,7 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   触控 44 / 遮罩 0.32）；5 套主题预设 + 默认预设/自定义模型；`app/` 仅允许 `nsh` / `nsh/base` / `orbit-native` /
   相对导入（零第三方 UI 库、零 `nsh-miuix`）；`kit.tsx` 原语入口；窗口钮 46×48；`setFontScale` 五档；
   任务列表/表格/回收站 `List` 虚拟化；13 设置分区顺序与 GPUI/Tauri 一致。
-- 已接入 `.github/workflows/ci.yml` perf-gate（与 `rune-style-audit` 同列）；本地复跑 `NSH_STYLE_AUDIT_OK（17/17）`。
+- 已接入 `.github/workflows/ci.yml` perf-gate（与 `rune-style-audit` 同列）；本轮扩至 **22/22**（新增快照键集分页/无 100k 单页读取/页面层零裸原生控件/Dialog 语义与动效降级/产物清单与陈旧包冒烟守卫），本地复跑 `NSH_STYLE_AUDIT_OK（22/22）`。
 - 宿主边界沿用 §22.4（Inno Setup 6 / `NSH_UPDATER_SECRET` / mac/Linux 打包 / 真实 UIA/IME/DPI），不伪造闭环。
 
 
@@ -1100,3 +1100,27 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   `ORBIT_NSH_SMOKE_OK pid=10000 version=0.1.5 booted=true`。已清理 `.nsh/out` 旧 0.1.4 zip。
 - 说明：本机 MSYS perl 触发 `openssl-src` 失败，重打包用 NSH 原生 crate 缓存 OpenSSL 复用；CI 继续使用
   runner 自带 Strawberry Perl/NASM。GPUI/Rune 当前仍无本机 release 产物，留待 X-P1-0 后续处理。
+- 注：以上为 N-P0 首轮打包数字；含 N-P1 快照分页改动的最终重打数字/哈希见 §25。
+
+
+## 25. N-P1/N-P2：首屏快照键集分页与审查补强（2026-12-21）
+
+- **首屏快照分页（N-P1-1 可执行部分）**：`ext/orbit-native/src/service.rs` 的 `snapshot` 从单页
+  `page_size: 100_000`（>100k 静默截断）改为 `updated_at DESC, id DESC` 键集循环（`SNAPSHOT_PAGE_SIZE=1000`，
+  core `list_todo_tasks_page_with_description`），硬上限 `SNAPSHOT_TASK_LIMIT=200_000`，超限截断并返回
+  `tasksTruncated: true`；`types.ts` 的 `Snapshot` 补对应可选字段。客户端本来就按用户排序字段重排，键集顺序
+  不影响列表语义。
+- **样式/原语审计扩至 22 项**：新增①快照键集分页 + 200k 上限 + `tasksTruncated`；②移除单页 100k 读取；
+  ③页面层零裸 `<button>/<input>/<select>/<textarea>`（全部走 `kit.tsx`）；④Dialog `role/accessibilityLabel`
+  与菜单/控件 `popupStartingClass`/`motion-reduce` 钩子；⑤打包产物清单（版本/大小/sha256）与冒烟拒绝陈旧包。
+- **测试**：`App.test.tsx` 新增「snapshot loads through keyset pagination with truncation flag」断言
+  `tasks` 数组与 `tasksTruncated === false`；`tsc --noEmit` 通过。`nsh check .` 本机因 `ext/orbit-native`
+  的 `target/debug` 缓存下 `zstd-sys` cl.exe 返回 2 未完成（清理该 debug 缓存重试仍同；与产品代码无关），
+  最终以 `nsh package` 的 release 编译（orbit-native 14.5s / App 311ms）+ 冒烟 + `nsh-style-audit` 守卫验证；
+  `App.test.tsx` 新用例需在干净 nsh runner/CI 上跑（不伪造通过）。
+- **最终包（含快照分页改动）**：增量重打 release runner **9m 24s**，`Orbit.exe` **54,386,176 B**
+  （sha256 前 16 `cb1350d950d532a0`）、`Orbit-0.1.5-windows-x86_64.zip` / `Orbit.zip` **32,760,506 B**
+  （sha256 前 16 `ccbcbdcd6fb52510`）；`package-windows --verify` + `smoke-packaged` 通过
+  （`ORBIT_NSH_SMOKE_OK pid=22740 version=0.1.5 booted=true`）；`NSH_PARITY_OK`、`NSH_STYLE_AUDIT_OK（22/22）`。
+- **保留边界**：N-P1-1 的同口径可交互首帧/滚动 p95 探针、看板/日历/四象限虚拟化；N-P1-2 真实系统注册/
+  UIA/IME/150%/175%；N-P1-3 包体压缩与 Inno Setup 安装器；N-P2-1 弹层/页面动效续播与焦点归还探针仍跟踪。

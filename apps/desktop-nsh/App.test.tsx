@@ -30,6 +30,14 @@ test("boots the Orbit shell", async () => {
   expect(app.texts()).toContain("全部任务");
 });
 
+test("snapshot loads through keyset pagination with truncation flag", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  expect(Array.isArray(snap.tasks)).toBe(true);
+  expect(snap.tasksTruncated).toBe(false);
+});
+
 test("creates a task through the core bridge", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("text:全部任务");

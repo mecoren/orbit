@@ -130,6 +130,49 @@ ok(
   sectionKeys.every((key) => sectionBlock.includes(`key: "${key}"`)),
 );
 
+// ── 5. 大库快照/原语使用/交互语义/产物防陈旧（N-P1/N-P2 静态守卫） ──────────
+const service = read("ext/orbit-native/src/service.rs");
+ok(
+  "首屏快照走键集分页（1000/页、200k 上限、显式 tasksTruncated）",
+  service.includes("list_todo_tasks_page_with_description") &&
+    service.includes("SNAPSHOT_PAGE_SIZE") &&
+    service.includes("SNAPSHOT_TASK_LIMIT") &&
+    service.includes("tasksTruncated"),
+);
+ok(
+  "移除首屏任务单页 100k 全量读取",
+  !/page_size:\s*100_000\s*,/.test(service),
+);
+const rawControls = [];
+for (const file of appFiles) {
+  if (file.endsWith("kit.tsx")) continue;
+  const text = fs.readFileSync(file, "utf8");
+  for (const match of text.matchAll(/<(button|input|select|textarea)/g)) {
+    rawControls.push(`${path.relative(APP, file)} → <${match[1]}>`);
+  }
+}
+ok(
+  "页面层零裸原生控件（button/input/select/textarea 均经 kit 原语）",
+  rawControls.length === 0,
+  rawControls.slice(0, 5).join(" | "),
+);
+ok(
+  "Dialog 语义 role/accessibilityLabel + 菜单/控件动效降级钩子",
+  kit.includes('role={props.destructive ? "alertdialog" : "dialog"}') &&
+    kit.includes("accessibilityLabel={props.title}") &&
+    kit.includes("popupStartingClass=") &&
+    kit.includes("motion-reduce:transition-none"),
+);
+const packageScript = read("scripts/package-windows.mjs");
+const smokeScript = read("scripts/smoke-packaged.mjs");
+ok(
+  "打包产物清单记录版本/大小/sha256，冒烟拒绝陈旧包",
+  packageScript.includes("artifact-manifest.json") &&
+    packageScript.includes("sha256") &&
+    smokeScript.includes("artifact-manifest.json") &&
+    smokeScript.includes("expected.version"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

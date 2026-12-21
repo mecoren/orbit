@@ -29,11 +29,11 @@ use orbit_core::db::migrate;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
 use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
-    ListFilter, TodoCommentCreateInput, TodoLabelCreateInput, TodoLabelUpdateInput,
+    ListCursor, ListFilter, TodoCommentCreateInput, TodoLabelCreateInput, TodoLabelUpdateInput,
     TodoProjectCreateInput, TodoProjectUpdateInput, TodoReminderCreateInput,
     TodoSavedFilterCreateInput, TodoSavedFilterUpdateInput, TodoSubtaskCreateInput,
-    TodoSubtaskUpdateInput, TodoTaskCreateInput, TodoTaskLabelCreateInput, TodoTaskUpdateInput,
-    TodoTemplateCreateInput, TodoTemplateUpdateInput,
+    TodoSubtaskUpdateInput, TodoTaskCreateInput, TodoTaskLabelCreateInput, TodoTaskListItem,
+    TodoTaskUpdateInput, TodoTemplateCreateInput, TodoTemplateUpdateInput,
 };
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
 use serde_json::{Value, json};
@@ -43,6 +43,10 @@ use sqlx::SqlitePool;
 const APP_IDENTIFIER: &str = "cn.wait.orbit";
 /// debug 构建隔离目录，避免开发数据污染正式库
 const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
+/// 首屏任务快照上限（与 Rune 200k 同口径：超限截断并显式标记，避免静默丢数据）。
+const SNAPSHOT_TASK_LIMIT: usize = 200_000;
+/// 首屏快照键集分页大小（core 单页上限 1000）。
+const SNAPSHOT_PAGE_SIZE: u32 = 1_000;
 const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
 
 pub struct Service {
@@ -2032,16 +2036,50 @@ async fn unlock(password: &str) -> Result<Value, String> {
     snapshot(&pool).await
 }
 
-/// 首屏快照：任务（上限 100k）+ 项目/标签/模板/筛选器 + 列表投影 + 计数。
+/// 首屏快照：任务（键集分页上限 200k）+ 项目/标签/模板/筛选器 + 列表投影 + 计数。
+///
+/// 历史实现单页 `page_size: 100_000` 会把 >100k 库静默截断，且单条 SQL 峰值高；
+/// 现按 `updated_at DESC, id DESC` 键集循环（1000/页，core 单页上限），超过 200k
+/// 才截断并在 `tasksTruncated` 显式标记。
 async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
     let task_filter = ListFilter {
-        page: 1,
-        page_size: 100_000,
+        sort_key: Some("updated".to_string()),
+        sort_dir: Some("desc".to_string()),
         ..Default::default()
     };
-    let tasks = business_api::list_todo_tasks_with_description(pool, &task_filter)
+    let mut tasks: Vec<TodoTaskListItem> = Vec::new();
+    let mut cursor: Option<ListCursor> = None;
+    let mut tasks_truncated = false;
+    let budget = SNAPSHOT_TASK_LIMIT.saturating_add(1);
+    loop {
+        let remaining = budget.saturating_sub(tasks.len());
+        if remaining == 0 {
+            break;
+        }
+        let want = remaining.min(SNAPSHOT_PAGE_SIZE as usize) as u32;
+        let page = business_api::list_todo_tasks_page_with_description(
+            pool,
+            &task_filter,
+            cursor.as_ref(),
+            want,
+        )
         .await
         .map_err(|e| format!("任务加载失败：{e}"))?;
+        let got = page.items.len();
+        tasks.extend(page.items);
+        if tasks.len() > SNAPSHOT_TASK_LIMIT {
+            tasks.truncate(SNAPSHOT_TASK_LIMIT);
+            tasks_truncated = true;
+            break;
+        }
+        if got == 0 || !page.has_more {
+            break;
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
     let projects = business_api::list_todo_projects(
         pool,
         &ListFilter {
@@ -2109,6 +2147,7 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
     Ok(json!({
         "dataDir": service().data_dir.to_string_lossy(),
         "tasks": tasks,
+        "tasksTruncated": tasks_truncated,
         "projects": projects,
         "archivedProjects": archived,
         "labels": labels,
