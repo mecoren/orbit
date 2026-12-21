@@ -8,8 +8,8 @@
 | 端 | 技术栈 | 位置 |
 |---|---|---|
 | 桌面 | Tauri 2 + React 19 + Vite | `apps/desktop-tauri`（Rust 壳：`apps/desktop-tauri/src-tauri`） |
-| 移动 | Flutter + flutter_rust_bridge 2.12 | `apps/mobile-flutter`（FRB 桥：`crates/orbit-flutter`） |
-| 移动（CMP） | Compose Multiplatform + Miuix UI + SaltUI（`cn.wait.orbit.cmp`） | `apps/mobile-cmp`（Android/iOS/Desktop 共享壳；发版见 `apps/mobile-cmp/docs/RELEASE.md`） |
+| 移动（只读参考） | Flutter + flutter_rust_bridge 2.12 | `apps/mobile-flutter`（FRB 桥：`crates/orbit-flutter`；2026-12-21 起只读参考） |
+| 移动（活跃） | Compose Multiplatform + Miuix UI（`cn.wait.orbit.cmp`） | `apps/mobile-cmp`（Android / 桌面 JVM / iOS 共享壳；发版见 `apps/mobile-cmp/docs/RELEASE.md`） |
 | 核心 | Rust（SQLCipher / 云同步 / 备份 / 事件总线） | `crates/orbit-core` |
 
 ## 目录结构
@@ -21,8 +21,8 @@ orbit/
 │   └── orbit-flutter/ # FRB 薄壳，导出 API 给 Flutter
 ├── apps/
 │   ├── desktop/             # Tauri 桌面端（src-tauri 为嵌套独立 workspace）
-│   ├── mobile/              # Flutter 应用（不入任何 Cargo workspace）
-│   └── mobile-cmp/          # Compose Multiplatform 壳（Android/iOS/Desktop；独立版本同步与发布清单）
+│   ├── mobile-flutter/      # Flutter 只读参考（不入任何 Cargo workspace）
+│   └── mobile-cmp/          # 活跃 CMP 壳（Android/iOS/Desktop；独立版本同步与发布清单）
 ├── docs/
 │   ├── NN_主题.md           # 编号文档（01 产品需求、02 技术架构…）
 │   └── adr/                 # 架构决策记录
