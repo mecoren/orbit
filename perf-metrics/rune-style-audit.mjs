@@ -182,9 +182,9 @@ const appView = read("app.rs");
 const mainSource = read("main.rs");
 const dialogs = read("views/dialogs.rs");
 ok(
-  "900×600 + 字号档 4 全表面零 Escape 用例在位",
+  "900×600 + 字号档 0/2/4 全表面零 Escape 用例在位",
   /max_font_scale_surfaces_have_no_escape/.test(libSource) &&
-    /set_font_scale_level\(4\)/.test(libSource),
+    /for scale in \[0u8, 2, 4\]/.test(libSource),
 );
 ok(
   "系统 reduced-motion / 高对比 / 文本缩放接入并有测试",
@@ -204,6 +204,72 @@ ok(
   /\.ambient_fps\(60\.0\)/.test(mainSource) &&
     /\.unfocused_fps\(30\.0\)/.test(mainSource) &&
     /table-x-scroll/.test(tableView),
+);
+
+// ── 7. R53 端到端交付守卫（云端孤儿逐项/字体族/DEV 测试数据/布局矩阵/搜索缓存） ──
+const settingsView = stripTests(read("views/settings.rs"));
+const uiSettings = read("ui/settings.rs");
+const paritySource = fs.readFileSync(
+  path.join(ROOT, "perf-metrics", "rune-parity.mjs"),
+  "utf8",
+);
+ok(
+  "云端孤儿附件逐项勾选：勾选态/全选/选中与全部删除/epoch CAS/重扫",
+  /pub cloud_orphans_checked: HashSet<String>/.test(state) &&
+    /pub fn toggle_all_cloud_orphans/.test(state) &&
+    /pub fn ask_delete_selected_cloud_orphans/.test(state) &&
+    /pub fn ask_delete_all_cloud_orphans/.test(state) &&
+    /cloud_delete_hashes\(/.test(state) &&
+    /cloud-orphan-check-/.test(settingsView) &&
+    /cloud_orphans_checked\.clear\(\)/.test(state) &&
+    /diagnostics_cloud_orphans_select_delete_and_rescan/.test(libSource),
+);
+ok(
+  "字体族跨壳对齐：Prefs/共享镜像/外观行/有界 intern/往返用例",
+  /pub font_family: Option<String>/.test(settings) &&
+    /values\.insert\("font_family"/.test(settings) &&
+    /prefs\.font_family = Some\(family\.trim\(\)\.to_string\(\)\)/.test(settings) &&
+    /font-family-input/.test(settingsView) &&
+    /text_field_row\(s, p, "字体族"/.test(settingsView) &&
+    /\(0, "字体族"\)/.test(uiSettings) &&
+    /Family::intern/.test(theme) &&
+    /FONT_FAMILY_PTR/.test(theme) &&
+    /appearance_font_family_applies_clears_and_mirrors_shared/.test(libSource),
+);
+ok(
+  "字体族热路径无锁：style 原子读 Acquire/Release，sans 槽只接管默认字族",
+  /FONT_FAMILY_PTR: std::sync::atomic::AtomicUsize/.test(theme) &&
+    /Ordering::Acquire/.test(theme) &&
+    /Ordering::Release/.test(theme) &&
+    /styled\.family == rune::Family::Sans/.test(theme) &&
+    /font_family_applies_to_sans_slot_and_clears/.test(read("theme.rs")),
+);
+ok(
+  "DEV 测试数据区：仅 debug 入口/两步确认/释放可用性/收回白名单",
+  /if cfg!\(debug_assertions\)/.test(settingsView) &&
+    /dev-seed-confirm/.test(settingsView) &&
+    /pub fn confirm_dev_seed_step/.test(state) &&
+    /dev_seed_api::seed_demo_data/.test(read("service.rs")) &&
+    !/dev_seed_api::seed_demo_data/.test(paritySource) &&
+    !/dev_seed_api::clear_demo_data/.test(paritySource) &&
+    /diagnostics_dev_seed_two_step_confirm_and_scale/.test(libSource),
+);
+ok(
+  "900×600 × 字号档 0/2/4 布局矩阵覆盖新行（云端孤儿/字体族/测试数据）",
+  /for scale in \[0u8, 2, 4\]/.test(libSource) &&
+    /cloud-orphan/.test(libSource) &&
+    /font_family_input = rune::TextEdit::new/.test(libSource) &&
+    /dev_seed_confirm = Some\(\(false, 2\)\)/.test(libSource) &&
+    /preferences_persist_table_sort_and_collapsed_state/.test(libSource),
+);
+ok(
+  "设置搜索缓存：查询+数据指纹命中复用，清空/切分区释放",
+  /pub settings_search_cache/.test(state) &&
+    /fn settings_search_fingerprint/.test(settingsView) &&
+    /pub\(crate\) fn cached_settings_hits/.test(settingsView) &&
+    /cached_settings_hits\(s\)/.test(settingsView) &&
+    /settings_search_cache\.borrow_mut\(\)\.take\(\)/.test(state) &&
+    /settings_search_cache_reuses_and_invalidates/.test(libSource),
 );
 
 const failed = checks.filter((c) => !c.ok);

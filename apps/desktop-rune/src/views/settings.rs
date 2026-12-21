@@ -4191,103 +4191,103 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         },
         |s: &mut State| s.scan_cloud_orphans(),
     ));
-    if let Some(scan) = &s.cloud_orphans {
-        if !scan.items.is_empty() {
-            let summary = format!(
-                "已选 {} / 共 {} 项 · 合计 {}",
-                orphan_selected,
-                orphan_count,
-                format_size(orphan_selected_bytes as i64)
+    if let Some(scan) = &s.cloud_orphans
+        && !scan.items.is_empty()
+    {
+        let summary = format!(
+            "已选 {} / 共 {} 项 · 合计 {}",
+            orphan_selected,
+            orphan_count,
+            format_size(orphan_selected_bytes as i64)
+        );
+        rows.push(action_row(
+            s,
+            p,
+            "已选云端孤儿",
+            summary,
+            if orphan_all_selected {
+                "取消全选"
+            } else {
+                "全选"
+            },
+            |s: &mut State| s.toggle_all_cloud_orphans(),
+        ));
+        for item in &scan.items {
+            let hash = item.hash.clone();
+            let label = logic::cloud_attachment_label(&item.hash, &item.original_name);
+            let checked = s.cloud_orphans_checked.contains(&item.hash);
+            let bytes = logic::cloud_item_bytes(item.cipher_bytes, item.size_bytes);
+            let size_text = if bytes > 0 {
+                format_size(bytes as i64)
+            } else {
+                "体积未知".to_string()
+            };
+            let mut meta = format!(
+                "{} · {} · {}",
+                logic::cloud_kind_label(&item.kind),
+                size_text,
+                logic::format_cloud_last_modified(item.last_modified)
             );
-            rows.push(action_row(
-                s,
-                p,
-                "已选云端孤儿",
-                summary,
-                if orphan_all_selected {
-                    "取消全选"
-                } else {
-                    "全选"
-                },
-                |s: &mut State| s.toggle_all_cloud_orphans(),
-            ));
-            for item in &scan.items {
-                let hash = item.hash.clone();
-                let label = logic::cloud_attachment_label(&item.hash, &item.original_name);
-                let checked = s.cloud_orphans_checked.contains(&item.hash);
-                let bytes = logic::cloud_item_bytes(item.cipher_bytes, item.size_bytes);
-                let size_text = if bytes > 0 {
-                    format_size(bytes as i64)
-                } else {
-                    "体积未知".to_string()
-                };
-                let mut meta = format!(
-                    "{} · {} · {}",
-                    logic::cloud_kind_label(&item.kind),
-                    size_text,
-                    logic::format_cloud_last_modified(item.last_modified)
-                );
-                if item.is_local_cached != 0 {
-                    meta.push_str(" · 本地有副本");
-                }
-                rows.push(
-                    row_frame(p, false)
-                        .key(format!("cloud-orphan-{}", item.hash))
-                        .hover(p.hover)
-                        .child(
-                            widgets::checkbox(
-                                p,
-                                format!("cloud-orphan-check-{}", item.hash),
-                                checked,
-                                format!("选择 {label}"),
-                                None,
-                                move |s: &mut State| s.toggle_cloud_orphan(&hash),
-                            )
-                            .help(format!("选择 {label}")),
+            if item.is_local_cached != 0 {
+                meta.push_str(" · 本地有副本");
+            }
+            rows.push(
+                row_frame(p, false)
+                    .key(format!("cloud-orphan-{}", item.hash))
+                    .hover(p.hover)
+                    .child(
+                        widgets::checkbox(
+                            p,
+                            format!("cloud-orphan-check-{}", item.hash),
+                            checked,
+                            format!("选择 {label}"),
+                            None,
+                            move |s: &mut State| s.toggle_cloud_orphan(&hash),
                         )
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(2.0)
-                                .child(
-                                    text(label)
-                                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                                        .color(p.ink)
-                                        .truncate(),
-                                )
-                                .child(
-                                    text(meta)
-                                        .font(theme::style(theme::TEXT_CAPTION))
-                                        .color(p.faint)
-                                        .truncate(),
-                                ),
-                        ),
-                );
-            }
-            if orphan_selected > 0 {
-                rows.push(action_row(
-                    s,
-                    p,
-                    "删除已选云端孤儿",
-                    format!(
-                        "永久删除云端已选 {} 个对象（{}），先经 5 秒冷静期确认",
-                        orphan_selected,
-                        format_size(orphan_selected_bytes as i64)
+                        .help(format!("选择 {label}")),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text(label)
+                                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                                    .color(p.ink)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(meta)
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint)
+                                    .truncate(),
+                            ),
                     ),
-                    "确认删除",
-                    |s: &mut State| s.ask_delete_selected_cloud_orphans(),
-                ));
-            }
+            );
+        }
+        if orphan_selected > 0 {
             rows.push(action_row(
                 s,
                 p,
-                "删除全部云端孤儿",
-                "删除本次扫描出的全部附件对象（同样先经 5 秒冷静期确认）",
-                "全部删除",
-                |s: &mut State| s.ask_delete_all_cloud_orphans(),
+                "删除已选云端孤儿",
+                format!(
+                    "永久删除云端已选 {} 个对象（{}），先经 5 秒冷静期确认",
+                    orphan_selected,
+                    format_size(orphan_selected_bytes as i64)
+                ),
+                "确认删除",
+                |s: &mut State| s.ask_delete_selected_cloud_orphans(),
             ));
         }
+        rows.push(action_row(
+            s,
+            p,
+            "删除全部云端孤儿",
+            "删除本次扫描出的全部附件对象（同样先经 5 秒冷静期确认）",
+            "全部删除",
+            |s: &mut State| s.ask_delete_all_cloud_orphans(),
+        ));
     }
     rows.push(action_row(
         s,
