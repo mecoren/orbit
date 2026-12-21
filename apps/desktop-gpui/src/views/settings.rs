@@ -4121,15 +4121,12 @@ impl SettingsPage {
             theme::set_palette_preset("system");
             theme::set_accent_override(None);
             theme::set_follow_system_accent(true);
-            let dark = self
-                .settings
-                .dark_mode()
-                .unwrap_or_else(|| {
-                    matches!(
-                        window.appearance(),
-                        WindowAppearance::Dark | WindowAppearance::VibrantDark
-                    )
-                });
+            let dark = self.settings.dark_mode().unwrap_or_else(|| {
+                matches!(
+                    window.appearance(),
+                    WindowAppearance::Dark | WindowAppearance::VibrantDark
+                )
+            });
             self.palette = dark;
             theme::apply(dark, Some(window), cx);
             self.persist(cx);
@@ -6810,14 +6807,10 @@ impl SettingsPage {
     }
 
     /// 主题预设区：默认（Apple 基底）+ 5 套预设（黑曜石/深海/暮光/翡翠夜/日光）。
-    fn palette_presets_section(
-        &mut self,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn palette_presets_section(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let active = theme::preset_info(&self.settings.color_palette);
-        let custom_active = self.settings.current_custom_theme_id.is_some()
-            || self.settings.accent_color.is_some();
+        let custom_active =
+            self.settings.current_custom_theme_id.is_some() || self.settings.accent_color.is_some();
         let current_label = if let Some(preset) = active {
             preset.label.to_string()
         } else if custom_active {
@@ -6913,7 +6906,11 @@ impl SettingsPage {
             .rounded(px(theme::RADIUS_PILL))
             .border_1()
             .border_color(if selected { p.accent } else { p.stroke })
-            .bg(if selected { p.accent_soft() } else { p.hover.opacity(0.0) })
+            .bg(if selected {
+                p.accent_soft()
+            } else {
+                p.hover.opacity(0.0)
+            })
             .cursor_pointer()
             .hover(move |style| style.bg(p.hover))
             .child(
