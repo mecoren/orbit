@@ -12,7 +12,7 @@ description = "Orbit desktop shell built with GPUI and GPUI Kit"
 [dependencies]
 # 1.0.0 起默认后端切到官方 GPUI 0.3.0（gpui / gpui_platform），不再走 gpui-pre
 # 快照；vendor/ 下的 Argus 补丁集因此退出构建链（仅留作参考与回溯）。
-gpui-kit = "=1.0.0"
+gpui-kit = "=1.1.0"
 # 引擎本体：显式版本供「关于 → 开源组件」归属（gpui-kit 已传递引入）。
 gpui = "=0.3.0"
 anyhow = "1"
@@ -72,7 +72,7 @@ required-features = ["ui-test"]
 
 [dev-dependencies]
 # 无头 widget 测试：TestAppContext / VisualTestContext（gpui 的 lib target 名为 gpui）。
-# 与 gpui-kit 1.0 的后端同源（官方 gpui 0.3.0），只加 test-support。
+# 与 gpui-kit 1.1 的后端同源（官方 gpui 0.3.0），只加 test-support。
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
 
 [profile.dev.package."*"]
@@ -91,7 +91,7 @@ strip = true
 # 单测独立成 integration test：`cargo test --test pure_logic` 只编纯函数模块
 # 与测试文件，不参与 `app.rs` 的渲染树代码生成。
 # 背景：整份 bin/lib 的 `--test` 代码生成在历史上 gpui 宏展开下会病态变慢或
-# 栈溢出（与 18e 记录同源）；本目录工具链为 Rust 1.100 + gpui-kit 1.0.0 /
+# 栈溢出（与 18e 记录同源）；本目录工具链为 Rust 1.100 + gpui-kit 1.1.0 /
 # 官方 gpui 0.3.0，仍保留独立测试目标以隔离 `app.rs` 渲染树代码生成。
 [[test]]
 name = "pure_logic"

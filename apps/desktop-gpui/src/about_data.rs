@@ -23,10 +23,10 @@ pub struct ComponentRow {
 
 /// 关于页渲染引擎版本标签：与 `Cargo.toml` 的锁版同步（升级 gpui-kit /
 /// gpui 时一并改，pure_logic `engine_label_matches_manifest` 守护）。
-pub const ENGINE_LABEL: &str = "GPUI 0.3.0 · GPUI Kit 1.0.0";
+pub const ENGINE_LABEL: &str = "GPUI 0.3.0 · GPUI Kit 1.1.0";
 
 /// 关于页「技术栈」一行。
-pub const TECH_STACK_LABEL: &str = "Rust · GPUI 0.3.0 · GPUI Kit 1.0.0";
+pub const TECH_STACK_LABEL: &str = "Rust · GPUI 0.3.0 · GPUI Kit 1.1.0";
 
 /// 产品整体依赖的开源许可（关于 → 开源许可）。
 pub const LICENSES: &[LicenseRow] = &[
@@ -91,7 +91,7 @@ pub const LICENSES: &[LicenseRow] = &[
 pub const COMPONENTS: &[ComponentRow] = &[
     ComponentRow {
         name: "gpui-kit",
-        version: "1.0.0",
+        version: "1.1.0",
         license: "Apache-2.0",
         description: "HyperOS 风格组件库：窗口根、输入、菜单、虚拟列表。",
     },
