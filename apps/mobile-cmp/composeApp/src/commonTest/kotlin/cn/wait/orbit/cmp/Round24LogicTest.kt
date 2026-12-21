@@ -114,16 +114,17 @@ class Round24LogicTest {
         val repo = OrbitRepository(Round24Storage())
         val at = dayAndMinutesToMillis(todayLocal().epochDay(), 15 * 60)
         val labelId = repo.createLabel("标签", "#3B82F6")
-        val id = repo.createTask(
-            TaskDraft(
-                title = "原任务",
-                labelIds = listOf(labelId),
-                subtaskTitles = listOf("甲", "乙"),
-                reminderAt = at,
-                reminderConstant = true,
-                reminderIntervalMs = 10 * 60_000L,
-            ),
-        )
+        val id =
+            repo.createTask(
+                TaskDraft(
+                    title = "原任务",
+                    labelIds = listOf(labelId),
+                    subtaskTitles = listOf("甲", "乙"),
+                    reminderAt = at,
+                    reminderConstant = true,
+                    reminderIntervalMs = 10 * 60_000L,
+                ),
+            )
         repo.addReminder(id, at + 3_600_000L)
         val created = repo.task(id)!!
         val extraReminderId = created.reminders.single { it.remindAt == at + 3_600_000L }.id

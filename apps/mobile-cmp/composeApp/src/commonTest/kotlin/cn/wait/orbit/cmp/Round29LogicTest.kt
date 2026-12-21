@@ -206,10 +206,10 @@ class Round29LogicTest {
         val csv = repo.exportCsv()
         assertTrue(csv.startsWith("\uFEFFid,title"))
         assertEquals(2, round29Repo().importCsvPreset(csv, CsvImportPreset.ORBIT).success)
-        // ICS：含完成态、VTIMEZONE、UTC DTSTAMP 与 date-only DUE（不再默认 9:00）。
+        // ICS：含完成态、VTIMEZONE、UTC DTSTAMP 与本地时区 DUE（纯日期当天 00:00，对齐 core）。
         val ics = repo.exportIcs()
         assertTrue(ics.contains("BEGIN:VTIMEZONE"))
-        assertTrue(ics.contains("DUE;VALUE=DATE:${icsDate(today + 1)}"))
+        assertTrue(Regex("DUE;TZID=[^:]+:${icsDate(today + 1)}T000000\\r\\n").containsMatchIn(ics))
         assertTrue(ics.contains("STATUS:COMPLETED"))
         assertTrue(ics.contains("COMPLETED:"))
         assertTrue(Regex("DTSTAMP:\\d{8}T\\d{6}Z").containsMatchIn(ics))

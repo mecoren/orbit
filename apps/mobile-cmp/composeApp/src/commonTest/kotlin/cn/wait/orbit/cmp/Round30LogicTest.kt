@@ -184,7 +184,9 @@ class Round30LogicTest {
         assertEquals("添加标签「工作」", ActivityFormat.describe("label_add", """{"label":"工作"}"""))
         assertEquals("添加子任务「子项」", ActivityFormat.describe("subtask_add", """{"target":"子项"}"""))
         assertEquals("更新（标题、截止日期）", ActivityFormat.describe("update", """{"fields":["title","due_date"]}"""))
-        assertEquals("完成子任务「子项」", ActivityFormat.describe("subtask_done", "完成子任务「子项」"))
+        assertEquals("完成子任务「子项」", ActivityFormat.describe("subtask_done", """{"target":"子项"}"""))
+        // 非法/纯文本 detail 回退基础文案（对齐 Flutter describeActivity），不透出原文。
+        assertEquals("完成子任务", ActivityFormat.describe("subtask_done", "完成子任务「子项」"))
     }
 
     @Test
