@@ -2407,6 +2407,7 @@ impl State {
             self.rows = logic::apply_collapsed(rows, &self.collapsed);
             self.rows_gen = self.rows_gen.wrapping_add(1);
         }
+        save_prefs(self);
     }
 
     // ── 数据动作 ────────────────────────────────────────────────────────────
@@ -3978,6 +3979,7 @@ impl State {
         if !self.collapsed_projects.remove(&id) {
             self.collapsed_projects.insert(id);
         }
+        save_prefs(self);
     }
 
     /// 侧栏拖拽：记录起点（0 = 侧栏）。
@@ -5575,6 +5577,7 @@ impl State {
                 s.label_filter = None;
             }
             s.rebuild_rows();
+            save_prefs(s);
         });
     }
 
@@ -11200,6 +11203,7 @@ impl State {
         self.quick.key().hash(&mut hasher);
         self.board_group.label().hash(&mut hasher);
         self.table_sort.label().hash(&mut hasher);
+        self.table_sort_desc.hash(&mut hasher);
         self.table_widths
             .iter()
             .for_each(|width| width.to_bits().hash(&mut hasher));
@@ -13218,7 +13222,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     if let Ok(ledger) = service::sync_ledger(&dir) {
         s.sync_ledger = Some(ledger);
     }
-    let prefs = crate::settings::load(&dir);
+    let prefs = crate::settings::load_synced(&dir);
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
     s.theme_preset = prefs
         .theme_preset
@@ -13314,6 +13318,13 @@ pub fn setup(s: &mut State, waker: Waker) {
             .find(|sort| sort.label() == label)
     {
         s.table_sort = sort;
+    }
+    s.table_sort_desc = prefs.table_sort_desc.unwrap_or(false);
+    if let Some(groups) = prefs.collapsed_groups.as_ref() {
+        s.collapsed = groups.iter().cloned().collect();
+    }
+    if let Some(projects) = prefs.collapsed_projects.as_ref() {
+        s.collapsed_projects = projects.iter().copied().collect();
     }
     if let Some(widths) = prefs.table_widths.as_ref()
         && widths.len() == 6
@@ -13574,6 +13585,17 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
                     prefs.quick_view = Some(s.quick.key().to_string());
                     prefs.board_group = Some(s.board_group.label().to_string());
                     prefs.table_sort = Some(s.table_sort.label().to_string());
+                    prefs.table_sort_desc = Some(s.table_sort_desc);
+                    prefs.collapsed_groups = Some({
+                        let mut groups: Vec<String> = s.collapsed.iter().cloned().collect();
+                        groups.sort();
+                        groups
+                    });
+                    prefs.collapsed_projects = Some({
+                        let mut projects: Vec<i64> = s.collapsed_projects.iter().copied().collect();
+                        projects.sort_unstable();
+                        projects
+                    });
                     prefs.table_widths = Some(s.table_widths.to_vec());
                     prefs.table_hidden = Some(s.table_hidden.to_vec());
                     prefs.calendar_mode = Some(s.calendar_mode.label().to_string());
@@ -13581,7 +13603,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
                     prefs.autostart = Some(s.autostart);
                     prefs.detail_width = Some(s.detail_width);
                 }
-                crate::settings::save(&s.data_dir, &prefs);
+                crate::settings::save_synced(&s.data_dir, &prefs);
             }
         }
     }
@@ -13829,7 +13851,14 @@ pub fn save_prefs(s: &State) {
     prefs.desc_preview_delay_ms = Some(s.desc_preview_delay_ms);
     prefs.custom_themes = Some(s.custom_themes.clone());
     prefs.custom_theme_id = s.custom_theme_id.clone();
-    crate::settings::save(&s.data_dir, &prefs);
+    prefs.table_sort_desc = Some(s.table_sort_desc);
+    let mut groups: Vec<String> = s.collapsed.iter().cloned().collect();
+    groups.sort();
+    prefs.collapsed_groups = Some(groups);
+    let mut projects: Vec<i64> = s.collapsed_projects.iter().copied().collect();
+    projects.sort_unstable();
+    prefs.collapsed_projects = Some(projects);
+    crate::settings::save_synced(&s.data_dir, &prefs);
 }
 
 /// 文件名清洗（预览导出用；仅取最后一段并替换非法字符）。

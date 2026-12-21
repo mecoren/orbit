@@ -129,9 +129,6 @@ const TAURI_ONLY = new Map([
   ["dev_seed_api::seed_demo_data", "开发辅助命令；Rune 无 seed example"],
   ["dev_seed_api::clear_demo_data", "同上"],
   ["holiday_api::is_holiday_on", "Rune 日历一次取全年 holiday_map，按日查表"],
-  // —— 双壳 UI 偏好镜像：Tauri localStorage ↔ GPUI settings.json（Rune 不参与）——
-  ["ui_preferences_api::read", "Rune 偏好全量在自身 settings.json；镜像口径仅 Tauri↔GPUI（ui-entry-parity 校验 20 键同集）"],
-  ["ui_preferences_api::merge", "同上（GPUI 直连 core 读写，Rune 无 localStorage 载体）"],
 ]);
 
 /**
