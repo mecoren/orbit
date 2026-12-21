@@ -308,6 +308,7 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 - 不做超出当前需求的抽象、兼容垫片或提前优化；复刻优先（复刻蓝本行为，不激进重构）。
 - 改 UI 后必须实机/浏览器操作验证主路径与边界，不只靠类型检查；几何类改动补 evaluate 断言（中心坐标逐像素对齐）。
 - 测试假红归因三板斧：先跑定向单用例分离环境因素（WebDAV/日期敏感/并发 WIP）→ 纯调用排除 UI 层 → `_boot` 探针归因冷启动。
+- **测试清理命令只许删明确的测试目录**：清理测试产物一律 `rm -rf` 写死的测试路径（如 `target/tmp`、临时 `ORBIT_DATA_DIR`），命令中**不得**出现生产数据目录（`cn.wait.orbit`）、源码/资产路径或 `*` 通配符；**禁止**用 `2>/dev/null` / `2>$null` / `-ErrorAction SilentlyContinue` 静默吞错（失败必须可见）；删除前先做路径断言——变量非空、`realpath`/`Resolve-Path` 结果落在预期前缀下，任一不满足立即中止，防止变量为空或拼错时误删别处。
 - 新增数据库字段：新增 `NNNN_xxx.sql`（加列带 `DEFAULT`、行尾中文注释）+ 内存库 `executescript` 验证 + 双端 DTO 镜像链全改（core Serialize → FRB 桥 → dto.dart → mock）。
 
 ## 外部文档
