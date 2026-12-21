@@ -5447,4 +5447,41 @@ mod tests {
         );
         assert_eq!(crate::views::dialogs::parse_hex("#12345", fallback), fallback);
     }
+
+    #[test]
+    fn shortcut_groups_drive_settings_card_and_help_modal() {
+        let groups = crate::state::SHORTCUT_GROUPS;
+        assert_eq!(groups.len(), 3, "全局 / 任务列表 / 任务详情三组");
+        let keys: Vec<&str> = groups
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|(keys, _)| *keys))
+            .collect();
+        for required in ["?", "Ctrl+Enter", "Shift+点击勾选框", "Ctrl+Shift+M", "x", "Ctrl+P"] {
+            assert!(keys.contains(&required), "快捷键手册缺少 {required}");
+        }
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 7;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.snapshot = Some(crate::service::Snapshot::default());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "shortcut-group-0",
+            "shortcut-group-1",
+            "shortcut-group-2",
+            "setting-打开本帮助面板",
+            "setting-评论输入框内直接提交",
+        ] {
+            assert!(rt.find(key).is_some(), "设置快捷键分区缺少 {key}");
+        }
+
+        rt.update(|s, _| s.shortcut_help_open = true);
+        rt.frame(0.0);
+        assert!(rt.find("shortcut-help-group-0").is_some());
+        assert!(rt.find("shortcut-help-group-1").is_some());
+        assert!(rt.find("shortcut-help-group-2").is_some());
+    }
 }

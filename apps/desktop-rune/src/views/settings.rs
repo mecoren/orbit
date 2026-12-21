@@ -3815,23 +3815,25 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
 // ── 快捷键 ──────────────────────────────────────────────────────────────────
 
 fn shortcut_card(s: &State, p: &Palette) -> El {
-    let rows = [
-        ("命令面板", "Ctrl+P"),
-        ("新建任务", "Ctrl+N"),
-        ("全局搜索", "Ctrl+K"),
-        ("撤销删除", "Ctrl+Z"),
-        ("打开设置", "Ctrl+,"),
-        ("刷新", "Ctrl+R"),
-        ("全局快速添加", "Alt+Shift+O"),
-        ("快捷视图", "Ctrl+1 … Ctrl+8"),
-        ("关闭浮层 / 详情", "Esc"),
-        ("列表导航", "↑ / ↓"),
-        ("确认输入 / 提交", "Enter"),
-    ];
-    let children: Vec<El> = rows
-        .iter()
-        .map(|(name, keys)| setting_row(s, p, name, Some(widgets::kbd(p, keys))))
-        .collect();
+    let mut children: Vec<El> = Vec::new();
+    for (group_index, (title, rows)) in crate::state::SHORTCUT_GROUPS.iter().enumerate() {
+        children.push(
+            el()
+                .key(format!("shortcut-group-{group_index}"))
+                .w_full()
+                .px(SPACE_XL)
+                .pt(SPACE_MD)
+                .pb(SPACE_XS)
+                .child(
+                    text(*title)
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                        .color(p.muted),
+                ),
+        );
+        for (keys, label) in *rows {
+            children.push(setting_row(s, p, label, Some(widgets::kbd(p, keys))));
+        }
+    }
     settings_card(p, "快捷键", "键盘操作一览", children)
 }
 

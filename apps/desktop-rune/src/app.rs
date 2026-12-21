@@ -3330,43 +3330,40 @@ fn boot_failed_page(p: &Palette, error: &str) -> El {
     )
 }
 
-/// `?` 快捷键手册：只读列表（30 行走廊），Esc / ? 关闭。
+/// `?` 快捷键手册：按 `SHORTCUT_GROUPS` 分组只读列表，Esc / ? 关闭。
 fn shortcut_help_modal(p: &Palette) -> El {
-    let rows = [
-        ("Ctrl+N", "新建任务"),
-        ("Ctrl+K", "全局搜索"),
-        ("Ctrl+P", "命令面板"),
-        ("Ctrl+F", "搜索"),
-        ("Ctrl+Z", "撤销字段修改 / 删除"),
-        ("Ctrl+1..8", "快捷视图"),
-        ("Ctrl+Tab", "切换主视图"),
-        ("Ctrl+Shift+M", "多选模式"),
-        ("↑ / ↓ / j / k", "列表光标"),
-        ("Shift+↑/↓", "区间多选"),
-        ("PgUp / PgDn / Home / End", "翻页与首尾"),
-        ("Enter / Space", "打开详情 / 勾选多选"),
-        ("x", "多选选中当前行"),
-        ("Delete", "删除（可撤销）"),
-        ("Esc", "关闭浮层 / 返回"),
-        ("?", "本手册"),
-    ];
     let mut list = col().key("shortcut-help-list").w_full().gap(0.0);
-    for (keys, label) in rows {
+    for (group_index, (title, rows)) in crate::state::SHORTCUT_GROUPS.iter().enumerate() {
         list = list.child(
             row()
+                .key(format!("shortcut-help-group-{group_index}"))
                 .w_full()
-                .h(28.0)
-                .gap(SPACE_MD)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                .child(widgets::kbd(p, keys))
+                .px(SPACE_XS)
+                .pt(SPACE_MD)
+                .pb(SPACE_XS)
                 .child(
-                    text(label)
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink)
-                        .grow(1.0),
+                    text(*title)
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                        .color(p.muted),
                 ),
         );
+        for (keys, label) in *rows {
+            list = list.child(
+                row()
+                    .w_full()
+                    .h(28.0)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                    .child(widgets::kbd(p, keys))
+                    .child(
+                        text(*label)
+                            .font(theme::style(theme::TEXT_SMALL))
+                            .color(p.ink)
+                            .grow(1.0),
+                    ),
+            );
+        }
     }
     views::dialogs::modal_root(
         p,
