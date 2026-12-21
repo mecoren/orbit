@@ -962,6 +962,7 @@ pub fn plan_next_recurring_instance(task: &TodoTask, now_ms: i64) -> Option<Next
             // 月高级语义随克隆（同一序列延续；非法配置由推进侧回落）
             repeat_month_mode: Some(task.repeat_month_mode),
             repeat_nth_week: Some(task.repeat_nth_week),
+            percent_done: None,
             position: None,
             is_favorite: Some(task.is_favorite),
             my_day_date: None,
@@ -2863,6 +2864,7 @@ mod duplicate_tests {
                 repeat_from_done: None,
                 repeat_month_mode: None,
                 repeat_nth_week: None,
+                percent_done: None,
                 position: None,
                 is_favorite: Some(1),
                 my_day_date: None,

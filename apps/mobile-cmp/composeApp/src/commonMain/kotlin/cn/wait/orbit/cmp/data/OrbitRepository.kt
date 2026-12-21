@@ -2648,7 +2648,7 @@ class OrbitRepository(
         val labelsById = labels.associateBy { it.id }
         fun esc(value: String?): String {
             val v = value ?: ""
-            return if (v.any { it == ',' || it == '"' || it == '\n' }) {
+            return if (v.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
                 "\"" + v.replace("\"", "\"\"") + "\""
             } else {
                 v
@@ -2826,24 +2826,21 @@ class OrbitRepository(
         // 导出全量未删除任务（含归档项目任务），对齐 core export_ics。
         data.tasks.filterNot { it.inTrash }.forEach { task ->
             sb.append("BEGIN:VTODO\r\n")
-            sb.append("UID:").append(task.uuid).append("\r\n")
+            sb.append("UID:").append(task.uuid).append("@orbit\r\n")
             sb.append("DTSTAMP:").append(nowUtc).append("\r\n")
             sb.append("SUMMARY:").append(escapeIcsText(task.title)).append("\r\n")
-            if (task.description != null) sb.append("DESCRIPTION:").append(escapeIcsText(task.description)).append("\r\n")
+            if (!task.description.isNullOrEmpty()) sb.append("DESCRIPTION:").append(escapeIcsText(task.description)).append("\r\n")
             val project = project(task.projectId)?.title
             if (project != null) sb.append("CATEGORIES:").append(escapeIcsText(project)).append("\r\n")
             task.dueDate?.let { day ->
                 val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)
                 val dateText = "${date.year}${date.month.number.toString().padStart(2, '0')}${date.day.toString().padStart(2, '0')}"
-                val time = task.dueTime
-                if (time == null) {
-                    sb.append("DUE;VALUE=DATE:").append(dateText).append("\r\n")
-                } else {
-                    sb.append("DUE;TZID=").append(tzId).append(":").append(dateText).append("T")
-                        .append((time / 60).toString().padStart(2, '0'))
-                        .append((time % 60).toString().padStart(2, '0'))
-                        .append("00\r\n")
-                }
+                // 对齐 core：DUE 一律本地时区带时分表达（纯日期即当地 00:00，导入侧归一为无时刻）。
+                val time = task.dueTime ?: 0
+                sb.append("DUE;TZID=").append(tzId).append(":").append(dateText).append("T")
+                    .append((time / 60).toString().padStart(2, '0'))
+                    .append((time % 60).toString().padStart(2, '0'))
+                    .append("00\r\n")
             }
             task.startDate?.let { day ->
                 val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)

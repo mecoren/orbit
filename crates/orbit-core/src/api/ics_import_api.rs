@@ -169,6 +169,7 @@ pub fn map_ics_rows(content: &str) -> CoreResult<Vec<CsvImportRow>> {
                 out.push(CsvImportRow {
                     source_line: block_no,
                     project_title: None,
+                    labels: Vec::new(),
                     input: TodoTaskCreateInput::default(),
                     skip_reason: Some("VTODO 无 SUMMARY".into()),
                 });
@@ -178,6 +179,7 @@ pub fn map_ics_rows(content: &str) -> CoreResult<Vec<CsvImportRow>> {
                 out.push(CsvImportRow {
                     source_line: block_no,
                     project_title: None,
+                    labels: Vec::new(),
                     input: TodoTaskCreateInput::default(),
                     skip_reason: Some("标题为空".into()),
                 });
@@ -196,6 +198,7 @@ pub fn map_ics_rows(content: &str) -> CoreResult<Vec<CsvImportRow>> {
             out.push(CsvImportRow {
                 source_line: block_no,
                 project_title: get("CATEGORIES").map(unescape_ics_text),
+                labels: Vec::new(),
                 input: TodoTaskCreateInput {
                     title: summary,
                     description: get("DESCRIPTION").map(unescape_ics_text),

@@ -551,6 +551,7 @@ impl From<TodoTaskCreateInput> for orbit_core::models::business::TodoTaskCreateI
             repeat_from_done: i.repeat_from_done,
             repeat_month_mode: i.repeat_month_mode,
             repeat_nth_week: i.repeat_nth_week,
+            percent_done: None,
             position: i.position,
             is_favorite: i.is_favorite,
             my_day_date: i.my_day_date,

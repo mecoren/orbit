@@ -11,6 +11,7 @@ import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import kotlin.math.roundToInt
 
 /**
  * CSV / ICS 导入映射（对齐 core `csv_import_api` + `ics_import_api`）。
@@ -131,9 +132,11 @@ fun mapCsvRows(
     }
     val csv = parseCsvRows(content, onProgress, isCancelled)
     if (csv.isEmpty()) throw IllegalArgumentException("CSV 为空（无表头行）")
-    checkLimits(content, csv.size - 1, byteSize)
+    // 全空字段行（空行 / 仅逗号）跳过，对齐 core CsvRows：避免计入 skipped 与行号偏移。
+    val dataRows = csv.drop(1).filter { row -> row.any { it.isNotBlank() } }
+    checkLimits(content, dataRows.size, byteSize)
     val header = csv.first().map { it.trim().lowercase() }
-    return csv.drop(1).mapIndexed { index, row ->
+    return dataRows.mapIndexed { index, row ->
         if (index % 512 == 0 && isCancelled()) throw ImportCancelledException()
         val line = index + 2
         when (preset) {
@@ -315,8 +318,8 @@ private fun mapOrbitRow(header: List<String>, row: List<String>, line: Int): Csv
         startTime = csvCellAny(header, row, "start_time", "startTime")?.toIntOrNull() ?: start?.second,
         myDay = csvCellAny(header, row, "my_day", "myDay") == "1",
         repeatDays = csvCellAny(header, row, "repeat_days", "repeatDays")?.toIntOrNull() ?: 0,
-        // 对齐 Flutter/core 14 列导出：percent_done 0..100（缺失回落 0）。
-        percentDone = csvCell(header, row, "percent_done")?.toIntOrNull()?.coerceIn(0, 100),
+        // 对齐 Flutter/core 14 列导出：percent_done 0..100（允许小数，四舍五入落整数进度）。
+        percentDone = csvCell(header, row, "percent_done")?.toDoubleOrNull()?.roundToInt()?.coerceIn(0, 100),
         // Flutter/core 用分号分隔标签（避开 CSV 逗号），CMP 旧导出用竖线：两种都认。
         labelNames = csvCell(header, row, "labels")
             ?.split(Regex("[;|]"))
@@ -525,8 +528,9 @@ private fun finishIcsBlock(props: Map<String, String>, blockNo: Int): CsvImportR
         status = taskStatus,
         doneDay = doneDay,
         dueDate = due?.first,
-        dueTime = due?.second,
+        // 本地 00:00 与纯日期同义（对齐 Flutter hasTimePart），不落 dueTime=0 以免显示 00:00。
+        dueTime = due?.second?.takeIf { it != 0 },
         startDate = start?.first,
-        startTime = start?.second,
+        startTime = start?.second?.takeIf { it != 0 },
     )
 }

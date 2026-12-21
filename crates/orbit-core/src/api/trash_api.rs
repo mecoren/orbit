@@ -557,6 +557,7 @@ mod tests {
             repeat_from_done: None,
             repeat_month_mode: None,
             repeat_nth_week: None,
+            percent_done: None,
             position: None,
             is_favorite: None,
             my_day_date: None,

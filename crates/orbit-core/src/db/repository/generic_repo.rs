@@ -1401,7 +1401,7 @@ pub async fn create_todo_task(
             repeat_month_mode, repeat_nth_week,
             percent_done, position, is_favorite, my_day_date, duration_minutes,
             is_deleted, created_at, updated_at, version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 0, ?, ?, 1)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1)
         RETURNING *",
     )
     .bind(&uuid)
@@ -1422,6 +1422,7 @@ pub async fn create_todo_task(
     .bind(input.repeat_from_done.unwrap_or(0))
     .bind(input.repeat_month_mode.unwrap_or(0))
     .bind(input.repeat_nth_week.unwrap_or(0))
+    .bind(input.percent_done.unwrap_or(0.0).clamp(0.0, 100.0))
     .bind(input.position.unwrap_or(0.0))
     .bind(input.is_favorite.unwrap_or(0))
     .bind(input.my_day_date)

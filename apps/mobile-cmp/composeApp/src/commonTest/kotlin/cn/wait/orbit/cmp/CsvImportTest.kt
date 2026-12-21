@@ -235,6 +235,60 @@ class CsvImportTest {
     }
 
     @Test
+    fun orbitPresetParsesDecimalPercentAndSkipsBlankRows() {
+        val csv = "title,labels,priority,percent_done\n" +
+            "任务A,标签A;标签B,3,33.333333333333336\n" +
+            ",,,\n" +
+            "\"\",\"\",\"\",\"\"\n" +
+            "任务B,,,40\n"
+        val preview = previewCsvImport(csv, CsvImportPreset.ORBIT)
+        assertEquals(2, preview.stats.success)
+        assertEquals(0, preview.stats.skipped)
+        val rowA = preview.rows.first { it.title == "任务A" }
+        assertEquals(33, rowA.percentDone)
+        assertEquals(listOf("标签A", "标签B"), rowA.labelNames)
+
+        val repo = importRepo()
+        val stats = repo.importCsvPreset(csv, CsvImportPreset.ORBIT)
+        assertEquals(2, stats.success)
+        assertEquals(33, repo.activeTasks.first { it.title == "任务A" }.percentDone)
+        assertEquals(40, repo.activeTasks.first { it.title == "任务B" }.percentDone)
+        assertEquals(setOf("标签A", "标签B"), repo.labelsOf(repo.activeTasks.first { it.title == "任务A" }).map { it.title }.toSet())
+    }
+
+    @Test
+    fun csvExportQuotesCarriageReturn() {
+        val repo = importRepo()
+        repo.createTask(TaskDraft(title = "CR 任务", description = "第一行\r第二行"))
+        val exported = repo.exportCsv()
+        assertTrue(exported.contains("\"第一行\r第二行\""))
+    }
+
+    @Test
+    fun icsImportNormalizesMidnightAndExportMatchesCoreShape() {
+        val coreIcs = "BEGIN:VCALENDAR\r\n" +
+            "BEGIN:VTODO\r\n" +
+            "UID:u1@orbit\r\n" +
+            "SUMMARY:全天任务\r\n" +
+            "DUE;TZID=Asia/Shanghai:20260908T000000\r\n" +
+            "DTSTART;TZID=Asia/Shanghai:20260907T000000\r\n" +
+            "END:VTODO\r\n" +
+            "END:VCALENDAR\r\n"
+        val row = mapCsvRows(coreIcs, CsvImportPreset.ICS).single()
+        assertEquals(day(2026, 9, 8), row.dueDate)
+        assertNull(row.dueTime)
+        assertEquals(day(2026, 9, 7), row.startDate)
+        assertNull(row.startTime)
+
+        val repo = importRepo()
+        repo.createTask(TaskDraft(title = "全天任务", description = "", dueDate = day(2026, 9, 8)))
+        val ics = repo.exportIcs()
+        assertTrue(Regex("UID:[^\\r\\n]+@orbit\\r\\n").containsMatchIn(ics))
+        assertTrue(!ics.contains("DESCRIPTION:"))
+        assertTrue(Regex("DUE;TZID=[^:]+:20260908T000000\\r\\n").containsMatchIn(ics))
+    }
+
+    @Test
     fun previewReportsSkipNotes() {
         val csv = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status\n" +
             ",空标题,,0,,,,,,\n" +

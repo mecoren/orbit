@@ -446,6 +446,9 @@ pub struct TodoTaskCreateInput {
     pub repeat_month_mode: Option<i32>,
     #[serde(default)]
     pub repeat_nth_week: Option<i32>,
+    /// 进度（0..100，可空；CSV 导入等场景直接随创建落库）
+    #[serde(default)]
+    pub percent_done: Option<f64>,
     pub position: Option<f64>,
     pub is_favorite: Option<i32>,
     pub my_day_date: Option<i64>,

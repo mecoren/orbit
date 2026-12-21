@@ -16,7 +16,7 @@
 //!   写入走 generic_repo 事件面（同步 push 自动触发）
 //! - Todoist/TickTick 的 List/Project 列按标题自动建项目（不区分大小写匹配）
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -307,6 +307,9 @@ pub struct CsvImportRow {
     pub source_line: usize,
     /// 目标项目标题（None = 未分组；执行时按需自动建项目）
     pub project_title: Option<String>,
+    /// Orbit 预设 labels 列解析出的标签标题（分号/竖线分隔；执行时自动建/复用并关联）
+    #[serde(default)]
+    pub labels: Vec<String>,
     pub input: TodoTaskCreateInput,
     /// 跳过原因（Some = 本行不导入）
     pub skip_reason: Option<String>,
@@ -441,12 +444,22 @@ impl Iterator for CsvImportRows<'_> {
     }
 }
 
+/// labels 列拆分：Flutter/core 用分号、CMP 旧导出用竖线，两种都认并去空白。
+fn split_import_labels(raw: &str) -> Vec<String> {
+    raw.split([';', '|'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn map_orbit_row(header: &HashMap<String, usize>, row: &[String], line: usize) -> CsvImportRow {
     let title = cell(header, row, "title").map(str::to_string);
     let Some(title) = title else {
         return CsvImportRow {
             source_line: line,
             project_title: None,
+            labels: Vec::new(),
             input: TodoTaskCreateInput::default(),
             skip_reason: Some("标题为空".into()),
         };
@@ -456,9 +469,18 @@ fn map_orbit_row(header: &HashMap<String, usize>, row: &[String], line: usize) -
         .or_else(|| {
             cell(header, row, "priority").and_then(|s| s.parse::<i32>().ok().filter(|p| *p != 0))
         });
+    // percent_done 为 0..100 浮点（子任务重算可能带小数），越界钳制；
+    // labels 来自同列导出，导入时随任务建/复用标签并关联。
+    let percent_done = cell(header, row, "percent_done")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .map(|v| v.clamp(0.0, 100.0));
+    let labels = cell(header, row, "labels")
+        .map(split_import_labels)
+        .unwrap_or_default();
     CsvImportRow {
         source_line: line,
         project_title: cell(header, row, "project").map(str::to_string),
+        labels,
         input: TodoTaskCreateInput {
             title,
             description: cell(header, row, "description").map(str::to_string),
@@ -468,6 +490,7 @@ fn map_orbit_row(header: &HashMap<String, usize>, row: &[String], line: usize) -
             done_at: cell(header, row, "done_at").and_then(parse_datetime_ms),
             due_date: cell(header, row, "due_date").and_then(parse_date_ms),
             start_date: cell(header, row, "start_date").and_then(parse_date_ms),
+            percent_done,
             ..Default::default()
         },
         skip_reason: None,
@@ -490,6 +513,7 @@ fn map_todoist_row(header: &HashMap<String, usize>, row: &[String], line: usize)
         return CsvImportRow {
             source_line: line,
             project_title: None,
+            labels: Vec::new(),
             input: TodoTaskCreateInput::default(),
             skip_reason: Some(format!("非 Task 类型行（type={type_col}）")),
         };
@@ -498,6 +522,7 @@ fn map_todoist_row(header: &HashMap<String, usize>, row: &[String], line: usize)
         return CsvImportRow {
             source_line: line,
             project_title: None,
+            labels: Vec::new(),
             input: TodoTaskCreateInput::default(),
             skip_reason: Some("Content 为空".into()),
         };
@@ -511,6 +536,7 @@ fn map_todoist_row(header: &HashMap<String, usize>, row: &[String], line: usize)
     CsvImportRow {
         source_line: line,
         project_title: cell(header, row, "list name").map(str::to_string),
+        labels: Vec::new(),
         input: TodoTaskCreateInput {
             title: content,
             description: cell(header, row, "description").map(str::to_string),
@@ -529,6 +555,7 @@ fn map_ticktick_row(header: &HashMap<String, usize>, row: &[String], line: usize
         return CsvImportRow {
             source_line: line,
             project_title: None,
+            labels: Vec::new(),
             input: TodoTaskCreateInput::default(),
             skip_reason: Some("Summary 为空".into()),
         };
@@ -543,6 +570,7 @@ fn map_ticktick_row(header: &HashMap<String, usize>, row: &[String], line: usize
     CsvImportRow {
         source_line: line,
         project_title: cell(header, row, "list name").map(str::to_string),
+        labels: Vec::new(),
         input: TodoTaskCreateInput {
             title: name,
             description: cell(header, row, "note").map(str::to_string),
@@ -780,6 +808,14 @@ async fn run_import_job(
             .into_iter()
             .map(|(title, id): (String, i64)| (title.to_lowercase(), id))
             .collect();
+    // bounded-by-data: 标签标题 → id 映射，量级为用户手建标签数（百级）
+    let mut label_ids: HashMap<String, i64> =
+        sqlx::query_as("SELECT title, id FROM todo_labels WHERE is_deleted = 0")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|(title, id): (String, i64)| (title.to_lowercase(), id))
+            .collect();
 
     // 行数与限额已在 start_csv_import_job 同步预检过（total 已就绪），
     // 这里不再重复校验，只负责逐行写 + 取消检查。
@@ -788,7 +824,7 @@ async fn run_import_job(
             if job.cancelled.load(Ordering::Relaxed) {
                 break;
             }
-            write_import_row(pool, &mut project_ids, &mut stats, r).await;
+            write_import_row(pool, &mut project_ids, &mut label_ids, &mut stats, r).await;
             job.processed.fetch_add(1, Ordering::Relaxed);
         }
         return Ok(stats);
@@ -798,7 +834,7 @@ async fn run_import_job(
         if job.cancelled.load(Ordering::Relaxed) {
             break;
         }
-        write_import_row(pool, &mut project_ids, &mut stats, next?).await;
+        write_import_row(pool, &mut project_ids, &mut label_ids, &mut stats, next?).await;
         job.processed.fetch_add(1, Ordering::Relaxed);
     }
     Ok(stats)
@@ -874,6 +910,14 @@ pub async fn execute_csv_import(
             .into_iter()
             .map(|(title, id): (String, i64)| (title.to_lowercase(), id))
             .collect();
+    // bounded-by-data: 标签标题 → id 映射，量级为用户手建标签数（百级）
+    let mut label_ids: HashMap<String, i64> =
+        sqlx::query_as("SELECT title, id FROM todo_labels WHERE is_deleted = 0")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|(title, id): (String, i64)| (title.to_lowercase(), id))
+            .collect();
 
     // ICS 与 CSV 的解析产物同为 CsvImportRow，但迭代器是两种具体类型
     // （不能装箱成 `Box<dyn Iterator>`：非 Send，跨 await 会破坏 FRB 的
@@ -885,13 +929,13 @@ pub async fn execute_csv_import(
             return Err(limit_error_rows(parsed.len()));
         }
         for r in parsed {
-            write_import_row(pool, &mut project_ids, &mut stats, r).await;
+            write_import_row(pool, &mut project_ids, &mut label_ids, &mut stats, r).await;
         }
         return Ok(stats);
     }
 
     for next in csv_import_rows(content, preset)? {
-        write_import_row(pool, &mut project_ids, &mut stats, next?).await;
+        write_import_row(pool, &mut project_ids, &mut label_ids, &mut stats, next?).await;
     }
     Ok(stats)
 }
@@ -900,6 +944,7 @@ pub async fn execute_csv_import(
 async fn write_import_row(
     pool: &SqlitePool,
     project_ids: &mut HashMap<String, i64>,
+    label_ids: &mut HashMap<String, i64>,
     stats: &mut CsvImportStats,
     r: CsvImportRow,
 ) {
@@ -910,6 +955,8 @@ async fn write_import_row(
             .push(format!("第 {} 行跳过：{}", r.source_line, reason));
         return;
     }
+    let source_line = r.source_line;
+    let labels = r.labels.clone();
     let input = &r.input;
     let title = if input.title.trim().is_empty() {
         stats.failed += 1;
@@ -963,12 +1010,73 @@ async fn write_import_row(
         ..input.clone()
     };
     match business_api::create_todo_task(pool, &input).await {
-        Ok(_) => stats.success += 1,
+        Ok(task) => {
+            stats.success += 1;
+            attach_import_labels(pool, label_ids, task.id, &labels, stats, source_line).await;
+        }
         Err(e) => {
             stats.failed += 1;
             stats
                 .notes
-                .push(format!("第 {} 行失败：{e}", r.source_line));
+                .push(format!("第 {} 行失败：{e}", source_line));
+        }
+    }
+}
+
+/// 导入行标签落库：按标题不区分大小写复用/自动创建标签并关联任务。
+/// 标签失败只记 note，不推翻主任务创建结果（对齐项目自动创建的单行容错口径）。
+async fn attach_import_labels(
+    pool: &SqlitePool,
+    label_ids: &mut HashMap<String, i64>,
+    task_id: i64,
+    labels: &[String],
+    stats: &mut CsvImportStats,
+    source_line: usize,
+) {
+    let mut seen = HashSet::new();
+    for raw in labels {
+        let name = raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let key = name.to_lowercase();
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let label_id = match label_ids.get(&key) {
+            Some(id) => *id,
+            None => {
+                let created = business_api::create_todo_label(
+                    pool,
+                    &crate::models::business::TodoLabelCreateInput {
+                        title: name.to_string(),
+                        hex_color: None,
+                    },
+                )
+                .await;
+                match created {
+                    Ok(label) => {
+                        label_ids.insert(key, label.id);
+                        label.id
+                    }
+                    Err(e) => {
+                        stats.notes.push(format!(
+                            "第 {source_line} 行：创建标签「{name}」出错（{e}）"
+                        ));
+                        continue;
+                    }
+                }
+            }
+        };
+        if let Err(e) = business_api::create_todo_task_label(
+            pool,
+            &crate::models::business::TodoTaskLabelCreateInput { task_id, label_id },
+        )
+        .await
+        {
+            stats
+                .notes
+                .push(format!("第 {source_line} 行：关联标签「{name}」出错（{e}）"));
         }
     }
 }
@@ -1044,15 +1152,20 @@ mod tests {
     #[test]
     fn map_orbit_roundtrip_columns() {
         let csv = "id,title,project,labels,priority,status,done,done_at,due_date,start_date,percent_done,description,created_at,updated_at\n\
-                   1,买牛奶,生活,,高,pending,0,,2026-09-07,,,全脂,1,2\n";
+                   1,买牛奶,生活,工作;紧急,高,pending,0,,2026-09-07,,33.333333333333336,全脂,1,2\n";
         let rows = map_csv_rows(csv, CsvImportPreset::Orbit).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].skip_reason.is_none());
         assert_eq!(rows[0].input.title, "买牛奶");
         assert_eq!(rows[0].input.priority, Some(3));
         assert_eq!(rows[0].project_title.as_deref(), Some("生活"));
+        assert_eq!(rows[0].labels, vec!["工作".to_string(), "紧急".to_string()]);
         assert_eq!(rows[0].input.done, Some(0));
         assert!(rows[0].input.due_date.is_some());
+        assert!(
+            (rows[0].input.percent_done.unwrap() - 33.333333333333336).abs() < 1e-9,
+            "CSV 进度列应解析小数"
+        );
     }
 
     #[test]
@@ -1145,6 +1258,57 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tasks, 2);
+    }
+
+    #[tokio::test]
+    async fn execute_orbit_csv_imports_labels_and_decimal_percent_done() {
+        let pool = setup_db().await;
+        // 预置同名标签（大小写不同应复用）
+        business_api::create_todo_label(
+            &pool,
+            &crate::models::business::TodoLabelCreateInput {
+                title: "Work".into(),
+                hex_color: None,
+            },
+        )
+        .await
+        .unwrap();
+        let labels_before: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM todo_labels WHERE is_deleted = 0")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let csv = "title,labels,percent_done\n\
+                   导入任务,work;紧急,33.333333333333336\n\
+                   重复标签任务,紧急|紧急,40\n";
+        let stats = execute_csv_import(&pool, csv, "orbit").await.unwrap();
+        assert_eq!(stats.success, 2);
+        assert_eq!(stats.failed, 0);
+        let pct: f64 =
+            sqlx::query_scalar("SELECT percent_done FROM todo_tasks WHERE title = '导入任务'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!((pct - 33.333333333333336).abs() < 1e-9, "小数进度应保留: {pct}");
+        let pct2: f64 =
+            sqlx::query_scalar("SELECT percent_done FROM todo_tasks WHERE title = '重复标签任务'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!((pct2 - 40.0).abs() < 1e-9, "整数进度应落库: {pct2}");
+        // 只新建「紧急」一个标签（Work 复用，同行重复去重）。
+        let labels_after: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM todo_labels WHERE is_deleted = 0")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(labels_after, labels_before + 1);
+        let linked: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM todo_task_labels WHERE is_deleted = 0")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(linked, 3, "第一行 2 个关联 + 第二行去重后 1 个");
     }
 
     #[tokio::test]
