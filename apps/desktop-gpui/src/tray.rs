@@ -1,19 +1,97 @@
 //! 系统托盘与「关闭到托盘」。
 //!
 //! Tauri 壳用 `tauri-plugin-tray` 提供托盘菜单（显示/退出）；GPUI 壳用
-//! `tray-icon` 0.19 自建托盘，托盘事件在 GPUI 主线程用 100ms 轮询消费
-//! （`tray-icon` 内部有自己的消息窗口，事件通过全局 channel 派发）。
+//! `tray-icon` 0.19 自建托盘。托盘事件由后台线程阻塞在 tray-icon 全局 channel
+//! 上接收，事件到达才通过自建 waker 唤醒主线程 async 任务（取代 100ms 轮询，
+//! 空闲时零定时器唤醒——G52 空闲 CPU 根因修复）。
 //!
 //! 关闭行为：点窗口 X 收进托盘（SW_HIDE，任务栏不残留）；托盘菜单「退出」才真正退出。
 //! 关闭拦截走 `Window::on_window_should_close`，用 [`ALLOW_CLOSE`] 放行。
 
-use std::sync::OnceLock;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll, Waker};
 
 use gpui_kit::{AnyWindowHandle, App};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+/// 事件驱动的唤醒信号：跨线程 `notify` 只唤醒挂起的 waker，不轮询。
+struct WakeSignal {
+    notified: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl WakeSignal {
+    fn new() -> Self {
+        Self {
+            notified: AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
+    }
+
+    fn notify(&self) {
+        self.notified.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.waker.lock()
+            && let Some(waker) = slot.take()
+        {
+            waker.wake();
+        }
+    }
+
+    fn poll_wait(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.notified.swap(false, Ordering::AcqRel) {
+            return Poll::Ready(());
+        }
+        if let Ok(mut slot) = self.waker.lock() {
+            *slot = Some(cx.waker().clone());
+        }
+        if self.notified.swap(false, Ordering::AcqRel) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+enum TrayEvent {
+    Icon(TrayIconEvent),
+    Menu(MenuEvent),
+}
+
+/// 托盘事件队列 + 唤醒信号：后台线程只入队与唤醒，主线程任务消费并操作窗口。
+struct TrayQueue {
+    events: Mutex<VecDeque<TrayEvent>>,
+    signal: WakeSignal,
+}
+
+impl TrayQueue {
+    fn new() -> Self {
+        Self {
+            events: Mutex::new(VecDeque::new()),
+            signal: WakeSignal::new(),
+        }
+    }
+
+    fn push(&self, event: TrayEvent) {
+        if let Ok(mut queue) = self.events.lock() {
+            queue.push_back(event);
+        }
+        self.signal.notify();
+    }
+
+    fn pop(&self) -> Option<TrayEvent> {
+        self.events
+            .lock()
+            .ok()
+            .and_then(|mut queue| queue.pop_front())
+    }
+
+    async fn wait(&self) {
+        std::future::poll_fn(|cx| self.signal.poll_wait(cx)).await;
+    }
+}
 
 /// 主窗口显示/隐藏：Tauri 壳 `window.hide()` 同口径，收起后任务栏不残留按钮。
 ///
@@ -157,43 +235,66 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) -> bool {
         quit,
     }));
 
+    let queue = Arc::new(TrayQueue::new());
+    let tray_rx = TrayIconEvent::receiver().clone();
+    let menu_rx = MenuEvent::receiver().clone();
+    {
+        let queue = queue.clone();
+        let _ = std::thread::Builder::new()
+            .name("orbit-tray-icon".into())
+            .spawn(move || {
+                while let Ok(event) = tray_rx.recv() {
+                    queue.push(TrayEvent::Icon(event));
+                }
+            });
+    }
+    {
+        let queue = queue.clone();
+        let _ = std::thread::Builder::new()
+            .name("orbit-tray-menu".into())
+            .spawn(move || {
+                while let Ok(event) = menu_rx.recv() {
+                    queue.push(TrayEvent::Menu(event));
+                }
+            });
+    }
+
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(100))
-                .await;
-
-            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    cx.update(|app| activate(app, window));
-                }
-            }
-
-            while let Ok(event) = MenuEvent::receiver().try_recv() {
-                let Some(tray) = TRAY.get().map(|holder| &holder.0) else {
-                    continue;
-                };
-                if event.id == *tray.show.id() {
-                    cx.update(|app| activate(app, window));
-                } else if event.id == *tray.quick_create.id() {
-                    // 先唤起窗口再置请求，由 OrbitApp 的轮询打开新建抽屉。
-                    cx.update(|app| activate(app, window));
-                    QUICK_CREATE.store(true, Ordering::SeqCst);
-                } else if event.id == *tray.hide.id() {
-                    cx.update(|app| {
-                        let _ = window
-                            .update(app, |_view, window, _app| set_window_visible(window, false));
-                    });
-                } else if event.id == *tray.quit.id() {
-                    // 不立即 quit：交给 OrbitApp 的「退出前自动同步」（R10），
-                    // 同步完成（或超时/未配置）后由它置 ALLOW_CLOSE 并退出。
-                    cx.update(|app| activate(app, window));
-                    request_quit();
+            queue.wait().await;
+            while let Some(event) = queue.pop() {
+                match event {
+                    TrayEvent::Icon(TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }) => {
+                        cx.update(|app| activate(app, window));
+                    }
+                    TrayEvent::Icon(_) => {}
+                    TrayEvent::Menu(event) => {
+                        let Some(tray) = TRAY.get().map(|holder| &holder.0) else {
+                            continue;
+                        };
+                        if event.id == *tray.show.id() {
+                            cx.update(|app| activate(app, window));
+                        } else if event.id == *tray.quick_create.id() {
+                            // 先唤起窗口再置请求，由 OrbitApp 的轮询打开新建抽屉。
+                            cx.update(|app| activate(app, window));
+                            QUICK_CREATE.store(true, Ordering::SeqCst);
+                        } else if event.id == *tray.hide.id() {
+                            cx.update(|app| {
+                                let _ = window.update(app, |_view, window, _app| {
+                                    set_window_visible(window, false)
+                                });
+                            });
+                        } else if event.id == *tray.quit.id() {
+                            // 不立即 quit：交给 OrbitApp 的「退出前自动同步」（R10），
+                            // 同步完成（或超时/未配置）后由它置 ALLOW_CLOSE 并退出。
+                            cx.update(|app| activate(app, window));
+                            request_quit();
+                        }
+                    }
                 }
             }
         }

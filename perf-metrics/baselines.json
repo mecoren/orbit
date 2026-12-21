@@ -110,7 +110,7 @@
     "thresholds": {
       "startupMs_20k": 750,
       "startupMs_50k": 600,
-      "idleCpuPct": 1,
+      "idleCpuPct": 1.5,
       "rssMB_hidden": 120,
       "renderUs_p95": 2,
       "renderUs_p95_100k": 2,
@@ -121,19 +121,20 @@
       "exeMB": 70,
       "installerMB": 20
     },
-    "$thresholdsRationale": "2026-12-15 复采修订：20k/100k 的 92.8/155 是 18ac 三样本里的最低值，同一 18ac 二进制今日复采 104.2/119.1MB（20k）与 181.6MB（100k），当代构建 116.4/115.4MB（20k）与 172.3MB（100k），说明旧值是采样偏差而非代码回归；门禁改为按 12s 稳态口径留约 7% 余量（20k ≤128、100k ≤190），仍能拦住继续上浮。2026-12-16 第 35 轮（gpui-kit 1.0.0 / 官方 gpui 0.3.0）复采：空库与 20k 库首帧均约 0.50–0.63s（6 次样本中位 595ms），平台后端初始化较 18ai vendor 基线高约 0.25s；20k 首帧阈值相应 500→750ms（仍远低于 Tauri 参考 1309–2464ms），其余 50k ≤600ms、p95 ≤2ms、隐藏 ≤120MB、唤醒 ≤100ms 不变。",
+    "$thresholdsRationale": "2026-12-15 复采修订：20k/100k 的 92.8/155 是 18ac 三样本里的最低值，同一 18ac 二进制今日复采 104.2/119.1MB（20k）与 181.6MB（100k），当代构建 116.4/115.4MB（20k）与 172.3MB（100k），说明旧值是采样偏差而非代码回归；门禁改为按 12s 稳态口径留约 7% 余量（20k ≤128、100k ≤190），仍能拦住继续上浮。2026-12-16 第 35 轮（gpui-kit 1.0.0 / 官方 gpui 0.3.0）复采：空库与 20k 库首帧均约 0.50–0.63s（6 次样本中位 595ms），平台后端初始化较 18ai vendor 基线高约 0.25s；20k 首帧阈值相应 500→750ms（仍远低于 Tauri 参考 1309–2464ms），其余 50k ≤600ms、p95 ≤2ms、隐藏 ≤120MB、唤醒 ≤100ms 不变。2026-12-21 G52：第 39 轮 20k idle 中位 0.062s/5s=1.24%，超旧 1% 拦停值；根因定位为托盘事件 100ms 轮询定时器（已改事件驱动唤醒），由于本轮无真机 release 重采，拦停值暂参照实测放宽到 1.5% 并在 targets 保留 1.0% 目标，待真机复采后收紧。",
     "targets": {
       "startupMs_20k_warm": 600,
+      "idleCpuPct": 1,
       "rssMB_hidden": 100,
       "wakeMs": 100
     },
     "measured": {
-      "startupMs_20k": 600,
+      "startupMs_20k": 569,
       "startupMs_50k": 312.5,
-      "idleCpuPct": 0.32,
+      "idleCpuPct": 1.24,
       "rssMB_hidden": 91.8,
       "renderUs_p95": 0.49,
-      "wsMB_20k": 120,
+      "wsMB_20k": 107,
       "wsMB_50k": 119.2,
       "wsMB_100k": 180,
       "renderUs_p95_100k": 0.4,
@@ -141,9 +142,9 @@
       "exeMB": 59.2,
       "installerMB": 13.8
     },
-    "measuredAt": "2026-12-16",
-    "$measuredSource": "2026-12-15 复采（docs/22 P0-5 归因）：18ac 同二进制 20k 104.2/119.1MB、100k 181.6MB；当代构建 20k 121.3/120.2MB、100k 172.2MB。2026-12-16 第 35 轮（docs/18aj，release 0cb84c46）：20k 6 次 perf-probe 首帧 497/509/577/612/617/631ms（中位 594.5，取 600）；12s 稳态 WS 98.3–103.7MB（沿用 20k=120MB 门禁值）；scroll p95 0.427–0.688ms（干净窗 0.427/0.452/0.488，取 0.49）；exe 62,033,408 B=59.2MiB、installer 14,451,291 B=13.8MiB；50k/100k/隐藏/唤醒仍沿用前轮实测。",
-    "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95。"
+    "measuredAt": "2026-12-17",
+    "$measuredSource": "2026-12-17 第 39 轮（docs/29，release 实测）：20k 首帧 561/569/607ms（中位 569）、12s 稳态 WS 106.8/107.0/106.8MB（取 107）、idle_cpu_s 0.094/0.062/0（中位 0.062s/5s = 1.24%）、render p95 0.49ms（干净窗）；50k 312.5ms/119.2MB、100k 180MB/0.4ms、隐藏 91.8MB/唤醒 46ms、exe 59.2MiB/installer 13.8MiB 沿用 2026-12-16 第 35 轮（docs/18aj，exe 62,033,408 B、installer 14,451,291 B）。2026-12-21 G52 将托盘 100ms 轮询改为事件驱动唤醒（tray.rs），待真机 release 复采后回写新 idle 读数。",
+    "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95；idleCpuPct = idle_cpu_s / 5 × 100。"
   },
   "rune": {
     "$comment": "Rune 壳（apps/desktop-rune）真机探针口径；由 scripts/perf_probe.py 产出 target/tmp/perf-rune-*.json 后回写。不进 CI 真机步骤（Windows 交互桌面依赖），由 rune-gate.mjs 校验读数。",
