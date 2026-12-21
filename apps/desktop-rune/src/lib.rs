@@ -4685,4 +4685,23 @@ mod tests {
         assert!(!rt.state.collapsed.contains("overdue"), "再点应展开");
         assert!(rt.find("task-1").is_some(), "展开后任务行恢复");
     }
+
+    /// 表格空库显示页面级 EmptyState（不再是一张空白卡）。
+    #[test]
+    fn table_empty_state_renders_inside_card() {
+        use crate::state::{Page, ViewMode};
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.view_mode = ViewMode::Table;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-table-empty-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("table-empty").is_some(), "空表应渲染 EmptyState");
+        assert!(rt.find("table-card").is_some());
+    }
 }
