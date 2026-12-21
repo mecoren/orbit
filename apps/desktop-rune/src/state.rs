@@ -6757,17 +6757,30 @@ impl State {
         }
     }
 
-    /// 提醒：输入 `YYYY-MM-DD HH:mm`，空则默认 1 小时后。
+    /// 提醒：输入 `YYYY-MM-DD HH:mm`，空则默认 1 小时后；非法输入显式报错不静默改写。
     pub fn add_reminder(&mut self) {
         let raw = self.reminder_input.text.trim().to_string();
+        let remind_at = if raw.is_empty() {
+            chrono::Local::now().timestamp_millis() + 3_600_000
+        } else {
+            match logic::parse_local_datetime(&raw) {
+                Some(at) => at,
+                None => {
+                    self.push_toast(
+                        "提醒时间格式不正确（YYYY-MM-DD HH:mm）",
+                        None,
+                        ToastKind::Error,
+                    );
+                    return;
+                }
+            }
+        };
         let Some(pool) = self.pool.clone() else {
             return;
         };
         let Some(task_id) = self.selected else {
             return;
         };
-        let remind_at = logic::parse_local_datetime(&raw)
-            .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000);
         self.reminder_input = TextEdit::new("");
         self.spawn_detail_write(async move {
             service::create_reminder(&pool, task_id, remind_at).await

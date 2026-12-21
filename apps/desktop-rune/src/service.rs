@@ -1642,18 +1642,57 @@ pub struct NotificationPoll {
     pub digest: Option<orbit_core::api::digest_api::DigestPrefs>,
 }
 
+/// 启动首轮：跳过运行期错过的历史遗留提醒（如 8 点提醒 12 点才启动），
+/// 只通知启动前后 5 分钟内到期者；避免打开应用即被过去 24h 提醒轰炸。
+static FIRST_POLL_DONE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+const STALE_REMINDER_SKIP_MS: i64 = 5 * 60_000;
+
 /// 轮询到期提醒（24h 窗口，最多 8 条）并按核心规则续排/清理。
 pub async fn poll_notifications(pool: &SqlitePool) -> Result<NotificationPoll, String> {
     let now = chrono::Local::now().timestamp_millis();
-    let reminders = orbit_core::api::todo_api::list_due_reminders(pool, now, 86_400_000, 8)
+    let first_round = !FIRST_POLL_DONE.swap(true, std::sync::atomic::Ordering::SeqCst);
+    poll_notifications_at(pool, now, first_round).await
+}
+
+/// 可注入时刻/首轮标记的轮询实现（测试确定性；首轮跳过 >5 分钟的陈旧提醒）。
+pub(crate) async fn poll_notifications_at(
+    pool: &SqlitePool,
+    now: i64,
+    first_round: bool,
+) -> Result<NotificationPoll, String> {
+    let rows = orbit_core::api::todo_api::list_due_reminders(pool, now, 86_400_000, 8)
         .await
         .map_err(|e| e.to_string())?;
-    // 持续提醒原地顺延、一次性提醒清理/重复续排，全部走 core。
-    // 先续排再返回：每一行都必须通知（截断会让已推进的提醒静默丢失）。
-    for row in &reminders {
-        if let Err(error) = orbit_core::api::todo_api::advance_fired_reminder(pool, row).await {
+    let mut reminders = Vec::with_capacity(rows.len());
+    for row in rows {
+        // 持续提醒原地顺延、一次性提醒清理/重复续排，全部走 core；首轮跳过的
+        // 陈旧提醒也必须推进，避免下一轮再次命中。
+        if let Err(error) = orbit_core::api::todo_api::advance_fired_reminder(pool, &row).await {
             log::warn!("advance reminder {} failed: {error}", row.id);
         }
+        if first_round && now.saturating_sub(row.remind_at) > STALE_REMINDER_SKIP_MS {
+            log::info!(
+                "[reminder] 首轮跳过陈旧提醒 {}（{} 分钟前到期）",
+                row.id,
+                now.saturating_sub(row.remind_at) / 60_000
+            );
+            continue;
+        }
+        let payload = format!(r#"{{"remind_at":{}}}"#, row.remind_at);
+        if let Err(error) = orbit_core::api::notification_log_api::log_notification(
+            pool,
+            "reminder_due",
+            Some(row.task_id),
+            &row.title,
+            Some(row.id),
+            &payload,
+        )
+        .await
+        {
+            log::warn!("log reminder_due {} failed: {error}", row.id);
+        }
+        reminders.push(row);
     }
     let digest = orbit_core::api::digest_api::digest_prefs(pool).await.ok();
     Ok(NotificationPoll { reminders, digest })
@@ -5437,5 +5476,54 @@ mod tests {
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 启动首轮跳过 >5 分钟的陈旧提醒并推进数据库；到期提醒写入 notification_log。
+    #[test]
+    fn reminder_poll_skips_stale_first_round_and_logs_history() {
+        let dir = unique_dir("notif-poll");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let task = rt
+            .block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "轮询任务".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let now = chrono::Local::now().timestamp_millis();
+        rt.block_on(create_reminder(&pool, task.id, now - 10 * 60_000))
+            .expect("stale reminder");
+        rt.block_on(create_reminder(&pool, task.id, now - 30_000))
+            .expect("fresh reminder");
+        let poll = rt
+            .block_on(poll_notifications_at(&pool, now, true))
+            .expect("poll");
+        assert_eq!(poll.reminders.len(), 1, "首轮只通知 5 分钟内的提醒");
+        assert_eq!(poll.reminders[0].title, "轮询任务");
+        let log = rt.block_on(notification_list(&pool)).expect("history");
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].kind, "reminder_due");
+        assert_eq!(log[0].reminder_id, Some(poll.reminders[0].id));
+        let left = rt
+            .block_on(orbit_core::api::todo_api::list_due_reminders(
+                &pool,
+                now,
+                86_400_000,
+                8,
+            ))
+            .expect("left");
+        assert!(left.is_empty(), "陈旧提醒也要被推进，避免下一轮重复命中");
+
+        ok_test_cleanup(&rt, &pool, &dir);
+    }
+
+    fn ok_test_cleanup(rt: &tokio::runtime::Runtime, pool: &SqlitePool, dir: &Path) {
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

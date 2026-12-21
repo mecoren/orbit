@@ -5592,4 +5592,16 @@ mod tests {
         rt.update(|s, tx| s.run_command(next_idx, tx));
         assert_eq!(rt.state.view_mode, crate::state::ViewMode::Calendar);
     }
+
+    #[test]
+    fn invalid_manual_reminder_time_is_rejected_without_fallback() {
+        let mut state = State::default();
+        state.reminder_input = rune::TextEdit::new("明天下午");
+        state.add_reminder();
+        assert_eq!(state.reminder_input.text, "明天下午", "非法输入应保留草稿");
+        assert!(
+            state.toasts.iter().any(|toast| toast.message.contains("提醒时间格式不正确")),
+            "应给出格式错误提示"
+        );
+    }
 }
