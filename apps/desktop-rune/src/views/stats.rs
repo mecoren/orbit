@@ -344,17 +344,17 @@ pub fn render(s: &State, p: &Palette) -> El {
         }
     }
 
-    // 优先级分布：core by_priority（未完成数）；聚合未到时一次扫描兜底。
+    // 优先级分布：core by_priority 同时含已完成与未完成；含无优先级 0 档，
+    // 双段条与项目分布同款（done/total）。聚合未到时一次扫描兜底。
     let mut priority_rows = col().key("stats-priority").w_full().gap(SPACE_SM);
     let fallback_priority = if stats.is_none() {
         // 兜底计数按行表代际缓存：50k 全表扫描只跑一次。
         let stale = s.stats_priority_cache.borrow().0 != s.rows_gen;
         if stale {
-            let mut counts = [0i64; 6];
+            let mut counts = [[0i64; 2]; 6];
             for task in &snapshot.tasks {
-                if task.done == 0 && (1..=5).contains(&task.priority) {
-                    counts[task.priority as usize] += 1;
-                }
+                let prio = task.priority.clamp(0, 5) as usize;
+                counts[prio][usize::from(task.done == 0)] += 1;
             }
             *s.stats_priority_cache.borrow_mut() = (s.rows_gen, counts);
         }
@@ -362,28 +362,31 @@ pub fn render(s: &State, p: &Palette) -> El {
     } else {
         None
     };
-    let priority_counts: Vec<(i32, i64)> = (1..=5)
+    let priority_counts: Vec<(i32, i64, i64)> = (0..=5)
         .map(|prio| {
-            let count = stats
+            let (done, pending) = stats
                 .and_then(|data| {
                     data.by_priority
                         .iter()
                         .find(|row| row.priority == prio as i64)
                 })
-                .map(|row| row.pending_count)
-                .or_else(|| fallback_priority.map(|counts| counts[prio as usize]))
-                .unwrap_or(0);
-            (prio, count)
+                .map(|row| (row.done_count, row.pending_count))
+                .or_else(|| fallback_priority.map(|counts| (counts[prio as usize][0], counts[prio as usize][1])))
+                .unwrap_or((0, 0));
+            (prio, done, pending)
         })
         .collect();
     let priority_max = priority_counts
         .iter()
-        .map(|(_, count)| *count)
+        .map(|(_, done, pending)| done + pending)
         .max()
         .unwrap_or(1)
         .max(1);
-    for (prio, count) in priority_counts {
-        let ratio = count as f32 / priority_max as f32;
+    for (prio, done, pending) in priority_counts {
+        let total = done + pending;
+        let done_ratio = done as f32 / priority_max as f32;
+        let open_ratio = pending as f32 / priority_max as f32;
+        let rest_ratio = 1.0 - (total as f32 / priority_max as f32);
         let color = p.priority(prio);
         priority_rows = priority_rows.child(
             row()
@@ -411,14 +414,19 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .radius(3.0)
                         .clip_rounded(3.0)
                         .fill(p.card_soft())
-                        .child(el().grow(ratio.max(0.002)).h_full().fill(color))
-                        .child(el().grow((1.0 - ratio).max(0.001)).h_full().fill(NONE)),
+                        .child(el().grow(done_ratio.max(0.001)).h_full().fill(color))
+                        .child(
+                            el().grow(open_ratio.max(0.001))
+                                .h_full()
+                                .fill(rune::Color { a: 0.28, ..color }),
+                        )
+                        .child(el().grow(rest_ratio.max(0.001)).h_full().fill(NONE)),
                 )
                 .child(
-                    text(count.to_string())
+                    text(format!("{done}/{total}"))
                         .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
-                        .w(34.0),
+                        .w(44.0),
                 ),
         );
     }

@@ -892,8 +892,8 @@ pub struct State {
     pub stats_heat_cache: std::cell::RefCell<StatsHeatCache>,
     /// 统计首帧项目分布兜底缓存（按行表代际；30/50k 全表扫描只跑一次）。
     pub stats_project_cache: std::cell::RefCell<StatsProjectCache>,
-    /// 统计首帧优先级分布兜底缓存（按行表代际）。
-    pub stats_priority_cache: std::cell::RefCell<(u64, [i64; 6])>,
+    /// 统计首帧优先级分布兜底缓存（按行表代际；每档 [done, pending]，含无优先级 0 档）。
+    pub stats_priority_cache: std::cell::RefCell<(u64, [[i64; 2]; 6])>,
     /// stats 聚合代际：每次 `Msg::Stats` 成功自增，派生缓存据此失效。
     pub stats_gen: u64,
     /// 表格可见索引 Rc 缓存（按行表代际；渲染逐帧共享同一份切片）。
@@ -1437,7 +1437,7 @@ impl Default for State {
                 u64::MAX,
                 std::rc::Rc::new(std::collections::HashMap::new()),
             )),
-            stats_priority_cache: std::cell::RefCell::new((u64::MAX, [0; 6])),
+            stats_priority_cache: std::cell::RefCell::new((u64::MAX, [[0; 2]; 6])),
             stats_gen: 0,
             table_indices_cache: std::cell::RefCell::new((u64::MAX, std::rc::Rc::from([]))),
             matrix_cache: std::cell::RefCell::new((

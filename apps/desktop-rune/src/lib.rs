@@ -5515,4 +5515,37 @@ mod tests {
             "时间轴按块起点语义不提供日期口径切换"
         );
     }
+
+    #[test]
+    fn stats_priority_distribution_includes_zero_and_done_counts() {
+        let mut snapshot = crate::service::Snapshot::default();
+        let mut none = task_item(1, "无优先级待办", 0);
+        none.priority = 0;
+        let mut high_done = task_item(2, "高优先级已完成", 1);
+        high_done.priority = 3;
+        high_done.done_at = Some(crate::logic::now_ms());
+        let mut urgent = task_item(3, "紧急待办", 0);
+        urgent.priority = 4;
+        snapshot.tasks = vec![none, high_done, urgent];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.task_by_id.insert(2, 1);
+        snapshot.task_by_id.insert(3, 2);
+        snapshot.all = 3;
+        snapshot.undone = 2;
+        snapshot.done = 1;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Stats;
+        state.snapshot = Some(snapshot);
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let counts = rt.state.stats_priority_cache.borrow().1;
+        assert_eq!(counts[0], [0, 1], "无优先级 0 档必须纳入分布");
+        assert_eq!(counts[3], [1, 0], "优先级 3 档应计入已完成数");
+        assert_eq!(counts[4], [0, 1]);
+        assert!(rt.find("stats-priority-0").is_some());
+        assert!(rt.find("stats-priority-3").is_some());
+    }
 }
