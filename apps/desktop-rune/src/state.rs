@@ -1308,6 +1308,8 @@ pub struct State {
     /// 或详情关闭即释放，不在常驻内存里留全表小写副本（2026-12-15 性能审计）。
     pub relation_index: std::cell::RefCell<Option<(u64, Vec<RelationEntry>)>>,
     pub rows: Vec<ListRow>,
+    /// 未应用分组折叠的基线行（rebuild_rows 写入；toggle_group 做 O(n) 快路径）。
+    pub flat_rows: Vec<ListRow>,
     /// 行表代次：list/table 的 `virtual_rows_version` 用它跳过全行重键。
     pub rows_gen: u64,
     /// 键盘导航缓存：任务行 id 与其在 `rows` 中的位置（随 rebuild_rows 一遍生成，
@@ -1722,6 +1724,7 @@ impl Default for State {
             task_refs: std::rc::Rc::new(Vec::new()),
             relation_index: std::cell::RefCell::new(None),
             rows: Vec::new(),
+            flat_rows: Vec::new(),
             rows_gen: 0,
             row_ids: Vec::new(),
             row_positions: Vec::new(),
@@ -2011,6 +2014,10 @@ impl State {
         let Some(snapshot) = &self.snapshot else {
             self.task_refs = std::rc::Rc::new(Vec::new());
             self.rows.clear();
+            self.flat_rows.clear();
+            self.visible_indices.clear();
+            self.row_ids.clear();
+            self.row_positions.clear();
             self.visible_tasks = 0;
             self.visible_done = 0;
             return;
@@ -2130,8 +2137,27 @@ impl State {
                 }
             }
         }
-        self.rows = logic::apply_collapsed(rows, &self.collapsed);
+        self.flat_rows = rows;
+        self.rows = logic::apply_collapsed_ref(&self.flat_rows, &self.collapsed);
         self.rows_gen = self.rows_gen.wrapping_add(1);
+        self.sync_row_view();
+        // 今日条聚合随最终快照代际刷新：install_snapshot 先推进代次，随后本函数
+        // 还可能因基线指纹变化再推进一次——若在 install 时写缓存会永久差一代，
+        // 导致每次提交都全表扫 50k。
+        if self
+            .today_load_cache
+            .as_ref()
+            .is_none_or(|(generation, _)| *generation != self.snapshot_gen)
+            && let Some(snapshot) = &self.snapshot
+        {
+            let load = logic::today_load(&snapshot.tasks);
+            self.today_load_cache = Some((self.snapshot_gen, load));
+        }
+    }
+
+    /// 重新汇总当前可见行（折叠/展开/重建后共用）：行 id/位置用于键盘导航，
+    /// 并清理落在已隐藏行上的光标。
+    fn sync_row_view(&mut self) {
         self.visible_tasks = 0;
         self.visible_done = 0;
         self.row_ids.clear();
@@ -2149,24 +2175,9 @@ impl State {
             }
         }
         if let Some(id) = self.cursor
-            && !self.rows.iter().any(|row| match row {
-                ListRow::Task(index) => self.task_refs.get(*index).is_some_and(|t| t.id == id),
-                ListRow::Header { .. } => false,
-            })
+            && !self.row_ids.contains(&id)
         {
             self.cursor = None;
-        }
-        // 今日条聚合随最终快照代际刷新：install_snapshot 先推进代次，随后本函数
-        // 还可能因基线指纹变化再推进一次——若在 install 时写缓存会永久差一代，
-        // 导致每次提交都全表扫 50k。
-        if self
-            .today_load_cache
-            .as_ref()
-            .is_none_or(|(generation, _)| *generation != self.snapshot_gen)
-            && let Some(snapshot) = &self.snapshot
-        {
-            let load = logic::today_load(&snapshot.tasks);
-            self.today_load_cache = Some((self.snapshot_gen, load));
         }
     }
 
@@ -2431,25 +2442,11 @@ impl State {
         if !self.collapsed.remove(key) {
             self.collapsed.insert(key.to_string());
         }
-        if let Some(snapshot) = &self.snapshot {
-            let keyword = self.search.text.trim().to_lowercase();
-            let description_hits = logic::description_keyword_hits(&snapshot.tasks, &keyword);
-            let rows = logic::build_rows(
-                &self.task_refs,
-                ListQuery {
-                    view: self.quick,
-                    today: logic::local_today_zero(),
-                    now: logic::now_ms(),
-                    hide_completed: self.hide_completed,
-                    keyword: &keyword,
-                    description_hits: (!keyword.is_empty()).then_some(&description_hits),
-                    project: None,
-                    sort: self.table_sort,
-                    sort_desc: self.table_sort_desc,
-                },
-            );
-            self.rows = logic::apply_collapsed(rows, &self.collapsed);
+        if self.snapshot.is_some() {
+            // 快路径：只重做折叠过滤，不重跑 build_rows 过滤/排序与描述扫描。
+            self.rows = logic::apply_collapsed_ref(&self.flat_rows, &self.collapsed);
             self.rows_gen = self.rows_gen.wrapping_add(1);
+            self.sync_row_view();
         }
         save_prefs(self);
     }

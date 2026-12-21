@@ -5736,4 +5736,48 @@ mod tests {
         assert!(state.settings_located.is_none());
         state.reduced_motion.set(false);
     }
+
+    #[test]
+    fn group_collapse_fast_path_keeps_keyboard_rows_in_sync() {
+        let past = crate::logic::now_ms() - 60_000;
+        let mut a = task_item(1, "逾期甲", 0);
+        a.due_date = Some(past);
+        let mut b = task_item(2, "逾期乙", 0);
+        b.due_date = Some(past);
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.tasks = vec![a, b];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.task_by_id.insert(2, 1);
+        snapshot.all = 2;
+        snapshot.undone = 2;
+
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-rune-collapse-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut state = State::default();
+        state.data_dir = dir.clone();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.hide_completed = false;
+        state.rebuild_rows();
+        assert_eq!(state.flat_rows.len(), 3, "逾期头 + 2 任务");
+        assert_eq!(state.row_ids, vec![1, 2]);
+        assert_eq!(state.visible_task_count(), 2);
+        state.cursor = Some(1);
+
+        state.toggle_group("overdue");
+        assert_eq!(state.rows.len(), 1, "折叠后只剩分组头");
+        assert!(state.row_ids.is_empty(), "键盘行索引不得包含隐藏任务");
+        assert_eq!(state.visible_task_count(), 0);
+        assert!(state.cursor.is_none(), "光标落在隐藏行时应清空");
+        assert_eq!(state.flat_rows.len(), 3, "基线行缓存不变");
+
+        state.toggle_group("overdue");
+        assert_eq!(state.row_ids, vec![1, 2], "展开后键盘行索引恢复");
+        assert_eq!(state.visible_task_count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

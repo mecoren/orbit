@@ -1284,6 +1284,33 @@ pub fn apply_collapsed(rows: Vec<ListRow>, collapsed: &HashSet<String>) -> Vec<L
     out
 }
 
+/// 借用版折叠：供 State 缓存未折叠 `flat_rows` 后做 O(n) 快路径（折叠/展开
+/// 不重跑过滤排序与描述关键词扫描）。
+pub fn apply_collapsed_ref(rows: &[ListRow], collapsed: &HashSet<String>) -> Vec<ListRow> {
+    if collapsed.is_empty() {
+        return rows.to_vec();
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    let mut skip_remaining = 0usize;
+    for row in rows {
+        let skip = match row {
+            ListRow::Header { key, count, .. } => {
+                skip_remaining = if collapsed.contains(key) { *count } else { 0 };
+                false
+            }
+            ListRow::Task(_) if skip_remaining > 0 => {
+                skip_remaining -= 1;
+                true
+            }
+            ListRow::Task(_) => false,
+        };
+        if !skip {
+            out.push(row.clone());
+        }
+    }
+    out
+}
+
 /// 按完成时间桶出「周一..周日」7 档计数（本地时区口径，与 core `by_weekday` 同序）。
 /// 首帧回退用：快照里没有预聚合时避免逐 frame 重扫 50k 行。
 pub fn weekday_counts<I: IntoIterator<Item = i64>>(done_at_ms: I) -> [i64; 7] {
