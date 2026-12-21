@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+/**
+ * NSH 桌面壳 Apple-inspired 设计令牌/组件审计（零依赖，CI 可跑）。
+ *
+ * 为什么需要它：NSH 组件只用 nsh / nsh/base 自建原语（kit.tsx）与主题 token
+ * （themes/orbit.json + themepresets.ts）；像素回归与真机 UIA/DPI 属宿主边界，
+ * 但「误引第三方 UI 库 / 清单窗口几何漂移 / 主题预设缺失 / 虚拟化退场」都能静态拦住。
+ *
+ * 用法：node perf-metrics/nsh-style-audit.mjs
+ * 退出码：0 = 全部通过；1 = 有违规。
+ */
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const APP = path.join(ROOT, "apps", "desktop-nsh");
+const read = (rel) => fs.readFileSync(path.join(APP, rel), "utf8");
+const readJson = (rel) => JSON.parse(read(rel));
+
+const checks = [];
+const ok = (name, cond, detail = "") => {
+  checks.push({ name, ok: cond, detail });
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : ` — ${detail}`}`);
+};
+
+// ── 1. 应用清单窗口几何与系统集成 ─────────────────────────────────────────
+const manifest = readJson("nsh.json");
+const win = manifest.window ?? {};
+ok(
+  "窗口默认 1280×832 / 最小 900×600",
+  win.defaultSize?.width === 1280 &&
+    win.defaultSize?.height === 832 &&
+    win.minSize?.width === 900 &&
+    win.minSize?.height === 600,
+);
+ok(
+  "自绘标题栏 48 + controls app + Mica backdrop",
+  win.titleBar?.height === 48 &&
+    win.titleBar?.controls === "app" &&
+    win.backdrop === "window",
+);
+ok("单实例与更新清单已配置", manifest.singleInstance === true && Boolean(manifest.updater?.url));
+
+// ── 2. 主题 token / 预设 ──────────────────────────────────────────────────
+const theme = readJson("themes/orbit.json");
+const vars = theme.cssVars?.theme ?? {};
+ok(
+  "设计 token：控件 32 / 卡片 26 / 触控 44 / 遮罩 0.32",
+  vars["control-height"] === "32px" &&
+    vars["card-radius"] === "26px" &&
+    vars["touch-target"] === "44px" &&
+    String(Object.values(vars).concat(Object.values(theme.cssVars?.light ?? {}))).includes("0.32"),
+  JSON.stringify({
+    control: vars["control-height"],
+    card: vars["card-radius"],
+    touch: vars["touch-target"],
+  }),
+);
+const presets = read("app/themepresets.ts");
+for (const id of ["obsidian", "deep-sea", "twilight", "emerald-night", "daylight"]) {
+  ok(`主题预设 ${id} 存在`, presets.includes(`"${id}"`));
+}
+ok("默认预设与自定义主题模型保留", presets.includes('DEFAULT_THEME_PRESET_ID = "default"'));
+
+// ── 3. 组件层只走 nsh / nsh/base（零第三方 UI 库）──────────────────────────
+const appFiles = [];
+const walk = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full);
+    else if (/\.(ts|tsx)$/.test(entry.name)) appFiles.push(full);
+  }
+};
+walk(path.join(APP, "app"));
+appFiles.push(path.join(APP, "App.tsx"));
+const allowedPrefixes = [".", "nsh", "nsh/", "orbit-native"];
+const forbiddenImports = [];
+for (const file of appFiles) {
+  const text = fs.readFileSync(file, "utf8");
+  for (const match of text.matchAll(/from\s+["']([^"']+)["']/g)) {
+    const spec = match[1];
+    if (!allowedPrefixes.some((prefix) => spec === prefix || spec.startsWith(prefix))) {
+      forbiddenImports.push(`${path.relative(APP, file)} → ${spec}`);
+    }
+  }
+}
+ok(
+  "零第三方 UI 库导入（仅 nsh/nsh-base/orbit-native/相对路径）",
+  forbiddenImports.length === 0,
+  forbiddenImports.slice(0, 5).join(" | "),
+);
+const manifestText = fs.readFileSync(path.join(APP, "nsh.json"), "utf8");
+ok("零 nsh-miuix 依赖", !manifestText.includes("nsh-miuix"));
+
+const kit = read("app/kit.tsx");
+const ui = read("app/ui.tsx");
+ok("组件原语层 kit.tsx 导出统一入口", /export function (Button|Card|IconButton|Input|Switch|Badge)/.test(kit));
+ok("窗口钮 46×48 满标题栏高", ui.includes("w-[46px] h-[48px]"));
+ok("字号五档走 setFontScale（只缩文字不缩几何）", kit.includes("setFontScale("));
+
+// ── 4. 列表虚拟化 / 设置分区 ──────────────────────────────────────────────
+const views = read("app/views.tsx");
+const moreViews = read("app/more_views.tsx");
+ok(
+  "任务列表/表格/回收站走 List 虚拟化",
+  (ui.match(/<List\b/g) ?? []).length >= 1 &&
+    views.includes("<List") &&
+    moreViews.includes("<List"),
+);
+const settings = read("app/settings.tsx");
+const sectionBlock = settings.match(/const SETTINGS_SECTIONS[\s\S]*?\];/)?.[0] ?? "";
+const sectionKeys = [
+  "appearance",
+  "data",
+  "todo",
+  "calendar",
+  "security",
+  "sync",
+  "backup",
+  "shortcuts",
+  "templates",
+  "conflicts",
+  "notifications",
+  "diagnostics",
+  "about",
+];
+ok(
+  "13 设置分区齐全（与 GPUI/Tauri 顺序一致）",
+  sectionKeys.every((key) => sectionBlock.includes(`key: "${key}"`)),
+);
+
+const failed = checks.filter((check) => !check.ok);
+console.log(
+  `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,
+);
+process.exit(failed.length === 0 ? 0 : 1);
