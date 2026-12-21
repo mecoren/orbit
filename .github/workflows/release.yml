@@ -999,9 +999,9 @@ jobs:
       - name: 版本门禁（apps/desktop-tauri/package.json 单一真源）
         run: node apps/desktop-nsh/scripts/sync-version.mjs --check
 
-      - name: 打包（nsh package）
+      - name: 打包（nsh package + 版本产物清单）
         working-directory: apps/desktop-nsh
-        run: nsh package . --target windows
+        run: node scripts/package-windows.mjs
 
       - name: 产物启动冒烟
         run: node apps/desktop-nsh/scripts/smoke-packaged.mjs
