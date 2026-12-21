@@ -25,6 +25,10 @@
 
 ## [Unreleased]
 
+### Rune R53：端到端全流程交付——上游追新 c43facd4、云端孤儿逐项选择、字体族对齐与布局/性能收口（2026-12-22）
+
+- **上游追新**：`apps/desktop-rune` Rune / Rune Kit `c5cfdca44d` → `c43facd477`（2026-12-22 dev HEAD，+601 提交：paint/layout/text/runtime 热路径性能优化、a11y/input 修复、virtual-list/retain/partial-damage 修复）；零 API 适配；关于页/诊断版本串同步 `dev c43facd4`；README 补 TEMP/TMP 构建说明；三阶段计划落 `docs/38`。
+
 ### CMP 第三十五轮：优化计划落地与 Flutter 转只读参考（2026-12-21）
 
 - **Flutter 参考定位**：`apps/mobile` 更名为 `apps/mobile-flutter`（全仓路径引用同步：CI/发布工作流、CMP parity/token/release 脚本、perf-metrics、scripts 与文档）；`AGENTS.md` 新增「Flutter 移动端参考项目定位（2026-12-21 起）」，明确不再新增 Flutter 功能/修复/发布，当前活跃移动壳为 `apps/mobile-cmp`。
