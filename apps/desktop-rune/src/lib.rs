@@ -5675,4 +5675,35 @@ mod tests {
         assert!(!state.restore_confirming, "恢复完成/失败后应结束恢复中态");
         assert!(!state.busy);
     }
+
+    #[test]
+    fn date_picker_large_font_keeps_controls_inside_card() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.open_date_picker(crate::state::DateTarget::DetailDue, None);
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, _| {
+            s.viewport_w = 900.0;
+            s.viewport_h = 600.0;
+            s.set_font_scale_level(4);
+        });
+        rt.frame(0.0);
+        for key in [
+            "date-picker-card",
+            "picker-hour-input",
+            "picker-minute-input",
+            "picker-today",
+            "picker-cancel",
+            "picker-confirm",
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        let escapes: Vec<_> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|warning| matches!(warning.kind, rune::OverflowKind::Escape))
+            .collect();
+        assert!(escapes.is_empty(), "日期选择器大字号横向逃逸：{escapes:?}");
+    }
 }

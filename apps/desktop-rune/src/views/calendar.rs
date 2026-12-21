@@ -288,8 +288,9 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
     let holidays = s.snapshot.as_ref().map(|snap| &snap.holidays);
 
     let weekday_row = weekday_row(p, s.calendar_week_start, s.calendar_show_weeks);
-    let cell_height = 84.0;
-    let max_chips = month_chip_capacity(cell_height, theme::font_scale());
+    let scale = theme::font_scale();
+    let cell_height = month_cell_height(scale);
+    let max_chips = month_chip_capacity(cell_height, scale);
     let mut grid = col().key("cal-grid").w_full().gap(2.0);
     for week in 0..6 {
         let mut week_row = row().key(format!("cal-week-{week}")).w_full().gap(2.0);
@@ -1727,18 +1728,24 @@ fn mini_month(
 
 // ── 共用 ────────────────────────────────────────────────────────────────────
 
+/// 月历格高：随字号放大（最低保持 84），避免大字号下任务行与「+N 条」被裁切。
+pub(crate) fn month_cell_height(scale: f32) -> f32 {
+    84.0 * scale.max(1.0)
+}
+
 /// 月历格内最多展示的任务行数（为「+N 条」预留一行）：按格高 + 当前字号档
-/// 计算，避免 Apple 字阶（12px 注 / 15px 正文）下第 3 行或「+N 条」被格底裁切。
+/// 计算，避免 Apple 字阶（12px 注 / 15px 正文）下第 3 行或「+N 条」被格底裁切；
+/// 空间不足时允许返回 0（只显示「+N 条」入口）。
 pub(crate) fn month_chip_capacity(cell_height: f32, scale: f32) -> usize {
     let line = theme::scaled(theme::TEXT_MICRO, scale, theme::WEIGHT_NORMAL).line_height;
     let header = theme::scaled(theme::TEXT_CAPTION, scale, theme::WEIGHT_NORMAL).line_height;
     let available = cell_height - 2.0 * SPACE_SM - header - 2.0;
     let row = line + 2.0;
-    if row <= 0.0 {
-        return 1;
+    if row <= 0.0 || available <= 0.0 {
+        return 0;
     }
     let fit = (available / row).floor() as usize;
-    fit.saturating_sub(1).max(1)
+    fit.saturating_sub(1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1799,7 +1806,7 @@ fn day_cell(
                 .focusable(true)
                 .label(label.clone())
                 .help(label)
-                .h(18.0)
+                .min_h(18.0 * theme::font_scale().max(1.0))
                 .px(SPACE_XS)
                 .radius(RADIUS_INNER)
                 .hover(p.hover)
@@ -2161,7 +2168,7 @@ pub fn day_popup_overlay(s: &State, p: &Palette) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgendaEntry, ensure_agenda, month_chip_capacity};
+    use super::{AgendaEntry, ensure_agenda, month_cell_height, month_chip_capacity};
     use chrono::{Datelike, Local, NaiveDate};
     use orbit_core::models::business::TodoTaskListItem;
 
@@ -2170,12 +2177,24 @@ mod tests {
         // 默认档：84 格高下 2 条 + 「+N 条」共 3 行，恰好不越界。
         let default = month_chip_capacity(84.0, 1.0);
         assert_eq!(default, 2);
-        // 超大字号档：至少保留 1 条，且预留「+N 条」行。
-        let large = month_chip_capacity(84.0, 1.375);
-        assert!(large >= 1 && large < default);
-        // 小字号档可容纳同样不超过 3 行。
-        let small = month_chip_capacity(84.0, 0.875);
-        assert!((2..=3).contains(&small));
+        // 大字号档格高随字号放大，仍至少能放 1 条并预留「+N 条」行。
+        let scaled = month_cell_height(1.6);
+        let large = month_chip_capacity(scaled, 1.6);
+        assert!(large >= 1, "放大格高后仍至少容纳 1 条任务");
+        let line = crate::theme::scaled(crate::theme::TEXT_MICRO, 1.6, crate::theme::WEIGHT_NORMAL)
+            .line_height;
+        let header = crate::theme::scaled(crate::theme::TEXT_CAPTION, 1.6, crate::theme::WEIGHT_NORMAL)
+            .line_height;
+        assert!(
+            2.0 * crate::ui::tokens::SPACE_SM
+                + header
+                + 2.0
+                + (large as f32 + 1.0) * (line + 2.0)
+                <= scaled + 0.001,
+            "任务行 + +N 行不得超过格高"
+        );
+        // 极端矮格时可退化为 0 条（仅显示 +N 入口），不再强行塞 1 条溢出。
+        assert_eq!(month_chip_capacity(20.0, 1.6), 0);
     }
 
     #[test]

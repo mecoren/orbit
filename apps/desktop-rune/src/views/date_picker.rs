@@ -70,12 +70,14 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
             color
         }
     };
+    let scale = theme::font_scale().max(1.0);
+    let cell = CELL * scale;
     el().key(format!("picker-day-{index}"))
         .role("button")
         .label(label.clone())
         .focusable(true)
-        .h(CELL)
-        .w(CELL)
+        .h(cell)
+        .w(cell)
         .center()
         .radius(RADIUS)
         .fill(if selected {
@@ -107,9 +109,11 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
                 )
                 .child(match sub_label {
                     Some((sub, color)) => text(sub)
-                        .font(rune::TextStyle::new(9.0, 400.0).lh(10.0))
+                        .font(theme::style(
+                            rune::TextStyle::new(9.0, 400.0).lh(10.0),
+                        ))
                         .color(sub_color(color))
-                        .max_w(CELL - 4.0)
+                        .max_w(cell - 4.0)
                         .truncate(),
                     None => el(),
                 }),
@@ -127,7 +131,8 @@ fn text_button(
         .role("button")
         .label(label)
         .focusable(true)
-        .h(26.0)
+        .min_h(26.0)
+        .py(SPACE_XXS)
         .px(SPACE_MD)
         .center()
         .radius(RADIUS)
@@ -193,10 +198,12 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
     );
     let grid_start = logic::picker_grid_start(picker.month);
 
+    let scale = theme::font_scale().max(1.0);
+    let cell = CELL * scale;
     let mut weekday = row().gap(SPACE_XXS);
     for label in ["一", "二", "三", "四", "五", "六", "日"] {
         weekday = weekday.child(
-            el().w(CELL).center().child(
+            el().w(cell).center().child(
                 text(label)
                     .font(theme::style(theme::TEXT_MICRO))
                     .color(p.faint),
@@ -234,8 +241,8 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
             // 时可键入（GPUI `hour_input`：44 宽，键入 clamp 0–23）。
             TextInput::new(&picker.hour_text)
                 .plain()
-                .width(Some(36.0))
-                .height(30.0)
+                .width(Some(36.0 * scale))
+                .height(30.0 * scale)
                 .on_edit(|s: &mut State| &mut s.date_picker.hour_text)
                 .on_change(|s: &mut State, _| s.date_picker_hour_typed())
                 .on_submit(|s: &mut State, _| s.date_picker_sync_time_text())
@@ -259,8 +266,8 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
             // 分可键入（GPUI `minute_input`：键入 clamp 0–59）。
             TextInput::new(&picker.minute_text)
                 .plain()
-                .width(Some(36.0))
-                .height(30.0)
+                .width(Some(36.0 * scale))
+                .height(30.0 * scale)
                 .on_edit(|s: &mut State| &mut s.date_picker.minute_text)
                 .on_change(|s: &mut State, _| s.date_picker_minute_typed())
                 .on_submit(|s: &mut State, _| s.date_picker_sync_time_text())
@@ -291,7 +298,7 @@ pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
 
     let card = col()
         .key("date-picker-card")
-        .w(300.0)
+        .w((300.0 * scale).min(520.0))
         .padding(SPACE_LG)
         .gap(SPACE_SM)
         .child(
