@@ -2011,6 +2011,7 @@ mod tests {
                 rows: vec![CsvImportRow {
                     source_line: 2,
                     project_title: None,
+                    labels: Vec::new(),
                     input: TodoTaskCreateInput {
                         title: "示例任务".to_string(),
                         ..Default::default()
