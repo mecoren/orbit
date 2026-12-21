@@ -65,13 +65,16 @@ import kotlinx.serialization.json.Json
 /** 单任务活动流上限（只保留最近 N 条，防止整库 JSON 无限膨胀）。 */
 private const val MAX_TASK_ACTIVITIES = 100
 
-/** 附件上限（整库 JSON + base64 内嵌口径；Flutter 的独立附件表另算）。 */
+/** 附件上限（整库 JSON + base64 内嵌口径；对齐 Flutter 单任务 20 个 / 单文件 50MB）。 */
 object AttachmentLimits {
     const val MAX_PER_TASK = 20
-    const val MAX_BYTES_PER_TASK = 25L * 1024 * 1024
+    const val MAX_SINGLE_BYTES = 50L * 1024 * 1024
+    const val MAX_BYTES_PER_TASK = 50L * 1024 * 1024
 
     fun canAdd(currentCount: Int, currentBytes: Long, incomingBytes: Long): Boolean =
-        currentCount < MAX_PER_TASK && currentBytes + incomingBytes <= MAX_BYTES_PER_TASK
+        currentCount < MAX_PER_TASK &&
+            incomingBytes <= MAX_SINGLE_BYTES &&
+            currentBytes + incomingBytes <= MAX_BYTES_PER_TASK
 }
 
 /** 本机存储维护结果（设置页就地展示；字段均来自真实扫描/落盘）。 */
@@ -2234,7 +2237,7 @@ class OrbitRepository(
 
     /**
      * 添加附件。整库 JSON + base64 内嵌的口径下必须有硬上限：单任务 20 个 /
-     * 25MB（Flutter 为 20 个 / 50MB，但 Flutter 附件在独立文件表，不复制整库）。
+     * 50MB、单文件 50MB（对齐 Flutter 单任务 20 个 / 单文件 50MB）。
      * 超限返回 false，由调用方给出可读提示。
      */
     fun addAttachment(taskId: Long, fileName: String, mimeType: String, dataBase64: String): Boolean {

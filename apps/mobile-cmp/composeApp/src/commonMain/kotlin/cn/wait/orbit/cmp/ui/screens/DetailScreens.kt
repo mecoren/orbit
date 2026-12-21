@@ -403,10 +403,10 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                 val name = fileName ?: "附件"
                                 val currentBytes = task.attachments.sumOf { it.size }
                                 if (!AttachmentLimits.canAdd(task.attachments.size, currentBytes, bytes.size.toLong())) {
-                                    state.showToast("附件超限：单任务最多 20 个 / 25MB")
+                                    state.showToast("附件超限：单任务最多 20 个 / 50MB（单文件 ≤50MB）")
                                 } else {
                                     val ok = state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
-                                    state.showToast(if (ok) "已添加附件：$name" else "附件超限：单任务最多 20 个 / 25MB")
+                                    state.showToast(if (ok) "已添加附件：$name" else "附件超限：单任务最多 20 个 / 50MB（单文件 ≤50MB）")
                                 }
                             }
                             overlay.show {
@@ -438,16 +438,23 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         }, size = 16.dp)
                     }
                     if (task.attachments.isEmpty()) {
-                        Text("添加图片、PDF 或文本（≤5MB，随 JSON 备份迁移）", color = colors.deactivatedText, fontSize = 12.sp)
+                        Text("添加图片、PDF 或文本（≤50MB，随 JSON 备份迁移）", color = colors.deactivatedText, fontSize = 12.sp)
                     }
                     task.attachments.forEach { attachment ->
                         val isImage = attachment.mimeType.startsWith("image/")
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(
-                                    if (isImage) Modifier.clickable { preview = attachment } else Modifier,
-                                )
+                                .clickable {
+                                    val bytes = attachment.dataBase64.unb64()
+                                    if (isImage) {
+                                        preview = attachment
+                                    } else {
+                                        fileIO.openBytes(attachment.fileName, bytes, attachment.mimeType) { ok ->
+                                            state.showToast(if (ok) "已打开附件" else "未找到可用应用，请导出后打开")
+                                        }
+                                    }
+                                }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -456,7 +463,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             Column(Modifier.weight(1f)) {
                                 Text(attachment.fileName, color = colors.bodyText, fontSize = 13.sp, maxLines = 1)
                                 Text(
-                                    "${attachment.size / 1024} KB · ${attachment.mimeType}" + if (isImage) " · 点按预览" else "",
+                                    "${attachment.size / 1024} KB · ${attachment.mimeType}" + if (isImage) " · 点按预览" else " · 点按打开",
                                     color = colors.secondaryText,
                                     fontSize = 10.sp,
                                 )

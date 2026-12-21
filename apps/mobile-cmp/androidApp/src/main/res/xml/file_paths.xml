@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 应用内更新落 cacheDir/update/；拍照临时图落 cacheDir/camera/ 后读回清理。 -->
+<!-- 应用内更新落 cacheDir/update/；拍照临时图落 cacheDir/camera/；非图片附件打开落 cacheDir/open/。 -->
 <paths>
     <cache-path name="update" path="update/" />
     <cache-path name="camera" path="camera/" />
+    <cache-path name="open" path="open/" />
 </paths>
