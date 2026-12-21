@@ -119,3 +119,16 @@
 **复评分注（待下一轮正式采纳）**：GPUI `idleCpuPct=0.47%` 对应 0.0235 s/5s，按 docs/35 的 P4 锚点
 （10 档 ≤0.05 s/5s）已跨入 10 档；若正式采纳，GPUI 总分应由 87.50 升至 **88.00**，其余壳/分项不变。
 docs/35 作为 R50 基线保留不改，本分注只登记新证据。
+
+## 七、第七十五轮 GPUI 追加记录（2026-12-22，gpui-kit 1.1.0）
+
+- **工具链**：crates.io `gpui-kit 1.1.0`（2026-12-21T03:08:49Z，原 1.0.0）+ `gpui 0.3.0` 保持最新；`gpui-base`/`gpui-component`/`gpui-kit-assets` 同步 1.1.0；`about_data`/core OSS/`docs/20`/`parity-report` 锁版同步。
+- **功能/UI 对齐**：
+  - 5 套主题预设（黑曜石/深海/暮光/翡翠夜/日光）落 `theme.rs`（`PALETTE_PRESETS`/`build_preset`，含对比度单测），设置页新增预设胶囊；与自定义主题/强调色互斥，`Settings.color_palette` 持久化并跨壳 `color_palette` 往返保留预设；`PaletteChanged` 事件驱动宿主重算 Mica/统计调色板；
+  - 日期时间弹层补农历/节气/节日副标签与休/班徽标（快照节假日表注入 `date_picker::set_holidays`），格高 42px；
+  - 安全分区独立消息 + 主密码启用/清除后的「立即重启」按钮（不再借用同步提示位）；
+  - 同步表单按引擎切换 Endpoint/Access Key/Secret Key 与 S3 会话令牌；`run_sync` 改 `force_sync(..., 3000)` 忙时等待；
+  - 快速添加整小时时长收敛「N 小时」；修正模板区失效的「存为模板」文案。
+- **验证**：`cargo check --lib --offline` 0；`pure_logic` **149 passed**（新增预设可读性/共享同步往返）；`workflow` 3 passed；release 重打 `orbit-gpui.exe` **59,272,704 B（56.5MiB）**；`check-geometry` OK；`PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`（共享 132 / Tauri 独有 29 / GPUI 独有 13）。
+- **性能复采**：20k 三跑 first_frame 455/441/423ms（中位 441）、12s WS 中位 89.1MB、render p95 中位 0.515ms；50k 458ms/111.8MB；100k 444ms/149.6MB/p95 0.529ms；hidden 89.0MB / wake 15ms；基线回写 `measuredAt=2026-12-22`，`GPUI_GATE_OK（12 项）`。**idle 边界**：本机会话锁屏（LockApp 前台）可见窗 12s 空闲窗读数 0.062–0.297s/5s（中位 0.094s=1.88%；空库同测 0.125s；隐藏窗 0.016s/5s=0.32%），属锁屏/呈现空转环境因素；`idleCpuPct=0.47%` 沿用 2026-12-21 解锁桌面值并已在 `baselines.json.$measuredSource` 披露，未放宽阈值。
+

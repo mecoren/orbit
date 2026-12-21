@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI / NSH 第七十五轮：最新工具链、功能对齐、虚拟化与性能探针（2026-12-22）
+
+- **工具链追新**：GPUI `gpui-kit =1.1.0` + 官方 `gpui 0.3.0`（crates.io 最新；`about_data`/core OSS/`docs/20`/`parity-report` 同步锁版）；NSH 升至最新 nightly `31e5a00`（`nsh 0.10.0 nightly 2026-12-20`，zip SHA256 `b2537038…b089` 与官方一致；`nsh-kit` = 随行 `nsh/base`）。
+- **NSH 功能对齐**：首屏快照计数改 SQL 全库聚合（200k 截断不影响 `all/undone/done/today/week/favorite/myDay/inbox/planned`，`tasksTruncated` 列表顶部提示）；`trash.meta` + 启动 `trash.purge_expired` 补跑；`import.limits` 限额贯穿选文件与界面；任务右键菜单补标签勾选 / 提醒预设与自定义时间 / 评论 / 截止日期时间弹层；全局 `QuickAddBar` 常驻所有任务视图底部；分诊键盘流（1-9/T/M/N/P/D/S/Enter/Backspace + 撤销）；批量/删除/顺延 30 条撤销栈 + Ctrl+Z；托盘不可用时关闭主窗退化为退出并首次提示收进托盘；快捷键速查补分诊组。
+- **GPUI 功能/UI 对齐**：5 套主题预设（黑曜石/深海/暮光/翡翠夜/日光）与自定义主题/强调色互斥，共享偏好 `color_palette` 保留预设选择；日期时间弹层补农历/节气/节日副标签与休/班徽标；安全分区独立反馈与启用/清除主密码「立即重启」；同步表单按引擎切换 Endpoint/Access Key/Secret Key 与会话令牌；立即同步改 `force_sync` 等待引擎空闲；快速添加整小时收敛「N 小时」；修正模板区失效文案。
+- **UI/性能**：NSH 看板列/四象限/日历周·日·议程改 `List` 虚拟化，`nsh-style-audit` 22→27 项且校正设置分区顺序断言；新增 `perf.mark`/`perf.report` 路由与 `armPerfProbe`（可交互首帧 + 120 帧滚动 rAF 间隔 p50/p95/max），`perf-probe-fixture.mjs` 输出 `interactiveMs`/`scrollP95Ms` 等；新增 `.github/workflows/nsh-probes.yml` 定时/手动 Windows workflow；gpui-parity 收回 `force_sync` 白名单。
+- **验证**：GPUI `pure_logic` **149 passed**、`workflow` 3 passed、`PARITY_REPORT_OK（12/12）`、`GPUI_PARITY_OK`、release `orbit-gpui.exe` 59,272,704 B（56.5MiB）`check-geometry` OK；20k 441ms/89.1MB/p95 0.515ms、50k 458ms/111.8MB、100k 444ms/149.6MB、hidden 89.0MB/wake 15ms（基线回写 `measuredAt=2026-12-22`，`GPUI_GATE_OK（12 项）`；锁屏会话 idle 读数已在 `$measuredSource` 披露，沿用解锁桌面 0.47% 未放宽阈值）。NSH `nsh check` 0、`tsc` 0、无头用例 **76/76 passed**（×2 记录）、`NSH_PARITY_OK`、`NSH_STYLE_AUDIT_OK（27/27）`、`NSH_PACKAGE_OK version=0.1.5 build=11 exe=54788096 zip=32927479`、`ORBIT_NSH_SMOKE_OK version=0.1.5`；20k 探针 `bootMs=25 interactiveMs=980 WS 131.2MB idle 0`；headless 20k 滚动帧间隔 `p95=25.16ms`（打包版 rAF 受本机锁屏会话抑制，待解锁复采）；跨壳/静态门禁全绿，逐节点提交推送 `origin/main`。
+
 ### Rune R53：端到端全流程交付——上游追新 4093099a、云端孤儿逐项选择、字体族对齐与布局/性能收口（2026-12-22）
 
 - **功能对齐（Tauri 基准）**：云端孤儿附件逐项勾选（全选/取消全选、已选汇总、5s 冷静期、选中/全部删除按 hash+epoch CAS、stale/部分失败/跳过文案、删后自动重扫）；`logic.rs` 新增体积/形态/显示名/日期/汇总/删除 hash 纯函数与用例。

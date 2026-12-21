@@ -1124,3 +1124,29 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   （`ORBIT_NSH_SMOKE_OK pid=22740 version=0.1.5 booted=true`）；`NSH_PARITY_OK`、`NSH_STYLE_AUDIT_OK（22/22）`。
 - **保留边界**：N-P1-1 的同口径可交互首帧/滚动 p95 探针、看板/日历/四象限虚拟化；N-P1-2 真实系统注册/
   UIA/IME/150%/175%；N-P1-3 包体压缩与 Inno Setup 安装器；N-P2-1 弹层/页面动效续播与焦点归还探针仍跟踪。
+
+---
+
+## 26. 第七十五轮：最新 nsh nightly 31e5a00、功能对齐/撤销栈/虚拟化与性能探针（2026-12-22）
+
+触发：用户要求完整端到端全流程开发——desktop-nsh 必须使用互联网最新 nsh / nsh-kit（允许 nightly/测试版），先同步 main 与可合并分支，按「功能对齐 → UI 优化 → 性能优化」三阶段执行，以 Tauri 为功能唯一基准并交付可直接编译运行的生产版本。
+
+- **工具链**：GitHub `longbridge/nsh` `nightly` 于 `2026-12-21T00:24:26Z` 发布 `31e5a008422cfc6b5238ff54287503d510b83e9f`；`nsh-windows-x86_64.zip` 140,399,233 B，SHA256 `b253703838c46f3b2eb93b57550bb449633cad0b9bcade08fce82c8c3043b089` 与官方 `.sha256`/API digest 一致；解压运行 `nsh --version` → `nsh 0.10.0 (31e5a00 nightly 2026-12-20)`。`nsh-kit` 为随行 `nsh/base`（上游无独立包）。
+- **功能对齐**：
+  - 首屏快照计数改单条 SQL 全库聚合（`all/undone/done/today/week/favorite/myDay/inbox/planned`），200k 截断不影响计数；`tasksTruncated` 时列表顶部显式提示；
+  - 新增 `trash.meta`（retentionDays/lastPurgeMs）、启动 `trash.purge_expired` 补跑、`import.limits`（选文件/界面文案统一取 core：20MB / 200,000 行）；
+  - 任务右键菜单新增「修改标签（勾选，保持菜单）」「设置提醒（1h/今天/明天/持续/自定义时间弹层）」「添加评论（面板内输入）」「选择截止时间…（复用 DatePickerDialog）」；
+  - 抽出 `QuickAddBar` 常驻全部任务视图底部（含看板/表格/四象限/日历/已完成）；分诊键盘流 `1-9/T/M/N/P/D/S/Enter/Backspace` + `撤销` 按钮/历史栈；
+  - 批量完成/取消/删除/改期/优先级/项目/收藏/我的一天/状态、单条删除、逾期顺延接入 30 条撤销栈（`undoStack`/`pushUndo`/`undoLast`），Ctrl+Z 与 toast「撤销」共用入口；
+  - 托盘注册失败时关闭主窗退化为 `Application.quit()`，首次收进托盘提示（Storage 键 `orbit_tray_hint_shown`）；快捷键速查补分诊组并改 `ScrollArea` 防止关闭按钮被挤出弹层。
+- **UI/虚拟化**：看板列（`board-list-*`）、四象限（`matrix-list-*`）、日历周视图（`week-day-list-*`）、选中日面板（`calendar-day-list`）、议程（`agenda-day-list`）全部接 `List` 虚拟化并定高滚动；时间轴保留按 40 块窗口化。`nsh-style-audit` 22→27 项（设置分区顺序真断言、虚拟化、QuickAddBar/右键菜单、撤销栈/分诊键盘/托盘降级、计数 SQL/元数据路由、探针接线）。
+- **性能探针**：`orbit-native` 新增 `perf.mark` / `perf.report` 路由（仅 `ORBIT_PERF_PROBE=1` 或数据目录存在 `perf-probe.flag` 时写 `perf-interactive.json` / `perf-report.json`）；`armPerfProbe` 在 `phase=ready` 后下一帧（80ms 兜底）落标记并切「全部任务」，`TaskList` 在探针激活时 120 帧 `scrollToOffset` 采样 rAF 帧间隔（p50/p95/max/dropped）。`perf-probe-fixture.mjs` 输出追加 `interactiveMs` / `scrollP50Ms` / `scrollP95Ms` / `scrollMaxMs` / `scrollFrames` / `scrollDroppedFrames`；PS 辅助脚本聚焦窗口；新增 `.github/workflows/nsh-probes.yml`（手动 + 每周定时 Windows runner：最新 nightly → seed 20k → 打包 → 冒烟 → 夹具探针 → 上传产物）。
+- **验证读数（2026-12-22）**：
+  - `nsh check . --format json` → `ok:true, errors:0, warnings:0`；`tsc -p tsconfig.json --noEmit` 0；
+  - 无头用例 **76/76 passed**（含新增：快照全库计数/trash.meta·import.limits·perf.mark no-op、右键菜单标签/评论/提醒、分诊键盘 M+Backspace 撤销、批量完成撤销、看板底部 QuickAddBar）；
+  - `NSH_PARITY_OK`（流程 50+ 项含第 75 轮全部接线 + `nsh-probes.yml`）；`NSH_STYLE_AUDIT_OK（27/27）`；
+  - 重打包（最新 nightly + 缓存 OpenSSL）：`NSH_PACKAGE_OK version=0.1.5 build=11 exe=54788096 zip=32927479 sha256=235875d4af5e7b26`（`Orbit.exe` sha256 `05b2692d…`）；`ORBIT_NSH_SMOKE_OK pid=57744 version=0.1.5 booted=true`；
+  - 20k 打包探针（settle 8s / window 5s）：`bootMs=25`、`interactiveMs=980`、`idleRssMB=131.7`、`steadyRssMB=131.2`、`idleCpu5s=0`；`perf-interactive.json` 中 `tasks=20000`；
+  - 滚动帧间隔：本机会话锁屏（`LockApp` 为前台窗口）时打包窗口 rAF 不回调（空库/1 任务/20k 同现；同进程隐藏窗 idle 0.016s/5s）；headless 20k 采样 `frames=109, p50=22.63ms, p95=25.16ms, max=26.59ms, dropped=11, rows=17777`（debug headless 口径，`perf-report.json`）。解锁桌面 rAF 口径待复采（边界登记）。
+- **保留边界**：Inno Setup 6 未安装（仅 `.iss`）、`NSH_UPDATER_SECRET` 未配置（应用内更新仍不可用）；`Application.setLaunchAtLogin(boolean)` 不支持 `--hidden` 参数（nsh 宿主 API 边界）；mac/Linux 真机、UIA/IME、真实 150%/175% DPI 与包体压缩未验。
+
