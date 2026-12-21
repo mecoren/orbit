@@ -273,6 +273,27 @@ class OrbitUiSmokeTest {
         val file = File(dir, "$name.png")
         ImageIO.write(image, "png", file)
         assertTrue(file.length() > 10_000, "screenshot too small: ${file.length()} bytes")
-        println("SCREENSHOT_OK ${file.absolutePath} ${file.length()} bytes")
+        // 关键页视觉基线守卫：按 16px 采样，拒绝空白/全黑/单色帧（渲染回归即拦）。
+        val colors = HashSet<Int>()
+        var nonDark = 0
+        var samples = 0
+        var y = 0
+        while (y < image.height) {
+            var x = 0
+            while (x < image.width) {
+                val rgb = image.getRGB(x, y)
+                colors += rgb and 0x00ffffff
+                val r = (rgb shr 16) and 0xff
+                val g = (rgb shr 8) and 0xff
+                val b = rgb and 0xff
+                if (r + g + b > 120) nonDark++
+                samples++
+                x += 16
+            }
+            y += 16
+        }
+        assertTrue(colors.size >= 4, "screenshot $name 颜色数过少（疑似空白帧）：${colors.size}")
+        assertTrue(nonDark * 100 / samples >= 5, "screenshot $name 非暗像素过少：$nonDark/$samples")
+        println("SCREENSHOT_OK ${file.absolutePath} ${file.length()} bytes colors=${colors.size} nonDark=${nonDark * 100 / samples}%")
     }
 }
