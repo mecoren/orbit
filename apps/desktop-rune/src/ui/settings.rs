@@ -659,6 +659,7 @@ pub struct DynamicSetting {
 }
 
 /// 设置搜索命中项：静态目录与动态条目统一形态，供结果页按分区渲染。
+#[derive(Clone)]
 pub struct SettingHit {
     pub section: u8,
     pub title: String,

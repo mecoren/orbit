@@ -320,13 +320,74 @@ fn about_tab_for_title(title: &str) -> Option<u8> {
     None
 }
 
+/// 动态设置数据指纹：覆盖动态目录的全部来源（诊断表/日志/备份/模板），
+/// 任一变化都会让缓存失效；只做哈希不分配字符串。
+fn settings_search_fingerprint(s: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(data) = &s.settings_data {
+        if let Some(diagnostics) = &data.diagnostics {
+            diagnostics.table_rows.len().hash(&mut hasher);
+            for row in &diagnostics.table_rows {
+                row.table.hash(&mut hasher);
+                row.rows.hash(&mut hasher);
+            }
+        }
+        data.backups.len().hash(&mut hasher);
+        for backup in &data.backups {
+            backup.filename.hash(&mut hasher);
+            backup.file_size.hash(&mut hasher);
+        }
+        data.cloud_backups.len().hash(&mut hasher);
+        for backup in &data.cloud_backups {
+            backup.name.hash(&mut hasher);
+            backup.size_bytes.hash(&mut hasher);
+        }
+    }
+    if let Some(logs) = &s.log_overview {
+        logs.dir.hash(&mut hasher);
+        logs.files.len().hash(&mut hasher);
+        for file in &logs.files {
+            file.name.hash(&mut hasher);
+            file.size_bytes.hash(&mut hasher);
+        }
+    }
+    if let Some(snapshot) = &s.snapshot {
+        snapshot.templates.len().hash(&mut hasher);
+        for template in &snapshot.templates {
+            template.name.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// 设置搜索命中（带查询+数据指纹缓存）：结果页每帧复用上次命中，
+/// 只有查询串或动态目录来源变化时才重建/排序动态目录。
+pub(crate) fn cached_settings_hits(s: &State) -> Vec<crate::ui::settings::SettingHit> {
+    let query = s.settings_query.text.trim().to_string();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let fingerprint = settings_search_fingerprint(s);
+    if let Some((cached_query, cached_fingerprint, hits)) =
+        s.settings_search_cache.borrow().as_ref()
+        && *cached_query == query
+        && *cached_fingerprint == fingerprint
+    {
+        return hits.clone();
+    }
+    let dynamic = dynamic_settings(s);
+    let hits = crate::ui::settings::search_settings_with_dynamic(&query, &dynamic);
+    *s.settings_search_cache.borrow_mut() = Some((query, fingerprint, hits.clone()));
+    hits
+}
+
 /// 搜索设置结果页（Argus `section_search` 同口径）：按分区分组列出命中项，
 /// 点一行切到该分区并定位高亮目标行；空结果给清空入口。
 fn search_results(s: &State, p: &Palette) -> El {
-    use crate::ui::settings::{SETTINGS_SECTIONS, search_settings_with_dynamic};
+    use crate::ui::settings::SETTINGS_SECTIONS;
     let query = s.settings_query.text.trim().to_string();
-    let dynamic = dynamic_settings(s);
-    let hits = search_settings_with_dynamic(&query, &dynamic);
+    let hits = cached_settings_hits(s);
     let mut out = col().key("settings-search").w_full().gap(SPACE_XL).child(
         row()
             .key("settings-search-head")

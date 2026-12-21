@@ -2145,6 +2145,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 设置搜索缓存：同查询同数据复用，数据变化/清空失效；静态与动态目录均可命中。
+    #[test]
+    fn settings_search_cache_reuses_and_invalidates() {
+        use orbit_core::full_sync_backup::backup_repository::BackupEntry;
+
+        let backup = |name: &str, size: u64| BackupEntry {
+            filename: name.to_string(),
+            file_path: std::path::PathBuf::from(format!("/backups/{name}")),
+            file_size: size,
+            modified_at: 1,
+        };
+        let mut state = State::default();
+        state.settings_query = rune::TextEdit::new("字体族");
+        let hits = crate::views::settings::cached_settings_hits(&state);
+        assert!(
+            hits.iter()
+                .any(|hit| hit.title == "字体族" && hit.section == 0),
+            "字体族应出现在设置搜索静态目录"
+        );
+        assert!(state.settings_search_cache.borrow().is_some());
+
+        let mut data = crate::service::SettingsData::default();
+        data.backups.push(backup("alpha.orfullsync", 1024));
+        state.settings_data = Some(data);
+        state.settings_query = rune::TextEdit::new("alpha");
+        let first = crate::views::settings::cached_settings_hits(&state);
+        assert!(first.iter().any(|hit| hit.title == "alpha.orfullsync"));
+        assert_eq!(
+            state
+                .settings_search_cache
+                .borrow()
+                .as_ref()
+                .map(|(query, _, _)| query.as_str()),
+            Some("alpha")
+        );
+
+        // 同查询同数据：命中缓存，结果一致。
+        let cached = crate::views::settings::cached_settings_hits(&state);
+        assert_eq!(cached.len(), first.len());
+        assert_eq!(cached[0].title, first[0].title);
+
+        // 数据变化（多一份备份）→ 指纹变化，缓存失效并重建动态目录。
+        if let Some(data) = state.settings_data.as_mut() {
+            data.backups.push(backup("alpha-beta.orfullsync", 2048));
+        }
+        let refreshed = crate::views::settings::cached_settings_hits(&state);
+        assert!(
+            refreshed
+                .iter()
+                .any(|hit| hit.title == "alpha-beta.orfullsync"),
+            "动态目录变化后应重新命中新备份"
+        );
+
+        // 清空搜索同时丢弃缓存；空查询不命中也不写缓存。
+        state.clear_settings_search();
+        assert!(state.settings_search_cache.borrow().is_none());
+        assert!(crate::views::settings::cached_settings_hits(&state).is_empty());
+        assert!(state.settings_search_cache.borrow().is_none());
+    }
+
     /// 恢复确认区渲染表计数与任务样例明细。
     #[test]
     fn restore_preview_shows_table_counts_and_samples() {

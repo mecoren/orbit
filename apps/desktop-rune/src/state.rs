@@ -1069,6 +1069,10 @@ pub struct State {
     pub settings_message: Option<(bool, String)>,
     /// 设置页搜索框（非空时内容列展示跨分区匹配结果；Argus `section_search` 同口径）。
     pub settings_query: TextEdit,
+    /// 设置搜索命中缓存：`(查询串, 数据指纹, 命中列表)`；避免搜索页每帧重建/排序动态目录。
+    // bounded: 单条缓存（每次查询覆盖），清空搜索/切分区时清空
+    pub settings_search_cache:
+        std::cell::RefCell<Option<(String, u64, Vec<crate::ui::settings::SettingHit>)>>,
     /// 深链定位高亮：`(设置项标题, anim_t 起始秒)`，1.8 秒内从强调色缓出回卡片色。
     pub settings_located: Option<(String, f64)>,
     /// 设置条件块折叠动效（key → 过渡/实测高度；Argus `folding` 同口径）。
@@ -1553,6 +1557,7 @@ impl Default for State {
             dev_seed_confirm: None,
             settings_message: None,
             settings_query: TextEdit::new(""),
+            settings_search_cache: std::cell::RefCell::new(None),
             settings_located: None,
             fold_animations: std::cell::RefCell::new(std::collections::HashMap::new()),
             settings_error: None,
@@ -7587,6 +7592,7 @@ impl State {
         self.settings_section = section.min(12);
         self.settings_message = None;
         self.settings_query = TextEdit::new("");
+        self.settings_search_cache.borrow_mut().take();
         self.settings_located = None;
         self.fold_animations.borrow_mut().clear();
         self.settings_error = None;
@@ -7672,6 +7678,7 @@ impl State {
     /// 清空设置搜索框（结果页「清空搜索」与 Esc 共用）。
     pub fn clear_settings_search(&mut self) {
         self.settings_query = TextEdit::new("");
+        self.settings_search_cache.borrow_mut().take();
     }
 
     /// 同步账本（`sync_state.json`）：进入同步分区与每次同步结束后重采。
