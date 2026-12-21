@@ -5663,4 +5663,16 @@ mod tests {
         assert!(rt.find("csv-confirm").is_none(), "完成后只保留关闭入口");
         assert!(rt.find("csv-cancel").is_some());
     }
+
+    #[test]
+    fn restore_confirming_clears_on_operation_completion() {
+        let mut state = State::default();
+        state.restore_confirming = true;
+        state.apply(crate::service::Msg::Operation {
+            ok: false,
+            message: "恢复失败".to_string(),
+        });
+        assert!(!state.restore_confirming, "恢复完成/失败后应结束恢复中态");
+        assert!(!state.busy);
+    }
 }

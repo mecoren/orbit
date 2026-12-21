@@ -8097,7 +8097,7 @@ impl State {
         }
     }
 
-    /// 确认恢复：本地/云端按来源分流；成功后重载快照。
+    /// 确认恢复：本地/云端按来源分流；schema 不一致仅在此前已显式确认时忽略。
     pub fn confirm_restore(&mut self) {
         let Some(pending) = self.pending_restore.take() else {
             return;
@@ -8106,19 +8106,25 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
+        let ignore_schema_mismatch = pending.preview.schema_mismatch;
         self.restore_confirming = true;
         self.spawn_settings_write(async move {
             let (ok, failed) = match pending.source {
                 RestoreSource::Local(path) => {
-                    service::backup_import(&pool, &data_dir, &path, true).await?
+                    service::backup_import(&pool, &data_dir, &path, ignore_schema_mismatch).await?
                 }
                 RestoreSource::Cloud(cloud_path) => {
-                    service::cloud_backup_import(&pool, &data_dir, &cloud_path, true).await?
+                    service::cloud_backup_import(
+                        &pool,
+                        &data_dir,
+                        &cloud_path,
+                        ignore_schema_mismatch,
+                    )
+                    .await?
                 }
             };
             Ok(format!("恢复完成：{ok} 张表成功，{failed} 张失败"))
         });
-        self.restore_confirming = false;
     }
 
     // ── 冲突记录 ────────────────────────────────────────────────────────────
@@ -12328,6 +12334,7 @@ impl State {
                 self.settings_loading = false;
                 self.settings_message = Some((true, message));
                 self.busy = false;
+                self.restore_confirming = false;
                 self.error = None;
                 self.rebuild_rows();
                 if self.settings_section == 1 {
@@ -12353,6 +12360,7 @@ impl State {
                 self.cloud_orphans_busy = false;
                 self.settings_message = Some((ok, message));
                 self.busy = false;
+                self.restore_confirming = false;
                 // 设置装载失败同样要落加载位（load_settings 的 Err 走本消息），
                 // 否则设置页 spinner 会让 poll 永久续帧。
                 self.settings_loading = false;

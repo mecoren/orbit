@@ -3142,17 +3142,35 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                         "restore-confirm",
                         if s.restore_confirming {
                             "恢复中…"
+                        } else if pending.preview.schema_mismatch {
+                            "强制恢复…"
                         } else {
                             "确认恢复"
                         },
                         true,
                         |s| {
-                            s.ask_danger(
-                                "restore",
-                                "恢复备份",
-                                "将用备份内容覆盖本机现有数据；恢复前建议先导出当前数据。",
-                                "确认恢复",
-                            )
+                            if s.restore_confirming {
+                                return;
+                            }
+                            let mismatch = s
+                                .pending_restore
+                                .as_ref()
+                                .is_some_and(|pending| pending.preview.schema_mismatch);
+                            if mismatch {
+                                s.ask_danger(
+                                    "restore",
+                                    "版本不一致仍要恢复",
+                                    "备份 schema 版本与当前应用不同，忽略差异强制恢复可能导致部分字段丢失或展示异常；此操作不可撤销。",
+                                    "仍要恢复",
+                                )
+                            } else {
+                                s.ask_danger(
+                                    "restore",
+                                    "恢复备份",
+                                    "将用备份内容覆盖本机现有数据；恢复前建议先导出当前数据。",
+                                    "确认恢复",
+                                )
+                            }
                         },
                     )),
             )
