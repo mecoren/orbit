@@ -1477,6 +1477,7 @@ fn titlebar(
                                 .center()
                                 .radius(RADIUS_PILL)
                                 .hover(p.hover)
+                                .press(p.press)
                                 .on_press(|s: &mut State, tx: &mut rune::Tx| {
                                     s.search = rune::TextEdit::new("");
                                     s.rebuild_rows();
@@ -2083,7 +2084,14 @@ fn sidebar(s: &State, p: &Palette) -> El {
                         } else {
                             NONE
                         })
-                        .hover(p.hover)
+                        .hover(if active {
+                            Color {
+                                a: 0.18,
+                                ..p.on_accent
+                            }
+                        } else {
+                            p.hover
+                        })
                         .press(p.press)
                         .on_press(move |s: &mut State| s.begin_filter_edit(id))
                         .child(icon(&icons::SQUARE_PEN, 12.0).color(if active {
@@ -2457,14 +2465,33 @@ fn project_row(
             el().key(format!("project-caret-{id}"))
                 .role("button")
                 .focusable(true)
-                .label(if collapsed { "展开" } else { "折叠" })
-                .size(14.0, 18.0)
+                .label(if collapsed {
+                    "展开项目"
+                } else {
+                    "折叠项目"
+                })
+                .help(if collapsed {
+                    "展开项目"
+                } else {
+                    "折叠项目"
+                })
+                .size(18.0, 22.0)
                 .center()
+                .radius(RADIUS_INNER)
+                .hover(if active {
+                    Color {
+                        a: 0.16,
+                        ..p.on_accent
+                    }
+                } else {
+                    p.hover
+                })
+                .press(p.press)
                 .on_press(move |s: &mut State| s.toggle_project_collapse(id))
                 .child(icon(caret, 12.0).color(if active { p.on_accent } else { p.faint })),
         );
     } else {
-        line = line.child(el().size(14.0, 1.0));
+        line = line.child(el().size(18.0, 1.0));
     }
     line.child(
         el().size(26.0, 26.0)
@@ -2530,6 +2557,7 @@ fn project_row(
             } else {
                 Color { a: 0.22, ..p.warn }
             })
+            .press(p.press)
             .on_press(move |s: &mut State| s.open_project_review(id, title_for_review.clone()))
             .child(
                 text("待回顾")
@@ -2549,7 +2577,14 @@ fn project_row(
             .px(SPACE_SM)
             .center()
             .radius(RADIUS)
-            .hover(p.hover)
+            .hover(if active {
+                Color {
+                    a: 0.16,
+                    ..p.on_accent
+                }
+            } else {
+                p.hover
+            })
             .press(p.press)
             .on_press(move |s: &mut State| s.set_project_archived(id, false))
             .child(
@@ -3163,6 +3198,7 @@ fn primary_button<S: 'static>(
         .key(key.into())
         .role("button")
         .label(name)
+        .help(name)
         .focusable(true)
         .h(CONTROL_HEIGHT)
         .px(SPACE_XL)
@@ -3206,6 +3242,7 @@ fn ghost_button<S: 'static>(
         .key(key.into())
         .role("button")
         .label(name)
+        .help(name)
         .focusable(true)
         .h(CONTROL_HEIGHT)
         .px(SPACE_LG)

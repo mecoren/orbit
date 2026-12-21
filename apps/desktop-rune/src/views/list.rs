@@ -643,15 +643,17 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
             kind,
         } => {
             // 静态分组头：切视图/弹层动画期间同一 rows_gen 内复用上一帧子树。
+            let collapsed = s.collapsed.contains(key);
             let version = (
                 s.rows_gen,
                 s.snapshot_gen,
                 theme::palette_key(p),
                 theme::font_scale().to_bits(),
                 theme::font_weight_level(),
+                collapsed,
             );
             rune::memo(format!("list-head-{key}"), version, || {
-                header_row(p, key, title, *count, *kind)
+                header_row(p, key, title, *count, *kind, collapsed)
             })
         }
         ListRow::Task(idx) => {
@@ -666,7 +668,14 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
     }
 }
 
-fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKind) -> El {
+fn header_row(
+    p: &Palette,
+    key: &str,
+    title: &str,
+    count: usize,
+    kind: HeaderKind,
+    collapsed: bool,
+) -> El {
     let danger = kind == HeaderKind::Overdue;
     let base = if danger { p.danger } else { p.accent };
     let bg = p.on_card(Color { a: 0.08, ..base });
@@ -674,6 +683,14 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
     let key_owned = key.to_string();
     let mut head = row()
         .key(format!("header-{key}"))
+        .role("button")
+        .label(format!("{} 分组（{} 项）", title, count))
+        .help(if collapsed {
+            "展开分组"
+        } else {
+            "折叠分组"
+        })
+        .focusable(true)
         .w_full()
         .h(GROUP_HEADER_HEIGHT)
         .px(CELL_PADDING)
@@ -681,9 +698,20 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
         .center_y()
         .fill(bg)
         .hover(hover)
+        .press(p.press)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .on_press(move |s: &mut State| s.toggle_group(&key_owned))
-        .child(icon(&icons::CHEVRON_DOWN, ICON_XS).color(if danger { p.danger } else { p.accent }))
+        .child(
+            icon(
+                if collapsed {
+                    &icons::CHEVRON_RIGHT
+                } else {
+                    &icons::CHEVRON_DOWN
+                },
+                ICON_XS,
+            )
+            .color(if danger { p.danger } else { p.accent }),
+        )
         .child(
             el().size(7.0, 7.0)
                 .radius(3.5)
@@ -717,6 +745,7 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
                     a: 0.10,
                     ..p.danger
                 })
+                .press(p.press)
                 .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_rollover_menu(tx))
                 .child(icon(&icons::CALENDAR_CLOCK, 12.0).color(p.danger))
                 .child(

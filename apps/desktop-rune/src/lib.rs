@@ -4638,4 +4638,51 @@ mod tests {
         assert_eq!(confirm.target, Some(7));
         assert!(confirm.message.contains("子任务甲"));
     }
+
+    /// 列表分组头可点击折叠/展开：折叠后任务行隐藏，再点恢复。
+    #[test]
+    fn list_group_header_click_toggles_collapsed_rows() {
+        use crate::state::{Page, QuickView};
+
+        let mut task = task_item(1, "逾期任务", 0);
+        task.due_date = Some(crate::logic::now_ms() - 3_600_000);
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            all: 1,
+            undone: 1,
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.task_by_id.insert(1, 0);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-group-toggle-{}", std::process::id()));
+        state.rebuild_rows();
+        assert!(!state.collapsed.contains("overdue"));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(
+            matches!(
+                rt.state.rows.first(),
+                Some(crate::logic::ListRow::Header { key, .. }) if key == "overdue"
+            ),
+            "首行应为逾期分组头：{:?}",
+            rt.state.rows.len()
+        );
+        let (x, y) = rt.find("overdue").expect("overdue header");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.collapsed.contains("overdue"), "点击分组头应折叠");
+        assert!(rt.find("task-1").is_none(), "折叠后任务行隐藏");
+        let (x, y) = rt.find("overdue").expect("overdue header");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(!rt.state.collapsed.contains("overdue"), "再点应展开");
+        assert!(rt.find("task-1").is_some(), "展开后任务行恢复");
+    }
 }
