@@ -3375,7 +3375,7 @@ fn shortcut_help_modal(p: &Palette) -> El {
             list = list.child(
                 row()
                     .w_full()
-                    .h(28.0)
+                    .min_h(28.0)
                     .gap(SPACE_MD)
                     .center_y()
                     .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
@@ -3384,7 +3384,8 @@ fn shortcut_help_modal(p: &Palette) -> El {
                         text(*label)
                             .font(theme::style(theme::TEXT_SMALL))
                             .color(p.ink)
-                            .grow(1.0),
+                            .grow(1.0)
+                            .wrap(),
                     ),
             );
         }

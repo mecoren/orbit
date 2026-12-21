@@ -5245,10 +5245,22 @@ fn setting_row(s: &State, p: &Palette, label: &str, control: Option<El>) -> El {
 }
 
 fn text_field_row(s: &State, p: &Palette, label: &str, input: El) -> El {
-    let body = row_frame(p, true)
-        .key(format!("field-{label}"))
-        .child(label_cell_ex(p, label, s.settings_error_for(label)))
-        .child(el().grow(1.0).min_w(0.0).center_y().child(input));
+    let label_cell = label_cell_ex(p, label, s.settings_error_for(label));
+    let body = if settings_compact_rows() {
+        col()
+            .w_full()
+            .key(format!("field-{label}"))
+            .px(SPACE_XL)
+            .py(SPACE_MD)
+            .gap(SPACE_SM)
+            .child(label_cell.w_full())
+            .child(row().w_full().min_w(0.0).scroll_x().child(input))
+    } else {
+        row_frame(p, true)
+            .key(format!("field-{label}"))
+            .child(label_cell)
+            .child(el().grow(1.0).min_w(0.0).center_y().child(input))
+    };
     located_row(s, p, label, body)
 }
 
@@ -5260,18 +5272,39 @@ fn action_row(
     action: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let body = row_frame(p, true)
-        .key(format!("action-{label}"))
-        .child(label_cell_ex(p, label, s.settings_error_for(label)))
-        .child(
-            el().grow(1.0).max_w(360.0).min_w(0.0).child(
-                text(desc.into())
+    let desc = desc.into();
+    let body = if settings_compact_rows() {
+        col()
+            .w_full()
+            .key(format!("action-{label}"))
+            .px(SPACE_XL)
+            .py(SPACE_MD)
+            .gap(SPACE_SM)
+            .child(label_cell_ex(p, label, s.settings_error_for(label)).w_full())
+            .child(
+                text(desc)
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint)
-                    .truncate(),
-            ),
-        )
-        .child(action_button(p, "row-action", action, false, on_press));
+                    .w_full()
+                    .wrap(),
+            )
+            .child(row().w_full().justify_end().child(action_button(
+                p, "row-action", action, false, on_press,
+            )))
+    } else {
+        row_frame(p, true)
+            .key(format!("action-{label}"))
+            .child(label_cell_ex(p, label, s.settings_error_for(label)))
+            .child(
+                el().grow(1.0).max_w(360.0).min_w(0.0).child(
+                    text(desc)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .truncate(),
+                ),
+            )
+            .child(action_button(p, "row-action", action, false, on_press))
+    };
     located_row(s, p, label, body)
 }
 
@@ -5293,18 +5326,43 @@ fn action_row_tx(
     action: &'static str,
     on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> El {
-    let body = row_frame(p, true)
-        .key(format!("action-{label}"))
-        .child(label_cell_ex(p, label, s.settings_error_for(label)))
-        .child(
-            el().grow(1.0).max_w(360.0).min_w(0.0).child(
-                text(desc.into())
+    let desc = desc.into();
+    let body = if settings_compact_rows() {
+        col()
+            .w_full()
+            .key(format!("action-{label}"))
+            .px(SPACE_XL)
+            .py(SPACE_MD)
+            .gap(SPACE_SM)
+            .child(label_cell_ex(p, label, s.settings_error_for(label)).w_full())
+            .child(
+                text(desc)
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint)
-                    .truncate(),
-            ),
-        )
-        .child(action_button_tx(p, "row-action", action, false, on_press));
+                    .w_full()
+                    .wrap(),
+            )
+            .child(row().w_full().justify_end().child(action_button_tx(
+                p,
+                "row-action",
+                action,
+                false,
+                on_press,
+            )))
+    } else {
+        row_frame(p, true)
+            .key(format!("action-{label}"))
+            .child(label_cell_ex(p, label, s.settings_error_for(label)))
+            .child(
+                el().grow(1.0).max_w(360.0).min_w(0.0).child(
+                    text(desc)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .truncate(),
+                ),
+            )
+            .child(action_button_tx(p, "row-action", action, false, on_press))
+    };
     located_row(s, p, label, body)
 }
 

@@ -239,7 +239,7 @@ pub fn card_footer(p: &Palette, content: impl Into<String>) -> El {
 pub fn row_frame(_p: &Palette, _last: bool) -> El {
     row()
         .w_full()
-        .h(ROW_HEIGHT)
+        .min_h(ROW_HEIGHT)
         .px(SPACE_XL)
         .gap(SPACE_XL)
         .center_y()
