@@ -360,6 +360,8 @@ pub struct CsvImportState {
     /// orbit / todoist / ticktick / ics（与 core 预设键一致）。
     pub preset: String,
     pub preview: Option<orbit_core::api::csv_import_api::CsvImportPreview>,
+    /// 导入完成后的统计（成功/跳过/失败/逐行说明）；弹层保留展示直到用户关闭。
+    pub result: Option<orbit_core::api::csv_import_api::CsvImportStats>,
     pub busy: bool,
     pub error: Option<String>,
     /// 后台导入任务（processed / total 仅用于进度展示）。
@@ -378,6 +380,7 @@ impl Default for CsvImportState {
             content: String::new(),
             preset: "orbit".to_string(),
             preview: None,
+            result: None,
             busy: false,
             error: None,
             job_id: None,
@@ -9413,6 +9416,7 @@ impl State {
             content,
             preset: preset.to_string(),
             preview: None,
+            result: None,
             busy: true,
             error: None,
             job_id: None,
@@ -9440,6 +9444,7 @@ impl State {
         let preset = self.csv_import.preset.clone();
         self.csv_import.busy = true;
         self.csv_import.error = None;
+        self.csv_import.result = None;
         self.spawn(async move {
             Msg::CsvPreview(Box::new(
                 service::preview_csv_import(&content, &preset).await,
@@ -9447,9 +9452,15 @@ impl State {
         });
     }
 
-    /// 确认导入：写入真实库（事件泵随后重拉快照）。
+    /// 确认导入：写入真实库（事件泵随后重拉快照）；必须已有成功预览且待导入 > 0。
     pub fn execute_csv_import(&mut self) {
-        if self.csv_import.busy {
+        if self.csv_import.busy || self.csv_import.result.is_some() {
+            return;
+        }
+        let Some(preview) = self.csv_import.preview.as_ref() else {
+            return;
+        };
+        if preview.preset != self.csv_import.preset || preview.stats.success == 0 {
             return;
         }
         let Some(pool) = self.pool.clone() else {
@@ -9475,6 +9486,29 @@ impl State {
                 self.csv_import.error = Some(error);
             }
         }
+    }
+
+    /// 导入结果摘要（与 Tauri CSV 结果口径一致：含失败数与逐行说明入口）。
+    fn csv_import_summary(stats: &orbit_core::api::csv_import_api::CsvImportStats) -> String {
+        let mut message = format!(
+            "导入完成：成功 {} 行，跳过 {} 行",
+            stats.success, stats.skipped
+        );
+        if stats.failed > 0 {
+            message.push_str(&format!("，失败 {} 行", stats.failed));
+        }
+        message
+    }
+
+    fn finish_csv_import(&mut self, stats: orbit_core::api::csv_import_api::CsvImportStats) {
+        let message = Self::csv_import_summary(&stats);
+        self.csv_import.busy = false;
+        self.csv_import.job_id = None;
+        self.csv_import.cancelling = false;
+        self.csv_import.result = Some(stats);
+        self.settings_message = Some((true, message.clone()));
+        self.push_toast(message, None, ToastKind::Success);
+        self.reload();
     }
 
     /// 导入进度轮询（poll 每 0.2s 调一次；任务结束由 Msg::CsvJobStatus 收口）。
@@ -12737,16 +12771,7 @@ impl State {
             Msg::CsvImported(result) => {
                 self.csv_import.busy = false;
                 match *result {
-                    Ok(stats) => {
-                        let message = format!(
-                            "导入完成：成功 {} 行，跳过 {} 行",
-                            stats.success, stats.skipped
-                        );
-                        self.csv_import = CsvImportState::default();
-                        self.settings_message = Some((true, message.clone()));
-                        self.push_toast(message, None, ToastKind::Success);
-                        self.reload();
-                    }
+                    Ok(stats) => self.finish_csv_import(stats),
                     Err(error) => {
                         self.csv_import.error = Some(error.clone());
                         self.settings_message = Some((false, error));
@@ -12770,14 +12795,7 @@ impl State {
                                     self.csv_import.error = Some(error.clone());
                                     self.settings_message = Some((false, error));
                                 } else if let Some(stats) = status.stats {
-                                    let message = format!(
-                                        "导入完成：成功 {} 行，跳过 {} 行",
-                                        stats.success, stats.skipped
-                                    );
-                                    self.csv_import = CsvImportState::default();
-                                    self.settings_message = Some((true, message.clone()));
-                                    self.push_toast(message, None, ToastKind::Success);
-                                    self.reload();
+                                    self.finish_csv_import(stats);
                                 }
                             }
                         }

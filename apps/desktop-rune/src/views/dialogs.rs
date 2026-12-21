@@ -2111,6 +2111,49 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .wrap(),
         );
     }
+    if let Some(result) = &state.result {
+        let mut summary = format!(
+            "导入完成：成功 {} 条 · 跳过 {} 行",
+            result.success, result.skipped
+        );
+        if result.failed > 0 {
+            summary.push_str(&format!(" · 失败 {} 条", result.failed));
+        }
+        body = body.child(
+            col()
+                .key("csv-import-result")
+                .w_full()
+                .gap(SPACE_XS)
+                .py(SPACE_MD)
+                .child(
+                    text(summary)
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.ink),
+                ),
+        );
+        if !result.notes.is_empty() {
+            let mut notes = col()
+                .key("csv-result-notes")
+                .w_full()
+                .gap(2.0);
+            for note in result.notes.iter().take(20) {
+                notes = notes.child(
+                    text(note.clone())
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.warn)
+                        .wrap(),
+                );
+            }
+            if result.notes.len() > 20 {
+                notes = notes.child(
+                    text(format!("… 另有 {} 条说明", result.notes.len() - 20))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                );
+            }
+            body = body.child(notes);
+        }
+    }
     if let Some(preview) = &state.preview {
         body = body.child(
             row()
@@ -2278,7 +2321,11 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                         .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 );
-            if state.busy {
+            if state.result.is_some() {
+                footer = footer.child(action_button(p, "csv-cancel", "关闭", false, |s| {
+                    s.close_csv_import()
+                }));
+            } else if state.busy {
                 footer = footer.child(action_button(
                     p,
                     "csv-cancel-job",
@@ -2291,13 +2338,18 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                     |s| s.cancel_csv_import(),
                 ));
             } else {
-                footer = footer
-                    .child(action_button(p, "csv-cancel", "取消", false, |s| {
-                        s.close_csv_import()
-                    }))
-                    .child(action_button(p, "csv-confirm", "确认导入", true, |s| {
+                footer = footer.child(action_button(p, "csv-cancel", "取消", false, |s| {
+                    s.close_csv_import()
+                }));
+                if state
+                    .preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.stats.success > 0 && preview.preset == state.preset)
+                {
+                    footer = footer.child(action_button(p, "csv-confirm", "确认导入", true, |s| {
                         s.execute_csv_import()
                     }));
+                }
             }
             footer
         });

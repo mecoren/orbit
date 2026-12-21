@@ -2467,6 +2467,7 @@ mod tests {
                     ..Default::default()
                 },
             }),
+            result: None,
             busy: false,
             error: None,
             job_id: None,
@@ -5603,5 +5604,63 @@ mod tests {
             state.toasts.iter().any(|toast| toast.message.contains("提醒时间格式不正确")),
             "应给出格式错误提示"
         );
+    }
+
+    #[test]
+    fn csv_import_confirm_requires_positive_preview_and_shows_result_notes() {
+        use orbit_core::api::csv_import_api::{CsvImportPreview, CsvImportStats};
+
+        let base_state = || {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(crate::service::Snapshot::default());
+            state.page = crate::state::Page::Settings;
+            state.settings_section = 1;
+            state.csv_import = crate::state::CsvImportState {
+                open: true,
+                file_name: "demo.csv".to_string(),
+                content: "title\n".to_string(),
+                preset: "orbit".to_string(),
+                preview: Some(CsvImportPreview {
+                    preset: "orbit".to_string(),
+                    rows: Vec::new(),
+                    stats: CsvImportStats {
+                        success: 0,
+                        skipped: 2,
+                        failed: 1,
+                        notes: vec!["第 2 行：标题为空".to_string()],
+                    },
+                }),
+                result: None,
+                busy: false,
+                error: None,
+                job_id: None,
+                processed: 0,
+                total: None,
+                cancelling: false,
+            };
+            state
+        };
+        let state = base_state();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("csv-confirm").is_none(), "无可导入行时不得提供确认入口");
+        rt.update(|s, _| s.execute_csv_import());
+        assert!(rt.state.csv_import.job_id.is_none());
+
+        let mut state = base_state();
+        state.csv_import.preview = None;
+        state.csv_import.result = Some(CsvImportStats {
+            success: 2,
+            skipped: 1,
+            failed: 3,
+            notes: vec!["第 4 行：写入失败".to_string()],
+        });
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("csv-import-result").is_some());
+        assert!(rt.find("csv-result-notes").is_some());
+        assert!(rt.find("csv-confirm").is_none(), "完成后只保留关闭入口");
+        assert!(rt.find("csv-cancel").is_some());
     }
 }
