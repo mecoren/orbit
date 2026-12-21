@@ -1016,9 +1016,7 @@ async fn write_import_row(
         }
         Err(e) => {
             stats.failed += 1;
-            stats
-                .notes
-                .push(format!("第 {} 行失败：{e}", source_line));
+            stats.notes.push(format!("第 {} 行失败：{e}", source_line));
         }
     }
 }
@@ -1074,9 +1072,9 @@ async fn attach_import_labels(
         )
         .await
         {
-            stats
-                .notes
-                .push(format!("第 {source_line} 行：关联标签「{name}」出错（{e}）"));
+            stats.notes.push(format!(
+                "第 {source_line} 行：关联标签「{name}」出错（{e}）"
+            ));
         }
     }
 }
@@ -1289,7 +1287,10 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert!((pct - 33.333333333333336).abs() < 1e-9, "小数进度应保留: {pct}");
+        assert!(
+            (pct - 33.333333333333336).abs() < 1e-9,
+            "小数进度应保留: {pct}"
+        );
         let pct2: f64 =
             sqlx::query_scalar("SELECT percent_done FROM todo_tasks WHERE title = '重复标签任务'")
                 .fetch_one(&pool)
