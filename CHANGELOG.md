@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### CMP 第三十五轮：优化计划落地与 Flutter 转只读参考（2026-12-21）
+
+- **Flutter 参考定位**：`apps/mobile` 更名为 `apps/mobile-flutter`（全仓路径引用同步：CI/发布工作流、CMP parity/token/release 脚本、perf-metrics、scripts 与文档）；`AGENTS.md` 新增「Flutter 移动端参考项目定位（2026-12-21 起）」，明确不再新增 Flutter 功能/修复/发布，当前活跃移动壳为 `apps/mobile-cmp`。
+- **Rust FFI 业务域桥（P0-1）**：`orbit-cmp-ffi` 由 5 op 扩至 48 op（任务/项目/标签/子任务/评论/关联/提醒 CRUD、完成推进、分页/搜索/统计、OFS2 备份按路径导出/预览/导入）；`init` 支持可选 `db_key`；Kotlin 新增 `OrbitCoreBridge` 门面；Rust 单测 7/7，跨壳 DTO 键集对拍；挂桌面 FFI 库运行 `OrbitCoreBridgeTest`/`OrbitCoreFfiProbeTest` 通过。
+- **完成时刻毫秒精度（P1-2）**：`Task.doneAtMs` 贯通完成/重开/批量/表单/状态切换；ICS `COMPLETED` 精确秒、OFS2 `done_at` 毫秒往返、CSV 14 列 `done_at` 往返、`TaskBridgeMapper` 映射；仍存 `updatedAt` 日粒度 LWW 边界。
+- **附件 50MB + 打开端口（P1-3）**：单任务 20 个 / 50MB、单文件 50MB 对齐 Flutter；`PlatformFileIO.openBytes`（Android FileProvider ACTION_VIEW + `file_paths.xml open/`、桌面 `Desktop.open`、iOS 回落另存）；详情页非图片点按打开。
+- **无障碍/视觉基线（P2-1）**：`OrbitA11yTest` 2→4 例（toggleable 语义、页头返回钮读屏/48dp、色板 48dp 点选）；`OrbitUiSmokeTest.capture` 增加 16px 采样像素守卫（颜色数≥4、非暗像素≥5%）。
+- **桌面提醒托盘与依赖复核（P2-2/P2-3）**：`ReminderPlatform.notifyNow` 桌面前台提醒走 AWT `TrayIcon` 气泡（无托盘回落 toast）；复核 Miuix 最新 release 仍为 0.9.5-rc06 并留痕；跨壳夹具/FFI/附件/毫秒/无障碍 5 条常态门禁入 `parity-check`。边界：云同步协议互通依赖 P0-1 全量迁移、真机 jank 无设备、iOS Xcode 需 macOS。
+
 ### Rune R52 / GPUI G52 / NSH N52：界面与功能深度优化（2026-12-21）
 
 - **Rune 跨壳偏好与持久化**：`SHARED_KEYS` 20 键接入 `ui_preferences_api`（启动按 mtime/updated_at 对账，save_prefs 镜像导出），主题预设/自定义主题按 Tauri/GPUI schema、视图 kanban↔board、排序键与方向、折叠键双向映射；`table_sort_desc`/`collapsed_groups`/`collapsed_projects` 落 `rune_settings.json`；GPUI 折叠键改 Tauri 逗号口径并兼容旧 JSON；`ui-entry-parity` 校验三壳 20 键同集，`rune-parity` 移除 `ui_preferences` 两条白名单（共享 125）。

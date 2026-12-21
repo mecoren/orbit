@@ -28,7 +28,7 @@
 | 日历周档 / 议程 | ✅ | 月历/周/议程三档；周档单周条 + 本周按日分组（周位移翻页），议程整月按日分组；空日不生成组 |
 | 日历时间轴档 | ✅ | 24h 时段轴 + 1/3/7/14 天跨度 + 15 分钟拖拽；startDate 优先、无时长 30 分钟兜底、并行泳道与项目色；第三十一轮修正截止倒推块拖拽只写 dueTime=起点+时长并夹取起点 |
 | 生物识别解锁 | ✅ Android | BiometricPrompt 闸门 + Android Keystore AES-GCM 保存主密码；启动门「指纹解锁」、设置页开启/关闭、改密/关密自动清理；真机指纹待人工验收 |
-| 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
+| 附件 | ✅ | 添加（单任务 20 个 / 50MB、单文件 50MB，对齐 Flutter）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭）；非图片点按走系统「打开」端口 |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
 | 节假日 | ✅ | 内置 2025–2026（NateScarlet/holiday-cn 快照）+ 设置页按年联网更新缓存；月历「休/班」标记 |
@@ -363,12 +363,28 @@
 | 设置/组件/提醒详情 P2 | ✅ | 小组件快照上限 7 并补布局行 5/6；回收站保留时间含非预设自定义值置顶；「立即清理过期」两段 3s 时停确认；自定义主题色作为下拉首项显示真实 hex；重复编辑器「下次 M月d日（周X）」预览（`previewNextRepeatDay`）；详情提醒行相对时间+重复徽标+预设/自定义编辑；`Round34UiTest` / `WidgetSnapshotTest` / `Round34LogicTest` 覆盖 |
 | 终验 | ✅ | `desktopTest --rerun-tasks` **349/349 ×2**（4m41s / 4m47s，0 fail/0 skip，95 XML）；静态门禁 10 项全 0（ktlint 基线随行号位移重建）+ `bump:check` 0.1.5 + Rust `csv_import` 28/28 + `cmp_backup_interop` 2/2 + changelog 2/2 + `cargo fmt --check`；Debug APK **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / 调试签名 Release **3,994,179 B** / desktop app **135,007,948 B（242 文件）** / MSI **71,229,071 B**；模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1076ms** / p95 **1883ms**、热启 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null` SKIP；详见 `docs/PLAN-2026-12-21-round34.md` §四 |
 
-## 二、差距与平台边界（第三十四轮复核 2026-12-21）
+## 一之二十二、第三十五轮：CMP 优化计划落地与 Flutter 转只读参考（2026-12-21）
+
+> 计划与边界全文见 `docs/PLAN-2026-12-21-round35.md`。同日 `apps/mobile` 更名为 `apps/mobile-flutter`（只读参考；活跃移动壳为 `apps/mobile-cmp`，见根 `AGENTS.md`）。
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| Rust FFI 业务域桥（P0-1） | ✅ 可验证部分 | `orbit-cmp-ffi` 由 5 op 扩至 **48 op**（任务/项目/标签/子任务/评论/关联/提醒 CRUD、完成推进、分页/搜索/统计、OFS2 备份路径导出/预览/导入）；`init` 支持可选 `db_key`；Kotlin 新增 `OrbitCoreBridge` 门面（保留 `OrbitCoreProbe`）；Rust 单测 **7/7**；挂桌面 FFI 库后 `OrbitCoreBridgeTest` 与 `OrbitCoreFfiProbeTest` 通过（0 skip）；跨壳 DTO 字段对拍测试（`task_flutter_dto_v1` 键全集覆盖） |
+| 完成时刻毫秒精度（P1-2） | ✅ | `Task.doneAtMs` 新建/完成/重开/批量/表单/状态切换全链路维护；ICS `COMPLETED` 精确秒、OFS2 `done_at` 毫秒往返、CSV 14 列 `done_at` 往返、`TaskBridgeMapper` 映射；`TimestampPrecisionTest` 三链路通过；仍存 `updatedAt` 日粒度 LWW 边界 |
+| 附件 50MB + 打开端口（P1-3） | ✅ | `AttachmentLimits` 单任务 20 个 / 50MB、单文件 50MB；详情/快加/分享统一引用；`PlatformFileIO.openBytes`（Android FileProvider `ACTION_VIEW` + `file_paths.xml` open/、桌面 `Desktop.open`、iOS 回落另存）；`AttachmentLimitsTest` 通过 |
+| A11y/视觉基线（P2-1） | ✅ | `OrbitA11yTest` 2→4 例（toggleable 语义、页头返回钮读屏/48dp、色板 48dp 点选）；`OrbitUiSmokeTest.capture` 新增 16px 采样像素守卫（颜色数 ≥4、非暗像素 ≥5%，拒绝空白/全黑/单色帧） |
+| 依赖稳定性（P2-2） | ✅ 评估留痕 | Maven Central metadata 复核最新 release 仍为 `0.9.5-rc06`（无 0.9.5 正式版）；保持精确锁版并在 `libs.versions.toml` 留痕 |
+| 桌面提醒托盘（P2-3） | ✅ 部分 | `ReminderPlatform.notifyNow`：桌面 AWT `TrayIcon` 系统托盘气泡（无托盘回落 toast），Android/iOS no-op（系统调度兜底）；前台轮询命中同时发通知；桌面/iOS 其余平台能力与生物识别保持边界 |
+| 跨壳夹具/常态门禁（BOTH-P1-1） | ✅ | `parity-check` 增补 FFI ops/跨壳夹具/附件 50MB 与打开端口/完成毫秒精度/无障碍 5 条断言；Rust `cmp_backup_interop` + CMP `CoreBackupFixtureTest`/`TimestampPrecisionTest` 双向夹具 |
+| 云同步协议互通（P1-1） | ⏸ 边界 | 依赖全量 Rust 业务桥（当前 Kotlin 仓库仍为主路径；core 为分桶 manifest 协议 vs CMP 单文件快照），登记为 P0-1 全量迁移同批，不伪造互通 |
+| 真机 jank / iOS Xcode（P1-4/P1-5） | ⏸ 边界 | 当前无在线 Android 设备（adb 空）、历史为软件 GPU（jank null）；iOS Xcode/IPA/TestFlight 需 macOS |
+
+## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017，`orbit-cmp-ffi` 仅探针）；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐（core 导入自动建/复用标签并关联、小数进度落库）；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
-| 残余体验/语义边界 | 🟡 | 日粒度 LWW/合并冲突语义与日粒度时间戳（`updatedAt`/`doneAt` 为本地 epochDay）导致周回顾 7 天边界、ICS COMPLETED 精确时刻与 Flutter/core 毫秒口径存在固有差异；附件整库 JSON 内嵌 25MB（Flutter 独立表 50MB）、非图片附件仅支持另存（系统「打开」端口待补）与 Flutter 仍有差异；重复任务提醒生命周期/下一实例克隆字段/CSV labels 与进度已在前两轮对齐；CSV/ICS 极端时区与重复字段差异另列审计报告；核心活动流/子对象事件与 30→100 分页已在第三十一轮对齐 |
+| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017）；**`orbit-cmp-ffi` 已由 5 op 扩至 48 op 并具备 `OrbitCoreBridge` 门面与端到端测试（第三十五轮），但尚未切主路径**；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
+| 残余体验/语义边界 | 🟡 | `updatedAt` 仍为本地 epochDay 日粒度 LWW（周回顾 7 天边界与 Flutter 毫秒口径有差异；完成时刻已由第三十五轮 `doneAtMs` 补毫秒并贯通 ICS/OFS2/CSV）；附件上限已对齐 20 个 / 50MB（单文件 50MB）并补非图片系统「打开」端口（仍内嵌整库 JSON，Flutter 为独立文件表）；重复任务提醒生命周期/下一实例克隆字段已对齐；CSV/ICS 极端时区与重复字段差异另列审计报告 |
 | 应用商店灰度 / 回滚账号动作 | 🟡 | `release-rollback.mjs` 覆盖 GitHub Release `latest-cmp.json` 回滚清单；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；冷启动/热启动/PSS 有模拟器实测；真机帧耗时与 Android vitals 需真实设备/商店后台 |
 | iOS Xcode 工程 / 真机打包 | 🟡 | K/N 平台能力与 SwiftUI/Widget 源码已备，CI macOS job 链接三套 framework；Xcode 工程/签名 IPA/TestFlight 需 macOS Xcode 人工落地 |
@@ -378,7 +394,7 @@
 | iOS 小组件 / 磁贴 | 🟡 | `WidgetPlatform.ios` 已接 App Group 共享 UserDefaults 快照/勾选队列；新增 `iosApp/OrbitWidget` SwiftUI WidgetKit 源码与 entitlements；需 macOS Xcode 建 target 验证 |
 | ktlint / detekt 静态分析 | ✅ | 第十九轮接入 ktlint 1.6.0（`scripts/ktlint-check.mjs` + 基线零新增，CI 双工作流执行）；detekt 未接（以 ktlint + `style-check.mjs` + `OrbitA11yTest` 覆盖静态口径） |
 | 导入进度 / 取消 | ✅ | 解析/映射/分批落库在后台任务（`ImportJob`），进度条 + 取消；20MB 字节预检；`CsvImportTest` 取消与分批用例 |
-| 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
+| 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤50MB） |
 | 日历月交互 | ✅ | 左右滑翻月（60dp 阈值）、长按日期新建（预填该日）、4+N 圆点、点圆点改期（今天/明天/下周/选日期，保留原时刻） |
 | 同步设置 | ✅ | 自动同步/五档间隔/修改后立即同步（业务写序号去回环；推送期新写入下轮补推）/进与退前台强制同步/请求超时/跳过 TLS/断开同步；Android 与桌面实现 insecure TLS，iOS 显式边界 |
 | 自动备份云端目标 | ✅ | 本机/云端双目标开关（至少保留一个）；云端目标产出 `.orfullsync` 异步上传，未解锁/未配置如实提示跳过 |
