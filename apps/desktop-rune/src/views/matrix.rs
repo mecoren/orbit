@@ -274,6 +274,7 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
             NONE
         })
         .hover(widgets::row_hover_fill(p))
+        .press(p.press)
         .on_press(move |s: &mut State| s.open_detail(id))
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
             s.open_task_menu(id, press, tx);

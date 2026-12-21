@@ -624,6 +624,10 @@ fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) 
                 [date.weekday().num_days_from_monday() as usize];
             row()
                 .key(format!("cal-range-day-{day}"))
+                .role("button")
+                .label(format!("{} 月 {} 日", date.month(), date.day()))
+                .help("选中该日")
+                .focusable(true)
                 .w_full()
                 .h(ROW_HEIGHT)
                 .px(SPACE_SM)
@@ -636,6 +640,7 @@ fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) 
                     p.card_soft()
                 })
                 .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.select_calendar_day(day))
                 .child(
                     text(format!("{} 月 {} 日", date.month(), date.day()))
@@ -673,6 +678,7 @@ fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) 
                     NONE
                 })
                 .hover(widgets::row_hover_fill(p))
+                .press(p.press)
                 .on_press(move |s: &mut State| s.open_detail(id))
                 .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
                     s.open_task_menu(id, press, tx);
@@ -1307,6 +1313,7 @@ fn agenda_task_row(s: &State, p: &Palette, idx: usize) -> El {
             NONE
         })
         .hover(widgets::row_hover_fill(p))
+        .press(p.press)
         .on_press(move |s: &mut State| s.open_detail(id))
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
             s.open_task_menu(id, press, tx);
@@ -1553,6 +1560,10 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                                     .unwrap_or_else(|| "—".to_string());
                                 row()
                                     .key(format!("yp-task-{id}"))
+                                    .role("button")
+                                    .label(format!("打开任务 {}", task.title))
+                                    .help(format!("打开任务：{}", task.title))
+                                    .focusable(true)
                                     .w_full()
                                     .h(ROW_HEIGHT)
                                     .px(SPACE_MD)
@@ -1564,6 +1575,7 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
                                         NONE
                                     })
                                     .hover(widgets::row_hover_fill(&palette))
+                                    .press(palette.press)
                                     .on_press(move |s: &mut State| s.open_detail(id))
                                     .child(el().size(6.0, 6.0).radius(3.0).fill(if task.done {
                                         palette.faint
@@ -1645,6 +1657,14 @@ fn mini_month(
                 } else {
                     NONE
                 })
+                .hover_fill(if date == today {
+                    p.accent
+                } else if !in_month {
+                    p.hover
+                } else {
+                    p.hover_strong
+                })
+                .press(p.press)
                 .on_press(move |s: &mut State| s.jump_calendar_day(day_ms))
                 .child(
                     text(date.day().to_string())
@@ -1681,8 +1701,14 @@ fn mini_month(
                 .role("button")
                 .focusable(true)
                 .label(format!("{month} 月"))
+                .help(format!("打开 {year} 年 {month} 月"))
                 .w_full()
+                .h(18.0)
+                .px(SPACE_XS)
+                .radius(RADIUS_INNER)
                 .center_y()
+                .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| {
                     s.calendar_month = offset;
                     s.calendar_mode = CalendarMode::Month;
@@ -1733,9 +1759,15 @@ fn day_cell(
         chips = chips.child(
             text(format!("· {}", task.title))
                 .key(format!("cal-chip-{id}"))
+                .role("button")
+                .label(format!("打开任务 {}", task.title))
+                .help(format!("打开任务：{}", task.title))
+                .focusable(true)
                 .font(theme::style(theme::TEXT_MICRO))
                 .color(if task.done { p.faint } else { p.ink })
                 .truncate()
+                .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.open_detail(id))
                 .on_drag(
                     move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
@@ -1765,6 +1797,11 @@ fn day_cell(
                 .focusable(true)
                 .label(label.clone())
                 .help(label)
+                .h(18.0)
+                .px(SPACE_XS)
+                .radius(RADIUS_INNER)
+                .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.calendar_day_popup = Some(day_ms))
                 .child(
                     text(format!("+{hidden} 条"))
@@ -1782,6 +1819,10 @@ fn day_cell(
     let today_badge = 18.0 * theme::font_scale().max(1.0);
     col()
         .key(format!("cal-day-{}", date.num_days_from_ce()))
+        .role("button")
+        .label(format!("{} 月 {} 日", date.month(), date.day()))
+        .help("选中该日期；右键按此日期新建任务")
+        .focusable(true)
         .grow(1.0)
         // 长任务标题是 flex 子项的固有最小宽：不放开 min-width 会把整周格子撑宽溢出网格。
         .min_w(0.0)
@@ -1811,6 +1852,7 @@ fn day_cell(
         })
         // Argus hover 反馈（非选中格轻微加深；今天/选中保持自身底色）。
         .hover(if is_today || selected { NONE } else { p.hover })
+        .press(p.press)
         .on_press(move |s: &mut State| s.select_calendar_day(day_ms))
         // 右键空白格以该日期新建（Tauri `onDayContextMenu` → `openCreateFormOnDate`）。
         .on_secondary_press(move |s: &mut State, _press, tx: &mut rune::Tx| {

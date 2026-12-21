@@ -532,6 +532,7 @@ pub fn repeat_editor(
                 .radius(RADIUS)
                 .fill(if active { p.accent } else { p.control })
                 .hover(p.hover)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.set_repeat_draft_mode(value))
                 .child(
                     text(label.to_string())
@@ -561,6 +562,7 @@ pub fn repeat_editor(
                     .role("button")
                     .focusable(true)
                     .label(format!("周{label}"))
+                    .help(format!("每周{label}"))
                     .checked(active)
                     .h(24.0)
                     .grow(1.0)
@@ -568,6 +570,8 @@ pub fn repeat_editor(
                     .center()
                     .radius(RADIUS)
                     .fill(if active { p.accent_soft() } else { p.control })
+                    .hover(p.hover)
+                    .press(p.press)
                     .on_press(move |s: &mut State| s.toggle_repeat_weekday(bit as i32))
                     .child(
                         text(label.to_string())
@@ -901,12 +905,18 @@ fn labels_section(
         attached = attached.child(
             row()
                 .key(format!("detail-label-{}", label_id))
+                .role("button")
+                .label(format!("移除标签 {}", item.label.title))
+                .help(format!("点击移除标签：{}", item.label.title))
+                .focusable(true)
                 .h(20.0)
                 .px(SPACE_SM)
                 .gap(SPACE_XS)
                 .center_y()
                 .radius(RADIUS_PILL)
                 .fill(p.hover)
+                .hover(p.hover_strong)
+                .press(p.press)
                 .on_press(move |s: &mut State| s.toggle_task_label(label_id))
                 .child(el().size(6.0, 6.0).radius(3.0).fill(color))
                 .child(
@@ -1056,6 +1066,13 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                     el().grow(1.0)
                         .h(22.0)
                         .center_y()
+                        .role("button")
+                        .label(format!("打开关联任务 {title}"))
+                        .help("打开关联任务")
+                        .focusable(true)
+                        .radius(RADIUS_INNER)
+                        .hover(p.hover)
+                        .press(p.press)
                         .on_press(move |s: &mut State| s.open_detail(open_id))
                         .child(
                             text(title)
@@ -1102,11 +1119,16 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
             list = list.child(
                 row()
                     .key(format!("relation-candidate-{id}"))
+                    .role("button")
+                    .label(format!("添加关联 {title}"))
+                    .help("添加关联任务")
+                    .focusable(true)
                     .w_full()
                     .h(26.0)
                     .px(SPACE_SM)
                     .radius(RADIUS)
                     .hover(p.hover)
+                    .press(p.press)
                     .center_y()
                     .on_press(move |s: &mut State| s.add_relation(id))
                     .child(
@@ -1181,6 +1203,11 @@ fn subtasks_section(
                     .color(if is_done { p.faint } else { p.ink })
                     .grow(1.0)
                     .truncate()
+                    .role("button")
+                    .label(format!("编辑子任务 {}", item.title))
+                    .help("点击编辑子任务标题")
+                    .focusable(true)
+                    .hover(p.hover)
                     .on_press(move |s: &mut State| s.begin_subtask_edit(id, &title)),
             );
         }
@@ -1239,10 +1266,23 @@ fn subtasks_section(
             )
             .child(el().grow(1.0))
             .child(
-                text("取消")
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.muted)
-                    .on_press(|s: &mut State| s.clear_subtask_parent()),
+                el().key("subtask-parent-cancel")
+                    .role("button")
+                    .label("取消")
+                    .help("取消挂到该子任务下")
+                    .focusable(true)
+                    .h(22.0)
+                    .px(SPACE_SM)
+                    .center()
+                    .radius(RADIUS_INNER)
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(|s: &mut State| s.clear_subtask_parent())
+                    .child(
+                        text("取消")
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(p.muted),
+                    ),
             )
     } else {
         el()
@@ -1578,6 +1618,9 @@ fn attachments_section(s: &State, p: &Palette) -> El {
             .unwrap_or_else(|| icon(&icons::PAPERCLIP, ICON_XS).color(p.muted));
         let mut entry = row()
             .key(format!("detail-attachment-{link_id}"))
+            .role("button")
+            .label(format!("打开附件 {}", item.original_name))
+            .help(format!("打开附件：{}", item.original_name))
             .w_full()
             .h(28.0)
             .px(SPACE_SM)
@@ -1585,6 +1628,7 @@ fn attachments_section(s: &State, p: &Palette) -> El {
             .center_y()
             .radius(RADIUS)
             .hover(p.hover)
+            .press(p.press)
             .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 if is_image && s.attachment_thumbs.contains_key(&hash) {
                     s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
@@ -1619,6 +1663,7 @@ fn attachments_section(s: &State, p: &Palette) -> El {
                     .center()
                     .radius(RADIUS)
                     .hover(p.hover)
+                    .press(p.press)
                     .on_press(|s: &mut State| s.run_sync_now())
                     .child(
                         text("立即同步")
