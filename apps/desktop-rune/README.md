@@ -24,16 +24,17 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `c5cfdca44d`，
-> 2026-12-20 最新 dev；该版已退役 wgpu/winit/parley fork，Windows 直连原生
+> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `c43facd47`，
+> 2026-12-22 最新 dev；该版已退役 wgpu/winit/parley fork，Windows 直连原生
 > DX12/Win32 后端，不再需要 `[patch.crates-io]` 的 vendor 补丁）；`Cargo.lock`
 > 固定依赖图。本机弱网可用 `.cargo/local.toml` 指向**同一 rev** 的本地
 > checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> c5cfdca44d4fd69710fa1b67bc4db72a05734d17`，再把
+> `git -C <rune> worktree add <dir> c43facd477adbae0c5ea95717e046e9df0780620`，再把
 > `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
-> 否则 `openssl-src` 会因 MSYS perl 受限失败。
+> 否则 `openssl-src` 会因 MSYS perl 受限失败；另需把 `TEMP`/`TMP` 指向仓库内
+> 绝对路径目录（如 `target/tmp`），否则 MSVC `lib.exe` 会因默认临时目录不可写报 1104。
 
 本地离线开发：复制下面的补丁配置到 `.cargo/local.toml`（已 gitignore），
 把 git 依赖指到本机 Rune checkout，然后所有 cargo 命令加

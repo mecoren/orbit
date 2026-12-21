@@ -26,7 +26,7 @@ required-features = ["tooling"]
 # 真实消费的能力，裁掉 web-browser / web-video / media(音频视频) / macos-media /
 # windows-media / pdf-preview / spellcheck / hunspell / devtools / json / jspi /
 # svg-raster / icc（`tooling` 特性会按需带回 devtools+headless+json）。
-rune = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1b67bc4db72a05734d17", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "c43facd477adbae0c5ea95717e046e9df0780620", default-features = false, features = [
     # 运行时与渲染（桌面壳 / CPU 首帧 / retained paint / 局部损伤 / 虚拟列表 / 弹层特效）
     "full-runtime",
     "desktop-shell",
@@ -68,7 +68,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1
     "animated",
     "svg",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c5cfdca44d4fd69710fa1b67bc4db72a05734d17", default-features = false, features = ["menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c43facd477adbae0c5ea95717e046e9df0780620", default-features = false, features = ["menu"] }
 orbit-core = { path = "../../crates/orbit-core" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }

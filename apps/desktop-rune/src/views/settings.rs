@@ -3749,7 +3749,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         Some(info_text(
             p,
             format!(
-                "{} {} · 循迹 v{} · Rune dev c5cfdca4",
+                "{} {} · 循迹 v{} · Rune dev c43facd4",
                 std::env::consts::OS,
                 std::env::consts::ARCH,
                 env!("CARGO_PKG_VERSION")
@@ -4262,13 +4262,13 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev c5cfdca4",
+        "dev c43facd4",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev c5cfdca4",
+        "dev c43facd4",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
