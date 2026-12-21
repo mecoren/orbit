@@ -2011,7 +2011,7 @@ mod tests {
                 rows: vec![CsvImportRow {
                     source_line: 2,
                     project_title: None,
-                    labels: Vec::new(),
+                    labels: vec!["工作".to_string()],
                     input: TodoTaskCreateInput {
                         title: "示例任务".to_string(),
                         ..Default::default()
@@ -2020,6 +2020,7 @@ mod tests {
                 }],
                 stats: CsvImportStats {
                     success: 1,
+                    notes: vec!["第 3 行：标题为空，已跳过".to_string()],
                     ..Default::default()
                 },
             }),
@@ -2039,6 +2040,8 @@ mod tests {
             "csv-preset-opt-2",
             "csv-preset-opt-3",
             "csv-preview-stats",
+            "csv-preview-notes",
+            "csv-row-labels-2",
             "csv-confirm",
             "csv-cancel",
         ] {
@@ -4528,5 +4531,111 @@ mod tests {
         state.cancel_simple_confirm();
         assert!(state.simple_confirm.is_none());
         assert_eq!(state.multi.len(), 2);
+    }
+
+    /// 关于页开源组件：查询/来源筛选/排序/详情展开均可交互。
+    #[test]
+    fn about_oss_filter_sort_and_detail_render() {
+        use crate::state::Page;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::About;
+        state.about_tab = 3;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-about-oss-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "about-oss-query",
+            "about-oss-filter",
+            "about-oss-sort",
+            "about-oss-dir",
+            "setting-rune",
+            "setting-tokio",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+
+        rt.update(|s, _| s.about_oss_filter = 1);
+        rt.frame(0.0);
+        assert!(rt.find("setting-rune").is_some());
+        assert!(rt.find("setting-rune-kit").is_some());
+        assert!(
+            rt.find("setting-tokio").is_none(),
+            "来源筛选应隐藏第三方组件"
+        );
+
+        rt.update(|s, _| {
+            s.about_oss_filter = 0;
+            s.about_oss_query = rune::TextEdit::new("serde");
+        });
+        rt.frame(0.0);
+        assert!(rt.find("setting-serde").is_some());
+        assert!(rt.find("setting-serde_json").is_some());
+        assert!(rt.find("setting-tokio").is_none(), "查询应过滤组件");
+
+        rt.update(|s, _| {
+            s.about_oss_filter = 1;
+            s.about_oss_query = rune::TextEdit::new("");
+            s.about_oss_sort = 0;
+            s.about_oss_desc = false;
+        });
+        rt.frame(0.0);
+        let (x, y) = rt
+            .find("about-oss-toggle-rune")
+            .expect("rune detail toggle");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find("about-oss-detail-rune").is_some(),
+            "点击详情应展开组件明细"
+        );
+    }
+
+    /// 诊断分区补齐运行环境与设备标识（可复制）行。
+    #[test]
+    fn diagnostics_shows_environment_and_device_id() {
+        use crate::state::Page;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Settings;
+        state.settings_section = 11;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-diagnostics-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "setting-运行环境",
+            "action-设备标识",
+            "setting-数据库体积",
+            "setting-附件缓存",
+            "setting-墓碑行",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
+    /// 附件移除与子任务删除先走二次确认弹层（R52）。
+    #[test]
+    fn attachment_and_subtask_delete_require_confirmation() {
+        let mut state = State::default();
+        state.ask_remove_attachment(9);
+        let confirm = state.simple_confirm.as_ref().expect("attachment confirm");
+        assert_eq!(confirm.kind, "attachment-remove");
+        assert_eq!(confirm.target, Some(9));
+        state.cancel_simple_confirm();
+        assert!(state.simple_confirm.is_none());
+
+        state.ask_delete_subtask(7, "子任务甲");
+        let confirm = state.simple_confirm.as_ref().expect("subtask confirm");
+        assert_eq!(confirm.kind, "subtask-delete");
+        assert_eq!(confirm.target, Some(7));
+        assert!(confirm.message.contains("子任务甲"));
     }
 }

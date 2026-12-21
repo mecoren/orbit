@@ -1634,7 +1634,7 @@ fn attachments_section(s: &State, p: &Palette) -> El {
             &icons::X,
             "移除附件",
             false,
-            move |s: &mut State| s.remove_attachment(link_id),
+            move |s: &mut State| s.ask_remove_attachment(link_id),
         ));
         list = list.child(entry);
     }

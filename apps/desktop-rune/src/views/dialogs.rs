@@ -2124,6 +2124,29 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                         .color(p.faint),
                 ),
         );
+        if !preview.stats.notes.is_empty() {
+            let mut notes = col()
+                .key("csv-preview-notes")
+                .w_full()
+                .gap(2.0)
+                .pb(SPACE_SM);
+            for note in preview.stats.notes.iter().take(6) {
+                notes = notes.child(
+                    text(note.clone())
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.warn)
+                        .wrap(),
+                );
+            }
+            if preview.stats.notes.len() > 6 {
+                notes = notes.child(
+                    text(format!("… 另有 {} 条说明", preview.stats.notes.len() - 6))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                );
+            }
+            body = body.child(notes);
+        }
         let mut rows = col().key("csv-preview-list").w_full();
         for entry in preview.rows.iter().take(50) {
             let title = if entry.input.title.is_empty() {
@@ -2156,6 +2179,26 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .truncate(),
                 );
+            if !entry.labels.is_empty() {
+                let labels = entry
+                    .labels
+                    .iter()
+                    .map(|label| format!("#{label}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                line = line
+                    .child(
+                        text(labels)
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.accent)
+                            .max_w(140.0)
+                            .truncate(),
+                    )
+                    .child(
+                        el().key(format!("csv-row-labels-{}", entry.source_line))
+                            .a11y_hidden(),
+                    );
+            }
             if let Some(reason) = &entry.skip_reason {
                 line = line.child(
                     text(reason.clone())
