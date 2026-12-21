@@ -198,6 +198,76 @@
                 android:textColor="#E6E8EE"
                 android:textSize="13sp" />
         </LinearLayout>
+        <LinearLayout
+            android:id="@+id/widget_row_5"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_check_5"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:gravity="center"
+                android:text="○"
+                android:textColor="#A9B0BE"
+                android:textSize="18sp" />
+
+            <View
+                android:id="@+id/widget_bar_5"
+                android:layout_width="3dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="8dp"
+                android:background="#60A5FA" />
+
+            <TextView
+                android:id="@+id/widget_title_5"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:text=""
+                android:textColor="#E6E8EE"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_row_6"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_check_6"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:gravity="center"
+                android:text="○"
+                android:textColor="#A9B0BE"
+                android:textSize="18sp" />
+
+            <View
+                android:id="@+id/widget_bar_6"
+                android:layout_width="3dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="8dp"
+                android:background="#60A5FA" />
+
+            <TextView
+                android:id="@+id/widget_title_6"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:text=""
+                android:textColor="#E6E8EE"
+                android:textSize="13sp" />
+        </LinearLayout>
+
     </LinearLayout>
 
     <TextView

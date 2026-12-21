@@ -128,6 +128,20 @@ fun formatRelativeTime(epochMillis: Long, nowMillis: Long = Clock.System.now().t
     return "${dt.year}-$mo-$d"
 }
 
+/** 相对时间（用于提醒行，对齐 Flutter relativeFromNow）：未来给「N分钟后/小时后/天后」，过去走 [formatRelativeTime]。 */
+fun relativeFromNow(epochMillis: Long, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String {
+    val diff = nowMillis - epochMillis
+    if (diff <= 0) {
+        val ahead = -diff
+        return when {
+            ahead < 3_600_000L -> "${ahead / 60_000L}分钟后"
+            ahead < 86_400_000L -> "${ahead / 3_600_000L}小时后"
+            else -> "${ahead / 86_400_000L}天后"
+        }
+    }
+    return formatRelativeTime(epochMillis, nowMillis)
+}
+
 /** 提醒时间戳 → 本地「HH:mm」（列表行提醒徽标用）。 */
 fun formatReminderClock(epochMillis: Long): String {
     val dt = Instant.fromEpochMilliseconds(epochMillis)

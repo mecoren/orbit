@@ -27,6 +27,8 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.RepeatDraft
 import cn.wait.orbit.cmp.data.RepeatEnd
 import cn.wait.orbit.cmp.data.RepeatMode
+import cn.wait.orbit.cmp.data.previewNextRepeatDay
+import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitMonthGrid
@@ -46,6 +48,8 @@ import top.yukonga.miuix.kmp.basic.Text
 fun showRepeatEditor(
     overlay: OrbitOverlayState,
     initial: RepeatDraft,
+    /** 预览锚点（任务当前截止日；null = 不显示「下次」预览）。 */
+    anchorDay: Int? = null,
     onSave: (RepeatDraft) -> Unit,
 ) {
     overlay.show {
@@ -76,6 +80,16 @@ fun showRepeatEditor(
                         showEndCalendar = false
                     })
                 }
+            }
+            val nextDay = previewNextRepeatDay(draft, anchorDay, today.epochDay())
+            if (nextDay != null) {
+                Spacer(Modifier.height(6.dp))
+                val d = dateFromEpochDay(nextDay)
+                Text(
+                    "下次 ${d.month.number}月${d.day}日（${d.weekdayText()}）",
+                    color = colors.accent,
+                    fontSize = 12.sp,
+                )
             }
             if (draft.mode != RepeatMode.NONE) {
                 Spacer(Modifier.height(10.dp))

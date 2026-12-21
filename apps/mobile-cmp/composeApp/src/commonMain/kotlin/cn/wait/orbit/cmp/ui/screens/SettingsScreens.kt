@@ -193,11 +193,11 @@ fun SettingsScreen(state: OrbitAppState) {
                             title = "保留时间",
                             value = trashRetentionLabel(retention),
                             onClick = {
-                                val options = listOf(7, 30, 90, 0)
+                                val options = trashRetentionOptions(retention)
                                 showSelectSheet(
                                     overlay,
                                     "回收站保留时间",
-                                    options.map { if (it == 0) "永久" else "$it 天" },
+                                    options.map { trashRetentionLabel(it) },
                                     options.indexOf(retention).coerceAtLeast(0),
                                 ) { index ->
                                     state.repo.updateSettings { it.copy(trashRetentionDays = options[index]) }
@@ -214,9 +214,28 @@ fun SettingsScreen(state: OrbitAppState) {
                                 if (retention <= 0) {
                                     state.showToast("当前为永久保留，无需清理")
                                 } else {
-                                    showConfirm(overlay, "清理过期任务", "将彻底删除超过保留时间的回收站任务，无法恢复。", "清理", true) {
-                                        val count = state.repo.purgeExpired()
-                                        state.showToast(if (count > 0) "已清理 $count 项过期任务" else "没有过期任务")
+                                    // 对齐 Flutter：批量物理删除走两段式确认，每段 3 秒时停。
+                                    showConfirm(
+                                        overlay,
+                                        "清理过期任务",
+                                        "立即执行一次保留期清理（等价于后台守护每 60 秒的一轮）。" +
+                                            "只物理删除已超过 $retention 天保留期的任务。" +
+                                            "确认后还需再确认一次才会真正执行。",
+                                        "继续",
+                                        true,
+                                        holdSeconds = 3,
+                                    ) {
+                                        showConfirm(
+                                            overlay,
+                                            "再次确认：清理过期任务",
+                                            "确认后将物理删除已超过 $retention 天保留期的任务，该操作不可撤销。",
+                                            "立即清理",
+                                            true,
+                                            holdSeconds = 3,
+                                        ) {
+                                            val count = state.repo.purgeExpired()
+                                            state.showToast(if (count > 0) "已清理 $count 项过期任务" else "没有过期任务")
+                                        }
                                     }
                                 }
                             },
@@ -535,6 +554,12 @@ private fun formatSyncTime(epochMillis: Long): String {
 private fun trashRetentionLabel(days: Int): String =
     if (days <= 0) "永久" else "$days 天"
 
+/** 回收站保留时间选项（对齐 Flutter `_trashRetentionItems`）：非预设的存量值置顶保留。 */
+internal fun trashRetentionOptions(current: Int): List<Int> {
+    val presets = listOf(7, 30, 90, 0)
+    return if (current in presets) presets else listOf(current) + presets
+}
+
 /** 每日摘要编辑器：任意时分（0–23 / 0–59）+ 正文预览 + 关闭入口（对齐 Flutter 设置卡）。 */
 private fun showDigestEditor(state: OrbitAppState, overlay: OrbitOverlayState) {
     overlay.show {
@@ -617,8 +642,15 @@ fun AppearanceScreen(state: OrbitAppState) {
     val seedIndex = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.indexOfFirst {
         it.hex.equals(accentHex, ignoreCase = true)
     }
-    val themeColorItems = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.map { it.label } + "自定义…"
-    val selectedThemeColor = if (seedIndex >= 0) seedIndex else cn.wait.orbit.cmp.core.theme.OrbitSeedColors.size
+    val customAccent = seedIndex < 0
+    // 对齐 Flutter：当前自定义色置顶为可选项，行尾显示真实色值而非「自定义…」。
+    val themeColorItems = buildList {
+        if (customAccent) add(accentHex)
+        addAll(cn.wait.orbit.cmp.core.theme.OrbitSeedColors.map { it.label })
+        add("自定义…")
+    }
+    val customActionIndex = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.size + if (customAccent) 1 else 0
+    val selectedThemeColor = if (customAccent) 0 else seedIndex
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "外观", onBack = { state.back() })
@@ -677,15 +709,19 @@ fun AppearanceScreen(state: OrbitAppState) {
                             items = themeColorItems,
                             selectedIndex = selectedThemeColor,
                             onSelectedIndexChange = { index ->
-                                if (index >= cn.wait.orbit.cmp.core.theme.OrbitSeedColors.size) {
+                                if (index == customActionIndex) {
                                     showColorPickerSheet(overlay, accentHex) { hex ->
                                         state.repo.updateSettings { it.copy(accentHex = hex) }
                                         state.showToast("主题色已更新")
                                     }
                                 } else {
-                                    state.repo.updateSettings {
-                                        it.copy(accentHex = cn.wait.orbit.cmp.core.theme.OrbitSeedColors[index].hex)
+                                    val hex = if (customAccent && index == 0) {
+                                        accentHex
+                                    } else {
+                                        val seed = if (customAccent) index - 1 else index
+                                        cn.wait.orbit.cmp.core.theme.OrbitSeedColors[seed].hex
                                     }
+                                    state.repo.updateSettings { it.copy(accentHex = hex) }
                                     state.showToast("主题色已更新")
                                 }
                             },

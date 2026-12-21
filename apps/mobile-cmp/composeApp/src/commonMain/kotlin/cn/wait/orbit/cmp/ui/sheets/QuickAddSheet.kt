@@ -42,6 +42,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.formatReminderAt
+import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.nextMonday
 import cn.wait.orbit.cmp.core.time.nowLocalDateTime
@@ -557,6 +558,8 @@ fun showReminderPickerAdvanced(
     startTime: Int? = null,
     durationMinutes: Int? = null,
     holidays: List<cn.wait.orbit.cmp.data.model.HolidayEntry> = emptyList(),
+    /** 编辑已有提醒时的初值（日期选择器预选/预填该时刻；null = 跟随截止锚点）。 */
+    initialMs: Long? = null,
     onPick: (Long?) -> Unit,
 ) {
     overlay.show {
@@ -580,7 +583,13 @@ fun showReminderPickerAdvanced(
                 icon = OrbitIconName.calendar,
                 title = "选择具体日期…",
                 onClick = {
-                    showDatePicker(overlay, dueDate, dueTime, holidays = holidays) { day, time ->
+                    val init = initialMs?.let { millisToDayAndMinutes(it) }
+                    showDatePicker(
+                        overlay,
+                        init?.first ?: dueDate,
+                        init?.second ?: dueTime,
+                        holidays = holidays,
+                    ) { day, time ->
                         onPick(
                             day?.let {
                                 epochDayStartMillis(it) + (time ?: (9 * 60)).toLong() * 60_000L
@@ -922,6 +931,7 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                         endParam = form.repeatEndParam,
                         fromDone = form.repeatFromDone,
                     ),
+                    anchorDay = form.dueDate,
                 ) { d ->
                     form.repeatMode = d.mode
                     form.repeatAfter = d.after

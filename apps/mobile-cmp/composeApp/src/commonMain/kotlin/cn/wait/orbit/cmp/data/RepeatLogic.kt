@@ -5,6 +5,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.startOfWeek
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.Task
 import kotlinx.datetime.LocalDate
 
@@ -240,6 +241,31 @@ internal fun nthWeekdayOfMonth(year: Int, month: Int, nth: Int, weekdayIndex: In
 
 private fun daysInMonthOf(year: Int, month: Int): Int =
     if (month == 12) 31 else (LocalDate(year, month + 1, 1).epochDay() - LocalDate(year, month, 1).epochDay())
+
+/**
+ * 重复编辑器「下次」预览日（对齐 Flutter `nextRepeatLabel`，本地日粒度）：
+ * 无规则/无锚点返回 null；按完成日从今天起算一个完整步长，否则从锚点推进并
+ * 快进到严格晚于今天（长期逾期落在最近未来序列点）。非法月配置回落日号语义。
+ */
+fun previewNextRepeatDay(
+    draft: RepeatDraft,
+    anchorDay: Int?,
+    today: Int = todayLocal().epochDay(),
+): Int? {
+    val normalized = draft.normalized()
+    if (normalized.mode == RepeatMode.NONE || anchorDay == null) return null
+    val after = normalized.after.coerceAtLeast(1)
+    fun step(base: Int): Int? =
+        nextByMode(base, normalized.mode, after, normalized.weekdays, normalized.monthMode, normalized.nthWeek)
+    if (normalized.fromDone) return step(today)
+    var candidate = step(anchorDay) ?: return null
+    var guard = 0
+    while (candidate <= today && guard < 5000) {
+        candidate = step(candidate) ?: return null
+        guard++
+    }
+    return candidate.takeIf { it > today }
+}
 
 /** 重复摘要（详情/行内元信息共用）：模式标签 + 结束/按完成日后缀。 */
 fun repeatLabel(task: Task): String {

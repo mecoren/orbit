@@ -152,7 +152,7 @@ class OrbitWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(id(context, "widget_list"), if (count > 0) View.VISIBLE else View.GONE)
             views.setViewVisibility(id(context, "widget_empty"), if (count > 0) View.GONE else View.VISIBLE)
 
-            snapshot?.items?.take(5)?.forEachIndexed { index, item ->
+            snapshot?.items?.take(WidgetSnapshotBuilder.LIMIT)?.forEachIndexed { index, item ->
                 val row = id(context, "widget_row_$index")
                 val title = id(context, "widget_title_$index")
                 val check = id(context, "widget_check_$index")

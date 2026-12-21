@@ -56,10 +56,9 @@ import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.formatRelativeTime
-import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
+import cn.wait.orbit.cmp.core.time.relativeFromNow
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.formatMinutes
-import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -295,7 +294,11 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     )
                     OrbitDivider(Modifier.padding(start = 44.dp))
                     OrbitInfoRow(OrbitIconName.repeat, "重复", repeatLabel(task), onClick = {
-                        showRepeatEditor(overlay, cn.wait.orbit.cmp.data.RepeatDraft.fromTask(task)) { draft ->
+                        showRepeatEditor(
+                            overlay,
+                            cn.wait.orbit.cmp.data.RepeatDraft.fromTask(task),
+                            anchorDay = task.dueDate,
+                        ) { draft ->
                             state.repo.updateTask(
                                 taskId,
                                 if (draft.mode == cn.wait.orbit.cmp.data.RepeatMode.NONE) "关闭重复" else "更新了重复规则",
@@ -508,32 +511,47 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             Spacer(Modifier.width(8.dp))
                             Column(
                                 modifier = Modifier.weight(1f).clickable {
-                                    val (day, minutes) = millisToDayAndMinutes(reminder.remindAt)
-                                    showDatePicker(
+                                    // 对齐 Flutter：提醒编辑走同一「预设档 + 具体时间 + 清除」选择器，
+                                    // 初值取当前提醒时刻。
+                                    showReminderPickerAdvanced(
                                         overlay,
-                                        day,
-                                        minutes,
+                                        task.dueDate,
+                                        task.dueTime,
+                                        task.startDate,
+                                        task.startTime,
+                                        task.durationMinutes,
                                         holidays = state.repo.data.holidays,
-                                    ) { pickedDay, pickedTime ->
-                                        if (pickedDay != null) {
+                                        initialMs = reminder.remindAt,
+                                    ) { at ->
+                                        if (at != null) {
                                             state.repo.updateReminder(
                                                 taskId = taskId,
                                                 reminderId = reminder.id,
-                                                remindAt = dayAndMinutesToMillis(pickedDay, pickedTime ?: minutes),
+                                                remindAt = at,
                                                 isConstant = reminder.isConstant,
                                             )
                                             state.showToast("已更新提醒")
+                                        } else {
+                                            state.repo.deleteReminder(taskId, reminder.id)
+                                            state.showToast("已移除提醒")
                                         }
                                     }
                                 },
                             ) {
-                                Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(relativeFromNow(reminder.remindAt), color = colors.secondaryText, fontSize = 11.sp)
+                                }
                                 if (reminder.isConstant) {
                                     Text(
                                         "持续提醒 · ${cn.wait.orbit.cmp.data.ConstantInterval.label(reminder.intervalMs ?: 0)}",
                                         color = colors.accent,
                                         fontSize = 10.sp,
                                     )
+                                }
+                                if (task.repeatMode != 0 || task.repeatDays != 0 || task.repeatWeekdays != 0) {
+                                    Text(repeatLabel(task), color = colors.accent, fontSize = 10.sp)
                                 }
                             }
                             Text(

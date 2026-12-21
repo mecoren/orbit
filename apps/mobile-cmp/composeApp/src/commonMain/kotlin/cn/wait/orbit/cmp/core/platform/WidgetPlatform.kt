@@ -51,7 +51,7 @@ object WidgetEvents {
 
 /** 小组件快照构建（纯函数）：今日截止 + 逾期未完成，按优先级降序/截止升序/id 升序（对齐 core widget_api）。 */
 object WidgetSnapshotBuilder {
-    const val LIMIT = 5
+    const val LIMIT = 7
 
     fun build(tasks: List<Task>, today: Int, now: Long = 0L): WidgetSnapshot {
         val due = tasks.asSequence()

@@ -57,11 +57,12 @@ class WidgetSnapshotTest {
     }
 
     @Test
-    fun capsRowsAtFiveButKeepsCount() {
+    fun capsRowsAtSevenButKeepsCount() {
         val repo = OrbitRepository(WidgetStorage())
         repeat(8) { repo.createTask(TaskDraft(title = "任务$it", dueDate = today)) }
         val snapshot = WidgetSnapshotBuilder.build(repo.activeTasks, today)
         assertEquals(8, snapshot.count)
-        assertEquals(WidgetSnapshotBuilder.LIMIT, snapshot.items.size)
+        assertEquals(7, snapshot.items.size)
+        assertEquals(7, WidgetSnapshotBuilder.LIMIT)
     }
 }
