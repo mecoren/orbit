@@ -52,7 +52,7 @@ rune-kit = { path = "<rune>/crates/rune-kit" }
 - **功能对齐（Tauri 基准）**：云端孤儿附件逐项勾选（全选/取消全选、已选汇总、5s 冷静期、选中/全部删除 hash+epoch CAS、stale/部分失败文案、删后自动重扫）；字体族设置跨壳对齐（`Prefs.font_family` + 共享镜像往返、外观页输入/应用/清除、`theme::set_font_family` 经 `Family::intern` 接管默认 sans 槽）；DEV-only 测试数据区（300/1,200/5,000 规模、两步确认、release 无入口）；表格排序方向/分组折叠/项目折叠/字体族持久化回归。
 - **UI 优化**：云端孤儿行 hover/tooltip 与长文件名截断；900×600 × 字号档 0/2/4 × 全视图/页面/13 设置分区零横向 Escape（夹具覆盖新行）；`rune-style-audit` 42→**48/48**。
 - **性能优化**：字体族热路径无锁（原子 Acquire/Release 缓存 interned 家族）；设置搜索命中缓存（查询串+动态来源指纹，单条有界，切分区/清搜索释放），搜索页每帧不再重建动态目录。
-- **验证**：`cargo test --lib` **245 passed ×2**；`cargo fmt -p orbit-rune -- --check` / check / clippy（含 tooling）0；八门禁全绿（`RUNE_PARITY_OK` 共享 127 / Tauri 34 / Rune 12；`UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`；`RUNE_STYLE_AUDIT_OK（48/48）`；`audit-unbounded --gate` 0；`oss-parity --gate`；`VERSION_SYNC_OK 0.1.5`；`RUNE_GATE_OK（20 项）`）；边界见 `docs/38 §五`。
+- **验证**：`cargo test --lib` **245 passed ×2**（最终 pin `4093099a`）；`cargo fmt -p orbit-rune -- --check` / check / clippy（含 tooling）0；八门禁全绿（`RUNE_PARITY_OK` 共享 127 / Tauri 34 / Rune 12；`UI_ENTRY_PARITY_OK`；`CROSS_SHELL_GEOMETRY_OK`；`RUNE_STYLE_AUDIT_OK（48/48）`；`audit-unbounded --gate` 0；`oss-parity --gate`；`VERSION_SYNC_OK 0.1.5`；`RUNE_GATE_OK（20 项）`）；生产 release `orbit-rune.exe` **79,917,568 B**（sha256 前 16 `61f5ef0c7763481a`），`perf_probe.py` 真窗启动两跑成功；边界见 `docs/38 §五`。
 
 ## 功能面（R51，2026-12-21）
 

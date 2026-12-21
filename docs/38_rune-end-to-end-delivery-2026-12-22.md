@@ -100,11 +100,11 @@
 | R53-2-4 | 完成 | `c3904298`：`rune-style-audit` 42→**48/48**（云端孤儿逐项、字体族跨壳/无锁热路径、DEV 测试数据、布局矩阵、搜索缓存 6 项）；clippy `collapsible_if` 修复 |
 | R53-3-1 | 完成 | `c9625e3f`：`theme::style()` 字体族热路径无锁（`FONT_FAMILY_PTR/LEN` 原子 Acquire/Release，interned `&'static str`，无锁无分配）；`font_family_applies_to_sans_slot_and_clears` 用例 |
 | R53-3-2 | 完成 | `831203cb`：设置搜索命中缓存（查询串 + 动态来源指纹 → 命中列表，单条有界，切分区/清搜索释放）；搜索页每帧不再重建动态目录；缓存复用/数据变化失效/清空用例；**245 passed** |
-| R53-3-3 | 完成 | 本提交：fmt（`cargo fmt -p orbit-rune -- --check` + 改动文件 `rustfmt --check` 0）、check 0、clippy `-D warnings` 0、`cargo test --lib` **245 passed ×2**、八门禁全绿；文档/CHANGELOG/README/账本回填（release 产物见 §五） |
+| R53-3-3 | 完成 | 终验前追新 `853120a0`（Rune/Rune Kit 至最新 `4093099a`）+ 收口提交：fmt（`cargo fmt -p orbit-rune -- --check` 0）、check 0、clippy（tooling）`-D warnings` 0、`cargo test --lib` **245 passed ×2**、八门禁复跑全绿；生产 release **79,917,568 B / sha256 前 16 `61f5ef0c7763481a`**，`perf_probe.py` 真窗启动/退出两跑成功；文档/CHANGELOG/README/账本回填 |
 
 ## 五、终验证据（2026-12-22）
 
-- **提交链**：`402b41f6` → `515660ed` → `f2b2f204` → `c9625e3f` → `2822bff4` → `166b3f17` → `831203cb` → `c3904298` → `7f97638b`（终验前追新 `4093099a`）→ 本提交；均已推送 `origin/main`。
+- **提交链**：`402b41f6` → `515660ed` → `f2b2f204` → `c9625e3f` → `2822bff4` → `166b3f17` → `831203cb` → `c3904298` → `853120a0`（终验前追新 `4093099a`）→ 本提交；均已推送 `origin/main`。
 - **源码检查**：`cargo fmt -p orbit-rune -- --check` 0、改动文件 `rustfmt --edition 2024 --check` 0；
   `cargo check --all-targets --features tooling --offline --config .cargo/local.toml` 0；
   `cargo clippy --all-targets --features tooling --offline --config .cargo/local.toml -- -D warnings` 0。
@@ -113,7 +113,10 @@
 - **八门禁**：`RUNE_PARITY_OK`（共享 127 / Tauri 独有 34 / Rune 独有 12；`dev_seed_api` 两条转入共享）；
   `UI_ENTRY_PARITY_OK`（13 分区 / 5 路由 / 20 共享键）；`CROSS_SHELL_GEOMETRY_OK`；
   `RUNE_STYLE_AUDIT_OK（48/48）`；`audit-unbounded --gate` 0 命中；`oss-parity --gate` 通过；
-  `VERSION_SYNC_OK: 0.1.5`；`RUNE_GATE_OK（20 项）`（性能基线沿用 R50 真机读数，本轮未改快照/绘制热路径；上游 +601 提交含大量 paint/layout/text 性能优化）。
+  `VERSION_SYNC_OK: 0.1.5`；`RUNE_GATE_OK（20 项）`（性能基线沿用 R50 真机读数；上游 c43facd4 +601 提交与最新 4093099a 的 SVG/ICC/BlurAtlas/AAC 解码性能提交均已并入本次 release 构建）。
+- **功能对齐复核**：`rune-parity` 两侧共享 **127** 项、Tauri 独有 **34** 项全部为数据层/IPC 白名单、Rune 独有 **12** 项全部登记理由；
+  `ui-entry-parity` 设置 13 分区 / 顶层 5 路由 / 共享偏好 20 键三壳一致；Tauri 主页面（列表/表格/看板/日历五档/四象限/统计/回收站/详情/设置/周回顾/项目回顾/分诊）、全局搜索、命令面板、批量操作、右键菜单、导入导出、模板/筛选、通知历史、托盘/热键/自启动/单实例/应用内更新在 Rune 壳均已有对应入口与 core 调用，无 P0/P1 功能缺口（宿主边界见下条）。
 - **持久化/跨壳回归**：`preferences_persist_table_sort_and_collapsed_state` 覆盖 `table_sort_desc`/`collapsed_groups`/`collapsed_projects`/`font_family` 经 `save_prefs → load_synced → ui_preferences → apply_shared_values` 往返；`font_family` 显式清空写空串镜像。
+- **生产构建与冒烟**：`cargo build --release --offline --config .cargo/local.toml` 在最终 pin `4093099a` 上成功（9m42s），`apps/desktop-rune/target/release/orbit-rune.exe` **79,917,568 B（76.22 MiB）**，sha256 `61f5ef0c7763481a60cd11a90f545535c4d36e5f3a2ea5fdaf863edaf666a161`；`perf_probe.py --runs 1` 以 `ORBIT_DATA_DIR=target/tmp/rune-r53-release-data` 真窗启动两跑均成功并正常退出（首跑冷启 startup 6432ms / WS 60.8→159.0MB / idle 0.625s/5s；二跑暖启 1704ms / WS 154.1→152.4MB / idle 1.406s/5s——当时其他会话 cargo/rustc 并发构建占满 CPU，仅作可启动证据，不作性能门禁读数；性能门禁沿用 `rune-gate` 基线）；测试库/日志/设置仅写入 `target/tmp/rune-r53-release-data`，未碰正式数据目录。
 - **构建环境**：MSVC `lib.exe` 需 `TEMP/TMP` 指向仓库内绝对路径（否则 `zstd-sys` 报 1104）；OpenSSL 复用缓存 + `OPENSSL_NO_VENDOR=1`；离线构建使用 `.cargo/local.toml` 指向同 rev 本地 worktree（不提交），提交清单仍为官方 git rev。
-- **保留边界（不伪造）**：真实签名跨版本升级、非 Windows 真机（macOS/Linux keyring/IME/托盘）、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 任务快照硬上限、rune-kit 上游两项硬编码（输入框 boxed 面、菜单 icon16/gap10）、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包（沿用 R50 0.1.4 读数；版本 0.1.5）。
+- **保留边界（不伪造）**：真实签名跨版本升级、非 Windows 真机（macOS/Linux keyring/IME/托盘）、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 任务快照硬上限、rune-kit 上游两项硬编码（输入框 boxed 面、菜单 icon16/gap10）、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包（性能读数沿用 R50 0.1.4 真机基线；版本 0.1.5）；生产 release 可执行构建与测试数据目录冒烟已验证。
