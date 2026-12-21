@@ -5262,4 +5262,171 @@ mod tests {
             failures.join("; ")
         );
     }
+
+    fn snapshot_with_projects(count: i64) -> crate::service::Snapshot {
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.projects = (1..=count)
+            .map(|id| project(id, &format!("u{id}"), &format!("项目{id}"), None))
+            .collect();
+        snapshot.project_index = snapshot
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (item.id, index))
+            .collect();
+        snapshot.tasks = vec![task_item(1, "候选任务", 0)];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.all = 1;
+        snapshot.undone = 1;
+        snapshot.recompute_counts();
+        snapshot
+    }
+
+    #[test]
+    fn project_candidates_are_not_truncated_in_create_and_task_menus() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot_with_projects(45));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+
+        rt.update(|s, tx| {
+            s.open_create(tx);
+            s.open_create_project_menu(tx);
+        });
+        rt.frame(0.0);
+        let menu = rt.popup_menu().expect("create 项目菜单");
+        assert!(
+            menu.entries().iter().any(|entry| matches!(
+                entry,
+                rune::PopupEntry::Item(item) if item.id() == "project:45"
+            )),
+            "新建抽屉应列出全部项目（含第 45 个）"
+        );
+        rt.update(|_, tx| tx.resolve_popup_menu(None));
+        rt.frame(0.0);
+        drop(rt);
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Todo;
+        state.quick = crate::state::QuickView::All;
+        state.view_mode = crate::state::ViewMode::List;
+        state.snapshot = Some(snapshot_with_projects(45));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find("task-1").expect("task row");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.0);
+        let menu = rt.popup_menu().expect("task 右键菜单");
+        let projects = menu
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                rune::PopupEntry::Submenu { title, menu, .. } if title == "移动到项目" => {
+                    Some(menu)
+                }
+                _ => None,
+            })
+            .expect("移动到项目子菜单");
+        assert!(
+            projects.entries().iter().any(|entry| matches!(
+                entry,
+                rune::PopupEntry::Item(item) if item.id() == "project:45"
+            )),
+            "任务右键应能移动到第 45 个项目"
+        );
+    }
+
+    #[test]
+    fn project_menu_delete_requires_confirm_and_child_uses_clicked_project() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot_with_projects(3));
+        state.project_filter = Some(Some(2));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+
+        rt.update(|s, tx| s.project_menu_pick(3, Some("child"), tx));
+        assert_eq!(
+            rt.state.project_parent_uuid.as_deref(),
+            Some("u3"),
+            "新建子项目父级应取右键点中的项目"
+        );
+        assert!(rt.state.project_editor_open);
+
+        rt.update(|s, _| s.close_project_editor());
+        rt.update(|s, tx| s.project_menu_pick(1, Some("delete"), tx));
+        assert!(rt.state.project_editor_open);
+        assert!(rt.state.project_confirm_delete, "第一次删除只进入确认态");
+        assert!(
+            rt.state
+                .snapshot
+                .as_ref()
+                .is_some_and(|snap| snap.projects.iter().any(|item| item.id == 1)),
+            "单次点击不得直接删除项目"
+        );
+    }
+
+    #[test]
+    fn detail_project_picker_lists_all_projects() {
+        use orbit_core::api::todo_api::TodoTaskDetail;
+        use orbit_core::models::business::TodoTask;
+
+        let task = TodoTask {
+            id: 1,
+            uuid: "t1".to_string(),
+            title: "详情候选任务".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: None,
+            version: 1,
+        };
+        let data = crate::service::DetailData {
+            task_id: 1,
+            detail: Some(TodoTaskDetail {
+                task,
+                subtasks: Vec::new(),
+                labels: Vec::new(),
+                comments: Vec::new(),
+                relations: Vec::new(),
+                reminders: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot_with_projects(45));
+        state.selected = Some(1);
+        state.detail_open = true;
+        state.detail_project_open = true;
+        state.detail_data = Some(data);
+        let mut rt = Runtime::new(state, app::view, (1280.0, 1600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("detail-project-项目45").is_some());
+    }
 }

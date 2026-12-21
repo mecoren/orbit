@@ -485,7 +485,7 @@ fn properties(
     {
         let mut list = col().key("detail-projects").w_full().gap(2.0).pt(SPACE_XS);
         list = list.child(project_pick_row(p, "未分组", None, task.project_id, None));
-        for proj in snapshot.projects.iter().take(200) {
+        for proj in &snapshot.projects {
             list = list.child(project_pick_row(
                 p,
                 &proj.title,

@@ -3944,7 +3944,7 @@ impl State {
             rune::PopupItem::new("project:none", "未分组").checked(self.create_project.is_none()),
         );
         if let Some(snapshot) = &self.snapshot {
-            for project in snapshot.projects.iter().take(40) {
+            for project in &snapshot.projects {
                 menu = menu.item(
                     rune::PopupItem::new(format!("project:{}", project.id), project.title.clone())
                         .checked(self.create_project == Some(project.id)),
@@ -4237,21 +4237,44 @@ impl State {
             ))
             .separator()
             .item(rune::PopupItem::new("delete", "删除项目"));
-        tx.popup_menu(menu, press, move |s: &mut State, picked, tx| match picked {
-            Some("edit") => s.open_project_editor(Some(id), tx),
-            Some("child") => s.open_project_editor(None, tx),
-            Some("archive") => s.set_project_archived(id, !archived),
-            Some("delete") => {
-                s.project_edit_id = Some(id);
-                s.project_confirm_delete = true;
-                s.project_editor_open = true;
-                s.project_name = TextEdit::new(project.title.clone());
-                s.project_color = project.hex_color.clone();
-                s.project_parent_uuid = project.parent_uuid.clone();
-                s.delete_project_editor();
+        tx.popup_menu(menu, press, move |s: &mut State, picked, tx| {
+            s.project_menu_pick(id, picked, tx);
+        });
+    }
+
+    pub fn project_menu_pick(&mut self, id: i64, picked: Option<&str>, tx: &mut rune::Tx) {
+        let Some(picked) = picked else {
+            return;
+        };
+        let Some(project) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snap| {
+                snap.projects
+                    .iter()
+                    .chain(snap.archived_projects.iter())
+                    .find(|p| p.id == id)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let archived = project.is_archived != 0;
+        match picked {
+            "edit" => self.open_project_editor(Some(id), tx),
+            "child" => {
+                self.open_project_editor(None, tx);
+                // 子项目父级必须是右键点中的项目，而不是碰巧选中的侧栏筛选。
+                self.project_parent_uuid = Some(project.uuid);
+            }
+            "archive" => self.set_project_archived(id, !archived),
+            "delete" => {
+                // 先进入项目编辑器的二次确认态；不得单次点击直接删除。
+                self.open_project_editor(Some(id), tx);
+                self.delete_project_editor();
             }
             _ => {}
-        });
+        }
     }
 
     /// 归档/取消归档项目（右侧菜单与已归档行按钮共用）；归档当前项目时退出项目视图。
@@ -10985,7 +11008,7 @@ impl State {
         let mut projects =
             rune::PopupMenu::new().item(rune::PopupItem::new("project:none", "未分组"));
         if let Some(snapshot) = &self.snapshot {
-            for project in snapshot.projects.iter().take(30) {
+            for project in &snapshot.projects {
                 projects = projects.item(rune::PopupItem::new(
                     format!("project:{}", project.id),
                     project.title.clone(),
