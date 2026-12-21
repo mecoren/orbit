@@ -49,6 +49,7 @@ import {
   clearNotifications,
   createBackup,
   dataDir,
+  csvImportLimits,
   deleteBackup,
   deleteSavedFilter,
   deleteTemplate,
@@ -1470,7 +1471,8 @@ function DataSection() {
             导入 CSV / ICS
           </Button>
           <Text class="text-[12px] text-muted-foreground">
-            上限 50,000 行 · 导入前先预览
+            上限 {csvImportLimits().max_rows} 行 · 单文件 ≤{" "}
+            {Math.round(csvImportLimits().max_bytes / 1024 / 1024)} MB · 导入前先预览
           </Text>
         </View>
         <If when={importBusy()}>

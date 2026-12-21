@@ -24,6 +24,8 @@ import {
   activeFilterId,
   activeLabelId,
   activeProjectId,
+  addComment,
+  addReminder,
   appearanceMode,
   archivedProjects,
   applySavedFilter,
@@ -58,7 +60,9 @@ import {
   quickDue,
   setMyDay,
   tasks,
+  tasksTruncated,
   toggleFavorite,
+  toggleTaskLabelById,
   labels,
   labelsByTask,
   listRows,
@@ -112,6 +116,7 @@ import { listColumnsVisible, workspaceWidth } from "./layout";
 import { syncProgressLabel } from "./syncprogress";
 import { planDayOpen } from "./dialogs";
 import { MarkdownView } from "./markdown";
+import { DatePickerDialog } from "./date_picker";
 import {
   parseProjectDrag,
   parseTaskDrag,
@@ -1526,6 +1531,16 @@ export function TaskList() {
           </Button>
           <Text class="text-[15px] text-muted-foreground">{taskCount()} 项</Text>
         </View>
+        <If when={tasksTruncated()}>
+          <View
+            testID="tasks-truncated-banner"
+            class="w-full shrink-0 px-[12px] py-[5px] border-b border-border bg-muted/40"
+          >
+            <Text class="text-[12px] text-muted-foreground">
+              任务总数超过 20 万条，仅加载最近 20 万条；侧栏与状态栏计数仍为全库口径。
+            </Text>
+          </View>
+        </If>
         <If when={view() !== "done"}>
         <View class="w-full shrink-0 px-[10px] py-[4px] border-b border-border">
           <TextField
@@ -1900,165 +1915,359 @@ function ContextRow(props: {
   );
 }
 
-/** 任务右键菜单：列表/表格/日历/看板共用的快捷动作浮层（点外关闭；支持优先级/项目二级面板）。 */
+/** 任务右键菜单：列表/表格/日历/看板共用的快捷动作浮层（点外关闭；支持优先级/项目/标签/提醒/评论二级面板与日期时间弹层）。 */
 export function TaskContextMenuOverlay() {
-  const panel = signal<"main" | "project">("main");
+  const panel = signal<"main" | "project" | "labels" | "reminder" | "comment">("main");
+  const commentDraft = signal("");
+  const dueTaskId = signal<number | null>(null);
+  const reminderTaskId = signal<number | null>(null);
   effect(() => {
-    if (taskContextMenu() == null) untracked(() => panel.set("main"));
+    if (taskContextMenu() == null) {
+      untracked(() => {
+        panel.set("main");
+        commentDraft.set("");
+      });
+    }
   });
+  const dueTask = () => tasks().find((row) => row.id === dueTaskId()) ?? null;
+  const reminderTask = () => tasks().find((row) => row.id === reminderTaskId()) ?? null;
+  const presetAt = (dayOffset: number, hour: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + dayOffset);
+    date.setHours(hour, 0, 0, 0);
+    return date.getTime();
+  };
+  const panelHeight = () => {
+    switch (panel()) {
+      case "main":
+        return 590;
+      case "labels":
+        return 320;
+      case "reminder":
+        return 280;
+      default:
+        return 200;
+    }
+  };
+  const backRow = (title: string) => (
+    <View
+      class="h-[30px] flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
+      role="button"
+      accessibilityLabel="返回主菜单"
+      onPress={() => panel.set("main")}
+    >
+      <Icon name="Back" size="md" color={token("titanium")} />
+      <Text class="text-[15px] text-muted-foreground">{title}</Text>
+    </View>
+  );
   return (
-    <If when={taskContextMenu()}>
-      {(menu) => (
-        <If when={tasks().find((row) => row.id === menu().taskId)}>
-          {(task) => {
-            const close = () => {
-              panel.set("main");
-              taskContextMenu.set(null);
-            };
-            const run = (fn: () => void | Promise<void>) => {
-              close();
-              void fn();
-            };
-            return (
-              <View class="absolute inset-0" style={{ zIndex: 80 }}>
-                <View class="absolute inset-0" onPress={close} />
-                <View
-                  class="absolute w-[234px] flex-col rounded-[26px] border p-[4px] overflow-hidden"
-                  style={{
-                    backgroundColor: token("menu-background"),
-                    borderColor: token("menu-border"),
-                    left: Math.max(8, Math.min(menu().x, windowSize().width - 242)),
-                    top: Math.max(8, Math.min(menu().y, windowSize().height - 440)),
-                  }}
-                >
-                  <If when={panel() === "main"}>
-                    <ContextRow
-                      icon="Tasks"
-                      label="打开详情"
-                      onPress={() => run(() => selectTask(task().id))}
-                    />
-                    <ContextRow
-                      icon="Check"
-                      label={task().done !== 0 ? "取消完成" : "标记完成"}
-                      onPress={() => run(() => toggleTask(task()))}
-                    />
-                    <ContextRow
-                      icon="Star"
-                      label={task().is_favorite !== 0 ? "取消收藏" : "收藏"}
-                      onPress={() => run(() => toggleFavorite(task()))}
-                    />
-                    <ContextRow
-                      icon="HomeScreen"
-                      label={task().my_day_date != null ? "移出我的一天" : "加入我的一天"}
-                      onPress={() => run(() => setMyDay(task()))}
-                    />
-                    <View class="my-[4px] h-[1px] w-full bg-border" />
-                    <View class="h-[36px] flex-row items-center gap-[2px] px-[10px]">
-                      <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
-                        {(level) => (
-                          <View
-                            class={
-                              task().priority === level()
-                                ? "w-[32px] h-[32px] items-center justify-center rounded-[12px] bg-primary/15"
-                                : "w-[32px] h-[32px] items-center justify-center rounded-[12px] hover:bg-accent active:bg-accent"
-                            }
-                            role="button"
-                            accessibilityLabel={`优先级 ${PRIORITY_LABEL[level()]}`}
-                            accessibilityState={{ selected: task().priority === level() }}
-                            onPress={() => run(() => patchTask(task().id, { priority: level() }))}
-                          >
-                            <Icon
-                              name="Flag"
-                              size="md"
-                              color={
-                                level() === 0
-                                  ? token("muted-foreground")
-                                  : priorityColor(level())
+    <>
+      <If when={taskContextMenu()}>
+        {(menu) => (
+          <If when={tasks().find((row) => row.id === menu().taskId)}>
+            {(task) => {
+              const close = () => {
+                panel.set("main");
+                taskContextMenu.set(null);
+              };
+              const run = (fn: () => void | Promise<void>) => {
+                close();
+                void fn();
+              };
+              return (
+                <View class="absolute inset-0" style={{ zIndex: 80 }}>
+                  <View class="absolute inset-0" onPress={close} />
+                  <View
+                    class="absolute w-[234px] flex-col rounded-[26px] border p-[4px] overflow-hidden"
+                    style={{
+                      backgroundColor: token("menu-background"),
+                      borderColor: token("menu-border"),
+                      left: Math.max(8, Math.min(menu().x, windowSize().width - 242)),
+                      top: Math.max(8, Math.min(menu().y, windowSize().height - panelHeight())),
+                    }}
+                  >
+                    <If when={panel() === "main"}>
+                      <ContextRow
+                        icon="Tasks"
+                        label="打开详情"
+                        onPress={() => run(() => selectTask(task().id))}
+                      />
+                      <ContextRow
+                        icon="Check"
+                        label={task().done !== 0 ? "取消完成" : "标记完成"}
+                        onPress={() => run(() => toggleTask(task()))}
+                      />
+                      <ContextRow
+                        icon="Star"
+                        label={task().is_favorite !== 0 ? "取消收藏" : "收藏"}
+                        onPress={() => run(() => toggleFavorite(task()))}
+                      />
+                      <ContextRow
+                        icon="HomeScreen"
+                        label={task().my_day_date != null ? "移出我的一天" : "加入我的一天"}
+                        onPress={() => run(() => setMyDay(task()))}
+                      />
+                      <View class="my-[4px] h-[1px] w-full bg-border" />
+                      <View class="h-[36px] flex-row items-center gap-[2px] px-[10px]">
+                        <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
+                          {(level) => (
+                            <View
+                              class={
+                                task().priority === level()
+                                  ? "w-[32px] h-[32px] items-center justify-center rounded-[12px] bg-primary/15"
+                                  : "w-[32px] h-[32px] items-center justify-center rounded-[12px] hover:bg-accent active:bg-accent"
+                              }
+                              role="button"
+                              accessibilityLabel={`优先级 ${PRIORITY_LABEL[level()]}`}
+                              accessibilityState={{ selected: task().priority === level() }}
+                              onPress={() => run(() => patchTask(task().id, { priority: level() }))}
+                            >
+                              <Icon
+                                name="Flag"
+                                size="md"
+                                color={
+                                  level() === 0
+                                    ? token("muted-foreground")
+                                    : priorityColor(level())
+                                }
+                              />
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                      <ContextRow icon="Tags" label="修改标签" onPress={() => panel.set("labels")} />
+                      <ContextRow icon="Folder" label="移动到项目…" onPress={() => panel.set("project")} />
+                      <ContextRow
+                        icon="All"
+                        label="多选任务"
+                        onPress={() =>
+                          run(() => {
+                            batchMode.set(true);
+                            toggleSelectTask(task().id);
+                          })
+                        }
+                      />
+                      <View class="my-[4px] h-[1px] w-full bg-border" />
+                      <ContextRow
+                        icon="Schedule"
+                        label="今天 18:00"
+                        onPress={() => run(() => quickDue(task(), 0))}
+                      />
+                      <ContextRow
+                        icon="Date"
+                        label="明天 18:00"
+                        onPress={() => run(() => quickDue(task(), 1))}
+                      />
+                      <ContextRow
+                        icon="Calendar"
+                        label="下周 18:00"
+                        onPress={() => run(() => quickDue(task(), 7))}
+                      />
+                      <ContextRow
+                        icon="Date"
+                        label="选择截止时间…"
+                        onPress={() => {
+                          const id = task().id;
+                          close();
+                          dueTaskId.set(id);
+                        }}
+                      />
+                      <ContextRow
+                        icon="Close"
+                        label="清除截止"
+                        onPress={() => run(() => quickDue(task(), null))}
+                      />
+                      <ContextRow
+                        icon="Bell"
+                        label="设置提醒"
+                        onPress={() => panel.set("reminder")}
+                      />
+                      <ContextRow
+                        icon="Notes"
+                        label="添加评论"
+                        onPress={() => panel.set("comment")}
+                      />
+                      <View class="my-[4px] h-[1px] w-full bg-border" />
+                      <ContextRow
+                        icon="Copy"
+                        label="复制任务"
+                        onPress={() => run(() => duplicateTask(task()))}
+                      />
+                      <ContextRow
+                        icon="Delete"
+                        label="删除任务"
+                        destructive
+                        onPress={() => run(() => deleteTask(task()))}
+                      />
+                    </If>
+                    <If when={panel() === "project"}>
+                      {backRow("移动到项目")}
+                      <ContextRow
+                        icon="Email"
+                        label="收件箱"
+                        onPress={() => run(() => patchTask(task().id, { project_id: null }))}
+                      />
+                      <ScrollArea class="max-h-[260px] w-full">
+                        <Each of={projects()} key={(project) => project.id}>
+                          {(project) => (
+                            <ContextRow
+                              icon="Folder"
+                              label={project().title}
+                              onPress={() =>
+                                run(() => patchTask(task().id, { project_id: project().id }))
                               }
                             />
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                    <ContextRow icon="Folder" label="移动到项目…" onPress={() => panel.set("project")} />
-                    <ContextRow
-                      icon="All"
-                      label="多选任务"
-                      onPress={() =>
-                        run(() => {
-                          batchMode.set(true);
-                          toggleSelectTask(task().id);
-                        })
-                      }
-                    />
-                    <View class="my-[4px] h-[1px] w-full bg-border" />
-                    <ContextRow
-                      icon="Schedule"
-                      label="今天 18:00"
-                      onPress={() => run(() => quickDue(task(), 0))}
-                    />
-                    <ContextRow
-                      icon="Date"
-                      label="明天 18:00"
-                      onPress={() => run(() => quickDue(task(), 1))}
-                    />
-                    <ContextRow
-                      icon="Calendar"
-                      label="下周 18:00"
-                      onPress={() => run(() => quickDue(task(), 7))}
-                    />
-                    <ContextRow
-                      icon="Close"
-                      label="清除截止"
-                      onPress={() => run(() => quickDue(task(), null))}
-                    />
-                    <View class="my-[4px] h-[1px] w-full bg-border" />
-                    <ContextRow
-                      icon="Copy"
-                      label="复制任务"
-                      onPress={() => run(() => duplicateTask(task()))}
-                    />
-                    <ContextRow
-                      icon="Delete"
-                      label="删除任务"
-                      destructive
-                      onPress={() => run(() => deleteTask(task()))}
-                    />
-                  </If>
-                  <If when={panel() === "project"}>
-                    <View
-                      class="h-[30px] flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
-                      role="button"
-                      accessibilityLabel="返回主菜单"
-                      onPress={() => panel.set("main")}
-                    >
-                      <Icon name="Back" size="md" color={token("titanium")} />
-                      <Text class="text-[15px] text-muted-foreground">移动到项目</Text>
-                    </View>
-                    <ContextRow
-                      icon="Email"
-                      label="收件箱"
-                      onPress={() => run(() => patchTask(task().id, { project_id: null }))}
-                    />
-                    <Each of={projects()} key={(project) => project.id}>
-                      {(project) => (
-                        <ContextRow
-                          icon="Folder"
-                          label={project().title}
-                          onPress={() =>
-                            run(() => patchTask(task().id, { project_id: project().id }))
-                          }
+                          )}
+                        </Each>
+                      </ScrollArea>
+                    </If>
+                    <If when={panel() === "labels"}>
+                      {backRow("修改标签")}
+                      <If when={labels().length === 0}>
+                        <View class="px-[10px] py-[8px]">
+                          <Text class="text-[13px] text-muted-foreground">还没有标签，可在侧栏新建</Text>
+                        </View>
+                      </If>
+                      <ScrollArea class="max-h-[220px] w-full">
+                        <Each of={labels()} key={(label) => label.id}>
+                          {(label) => {
+                            const checked = () =>
+                              (labelsByTask()[task().id] ?? []).some((row) => row.id === label().id);
+                            return (
+                              <View
+                                class="h-[30px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
+                                role="button"
+                                accessibilityLabel={`标签 ${label().title}`}
+                                accessibilityState={{ selected: checked() }}
+                                onPress={() => void toggleTaskLabelById(task().id, label())}
+                              >
+                                <View
+                                  class="w-[10px] h-[10px] rounded-full shrink-0"
+                                  style={{ backgroundColor: label().hex_color }}
+                                />
+                                <Text class="flex-1 min-w-0 text-[14px] text-foreground line-clamp-1">
+                                  {label().title}
+                                </Text>
+                                <If when={checked()}>
+                                  <Icon name="Check" size="sm" color={token("primary")} />
+                                </If>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </ScrollArea>
+                    </If>
+                    <If when={panel() === "reminder"}>
+                      {backRow("设置提醒")}
+                      <ContextRow
+                        icon="Schedule"
+                        label="1 小时后"
+                        onPress={() => run(() => addReminder(task().id, Date.now() + 3_600_000))}
+                      />
+                      <ContextRow
+                        icon="Date"
+                        label="今天 18:00"
+                        onPress={() => run(() => addReminder(task().id, presetAt(0, 18)))}
+                      />
+                      <ContextRow
+                        icon="Date"
+                        label="明天 09:00"
+                        onPress={() => run(() => addReminder(task().id, presetAt(1, 9)))}
+                      />
+                      <ContextRow
+                        icon="Date"
+                        label="明天 18:00"
+                        onPress={() => run(() => addReminder(task().id, presetAt(1, 18)))}
+                      />
+                      <ContextRow
+                        icon="Bell"
+                        label="1 小时后（持续提醒）"
+                        onPress={() =>
+                          run(() => addReminder(task().id, Date.now() + 3_600_000, true))
+                        }
+                      />
+                      <ContextRow
+                        icon="Calendar"
+                        label="自定义时间…"
+                        onPress={() => {
+                          const id = task().id;
+                          close();
+                          reminderTaskId.set(id);
+                        }}
+                      />
+                    </If>
+                    <If when={panel() === "comment"}>
+                      {backRow("添加评论")}
+                      <View class="px-[8px] pt-[4px] pb-[8px] flex-col gap-[8px]">
+                        <TextField
+                          size="sm"
+                          placeholder="输入评论…"
+                          accessibilityLabel="右键菜单评论"
+                          value={commentDraft()}
+                          onChange={(e) => commentDraft.set(e.value)}
+                          onSubmit={(e) => {
+                            if (e.value.trim()) {
+                              void addComment(task().id, e.value);
+                              close();
+                            }
+                          }}
                         />
-                      )}
-                    </Each>
-                  </If>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          accessibilityLabel="提交评论"
+                          onPress={() => {
+                            if (commentDraft().trim()) {
+                              void addComment(task().id, commentDraft());
+                              close();
+                            }
+                          }}
+                        >
+                          添加评论
+                        </Button>
+                      </View>
+                    </If>
+                  </View>
                 </View>
-              </View>
-            );
-          }}
-        </If>
-      )}
-    </If>
+              );
+            }}
+          </If>
+        )}
+      </If>
+      <DatePickerDialog
+        open={dueTaskId() != null}
+        title={dueTask() ? `设置截止时间 · ${dueTask()!.title}` : "设置截止时间"}
+        testID="context-due-picker"
+        withTime
+        defaultHour={18}
+        defaultMinute={0}
+        clearable
+        value={dueTask()?.due_date ?? null}
+        onOpenChange={(open) => {
+          if (!open) dueTaskId.set(null);
+        }}
+        onPick={(ms) => {
+          const id = dueTaskId();
+          if (id != null) void patchTask(id, { due_date: ms });
+        }}
+      />
+      <DatePickerDialog
+        open={reminderTaskId() != null}
+        title={reminderTask() ? `设置提醒 · ${reminderTask()!.title}` : "设置提醒"}
+        testID="context-reminder-picker"
+        withTime
+        defaultHour={9}
+        defaultMinute={0}
+        value={null}
+        onOpenChange={(open) => {
+          if (!open) reminderTaskId.set(null);
+        }}
+        onPick={(ms) => {
+          const id = reminderTaskId();
+          if (id != null && ms != null) void addReminder(id, ms);
+        }}
+      />
+    </>
   );
 }
 

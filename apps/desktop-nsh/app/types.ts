@@ -150,6 +150,9 @@ export interface Snapshot {
     week: number;
     favorite: number;
     myDay: number;
+    /** 全库口径（未完成且无项目 / 未完成且有截止；快照截断时仍准确） */
+    inbox?: number;
+    planned?: number;
   };
   todayZero: number;
 }
@@ -157,6 +160,17 @@ export interface Snapshot {
 export interface TrashList {
   items: Task[];
   retentionDays: number;
+  lastPurgeMs?: number;
+}
+
+export interface TrashMeta {
+  retentionDays: number;
+  lastPurgeMs: number;
+}
+
+export interface CsvImportLimits {
+  max_bytes: number;
+  max_rows: number;
 }
 
 export interface TaskSummary {

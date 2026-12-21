@@ -648,10 +648,24 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             let rows = trash_api::list_trashed_tasks(&pool)
                 .await
                 .map_err(|e| e.to_string())?;
-            let retention = trash_api::get_trash_retention_days(&pool)
+            let meta = trash_api::trash_meta(&pool)
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok(json!({"items": rows, "retentionDays": retention}))
+            Ok(json!({
+                "items": rows,
+                "retentionDays": meta.retention_days,
+                "lastPurgeMs": meta.last_purge_ms,
+            }))
+        }
+        "trash.meta" => {
+            let pool = take_pool()?;
+            let meta = trash_api::trash_meta(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({
+                "retentionDays": meta.retention_days,
+                "lastPurgeMs": meta.last_purge_ms,
+            }))
         }
         "trash.restore" => {
             let pool = take_pool()?;
@@ -1420,6 +1434,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
         }
 
         // ─────────── 导入（CSV / ICS 预览、可取消任务）───────────
+        "import.limits" => Ok(json!(csv_import_api::import_limits())),
         "import.csv.preview" => {
             let content = str_field(&body, "content");
             let preset = body
@@ -2119,30 +2134,29 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
     let today_zero = local_today_zero();
     let today_end = today_zero + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
-    let (mut undone, mut done, mut today, mut week, mut favorite, mut my_day) =
-        (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
-    for task in &tasks {
-        if task.done != 0 {
-            done += 1;
-            continue;
-        }
-        undone += 1;
-        if task.due_date.is_some_and(|due| due < today_end) {
-            today += 1;
-        }
-        if task.due_date.is_some_and(|due| due < week_end) {
-            week += 1;
-        }
-        if task.is_favorite != 0 {
-            favorite += 1;
-        }
-        if task
-            .my_day_date
-            .is_some_and(|day| day >= today_zero && day < today_end)
-        {
-            my_day += 1;
-        }
-    }
+    // 计数走全库 SQL 聚合：首屏快照超过 200k 会截断任务列表，但侧栏/状态栏
+    // 计数必须仍反映整库（与旧任务循环口径逐项一致：未完成才计 today/week/
+    // favorite/myDay/inbox/planned）。
+    let (all_count, undone, done, today, week, favorite, my_day, inbox, planned):
+        (i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), \
+                COALESCE(SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done != 0 THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done = 0 AND is_favorite != 0 THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done = 0 AND my_day_date IS NOT NULL AND my_day_date >= ? AND my_day_date < ? THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done = 0 AND project_id IS NULL THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL THEN 1 ELSE 0 END), 0) \
+         FROM todo_tasks WHERE is_deleted = 0",
+    )
+    .bind(today_end)
+    .bind(week_end)
+    .bind(today_zero)
+    .bind(today_end)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("任务计数失败：{e}"))?;
 
     Ok(json!({
         "dataDir": service().data_dir.to_string_lossy(),
@@ -2156,13 +2170,15 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
         "taskLabels": task_labels,
         "taskReminders": task_reminders,
         "counts": {
-            "all": undone + done,
+            "all": all_count,
             "undone": undone,
             "done": done,
             "today": today,
             "week": week,
             "favorite": favorite,
             "myDay": my_day,
+            "inbox": inbox,
+            "planned": planned,
         },
         "todayZero": today_zero,
     }))

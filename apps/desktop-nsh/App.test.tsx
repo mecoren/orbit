@@ -36,6 +36,41 @@ test("snapshot loads through keyset pagination with truncation flag", async () =
   const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
   expect(Array.isArray(snap.tasks)).toBe(true);
   expect(snap.tasksTruncated).toBe(false);
+  // 计数来自全库 SQL 聚合（含 inbox/planned，截断时也保持全库口径）。
+  expect(snap.counts.all).toBe(snap.tasks.length);
+  expect(typeof snap.counts.inbox).toBe("number");
+  expect(typeof snap.counts.planned).toBe("number");
+});
+
+test("snapshot counts match the full library after creating a task", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const before = JSON.parse(await OrbitCore.request("snapshot", "{}")).counts;
+  const title = `计数任务 ${Date.now()}`;
+  await OrbitCore.request(
+    "task.create",
+    JSON.stringify({ title, due_date: Date.now() - 1000, is_favorite: 1 }),
+  );
+  const after = JSON.parse(await OrbitCore.request("snapshot", "{}")).counts;
+  expect(after.all).toBe(before.all + 1);
+  expect(after.undone).toBe(before.undone + 1);
+  expect(after.done).toBe(before.done);
+  expect(after.today).toBe(before.today + 1);
+  expect(after.week).toBe(before.week + 1);
+  expect(after.favorite).toBe(before.favorite + 1);
+  expect(after.planned).toBe(before.planned + 1);
+  expect(after.inbox).toBe(before.inbox + 1);
+});
+
+test("exposes core trash metadata and csv import limits", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const limits = JSON.parse(await OrbitCore.request("import.limits", "{}"));
+  expect(limits.max_bytes).toBe(20 * 1024 * 1024);
+  expect(limits.max_rows).toBe(200_000);
+  const meta = JSON.parse(await OrbitCore.request("trash.meta", "{}"));
+  expect(typeof meta.retentionDays).toBe("number");
+  expect(typeof meta.lastPurgeMs).toBe("number");
 });
 
 test("creates a task through the core bridge", async () => {
@@ -1470,6 +1505,73 @@ test("opens the task context menu with priority and project panels", async () =>
   await app.waitFor("label:打开详情", { state: "gone", timeout: 15000 });
   await app.press(`text:${project} >> nth=0`);
   await app.waitFor(`text:${title}`, { timeout: 15000 });
+});
+
+test("task context menu toggles labels, adds comment, and sets reminder", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+
+  const labelName = `右键标签 ${Date.now()}`;
+  await app.press("label:新建标签");
+  await app.waitFor("label:标签名称", { timeout: 15000 });
+  await app.type("label:标签名称", labelName);
+  await app.press("text:创建");
+  await app.waitFor("label:标签名称", { state: "gone", timeout: 15000 });
+
+  const title = `菜单任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.rightClick(`text:${title}`);
+  await app.waitFor("label:修改标签", { timeout: 15000 });
+  await app.press("label:修改标签");
+  await app.waitFor(`label:标签 ${labelName}`, { timeout: 15000 });
+  await app.press(`label:标签 ${labelName}`);
+  let snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  const created = snapshot.tasks.find((task: { title: string }) => task.title === title);
+  expect(created).toBeTruthy();
+  let linked = false;
+  for (let attempt = 0; attempt < 40 && !linked; attempt += 1) {
+    snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snapshot.taskLabels.find((entry: { task_id: number }) => entry.task_id === created.id);
+    linked = (row?.labels ?? []).some((label: { title: string }) => label.title === labelName);
+    if (!linked) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(linked).toBe(true);
+
+  await app.press("label:返回主菜单");
+  await app.waitFor("label:添加评论", { timeout: 15000 });
+  await app.press("label:添加评论");
+  await app.waitFor("label:右键菜单评论", { timeout: 15000 });
+  const comment = `右键评论 ${Date.now()}`;
+  await app.type("label:右键菜单评论", comment);
+  await app.press("label:提交评论");
+  let hasComment = false;
+  for (let attempt = 0; attempt < 40 && !hasComment; attempt += 1) {
+    const detail = JSON.parse(
+      await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+    );
+    hasComment = (detail.comments ?? []).some((row: { content: string }) => row.content === comment);
+    if (!hasComment) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(hasComment).toBe(true);
+
+  await app.rightClick(`text:${title}`);
+  await app.waitFor("label:设置提醒", { timeout: 15000 });
+  await app.press("label:设置提醒");
+  await app.waitFor("label:1 小时后", { timeout: 15000 });
+  await app.press("label:1 小时后");
+  let hasReminder = false;
+  for (let attempt = 0; attempt < 40 && !hasReminder; attempt += 1) {
+    snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    hasReminder = snapshot.taskReminders.some(
+      (entry: { task_id: number; reminders: unknown[] }) =>
+        entry.task_id === created.id && entry.reminders.length > 0,
+    );
+    if (!hasReminder) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(hasReminder).toBe(true);
 });
 
 test("computes timeline timeslot patches for derived and explicit schedule blocks", () => {

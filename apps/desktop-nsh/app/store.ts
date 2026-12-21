@@ -33,6 +33,7 @@ import type {
   CloudUnusedScanResult,
   CloudUnusedDeleteResult,
   Comment,
+  CsvImportLimits,
   CsvImportPreview,
   CsvImportStatus,
   DayPlan,
@@ -67,6 +68,7 @@ import type {
   TaskSummary,
   Template,
   TrashList,
+  TrashMeta,
   UnusedAttachment,
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
@@ -173,6 +175,10 @@ export const dataDir = signal("");
 export const bootError = signal("");
 
 export const tasks = signal<Task[]>([]);
+/** 首屏快照是否因 200k 上限被截断（UI 提示 + 全库计数回退判据）。 */
+export const tasksTruncated = signal(false);
+/** 快照附带的全库计数（截断时 counts computed 改用它，角标/状态栏保持全库口径）。 */
+export const snapshotCounts = signal<TaskSummary | null>(null);
 export const projects = signal<Project[]>([]);
 export const labels = signal<Label[]>([]);
 export const labelsByTask = signal<Record<number, Label[]>>({});
@@ -238,6 +244,13 @@ export const cloudUnused = signal<CloudUnusedScanResult | null>(null);
 
 export const trash = signal<Task[]>([]);
 export const trashRetentionDays = signal(30);
+/** 上次 TTL 清理时间（ms；0 = 从未执行；`trash.meta` 全库查询）。 */
+export const trashLastPurgeMs = signal(0);
+/** CSV/ICS 导入限额真值来自 core（`import.limits`；避免壳层硬编码漂移）。 */
+export const csvImportLimits = signal<CsvImportLimits>({
+  max_bytes: 20 * 1024 * 1024,
+  max_rows: 200_000,
+});
 export const toast = signal<ToastState | null>(null);
 
 // ── 模板 / 保存筛选器 / 归档项目 / 提醒投影 ──
@@ -359,9 +372,7 @@ export async function boot() {
     }
     applySnapshot(result as Snapshot);
     phase.set("ready");
-    void loadSyncState();
-    void loadMasterStatus();
-    if (platform.desktop) void pollReminders();
+    primeReadyServices();
   } catch (err) {
     bootError.set(errText(err));
     phase.set("error");
@@ -387,9 +398,7 @@ export async function unlock() {
     unlockPassword.set("");
     applySnapshot(snapshot);
     phase.set("ready");
-    void loadSyncState();
-    void loadMasterStatus();
-    if (platform.desktop) void pollReminders();
+    primeReadyServices();
   } catch (err) {
     unlockError.set(errText(err));
   } finally {
@@ -400,6 +409,22 @@ export async function unlock() {
 function applySnapshot(snap: Snapshot) {
   dataDir.set(snap.dataDir);
   tasks.set(snap.tasks);
+  tasksTruncated.set(snap.tasksTruncated === true);
+  snapshotCounts.set(
+    snap.counts == null
+      ? null
+      : {
+          all: snap.counts.all,
+          undone: snap.counts.undone,
+          done: snap.counts.done,
+          today: snap.counts.today,
+          week: snap.counts.week,
+          favorite: snap.counts.favorite,
+          myDay: snap.counts.myDay,
+          inbox: snap.counts.inbox ?? 0,
+          planned: snap.counts.planned ?? 0,
+        },
+  );
   // 撤销窗口内被乐观隐藏的项目不因无关刷新短暂复活（对齐 Tauri 同注释）。
   projects.set(
     snap.projects
@@ -506,9 +531,42 @@ export async function loadTrash() {
     const result = await request<TrashList>("trash.list");
     trash.set(result.items);
     trashRetentionDays.set(result.retentionDays);
+    if (typeof result.lastPurgeMs === "number") trashLastPurgeMs.set(result.lastPurgeMs);
   } catch (err) {
     showToast(`回收站加载失败：${errText(err)}`);
   }
+}
+
+/** 回收站元数据（保留档位 + 上次 TTL 清理时间；对齐 Tauri `trash_meta`）。 */
+export async function loadTrashMeta() {
+  try {
+    const meta = await request<TrashMeta>("trash.meta");
+    trashRetentionDays.set(meta.retentionDays);
+    trashLastPurgeMs.set(meta.lastPurgeMs);
+  } catch {
+    // 未解锁/测试环境：保留默认值
+  }
+}
+
+/** 导入限额（单文件字节上限 + 最大数据行数；来源唯一在 core）。 */
+export async function loadCsvImportLimits() {
+  try {
+    const limits = await request<CsvImportLimits>("import.limits");
+    if (limits.max_bytes > 0 && limits.max_rows > 0) csvImportLimits.set(limits);
+  } catch {
+    // 保持默认值（与 core 常量同口径）
+  }
+}
+
+/** 就绪后的公共异步装载：同步态/主密码/回收站元数据/CSV 限额 + 启动补跑回收站 TTL。 */
+function primeReadyServices() {
+  void loadSyncState();
+  void loadMasterStatus();
+  void loadTrashMeta();
+  void loadCsvImportLimits();
+  // 启动补跑：与 Tauri 回收站调度启动 catch-up 同口径（core 同日最多清一次）。
+  void request("trash.purge_expired").catch(() => {});
+  if (platform.desktop) void pollReminders();
 }
 
 export const viewTitle = computed(() => {
@@ -558,6 +616,9 @@ function inMyDay(task: Task, today: number): boolean {
 
 /** 侧栏角标：口径与 Tauri 壳一致（未完成；今天/近 7 天含逾期）。 */
 export const counts = computed(() => {
+  // 超过 200k 首屏上限时本地 tasks 只是最近一页，计数改用 Rust 全库 SQL 聚合。
+  const full = snapshotCounts();
+  if (tasksTruncated() && full != null) return full;
   const today = todayZero();
   const tomorrow = today + DAY;
   const weekEnd = today + 7 * DAY;
@@ -1383,6 +1444,23 @@ export async function toggleLabel(task: TaskDetail, label: Label) {
     }
     await loadDetail(task.id);
     await refresh();
+  } catch (err) {
+    showToast(`标签更新失败：${errText(err)}`);
+  }
+}
+
+/** 右键菜单按任务 id 勾选/取消标签（无需先载入详情；必要时读一次详情取 task_label_id）。 */
+export async function toggleTaskLabelById(taskId: number, label: Label) {
+  try {
+    const detail = await request<TaskDetail>("task.detail", { id: taskId });
+    const attached = detail.labels.find((row) => row.id === label.id);
+    if (attached) {
+      await request("task.label.remove", { task_label_id: attached.task_label_id });
+    } else {
+      await request("task.label.add", { task_id: taskId, label_id: label.id });
+    }
+    await refresh();
+    if (selectedTaskId() === taskId) await loadDetail(taskId);
   } catch (err) {
     showToast(`标签更新失败：${errText(err)}`);
   }
@@ -2578,9 +2656,10 @@ export interface PickedCsv {
 
 export async function pickCsvFile(): Promise<PickedCsv | null> {
   try {
+    const limits = csvImportLimits();
     const files = await Picker.pickFiles({
       multiple: false,
-      maxSize: 20 * 1024 * 1024,
+      maxSize: limits.max_bytes,
       filters: [{ name: "表格/日历", extensions: ["csv", "ics"] }],
     });
     const picked = files[0];
@@ -2590,6 +2669,10 @@ export async function pickCsvFile(): Promise<PickedCsv | null> {
       return null;
     }
     const bytes = await picked.file.bytes();
+    if (bytes.byteLength > limits.max_bytes) {
+      showToast(`文件超过上限（${Math.round(limits.max_bytes / 1024 / 1024)} MB）`);
+      return null;
+    }
     return { name: picked.name, content: new TextDecoder("utf-8").decode(bytes) };
   } catch (err) {
     showToast(`选择文件失败：${errText(err)}`);
