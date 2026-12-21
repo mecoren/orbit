@@ -189,11 +189,13 @@ fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
         .gap(SPACE_MD)
         .center();
     if loading {
-        panel = panel.child(widgets::ring_spinner(p, s.anim_t, 22.0)).child(
-            text("正在装载详情…")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint),
-        );
+        panel = panel
+            .child(widgets::ring_spinner(p, s.spinner_phase(), 22.0))
+            .child(
+                text("正在装载详情…")
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.faint),
+            );
     } else {
         panel = panel.child(widgets::empty_state(
             p,
@@ -1583,9 +1585,10 @@ fn attachments_section(s: &State, p: &Palette) -> El {
             .center_y()
             .radius(RADIUS)
             .hover(p.hover)
-            .on_press(move |s: &mut State| {
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 if is_image && s.attachment_thumbs.contains_key(&hash) {
                     s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
+                    tx.focus("attachment-preview-close", false);
                 } else {
                     s.open_attachment(hash.clone(), name.clone());
                 }

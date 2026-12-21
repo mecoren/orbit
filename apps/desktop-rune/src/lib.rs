@@ -314,6 +314,11 @@ mod tests {
             crate::settings::load(&dir).theme_preset.as_deref(),
             Some("daylight")
         );
+        // 默认预设卡标注「自适应」：点击后恢复跟随系统（不再残留固定亮暗档）。
+        rt.update(|s, _| s.apply_theme_preset("default"));
+        assert_eq!(rt.state.theme_preset, "default");
+        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::System);
+        assert!(rt.state.custom_theme_id.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -589,7 +594,17 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.calendar_mode, crate::state::CalendarMode::Week);
 
-        rt.update(|s, _| s.page = crate::state::Page::Stats);
+        rt.update(|s, _| {
+            s.snapshot = Some(crate::service::Snapshot {
+                tasks: vec![task_item(1, "统计任务", 0)],
+                all: 1,
+                undone: 1,
+                today: 1,
+                ..crate::service::Snapshot::default()
+            });
+            s.page = crate::state::Page::Stats;
+            s.rebuild_rows();
+        });
         rt.frame(0.0);
         assert!(rt.find("stats-heatmap").is_some());
         assert!(rt.find("stats-heat-months").is_some());
@@ -4009,5 +4024,508 @@ mod tests {
         // 恢复系统文本缩放，避免全局原子影响后续用例。
         rt.set_system_text_scale(1.0);
         rt.frame(0.0);
+    }
+
+    /// 统计页空库走页面级空态（对齐 Tauri）；今日条有「每日容量 + min」控件且 900×600 零逃逸。
+    #[test]
+    fn stats_empty_and_today_capacity_controls_render() {
+        use crate::state::{Page, QuickView};
+
+        let mut empty = State::default();
+        empty.boot = crate::state::Boot::Ready;
+        empty.snapshot = Some(crate::service::Snapshot::default());
+        empty.page = Page::Stats;
+        empty.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-stats-empty-{}", std::process::id()));
+        empty.rebuild_rows();
+        let mut rt = Runtime::new(empty, app::view, (1280.0, 832.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("stats-empty").is_some(), "空库统计页应走页面级空态");
+        assert!(
+            rt.find("stats-heatmap").is_none(),
+            "空库不应渲染零值热力图卡片"
+        );
+
+        let today = crate::logic::local_today_zero();
+        let mut task = task_item(1, "今日排程任务", 0);
+        task.due_date = Some(today);
+        task.duration_minutes = Some(60);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task],
+            all: 1,
+            undone: 1,
+            today: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-today-strip-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert_eq!(crate::logic::DEFAULT_CAPACITY_MINUTES, 480);
+        assert!(rt.find("today-strip").is_some(), "今日条应渲染");
+        assert!(
+            rt.find("capacity-field").is_some(),
+            "每日容量标签/单位行应渲染"
+        );
+        assert!(rt.find("capacity-budget").is_some(), "容量预算输入应渲染");
+        let escapes: Vec<String> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+            .map(|w| format!("{}（{:.1}pt）", w.message, w.overflow_pt))
+            .collect();
+        assert!(
+            escapes.is_empty(),
+            "900×600 今日条逃逸：{}",
+            escapes.join("; ")
+        );
+    }
+
+    /// 批量操作撤销载荷：状态流转 / 我的一天动态增删 / 项目移动（含旧位置）。
+    #[test]
+    fn batch_actions_record_status_myday_project_undo() {
+        use crate::state::{BatchUndo, FieldUndo, Page, QuickView};
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-batch-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+
+        let today = crate::logic::local_today_zero();
+        let mut base = crate::service::Snapshot::default();
+        let mut a = task_item(1, "甲", 0);
+        a.project_id = Some(10);
+        a.position = 1.0;
+        let mut b = task_item(2, "乙", 0);
+        b.position = 2.0;
+        let mut c = task_item(3, "丙", 0);
+        c.project_id = Some(20);
+        c.position = 5.0;
+        base.tasks = vec![a, b, c];
+        for (index, task) in base.tasks.iter().enumerate() {
+            base.task_by_id.insert(task.id, index);
+        }
+        base.all = 3;
+        base.undone = 3;
+        base.today = 3;
+
+        let make = |snapshot: crate::service::Snapshot, multi: &[i64]| {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(snapshot);
+            state.page = Page::Todo;
+            state.quick = QuickView::All;
+            state.pool = Some(pool.clone());
+            state.multi_mode = true;
+            state.multi = multi.iter().copied().collect();
+            state.data_dir = dir.clone();
+            state.rebuild_rows();
+            state
+        };
+
+        // 全部未完成 → 目标 doing；撤销记录旧状态。
+        let mut state = make(base.clone(), &[1, 2]);
+        assert_eq!(state.batch_status_target(), "doing");
+        state.batch_toggle_status();
+        assert!(state.multi.is_empty(), "批量动作后退出多选");
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::Status(items))) => {
+                assert_eq!(items.len(), 2);
+                assert_eq!(items[0].previous_status, "pending");
+                assert!(!items[0].previous_done);
+            }
+            _ => panic!("缺少批量状态撤销载荷"),
+        }
+
+        // 全部已完成 → 目标 pending；撤销保留 done/status/done_at。
+        let mut done_snapshot = base.clone();
+        done_snapshot.tasks[0].done = 1;
+        done_snapshot.tasks[0].status = "done".to_string();
+        done_snapshot.tasks[0].done_at = Some(77);
+        let mut state = make(done_snapshot, &[1]);
+        assert_eq!(state.batch_status_target(), "pending");
+        state.batch_toggle_status();
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::Status(items))) => {
+                assert!(items[0].previous_done);
+                assert_eq!(items[0].previous_status, "done");
+                assert_eq!(items[0].previous_done_at, Some(77));
+            }
+            _ => panic!("缺少已完成任务的批量状态撤销载荷"),
+        }
+
+        // 我的一天：未加入 → 加入（撤销 None）；全部已在今天 → 移出（撤销保留原时间）。
+        let mut state = make(base.clone(), &[1, 2]);
+        assert!(!state.multi_all_my_day());
+        state.batch_my_day();
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::MyDay(items))) => {
+                assert_eq!(items, &vec![(1, None), (2, None)]);
+            }
+            _ => panic!("缺少批量我的一天撤销载荷"),
+        }
+        let mut my_snapshot = base.clone();
+        my_snapshot.tasks[0].my_day_date = Some(today);
+        my_snapshot.tasks[1].my_day_date = Some(today);
+        let mut state = make(my_snapshot, &[1, 2]);
+        assert!(state.multi_all_my_day());
+        state.batch_my_day();
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::MyDay(items))) => {
+                assert_eq!(items, &vec![(1, Some(today)), (2, Some(today))]);
+            }
+            _ => panic!("缺少移出我的一天的撤销载荷"),
+        }
+
+        // 批量移动项目：撤销记录旧 project_id + position；新位置由纯逻辑按目标项目尾序计算。
+        let mut state = make(base.clone(), &[2]);
+        state.batch_set_project(Some(20));
+        match state.field_undo.last() {
+            Some(FieldUndo::Batch(BatchUndo::Project(items))) => {
+                assert_eq!(items, &vec![(2, None, 2.0)]);
+            }
+            _ => panic!("缺少批量移动项目撤销载荷"),
+        }
+        let plan = crate::logic::plan_batch_project_positions(&[2], Some(20), &base.tasks);
+        assert!(
+            plan[0].1 > 5.0,
+            "移动后的位置应接在目标项目现有尾序 5.0 之后"
+        );
+
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 服务层批量写入口径：项目+位置原子写、状态恢复、我的一天恢复均可往返。
+    #[test]
+    fn batch_service_helpers_round_trip() {
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+        use orbit_core::models::business::{TodoProjectCreateInput, TodoTaskCreateInput};
+
+        let dir = std::env::temp_dir().join(format!("orbit-rune-batch-svc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let project = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_project(
+                &pool,
+                &TodoProjectCreateInput {
+                    title: "目标项目".to_string(),
+                    description: None,
+                    hex_color: None,
+                    sort_order: None,
+                    parent_uuid: None,
+                },
+            ))
+            .expect("project");
+        let task = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "批处理任务".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let task_row = |pool: &sqlx::SqlitePool| {
+            let snapshot = tokio_rt
+                .block_on(crate::service::load_snapshot(pool))
+                .expect("snapshot");
+            snapshot
+                .tasks
+                .into_iter()
+                .find(|item| item.id == task.id)
+                .expect("task row")
+        };
+
+        tokio_rt
+            .block_on(crate::service::move_to_project(
+                &pool,
+                task.id,
+                Some(project.id),
+                123.5,
+            ))
+            .expect("move project");
+        let row = task_row(&pool);
+        assert_eq!(row.project_id, Some(project.id));
+        assert!((row.position - 123.5).abs() < 1e-9);
+
+        tokio_rt
+            .block_on(crate::service::set_status(
+                &pool,
+                task.id,
+                "doing".to_string(),
+            ))
+            .expect("set doing");
+        let row = task_row(&pool);
+        assert_eq!(row.status, "doing");
+        assert_eq!(row.done, 0);
+
+        tokio_rt
+            .block_on(crate::service::restore_status(
+                &pool,
+                task.id,
+                "done".to_string(),
+                true,
+                Some(777),
+            ))
+            .expect("restore status");
+        let row = task_row(&pool);
+        assert_eq!(row.status, "done");
+        assert_eq!(row.done, 1);
+        assert_eq!(row.done_at, Some(777));
+
+        tokio_rt
+            .block_on(crate::service::set_my_day(&pool, task.id, true))
+            .expect("set my day");
+        assert!(task_row(&pool).my_day_date.is_some());
+        tokio_rt
+            .block_on(crate::service::restore_my_day(&pool, task.id, None))
+            .expect("restore my day");
+        assert_eq!(task_row(&pool).my_day_date, None);
+
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 批量条（含新增状态按钮/动态标签）在 900×600 最小窗下不横向逃逸。
+    #[test]
+    fn batch_bar_fits_min_window() {
+        use crate::state::{Page, QuickView};
+
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "批量甲", 0), task_item(2, "批量乙", 0)],
+            all: 2,
+            undone: 2,
+            today: 2,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.multi_mode = true;
+        state.multi.insert(1);
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-batch-bar-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "batch-status",
+            "batch-myday",
+            "batch-project-btn",
+            "batch-cancel",
+        ] {
+            assert!(rt.find(key).is_some(), "批量条缺少 {key}");
+        }
+        let escapes: Vec<String> = rt
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+            .map(|w| format!("{}（{:.1}pt）", w.message, w.overflow_pt))
+            .collect();
+        assert!(
+            escapes.is_empty(),
+            "900×600 批量条逃逸：{}",
+            escapes.join("; ")
+        );
+    }
+
+    /// 全局搜索项目命中渲染项目色行；更新可用时关于页给复制下载链接动作。
+    #[test]
+    fn search_project_row_and_update_copy_link_render() {
+        use crate::state::{Page, QuickView};
+        use orbit_core::api::business_api::GlobalSearchResult;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.search_open = true;
+        state.search = rune::TextEdit::new("季度");
+        state.search_results = Some(GlobalSearchResult {
+            tasks: Vec::new(),
+            projects: vec![project(7, "p7", "季度复盘项目", None)],
+            comments: Vec::new(),
+        });
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-search-color-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(
+            rt.find("search-project-7").is_some(),
+            "全局搜索项目命中应渲染"
+        );
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Settings;
+        state.settings_section = 12;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.update_available = Some(crate::updater::DesktopUpdate {
+            version: "9.9.9".to_string(),
+            notes: Some("测试更新".to_string()),
+            url: "https://example.invalid/Orbit-Rune-setup.exe".to_string(),
+            signature: String::new(),
+        });
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-update-copy-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("action-发现新版本").is_some(), "发现新版本行");
+        assert!(
+            rt.find("action-复制下载链接").is_some(),
+            "复制下载链接行（对齐 Tauri 手动下载回退）"
+        );
+    }
+
+    /// 已归档项目可被 project_of 解析、可从归档区取消归档；归档当前项目退出过滤视图。
+    #[test]
+    fn archived_project_can_be_unarchived_and_clears_active_filter() {
+        use crate::state::Page;
+
+        let mut archived = project(7, "p7", "归档项目", None);
+        archived.is_archived = 1;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            archived_projects: vec![archived],
+            ..crate::service::Snapshot::default()
+        });
+        state.archived_open = true;
+        state.page = Page::Todo;
+        state.quick = crate::state::QuickView::All;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-archive-{}", std::process::id()));
+        assert!(state.project_of(7).is_some(), "归档项目应可按 id 解析");
+        state.project_filter = Some(Some(7));
+        state.project_scope = Some(std::collections::HashSet::from([7]));
+        state.page = Page::Settings;
+        state.set_project_archived(7, true);
+        assert_eq!(state.page, Page::Todo, "归档当前项目应回待办页");
+        assert!(state.project_filter.is_none(), "归档当前项目应清除过滤");
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(
+            rt.find("project-unarchive-7").is_some(),
+            "归档区项目行应提供取消归档入口"
+        );
+    }
+
+    /// 日历滚轮翻页（阈值 + 冷却）、年视图跳日与「+N 条」展开浮层。
+    #[test]
+    fn calendar_wheel_jump_and_day_popup_work() {
+        use crate::state::{CalendarMode, Page, QuickView, ViewMode};
+
+        let today = crate::logic::local_today_zero();
+        let mut task = task_item(1, "溢出任务", 0);
+        task.due_date = Some(today);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task],
+            all: 1,
+            undone: 1,
+            today: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.view_mode = ViewMode::Calendar;
+        state.calendar_mode = CalendarMode::Month;
+        state.anim_t = 1.0;
+        assert!(state.calendar_wheel_step(10.0));
+        assert_eq!(state.calendar_month, 0, "小位移不翻页");
+        assert!(state.calendar_wheel_step(20.0));
+        assert_eq!(state.calendar_month, 1, "累计 ≥24 翻到下月");
+        assert!(state.calendar_wheel_step(40.0));
+        assert_eq!(state.calendar_month, 1, "180ms 冷却内连滚不连跳");
+        state.anim_t = 2.0;
+        assert!(state.calendar_wheel_step(-30.0));
+        assert_eq!(state.calendar_month, 0);
+
+        let target = crate::logic::day_start(today + 40 * 86_400_000);
+        state.jump_calendar_day(target);
+        assert_eq!(state.calendar_mode, CalendarMode::Month);
+        assert_eq!(state.calendar_selected_day, Some(target));
+
+        state.calendar_mode = CalendarMode::Month;
+        state.calendar_month = 0;
+        state.calendar_day_popup = Some(today);
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-cal-popup-{}", std::process::id()));
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("calendar-day-popup").is_some(), "展开浮层应渲染");
+        assert!(rt.find("calendar-day-popup-card").is_some());
+        assert!(
+            rt.find("calendar-popup-task-1").is_some(),
+            "浮层列出当天任务"
+        );
+    }
+
+    /// 批量删除先弹确认（未确认不退出多选）；Esc 清空多选并退出多选模式。
+    #[test]
+    fn batch_delete_requires_confirmation() {
+        use crate::state::{Page, QuickView};
+
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "批删甲", 0), task_item(2, "批删乙", 0)],
+            all: 2,
+            undone: 2,
+            today: 2,
+            ..crate::service::Snapshot::default()
+        };
+        for (index, task) in snapshot.tasks.iter().enumerate() {
+            snapshot.task_by_id.insert(task.id, index);
+        }
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.multi_mode = true;
+        state.multi = [1, 2].into_iter().collect();
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-batch-del-{}", std::process::id()));
+        state.rebuild_rows();
+        state.batch_delete();
+        assert!(!state.multi.is_empty(), "未确认前不执行删除");
+        assert_eq!(
+            state.simple_confirm.as_ref().map(|confirm| confirm.kind),
+            Some("batch-delete")
+        );
+        state.cancel_simple_confirm();
+        assert!(state.simple_confirm.is_none());
+        assert_eq!(state.multi.len(), 2);
     }
 }

@@ -150,22 +150,28 @@
     "thresholds": {
       "startupMs_20k": 700,
       "startupMs_50k": 1200,
+      "startupMs_100k": 1500,
       "wsMB_20k": 130,
       "wsMB_50k": 180,
+      "wsMB_100k": 260,
       "privateMB_20k": 100,
       "idleCpuS5s": 0.5,
       "idleCpuS5s_50k": 1.5,
+      "idleCpuS5s_100k": 1.5,
       "exeMB": 80,
       "installerMB": 20
     },
     "measured": {
       "startupMs_20k": 86,
       "startupMs_50k": 65,
+      "startupMs_100k": 62,
       "wsMB_20k": 125.2,
       "wsMB_50k": 158.9,
+      "wsMB_100k": 193.0,
       "privateMB_20k": 92.9,
       "idleCpuS5s": 0,
       "idleCpuS5s_50k": 0,
+      "idleCpuS5s_100k": 0,
       "exeMB": 75.27,
       "installerMB": 19.85
     },

@@ -129,6 +129,14 @@ pub fn fold_block(s: &State, key: impl Into<String>, open: bool, delay_s: f32, c
             entry.since = now;
             entry.delay_s = if open { delay_s.max(0.0) } else { 0.0 };
         }
+        // 系统减少动效：立即落到目标进度，不排队过渡帧。
+        if s.reduced_motion.get() {
+            let target = if open { 1.0 } else { 0.0 };
+            entry.open = open;
+            entry.from = target;
+            entry.since = now;
+            entry.delay_s = 0.0;
+        }
         let progress = entry.progress_at(now);
         (progress, entry.measured)
     };
@@ -267,5 +275,26 @@ mod tests {
         );
         map.get_mut("k").unwrap().rendered = false;
         assert!(!fold_animating(&map, 1.7));
+    }
+
+    /// 系统减少动效：折叠块立即落到目标进度且不排队过渡帧。
+    #[test]
+    fn reduced_motion_snaps_fold_block_to_target() {
+        let mut state = crate::state::State::default();
+        state.reduced_motion.set(true);
+        state.anim_t = 1.0;
+        let _ = fold_block(&state, "k", true, 0.12, el());
+        {
+            let map = state.fold_animations.borrow();
+            let entry = map.get("k").expect("fold entry");
+            assert!((entry.progress_at(1.0) - 1.0).abs() < 1e-6);
+            assert!(!fold_animating(&map, 1.0));
+        }
+        state.anim_t = 1.1;
+        let _ = fold_block(&state, "k", false, 0.0, el());
+        let map = state.fold_animations.borrow();
+        let entry = map.get("k").expect("fold entry");
+        assert!(entry.progress_at(1.1).abs() < 1e-6);
+        assert!(!entry.rendered, "折叠即时落定后不应保留空渲染帧");
     }
 }

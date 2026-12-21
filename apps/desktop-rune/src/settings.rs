@@ -109,12 +109,31 @@ pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join(FILE_NAME)
 }
 
-/// 读偏好；文件缺失/损坏一律回落默认（不阻断启动）。
+/// 读偏好；文件缺失回落默认，损坏时把坏文件隔离为 `.corrupt-<ts>.json` 并回落默认。
 pub fn load(data_dir: &Path) -> Prefs {
-    std::fs::read_to_string(path(data_dir))
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    let source = path(data_dir);
+    let Ok(raw) = std::fs::read_to_string(&source) else {
+        return Prefs::default();
+    };
+    match serde_json::from_str(&raw) {
+        Ok(prefs) => prefs,
+        Err(error) => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            let backup = data_dir.join(format!("rune_settings.corrupt-{stamp}.json"));
+            if std::fs::rename(&source, &backup).is_ok() {
+                log::warn!(
+                    "[settings] 偏好文件损坏，已隔离到 {}：{error}",
+                    backup.display()
+                );
+            } else {
+                log::warn!("[settings] 偏好文件损坏且隔离失败：{error}");
+            }
+            Prefs::default()
+        }
+    }
 }
 
 /// 原子写（tmp + rename）；失败只记日志，不影响 UI。
@@ -262,4 +281,29 @@ fn generate_device_id() -> String {
         hasher.finish(),
         now.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn corrupt_prefs_are_isolated_and_defaults_returned() {
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-corrupt-prefs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(super::path(&dir), "{not json").expect("write corrupt");
+        let prefs = super::load(&dir);
+        assert!(prefs.device_id.is_none(), "损坏文件应回落默认偏好");
+        let backup = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("rune_settings.corrupt-")
+            });
+        assert!(backup, "损坏偏好应隔离为 .corrupt-<ts>.json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

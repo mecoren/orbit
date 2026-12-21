@@ -314,6 +314,9 @@ fn nav_row_shell(
         .hover_fill(if active { p.accent } else { p.hover })
         .press_fill(p.press)
         .hover_group();
+    if active {
+        r = r.current(rune::Current::Page);
+    }
     r = r
         .child(
             el().size(26.0, 26.0)
@@ -808,6 +811,8 @@ pub fn segmented<S: 'static>(
     let (pill_x, pill_w) = segment_pill_rect(&widths, current);
     let track = row()
         .key(key.clone())
+        .role("radiogroup")
+        .focus_group()
         .h(SEGMENT_HEIGHT)
         .padding(SEGMENT_PAD)
         .gap(SEGMENT_GAP)
@@ -841,7 +846,7 @@ pub fn segmented<S: 'static>(
         let pick = on_pick.clone();
         track = track.child(
             el().key(format!("{key}-opt-{index}"))
-                .role("tab")
+                .role("radio")
                 .label(*label)
                 .checked(active)
                 .focusable(true)

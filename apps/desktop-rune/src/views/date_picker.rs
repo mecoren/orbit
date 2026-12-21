@@ -35,15 +35,41 @@ fn target_title(target: DateTarget) -> &'static str {
 }
 
 /// 日期格：选中实底 + on_accent；今天 accent_soft + accent；本月 ink、余月 faint。
+/// 副标优先显示休/班（绿/橙），否则显示农历/节气/节日（对齐 Tauri picker-calendar）。
 fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> El {
     let picker = &s.date_picker;
     let selected = picker.day == day;
     let today = day == logic::day_start(logic::now_ms());
-    let label = Local
+    let date = Local
         .timestamp_millis_opt(day)
         .single()
-        .map(|dt| dt.day().to_string())
-        .unwrap_or_default();
+        .map(|dt| dt.date_naive());
+    let label = date.map(|date| date.day().to_string()).unwrap_or_default();
+    let holiday = date.and_then(|date| {
+        s.snapshot
+            .as_ref()
+            .and_then(|snap| snap.holidays.get(&date.format("%Y-%m-%d").to_string()))
+    });
+    let sub_label: Option<(String, rune::Color)> = if let Some((rest, _)) = holiday {
+        Some((
+            if *rest { "休" } else { "班" }.to_string(),
+            if *rest { p.ok } else { p.warn },
+        ))
+    } else if s.calendar_lunar {
+        date.and_then(crate::lunar::day_sub_label)
+            .map(|label| (label, p.faint))
+    } else {
+        None
+    };
+    let sub_color = |color: rune::Color| {
+        if selected {
+            p.on_accent
+        } else if today {
+            p.accent
+        } else {
+            color
+        }
+    };
     el().key(format!("picker-day-{index}"))
         .role("button")
         .label(label.clone())
@@ -63,16 +89,29 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
         .press(p.press)
         .on_press(move |s: &mut State| s.date_picker_select(day))
         .child(
-            text(label)
-                .font(theme::style(theme::TEXT_XS))
-                .color(if selected {
-                    p.on_accent
-                } else if today {
-                    p.accent
-                } else if in_month {
-                    p.ink
-                } else {
-                    p.faint
+            col()
+                .center()
+                .gap(0.0)
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(if selected {
+                            p.on_accent
+                        } else if today {
+                            p.accent
+                        } else if in_month {
+                            p.ink
+                        } else {
+                            p.faint
+                        }),
+                )
+                .child(match sub_label {
+                    Some((sub, color)) => text(sub)
+                        .font(rune::TextStyle::new(9.0, 400.0).lh(10.0))
+                        .color(sub_color(color))
+                        .max_w(CELL - 4.0)
+                        .truncate(),
+                    None => el(),
                 }),
         )
 }

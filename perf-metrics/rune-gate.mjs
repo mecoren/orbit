@@ -24,8 +24,11 @@ const REQUIRED = [
   "privateMB_20k",
   "startupMs_50k",
   "wsMB_50k",
+  "startupMs_100k",
+  "wsMB_100k",
   "idleCpuS5s",
   "idleCpuS5s_50k",
+  "idleCpuS5s_100k",
   "exeMB",
   "installerMB",
 ];
@@ -35,11 +38,14 @@ const REQUIRED = [
 const HARD_LIMITS = {
   startupMs_20k: 700,
   startupMs_50k: 1200,
+  startupMs_100k: 1500,
   wsMB_20k: 220,
   wsMB_50k: 260,
+  wsMB_100k: 280,
   privateMB_20k: 200,
   idleCpuS5s: 0.5,
   idleCpuS5s_50k: 1.5,
+  idleCpuS5s_100k: 1.5,
   exeMB: 85,
   installerMB: 20,
 };
@@ -94,7 +100,7 @@ if (recordIndex >= 0) {
     console.error("::error::--record-interaction 需要 perf_interact JSON 路径");
     process.exit(1);
   }
-  const payload = JSON.parse(fs.readFileSync(path.resolve(ROOT, file), "utf8"));
+  const payload = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), file), "utf8"));
   const interactionMeasured = {};
   for (const scenario of payload.scenarios ?? []) {
     const key = INTERACTION_KEYS[scenario.name];
@@ -130,7 +136,7 @@ if (presentRecordIndex >= 0) {
     console.error("::error::--record-present 需要 present_probe JSON 路径");
     process.exit(1);
   }
-  const payload = JSON.parse(fs.readFileSync(path.resolve(ROOT, file), "utf8"));
+  const payload = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), file), "utf8"));
   const presentMeasured = {
     p50Ms: payload.p50_ms,
     p95Ms: payload.p95_ms,
@@ -226,10 +232,11 @@ for (const [key, limit] of Object.entries(thresholds)) {
   }
 }
 
-// 20k/50k 两档必须齐：只留 20k 会把 50k 退化解读成通过。
+// 20k/50k/100k 三档必须齐：只留 20k 会把 50k/100k 退化解读成通过。
 for (const [label, keys] of [
   ["20k", ["startupMs_20k", "wsMB_20k"]],
   ["50k", ["startupMs_50k", "wsMB_50k"]],
+  ["100k", ["startupMs_100k", "wsMB_100k"]],
 ]) {
   const missing = keys.filter((key) => typeof measured[key] !== "number");
   if (missing.length > 0) errors.push(`${label} 数据集缺 ${missing.join(" / ")}`);
@@ -247,8 +254,10 @@ const presentSummary = `p50 ${presentMeasuredSummary.p50Ms ?? "—"}/p95 ${prese
 const summary =
   `20k ${fmt("startupMs_20k", "ms")}/${fmt("wsMB_20k", "MB")} · ` +
   `50k ${fmt("startupMs_50k", "ms")}/${fmt("wsMB_50k", "MB")} · ` +
+  `100k ${fmt("startupMs_100k", "ms")}/${fmt("wsMB_100k", "MB")} · ` +
   `idle ${fmt("idleCpuS5s", "s/5s")} · idle50k ${fmt("idleCpuS5s_50k", "s/5s")} · ` +
-  `exe ${fmt("exeMB", "MB")}/installer ${fmt("installerMB", "MB")} · 交互 ${interactionSummary} · 呈现 ${presentSummary}`;
+  `idle100k ${fmt("idleCpuS5s_100k", "s/5s")} · exe ${fmt("exeMB", "MB")}/installer ${fmt("installerMB", "MB")} · ` +
+  `交互 ${interactionSummary} · 呈现 ${presentSummary}`;
 
 if (errors.length > 0) {
   for (const error of errors) console.error(`::error::${error}`);

@@ -342,15 +342,17 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
     if !s.multi_mode {
         return None;
     }
-    // 动态标签：全部已完成 → 「未完成」，全部已收藏 → 「取消收藏」（Tauri 列工具条同口径）。
+    // 动态标签：全部已完成 → 「未完成/移回待办」；全部已收藏 → 「取消收藏」；
+    // 全部已在我的一天 → 「移出我的一天」（Tauri 列工具条同口径 + 批量我的一天可逆）。
     let all_done = s.multi_all_done();
     let all_favorite = s.multi_all_favorite();
+    let all_my_day = s.multi_all_my_day();
     let bar = row()
         .key("batch-bar")
         .w_full()
         .h(PAGE_ACTION_HEIGHT)
         .px(SPACE_LG)
-        .gap(SPACE_MD)
+        .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS_MENU)
         .border(1.0, p.stroke)
@@ -374,8 +376,22 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
         ))
         .child(batch_button(
             p,
+            "batch-status",
+            if all_done {
+                "移回待办"
+            } else {
+                "移入进行中"
+            },
+            |s: &mut State| s.batch_toggle_status(),
+        ))
+        .child(batch_button(
+            p,
             "batch-myday",
-            "我的一天",
+            if all_my_day {
+                "移出我的一天"
+            } else {
+                "我的一天"
+            },
             |s: &mut State| s.batch_my_day(),
         ))
         .child(batch_button(

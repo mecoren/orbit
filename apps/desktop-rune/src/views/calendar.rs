@@ -6,7 +6,7 @@
 use std::hash::{Hash, Hasher};
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
-use rune::{Color, El, GrowthSpec, col, el, row, text};
+use rune::{Color, El, GrowthSpec, col, el, icon, row, text};
 
 use crate::logic;
 use crate::state::{AgendaEntry, CalendarMode, State};
@@ -196,6 +196,7 @@ fn header(s: &State, p: &Palette) -> El {
             .key("calendar-header")
             .w_full()
             .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .on_wheel(|s: &mut State, event: rune::WheelEvent, _| s.calendar_wheel_step(event.dy))
             .child(title_row)
             .child(controls);
         if let Some(field) = date_field {
@@ -220,6 +221,7 @@ fn header(s: &State, p: &Palette) -> El {
         .gap(SPACE_MD)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .on_wheel(|s: &mut State, event: rune::WheelEvent, _| s.calendar_wheel_step(event.dy))
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
         .child(label_el)
         .child(modes);
@@ -1610,10 +1612,8 @@ fn mini_month(
         let mut row_ = row().w_full().gap(1.0);
         for slot in 0..7 {
             let date = start + Duration::days(week * 7 + slot);
-            let tasks = by_day
-                .get(&local_day_ms(date))
-                .map(|v| v.len())
-                .unwrap_or(0);
+            let day_ms = local_day_ms(date);
+            let tasks = by_day.get(&day_ms).map(|v| v.len()).unwrap_or(0);
             let in_month = date.month() == month;
             // 农历杠（春节红/初一蓝）：与 Tauri year-overview 同语义，仅非闰月
             // 初一显示；关农历时不出标记。
@@ -1626,6 +1626,10 @@ fn mini_month(
             };
             let mut cell = col()
                 .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
+                .role("button")
+                .focusable(true)
+                .label(format!("{} 月 {} 日", date.month(), date.day()))
+                .help(format!("跳到 {} 月 {} 日", date.month(), date.day()))
                 .grow(1.0)
                 .min_w(0.0)
                 .h(18.0)
@@ -1641,6 +1645,7 @@ fn mini_month(
                 } else {
                     NONE
                 })
+                .on_press(move |s: &mut State| s.jump_calendar_day(day_ms))
                 .child(
                     text(date.day().to_string())
                         .font(theme::style(theme::TEXT_MICRO))
@@ -1670,14 +1675,18 @@ fn mini_month(
         .border(1.0, p.stroke)
         .fill(p.card_soft())
         .hover(p.hover_strong)
-        .on_press(move |s: &mut State| {
-            s.calendar_month = offset;
-            s.calendar_mode = CalendarMode::Month;
-        })
         .child(
             row()
+                .key(format!("mini-title-{year}-{month}"))
+                .role("button")
+                .focusable(true)
+                .label(format!("{month} 月"))
                 .w_full()
                 .center_y()
+                .on_press(move |s: &mut State| {
+                    s.calendar_month = offset;
+                    s.calendar_mode = CalendarMode::Month;
+                })
                 .child(
                     text(format!("{month} 月"))
                         .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
@@ -1716,6 +1725,7 @@ fn day_cell(
     height: f32,
     max_chips: usize,
 ) -> El {
+    let day_ms = local_day_ms(date);
     let mut chips = col().key("cal-chips").w_full().min_w(0.0).gap(2.0);
     for idx in tasks.iter().take(max_chips) {
         let task = &s.task_refs[*idx];
@@ -1742,17 +1752,31 @@ fn day_cell(
         );
     }
     if tasks.len() > max_chips {
+        let hidden = tasks.len() - max_chips;
+        let label = format!(
+            "展开 {} 月 {} 日的全部 {} 条任务",
+            date.month(),
+            date.day(),
+            tasks.len()
+        );
         chips = chips.child(
-            text(format!("+{} 条", tasks.len() - max_chips))
-                .font(theme::style(theme::TEXT_MICRO))
-                .color(p.faint),
+            el().key(format!("cal-more-{}", date.num_days_from_ce()))
+                .role("button")
+                .focusable(true)
+                .label(label.clone())
+                .help(label)
+                .on_press(move |s: &mut State| s.calendar_day_popup = Some(day_ms))
+                .child(
+                    text(format!("+{hidden} 条"))
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(p.faint),
+                ),
         );
     }
     let (rest, holiday_name) = match holiday {
         Some((is_holiday, name)) => (*is_holiday, name.as_str()),
         None => (false, ""),
     };
-    let day_ms = local_day_ms(date);
     let today_ms = logic::day_start(logic::now_ms());
     let selected = s.calendar_selected_day.unwrap_or(today_ms) == day_ms;
     let today_badge = 18.0 * theme::font_scale().max(1.0);
@@ -1964,6 +1988,131 @@ fn local_day_ms(date: NaiveDate) -> i64 {
         .single()
         .map(|d| d.timestamp_millis())
         .unwrap_or(0)
+}
+
+/// 月格「+N 条」展开浮层：列出当天全部任务（窄窗右栏隐藏时的补偿入口）。
+pub fn day_popup_overlay(s: &State, p: &Palette) -> El {
+    let Some(day_ms) = s.calendar_day_popup else {
+        return el();
+    };
+    let date = Local
+        .timestamp_millis_opt(day_ms)
+        .single()
+        .map(|dt| dt.date_naive());
+    let title = date
+        .map(|date| format!("{} 月 {} 日 · 全部任务", date.month(), date.day()))
+        .unwrap_or_else(|| "当天任务".to_string());
+    let by_day = tasks_by_day(s);
+    let indices = by_day.get(&day_ms).cloned().unwrap_or_default();
+    let mut list = col().key("calendar-day-popup-list").w_full().gap(2.0);
+    let mut has_rows = false;
+    for index in indices {
+        let Some(task) = s.task_refs.get(index) else {
+            continue;
+        };
+        has_rows = true;
+        let id = task.id;
+        let title_text = task.title.to_string();
+        list = list.child(
+            row()
+                .key(format!("calendar-popup-task-{id}"))
+                .role("button")
+                .focusable(true)
+                .label(title_text.clone())
+                .w_full()
+                .h(36.0)
+                .px(SPACE_MD)
+                .gap(SPACE_SM)
+                .center_y()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| {
+                    s.close_calendar_day_popup();
+                    s.open_detail(id);
+                })
+                .child(widgets::checkbox(
+                    p,
+                    format!("calendar-popup-check-{id}"),
+                    task.done,
+                    format!("完成 {title_text}"),
+                    None,
+                    move |s: &mut State| s.toggle_complete(id),
+                ))
+                .child(
+                    text(title_text)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(if task.done { p.faint } else { p.ink })
+                        .grow(1.0)
+                        .truncate(),
+                ),
+        );
+    }
+    if !has_rows {
+        // 无任务时给空态（理论上 +N 入口只在有溢出任务时出现）。
+        list = list.child(
+            text("当天没有任务")
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.faint)
+                .py(SPACE_LG),
+        );
+    }
+    let card = col()
+        .key("calendar-day-popup-card")
+        .w(380.0)
+        .max_h((s.viewport_h * 0.6).max(220.0))
+        .gap(SPACE_SM)
+        .padding(SPACE_LG)
+        .radius(RADIUS_CARD)
+        .border(1.0, p.stroke_strong)
+        .fill(p.flyout)
+        .on_press(|_: &mut State| {})
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(SPACE_SM)
+                .child(
+                    text(title.clone())
+                        .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    el().key("calendar-day-popup-close")
+                        .role("button")
+                        .focusable(true)
+                        .label("关闭")
+                        .help("关闭")
+                        .size(26.0, 26.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.close_calendar_day_popup())
+                        .child(icon(&icons::X, ICON_XS).color(p.muted)),
+                ),
+        )
+        .child(
+            col()
+                .key("calendar-day-popup-scroll")
+                .w_full()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(list)
+                .scroll_with_bar(p),
+        );
+    el().key("calendar-day-popup")
+        .role("dialog")
+        .label(title)
+        .modal_trap()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .on_press(|s: &mut State| s.close_calendar_day_popup())
+        .child(el().w_full().h_full().center().child(card))
 }
 
 #[cfg(test)]

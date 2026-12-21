@@ -24,12 +24,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
     // 不支持的机器保持实色底，不会出现透明黑窗（Argus supports_backdrop 同判据）。
     let backdrop_active = cx.window_backdrop().is_active() && !cx.system_reduced_transparency();
+    let increased_contrast = cx.system_increased_contrast();
+    s.kit_contrast.set(increased_contrast);
+    s.kit_backdrop.set(backdrop_active);
     let p = if backdrop_active {
         s.palette(cx.system_dark()).with_backdrop()
     } else {
         s.palette(cx.system_dark())
     };
-    let p = if cx.system_increased_contrast() {
+    let p = if increased_contrast {
         p.with_increased_contrast()
     } else {
         p
@@ -118,6 +121,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.date_picker.open {
         modal_layers.push(views::date_picker::overlay(s, &p, dark));
+    }
+    if s.calendar_day_popup.is_some() {
+        modal_layers.push(views::calendar::day_popup_overlay(s, &p));
     }
     if s.theme_editor_open {
         modal_layers.push(views::dialogs::theme_editor_modal(s, &p, dark));
@@ -217,7 +223,7 @@ fn exit_sync_overlay(s: &State, p: &Palette) -> El {
                             rune::Curve::tween(0.2, rune::Easing::EASE_OUT),
                             rune::Anim::INSTANT,
                         )
-                        .child(widgets::ring_spinner(p, s.anim_t, 24.0))
+                        .child(widgets::ring_spinner(p, s.spinner_phase(), 24.0))
                         .child(
                             text("正在同步云端…")
                                 .font(theme::style(theme::TEXT_14_SEMIBOLD))
@@ -708,11 +714,12 @@ fn attachment_preview_overlay(s: &State, p: &Palette) -> El {
             .w_full()
             .grow(1.0)
             .center()
-            .child(widgets::ring_spinner(p, s.anim_t, 28.0)),
+            .child(widgets::ring_spinner(p, s.spinner_phase(), 28.0)),
     };
     el().key("attachment-preview")
         .role("dialog")
         .label(name.clone())
+        .modal_trap()
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -888,6 +895,8 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
             let idx = index;
             index += 1;
             let on = idx == selected;
+            // 对齐 Tauri 全局搜索：项目图标与标题按项目色着色（无项目色回落 muted）。
+            let tint = parse_hex(&project.hex_color, p.muted);
             rows = rows.child(
                 row()
                     .key(format!("search-project-{}", project.id))
@@ -905,11 +914,11 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         s.search_selected = idx;
                         s.activate_search();
                     })
-                    .child(icon(&icons::FOLDER, ICON_MD).color(p.muted))
+                    .child(icon(&icons::FOLDER, ICON_MD).color(tint))
                     .child(
                         text(project.title.clone())
                             .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.ink)
+                            .color(tint)
                             .grow(1.0)
                             .truncate(),
                     )
@@ -1322,7 +1331,7 @@ fn sync_status_pill(s: &State, p: &Palette) -> El {
         .radius(RADIUS_PILL)
         .fill(p.accent_soft())
         .help(&s.sync_stage)
-        .child(widgets::ring_spinner(p, s.anim_t, 12.0))
+        .child(widgets::ring_spinner(p, s.spinner_phase(), 12.0))
         .child(
             text(if s.sync_percent > 0 {
                 format!("{} {}%", s.sync_stage, s.sync_percent)
@@ -2530,7 +2539,25 @@ fn project_row(
     } else {
         el()
     })
-    .child(
+    .child(if project.archived {
+        el().key(format!("project-unarchive-{id}"))
+            .role("button")
+            .focusable(true)
+            .label("取消归档")
+            .help("取消归档")
+            .h(20.0)
+            .px(SPACE_SM)
+            .center()
+            .radius(RADIUS)
+            .hover(p.hover)
+            .press(p.press)
+            .on_press(move |s: &mut State| s.set_project_archived(id, false))
+            .child(
+                text("取消归档")
+                    .font(theme::style(theme::TEXT_MICRO))
+                    .color(p.muted),
+            )
+    } else {
         text(project.count.to_string())
             .font(theme::style(theme::TEXT_CAPTION))
             .color(if active {
@@ -2540,8 +2567,8 @@ fn project_row(
                 }
             } else {
                 p.faint
-            }),
-    )
+            })
+    })
 }
 
 fn project_row_plain(
@@ -2915,6 +2942,11 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
         logic::CapacityLevel::Tight => p.warn,
         _ => p.muted,
     };
+    let tip = match level {
+        logic::CapacityLevel::Over => "已超出每日容量，考虑顺延部分任务或延长预算",
+        logic::CapacityLevel::Tight => "接近每日容量上限",
+        _ => "今日排程量按未完成任务的预计时长合计（未设时长不计）",
+    };
     let kit = s.kit(dark);
     Some(
         row()
@@ -2946,15 +2978,32 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
             )
             .child(el().grow(1.0))
             .child(
-                TextInput::new(&s.capacity_input)
-                    .placeholder("容量预算(分钟)")
-                    .width(Some(120.0))
-                    .height(24.0)
-                    .on_edit(|s: &mut State| &mut s.capacity_input)
-                    .on_change(|s: &mut State, _| crate::state::save_prefs(s))
-                    .on_submit(|s: &mut State, _| crate::state::save_prefs(s))
-                    .build(kit)
-                    .key("capacity-budget"),
+                row()
+                    .key("capacity-field")
+                    .gap(SPACE_XS)
+                    .center_y()
+                    .help(tip)
+                    .child(
+                        text("每日容量")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    )
+                    .child(
+                        TextInput::new(&s.capacity_input)
+                            .placeholder(logic::DEFAULT_CAPACITY_MINUTES.to_string())
+                            .width(Some(64.0))
+                            .height(24.0)
+                            .on_edit(|s: &mut State| &mut s.capacity_input)
+                            .on_change(|s: &mut State, _| crate::state::save_prefs(s))
+                            .on_submit(|s: &mut State, _| crate::state::save_prefs(s))
+                            .build(kit)
+                            .key("capacity-budget"),
+                    )
+                    .child(
+                        text("min")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
             ),
     )
 }

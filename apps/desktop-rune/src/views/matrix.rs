@@ -9,14 +9,17 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
+/// 四象限格头语义（R51 对齐 Tauri `EISENHOWER_META` / `QUADRANT_ROMAN`）：
+/// 展示顺序 = 先重要后次要、先紧急后不紧急；罗马徽标在格头承载象限序号。
+pub const QUADRANTS: [(&str, &str); 4] = [
+    ("重要且紧急", "Ⅰ"),
+    ("重要不紧急", "Ⅱ"),
+    ("不重要但紧急", "Ⅲ"),
+    ("不重要不紧急", "Ⅳ"),
+];
+
 pub fn render(s: &State, p: &Palette) -> El {
     let today_end = logic::day_start(logic::local_today_zero()) + 86_400_000;
-    let quadrants = [
-        ("紧急且重要", true, true, p.danger),
-        ("重要不紧急", false, true, p.accent),
-        ("紧急不重要", true, false, p.warn),
-        ("不紧急不重要", false, false, p.muted),
-    ];
     // 四象限分桶走 State 缓存（按 rows_gen + 今日边界失效）；格内行表虚拟化。
     let buckets = s.matrix_buckets(today_end);
     let now = logic::now_ms();
@@ -32,7 +35,8 @@ pub fn render(s: &State, p: &Palette) -> El {
             .w_full()
             .gap(SPACE_TEN);
         for &slot in &[pair, pair + 1] {
-            let (label, _urgent, _important, color) = quadrants[slot];
+            let (label, roman) = QUADRANTS[slot];
+            let color = p.quadrant(slot);
             let items = &buckets[slot];
             let count = items.len();
             let rows = col()
@@ -60,47 +64,78 @@ pub fn render(s: &State, p: &Palette) -> El {
             line = line.child(
                 widgets::panel(p)
                     .key(format!("matrix-cell-{slot}"))
+                    .clip_rounded(RADIUS_PANEL)
                     .grow(1.0)
                     .min_w(0.0)
                     .h(320.0)
-                    .gap(SPACE_SM)
-                    .padding(SPACE_LG)
+                    .gap(0.0)
                     .child(
-                        row()
-                            .gap(SPACE_SM)
-                            .center_y()
-                            .child(el().size(7.0, 7.0).radius(3.5).fill(color))
-                            .child(
-                                text(label)
-                                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                                    .color(p.ink)
-                                    .grow(1.0)
-                                    .truncate(),
-                            )
-                            .child(widgets::count_pill(p, items.len())),
+                        // 象限识别色带：顶缘 3px（只做识别信号，不整格铺色；同 Tauri）。
+                        el().key(format!("matrix-band-{slot}"))
+                            .w_full()
+                            .h(3.0)
+                            .fill(color)
+                            .a11y_hidden(),
                     )
-                    .child(if count == 0 {
+                    .child(
                         col()
-                            .key("matrix-empty-slot")
+                            .key(format!("matrix-body-{slot}"))
+                            .w_full()
                             .grow(1.0)
                             .min_h(0.0)
-                            .center()
                             .gap(SPACE_SM)
-                            .child(icon(&icons::INBOX, 20.0).color(p.faint))
+                            .padding(SPACE_LG)
                             .child(
-                                text("暂无任务")
-                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                                    .color(p.faint),
+                                row()
+                                    .key(format!("matrix-head-{slot}"))
+                                    .w_full()
+                                    .gap(SPACE_SM)
+                                    .center_y()
+                                    .child(
+                                        el().key(format!("matrix-badge-{slot}"))
+                                            .size(16.0, 16.0)
+                                            .radius(RADIUS_PILL)
+                                            .center()
+                                            .fill(color)
+                                            .a11y_hidden()
+                                            .child(
+                                                text(roman)
+                                                    .font(theme::style(theme::TEXT_MICRO))
+                                                    .color(theme::text_on(color)),
+                                            ),
+                                    )
+                                    .child(
+                                        text(label)
+                                            .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                                            .color(color)
+                                            .grow(1.0)
+                                            .truncate(),
+                                    )
+                                    .child(widgets::count_pill(p, items.len())),
                             )
-                    } else {
-                        col()
-                            .key("matrix-scroll")
-                            .grow(1.0)
-                            .min_h(0.0)
-                            .scroll(rune::ScrollSpec::default())
-                            .child(rows)
-                            .scroll_with_bar(p)
-                    }),
+                            .child(if count == 0 {
+                                col()
+                                    .key(format!("matrix-empty-{slot}"))
+                                    .grow(1.0)
+                                    .min_h(0.0)
+                                    .center()
+                                    .gap(SPACE_SM)
+                                    .child(icon(&icons::INBOX, 20.0).color(p.faint))
+                                    .child(
+                                        text("暂无任务")
+                                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                            .color(p.faint),
+                                    )
+                            } else {
+                                col()
+                                    .key(format!("matrix-scroll-{slot}"))
+                                    .grow(1.0)
+                                    .min_h(0.0)
+                                    .scroll(rune::ScrollSpec::default())
+                                    .child(rows)
+                                    .scroll_with_bar(p)
+                            }),
+                    ),
             );
         }
         grid = grid.child(line);
@@ -308,4 +343,100 @@ fn parse_hex(raw: &str, fallback: Color) -> Color {
     u32::from_str_radix(raw, 16)
         .map(theme::rgb)
         .unwrap_or(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::Snapshot;
+    use crate::state::{Page, QuickView, ViewMode};
+    use orbit_core::models::business::TodoTaskListItem;
+    use rune::{Env, Runtime};
+
+    fn task(id: i64, priority: i32, due: Option<i64>) -> TodoTaskListItem {
+        TodoTaskListItem {
+            id,
+            title: format!("象限任务 {id}"),
+            description: None,
+            project_id: None,
+            priority,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: due,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        }
+    }
+
+    /// 四象限展示名/罗马徽标与 Tauri `EISENHOWER_META` + `QUADRANT_ROMAN` 同口径。
+    #[test]
+    fn quadrant_meta_matches_tauri() {
+        assert_eq!(
+            QUADRANTS.map(|(label, _)| label),
+            ["重要且紧急", "重要不紧急", "不重要但紧急", "不重要不紧急"]
+        );
+        assert_eq!(QUADRANTS.map(|(_, roman)| roman), ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"]);
+    }
+
+    /// 矩阵渲染四格色带/罗马徽标/标题，并在 1280 与 900 最小窗下零横向逃逸。
+    #[test]
+    fn matrix_renders_bands_badges_and_titles() {
+        let today = logic::day_start(logic::local_today_zero());
+        let snapshot = Snapshot {
+            tasks: vec![
+                task(1, 4, Some(today + 3_600_000)),
+                task(2, 4, Some(today + 7 * 86_400_000)),
+                task(3, 1, Some(today + 3_600_000)),
+                task(4, 1, Some(today + 7 * 86_400_000)),
+            ],
+            all: 4,
+            undone: 4,
+            today: 2,
+            ..Snapshot::default()
+        };
+        for (width, height) in [(1280.0, 832.0), (900.0, 600.0)] {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(snapshot.clone());
+            state.page = Page::Todo;
+            state.quick = QuickView::All;
+            state.view_mode = ViewMode::Matrix;
+            state.data_dir = std::env::temp_dir()
+                .join(format!("orbit-rune-matrix-{width}-{}", std::process::id()));
+            state.rebuild_rows();
+            let mut rt = Runtime::new(
+                state,
+                crate::app::view,
+                (width, height),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            for slot in 0..4 {
+                assert!(rt.find(&format!("matrix-cell-{slot}")).is_some());
+                assert!(rt.find(&format!("matrix-band-{slot}")).is_some());
+                assert!(rt.find(&format!("matrix-badge-{slot}")).is_some());
+                assert!(rt.find(&format!("matrix-head-{slot}")).is_some());
+            }
+            let escapes: Vec<String> = rt
+                .overflow_warnings()
+                .into_iter()
+                .filter(|w| matches!(w.kind, rune::OverflowKind::Escape))
+                .map(|w| format!("{}（{:.1}pt）", w.message, w.overflow_pt))
+                .collect();
+            assert!(
+                escapes.is_empty(),
+                "{width}×{height} 矩阵横向逃逸：{}",
+                escapes.join("; ")
+            );
+        }
+    }
 }

@@ -22,15 +22,7 @@ fn day_index(date: chrono::NaiveDate) -> i64 {
 
 pub fn render(s: &State, p: &Palette) -> El {
     let Some(snapshot) = &s.snapshot else {
-        return page(
-            p,
-            widgets::empty_state(
-                p,
-                &icons::BAR_CHART_3,
-                "暂无统计数据",
-                "创建并完成任务后这里会显示趋势。",
-            ),
-        );
+        return page(p, stats_empty(p));
     };
     let today = logic::local_today_zero();
     let today_end = logic::day_start(today) + 86_400_000;
@@ -40,12 +32,12 @@ pub fn render(s: &State, p: &Palette) -> El {
 
     let overdue = s.overdue_count(today_end);
     let total = overview.map(|o| o.total).unwrap_or(snapshot.all);
+    // 页面级空态（对齐 Tauri `stats-page` 的 `o.total === 0`）：空库不铺零值卡片。
+    if total == 0 {
+        return page(p, stats_empty(p));
+    }
     let done = overview.map(|o| o.done).unwrap_or(snapshot.done);
-    let rate = if total == 0 {
-        0.0
-    } else {
-        done as f64 / total as f64 * 100.0
-    };
+    let rate = done as f64 / total as f64 * 100.0;
 
     let cards: Vec<El> = vec![
         metric_card(p, "今日", snapshot.today.to_string(), "含逾期", p.chart(0)),
@@ -747,6 +739,15 @@ pub fn render(s: &State, p: &Palette) -> El {
             .child(section_card(p, "项目分布", project_rows))
             .child(section_card(p, "星期分布（已完成）", weekday_rows)),
     )
+}
+
+fn stats_empty(p: &Palette) -> El {
+    el().key("stats-empty").w_full().child(widgets::empty_state(
+        p,
+        &icons::BAR_CHART_3,
+        "暂无统计数据",
+        "创建并完成一些任务后，这里会展示你的完成情况。",
+    ))
 }
 
 fn page(p: &Palette, content: El) -> El {
