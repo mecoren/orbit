@@ -47,3 +47,41 @@
 - 真实签名跨版本升级（缺签名证书/上下游发布环境）；macOS/Linux 真机安装/IME/托盘/keyring；
   读屏实机（NVDA/VoiceOver/Orca）；真实 175% DPI 矩阵；Inno Setup 6 / `NSH_UPDATER_SECRET`（NSH 签名安装器）；
   Rune Kit 上游两项硬编码（输入框 boxed 面、菜单 icon16/gap10，需上游 API 或 fork patch）。
+
+## 四、实施结果（2026-12-21）
+
+| 步骤 | 状态 | 落地与验证 |
+| --- | --- | --- |
+| R52-0a/0b | 完成 | `8745a986` 修复 `CsvImportRow.labels` 编译（228 绿）；`6b703675` 本计划入库 + docs/README + 账本 |
+| R52-1 | 完成 | `d9a8ace7` Rune `SHARED_KEYS` 20 键接入 `ui_preferences_api`（启动对账/保存镜像）、主题/视图/排序/折叠键双向映射、`table_sort_desc`/`collapsed_groups`/`collapsed_projects` 持久化、`ui-entry-parity` 三壳 20 键、`rune-parity` 共享 125；GPUI 折叠键 Tauri 逗号兼容；Rune 231 用例 |
+| R52-2 | 完成 | `729358d6` CSV 标签/notes 预览、诊断运行环境+可复制设备标识、About OSS 查询/来源筛选/名称-许可证-来源排序/详情展开、附件移除/子任务删除 `simple_confirm` 确认；Rune 235 用例 |
+| R52-3 | 完成 | `2846fba0` 列表分组头折叠态箭头/角色/help/focusable/press、侧栏 caret 热区与按压反馈、筛选选中 hover、搜索清空 press、主/次按钮与导航 help；Rune 236 用例 |
+| R52-4 | 完成 | `a6faa67a` 日历迷你格/月标题/任务 chip/日期格/议程/范围/年面板交互反馈与焦点、看板收藏 dynamic label/help、表格排序/列开关 press + 空表 EmptyState、矩阵行 press、详情标签/重复/关联/子任务/附件交互反馈；Rune 236 用例 |
+| R52-5 | 完成 | `35c54c9a` 设置导航/自定义主题行、色板 hover/press/help、回收站 help、搜索与命令面板行 press/role/focusable；Rune 236 用例 |
+| R52-6 | 完成 | `0c1c8bf4` `rune-style-audit` 扩至 **38/38**（偏好键/镜像/持久化字段/save_synced/分组箭头/表格空态）、新增表格空态用例；Rune 237 用例 |
+| N52-1 | 完成 | `a22cb376` 新增 `perf-metrics/nsh-style-audit.mjs`（**17/17**）并接入 CI perf-gate；NSH 宿主边界保留登记 |
+| G52-1 | 完成（复采待宿主） | `4cf45d26` `baselines.json#gpui` 对齐第 39 轮（20k 569ms/107MB、idle 1.24%、p95 0.49ms、measuredAt 2026-12-17）；`tray.rs` 100ms 轮询改事件驱动唤醒（idle CPU 根因修复）；阈值 1.0→1.5 暂留停 + targets 1.0；`GPUI_GATE_OK（12 项）`，`targetGaps: idleCpuPct=1.24>1`；`cargo check --lib` 0 |
+| G52-2 | 完成（真机 UIA 待宿主） | `e9c17fb0` `uia-probe.ps1` 增 Button/Edit 快照与「新建」按钮断言；`pure_logic.rs` 增折叠键兼容用例；`cargo test --test pure_logic` **147 passed**；mac/Linux、175%、读屏/签名升级登记宿主边界 |
+| X52-1 | 完成 | 本提交：docs/36/19 §64、docs/21 §23、CHANGELOG、账面回填；最终验证见下 |
+
+### 4.1 最终验证证据（2026-12-21）
+
+- **Rune**：`cargo fmt --all -- --check` 0；`cargo check --all-targets --features tooling` 0；
+  `cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo test --lib` **237 passed / 0 failed ×2**
+  （39.53s / 25.74s）；`RUNE_PARITY_OK`（共享 125 / Tauri 独有 36 / Rune 独有 12）；
+  `UI_ENTRY_PARITY_OK`（三壳 13 分区 / 5 路由 / 20 共享键）；`CROSS_SHELL_GEOMETRY_OK`；
+  `RUNE_STYLE_AUDIT_OK（38/38）`；`RUNE_GATE_OK（20 项）`；`audit-unbounded --gate` 0；`oss-parity --gate` 通过；
+  `VERSION_SYNC_OK: 0.1.5`。
+- **GPUI**：`cargo check --lib --offline` 0；`cargo test --test pure_logic --offline` **147 passed / 0 failed**；
+  `GPUI_PARITY_OK`（共享 131 / Tauri 30 / GPUI 13）；`GPUI_GATE_OK（12 项）` + `targetGaps: idleCpuPct=1.24>1`。
+  注：`cargo fmt --check` 现有 `assets.rs`/`segmented.rs` 漂移不在本批改动文件内（未顺手格式化）。
+- **NSH**：`NSH_STYLE_AUDIT_OK（17/17）`；`NSH_PARITY_OK`（共享 131 / Tauri 30 / NSH 8，零 nsh-miuix）。
+- **公共**：`audit-unbounded --gate` 0；`oss-parity --gate` 通过；`bump-version --check` `VERSION_SYNC_OK: 0.1.5`。
+- **提交链**：`8745a986`→`6b703675`→`d9a8ace7`→`729358d6`→`2846fba0`→`a6faa67a`→`35c54c9a`→`0c1c8bf4`→`a22cb376`→`4cf45d26`→`e9c17fb0`→本提交；全部推送 `origin/main`。
+
+### 4.2 保留边界（不伪造）
+
+- **GPUI**：第 39 轮 idle 1.24% 是 G52 优化前 release 读数；事件驱动托盘修复已合入但本轮未重打 release 真机复采（无 release target 缓存/宿主交互桌面），`gpui-gate` 暂以 1.5% 拦停 + 1.0% target 展示缺口；真实签名升级、`gpui-shell-unix` CI 实跑、mac/Linux、NVDA/VoiceOver/Orca、真实 175% 矩阵仍属宿主边界；UIA 探针脚本改动仅编译/静态核对，真机需 Windows 交互桌面。
+- **Rune**：上游 Rune Kit 两项硬编码（输入框 boxed 面、菜单 icon16/gap10）未改；非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级、`perf_interact`/`present_probe` 真机 CI 化仍属宿主边界；`>100k` 快照硬上限 200k；R51/R52 未重打发布包（性能读数沿用 R50）。
+- **NSH**：签名安装/更新仍缺 Inno Setup 6 与 `NSH_UPDATER_SECRET`，仅便携 zip/`.iss`；无同口径可交互首帧/p95；100k snapshot 全量上限；UIA/IME/150%/175% 真机与 mac/Linux 打包签名未验证；`perf-probe` 未入 CI。
+- **Tauri**：只读参考归档（2026-12-19 起不维护），T-P1/T-P2 不执行。

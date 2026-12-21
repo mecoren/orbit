@@ -1067,3 +1067,16 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 
 - 沿用 §21.5.2：无 Inno Setup 6 / `NSH_UPDATER_SECRET`，仅便携 zip 与 `.iss`；macOS/Linux 打包、真实系统注册/UIA/IME、150%/175% 真机矩阵属宿主人工验收边界；`bootMs` 为窗口句柄可见（≠可交互首帧），无滚动/render p95；100k 快照仍全量读取上限。
 - 并行会话共享 Cargo 目标目录时偶发 `LNK1318` PDB 争用，属构建环境问题（重试即绿），不伪造为代码通过。
+
+## 23. N52 静态设计令牌审计与 CI 接入（2026-12-21）
+
+触发：用户要求按 docs/36 计划对 Rune / GPUI 主做并完成 NSH 可执行项；NSH 签名安装/外部密钥属宿主边界，
+本轮补可静态防漂移的设计令牌与组件门禁。
+
+- 新增 `perf-metrics/nsh-style-audit.mjs`（零依赖，17 项）：窗口默认 1280×832 / 最小 900×600；标题栏 48 +
+  `controls: "app"` + `backdrop: "window"`；单实例/更新清单；`themes/orbit.json` token（控件 32 / 卡片 26 /
+  触控 44 / 遮罩 0.32）；5 套主题预设 + 默认预设/自定义模型；`app/` 仅允许 `nsh` / `nsh/base` / `orbit-native` /
+  相对导入（零第三方 UI 库、零 `nsh-miuix`）；`kit.tsx` 原语入口；窗口钮 46×48；`setFontScale` 五档；
+  任务列表/表格/回收站 `List` 虚拟化；13 设置分区顺序与 GPUI/Tauri 一致。
+- 已接入 `.github/workflows/ci.yml` perf-gate（与 `rune-style-audit` 同列）；本地复跑 `NSH_STYLE_AUDIT_OK（17/17）`。
+- 宿主边界沿用 §22.4（Inno Setup 6 / `NSH_UPDATER_SECRET` / mac/Linux 打包 / 真实 UIA/IME/DPI），不伪造闭环。

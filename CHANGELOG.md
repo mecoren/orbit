@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### Rune R52 / GPUI G52 / NSH N52：界面与功能深度优化（2026-12-21）
+
+- **Rune 跨壳偏好与持久化**：`SHARED_KEYS` 20 键接入 `ui_preferences_api`（启动按 mtime/updated_at 对账，save_prefs 镜像导出），主题预设/自定义主题按 Tauri/GPUI schema、视图 kanban↔board、排序键与方向、折叠键双向映射；`table_sort_desc`/`collapsed_groups`/`collapsed_projects` 落 `rune_settings.json`；GPUI 折叠键改 Tauri 逗号口径并兼容旧 JSON；`ui-entry-parity` 校验三壳 20 键同集，`rune-parity` 移除 `ui_preferences` 两条白名单（共享 125）。
+- **Rune 功能补齐**：CSV/ICS 预览展示标签与 `stats.notes`；诊断新增运行环境与可复制设备标识；关于页开源组件支持查询、来源筛选（全部/Rune/第三方/Orbit）、名称/许可证/来源排序、升降序与详情展开；附件移除与子任务删除改 `simple_confirm` 二次确认。
+- **Rune UI 细节多批优化**：列表分组头折叠态双箭头 + 角色/焦点/help/press；侧栏项目 caret 热区与待回顾/取消归档/筛选编辑反馈；日历年视图/月标题/任务 chip/日期格/议程/范围/年面板交互与焦点；看板收藏动态文案；表格排序头/列开关 press 与空表 EmptyState；矩阵行 press；详情标签/重复编辑/关联/子任务/附件反馈；设置导航/自定义主题/三套色板/回收站/全局搜索/命令面板的 hover/press/help/焦点收口。`rune-style-audit` 扩至 **38/38**。
+- **GPUI 基线与空闲 CPU**：`baselines.json#gpui` 对齐第 39 轮（20k 569ms/107MB、idleCpuPct 1.24%、p95 0.49ms、measuredAt 2026-12-17）；定位 `tray.rs` 100ms 轮询为 idle 回退主因，改后台线程阻塞 tray-icon channel + 自建 `WakeSignal` 事件唤醒（去掉周期定时器）；idle 阈值暂 1.0→1.5 并在 targets 保留 1.0，复采待真机 release；UIA 探针增 Button/Edit 快照与「新建」按钮断言；`pure_logic` 增共享折叠键兼容用例。
+- **NSH 静态门禁**：新增 `nsh-style-audit.mjs`（17/17：窗口几何/标题栏/Mica、token、5 套主题预设、零第三方 UI 库/零 nsh-miuix、kit 原语、46×48 窗口钮、setFontScale、List 虚拟化、13 设置分区）并接入 CI perf-gate；签名安装/外部密钥等宿主边界保留登记。
+- **验证（2026-12-21）**：Rune `cargo fmt/check/clippy --features tooling` 0；`cargo test --lib` **237 passed ×2**；八门禁 + `RUNE_STYLE_AUDIT_OK（38/38）` + `RUNE_GATE_OK（20 项）`；GPUI `cargo check --lib` 0、`pure_logic` **147 passed**、`GPUI_GATE_OK（12 项）`（`targetGaps: idleCpuPct=1.24>1`）、`GPUI_PARITY_OK`；NSH `NSH_STYLE_AUDIT_OK（17/17）`/`NSH_PARITY_OK`；`audit-unbounded` 0、`oss-parity`/`VERSION_SYNC_OK: 0.1.5` 通过；逐节点提交推送 `origin/main`。详见 `docs/36`、`docs/19 §64`、`docs/21 §23`。
+
 ### CMP 第三十四轮：交互与数据语义收口（2026-12-21）
 
 - **P1 数据安全/交互**：表单编辑提醒仅定位首条（清空只删该条、变更原地更新、未动跳过，详情页另加提醒保留）；`QuickParse` 纯触发词返回空标题，快加拒绝并提示「请输入任务标题」，分享回退原文且分钟口径统一；编辑态隐藏标签/子任务并保留原子任务树与标签；项目编辑缺失态显示「项目不存在或已删除」/空名提示/保存提示/删除回清单根；重复点击当前底栏页签回模块根；手动排序拖拽按可见未完成列表重排；任务详情缺失任务显示空态。
