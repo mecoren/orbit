@@ -5548,4 +5548,23 @@ mod tests {
         assert!(rt.find("stats-priority-0").is_some());
         assert!(rt.find("stats-priority-3").is_some());
     }
+
+    #[test]
+    fn global_search_error_state_is_distinct_from_empty_results() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.search = rune::TextEdit::new("周报");
+        state.search_forced = true;
+        state.search_open = true;
+        state.search_error = Some("database locked".to_string());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-error").is_some(), "错误态应独立展示");
+        assert!(rt.state.search_results.is_none());
+        rt.update(|s, _| s.update_search());
+        assert!(rt.state.search_error.is_none(), "重新输入应清除旧错误");
+        rt.update(|s, _| s.close_search());
+        assert!(rt.state.search_error.is_none());
+    }
 }

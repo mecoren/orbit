@@ -840,6 +840,8 @@ pub struct State {
     /// Ctrl+K 打开的空态浮层：清空关键字时仍保留卡片（GPUI/Tauri 搜索对话框口径）。
     pub search_forced: bool,
     pub search_results: Option<orbit_core::api::business_api::GlobalSearchResult>,
+    /// 最近一次全局搜索失败信息（错误态与「无结果」区分展示）。
+    pub search_error: Option<String>,
     pub search_selected: usize,
     pub search_generation: u64,
     /// 搜索防抖（150ms；输入停顿后才发起全量搜索，F15）。
@@ -1389,6 +1391,7 @@ impl Default for State {
             search_open: false,
             search_forced: false,
             search_results: None,
+            search_error: None,
             search_selected: 0,
             search_generation: 0,
             search_pending: None,
@@ -7499,6 +7502,7 @@ impl State {
         self.search_open = true;
         self.search_selected = 0;
         self.search_results = None;
+        self.search_error = None;
         self.search_pending = None;
         tx.focus("search-overlay-input", false);
         tx.request_poll();
@@ -7512,6 +7516,7 @@ impl State {
                 self.search_pending = None;
                 self.search_open = true;
                 self.search_results = None;
+                self.search_error = None;
                 self.search_selected = 0;
             } else {
                 self.close_search();
@@ -7519,6 +7524,7 @@ impl State {
             return;
         }
         self.search_open = true;
+        self.search_error = None;
         self.search_pending = Some(std::time::Instant::now());
     }
 
@@ -7539,15 +7545,16 @@ impl State {
         let generation = self.search_generation;
         self.search_open = true;
         self.search_selected = 0;
+        self.search_error = None;
         self.spawn(async move {
             match service::search_all(&pool, &keyword, 20).await {
                 Ok(result) => Msg::Search {
                     generation,
-                    result: Box::new(result),
+                    result: Ok(Box::new(result)),
                 },
-                Err(_) => Msg::Search {
+                Err(error) => Msg::Search {
                     generation,
-                    result: Box::default(),
+                    result: Err(error),
                 },
             }
         });
@@ -7575,6 +7582,7 @@ impl State {
         self.search_open = false;
         self.search_forced = false;
         self.search_results = None;
+        self.search_error = None;
         self.search_selected = 0;
     }
 
@@ -12596,8 +12604,18 @@ impl State {
             }
             Msg::Search { generation, result } => {
                 if generation == self.search_generation {
-                    self.search_results = Some(*result);
-                    self.search_selected = 0;
+                    match result {
+                        Ok(result) => {
+                            self.search_error = None;
+                            self.search_results = Some(*result);
+                            self.search_selected = 0;
+                        }
+                        Err(error) => {
+                            self.search_results = None;
+                            self.search_error = Some(error);
+                            self.search_selected = 0;
+                        }
+                    }
                 }
             }
             Msg::PurgeDeadline(generation) => self.purge_deadline(generation),

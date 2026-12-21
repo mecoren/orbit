@@ -709,10 +709,10 @@ pub enum Msg {
     UpdateChecked(Box<Result<Option<crate::updater::DesktopUpdate>, String>>),
     /// 更新包下载 + 验签完成（字节 + 版本；安装由状态层拉起）。
     UpdateDownloaded(Box<Result<(Vec<u8>, String), String>>),
-    /// 全局搜索结果（带查询代次，丢弃过期响应）。
+    /// 全局搜索结果（带查询代次，丢弃过期响应；失败进入错误态而非空结果）。
     Search {
         generation: u64,
-        result: Box<orbit_core::api::business_api::GlobalSearchResult>,
+        result: Result<Box<orbit_core::api::business_api::GlobalSearchResult>, String>,
     },
     /// 彻底删除撤销窗口到期（代次匹配才提交）。
     PurgeDeadline(u64),

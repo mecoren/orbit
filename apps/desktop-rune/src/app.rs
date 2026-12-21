@@ -816,6 +816,9 @@ const SEARCH_STATUS_HEIGHT: f32 = 140.0;
 const SEARCH_FOOTER_HEIGHT: f32 = 32.0;
 
 fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
+    if let Some(error) = &s.search_error {
+        return search_card(s, p, dark, search_error_status(p, error), 0);
+    }
     let Some(result) = &s.search_results else {
         let status = if s.search.text.trim().is_empty() {
             "输入关键字搜索任务、项目或评论"
@@ -999,6 +1002,27 @@ fn search_status(p: &Palette, message: &'static str) -> El {
             text(message)
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.muted),
+        )
+}
+
+fn search_error_status(p: &Palette, error: &str) -> El {
+    col()
+        .key("search-error")
+        .w_full()
+        .h(SEARCH_STATUS_HEIGHT)
+        .center()
+        .gap(SPACE_XS)
+        .child(
+            text("搜索出错，请重试")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.danger),
+        )
+        .child(
+            text(error.to_string())
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted)
+                .max_w(440.0)
+                .truncate(),
         )
 }
 
