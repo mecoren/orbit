@@ -5706,4 +5706,34 @@ mod tests {
             .collect();
         assert!(escapes.is_empty(), "日期选择器大字号横向逃逸：{escapes:?}");
     }
+
+    #[test]
+    fn leaving_settings_clears_fold_animation_and_reduced_motion_stops_highlights() {
+        let mut state = State::default();
+        state.page = crate::state::Page::Settings;
+        state.anim_t = 1.0;
+        state.fold_animations.borrow_mut().insert(
+            "card".to_string(),
+            crate::ui::fold::FoldEntry {
+                open: false,
+                from: 1.0,
+                since: 1.0,
+                delay_s: 0.0,
+                measured: 80.0,
+                rendered: true,
+            },
+        );
+        assert!(state.tick_folds(), "设置页内折叠过渡应续帧");
+        state.page = crate::state::Page::Todo;
+        state.anim_t = 1.5;
+        assert!(!state.tick_folds(), "离开设置页后不得永久续帧");
+        assert!(state.fold_animations.borrow().is_empty());
+
+        state.reduced_motion.set(true);
+        state.settings_located = Some(("主题".to_string(), 0.0));
+        assert_eq!(state.settings_located_tint("主题"), 0.0);
+        assert!(!state.tick_settings_located());
+        assert!(state.settings_located.is_none());
+        state.reduced_motion.set(false);
+    }
 }

@@ -101,7 +101,7 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .hover_group()
             // Argus `section_rail`：只有非当前分区触发图标一次性动效。
             .on_hover_change(move |s: &mut State, hovered: bool, tx: &mut rune::Tx| {
-                if hovered && !on {
+                if hovered && !on && !s.reduced_motion.get() {
                     s.start_icon_play(key, crate::icon_motion::Motion::of(key));
                     tx.request_poll();
                 }

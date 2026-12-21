@@ -88,7 +88,7 @@ pub(crate) fn icon_hover_play(
     key: String,
 ) -> impl Fn(&mut crate::state::State, bool, &mut rune::Tx) {
     move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
-        if hovered {
+        if hovered && !s.reduced_motion.get() {
             s.start_icon_play(&key, crate::icon_motion::Motion::of(&key));
             tx.request_poll();
         }

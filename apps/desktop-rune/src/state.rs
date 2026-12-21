@@ -7661,14 +7661,18 @@ impl State {
     }
 
     /// 深链定位设置项（Argus `locate_setting` 同口径）：切到分区、清空搜索，
-    /// 并让目标行在 1.8 秒内从强调色缓出回卡片色。
+    /// 并让目标行在 1.8 秒内从强调色缓出回卡片色；减少动效时直接落定不播高亮。
     pub fn locate_setting(&mut self, section: u8, title: &str) {
         self.open_settings(section);
-        self.settings_located = Some((title.to_string(), self.anim_t));
+        self.settings_located = (!self.reduced_motion.get())
+            .then(|| (title.to_string(), self.anim_t));
     }
 
-    /// 目标行的高亮强度（1 → 0 缓出）；未定位/已过期返回 0。
+    /// 目标行的高亮强度（1 → 0 缓出）；未定位/已过期/减少动效返回 0。
     pub fn settings_located_tint(&self, title: &str) -> f32 {
+        if self.reduced_motion.get() {
+            return 0.0;
+        }
         let Some((located, at)) = &self.settings_located else {
             return 0.0;
         };
@@ -7686,6 +7690,10 @@ impl State {
 
     /// 定位高亮播放中续帧；走完 1.8 秒后清空条目。
     pub fn tick_settings_located(&mut self) -> bool {
+        if self.reduced_motion.get() {
+            self.settings_located = None;
+            return false;
+        }
         let Some((_, at)) = &self.settings_located else {
             return false;
         };
@@ -7696,8 +7704,13 @@ impl State {
         true
     }
 
-    /// 设置条件块折叠动效续帧：任一过渡未收敛返回 true；静止零请求。
+    /// 设置条件块折叠动效续帧：离开设置页直接清空过渡态，避免失效条目
+    /// 在 poll 中永久续帧；静止零请求。
     pub fn tick_folds(&mut self) -> bool {
+        if self.page != Page::Settings {
+            self.fold_animations.borrow_mut().clear();
+            return false;
+        }
         crate::ui::fold::fold_animating(&self.fold_animations.borrow(), self.anim_t)
     }
 
