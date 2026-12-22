@@ -320,65 +320,29 @@ fn about_tab_for_title(title: &str) -> Option<u8> {
     None
 }
 
-/// 动态设置数据指纹：覆盖动态目录的全部来源（诊断表/日志/备份/模板），
-/// 任一变化都会让缓存失效；只做哈希不分配字符串。
-fn settings_search_fingerprint(s: &State) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    if let Some(data) = &s.settings_data {
-        if let Some(diagnostics) = &data.diagnostics {
-            diagnostics.table_rows.len().hash(&mut hasher);
-            for row in &diagnostics.table_rows {
-                row.table.hash(&mut hasher);
-                row.rows.hash(&mut hasher);
-            }
-        }
-        data.backups.len().hash(&mut hasher);
-        for backup in &data.backups {
-            backup.filename.hash(&mut hasher);
-            backup.file_size.hash(&mut hasher);
-        }
-        data.cloud_backups.len().hash(&mut hasher);
-        for backup in &data.cloud_backups {
-            backup.name.hash(&mut hasher);
-            backup.size_bytes.hash(&mut hasher);
-        }
-    }
-    if let Some(logs) = &s.log_overview {
-        logs.dir.hash(&mut hasher);
-        logs.files.len().hash(&mut hasher);
-        for file in &logs.files {
-            file.name.hash(&mut hasher);
-            file.size_bytes.hash(&mut hasher);
-        }
-    }
-    if let Some(snapshot) = &s.snapshot {
-        snapshot.templates.len().hash(&mut hasher);
-        for template in &snapshot.templates {
-            template.name.hash(&mut hasher);
-        }
-    }
-    hasher.finish()
-}
-
-/// 设置搜索命中（带查询+数据指纹缓存）：结果页每帧复用上次命中，
-/// 只有查询串或动态目录来源变化时才重建/排序动态目录。
-pub(crate) fn cached_settings_hits(s: &State) -> Vec<crate::ui::settings::SettingHit> {
+/// 设置搜索命中（带查询+动态目录代次缓存）：结果页每帧复用同一 `Rc` 命中，
+/// 只有查询串或动态目录来源变化时才重建/排序动态目录，不再逐帧克隆/哈希。
+pub(crate) fn cached_settings_hits(
+    s: &State,
+) -> std::rc::Rc<Vec<crate::ui::settings::SettingHit>> {
     let query = s.settings_query.text.trim().to_string();
     if query.is_empty() {
-        return Vec::new();
+        return std::rc::Rc::new(Vec::new());
     }
-    let fingerprint = settings_search_fingerprint(s);
-    if let Some((cached_query, cached_fingerprint, hits)) =
-        s.settings_search_cache.borrow().as_ref()
+    let source_gen = s
+        .settings_dynamic_gen
+        .wrapping_add(s.snapshot_gen);
+    if let Some((cached_query, cached_gen, hits)) = s.settings_search_cache.borrow().as_ref()
         && *cached_query == query
-        && *cached_fingerprint == fingerprint
+        && *cached_gen == source_gen
     {
         return hits.clone();
     }
     let dynamic = dynamic_settings(s);
-    let hits = crate::ui::settings::search_settings_with_dynamic(&query, &dynamic);
-    *s.settings_search_cache.borrow_mut() = Some((query, fingerprint, hits.clone()));
+    let hits = std::rc::Rc::new(crate::ui::settings::search_settings_with_dynamic(
+        &query, &dynamic,
+    ));
+    *s.settings_search_cache.borrow_mut() = Some((query, source_gen, hits.clone()));
     hits
 }
 
@@ -1532,12 +1496,25 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         );
     }
 
-    let (has_sync, unlocked) = crate::service::sync_crypto_status(&s.data_dir);
-    let crypto_version = crate::service::sync_crypto_meta_version(&s.data_dir);
-    let version_text = match crypto_version.as_deref() {
-        Some("v2") => "v2 · 密码确定性派生",
-        Some("v1") => "v1 · 随机 Data Key",
-        _ => "未设置同步密钥",
+    let (has_sync, unlocked, version_code, version_text) = match s.sync_crypto_cached.get() {
+        Some((has, unlocked, version)) => {
+            let (code, text) = match version {
+                2 => (2u8, "v2 · 密码确定性派生"),
+                1 => (1u8, "v1 · 随机 Data Key"),
+                _ => (0u8, "未设置同步密钥"),
+            };
+            (has, unlocked, code, text)
+        }
+        None => {
+            let (has, unlocked) = crate::service::sync_crypto_status(&s.data_dir);
+            let version = crate::service::sync_crypto_meta_version(&s.data_dir);
+            let (code, text) = match version.as_deref() {
+                Some("v2") => (2u8, "v2 · 密码确定性派生"),
+                Some("v1") => (1u8, "v1 · 随机 Data Key"),
+                _ => (0u8, "未设置同步密钥"),
+            };
+            (has, unlocked, code, text)
+        }
     };
     let mut fields = vec![
         setting_row(s, p, "同步方式", Some(proto)),
@@ -1770,7 +1747,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             s,
             p,
             "修改同步密码",
-            if crypto_version.as_deref() == Some("v2") {
+            if version_code == 2 {
                 "v2 改密会全量重传云端，失败自动回滚"
             } else {
                 "v1 改密只重新包装 Data Key，无需重传"
@@ -1795,7 +1772,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State, tx| s.pick_sync_bundle(tx),
         ),
     ];
-    if crypto_version.as_deref() == Some("v1") {
+    if version_code == 1 {
         fields.push(action_row(
             s,
             p,

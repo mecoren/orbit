@@ -2169,6 +2169,7 @@ mod tests {
         let mut data = crate::service::SettingsData::default();
         data.backups.push(backup("alpha.orfullsync", 1024));
         state.settings_data = Some(data);
+        state.settings_dynamic_gen = state.settings_dynamic_gen.wrapping_add(1);
         state.settings_query = rune::TextEdit::new("alpha");
         let first = crate::views::settings::cached_settings_hits(&state);
         assert!(first.iter().any(|hit| hit.title == "alpha.orfullsync"));
@@ -2181,15 +2182,17 @@ mod tests {
             Some("alpha")
         );
 
-        // 同查询同数据：命中缓存，结果一致。
+        // 同查询同数据：命中缓存，直接复用同一份 Rc（零克隆）。
         let cached = crate::views::settings::cached_settings_hits(&state);
         assert_eq!(cached.len(), first.len());
         assert_eq!(cached[0].title, first[0].title);
+        assert!(std::rc::Rc::ptr_eq(&cached, &first), "同源同查询应复用命中 Rc");
 
-        // 数据变化（多一份备份）→ 指纹变化，缓存失效并重建动态目录。
+        // 数据变化（多一份备份）→ 动态目录代次变化，缓存失效并重建动态目录。
         if let Some(data) = state.settings_data.as_mut() {
             data.backups.push(backup("alpha-beta.orfullsync", 2048));
         }
+        state.settings_dynamic_gen = state.settings_dynamic_gen.wrapping_add(1);
         let refreshed = crate::views::settings::cached_settings_hits(&state);
         assert!(
             refreshed
@@ -5808,6 +5811,33 @@ mod tests {
                 .timeline_day_blocks(day, range_end, day + 86_400_000)
                 .is_empty(),
             "另一天桶不应包含今天任务"
+        );
+    }
+
+    #[test]
+    fn sync_crypto_render_uses_cached_status_not_live_disk_reads() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-rune-sync-cache-missing-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.data_dir = dir;
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 5;
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.refresh_sync_crypto_cache();
+        assert!(state.sync_crypto_cached.get().is_some());
+        state.sync_crypto_cached.set(Some((true, false, 2)));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("setting-同步密钥").is_some());
+        assert_eq!(
+            rt.state.sync_crypto_cached.get(),
+            Some((true, false, 2)),
+            "渲染周期不得重读/覆盖同步加密缓存"
         );
     }
 }

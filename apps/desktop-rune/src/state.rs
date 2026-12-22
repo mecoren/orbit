@@ -1080,10 +1080,19 @@ pub struct State {
     pub settings_message: Option<(bool, String)>,
     /// 设置页搜索框（非空时内容列展示跨分区匹配结果；Argus `section_search` 同口径）。
     pub settings_query: TextEdit,
-    /// 设置搜索命中缓存：`(查询串, 数据指纹, 命中列表)`；避免搜索页每帧重建/排序动态目录。
+    /// 设置搜索命中缓存：`(查询串, 动态目录代次, 命中列表)`；避免搜索页每帧重建/排序动态目录与逐帧克隆。
     // bounded: 单条缓存（每次查询覆盖），清空搜索/切分区时清空
-    pub settings_search_cache:
-        std::cell::RefCell<Option<(String, u64, Vec<crate::ui::settings::SettingHit>)>>,
+    pub settings_search_cache: std::cell::RefCell<
+        Option<(
+            String,
+            u64,
+            std::rc::Rc<Vec<crate::ui::settings::SettingHit>>,
+        )>,
+    >,
+    /// 动态设置目录来源代次（settings_data / log_overview 变更时自增）。
+    pub settings_dynamic_gen: u64,
+    /// 同步加密状态缓存：`(has_sync, unlocked, version_code)`；设置页渲染不再每帧锁 + 读盘。
+    pub sync_crypto_cached: std::cell::Cell<Option<(bool, bool, u8)>>,
     /// 深链定位高亮：`(设置项标题, anim_t 起始秒)`，1.8 秒内从强调色缓出回卡片色。
     pub settings_located: Option<(String, f64)>,
     /// 设置条件块折叠动效（key → 过渡/实测高度；Argus `folding` 同口径）。
@@ -1578,6 +1587,8 @@ impl Default for State {
             settings_message: None,
             settings_query: TextEdit::new(""),
             settings_search_cache: std::cell::RefCell::new(None),
+            settings_dynamic_gen: 0,
+            sync_crypto_cached: std::cell::Cell::new(None),
             settings_located: None,
             fold_animations: std::cell::RefCell::new(std::collections::HashMap::new()),
             settings_error: None,
@@ -7686,6 +7697,7 @@ impl State {
         self.settings_located = None;
         self.fold_animations.borrow_mut().clear();
         self.settings_error = None;
+        self.refresh_sync_crypto_cache();
         self.load_settings();
         if self.settings_section == 1 {
             self.refresh_cloud_backups();
@@ -7699,6 +7711,17 @@ impl State {
         if self.settings_section == 5 {
             self.load_sync_ledger();
         }
+    }
+
+    /// 刷新同步加密状态缓存（锁 + 读盘仅在此显式调用，不在渲染帧里做）。
+    pub fn refresh_sync_crypto_cache(&mut self) {
+        let (has, unlocked) = service::sync_crypto_status(&self.data_dir);
+        let version = match service::sync_crypto_meta_version(&self.data_dir).as_deref() {
+            Some("v1") => 1,
+            Some("v2") => 2,
+            _ => 0,
+        };
+        self.sync_crypto_cached.set(Some((has, unlocked, version)));
     }
 
     /// 深链定位设置项（Argus `locate_setting` 同口径）：切到分区、清空搜索，
@@ -12371,6 +12394,7 @@ impl State {
             Msg::Settings(data) => {
                 self.apply_settings_prefill(&data);
                 self.settings_data = Some(*data);
+                self.settings_dynamic_gen = self.settings_dynamic_gen.wrapping_add(1);
                 self.settings_loading = false;
                 self.busy = false;
                 if self.settings_section == 1 {
@@ -12384,6 +12408,7 @@ impl State {
             } => {
                 self.apply_settings_prefill(&data);
                 self.settings_data = Some(*data);
+                self.settings_dynamic_gen = self.settings_dynamic_gen.wrapping_add(1);
                 self.install_snapshot(*snapshot);
                 self.settings_loading = false;
                 self.settings_message = Some((true, message));
@@ -12415,6 +12440,7 @@ impl State {
                 self.settings_message = Some((ok, message));
                 self.busy = false;
                 self.restore_confirming = false;
+                self.refresh_sync_crypto_cache();
                 // 设置装载失败同样要落加载位（load_settings 的 Err 走本消息），
                 // 否则设置页 spinner 会让 poll 永久续帧。
                 self.settings_loading = false;
@@ -12777,6 +12803,7 @@ impl State {
             Msg::Conflicts(conflicts) => {
                 if let Some(data) = &mut self.settings_data {
                     data.conflicts = conflicts;
+                    self.settings_dynamic_gen = self.settings_dynamic_gen.wrapping_add(1);
                 }
                 self.busy = false;
             }
@@ -12785,6 +12812,7 @@ impl State {
                     Ok(entries) => {
                         if let Some(data) = &mut self.settings_data {
                             data.cloud_backups = entries;
+                            self.settings_dynamic_gen = self.settings_dynamic_gen.wrapping_add(1);
                         }
                         self.cloud_backups_error = None;
                     }
@@ -12806,6 +12834,7 @@ impl State {
             }
             Msg::Logs(logs) => {
                 self.log_overview = Some(*logs);
+                self.settings_dynamic_gen = self.settings_dynamic_gen.wrapping_add(1);
             }
             Msg::SyncLedger(result) => match result {
                 Ok(state) => {
@@ -12893,6 +12922,7 @@ impl State {
                 self.sync_recovery_message = None;
                 self.sync_bundle_pending = None;
                 self.sync_bundle_force = false;
+                self.refresh_sync_crypto_cache();
                 self.settings_message = Some((true, message));
                 self.busy = false;
             }
@@ -13747,6 +13777,7 @@ pub fn receive_popup(s: &mut State, req: rune::PopupMenuRequest, tx: &mut rune::
 pub fn setup(s: &mut State, waker: Waker) {
     let dir = service::resolve_data_dir();
     s.data_dir = dir.clone();
+    s.refresh_sync_crypto_cache();
     // 标题栏同步提示要上次同步时间：启动预读账本（小 JSON，失败静默）。
     if let Ok(ledger) = service::sync_ledger(&dir) {
         s.sync_ledger = Some(ledger);
