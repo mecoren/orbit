@@ -884,8 +884,9 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         );
 
     // 任务块：显式 start 优先；否则带时刻的 due；无时长默认 30 分钟。
-    // 走 State 缓存（rows_gen + 时间窗失效），50k 不再逐帧全表扫描。
-    let blocks = s.timeline_blocks(anchor_ms, range_end);
+    // 走 State 缓存（rows_gen + 时间窗失效），静态态直接按本地日取桶；
+    // 拖拽预览会影响跨日归属，只有拖拽期才回退全量 flat 扫描。
+    let drag_task_id = s.timeline_drag.as_ref().map(|drag| drag.task_id);
 
     let mut time_col = col()
         .key("cal-timeline-time")
@@ -947,24 +948,29 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .fill(p.stroke),
             );
         }
-        // 拖拽预览只对正在拖的那一块求值；标题分配移到「当天过滤」之后——
-        // 时间轴每帧 D×B 次循环里，绝大多数块都不属于这一天。
-        let drag_task_id = s.timeline_drag.as_ref().map(|drag| drag.task_id);
-        let mut day_blocks: Vec<(i64, i64, usize)> = blocks
-            .iter()
-            .filter_map(|&(orig_start, orig_duration, task_index)| {
-                let id = s.task_refs[task_index].id;
-                let (start_ms, duration) = if drag_task_id == Some(id) {
-                    s.timeline_preview(id)
-                        .unwrap_or((orig_start, orig_duration))
-                } else {
-                    (orig_start, orig_duration)
-                };
-                (start_ms >= day_start && start_ms < day_end)
-                    .then_some((start_ms, duration, task_index))
-            })
-            .collect();
-        day_blocks.sort_by_key(|(start_ms, _, _)| *start_ms);
+        // 静态态：按本地日缓存桶直接取（已按起点排序），不再 D×B 全扫/重排；
+        // 拖拽预览会影响跨日归属，仅拖拽期回退全量 flat 过滤 + 排序。
+        let day_blocks: Vec<(i64, i64, usize)> = if drag_task_id.is_some() {
+            let blocks = s.timeline_blocks(anchor_ms, range_end);
+            let mut rows: Vec<(i64, i64, usize)> = blocks
+                .iter()
+                .filter_map(|&(orig_start, orig_duration, task_index)| {
+                    let id = s.task_refs[task_index].id;
+                    let (start_ms, duration) = if drag_task_id == Some(id) {
+                        s.timeline_preview(id)
+                            .unwrap_or((orig_start, orig_duration))
+                    } else {
+                        (orig_start, orig_duration)
+                    };
+                    (start_ms >= day_start && start_ms < day_end)
+                        .then_some((start_ms, duration, task_index))
+                })
+                .collect();
+            rows.sort_by_key(|(start_ms, _, _)| *start_ms);
+            rows
+        } else {
+            s.timeline_day_blocks(anchor_ms, range_end, day_start)
+        };
         // 重叠块按起点贪心分配泳道，同泳道并行不互相覆盖；最多 6 条泳道（极端同刻
         // 重叠时超出部分汇入末道，避免列宽被无限切碎）。
         const MAX_LANES: usize = 6;
@@ -1129,7 +1135,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .fill(p.scroll_thumb),
         );
     }
-    if blocks.is_empty() {
+    if s.timeline_blocks(anchor_ms, range_end).is_empty() {
         viewport = viewport.child(
             el().key("cal-timeline-empty")
                 .absolute(0.0, 12.0)
@@ -1386,8 +1392,8 @@ fn year_view(s: &State, p: &Palette) -> El {
         .min_h(0.0)
         .child(grid);
     if calendar_side_panel_visible(s) {
-        let entries = year_entries(s, year, &by_day);
-        split = split.child(year_panel(s, p, year, entries));
+        let (entries, total) = year_entries(s, year, &by_day);
+        split = split.child(year_panel(s, p, year, entries, total));
     }
     split
 }
@@ -1398,8 +1404,8 @@ enum YearEntry {
     Task(usize),
 }
 
-/// 年视图右栏缓存条目：(快照代次, 日期口径, 年份, 条目)。
-type YearEntriesCache = (u64, u8, i32, std::rc::Rc<Vec<YearEntry>>);
+/// 年视图右栏缓存条目：(快照代次, 日期口径, 年份, 条目, 任务总数)。
+type YearEntriesCache = (u64, u8, i32, std::rc::Rc<Vec<YearEntry>>, usize);
 
 thread_local! {
     /// 年视图右栏条目缓存（单条目；键 = 快照代次 + 日期口径 + 年份）。
@@ -1412,15 +1418,16 @@ fn year_entries(
     s: &State,
     year: i32,
     by_day: &std::collections::HashMap<i64, Vec<usize>>,
-) -> std::rc::Rc<Vec<YearEntry>> {
+) -> (std::rc::Rc<Vec<YearEntry>>, usize) {
     let field = s.calendar_date_field;
     YEAR_ENTRIES.with(|cache| {
-        if let Some((cached_gen, cached_field, cached_year, entries)) = cache.borrow().as_ref()
+        if let Some((cached_gen, cached_field, cached_year, entries, total)) =
+            cache.borrow().as_ref()
             && *cached_gen == s.rows_gen
             && *cached_field == field
             && *cached_year == year
         {
-            return entries.clone();
+            return (entries.clone(), *total);
         }
         let mut months: std::collections::BTreeMap<u32, Vec<usize>> =
             std::collections::BTreeMap::new();
@@ -1441,23 +1448,27 @@ fn year_entries(
                 .extend(list.iter().copied());
         }
         let mut entries = Vec::new();
+        let mut total = 0usize;
         for (month, list) in months {
             entries.push(YearEntry::Month(month, list.len()));
+            total += list.len();
             for idx in list {
                 entries.push(YearEntry::Task(idx));
             }
         }
         let entries = std::rc::Rc::new(entries);
-        *cache.borrow_mut() = Some((s.rows_gen, field, year, entries.clone()));
-        entries
+        *cache.borrow_mut() = Some((s.rows_gen, field, year, entries.clone(), total));
+        (entries, total)
     })
 }
 
-fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEntry>>) -> El {
-    let total = entries
-        .iter()
-        .filter(|entry| matches!(entry, YearEntry::Task(_)))
-        .count();
+fn year_panel(
+    s: &State,
+    p: &Palette,
+    year: i32,
+    entries: std::rc::Rc<Vec<YearEntry>>,
+    total: usize,
+) -> El {
     let field_label = if s.calendar_date_field == 1 {
         "开始日期"
     } else {
@@ -2168,7 +2179,10 @@ pub fn day_popup_overlay(s: &State, p: &Palette) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgendaEntry, ensure_agenda, month_cell_height, month_chip_capacity};
+    use super::{
+        AgendaEntry, ensure_agenda, month_cell_height, month_chip_capacity, tasks_by_day,
+        year_entries,
+    };
     use chrono::{Datelike, Local, NaiveDate};
     use orbit_core::models::business::TodoTaskListItem;
 
@@ -2260,5 +2274,47 @@ mod tests {
                 _ => None,
             });
         assert_eq!(start_header, Some(crate::logic::day_start(start)));
+    }
+
+    #[test]
+    fn year_entries_cache_carries_task_total() {
+        let today = Local::now().date_naive();
+        let due = NaiveDate::from_ymd_opt(today.year(), today.month(), 12)
+            .unwrap();
+        let due_ms = super::local_day_ms(due) + 10 * 3_600_000;
+        let task = TodoTaskListItem {
+            id: 1,
+            title: "年视图任务".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: Some(due_ms),
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.tasks = vec![task];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.all = 1;
+        snapshot.undone = 1;
+        let mut state = crate::state::State::default();
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        let by_day = tasks_by_day(&state);
+        let (entries, total) = year_entries(&state, today.year(), &by_day);
+        assert_eq!(total, 1, "年视图缓存应携带任务总数");
+        assert!(entries.iter().any(|entry| matches!(entry, super::YearEntry::Task(0))));
     }
 }

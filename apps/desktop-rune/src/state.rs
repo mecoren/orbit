@@ -906,7 +906,13 @@ pub struct State {
     /// 四象限分桶缓存（按行表代际 + 今日边界）。
     pub matrix_cache: std::cell::RefCell<(u64, i64, [Vec<usize>; 4])>,
     /// 时间轴任务块缓存（按行表代际 + 时间窗；存 task_refs 下标）。
-    pub timeline_cache: std::cell::RefCell<(u64, i64, i64, Vec<TimelineCacheEntry>)>,
+    pub timeline_cache: std::cell::RefCell<(
+        u64,
+        i64,
+        i64,
+        Vec<TimelineCacheEntry>,
+        std::collections::HashMap<i64, Vec<TimelineCacheEntry>>,
+    )>,
     /// 统计「逾期」计数缓存（按行表代际 + 今日边界）。
     pub stats_overdue_cache: std::cell::RefCell<(u64, i64, i64)>,
     /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格 / 2 = 回收站）：自绘拇指几何。
@@ -1453,7 +1459,13 @@ impl Default for State {
                 0,
                 [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             )),
-            timeline_cache: std::cell::RefCell::new((u64::MAX, 0, 0, Vec::new())),
+            timeline_cache: std::cell::RefCell::new((
+                u64::MAX,
+                0,
+                0,
+                Vec::new(),
+                std::collections::HashMap::new(),
+            )),
             stats_overdue_cache: std::cell::RefCell::new((u64::MAX, 0, 0)),
             list_visible: (0, 0),
             table_visible: (0, 0),
@@ -2249,42 +2261,74 @@ impl State {
     }
 
     /// 时间轴任务块（缓存：按 rows_gen + 时间窗失效；存 task_refs 下标）。
+    fn ensure_timeline_cache(&self, anchor_ms: i64, range_end: i64) {
+        let fresh = {
+            let cache = self.timeline_cache.borrow();
+            cache.0 == self.rows_gen && cache.1 == anchor_ms && cache.2 == range_end
+        };
+        if fresh {
+            return;
+        }
+        let mut blocks: Vec<TimelineCacheEntry> = Vec::new();
+        let mut by_day: std::collections::HashMap<i64, Vec<TimelineCacheEntry>> =
+            std::collections::HashMap::new();
+        // 时间轴覆盖当前作用域/工具栏筛选后的任务集（不跟快捷视图收窄）。
+        for (idx, task) in self.task_refs.iter().enumerate() {
+            if task.done {
+                continue;
+            }
+            let Some(anchor_ts) = task.start.or(task.due) else {
+                continue;
+            };
+            if anchor_ts < anchor_ms || anchor_ts >= range_end {
+                continue;
+            }
+            let dt = chrono::Local
+                .timestamp_millis_opt(anchor_ts)
+                .single()
+                .unwrap_or_else(chrono::Local::now);
+            use chrono::Timelike;
+            if task.start.is_none() && dt.hour() == 0 && dt.minute() == 0 {
+                continue; // 纯日期档不进时间轴（在月/周视图看）。
+            }
+            let duration = task.duration_minutes.unwrap_or(30).max(15);
+            let entry = (anchor_ts, duration, idx);
+            blocks.push(entry);
+            by_day
+                .entry(logic::day_start(anchor_ts))
+                .or_default()
+                .push(entry);
+        }
+        // 每日本地时区桶一次排好；渲染每帧只按天取桶，不再 D×B 全扫 + 逐天重排。
+        for list in by_day.values_mut() {
+            list.sort_by_key(|(start_ms, _, _)| *start_ms);
+        }
+        *self.timeline_cache.borrow_mut() = (self.rows_gen, anchor_ms, range_end, blocks, by_day);
+    }
+
     pub fn timeline_blocks(
         &self,
         anchor_ms: i64,
         range_end: i64,
     ) -> std::cell::Ref<'_, Vec<TimelineCacheEntry>> {
-        let fresh = {
-            let cache = self.timeline_cache.borrow();
-            cache.0 == self.rows_gen && cache.1 == anchor_ms && cache.2 == range_end
-        };
-        if !fresh {
-            let mut blocks: Vec<TimelineCacheEntry> = Vec::new();
-            // 时间轴覆盖当前作用域/工具栏筛选后的任务集（不跟快捷视图收窄）。
-            for (idx, task) in self.task_refs.iter().enumerate() {
-                if task.done {
-                    continue;
-                }
-                let Some(anchor_ts) = task.start.or(task.due) else {
-                    continue;
-                };
-                if anchor_ts < anchor_ms || anchor_ts >= range_end {
-                    continue;
-                }
-                let dt = chrono::Local
-                    .timestamp_millis_opt(anchor_ts)
-                    .single()
-                    .unwrap_or_else(chrono::Local::now);
-                use chrono::Timelike;
-                if task.start.is_none() && dt.hour() == 0 && dt.minute() == 0 {
-                    continue; // 纯日期档不进时间轴（在月/周视图看）。
-                }
-                let duration = task.duration_minutes.unwrap_or(30).max(15);
-                blocks.push((anchor_ts, duration, idx));
-            }
-            *self.timeline_cache.borrow_mut() = (self.rows_gen, anchor_ms, range_end, blocks);
-        }
+        self.ensure_timeline_cache(anchor_ms, range_end);
         std::cell::Ref::map(self.timeline_cache.borrow(), |cache| &cache.3)
+    }
+
+    /// 单个本地日的任务块（按起点升序；拖拽预览走全量 flat 路径）。
+    pub fn timeline_day_blocks(
+        &self,
+        anchor_ms: i64,
+        range_end: i64,
+        day_start: i64,
+    ) -> Vec<TimelineCacheEntry> {
+        self.ensure_timeline_cache(anchor_ms, range_end);
+        self.timeline_cache
+            .borrow()
+            .4
+            .get(&day_start)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// 统计「逾期未完成」计数（缓存：按 rows_gen + 今日边界）。

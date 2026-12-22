@@ -5780,4 +5780,34 @@ mod tests {
         assert_eq!(state.visible_task_count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn timeline_cache_buckets_blocks_by_local_day() {
+        let day = crate::logic::local_today_zero();
+        let start_ms = day + 10 * 3_600_000;
+        let mut task = task_item(1, "时间轴任务", 0);
+        task.start_date = Some(start_ms);
+        task.duration_minutes = Some(45);
+        let mut snapshot = crate::service::Snapshot::default();
+        snapshot.tasks = vec![task];
+        snapshot.task_by_id.insert(1, 0);
+        snapshot.all = 1;
+        snapshot.undone = 1;
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        let range_end = day + 2 * 86_400_000;
+        let today = state.timeline_day_blocks(day, range_end, day);
+        assert_eq!(today.len(), 1);
+        assert_eq!(today[0].0, start_ms);
+        assert_eq!(today[0].1, 45);
+        assert!(
+            state
+                .timeline_day_blocks(day, range_end, day + 86_400_000)
+                .is_empty(),
+            "另一天桶不应包含今天任务"
+        );
+    }
 }
