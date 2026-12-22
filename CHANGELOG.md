@@ -27,11 +27,11 @@
 
 ### Rune R54：端到端全流程交付——上游追新 9c801146、功能/UI/性能审计收口（2026-12-22）
 
-- **上游追新**：Rune / Rune Kit `4093099add` → 互联网最新 dev `9c801146bf`（+59 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊 uniform 打包、PNG/KTX2/ICC 图像解码、text/font 形状缓存、input key/focus 修复等）；零 API 适配；关于页/诊断/README 版本串同步 `dev 9c801146`；三阶段计划落 `docs/39`。
+- **上游追新**：Rune / Rune Kit `4093099add` → 终验前追新至互联网最新 dev `f4b57769`（2026-12-22 12:20 +1100，自旧 pin +102 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊/drop-shadow uniform 打包、SVG FilterGraph/tight-bbox 复用、paint glyph 索引、BlurAtlas 顶点流 GPU slab、PNG/JPEG/WebP/AVIF/GIF/APNG 流式解码、a11y RootWebArea/scroll 焦点重定向/UIA Link 与 live-document range 修复、flex min-size 布局修复、text/font 形状缓存、input/focus 修复等）；零 API 适配；关于页/诊断/README 版本串同步 `dev f4b57769`；三阶段计划落 `docs/39`。
 - **功能对齐（Tauri 基准）**：新建抽屉/任务右键/详情三处项目候选取消 30/40/200 截断改为全量活跃项目；快捷键帮助抽 `SHORTCUT_GROUPS` 单一数据源（全局/任务列表/任务详情，含 Ctrl+Enter、Shift+点击勾选框等）并同步设置分区；`views/dialogs.rs::parse_hex` 改走 sRGB `theme::parse_hex_u32` + `theme::rgb`（修线性色偏与多字节切片 panic）；`task_mut` 乐观更新推进代际使今日条/关联索引/命令面板最近任务即时失效。
 - **UI 优化**：快捷键手册分组渲染与行 `min_h`、设置字段/动作行大字号自适应；月历格高随字号缩放且容量不足允许 0 并保留 `+N` 行；日期选择器卡宽/时间行/今天行/按钮 `min_h` 响应式；折叠动画离页落地清理防永久 poll；reduced-motion 下设置定位高亮与图标 hover 不请求帧；长项目列表菜单滚动/截断/hover 收口；`rune-style-audit` 扩至 54/54。
 - **性能优化**：分组折叠缓存 `flat_rows` 走 O(n) 快路径并同步刷新键盘行索引/可见计数；时间轴缓存按本地日分桶复用；年视图右栏总数随缓存携带；同步卡缓存 `(has_sync, unlocked, version)` 消除每帧锁 + 读盘 + JSON；设置搜索命中改 `Rc` 共享且动态指纹按代次复用消除每帧克隆/哈希。
-- **验证**：待终验回填。
+- **验证**：`cargo test --lib` **266 passed ×2**；`cargo fmt --check` / `cargo check --all-targets --features tooling` / `cargo clippy --all-targets --features tooling -- -D warnings` 0；八门禁全绿（含 `RUNE_STYLE_AUDIT_OK（54/54）`、`RUNE_PARITY_OK` 127/34/12、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`）；提交链 `b34f9bd8 → a1357e32 → 958bdfe2 → b5a6bbe4 → 3f3f8dad → 809d6740 → c595ffe6 → e4599784 → 36dd6ba7 → d7660bd0 → 6c093f9f → f926f754 → 52c84895 → 33f35fcf → 2f7b6721 → 2bf9aedd → 6d44b5b8 → 459c2e16 → 433acadb → 408ab5c4 → ac099944` 逐节点推送 `origin/main`；生产 release `orbit-rune.exe` **79,861,248 B**（sha256 前 16 `21f87f5e2b96e829`），`perf_probe.py` 真窗启动两跑成功（冷启 2510ms / 暖启 90ms，WS 155.4/153.1MB；受限会话 AUMID 错误码 5 空闲读数不作门禁）。
 
 ### GPUI / NSH 第七十五轮：最新工具链、功能对齐、虚拟化与性能探针（2026-12-22）
 

@@ -4002,3 +4002,17 @@ commit 后合并 main 并推送远端。
 - **提交链**：`402b41f6` → `515660ed` → `f2b2f204` → `c9625e3f` → `2822bff4` → `166b3f17` → `831203cb` → `c3904298` → `853120a0`（终验前追新 `4093099a`）→ docs 收口提交；全部推送 `origin/main`。
 - **生产构建**：最终 pin `4093099a` 上 `cargo build --release` 成功（9m42s），`orbit-rune.exe` **79,917,568 B（76.22 MiB）**，sha256 `61f5ef0c7763481a60cd11a90f545535c4d36e5f3a2ea5fdaf863edaf666a161`；`perf_probe.py` 以测试数据目录真窗启动两跑成功并正常退出（并发负载下读数仅作启动证据，不作门禁基线；未碰正式数据目录；性能门禁沿用 R50 基线）。
 - **保留边界**：真实签名跨版本升级、非 Windows 真机/keyring/IME/托盘、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 快照硬上限、rune-kit 两项上游硬编码、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包（性能读数沿用 R50 0.1.4 真机基线，版本 0.1.5）。
+
+
+## 六十七、R54 端到端全流程交付（2026-12-22）
+
+> 计划与逐节点结果、边界见 [`docs/39`](39_rune-e2e-r54-2026-12-22.md) §四–§五；本节为状态源摘要。
+
+- **上游追新**：Rune / Rune Kit `4093099add` → 终验前追新至互联网最新 dev `f4b57769`（2026-12-22 12:20:35 +1100，`git ls-remote` 复核；自旧 pin +102 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊/drop-shadow uniform 打包、SVG FilterGraph/tight-bbox 复用、paint glyph 索引、BlurAtlas 顶点流 GPU slab、PNG/JPEG/WebP/AVIF/GIF/APNG 流式解码、a11y RootWebArea/scroll 焦点重定向/UIA Link 与 live-document range 修复、flex min-size 布局修复、text/font 形状缓存与 input/focus 修复）；零 API 适配；关于页/诊断版本串 `dev f4b57769`；`Cargo.lock` 依赖图无变化；README rev 与构建说明同步。
+- **阶段 1 功能对齐（Tauri 基准）**：项目候选全量（新建抽屉 40 / 任务右键 30 / 详情 200 截断清零；项目右键删除二次确认、子项目父级取右键项目）；快捷键手册与设置快捷键分区共用 `SHORTCUT_GROUPS`（全局/任务列表/任务详情）；`dialogs::parse_hex` 统一 sRGB `theme::parse_hex_u32 + rgb`；`task_mut` 乐观更新推进 `snapshot_gen`；提醒轮询首轮跳过 >5 分钟陈旧项并写 `notification_due` 历史、非法手动提醒报错；CSV 导入成功预览门控 + 失败/逐行说明结果区；备份恢复保持「恢复中…」+ schema 不一致显式确认；日历月/周/年/议程日期口径切换且议程按 start/due；统计优先级含 0 档与已完成数；全局搜索错误态；命令面板切换到列表/视图循环。
+- **阶段 2 UI 优化**：设置行 `min_h`、字段/动作行大字号上下两段式、快捷键手册行 `min_h` + 换行；月历格高随字号缩放（容量不足返回 0 保留 +N 行）；日期选择器卡宽/日期格/时分输入随字号缩放、按钮 `min_h`；离开设置页清理折叠过渡防永久 poll，reduced-motion 下定位高亮/图标 hover 不请求帧；`rune-style-audit` 48→**54/54**。
+- **阶段 3 性能优化**：分组折叠缓存 `flat_rows` 走 O(n) 快路径并同步刷新可见计数/键盘行索引/光标回落（修复折叠后导航指向隐藏行）；时间轴缓存按本地日分桶预排序（静态渲染按天取桶，拖拽预览保留 flat 路径）；年视图条目缓存携带任务总数；同步加密状态缓存避免每帧锁 + 读盘解析；设置搜索命中返回 `Rc` + 动态目录代次（去除每帧指纹哈希与克隆）。
+- **验证**：`cargo test --lib` **266 passed / 0 failed ×2**；`cargo fmt --check` 0；`cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -- -D warnings` 0；八门禁全绿：`RUNE_PARITY_OK`（共享 127 / Tauri 34 / Rune 12）、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`RUNE_STYLE_AUDIT_OK（54/54）`、`audit-unbounded --gate` 0、`oss-parity --gate`、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`。
+- **提交链**：`b34f9bd8`（计划）→ `a1357e32` → `958bdfe2` → `b5a6bbe4` → `3f3f8dad` → `809d6740` → `c595ffe6` → `e4599784` → `36dd6ba7` → `d7660bd0` → `6c093f9f` → `f926f754` → `52c84895` → `33f35fcf` → `2f7b6721` → `2bf9aedd` → `6d44b5b8` → `459c2e16` → `433acadb` → `408ab5c4` → `ac099944` → `2ff85d0a` → `947a0c8f` → `1356dbb4`（最终 pin `f4b57769`）；逐节点推送 `origin/main`。
+- **生产构建**：最终 pin `f4b57769` 上 `cargo build --release` 成功，`orbit-rune.exe` **79,861,248 B**，sha256 `21f87f5e2b96e82958e5c02a9037dbbe29b33db3a726fbe8497a7734094574f5`；`perf_probe.py` 以测试数据目录 `target/tmp/rune-r54-final-data` 真窗启动两跑成功（冷启 2510ms / 暖启 90ms，WS 155.4/153.1MB，private 121.7/119.5MB）；受限会话 AUMID 写注册表错误码 5 致 notify-rust 自旋，空闲 CPU 读数不作门禁（边界见 docs/39 §五）。
+- **保留边界**：真实签名跨版本升级、非 Windows 真机/keyring/IME/托盘、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 快照硬上限、rune-kit 两项上游硬编码、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包，性能门禁沿用既有真机基线。

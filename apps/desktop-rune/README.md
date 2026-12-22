@@ -24,12 +24,12 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `9c801146`，
+> Rune / Rune Kit 固定在 `Cargo.toml` 的 `dev` rev（当前 `f4b57769`，
 > 2026-12-22 最新 dev；该版已退役 wgpu/winit/parley fork，Windows 直连原生
 > DX12/Win32 后端，不再需要 `[patch.crates-io]` 的 vendor 补丁）；`Cargo.lock`
 > 固定依赖图。本机弱网可用 `.cargo/local.toml` 指向**同一 rev** 的本地
 > checkout/worktree（路径不提交）。离线构建时先
-> `git -C <rune> worktree add <dir> 9c801146bf1fea6c7742718566d84a1931efaecf`，再把
+> `git -C <rune> worktree add <dir> f4b57769e33ae019f507fc18e286bfff37be8b25`，再把
 > `local.toml` 的 path 指到
 > `<dir>/crates/rune` 与 `<dir>/crates/rune-kit`；Windows 上还需复用已有 OpenSSL
 > （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
@@ -45,6 +45,14 @@ debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
+
+## 功能面（R54，2026-12-22）
+
+- **上游追新**：Rune / Rune Kit `4093099add` → 互联网最新 dev `f4b57769`（2026-12-22 12:20 +1100，+102 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊/drop-shadow uniform 打包、SVG FilterGraph/tight-bbox 复用、paint glyph 索引、BlurAtlas 顶点流 GPU slab、PNG/JPEG/WebP/AVIF/GIF/APNG 流式解码、a11y RootWebArea/scroll 焦点重定向/UIA Link 与 live-document range 修复、flex min-size 布局修复、text/font 形状缓存、input/focus 修复）；零 API 适配；关于页/诊断版本串 `dev f4b57769`；三阶段计划落 `docs/39`。
+- **功能对齐（Tauri 基准）**：新建抽屉/任务右键/详情项目候选取消 30/40/200 截断改全量活跃项目；项目右键删除进入编辑器二次确认、子项目父级取右键项目；快捷键帮助抽 `SHORTCUT_GROUPS` 单一数据源（全局/任务列表/任务详情）并同步设置分区；`parse_hex` 统一 sRGB 解析；`task_mut` 乐观更新推进代际刷新今日条/关联索引/最近任务；提醒首轮跳过陈旧项并写通知历史；CSV 导入按成功预览门控并保留失败/逐行说明；备份恢复保持恢复中态 + schema 强制确认；日历月/周/年/议程日期口径切换；统计优先级含 0 档与完成数；搜索错误态与命令面板视图切换。
+- **UI 优化**：设置行/字段/动作行与快捷键手册大字号自适应；月历格高随字号缩放、容量不足允许 0 并保留 `+N` 行；日期选择器卡宽/日期格/时分输入缩放与按钮 `min_h`；折叠过渡离页清理、reduced-motion 下定位高亮/图标 hover 不请求帧；`rune-style-audit` 扩至 **54/54**。
+- **性能优化**：分组折叠缓存 `flat_rows` 走 O(n) 快路径并同步键盘行索引；时间轴按本地日分桶缓存（拖拽预览保留 flat 路径）；年视图右栏任务总数随缓存携带；同步加密状态缓存（渲染帧零锁零读盘）；设置搜索命中改 `Rc` + 动态目录代次（零逐帧克隆/哈希）。
+- **验证**：`cargo test --lib` **266 passed ×2**；`cargo fmt --check` / `cargo check --all-targets --features tooling` / `cargo clippy --all-targets --features tooling -- -D warnings` 0；八门禁 ×2 全绿（`RUNE_PARITY_OK` 127/34/12、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`RUNE_STYLE_AUDIT_OK（54/54）`、`audit-unbounded --gate` 0、`oss-parity --gate`、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`）；生产 release `orbit-rune.exe` **79,861,248 B**（sha256 前 16 `21f87f5e2b96e829`），`perf_probe.py` 真窗启动两跑成功（2510ms/90ms，WS 155.4/153.1MB；受限会话 AUMID 错误码 5 空闲读数不作门禁，见 `docs/39 §五`）。
 
 ## 功能面（R53，2026-12-22）
 
