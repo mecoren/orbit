@@ -1644,8 +1644,7 @@ pub struct NotificationPoll {
 
 /// 启动首轮：跳过运行期错过的历史遗留提醒（如 8 点提醒 12 点才启动），
 /// 只通知启动前后 5 分钟内到期者；避免打开应用即被过去 24h 提醒轰炸。
-static FIRST_POLL_DONE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static FIRST_POLL_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const STALE_REMINDER_SKIP_MS: i64 = 5 * 60_000;
 
 /// 轮询到期提醒（24h 窗口，最多 8 条）并按核心规则续排/清理。
@@ -5511,10 +5510,7 @@ mod tests {
         assert_eq!(log[0].reminder_id, Some(poll.reminders[0].id));
         let left = rt
             .block_on(orbit_core::api::todo_api::list_due_reminders(
-                &pool,
-                now,
-                86_400_000,
-                8,
+                &pool, now, 86_400_000, 8,
             ))
             .expect("left");
         assert!(left.is_empty(), "陈旧提醒也要被推进，避免下一轮重复命中");

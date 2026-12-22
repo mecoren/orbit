@@ -772,7 +772,7 @@ mod tests {
             (4, "setting-数据库加密"),
             (5, "sync-proto-segment"),
             (6, "backup-list"),
-            (7, "setting-命令面板"),
+            (7, "shortcut-group-0"),
             (8, "template-list"),
             (9, "conflict-filter-pending"),
             (10, "digest-time-input"),
@@ -2186,7 +2186,10 @@ mod tests {
         let cached = crate::views::settings::cached_settings_hits(&state);
         assert_eq!(cached.len(), first.len());
         assert_eq!(cached[0].title, first[0].title);
-        assert!(std::rc::Rc::ptr_eq(&cached, &first), "同源同查询应复用命中 Rc");
+        assert!(
+            std::rc::Rc::ptr_eq(&cached, &first),
+            "同源同查询应复用命中 Rc"
+        );
 
         // 数据变化（多一份备份）→ 动态目录代次变化，缓存失效并重建动态目录。
         if let Some(data) = state.settings_data.as_mut() {
@@ -5268,20 +5271,23 @@ mod tests {
     }
 
     fn snapshot_with_projects(count: i64) -> crate::service::Snapshot {
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.projects = (1..=count)
+        let projects: Vec<_> = (1..=count)
             .map(|id| project(id, &format!("u{id}"), &format!("项目{id}"), None))
             .collect();
-        snapshot.project_index = snapshot
-            .projects
+        let project_index = projects
             .iter()
             .enumerate()
             .map(|(index, item)| (item.id, index))
             .collect();
-        snapshot.tasks = vec![task_item(1, "候选任务", 0)];
-        snapshot.task_by_id.insert(1, 0);
-        snapshot.all = 1;
-        snapshot.undone = 1;
+        let mut snapshot = crate::service::Snapshot {
+            projects,
+            project_index,
+            tasks: vec![task_item(1, "候选任务", 0)],
+            task_by_id: [(1, 0)].into_iter().collect(),
+            all: 1,
+            undone: 1,
+            ..Default::default()
+        };
         snapshot.recompute_counts();
         snapshot
     }
@@ -5449,7 +5455,10 @@ mod tests {
             crate::views::dialogs::parse_hex("这是一个非法颜色", fallback),
             fallback
         );
-        assert_eq!(crate::views::dialogs::parse_hex("#12345", fallback), fallback);
+        assert_eq!(
+            crate::views::dialogs::parse_hex("#12345", fallback),
+            fallback
+        );
     }
 
     #[test]
@@ -5460,7 +5469,14 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|(keys, _)| *keys))
             .collect();
-        for required in ["?", "Ctrl+Enter", "Shift+点击勾选框", "Ctrl+Shift+M", "x", "Ctrl+P"] {
+        for required in [
+            "?",
+            "Ctrl+Enter",
+            "Shift+点击勾选框",
+            "Ctrl+Shift+M",
+            "x",
+            "Ctrl+P",
+        ] {
             assert!(keys.contains(&required), "快捷键手册缺少 {required}");
         }
 
@@ -5604,7 +5620,10 @@ mod tests {
         state.add_reminder();
         assert_eq!(state.reminder_input.text, "明天下午", "非法输入应保留草稿");
         assert!(
-            state.toasts.iter().any(|toast| toast.message.contains("提醒时间格式不正确")),
+            state
+                .toasts
+                .iter()
+                .any(|toast| toast.message.contains("提醒时间格式不正确")),
             "应给出格式错误提示"
         );
     }
@@ -5647,7 +5666,10 @@ mod tests {
         let state = base_state();
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        assert!(rt.find("csv-confirm").is_none(), "无可导入行时不得提供确认入口");
+        assert!(
+            rt.find("csv-confirm").is_none(),
+            "无可导入行时不得提供确认入口"
+        );
         rt.update(|s, _| s.execute_csv_import());
         assert!(rt.state.csv_import.job_id.is_none());
 
@@ -5747,17 +5769,16 @@ mod tests {
         a.due_date = Some(past);
         let mut b = task_item(2, "逾期乙", 0);
         b.due_date = Some(past);
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.tasks = vec![a, b];
-        snapshot.task_by_id.insert(1, 0);
-        snapshot.task_by_id.insert(2, 1);
-        snapshot.all = 2;
-        snapshot.undone = 2;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![a, b],
+            task_by_id: [(1, 0), (2, 1)].into_iter().collect(),
+            all: 2,
+            undone: 2,
+            ..Default::default()
+        };
 
-        let dir = std::env::temp_dir().join(format!(
-            "orbit-rune-collapse-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-collapse-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut state = State::default();
         state.data_dir = dir.clone();
@@ -5791,11 +5812,13 @@ mod tests {
         let mut task = task_item(1, "时间轴任务", 0);
         task.start_date = Some(start_ms);
         task.duration_minutes = Some(45);
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.tasks = vec![task];
-        snapshot.task_by_id.insert(1, 0);
-        snapshot.all = 1;
-        snapshot.undone = 1;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            task_by_id: [(1, 0)].into_iter().collect(),
+            all: 1,
+            undone: 1,
+            ..Default::default()
+        };
         let mut state = State::default();
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(snapshot);

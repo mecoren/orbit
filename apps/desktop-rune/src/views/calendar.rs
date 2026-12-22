@@ -1239,15 +1239,15 @@ fn ensure_agenda(s: &State) {
         .visible_task_indices()
         .iter()
         .copied()
-        .filter(|idx| {
-            date_of(&s.task_refs[*idx]).is_some_and(|day| day >= start && day < end)
-        })
+        .filter(|idx| date_of(&s.task_refs[*idx]).is_some_and(|day| day >= start && day < end))
         .collect();
     ordered.sort_by_key(|idx| date_of(&s.task_refs[*idx]).unwrap_or(0));
     let mut entries = Vec::with_capacity(ordered.len() + 31);
     let mut current_day: Option<i64> = None;
     for idx in ordered {
-        let day = date_of(&s.task_refs[idx]).map(logic::day_start).unwrap_or(0);
+        let day = date_of(&s.task_refs[idx])
+            .map(logic::day_start)
+            .unwrap_or(0);
         if current_day != Some(day) {
             entries.push(AgendaEntry::Day(day));
             current_day = Some(day);
@@ -2197,13 +2197,11 @@ mod tests {
         assert!(large >= 1, "放大格高后仍至少容纳 1 条任务");
         let line = crate::theme::scaled(crate::theme::TEXT_MICRO, 1.6, crate::theme::WEIGHT_NORMAL)
             .line_height;
-        let header = crate::theme::scaled(crate::theme::TEXT_CAPTION, 1.6, crate::theme::WEIGHT_NORMAL)
-            .line_height;
+        let header =
+            crate::theme::scaled(crate::theme::TEXT_CAPTION, 1.6, crate::theme::WEIGHT_NORMAL)
+                .line_height;
         assert!(
-            2.0 * crate::ui::tokens::SPACE_SM
-                + header
-                + 2.0
-                + (large as f32 + 1.0) * (line + 2.0)
+            2.0 * crate::ui::tokens::SPACE_SM + header + 2.0 + (large as f32 + 1.0) * (line + 2.0)
                 <= scaled + 0.001,
             "任务行 + +N 行不得超过格高"
         );
@@ -2239,11 +2237,13 @@ mod tests {
             created_at: 1_000,
             updated_at: 1_000,
         };
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.tasks = vec![task];
-        snapshot.task_by_id.insert(1, 0);
-        snapshot.all = 1;
-        snapshot.undone = 1;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            task_by_id: [(1, 0)].into_iter().collect(),
+            all: 1,
+            undone: 1,
+            ..Default::default()
+        };
         let mut state = crate::state::State::default();
         state.snapshot = Some(snapshot);
         state.quick = crate::state::QuickView::All;
@@ -2279,8 +2279,7 @@ mod tests {
     #[test]
     fn year_entries_cache_carries_task_total() {
         let today = Local::now().date_naive();
-        let due = NaiveDate::from_ymd_opt(today.year(), today.month(), 12)
-            .unwrap();
+        let due = NaiveDate::from_ymd_opt(today.year(), today.month(), 12).unwrap();
         let due_ms = super::local_day_ms(due) + 10 * 3_600_000;
         let task = TodoTaskListItem {
             id: 1,
@@ -2303,11 +2302,13 @@ mod tests {
             created_at: 1_000,
             updated_at: 1_000,
         };
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.tasks = vec![task];
-        snapshot.task_by_id.insert(1, 0);
-        snapshot.all = 1;
-        snapshot.undone = 1;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task],
+            task_by_id: [(1, 0)].into_iter().collect(),
+            all: 1,
+            undone: 1,
+            ..Default::default()
+        };
         let mut state = crate::state::State::default();
         state.snapshot = Some(snapshot);
         state.quick = crate::state::QuickView::All;
@@ -2315,6 +2316,10 @@ mod tests {
         let by_day = tasks_by_day(&state);
         let (entries, total) = year_entries(&state, today.year(), &by_day);
         assert_eq!(total, 1, "年视图缓存应携带任务总数");
-        assert!(entries.iter().any(|entry| matches!(entry, super::YearEntry::Task(0))));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| matches!(entry, super::YearEntry::Task(0)))
+        );
     }
 }

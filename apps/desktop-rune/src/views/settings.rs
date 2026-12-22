@@ -322,16 +322,12 @@ fn about_tab_for_title(title: &str) -> Option<u8> {
 
 /// 设置搜索命中（带查询+动态目录代次缓存）：结果页每帧复用同一 `Rc` 命中，
 /// 只有查询串或动态目录来源变化时才重建/排序动态目录，不再逐帧克隆/哈希。
-pub(crate) fn cached_settings_hits(
-    s: &State,
-) -> std::rc::Rc<Vec<crate::ui::settings::SettingHit>> {
+pub(crate) fn cached_settings_hits(s: &State) -> std::rc::Rc<Vec<crate::ui::settings::SettingHit>> {
     let query = s.settings_query.text.trim().to_string();
     if query.is_empty() {
         return std::rc::Rc::new(Vec::new());
     }
-    let source_gen = s
-        .settings_dynamic_gen
-        .wrapping_add(s.snapshot_gen);
+    let source_gen = s.settings_dynamic_gen.wrapping_add(s.snapshot_gen);
     if let Some((cached_query, cached_gen, hits)) = s.settings_search_cache.borrow().as_ref()
         && *cached_query == query
         && *cached_gen == source_gen
@@ -3813,8 +3809,7 @@ fn shortcut_card(s: &State, p: &Palette) -> El {
     let mut children: Vec<El> = Vec::new();
     for (group_index, (title, rows)) in crate::state::SHORTCUT_GROUPS.iter().enumerate() {
         children.push(
-            el()
-                .key(format!("shortcut-group-{group_index}"))
+            el().key(format!("shortcut-group-{group_index}"))
                 .w_full()
                 .px(SPACE_XL)
                 .pt(SPACE_MD)
@@ -5266,7 +5261,11 @@ fn action_row(
                     .wrap(),
             )
             .child(row().w_full().justify_end().child(action_button(
-                p, "row-action", action, false, on_press,
+                p,
+                "row-action",
+                action,
+                false,
+                on_press,
             )))
     } else {
         row_frame(p, true)

@@ -371,7 +371,10 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .find(|row| row.priority == prio as i64)
                 })
                 .map(|row| (row.done_count, row.pending_count))
-                .or_else(|| fallback_priority.map(|counts| (counts[prio as usize][0], counts[prio as usize][1])))
+                .or_else(|| {
+                    fallback_priority
+                        .map(|counts| (counts[prio as usize][0], counts[prio as usize][1]))
+                })
                 .unwrap_or((0, 0));
             (prio, done, pending)
         })

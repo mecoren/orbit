@@ -109,9 +109,7 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
                 )
                 .child(match sub_label {
                     Some((sub, color)) => text(sub)
-                        .font(theme::style(
-                            rune::TextStyle::new(9.0, 400.0).lh(10.0),
-                        ))
+                        .font(theme::style(rune::TextStyle::new(9.0, 400.0).lh(10.0)))
                         .color(sub_color(color))
                         .max_w(cell - 4.0)
                         .truncate(),

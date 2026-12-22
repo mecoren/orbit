@@ -777,6 +777,16 @@ pub struct SimpleConfirm {
 
 /// 时间轴缓存条目：(起始毫秒, 时长分钟, task_refs 下标)。
 type TimelineCacheEntry = (i64, i64, usize);
+/// 时间轴按本地日分桶缓存。
+type TimelineDayBuckets = std::collections::HashMap<i64, Vec<TimelineCacheEntry>>;
+/// 时间轴缓存：(rows_gen, anchor_ms, range_end, flat blocks, per-day buckets)。
+type TimelineCache = (u64, i64, i64, Vec<TimelineCacheEntry>, TimelineDayBuckets);
+/// 设置搜索命中缓存：(查询串, 动态目录代次, 命中列表 Rc)。
+type SettingsSearchCache = Option<(
+    String,
+    u64,
+    std::rc::Rc<Vec<crate::ui::settings::SettingHit>>,
+)>;
 
 /// 统计热力图缓存：(代际, 是否来自 stats 聚合, 起, 止, 日索引 → 完成数)。
 type StatsHeatCache = (
@@ -906,13 +916,7 @@ pub struct State {
     /// 四象限分桶缓存（按行表代际 + 今日边界）。
     pub matrix_cache: std::cell::RefCell<(u64, i64, [Vec<usize>; 4])>,
     /// 时间轴任务块缓存（按行表代际 + 时间窗；存 task_refs 下标）。
-    pub timeline_cache: std::cell::RefCell<(
-        u64,
-        i64,
-        i64,
-        Vec<TimelineCacheEntry>,
-        std::collections::HashMap<i64, Vec<TimelineCacheEntry>>,
-    )>,
+    pub timeline_cache: std::cell::RefCell<TimelineCache>,
     /// 统计「逾期」计数缓存（按行表代际 + 今日边界）。
     pub stats_overdue_cache: std::cell::RefCell<(u64, i64, i64)>,
     /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格 / 2 = 回收站）：自绘拇指几何。
@@ -1082,13 +1086,7 @@ pub struct State {
     pub settings_query: TextEdit,
     /// 设置搜索命中缓存：`(查询串, 动态目录代次, 命中列表)`；避免搜索页每帧重建/排序动态目录与逐帧克隆。
     // bounded: 单条缓存（每次查询覆盖），清空搜索/切分区时清空
-    pub settings_search_cache: std::cell::RefCell<
-        Option<(
-            String,
-            u64,
-            std::rc::Rc<Vec<crate::ui::settings::SettingHit>>,
-        )>,
-    >,
+    pub settings_search_cache: std::cell::RefCell<SettingsSearchCache>,
     /// 动态设置目录来源代次（settings_data / log_overview 变更时自增）。
     pub settings_dynamic_gen: u64,
     /// 同步加密状态缓存：`(has_sync, unlocked, version_code)`；设置页渲染不再每帧锁 + 读盘。
@@ -7728,8 +7726,8 @@ impl State {
     /// 并让目标行在 1.8 秒内从强调色缓出回卡片色；减少动效时直接落定不播高亮。
     pub fn locate_setting(&mut self, section: u8, title: &str) {
         self.open_settings(section);
-        self.settings_located = (!self.reduced_motion.get())
-            .then(|| (title.to_string(), self.anim_t));
+        self.settings_located =
+            (!self.reduced_motion.get()).then(|| (title.to_string(), self.anim_t));
     }
 
     /// 目标行的高亮强度（1 → 0 缓出）；未定位/已过期/减少动效返回 0。
@@ -14473,7 +14471,6 @@ pub enum SearchHit {
     Comment(i64),
 }
 
-
 #[cfg(test)]
 mod state_cache_tests {
     use super::*;
@@ -14505,13 +14502,16 @@ mod state_cache_tests {
 
     #[test]
     fn task_mut_bumps_generation_and_refreshes_today_load_cache() {
-        let mut state = State::default();
-        let mut snapshot = crate::service::Snapshot::default();
-        snapshot.tasks = vec![today_task()];
-        snapshot.task_by_id.insert(1, 0);
-        snapshot.all = 1;
-        snapshot.undone = 1;
-        state.snapshot = Some(snapshot);
+        let mut state = State {
+            snapshot: Some(crate::service::Snapshot {
+                tasks: vec![today_task()],
+                task_by_id: [(1, 0)].into_iter().collect(),
+                all: 1,
+                undone: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         state.rebuild_rows();
         assert_eq!(state.today_load_cache.as_ref().unwrap().1.load_minutes, 90);
         let before = state.snapshot_gen;

@@ -2132,10 +2132,7 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 ),
         );
         if !result.notes.is_empty() {
-            let mut notes = col()
-                .key("csv-result-notes")
-                .w_full()
-                .gap(2.0);
+            let mut notes = col().key("csv-result-notes").w_full().gap(2.0);
             for note in result.notes.iter().take(20) {
                 notes = notes.child(
                     text(note.clone())
@@ -2341,14 +2338,13 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 footer = footer.child(action_button(p, "csv-cancel", "取消", false, |s| {
                     s.close_csv_import()
                 }));
-                if state
-                    .preview
-                    .as_ref()
-                    .is_some_and(|preview| preview.stats.success > 0 && preview.preset == state.preset)
-                {
-                    footer = footer.child(action_button(p, "csv-confirm", "确认导入", true, |s| {
-                        s.execute_csv_import()
-                    }));
+                if state.preview.as_ref().is_some_and(|preview| {
+                    preview.stats.success > 0 && preview.preset == state.preset
+                }) {
+                    footer =
+                        footer.child(action_button(p, "csv-confirm", "确认导入", true, |s| {
+                            s.execute_csv_import()
+                        }));
                 }
             }
             footer
