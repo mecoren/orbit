@@ -263,13 +263,81 @@ ok(
     /preferences_persist_table_sort_and_collapsed_state/.test(libSource),
 );
 ok(
-  "设置搜索缓存：查询+数据指纹命中复用，清空/切分区释放",
+  "设置搜索缓存：查询+动态目录代次复用 Rc，清空/切分区释放",
   /pub settings_search_cache/.test(state) &&
-    /fn settings_search_fingerprint/.test(settingsView) &&
+    /pub settings_dynamic_gen: u64/.test(state) &&
+    /std::rc::Rc<Vec<crate::ui::settings::SettingHit>>/.test(state) &&
     /pub\(crate\) fn cached_settings_hits/.test(settingsView) &&
     /cached_settings_hits\(s\)/.test(settingsView) &&
     /settings_search_cache\.borrow_mut\(\)\.take\(\)/.test(state) &&
     /settings_search_cache_reuses_and_invalidates/.test(libSource),
+);
+
+// ── 8. R54 端到端交付守卫（项目候选/快捷键/正确性/功能长尾/UI/性能） ──────
+ok(
+  "项目候选全量：创建/右键/详情无截断，项目删除二次确认与子项目父级正确",
+  !/snapshot\.projects\.iter\(\)\.take\(/.test(state) &&
+    /for project in &snapshot\.projects/.test(state) &&
+    /pub fn project_menu_pick/.test(state) &&
+    /open_project_editor\(None, tx\);[\s\S]{0,120}project_parent_uuid = Some\(project\.uuid\)/.test(state) &&
+    /open_project_editor\(Some\(id\), tx\);[\s\S]{0,80}delete_project_editor\(\)/.test(state) &&
+    /project_candidates_are_not_truncated_in_create_and_task_menus/.test(libSource) &&
+    /detail_project_picker_lists_all_projects/.test(libSource) &&
+    /project_menu_delete_requires_confirm_and_child_uses_clicked_project/.test(libSource),
+);
+ok(
+  "快捷键手册与设置分区共用 SHORTCUT_GROUPS 单一数据源",
+  /pub const SHORTCUT_GROUPS/.test(state) &&
+    /SHORTCUT_GROUPS\.iter\(\)/.test(appView) &&
+    /SHORTCUT_GROUPS\.iter\(\)/.test(settingsView) &&
+    /"Ctrl\+Enter"/.test(state) &&
+    /"Shift\+点击勾选框"/.test(state) &&
+    /shortcut_groups_drive_settings_card_and_help_modal/.test(libSource),
+);
+ok(
+  "色值解析统一 sRGB + 乐观更新推进快照代际刷新派生缓存",
+  /pub\(crate\) fn parse_hex\(hex: &str, fallback: Color\) -> Color \{\s*crate::theme::parse_hex_u32\(hex\)\s*\.map\(crate::theme::rgb\)/.test(dialogs) &&
+    /self\.snapshot_gen = self\.snapshot_gen\.wrapping_add\(1\);/.test(state) &&
+    /dialogs_parse_hex_uses_srgb_and_falls_back_safely/.test(libSource) &&
+    /task_mut_bumps_generation_and_refreshes_today_load_cache/.test(state),
+);
+ok(
+  "功能长尾对齐：提醒首轮跳过+历史/CSV 预览门控/统计优先级/搜索错误/日历口径/命令面板",
+    /STALE_REMINDER_SKIP_MS/.test(read("service.rs")) &&
+    /log_notification\([\s\S]{0,160}"reminder_due"/.test(read("service.rs")) &&
+    /preview\.stats\.success > 0/.test(dialogs) &&
+    /pub result: Option<orbit_core::api::csv_import_api::CsvImportStats>/.test(state) &&
+    /data\.by_priority[\s\S]{0,200}done_count/.test(read("views/stats.rs")) &&
+    /pub search_error: Option<String>/.test(state) &&
+    /let date_field = \(s\.calendar_mode != CalendarMode::Timeline\)\.then/.test(read("views/calendar.rs")) &&
+    /"切换到列表"/.test(state) &&
+    /reminder_poll_skips_stale_first_round_and_logs_history/.test(read("service.rs")) &&
+    /stats_priority_distribution_includes_zero_and_done_counts/.test(libSource),
+);
+ok(
+  "大字号响应式 + 折叠/减少动效生命周期收口",
+  /pub\(crate\) fn month_cell_height/.test(read("views/calendar.rs")) &&
+    /CELL \* scale/.test(read("views/date_picker.rs")) &&
+    /\.min_h\(28\.0\)/.test(appView) &&
+    /settings_compact_rows\(\)/.test(settingsView) &&
+    /if self\.page != Page::Settings/.test(state) &&
+    /!s\.reduced_motion\.get\(\)/.test(widgets) &&
+    /date_picker_large_font_keeps_controls_inside_card/.test(libSource) &&
+    /leaving_settings_clears_fold_animation_and_reduced_motion_stops_highlights/.test(libSource),
+);
+ok(
+  "性能收口：分组折叠快路径/时间轴按日桶/年视图总数/同步状态缓存/搜索 Rc",
+  /pub flat_rows: Vec<ListRow>/.test(state) &&
+    /pub fn apply_collapsed_ref/.test(read("logic.rs")) &&
+    /fn sync_row_view/.test(state) &&
+    /pub fn timeline_day_blocks/.test(state) &&
+    /by_day\.values_mut\(\)/.test(state) &&
+    /YearEntriesCache = \(u64, u8, i32, std::rc::Rc<Vec<YearEntry>>, usize\)/.test(read("views/calendar.rs")) &&
+    /pub sync_crypto_cached: std::cell::Cell<Option<\(bool, bool, u8\)>>/.test(state) &&
+    /pub fn refresh_sync_crypto_cache/.test(state) &&
+    /sync_crypto_render_uses_cached_status_not_live_disk_reads/.test(libSource) &&
+    /group_collapse_fast_path_keeps_keyboard_rows_in_sync/.test(libSource) &&
+    /timeline_cache_buckets_blocks_by_local_day/.test(libSource),
 );
 
 const failed = checks.filter((c) => !c.ok);
