@@ -1327,11 +1327,11 @@ export function DetailPanel() {
               </If>
               <Each of={activities()} key={(row) => row.id}>
                 {(row) => (
-                  <View class="h-[26px] flex-row items-center gap-[6px] px-[4px]">
-                    <Text class="flex-1 text-[12px] text-foreground">
+                  <View class="min-h-[26px] flex-row items-start gap-[8px] px-[4px] py-[3px]">
+                    <Text class="flex-1 min-w-0 text-[12px] leading-[17px] text-foreground">
                       {describeActivity(row().action, row().detail)}
                     </Text>
-                    <Text class="text-[12px] text-muted-foreground">
+                    <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">
                       {formatDateTime(row().created_at)}
                     </Text>
                   </View>

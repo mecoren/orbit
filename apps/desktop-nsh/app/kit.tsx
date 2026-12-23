@@ -735,7 +735,7 @@ export function NavigationBarItem(props: {
   return (
     <View
       class={cn(
-        "mx-[4px] my-[5px] flex-1 flex-col items-center justify-center gap-[1px] rounded-full active:bg-muted",
+        "mx-[4px] my-[5px] flex-1 flex-col items-center justify-center gap-[1px] rounded-full active:bg-muted focus-visible:ring-2 focus-visible:ring-primary/50",
         selected() ? "bg-primary" : "",
       )}
       role="tab"

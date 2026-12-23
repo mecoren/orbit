@@ -1185,10 +1185,10 @@ function TaskRow(props: { task: Task }) {
       accessibilityLabel={props.task.title}
       class={
         selectedTaskId() === props.task.id
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
           : selected()
-            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
-            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       style={rowStyle()}
       onPress={(event) => {
@@ -1927,7 +1927,7 @@ function ContextRow(props: {
 }) {
   return (
     <View
-      class="h-[30px] w-full flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
+      class="h-[30px] w-full flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -1990,9 +1990,10 @@ export function TaskContextMenuOverlay() {
         return 200;
     }
   };
+  const panelMaxHeight = () => Math.max(200, Math.min(panelHeight(), windowSize().height - 96));
   const backRow = (title: string) => (
     <View
-      class="h-[30px] flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
+      class="h-[30px] flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       role="button"
       accessibilityLabel="返回主菜单"
       onPress={() => panel.set("main")}
@@ -2023,10 +2024,19 @@ export function TaskContextMenuOverlay() {
                     style={{
                       backgroundColor: token("menu-background"),
                       borderColor: token("menu-border"),
+                      maxHeight: panelMaxHeight(),
                       left: Math.max(8, Math.min(menu().x, windowSize().width - 242)),
-                      top: Math.max(8, Math.min(menu().y, windowSize().height - panelHeight())),
+                      top: Math.max(
+                        8,
+                        Math.min(menu().y, windowSize().height - panelMaxHeight() - 8),
+                      ),
                     }}
                   >
+                    <ScrollArea
+                      class="w-full"
+                      style={{ maxHeight: Math.max(180, panelMaxHeight() - 10) }}
+                    >
+                    <View class="w-full flex-col">
                     <If when={panel() === "main"}>
                       <ContextRow
                         icon="Tasks"
@@ -2286,6 +2296,8 @@ export function TaskContextMenuOverlay() {
                         </Button>
                       </View>
                     </If>
+                    </View>
+                    </ScrollArea>
                   </View>
                 </View>
               );

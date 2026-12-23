@@ -172,8 +172,8 @@ function DayCell(props: {
       }}
       class={
         props.selected
-          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150"
-          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150"
+          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
       }
       onPress={props.onSelect}
       onContextMenu={() => {

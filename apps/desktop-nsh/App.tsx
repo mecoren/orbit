@@ -141,7 +141,7 @@ function Content() {
       </If>
       <TaskContextMenuOverlay />
       <View
-        class="max-w-[680px] flex-row items-center gap-[8px] rounded-[20px] bg-[var(--snackbar-background)] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)] transition duration-150"
+        class="max-w-[680px] flex-row items-center gap-[8px] rounded-[20px] bg-[var(--snackbar-background)] px-[16px] py-[10px] shadow-[0_12px_28px_rgba(17,17,20,0.18)] transition duration-150 motion-reduce:transition-none"
         role="status"
         accessibilityLiveRegion="polite"
         style={{

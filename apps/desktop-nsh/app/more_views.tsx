@@ -104,7 +104,7 @@ export function TableView() {
         <View class="h-[34px] shrink-0 flex-row items-center gap-[8px] px-[22px] border-b border-border">
           <View class="w-[18px] shrink-0" />
           <View
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
             role="button"
             accessibilityLabel="按任务标题排序"
             onPress={() => toggleSort("title")}
@@ -125,7 +125,7 @@ export function TableView() {
             </Text>
           </If>
           <View
-            class="w-[92px] shrink-0"
+            class="w-[92px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
             role="button"
             accessibilityLabel="按截止日期排序"
             onPress={() => toggleSort("due")}
@@ -143,7 +143,7 @@ export function TableView() {
             </Text>
           </If>
           <View
-            class="w-[52px] shrink-0"
+            class="w-[52px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
             role="button"
             accessibilityLabel="按优先级排序"
             onPress={() => toggleSort("priority")}
@@ -163,10 +163,14 @@ export function TableView() {
         >
           {(task) => (
             <View
+              testID={`table-row-${task().id}`}
+              role="button"
+              accessibilityLabel={task().title}
+              accessibilityState={{ selected: selectedIds().has(task().id) && batchMode() }}
               class={
                 selectedIds().has(task().id) && batchMode()
-                  ? "h-[30px] flex-row items-center gap-[8px] px-[10px] bg-accent border-b border-border"
-                  : "h-[30px] flex-row items-center gap-[8px] px-[10px] border-b border-border hover:bg-muted/60 active:bg-muted"
+                  ? "h-[30px] flex-row items-center gap-[8px] px-[10px] bg-accent border-b border-border transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  : "h-[30px] flex-row items-center gap-[8px] px-[10px] border-b border-border hover:bg-muted/60 active:bg-muted transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
               }
               onPress={(event) => {
                 if (batchMode()) toggleSelectTask(task().id, event.modifiers.shift);
@@ -377,10 +381,13 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
             }
           : undefined
       }
+      role="button"
+      accessibilityLabel={props.task.title}
+      accessibilityState={{ selected: batchMode() && selectedIds().has(props.task.id) }}
       class={
         batchMode() && selectedIds().has(props.task.id)
-          ? "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-accent border border-primary hover:bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:border-primary"
-          : "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-card border border-border hover:bg-muted/40 active:bg-muted data-dragging:opacity-45 data-drag-over:border-primary"
+          ? "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-accent border border-primary hover:bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:border-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-card border border-border hover:bg-muted/40 active:bg-muted data-dragging:opacity-45 data-drag-over:border-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       style={cardStyle()}
       onPress={(event) => {
@@ -482,7 +489,7 @@ export function BoardView() {
                   boardDropHint.set(null);
                   void dropTaskOnBoard(group(), payload.id, column().key, null);
                 }}
-                class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted border border-transparent data-drag-over:border-primary data-drag-over:bg-accent/60 transition-colors duration-150"
+                class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted border border-transparent data-drag-over:border-primary data-drag-over:bg-accent/60 transition-colors duration-150 motion-reduce:transition-none"
                 style={{ height: Math.max(260, windowSize().height - 250) }}
               >
                 <View class="shrink-0 flex-row items-center justify-between px-[4px]">
