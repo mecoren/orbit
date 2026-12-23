@@ -1208,3 +1208,13 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   - 打包：安装 Inno Setup 6.7.3（winget）后 `package-windows.mjs` 重打——`Orbit.exe` **55,932,416 B**（sha256 `7862e3e1f6f1f0dd…`）、`Orbit.zip`/versionedZip **33,410,928 B**（sha256 `d398d1e955df6529…`）、`Orbit-setup.exe` **23,775,478 B（22.67MiB）**（sha256 `68731657fbbc8052…`），全部写入 `artifact-manifest.json`；`smoke-packaged` → `ORBIT_NSH_SMOKE_OK pid=35372 version=0.1.5 booted=true`。
 - **终验读数（2026-12-24）**：`nsh check . --format json` → `ok:true, errors:0, warnings:0`；`tsc --noEmit` 0；无头用例 **124/124 passed ×2**（1m41s / 1m09s；新增紧凑解码纯函数与 boot v2 哨兵 2 例）；`NSH_PARITY_OK`（共享 138 / Tauri 独有 23 / NSH 独有 8）、`NSH_STYLE_AUDIT_OK（42/42）`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`audit-unbounded --gate` 0 命中。
 - **边界/未验**：`integration-probe.mjs` 本轮 `tray=true / autoStartSupported=true / singleInstance secondExit=0 firstAlive=true` 通过，但 `quickAddHotkeyRegistered=false`（同机并行会话的 `AppData/Local/Orbit/orbit.exe` 常驻占用 `Alt+Shift+O`，非本轮回归；待其退出后复跑）；`NSH_UPDATER_SECRET` 未配置（签名清单未跑）；真实物理显示器 150/175%、UIA/IME、非 Windows 真机沿用登记；安装器 22.67MiB 落 P5 7 档（≤30MB）。
+
+## 32. 第 77 轮：最新 nightly a6ab419、功能对齐、UI/PERF 优化与终验（2026-12-24）
+
+> 完整计划/交付报告、逐节点验收与边界见 [`docs/47_nsh-r77-e2e-2026-12-24.md`](47_nsh-r77-e2e-2026-12-24.md)。
+
+- **工具链**：nsh nightly `a6ab419`（`nsh 0.11.0 nightly 2026-12-23`；zip SHA256 `7df3f8c0…d001` 与 API digest 一致），`nsh-core = "=0.11.0"`；nsh-kit 为随行 `nsh/base`（无独立包）。
+- **阶段一·功能对齐**：活动历史 `describeActivity` 全集（22 动作/target/label/changes/fields/重复规则/30 字截断）；快捷日期/时间与相对截止/结束时提醒档（`quickdates.ts`）接线详情与右键提醒菜单；开始日期纯日期语义 + 新建默认今天零点；DEV 测试数据两步确认；保存筛选器严格日期解析/损坏条件禁写/区间倒置提示；任务字段编辑与单条完成撤销、新建草稿放弃确认、规划今天原因/午休/apply 撤销、表格/看板/四象限共享批量操作条。
+- **阶段二·UI**：活动行可换行排版；任务右键菜单按窗高约束 + ScrollArea；snackbar/日历格/看板列/任务行/表格行/看板卡补 motion-reduce 与焦点环/角色标签；快速添加 NLP 预览改 computed 单次解析、多行占位符顶对齐。
+- **阶段三·性能**：`snapshot` 路由支持 `compact:true`，`refresh` 走紧凑列式快照并去掉详情双拉；命令面板/全局搜索 computed + top-k/O(1) 激活行 + 请求序号防旧回包；`reminderTaskIds`/`taskById`/`Intl.Collator`/过滤零二次拷贝/看板单遍分桶；周回顾批量顺延仅刷新一次。
+- **终验**：`nsh check` ok、`tsc` 0、无头 **131/131 ×2**、`nsh-style-audit` **51/51**、`nsh-parity` 全绿；打包/冒烟/20k 探针读数与遗留边界见 docs/47。

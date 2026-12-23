@@ -445,7 +445,37 @@ const flowChecks = [
   {
     label: "任务右键菜单补标签/提醒/评论/自定义时间面板",
     file: "apps/desktop-nsh/app/ui.tsx",
-    needle: "选择截止时间…",
+    needle: "选择日期和时间…",
+  },
+  {
+    label: "活动历史详情格式化（对象名/前后值）",
+    file: "apps/desktop-nsh/app/activity.ts",
+    needle: "describeActivity",
+  },
+  {
+    label: "快捷日期时间与相对提醒档统一口径",
+    file: "apps/desktop-nsh/app/quickdates.ts",
+    needle: "buildQuickDateTimeOptions",
+  },
+  {
+    label: "DEV 测试数据两步确认",
+    file: "apps/desktop-nsh/app/testdata.ts",
+    needle: "再次确认",
+  },
+  {
+    label: "表格/看板/四象限共享批量操作条",
+    file: "apps/desktop-nsh/app/batch_bar.tsx",
+    needle: "BatchActionBar",
+  },
+  {
+    label: "刷新紧凑快照与任务编辑撤销",
+    file: "apps/desktop-nsh/ext/orbit-native/src/service.rs",
+    needle: 'body.get("compact")',
+  },
+  {
+    label: "第 77 轮三阶段计划与交付文档",
+    file: "docs/47_nsh-r77-e2e-2026-12-24.md",
+    needle: "完成判据",
   },
   {
     label: "批量/删除/顺延统一撤销栈（Ctrl+Z + toast 同入口）",

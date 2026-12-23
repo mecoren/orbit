@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### R77（NSH）：第 77 轮端到端全流程——最新 nightly a6ab419、功能对齐、UI/性能优化与生产打包（2026-12-24）
+
+- **工具链**：nsh 追新至最新 nightly **`a6ab419`（`nsh 0.11.0 nightly 2026-12-23`）**（zip SHA256 `7df3f8c0…d001` 与 GitHub API digest 一致）；`ext/orbit-native` `nsh-core = "=0.11.0"` 与锁文件同步；`nsh-kit` 为随行 `nsh/base`（无独立包）；`nsh-parity` 同线断言更新。
+- **阶段一 · 功能对齐**：活动历史移植 Tauri `describeActivity` 全集（22 动作文案、label/target 拼接、changes/fields 回退、优先级/状态/重复规则/30 字截断）并接入详情；移植 `quickdates`（日期/时间快捷档、相对截止 09:00/前 1h·30m·15m、结束时 `reminderEndMs`、同刻去重、22:00 后隐藏今晚档）接线详情截止/提醒与任务右键截止/提醒面板；新建任务默认今天零点开始、开始日期选择器改纯日期语义；DEV 测试数据两步确认；保存筛选器严格日期解析/损坏条件禁写/名称必填/区间倒置提示/清除区间；任务字段编辑与单条完成撤销（含重复下一期软删、撤销后详情草稿回读）；新建草稿放弃确认；规划今天展示原因/未排项、午休起止与 apply 撤销；表格/看板/四象限共享批量操作条。
+- **阶段二 · UI 优化**：活动历史行可换行；任务右键菜单按窗高约束 + ScrollArea；补齐 snackbar/日历格/看板列 `motion-reduce` 与任务行/表格行/排序头/看板卡/导航项/菜单焦点环与角色标签；QuickAdd NLP 预览改 computed 单次解析；多行占位符顶对齐。
+- **阶段三 · 性能优化**：`snapshot` 路由支持 `compact:true`，`refresh` 走紧凑列式快照并去除 `loadDetail+refresh` 双拉；命令面板/最近任务改 computed + top-5 单遍插入、激活行 O(1)，全局搜索结果 computed + 请求序号防旧回包；可见任务复用 `reminderTaskIds` 缓存、项目 scope Set、过滤结果零二次拷贝、标题排序复用 `Intl.Collator`、`taskById` 索引、看板单遍分桶；周回顾批量顺延串行写完只刷新一次。
+- **验证/产物**：`nsh check` ok（0 错误 0 警告）、`tsc` 0、无头 **131/131 ×2**（基线 124，+7 例）；`nsh-style-audit` 42→**51/51**、`nsh-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded --gate` / `oss-parity --gate` / `VERSION_SYNC_OK` 全绿；重打 0.1.5/build 11：`Orbit.exe` **56,211,968 B**、zip **33,530,232 B**、`Orbit-setup.exe` **23,847,763 B（22.74MiB）**，`smoke-packaged` → `ORBIT_NSH_SMOKE_OK`；20k 夹具探针两跑 `interactiveMs` **463/481ms**（R76 中位 ~502，约 −30ms）、稳态 WS 144.9/145.2MB、idle CPU 0.094/0.219s/5s、`scrollUpdateP95Ms 0.04ms`；集成探针 tray/autostart/单实例通过，`quickAddHotkeyRegistered=false` 为同机常驻 `orbit.exe` 占键边界；锁屏 rAF 不可用、`NSH_UPDATER_SECRET` 未配置、真实 150/175% / UIA / IME / 非 Windows 真机沿用登记。
+- **文档**：新增 `docs/47_nsh-r77-e2e-2026-12-24.md`（计划、提交链、验收读数、未关闭长尾与边界）；`docs/21` §32、`docs/README`、`AGENTS.md` 与账本同步。
+
 ### R59：GPUI 端到端交付——功能对齐、交互焦点闭环与热路径优化（2026-12-24）
 
 - **核查**：`main` 与 `origin/main` 同步（起点 `f315eff6`，期间合入并发 NSH R76 `465da1f8`）；远端仅 `main` 无其它分支；crates.io 最新 `gpui = 0.3.0` / `gpui-kit = 1.1.0` 已精确锁版。
