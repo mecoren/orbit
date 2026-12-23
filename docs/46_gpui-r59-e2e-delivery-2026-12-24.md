@@ -81,3 +81,63 @@
 - 官方 gpui 0.3.0 Windows `VSyncProvider` 常驻唤醒导致的 idle CPU 读数：不改上游线程，保持实测披露。
 - 拖拽落点外松手残留（看板/时间轴/列表）与复杂无障碍全量补齐：风险/面较大，若本轮时间窗不足则登记到
   docs/46 遗留清单，不伪造关闭。
+
+## 五、交付结果（R59 执行完成）
+
+### 5.1 提交链（main 已推送）
+
+| 阶段 | 提交 | 内容 |
+| --- | --- | --- |
+| 阶段一 · 功能对齐 | `e059a102` | 活动历史 `describe_activity` 移植、持续提醒默认间隔读取/同步、开始日期纯日期归一、详情提醒快捷档四档、DEV 测试数据两步确认 + 3s 冷静期、`docs/46` 计划；`pure_logic` 156→**162** |
+| 阶段二 · UI 优化 | `a9cd5488` | 勾选止冒泡、搜索卡片点击不关层、命令面板执行归还焦点、根层 Esc 先关弹层、详情日期选择器提升根级 overlay、输入焦点守卫补全、rail 统一 `switch_page`、弹层关闭焦点闭环、两段确认保留首次焦点、重复规则/日期格无障碍名 |
+| 阶段三 · 性能优化 | `ec518ecc` | `quick_counts` 单遍、`stats()` 单遍（逾期边界 + 7 日分桶）、搜索无分配快路径、设置页路径/env 缓存、字体线程本地缓存、`format_due_label` 复用偏移、F1 clippy 修正 |
+
+### 5.2 功能对齐明细
+
+- **F1 DEV 测试数据**：`logic::dev_seed_confirm_copy` / `format_count`（Tauri `test-data-confirm.ts` 同口径）；设置页两步确认文案 + 每步 3 秒冷静期禁用确认钮；release 仍编译期不出现；取消/执行均清冷静期状态。
+- **F2 持续提醒默认间隔**：`logic::normalize_constant_interval_ms` / `default_constant_interval_min`；`CreateDrawer` 新建/打开/重置与 `DetailDrawer` 初始化/新增提醒均读取 `settings.constant_interval_ms`；`SettingsEvent::TodoPrefsChanged` 实时同步已打开抽屉。
+- **F3 开始日期纯日期语义**：新建/详情选择与默认开始日期统一 `start_of_day` 归一到本地零点；截止日期保持时分。
+- **F4 活动历史格式化**：`logic::describe_activity` 覆盖 Tauri 全部动作文案、标签 `label`、从属对象 `target`、`changes`/`fields` 回退、优先级/状态/完成/收藏/进度/重复规则/位置/长文本 30 字截断；详情历史行直接消费该纯函数，不再显示英文 action ID。
+- **F5 详情提醒快捷档**：提醒菜单改用 `logic::quick_datetime_options`（一小时后 / 今天晚些时候 22:00 / 明天 09:00 / 下周一 09:00），并展示时刻 hint。
+
+### 5.3 UI 优化明细（对照审计发现）
+
+- 列表行 / 看板非多选勾选框 `stop_propagation`，勾选不再误开详情。
+- 全局搜索 `search-card` 拦截 `mouse_down`，点击结果/卡片不被遮罩关闭。
+- 命令面板 `execute` / `execute_task` 改走统一 `close()` 发 `Closed`，宿主归还根焦点；执行切视图/切页/隐藏已完成或打开最近任务后全局快捷键可用。
+- 根层 Esc 顺序重排：`dismiss_page_overlay_on_escape` 先关最上层弹层（帮助/搜索/命令面板/详情选择器/快照选择器/评论/项目编辑/分诊/回顾/周回顾/规划/标签/筛选/新建），无弹层才交给列表清选区与快速添加/搜索兜底。
+- 详情日期选择器从 348px 详情卡片移到根级 overlay 渲染，全窗遮罩且纳入 `page_overlay_open`，不再被 `overflow_hidden` 裁切。
+- `keyboard_nav_ok` 纳入 `capacity_input` 与 `DetailDrawer::has_text_focus`（标题/描述/子任务/评论/标签/关联/提醒/重复/日期输入全部让位）。
+- 折叠条（rail）回收站/统计统一 `switch_page`，回收站首次进入即懒加载并触发离开页清理。
+- 标签/筛选/规划/周回顾打开时聚焦自身；分诊/回顾/筛选/标签/规划/周回顾 `Closed` 经 `subscribe_in` 归还根焦点；评论/项目编辑关闭用渲染态转移归还根焦点；两段确认关闭保留首次 `confirm_return_focus`。
+- 重复规则模式/星期/结束 chip 与取消/应用补 `role/aria_label/aria_toggled/tab_index`，间隔 ± 补 aria_label；日期格补年月日/农历 aria_label 与选中态。
+
+### 5.4 性能优化与复采
+
+- 代码项：P1–P6 全部落地（见 §三）；`pure_logic` 新增 `contains_ci` 多语种等价、`DailyActivityCounter` 对旧参考实现等价、`special_quick_view_counts`、活动格式化全集、两步确认/计数、默认间隔归一 6 组用例。
+- **20k release `perf-probe`（2026-12-24，`target/tmp/perf-20k-fresh`，两跑）**：
+
+| 指标 | R58 终版 | R59 两跑 | 说明 |
+| --- | --- | --- | --- |
+| first_frame_ms | 640 / 549 | **553 / 585**（中位 569 vs 594.5） | 约 −4%，仍在阈值 750 内；run1 startup_ms 2784 为冷启离群，不计入 first_frame |
+| 12s 稳态 WS（ws_late_mb） | 95.8 / 92.4 | **91.0 / 92.2 MB** | ≤128 阈值 / ≤100 内 |
+| render p95 | 0.402 / 0.452 ms | **0.496 / 0.499 ms** | 仍 ≤1ms 档（阈值 2ms）；本轮渲染路径小波动，如实披露 |
+| render max | 168.263 / 136.460 ms | **26.878 / 23.940 ms** | 长帧峰值显著下降 |
+| idle_cpu_s | 0.094 / 0.156 s/5s | **0.094 / 0.156 s/5s** | 同宿主 VSyncProvider 口径，未改上游 |
+| scroll_cpu_s | 1.453 / 1.750 s | 1.734 / 1.797 s | 同量级 |
+
+- **产物**：release `orbit-gpui.exe` **37,969,920 B（36.21MiB）** sha256 `25833f6d4b9c42df…`；NSIS `Orbit-GPUI_0.1.5_x64-setup.exe` **10,323,287 B（9.85MiB）** sha256 `5b733cce7b1a339b…`；`INSTALLER_OK` + `RELEASE_ARTIFACTS_OK`。
+
+### 5.5 终验证据
+
+- **编译/静态**：`cargo fmt --check` 0；`cargo check --bins --examples` 0；`cargo check --lib --features present-probe` 0；`cargo clippy --lib -- -D warnings` 0；release 构建 4m49s 成功。
+- **测试 ×2**：`pure_logic` **162 passed ×2**；`workflow` **3 passed ×2**；`ui_behavior` **6 passed ×2**。
+- **到屏/视觉**：release `e2e-smoke` **21/21 steps ×2** `E2E_SMOKE_OK`；`check-geometry` OK（1280×832 全项）；`visual-baseline` **6/6** `VISUAL_BASELINE_OK maxDistance=6`（实测 dHash 0–4）。
+- **门禁**：`gpui-parity` 138/23/12；`gpui-gate --gate` 14 项；`gpui-style-audit` **100/100**；`parity-report` 14/14；`ui-entry-parity`；`cross-shell-geometry`；`audit-unbounded` 0；`oss-parity`；`bump-version --check` 0.1.5；`release-artifacts-audit` OK。
+
+### 5.6 遗留与边界（不伪造关闭）
+
+1. **F6 功能长尾（审计已确认，建议下轮）**：详情提醒编辑/自定义换日历 DatePicker（当前仍为文本输入 + 快捷档）；重复规则结束日期换选择器与「下次触发日期」预览；日期选择器月/年下拉与滚轮翻月；新建任务描述 Markdown 双态预览；保存筛选器四个绝对日期字段换 date-only 选择器与非法输入阻断。
+2. **UI 审计 P2**：拖拽落点外松手时时间轴预览/起点、看板/列表插入线可能残留（根级 `mouse_up` 清理与 `on_drop` 顺序需真机验证后再改，本轮未动）；项目编辑色板/回顾节奏档、禁用态 toggle 的完整无障碍语义仅做了重复规则/日期格部分；详情/项目编辑等复杂弹层的 roving tabindex 未做。
+3. **既有宿主边界**：非 Windows 真机、真实 150%/175% 物理多屏矩阵、读屏/NVDA 实机、签名升级链；官方 gpui 0.3.0 Windows `VSyncProvider` 常驻唤醒口径 idle CPU 2–3%；release 首帧仍高于历史干净基线 487ms（本轮 553/585ms，阈值 750ms 内）。
+4. **并发仓库**：提交期间远端出现 NSH R76 提交 `465da1f8`，已 `rebase --autostash` 合入后推送；本批只改 `apps/desktop-gpui` 与文档，不触碰 NSH 文件。

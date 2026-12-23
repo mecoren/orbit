@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### R59：GPUI 端到端交付——功能对齐、交互焦点闭环与热路径优化（2026-12-24）
+
+- **核查**：`main` 与 `origin/main` 同步（起点 `f315eff6`，期间合入并发 NSH R76 `465da1f8`）；远端仅 `main` 无其它分支；crates.io 最新 `gpui = 0.3.0` / `gpui-kit = 1.1.0` 已精确锁版。
+- **阶段一 · 功能对齐**：DEV 测试数据改两步确认 + 每步 3s 冷静期（Tauri `test-data-confirm` + `DangerousConfirmDialog` 同口径）并抽 `dev_seed_confirm_copy` / `format_count`；新建/详情持续提醒间隔读取 `settings.constant_interval_ms`（`TodoPrefsChanged` 同步已打开抽屉）；开始日期归一本地零点；详情提醒快捷档改走 `quick_datetime_options`（22:00/下周一）；活动历史移植 `describeActivity` 全集（动作/target/label/字段值/重复规则/30 字截断）；`pure_logic` 156→**162**。
+- **阶段二 · UI 优化**：列表/看板勾选止冒泡；搜索卡片拦截 `mouse_down` 点击结果不关层；命令面板执行/打开最近任务走 `close` 归还根焦点；根层 Esc 先 `dismiss_page_overlay_on_escape` 关弹层再列表清选区；详情日期选择器提升根级 overlay（全窗遮罩、不被 348px 卡片裁切）；`keyboard_nav_ok` 纳入容量/详情内输入；rail 回收站/统计统一 `switch_page`；标签/筛选/规划/周回顾打开聚焦自身、各弹层 `Closed` 归还根焦点、评论/项目编辑关闭归还、两段确认保留首次 return focus；重复规则 chip/按钮与日期格补无障碍名。
+- **阶段三 · 性能优化**：`quick_counts` 单遍 + `QuickViewBounds` 复用、`matches_quick_view` 惰性边界；`stats()` 三遍全表扫描→单遍（逾期边界 + `DailyActivityCounter` 并入主循环）且窗口外旧任务 2 天缓冲快筛；搜索 `contains_ci` 零分配快路径（Unicode 等价用例）；`resolve_data_dir`/`settings_path`/截图 env 钩子缓存；`theme::fonts` 按家族版本+字重线程本地缓存 `Font`；`format_due_label` 复用偏移（4→2 次 Local）。
+- **复采/产物**：20k release `perf-probe` 两跑 first_frame **553/585ms**（中位 569 vs R58 594.5）、12s WS **91.0/92.2MB**、render p95 0.496/0.499ms、render max **26.9/23.9ms**（R58 136–168ms）、idle 0.094/0.156s/5s；release `orbit-gpui.exe` **37,969,920 B** sha256 `25833f6d…` + NSIS **10,323,287 B（9.85MiB）** sha256 `5b733cce…`；`INSTALLER_OK` / `RELEASE_ARTIFACTS_OK`。
+- **验证/边界**：`pure_logic` **162 ×2**、`workflow` **3 ×2**、`ui_behavior` **6 ×2**；fmt/check bins+examples/present-probe/clippy -D warnings 0；release e2e **21/21**、`check-geometry` OK、`visual-baseline` **6/6**、parity 138/23/12、gate 14、style audit 100/100、parity-report 14/14、ui-entry/cross-shell/audit-unbounded/oss-parity/bump 全绿；新增 `docs/46_gpui-r59-e2e-delivery-2026-12-24.md`；F6 功能长尾（提醒编辑 DatePicker、重复规则结束日期/下次预览、日期选择器月年跳转/滚轮、新建 Markdown 双态、筛选器日期选择器）、拖拽落点外收尾与部分无障碍边界如实登记未关闭。
+
 ### R58：GPUI 端到端交付——present 探针门禁、交互缺陷修复与启动/渲染优化（2026-12-24）
 
 - **核查**：`main` 与 `origin/main` 同步且无其它分支；`gpui = 0.3.0` / `gpui-kit = 1.1.0` 为 crates.io 与 GitHub 当前最新（无更新预发布），精确锁版未变；`pure_logic` 156、`ui_behavior` 6、`workflow` 3、到屏 E2E 21 步 ×2、几何/视觉/全部静态门禁通过。
