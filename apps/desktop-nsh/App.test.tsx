@@ -326,8 +326,8 @@ test("snoozes a reminder through the core route", async () => {
   await app.waitFor("id:detail-title", { timeout: 15000 });
 
   await app.press("text:添加提醒时间");
-  await app.waitFor("text:1 小时后", { timeout: 15000 });
-  await app.press("text:1 小时后");
+  await app.waitFor("text:一小时后", { timeout: 15000 });
+  await app.press("text:一小时后");
   await app.waitFor("label:推迟提醒", { timeout: 15000 });
 
   await app.press("label:推迟提醒");
@@ -2767,6 +2767,10 @@ test("labels weekly masks and repeat end suffixes", () => {
 test("edits weekly weekdays and monthly nth-week repeat rules", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("label:更多操作");
+  // 独立项目隔离：共享库累积大量任务时，新任务在全量虚拟列表底部不一定会渲染。
+  const project = `重复项目 ${Date.now()}`;
+  await createProjectInSidebar(app, project);
+  await app.press(`label:${project}`);
   const title = `重复规则 ${Date.now()}`;
   await app.type("label:快速添加", title);
   await app.submit("label:快速添加");

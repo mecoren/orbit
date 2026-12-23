@@ -150,7 +150,7 @@ ok(
     ui.includes("修改标签") &&
     ui.includes("设置提醒") &&
     ui.includes("添加评论") &&
-    ui.includes("选择截止时间…"),
+    ui.includes("选择日期和时间…"),
 );
 ok(
   "撤销栈/分诊键盘/托盘降级接线",
@@ -348,6 +348,91 @@ ok(
 ok(
   "可交互首帧兜底与轮询口径（20ms ≈ 一帧；夹具 5ms 轮询）",
   store.includes("setTimeout(mark, 20)") && perfFixtureScript.includes("await sleep(5)"),
+);
+
+// ── 8. 第 77 轮：功能对齐/UI 优化/性能优化静态守卫 ───────────────────────────
+const activity = read("app/activity.ts");
+const quickdates = read("app/quickdates.ts");
+const testdata = read("app/testdata.ts");
+const detail = read("app/detail.tsx");
+const filterFormSource = read("app/filterform.ts");
+ok(
+  "活动历史详情格式化（全量动作文案 + target/label + changes/fields 回退）",
+  activity.includes("export function describeActivity") &&
+    activity.includes("repeat_rollover") &&
+    activity.includes("已滚动下一周期") &&
+    detail.includes("describeActivity(row().action, row().detail)"),
+);
+ok(
+  "快捷日期时间与提醒相对档统一口径（quickdates + 详情/右键接线）",
+  quickdates.includes("buildQuickDateTimeOptions") &&
+    quickdates.includes("buildReminderDueOptions") &&
+    quickdates.includes("reminderEndMs") &&
+    detail.includes("buildQuickDateTimeOptions()") &&
+    detail.includes("buildReminderOptionGroups") &&
+    ui.includes("buildQuickDateTimeOptions()") &&
+    ui.includes("buildReminderOptionGroups"),
+);
+ok(
+  "开始日期纯日期语义 + 新建默认今天（无时刻输入、本地零点归一）",
+  /const startValue[\s\S]*?return todayZero\(\);/.test(dialogs) &&
+    detail.includes("start_date: ms == null ? null : localDayZero(ms)") &&
+    !/testID="new-task-start-picker"[\s\S]{0,200}withTime/.test(dialogs),
+);
+ok(
+  "DEV 测试数据两步确认（第 1/2 步 + 再次确认标题 + 千分位）",
+  testdata.includes("TestDataConfirmStep") &&
+    testdata.includes("第 1 步 / 共 2 步") &&
+    testdata.includes("再次确认") &&
+    settingsAdvanced.includes("testDataConfirmCopy") &&
+    settingsAdvanced.includes("confirm.step === 1"),
+);
+ok(
+  "保存筛选器健壮性（严格日期解析/损坏条件禁写/区间倒置提示/清除区间）",
+  filterFormSource.includes("export function parseDateInputMs") &&
+    settings.includes("parseFilterConditionsSafe") &&
+    settings.includes("parseDateInputMs") &&
+    settings.includes("清除截止区间") &&
+    store.includes("parseFilterConditionsSafe"),
+);
+ok(
+  "任务字段/完成撤销与新建草稿保护（字段快照 + 重复下一期软删 + 详情回读）",
+  store.includes("UNDOABLE_TASK_FIELDS") &&
+    store.includes("completeWithUndo") &&
+    store.includes("detailResetEpoch") &&
+    detail.includes("detailResetEpoch") &&
+    dialogs.includes("放弃这份草稿？") &&
+    dialogs.includes("draftDirty"),
+);
+ok(
+  "刷新紧凑快照与热路径缓存（compact snapshot / top-k 面板 / 排序 collator / taskById / 看板单遍）",
+  service.includes('body.get("compact")') &&
+    store.includes('{ compact: true }') &&
+    store.includes("options?.detail !== false") &&
+    store.includes("TITLE_COLLATOR") &&
+    store.includes("const reminderTaskIds = computed") &&
+    store.includes("export const taskById = computed") &&
+    actions.includes("const recent = computed") &&
+    actions.includes("let searchSeq = 0") &&
+    moreViews.includes("const buckets = new Map"),
+);
+ok(
+  "共享批量操作条与规划今天细节（表格/看板/四象限 + 原因/午休/撤销）",
+  fs.existsSync(path.join(APP, "app/batch_bar.tsx")) &&
+    (moreViews.match(/<BatchActionBar \/>/g) ?? []).length >= 3 &&
+    store.includes("prev_my_day_date") &&
+    dialogs.includes("lunch_start_minute") &&
+    dialogs.includes("slot().reason") &&
+    dialogs.includes("unscheduled"),
+);
+ok(
+  "动效降级与焦点环补齐（snackbar/日历格/看板列/表格行/看板卡/右键菜单）",
+  appEntry.includes("transition duration-150 motion-reduce:transition-none") &&
+    (calendar.match(/motion-reduce:transition-none/g) ?? []).length >= 2 &&
+    moreViews.includes("transition-colors duration-150 motion-reduce:transition-none") &&
+    moreViews.includes("focus-visible:ring-2 focus-visible:ring-primary/50") &&
+    ui.includes("panelMaxHeight") &&
+    ui.includes("focus-visible:ring-2 focus-visible:ring-primary/50"),
 );
 
 const failed = checks.filter((check) => !check.ok);
