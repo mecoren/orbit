@@ -71,6 +71,7 @@ import {
   formatDue,
   formatDueTime,
   isOverdue,
+  localDayZero,
   parseLocalDateTime,
   PRIORITY_LABEL,
 } from "./format";
@@ -1418,15 +1419,16 @@ export function DetailPanel() {
         open={startPickerOpen()}
         title="选择开始日期"
         testID="start-date-picker"
-        withTime
-        defaultHour={0}
-        defaultMinute={0}
         clearable
         value={detail()?.start_date ?? null}
         onOpenChange={(open) => startPickerOpen.set(open)}
         onPick={(ms) => {
           const current = detail();
-          if (current) void patchTask(current.id, { start_date: ms });
+          if (current) {
+            void patchTask(current.id, {
+              start_date: ms == null ? null : localDayZero(ms),
+            });
+          }
         }}
       />
 

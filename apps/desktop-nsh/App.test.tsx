@@ -1625,6 +1625,12 @@ test("applies view create defaults from the new task dialog", async () => {
   await app.press("text:创建");
   await app.waitFor("id:detail-title", { timeout: 15000 });
   expect(app.texts()).toContain("今天 18:00");
+  const snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  const created = snapshot.tasks.find((task: { title: string }) => task.title === title);
+  expect(created).toBeTruthy();
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  expect(created.start_date).toBe(todayStart.getTime());
 });
 
 test("picks an arbitrary due date from the reusable date picker", async () => {
@@ -2977,7 +2983,7 @@ test("picks due and start dates from the new task dialog pickers", async () => {
   await openPickerAndPickTomorrow("label:选择截止日期", "new-task-due-picker");
   await app.waitUntil(() => app.texts().includes("明天 18:00"), { timeout: 15000 });
   await openPickerAndPickTomorrow("label:选择开始日期", "new-task-start-picker");
-  await app.waitUntil(() => app.texts().includes("明天 00:00"), { timeout: 15000 });
+  await app.waitUntil(() => app.texts().includes("明天"), { timeout: 15000 });
   await app.press("text:创建");
   await app.waitFor("id:detail-title", { timeout: 15000 });
   const snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));

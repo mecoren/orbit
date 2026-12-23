@@ -165,7 +165,7 @@ export function NewTaskDialog() {
   });
   const startValue = linkedSignal<number | null>(() => {
     newTaskOpen();
-    return null;
+    return todayZero();
   });
   const startTouched = linkedSignal(() => {
     newTaskOpen();
@@ -336,7 +336,7 @@ export function NewTaskDialog() {
     } else {
       due = dueValue() ?? viewDefaultDueMs(view());
     }
-    const start = startTouched() ? startValue() : null;
+    const start = startTouched() ? startValue() : todayZero();
     let remindAt: number | null = null;
     let remindConst = false;
     if (remindChoice() === 1) {
@@ -555,11 +555,7 @@ export function NewTaskDialog() {
             <PickerField
               label="开始"
               accessibilityLabel="选择开始日期"
-              value={
-                startValue() == null
-                  ? "未设置"
-                  : `${formatDue(startValue(), todayZero())} ${formatDueTime(startValue())}`
-              }
+              value={startValue() == null ? "未设置" : formatDue(startValue(), todayZero())}
               onPress={() => startPickerOpen.set(true)}
             />
 
@@ -1038,9 +1034,6 @@ export function NewTaskDialog() {
         open={startPickerOpen()}
         title="选择开始日期"
         testID="new-task-start-picker"
-        withTime
-        defaultHour={0}
-        defaultMinute={0}
         clearable
         value={startValue()}
         onOpenChange={(open) => startPickerOpen.set(open)}
