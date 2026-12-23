@@ -41,7 +41,8 @@ OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\${INSTALL_SUBDIR}"
 InstallDirRegKey HKCU "Software\${UNINST_KEY}" "InstallDir"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+SetCompressor /FINAL /SOLID lzma
+SetCompressorDictSize 64
 ShowInstDetails show
 ShowUninstDetails show
 
