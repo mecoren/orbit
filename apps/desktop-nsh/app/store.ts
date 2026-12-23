@@ -3945,17 +3945,6 @@ export async function removeTaskRelation(taskId: number, relationId: number) {
   }
 }
 
-export const ACTIVITY_LABELS: Record<string, string> = {
-  create: "创建任务",
-  update: "更新任务",
-  complete: "完成任务",
-  uncomplete: "取消完成",
-  delete: "删除任务",
-  restore: "恢复任务",
-  link_add: "添加关联",
-  link_remove: "移除关联",
-};
-
 // ══════════════ 冲突留档 ══════════════
 
 export async function loadConflicts() {

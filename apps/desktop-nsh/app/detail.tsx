@@ -16,8 +16,8 @@ import {
   SmallTitle,
   TextField,
 } from "./kit";
+import { describeActivity } from "./activity";
 import {
-  ACTIVITY_LABELS,
   activities,
   addAttachment,
   addComment,
@@ -1295,7 +1295,7 @@ export function DetailPanel() {
                 {(row) => (
                   <View class="h-[26px] flex-row items-center gap-[6px] px-[4px]">
                     <Text class="flex-1 text-[12px] text-foreground">
-                      {ACTIVITY_LABELS[row().action] ?? row().action}
+                      {describeActivity(row().action, row().detail)}
                     </Text>
                     <Text class="text-[12px] text-muted-foreground">
                       {formatDateTime(row().created_at)}

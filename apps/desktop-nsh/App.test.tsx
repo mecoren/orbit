@@ -1,6 +1,7 @@
 // 无头验收：壳层首屏 + 经 orbit-core 桥新建任务（ORBIT_DATA_DIR 指向临时库）。
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
+import { describeActivity } from "./app/activity";
 import { buildFilterConditions } from "./app/filterform";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
@@ -483,13 +484,111 @@ test("links tasks and records activity", async () => {
   await app.waitFor(`text:${second}`, { timeout: 15000 });
   // 非模态菜单下层仍可读：同名任务在列表与菜单各一处，取菜单项（第 2 个）。
   await app.press(`text:${second} >> nth=1`);
-  await app.waitFor("text:添加关联", { timeout: 15000 });
-  expect(app.texts()).toContain("添加关联");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.startsWith("添加关联任务「")),
+    { timeout: 15000 },
+  );
+  expect(app.texts().some((text) => text.includes("添加关联任务「"))).toBe(true);
 
   await app.type("id:detail-title", " 已更新");
   await app.submit("id:detail-title");
-  await app.waitFor("text:更新任务", { timeout: 15000 });
-  expect(app.texts()).toContain("更新任务");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.startsWith("更新（标题：")),
+    { timeout: 15000 },
+  );
+  expect(app.texts().some((text) => text.includes("更新（标题："))).toBe(true);
+});
+
+test("formats activity history details like Tauri", () => {
+  const update = JSON.stringify({
+    fields: ["priority", "due_date"],
+    changes: [
+      { field: "priority", from: 0, to: 4 },
+      { field: "due_date", from: null, to: "2026-09-25" },
+    ],
+  });
+  expect(describeActivity("update", update)).toBe(
+    "更新（优先级：无 → 紧急、截止日期：无 → 2026-09-25）",
+  );
+  expect(describeActivity("update", JSON.stringify({ fields: ["priority", "project_id"] }))).toBe(
+    "更新（优先级、所属项目）",
+  );
+  const enums = JSON.stringify({
+    changes: [
+      { field: "status", from: "pending", to: "doing" },
+      { field: "is_favorite", from: 0, to: 1 },
+      { field: "percent_done", from: 0, to: 60 },
+      { field: "position", from: 1.23, to: 4.56 },
+    ],
+  });
+  expect(describeActivity("update", enums)).toBe(
+    "更新（状态：待办 → 进行中、收藏：否 → 是、进度：0% → 60%、顺序：已调整 → 已调整）",
+  );
+  const long = "这是一段非常长的任务标题用于验证前端截断逻辑是否生效应该正好超过三十个字符";
+  const clipped = describeActivity(
+    "update",
+    JSON.stringify({ changes: [{ field: "title", from: "短", to: long }] }),
+  );
+  expect(clipped).toContain(`${long.slice(0, 30)}…`);
+  expect(clipped).not.toContain(long);
+  expect(describeActivity("label_add", JSON.stringify({ label: "工作" }))).toBe(
+    "添加标签「工作」",
+  );
+  expect(describeActivity("subtask_rename", JSON.stringify({ target: "旧名 → 新名" }))).toBe(
+    "子任务改名「旧名 → 新名」",
+  );
+  expect(describeActivity("comment_delete", "{}")).toBe("删除评论");
+  const snap = (mode: number, after: number, weekdays = 0) => ({
+    mode,
+    after,
+    weekdays,
+    end_type: 0,
+    end_param: 0,
+    from_done: 0,
+    month_mode: 0,
+    nth_week: 0,
+  });
+  expect(
+    describeActivity(
+      "update",
+      JSON.stringify({ changes: [{ field: "repeat_rule", from: snap(0, 0), to: snap(2, 1, 2) }] }),
+    ),
+  ).toBe("更新（重复规则：不重复 → 每周二）");
+  expect(
+    describeActivity(
+      "update",
+      JSON.stringify({
+        changes: [
+          {
+            field: "repeat_rule",
+            from: {
+              mode: 3,
+              after: 1,
+              weekdays: 0,
+              end_type: 0,
+              end_param: 0,
+              from_done: 0,
+              month_mode: 0,
+              nth_week: 0,
+            },
+            to: {
+              mode: 3,
+              after: 1,
+              weekdays: 2,
+              end_type: 0,
+              end_param: 0,
+              from_done: 0,
+              month_mode: 1,
+              nth_week: 2,
+            },
+          },
+        ],
+      }),
+    ),
+  ).toBe("更新（重复规则：每月 → 每月第 2 个周二）");
+  expect(describeActivity("complete", "{}")).toBe("标记为完成");
+  expect(describeActivity("create", "not-json")).toBe("创建了任务");
+  expect(describeActivity("future_action", "{}")).toBe("future_action");
 });
 
 test("renders sync conflict records from the bridge", async () => {
@@ -1527,8 +1626,11 @@ test("searches tasks in the relation picker dialog", async () => {
   await app.type("label:搜索关联任务", b);
   await app.waitFor(`label:关联 ${b}`, { timeout: 15000 });
   await app.press(`label:关联 ${b}`);
-  await app.waitFor("text:添加关联", { timeout: 15000 });
-  expect(app.texts()).toContain("添加关联");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.startsWith("添加关联任务「")),
+    { timeout: 15000 },
+  );
+  expect(app.texts().some((text) => text.includes("添加关联任务「"))).toBe(true);
 });
 
 test("toggles table sort direction and persists layout preferences", async () => {
