@@ -76,6 +76,18 @@ enum PickerPanel {
     Year,
 }
 
+/// 月历格预计算数据（同一显示月只算一次：本地日期、农历副标签、节假日）。
+#[derive(Clone)]
+struct PickerCell {
+    day: i64,
+    year: i32,
+    month: u32,
+    day_number: u32,
+    in_month: bool,
+    lunar_label: String,
+    holiday: Option<(bool, String)>,
+}
+
 /// 日期时间选择器实体（每次打开装载一次状态）。
 pub struct DatePicker {
     open: bool,
@@ -100,6 +112,8 @@ pub struct DatePicker {
     /// 滚轮切月累积器与冷却期尾随任务。
     wheel: crate::ui::wheel::WheelPager,
     wheel_task: Option<Task<()>>,
+    /// 当前显示月的 42 格预计算（键 = 月首毫秒；切月/打开时重建）。
+    grid: Option<(i64, Vec<PickerCell>)>,
     /// 焦点陷阱容器与关闭后归还目标。
     focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
@@ -159,6 +173,7 @@ impl DatePicker {
             title: "选择日期".to_string(),
             wheel: crate::ui::wheel::WheelPager::default(),
             wheel_task: None,
+            grid: None,
             focus: cx.focus_handle(),
             previous_focus: None,
             was_open: false,
@@ -203,6 +218,8 @@ impl DatePicker {
         self.title = title.to_string();
         self.wheel = crate::ui::wheel::WheelPager::default();
         self.wheel_task = None;
+        // 每次打开重新取样节假日/农历（快照可能刚刷新）。
+        self.grid = None;
         cx.notify();
     }
 
@@ -374,24 +391,24 @@ impl DatePicker {
         &self,
         p: &Palette,
         index: usize,
-        day: i64,
-        in_month: bool,
+        cell: &PickerCell,
+        today: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dt = local_date(day);
-        let is_today = day == date_utils::start_of_day(crate::logic::today_zero());
+        let day = cell.day;
+        let is_today = day == today;
         let is_selected = self.day == day;
-        let lunar_label = crate::lunar::day_sub_label(dt).unwrap_or_default();
-        let holiday = holiday_for(&date_utils::day_key(day));
-        let is_off_day = holiday.as_ref().is_some_and(|(is_holiday, _)| *is_holiday);
-        let mut cell = div()
+        let lunar_label = &cell.lunar_label;
+        let holiday = cell.holiday.as_ref();
+        let is_off_day = holiday.is_some_and(|(is_holiday, _)| *is_holiday);
+        let mut cell_el = div()
             .id(("picker-day", index))
             .role(Role::Button)
             .aria_label(SharedString::from(format!(
                 "{}年{}月{}日{}",
-                dt.year(),
-                dt.month(),
-                dt.day(),
+                cell.year,
+                cell.month,
+                cell.day_number,
                 if lunar_label.is_empty() {
                     String::new()
                 } else {
@@ -413,7 +430,7 @@ impl DatePicker {
                 p.on_accent
             } else if is_today {
                 p.accent
-            } else if in_month {
+            } else if cell.in_month {
                 p.ink
             } else {
                 p.faint
@@ -438,8 +455,8 @@ impl DatePicker {
                 this.day = day;
                 cx.notify();
             }));
-        if let Some((is_holiday, _)) = &holiday {
-            cell = cell.child(
+        if let Some((is_holiday, _)) = holiday {
+            cell_el = cell_el.child(
                 div()
                     .absolute()
                     .top(px(1.))
@@ -460,29 +477,30 @@ impl DatePicker {
                     .child(if *is_holiday { "休" } else { "班" }),
             );
         }
-        cell.child(
-            div()
-                .text_size(crate::theme::font(FONT_SM))
-                .font_weight(FontWeight::MEDIUM)
-                .child(dt.day().to_string()),
-        )
-        .child(
-            div()
-                .max_w(px(CELL - 2.))
-                .min_h(px(12.))
-                .truncate()
-                .text_size(crate::theme::font(10.))
-                .text_color(if is_selected {
-                    p.on_accent.opacity(0.9)
-                } else if is_today {
-                    p.accent
-                } else {
-                    p.muted
-                })
-                .when(!in_month, |style| style.opacity(0.5))
-                .child(lunar_label),
-        )
-        .into_any_element()
+        cell_el
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(cell.day_number.to_string()),
+            )
+            .child(
+                div()
+                    .max_w(px(CELL - 2.))
+                    .min_h(px(12.))
+                    .truncate()
+                    .text_size(crate::theme::font(10.))
+                    .text_color(if is_selected {
+                        p.on_accent.opacity(0.9)
+                    } else if is_today {
+                        p.accent
+                    } else {
+                        p.muted
+                    })
+                    .when(!cell.in_month, |style| style.opacity(0.5))
+                    .child(lunar_label.clone()),
+            )
+            .into_any_element()
     }
 
     /// 头部月/年触发钮（当前值 + 下箭头；展开态强调描边）。
@@ -688,18 +706,43 @@ impl DatePicker {
 
     fn render_overlay(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let month = local_date(self.month);
-        let offset = month.weekday().num_days_from_monday() as i64;
-        let grid_start = date_utils::add_days(self.month, -offset);
+        let needs_grid = self
+            .grid
+            .as_ref()
+            .is_none_or(|(cached_month, _)| *cached_month != self.month);
+        if needs_grid {
+            let offset = month.weekday().num_days_from_monday() as i64;
+            let grid_start = date_utils::add_days(self.month, -offset);
+            let cells = (0..42)
+                .map(|index| {
+                    let day = date_utils::add_days(grid_start, index as i64);
+                    let dt = local_date(day);
+                    PickerCell {
+                        day,
+                        year: dt.year(),
+                        month: dt.month(),
+                        day_number: dt.day(),
+                        in_month: dt.month() == month.month() && dt.year() == month.year(),
+                        lunar_label: crate::lunar::day_sub_label(dt).unwrap_or_default(),
+                        holiday: holiday_for(&date_utils::day_key(day)),
+                    }
+                })
+                .collect();
+            self.grid = Some((self.month, cells));
+        }
+        let today = date_utils::start_of_day(crate::logic::today_zero());
+        let cells = &self
+            .grid
+            .as_ref()
+            .expect("picker grid built for current month")
+            .1;
 
         let mut grid = div().flex().flex_col().gap(px(2.));
         for row in 0..6 {
             let mut line = div().flex().justify_center().gap(px(2.));
             for column in 0..7 {
                 let index = row * 7 + column;
-                let day = date_utils::add_days(grid_start, index as i64);
-                let dt = local_date(day);
-                let in_month = dt.month() == month.month() && dt.year() == month.year();
-                line = line.child(self.day_cell(p, index, day, in_month, cx));
+                line = line.child(self.day_cell(p, index, &cells[index], today, cx));
             }
             grid = grid.child(line);
         }

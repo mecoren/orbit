@@ -130,6 +130,10 @@ const GPUI_ONLY = new Map([
   ["holiday_api::holiday_fetch_year_max", "GPUI 节假日订阅上限提示"],
   ["ics_import_api::map_ics_rows", "GPUI ICS 导入落库映射（Tauri ICS 走 ics_export_cmd 对侧）"],
   ["project_review_api::review_due_day_index", "GPUI 回顾中心本地算到期日"],
+  [
+    "todo_api::next_repeat_at_ex",
+    "GPUI 重复规则「下次」预览直接复用 core 完成引擎（Tauri 由前端 shared/repeat.ts::nextRepeatAt 覆盖）",
+  ],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);

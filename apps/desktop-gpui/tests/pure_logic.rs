@@ -1514,6 +1514,26 @@ fn picker_year_pages_clamp_and_end_of_day_is_local_2359() {
     assert_eq!(date_utils::start_of_day(end), date_utils::start_of_day(day));
 }
 
+#[test]
+fn markdown_parse_cache_reuses_same_text_and_skips_huge() {
+    use orbit_gpui::views::markdown;
+    let text = "# 标题\n\n- [x] 完成\n\n**粗体**与 `code`";
+    let first = markdown::parse_markdown_cached(text);
+    let second = markdown::parse_markdown_cached(text);
+    assert!(std::rc::Rc::ptr_eq(&first, &second));
+    assert_eq!(*first, markdown::parse_markdown(text));
+    let other = markdown::parse_markdown_cached("# 另一段");
+    assert!(!std::rc::Rc::ptr_eq(&first, &other));
+    assert_eq!(other.len(), 1);
+    // 超 32 KiB 不缓存（仍返回解析结果）。
+    let huge = "# 标题\n".repeat(5000);
+    assert!(huge.len() > 32 * 1024);
+    let first_huge = markdown::parse_markdown_cached(&huge);
+    let second_huge = markdown::parse_markdown_cached(&huge);
+    assert!(!std::rc::Rc::ptr_eq(&first_huge, &second_huge));
+    assert_eq!(first_huge.len(), 5000);
+}
+
 // ── R7 视图新建默认值（18l）──────────────────────────────────────────
 
 #[test]

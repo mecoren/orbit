@@ -8,6 +8,9 @@
 //! - 解析是纯函数 [`parse_markdown`]（`tests/pure_logic.rs` 覆盖），渲染只做
 //!   样式映射，不在这里写业务规则。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -18,6 +21,36 @@ use gpui_kit::{
 use crate::theme::{self, Palette};
 use crate::ui::tokens::*;
 use crate::ui::widgets;
+
+// 单条最近 Markdown 文本的解析缓存：详情/新建描述在状态变化引起的重绘中
+// 命中同一文本，避免逐帧重复解析长描述；超 32 KiB 不入缓存（防长尾内存）。
+// bounded: 单条最近文本缓存（<=32KiB），新文本替换旧条目，线程本地。
+thread_local! {
+    static MARKDOWN_CACHE: RefCell<Option<(String, Rc<Vec<Block>>)>> = const { RefCell::new(None) };
+}
+
+const MARKDOWN_CACHE_MAX_BYTES: usize = 32 * 1024;
+
+/// 解析 Markdown 子集（带单条最近文本缓存；解析语义与 [`parse_markdown`] 完全一致）。
+pub fn parse_markdown_cached(text: &str) -> Rc<Vec<Block>> {
+    MARKDOWN_CACHE.with(|cell| {
+        {
+            let guard = cell.borrow();
+            if let Some((cached, blocks)) = guard.as_ref()
+                && cached == text
+            {
+                return blocks.clone();
+            }
+        }
+        let blocks = Rc::new(parse_markdown(text));
+        if text.len() <= MARKDOWN_CACHE_MAX_BYTES {
+            *cell.borrow_mut() = Some((text.to_string(), blocks.clone()));
+        } else {
+            *cell.borrow_mut() = None;
+        }
+        blocks
+    })
+}
 
 /// 行内片段。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,15 +371,15 @@ fn push_buffer(buffer: &mut String, style: Style, spans: &mut Vec<Span>) {
 /// 渲染 Markdown 为 GPUI 元素（详情描述只读态）。
 pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
     let p = *p;
-    let blocks = parse_markdown(text);
+    let blocks = parse_markdown_cached(text);
     if blocks.is_empty() {
         return div().into_any_element();
     }
     let mut column = div().flex().flex_col().gap(px(SPACE_XS)).w_full();
-    for (block_index, block) in blocks.into_iter().enumerate() {
+    for (block_index, block) in blocks.iter().enumerate() {
         let element: AnyElement = match block {
             Block::Heading(level, spans) => {
-                let size = match level {
+                let size = match *level {
                     1 => base_size + 6.,
                     2 => base_size + 4.,
                     3 => base_size + 2.,
@@ -356,7 +389,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                 div()
                     .w_full()
                     .child(styled_line(
-                        &spans,
+                        spans.as_slice(),
                         &p,
                         size,
                         FontWeight::SEMIBOLD,
@@ -366,7 +399,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     .into_any_element()
             }
             Block::Paragraph(spans) => styled_line(
-                &spans,
+                spans.as_slice(),
                 &p,
                 base_size,
                 crate::theme::body_weight(),
@@ -379,19 +412,19 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                 marker,
                 spans,
             } => {
-                let marker = if ordered {
-                    marker
+                let marker = if *ordered {
+                    marker.clone()
                 } else if checked.is_some() {
                     String::new()
                 } else {
-                    marker
+                    marker.clone()
                 };
                 let mut row = div().flex().items_start().gap(px(SPACE_SM)).w_full();
                 if let Some(done) = checked {
                     row = row.child(
                         div()
                             .mt(px(1.))
-                            .child(widgets::checkbox(&p, done, p.accent)),
+                            .child(widgets::checkbox(&p, *done, p.accent)),
                     );
                 } else {
                     row = row.child(
@@ -404,7 +437,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     );
                 }
                 row.child(div().flex_1().min_w_0().child(styled_line(
-                    &spans,
+                    spans.as_slice(),
                     &p,
                     base_size,
                     crate::theme::body_weight(),
@@ -421,7 +454,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                 .pl(px(SPACE_MD))
                 .py(px(2.))
                 .child(styled_line(
-                    &spans,
+                    spans.as_slice(),
                     &p,
                     base_size,
                     crate::theme::body_weight(),
@@ -439,7 +472,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                 .font(theme::fonts::mono_font())
                 .text_size(crate::theme::font(base_size - 1.))
                 .text_color(p.ink)
-                .child(code)
+                .child(code.clone())
                 .into_any_element(),
             Block::Hr => div().w_full().h(px(1.)).bg(p.stroke).into_any_element(),
         };
