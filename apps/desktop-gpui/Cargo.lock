@@ -2862,6 +2862,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -3033,6 +3034,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_properties",
  "icu_segmenter",
@@ -3381,6 +3383,7 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui-component",
+ "gpui-fast",
  "gpui-fast-platform",
  "gpui-fast-web",
  "gpui-kit-assets",
@@ -3967,6 +3970,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7382cf6263419f2d8df38c55d7da83da5c18aef87fc7a7fc1fb1e344edfe14c1"
 dependencies = [
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
 ]
 
 [[package]]

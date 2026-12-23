@@ -33,6 +33,11 @@ pub fn startup_trace(stage: &str) {
 
 /// 仅记录一次的启动阶段（首帧渲染等逐帧热路径用）。
 pub fn startup_trace_once(stage: &'static str) {
+    // 生产环境默认关闭：先查一次开关，避免每帧无谓地抢全局 Mutex。
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("ORBIT_STARTUP_TRACE").is_some()) {
+        return;
+    }
     static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> =
         std::sync::OnceLock::new();
     let seen = SEEN.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));

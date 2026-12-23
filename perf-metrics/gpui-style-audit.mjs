@@ -261,6 +261,13 @@ ok("日历五档（月/周/时间轴/年/议程）", /enum CalendarSubMode \{[\s
 ok("快捷视图 8 档（含 Logbook=Done 分组）", /pub const ALL: \[QuickView; 8\]/.test(read("state.rs")) && /logbook_groups_done_by_day_desc/.test(pureLogic));
 ok("主列表/表格/回顾虚拟化", /v_virtual_list/.test(app) && /v_virtual_list/.test(read("views/table.rs")) && /v_virtual_list/.test(read("views/weekly_review.rs")));
 ok("渲染帧探针 render_us", /ORBIT_FRAME_TRACE/.test(app) && /render_us=/.test(app));
+ok(
+  "平台 present 探针（present-probe 特性 + foreground journal）",
+  /present-probe = \["gpui-kit\/profiler"\]/.test(readShell("Cargo.toml")) &&
+    /present_us=/.test(app) &&
+    /frame_us=/.test(app) &&
+    /present_p95_ms/.test(readShell("scripts/perf-probe.ps1")),
+);
 ok("启动阶段探针 startup_trace", /startup_trace/.test(read("lib.rs")) && /startup_trace/.test(main) && /startup_trace_once\("first_render"\)/.test(app));
 
 // ── 10. 测试与门禁资产 ────────────────────────────────────────────────────

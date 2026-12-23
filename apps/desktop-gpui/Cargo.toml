@@ -64,6 +64,10 @@ global-hotkey = "0.8"
 [features]
 # 无头交互测试单独开：避免 test-support 让所有 test 构建重编整套 gpui。
 ui-test = []
+# 性能探针（`ORBIT_FRAME_TRACE=1` + gpui profiler foreground journal）：
+# 编译进 gpui::profiler 以记录平台 present / dirty_to_present 耗时；默认关闭，
+# 仅探针构建启用，常规 release 不编译 profiler。
+present-probe = ["gpui-kit/profiler"]
 
 [[test]]
 name = "ui_behavior"

@@ -37,6 +37,8 @@ const REQUIRED = [
   "wakeMs",
   "exeMB",
   "installerMB",
+  "presentP95Ms",
+  "frameP95Ms",
 ];
 
 let baseline;
@@ -93,6 +95,11 @@ if (recordIndex >= 0) {
     const idle = median(numbers("idle_cpu_s"));
     if (idle !== undefined) updates.idleCpuPct = round((idle / 5) * 100, 2);
     updates.renderUs_p95 = round(median(numbers("render_p95_ms")), 2);
+    // 仅 present-probe 特性构建会产出：普通构建保留基线里上一次探针读数。
+    const present = numbers("present_p95_ms");
+    if (present.length > 0) updates.presentP95Ms = round(median(present), 2);
+    const frame = numbers("frame_p95_ms");
+    if (frame.length > 0) updates.frameP95Ms = round(median(frame), 2);
   } else if (dataset === "50k") {
     updates.startupMs_50k = round(median(numbers("first_frame_ms").length ? numbers("first_frame_ms") : numbers("startup_ms")), 1);
     updates.wsMB_50k = round(median(numbers("ws_late_mb").length ? numbers("ws_late_mb") : numbers("ws_mb")), 1);

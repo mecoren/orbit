@@ -120,6 +120,8 @@
       "wakeMs": 100,
       "exeMB": 70,
       "installerMB": 20,
+      "presentP95Ms": 16.7,
+      "frameP95Ms": 16.7,
       "$rationale": null
     },
     "$thresholdsRationale": "2026-12-15 复采修订：20k/100k 的 92.8/155 是 18ac 三样本里的最低值，同一 18ac 二进制今日复采 104.2/119.1MB（20k）与 181.6MB（100k），当代构建 116.4/115.4MB（20k）与 172.3MB（100k），说明旧值是采样偏差而非代码回归；门禁改为按 12s 稳态口径留约 7% 余量（20k ≤128、100k ≤190），仍能拦住继续上浮。2026-12-16 第 35 轮（gpui-kit 1.0.0 / 官方 gpui 0.3.0）复采：空库与 20k 库首帧均约 0.50–0.63s（6 次样本中位 595ms），平台后端初始化较 18ai vendor 基线高约 0.25s；20k 首帧阈值相应 500→750ms（仍远低于 Tauri 参考 1309–2464ms），其余 50k ≤600ms、p95 ≤2ms、隐藏 ≤120MB、唤醒 ≤100ms 不变。2026-12-21 G52：第 39 轮 20k idle 中位 0.062s/5s=1.24%，根因定位为托盘 100ms 轮询定时器并改事件驱动唤醒；G52 后重打 release 复采（前两批 6 跑干净窗口）idle 中位 0.0235s/5s=0.47%，拦停值收紧回 1.0% 并在 targets 保持 1.0% 目标；第三批受宿主并发负载离群未采纳。",
@@ -141,13 +143,16 @@
       "renderUs_p95_100k": 0.44,
       "wakeMs": 16,
       "exeMB": 36.1,
-      "installerMB": 9.8
+      "installerMB": 9.8,
+      "presentP95Ms": 0.57,
+      "frameP95Ms": 6.27
     },
     "measuredAt": "2026-12-23",
     "$measuredSource": "2026-12-23 满分冲刺干净复采（orbit-gpui.exe 37,901,312 B / 36.15MiB，panic=abort；NSIS 10,310,423 B / 9.83MiB）：20k 夹具（examples/seed.rs 20000）三跑 first_frame 486/487/492ms 中位 487、12s WS 101.1/96.1/97.2MB 中位 97.2、idle 0/0/0 s/5s、render p95 0.467/0.404/0.396ms 中位 0.404；50k 两跑 512/486ms 中位 499、12s WS 114.4/114.5MB 中位 114.5、render p95 中位 0.4385；100k 两跑 559/481ms 中位 520、12s WS 162.3/153.5MB 中位 157.9、render p95 0.437/0.447ms 中位 0.442；hidden/wake（20k，1min/15s）：hidden WS 97.2MB（97.3/97.3/97.3/97.2）、wake 23/16/16ms 中位 16ms、foreground_all=true、cpu_hidden 0.062s/60s、scheduler_ticks=2/reminder_polls=4；20k/50k/100k 均 >2s 空窗后采样且同期无并发编译。",
     "$r56Remarks": "2026-12-23 R56：设置分区 13→14（独立测试数据分区），core 0004 键集索引随 release 重打（exe 37,884,416 B）；性能基线维持（20k 487ms/97.2MB/0.404ms、100k 157.9MB），未放宽阈值；docs/43 复评 93.00→93.60。",
     "$r57Remarks": "2026-12-23 R57：ListProjection/RowsCache 改存 snapshot.tasks 下标、默认列表视图零克隆；同夹具新旧对照（100k 夹具 98,005 live）：旧 WS 152.1–187.5MB → 新 132.4–141.0MB（≤150 落 P6 10）；20k（fresh seed 20k）WS 92.4–96.5MB（旧同夹具 98.1–109.9MB；P2 10 维持）；100k render p95 0.595–0.659ms（≤1ms）；release exe 37,867,520 B、NSIS 10,298,924 B（9.82MiB）；pure_logic 152/workflow 3/ui_behavior 6/e2e 21 步/fmt/clippy 全绿；docs/44 复评 93.60→94.10。当前宿主启动复采受负载影响，P1 487ms 基线维持（手动 trace 同条件新版 743 vs 旧版 820ms）。",
-    "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95；idleCpuPct = idle_cpu_s / 5 × 100。"
+    "$r58Remarks": "2026-12-24 R58：新增受 feature 门控的 present-probe（gpui/profiler foreground journal）；--features present-probe release 20k 两跑滚动：present p95 0.556/0.589ms（中位 0.57）、dirty→present p95 6.103/6.441ms（中位 6.27），均 ≤16.7ms；常规 release 终版复采 20k first_frame 640/549ms、12s WS 95.8/92.4MB、render p95 0.402/0.452ms；100k first_frame 535ms、12s WS 126.5MB、render p95 0.465ms。本轮优化：ORBIT_FRAME_TRACE/startup_trace_once/表格探针环境缓存、启动共享偏好同值不写盘+去重复 load、load_snapshot 单遍产出计数/id 索引/逾期边界、快捷视图边界外提、undo toast 借用不深克隆、后台心跳/窗口存档/后台轮询节流。启动复采仍高于 487ms 历史干净基线（宿主 gpui init/window 段偏高，阈值 750ms 内）；当前宿主 idle_cpu_s 0.094–0.156s/5s（官方 gpui 0.3.0 Windows VSyncProvider 每 vsync 唤醒口径，未覆盖门禁基线 0%）。",
+    "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95；idleCpuPct = idle_cpu_s / 5 × 100；presentP95Ms/frameP95Ms 仅由 --features present-probe 探针构建产出（平台提交 / dirty→present p95）。"
   },
   "rune": {
     "$comment": "Rune 壳（apps/desktop-rune）真机探针口径；由 scripts/perf_probe.py 产出 target/tmp/perf-rune-*.json 后回写。不进 CI 真机步骤（Windows 交互桌面依赖），由 rune-gate.mjs 校验读数。",

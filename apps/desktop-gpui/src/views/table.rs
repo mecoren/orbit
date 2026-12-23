@@ -131,6 +131,22 @@ const COL_ACTION: f32 = 28.;
 /// 否则表头的 sort/columns 控件会把列整体左推约 120px（2026-12-08 18r 实测）。
 const TRAILING_WIDTH: f32 = 160.;
 
+/// 截图辅助环境变量缓存：缺省时不再每帧做 3 次 env 查询。
+struct TableProbeEnv {
+    drag: bool,
+    tip: bool,
+    select: bool,
+}
+
+fn table_probe_env() -> &'static TableProbeEnv {
+    static ENV: std::sync::OnceLock<TableProbeEnv> = std::sync::OnceLock::new();
+    ENV.get_or_init(|| TableProbeEnv {
+        drag: std::env::var("ORBIT_START_TABLE_DRAG").is_ok_and(|value| value == "1"),
+        tip: std::env::var("ORBIT_START_TABLE_TIP").is_ok_and(|value| value == "1"),
+        select: std::env::var("ORBIT_START_SELECT").is_ok_and(|value| value == "1"),
+    })
+}
+
 /// 表头拖拽载荷：只携带被拖动的列；拖拽过程与列位置由表自身持有。
 #[derive(Clone, Copy)]
 struct ColumnDrag {
@@ -1314,9 +1330,7 @@ impl Render for TableView {
             });
         }
         // 截图辅助：合成「表头拖动中」状态（无真实指针，只为 58 号证据图）。
-        if !self.drag_probed
-            && std::env::var("ORBIT_START_TABLE_DRAG").is_ok_and(|value| value == "1")
-        {
+        if !self.drag_probed && table_probe_env().drag {
             let bounds = self.header_bounds.borrow().clone();
             let visible = self.visible_columns();
             if bounds.is_empty() {
@@ -1352,7 +1366,7 @@ impl Render for TableView {
         }
         // 截图辅助：在首行标题附近展示一次 420px 换行档单元格提示（59 号证据图）。
         if !self.tip_probed
-            && std::env::var("ORBIT_START_TABLE_TIP").is_ok_and(|value| value == "1")
+            && table_probe_env().tip
             && let Some(table) = self.table_bounds.get()
         {
             self.tip_probed = true;
@@ -1374,9 +1388,7 @@ impl Render for TableView {
             }
         }
         // 截图辅助：启动后以合成锚点展开排序 listbox（C14 视觉证据）。
-        if !self.select_probed
-            && std::env::var("ORBIT_START_SELECT").is_ok_and(|value| value == "1")
-        {
+        if !self.select_probed && table_probe_env().select {
             self.select_probed = true;
             let options: Vec<SelectOption> = SortKey::ALL
                 .iter()

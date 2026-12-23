@@ -389,12 +389,22 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let mut favorite: i64 = 0;
     let mut project_undone = std::collections::HashMap::new();
     let mut ungrouped_undone: i64 = 0;
-    for task in &tasks {
+    let now_ms = chrono::Local::now().timestamp_millis();
+    // 单遍同时产出计数、id 索引与逾期边界，避免启动/重载各再扫一遍 100k 任务。
+    let mut task_by_id = std::collections::HashMap::with_capacity(tasks.len());
+    let mut next_overdue_ms: Option<i64> = None;
+    for (index, task) in tasks.iter().enumerate() {
+        task_by_id.insert(task.id, index);
         if task.done != 0 {
             done += 1;
             continue;
         }
         undone += 1;
+        if let Some(due) = task.due_date
+            && due > now_ms
+        {
+            next_overdue_ms = Some(next_overdue_ms.map_or(due, |min| min.min(due)));
+        }
         if task.due_date.is_some_and(|due| due < today_end) {
             today += 1;
         }
@@ -499,15 +509,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         })
         .unwrap_or_default();
 
-    let task_by_id = std::sync::Arc::new(
-        tasks
-            .iter()
-            .enumerate()
-            .map(|(index, task)| (task.id, index))
-            .collect::<std::collections::HashMap<_, _>>(),
-    );
-    let next_overdue_ms =
-        crate::logic::next_overdue_boundary(&tasks, chrono::Local::now().timestamp_millis());
+    let task_by_id = std::sync::Arc::new(task_by_id);
     Ok(Snapshot {
         // 「全部任务」= 未完成 + 已完成。只算未完成会让完成率算出
         // 118%（done/undone），状态栏「X 个任务」也等于未完成数。

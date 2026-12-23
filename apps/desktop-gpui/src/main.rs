@@ -187,14 +187,14 @@ fn main() {
             })
             .detach();
 
-            // 每 3 秒把窗口位置/尺寸落盘（关闭前最后一次也可能丢，属可接受近似；
+            // 每 5 秒把窗口位置/尺寸落盘（关闭前最后一次也可能丢，属可接受近似；
             // 崩溃时也能保留最近一次）。Tauri 壳的 window-state 文件不共用。
-            // M2：只在状态真的变化时写盘——空闲时不再每 3 秒一次原子写+rename。
+            // M2：只在状态真的变化时写盘——空闲时不再每轮原子写+rename。
             let mut last_saved = window_state::load();
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_secs(3))
+                        .timer(std::time::Duration::from_secs(5))
                         .await;
                     cx.update(|app| {
                         for handle in app.windows() {

@@ -550,9 +550,23 @@ fn export_shared(settings: &Settings) {
     }
 }
 
+/// 本地共享键集合是否已与共享文件一致（一致则跳过启动期无谓的读改写+rename）。
+fn shared_values_match(
+    settings: &Settings,
+    existing: &std::collections::BTreeMap<String, String>,
+) -> bool {
+    shared_values(settings)
+        .iter()
+        .all(|(key, value)| match value {
+            Some(value) => existing.get(key) == Some(value),
+            None => !existing.contains_key(key),
+        })
+}
+
 /// 启动时与共享文件对账：
 /// - settings.json 不存在或比共享文件旧 → 导入共享值（写回本地）；
 /// - 本地更新/共享缺失 → 导出本地值（首次迁移，合并保留 Tauri 已有键）。
+/// - 本地与共享值已一致 → 不重复写盘（每帧启动省一次同步读+写+rename）。
 fn apply_shared_on_load(settings: &mut Settings) {
     let Some(dir) = shared_data_dir() else {
         return;
@@ -567,7 +581,7 @@ fn apply_shared_on_load(settings: &mut Settings) {
                 if let Err(error) = write_local(settings) {
                     log::warn!("共享偏好导入后写回本地失败：{error}");
                 }
-            } else {
+            } else if !shared_values_match(settings, &preferences.values) {
                 export_shared(settings);
             }
         }
@@ -576,15 +590,14 @@ fn apply_shared_on_load(settings: &mut Settings) {
     }
 }
 
-/// 启动亮暗：`ORBIT_THEME=dark|light` 优先（截图/验收用），否则读设置。
+/// 启动亮暗：`ORBIT_THEME=dark|light` 优先（截图/验收用），否则用已载入设置。
 /// `system` 由调用方再用 `window.appearance()` 兜底。
-pub fn initial_dark() -> Option<bool> {
+pub fn initial_dark_for(settings: &Settings) -> Option<bool> {
     match std::env::var("ORBIT_THEME").as_deref() {
-        Ok("dark") => return Some(true),
-        Ok("light") => return Some(false),
-        _ => {}
+        Ok("dark") => Some(true),
+        Ok("light") => Some(false),
+        _ => settings.dark_mode(),
     }
-    load().dark_mode()
 }
 
 /// 进程内已生效快照：去抖写盘期间 `load()` 必须返回最新值（否则设置页

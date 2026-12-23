@@ -3655,3 +3655,23 @@ fn description_clamps_at_5000_chars() {
     let exact = "a".repeat(5000);
     assert_eq!(clamp_description(&exact).chars().count(), 5000);
 }
+
+/// 快捷视图预计算边界必须与旧逐任务公式等价（Today/Week 跨界不受影响）。
+#[test]
+fn quick_view_bounds_precompute_matches_formula() {
+    use orbit_gpui::date_utils;
+    use orbit_gpui::logic::QuickViewBounds;
+    for raw in [1_700_000_000_000_i64, 1_735_689_600_000_i64] {
+        let today_zero = date_utils::start_of_day(raw);
+        let bounds = QuickViewBounds::new(today_zero);
+        assert_eq!(bounds.today_zero, today_zero);
+        assert_eq!(
+            bounds.today_end,
+            date_utils::start_of_day(today_zero + 36 * 3_600_000)
+        );
+        assert_eq!(
+            bounds.week_end,
+            date_utils::start_of_day(today_zero + 7 * 86_400_000)
+        );
+    }
+}

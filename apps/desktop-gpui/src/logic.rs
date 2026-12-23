@@ -440,20 +440,47 @@ pub fn rollover_due(due: i64, target_zero: i64) -> i64 {
     target_zero + offset
 }
 
-/// 任务是否属于该快捷视图（`today_zero` 由调用方注入，避免逐行取时钟）。
-pub fn matches_quick_view(task: &TodoTaskListItem, view: QuickView, today_zero: i64) -> bool {
+/// 快捷视图时间边界：批量过滤前一次算好，避免逐任务重复做本地时区换算。
+#[derive(Clone, Copy)]
+pub struct QuickViewBounds {
+    pub today_zero: i64,
+    pub today_end: i64,
+    pub week_end: i64,
+}
+
+impl QuickViewBounds {
+    pub fn new(today_zero: i64) -> Self {
+        Self {
+            today_zero,
+            today_end: day_start(today_zero + 36 * 3_600_000),
+            week_end: day_start(today_zero + 7 * DAY_MS),
+        }
+    }
+}
+
+/// 任务是否属于该快捷视图（`bounds` 由调用方一次算好；边界与旧版逐任务换算等价）。
+pub fn matches_quick_view_prepared(
+    task: &TodoTaskListItem,
+    view: QuickView,
+    bounds: QuickViewBounds,
+) -> bool {
     let done = task.done != 0;
     let due = task.due_date;
     match view {
-        QuickView::MyDay => task.my_day_date == Some(today_zero),
+        QuickView::MyDay => task.my_day_date == Some(bounds.today_zero),
         QuickView::All => true,
         QuickView::Undone => !done,
         QuickView::Done => done,
-        QuickView::Today => due.is_some_and(|due| due < day_start(today_zero + 36 * 3_600_000)),
+        QuickView::Today => due.is_some_and(|due| due < bounds.today_end),
         QuickView::Planned => !done && due.is_some(),
-        QuickView::Week => due.is_some_and(|due| due < day_start(today_zero + 7 * DAY_MS)),
+        QuickView::Week => due.is_some_and(|due| due < bounds.week_end),
         QuickView::Favorite => task.is_favorite != 0,
     }
+}
+
+/// 任务是否属于该快捷视图（`today_zero` 由调用方注入，避免逐行取时钟）。
+pub fn matches_quick_view(task: &TodoTaskListItem, view: QuickView, today_zero: i64) -> bool {
+    matches_quick_view_prepared(task, view, QuickViewBounds::new(today_zero))
 }
 
 /// 任务完成态（Tauri `isDone = !!t.done || t.status === "done"` 同口径）。
@@ -480,8 +507,16 @@ pub fn status_filter_matches(task: &TodoTaskListItem, mask: u8) -> bool {
 
 /// 当前选中态（快捷视图 / 项目 / 未分组）是否包含该任务。
 pub fn matches_selection(task: &TodoTaskListItem, selection: Selection, today_zero: i64) -> bool {
+    matches_selection_prepared(task, selection, QuickViewBounds::new(today_zero))
+}
+
+fn matches_selection_prepared(
+    task: &TodoTaskListItem,
+    selection: Selection,
+    bounds: QuickViewBounds,
+) -> bool {
     match selection {
-        Selection::QuickView(view) => matches_quick_view(task, view, today_zero),
+        Selection::QuickView(view) => matches_quick_view_prepared(task, view, bounds),
         Selection::Project(project_id) => task.project_id == Some(project_id),
         Selection::Ungrouped => task.project_id.is_none(),
     }
@@ -497,7 +532,13 @@ pub fn is_visible(
 ) -> bool {
     let keyword = keyword.trim();
     let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
-    is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero)
+    is_visible_prepared(
+        task,
+        selection,
+        prefs,
+        lower.as_deref(),
+        QuickViewBounds::new(today_zero),
+    )
 }
 
 /// 已裁剪小写关键词的可见性判定（P9：批量过滤时 needle 只转一次小写）。
@@ -506,9 +547,9 @@ fn is_visible_prepared(
     selection: Selection,
     prefs: &Prefs,
     lower_keyword: Option<&str>,
-    today_zero: i64,
+    bounds: QuickViewBounds,
 ) -> bool {
-    if !matches_selection(task, selection, today_zero) {
+    if !matches_selection_prepared(task, selection, bounds) {
         return false;
     }
     // 「已完成」视图永远显示完成项；其余视图按偏好隐藏。
@@ -701,11 +742,12 @@ pub fn count_visible(
     keyword: &str,
 ) -> i64 {
     let today_zero = today_zero();
+    let bounds = QuickViewBounds::new(today_zero);
     let keyword = keyword.trim();
     let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
     tasks
         .iter()
-        .filter(|task| is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero))
+        .filter(|task| is_visible_prepared(task, selection, prefs, lower.as_deref(), bounds))
         .count() as i64
 }
 
@@ -874,6 +916,7 @@ pub fn build_list_projection(
     prefilter: Option<&dyn Fn(&TodoTaskListItem) -> bool>,
 ) -> ListProjection {
     let today_zero = today_zero();
+    let bounds = QuickViewBounds::new(today_zero);
     let now = chrono::Local::now().timestamp_millis();
     // P9：批量过滤前只把 needle 转一次小写。
     let keyword = keyword.trim();
@@ -882,9 +925,7 @@ pub fn build_list_projection(
         .iter()
         .enumerate()
         .filter(|(_, task)| prefilter.is_none_or(|accept| accept(task)))
-        .filter(|(_, task)| {
-            is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero)
-        })
+        .filter(|(_, task)| is_visible_prepared(task, selection, prefs, lower.as_deref(), bounds))
         .map(|(index, _)| index)
         .collect();
     sort_task_indices(
@@ -910,10 +951,10 @@ pub fn build_list_projection(
 
     if view == Some(QuickView::Planned) {
         let mut buckets: [Vec<usize>; 4] = Default::default();
+        let today_day = local_day_index(today_zero).unwrap_or(0);
         for &index in &visible {
             let task = &tasks[index];
             let Some(due) = task.due_date else { continue };
-            let today_day = local_day_index(today_zero).unwrap_or(0);
             let bucket = match local_day_index(due) {
                 Some(day) if day < today_day => 0,
                 Some(day) if day == today_day => 1,

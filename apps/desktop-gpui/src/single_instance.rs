@@ -16,8 +16,8 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 首实例心跳落盘周期。
-const HEARTBEAT_INTERVAL_MS: i64 = 2_000;
+/// 首实例心跳落盘周期（5s，卡死阈值 15s 保留 3 次余量；降低空闲写盘）。
+const HEARTBEAT_INTERVAL_MS: i64 = 5_000;
 /// 首实例卡死判定阈值（UI 主循环 5 个周期未动）。
 pub const HEARTBEAT_STALE_MS: i64 = 15_000;
 

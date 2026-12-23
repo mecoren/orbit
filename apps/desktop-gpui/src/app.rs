@@ -1001,6 +1001,9 @@ pub struct OrbitApp {
     trash_anchor: Option<i64>,
     /// 几何探针只打印一次（`ORBIT_GEOMETRY_PROBE=1` 时）。
     geometry_probed: bool,
+    /// `present-probe` 特性下收集 GPUI foreground journal 的平台呈现耗时。
+    #[cfg(feature = "present-probe")]
+    present_collector: Option<::gpui::profiler::journal::ForegroundJournalCollector>,
     /// 截图辅助：`ORBIT_START_MENU=more` 启动后打开页签「⋯」菜单，只开一次。
     menu_probed: bool,
     /// 截图辅助：`ORBIT_START_TASK_MENU=1` 启动后打开首条任务右键菜单（F3 档位）。
@@ -1209,6 +1212,7 @@ struct ProbeEnv {
     task_menu: bool,
     menu_more: bool,
     tooltip: bool,
+    frame_trace: bool,
 }
 
 fn probe_env() -> &'static ProbeEnv {
@@ -1223,13 +1227,14 @@ fn probe_env() -> &'static ProbeEnv {
         task_menu: std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1"),
         menu_more: std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more"),
         tooltip: std::env::var_os("ORBIT_START_TOOLTIP").is_some(),
+        frame_trace: std::env::var_os("ORBIT_FRAME_TRACE").is_some(),
     })
 }
 
 impl OrbitApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings::load();
-        let dark = settings::initial_dark().unwrap_or_else(|| {
+        let dark = settings::initial_dark_for(&settings).unwrap_or_else(|| {
             matches!(
                 window.appearance(),
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -1578,6 +1583,9 @@ impl OrbitApp {
             trash_selected: HashSet::new(),
             trash_anchor: None,
             geometry_probed: false,
+            #[cfg(feature = "present-probe")]
+            present_collector: std::env::var_os("ORBIT_FRAME_TRACE")
+                .map(|_| cx.foreground_journal().collector()),
             menu_probed: false,
             task_menu_probed: false,
             tooltip_probed: false,
@@ -1733,7 +1741,8 @@ impl OrbitApp {
 
         // 全局热键 Alt+Shift+O：热键线程只置请求标记（跨线程安全），
         // 主线程轮询后聚焦快速添加栏（与 Tauri 壳同语义）。
-        // 窗口在后台时降频到 1s，避免隐藏期间仍按 5Hz 唤醒 UI（18y P16）。
+        // 窗口在后台时降频到 2s，避免隐藏期间仍按 5Hz 唤醒 UI（18y P16）；
+        // 每轮心跳落盘由 single_instance 内部按 5s 节流。
         let window_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
             window.is_window_active(),
         ));
@@ -1751,7 +1760,7 @@ impl OrbitApp {
                 let wait = if window_active.load(std::sync::atomic::Ordering::Relaxed) {
                     200
                 } else {
-                    1000
+                    2000
                 };
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(wait))
@@ -2063,6 +2072,7 @@ impl OrbitApp {
                 self.snapshot = Some(snapshot);
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
                 self.phase = Phase::Ready;
+                crate::startup_trace("phase_ready");
                 self.ensure_task_views(window, cx);
                 // 首屏即把数据推给独立视图（表格虚拟列表）；漏这一步时
                 // 以表格视图启动会看到「暂无任务」，直到下一次 sync_views。
@@ -3328,10 +3338,10 @@ impl OrbitApp {
     /// 每枚 chip 的 × 只把对应字段加入 `qa_dismissed`（提交时按 None/空处理），
     /// 不重写输入框文本；继续输入会清空取消集合（重新按当前文本解析）。
     fn quick_add_chips(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let raw = self.quick_add.read(cx).value().to_string();
-        if raw.trim().is_empty() {
+        if self.quick_add.read(cx).value().trim().is_empty() {
             return None;
         }
+        let raw = self.quick_add.read(cx).value().to_string();
         let snapshot = self.snapshot.as_ref()?;
         // 项目/标签引用按快照代次缓存；解析结果按 (文本, 快照, 选中态, 分钟桶) 缓存。
         // 提交路径仍会重新解析（这里的缓存只服务 chips 预览）。
@@ -4732,7 +4742,7 @@ impl Render for OrbitApp {
             if let Some(command) = self.command_view.clone() {
                 root_children.push(command.into_any_element());
             }
-            if let Some(undo) = self.undo_delete.clone() {
+            if let Some(undo) = self.undo_delete.as_ref() {
                 let text = match &undo.kind {
                     UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
                     UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
@@ -4750,6 +4760,8 @@ impl Render for OrbitApp {
                         }
                     }
                 };
+                // 借用而非 clone：批量撤销载荷可能含数千 patch，5s 提示期每帧深拷贝代价高。
+                let token = undo.token;
                 // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
                 // 无投影；pl12/pr8/py10、gap10、13px、图标 16；进 250ms 上移淡入。
                 let base_bottom = f32::from(theme::status_height()) + 9.;
@@ -4786,7 +4798,7 @@ impl Render for OrbitApp {
                                 })),
                         )
                         .with_animation(
-                            ("undo-enter", undo.token),
+                            ("undo-enter", token),
                             Animation::new(motion::duration(motion::SLOW))
                                 .with_easing(motion::ease_out()),
                             move |toast, delta| {
@@ -5063,7 +5075,26 @@ impl Render for OrbitApp {
                 }
             }))
             .children(root_children);
-        if std::env::var_os("ORBIT_FRAME_TRACE").is_some() {
+        #[cfg(feature = "present-probe")]
+        if let Some(collector) = self.present_collector.as_mut() {
+            use ::gpui::profiler::journal::{ForegroundJournalEntry, IntervalBoundary};
+            for entry in collector.collect_unseen().entries {
+                if let ForegroundJournalEntry::Boundary(IntervalBoundary::Presented(presented)) =
+                    entry
+                {
+                    let present_us = presented.presentation.present_duration().as_micros();
+                    let frame_us = presented
+                        .dirty_to_present_duration()
+                        .map(|duration| duration.as_micros())
+                        .unwrap_or(0);
+                    log::info!(
+                        target: "orbit::frame",
+                        "present_us={present_us} frame_us={frame_us}"
+                    );
+                }
+            }
+        }
+        if probe_env().frame_trace {
             log::info!(
                 target: "orbit::frame",
                 "render_us={}",

@@ -147,6 +147,8 @@ function Measure-Orbit([int]$run) {
 
     $firstFrame = $null
     $renderUs = @()
+    $presentUs = @()
+    $frameUs = @()
     if (Test-Path $log) {
         $text = Get-Content $log -Raw
         $m = [regex]::Match($text, "first_frame_ms=(\d+)")
@@ -154,10 +156,21 @@ function Measure-Orbit([int]$run) {
         foreach ($mm in [regex]::Matches($text, "render_us=(\d+)")) {
             $renderUs += [int64]$mm.Groups[1].Value
         }
+        # present-probe 特性构建才会输出：平台提交耗时与 dirty→present 帧总延迟。
+        foreach ($mm in [regex]::Matches($text, "present_us=(\d+)")) {
+            $presentUs += [int64]$mm.Groups[1].Value
+        }
+        foreach ($mm in [regex]::Matches($text, "frame_us=(\d+)")) {
+            $frameUs += [int64]$mm.Groups[1].Value
+        }
     }
     $p50 = if ($renderUs.Count) { ($renderUs | Sort-Object)[[int]([math]::Floor(($renderUs.Count - 1) * 0.5))] / 1000.0 } else { $null }
     $p95 = if ($renderUs.Count) { ($renderUs | Sort-Object)[[int]([math]::Floor(($renderUs.Count - 1) * 0.95))] / 1000.0 } else { $null }
     $max = if ($renderUs.Count) { ($renderUs | Measure-Object -Maximum).Maximum / 1000.0 } else { $null }
+    $presentP50 = if ($presentUs.Count) { ($presentUs | Sort-Object)[[int]([math]::Floor(($presentUs.Count - 1) * 0.5))] / 1000.0 } else { $null }
+    $presentP95 = if ($presentUs.Count) { ($presentUs | Sort-Object)[[int]([math]::Floor(($presentUs.Count - 1) * 0.95))] / 1000.0 } else { $null }
+    $presentMax = if ($presentUs.Count) { ($presentUs | Measure-Object -Maximum).Maximum / 1000.0 } else { $null }
+    $frameP95 = if ($frameUs.Count) { ($frameUs | Sort-Object)[[int]([math]::Floor(($frameUs.Count - 1) * 0.95))] / 1000.0 } else { $null }
     [pscustomobject]@{
         run = $run
         startup_ms = $startupMs
@@ -173,6 +186,12 @@ function Measure-Orbit([int]$run) {
         render_p95_ms = $p95
         render_max_ms = $max
         render_samples = $renderUs.Count
+        present_p50_ms = $presentP50
+        present_p95_ms = $presentP95
+        present_max_ms = $presentMax
+        present_samples = $presentUs.Count
+        frame_p95_ms = $frameP95
+        frame_samples = $frameUs.Count
     }
 }
 
