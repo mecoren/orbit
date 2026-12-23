@@ -64,6 +64,7 @@ import {
   TodayStrip,
   ViewHeader,
 } from "./app/ui";
+import { shortLayout } from "./app/layout";
 import {
   BoardView,
   MatrixView,
@@ -89,7 +90,9 @@ function Content() {
           }
         >
           <ViewHeader />
-          <TodayStrip />
+          <If when={!shortLayout(windowSize().height)}>
+            <TodayStrip />
+          </If>
         </If>
         <If when={view() === "settings"}>
           <SettingsView />
@@ -126,7 +129,10 @@ function Content() {
           <If when={layout() === "matrix"}>
             <MatrixView />
           </If>
-          <QuickAddBar />
+          {/* 极短窗（高 <420pt）让位给列表可视行；页头「+」仍可打开完整新建任务弹层。 */}
+          <If when={!shortLayout(windowSize().height)}>
+            <QuickAddBar />
+          </If>
         </If>
       </View>
       </If>

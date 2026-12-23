@@ -38,3 +38,8 @@ export function tableWide(contentWidth: number): boolean {
 export function calendarWide(contentWidth: number): boolean {
   return contentWidth >= 880;
 }
+
+/** 极短窗口（高 < 420pt；如 900×600 物理窗 + 175% 缩放）：折叠次要 chrome 保证列表可视行。 */
+export function shortLayout(windowHeight: number): boolean {
+  return windowHeight < 420;
+}

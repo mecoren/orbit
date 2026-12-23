@@ -302,6 +302,41 @@ ok(
     packageScriptText.includes("NSH_INSTALLER_OK"),
 );
 
+// ── 7. 第 76 轮：新建任务深度/测试数据/短窗适配/动效守卫 ──────────────────
+const dialogs = read("app/dialogs.tsx");
+const layoutModule = read("app/layout.ts");
+ok(
+  "新建任务弹层深度对齐 Tauri（状态/日期选择器/完整重复/子任务/持续提醒）",
+  dialogs.includes("NEW_TASK_STATUS") &&
+    dialogs.includes("DatePickerDialog") &&
+    dialogs.includes("repeatEndType") &&
+    dialogs.includes("subtasks") &&
+    dialogs.includes("remindInterval") &&
+    store.includes("repeat_end_type"),
+);
+ok(
+  "DEV 测试数据与启动空闲轻维护接线（dev.seed_demo / dev.clear_demo / maintenance.routine）",
+  service.includes('"dev.seed_demo"') &&
+    service.includes('"dev.clear_demo"') &&
+    service.includes('"maintenance.routine"') &&
+    settingsAdvanced.includes("devSeedDemo") &&
+    settingsAdvanced.includes("info.development") &&
+    store.includes("maintenance.routine"),
+);
+ok(
+  "短窗/高缩放下弹层与菜单不越界（动态 maxHeight + 紧凑 chrome）",
+  kit.includes("Math.max(140, Math.min(420, Math.floor(windowSize().height - 120)))") &&
+    dialogs.includes("Math.max(110, Math.min(400, Math.floor(windowSize().height - 210)))") &&
+    layoutModule.includes("shortLayout") &&
+    appEntry.includes("shortLayout(windowSize().height)") &&
+    ui.includes("shortLayout(windowSize().height)"),
+);
+ok(
+  "行级交互动效统一（transition-colors + motion-reduce 守卫）",
+  (ui.match(/transition-colors duration-150 motion-reduce:transition-none/g) ?? []).length >= 6 &&
+    dialogs.includes("transition-colors duration-150 motion-reduce:transition-none"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

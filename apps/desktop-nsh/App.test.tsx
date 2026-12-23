@@ -2819,3 +2819,69 @@ test("supports dev test data seeding, clearing and the idle maintenance routine"
   const cleared = JSON.parse(await OrbitCore.request("dev.clear_demo", "{}"));
   expect(cleared.removed.tasks).toBe(0);
 });
+
+test("all primary layouts survive 900x600 max font and 175% zoom", async () => {
+  const app = await open("./App.tsx", {
+    width: 900,
+    height: 600,
+    platform: "windows",
+    uiScale: 1.75,
+    colorScheme: "dark",
+    storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
+  });
+  await app.waitFor("text:今天", { timeout: 15000 });
+  const title = `布局矩阵 ${Date.now()}`;
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+  await app.type("id:new-task-title", title);
+  await app.press("text:创建");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  // 窄窗新建后详情面板占满主区：Esc 收起详情回到列表再切布局。
+  await app.keyboard.press("escape");
+  await app.waitFor("label:更多操作", { timeout: 15000 });
+
+  const layouts: [string, string][] = [
+    ["表格", "id:table-list"],
+    ["看板", "label:看板列 未开始"],
+    ["日历", "id:calendar-month-scroll"],
+    ["四象限", "text:重要且紧急"],
+  ];
+  for (const [label, marker] of layouts) {
+    await app.press("label:更多操作");
+    await app.waitFor(`text:${label}`, { timeout: 15000 });
+    await app.press(`text:${label}`);
+    await app.waitFor(marker, { timeout: 15000 });
+    expect(layoutEscapes(app, 900, 600)).toEqual([]);
+  }
+
+  const pages: [string, string][] = [
+    ["项目回顾", "text:项目回顾"],
+    ["统计", "id:stats-scroll"],
+    ["回收站", "text:回收站是空的"],
+  ];
+  for (const [label, marker] of pages) {
+    // 窄窗（<840）无完整侧栏：从任务视图页头「更多操作」进统计/回收站/项目回顾。
+    await app.press("label:今天");
+    await app.waitFor("label:更多操作", { timeout: 15000 });
+    await app.press("label:更多操作");
+    await app.waitFor(`text:${label}`, { timeout: 15000 });
+    await app.press(`text:${label}`);
+    await app.waitFor(marker, { timeout: 15000 });
+    expect(layoutEscapes(app, 900, 600)).toEqual([]);
+  }
+});
+
+test("new task dialog fits 900x600 at max font and 175% zoom", async () => {
+  const app = await open("./App.tsx", {
+    width: 900,
+    height: 600,
+    platform: "windows",
+    uiScale: 1.75,
+    colorScheme: "dark",
+    storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
+  });
+  await app.waitFor("text:全部任务", { timeout: 15000 });
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+  expect(layoutEscapes(app, 900, 600)).toEqual([]);
+});

@@ -53,7 +53,6 @@ import {
   dropTaskOnList,
   duplicateTask,
   globalSearchOpen,
-  reviewCenterOpen,
   triageOpen,
   weeklyReviewOpen,
   weeklyReviewProjectId,
@@ -95,6 +94,7 @@ import {
   sidebarCollapsed,
   syncProgress,
   syncRunning,
+  REPEAT_LABELS,
   searchQuery,
   sortDir,
   sortKey,
@@ -114,7 +114,7 @@ import type { ListRow, ViewKey } from "./store";
 import type { Project, Task } from "./types";
 import { DAY, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
-import { listColumnsVisible, workspaceWidth } from "./layout";
+import { listColumnsVisible, shortLayout, workspaceWidth } from "./layout";
 import { syncProgressLabel } from "./syncprogress";
 import { planDayOpen } from "./dialogs";
 import { MarkdownView } from "./markdown";
@@ -388,8 +388,8 @@ function DataRow(props: {
       }
       class={
         props.selected
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] bg-primary data-dragging:opacity-45"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-accent data-dragging:opacity-45"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] bg-primary data-dragging:opacity-45 transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-accent data-dragging:opacity-45 transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       style={rowStyle()}
       role="button"
@@ -532,8 +532,8 @@ function NavRow(props: {
       <View
         class={
           props.selected
-            ? "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] bg-primary"
-            : "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] hover:bg-muted active:bg-accent"
+            ? "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] bg-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            : "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
         }
         accessibilityLabel={props.label}
         accessibilityState={{ selected: props.selected }}
@@ -551,8 +551,8 @@ function NavRow(props: {
     <View
       class={
         props.selected
-          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] bg-primary"
-          : "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] hover:bg-muted active:bg-accent"
+          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] bg-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
@@ -741,7 +741,7 @@ export function Sidebar() {
               <If when={archivedProjects().length > 0}>
                 <View
                   testID="sidebar-archived-header"
-                  class="h-[28px] flex-row items-center gap-[4px] px-[8px] pt-[6px] rounded-[10px] hover:bg-muted active:bg-muted"
+                  class="h-[28px] flex-row items-center gap-[4px] px-[8px] pt-[6px] rounded-[10px] hover:bg-muted active:bg-muted transition-colors duration-150 motion-reduce:transition-none"
                   role="button"
                   accessibilityLabel="已归档项目"
                   onPress={() => archivedOpen.set(!archivedOpen())}
@@ -887,6 +887,7 @@ export function BottomNav() {
 export function ViewHeader() {
   const confirmProjectDelete = signal(false);
   const currentProject = () => projects().find((project) => project.id === activeProjectId()) ?? null;
+  const compactHeight = () => shortLayout(windowSize().height);
   return (
     <View class="w-full flex-col shrink-0 border-b border-border">
       <View class="h-[32px] w-full flex-row items-center gap-[6px] px-[12px]">
@@ -894,6 +895,14 @@ export function ViewHeader() {
           {viewTitle()}
         </Text>
         <View class="flex-row items-center gap-[2px]">
+          {/* 极短窄窗（<840 且高 <420pt）：搜索行让位给列表，收成页头搜索图标打开全局搜索。 */}
+          <If when={windowSize().width < 840 && compactHeight()}>
+            <IconButton
+              icon="Search"
+              accessibilityLabel="全局搜索"
+              onPress={() => globalSearchOpen.set(true)}
+            />
+          </If>
           <DropdownMenu
             trigger={
               <Button
@@ -1051,7 +1060,7 @@ export function ViewHeader() {
               >
                 周回顾
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => reviewCenterOpen.set(true)}>项目回顾</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => selectView("review")}>项目回顾</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => globalSearchOpen.set(true)}>全局搜索（Ctrl+K）</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => commandPaletteOpen.set(true)}>命令面板（Ctrl+P）</DropdownMenuItem>
@@ -1062,8 +1071,8 @@ export function ViewHeader() {
             </DropdownMenu>
         </View>
       </View>
-      {/* 窄窗（<840）标题栏搜索隐藏：主区页头补一条搜索框，保持可搜索。 */}
-      <If when={windowSize().width < 840}>
+      {/* 窄窗（<840）标题栏搜索隐藏：主区页头补一条搜索框，保持可搜索；极短窗让位给列表。 */}
+      <If when={windowSize().width < 840 && !compactHeight()}>
         <View class="px-[12px] pb-[6px]">
           <SearchBar
             value={searchQuery()}
@@ -1171,10 +1180,10 @@ function TaskRow(props: { task: Task }) {
       accessibilityLabel={props.task.title}
       class={
         selectedTaskId() === props.task.id
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
           : selected()
-            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent"
-            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent"
+            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
       }
       style={rowStyle()}
       onPress={(event) => {
@@ -1397,11 +1406,7 @@ export function QuickAddBar() {
             </If>
             <If when={parsedQuick()?.repeat != null}>
               <Text class="text-[12px] text-muted-foreground">
-                {parsedQuick()!.repeat!.mode === 1
-                  ? "每天"
-                  : parsedQuick()!.repeat!.mode === 2
-                    ? "每周"
-                    : "每月"}
+                {REPEAT_LABELS[parsedQuick()!.repeat!.mode] ?? "重复"}
               </Text>
             </If>
           </View>
@@ -1416,6 +1421,7 @@ export function TaskList() {
   // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
   const taskRows = computed(() => listRows().filter((row) => row.kind === "task"));
   const taskCount = () => taskRows().length;
+  const compactHeight = () => shortLayout(windowSize().height);
   let listNode: ListRef | null = null;
 
   // 性能探针滚动采样：仅在 ORBIT_PERF_PROBE=1 激活后执行（rAF 帧间隔 p50/p95/max）。
@@ -1713,15 +1719,17 @@ export function TaskList() {
             </Button>
           </View>
         </If>
-        <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
-          <View class="w-[18px] shrink-0" />
-          <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
-          <If when={listWide()}>
-            <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
-            <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
-          </If>
-          <Text class="w-[52px] shrink-0 text-[12px] font-semibold text-muted-foreground">优先级</Text>
-        </View>
+        <If when={!compactHeight()}>
+          <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
+            <View class="w-[18px] shrink-0" />
+            <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
+            <If when={listWide()}>
+              <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
+              <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
+            </If>
+            <Text class="w-[52px] shrink-0 text-[12px] font-semibold text-muted-foreground">优先级</Text>
+          </View>
+        </If>
         <If when={listRows().length === 0}>
           <EmptyState
             title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}

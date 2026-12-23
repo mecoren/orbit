@@ -31,7 +31,7 @@ import {
 } from "./store";
 import type { HolidayInfo, Task } from "./types";
 import { DAY, formatDueTime, localDayZero, PRIORITY_LABEL } from "./format";
-import { calendarWide, workspaceWidth } from "./layout";
+import { calendarWide, shortLayout, workspaceWidth } from "./layout";
 import { daySubLabel, lunarYearLabel } from "./almanac";
 import { parseSlotResizeDrag, parseTaskDrag } from "./drag";
 import {
@@ -343,6 +343,7 @@ export function CalendarView() {
   };
 
   const todayCount = () => monthTaskCount();
+  const compact = () => shortLayout(windowSize().height);
   const wide = () => {
     const width = windowSize().width;
     return calendarWide(
@@ -399,7 +400,7 @@ export function CalendarView() {
             下一页
           </Button>
         </If>
-        <If when={subMode() === "month" || subMode() === "week" || subMode() === "agenda"}>
+        <If when={!compact() && (subMode() === "month" || subMode() === "week" || subMode() === "agenda")}>
           <Button
             size="sm"
             variant={calendarBasis() === "due" ? "primary" : "default"}
@@ -415,14 +416,16 @@ export function CalendarView() {
             开始日期
           </Button>
         </If>
-        <Button
-          size="sm"
-          disabled={holidayUpdating()}
-          busy={holidayUpdating()}
-          onPress={() => void updateHolidays()}
-        >
-          {holidayUpdating() ? "更新节假日…" : "更新节假日"}
-        </Button>
+        <If when={!compact()}>
+          <Button
+            size="sm"
+            disabled={holidayUpdating()}
+            busy={holidayUpdating()}
+            onPress={() => void updateHolidays()}
+          >
+            {holidayUpdating() ? "更新节假日…" : "更新节假日"}
+          </Button>
+        </If>
         <If when={holidayUpdating()}>
           <Button size="sm" variant="destructive" onPress={() => void cancelHolidayUpdate()}>
             取消

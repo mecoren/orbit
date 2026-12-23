@@ -1183,3 +1183,14 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   - **启动空闲轻维护**：`service.rs` 新增 `maintenance.routine` 路由调用 `db_maintenance_routine`（不含 VACUUM），`store.ts` 桌面启动 20s 后触发一次（对齐 GPUI/Rune，不影响首屏与探针窗口）；
   - `nsh-parity` 白名单同步移除 `dev_seed_api::seed_demo_data` / `clear_demo_data` / `db_maintenance_api::db_maintenance_routine` 三条 → 共享 **138** / Tauri 独有 **23** / NSH 独有 **8**。
 - **验证读数（2026-12-24）**：`nsh check . --format json` → `ok:true, errors:0, warnings:0`（带 `OPENSSL_NO_VENDOR=1` + 共享 OpenSSL 缓存 `OPENSSL_DIR` 跑，避免与并行会话争 `shared-deps` 重编 vendored OpenSSL）；`tsc -p tsconfig.json --noEmit` 0；无头用例 **120/120 passed**（新增 3 例：新建任务全字段落库/开始截止日期选择器/测试数据生成清除与轻维护路由）；`NSH_PARITY_OK`（138/23/8）、`NSH_STYLE_AUDIT_OK（36/36）`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`；无头测试日志见 `target/tmp/phase1-test.log`（本机临时产物不入库）。
+
+
+## 30. 第 76 轮 · 阶段二：短窗/高缩放适配、交互动效与布局缺陷修复（2026-12-24）
+
+- **极短窗 / 高缩放适配（900×600 × 175% × 最大字号暴露的真实溢出）**：
+  - `app/layout.ts` 新增 `shortLayout(height) = height < 420`；该档位下（900×600 物理窗 + 175% 缩放 = 514×343 逻辑点）折叠次要 chrome：`App.tsx` 隐藏 `TodayStrip`/`QuickAddBar`（页头「+」仍可新建）、`ViewHeader` 窄窗搜索行让位为页头搜索图标（打开全局搜索，Ctrl+K 常驻）、`TaskList` 隐藏 34px 列表表头、`calendar.tsx` 工具栏隐藏日期基准/更新节假日按钮以保住月历可视高度；
+  - `kit.tsx` `DropdownMenu` 弹层 `maxHeight = clamp(windowSize().height - 120, 140, 420)`，修复高缩放短窗下「更多操作」菜单 735px 越出 600px 屏的问题（库内滚动视图接管溢出条目）；`ScrollArea` 支持 `style`，`NewTaskDialog` 滚动区高度改为 `clamp(height - 210, 110, 400)`，900×600×175%×字号 4 下弹层完全在屏内；
+- **真实功能缺陷修复**：`ViewHeader` 更多操作 →「项目回顾」此前只置 `reviewCenterOpen`（无消费者、点击无反应），改为 `selectView("review")` 与侧栏入口同口径；`QuickAddBar` 重复预览改用 `REPEAT_LABELS`（补齐「每年」档）；
+- **动效/焦点一致性**：`NavRow`（展开/折叠）、`DataRow`、`TaskRow`、归档头、`NewTaskDialog` 字段行与日期行统一 `transition-colors duration-150 + motion-reduce:transition-none`，自定义可点行补 `focus-visible:ring-2 ring-primary/50`；
+- **验证**：新增无头用例「all primary layouts survive 900x600 max font and 175% zoom」（列表/表格/看板/日历/四象限/项目回顾/统计/回收站全零越界 + 实际可视校验）与「new task dialog fits 900x600 at max font and 175% zoom」；全量 **122/122 passed**（1m07s）；`nsh-style-audit` 36→**40/40**（新增新建任务深度/DEV 测试数据与轻维护/短窗弹层菜单/动效守卫 4 项）；`tsc --noEmit` 0；`nsh-parity` 138/23/8 与 `ui-entry-parity`/`cross-shell-geometry` 保持全绿。
+- **边界**：极短窗下 TodayStrip/QuickAddBar/日历基准切换与节假日更新按钮隐藏（正常高度与设置页入口保留）；真实物理显示器 175% 与锁屏会话真窗目检仍属宿主机边界。

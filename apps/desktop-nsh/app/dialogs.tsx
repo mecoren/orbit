@@ -1,5 +1,5 @@
 // 新建任务 / 新建项目：app/kit 的 Dialog + 字段原语，不手搓弹层。
-import { effect, linkedSignal, signal, Text, View } from "nsh";
+import { effect, linkedSignal, signal, Text, View, windowSize } from "nsh";
 import {
   Button,
   Checkbox,
@@ -81,7 +81,7 @@ export const PROJECT_COLORS = [
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
-    <View class="h-[36px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[14px] active:bg-muted">
+    <View class="h-[36px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[14px] hover:bg-accent active:bg-muted transition-colors duration-150 motion-reduce:transition-none">
       <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-[12px] text-foreground">{props.value}</Text>
       <Icon name="ChevronRight" size="xs" />
@@ -98,7 +98,7 @@ function PickerField(props: {
 }) {
   return (
     <View
-      class="h-[36px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[14px] hover:bg-accent active:bg-accent"
+      class="h-[36px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[14px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       role="button"
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
@@ -443,7 +443,11 @@ export function NewTaskDialog() {
         }}
         onConfirm={submit}
       >
-        <ScrollArea testID="new-task-scroll" class="max-h-[440px] w-full">
+        <ScrollArea
+          testID="new-task-scroll"
+          class="w-full"
+          style={{ maxHeight: Math.max(110, Math.min(400, Math.floor(windowSize().height - 210))) }}
+        >
           <View class="flex-col gap-[8px]">
             <TextField
               label="标题"

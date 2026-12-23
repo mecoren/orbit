@@ -16,6 +16,7 @@ import {
   token,
   untracked,
   View,
+  windowSize,
 } from "nsh";
 import {
   Button as BaseButton,
@@ -493,12 +494,14 @@ export function ScrollArea(props: {
   class?: string;
   testID?: string;
   orientation?: "vertical" | "horizontal" | "both";
+  style?: Record<string, unknown>;
   children?: Children;
 }) {
   return (
     <Scroll
       class={cn("min-h-0", props.class)}
       testID={props.testID}
+      style={props.style}
       horizontal={props.orientation === "horizontal" || props.orientation === "both"}
     >
       {props.children}
@@ -621,6 +624,8 @@ export function DropdownMenu(props: {
       popupStyle={{
         backgroundColor: token("menu-background"),
         borderColor: token("menu-border"),
+        // 高缩放/短窗口下菜单不越出屏幕：库内滚动视图接管溢出条目。
+        maxHeight: Math.max(140, Math.min(420, Math.floor(windowSize().height - 120))),
       }}
       popupStartingClass="opacity-0 translate-y-[4px] scale-[0.98]"
       popupEndingClass="opacity-0 scale-[0.98]"
