@@ -268,6 +268,38 @@ export function NewTaskDialog() {
     newTaskOpen();
     return "";
   });
+  const discardOpen = linkedSignal(() => {
+    newTaskOpen();
+    return false;
+  });
+
+  /** 脏判定只认用户实际填过的内容：日期/项目等默认值不算（对齐 Tauri 新建抽屉）。 */
+  const draftDirty = () =>
+    title().trim() !== "" ||
+    description().trim() !== "" ||
+    status() !== "pending" ||
+    projectTouched() ||
+    startTouched() ||
+    dueTouched() ||
+    priority() !== 0 ||
+    durationChoice() != null ||
+    durationCustom().trim() !== "" ||
+    repeatMode() !== 0 ||
+    labelIds().length > 0 ||
+    templateId() != null ||
+    subtasks().length > 0 ||
+    subtaskDraft().trim() !== "" ||
+    remindChoice() !== 0 ||
+    customRemind().trim() !== "";
+
+  const requestClose = () => {
+    if (draftDirty()) {
+      discardOpen.set(true);
+      return;
+    }
+    newTaskOpen.set(false);
+    newTaskPresetDue.set(null);
+  };
 
   const toggleLabel = (id: number) => {
     labelIds.update((list) =>
@@ -425,6 +457,7 @@ export function NewTaskDialog() {
       }
     }
     if (postWrite) await refresh();
+    discardOpen.set(false);
     newTaskPresetDue.set(null);
     newTaskOpen.set(false);
     selectTask(created.id);
@@ -438,8 +471,11 @@ export function NewTaskDialog() {
         cancelText="取消"
         confirmText="创建"
         onOpenChange={(e) => {
-          newTaskOpen.set(e.open);
-          if (!e.open) newTaskPresetDue.set(null);
+          if (e.open) {
+            newTaskOpen.set(true);
+            return;
+          }
+          requestClose();
         }}
         onConfirm={submit}
       >
@@ -1040,6 +1076,22 @@ export function NewTaskDialog() {
         onPick={(ms) => {
           startValue.set(ms);
           startTouched.set(true);
+        }}
+      />
+      <Dialog
+        open={discardOpen()}
+        title="放弃这份草稿？"
+        summary="标题、描述、子任务、标签等已填写的内容会全部丢失。"
+        cancelText="继续编辑"
+        confirmText="放弃草稿"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) discardOpen.set(false);
+        }}
+        onConfirm={() => {
+          discardOpen.set(false);
+          newTaskPresetDue.set(null);
+          newTaskOpen.set(false);
         }}
       />
     </>

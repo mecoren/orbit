@@ -31,6 +31,7 @@ import {
   setTaskStatus,
   detail,
   detailLoading,
+  detailResetEpoch,
   labels,
   loadAttachments,
   patchTask,
@@ -146,26 +147,31 @@ function relationCandidates(taskId: number) {
     .slice(0, 30);
 }
 
-/** 随任务 id 重置的草稿信号：同任务刷新（detail 对象换新）不覆盖用户编辑。 */
+/** 随任务 id / 撤销纪元重置的草稿信号：同任务刷新不覆盖用户编辑，撤销后回读真值。 */
 function createTaskDraft<T>(fallback: T, read: (row: TaskDetail) => T) {
-  const state = signal<{ id: number; value: T } | null>(null);
+  const state = signal<{ id: number; epoch: number; value: T } | null>(null);
   const get = () => {
     const current = detail();
     if (current == null) return fallback;
     const saved = state();
-    return saved != null && saved.id === current.id ? saved.value : read(current);
+    return saved != null && saved.id === current.id && saved.epoch === detailResetEpoch()
+      ? saved.value
+      : read(current);
   };
   effect(() => {
     const id = detail()?.id ?? null;
+    const epoch = detailResetEpoch();
     untracked(() => {
       const saved = state();
-      if (saved != null && saved.id !== id) state.set(null);
+      if (saved != null && (saved.id !== id || saved.epoch !== epoch)) state.set(null);
     });
   });
   const draft = get as (() => T) & { set: (value: T) => void };
   draft.set = (value: T) => {
     const current = detail();
-    if (current != null) state.set({ id: current.id, value });
+    if (current != null) {
+      state.set({ id: current.id, epoch: detailResetEpoch(), value });
+    }
   };
   return draft;
 }

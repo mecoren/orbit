@@ -1344,7 +1344,8 @@ function TaskRowCell(props: { row: () => ListRow }) {
 /** 全局快速添加条（Tauri QuickAddBar 同口径）：所有任务视图底部常驻，NLP 解析预览。 */
 export function QuickAddBar() {
   const quickTitle = signal("");
-  const parsedQuick = () => {
+  // 15 个预览槽位共用一次解析结果；computed 只在文本/项目/标签变化时重算。
+  const parsedQuick = computed(() => {
     const raw = quickTitle();
     if (!raw.trim()) return null;
     const parsed = parseQuickInput(raw, {
@@ -1360,13 +1361,15 @@ export function QuickAddBar() {
       parsed.durationMinutes != null ||
       parsed.repeat != null;
     return hasHits ? parsed : null;
-  };
+  });
   return (
     <View class="w-full shrink-0 px-[16px] pb-[12px]">
       <View class="rounded-[18px] border border-border bg-card px-[10px] py-[6px] shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
         <TextField
           placeholder="添加任务，回车创建"
           accessibilityLabel="快速添加"
+          testID="quick-add-input"
+          submitBehavior="submit"
           value={quickTitle()}
           onChange={(e) => quickTitle.set(e.value)}
           onSubmit={async (e) => {

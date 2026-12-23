@@ -317,6 +317,8 @@ export const selectedTaskId = signal<number | null>(null);
 export const detailPaneOpen = signal(false);
 export const detail = signal<TaskDetail | null>(null);
 export const detailLoading = signal(false);
+/** 撤销后递增：详情草稿即使同任务也要回读真值，避免输入框停留在被撤销的旧文本。 */
+export const detailResetEpoch = signal(0);
 
 export const searchOpen = signal(false);
 export const searchQuery = signal("");
@@ -1363,6 +1365,7 @@ export async function pushUndo(label: string, run: () => Promise<void> | void): 
 export async function runUndoEntry(entry: UndoEntry): Promise<boolean> {
   try {
     await entry.run();
+    detailResetEpoch.update((n) => n + 1);
     await refresh();
     showToast(`已撤销：${entry.label}`);
     return true;
@@ -1576,6 +1579,29 @@ export async function rolloverOverdue(): Promise<void> {
   }
 }
 
+type CompleteTaskResponse = { next_instance?: { id: number } | null };
+
+async function completeWithUndo(task: Task): Promise<void> {
+  const result = await request<CompleteTaskResponse>("task.complete", { id: task.id });
+  const nextId = result?.next_instance?.id ?? null;
+  await pushUndo("完成任务", async () => {
+    await request("task.uncomplete", { id: task.id });
+    // 重复任务完成时引擎克隆了下一期：撤销时软删克隆，恢复完成前状态。
+    if (nextId != null) await request("task.delete", { id: nextId });
+  });
+}
+
+async function uncompleteWithUndo(task: Task): Promise<void> {
+  await request("task.uncomplete", { id: task.id });
+  const doneAt = task.done_at ?? Date.now();
+  await pushUndo("取消完成", async () => {
+    await request("task.update", {
+      id: task.id,
+      input: { done: 1, done_at: doneAt, status: "done" },
+    });
+  });
+}
+
 export async function toggleTask(task: Task) {
   const completing = task.done === 0;
   tasks.update((list) =>
@@ -1586,8 +1612,8 @@ export async function toggleTask(task: Task) {
     ),
   );
   try {
-    if (completing) await request("task.complete", { id: task.id });
-    else await request("task.uncomplete", { id: task.id });
+    if (completing) await completeWithUndo(task);
+    else await uncompleteWithUndo(task);
     await refresh();
   } catch (err) {
     showToast(`更新失败：${errText(err)}`);
@@ -1738,9 +1764,11 @@ export async function createTaskFromQuickInput(
 /** 任务状态切换（pending/doing/done）：完成/取消走 core 完成引擎，其余更新 status 列。 */
 export async function setTaskStatus(task: Task, status: "pending" | "doing" | "done") {
   try {
+    let nextId: number | null = null;
     if (status === "done") {
       if (task.done === 0) {
-        await request("task.complete", { id: task.id });
+        const result = await request<CompleteTaskResponse>("task.complete", { id: task.id });
+        nextId = result?.next_instance?.id ?? null;
       } else {
         await request("task.update", { id: task.id, input: { status: "done" } });
       }
@@ -1751,16 +1779,66 @@ export async function setTaskStatus(task: Task, status: "pending" | "doing" | "d
       await request("task.update", { id: task.id, input: { status } });
     }
     await refresh();
-    if (selectedTaskId() != null) await loadDetail(selectedTaskId()!);
+    await pushUndo("修改状态", async () => {
+      await request("task.update", {
+        id: task.id,
+        input: {
+          status: task.status,
+          done: task.done,
+          done_at: task.done_at ?? null,
+        },
+      });
+      if (nextId != null) await request("task.delete", { id: nextId });
+    });
   } catch (err) {
     showToast(`更新状态失败：${errText(err)}`);
   }
 }
 
+/** 详情单字段编辑可撤销白名单（对齐 Tauri task-detail-drawer #107）。 */
+const UNDOABLE_TASK_FIELDS = [
+  "title",
+  "description",
+  "priority",
+  "due_date",
+  "start_date",
+  "project_id",
+  "my_day_date",
+  "is_favorite",
+  "duration_minutes",
+  "repeat_mode",
+  "repeat_after",
+  "repeat_weekdays",
+  "repeat_end_type",
+  "repeat_end_param",
+  "repeat_from_done",
+  "repeat_month_mode",
+  "repeat_nth_week",
+] as const;
+
+function undoSnapshotFor(id: number, input: Record<string, unknown>): Record<string, unknown> {
+  const source = detail()?.id === id ? detail() : tasks().find((row) => row.id === id);
+  if (source == null) return {};
+  const record = source as unknown as Record<string, unknown>;
+  const before: Record<string, unknown> = {};
+  for (const key of UNDOABLE_TASK_FIELDS) {
+    if (!(key in input)) continue;
+    const previous = record[key] ?? null;
+    if (previous !== (input[key] ?? null)) before[key] = previous;
+  }
+  return before;
+}
+
 export async function patchTask(id: number, input: Record<string, unknown>) {
+  const before = undoSnapshotFor(id, input);
   try {
     await request("task.update", { id, input });
     await refresh();
+    if (Object.keys(before).length > 0) {
+      await pushUndo("编辑任务", async () => {
+        await request("task.update", { id, input: before });
+      });
+    }
   } catch (err) {
     showToast(`保存失败：${errText(err)}`);
   }

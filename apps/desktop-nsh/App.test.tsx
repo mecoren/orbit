@@ -117,6 +117,20 @@ test("quick-adds in the current view", async () => {
   await app.submit("label:快速添加");
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   expect(app.texts()).toContain(title);
+
+  // submitBehavior=submit 保留焦点：提交后输入框清空，连续回车可继续录入下一条。
+  const second = `快捷任务二 ${Date.now()}`;
+  await app.type("label:快速添加", second);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${second}`, { timeout: 15000 });
+  expect(app.texts()).toContain(second);
+  expect(app.value("id:quick-add-input")).toBe("");
+
+  // NLP 预览：多槽位共享一次解析结果。
+  await app.type("id:quick-add-input", "明天 !3 写周报");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("优先级 高")), {
+    timeout: 15000,
+  });
 });
 
 test("switches list layouts", async () => {
@@ -706,6 +720,44 @@ test("builds two-step test-data confirmation copy like Tauri", () => {
   expect(clear2.title).toContain("再次确认清除");
   expect(clear2.description).toContain("不可撤销");
   expect(clear2.confirmLabel).toBe("确认清除");
+});
+
+test("undoes detail field edits and single task completion", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const title = `撤销任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  // 详情单字段编辑进 Ctrl+Z 栈（对齐 Tauri 字段级撤销）。
+  await app.type("id:detail-title", " 已改");
+  await app.submit("id:detail-title");
+  await app.waitUntil(() => app.value("id:detail-title") === `${title} 已改`, { timeout: 15000 });
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => app.value("id:detail-title") === title, { timeout: 15000 });
+
+  // 单条勾选完成同样可撤销，回到 done=0。
+  await app.press("label:完成当前任务");
+  let completed = false;
+  for (let attempt = 0; attempt < 40 && !completed; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snap.tasks.find((task: { title: string }) => task.title === title);
+    completed = row != null && row.done === 1;
+    if (!completed) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(completed).toBe(true);
+  await app.keyboard.press("mod+z");
+  let restored = false;
+  for (let attempt = 0; attempt < 40 && !restored; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snap.tasks.find((task: { title: string }) => task.title === title);
+    restored = row != null && row.done === 0;
+    if (!restored) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(restored).toBe(true);
 });
 
 test("renders sync conflict records from the bridge", async () => {
@@ -3073,6 +3125,24 @@ test("supports dev test data seeding, clearing and the idle maintenance routine"
   );
   const cleared = JSON.parse(await OrbitCore.request("dev.clear_demo", "{}"));
   expect(cleared.removed.tasks).toBe(0);
+});
+
+test("confirms before discarding a filled new task draft", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+  const draft = `草稿 ${Date.now()}`;
+  await app.type("id:new-task-title", draft);
+  await app.press("text:取消");
+  await app.waitFor("text:放弃这份草稿？", { timeout: 15000 });
+  await app.press("text:继续编辑");
+  await app.waitFor("text:放弃这份草稿？", { state: "gone", timeout: 15000 });
+  expect(app.value("id:new-task-title")).toBe(draft);
+  await app.press("text:取消");
+  await app.waitFor("text:放弃这份草稿？", { timeout: 15000 });
+  await app.press("text:放弃草稿");
+  await app.waitFor("label:任务标题", { state: "gone", timeout: 15000 });
 });
 
 test("decodes compact snapshot sentinel wire format", () => {
