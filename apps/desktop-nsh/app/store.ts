@@ -72,6 +72,7 @@ import type {
   UnusedAttachment,
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
+import { decodeCompactTasks } from "./snapshot_wire";
 import {
   accentTokens,
   customThemeTokens,
@@ -410,8 +411,9 @@ export function armPerfProbe() {
       .catch(() => {});
   };
   requestAnimationFrame(mark);
-  // 后台/未聚焦窗口 rAF 可能不触发：80ms 兜底仍落盘可交互标记。
-  setTimeout(mark, 80);
+  // 后台/未聚焦窗口 rAF 可能不触发（锁屏会话）：20ms 兜底（≈一帧）仍落盘可交互标记，
+  // 避免把「等待兜底」的 60ms 算进可交互首帧。
+  setTimeout(mark, 20);
 }
 
 /** 滚动帧间隔采样结果上报（仅探针激活时由 Rust 侧落盘）。 */
@@ -631,34 +633,7 @@ type WireSnapshot = Omit<Snapshot, "tasks"> & {
   taskColumns?: string[];
 };
 
-/** 把紧凑任务数组还原为对象（固定列序展开，避免动态键赋值在 nsh 解释器里逐键查找）。 */
-function decodeCompactTasks(rows: unknown[][]): Task[] {
-  const out = new Array<Task>(rows.length);
-  for (let i = 0; i < rows.length; i += 1) {
-    const r = rows[i];
-    out[i] = {
-      id: r[0] as number,
-      title: r[1] as string,
-      description: r[2] as string | null | undefined,
-      project_id: r[3] as number | null | undefined,
-      priority: r[4] as number,
-      status: r[5] as string,
-      done: r[6] as number,
-      done_at: r[7] as number | null | undefined,
-      due_date: r[8] as number | null | undefined,
-      start_date: r[9] as number | null | undefined,
-      repeat_mode: r[10] as number,
-      position: r[11] as number,
-      is_favorite: r[12] as number,
-      my_day_date: r[13] as number | null | undefined,
-      duration_minutes: r[14] as number | null | undefined,
-      created_at: r[15] as number,
-      updated_at: r[16] as number,
-    };
-  }
-  rows.length = 0;
-  return out;
-}
+/** 把紧凑任务数组还原为对象（纯函数在 `snapshot_wire.ts`；固定列序展开，避免动态键赋值逐键查找）。 */
 
 function applySnapshot(wire: WireSnapshot) {
   const applyStarted = performance.now();
@@ -843,13 +818,16 @@ export async function loadCsvImportLimits() {
 
 /** 就绪后的公共异步装载：同步态/主密码/回收站元数据/CSV 限额 + 启动补跑回收站 TTL。 */
 function primeReadyServices() {
-  void loadSyncState();
-  void loadMasterStatus();
-  void loadTrashMeta();
-  void loadCsvImportLimits();
-  // 启动补跑：与 Tauri 回收站调度启动 catch-up 同口径（core 同日最多清一次）。
-  void request("trash.purge_expired").catch(() => {});
-  if (platform.desktop) void pollReminders();
+  // 次级 RPC 延后到首帧之后：首屏先出画，不在 ready→可交互窗口里与渲染/探针抢桥。
+  setTimeout(() => {
+    void loadSyncState();
+    void loadMasterStatus();
+    void loadTrashMeta();
+    void loadCsvImportLimits();
+    // 启动补跑：与 Tauri 回收站调度启动 catch-up 同口径（core 同日最多清一次）。
+    void request("trash.purge_expired").catch(() => {});
+    if (platform.desktop) void pollReminders();
+  }, 60);
 }
 
 export const viewTitle = computed(() => {

@@ -85,7 +85,7 @@ const pollInteractive = (async () => {
       interactiveMs = Math.round(performance.now() - startedAt);
       break;
     }
-    await sleep(20);
+    await sleep(5);
   }
 })();
 

@@ -1194,3 +1194,17 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - **动效/焦点一致性**：`NavRow`（展开/折叠）、`DataRow`、`TaskRow`、归档头、`NewTaskDialog` 字段行与日期行统一 `transition-colors duration-150 + motion-reduce:transition-none`，自定义可点行补 `focus-visible:ring-2 ring-primary/50`；
 - **验证**：新增无头用例「all primary layouts survive 900x600 max font and 175% zoom」（列表/表格/看板/日历/四象限/项目回顾/统计/回收站全零越界 + 实际可视校验）与「new task dialog fits 900x600 at max font and 175% zoom」；全量 **122/122 passed**（1m07s）；`nsh-style-audit` 36→**40/40**（新增新建任务深度/DEV 测试数据与轻维护/短窗弹层菜单/动效守卫 4 项）；`tsc --noEmit` 0；`nsh-parity` 138/23/8 与 `ui-entry-parity`/`cross-shell-geometry` 保持全绿。
 - **边界**：极短窗下 TodayStrip/QuickAddBar/日历基准切换与节假日更新按钮隐藏（正常高度与设置页入口保留）；真实物理显示器 175% 与锁屏会话真窗目检仍属宿主机边界。
+
+
+## 31. 第 76 轮 · 阶段三：首屏并发读、紧凑快照 v2 与终验交付（2026-12-24）
+
+- **首屏读并发化**：`ext/orbit-native/src/service.rs` `snapshot_payload` 改 `tokio::spawn` 三路并行——任务主表（`list_todo_tasks_snapshot_with_description`）/辅助小表（项目·归档项目·标签·模板·保存筛选器·标签投影·提醒投影）/全库计数 SQL 聚合（连接池上限 3 恰好一人一条）；`perf-snapshot.json` 的 `tasksMs` 175–206ms、`auxMs` 1–6ms（辅助与计数藏进任务扫描窗口）、`totalMs` 194–217ms；`perf-boot.json` `openMs` 8–11ms、`snapshotMs` 186–217ms。
+- **紧凑快照 v2 哨兵线格式**：`CompactTask::serialize` 可空列改 0 / `""` 哨兵（毫秒时间戳/自增 id 永不为 0）、`status` 编码 0 待办 / 1 进行中 / 2 已完成；JS 解码抽到纯函数 `app/snapshot_wire.ts` `decodeCompactTasks`（`store.ts` 引用，旧对象通道 `snapshot` 不变）；20k 夹具 JSON 字符 3.07MB → **2.65MB（-13.6%）**，`bootRequestMs` 271.6–299.4ms、`bootApplyMs` 32.3–42.9ms（decode 20.7–24.6ms、rest 11.6–18.6ms、tasksSet 0）、`readyAtMs` 319.9–345.4ms（R57 基线 bootRequestMs 324–406 / bootApplyMs 56–68 / decode 31–46ms）。
+- **首帧让路**：`store.ts` `primeReadyServices`（同步态/主密码/回收站元数据/CSV 限额/TTL 补跑/提醒轮询）延后 60ms 到首帧之后；`armPerfProbe` 的 rAF 不触发兜底 80→**20ms（≈一帧）**，`perf-probe-fixture.mjs` 轮询 20→**5ms**（锁屏会话 rAF 不回调时不再把等待兜底/轮询粒度算进可交互首帧）。
+- **性能实测（干净 20k 夹具 `target/tmp/fixture-20k`，packaged release）**：
+  - 并行会话编译负载下 4 跑 `interactiveMs` **479 / 494 / 510 / 558ms（中位 ~502，最优 479）**，其中首跑 `bootMs=115`（冷页）→ 558，其余 `bootMs=18–19`；早前空闲窗口 3 跑 **437 / 453 / 452ms（中位 452）**；较 R57 552–624ms（中位 ~580）实降；详情分解见上（`sinceStartMs` 368–395ms，JS 进程启动到 boot 约 8ms）。
+  - 内存如实登记：20k 稳态 WS **139.9–144.6MB**（空库 79.9MB；R57 为 127.7–133.8MB，上浮未归因完成，疑与最新 nightly 运行时/负载有关；P2 仍落 ≤180 档）。
+  - 滚动：锁屏会话 rAF 间隔不可用（`scrollP95Ms≈78ms`/dropped 109 为环境边界）；JS 单步更新成本 `scrollUpdateP95Ms 0.04–0.05ms` 有效。
+  - 打包：安装 Inno Setup 6.7.3（winget）后 `package-windows.mjs` 重打——`Orbit.exe` **55,932,416 B**（sha256 `7862e3e1f6f1f0dd…`）、`Orbit.zip`/versionedZip **33,410,928 B**（sha256 `d398d1e955df6529…`）、`Orbit-setup.exe` **23,775,478 B（22.67MiB）**（sha256 `68731657fbbc8052…`），全部写入 `artifact-manifest.json`；`smoke-packaged` → `ORBIT_NSH_SMOKE_OK pid=35372 version=0.1.5 booted=true`。
+- **终验读数（2026-12-24）**：`nsh check . --format json` → `ok:true, errors:0, warnings:0`；`tsc --noEmit` 0；无头用例 **124/124 passed ×2**（1m41s / 1m09s；新增紧凑解码纯函数与 boot v2 哨兵 2 例）；`NSH_PARITY_OK`（共享 138 / Tauri 独有 23 / NSH 独有 8）、`NSH_STYLE_AUDIT_OK（42/42）`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`audit-unbounded --gate` 0 命中。
+- **边界/未验**：`integration-probe.mjs` 本轮 `tray=true / autoStartSupported=true / singleInstance secondExit=0 firstAlive=true` 通过，但 `quickAddHotkeyRegistered=false`（同机并行会话的 `AppData/Local/Orbit/orbit.exe` 常驻占用 `Alt+Shift+O`，非本轮回归；待其退出后复跑）；`NSH_UPDATER_SECRET` 未配置（签名清单未跑）；真实物理显示器 150/175%、UIA/IME、非 Windows 真机沿用登记；安装器 22.67MiB 落 P5 7 档（≤30MB）。

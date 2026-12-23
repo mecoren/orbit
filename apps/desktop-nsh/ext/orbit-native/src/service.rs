@@ -2172,8 +2172,10 @@ struct SnapshotPayload {
 }
 
 /// 首屏热路径（boot/unlock）紧凑线格式：任务按固定列序打成数组，
-/// 去掉每行重复的字段名（20k 行 JSON 7.7MB → 3.2MB），JS 侧 `decodeSnapshot`
-/// 按 `taskColumns` 还原对象；`snapshot` 路由仍走旧对象格式兼容测试/刷新。
+/// 去掉每行重复的字段名（20k 行 JSON 7.7MB → 3.07MB）；v2 再把可空列落
+/// 0 / "" 哨兵、状态编码为数字（→ 2.65MB，-13.6%），JS 侧 `snapshot_wire.ts`
+/// `decodeCompactTasks` 按 `taskColumns` 还原对象；`snapshot` 路由仍走旧对象格式
+/// 兼容测试/刷新。
 const COMPACT_TASK_COLUMNS: &[&str] = &[
     "id",
     "title",
@@ -2203,22 +2205,29 @@ impl serde::Serialize for CompactTask<'_> {
     {
         use serde::ser::SerializeTuple;
         let task = self.0;
+        // 紧凑 v2：可空列为 null 时落 0 / "" 哨兵（毫秒时间戳与自增 id 永不为 0），
+        // 状态编码为 0 待办 / 1 进行中 / 2 已完成；JS 解码按原语义还原。
+        let status = match task.status.as_str() {
+            "doing" => 1,
+            "done" => 2,
+            _ => 0,
+        };
         let mut tuple = serializer.serialize_tuple(COMPACT_TASK_COLUMNS.len())?;
         tuple.serialize_element(&task.id)?;
         tuple.serialize_element(&task.title)?;
-        tuple.serialize_element(&task.description)?;
-        tuple.serialize_element(&task.project_id)?;
+        tuple.serialize_element(task.description.as_deref().unwrap_or(""))?;
+        tuple.serialize_element(&task.project_id.unwrap_or(0))?;
         tuple.serialize_element(&task.priority)?;
-        tuple.serialize_element(&task.status)?;
+        tuple.serialize_element(&status)?;
         tuple.serialize_element(&task.done)?;
-        tuple.serialize_element(&task.done_at)?;
-        tuple.serialize_element(&task.due_date)?;
-        tuple.serialize_element(&task.start_date)?;
+        tuple.serialize_element(&task.done_at.unwrap_or(0))?;
+        tuple.serialize_element(&task.due_date.unwrap_or(0))?;
+        tuple.serialize_element(&task.start_date.unwrap_or(0))?;
         tuple.serialize_element(&task.repeat_mode)?;
         tuple.serialize_element(&task.position)?;
         tuple.serialize_element(&task.is_favorite)?;
-        tuple.serialize_element(&task.my_day_date)?;
-        tuple.serialize_element(&task.duration_minutes)?;
+        tuple.serialize_element(&task.my_day_date.unwrap_or(0))?;
+        tuple.serialize_element(&task.duration_minutes.unwrap_or(0))?;
         tuple.serialize_element(&task.created_at)?;
         tuple.serialize_element(&task.updated_at)?;
         tuple.end()
@@ -2353,84 +2362,129 @@ async fn snapshot_payload(pool: &SqlitePool) -> Result<(SnapshotPayload, Snapsho
         sort_dir: Some("desc".to_string()),
         ..Default::default()
     };
-    let tasks_started = Instant::now();
-    let raw = business_api::list_todo_tasks_snapshot_with_description(
-        pool,
-        &task_filter,
-        SNAPSHOT_TASK_LIMIT.saturating_add(1) as u32,
-    )
-    .await
-    .map_err(|e| format!("任务加载失败：{e}"))?;
-    let mut tasks = raw;
-    let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
-    if tasks_truncated {
-        tasks.truncate(SNAPSHOT_TASK_LIMIT);
-    }
-    let tasks_ms = tasks_started.elapsed().as_millis() as u64;
-    let aux_started = Instant::now();
-    let projects = business_api::list_todo_projects(
-        pool,
-        &ListFilter {
-            page: 1,
-            page_size: 1000,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| format!("项目加载失败：{e}"))?;
-    let archived = business_api::list_archived_todo_projects(pool)
-        .await
-        .map_err(|e| format!("归档项目加载失败：{e}"))?;
-    let labels = business_api::list_todo_labels(
-        pool,
-        &ListFilter {
-            page: 1,
-            page_size: 1000,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| format!("标签加载失败：{e}"))?;
-    let templates = template_api::list_templates(pool)
-        .await
-        .map_err(|e| format!("模板加载失败：{e}"))?;
-    let saved_filters = saved_filter_api::list_saved_filters(pool)
-        .await
-        .map_err(|e| format!("筛选器加载失败：{e}"))?;
-    let task_labels = todo_api::task_labels_projection(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    let task_reminders = todo_api::task_reminders_projection(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    let aux_ms = aux_started.elapsed().as_millis() as u64;
-
     let today_zero = local_today_zero();
     let today_end = today_zero + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
-    // 计数走全库 SQL 聚合：首屏快照超过 200k 会截断任务列表，但侧栏/状态栏
-    // 计数必须仍反映整库（与旧任务循环口径逐项一致：未完成才计 today/week/
-    // favorite/myDay/inbox/planned）。
-    let (all_count, undone, done, today, week, favorite, my_day, inbox, planned):
-        (i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), \
-                COALESCE(SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done != 0 THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done = 0 AND is_favorite != 0 THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done = 0 AND my_day_date IS NOT NULL AND my_day_date >= ? AND my_day_date < ? THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done = 0 AND project_id IS NULL THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL THEN 1 ELSE 0 END), 0) \
-         FROM todo_tasks WHERE is_deleted = 0",
-    )
-    .bind(today_end)
-    .bind(week_end)
-    .bind(today_zero)
-    .bind(today_end)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("任务计数失败：{e}"))?;
+
+    // 三段读互不依赖（任务主表 / 辅助小表 / 全库计数聚合）：并行执行，把辅助查询
+    // 与计数藏进任务扫描的等待窗口（池上限 3，恰好一人一条连接）。
+    let tasks_handle = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let raw = business_api::list_todo_tasks_snapshot_with_description(
+                &pool,
+                &task_filter,
+                SNAPSHOT_TASK_LIMIT.saturating_add(1) as u32,
+            )
+            .await
+            .map_err(|e| format!("任务加载失败：{e}"))?;
+            let mut tasks = raw;
+            let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
+            if tasks_truncated {
+                tasks.truncate(SNAPSHOT_TASK_LIMIT);
+            }
+            Ok::<_, String>((tasks, tasks_truncated, started.elapsed().as_millis() as u64))
+        })
+    };
+    let aux_handle = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let projects = business_api::list_todo_projects(
+                &pool,
+                &ListFilter {
+                    page: 1,
+                    page_size: 1000,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| format!("项目加载失败：{e}"))?;
+            let archived = business_api::list_archived_todo_projects(&pool)
+                .await
+                .map_err(|e| format!("归档项目加载失败：{e}"))?;
+            let labels = business_api::list_todo_labels(
+                &pool,
+                &ListFilter {
+                    page: 1,
+                    page_size: 1000,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| format!("标签加载失败：{e}"))?;
+            let templates = template_api::list_templates(&pool)
+                .await
+                .map_err(|e| format!("模板加载失败：{e}"))?;
+            let saved_filters = saved_filter_api::list_saved_filters(&pool)
+                .await
+                .map_err(|e| format!("筛选器加载失败：{e}"))?;
+            let task_labels = todo_api::task_labels_projection(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let task_reminders = todo_api::task_reminders_projection(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>((
+                projects,
+                archived,
+                labels,
+                templates,
+                saved_filters,
+                task_labels,
+                task_reminders,
+                started.elapsed().as_millis() as u64,
+            ))
+        })
+    };
+    let counts_handle = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            // 计数走全库 SQL 聚合：首屏快照超过 200k 会截断任务列表，但侧栏/状态栏
+            // 计数必须仍反映整库（与旧任务循环口径逐项一致：未完成才计 today/week/
+            // favorite/myDay/inbox/planned）。
+            sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64, i64, i64)>(
+                "SELECT COUNT(*), \
+                        COALESCE(SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done != 0 THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done = 0 AND is_favorite != 0 THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done = 0 AND my_day_date IS NOT NULL AND my_day_date >= ? AND my_day_date < ? THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done = 0 AND project_id IS NULL THEN 1 ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN done = 0 AND due_date IS NOT NULL THEN 1 ELSE 0 END), 0) \
+                 FROM todo_tasks WHERE is_deleted = 0",
+            )
+            .bind(today_end)
+            .bind(week_end)
+            .bind(today_zero)
+            .bind(today_end)
+            .fetch_one(&pool)
+            .await
+            .map_err(|e| format!("任务计数失败：{e}"))
+        })
+    };
+
+    let (tasks, tasks_truncated, tasks_ms) = tasks_handle
+        .await
+        .map_err(|e| format!("任务加载失败：{e}"))??;
+    let (
+        projects,
+        archived,
+        labels,
+        templates,
+        saved_filters,
+        task_labels,
+        task_reminders,
+        aux_ms,
+    ) = aux_handle
+        .await
+        .map_err(|e| format!("辅助数据加载失败：{e}"))??;
+    let (all_count, undone, done, today, week, favorite, my_day, inbox, planned) =
+        counts_handle
+            .await
+            .map_err(|e| format!("任务计数失败：{e}"))??;
 
     let payload = SnapshotPayload {
         data_dir: service().data_dir.to_string_lossy().into_owned(),

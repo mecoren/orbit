@@ -15,6 +15,7 @@ import {
   syncProgressValue,
 } from "./app/syncprogress";
 import { createDelayedRun } from "./app/undo";
+import { decodeCompactTasks } from "./app/snapshot_wire";
 import {
   calendarWide,
   listColumnsVisible,
@@ -2818,6 +2819,57 @@ test("supports dev test data seeding, clearing and the idle maintenance routine"
   );
   const cleared = JSON.parse(await OrbitCore.request("dev.clear_demo", "{}"));
   expect(cleared.removed.tasks).toBe(0);
+});
+
+test("decodes compact snapshot sentinel wire format", () => {
+  const rows: unknown[][] = [
+    [7, "任务", "描述", 3, 4, 1, 0, 0, 1798040000000, 0, 0, 1.5, 1, 0, 0, 1700, 1800],
+    [8, "完成", "", 0, 0, 2, 1, 1800, 0, 1798000000000, 0, 2, 0, 1798000000000, 45, 1700, 1900],
+  ];
+  const decoded = decodeCompactTasks(rows);
+  expect(rows.length).toBe(0);
+  expect(decoded[0].description).toBe("描述");
+  expect(decoded[0].project_id).toBe(3);
+  expect(decoded[0].status).toBe("doing");
+  expect(decoded[0].done_at).toBeNull();
+  expect(decoded[0].start_date).toBeNull();
+  expect(decoded[0].my_day_date).toBeNull();
+  expect(decoded[0].duration_minutes).toBeNull();
+  expect(decoded[1].description).toBeNull();
+  expect(decoded[1].project_id).toBeNull();
+  expect(decoded[1].status).toBe("done");
+  expect(decoded[1].start_date).toBe(1798000000000);
+  expect(decoded[1].duration_minutes).toBe(45);
+});
+
+test("boot snapshot uses compact v2 sentinels", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `紧凑线格式 ${Date.now()}`;
+  const created = JSON.parse(
+    await OrbitCore.request(
+      "task.create",
+      JSON.stringify({
+        title,
+        description: "紧凑描述",
+        priority: 3,
+        status: "doing",
+        due_date: Date.now() + 3_600_000,
+      }),
+    ),
+  );
+  const raw = JSON.parse(await OrbitCore.request("boot", "{}"));
+  expect(Array.isArray(raw.taskColumns)).toBe(true);
+  const row = raw.tasks.find((item: unknown[]) => item[0] === created.id);
+  expect(row).toBeTruthy();
+  expect(row[1]).toBe(title);
+  expect(row[2]).toBe("紧凑描述");
+  expect(row[3]).toBe(0);
+  expect(row[5]).toBe(1);
+  expect(row[7]).toBe(0);
+  expect(row[9]).toBe(0);
+  expect(row[13]).toBe(0);
+  expect(row[14]).toBe(0);
 });
 
 test("all primary layouts survive 900x600 max font and 175% zoom", async () => {

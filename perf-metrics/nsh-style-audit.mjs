@@ -336,6 +336,19 @@ ok(
   (ui.match(/transition-colors duration-150 motion-reduce:transition-none/g) ?? []).length >= 6 &&
     dialogs.includes("transition-colors duration-150 motion-reduce:transition-none"),
 );
+ok(
+  "首屏并发读取与紧凑 v2 哨兵线格式（tasks/aux/counts 并行 + 状态编码 + 纯解码器）",
+  service.includes("let tasks_handle") &&
+    service.includes("let aux_handle") &&
+    service.includes("let counts_handle") &&
+    service.includes("task.duration_minutes.unwrap_or(0)") &&
+    fs.existsSync(path.join(APP, "app/snapshot_wire.ts")) &&
+    store.includes("./snapshot_wire"),
+);
+ok(
+  "可交互首帧兜底与轮询口径（20ms ≈ 一帧；夹具 5ms 轮询）",
+  store.includes("setTimeout(mark, 20)") && perfFixtureScript.includes("await sleep(5)"),
+);
 
 const failed = checks.filter((check) => !check.ok);
 console.log(
