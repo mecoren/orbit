@@ -2246,6 +2246,49 @@ pub fn repeat_label(input: RepeatLabelInput) -> String {
     }
 }
 
+/// 毫秒 →「M月D日（周X）」中文短日期（Tauri `repeat.ts::formatCnDate` 同口径）。
+pub fn format_cn_date(ms: i64) -> String {
+    let Some(dt) = Local.timestamp_millis_opt(ms).single() else {
+        return String::new();
+    };
+    const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+    let weekday = WEEKDAYS[dt.weekday().num_days_from_monday() as usize];
+    format!("{}月{}日（周{}）", dt.month(), dt.day(), weekday)
+}
+
+/// 重复规则「下次 M月D日（周X）」预览（Tauri `nextRepeatLabel` 同口径）。
+///
+/// 锚点语义与完成引擎一致：`from_done = 0` 按原截止锚点快进到 `now` 之后
+/// （节奏恒定）；`from_done != 0` 按当前时刻（不早于锚点）推进一个完整周期。
+/// 无规则 / 无锚点日期 / 快进超限返回 `None`。月第 N 个星期与每周掩码直接交给
+/// core `next_repeat_at_ex`，保证预览与真实完成引擎同源。
+pub fn next_repeat_preview(
+    input: RepeatLabelInput,
+    anchor_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<String> {
+    if input.mode == 0 {
+        return None;
+    }
+    let anchor = anchor_ms?;
+    let (base, from) = if input.from_done != 0 {
+        (anchor.max(now_ms), now_ms)
+    } else {
+        (anchor, anchor.max(now_ms))
+    };
+    let next = orbit_core::api::todo_api::next_repeat_at_ex(
+        base,
+        input.mode,
+        input.after.max(1),
+        input.weekdays,
+        input.month_mode,
+        input.nth_week,
+        from,
+    )?;
+    let text = format_cn_date(next);
+    (!text.is_empty()).then_some(text)
+}
+
 /// 提醒推迟锚点：`max(原 remind_at, now) + minutes`。
 ///
 /// 锚点取原时间避免连续推迟雪球；但卡片可能很久后才被点击，用 now 兜底

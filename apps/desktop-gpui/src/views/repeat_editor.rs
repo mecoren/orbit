@@ -62,6 +62,8 @@ impl RepeatDraft {
 pub enum RepeatEditorEvent {
     Applied(RepeatDraft),
     Cancelled,
+    /// 请求宿主打开根级纯日期选择器（结束=日期档）；`Some(ms)` 为当前结束值。
+    RequestEndDate(Option<i64>),
 }
 
 impl EventEmitter<RepeatEditorEvent> for RepeatEditor {}
@@ -70,7 +72,6 @@ pub struct RepeatEditor {
     draft: RepeatDraft,
     interval: Entity<InputState>,
     end_count: Entity<InputState>,
-    end_date: Entity<InputState>,
     error: Option<SharedString>,
 }
 
@@ -78,12 +79,10 @@ impl RepeatEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let interval = cx.new(|cx| InputState::new(window, cx).placeholder("1"));
         let end_count = cx.new(|cx| InputState::new(window, cx).placeholder("次数"));
-        let end_date = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
         Self {
             draft: RepeatDraft::default(),
             interval,
             end_count,
-            end_date,
             error: None,
         }
     }
@@ -102,17 +101,16 @@ impl RepeatEditor {
         };
         self.end_count
             .update(cx, |state, cx| state.set_value(count, window, cx));
-        let date = if draft.end_type == 1 && draft.end_param > 0 {
-            Local
-                .timestamp_millis_opt(draft.end_param)
-                .single()
-                .map(|dt| dt.format("%Y-%m-%d").to_string())
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-        self.end_date
-            .update(cx, |state, cx| state.set_value(date, window, cx));
+        cx.notify();
+    }
+
+    /// 结束日期选定（宿主根级纯日期选择器回写）：落库口径为当日 23:59:59。
+    pub fn set_end_date(&mut self, picked_ms: Option<i64>, cx: &mut Context<Self>) {
+        if let Some(ms) = picked_ms {
+            self.draft.end_type = 1;
+            self.draft.end_param = crate::date_utils::end_of_day(ms);
+            self.error = None;
+        }
         cx.notify();
     }
 
@@ -125,7 +123,7 @@ impl RepeatEditor {
         let Some(focused) = window.focused(cx) else {
             return false;
         };
-        [&self.interval, &self.end_count, &self.end_date]
+        [&self.interval, &self.end_count]
             .iter()
             .any(|input| input.read(cx).focus_handle(cx) == focused)
     }
@@ -156,14 +154,14 @@ impl RepeatEditor {
                     .max(1);
                 draft.end_param = count;
             }
-            1 => match parse_date(self.end_date.read(cx).value().as_str()) {
-                Some(ms) => draft.end_param = ms,
-                None => {
-                    self.error = Some("结束日期格式应为 YYYY-MM-DD".into());
+            1 => {
+                if draft.end_param <= 0 {
+                    self.error = Some("请选择结束日期".into());
                     cx.notify();
                     return;
                 }
-            },
+                draft.end_param = crate::date_utils::end_of_day(draft.end_param);
+            }
             _ => draft.end_param = 0,
         }
         if draft.mode != 2 && draft.mode != 3 {
@@ -249,15 +247,14 @@ impl RepeatEditor {
         chip(p, ("repeat-end", end_type as usize), label, active)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.draft.end_type = end_type;
-                if end_type != 1 {
-                    this.end_date
-                        .update(cx, |state, cx| state.set_value("", window, cx));
-                }
                 if end_type != 2 {
                     this.end_count
                         .update(cx, |state, cx| state.set_value("", window, cx));
                 }
                 this.error = None;
+                if end_type == 1 && this.draft.end_param <= 0 {
+                    cx.emit(RepeatEditorEvent::RequestEndDate(None));
+                }
                 cx.notify();
             }))
             .into_any_element()
@@ -497,7 +494,43 @@ impl Render for RepeatEditor {
                 end = end.child(div().w(px(72.)).child(field::input(&self.end_count)));
             }
             if self.draft.end_type == 1 {
-                end = end.child(div().w(px(120.)).child(field::input(&self.end_date)));
+                let end_text = if self.draft.end_param > 0 {
+                    Local
+                        .timestamp_millis_opt(self.draft.end_param)
+                        .single()
+                        .map(|dt| dt.format("%Y-%m-%d").to_string())
+                        .unwrap_or_else(|| "选择日期".into())
+                } else {
+                    "选择日期".to_string()
+                };
+                let has_value = self.draft.end_param > 0;
+                end = end.child(
+                    div()
+                        .id("repeat-end-date")
+                        .role(Role::Button)
+                        .aria_label("选择结束日期")
+                        .tab_index(0)
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .h(px(28.))
+                        .px(px(SPACE_SM))
+                        .rounded(px(crate::ui::tokens::RADIUS))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(if has_value { p.ink } else { p.muted })
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(p.hover))
+                        .child(crate::ui::widgets::icon("icons/calendar.svg", 13., p.muted))
+                        .child(end_text)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let current =
+                                (this.draft.end_param > 0).then_some(this.draft.end_param);
+                            cx.emit(RepeatEditorEvent::RequestEndDate(current));
+                        })),
+                );
             }
             card = card.child(end);
             card = card.child(
@@ -602,16 +635,4 @@ fn chip(
         .cursor_pointer()
         .hover(move |style| style.bg(p.hover))
         .child(label)
-}
-
-fn parse_date(raw: &str) -> Option<i64> {
-    let date = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok()?;
-    let naive = date.and_hms_opt(23, 59, 59)?;
-    Some(
-        Local
-            .from_local_datetime(&naive)
-            .single()
-            .map(|dt| dt.timestamp_millis())
-            .unwrap_or_else(|| naive.and_utc().timestamp_millis()),
-    )
 }

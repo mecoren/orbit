@@ -4886,6 +4886,10 @@ impl Render for OrbitApp {
             if let Some(view) = self.detail_view.clone() {
                 root_children.push(view.read(cx).date_picker_overlay().into_any_element());
             }
+            // 保存筛选器日期选择器挂根层：全窗遮罩，不被 520 弹层滚动区裁切。
+            if let Some(view) = self.saved_filter_view.clone() {
+                root_children.push(view.read(cx).date_picker_overlay().into_any_element());
+            }
             root_children.push(self.comment_overlay(&p, cx));
             root_children.push(self.tooltip_host.clone().into_any_element());
             // 菜单最后挂：独立 overlay，盖住页面与对话框。

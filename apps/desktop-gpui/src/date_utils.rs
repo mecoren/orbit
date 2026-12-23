@@ -74,6 +74,30 @@ pub fn start_of_day(ms: i64) -> i64 {
     start_of_day_opt(ms).unwrap_or(ms)
 }
 
+/// 某本地日历日的 23:59:59 毫秒（重复规则「结束=日期」落库口径，Tauri 同款）。
+pub fn end_of_day(ms: i64) -> i64 {
+    let Some(date) = local_date(ms) else {
+        return ms;
+    };
+    let Some(naive) = date.and_hms_opt(23, 59, 59) else {
+        return ms;
+    };
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(value) => value.timestamp_millis(),
+        LocalResult::Ambiguous(_, latest) => latest.timestamp_millis(),
+        LocalResult::None => ms,
+    }
+}
+
+/// 日期选择器可选年份范围（Tauri `YEAR_MIN..=YEAR_MAX`）。
+pub const PICKER_YEAR_MIN: i32 = 1900;
+pub const PICKER_YEAR_MAX: i32 = 2100;
+
+/// 年份分页起始年：12 年一页，尽量居中当前年并夹在可选范围内。
+pub fn picker_year_page_start(year: i32) -> i32 {
+    (year - 5).clamp(PICKER_YEAR_MIN, PICKER_YEAR_MAX - 11)
+}
+
 /// 按本地日历增减天数，返回目标日零点毫秒，等价 TS
 /// `addDays(new Date(ms), days)`（内部先 `startOfDay`）。无效时间戳原样返回。
 pub fn add_days(ms: i64, days: i64) -> i64 {

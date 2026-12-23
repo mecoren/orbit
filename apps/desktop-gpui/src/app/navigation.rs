@@ -141,6 +141,16 @@ impl OrbitApp {
             }
             return true;
         }
+        if self
+            .saved_filter_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).date_picker_open(cx))
+        {
+            if let Some(view) = self.saved_filter_view.clone() {
+                view.update(cx, |dialog, cx| dialog.cancel_date_picker(cx));
+            }
+            return true;
+        }
         if self.picker_target.is_some() {
             self.picker_target = None;
             self.date_picker.update(cx, |picker, cx| picker.cancel(cx));

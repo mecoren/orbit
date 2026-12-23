@@ -92,45 +92,6 @@ fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
         .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
 }
 
-/// 把某毫秒所在本地日期的 `hour:minute` 换成绝对毫秒（草稿截止相对档用）。
-fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
-    use chrono::{Datelike as _, TimeZone as _};
-    let Some(dt) = chrono::Local.timestamp_millis_opt(ms).single() else {
-        return ms;
-    };
-    chrono::Local
-        .with_ymd_and_hms(dt.year(), dt.month(), dt.day(), hour, minute, 0)
-        .single()
-        .map(|at| at.timestamp_millis())
-        .unwrap_or(ms)
-}
-
-/// 草稿截止时间的相对提醒档（Tauri `buildReminderDueOptions` 同口径）：
-/// 截止当天 09:00、截止前 1 小时 / 30 分钟 / 15 分钟；同刻只保留首项。
-fn relative_reminder_options(due: Option<i64>) -> Vec<(String, i64)> {
-    let Some(due) = due else {
-        return Vec::new();
-    };
-    let mut options = vec![("截止当天 09:00".to_string(), local_hm_on(due, 9, 0))];
-    for (label, minutes) in [
-        ("截止前 1 小时", 60i64),
-        ("截止前 30 分钟", 30),
-        ("截止前 15 分钟", 15),
-    ] {
-        options.push((label.to_string(), due - minutes * 60_000));
-    }
-    let mut seen: Vec<i64> = Vec::new();
-    options.retain(|(_, at)| {
-        if seen.contains(at) {
-            false
-        } else {
-            seen.push(*at);
-            true
-        }
-    });
-    options
-}
-
 /// 持续提醒间隔档位（分钟；与详情/设置同序）。
 const REMINDER_INTERVAL_CHOICES: [i64; 6] = [1, 5, 10, 15, 30, 60];
 
@@ -174,6 +135,14 @@ fn status_colors(p: &Palette) -> [Hsla; 3] {
     [p.muted, p.accent, p.success()]
 }
 
+/// 新建抽屉日期选择器的本次写回目标（R60：开始/截止/重复结束）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreatePickerTarget {
+    Start,
+    Due,
+    RepeatEnd,
+}
+
 /// 右侧任务新建抽屉（overlay 面板）。
 pub struct CreateDrawer {
     handle: Handle,
@@ -185,6 +154,8 @@ pub struct CreateDrawer {
     labels: Vec<TodoLabel>,
     title: Entity<InputState>,
     description: Entity<TextareaState>,
+    /// 描述编辑态（false = Markdown 展示态，点击进入编辑；Tauri 双态同口径）。
+    desc_editing: bool,
     duration: Entity<InputState>,
     /// 选中的标签 id（提交时按此顺序逐条建 task_label）。
     selected_labels: Vec<i64>,
@@ -199,9 +170,9 @@ pub struct CreateDrawer {
     reminder_constant: bool,
     /// 持续提醒间隔（分钟；开启持续提醒时生效）。
     reminder_interval_min: i64,
-    /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
+    /// 日期时间选择器（开始/截止/重复结束共用；`picker_target` 标记应用目标）。
     date_picker: Entity<DatePicker>,
-    picker_due: bool,
+    picker_target: CreatePickerTarget,
     project_id: Option<i64>,
     priority: i32,
     status: String,
@@ -262,6 +233,7 @@ impl CreateDrawer {
             labels: Vec::new(),
             title,
             description,
+            desc_editing: false,
             duration,
             selected_labels: Vec::new(),
             new_label,
@@ -273,7 +245,7 @@ impl CreateDrawer {
                 crate::settings::load().constant_interval_ms,
             ),
             date_picker: date_picker.clone(),
-            picker_due: true,
+            picker_target: CreatePickerTarget::Due,
             project_id: None,
             priority: 0,
             status: "pending".to_string(),
@@ -335,10 +307,22 @@ impl CreateDrawer {
         let desc_sub = cx.subscribe_in(
             &this.description,
             window,
-            |_this, _input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    // 实时 5000 字符上限（Tauri textarea maxLength）：超限即钳回。
+                    let value = input.read(cx).value().to_string();
+                    if value.chars().count() > logic::DESCRIPTION_MAX_CHARS {
+                        let clamped = logic::clamp_description(&value);
+                        input.update(cx, |state, cx| state.set_value(clamped, window, cx));
+                    }
                     cx.notify();
                 }
+                InputEvent::PressEnter { secondary, .. }
+                    if *secondary && !input.read(cx).is_composing() =>
+                {
+                    this.finish_desc_edit(cx);
+                }
+                _ => {}
             },
         );
         this.subscriptions.push(desc_sub);
@@ -347,11 +331,15 @@ impl CreateDrawer {
             window,
             |this, _, event: &DatePickerEvent, _window, cx| {
                 if let DatePickerEvent::Picked(value) = event {
-                    if this.picker_due {
-                        this.set_due_date(*value, cx);
-                    } else {
-                        this.set_start_date(*value, cx);
+                    match this.picker_target {
+                        CreatePickerTarget::Start => this.set_start_date(*value, cx),
+                        CreatePickerTarget::Due => this.set_due_date(*value, cx),
+                        CreatePickerTarget::RepeatEnd => {
+                            let editor = this.repeat_editor.clone();
+                            editor.update(cx, |editor, cx| editor.set_end_date(*value, cx));
+                        }
                     }
+                    cx.notify();
                 }
             },
         );
@@ -359,12 +347,19 @@ impl CreateDrawer {
         let repeat_sub = cx.subscribe_in(
             &repeat_editor,
             window,
-            |this, _, event: &RepeatEditorEvent, _window, cx| {
-                this.repeat_open = false;
-                if let RepeatEditorEvent::Applied(draft) = event {
+            |this, _, event: &RepeatEditorEvent, _window, cx| match event {
+                RepeatEditorEvent::Applied(draft) => {
+                    this.repeat_open = false;
                     this.set_repeat_full(*draft, cx);
+                    cx.notify();
                 }
-                cx.notify();
+                RepeatEditorEvent::Cancelled => {
+                    this.repeat_open = false;
+                    cx.notify();
+                }
+                RepeatEditorEvent::RequestEndDate(current) => {
+                    this.open_repeat_end_picker(*current, cx);
+                }
             },
         );
         this.subscriptions.push(repeat_sub);
@@ -418,6 +413,7 @@ impl CreateDrawer {
         self.reminder_constant = false;
         self.reminder_interval_min =
             logic::default_constant_interval_min(crate::settings::load().constant_interval_ms);
+        self.desc_editing = false;
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -480,6 +476,10 @@ impl CreateDrawer {
                     }
                     if this.date_picker.read(cx).is_open() {
                         return false;
+                    }
+                    if this.desc_editing {
+                        this.finish_desc_edit(cx);
+                        return true;
                     }
                     if this.confirm_discard {
                         this.confirm_discard = false;
@@ -595,6 +595,7 @@ impl CreateDrawer {
         self.repeat_month_mode = 0;
         self.repeat_nth_week = 0;
         self.repeat_open = false;
+        self.desc_editing = false;
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -786,14 +787,48 @@ impl CreateDrawer {
         cx.notify();
     }
 
-    /// 打开日期时间选择器（due = true 写截止，false 写开始）。
+    /// 打开日期时间选择器（due = true 写截止，false 写开始纯日期）。
     fn open_date_picker(&mut self, due: bool, cx: &mut Context<Self>) {
-        self.picker_due = due;
+        self.picker_target = if due {
+            CreatePickerTarget::Due
+        } else {
+            CreatePickerTarget::Start
+        };
         let current = if due { self.due_date } else { self.start_date };
         let title = if due { "截止日期" } else { "开始日期" };
-        self.date_picker
-            .update(cx, |picker, cx| picker.open(current, title, cx));
+        self.date_picker.update(cx, |picker, cx| {
+            if due {
+                picker.open(current, title, cx);
+            } else {
+                picker.open_date_only(current, title, cx);
+            }
+        });
         cx.notify();
+    }
+
+    /// 重复规则结束日期：纯日期选择器（落库 23:59:59 由编辑器归一）。
+    fn open_repeat_end_picker(&mut self, current: Option<i64>, cx: &mut Context<Self>) {
+        self.picker_target = CreatePickerTarget::RepeatEnd;
+        self.date_picker.update(cx, |picker, cx| {
+            picker.open_date_only(current, "结束日期", cx)
+        });
+        cx.notify();
+    }
+
+    /// 描述展示态 → 编辑态（聚焦多行输入；Tauri DescriptionDraft 同口径）。
+    fn begin_desc_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.desc_editing = true;
+        let handle = self.description.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 描述编辑态 → 展示态（保留草稿，不丢弃；Ctrl+Enter / Esc / 失焦共用）。
+    fn finish_desc_edit(&mut self, cx: &mut Context<Self>) {
+        if self.desc_editing {
+            self.desc_editing = false;
+            cx.notify();
+        }
     }
 
     fn set_due_date(&mut self, due_date: Option<i64>, cx: &mut Context<Self>) {
@@ -1439,21 +1474,50 @@ impl CreateDrawer {
             menu
         };
         let repeat_text = repeat_draft.label();
-        let repeat_cell = Self::info_cell(
+        let repeat_value = Self::value_button(
             p,
-            "icons/repeat.svg",
-            "重复",
-            Self::value_button(
-                p,
-                "create-repeat",
-                Some("icons/repeat.svg"),
-                p.muted,
-                repeat_text.to_string(),
-                if repeat_mode == 0 { p.muted } else { p.ink },
-                repeat_menu,
-                cx,
-            ),
+            "create-repeat",
+            Some("icons/repeat.svg"),
+            p.muted,
+            repeat_text.to_string(),
+            if repeat_mode == 0 { p.muted } else { p.ink },
+            repeat_menu,
+            cx,
         );
+        let mut repeat_row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .child(repeat_value);
+        let repeat_preview_input = logic::RepeatLabelInput {
+            mode: repeat_mode,
+            after: self.repeat_after,
+            weekdays: repeat_weekdays,
+            end_type: self.repeat_end_type,
+            end_param: self.repeat_end_param,
+            from_done: self.repeat_from_done,
+            month_mode: self.repeat_month_mode,
+            nth_week: self.repeat_nth_week,
+        };
+        if let Some(next) = logic::next_repeat_preview(
+            repeat_preview_input,
+            self.due_date,
+            chrono::Local::now().timestamp_millis(),
+        ) {
+            repeat_row = repeat_row.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(theme::RADIUS_SM))
+                    .bg(p.accent_soft())
+                    .text_size(crate::theme::font(10.))
+                    .text_color(p.accent)
+                    .child(format!("下次 {next}")),
+            );
+        }
+        let repeat_cell =
+            Self::info_cell(p, "icons/repeat.svg", "重复", repeat_row.into_any_element());
 
         div()
             .flex()
@@ -1500,35 +1564,99 @@ impl CreateDrawer {
     }
 
     fn render_description(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let count = self.description.read(cx).value().chars().count();
-        div()
-            .flex()
-            .flex_col()
-            .child(Self::section_header(p, "icons/square-pen.svg", "描述"))
-            .child(
+        let value = self.description.read(cx).value().to_string();
+        let count = value.chars().count();
+        let mut section =
+            div()
+                .flex()
+                .flex_col()
+                .child(Self::section_header(p, "icons/square-pen.svg", "描述"));
+        if self.desc_editing {
+            section = section
+                .child(
+                    div()
+                        .rounded(px(theme::RADIUS_MD))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .p(px(SPACE_SM))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                            if event.keystroke.key == "escape" {
+                                this.finish_desc_edit(cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(
+                            Textarea::new(&self.description)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(crate::theme::font(13.))
+                                .h(px(96.)),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(SPACE_XS))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(crate::theme::font(11.))
+                        .text_color(p.muted)
+                        .child("Ctrl+Enter 完成 · Esc 收起")
+                        .child(format!("{count}/{}", logic::DESCRIPTION_MAX_CHARS)),
+                );
+        } else if value.trim().is_empty() {
+            section = section.child(
                 div()
-                    .rounded(px(theme::RADIUS_MD))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .p(px(SPACE_SM))
-                    .child(
-                        Textarea::new(&self.description)
-                            .appearance(false)
-                            .bordered(false)
-                            .text_size(crate::theme::font(13.))
-                            .h(px(96.)),
-                    ),
-            )
-            .child(
+                    .id("create-desc-empty")
+                    .role(Role::Button)
+                    .aria_label("添加描述")
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS_SM))
+                    .px(px(SPACE_XS))
+                    .py(px(SPACE_XS))
+                    .text_size(crate::theme::font(13.))
+                    .text_color(p.muted.opacity(0.6))
+                    .hover(move |style| style.text_color(p.ink))
+                    .child("+ 添加描述")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.begin_desc_edit(window, cx)
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+                            this.begin_desc_edit(window, cx);
+                            cx.stop_propagation();
+                        }
+                    })),
+            );
+        } else {
+            section = section.child(
                 div()
-                    .mt(px(SPACE_XS))
-                    .flex()
-                    .justify_end()
-                    .text_size(crate::theme::font(11.))
-                    .text_color(p.muted)
-                    .child(format!("{count}/{}", logic::DESCRIPTION_MAX_CHARS)),
-            )
-            .into_any_element()
+                    .id("create-desc-preview")
+                    .role(Role::Button)
+                    .aria_label("点击编辑描述（支持 Markdown）")
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS_SM))
+                    .px(px(SPACE_XS))
+                    .py(px(SPACE_XS))
+                    .max_h(px(256.))
+                    .overflow_y_scroll()
+                    .hover(move |style| style.bg(p.hover))
+                    .child(crate::views::markdown::render_markdown(&value, p, 13.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.begin_desc_edit(window, cx)
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+                            this.begin_desc_edit(window, cx);
+                            cx.stop_propagation();
+                        }
+                    })),
+            );
+        }
+        section.into_any_element()
     }
 
     fn render_labels(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -1667,7 +1795,10 @@ impl CreateDrawer {
     /// 22:00 / 明天 09:00 / 下周一 09:00）+ 不提醒（Tauri `kind="datetime"`）。
     fn render_reminder(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let now = chrono::Local::now().timestamp_millis();
-        let relative = relative_reminder_options(self.due_date);
+        let duration_value = self.duration.read(cx).value();
+        let duration = parse_duration_minutes(duration_value.as_ref());
+        // 相对档统一走 logic::reminder_presets（含结束时刻/截止 09:00/前推 1h·30m·15m）。
+        let relative = logic::reminder_presets(self.due_date, self.start_date, duration);
         let has_relative = !relative.is_empty();
         let mut timing: Vec<(String, Option<i64>)> = logic::quick_datetime_options(now)
             .into_iter()
@@ -1682,17 +1813,20 @@ impl CreateDrawer {
         let constant_checked = self.reminder_constant;
         let app = self.app.clone();
         let menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
-            for (label, value) in relative.iter() {
+            for (label, hint, value) in relative.iter() {
                 let entity = entity.clone();
                 let label = label.clone();
+                let hint = hint.clone();
                 let value = *value;
-                menu = menu.item(
-                    OrbitMenuItem::new(label)
-                        .checked(selected == Some(value))
-                        .on_click(move |_window, cx| {
-                            entity.update(cx, |this, cx| this.set_reminder(Some(value), cx));
-                        }),
-                );
+                let mut item = OrbitMenuItem::new(label)
+                    .checked(selected == Some(value))
+                    .on_click(move |_window, cx| {
+                        entity.update(cx, |this, cx| this.set_reminder(Some(value), cx));
+                    });
+                if let Some(hint) = hint {
+                    item = item.hint(hint);
+                }
+                menu = menu.item(item);
             }
             if has_relative {
                 menu = menu.item(OrbitMenuItem::separator());
@@ -2042,14 +2176,18 @@ mod tests {
     #[test]
     fn relative_reminder_options_follow_due_offsets() {
         let due = local_at(2, 18, 0);
-        let options = relative_reminder_options(Some(due));
+        let options = logic::reminder_presets(Some(due), None, None);
         assert_eq!(options.len(), 4);
         assert_eq!(options[0].0, "截止当天 09:00");
-        assert_eq!(options[0].1, local_hm_on(due, 9, 0));
-        assert_eq!(options[1].1, due - 60 * 60_000);
-        assert_eq!(options[2].1, due - 30 * 60_000);
-        assert_eq!(options[3].1, due - 15 * 60_000);
-        assert!(relative_reminder_options(None).is_empty());
+        assert_eq!(options[1].2, due - 60 * 60_000);
+        assert_eq!(options[2].2, due - 30 * 60_000);
+        assert_eq!(options[3].2, due - 15 * 60_000);
+        assert!(logic::reminder_presets(None, None, None).is_empty());
+        // 结束时刻置组首（开始带时刻 + 正时长）。
+        let start = local_at(2, 10, 0);
+        let with_end = logic::reminder_presets(Some(due), Some(start), Some(90));
+        assert_eq!(with_end[0].0, "结束时");
+        assert_eq!(with_end[0].2, start + 90 * 60_000);
     }
 
     #[test]

@@ -1406,6 +1406,114 @@ fn repeat_label_appends_end_and_from_done_suffix() {
     );
 }
 
+// ── R60 重复规则「下次」预览（Tauri nextRepeatLabel 同口径）────────────
+
+fn local_local_ms(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .single()
+        .expect("valid local datetime")
+        .timestamp_millis()
+}
+
+fn repeat_preview(
+    mode: i32,
+    after: i64,
+    anchor: Option<i64>,
+    now: i64,
+    from_done: i32,
+    weekdays: i32,
+    month_mode: i32,
+    nth_week: i32,
+) -> Option<String> {
+    logic::next_repeat_preview(
+        logic::RepeatLabelInput {
+            mode,
+            after,
+            weekdays,
+            from_done,
+            month_mode,
+            nth_week,
+            ..Default::default()
+        },
+        anchor,
+        now,
+    )
+}
+
+#[test]
+fn next_repeat_preview_covers_modes_and_from_done() {
+    let anchor = local_local_ms(2026, 12, 24, 10, 0);
+    let now = local_local_ms(2026, 12, 24, 12, 0);
+    // 无规则 / 无锚点不渲染。
+    assert_eq!(repeat_preview(0, 1, Some(anchor), now, 0, 0, 0, 0), None);
+    assert_eq!(repeat_preview(1, 1, None, now, 0, 0, 0, 0), None);
+    // 每天：按原锚点快进到 now 之后 → 12/25。
+    assert_eq!(
+        repeat_preview(1, 1, Some(anchor), now, 0, 0, 0, 0).as_deref(),
+        Some("12月25日（周五）")
+    );
+    // 每 3 天：锚点 12/24 + 3 天 → 12/27（周日）。
+    assert_eq!(
+        repeat_preview(1, 3, Some(anchor), now, 0, 0, 0, 0).as_deref(),
+        Some("12月27日（周日）")
+    );
+    // 按完成日：锚点抬到 now，再推进一个完整周期 → 12/25 12:00。
+    assert_eq!(
+        repeat_preview(1, 1, Some(anchor), now, 1, 0, 0, 0).as_deref(),
+        Some("12月25日（周五）")
+    );
+    // 月第 N 个星期：锚点 12/24 是第 4 个周四，取最后一个周四 → 明年 1/28。
+    assert_eq!(
+        repeat_preview(3, 1, Some(anchor), now, 0, 8, 1, 6).as_deref(),
+        Some("1月28日（周四）")
+    );
+    // 每年：下一年同月日 → 2027/12/24（周五）。
+    assert_eq!(
+        repeat_preview(4, 1, Some(anchor), now, 0, 0, 0, 0).as_deref(),
+        Some("12月24日（周五）")
+    );
+    assert_eq!(
+        logic::format_cn_date(local_local_ms(2026, 12, 24, 10, 0)),
+        "12月24日（周四）"
+    );
+}
+
+#[test]
+fn next_repeat_preview_weekly_mask_hits_next_matching_weekday() {
+    let anchor = local_local_ms(2026, 12, 24, 10, 0); // 周四
+    let now = local_local_ms(2026, 12, 24, 12, 0);
+    // 仅周一（bit0）→ 下一个周一 12/28。
+    assert_eq!(
+        repeat_preview(2, 1, Some(anchor), now, 0, 1, 0, 0).as_deref(),
+        Some("12月28日（周一）")
+    );
+    // 含周五（bit4）→ 次日 12/25。
+    assert_eq!(
+        repeat_preview(2, 1, Some(anchor), now, 0, 1 | 16, 0, 0).as_deref(),
+        Some("12月25日（周五）")
+    );
+}
+
+#[test]
+fn picker_year_pages_clamp_and_end_of_day_is_local_2359() {
+    assert_eq!(date_utils::picker_year_page_start(2026), 2021);
+    assert_eq!(date_utils::picker_year_page_start(1900), 1900);
+    assert_eq!(date_utils::picker_year_page_start(2100), 2089);
+    let day = local_local_ms(2026, 12, 24, 12, 0);
+    let end = date_utils::end_of_day(day);
+    let dt = chrono::Local
+        .timestamp_millis_opt(end)
+        .single()
+        .expect("valid local end of day");
+    assert_eq!(
+        dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+        "2026-12-24 23:59:59"
+    );
+    assert_eq!(date_utils::start_of_day(end), date_utils::start_of_day(day));
+}
+
 // ── R7 视图新建默认值（18l）──────────────────────────────────────────
 
 #[test]

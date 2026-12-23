@@ -18,7 +18,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
-    KeyDownEvent, Role, SharedString, Stateful, Window, div, px,
+    KeyDownEvent, Role, SharedString, Stateful, Subscription, Window, div, px,
 };
 use orbit_core::api::{business_api, saved_filter_api};
 use orbit_core::models::business::{
@@ -32,6 +32,7 @@ use crate::theme::{Palette, RADIUS_CARD};
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
+use crate::views::date_picker::{DatePicker, DatePickerEvent};
 
 /// 弹层宽度。
 const SHEET_WIDTH: f32 = 520.;
@@ -221,17 +222,6 @@ fn date_text(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// `YYYY-MM-DD` → 本地零点毫秒；非法返回 None。
-fn parse_date_ms(text: &str) -> Option<i64> {
-    use chrono::{NaiveDate, TimeZone};
-    let date = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
-    let midnight = date.and_hms_opt(0, 0, 0)?;
-    chrono::Local
-        .from_local_datetime(&midnight)
-        .single()
-        .map(|value| value.timestamp_millis())
-}
-
 /// 筛选器弹层。
 pub struct SavedFilterDialog {
     service: Handle,
@@ -246,11 +236,11 @@ pub struct SavedFilterDialog {
     /// 项目/标签全集（多选行渲染用）。
     projects: Vec<TodoProject>,
     labels: Vec<TodoLabel>,
-    /// 日期范围输入（YYYY-MM-DD；截止起/止、创建起、完成起）。
-    due_from_input: Entity<InputState>,
-    due_until_input: Entity<InputState>,
-    created_from_input: Entity<InputState>,
-    done_from_input: Entity<InputState>,
+    /// 日期范围（纯日期选择器；截止起/止、创建起、完成起）。
+    date_picker: Entity<DatePicker>,
+    /// 当前选择器写回字段：0=截止起 1=截止止 2=创建起 3=完成起。
+    picker_field: usize,
+    picker_sub: Option<Subscription>,
     /// 正在编辑的筛选器 id（改名 + 改条件）。
     renaming: Option<i64>,
     /// 条件 JSON 损坏：禁止保存，绝不能用空条件覆盖原筛选器（不可逆）。
@@ -268,14 +258,8 @@ pub struct SavedFilterDialog {
 impl SavedFilterDialog {
     pub fn new(service: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("筛选器名称"));
-        let date = |window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"))
-        };
-        let due_from_input = date(window, cx);
-        let due_until_input = date(window, cx);
-        let created_from_input = date(window, cx);
-        let done_from_input = date(window, cx);
-        Self {
+        let date_picker = cx.new(|cx| DatePicker::new(window, cx));
+        let mut this = Self {
             service,
             pool: None,
             open: false,
@@ -286,17 +270,50 @@ impl SavedFilterDialog {
             conditions: Conditions::default(),
             projects: Vec::new(),
             labels: Vec::new(),
-            due_from_input,
-            due_until_input,
-            created_from_input,
-            done_from_input,
+            date_picker: date_picker.clone(),
+            picker_field: 0,
+            picker_sub: None,
             renaming: None,
             conditions_broken: false,
             confirm_delete: None,
             focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             form_scroll: ScrollHandle::new(),
-        }
+        };
+        this.picker_sub = Some(cx.subscribe_in(
+            &date_picker,
+            window,
+            |this, _, event: &DatePickerEvent, _window, cx| {
+                if let DatePickerEvent::Picked(value) = event {
+                    match this.picker_field {
+                        0 => this.conditions.due_from = *value,
+                        1 => this.conditions.due_until = *value,
+                        2 => this.conditions.created_from = *value,
+                        _ => this.conditions.done_from = *value,
+                    }
+                    // 截止区间一选即接管该维度（Tauri 同口径：清相对窗口/仅逾期互斥）。
+                    if this.picker_field <= 1 {
+                        this.conditions.due_within_days = None;
+                        this.conditions.due_overdue = None;
+                    }
+                    cx.notify();
+                }
+            },
+        ));
+        this
+    }
+
+    /// 根级挂载的日期选择器实体（宿主把它作为全窗 overlay 渲染）。
+    pub fn date_picker_overlay(&self) -> Entity<DatePicker> {
+        self.date_picker.clone()
+    }
+
+    pub fn date_picker_open(&self, cx: &App) -> bool {
+        self.date_picker.read(cx).is_open()
+    }
+
+    pub fn cancel_date_picker(&mut self, cx: &mut Context<Self>) {
+        self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
     }
 
     /// 打开弹层；`preset` 是「从当前列表条件另存」的初始条件。
@@ -324,14 +341,8 @@ impl SavedFilterDialog {
         };
         self.name_input
             .update(cx, |state, cx| state.set_value("", window, cx));
-        self.due_from_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.due_until_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.created_from_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.done_from_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        // 打开即关闭残留的日期选择器（条件已重置为空）。
+        self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
         self.refresh(cx);
         // 打开即接管焦点：focus_trap 激活，Esc 由卡片收到后再卸载。
         window.focus(&self.focus, cx);
@@ -349,6 +360,7 @@ impl SavedFilterDialog {
             self.confirm_delete = None;
             self.conditions_broken = false;
             self.pool = None;
+            self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
             cx.emit(SavedFilterEvent::Closed);
             cx.notify();
         }
@@ -429,36 +441,17 @@ impl SavedFilterDialog {
             cx.notify();
             return;
         }
-        let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let date_fields = [
-            ("截止起", text(&self.due_from_input)),
-            ("截止止", text(&self.due_until_input)),
-            ("创建起", text(&self.created_from_input)),
-            ("完成起", text(&self.done_from_input)),
-        ];
-        for (label, raw) in &date_fields {
-            if !raw.is_empty() && parse_date_ms(raw).is_none() {
-                self.message = Some(format!("{label}日期格式应为 YYYY-MM-DD").into());
-                cx.notify();
-                return;
-            }
-        }
-        let due_from = parse_date_ms(&date_fields[0].1);
-        let due_until = parse_date_ms(&date_fields[1].1);
-        if crate::logic::due_range_is_inverted(due_from, due_until) {
+        if crate::logic::due_range_is_inverted(self.conditions.due_from, self.conditions.due_until)
+        {
             self.message = Some("截止区间起始日必须早于结束日（左闭右开）".into());
             cx.notify();
             return;
         }
         // 截止区间与「相对窗口/仅逾期」互斥（Tauri 同口径）：区间一旦填写即接管该维度。
-        if due_from.is_some() || due_until.is_some() {
+        if self.conditions.due_from.is_some() || self.conditions.due_until.is_some() {
             self.conditions.due_within_days = None;
             self.conditions.due_overdue = None;
         }
-        self.conditions.due_from = due_from;
-        self.conditions.due_until = due_until;
-        self.conditions.created_from = parse_date_ms(&date_fields[2].1);
-        self.conditions.done_from = parse_date_ms(&date_fields[3].1);
         let conditions = self.conditions.to_json();
         let renaming = self.renaming;
         self.name_input
@@ -596,8 +589,8 @@ impl SavedFilterDialog {
         &mut self,
         field: ConditionField,
         index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
     ) {
         match field {
             ConditionField::Status => {
@@ -612,13 +605,9 @@ impl SavedFilterDialog {
                 self.conditions.priority_min = (index > 0).then_some(index as i32 - 1);
             }
             ConditionField::Due => {
-                // 选相对窗口/仅逾期时清空绝对区间输入（三互斥，Tauri 同口径）。
+                // 选相对窗口/仅逾期时清空绝对区间（三互斥，Tauri 同口径）。
                 self.conditions.due_from = None;
                 self.conditions.due_until = None;
-                self.due_from_input
-                    .update(cx, |state, cx| state.set_value("", window, cx));
-                self.due_until_input
-                    .update(cx, |state, cx| state.set_value("", window, cx));
                 let windows = crate::logic::DUE_WINDOW_CHOICES.len();
                 if index == 0 {
                     self.conditions.due_overdue = None;
@@ -702,6 +691,113 @@ impl SavedFilterDialog {
             )
             .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint))
             .into_any_element()
+    }
+
+    /// 单个绝对日期字段（纯日期选择器触发钮 + 清空；无自由文本，非法输入不可产生）。
+    fn date_field_row(
+        &self,
+        p: &Palette,
+        label: &'static str,
+        field: usize,
+        value: Option<i64>,
+        title: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let display = value.map(date_text).unwrap_or_default();
+        let has_value = value.is_some();
+        let trigger = div()
+            .id(SharedString::from(format!("filter-date-{field}")))
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!("选择{label}")))
+            .tab_index(0)
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .h(px(28.))
+            .px(px(SPACE_SM))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.control)
+            .text_size(crate::theme::font(FONT_XS))
+            .text_color(if has_value { p.ink } else { p.muted })
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.hover))
+            .child(widgets::icon("icons/calendar.svg", 13., p.muted))
+            .child(if has_value {
+                display
+            } else {
+                "选择日期".to_string()
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.picker_field = field;
+                let current = match field {
+                    0 => this.conditions.due_from,
+                    1 => this.conditions.due_until,
+                    2 => this.conditions.created_from,
+                    _ => this.conditions.done_from,
+                };
+                this.date_picker.update(cx, |picker, cx| {
+                    picker.open_date_only(current, title, cx);
+                });
+                cx.notify();
+            }));
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .h(px(32.))
+            .child(
+                div()
+                    .w(px(88.))
+                    .flex_shrink_0()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .child(trigger),
+            );
+        if has_value {
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("filter-date-clear-{field}")))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(format!("清除{label}")))
+                    .tab_index(0)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.))
+                    .rounded(px(RADIUS))
+                    .cursor_pointer()
+                    .text_color(p.muted)
+                    .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                    .child(widgets::icon(widgets::icons::X, 12., p.muted))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        match field {
+                            0 => this.conditions.due_from = None,
+                            1 => this.conditions.due_until = None,
+                            2 => this.conditions.created_from = None,
+                            _ => this.conditions.done_from = None,
+                        }
+                        if field <= 1 {
+                            this.conditions.due_within_days = None;
+                            this.conditions.due_overdue = None;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        row.into_any_element()
     }
 
     /// 14 键条件编辑区：状态/优先级/截止预设/收藏/项目/标签/日期/存在性。
@@ -901,54 +997,30 @@ impl SavedFilterDialog {
 
         form = form.child(projects_row).child(labels_row);
 
-        let date_row = |label: &'static str, input: &Entity<InputState>| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .h(px(32.))
-                .child(
-                    div()
-                        .w(px(88.))
-                        .flex_shrink_0()
-                        .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.muted)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(28.))
-                        .px(px(SPACE_SM))
-                        .rounded(px(RADIUS))
-                        .border_1()
-                        .border_color(p.stroke)
-                        .bg(p.control)
-                        .flex()
-                        .items_center()
-                        .child(
-                            crate::ui::field::input(input)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                )
-        };
         form = form
-            .child(date_row("截止起", &self.due_from_input))
-            .child(date_row("截止止", &self.due_until_input))
-            .child(date_row("创建起", &self.created_from_input))
-            .child(date_row("完成起", &self.done_from_input));
-        let due_from_raw = self.due_from_input.read(cx).value().trim().to_string();
-        let due_until_raw = self.due_until_input.read(cx).value().trim().to_string();
-        if !due_from_raw.is_empty() || !due_until_raw.is_empty() {
+            .child(self.date_field_row(p, "截止起", 0, self.conditions.due_from, "截止起始日", cx))
+            .child(self.date_field_row(
+                p,
+                "截止止",
+                1,
+                self.conditions.due_until,
+                "截止结束日（不含）",
+                cx,
+            ))
+            .child(self.date_field_row(
+                p,
+                "创建起",
+                2,
+                self.conditions.created_from,
+                "创建晚于",
+                cx,
+            ))
+            .child(self.date_field_row(p, "完成起", 3, self.conditions.done_from, "完成晚于", cx));
+        if self.conditions.due_from.is_some() || self.conditions.due_until.is_some() {
             form = form.child(
                 div().flex().justify_end().child(
                     widgets::button(p, "filter-clear-due-range", "清除区间", ButtonKind::Ghost)
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.due_from_input
-                                .update(cx, |state, cx| state.set_value("", window, cx));
-                            this.due_until_input
-                                .update(cx, |state, cx| state.set_value("", window, cx));
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.conditions.due_from = None;
                             this.conditions.due_until = None;
                             cx.notify();
@@ -956,10 +1028,8 @@ impl SavedFilterDialog {
                 ),
             );
         }
-        if crate::logic::due_range_is_inverted(
-            parse_date_ms(&due_from_raw),
-            parse_date_ms(&due_until_raw),
-        ) {
+        if crate::logic::due_range_is_inverted(self.conditions.due_from, self.conditions.due_until)
+        {
             form = form.child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))
@@ -1150,18 +1220,6 @@ impl Render for SavedFilterDialog {
                                     this.name_input.update(cx, |state, cx| {
                                         state.set_value(name.clone(), window, cx)
                                     });
-                                    let conditions = this.conditions.clone();
-                                    for (input, value) in [
-                                        (&this.due_from_input, conditions.due_from),
-                                        (&this.due_until_input, conditions.due_until),
-                                        (&this.created_from_input, conditions.created_from),
-                                        (&this.done_from_input, conditions.done_from),
-                                    ] {
-                                        let text = value.map(date_text).unwrap_or_default();
-                                        input.update(cx, |state, cx| {
-                                            state.set_value(text.clone(), window, cx)
-                                        });
-                                    }
                                     cx.notify();
                                 },
                             )),

@@ -121,52 +121,12 @@ fn format_full(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// 毫秒时刻是否带时分（零点视为「无时刻」，Tauri `hasTimePart` 同口径）。
-fn has_time_part(ms: i64) -> bool {
-    use chrono::TimeZone as _;
-    chrono::Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .is_some_and(|dt| {
-            use chrono::Timelike as _;
-            dt.hour() != 0 || dt.minute() != 0
-        })
-}
-
-/// 把某毫秒所在本地日期的 `hour:minute` 换成绝对毫秒。
-fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
-    use chrono::{Datelike as _, TimeZone as _};
-    let Some(dt) = chrono::Local.timestamp_millis_opt(ms).single() else {
-        return ms;
-    };
-    chrono::Local
-        .with_ymd_and_hms(dt.year(), dt.month(), dt.day(), hour, minute, 0)
-        .single()
-        .map(|at| at.timestamp_millis())
-        .unwrap_or(ms)
-}
-
-/// 任务结束时刻（Tauri `reminderEndMs` 同口径）：start 带时刻且有正时长用
-/// start+时长；否则 due 带时刻取 due；都没有返回 None。
-fn reminder_end_ms(task: &orbit_core::models::business::TodoTask) -> Option<i64> {
-    if let Some(start) = task.start_date
-        && has_time_part(start)
-        && let Some(minutes) = task.duration_minutes
-        && minutes > 0
-    {
-        return Some(start + minutes * 60_000);
-    }
-    task.due_date.filter(|due| has_time_part(*due))
-}
-
-/// `HH:mm` 提示文案。
-fn hm_text(ms: i64) -> String {
-    use chrono::TimeZone as _;
-    chrono::Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.format("%H:%M").to_string())
-        .unwrap_or_default()
+/// 提醒相对档（Tauri buildReminderDueOptions + reminderEndMs 同口径）：
+/// 结束时刻置组首，其后截止当天 09:00 / 截止前 1h·30m·15m，同刻去重。
+fn reminder_relative_options(
+    task: &orbit_core::models::business::TodoTask,
+) -> Vec<(String, Option<String>, i64)> {
+    logic::reminder_presets(task.due_date, task.start_date, task.duration_minutes)
 }
 
 /// 「添加提醒」菜单条目（N7：点击时构建，渲染帧不再急切拼装）。
@@ -176,36 +136,7 @@ fn reminder_menu_items(
     palette: &Palette,
 ) -> Vec<OrbitMenuItem> {
     let now_ms = chrono::Local::now().timestamp_millis();
-    // 相对档（Tauri buildReminderDueOptions + reminderEndMs 同口径）：
-    // 结束时刻置组首，其后截止当天 09:00 / 截止前 1h·30m·15m，同刻去重。
-    let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
-    if let Some(due) = task.due_date {
-        let day9 = local_hm_on(due, 9, 0);
-        relative.push(("截止当天 09:00".to_string(), Some(hm_text(day9)), day9));
-        for (label, minutes) in [
-            ("截止前 1 小时", 60i64),
-            ("截止前 30 分钟", 30),
-            ("截止前 15 分钟", 15),
-        ] {
-            let at = due - minutes * 60_000;
-            relative.push((label.to_string(), Some(hm_text(at)), at));
-        }
-    }
-    if let Some(end) = reminder_end_ms(task) {
-        relative.insert(0, ("结束时".to_string(), Some(hm_text(end)), end));
-    }
-    let mut seen: Vec<i64> = Vec::new();
-    let relative: Vec<(String, Option<String>, i64)> = relative
-        .into_iter()
-        .filter(|(_, _, at)| {
-            if seen.contains(at) {
-                false
-            } else {
-                seen.push(*at);
-                true
-            }
-        })
-        .collect();
+    let relative = reminder_relative_options(task);
     let mut items: Vec<OrbitMenuItem> = relative
         .into_iter()
         .map(|(label, hint, at)| {
@@ -235,16 +166,16 @@ fn reminder_menu_items(
                 entity.update(cx, |this, cx| this.add_reminder(at, cx));
             })
     }));
+    items.push(OrbitMenuItem::separator());
+    let entity = entity.clone();
+    items.push(
+        OrbitMenuItem::new("自定义日期和时间…")
+            .icon("icons/calendar.svg", palette.muted)
+            .on_click(move |_window, cx| {
+                entity.update(cx, |this, cx| this.open_reminder_new_picker(cx));
+            }),
+    );
     items
-}
-
-/// 解析 `YYYY-MM-DD HH:mm`（本地时区）为绝对毫秒。
-fn parse_local_minute(raw: &str) -> Option<i64> {
-    use chrono::{NaiveDateTime, TimeZone as _};
-    NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M")
-        .ok()
-        .and_then(|datetime| chrono::Local.from_local_datetime(&datetime).single())
-        .map(|datetime| datetime.timestamp_millis())
 }
 
 /// 持续提醒间隔文案（与 Tauri `formatConstantInterval` 同口径：分钟/小时）。
@@ -463,6 +394,16 @@ impl DetailDeleteKind {
     }
 }
 
+/// 详情根级日期选择器的本次写回目标（R60：开始/截止/提醒新增/提醒编辑/重复结束）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DetailPickerTarget {
+    Start,
+    Due,
+    ReminderNew,
+    ReminderEdit(i64),
+    RepeatEnd,
+}
+
 pub struct DetailDrawer {
     handle: tokio::runtime::Handle,
     app: gpui::WeakEntity<crate::app::OrbitApp>,
@@ -495,12 +436,10 @@ pub struct DetailDrawer {
     desc_input: Option<Entity<TextareaState>>,
     desc_sub: Option<Subscription>,
     subtask_input: Entity<InputState>,
-    /// 自定义提醒时间（`YYYY-MM-DD HH:mm`，本地时区）。
-    reminder_at_input: Entity<InputState>,
     /// 正在行内编辑的提醒 id（None = 不在编辑态）。
     reminder_edit: Option<i64>,
-    /// 提醒编辑草稿（`YYYY-MM-DD HH:mm`）。
-    reminder_edit_input: Entity<InputState>,
+    /// 提醒编辑草稿时刻（绝对毫秒；由根级日期时间选择器回写）。
+    reminder_edit_ms: Option<i64>,
     /// 提醒编辑里的「持续提醒」开关与间隔（分钟）。
     reminder_constant: bool,
     reminder_interval_min: i64,
@@ -546,9 +485,9 @@ pub struct DetailDrawer {
     repeat_editor: Entity<RepeatEditor>,
     /// 重复编辑器是否展开。
     repeat_open: bool,
-    /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
+    /// 日期时间选择器（开始/截止/提醒/重复结束共用；`picker_target` 标记应用目标）。
     date_picker: Entity<DatePicker>,
-    picker_due: bool,
+    picker_target: DetailPickerTarget,
     /// 详情主内容滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
     scroll: ScrollHandle,
     subscriptions: Vec<Subscription>,
@@ -564,10 +503,6 @@ impl DetailDrawer {
     ) -> Self {
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
-        let reminder_at_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("自定义提醒：YYYY-MM-DD HH:mm"));
-        let reminder_edit_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD HH:mm"));
         let comment_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("写评论，Ctrl+Enter 提交"));
         let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
@@ -599,9 +534,8 @@ impl DetailDrawer {
             desc_input: None,
             desc_sub: None,
             subtask_input,
-            reminder_at_input,
             reminder_edit: None,
-            reminder_edit_input,
+            reminder_edit_ms: None,
             reminder_constant: false,
             reminder_interval_min: logic::default_constant_interval_min(
                 crate::settings::load().constant_interval_ms,
@@ -628,7 +562,7 @@ impl DetailDrawer {
             repeat_editor: repeat_editor.clone(),
             repeat_open: false,
             date_picker: date_picker.clone(),
-            picker_due: true,
+            picker_target: DetailPickerTarget::Due,
             scroll: ScrollHandle::new(),
             subscriptions: Vec::new(),
         };
@@ -670,11 +604,26 @@ impl DetailDrawer {
             window,
             |this, _, event: &DatePickerEvent, _window, cx| {
                 if let DatePickerEvent::Picked(value) = event {
-                    if this.picker_due {
-                        this.set_due_date(*value, cx);
-                    } else {
-                        this.set_start_date(*value, cx);
+                    match this.picker_target {
+                        DetailPickerTarget::Start => this.set_start_date(*value, cx),
+                        DetailPickerTarget::Due => this.set_due_date(*value, cx),
+                        DetailPickerTarget::ReminderNew => {
+                            if let Some(remind_at) = *value {
+                                this.add_reminder(remind_at, cx);
+                            }
+                        }
+                        DetailPickerTarget::ReminderEdit(_) => {
+                            if let Some(remind_at) = *value {
+                                this.reminder_edit_ms = Some(remind_at);
+                            }
+                        }
+                        DetailPickerTarget::RepeatEnd => {
+                            let picked = *value;
+                            let editor = this.repeat_editor.clone();
+                            editor.update(cx, |editor, cx| editor.set_end_date(picked, cx));
+                        }
                     }
+                    cx.notify();
                 }
             },
         );
@@ -682,12 +631,19 @@ impl DetailDrawer {
         let repeat_sub = cx.subscribe_in(
             &repeat_editor,
             window,
-            |this, _, event: &RepeatEditorEvent, _window, cx| {
-                this.repeat_open = false;
-                if let RepeatEditorEvent::Applied(draft) = event {
+            |this, _, event: &RepeatEditorEvent, _window, cx| match event {
+                RepeatEditorEvent::Applied(draft) => {
+                    this.repeat_open = false;
                     this.set_repeat_full(*draft, cx);
+                    cx.notify();
                 }
-                cx.notify();
+                RepeatEditorEvent::Cancelled => {
+                    this.repeat_open = false;
+                    cx.notify();
+                }
+                RepeatEditorEvent::RequestEndDate(current) => {
+                    this.open_repeat_end_picker(*current, cx);
+                }
             },
         );
         this.subscriptions.push(repeat_sub);
@@ -763,6 +719,7 @@ impl DetailDrawer {
         self.desc_input = None;
         self.desc_sub = None;
         self.reminder_edit = None;
+        self.reminder_edit_ms = None;
         self.reminder_confirm = None;
         self.clear_date_confirm = None;
         self.reminder_constant = false;
@@ -1180,9 +1137,13 @@ impl DetailDrawer {
         self.update_task(input, cx);
     }
 
-    /// 打开日期时间选择器（due = true 写截止，false 写开始）。
+    /// 打开日期时间选择器（due = true 写截止，false 写开始纯日期）。
     fn open_date_picker(&mut self, due: bool, cx: &mut Context<Self>) {
-        self.picker_due = due;
+        self.picker_target = if due {
+            DetailPickerTarget::Due
+        } else {
+            DetailPickerTarget::Start
+        };
         let current = if due {
             self.detail.as_ref().and_then(|detail| detail.task.due_date)
         } else {
@@ -1191,8 +1152,40 @@ impl DetailDrawer {
                 .and_then(|detail| detail.task.start_date)
         };
         let title = if due { "截止日期" } else { "开始日期" };
+        self.date_picker.update(cx, |picker, cx| {
+            if due {
+                picker.open(current, title, cx);
+            } else {
+                picker.open_date_only(current, title, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// 提醒新增「自定义…」：根级日历+时分选择器，确定后直接建提醒。
+    fn open_reminder_new_picker(&mut self, cx: &mut Context<Self>) {
+        self.picker_target = DetailPickerTarget::ReminderNew;
+        let initial = Some(chrono::Local::now().timestamp_millis() + 3_600_000);
         self.date_picker
-            .update(cx, |picker, cx| picker.open(current, title, cx));
+            .update(cx, |picker, cx| picker.open(initial, "提醒时间", cx));
+        cx.notify();
+    }
+
+    /// 提醒行内编辑的时间触发钮：根级日历+时分选择器回写草稿时刻。
+    fn open_reminder_edit_picker(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.picker_target = DetailPickerTarget::ReminderEdit(id);
+        let current = self.reminder_edit_ms;
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(current, "提醒时间", cx));
+        cx.notify();
+    }
+
+    /// 重复规则结束日期：根级纯日期选择器（落库 23:59:59 由编辑器归一）。
+    fn open_repeat_end_picker(&mut self, current: Option<i64>, cx: &mut Context<Self>) {
+        self.picker_target = DetailPickerTarget::RepeatEnd;
+        self.date_picker.update(cx, |picker, cx| {
+            picker.open_date_only(current, "结束日期", cx)
+        });
         cx.notify();
     }
 
@@ -1308,13 +1301,8 @@ impl DetailDrawer {
         let Some(focused) = window.focused(cx) else {
             return false;
         };
-        let inputs: [&Entity<InputState>; 5] = [
-            &self.subtask_input,
-            &self.reminder_at_input,
-            &self.reminder_edit_input,
-            &self.relation_input,
-            &self.new_label,
-        ];
+        let inputs: [&Entity<InputState>; 3] =
+            [&self.subtask_input, &self.relation_input, &self.new_label];
         if inputs
             .iter()
             .any(|input| input.read(cx).focus_handle(cx) == focused)
@@ -1417,7 +1405,15 @@ impl DetailDrawer {
                     }
                 }
                 InputEvent::Blur => this.commit_description(window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    // 实时 5000 字符上限（Tauri textarea maxLength）：超限即钳回。
+                    let value = input.read(cx).value().to_string();
+                    if value.chars().count() > logic::DESCRIPTION_MAX_CHARS {
+                        let clamped = logic::clamp_description(&value);
+                        input.update(cx, |state, cx| state.set_value(clamped, window, cx));
+                    }
+                    cx.notify();
+                }
                 _ => {}
             },
         );
@@ -1645,24 +1641,6 @@ impl DetailDrawer {
         });
     }
 
-    /// 自定义提醒：解析 `YYYY-MM-DD HH:mm`（本地时区）后走统一写路径。
-    fn add_reminder_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use chrono::{NaiveDateTime, TimeZone};
-        let raw = self.reminder_at_input.read(cx).value().trim().to_string();
-        let parsed = NaiveDateTime::parse_from_str(&raw, "%Y-%m-%d %H:%M")
-            .ok()
-            .and_then(|datetime| chrono::Local.from_local_datetime(&datetime).single())
-            .map(|datetime| datetime.timestamp_millis());
-        let Some(at) = parsed else {
-            self.error = Some("提醒时间格式应为 YYYY-MM-DD HH:mm".to_string());
-            cx.notify();
-            return;
-        };
-        self.reminder_at_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.add_reminder(at, cx);
-    }
-
     fn attach_label(&mut self, label_id: i64, cx: &mut Context<Self>) {
         let task_id = self.task_id;
         self.spawn_write(cx, move |pool| async move {
@@ -1774,49 +1752,41 @@ impl DetailDrawer {
         });
     }
 
-    /// 进入提醒编辑态：回填草稿/持续设置并聚焦输入框。
+    /// 进入提醒编辑态：回填草稿时刻/持续设置（时间由根级日历选择器修改）。
     fn begin_reminder_edit(
         &mut self,
         id: i64,
         remind_at: i64,
         is_constant: i32,
         interval_ms: i64,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.reminder_edit = Some(id);
+        self.reminder_edit_ms = Some(remind_at);
         self.reminder_constant = is_constant != 0;
         self.reminder_interval_min = (interval_ms / 60_000).clamp(1, 1440);
         self.reminder_confirm = None;
-        let draft = format_full(remind_at);
-        self.reminder_edit_input
-            .update(cx, |state, cx| state.set_value(draft, window, cx));
-        let handle = self.reminder_edit_input.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
         cx.notify();
     }
 
-    fn cancel_reminder_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn cancel_reminder_edit(&mut self, cx: &mut Context<Self>) {
         self.reminder_edit = None;
-        self.reminder_edit_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.reminder_edit_ms = None;
         cx.notify();
     }
 
     /// 保存提醒编辑：core 无 update 路径，编辑=删旧建新（Tauri 04 §3.4 同口径）。
-    fn save_reminder_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_reminder_edit(&mut self, cx: &mut Context<Self>) {
         let Some(old_id) = self.reminder_edit else {
             return;
         };
-        let raw = self.reminder_edit_input.read(cx).value().trim().to_string();
-        let Some(remind_at) = parse_local_minute(&raw) else {
-            self.error = Some("提醒时间格式应为 YYYY-MM-DD HH:mm".to_string());
+        let Some(remind_at) = self.reminder_edit_ms else {
+            self.error = Some("请选择提醒时间".to_string());
             cx.notify();
             return;
         };
         self.reminder_edit = None;
-        self.reminder_edit_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.reminder_edit_ms = None;
         let task_id = self.task_id;
         let is_constant = i32::from(self.reminder_constant);
         let constant_interval_ms = self.reminder_interval_min * 60_000;
@@ -1880,6 +1850,50 @@ impl DetailDrawer {
     ) -> AnyElement {
         let entity = cx.entity();
         let interval_label = format_constant_interval(self.reminder_interval_min * 60_000);
+        let time_text = self
+            .reminder_edit_ms
+            .map(format_full)
+            .unwrap_or_else(|| "选择时间".to_string());
+        let time_selected = self.reminder_edit_ms;
+        let mut quick_items: Vec<OrbitMenuItem> = Vec::new();
+        if let Some(detail) = self.detail.as_ref() {
+            for (label, hint, at) in reminder_relative_options(&detail.task) {
+                let entity = entity.clone();
+                let mut item = OrbitMenuItem::new(label)
+                    .icon("icons/bell.svg", p.muted)
+                    .checked(time_selected == Some(at))
+                    .on_click(move |_window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.reminder_edit_ms = Some(at);
+                            cx.notify();
+                        });
+                    });
+                if let Some(hint) = hint {
+                    item = item.hint(hint);
+                }
+                quick_items.push(item);
+            }
+        }
+        if !quick_items.is_empty() {
+            quick_items.push(OrbitMenuItem::separator());
+        }
+        let now_ms = chrono::Local::now().timestamp_millis();
+        for option in logic::quick_datetime_options(now_ms) {
+            let entity = entity.clone();
+            let at = option.value;
+            quick_items.push(
+                OrbitMenuItem::new(option.label)
+                    .icon("icons/bell.svg", p.muted)
+                    .hint(option.hint)
+                    .checked(time_selected == Some(at))
+                    .on_click(move |_window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.reminder_edit_ms = Some(at);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
         let mut editor = div()
             .flex()
             .flex_col()
@@ -1893,19 +1907,42 @@ impl DetailDrawer {
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
-                    .h(px(28.))
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .pl(px(SPACE_SM))
-                    .pr(px(SPACE_XS))
                     .child(
-                        div().flex_1().min_w_0().child(
-                            crate::ui::field::input(&self.reminder_edit_input)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    ),
+                        div()
+                            .id(("reminder-edit-time", id as usize))
+                            .role(Role::Button)
+                            .aria_label("选择提醒时间")
+                            .tab_index(0)
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_XS))
+                            .h(px(28.))
+                            .px(px(SPACE_SM))
+                            .rounded(px(theme::RADIUS_SM))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.control)
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.ink)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(p.hover))
+                            .child(widgets::icon("icons/calendar.svg", 13., p.muted))
+                            .child(time_text)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.open_reminder_edit_picker(id, cx);
+                            })),
+                    )
+                    .child(Self::menu_button(
+                        Button::new(("reminder-edit-quick", id as usize))
+                            .secondary()
+                            .compact()
+                            .rounded(px(theme::RADIUS_SM))
+                            .label("快捷"),
+                        quick_items,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -1981,9 +2018,7 @@ impl DetailDrawer {
                         )
                         .h(px(24.))
                         .on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| {
-                                this.cancel_reminder_edit(window, cx)
-                            },
+                            |this, _: &ClickEvent, _window, cx| this.cancel_reminder_edit(cx),
                         )),
                     )
                     .child(
@@ -1995,7 +2030,7 @@ impl DetailDrawer {
                         )
                         .h(px(24.))
                         .on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| this.save_reminder_edit(window, cx),
+                            |this, _: &ClickEvent, _window, cx| this.save_reminder_edit(cx),
                         )),
                     ),
             )
@@ -3400,73 +3435,101 @@ impl DetailDrawer {
         // 菜单构建闭包要求 'static：只拷贝小字段，不整包 clone。
         let repeat_weekdays = task.repeat_weekdays;
         let repeat_editor_draft = RepeatDraft::from_task(task);
-        let repeat_cell = Self::info_cell(
+        let repeat_value = Self::value_button(
             p,
+            "detail-repeat",
             "icons/repeat.svg",
-            "重复",
-            Self::value_button(
-                p,
-                "detail-repeat",
-                "icons/repeat.svg",
-                p.muted,
-                repeat_text,
-                if repeat_mode == 0 { p.muted } else { p.ink },
-                move |entity, mut menu| {
-                    for (mode, label) in [
-                        (0, "不重复"),
-                        (1, "每天"),
-                        (2, "每周"),
-                        (3, "每月"),
-                        (4, "每年"),
-                    ] {
-                        let entity = entity.clone();
-                        menu = menu.item(
-                            OrbitMenuItem::new(label)
-                                .checked(repeat_mode == mode)
-                                .on_click(move |_window, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.set_repeat(mode, 1, if mode == 2 { 1 } else { 0 }, cx)
-                                    });
-                                }),
-                        );
-                    }
-                    menu = menu.item(OrbitMenuItem::separator());
-                    for (bit, label) in [
-                        (1, "每周一"),
-                        (2, "每周二"),
-                        (4, "每周三"),
-                        (8, "每周四"),
-                        (16, "每周五"),
-                        (32, "每周六"),
-                        (64, "每周日"),
-                    ] {
-                        let entity = entity.clone();
-                        menu = menu.item(
-                            OrbitMenuItem::new(label)
-                                .checked(repeat_mode == 2 && repeat_weekdays == bit)
-                                .on_click(move |_window, cx| {
-                                    entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
-                                }),
-                        );
-                    }
-                    menu = menu.item(OrbitMenuItem::separator());
+            p.muted,
+            repeat_text,
+            if repeat_mode == 0 { p.muted } else { p.ink },
+            move |entity, mut menu| {
+                for (mode, label) in [
+                    (0, "不重复"),
+                    (1, "每天"),
+                    (2, "每周"),
+                    (3, "每月"),
+                    (4, "每年"),
+                ] {
                     let entity = entity.clone();
-                    menu =
-                        menu.item(OrbitMenuItem::new("完整规则…").on_click(move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.repeat_open = true;
-                                let editor = this.repeat_editor.clone();
-                                editor.update(cx, |editor, cx| {
-                                    editor.set_draft(repeat_editor_draft, window, cx)
+                    menu = menu.item(
+                        OrbitMenuItem::new(label)
+                            .checked(repeat_mode == mode)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.set_repeat(mode, 1, if mode == 2 { 1 } else { 0 }, cx)
                                 });
-                                cx.notify();
-                            });
-                        }));
-                    menu
-                },
-                cx,
-            ),
+                            }),
+                    );
+                }
+                menu = menu.item(OrbitMenuItem::separator());
+                for (bit, label) in [
+                    (1, "每周一"),
+                    (2, "每周二"),
+                    (4, "每周三"),
+                    (8, "每周四"),
+                    (16, "每周五"),
+                    (32, "每周六"),
+                    (64, "每周日"),
+                ] {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        OrbitMenuItem::new(label)
+                            .checked(repeat_mode == 2 && repeat_weekdays == bit)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
+                            }),
+                    );
+                }
+                menu = menu.item(OrbitMenuItem::separator());
+                let entity = entity.clone();
+                menu = menu.item(OrbitMenuItem::new("完整规则…").on_click(move |window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.repeat_open = true;
+                        let editor = this.repeat_editor.clone();
+                        editor.update(cx, |editor, cx| {
+                            editor.set_draft(repeat_editor_draft, window, cx)
+                        });
+                        cx.notify();
+                    });
+                }));
+                menu
+            },
+            cx,
         );
+        let mut repeat_row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .child(repeat_value);
+        let repeat_preview_input = logic::RepeatLabelInput {
+            mode: task.repeat_mode,
+            after: task.repeat_after,
+            weekdays: task.repeat_weekdays,
+            end_type: task.repeat_end_type,
+            end_param: task.repeat_end_param,
+            from_done: task.repeat_from_done,
+            month_mode: task.repeat_month_mode,
+            nth_week: task.repeat_nth_week,
+        };
+        if let Some(next) = logic::next_repeat_preview(
+            repeat_preview_input,
+            task.due_date,
+            chrono::Local::now().timestamp_millis(),
+        ) {
+            repeat_row = repeat_row.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(theme::RADIUS_SM))
+                    .bg(p.accent_soft())
+                    .text_size(crate::theme::font(10.))
+                    .text_color(p.accent)
+                    .child(format!("下次 {next}")),
+            );
+        }
+        let repeat_cell =
+            Self::info_cell(p, "icons/repeat.svg", "重复", repeat_row.into_any_element());
 
         Self::section_card(p)
             .gap(px(SPACE_SM))
@@ -4049,15 +4112,8 @@ impl DetailDrawer {
                         .text_size(crate::theme::font(12.))
                         .text_color(if fired { p.danger } else { p.ink })
                         .child(format_full(remind_at))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.begin_reminder_edit(
-                                id,
-                                remind_at,
-                                is_constant,
-                                interval_ms,
-                                window,
-                                cx,
-                            )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.begin_reminder_edit(id, remind_at, is_constant, interval_ms, cx)
                         })),
                 );
             if is_constant != 0 {
@@ -4117,34 +4173,6 @@ impl DetailDrawer {
                     ),
             );
             reminders = reminders.child(row);
-        }
-        if self.reminder_edit.is_none() {
-            reminders = reminders.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_SM))
-                    .h(px(30.))
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .pl(px(SPACE_SM))
-                    .pr(px(SPACE_XS))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            crate::ui::field::input(&self.reminder_at_input)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    )
-                    .child(
-                        widgets::button(p, "reminder-custom-add", "添加", ButtonKind::Ghost)
-                            .h(px(22.))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.add_reminder_custom(window, cx)
-                            })),
-                    ),
-            );
         }
 
         // 关联：点「添加关联」弹搜索浮层（与 Tauri RelationsSection 同口径：
