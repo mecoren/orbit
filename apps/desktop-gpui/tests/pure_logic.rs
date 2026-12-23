@@ -3025,7 +3025,7 @@ fn scrollbar_thumb_mirrors_in_right_to_left_horizontal_track() {
 fn settings_search_catalog_is_well_formed() {
     use orbit_gpui::ui::settings::{SETTINGS_CATALOG, SETTINGS_SECTIONS};
 
-    assert_eq!(SETTINGS_SECTIONS.len(), 13);
+    assert_eq!(SETTINGS_SECTIONS.len(), 14);
     assert!(
         SETTINGS_CATALOG.len() >= 100,
         "设置搜索目录覆盖不足：{}",

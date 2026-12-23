@@ -222,12 +222,13 @@ pub enum SettingsSection {
     SyncConflicts,
     Notifications,
     Diagnostics,
+    TestData,
     About,
 }
 
 impl SettingsSection {
     /// 全部分区（导航顺序）。
-    pub const ALL: [SettingsSection; 13] = [
+    pub const ALL: [SettingsSection; 14] = [
         Self::Appearance,
         Self::Data,
         Self::Todo,
@@ -240,6 +241,7 @@ impl SettingsSection {
         Self::SyncConflicts,
         Self::Notifications,
         Self::Diagnostics,
+        Self::TestData,
         Self::About,
     ];
 
@@ -258,6 +260,7 @@ impl SettingsSection {
             Self::SyncConflicts => "冲突记录",
             Self::Notifications => "通知",
             Self::Diagnostics => "诊断",
+            Self::TestData => "测试数据",
             Self::About => "关于",
         }
     }
@@ -277,6 +280,7 @@ impl SettingsSection {
             Self::SyncConflicts => "icons/git-compare.svg",
             Self::Notifications => "icons/bell.svg",
             Self::Diagnostics => "icons/stethoscope.svg",
+            Self::TestData => "icons/flask-conical.svg",
             Self::About => "icons/info.svg",
         }
     }
@@ -296,6 +300,7 @@ impl SettingsSection {
             Self::SyncConflicts => "settings-nav-sync-conflicts",
             Self::Notifications => "settings-nav-notifications",
             Self::Diagnostics => "settings-nav-diagnostics",
+            Self::TestData => "settings-nav-test-data",
             Self::About => "settings-nav-about",
         }
     }
@@ -5151,6 +5156,7 @@ impl SettingsPage {
             SettingsSection::SyncConflicts => self.conflicts_card(p, cx),
             SettingsSection::Notifications => self.notifications_card(p, cx),
             SettingsSection::Diagnostics => self.diagnostics_card(p, cx),
+            SettingsSection::TestData => self.test_data_card(p, cx),
             SettingsSection::About => self.about_card(p, cx),
         }
     }
@@ -5918,6 +5924,30 @@ impl SettingsPage {
         card.into_any_element()
     }
 
+    /// 测试数据分区（DEV-only 内容；与 Tauri 独立 test-data 分类对齐）。
+    fn test_data_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(not(debug_assertions))]
+        let _ = cx;
+        let card = widgets::card(p).child(card_header(
+            p,
+            "测试数据",
+            "开发构建专用的示例数据播种与清除入口；生产构建不编译该能力。",
+        ));
+        #[cfg(debug_assertions)]
+        let card = card.child(self.dev_seed_section(p, cx));
+        #[cfg(not(debug_assertions))]
+        let card = card.child(
+            row_frame(p, false).child(
+                div()
+                    .flex_1()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("生产构建不提供测试数据播种入口"),
+            ),
+        );
+        card.into_any_element()
+    }
+
     /// 诊断分区：core 诊断快照（库体积 / 表行数 / 墓碑 / 附件缓存）。
     fn diagnostics_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut card = widgets::card(p).child(card_header(
@@ -5925,11 +5955,6 @@ impl SettingsPage {
             "诊断",
             "排障用的只读快照：库体积、各同步表活行数、墓碑行数与附件缓存占用。全部在本机计算，不上报。",
         ));
-        // DEV-only：测试数据入口置顶，避免埋在长诊断列表底部（release 不编译）。
-        #[cfg(debug_assertions)]
-        {
-            card = card.child(self.dev_seed_section(p, cx));
-        }
         card = card.child(
             row_frame(p, false)
                 .child(

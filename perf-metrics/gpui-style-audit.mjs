@@ -255,7 +255,7 @@ const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m
 ok("顶层路由 5 个（Page 枚举）", pageVariants.length === 5, pageVariants.join(","));
 const settingsEnum = settingsView.match(/pub enum SettingsSection \{([\s\S]*?)\}/);
 const sectionVariants = settingsEnum ? [...settingsEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
-ok("设置 13 分区", sectionVariants.length === 13, `仅 ${sectionVariants.length}`);
+ok("设置 14 分区（含独立测试数据分区）", sectionVariants.length === 14, `仅 ${sectionVariants.length}`);
 ok("视图五档（列表/看板/日历/表格/矩阵）", /enum ViewMode \{[\s\S]*?List[\s\S]*?Kanban[\s\S]*?Calendar[\s\S]*?Table[\s\S]*?Matrix/.test(read("state.rs")));
 ok("日历五档（月/周/时间轴/年/议程）", /enum CalendarSubMode \{[\s\S]*?Month[\s\S]*?Week[\s\S]*?Timeline[\s\S]*?Year[\s\S]*?Agenda/.test(app));
 ok("快捷视图 8 档（含 Logbook=Done 分组）", /pub const ALL: \[QuickView; 8\]/.test(read("state.rs")) && /logbook_groups_done_by_day_desc/.test(pureLogic));

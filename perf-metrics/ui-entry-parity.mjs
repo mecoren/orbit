@@ -34,8 +34,8 @@ const SETTINGS_MAP = new Map([
   ["notifications", ["通知"]],
   ["diagnostics", ["诊断"]],
   ["updater", ["关于"]],
-  // DEV-only：GPUI 的播种入口是诊断分区顶部的「测试数据（仅开发构建）」卡片。
-  ["test-data", ["诊断"]],
+  // DEV-only：GPUI 独立「测试数据」分区（生产构建显示不可用说明）。
+  ["test-data", ["测试数据"]],
 ]);
 
 /** Tauri 顶层路由 → GPUI Page 变体（`Page::Todo` 标题随视图动态变化）。 */
