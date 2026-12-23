@@ -36,6 +36,26 @@ export interface FilterDraft {
   doneFrom: number | null;
 }
 
+/** 严格本地日期文本解析：空 = 未设置；非 YYYY-MM-DD 或日历不回绕（如 2-31）= invalid。 */
+export function parseDateInputMs(text: string): { value: number | null; invalid: boolean } {
+  const raw = text.trim();
+  if (!raw) return { value: null, invalid: false };
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(raw);
+  if (!match) return { value: null, invalid: true };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return { value: null, invalid: true };
+  }
+  return { value: date.getTime(), invalid: false };
+}
+
 /** 表单态 → 条件对象：空维度不落键；截止三条件按 逾期 > 窗口 > 区间 的优先级只落一档。 */
 export function buildFilterConditions(draft: FilterDraft): FilterConditions {
   const cond: FilterConditions = {};

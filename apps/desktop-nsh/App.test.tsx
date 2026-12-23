@@ -10,7 +10,8 @@ import {
   buildReminderOptionGroups,
   reminderEndMs,
 } from "./app/quickdates";
-import { buildFilterConditions } from "./app/filterform";
+import { buildFilterConditions, parseDateInputMs } from "./app/filterform";
+import { parseFilterConditionsSafe } from "./app/store";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
 import { repeatLabel, weekdayMaskLabel } from "./app/repeat";
@@ -2266,6 +2267,28 @@ test("computes workspace-aware breakpoints from real content width", () => {
   expect(listColumnsVisible(workspaceWidth(600, false, false, false, true))).toBe(false);
   // 手动折叠侧栏（窗口仍 ≥1200）：按 48 折叠轨计算。
   expect(workspaceWidth(1280, true, true, true, false)).toBe(1200);
+});
+
+test("validates filter date inputs and blocks overwriting corrupt conditions", () => {
+  expect(parseDateInputMs("")).toEqual({ value: null, invalid: false });
+  expect(parseDateInputMs("2026-12-31")).toEqual({
+    value: new Date(2026, 11, 31).getTime(),
+    invalid: false,
+  });
+  expect(parseDateInputMs("2026-2-3")).toEqual({
+    value: new Date(2026, 1, 3).getTime(),
+    invalid: false,
+  });
+  expect(parseDateInputMs("2026-02-31")).toEqual({ value: null, invalid: true });
+  expect(parseDateInputMs("2026/12/31")).toEqual({ value: null, invalid: true });
+  expect(parseDateInputMs("not-a-date")).toEqual({ value: null, invalid: true });
+  expect(parseFilterConditionsSafe({ conditions: "{bad" })).toBeNull();
+  expect(parseFilterConditionsSafe({ conditions: "[]" })).toBeNull();
+  expect(parseFilterConditionsSafe({ conditions: "42" })).toBeNull();
+  expect(parseFilterConditionsSafe({ conditions: "{}" })).toEqual({});
+  expect(parseFilterConditionsSafe({ conditions: JSON.stringify({ favorite_only: true }) })).toEqual({
+    favorite_only: true,
+  });
 });
 
 test("builds saved filter conditions with multi-project and exclusive due modes", () => {

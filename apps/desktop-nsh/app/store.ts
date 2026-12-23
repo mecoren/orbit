@@ -2515,6 +2515,20 @@ export function parseFilterConditions(filter: { conditions: string }): SavedFilt
   }
 }
 
+/** 编辑/摘要用严格解析：损坏或非对象返回 null（避免用空条件覆盖原设置）。 */
+export function parseFilterConditionsSafe(
+  filter: { conditions: string },
+): SavedFilterConditions | null {
+  try {
+    const parsed = JSON.parse(filter.conditions);
+    return parsed != null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as SavedFilterConditions)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveSavedFilter(input: {
   id?: number;
   name: string;

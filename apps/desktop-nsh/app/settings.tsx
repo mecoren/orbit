@@ -21,7 +21,7 @@ import {
   TextField,
 } from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
-import { buildFilterConditions, projectSummary } from "./filterform";
+import { buildFilterConditions, parseDateInputMs, projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
 import { syncProgressLabel, syncProgressValue } from "./syncprogress";
 import { THEME_PRESETS } from "./themepresets";
@@ -90,7 +90,7 @@ import {
   ossComponents,
   notifyEnabled,
   quickAddHotkeyRegistered,
-  parseFilterConditions,
+  parseFilterConditionsSafe,
   parseTemplate,
   pickCsvFile,
   previewBackup,
@@ -1729,22 +1729,26 @@ function FilterSection() {
   const dueUntilText = signal("");
   const createdFromText = signal("");
   const doneFromText = signal("");
+  const conditionsBroken = signal(false);
+  const formError = signal("");
 
-  const dateToMs = (text: string): number | null => {
-    const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text.trim());
-    if (!match) return null;
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
-  };
   const msToDateText = (ms: number | null | undefined): string => {
     if (ms == null) return "";
     const d = new Date(ms);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const dueRangeInvalid = () => {
+    const from = parseDateInputMs(dueFromText()).value;
+    const until = parseDateInputMs(dueUntilText()).value;
+    return from != null && until != null && from >= until;
   };
   const triRule = (value: "" | "yes" | "no"): boolean | undefined =>
     value === "" ? undefined : value === "yes";
 
   const openCreate = () => {
     editId.set(null);
+    conditionsBroken.set(false);
+    formError.set("");
     name.set("");
     status.set("");
     priorityMin.set(0);
@@ -1764,27 +1768,50 @@ function FilterSection() {
   };
 
   const openEdit = (filter: SavedFilter) => {
-    const cond = parseFilterConditions(filter);
+    const cond = parseFilterConditionsSafe(filter);
+    conditionsBroken.set(cond == null);
+    formError.set("");
     editId.set(filter.id);
     name.set(filter.name);
-    status.set(cond.status ?? "");
-    priorityMin.set(cond.priority_min ?? 0);
-    dueWithin.set(cond.due_within_days ?? 0);
-    overdue.set(cond.due_overdue ?? false);
-    favoriteOnly.set(cond.favorite_only ?? false);
-    projectIds.set(cond.project_ids ?? []);
-    labelIds.set(cond.label_ids ?? []);
-    hasReminder.set(cond.has_reminder == null ? "" : cond.has_reminder ? "yes" : "no");
-    hasAttachment.set(cond.has_attachment == null ? "" : cond.has_attachment ? "yes" : "no");
-    hasOpenSubtask.set(cond.has_open_subtask == null ? "" : cond.has_open_subtask ? "yes" : "no");
-    dueFromText.set(msToDateText(cond.due_from));
-    dueUntilText.set(msToDateText(cond.due_until));
-    createdFromText.set(msToDateText(cond.created_from));
-    doneFromText.set(msToDateText(cond.done_from));
+    const safe = cond ?? {};
+    status.set(safe.status ?? "");
+    priorityMin.set(safe.priority_min ?? 0);
+    dueWithin.set(safe.due_within_days ?? 0);
+    overdue.set(safe.due_overdue ?? false);
+    favoriteOnly.set(safe.favorite_only ?? false);
+    projectIds.set(safe.project_ids ?? []);
+    labelIds.set(safe.label_ids ?? []);
+    hasReminder.set(safe.has_reminder == null ? "" : safe.has_reminder ? "yes" : "no");
+    hasAttachment.set(safe.has_attachment == null ? "" : safe.has_attachment ? "yes" : "no");
+    hasOpenSubtask.set(safe.has_open_subtask == null ? "" : safe.has_open_subtask ? "yes" : "no");
+    dueFromText.set(msToDateText(safe.due_from));
+    dueUntilText.set(msToDateText(safe.due_until));
+    createdFromText.set(msToDateText(safe.created_from));
+    doneFromText.set(msToDateText(safe.done_from));
     editorOpen.set(true);
   };
 
   const submit = () => {
+    if (conditionsBroken()) {
+      formError.set("筛选条件数据损坏，已禁止保存；请删除后重新创建该筛选器");
+      return;
+    }
+    if (!name().trim()) {
+      formError.set("请填写筛选器名称");
+      return;
+    }
+    const dueFrom = parseDateInputMs(dueFromText());
+    const dueUntil = parseDateInputMs(dueUntilText());
+    const createdFrom = parseDateInputMs(createdFromText());
+    const doneFrom = parseDateInputMs(doneFromText());
+    if (dueFrom.invalid || dueUntil.invalid || createdFrom.invalid || doneFrom.invalid) {
+      formError.set("日期格式无效，请填写 YYYY-MM-DD（例如 2026-12-31）");
+      return;
+    }
+    if (dueFrom.value != null && dueUntil.value != null && dueFrom.value >= dueUntil.value) {
+      formError.set("截止区间起始不早于结束，该维度恒无命中（左闭右开）");
+      return;
+    }
     const conditions = buildFilterConditions({
       status: status(),
       priorityMin: priorityMin(),
@@ -1796,11 +1823,12 @@ function FilterSection() {
       hasReminder: triRule(hasReminder()) ?? null,
       hasAttachment: triRule(hasAttachment()) ?? null,
       hasOpenSubtask: triRule(hasOpenSubtask()) ?? null,
-      dueFrom: dateToMs(dueFromText()),
-      dueUntil: dateToMs(dueUntilText()),
-      createdFrom: dateToMs(createdFromText()),
-      doneFrom: dateToMs(doneFromText()),
+      dueFrom: dueFrom.value,
+      dueUntil: dueUntil.value,
+      createdFrom: createdFrom.value,
+      doneFrom: doneFrom.value,
     });
+    formError.set("");
     void saveSavedFilter({ id: editId() ?? undefined, name: name(), conditions });
     editorOpen.set(false);
   };
@@ -1864,11 +1892,19 @@ function FilterSection() {
         title={editId() == null ? "新建筛选器" : "编辑筛选器"}
         cancelText="取消"
         confirmText="保存"
-        onOpenChange={(e) => editorOpen.set(e.open)}
+        onOpenChange={(e) => {
+          if (!e.open) formError.set("");
+          editorOpen.set(e.open);
+        }}
         onConfirm={submit}
       >
         <ScrollArea class="max-h-[420px] w-full">
         <View class="flex-col gap-[8px]">
+          <If when={conditionsBroken()}>
+            <Text class="px-[2px] text-[12px] text-destructive">
+              该筛选器的条件数据已损坏。为避免用空条件覆盖原设置，已禁止保存；请删除后重新创建。
+            </Text>
+          </If>
           <TextField label="名称" value={name()} onChange={(e) => name.set(e.value)} />
           <DropdownMenu
             trigger={
@@ -2023,6 +2059,21 @@ function FilterSection() {
               </DropdownMenu>
             )}
           </Each>
+          <View class="flex-row items-center justify-between px-[2px]">
+            <UiText textType="body2">日期范围（YYYY-MM-DD，留空不限）</UiText>
+            <If when={dueFromText().trim() !== "" || dueUntilText().trim() !== ""}>
+              <Button
+                size="xs"
+                onPress={() => {
+                  dueFromText.set("");
+                  dueUntilText.set("");
+                  formError.set("");
+                }}
+              >
+                清除截止区间
+              </Button>
+            </If>
+          </View>
           <View class="flex-row flex-wrap gap-[6px]">
             <View class="w-[48%]">
               <TextField
@@ -2031,6 +2082,7 @@ function FilterSection() {
                 value={dueFromText()}
                 onChange={(e) => {
                   dueFromText.set(e.value);
+                  formError.set("");
                   if (e.value.trim() !== "") {
                     overdue.set(false);
                     dueWithin.set(0);
@@ -2045,6 +2097,7 @@ function FilterSection() {
                 value={dueUntilText()}
                 onChange={(e) => {
                   dueUntilText.set(e.value);
+                  formError.set("");
                   if (e.value.trim() !== "") {
                     overdue.set(false);
                     dueWithin.set(0);
@@ -2057,7 +2110,10 @@ function FilterSection() {
                 label="创建起（YYYY-MM-DD）"
                 size="sm"
                 value={createdFromText()}
-                onChange={(e) => createdFromText.set(e.value)}
+                onChange={(e) => {
+                  createdFromText.set(e.value);
+                  formError.set("");
+                }}
               />
             </View>
             <View class="w-[48%]">
@@ -2065,10 +2121,21 @@ function FilterSection() {
                 label="完成起（YYYY-MM-DD）"
                 size="sm"
                 value={doneFromText()}
-                onChange={(e) => doneFromText.set(e.value)}
+                onChange={(e) => {
+                  doneFromText.set(e.value);
+                  formError.set("");
+                }}
               />
             </View>
           </View>
+          <If when={dueRangeInvalid()}>
+            <Text class="px-[2px] text-[12px] text-destructive">
+              截止区间起始不早于结束，该维度恒无命中（左闭右开）
+            </Text>
+          </If>
+          <If when={formError() !== ""}>
+            <Text class="px-[2px] text-[12px] text-destructive">{formError()}</Text>
+          </If>
           <View class="flex-col gap-[4px]">
             <UiText textType="body2">标签（可多选）</UiText>
             <Each of={labels()} key={(label) => label.id}>
@@ -2091,7 +2158,8 @@ function FilterSection() {
 }
 
 function filterSummary(conditionsJson: string): string {
-  const cond = parseFilterConditions({ conditions: conditionsJson });
+  const cond = parseFilterConditionsSafe({ conditions: conditionsJson });
+  if (cond == null) return "条件数据损坏（请编辑重建）";
   const parts: string[] = [];
   if (cond.status === "pending") parts.push("未完成");
   if (cond.status === "doing") parts.push("进行中");
