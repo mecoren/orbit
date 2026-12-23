@@ -2,6 +2,11 @@
 // 业务全部经 store 的 JSON 路由；本文件只做表单与列表呈现。
 import { appInfo, effect, linkedSignal, signal, Text, View } from "nsh";
 import {
+  testDataConfirmCopy,
+  type TestDataAction,
+  type TestDataConfirmStep,
+} from "./testdata";
+import {
   Button,
   Card,
   Checkbox,
@@ -865,9 +870,18 @@ export function DiagnosticsSection() {
     localItems()
       .filter((item) => localSelected().has(item.hash))
       .reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
-  // DEV-only 测试数据：规模档 + 生成/清除二次确认（信息来自 appInfo().development）。
+  // DEV-only 测试数据：规模档 + 生成/清除两步确认（信息来自 appInfo().development）。
   const devSeedTasks = signal(1200);
-  const devSeedConfirm = signal<"seed" | "clear" | null>(null);
+  const devSeedConfirm = signal<{ action: TestDataAction; step: TestDataConfirmStep } | null>(
+    null,
+  );
+  const devSeedCopy = () => {
+    const confirm = devSeedConfirm();
+    return confirm ? testDataConfirmCopy(confirm.action, confirm.step, devSeedTasks()) : null;
+  };
+  const openDevSeedConfirm = (action: TestDataAction) => {
+    devSeedConfirm.set({ action, step: 1 });
+  };
   return (
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="诊断与维护" />
@@ -997,7 +1011,7 @@ export function DiagnosticsSection() {
               size="sm"
               busy={devSeedBusy()}
               accessibilityLabel="生成测试数据"
-              onPress={() => devSeedConfirm.set("seed")}
+              onPress={() => openDevSeedConfirm("seed")}
             >
               生成示例数据
             </Button>
@@ -1006,7 +1020,7 @@ export function DiagnosticsSection() {
               variant="destructive"
               disabled={devSeedBusy()}
               accessibilityLabel="清除测试数据"
-              onPress={() => devSeedConfirm.set("clear")}
+              onPress={() => openDevSeedConfirm("clear")}
             >
               清除示例数据
             </Button>
@@ -1026,23 +1040,24 @@ export function DiagnosticsSection() {
       </If>
       <Dialog
         open={devSeedConfirm() != null}
-        title={devSeedConfirm() === "clear" ? "清除测试数据" : "生成测试数据"}
-        summary={
-          devSeedConfirm() === "clear"
-            ? "按 dev-seed- 前缀物理清除示例数据（项目/标签/任务/子任务/提醒/评论/关联），手工数据不受影响。"
-            : `将先清除上一批示例数据，再写入 ${devSeedTasks()} 条示例任务；仅作用于开发构建。`
-        }
+        title={devSeedCopy()?.title}
+        summary={devSeedCopy()?.description}
         cancelText="取消"
-        confirmText={devSeedConfirm() === "clear" ? "确认清除" : "确认生成"}
-        destructive={devSeedConfirm() === "clear"}
+        confirmText={devSeedCopy()?.confirmLabel ?? "继续"}
+        destructive={devSeedConfirm()?.action === "clear" && devSeedConfirm()?.step === 2}
         onOpenChange={(e) => {
           if (!e.open) devSeedConfirm.set(null);
         }}
         onConfirm={() => {
-          const action = devSeedConfirm();
+          const confirm = devSeedConfirm();
+          if (!confirm) return;
+          if (confirm.step === 1) {
+            devSeedConfirm.set({ action: confirm.action, step: 2 });
+            return;
+          }
           devSeedConfirm.set(null);
-          if (action === "seed") void devSeedDemo(devSeedTasks());
-          else if (action === "clear") void devSeedClear();
+          if (confirm.action === "seed") void devSeedDemo(devSeedTasks());
+          else void devSeedClear();
         }}
       />
       <Dialog

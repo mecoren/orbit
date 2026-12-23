@@ -1,6 +1,7 @@
 // 无头验收：壳层首屏 + 经 orbit-core 桥新建任务（ORBIT_DATA_DIR 指向临时库）。
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
+import { formatCount, testDataConfirmCopy } from "./app/testdata";
 import { describeActivity } from "./app/activity";
 import {
   buildQuickDateOptions,
@@ -684,6 +685,26 @@ test("builds quick date/time options and relative reminder presets like Tauri", 
     endMs: new Date(2026, 8, 23, 18, 0).getTime(),
   });
   expect(sameTime.relative.filter((option) => option.value.getTime() === due).length).toBe(1);
+});
+
+test("builds two-step test-data confirmation copy like Tauri", () => {
+  expect(formatCount(1200)).toBe("1,200");
+  expect(formatCount(null)).toBe("—");
+  const seed1 = testDataConfirmCopy("seed", 1, 1200);
+  expect(seed1.title).toContain("第 1 步 / 共 2 步");
+  expect(seed1.description).toContain("1,200");
+  expect(seed1.confirmLabel).toBe("继续");
+  const seed2 = testDataConfirmCopy("seed", 2, 1200);
+  expect(seed2.title).toContain("再次确认生成");
+  expect(seed2.title).toContain("第 2 步 / 共 2 步");
+  expect(seed2.confirmLabel).toBe("确认生成");
+  const clear1 = testDataConfirmCopy("clear", 1, 300);
+  expect(clear1.title).toContain("清除示例数据");
+  expect(clear1.description).toContain("dev-seed-");
+  const clear2 = testDataConfirmCopy("clear", 2, 300);
+  expect(clear2.title).toContain("再次确认清除");
+  expect(clear2.description).toContain("不可撤销");
+  expect(clear2.confirmLabel).toBe("确认清除");
 });
 
 test("renders sync conflict records from the bridge", async () => {
@@ -3015,7 +3036,13 @@ test("supports dev test data seeding, clearing and the idle maintenance routine"
   await app.waitFor("text:诊断与维护", { timeout: 15000 });
   await app.waitUntil(() => app.texts().includes("测试数据"), { timeout: 15000 });
   await pressInSettings(app, "label:清除测试数据");
-  await app.waitFor("text:清除测试数据", { timeout: 15000 });
+  await app.waitFor("text:清除示例数据（第 1 步 / 共 2 步）", { timeout: 15000 });
+  await app.press("text:取消");
+  await app.waitFor("text:清除示例数据（第 1 步 / 共 2 步）", { state: "gone", timeout: 15000 });
+  await pressInSettings(app, "label:清除测试数据");
+  await app.waitFor("text:清除示例数据（第 1 步 / 共 2 步）", { timeout: 15000 });
+  await app.press("text:继续");
+  await app.waitFor("text:再次确认清除（第 2 步 / 共 2 步）", { timeout: 15000 });
   await app.press("text:确认清除");
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("已清除")),
