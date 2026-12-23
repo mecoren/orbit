@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### R56：三壳满分冲刺续轮——core 快照索引、NSH 几何/平台/安装器、Rune LTO、GPUI 测试数据分区（2026-12-23）
+
+- **Core（三壳共享）**：新增迁移 `0004_todo_tasks_keyset_updated.sql`（`idx_todo_tasks_keyset_updated (is_deleted, updated_at, id)`），20k 首屏 `updated DESC` 键集分页/单查询由 `idx_todo_tasks_is_deleted + TEMP B-TREE` 全表重排改为范围扫（Python 同库 601→108ms，5.6×）；新增 `business_api::list_todo_tasks_snapshot_with_description` 单查询 API；`migration_incremental_upgrade` 9 passed（含 `EXPLAIN QUERY PLAN` 无 TEMP B-TREE 回归）。
+- **NSH 76.70 → 83.60**：`SettingsTitle` 18px 对齐 + 侧栏导航 ScrollArea/底部动作固定（900×600 不再裁设置入口）→ 跨壳几何 **10/10**；新增 36 组 UI 缩放/字号/亮暗矩阵 + 13 分区 × 2 窗 = **98 场景**零越界（总单测 **117 ×2**）；时间轴跨零点按日列拆分（`taskTimeBlockDayIndices` + 续块 resize 修正）；`ui_preferences.json` 20 键共享镜像（`prefs.get`/`prefs.merge` + 20 键常量 + 测试隔离）；Windows Credential Manager 同步密码缓存（`keystore.rs` + `keystore.selftest` 实测通过 + 启动静默恢复）；`perf.mark stage=integration` + `integration-probe.mjs`（tray=true/hotkey=true/单实例 secondExit=0）；首屏快照单查询 + `SnapshotPayload` 直序列化（bootRust snapshot 196ms、干净 20k **interactiveMs 628ms**、稳态 WS **129.3MB**、生产滚动 rAF p95 **13.24ms** dropped 0）；Inno Setup 6 安装器 **23,414,347 B** 写入 `artifact-manifest.json`（`package-windows.mjs` 接 ISCC）；`nsh-style-audit` 35/35；`nsh-parity` 共享 135 / Tauri 独有 26 / NSH 独有 8。
+- **Rune 87.30 → 87.90**：release `lto="thin"` + `codegen-units=1`（保留 `strip`/`panic=abort`）→ exe **54,791,168 B（−4.0%）**；20k 干净夹具复采 WS **173.1/175.7MB**（≤180 → P2 8）；100k 256.0MB（P6 8）；NSIS `/FINAL` 重打 **17,882,648 B（17.05MiB）**；`cargo test --lib -- --test-threads=1` **268 ×2**；八门禁 ×2 全绿。
+- **GPUI 93.00 → 93.60**：设置分区 13→**14**（独立「测试数据」`SettingsSection::TestData`，DEV 内容/生产说明，对齐 Tauri 独立 test-data 分类）；`ui-entry-parity` 映射与 `pure_logic` 14 分区断言更新；`gpui-style-audit` 99/99；release 重打含 core 0004 索引（exe 37,884,416 B）；`check-geometry` / `gpui-parity` / `gpui-gate` / 测试套件全绿。
+- **文档/边界**：新增 `docs/43_three-shell-r56-full-score-2026-12-23.md`（三壳 19 项复评与剩余边界）；宿主机边界（非 Windows 真机、读屏、真实 175% 物理矩阵、签名升级、NSH UIA 宿主超时/无 fontFamily API/nsh 更新密钥）如实登记。
+
 ### GPUI G55：UI 表现力 / 功能覆盖 / 运行时性能满分冲刺（2026-12-23）
 
 - **UI / 高 DPI / 字体（U1/U2/U4/U5）**：`pure_logic` 新增高 DPI × 主题 × 字号几何矩阵（29,400 组合）与字体家族往返；`ui_behavior` 新增分数 DPI（125%–200%）原语绘制；真实 175% 宿主 `dpi-matrix-probe` **62 场景**（7 主题 × 24 表面 × 1280×832/900×600 × 字号档轮转）62/62；主题强调色前景改按 WCAG 对比度择优；`font_family` 接通主题/外观页输入与 `FontFamilyChanged` 宿主事件；`ORBIT_THEME=dark|light` 同时覆盖 `theme_mode`，修复被窗口外观观察者覆写导致亮暗场景失真；新增 `perf-metrics/gpui-style-audit.mjs` **99/99**（18/18 视图共享 Palette/原语、裸 `px` ≤1、语义色约束）并接入 CI/parity-report。

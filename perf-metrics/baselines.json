@@ -145,6 +145,7 @@
     },
     "measuredAt": "2026-12-23",
     "$measuredSource": "2026-12-23 满分冲刺干净复采（orbit-gpui.exe 37,901,312 B / 36.15MiB，panic=abort；NSIS 10,310,423 B / 9.83MiB）：20k 夹具（examples/seed.rs 20000）三跑 first_frame 486/487/492ms 中位 487、12s WS 101.1/96.1/97.2MB 中位 97.2、idle 0/0/0 s/5s、render p95 0.467/0.404/0.396ms 中位 0.404；50k 两跑 512/486ms 中位 499、12s WS 114.4/114.5MB 中位 114.5、render p95 中位 0.4385；100k 两跑 559/481ms 中位 520、12s WS 162.3/153.5MB 中位 157.9、render p95 0.437/0.447ms 中位 0.442；hidden/wake（20k，1min/15s）：hidden WS 97.2MB（97.3/97.3/97.3/97.2）、wake 23/16/16ms 中位 16ms、foreground_all=true、cpu_hidden 0.062s/60s、scheduler_ticks=2/reminder_polls=4；20k/50k/100k 均 >2s 空窗后采样且同期无并发编译。",
+    "$r56Remarks": "2026-12-23 R56：设置分区 13→14（独立测试数据分区），core 0004 键集索引随 release 重打（exe 37,884,416 B）；性能基线维持（20k 487ms/97.2MB/0.404ms、100k 157.9MB），未放宽阈值；docs/43 复评 93.00→93.60。",
     "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95；idleCpuPct = idle_cpu_s / 5 × 100。"
   },
   "rune": {
@@ -214,6 +215,7 @@
       },
       "$measuredSource": "apps/desktop-rune/scripts/present_probe.py（24 samples；input_to_present p50/p95/max，含 60Hz 等待；R50 GPU/Mica 默认 tooling release 20k 两跑上界：run1 p50 10.453/p95 26.692/max 59.4ms；run2 9.077/25.926/52.894ms；run1 记入 measured；阈值 12/30/60）"
     },
-    "$r55Remarks": "2026-12-23 R55 复采（HEAD 工作区，生产 release 57,092,096 B sha256 前 16 7ed70ea4f75e0785，panic=abort）：20k 暖启 126ms / WS 183.2–184.8MB / private 153.5MB；50k 69ms / WS 218.3MB / private 188.5MB；100k 97ms / WS 255.0MB / private 228.7MB（均干净 20k/50k/100k 夹具、0 reminders）。20k/100k WS 高于 R50 基线阈值（125.2/193.0MB，R50 pin c5cfdca44d；R54 追新至 f4b57769 +700 提交后上游运行内存上浮），门禁阈值按「只许收紧」未放宽、measured 仍为 R50 终验读数；本机当前为锁屏/受限会话（GPU present 线程 30s 内忙等，idle 读数不作门禁）。上游内存回归已登记 docs/41 §五 R-P1-3。"
+    "$r55Remarks": "2026-12-23 R55 复采（HEAD 工作区，生产 release 57,092,096 B sha256 前 16 7ed70ea4f75e0785，panic=abort）：20k 暖启 126ms / WS 183.2–184.8MB / private 153.5MB；50k 69ms / WS 218.3MB / private 188.5MB；100k 97ms / WS 255.0MB / private 228.7MB（均干净 20k/50k/100k 夹具、0 reminders）。20k/100k WS 高于 R50 基线阈值（125.2/193.0MB，R50 pin c5cfdca44d；R54 追新至 f4b57769 +700 提交后上游运行内存上浮），门禁阈值按「只许收紧」未放宽、measured 仍为 R50 终验读数；本机当前为锁屏/受限会话（GPU present 线程 30s 内忙等，idle 读数不作门禁）。上游内存回归已登记 docs/41 §五 R-P1-3。",
+    "$r56Remarks": "2026-12-23 R56 复采（thin LTO + codegen-units=1，生产 release 54,791,168 B，sha256 见 docs/43）：干净 20k 两跑暖启 131/97ms、WS 173.1/175.7MB、private 145.9/147.7MB（≤180 落 P2 8）；100k 运行 86ms、WS 256.0MB、private 232.4MB（P6 8）；NSIS /FINAL 17,882,648 B。core 0004 索引覆盖首屏 updated 键集查询；门禁阈值未放宽。本机 30s 内 GPU present 线程忙等属环境边界，idle 不作降档依据。"
   }
 }

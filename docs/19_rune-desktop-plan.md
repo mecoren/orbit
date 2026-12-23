@@ -4032,3 +4032,9 @@ commit 后合并 main 并推送远端。
 - **验证**：`cargo test --lib -- --test-threads=1` **268 passed ×2**；`cargo fmt --check` 0；`cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -- -D warnings` 0；八门禁 ×2 全绿：`RUNE_PARITY_OK`（133/28/11 + 流程 20 项）、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`RUNE_STYLE_AUDIT_OK（60/60）`、`audit-unbounded --gate` 0、`oss-parity --gate`、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`；CI `rune-shell` 单测改 `-- --test-threads=1`。
 - **性能复采（2026-12-23 干净夹具）**：20k 暖启 126ms / WS 184.8·183.2MB / private 153.5MB；50k 69ms / 218.3MB；100k 97ms / 255.0MB；CPU 回退 20k 130.0MB / 116.3MB；空库 153.7MB。上游 pin `f4b57769`（自 R50 `c5cfdca44d` +700 提交）运行内存基线较 R50 +~58MB，登记 **R-P1-3**；`baselines.json#rune` 保留 R50 门禁读数并加 `$r55Remarks` 记录复采与回归结论（阈值不放宽）。`perf_interact` 本轮受同机并行编译负载（8.4–10.0ms）、`present_probe` 本机受限会话 0 trace，不作降档依据，沿用 R50 趋势基线。
 - **保留边界**：R-P1-3 上游内存回归待二分/修复；锁屏 GPU present 线程 ~30s 内忙等（解锁桌面复采）；物理 175% 显示器矩阵、NVDA/VoiceOver/Orca、mac/Linux 真机、真实签名跨版本升级、`>200k` 硬上限、rune-kit 两项上游硬编码（输入框 boxed 面 / 菜单 icon16/gap10）、真机探针未入 CI、无到屏像素基线；F1 剩余 28 条快照/详情等价读白名单；U5/F2 Logbook 1 项深度差。
+
+
+## 六十九、R56 续轮：LTO 包体与内存复采（2026-12-23）
+
+- `[profile.release]` 增 `lto = "thin"` + `codegen-units = 1`（保留 `strip = true` / `panic = "abort"`）：exe 57,092,096 → **54,791,168 B（52.25MiB，−4.0%）**；NSIS `/FINAL` 重打 **17,882,648 B（17.05MiB）**（`build-installer.ps1` 增 electron-builder NSIS 候选）。
+- 性能复采（干净 20k 夹具、LTO release）：暖启 **131/97ms**；WS **173.1/175.7MB**、private 145.9/147.7MB（R55 183–185MB，≤180 落 P2 8）；100k WS 256.0MB / private 232.4MB（P6 8）；核心 0004 索引覆盖首屏键集分页查询。`cargo test --lib -- --test-threads=1` **268 ×2**；八门禁 ×2 全绿；docs/43 复评 **87.30 → 87.90**。

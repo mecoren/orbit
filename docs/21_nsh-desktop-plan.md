@@ -1150,3 +1150,13 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
   - 滚动帧间隔：本机会话锁屏（`LockApp` 为前台窗口）时打包窗口 rAF 不回调（空库/1 任务/20k 同现；同进程隐藏窗 idle 0.016s/5s）；headless 20k 采样 `frames=109, p50=22.63ms, p95=25.16ms, max=26.59ms, dropped=11, rows=17777`（debug headless 口径，`perf-report.json`）。解锁桌面 rAF 口径待复采（边界登记）。
 - **保留边界**：Inno Setup 6 未安装（仅 `.iss`）、`NSH_UPDATER_SECRET` 未配置（应用内更新仍不可用）；`Application.setLaunchAtLogin(boolean)` 不支持 `--hidden` 参数（nsh 宿主 API 边界）；mac/Linux 真机、UIA/IME、真实 150%/175% DPI 与包体压缩未验。
 
+
+
+## 27. R56：NSH 性能/几何/平台/安装器收口（2026-12-23）
+
+- **core 0004 索引**：`idx_todo_tasks_keyset_updated (is_deleted, updated_at, id)`；20k 首屏快照改单查询 `business_api::list_todo_tasks_snapshot_with_description` + `SnapshotPayload` 强类型直序列化（跳过 Value 树/二次序列化），`perf-boot.json` / `perf-snapshot.json` / JS `bootRequestMs/applyMs/readyAtMs` 分项探针。
+- **几何/UI**：`SettingsTitle` 18px 对齐 GPUI/Rune（跨壳几何 10/10）；侧栏导航 ScrollArea + 底部动作固定修 900×600 裁切；时间轴跨零点按日列拆分（`taskTimeBlockDayIndices`）与续块 resize 修正；`App.test.tsx` +41 → **117 passed ×2**（36 组几何矩阵 ×2 表面 + 13 分区×2 窗 = 98 场景、跨零点、凭据库、共享偏好、跨零点/基线/原回归）。
+- **共享偏好**：`prefs.get`/`prefs.merge`（core `ui_preferences_api`）+ `SHARED_PREFERENCE_KEYS` 20 键 + setter 镜像/加载采纳（`updated_at` 比较）；`test.mjs` 注入 `ORBIT_DISABLE_SHARED_PREFS=1` 隔离无头测试共享数据目录（`raw:true` 显式读回）。
+- **系统能力**：Windows Credential Manager 原始 FFI `keystore.rs`（target `sync-password.orbit.sync-crypto` 与 Rune/GPUI 同条，`keystore.selftest` 实测通过，启动恢复/改密缓存/forget）；`perf-integration.json` + `scripts/integration-probe.mjs`（tray/hotkey/autoStartRead/单实例 `secondExit=0` 实测）。
+- **安装器/探针/门禁**：Inno Setup 6 安装器 `Orbit-setup.exe` **23,414,347 B**（sha `8c1e136a3f1acb4a…`）随 `package-windows.mjs` 自动编译并写入 `artifact-manifest.json`；`nsh-style-audit` **35/35**；`nsh-parity` 共享 **135** / Tauri 独有 **26** / NSH 独有 **8**；`perf-probe-fixture.mjs` 输出 boot/snapshot/integration 细分；干净 20k 实测 **interactiveMs 628 / WS 129.3MB / rAF p95 13.24ms (dropped 0) / idle 0 s/5s**；`nsh check .` 与 `tsc --noEmit` 0。
+- **边界**：nsh 宿主 `scripts/uia-probe.ps1` 查询超时（不稳定，登记）；`NSH_UPDATER_SECRET` 未配置（签名清单/应用内更新未跑）；nsh 无 fontFamily API；`NSH_INSTALLER_OK` 依赖本机 Inno Setup 6 ISCC（`D:\DevTools	ools\innosetup6`）。
