@@ -321,6 +321,8 @@ impl CreateDrawer {
                     if *secondary && !input.read(cx).is_composing() =>
                 {
                     this.finish_desc_edit(cx);
+                    let focus = this.focus.clone();
+                    window.focus(&focus, cx);
                 }
                 _ => {}
             },
@@ -469,6 +471,20 @@ impl CreateDrawer {
             if event.keystroke.key != "escape" {
                 return;
             }
+            // 描述编辑态优先收起（保留草稿）并把焦点还给抽屉根，避免隐藏
+            // Textarea 继续吃键或阻塞 Ctrl+Z 让位判断。
+            if this
+                .upgrade()
+                .is_some_and(|entity| entity.read(cx).desc_editing)
+            {
+                let _ = this.update(&mut *cx, |this, cx| this.finish_desc_edit(cx));
+                if let Some(entity) = this.upgrade() {
+                    let focus = entity.read(cx).focus.clone();
+                    window.focus(&focus, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
             let handled = this
                 .update(&mut *cx, |this, cx| {
                     if !this.open {
@@ -476,10 +492,6 @@ impl CreateDrawer {
                     }
                     if this.date_picker.read(cx).is_open() {
                         return false;
-                    }
-                    if this.desc_editing {
-                        this.finish_desc_edit(cx);
-                        return true;
                     }
                     if this.confirm_discard {
                         this.confirm_discard = false;
@@ -1580,9 +1592,11 @@ impl CreateDrawer {
                         .border_color(p.stroke)
                         .bg(p.control)
                         .p(px(SPACE_SM))
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                             if event.keystroke.key == "escape" {
                                 this.finish_desc_edit(cx);
+                                let focus = this.focus.clone();
+                                window.focus(&focus, cx);
                                 cx.stop_propagation();
                             }
                         }))

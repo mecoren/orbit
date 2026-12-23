@@ -110,6 +110,9 @@ impl RepeatEditor {
             self.draft.end_type = 1;
             self.draft.end_param = crate::date_utils::end_of_day(ms);
             self.error = None;
+        } else {
+            // 选择器中「清除」：结束日期归零，由应用时提示重新选择。
+            self.draft.end_param = 0;
         }
         cx.notify();
     }
