@@ -269,7 +269,9 @@ impl CreateDrawer {
             subtask_input,
             reminder_at: None,
             reminder_constant: false,
-            reminder_interval_min: 5,
+            reminder_interval_min: logic::default_constant_interval_min(
+                crate::settings::load().constant_interval_ms,
+            ),
             date_picker: date_picker.clone(),
             picker_due: true,
             project_id: None,
@@ -394,7 +396,9 @@ impl CreateDrawer {
         self.labels = labels;
         self.project_id = default_project;
         self.due_date = default_due;
-        self.start_date = default_start.or_else(|| Some(logic::today_zero()));
+        self.start_date = default_start
+            .map(crate::date_utils::start_of_day)
+            .or_else(|| Some(logic::today_zero()));
         self.my_day_date = default_my_day;
         self.is_favorite = default_favorite;
         self.priority = 0;
@@ -412,7 +416,8 @@ impl CreateDrawer {
         self.subtasks.clear();
         self.reminder_at = None;
         self.reminder_constant = false;
-        self.reminder_interval_min = 5;
+        self.reminder_interval_min =
+            logic::default_constant_interval_min(crate::settings::load().constant_interval_ms);
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -579,7 +584,8 @@ impl CreateDrawer {
         self.is_favorite = false;
         self.reminder_at = None;
         self.reminder_constant = false;
-        self.reminder_interval_min = 5;
+        self.reminder_interval_min =
+            logic::default_constant_interval_min(crate::settings::load().constant_interval_ms);
         self.repeat_mode = 0;
         self.repeat_after = 1;
         self.repeat_weekdays = 0;
@@ -796,7 +802,13 @@ impl CreateDrawer {
     }
 
     fn set_start_date(&mut self, start_date: Option<i64>, cx: &mut Context<Self>) {
-        self.start_date = start_date;
+        self.start_date = start_date.map(crate::date_utils::start_of_day);
+        cx.notify();
+    }
+
+    /// 设置页「持续提醒默认间隔」变更时同步到已打开的抽屉（仅改后续新增提醒初值）。
+    pub fn apply_constant_interval_default(&mut self, minutes: i64, cx: &mut Context<Self>) {
+        self.reminder_interval_min = minutes.clamp(1, 1440);
         cx.notify();
     }
 

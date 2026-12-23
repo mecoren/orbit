@@ -479,8 +479,37 @@ pub fn matches_quick_view_prepared(
 }
 
 /// 任务是否属于该快捷视图（`today_zero` 由调用方注入，避免逐行取时钟）。
+///
+/// 只有 Today/Week 需要按本地日界换算；其余档位直接比较字段，避免逐任务
+/// 构造 [`QuickViewBounds`]（R59 性能回归修复）。
 pub fn matches_quick_view(task: &TodoTaskListItem, view: QuickView, today_zero: i64) -> bool {
-    matches_quick_view_prepared(task, view, QuickViewBounds::new(today_zero))
+    match view {
+        QuickView::MyDay => task.my_day_date == Some(today_zero),
+        QuickView::All => true,
+        QuickView::Undone => task.done == 0,
+        QuickView::Done => task.done != 0,
+        QuickView::Planned => task.done == 0 && task.due_date.is_some(),
+        QuickView::Today | QuickView::Week => {
+            matches_quick_view_prepared(task, view, QuickViewBounds::new(today_zero))
+        }
+        QuickView::Favorite => task.is_favorite != 0,
+    }
+}
+
+/// 「我的一天」「计划内」两档单遍统计（侧栏计数热路径：一次扫描，一次边界）。
+pub fn special_quick_view_counts(tasks: &[TodoTaskListItem], today_zero: i64) -> (i64, i64) {
+    let bounds = QuickViewBounds::new(today_zero);
+    let mut my_day = 0i64;
+    let mut planned = 0i64;
+    for task in tasks {
+        if matches_quick_view_prepared(task, QuickView::MyDay, bounds) {
+            my_day += 1;
+        }
+        if matches_quick_view_prepared(task, QuickView::Planned, bounds) {
+            planned += 1;
+        }
+    }
+    (my_day, planned)
 }
 
 /// 任务完成态（Tauri `isDone = !!t.done || t.status === "done"` 同口径）。
@@ -559,11 +588,28 @@ fn is_visible_prepared(
     let Some(lower_keyword) = lower_keyword else {
         return true;
     };
-    task.title.to_lowercase().contains(lower_keyword)
+    contains_ci(&task.title, lower_keyword)
         || task
             .description
             .as_deref()
-            .is_some_and(|description| description.to_lowercase().contains(lower_keyword))
+            .is_some_and(|description| contains_ci(description, lower_keyword))
+}
+
+/// 大小写不敏感子串匹配：`lower_needle` 必须已小写（调用方批量转换一次）。
+///
+/// 当 haystack 不含可大小写折叠的字符（中文/小写 ASCII 等常见场景）时直接
+/// `contains`，避免逐任务分配临时小写 `String`；含大写或特殊展开字符时回退
+/// `to_lowercase()`，保证与旧实现完全等价。
+pub fn contains_ci(haystack: &str, lower_needle: &str) -> bool {
+    let unchanged = haystack.chars().all(|ch| {
+        let mut lower = ch.to_lowercase();
+        lower.next() == Some(ch) && lower.next().is_none()
+    });
+    if unchanged {
+        haystack.contains(lower_needle)
+    } else {
+        haystack.to_lowercase().contains(lower_needle)
+    }
 }
 
 fn cmp_optional_ms(
@@ -871,34 +917,66 @@ pub fn next_overdue_boundary(tasks: &[TodoTaskListItem], now: i64) -> Option<i64
         .min()
 }
 
+/// 近 7 天创建/完成分桶累加器（`today_zero` 固定后逐任务 observe）。
+///
+/// 窗口外的旧任务（绝大多数历史行）用 2 天缓冲做常数快筛，直接跳过本地
+/// 时区换算；窗口内与跨日边界仍走 `start_of_day`，与旧实现逐值等价。
+pub struct DailyActivityCounter {
+    window_start: i64,
+    today_zero: i64,
+    created: [i64; 7],
+    done: [i64; 7],
+}
+
+impl DailyActivityCounter {
+    pub fn new(today_zero: i64) -> Self {
+        Self {
+            window_start: today_zero - 6 * DAY_MS,
+            today_zero,
+            created: [0; 7],
+            done: [0; 7],
+        }
+    }
+
+    fn bucket(&self, ms: i64) -> Option<usize> {
+        // 本地日界最多比时间戳早约 26 小时；2 天缓冲足以保证窗口外必不命中。
+        if ms < self.window_start - 2 * DAY_MS || ms >= self.today_zero + 2 * DAY_MS {
+            return None;
+        }
+        let day = crate::date_utils::start_of_day(ms);
+        if day < self.window_start || day > self.today_zero {
+            return None;
+        }
+        let index = (day - self.window_start) / DAY_MS;
+        (0..7).contains(&index).then_some(index as usize)
+    }
+
+    pub fn observe(&mut self, task: &TodoTaskListItem) {
+        if let Some(index) = self.bucket(task.created_at) {
+            self.created[index] += 1;
+        }
+        if task.done != 0
+            && let Some(at) = task.done_at
+            && let Some(index) = self.bucket(at)
+        {
+            self.done[index] += 1;
+        }
+    }
+
+    pub fn finish(self) -> ([i64; 7], [i64; 7]) {
+        (self.created, self.done)
+    }
+}
+
 /// 近 7 天创建/完成分桶（本地日界；下标 0 = 6 天前，6 = 今天）。
 ///
 /// 单遍扫描（P13）：统计卡不再为每天各扫两趟全量任务。
 pub fn daily_activity(tasks: &[TodoTaskListItem], today_zero: i64) -> ([i64; 7], [i64; 7]) {
-    let window_start = today_zero - 6 * DAY_MS;
-    let mut created = [0i64; 7];
-    let mut done = [0i64; 7];
+    let mut counter = DailyActivityCounter::new(today_zero);
     for task in tasks {
-        let created_day = crate::date_utils::start_of_day(task.created_at);
-        if created_day >= window_start && created_day <= today_zero {
-            let index = ((created_day - window_start) / DAY_MS) as usize;
-            if index < 7 {
-                created[index] += 1;
-            }
-        }
-        if task.done != 0
-            && let Some(at) = task.done_at
-        {
-            let done_day = crate::date_utils::start_of_day(at);
-            if done_day >= window_start && done_day <= today_zero {
-                let index = ((done_day - window_start) / DAY_MS) as usize;
-                if index < 7 {
-                    done[index] += 1;
-                }
-            }
-        }
+        counter.observe(task);
     }
-    (created, done)
+    counter.finish()
 }
 
 /// 构建当前视图的行投影：先过滤/排序出唯一任务副本，再用下标分段。
@@ -2498,4 +2576,316 @@ pub fn clamp_description(text: &str) -> String {
         return text.to_string();
     }
     text.chars().take(DESCRIPTION_MAX_CHARS).collect()
+}
+
+// ── 持续提醒默认间隔（Tauri `shared/constant-interval.ts` 同口径）──
+
+/// 默认持续提醒间隔（5 分钟，与 core `DEFAULT_CONSTANT_INTERVAL_MS` 一致）。
+pub const DEFAULT_CONSTANT_INTERVAL_MS: i64 = 5 * 60_000;
+/// 间隔下限（1 分钟）。
+pub const MIN_CONSTANT_INTERVAL_MS: i64 = 60_000;
+/// 间隔上限（24 小时）。
+pub const MAX_CONSTANT_INTERVAL_MS: i64 = 24 * 60 * 60_000;
+
+/// 归一持续提醒间隔：非正 → 默认 5 分钟；越界钳到 [1 分钟, 24 小时]。
+pub fn normalize_constant_interval_ms(ms: i64) -> i64 {
+    if ms <= 0 {
+        DEFAULT_CONSTANT_INTERVAL_MS
+    } else {
+        ms.clamp(MIN_CONSTANT_INTERVAL_MS, MAX_CONSTANT_INTERVAL_MS)
+    }
+}
+
+/// 默认间隔（毫秒）→ 分钟档位（1..=1440）；抽屉初始化/设置变更同步共用。
+pub fn default_constant_interval_min(ms: i64) -> i64 {
+    (normalize_constant_interval_ms(ms) / 60_000).clamp(1, 1440)
+}
+
+// ── DEV 测试数据确认文案（Tauri `test-data-confirm.ts` 同口径）──
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevSeedAction {
+    Seed,
+    Clear,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevSeedConfirmCopy {
+    pub title: String,
+    pub description: String,
+    pub confirm_label: &'static str,
+}
+
+/// 千分位十进制计数（300 / 1,200 / 5,000；负数保留符号）。
+pub fn format_count(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    if value < 0 {
+        out.push('-');
+    }
+    let first = digits.len() % 3;
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && index >= first && (index - first) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 生成/清除示例数据的两步确认文案（1 = 说明范围，2 = 再次确认）。
+pub fn dev_seed_confirm_copy(action: DevSeedAction, step: u8, tasks: i64) -> DevSeedConfirmCopy {
+    let is_seed = action == DevSeedAction::Seed;
+    let verb = if is_seed { "生成" } else { "清除" };
+    let count = format_count(tasks);
+    if step <= 1 {
+        DevSeedConfirmCopy {
+            title: format!("{verb}示例数据（第 1 步 / 共 2 步）"),
+            description: if is_seed {
+                format!(
+                    "将写入约 {count} 条示例任务，以及按固定比例派生的子任务、提醒、评论、标签关联与任务关联；生成前会先清掉上一批示例数据，手工数据不受影响。"
+                )
+            } else {
+                "将删除库中 uuid 以 dev-seed- 开头的全部示例行（项目、标签、任务、子任务、提醒、评论、关联），手工数据不受影响。".to_string()
+            },
+            confirm_label: "继续",
+        }
+    } else {
+        DevSeedConfirmCopy {
+            title: format!("再次确认{verb}（第 2 步 / 共 2 步）"),
+            description: if is_seed {
+                format!(
+                    "再确认一次：本次会先删掉上一批示例数据，再写入 {count} 条任务；写入后可在本页用「清除示例数据」撤销。"
+                )
+            } else {
+                "再确认一次：删除是物理删除、不可撤销，确认后需重新生成才能恢复示例数据。"
+                    .to_string()
+            },
+            confirm_label: if is_seed {
+                "确认生成"
+            } else {
+                "确认清除"
+            },
+        }
+    }
+}
+
+// ── 活动历史文案（Tauri `shared/activity-format.ts::describeActivity` 同口径）──
+
+fn activity_action_label(action: &str) -> &str {
+    match action {
+        "create" => "创建了任务",
+        "update" => "更新",
+        "complete" => "标记为完成",
+        "uncomplete" => "恢复为未完成",
+        "delete" => "移入回收站",
+        "restore" => "从回收站恢复",
+        "label_add" => "添加标签",
+        "label_remove" => "移除标签",
+        "subtask_add" => "添加子任务",
+        "subtask_delete" => "删除子任务",
+        "subtask_done" => "完成子任务",
+        "subtask_undone" => "取消完成子任务",
+        "subtask_rename" => "子任务改名",
+        "subtask_promote" => "子任务转为独立任务",
+        "comment_add" => "添加评论",
+        "comment_delete" => "删除评论",
+        "link_add" => "添加关联任务",
+        "link_remove" => "移除关联任务",
+        "reminder_add" => "添加提醒",
+        "reminder_delete" => "移除提醒",
+        "attachment_add" => "添加附件",
+        "attachment_delete" => "移除附件",
+        "repeat_rollover" => "已滚动下一周期",
+        other => other,
+    }
+}
+
+fn is_activity_target_action(action: &str) -> bool {
+    matches!(
+        action,
+        "subtask_add"
+            | "subtask_delete"
+            | "subtask_done"
+            | "subtask_undone"
+            | "subtask_rename"
+            | "subtask_promote"
+            | "comment_add"
+            | "comment_delete"
+            | "link_add"
+            | "link_remove"
+            | "reminder_add"
+            | "reminder_delete"
+            | "attachment_add"
+            | "attachment_delete"
+            | "repeat_rollover"
+    )
+}
+
+fn activity_field_label(field: &str) -> String {
+    match field {
+        "title" => "标题",
+        "description" => "描述",
+        "project_id" => "所属项目",
+        "priority" => "优先级",
+        "status" => "状态",
+        "done" => "完成标记",
+        "done_at" => "完成时间",
+        "due_date" => "截止日期",
+        "start_date" => "开始日期",
+        "repeat_rule" => "重复规则",
+        "percent_done" => "进度",
+        "position" => "顺序",
+        "is_favorite" => "收藏",
+        "my_day_date" => "我的一天",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+fn activity_value_text(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| value.to_string())
+}
+
+fn activity_value_label(field: &str, value: &serde_json::Value) -> String {
+    if value.is_null() {
+        return "无".to_string();
+    }
+    match field {
+        "priority" => value
+            .as_i64()
+            .and_then(|level| {
+                (0..=5)
+                    .contains(&level)
+                    .then(|| crate::state::PRIORITY_LABELS[level as usize].to_string())
+            })
+            .unwrap_or_else(|| activity_value_text(value)),
+        "status" => match value.as_str() {
+            Some("pending") => "待办".to_string(),
+            Some("doing") => "进行中".to_string(),
+            Some("done") => "已完成".to_string(),
+            _ => activity_value_text(value),
+        },
+        "done" => {
+            if value.as_i64() == Some(1) {
+                "已完成".to_string()
+            } else {
+                "未完成".to_string()
+            }
+        }
+        "is_favorite" => {
+            if value.as_i64() == Some(1) {
+                "是".to_string()
+            } else {
+                "否".to_string()
+            }
+        }
+        "repeat_rule" => {
+            let Some(obj) = value.as_object() else {
+                return activity_value_text(value);
+            };
+            let int = |key: &str| {
+                obj.get(key)
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0)
+            };
+            repeat_label(RepeatLabelInput {
+                mode: int("mode") as i32,
+                after: int("after"),
+                weekdays: int("weekdays") as i32,
+                end_type: int("end_type") as i32,
+                end_param: int("end_param"),
+                from_done: int("from_done") as i32,
+                month_mode: int("month_mode") as i32,
+                nth_week: int("nth_week") as i32,
+            })
+        }
+        "percent_done" => format!("{}%", activity_value_text(value)),
+        "position" => "已调整".to_string(),
+        _ => {
+            let text = activity_value_text(value);
+            let mut chars = text.chars();
+            let head: String = chars.by_ref().take(30).collect();
+            if chars.next().is_some() {
+                format!("{head}…")
+            } else {
+                head
+            }
+        }
+    }
+}
+
+/// 活动历史行文案：动作 + 标签/对象名 + 字段前后值（未知动作/损坏 JSON 回退）。
+pub fn describe_activity(action: &str, detail: &str) -> String {
+    let base = activity_action_label(action);
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(detail) else {
+        return base.to_string();
+    };
+    if matches!(action, "label_add" | "label_remove") {
+        if let Some(label) = value
+            .get("label")
+            .and_then(serde_json::Value::as_str)
+            .filter(|label| !label.is_empty())
+        {
+            return format!("{base}「{label}」");
+        }
+        return base.to_string();
+    }
+    if is_activity_target_action(action) {
+        if let Some(target) = value
+            .get("target")
+            .and_then(serde_json::Value::as_str)
+            .filter(|target| !target.is_empty())
+        {
+            return format!("{base}「{target}」");
+        }
+        return base.to_string();
+    }
+    if action != "update" {
+        return base.to_string();
+    }
+    if let Some(changes) = value
+        .get("changes")
+        .and_then(serde_json::Value::as_array)
+        .filter(|changes| !changes.is_empty())
+    {
+        let parts: Vec<String> = changes
+            .iter()
+            .map(|change| {
+                let field = change
+                    .get("field")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let name = activity_field_label(field);
+                let from = activity_value_label(
+                    field,
+                    change.get("from").unwrap_or(&serde_json::Value::Null),
+                );
+                let to = activity_value_label(
+                    field,
+                    change.get("to").unwrap_or(&serde_json::Value::Null),
+                );
+                format!("{name}：{from} → {to}")
+            })
+            .collect();
+        return format!("{base}（{}）", parts.join("、"));
+    }
+    if let Some(fields) = value
+        .get("fields")
+        .and_then(serde_json::Value::as_array)
+        .filter(|fields| !fields.is_empty())
+    {
+        let names: Vec<String> = fields
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(activity_field_label)
+            .collect();
+        if !names.is_empty() {
+            return format!("{base}（{}）", names.join("、"));
+        }
+    }
+    base.to_string()
 }

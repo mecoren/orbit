@@ -51,6 +51,9 @@ type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// 破坏性确认冷静期：Tauri `DangerousConfirmDialog` 默认 5s 同口径。
 const CONFIRM_HOLD_SECS: u64 = 5;
+/// DEV 测试数据两步确认每步的冷静期（Tauri `holdSeconds={3}` 同口径）。
+#[cfg(debug_assertions)]
+const DEV_SEED_HOLD_SECS: u64 = 3;
 
 /// 备份恢复来源：本地列表 / 云端副本 / 用户手选外部文件。
 #[derive(Clone)]
@@ -385,9 +388,12 @@ pub struct SettingsPage {
     dev_seed_busy: bool,
     #[cfg(debug_assertions)]
     dev_seed_tasks: i64,
-    /// 测试数据播种/清除的行内二次确认载荷（Some(clear)）。
+    /// 测试数据播种/清除的两步确认载荷（Some((clear, step 1..=2))）。
     #[cfg(debug_assertions)]
-    dev_seed_confirm: Option<bool>,
+    dev_seed_confirm: Option<(bool, u8)>,
+    /// 测试数据确认当前步的冷静期起点（3s 走完前确认钮禁用）。
+    #[cfg(debug_assertions)]
+    dev_seed_hold_started: Option<std::time::Instant>,
     /// 明文导出是否排除软删墓碑行（默认排除）。
     export_exclude_deleted: bool,
     /// 同步冲突记录（仅本地留档，不随同步）。
@@ -908,6 +914,8 @@ impl SettingsPage {
             dev_seed_tasks: 1_200,
             #[cfg(debug_assertions)]
             dev_seed_confirm: None,
+            #[cfg(debug_assertions)]
+            dev_seed_hold_started: None,
             export_exclude_deleted: true,
             confirm_clean_unused: false,
             pending_unused: None,
@@ -6411,50 +6419,79 @@ impl SettingsPage {
                     ),
             );
         }
-        if let Some(confirm_clear) = self.dev_seed_confirm {
-            let label = if confirm_clear {
-                "确认清除 uuid 以 dev-seed- 开头的全部示例行？".to_string()
+        if let Some((confirm_clear, step)) = self.dev_seed_confirm {
+            let action = if confirm_clear {
+                crate::logic::DevSeedAction::Clear
             } else {
-                format!(
-                    "确认生成 {} 条示例任务（子任务/提醒/评论/关联按比例派生）？",
-                    self.dev_seed_tasks
+                crate::logic::DevSeedAction::Seed
+            };
+            let copy = crate::logic::dev_seed_confirm_copy(action, step, self.dev_seed_tasks);
+            let hold = self.dev_seed_hold_remaining();
+            let confirm_label = if hold > 0 {
+                format!("请阅读后果（{hold}s）")
+            } else {
+                copy.confirm_label.to_string()
+            };
+            let confirm_button = if hold > 0 {
+                widgets::button(
+                    p,
+                    "dev-seed-confirm",
+                    confirm_label,
+                    ButtonKind::DangerGhost,
                 )
+                .opacity(0.55)
+            } else {
+                widgets::button(
+                    p,
+                    "dev-seed-confirm",
+                    confirm_label,
+                    ButtonKind::DangerGhost,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if step < 2 {
+                        this.dev_seed_confirm = Some((confirm_clear, 2));
+                        this.arm_dev_seed_hold(cx);
+                        cx.notify();
+                    } else {
+                        this.dev_seed_confirm = None;
+                        this.dev_seed_hold_started = None;
+                        this.run_dev_seed(confirm_clear, cx);
+                    }
+                }))
             };
             return block.child(
-                actions
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM))
+                    .px(px(SPACE_LG))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .text_size(crate::theme::font(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child(SharedString::from(copy.title)),
+                    )
+                    .child(
+                        div()
                             .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.danger)
-                            .child(SharedString::from(label)),
+                            .text_color(p.muted)
+                            .child(SharedString::from(copy.description)),
                     )
                     .child(
-                        widgets::button(p, "dev-seed-cancel", "取消", ButtonKind::Ghost).on_click(
-                            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.dev_seed_confirm = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        widgets::button(
-                            p,
-                            "dev-seed-confirm",
-                            if confirm_clear {
-                                "确认清除"
-                            } else {
-                                "确认生成"
-                            },
-                            ButtonKind::DangerGhost,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| {
-                                this.dev_seed_confirm = None;
-                                this.run_dev_seed(confirm_clear, cx);
-                            },
-                        )),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                widgets::button(p, "dev-seed-cancel", "取消", ButtonKind::Ghost)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.dev_seed_confirm = None;
+                                        this.dev_seed_hold_started = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(confirm_button),
                     ),
             );
         }
@@ -6463,18 +6500,51 @@ impl SettingsPage {
                 .child(
                     widgets::button(p, "dev-seed-run", "生成示例数据", ButtonKind::Primary)
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.dev_seed_confirm = Some(false);
+                            this.dev_seed_confirm = Some((false, 1));
+                            this.arm_dev_seed_hold(cx);
                             cx.notify();
                         })),
                 )
                 .child(
                     widgets::button(p, "dev-seed-clear", "清除示例数据", ButtonKind::Secondary)
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.dev_seed_confirm = Some(true);
+                            this.dev_seed_confirm = Some((true, 1));
+                            this.arm_dev_seed_hold(cx);
                             cx.notify();
                         })),
                 ),
         )
+    }
+
+    /// 测试数据确认剩余冷静秒数（0 = 可确认）。
+    #[cfg(debug_assertions)]
+    fn dev_seed_hold_remaining(&self) -> u64 {
+        self.dev_seed_hold_started
+            .map(|started| DEV_SEED_HOLD_SECS.saturating_sub(started.elapsed().as_secs()))
+            .unwrap_or(0)
+    }
+
+    /// 开启当前确认步的 3s 冷静期并驱动每秒重绘（Tauri DangerousConfirmDialog 同口径）。
+    #[cfg(debug_assertions)]
+    fn arm_dev_seed_hold(&mut self, cx: &mut Context<Self>) {
+        self.dev_seed_hold_started = Some(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            for _ in 0..(DEV_SEED_HOLD_SECS * 4) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        this.dev_seed_confirm.is_some() && this.dev_seed_hold_remaining() > 0
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// DEV-only 播种/清除（`clear = true` 只清）。大档位在后台事务里跑，
@@ -6485,6 +6555,7 @@ impl SettingsPage {
             return;
         }
         self.dev_seed_confirm = None;
+        self.dev_seed_hold_started = None;
         let Some(pool) = self.pool.clone() else {
             self.section_message = Some("数据库尚未就绪".into());
             cx.notify();

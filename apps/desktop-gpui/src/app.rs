@@ -1914,6 +1914,17 @@ impl OrbitApp {
                     let prefs = crate::settings::load();
                     this.desc_preview_enabled = prefs.desc_preview_enabled;
                     this.desc_preview_delay_ms = u64::from(prefs.desc_preview_delay_ms);
+                    let minutes = logic::default_constant_interval_min(prefs.constant_interval_ms);
+                    if let Some(view) = this.create_view.clone() {
+                        view.update(cx, |view, cx| {
+                            view.apply_constant_interval_default(minutes, cx)
+                        });
+                    }
+                    if let Some(view) = this.detail_view.clone() {
+                        view.update(cx, |view, cx| {
+                            view.apply_constant_interval_default(minutes, cx)
+                        });
+                    }
                     cx.notify();
                 }
                 SettingsEvent::Closed => {

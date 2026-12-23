@@ -121,16 +121,6 @@ fn format_full(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// 本地某天的整点（`day_offset` 相对今天；提醒快捷档用）。
-fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
-    use chrono::TimeZone as _;
-    let date = (chrono::Local::now() + chrono::Duration::days(day_offset)).date_naive();
-    date.and_hms_opt(hour, minute, 0)
-        .and_then(|naive| chrono::Local.from_local_datetime(&naive).single())
-        .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
-}
-
 /// 毫秒时刻是否带时分（零点视为「无时刻」，Tauri `hasTimePart` 同口径）。
 fn has_time_part(ms: i64) -> bool {
     use chrono::TimeZone as _;
@@ -234,15 +224,13 @@ fn reminder_menu_items(
     if !items.is_empty() {
         items.push(OrbitMenuItem::separator());
     }
-    let options = [
-        ("1 小时后", now_ms + 3_600_000),
-        ("今晚 18:00", local_at(0, 18, 0)),
-        ("明天 09:00", local_at(1, 9, 0)),
-    ];
-    items.extend(options.into_iter().map(|(label, at)| {
+    let options = logic::quick_datetime_options(now_ms);
+    items.extend(options.into_iter().map(|option| {
         let entity = entity.clone();
-        OrbitMenuItem::new(label)
+        let at = option.value;
+        OrbitMenuItem::new(option.label)
             .icon("icons/bell.svg", palette.muted)
+            .hint(option.hint)
             .on_click(move |_window, cx| {
                 entity.update(cx, |this, cx| this.add_reminder(at, cx));
             })
@@ -272,88 +260,6 @@ fn format_constant_interval(ms: i64) -> String {
 /// 持续提醒间隔档位（与 Tauri `reminder-constant-fields.tsx` 同序）。
 const REMINDER_INTERVAL_CHOICES: [i64; 6] = [1, 5, 10, 15, 30, 60];
 
-/// 活动动作 → 中文文案（core 的 `log_activity` action 集合；未知动作原样显示）。
-fn activity_label(action: &str) -> String {
-    match action {
-        "create" => "创建任务".to_string(),
-        "update" => "更新任务".to_string(),
-        "complete" => "完成任务".to_string(),
-        "uncomplete" => "取消完成".to_string(),
-        "delete" => "删除任务".to_string(),
-        "restore" => "恢复任务".to_string(),
-        "subtask_add" => "添加子任务".to_string(),
-        "subtask_delete" => "删除子任务".to_string(),
-        "subtask_promote" => "子任务提升".to_string(),
-        "subtask_rename" => "重命名子任务".to_string(),
-        "reminder_add" => "添加提醒".to_string(),
-        "reminder_delete" => "删除提醒".to_string(),
-        "link_add" => "添加关联".to_string(),
-        "link_remove" => "移除关联".to_string(),
-        other => other.to_string(),
-    }
-}
-
-/// 活动明细 → 「字段 A→B · …」摘要（core `detail.changes`，最多三条）。
-fn activity_changes(detail: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(detail).ok()?;
-    let changes = value.get("changes")?.as_array()?;
-    if changes.is_empty() {
-        return None;
-    }
-    let field_label = |field: &str| -> String {
-        match field {
-            "title" => "标题",
-            "description" => "描述",
-            "project_id" => "项目",
-            "priority" => "优先级",
-            "status" => "状态",
-            "done" => "完成",
-            "done_at" => "完成时间",
-            "due_date" => "截止",
-            "start_date" => "开始",
-            "percent_done" => "进度",
-            "is_favorite" => "收藏",
-            "my_day_date" => "我的一天",
-            "duration_minutes" => "时长",
-            "position" => "排序",
-            "is_deleted" => "删除",
-            other => other,
-        }
-        .to_string()
-    };
-    let shorten = |value: &serde_json::Value| -> String {
-        if value.is_null() {
-            return "空".to_string();
-        }
-        let text = value
-            .as_str()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| value.to_string());
-        let mut chars = text.chars();
-        let head: String = chars.by_ref().take(18).collect();
-        if chars.next().is_some() {
-            format!("{head}…")
-        } else {
-            head
-        }
-    };
-    let parts: Vec<String> = changes
-        .iter()
-        .take(3)
-        .map(|change| {
-            let field = field_label(change.get("field").and_then(|v| v.as_str()).unwrap_or(""));
-            let from = shorten(change.get("from").unwrap_or(&serde_json::Value::Null));
-            let to = shorten(change.get("to").unwrap_or(&serde_json::Value::Null));
-            format!("{field} {from}→{to}")
-        })
-        .collect();
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(" · "))
-    }
-}
-/// 相对时间（评论只读列表用）。
 fn relative_time(ms: i64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -697,7 +603,9 @@ impl DetailDrawer {
             reminder_edit: None,
             reminder_edit_input,
             reminder_constant: false,
-            reminder_interval_min: 5,
+            reminder_interval_min: logic::default_constant_interval_min(
+                crate::settings::load().constant_interval_ms,
+            ),
             reminder_confirm: None,
             delete_confirm: None,
             clear_date_confirm: None,
@@ -844,7 +752,8 @@ impl DetailDrawer {
         self.reminder_confirm = None;
         self.clear_date_confirm = None;
         self.reminder_constant = false;
-        self.reminder_interval_min = 5;
+        self.reminder_interval_min =
+            logic::default_constant_interval_min(crate::settings::load().constant_interval_ms);
         self.repeat_open = false;
 
         let handle = self.handle.clone();
@@ -1281,8 +1190,18 @@ impl DetailDrawer {
 
     fn set_start_date(&mut self, start_date: Option<i64>, cx: &mut Context<Self>) {
         let mut input = empty_update();
-        input.start_date = Some(start_date);
+        // Tauri 开始日期为纯日期语义（T00:00:00）：日期选择器可能带默认 18:00，
+        // 写回前归一到本地零点，避免时间轴/重复规则把「日期」读成「时刻」。
+        input.start_date = Some(start_date.map(crate::date_utils::start_of_day));
         self.update_task(input, cx);
+    }
+
+    /// 设置页「持续提醒默认间隔」变更时同步到已打开详情（仅影响后续新增提醒）。
+    pub fn apply_constant_interval_default(&mut self, minutes: i64, cx: &mut Context<Self>) {
+        if self.reminder_edit.is_none() {
+            self.reminder_interval_min = minutes.clamp(1, 1440);
+            cx.notify();
+        }
     }
 
     fn set_duration(&mut self, minutes: Option<i64>, cx: &mut Context<Self>) {
@@ -1815,6 +1734,8 @@ impl DetailDrawer {
     /// 添加提醒：`remind_at` 是绝对毫秒（菜单先算好「1 小时后 / 今晚 18:00 / 明早 09:00」）。
     fn add_reminder(&mut self, remind_at: i64, cx: &mut Context<Self>) {
         let task_id = self.task_id;
+        let constant_interval_ms =
+            logic::normalize_constant_interval_ms(crate::settings::load().constant_interval_ms);
         self.spawn_write(cx, move |pool| async move {
             business_api::create_todo_reminder(
                 &pool,
@@ -1822,7 +1743,7 @@ impl DetailDrawer {
                     task_id,
                     remind_at,
                     is_constant: 0,
-                    constant_interval_ms: 5 * 60_000,
+                    constant_interval_ms,
                 },
             )
             .await
@@ -4503,41 +4424,25 @@ impl DetailDrawer {
             activity = activity.child(Self::muted_hint(p, "暂无活动记录"));
         }
         for row in &self.activity {
-            let changes = activity_changes(&row.detail);
-            activity = activity.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .py(px(2.))
-                    .text_size(crate::theme::font(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(SPACE_SM))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_color(p.muted)
-                                    .child(activity_label(&row.action)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(11.))
-                                    .text_color(p.faint)
-                                    .child(relative_time(row.created_at)),
-                            ),
-                    )
-                    .when_some(changes, |row, summary| {
-                        row.child(
+            activity =
+                activity.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .py(px(2.))
+                        .text_size(crate::theme::font(12.))
+                        .child(div().flex_1().min_w_0().text_color(p.muted).child(
+                            SharedString::from(logic::describe_activity(&row.action, &row.detail)),
+                        ))
+                        .child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(crate::theme::font(11.))
                                 .text_color(p.faint)
-                                .child(summary),
-                        )
-                    }),
-            );
+                                .child(relative_time(row.created_at)),
+                        ),
+                );
         }
         // 命中档位上限时诚实提示；30 档给「显示更多」，100 档（core clamp 上限）只提示。
         if self.activity.len() >= self.activity_limit {

@@ -3675,3 +3675,295 @@ fn quick_view_bounds_precompute_matches_formula() {
         );
     }
 }
+
+/// R59 F1：DEV 测试数据两步确认文案（Tauri `test-data-confirm.ts` 同口径）。
+#[test]
+fn dev_seed_confirm_copy_is_two_step_and_formats_counts() {
+    use orbit_gpui::logic::{DevSeedAction, dev_seed_confirm_copy, format_count};
+    assert_eq!(format_count(0), "0");
+    assert_eq!(format_count(300), "300");
+    assert_eq!(format_count(1_200), "1,200");
+    assert_eq!(format_count(5_000), "5,000");
+    assert_eq!(format_count(1_234_567), "1,234,567");
+    assert_eq!(format_count(-1_234), "-1,234");
+
+    for action in [DevSeedAction::Seed, DevSeedAction::Clear] {
+        let step1 = dev_seed_confirm_copy(action, 1, 300);
+        let step2 = dev_seed_confirm_copy(action, 2, 300);
+        assert!(step1.title.contains("第 1 步"));
+        assert_eq!(step1.confirm_label, "继续");
+        assert!(step2.title.contains("再次确认"));
+        assert!(step2.title.contains("第 2 步"));
+        assert_ne!(step1.confirm_label, step2.confirm_label);
+    }
+    let seed = dev_seed_confirm_copy(DevSeedAction::Seed, 1, 1_200);
+    assert!(seed.description.contains("1,200"));
+    assert!(seed.description.contains("清掉上一批"));
+    assert!(
+        dev_seed_confirm_copy(DevSeedAction::Seed, 2, 1_200)
+            .description
+            .contains("1,200")
+    );
+    let clear = dev_seed_confirm_copy(DevSeedAction::Clear, 2, 1_200);
+    assert!(clear.description.contains("不可撤销"));
+    assert_eq!(clear.confirm_label, "确认清除");
+}
+
+/// R59 F2：持续提醒默认间隔归一（非正→5 分钟、钳到 1 分钟..24 小时）。
+#[test]
+fn constant_interval_default_normalizes_like_tauri() {
+    use orbit_gpui::logic::{
+        DEFAULT_CONSTANT_INTERVAL_MS, MAX_CONSTANT_INTERVAL_MS, MIN_CONSTANT_INTERVAL_MS,
+        default_constant_interval_min, normalize_constant_interval_ms,
+    };
+    assert_eq!(DEFAULT_CONSTANT_INTERVAL_MS, 300_000);
+    assert_eq!(normalize_constant_interval_ms(0), 300_000);
+    assert_eq!(normalize_constant_interval_ms(-5), 300_000);
+    assert_eq!(
+        normalize_constant_interval_ms(30_000),
+        MIN_CONSTANT_INTERVAL_MS
+    );
+    assert_eq!(
+        normalize_constant_interval_ms(MAX_CONSTANT_INTERVAL_MS * 2),
+        MAX_CONSTANT_INTERVAL_MS
+    );
+    assert_eq!(default_constant_interval_min(600_000), 10);
+    assert_eq!(default_constant_interval_min(900_000), 15);
+    assert_eq!(default_constant_interval_min(3_600_000), 60);
+    assert_eq!(default_constant_interval_min(0), 5);
+}
+
+/// R59 P3：搜索大小写快速路径与 `to_lowercase().contains` 逐项等价。
+#[test]
+fn contains_ci_matches_lowercase_semantics() {
+    use orbit_gpui::logic::contains_ci;
+    let haystacks = [
+        "Hello World",
+        "中文任务 Alpha",
+        "Σίσυφος",
+        "İstanbul",
+        "Straße",
+        "ＡＢＣ",
+        "ABC",
+        "ß",
+        "emoji 🚀 Task",
+        "",
+    ];
+    let needles = [
+        "hello",
+        "alpha",
+        "σίσυφος",
+        "i",
+        "straße",
+        "ａ",
+        "abc",
+        "ß",
+        "🚀",
+        "task",
+        "zzz",
+        "",
+    ];
+    for haystack in haystacks {
+        for needle in needles {
+            let lower = needle.to_lowercase();
+            assert_eq!(
+                contains_ci(haystack, &lower),
+                haystack.to_lowercase().contains(&lower),
+                "haystack={haystack:?} needle={needle:?}"
+            );
+        }
+    }
+}
+
+/// R59 P1：快捷视图单遍统计与逐任务判定一致；lazy `matches_quick_view` 与 prepared 等价。
+#[test]
+fn quick_view_special_counts_match_per_task_predicates() {
+    use orbit_gpui::logic::{
+        QuickViewBounds, matches_quick_view, matches_quick_view_prepared, special_quick_view_counts,
+    };
+    use orbit_gpui::state::QuickView;
+    let today = logic::today_zero();
+    let mut my_day = timeline_task(1, None, None, None);
+    my_day.my_day_date = Some(today);
+    let mut done_due = timeline_task(2, None, Some(today + 1_000), None);
+    done_due.done = 1;
+    let mut planned_overdue = timeline_task(3, None, Some(today - 1_000), None);
+    planned_overdue.my_day_date = Some(today);
+    let mut no_due = timeline_task(4, None, None, None);
+    no_due.my_day_date = Some(today - logic::DAY_MS);
+    let tasks = [my_day, done_due, planned_overdue, no_due];
+
+    let (my_day_count, planned_count) = special_quick_view_counts(&tasks, today);
+    let expected_my = tasks
+        .iter()
+        .filter(|task| matches_quick_view(task, QuickView::MyDay, today))
+        .count() as i64;
+    let expected_planned = tasks
+        .iter()
+        .filter(|task| matches_quick_view(task, QuickView::Planned, today))
+        .count() as i64;
+    assert_eq!(my_day_count, expected_my);
+    assert_eq!(planned_count, expected_planned);
+    assert_eq!(my_day_count, 2);
+    assert_eq!(planned_count, 1);
+
+    let bounds = QuickViewBounds::new(today);
+    for task in &tasks {
+        for view in [QuickView::Today, QuickView::Week] {
+            assert_eq!(
+                matches_quick_view(task, view, today),
+                matches_quick_view_prepared(task, view, bounds)
+            );
+        }
+    }
+}
+
+/// R59 P2：`DailyActivityCounter` 与旧逐任务 `start_of_day` 参考实现逐桶等价。
+#[test]
+fn daily_activity_counter_matches_reference_buckets() {
+    use orbit_gpui::date_utils;
+    let today = logic::today_zero();
+    let day = logic::DAY_MS;
+    let make = |id: i64, created_at: i64, done: i32, done_at: Option<i64>| {
+        let mut task = timeline_task(id, None, None, None);
+        task.created_at = created_at;
+        task.done = done;
+        task.done_at = done_at;
+        task
+    };
+    let tasks = [
+        make(1, today - 30 * day, 1, Some(today - 20 * day)),
+        make(2, today - 6 * day, 1, Some(today - 6 * day + 5_000)),
+        make(3, today + 1_000, 1, Some(today + 2_000)),
+        make(4, today - 3 * day + 3_600_000, 0, None),
+        make(5, today - 2 * day - 2 * day - 1, 1, Some(today + 2 * day)),
+        make(6, today + 2 * day, 1, Some(today + day + 1_000)),
+        make(7, today - 5 * day, 1, Some(today - 8 * day)),
+    ];
+    let actual = logic::daily_activity(&tasks, today);
+
+    // 旧实现参考（R58 及之前逐任务 start_of_day 版本）。
+    let window_start = today - 6 * day;
+    let mut created = [0i64; 7];
+    let mut done = [0i64; 7];
+    for task in &tasks {
+        let created_day = date_utils::start_of_day(task.created_at);
+        if created_day >= window_start && created_day <= today {
+            let index = ((created_day - window_start) / day) as usize;
+            if index < 7 {
+                created[index] += 1;
+            }
+        }
+        if task.done != 0
+            && let Some(at) = task.done_at
+        {
+            let done_day = date_utils::start_of_day(at);
+            if done_day >= window_start && done_day <= today {
+                let index = ((done_day - window_start) / day) as usize;
+                if index < 7 {
+                    done[index] += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(actual, (created, done));
+    assert_eq!(actual.0.iter().sum::<i64>(), created.iter().sum::<i64>());
+}
+
+/// R59 F4：活动历史文案（Tauri `describeActivity` 同口径全集）。
+#[test]
+fn describe_activity_matches_tauri_cases() {
+    use orbit_gpui::logic::describe_activity;
+    let detail = r#"{"fields":["priority","due_date"],"changes":[{"field":"priority","from":0,"to":4},{"field":"due_date","from":null,"to":"2026-09-25"}]}"#;
+    assert_eq!(
+        describe_activity("update", detail),
+        "更新（优先级：无 → 紧急、截止日期：无 → 2026-09-25）"
+    );
+    assert_eq!(
+        describe_activity("update", r#"{"fields":["priority","project_id"]}"#),
+        "更新（优先级、所属项目）"
+    );
+    let enum_detail = r#"{"changes":[{"field":"status","from":"pending","to":"doing"},{"field":"is_favorite","from":0,"to":1},{"field":"percent_done","from":0,"to":60},{"field":"position","from":1.23,"to":4.56}]}"#;
+    assert_eq!(
+        describe_activity("update", enum_detail),
+        "更新（状态：待办 → 进行中、收藏：否 → 是、进度：0% → 60%、顺序：已调整 → 已调整）"
+    );
+    let long = "这是一段非常长的任务标题用于验证前端截断逻辑是否生效应该正好超过三十个字符";
+    let long_detail = serde_json::json!({
+        "changes": [{"field": "title", "from": "短", "to": long}]
+    })
+    .to_string();
+    let out = describe_activity("update", &long_detail);
+    assert!(out.contains(&format!("{}…", long.chars().take(30).collect::<String>())));
+    assert!(!out.contains(long));
+
+    assert_eq!(
+        describe_activity("label_add", r#"{"label":"工作"}"#),
+        "添加标签「工作」"
+    );
+    assert_eq!(
+        describe_activity("label_remove", r#"{"label":"工作"}"#),
+        "移除标签「工作」"
+    );
+    assert_eq!(
+        describe_activity("subtask_add", r#"{"target":"写初稿"}"#),
+        "添加子任务「写初稿」"
+    );
+    assert_eq!(
+        describe_activity("link_remove", r#"{"target":"对方任务"}"#),
+        "移除关联任务「对方任务」"
+    );
+    assert_eq!(
+        describe_activity("reminder_add", r#"{"target":"2026-09-21 09:00"}"#),
+        "添加提醒「2026-09-21 09:00」"
+    );
+    assert_eq!(describe_activity("comment_delete", "{}"), "删除评论");
+    assert_eq!(
+        describe_activity("attachment_add", r#"{"target":"报告.pdf"}"#),
+        "添加附件「报告.pdf」"
+    );
+    assert_eq!(
+        describe_activity("subtask_rename", r#"{"target":"旧名 → 新名"}"#),
+        "子任务改名「旧名 → 新名」"
+    );
+    assert_eq!(
+        describe_activity("repeat_rollover", r#"{"target":"2026-09-26 10:00"}"#),
+        "已滚动下一周期「2026-09-26 10:00」"
+    );
+    assert_eq!(describe_activity("complete", "{}"), "标记为完成");
+    assert_eq!(describe_activity("create", "not-json"), "创建了任务");
+    assert_eq!(describe_activity("future_action", "{}"), "future_action");
+
+    let snap = |mode: i32, after: i64, weekdays: i32| {
+        serde_json::json!({
+            "mode": mode,
+            "after": after,
+            "weekdays": weekdays,
+            "end_type": 0,
+            "end_param": 0,
+            "from_done": 0,
+            "month_mode": 0,
+            "nth_week": 0
+        })
+    };
+    let repeat_detail = serde_json::json!({
+        "changes": [{"field": "repeat_rule", "from": snap(0, 0, 0), "to": snap(2, 1, 2)}]
+    })
+    .to_string();
+    assert_eq!(
+        describe_activity("update", &repeat_detail),
+        "更新（重复规则：不重复 → 每周二）"
+    );
+    let month_detail = serde_json::json!({
+        "changes": [{
+            "field": "repeat_rule",
+            "from": {"mode":3,"after":1,"weekdays":0,"end_type":0,"end_param":0,"from_done":0,"month_mode":0,"nth_week":0},
+            "to": {"mode":3,"after":1,"weekdays":2,"end_type":0,"end_param":0,"from_done":0,"month_mode":1,"nth_week":2}
+        }]
+    })
+    .to_string();
+    assert_eq!(
+        describe_activity("update", &month_detail),
+        "更新（重复规则：每月 → 每月第 2 个周二）"
+    );
+}
