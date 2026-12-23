@@ -101,12 +101,13 @@ const nshUi = read("apps/desktop-nsh/app/ui.tsx");
 const nshDetail = read("apps/desktop-nsh/app/detail.tsx");
 const nshMore = read("apps/desktop-nsh/app/more_views.tsx");
 const nshSettings = read("apps/desktop-nsh/app/settings.tsx");
+const nshKit = read("apps/desktop-nsh/app/kit.tsx");
 const firstNumber = (text, re) => {
   const match = re.exec(text);
   return match ? Number(match[1]) : undefined;
 };
-// NSH 走 Tailwind 原子类而非 Rust token 常量：按稳定类名锚点提取，settings_title
-// 用 SmallTitle 13px（与 GPUI/Rune 18px 的壳层设计差异登记，不伪装成 10/10）。
+// NSH 走 Tailwind 原子类而非 Rust token 常量：按稳定类名锚点提取；settings_title
+// 取 SettingsTitle 原语（18px，与 GPUI/Rune 同档）。
 const nsh = {
   titlebar: firstNumber(nshUi, /testID="titlebar"[^\n]*h-\[(\d+)px\]/),
   tabs: firstNumber(nshUi, /export function ViewHeader[\s\S]*?h-\[(\d+)px\]/),
@@ -129,6 +130,7 @@ const nsh = {
     nshSettings,
     /min-h-\[(\d+)px\] py-\[10px\] flex-row items-center gap-\[10px\] px-\[16px\]/,
   ),
+  settings_title: firstNumber(nshKit, /export function SettingsTitle[\s\S]*?text-\[(\d+)px\]/),
 };
 
 const problems = [];
@@ -171,8 +173,7 @@ for (const [shell, values] of [
   }
 }
 
-const NSH_SHARED = names.filter((name) => name !== "settings_title");
-for (const name of NSH_SHARED) {
+for (const name of names) {
   const got = nsh[name];
   if (got === undefined) {
     problems.push(`NSH 缺几何锚点：${name}`);
@@ -357,9 +358,9 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项几何 × GPUI/Rune + ${NSH_SHARED.length}/${
+  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项几何 × GPUI/Rune + ${names.length}/${
     names.length
-  } 项 × NSH（settings_title=13 设计差异登记）；圆角 4 项 + 字阶 4 项 + 色板 6 项 × GPUI/Rune，NSH 圆角 3 项/字阶 3 项/色板 6 项；基线 ${names
+  } 项 × NSH；圆角 4 项 + 字阶 4 项 + 色板 6 项 × GPUI/Rune，NSH 圆角 3 项/字阶 3 项/色板 6 项；基线 ${names
     .map((name) => `${name}=${EXPECTED[name]}`)
     .join(" / ")}）`,
 );

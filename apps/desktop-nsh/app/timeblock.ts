@@ -86,6 +86,27 @@ export function blockDayIndex(
 }
 
 /**
+ * 块与锚点起各日列相交的列号（跨零点块同时落在起始日与次日列）：
+ * 列区间 [dayZero, nextDayZero) 与块区间 [startMs, startMs + duration) 相交即命中。
+ */
+export function taskTimeBlockDayIndices(
+  block: TaskTimeBlock,
+  anchorMs: number,
+  dayCount = 7,
+): number[] {
+  const anchorZero = localDayZero(anchorMs);
+  const blockStart = block.startMs;
+  const blockEnd = blockStart + block.durationMin * MINUTE_MS;
+  const indices: number[] = [];
+  for (let i = 0; i < dayCount; i += 1) {
+    const columnZero = localDayZero(anchorZero + i * DAY);
+    const nextZero = localDayZero(anchorZero + (i + 1) * DAY);
+    if (blockStart < nextZero && blockEnd > columnZero) indices.push(i);
+  }
+  return indices;
+}
+
+/**
  * 同列重叠分车道：按块顶排序，贪心复用最早空闲车道。
  * 返回与入参同序的车道号数组；车道总数 = max(车道号) + 1（空输入为 0）。
  */

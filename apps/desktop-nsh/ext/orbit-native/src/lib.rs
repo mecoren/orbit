@@ -3,6 +3,7 @@
 //! TSX 侧只认识一个入口：`OrbitCore.request(route, body)`。路由分派、数据库
 //! 生命周期、主密码与解锁全部留在 Rust（见 [`service`]），壳层不写业务。
 
+mod keystore;
 mod service;
 
 use nsh_core::prelude::*;

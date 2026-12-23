@@ -461,10 +461,19 @@ export function Card(props: { padded?: boolean; class?: string; children?: Child
   );
 }
 
-/** 分区小标题：11px 半粗、次级文字。 */
+/** 分区小标题：13px 中粗、次级文字（详情/统计/搜索分组内的紧凑标题）。 */
 export function SmallTitle(props: { text?: string; class?: string; children?: Children }) {
   return (
     <Text class={cn("px-[4px] text-[13px] font-medium text-muted-foreground", props.class)}>
+      {props.text ?? props.children}
+    </Text>
+  );
+}
+
+/** 设置分区卡标题：与 GPUI `ui/settings.rs::SECTION_TITLE_SIZE` / Rune `TEXT_18_SEMIBOLD` 同档（18px/600/foreground）。 */
+export function SettingsTitle(props: { text?: string; class?: string; children?: Children }) {
+  return (
+    <Text class={cn("px-[4px] text-[18px] font-semibold text-foreground", props.class)}>
       {props.text ?? props.children}
     </Text>
   );

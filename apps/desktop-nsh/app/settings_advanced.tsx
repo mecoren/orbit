@@ -8,7 +8,7 @@ import {
   Dialog,
   ScrollArea,
   UiText,
-  SmallTitle,
+  SettingsTitle,
   PreferenceSwitch,
   TextField,
 } from "./kit";
@@ -127,7 +127,7 @@ export function SecuritySection() {
 
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="安全" />
+      <SettingsTitle text="安全" />
       <Card>
         <If when={statusError() !== ""}>
           <Row title="主密码状态读取失败" summary={statusError()}>
@@ -321,7 +321,7 @@ export function SyncRecoverySection() {
 
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="同步密钥" />
+      <SettingsTitle text="同步密钥" />
       <Card>
         <Row
           title="密钥状态"
@@ -437,7 +437,7 @@ export function ConflictSection() {
   });
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="同步冲突" />
+      <SettingsTitle text="同步冲突" />
       <Card>
         <Row
           title="未处理冲突"
@@ -502,7 +502,7 @@ export function CloudBackupSection() {
   });
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="云端备份" />
+      <SettingsTitle text="云端备份" />
       <Card>
         <Row title="云端 backups/" summary="与本地备份同源，恢复前先预览">
           <Button size="sm" onPress={() => void loadCloudBackups()}>
@@ -637,7 +637,7 @@ export function CalendarSection() {
   });
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="日历" />
+      <SettingsTitle text="日历" />
       <Card>
         <Row
           title="节假日数据"
@@ -716,7 +716,7 @@ export function DigestSection() {
   });
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="每日摘要" />
+      <SettingsTitle text="每日摘要" />
       <Card>
         <PreferenceSwitch
           title="启用每日摘要"
@@ -770,7 +770,7 @@ export function ReviewSection() {
   });
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="项目回顾" />
+      <SettingsTitle text="项目回顾" />
       <Card>
         <Row title="到期回顾" summary="按项目回顾周期计算；可标记或暂缓 7 天">
           <Button size="sm" onPress={() => void loadReviewDue()}>
@@ -863,7 +863,7 @@ export function DiagnosticsSection() {
       .reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="诊断与维护" />
+      <SettingsTitle text="诊断与维护" />
       <Card>
         <Row
           title="数据库"

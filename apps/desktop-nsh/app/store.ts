@@ -169,6 +169,100 @@ export async function request<T>(route: string, body: unknown = {}): Promise<T> 
   return JSON.parse(raw) as T;
 }
 
+/** 跨壳共享 UI 偏好 20 键（与 Tauri `UI_PREFERENCE_KEYS` / GPUI / Rune `SHARED_KEYS` 同集）。 */
+export const SHARED_PREFERENCE_KEYS = [
+  "theme_mode",
+  "color_palette",
+  "custom_palette_accent",
+  "font_family",
+  "font_size_level",
+  "font_weight_level",
+  "todo_view_mode",
+  "todo_sort_key",
+  "todo_sort_dir",
+  "todo_hide_done",
+  "todo_calendar_date_field",
+  "todo_capacity_budget_minutes",
+  "todo_constant_interval_default",
+  "todo_sidebar_ungrouped_after",
+  "todo_planned_collapsed",
+  "todo_section_collapsed",
+  "desc_preview_enabled",
+  "desc_preview_delay",
+  "color_theme_custom_themes",
+  "color_theme_current_custom_id",
+] as const;
+
+let sharedPrefsLoading = false;
+
+/** 把本壳偏好镜像到共享 `ui_preferences.json`（与 Tauri/GPUI/Rune 同文件；失败不阻断本地）。 */
+async function mirrorShared(key: string, value: string | null) {
+  if (sharedPrefsLoading) return;
+  try {
+    const result = await request<{ updated_at?: number }>("prefs.merge", {
+      values: { [key]: value },
+    });
+    const stamp = Number(result?.updated_at ?? Date.now());
+    if (Number.isFinite(stamp)) {
+      await Storage.setItem("orbit_shared_prefs_at", String(stamp));
+    }
+  } catch {
+    // 共享镜像失败不影响本地偏好
+  }
+}
+
+/** 从共享镜像采纳本壳认识且取值合法的子集（写回本地 Storage，由 loadPreferences 统一读取）。 */
+async function adoptSharedPreferences(values: Record<string, string>) {
+  const put = async (storageKey: string, value: string | undefined) => {
+    if (value !== undefined) await Storage.setItem(storageKey, value);
+  };
+  const mode = values.theme_mode;
+  if (mode === "system" || mode === "light" || mode === "dark") {
+    await put("orbit_appearance", mode);
+  }
+  if (/^[0-4]$/.test(values.font_size_level ?? "")) {
+    await put("orbit_font_size_level", values.font_size_level);
+  }
+  if (/^[0-4]$/.test(values.font_weight_level ?? "")) {
+    await put("orbit_font_weight_level", values.font_weight_level);
+  }
+  if (/^#[0-9a-f]{6}$/i.test(values.custom_palette_accent ?? "")) {
+    await put("orbit_accent", values.custom_palette_accent);
+  }
+  if (["list", "table", "board", "calendar", "matrix"].includes(values.todo_view_mode ?? "")) {
+    await put("orbit_layout", values.todo_view_mode);
+  }
+  if (
+    ["manual", "due", "priority", "title", "created", "done_at"].includes(
+      values.todo_sort_key ?? "",
+    )
+  ) {
+    await put("orbit_sort_key", values.todo_sort_key);
+  }
+  if (values.todo_sort_dir === "asc" || values.todo_sort_dir === "desc") {
+    await put("orbit_sort_dir", values.todo_sort_dir);
+  }
+  if (
+    values.todo_calendar_date_field === "due" ||
+    values.todo_calendar_date_field === "start"
+  ) {
+    await put("orbit_calendar_basis", values.todo_calendar_date_field);
+  }
+  if (/^\d+$/.test(values.todo_capacity_budget_minutes ?? "")) {
+    await put("orbit_capacity_budget_minutes", values.todo_capacity_budget_minutes);
+  }
+  if (/^\d+$/.test(values.todo_constant_interval_default ?? "")) {
+    const minutes = Math.round(Number(values.todo_constant_interval_default) / 60_000);
+    if (minutes >= 1) await put("orbit_reminder_interval_minutes", String(minutes));
+  }
+  if (values.desc_preview_enabled === "1" || values.desc_preview_enabled === "0") {
+    await put("orbit_desc_preview", values.desc_preview_enabled);
+  }
+  if (values.todo_hide_done === "1" || values.todo_hide_done === "0") {
+    await put("orbit_show_done", values.todo_hide_done === "1" ? "0" : "1");
+  }
+}
+
 export const phase = signal<Phase>("booting");
 export const errorText = signal("");
 export const dataDir = signal("");
@@ -245,6 +339,10 @@ export const perfProbeActive = signal(false);
 
 let perfProbeArmed = false;
 let perfProbeMarked = false;
+/** 启动阶段耗时（JS 视角）：boot 请求往返 / applySnapshot 应用 / 到达 ready 的 performance.now。 */
+let bootRequestMs = 0;
+let bootApplyMs = 0;
+let bootReadyAtMs = 0;
 
 /** 首次可交互帧标记：phase=ready 后下一帧写入标记；探针激活时切到全部任务供滚动采样。 */
 export function armPerfProbe() {
@@ -256,12 +354,26 @@ export function armPerfProbe() {
     void request<{ probe?: boolean }>("perf.mark", {
       stage: "interactive",
       sinceStartMs: Math.round(performance.now() * 100) / 100,
+      bootRequestMs,
+      bootApplyMs,
+      readyAtMs: bootReadyAtMs,
       tasks: tasks().length,
     })
       .then((result) => {
         if (result?.probe === true) {
           perfProbeActive.set(true);
           if (view() !== "all") selectView("all");
+          // 系统集成真值上报（托盘/全局热键/自启；仅探针激活时落盘，不进真实数据）。
+          setTimeout(() => {
+            void request("perf.mark", {
+              stage: "integration",
+              trayAvailable: trayAvailable(),
+              quickAddHotkeyRegistered: quickAddHotkeyRegistered(),
+              autoStartEnabled: autoStartEnabled(),
+              autoStartSupported: autoStartSupported(),
+              platform: platform.os,
+            }).catch(() => {});
+          }, 900);
         }
       })
       .catch(() => {});
@@ -405,13 +517,19 @@ export function ensureBoot() {
 
 export async function boot() {
   try {
+    const startedAt = performance.now();
     const result = await request<{ unlockRequired: boolean; dataDir?: string } & Snapshot>("boot");
+    const fetchedAt = performance.now();
     if (result.unlockRequired) {
       dataDir.set(result.dataDir ?? "");
       phase.set("unlock");
       return;
     }
     applySnapshot(result as Snapshot);
+    const appliedAt = performance.now();
+    bootRequestMs = Math.round((fetchedAt - startedAt) * 100) / 100;
+    bootApplyMs = Math.round((appliedAt - fetchedAt) * 100) / 100;
+    bootReadyAtMs = Math.round(appliedAt * 100) / 100;
     phase.set("ready");
     primeReadyServices();
   } catch (err) {
@@ -435,9 +553,15 @@ export async function unlock() {
   unlockError.set("");
   unlockBusy.set(true);
   try {
+    const startedAt = performance.now();
     const snapshot = await request<Snapshot>("unlock", { password: unlockPassword() });
+    const fetchedAt = performance.now();
     unlockPassword.set("");
     applySnapshot(snapshot);
+    const appliedAt = performance.now();
+    bootRequestMs = Math.round((fetchedAt - startedAt) * 100) / 100;
+    bootApplyMs = Math.round((appliedAt - fetchedAt) * 100) / 100;
+    bootReadyAtMs = Math.round(appliedAt * 100) / 100;
     phase.set("ready");
     primeReadyServices();
   } catch (err) {
@@ -534,37 +658,44 @@ export function openSettings(section: SettingsSectionKey = "appearance") {
 export function setLayoutMode(mode: LayoutKey) {
   layout.set(mode);
   void Storage.setItem("orbit_layout", mode);
+  void mirrorShared("todo_view_mode", mode);
 }
 
 export function setSortKey(key: SortKey) {
   sortKey.set(key);
   void Storage.setItem("orbit_sort_key", key);
+  void mirrorShared("todo_sort_key", key);
 }
 
 export function setSortDir(dir: "asc" | "desc") {
   sortDir.set(dir);
   void Storage.setItem("orbit_sort_dir", dir);
+  void mirrorShared("todo_sort_dir", dir);
 }
 
 export function setShowDone(next: boolean) {
   showDone.set(next);
   void Storage.setItem("orbit_show_done", next ? "1" : "0");
+  void mirrorShared("todo_hide_done", next ? "0" : "1");
 }
 
 export function setCalendarBasis(next: "due" | "start") {
   calendarBasis.set(next);
   void Storage.setItem("orbit_calendar_basis", next);
+  void mirrorShared("todo_calendar_date_field", next);
 }
 
 export function setDescPreviewEnabled(next: boolean) {
   descPreviewEnabled.set(next);
   void Storage.setItem("orbit_desc_preview", next ? "1" : "0");
+  void mirrorShared("desc_preview_enabled", next ? "1" : "0");
 }
 
 export function setConstantReminderDefaultMinutes(minutes: number) {
   const next = Math.max(1, Math.round(minutes));
   constantReminderDefaultMinutes.set(next);
   void Storage.setItem("orbit_reminder_interval_minutes", String(next));
+  void mirrorShared("todo_constant_interval_default", String(next * 60_000));
 }
 
 export async function loadTrash() {
@@ -1814,6 +1945,7 @@ export function setCapacityBudget(minutes: number | null) {
   const next = parseCapacityBudget(minutes == null ? null : String(minutes));
   capacityBudget.set(next);
   void Storage.setItem("orbit_capacity_budget_minutes", next == null ? "" : String(next));
+  void mirrorShared("todo_capacity_budget_minutes", next == null ? null : String(next));
 }
 
 /** 写入任务手工排序位置并刷新（拖拽落位共用）。 */
@@ -2959,6 +3091,7 @@ export function setAppearance(mode: "system" | "light" | "dark") {
     // 无桌面表面（测试/未知平台）时只记住偏好
   }
   void Storage.setItem("orbit_appearance", mode);
+  void mirrorShared("theme_mode", mode);
 }
 
 /** 字号五档：只缩文字不缩几何（nsh 0.10 setFontScale），持久化档位本身便于跨壳对齐。 */
@@ -2966,17 +3099,20 @@ export function setFontSizeLevel(level: number) {
   const next = Math.max(0, Math.min(4, level));
   fontSizeLevel.set(next);
   void Storage.setItem("orbit_font_size_level", String(next));
+  void mirrorShared("font_size_level", String(next));
 }
 
 export function setFontWeightLevel(level: number) {
   const next = Math.max(0, Math.min(4, level));
   fontWeightLevel.set(next);
   void Storage.setItem("orbit_font_weight_level", String(next));
+  void mirrorShared("font_weight_level", String(next));
 }
 
 export function setAccentColor(color: string | null) {
   accentColor.set(color);
   void Storage.setItem("orbit_accent", color ?? "");
+  void mirrorShared("custom_palette_accent", color);
 }
 
 // ── 主题预设 / 自定义主题（对齐 Tauri color-theme） ──
@@ -3004,6 +3140,7 @@ export const themeTokens = computed<Record<string, string> | undefined>(() => {
 function persistCustomThemes(list: CustomTheme[]) {
   customThemes.set(list);
   void Storage.setItem("orbit_custom_themes", JSON.stringify(list));
+  void mirrorShared("color_theme_custom_themes", JSON.stringify(list));
 }
 
 export function setThemePreset(id: string) {
@@ -3011,6 +3148,8 @@ export function setThemePreset(id: string) {
   customThemeId.set(null);
   void Storage.setItem("orbit_theme_preset", id);
   void Storage.setItem("orbit_custom_theme_id", "");
+  void mirrorShared("color_palette", id === DEFAULT_THEME_PRESET_ID ? "system" : id);
+  void mirrorShared("color_theme_current_custom_id", null);
   const preset = THEME_PRESETS.find((row) => row.id === id);
   if (preset != null) {
     setAppearance(preset.mode);
@@ -3028,6 +3167,8 @@ export function clearThemePreset() {
   customThemeId.set(null);
   void Storage.setItem("orbit_theme_preset", DEFAULT_THEME_PRESET_ID);
   void Storage.setItem("orbit_custom_theme_id", "");
+  void mirrorShared("color_palette", "system");
+  void mirrorShared("color_theme_current_custom_id", null);
 }
 
 export function applyCustomTheme(id: string, silent = false) {
@@ -3037,6 +3178,8 @@ export function applyCustomTheme(id: string, silent = false) {
   themePresetId.set(DEFAULT_THEME_PRESET_ID);
   void Storage.setItem("orbit_custom_theme_id", id);
   void Storage.setItem("orbit_theme_preset", DEFAULT_THEME_PRESET_ID);
+  void mirrorShared("color_palette", "custom");
+  void mirrorShared("color_theme_current_custom_id", id);
   setAppearance(theme.mode);
   setAccentColor(theme.accent);
   if (!silent) showToast(`已应用自定义主题「${theme.name}」`);
@@ -3069,7 +3212,21 @@ export function deleteCustomTheme(id: string) {
 }
 
 export async function loadPreferences() {
+  sharedPrefsLoading = true;
   try {
+    try {
+      const shared = await request<{
+        updated_at?: number;
+        values?: Record<string, string>;
+      } | null>("prefs.get");
+      const localAt = Number(await Storage.getItem("orbit_shared_prefs_at")) || 0;
+      if (shared?.values != null && Number(shared.updated_at ?? 0) > localAt) {
+        await adoptSharedPreferences(shared.values);
+        await Storage.setItem("orbit_shared_prefs_at", String(shared.updated_at ?? 0));
+      }
+    } catch {
+      // 无共享镜像时退回纯本地偏好
+    }
     const notify = await Storage.getItem("orbit_notify");
     notifyEnabled.set(notify === "1");
     const appearance = await Storage.getItem("orbit_appearance");
@@ -3169,6 +3326,8 @@ export async function loadPreferences() {
     }
   } catch {
     // 首启无偏好
+  } finally {
+    sharedPrefsLoading = false;
   }
 }
 

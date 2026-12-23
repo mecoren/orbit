@@ -682,26 +682,31 @@ export function Sidebar() {
       <View
         class={
           collapsed()
-            ? "flex-1 min-h-0 flex-col items-center gap-[2px] pt-[2px]"
-            : "flex-1 min-h-0 flex-col gap-[2px] px-[6px] pt-[2px]"
+            ? "flex-1 min-h-0 w-full flex-col items-center gap-[2px] pt-[2px]"
+            : "flex-1 min-h-0 w-full flex-col gap-[2px] px-[6px] pt-[2px]"
         }
       >
-        <Each of={NAV_ITEMS} key={(item) => item.key}>
-          {(item) => (
-            <NavRow
-              label={item().label}
-              icon={item().icon}
-              selected={view() === item().key}
-              count={counts()[item().countKey]}
-              collapsed={collapsed()}
-              onPress={() => selectView(item().key)}
-            />
-          )}
-        </Each>
-
-        <If when={!collapsed()}>
-          <ScrollArea class="flex-1 min-h-0" testID="sidebar-scroll">
-            <View class="pb-[6px] flex-col gap-[2px]">
+        <ScrollArea class="flex-1 min-h-0 w-full" testID="sidebar-scroll">
+          <View
+            class={
+              collapsed()
+                ? "w-full flex-col items-center gap-[2px] pb-[6px]"
+                : "pb-[6px] flex-col gap-[2px]"
+            }
+          >
+          <Each of={NAV_ITEMS} key={(item) => item.key}>
+              {(item) => (
+                <NavRow
+                  label={item().label}
+                  icon={item().icon}
+                  selected={view() === item().key}
+                  count={counts()[item().countKey]}
+                  collapsed={collapsed()}
+                  onPress={() => selectView(item().key)}
+                />
+              )}
+            </Each>
+            <If when={!collapsed()}>
               <SidebarSection
                 title="项目"
                 actionLabel="新建项目"
@@ -801,62 +806,9 @@ export function Sidebar() {
                   )}
                 </Each>
               </If>
-            </View>
-          </ScrollArea>
-        </If>
-        {/* 折叠轨（48px）：项目色点仍可达（900–1199 强制折叠档也不再丢失项目入口）。 */}
-        <If when={collapsed()}>
-          <ScrollArea class="flex-1 min-h-0 w-full" orientation="vertical">
-            <View class="flex-col items-center gap-[4px] pt-[6px] pb-[6px]">
-              <Each of={projectTree()} key={(node) => node.project.id}>
-                {(node) => (
-                  <View
-                    class={
-                      view() === "project" && activeProjectId() === node().project.id
-                        ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-primary"
-                        : "w-[32px] h-[32px] items-center justify-center rounded-full hover:bg-muted active:bg-accent"
-                    }
-                    role="button"
-                    accessibilityLabel={node().project.title}
-                    accessibilityState={{
-                      selected: view() === "project" && activeProjectId() === node().project.id,
-                    }}
-                    onPress={() => selectView("project", node().project.id)}
-                  >
-                    <View
-                      class="w-[10px] h-[10px] rounded-full"
-                      style={{ backgroundColor: node().project.hex_color }}
-                    />
-                  </View>
-                )}
-              </Each>
-              <If when={!railExpanded()}>
-                <Each of={labels()} key={(label) => label.id}>
-                  {(label) => (
-                    <View
-                      class={
-                        view() === "label" && activeLabelId() === label().id
-                          ? "w-[32px] h-[32px] items-center justify-center rounded-full bg-primary"
-                          : "w-[32px] h-[32px] items-center justify-center rounded-full hover:bg-muted active:bg-accent"
-                      }
-                      role="button"
-                      accessibilityLabel={label().title}
-                      accessibilityState={{
-                        selected: view() === "label" && activeLabelId() === label().id,
-                      }}
-                      onPress={() => selectView("label", null, label().id)}
-                    >
-                      <View
-                        class="w-[8px] h-[8px] rounded-full"
-                        style={{ backgroundColor: label().hex_color }}
-                      />
-                    </View>
-                  )}
-                </Each>
-              </If>
-            </View>
-          </ScrollArea>
-        </If>
+            </If>
+          </View>
+        </ScrollArea>
 
         <View
           class={

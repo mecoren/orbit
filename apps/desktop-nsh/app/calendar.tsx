@@ -36,7 +36,6 @@ import { daySubLabel, lunarYearLabel } from "./almanac";
 import { parseSlotResizeDrag, parseTaskDrag } from "./drag";
 import {
   assignLanes,
-  blockDayIndex,
   DEFAULT_BLOCK_MINUTES,
   layoutTimeBlock,
   MAX_SLOT_MINUTES,
@@ -44,6 +43,7 @@ import {
   MINUTE_MS,
   snapMinutesFromOffset,
   taskTimeBlock,
+  taskTimeBlockDayIndices,
   timeslotDropPatch,
   type TaskTimeBlock,
 } from "./timeblock";
@@ -955,9 +955,9 @@ function TimelineGrid(props: {
     for (const task of visibleTasks()) {
       const block = taskTimeBlock(task);
       if (block == null) continue;
-      const idx = blockDayIndex(block, anchor, span);
-      if (idx === -1) continue;
-      buckets[idx].push(block);
+      for (const idx of taskTimeBlockDayIndices(block, anchor, span)) {
+        buckets[idx].push(block);
+      }
     }
     return buckets.map((blocks, i) => {
       const dayMs = localDayZero(anchor + i * DAY);
@@ -1037,16 +1037,16 @@ function TimelineGrid(props: {
     );
   };
 
-  const resizeFromDrop = async (taskId: number, _dayMs: number, offsetY: number) => {
+  const resizeFromDrop = async (taskId: number, dayMs: number, offsetY: number) => {
     const task = taskById(taskId);
     if (task == null) return;
     const block = taskTimeBlock(task);
     if (block == null) return;
     const endMinutes = snapMinutesFromOffset(offsetY, HOUR_PX, MIN_SLOT_MINUTES, MAX_SLOT_MINUTES);
-    const startMinutes = Math.round((block.startMs - block.dayStartMs) / MINUTE_MS);
+    // 用「指针所在列日 0 点」算总时长：跨零点块在次日列拖底边时也得到正确总长。
     const durationMin = Math.min(
       MAX_SLOT_MINUTES,
-      Math.max(MIN_SLOT_MINUTES, endMinutes - startMinutes),
+      Math.max(MIN_SLOT_MINUTES, Math.round((dayMs - block.startMs) / MINUTE_MS) + endMinutes),
     );
     const patch = timeslotDropPatch(task, { startMs: block.startMs, durationMin });
     if (patch == null) return;

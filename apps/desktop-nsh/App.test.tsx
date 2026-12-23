@@ -7,7 +7,7 @@ import { formatClockMs, syncLedgerModules } from "./app/syncledger";
 import { repeatLabel, weekdayMaskLabel } from "./app/repeat";
 import { contrastText, customThemeTokens, presetTokens, THEME_PRESETS } from "./app/themepresets";
 import { snoozeTargetMs } from "./app/reminder";
-import { timeslotDropPatch } from "./app/timeblock";
+import { taskTimeBlock, taskTimeBlockDayIndices, timeslotDropPatch } from "./app/timeblock";
 import {
   IDLE_SYNC_PROGRESS,
   normalizeSyncProgress,
@@ -2474,4 +2474,171 @@ test("edits weekly weekdays and monthly nth-week repeat rules", async () => {
     () => app.texts().some((text) => text.includes("每月第 1 个周三")),
     { timeout: 15000 },
   );
+});
+
+
+test("splits a cross-midnight time block across both day columns", () => {
+  const day0 = new Date(2026, 11, 23, 0, 0, 0, 0).getTime();
+  const late = new Date(2026, 11, 23, 23, 30, 0, 0).getTime();
+  const block = {
+    taskId: 9,
+    title: "跨零点排程",
+    startMs: late,
+    durationMin: 60,
+    done: false,
+    dayStartMs: day0,
+  };
+  expect(taskTimeBlockDayIndices(block, day0, 3)).toEqual([0, 1]);
+  // 恰好在零点结束的块只属于前一日，不溢到次日列。
+  const exact = { ...block, startMs: new Date(2026, 11, 23, 23, 0, 0, 0).getTime() };
+  expect(taskTimeBlockDayIndices(exact, day0, 3)).toEqual([0]);
+  // 整日块（1440 分钟）跨两日各占一列。
+  const fullDay = { ...block, startMs: day0, durationMin: 1440 };
+  expect(taskTimeBlockDayIndices(fullDay, day0, 3)).toEqual([0]);
+  // taskTimeBlock 的起止口径不因跨零点改变。
+  const parsed = taskTimeBlock({
+    id: 1,
+    title: "x",
+    priority: 0,
+    status: "pending",
+    done: 0,
+    repeat_mode: 0,
+    percent_done: 0,
+    position: 0,
+    is_favorite: 0,
+    created_at: 0,
+    updated_at: 0,
+    start_date: late,
+    due_date: null,
+    duration_minutes: 90,
+  } as any);
+  expect(parsed?.startMs).toBe(late);
+  expect(parsed?.durationMin).toBe(90);
+});
+
+function flattenLayout(nodes: any[], out: any[] = []): any[] {
+  for (const node of nodes ?? []) {
+    out.push(node);
+    flattenLayout(node.children ?? [], out);
+  }
+  return out;
+}
+
+function layoutEscapes(app: any, width: number, height: number): string[] {
+  const nodes = flattenLayout(app.layoutTree());
+  const bad: string[] = [];
+  for (const node of nodes) {
+    if (node.hidden || node.clipped) continue;
+    const f = node.frame;
+    if (!f || f.width <= 0.01 || f.height <= 0.01) continue;
+    if (
+      f.x < -1.5 ||
+      f.y < -1.5 ||
+      f.x + f.width > width + 1.5 ||
+      f.y + f.height > height + 1.5
+    ) {
+      bad.push(`${node.type}${node.testID ? "#" + node.testID : ""}(${Math.round(f.x)},${Math.round(f.y)},${Math.round(f.width)},${Math.round(f.height)})`);
+    }
+  }
+  return bad;
+}
+
+for (const size of [
+  { width: 1280, height: 832 },
+  { width: 900, height: 600 },
+]) {
+  for (const uiScale of [1, 1.5, 1.75]) {
+    for (const level of [0, 2, 4]) {
+      for (const scheme of ["light", "dark"] as const) {
+        test(`geometry matrix ${size.width}x${size.height} ui=${uiScale} font=${level} ${scheme}`, async () => {
+          const app = await open("./App.tsx", {
+            width: size.width,
+            height: size.height,
+            platform: "windows",
+            uiScale,
+            colorScheme: scheme,
+            storage: { orbit_font_size_level: String(level), orbit_appearance: scheme },
+          });
+          await app.waitFor("text:今天", { timeout: 15000 });
+          const listEscapes = layoutEscapes(app, size.width, size.height);
+          expect(listEscapes).toEqual([]);
+          await app.press("label:设置");
+          await app.waitFor("text:外观", { timeout: 15000 });
+          const settingsEscapes = layoutEscapes(app, size.width, size.height);
+          expect(settingsEscapes).toEqual([]);
+        });
+      }
+    }
+  }
+}
+
+for (const size of [
+  { width: 1280, height: 832 },
+  { width: 900, height: 600 },
+]) {
+  test(`settings sections survive max font scale and 175% zoom ${size.width}x${size.height}`, async () => {
+    const sections = [
+      "appearance",
+      "data",
+      "todo",
+      "calendar",
+      "security",
+      "sync",
+      "backup",
+      "shortcuts",
+      "templates",
+      "conflicts",
+      "notifications",
+      "diagnostics",
+      "about",
+    ];
+    const app = await open("./App.tsx", {
+      width: size.width,
+      height: size.height,
+      platform: "windows",
+      uiScale: 1.75,
+      colorScheme: "dark",
+      storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
+    });
+    await app.waitFor("text:今天", { timeout: 15000 });
+    await app.press("label:设置");
+    await app.waitFor("text:外观", { timeout: 15000 });
+    for (const key of sections) {
+      await app.press(`id:settings-nav-${key}`);
+      const escapes = layoutEscapes(app, size.width, size.height);
+      expect(escapes).toEqual([]);
+    }
+  });
+}
+
+test("stores and reads sync password via Windows Credential Manager", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:今天");
+  const result = JSON.parse(await OrbitCore.request("keystore.selftest", "{}"));
+  expect(result.ok).toBe(true);
+});
+
+test("merges shared ui_preferences preserving unknown keys", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:今天");
+  const first = JSON.parse(
+    await OrbitCore.request(
+      "prefs.merge",
+      JSON.stringify({ values: { theme_mode: "dark", custom_shell_key: "keep" } }),
+    ),
+  );
+  expect(first.values.theme_mode).toBe("dark");
+  expect(first.values.custom_shell_key).toBe("keep");
+  const second = JSON.parse(
+    await OrbitCore.request(
+      "prefs.merge",
+      JSON.stringify({ values: { font_size_level: "2" } }),
+    ),
+  );
+  expect(second.values.custom_shell_key).toBe("keep");
+  expect(second.values.font_size_level).toBe("2");
+  const loaded = JSON.parse(await OrbitCore.request("prefs.get", JSON.stringify({ raw: true })));
+  expect(loaded.values.theme_mode).toBe("dark");
+  expect(loaded.values.font_size_level).toBe("2");
+  expect(loaded.updated_at).toBeGreaterThanOrEqual(first.updated_at);
 });

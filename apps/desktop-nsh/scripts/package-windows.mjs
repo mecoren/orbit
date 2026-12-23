@@ -3,7 +3,7 @@
 // --verify 只校验现有产物并回写 artifact-manifest.json，不重新打包（供已构建产物快速核验）。
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -64,6 +64,49 @@ const files = {
   },
   zip: { path: "Orbit.zip", bytes: statSync(expected.zip).size, sha256: sha256(expected.zip) },
 };
+const existingSetup = resolve(outDir, "Orbit-setup.exe");
+if (existsSync(existingSetup) && statSync(existingSetup).size > 0) {
+  files.setup = {
+    path: "Orbit-setup.exe",
+    bytes: statSync(existingSetup).size,
+    sha256: sha256(existingSetup),
+  };
+}
+
+// 可选安装器编译：nsh package 生成 Orbit.iss（Inno Setup 6）；找到 ISCC 就编译出
+// `.nsh/out/Orbit-setup.exe` 并记入产物清单（未装 ISCC 时保持仅便携 zip，不阻断）。
+if (!verifyOnly) {
+  const iss = resolve(outDir, "Orbit.iss");
+  const isccCandidates = [
+    process.env.INNO_SETUP_ISCC,
+    "D:\DevTools\tools\innosetup6\ISCC.exe",
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    "C:\Program Files\Inno Setup 6\ISCC.exe",
+    resolve(process.env.LOCALAPPDATA ?? "", "Programs", "Inno Setup 6", "ISCC.exe"),
+  ].filter(Boolean);
+  const iscc = isccCandidates.find((candidate) => existsSync(candidate));
+  if (iscc && existsSync(iss)) {
+    const compiled = spawnSync(iscc, [iss], { cwd: appDir, stdio: "inherit" });
+    const built = resolve(outDir, "Output", "Orbit-setup.exe");
+    if (compiled.status === 0 && existsSync(built)) {
+      const setupPath = resolve(outDir, "Orbit-setup.exe");
+      rmSync(setupPath, { force: true });
+      copyFileSync(built, setupPath);
+      files.setup = {
+        path: "Orbit-setup.exe",
+        bytes: statSync(setupPath).size,
+        sha256: sha256(setupPath),
+      };
+      console.log(
+        `NSH_INSTALLER_OK path=${setupPath} bytes=${files.setup.bytes} sha256=${files.setup.sha256.slice(0, 16)}`,
+      );
+    } else {
+      console.warn("[package] ISCC 编译失败，保持仅便携 zip");
+    }
+  } else if (existsSync(iss)) {
+    console.warn("[package] 未找到 ISCC（Inno Setup 6），保持仅便携 zip");
+  }
+}
 const artifactManifest = {
   name: manifest.name ?? "Orbit",
   version,

@@ -14,7 +14,7 @@ import {
   ProgressIndicator,
   UiText,
   ScrollArea,
-  SmallTitle,
+  SettingsTitle,
   PreferenceSwitch,
   Tab,
   TabRow,
@@ -204,7 +204,7 @@ function AppearanceSection() {
   };
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="外观" />
+      <SettingsTitle text="外观" />
       <Card>
         <View class="p-[12px] flex-col gap-[8px]">
           <TabRow
@@ -446,7 +446,7 @@ function layoutLabel() {
 export function TodoSection() {
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="待办" />
+      <SettingsTitle text="待办" />
       <Card>
         <DropdownMenu
           trigger={
@@ -520,7 +520,7 @@ function NotificationSection() {
   const confirmClear = signal(false);
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="通知" />
+      <SettingsTitle text="通知" />
       <Card>
         <PreferenceSwitch
           title="系统通知"
@@ -640,7 +640,7 @@ function SyncSection() {
 
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="云同步" />
+      <SettingsTitle text="云同步" />
       <Card>
         <View class="flex-col gap-[4px]">
           <View class="p-[16px] pb-[8px] flex-row items-center gap-[8px]">
@@ -1094,7 +1094,7 @@ function BackupSection() {
   };
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="备份与恢复" />
+      <SettingsTitle text="备份与恢复" />
       <Card>
         <If when={backupPrefs() != null}>
           <PreferenceSwitch
@@ -1446,7 +1446,7 @@ function DataSection() {
 
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="数据" />
+      <SettingsTitle text="数据" />
       <Card>
         <View class="p-[12px] flex-col gap-[4px]">
           <UiText textType="body2">数据目录</UiText>
@@ -1612,7 +1612,7 @@ function TemplateSection() {
   return (
     <View class="flex-col gap-[6px]">
       <View class="flex-row items-center justify-between">
-        <SmallTitle text="任务模板" />
+        <SettingsTitle text="任务模板" />
         <Button size="sm" onPress={openCreate}>
           新建模板
         </Button>
@@ -1820,7 +1820,7 @@ function FilterSection() {
   return (
     <View class="flex-col gap-[6px]">
       <View class="flex-row items-center justify-between">
-        <SmallTitle text="保存筛选器" />
+        <SettingsTitle text="保存筛选器" />
         <Button size="sm" onPress={openCreate}>
           新建筛选器
         </Button>
@@ -2136,7 +2136,7 @@ function LabelSection() {
 
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="标签管理" />
+      <SettingsTitle text="标签管理" />
       <Card>
         <If when={labels().length === 0}>
           <View class="p-[12px]">
@@ -2268,7 +2268,7 @@ function ProjectSection() {
 
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="项目" />
+      <SettingsTitle text="项目" />
       <Card>
         <If when={projects().length === 0}>
           <View class="p-[12px]">
@@ -2418,7 +2418,7 @@ function AboutSection() {
   });
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="关于" />
+      <SettingsTitle text="关于" />
       <Card>
         <View class="p-[12px] flex-col gap-[4px]">
           <UiText textType="body2">
@@ -2458,7 +2458,7 @@ function AboutSection() {
           <Text class="text-[12px] text-muted-foreground">{updateText()}</Text>
         </View>
       </Card>
-      <SmallTitle text="开源组件" />
+      <SettingsTitle text="开源组件" />
       <Card>
         <If when={ossComponents().length === 0}>
           <View class="p-[12px]">
@@ -2487,7 +2487,7 @@ function AboutSection() {
           </View>
         </ScrollArea>
       </Card>
-      <SmallTitle text="更新日志" />
+      <SettingsTitle text="更新日志" />
       <Card>
         <If when={changelog().length === 0}>
           <View class="p-[12px]">
@@ -2533,7 +2533,7 @@ export function GeneralSection() {
   };
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="通用" />
+      <SettingsTitle text="通用" />
       <Card>
         <PreferenceSwitch
           title="开机自启"
@@ -2570,7 +2570,7 @@ export function GeneralSection() {
 export function ShortcutsSection() {
   return (
     <View class="flex-col gap-[6px]">
-      <SmallTitle text="快捷键" />
+      <SettingsTitle text="快捷键" />
       <Card>
         <Each of={SHORTCUT_GROUPS} key={(group) => group.title}>
           {(group) => (

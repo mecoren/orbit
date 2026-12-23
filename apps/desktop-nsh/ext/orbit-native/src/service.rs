@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use base64::Engine as _;
 use chrono::{Local, TimeZone};
@@ -17,7 +18,7 @@ use orbit_core::api::{
     day_planner_api, db_maintenance_api, diagnostics_api, digest_api, full_sync_backup_api,
     holiday_api, ics_export_api, notification_log_api, oss_components_api, plaintext_export_api,
     project_review_api, saved_filter_api, stats_api, sync_conflict_api, template_api, todo_api,
-    trash_api,
+    trash_api, ui_preferences_api,
 };
 use orbit_core::cloud_sync::progress::{ProgressSender, SyncProgress};
 use orbit_core::crypto::master_auth::{
@@ -29,7 +30,7 @@ use orbit_core::db::migrate;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
 use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
-    ListCursor, ListFilter, TodoCommentCreateInput, TodoLabelCreateInput, TodoLabelUpdateInput,
+    ListFilter, TodoCommentCreateInput, TodoLabelCreateInput, TodoLabelUpdateInput,
     TodoProjectCreateInput, TodoProjectUpdateInput, TodoReminderCreateInput,
     TodoSavedFilterCreateInput, TodoSavedFilterUpdateInput, TodoSubtaskCreateInput,
     TodoSubtaskUpdateInput, TodoTaskCreateInput, TodoTaskLabelCreateInput, TodoTaskListItem,
@@ -45,8 +46,6 @@ const APP_IDENTIFIER: &str = "cn.wait.orbit";
 const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
 /// 首屏任务快照上限（与 Rune 200k 同口径：超限截断并显式标记，避免静默丢数据）。
 const SNAPSHOT_TASK_LIMIT: usize = 200_000;
-/// 首屏快照键集分页大小（core 单页上限 1000）。
-const SNAPSHOT_PAGE_SIZE: u32 = 1_000;
 const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
 
 pub struct Service {
@@ -69,6 +68,8 @@ static SYNC_ENGINE: OnceLock<orbit_core::cloud_sync::engine::SyncEngine> = OnceL
 /// `sync-progress`；NSH 桥是 JSON 请求-响应，壳层用 `sync.progress` 轮询等价拉取。
 static SYNC_PROGRESS: Mutex<Option<(u64, SyncProgress)>> = Mutex::new(None);
 static SYNC_PROGRESS_SEQ: AtomicU64 = AtomicU64::new(0);
+/// 同步会话密码内存副本（keyring 静默恢复后给新建的 SyncEngine 挂载）。
+static SYNC_SESSION_PASSWORD: Mutex<Option<String>> = Mutex::new(None);
 
 /// 把 core 的 `SyncProgress` 写入单槽（trait 契约：不阻塞同步主流程）。
 struct NshProgressSender;
@@ -228,6 +229,26 @@ pub fn dispatch(route: &str, body: &str) -> Result<String, String> {
     } else {
         serde_json::from_str(body).map_err(|e| format!("请求体不是合法 JSON：{e}"))?
     };
+    // 首屏热路径直接返回快照 JSON 串：不建 20k 任务 Value 树、不二次序列化。
+    if matches!(route, "boot" | "unlock" | "snapshot") {
+        return svc.rt.block_on(async {
+            match route {
+                "boot" => boot_json().await,
+                "snapshot" => {
+                    let pool = take_pool()?;
+                    snapshot_json(&pool).await.map(|(json, _)| json)
+                }
+                "unlock" => {
+                    let password = body
+                        .get("password")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "unlock 缺少 password".to_string())?;
+                    unlock_json(password).await
+                }
+                _ => unreachable!(),
+            }
+        });
+    }
     let result = svc
         .rt
         .block_on(dispatch_async(route, body))
@@ -237,14 +258,6 @@ pub fn dispatch(route: &str, body: &str) -> Result<String, String> {
 
 async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
     match route {
-        "boot" => boot().await,
-        "unlock" => {
-            let password = body
-                .get("password")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "unlock 缺少 password".to_string())?;
-            unlock(password).await
-        }
         // ─────────── 主密码（数据库加密启停）───────────
         "master.has" => Ok(json!({
             "hasPassword": lifecycle::has_master_auth(&service().data_dir),
@@ -419,6 +432,49 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             "dataDir": service().data_dir.to_string_lossy(),
             "unlockRequired": lifecycle::has_master_auth(&service().data_dir),
         })),
+        // 跨壳 UI 偏好镜像（core ui_preferences.json；与 Tauri/GPUI/Rune 同文件同口径）。
+        "prefs.get" => {
+            // 无头测试进程共享同一 ORBIT_DATA_DIR：默认不采纳跨测试残留的共享偏好
+            // （test.mjs 设 ORBIT_DISABLE_SHARED_PREFS=1）；显式 raw=true 仍可读回。
+            if std::env::var("ORBIT_DISABLE_SHARED_PREFS").is_ok_and(|v| v == "1")
+                && !body.get("raw").and_then(Value::as_bool).unwrap_or(false)
+            {
+                return Ok(Value::Null);
+            }
+            let prefs = ui_preferences_api::read(&service().data_dir)
+                .map_err(|e| format!("[prefs] 读取共享偏好失败：{e}"))?;
+            Ok(match prefs {
+                Some(prefs) => serde_json::to_value(prefs).unwrap_or(Value::Null),
+                None => Value::Null,
+            })
+        }
+        "prefs.merge" => {
+            let raw = body
+                .get("values")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "prefs.merge 缺少 values 对象".to_string())?;
+            let mut updates = std::collections::BTreeMap::new();
+            for (key, value) in raw {
+                match value {
+                    Value::Null => {
+                        updates.insert(key.clone(), None);
+                    }
+                    Value::String(text) => {
+                        updates.insert(key.clone(), Some(text.clone()));
+                    }
+                    other => {
+                        updates.insert(key.clone(), Some(other.to_string()));
+                    }
+                }
+            }
+            let prefs = ui_preferences_api::merge(
+                &service().data_dir,
+                &updates,
+                Local::now().timestamp_millis(),
+            )
+            .map_err(|e| format!("[prefs] 合并共享偏好失败：{e}"))?;
+            Ok(serde_json::to_value(prefs).unwrap_or(Value::Null))
+        }
         // 性能探针标记（仅 ORBIT_PERF_PROBE=1 时落盘；生产启动默认 no-op）。
         "perf.mark" => {
             if !perf_probe_enabled() {
@@ -428,6 +484,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             let name = match stage.as_str() {
                 "interactive" => "perf-interactive.json",
                 "scroll" => "perf-scroll.json",
+                "integration" => "perf-integration.json",
                 _ => "perf-mark.json",
             };
             write_perf_json(name, &body)?;
@@ -875,6 +932,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .init(&password)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
             attach_engine_password(&password);
+            crate::keystore::cache_sync_password(&password);
             Ok(json!({"ok": true}))
         }
         "sync.crypto.unlock" => {
@@ -884,6 +942,15 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .unlock(&password)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
             attach_engine_password(&password);
+            crate::keystore::cache_sync_password(&password);
+            Ok(json!({"ok": true}))
+        }
+        "sync.crypto.forget" => {
+            crate::keystore::clear_cached_sync_password();
+            Ok(json!({"ok": true}))
+        }
+        "keystore.selftest" => {
+            crate::keystore::self_test().map_err(|e| format!("[keystore] {e}"))?;
             Ok(json!({"ok": true}))
         }
         "sync.crypto.lock" => {
@@ -891,6 +958,9 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             sync_crypto(&dir).lock();
             if let Some(engine) = SYNC_ENGINE.get() {
                 engine.clear_sync_password();
+            }
+            if let Ok(mut slot) = SYNC_SESSION_PASSWORD.lock() {
+                *slot = None;
             }
             Ok(json!({"ok": true}))
         }
@@ -911,6 +981,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 svc.change_sync_password(&old_password, &new_password)
                     .map_err(|e| format!("[sync_crypto] {e}"))?;
                 attach_engine_password(&new_password);
+                crate::keystore::cache_sync_password(&new_password);
                 return Ok(json!({"ok": true}));
             }
             // v2：改密即换 Key —— 内部编排 rekey 全量重传，失败回滚本机 meta
@@ -953,6 +1024,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                     e
                 ));
             }
+            crate::keystore::cache_sync_password(&new_password);
             Ok(json!({"ok": true}))
         }
         "sync.crypto.upgrade_v2" => {
@@ -978,6 +1050,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             svc.upgrade_to_v2(&password)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
             attach_engine_password(&password);
+            crate::keystore::cache_sync_password(&password);
             let engine = sync_engine(&pool, &dir)?;
             let device_id = orbit_core::context::require_device_id()?;
             let attachments = dir.join("attachments").to_string_lossy().into_owned();
@@ -1014,6 +1087,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .import_crypto_bundle(&bundle, &password, force)
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
             attach_engine_password(&password);
+            crate::keystore::cache_sync_password(&password);
             Ok(json!({"ok": true}))
         }
         "sync.config.get" => {
@@ -2036,25 +2110,76 @@ fn id_of(body: &Value) -> Result<i64, String> {
         .ok_or_else(|| "缺少 id".to_string())
 }
 
-async fn boot() -> Result<Value, String> {
+/// 首屏快照线格式：任务用强类型直接序列化（20k 行省掉逐行 Value 树），
+/// 其余小集合转 Value 占位（几百行量级）；字段名与旧 `json!` 输出逐字一致。
+#[derive(serde::Serialize)]
+struct SnapshotPayload {
+    #[serde(rename = "dataDir")]
+    data_dir: String,
+    tasks: Vec<TodoTaskListItem>,
+    #[serde(rename = "tasksTruncated")]
+    tasks_truncated: bool,
+    projects: Value,
+    #[serde(rename = "archivedProjects")]
+    archived_projects: Value,
+    labels: Value,
+    templates: Value,
+    #[serde(rename = "savedFilters")]
+    saved_filters: Value,
+    #[serde(rename = "taskLabels")]
+    task_labels: Value,
+    #[serde(rename = "taskReminders")]
+    task_reminders: Value,
+    counts: Value,
+    #[serde(rename = "todayZero")]
+    today_zero: i64,
+}
+
+#[derive(Clone, Copy)]
+struct SnapshotMeta {
+    tasks: usize,
+    tasks_ms: u64,
+    aux_ms: u64,
+    total_ms: u64,
+}
+
+async fn boot_json() -> Result<String, String> {
     let svc = service();
+    let started = Instant::now();
     let device_id = ensure_device_id(&svc.data_dir);
     let _ = orbit_core::context::set_device_id(device_id);
     if lifecycle::has_master_auth(&svc.data_dir) {
-        return Ok(json!({
+        return serde_json::to_string(&json!({
             "unlockRequired": true,
             "dataDir": svc.data_dir.to_string_lossy(),
-        }));
+        }))
+        .map_err(|e| e.to_string());
     }
     let pool = init_pool_unencrypted(&lifecycle::db_path(&svc.data_dir))
         .await
         .map_err(|e| format!("数据库初始化失败：{e}"))?;
+    let open_ms = started.elapsed().as_millis() as u64;
     store_pool(pool.clone());
-    snapshot(&pool).await
+    let snapshot_started = Instant::now();
+    let result = snapshot_json(&pool).await;
+    restore_sync_session(&svc.data_dir);
+    if perf_probe_enabled() {
+        let tasks = result.as_ref().map(|(_, meta)| meta.tasks).unwrap_or(0);
+        let _ = write_perf_json(
+            "perf-boot.json",
+            &json!({
+                "openMs": open_ms,
+                "snapshotMs": snapshot_started.elapsed().as_millis() as u64,
+                "tasks": tasks,
+            }),
+        );
+    }
+    result.map(|(json, _)| json)
 }
 
-async fn unlock(password: &str) -> Result<Value, String> {
+async fn unlock_json(password: &str) -> Result<String, String> {
     let svc = service();
+    let started = Instant::now();
     let device_id = ensure_device_id(&svc.data_dir);
     let _ = orbit_core::context::set_device_id(device_id);
     let meta = lifecycle::load_master_auth(&svc.data_dir)
@@ -2068,54 +2193,50 @@ async fn unlock(password: &str) -> Result<Value, String> {
     let pool = init_pool(&lifecycle::db_path(&svc.data_dir), Some(&pragma_key))
         .await
         .map_err(|e| format!("加密数据库初始化失败：{e}"))?;
+    let open_ms = started.elapsed().as_millis() as u64;
     store_pool(pool.clone());
-    snapshot(&pool).await
+    let snapshot_started = Instant::now();
+    let result = snapshot_json(&pool).await;
+    restore_sync_session(&svc.data_dir);
+    if perf_probe_enabled() {
+        let tasks = result.as_ref().map(|(_, meta)| meta.tasks).unwrap_or(0);
+        let _ = write_perf_json(
+            "perf-boot.json",
+            &json!({
+                "openMs": open_ms,
+                "snapshotMs": snapshot_started.elapsed().as_millis() as u64,
+                "tasks": tasks,
+                "unlock": true,
+            }),
+        );
+    }
+    result.map(|(json, _)| json)
 }
 
-/// 首屏快照：任务（键集分页上限 200k）+ 项目/标签/模板/筛选器 + 列表投影 + 计数。
-///
-/// 历史实现单页 `page_size: 100_000` 会把 >100k 库静默截断，且单条 SQL 峰值高；
-/// 现按 `updated_at DESC, id DESC` 键集循环（1000/页，core 单页上限），超过 200k
-/// 才截断并在 `tasksTruncated` 显式标记。
-async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
+/// 首屏快照：任务单次查询（硬上限 200k，updated_at DESC, id DESC）+ 项目/标签/模板/
+/// 筛选器/投影/计数；超过上限截断并在 `tasksTruncated` 显式标记。
+async fn snapshot_payload(pool: &SqlitePool) -> Result<(SnapshotPayload, SnapshotMeta), String> {
+    let snapshot_started = Instant::now();
     let task_filter = ListFilter {
         sort_key: Some("updated".to_string()),
         sort_dir: Some("desc".to_string()),
         ..Default::default()
     };
-    let mut tasks: Vec<TodoTaskListItem> = Vec::new();
-    let mut cursor: Option<ListCursor> = None;
-    let mut tasks_truncated = false;
-    let budget = SNAPSHOT_TASK_LIMIT.saturating_add(1);
-    loop {
-        let remaining = budget.saturating_sub(tasks.len());
-        if remaining == 0 {
-            break;
-        }
-        let want = remaining.min(SNAPSHOT_PAGE_SIZE as usize) as u32;
-        let page = business_api::list_todo_tasks_page_with_description(
-            pool,
-            &task_filter,
-            cursor.as_ref(),
-            want,
-        )
-        .await
-        .map_err(|e| format!("任务加载失败：{e}"))?;
-        let got = page.items.len();
-        tasks.extend(page.items);
-        if tasks.len() > SNAPSHOT_TASK_LIMIT {
-            tasks.truncate(SNAPSHOT_TASK_LIMIT);
-            tasks_truncated = true;
-            break;
-        }
-        if got == 0 || !page.has_more {
-            break;
-        }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
+    let tasks_started = Instant::now();
+    let raw = business_api::list_todo_tasks_snapshot_with_description(
+        pool,
+        &task_filter,
+        SNAPSHOT_TASK_LIMIT.saturating_add(1) as u32,
+    )
+    .await
+    .map_err(|e| format!("任务加载失败：{e}"))?;
+    let mut tasks = raw;
+    let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
+    if tasks_truncated {
+        tasks.truncate(SNAPSHOT_TASK_LIMIT);
     }
+    let tasks_ms = tasks_started.elapsed().as_millis() as u64;
+    let aux_started = Instant::now();
     let projects = business_api::list_todo_projects(
         pool,
         &ListFilter {
@@ -2151,6 +2272,7 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
     let task_reminders = todo_api::task_reminders_projection(pool)
         .await
         .map_err(|e| e.to_string())?;
+    let aux_ms = aux_started.elapsed().as_millis() as u64;
 
     let today_zero = local_today_zero();
     let today_end = today_zero + 86_400_000;
@@ -2179,18 +2301,18 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
     .await
     .map_err(|e| format!("任务计数失败：{e}"))?;
 
-    Ok(json!({
-        "dataDir": service().data_dir.to_string_lossy(),
-        "tasks": tasks,
-        "tasksTruncated": tasks_truncated,
-        "projects": projects,
-        "archivedProjects": archived,
-        "labels": labels,
-        "templates": templates,
-        "savedFilters": saved_filters,
-        "taskLabels": task_labels,
-        "taskReminders": task_reminders,
-        "counts": {
+    let payload = SnapshotPayload {
+        data_dir: service().data_dir.to_string_lossy().into_owned(),
+        tasks_truncated,
+        tasks,
+        projects: serde_json::to_value(&projects).map_err(|e| e.to_string())?,
+        archived_projects: serde_json::to_value(&archived).map_err(|e| e.to_string())?,
+        labels: serde_json::to_value(&labels).map_err(|e| e.to_string())?,
+        templates: serde_json::to_value(&templates).map_err(|e| e.to_string())?,
+        saved_filters: serde_json::to_value(&saved_filters).map_err(|e| e.to_string())?,
+        task_labels: serde_json::to_value(&task_labels).map_err(|e| e.to_string())?,
+        task_reminders: serde_json::to_value(&task_reminders).map_err(|e| e.to_string())?,
+        counts: json!({
             "all": all_count,
             "undone": undone,
             "done": done,
@@ -2200,9 +2322,42 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
             "myDay": my_day,
             "inbox": inbox,
             "planned": planned,
-        },
-        "todayZero": today_zero,
-    }))
+        }),
+        today_zero,
+    };
+    let meta = SnapshotMeta {
+        tasks: payload.tasks.len(),
+        tasks_ms,
+        aux_ms,
+        total_ms: snapshot_started.elapsed().as_millis() as u64,
+    };
+    if perf_probe_enabled() {
+        let _ = write_perf_json(
+            "perf-snapshot.json",
+            &json!({
+                "pages": 1,
+                "mode": "single-query",
+                "tasks": meta.tasks,
+                "tasksMs": meta.tasks_ms,
+                "auxMs": meta.aux_ms,
+                "totalMs": meta.total_ms,
+            }),
+        );
+    }
+    Ok((payload, meta))
+}
+
+/// 快照 JSON 字符串（热路径：boot/unlock/snapshot 直接回序列化串给桥）。
+async fn snapshot_json(pool: &SqlitePool) -> Result<(String, SnapshotMeta), String> {
+    let (payload, meta) = snapshot_payload(pool).await?;
+    let json = serde_json::to_string(&payload).map_err(|e| format!("快照序列化失败：{e}"))?;
+    Ok((json, meta))
+}
+
+/// 快照 Value（master.init/master.clear 等低频路径）。
+async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
+    let (payload, _) = snapshot_payload(pool).await?;
+    serde_json::to_value(payload).map_err(|e| e.to_string())
 }
 
 // ═════════════════════ 同步 / 备份 辅助（与 Rune 壳 service 同口径）═════════════════════
@@ -2264,13 +2419,44 @@ fn sync_engine(
         data_dir,
         Arc::new(NshProgressSender),
     );
-    Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
+    let engine = SYNC_ENGINE.get_or_init(|| engine).clone();
+    // 静默恢复（keyring 缓存）后引擎惰性创建：把会话密码补挂上。
+    if let Some(password) = SYNC_SESSION_PASSWORD
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+    {
+        engine.set_sync_password(password);
+    }
+    Ok(engine)
 }
 
-/// 引擎已创建时挂载同步密码（同步前自动备份的数据源）。
+/// 引擎已创建时挂载同步密码（同步前自动备份的数据源）；并记入内存副本供惰性创建。
 fn attach_engine_password(password: &str) {
+    if let Ok(mut slot) = SYNC_SESSION_PASSWORD.lock() {
+        *slot = Some(password.to_string());
+    }
     if let Some(engine) = SYNC_ENGINE.get() {
         engine.set_sync_password(password.to_string());
+    }
+}
+
+/// 启动静默恢复同步会话：已设密码但内存未解锁时用系统凭据库缓存解锁。
+///
+/// 失败（改密后的旧缓存）清掉缓存并退化为手动输入；与 Rune/GPUI 同口径。
+fn restore_sync_session(data_dir: &Path) {
+    let svc = sync_crypto(data_dir);
+    if !svc.has_sync_password() || svc.is_unlocked() {
+        return;
+    }
+    let Some(password) = crate::keystore::read_cached_sync_password() else {
+        return;
+    };
+    if let Err(error) = svc.unlock(&password) {
+        log::warn!("[sync_crypto] 缓存密码恢复失败，清除缓存: {error}");
+        crate::keystore::clear_cached_sync_password();
+    } else {
+        attach_engine_password(&password);
     }
 }
 

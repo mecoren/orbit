@@ -98,6 +98,17 @@ try {
 } catch {
   scrollReport = null;
 }
+const readJsonSafe = (name) => {
+  try {
+    return JSON.parse(readFileSync(join(dataDir, name), "utf8"));
+  } catch {
+    return null;
+  }
+};
+const interactiveReport = readJsonSafe("perf-interactive.json");
+const bootReport = readJsonSafe("perf-boot.json");
+const snapshotReport = readJsonSafe("perf-snapshot.json");
+const integrationReport = readJsonSafe("perf-integration.json");
 spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
 await sleep(1200);
 try {
@@ -132,6 +143,10 @@ const result = {
   fixture: fixture.replaceAll("\\", "/"),
   ...report,
   interactiveMs,
+  interactive: interactiveReport,
+  bootRust: bootReport,
+  snapshotRust: snapshotReport,
+  integration: integrationReport,
   scrollP50Ms: scrollReport?.p50Ms ?? null,
   scrollP95Ms: scrollReport?.p95Ms ?? null,
   scrollMaxMs: scrollReport?.maxMs ?? null,

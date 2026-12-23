@@ -101,14 +101,12 @@ const TAURI_ONLY = new Map([
   ["dev_seed_api::clear_demo_data", "同上"],
   ["holiday_api::subscribe_holiday_progress", "NSH 以更新中状态 + 取消按钮替代事件流订阅"],
   // 双壳 UI 偏好镜像仅 Tauri↔GPUI；NSH 偏好全量在自身 nsh.json，无 localStorage 载体。
-  ["ui_preferences_api::read", "NSH 不参与 Tauri↔GPUI 的 localStorage 镜像（同 rune-parity 口径）"],
-  ["ui_preferences_api::merge", "同上"],
 ]);
 
 /** 允许「只在 NSH 壳层」出现的 core API。 */
 const NSH_ONLY = new Map([
   ["business_api::list_todo_tasks_with_description", "NSH 局部刷新/旧快照路径（含描述）；Rune 用页接口同源覆盖"],
-  ["business_api::list_todo_tasks_page_with_description", "NSH 首屏快照键集分页（1000/页、200k 上限）；Tauri 快照走 list_todo_tasks_with_description"],
+  ["business_api::list_todo_tasks_snapshot_with_description", "NSH 首屏快照单次查询（200k 上限 + 显式截断）；Tauri 列表走瘦行分页通道"],
   ["full_sync_backup_api::engine_config_from_record", "NSH 同步/备份服务装配内部使用"],
   ["full_sync_backup_api::list_backups", "NSH 备份页直接列本地备份（Tauri 在 full_sync_cmd 另一入口）"],
   ["full_sync_backup_api::peek_backup_preview_from_path", "NSH 恢复前预览（Tauri 同能力在 full_sync_cmd）"],
@@ -368,9 +366,9 @@ const flowChecks = [
     needle: "TL_PAGE = 40",
   },
   {
-    label: "跨壳几何门禁纳入 NSH 9/10 项",
+    label: "跨壳几何门禁纳入 NSH 10/10 项（SettingsTitle 18px）",
     file: "perf-metrics/cross-shell-geometry.mjs",
-    needle: "NSH_SHARED",
+    needle: "项 × NSH",
   },
   {
     label: "计划文档登记第 20 段（时间轴窗口化与几何门禁）",

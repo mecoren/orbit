@@ -15,7 +15,7 @@ const nsh = process.platform === "win32" ? "nsh.exe" : "nsh";
 const result = spawnSync(nsh, ["test", "."], {
   cwd: appDir,
   stdio: "inherit",
-  env: { ...process.env, ORBIT_DATA_DIR: dataDir },
+  env: { ...process.env, ORBIT_DATA_DIR: dataDir, ORBIT_DISABLE_SHARED_PREFS: "1" },
 });
 
 rmSync(dataDir, { recursive: true, force: true });

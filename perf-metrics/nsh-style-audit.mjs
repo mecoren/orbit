@@ -164,11 +164,11 @@ ok(
 // ── 5. 大库快照/原语使用/交互语义/产物防陈旧（N-P1/N-P2 静态守卫） ──────────
 const service = read("ext/orbit-native/src/service.rs");
 ok(
-  "首屏快照走键集分页（1000/页、200k 上限、显式 tasksTruncated）",
-  service.includes("list_todo_tasks_page_with_description") &&
-    service.includes("SNAPSHOT_PAGE_SIZE") &&
+  "首屏快照单次查询（200k 上限、显式 tasksTruncated、直序列化线格式）",
+  service.includes("list_todo_tasks_snapshot_with_description") &&
     service.includes("SNAPSHOT_TASK_LIMIT") &&
-    service.includes("tasksTruncated"),
+    service.includes("tasksTruncated") &&
+    service.includes("struct SnapshotPayload"),
 );
 ok(
   "移除首屏任务单页 100k 全量读取",
@@ -220,6 +220,73 @@ ok(
     packageScript.includes("sha256") &&
     smokeScript.includes("artifact-manifest.json") &&
     smokeScript.includes("expected.version"),
+);
+
+// ── 6. R56：几何对齐/时间轴跨零点/启动探针/系统凭据库（可复跑静态守卫） ─────
+const settingsAdvanced = read("app/settings_advanced.tsx");
+ok(
+  "设置分区标题 18px（SettingsTitle 对齐 GPUI/Rune SECTION_TITLE_SIZE）",
+  /export function SettingsTitle\([\s\S]*?text-\[18px\] font-semibold/.test(kit) &&
+    settings.includes("<SettingsTitle") &&
+    settingsAdvanced.includes("<SettingsTitle") &&
+    !settings.includes("<SmallTitle"),
+);
+ok(
+  "侧栏导航区可滚动且底部动作固定（900×600 最小窗不裁掉设置入口）",
+  /<ScrollArea class="flex-1 min-h-0 w-full" testID="sidebar-scroll">[\s\S]*?<Each of=\{NAV_ITEMS\}/.test(ui) &&
+    /<\/ScrollArea>[\s\S]*?<NavRow\s+label="设置"/.test(ui),
+);
+const timeblock = read("app/timeblock.ts");
+ok(
+  "时间轴跨零点块按日列拆分（taskTimeBlockDayIndices + 次日列续块）",
+  timeblock.includes("export function taskTimeBlockDayIndices") &&
+    calendar.includes("taskTimeBlockDayIndices(block, anchor, span)") &&
+    calendar.includes("dayMs - block.startMs"),
+);
+ok(
+  "启动阶段探针埋点（perf-boot/perf-snapshot + JS boot 分项）",
+  service.includes("perf-boot.json") &&
+    service.includes("perf-snapshot.json") &&
+    service.includes("\"tasksMs\"") &&
+    fs.readFileSync(path.join(APP, "app/store.ts"), "utf8").includes("bootRequestMs"),
+);
+const keystore = read("ext/orbit-native/src/keystore.rs");
+ok(
+  "同步密码接入 Windows 凭据管理器（Credential Manager 同 target + 静默恢复 + 自检路由）",
+  keystore.includes("CredWriteW") &&
+    keystore.includes("CredReadW") &&
+    keystore.includes("sync-password.orbit.sync-crypto") &&
+    keystore.includes("pub fn self_test") &&
+    service.includes("restore_sync_session") &&
+    service.includes("cache_sync_password") &&
+    service.includes('"keystore.selftest"') &&
+    service.includes('"sync.crypto.forget"'),
+);
+
+const store = fs.readFileSync(path.join(APP, "app/store.ts"), "utf8");
+ok(
+  "跨壳共享偏好 20 键 + prefs.get/prefs.merge（core ui_preferences.json 合并写）",
+  service.includes('"prefs.get"') &&
+    service.includes('"prefs.merge"') &&
+    service.includes("ui_preferences_api::merge") &&
+    store.includes("SHARED_PREFERENCE_KEYS") &&
+    store.includes("adoptSharedPreferences") &&
+    store.includes("mirrorShared"),
+);
+ok(
+  "系统集成真值上报（perf-integration）与集成探针脚本（托盘/热键/自启/单实例）",
+  service.includes('"integration" => "perf-integration.json"') &&
+    store.includes("quickAddHotkeyRegistered") &&
+    fs.existsSync(path.join(APP, "scripts/integration-probe.mjs")) &&
+    read("scripts/integration-probe.mjs").includes("singleInstance"),
+);
+const packageScriptText = read("scripts/package-windows.mjs");
+ok(
+  "Inno Setup 安装器可选编译并记入产物清单（Orbit-setup.exe）",
+  packageScriptText.includes("INNO_SETUP_ISCC") &&
+    packageScriptText.includes("Orbit-setup.exe") &&
+    packageScriptText.includes("files.setup") &&
+    packageScriptText.includes("NSH_INSTALLER_OK"),
 );
 
 const failed = checks.filter((check) => !check.ok);
