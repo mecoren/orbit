@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### R60：GPUI 端到端全流程——F6 功能长尾收口、UI 细节与渲染热路径（2026-12-24）
+
+- **核查**：`git pull --ff-only origin main` 至 `22871aab`；远端仅 `main` 无其它分支；crates.io 与 GitHub release 核对 `gpui = 0.3.0` / `gpui-kit = 1.1.0` 为当前最新（无预发布更新）且已精确锁版。
+- **阶段一 · 功能对齐**：`DatePicker` 新增纯日期模式（开始日期/筛选器/重复结束日）、头部月/年面板（1900–2100 分页）与滚轮切月（`WheelPager` 24px/150ms）；详情提醒新增自定义与编辑统一走日历+时分选择器与相对/时间快捷档，移除自由文本输入；重复规则结束日期改纯日期选择器（落库 23:59:59）并新增 `logic::next_repeat_preview`（天/周/月/月第 N 个星期/年/按完成日）在详情与新建展示「下次 M月D日（周X）」；新建描述改 Markdown 展示/编辑双态（点击或 Enter/Space 进入、Ctrl+Enter/Esc 收起并归还焦点、实时 5000 上限，详情同步实时钳制）；保存筛选器四个绝对日期字段改纯日期选择器（无非法输入、即时回写并清相对窗口互斥、本地时区展示、根级 overlay + Esc 关闭）；新建提醒相对档复用 `logic::reminder_presets` 补齐「结束时」；`pure_logic` 162→165。
+- **阶段二 · UI 优化**：重复规则「按完成日推进」补 tooltip；详情描述展示区限高 256px 可滚动（切任务复位偏移）+ 角色/可访问名/键盘进入编辑；提醒行编辑/持续徽标/删除与项目编辑色板/回顾节奏补 `role/aria_label/aria_toggled/tab_index`；禁用态 toggle 补 `aria_description("不可用")`；新建描述收起归还抽屉根焦点、重复结束日清除回写。
+- **阶段三 · 性能优化**：`views/markdown.rs` 单条最近文本解析缓存（`Rc<Vec<Block>>` 借用渲染、>32 KiB 不缓存、bounded 标记）；`DatePicker` 42 格月历按显示月预计算本地日期/农历副标签/节假日并外提 `today`；`gpui-parity` 白名单登记 `todo_api::next_repeat_at_ex`（预览复用 core 完成引擎，138/23/13）；`pure_logic` 165→166。
+- **验证/产物**：`pure_logic` **166 ×2**、`workflow` **3 ×2**、`ui_behavior` **6 ×2**；`fmt --check` / `check --bins --examples` / `check --lib --features present-probe` / `clippy --lib -D warnings` 0；release `e2e-smoke` **21/21 ×2**、`check-geometry` OK、`visual-baseline` **6/6**；`gpui-parity` 138/23/13、`gpui-gate --gate` 14 项、`gpui-style-audit` 100/100、`parity-report` 14/14、`ui-entry` / `cross-shell` / `audit-unbounded` 0 / `oss-parity` / `VERSION_SYNC_OK 0.1.5` / `RELEASE_ARTIFACTS_OK` 全绿；release exe **38,064,640 B（36.30MiB）** sha256 `af2e6d90…` + NSIS **10,339,613 B（9.86MiB）** sha256 `1fbbfe19…`；20k `perf-probe` 两跑 first_frame **532/526ms**、ws_late **92.4/92.1MB**、render p95 **0.440/0.349ms**、render max 20.16/20.40ms、idle 0.125/0.109s/5s；present 路径未改动沿用 R58 0.57ms/6.27ms 基线（未重采）。
+- **文档/边界**：新增 `docs/48_gpui-r60-e2e-2026-12-24.md`（计划、提交链、验收读数与遗留）；`docs/README`、`AGENTS.md`、`baselines.json $r60Remarks` 与账本同步；遗留：详情描述悬浮预览、日期紧凑展示格式、新浮层未单列 UIA 脚本、非 Windows/读屏/多屏与拖拽落点外收尾等既有边界。
+
 ### R77（NSH）：第 77 轮端到端全流程——最新 nightly a6ab419、功能对齐、UI/性能优化与生产打包（2026-12-24）
 
 - **工具链**：nsh 追新至最新 nightly **`a6ab419`（`nsh 0.11.0 nightly 2026-12-23`）**（zip SHA256 `7df3f8c0…d001` 与 GitHub API digest 一致）；`ext/orbit-native` `nsh-core = "=0.11.0"` 与锁文件同步；`nsh-kit` 为随行 `nsh/base`（无独立包）；`nsh-parity` 同线断言更新。
