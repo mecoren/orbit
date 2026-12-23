@@ -4038,3 +4038,11 @@ commit 后合并 main 并推送远端。
 
 - `[profile.release]` 增 `lto = "thin"` + `codegen-units = 1`（保留 `strip = true` / `panic = "abort"`）：exe 57,092,096 → **54,791,168 B（52.25MiB，−4.0%）**；NSIS `/FINAL` 重打 **17,882,648 B（17.05MiB）**（`build-installer.ps1` 增 electron-builder NSIS 候选）。
 - 性能复采（干净 20k 夹具、LTO release）：暖启 **131/97ms**；WS **173.1/175.7MB**、private 145.9/147.7MB（R55 183–185MB，≤180 落 P2 8）；100k WS 256.0MB / private 232.4MB（P6 8）；核心 0004 索引覆盖首屏键集分页查询。`cargo test --lib -- --test-threads=1` **268 ×2**；八门禁 ×2 全绿；docs/43 复评 **87.30 → 87.90**。
+
+
+## 七十、R57 续轮：Logbook 独立日头与性能基线复采（2026-12-23）
+
+- **Logbook 日头对齐（U5 9→10）**：`views/list.rs` 新增 `done_day_header`（✓ `CIRCLE_CHECK` + 今日 `accent` 胶囊 / 非今日 `muted` + `{count} 条` + 1px 分隔线；`role="text"`、无 chevron/on_press），`HeaderKind::DoneDay` 不再复用可折叠 `header_row`；`state.rs` 的 `toggle_group` 对 `done-*` 早退、`logic.rs` 的 `apply_collapsed_ref`/`apply_collapsed` 忽略 `DoneDay` 折叠键；新增回归 `logbook_done_day_headers_ignore_collapsed_state`。
+- **测试/审计**：`cargo test --lib -- --test-threads=1` **269 passed**；`rune-style-audit` **61/61**（新增日头版式/忽略折叠守卫）。
+- **性能基线复采（`baselines.json#rune` 回写，阈值未放宽）**：干净 20k 夹具 `perf_interact` update p95 idle 0.136 / tapBoard 3.928 / tapList 2.680 / scroll 3.344 / openTask 3.465ms（P3 8→9）；`present_probe` 24 样本 p50 6.813 / p95 24.024 / max 40.692ms（阈值 12/30/60，U3 8→9）；docs/44 复评 **87.90 → 89.40**。
+- **边界**：R-P1-3 上游内存回归未消（P2 8 / P6 8）、Rune 17.x MiB 安装包未达 15MiB、rune-kit 两项硬编码、非 Windows 真机/读屏/签名升级沿用。

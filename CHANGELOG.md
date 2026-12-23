@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### R57：三壳续轮——NSH 紧凑快照/静默换值、Rune Logbook 日头与探针、GPUI 列表投影零克隆（2026-12-23）
+
+- **NSH 83.60 → 85.50**：`boot/unlock` 首屏快照改列式紧凑线格式（`COMPACT_TASK_COLUMNS` 17 列 + `taskColumns` 表头，7.7MB→3.2MB JSON 字符）；JS `decodeCompactTasks` 固定列序展开 + `largeArraySignal.setSilent` 首屏静默换值（`tasksSetMs` 60→0）→ 干净 20k `interactiveMs` 628→**552–624ms（中位 ~580，最优 537）**，维持 P1 8（距 ≤550 一档 ~30ms）；core 快照查询试探顺序扫描+固定列序下标解码（Python 155→103ms，Rust tasksMs 仍 188–215ms）；滚动探针新增 `scrollUpdateP95Ms≈0.02ms`（rAF p95 11–19ms、dropped 0）→ P3 6→9；Dialog fade/菜单入退场守卫 → U3 7→8；修复 `package-windows.mjs` ISCC 默认路径转义并切 Inno `lzma2/ultra64`（安装器 23,414,347→**23,116,610 B**）；`nsh-style-audit` **36/36**；单测 117 passed ×2。
+- **Rune 87.90 → 89.40**：Logbook 完成日头改独立非交互版式（`done_day_header`：✓ + 今日胶囊 + `N 条` + 分隔线；`done-*` 忽略折叠键，新增回归）→ U5 9→10；`cargo test --lib` **269 passed**，`rune-style-audit` **61/61**；干净 20k `perf_interact` update p95 **0.136–3.928ms**（P3 8→9）、`present_probe` 24 样本 **p50 6.813 / p95 24.024 / max 40.692ms**（U3 8→9）；`baselines.json#rune` 回写（阈值未放宽）。
+- **GPUI 93.60 → 94.10**：`ListProjection`/`RowsCache` 改存 `snapshot.tasks` 下标，不再整表 clone 可见任务（默认列表视图零拷贝，视图消费者按需物化）；同夹具 100k WS 152–187→**133–141MB**（P6 9→10）、20k 98–109→**92–96MB**（P2 10 维持）；release exe 37,867,520 B + NSIS **10,298,924 B（9.82MiB）**；`pure_logic` 152、`workflow` 3、`ui_behavior` 6、`e2e-smoke` 21 步、fmt/clippy/check 全绿。
+- **文档/边界**：新增 `docs/44_three-shell-r57-full-score-2026-12-23.md`；宿主机边界与性能残余如实登记（NSH P2 130 边界/P5 22.04MiB/P3 缺 GPU present 探针、Rune R-P1-3 上游内存回归、GPUI P1 487ms 与 100k 98,005 live 夹具口径）。
+
 ### R56：三壳满分冲刺续轮——core 快照索引、NSH 几何/平台/安装器、Rune LTO、GPUI 测试数据分区（2026-12-23）
 
 - **Core（三壳共享）**：新增迁移 `0004_todo_tasks_keyset_updated.sql`（`idx_todo_tasks_keyset_updated (is_deleted, updated_at, id)`），20k 首屏 `updated DESC` 键集分页/单查询由 `idx_todo_tasks_is_deleted + TEMP B-TREE` 全表重排改为范围扫（Python 同库 601→108ms，5.6×）；新增 `business_api::list_todo_tasks_snapshot_with_description` 单查询 API；`migration_incremental_upgrade` 9 passed（含 `EXPLAIN QUERY PLAN` 无 TEMP B-TREE 回归）。

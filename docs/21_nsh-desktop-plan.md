@@ -1160,3 +1160,12 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - **系统能力**：Windows Credential Manager 原始 FFI `keystore.rs`（target `sync-password.orbit.sync-crypto` 与 Rune/GPUI 同条，`keystore.selftest` 实测通过，启动恢复/改密缓存/forget）；`perf-integration.json` + `scripts/integration-probe.mjs`（tray/hotkey/autoStartRead/单实例 `secondExit=0` 实测）。
 - **安装器/探针/门禁**：Inno Setup 6 安装器 `Orbit-setup.exe` **23,414,347 B**（sha `8c1e136a3f1acb4a…`）随 `package-windows.mjs` 自动编译并写入 `artifact-manifest.json`；`nsh-style-audit` **35/35**；`nsh-parity` 共享 **135** / Tauri 独有 **26** / NSH 独有 **8**；`perf-probe-fixture.mjs` 输出 boot/snapshot/integration 细分；干净 20k 实测 **interactiveMs 628 / WS 129.3MB / rAF p95 13.24ms (dropped 0) / idle 0 s/5s**；`nsh check .` 与 `tsc --noEmit` 0。
 - **边界**：nsh 宿主 `scripts/uia-probe.ps1` 查询超时（不稳定，登记）；`NSH_UPDATER_SECRET` 未配置（签名清单/应用内更新未跑）；nsh 无 fontFamily API；`NSH_INSTALLER_OK` 依赖本机 Inno Setup 6 ISCC（`D:\DevTools	ools\innosetup6`）。
+
+
+## 28. R57：首屏紧凑快照与静默换值、滚动更新成本、安装器（2026-12-23）
+
+- **首屏紧凑快照**：`service.rs` `COMPACT_TASK_COLUMNS`（17 列）+ `CompactTask`/`CompactTasks`/`CompactSnapshotPayload` 自定义 Serialize（Tuple/Seq）+ `compact_snapshot_json`；`boot/unlock` 走列式数组线格式（20k JSON 字符 7.7MB→3.2MB），`snapshot` 路由保留对象格式兼容测试/刷新。
+- **静默换值与解码**：`store.ts` `largeArraySignal`（大数组 + 版本号）、phase 未 ready 时 `setSilent` 不推进版本；`decodeCompactTasks` 固定列序展开并清空原行数组；`applySnapshot` 复用 wire 对象；`bootApplyDetail` 分项落 `perf-interactive.json`。实测干净 20k `interactiveMs` **628→552–624ms（中位 ~580，最优 537）**，维持 P1 8（≤700；距 ≤550 差 ~30ms），`bootApplyMs` ~56–68ms（decode 31–46ms、tasksSet 0）。core `list_tasks_snapshot_with_description` 试探顺序扫描+固定列序下标解码（Python 155→103ms；Rust tasksMs 188–215ms，sqlx 解码主导无显著端到端收益，保留语义等价实现）。
+- **滚动更新成本**：`ui.tsx` 滚动探针新增单步 `scrollToOffset` JS 更新成本 p50/p95/max（`scrollUpdateP95Ms≈0.02ms`），与 60Hz rAF 帧间隔（p95 11.5–13ms、dropped 0）分开记；`perf-probe-fixture.mjs` 输出 `scrollUpdateP95Ms`；`nsh-style-audit` **36/36**。
+- **安装器**：`package-windows.mjs` 修复 ISCC 默认路径转义（`/`）并启用 Inno `Compression=lzma2/ultra64` → `Orbit-setup.exe` **23,116,610 B（22.05MiB）**，写入 `artifact-manifest.json`；117 无头单测 **passed ×2**（含紧凑快照解码路径）；docs/44 复评 **83.60 → 85.50**。
+- **边界**：nsh 宿主 UIA 查询超时、无 fontFamily API、NSH_UPDATER_SECRET 未配置、P2 129–133MB 卡 130 边界、P5 22.04MiB 未进 ≤20MiB 档（移除 dxcompiler.dll 会退化软件渲染）沿用登记。
