@@ -232,9 +232,7 @@ impl DatePicker {
             })
             .bg(if is_selected {
                 p.accent
-            } else if is_today {
-                p.accent_soft()
-            } else if is_off_day {
+            } else if is_today || is_off_day {
                 p.accent_soft()
             } else if holiday.is_some() {
                 p.hover

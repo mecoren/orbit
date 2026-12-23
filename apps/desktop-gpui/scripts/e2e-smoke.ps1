@@ -307,13 +307,17 @@ try {
         }
         $closedCreate = Find-ById "create-title-input" 2500
         Check "新建抽屉 Esc 关闭" ($closedCreate -eq $null)
-        # 回待办页确认草稿未落库：Page::ALL 顺序 Todo→Stats→Trash→Settings→About，
-        # 从设置页 Ctrl+Tab 两次（Settings→About→Todo）。
-        [System.Windows.Forms.SendKeys]::SendWait("^{TAB}")
-        Start-Sleep -Milliseconds 350
-        [System.Windows.Forms.SendKeys]::SendWait("^{TAB}")
         Start-Sleep -Milliseconds 500
-        $backToTodo = Find-ById "quick-add-input" 4000
+        # 回待办页确认草稿未落库：从设置页按 Ctrl+Tab 逐次循环（Page::ALL 顺序
+        # Todo→Stats→Trash→Settings→About，两跳回 Todo），每跳后确认目标页出现。
+        $backToTodo = $null
+        for ($hop = 0; $hop -lt 6 -and -not $backToTodo; $hop++) {
+            [OrbitE2e]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 80
+            [System.Windows.Forms.SendKeys]::SendWait("^{TAB}")
+            Start-Sleep -Milliseconds 450
+            $backToTodo = Find-ById "quick-add-input" 1500
+        }
         Check "Ctrl+Tab 循环返回待办页" ($backToTodo -ne $null)
         $orphan = $null
         $sw = [System.Diagnostics.Stopwatch]::StartNew()

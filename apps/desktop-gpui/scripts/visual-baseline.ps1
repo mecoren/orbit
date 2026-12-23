@@ -167,12 +167,11 @@ function Invoke-Scenario($Scenario) {
         height = $h
         bytes = $bytes
         dhash = (Get-DHash $file)
-        file = $file
         window = $Scenario.Window
     }
 }
 
-$results = @{}
+$results = [ordered]@{}
 foreach ($scenario in $scenarios) {
     try {
         $results[$scenario.Name] = Invoke-Scenario $scenario
@@ -191,7 +190,8 @@ if ($Record) {
         exe = (Split-Path -Leaf $exePath)
         scenarios = $results
     }
-    $payload | ConvertTo-Json -Depth 6 | Set-Content -Path $baselinePath -Encoding UTF8
+    $json = $payload | ConvertTo-Json -Depth 6
+    [System.IO.File]::WriteAllText($baselinePath, $json, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "VISUAL_BASELINE_RECORDED scenarios=$($scenarios.Count) file=$baselinePath"
     exit 0
 }
