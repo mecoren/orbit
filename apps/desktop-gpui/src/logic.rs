@@ -2415,3 +2415,46 @@ pub fn holiday_progress_percent(progress: &HolidayProgress) -> Option<f32> {
         HolidayProgress::Done { .. } | HolidayProgress::Error { .. } => None,
     }
 }
+
+/// Ctrl+1..9 页签直达的 0 基下标；`0` 及其它键返回 `None`（避免 u8 下溢）。
+pub fn page_shortcut_index(key: &str) -> Option<usize> {
+    let bytes = key.as_bytes();
+    if bytes.len() != 1 || !(b'1'..=b'9').contains(&bytes[0]) {
+        return None;
+    }
+    Some((bytes[0] - b'1') as usize)
+}
+
+/// 保存筛选器的相对截止窗口档（Tauri `DUE_WINDOW_CHOICES` 同集）。
+pub const DUE_WINDOW_CHOICES: [(i32, &str); 6] = [
+    (1, "1 天内到期"),
+    (3, "3 天内到期"),
+    (7, "7 天内到期"),
+    (14, "14 天内到期"),
+    (30, "30 天内到期"),
+    (90, "90 天内到期"),
+];
+
+/// 相对截止窗口对应的展示文案；非标准档返回 `None`。
+pub fn due_window_label(days: i32) -> Option<&'static str> {
+    DUE_WINDOW_CHOICES
+        .iter()
+        .find(|(value, _)| *value == days)
+        .map(|(_, label)| *label)
+}
+
+/// 截止区间是否倒置（左闭右开：起始 >= 结束恒无命中）。
+pub fn due_range_is_inverted(from: Option<i64>, until: Option<i64>) -> bool {
+    matches!((from, until), (Some(from), Some(until)) if from >= until)
+}
+
+/// 任务描述长度上限（Tauri `maxLength=5000` 同口径，按字符计）。
+pub const DESCRIPTION_MAX_CHARS: usize = 5000;
+
+/// 按字符数截断描述（超出上限时保留前 5000 个字符）。
+pub fn clamp_description(text: &str) -> String {
+    if text.chars().count() <= DESCRIPTION_MAX_CHARS {
+        return text.to_string();
+    }
+    text.chars().take(DESCRIPTION_MAX_CHARS).collect()
+}

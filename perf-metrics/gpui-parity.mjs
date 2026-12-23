@@ -104,7 +104,6 @@ const TAURI_ONLY = new Map([
   ["oss_components_api::oss_components", "GPUI 关于页只列本壳直接依赖（about_data.rs，刻意非共享目录）"],
   ["todo_api::task_description_flags", "GPUI 列表行直接读快照字段，无批量标志位 IPC"],
   ["todo_api::recalc_task_percent_done", "core 的 subtask 写路径内部已重算；GPUI 无独立 UI 命令"],
-  ["todo_api::update_todo_project_sort_order", "GPUI drop_project 逐项走 update_todo_project(sort_order)"],
   ["holiday_api::is_holiday_on", "GPUI 日历一次取全年 holiday_map，按日查表"],
   ["asset_api::gc_local_attachments", "GPUI 走 db_maintenance（内联附件 GC）+ 云端未使用附件扫描"],
 ]);

@@ -819,6 +819,15 @@ fn about_lists_cover_gpui_dependencies() {
         COMPONENTS.iter().any(|row| row.name == "orbit-core"),
         "清单必须包含业务核心"
     );
+    let core = COMPONENTS
+        .iter()
+        .find(|row| row.name == "orbit-core")
+        .expect("清单必须包含业务核心");
+    assert_eq!(
+        core.version,
+        env!("CARGO_PKG_VERSION"),
+        "关于页 orbit-core 版本必须与壳版本单一来源一致"
+    );
 }
 
 #[test]
@@ -3602,4 +3611,47 @@ fn dpi_theme_font_layout_matrix_has_no_escape() {
     theme::set_high_contrast(false);
     theme::set_accent_override(None);
     theme::set_follow_system_accent(false);
+}
+
+/// Ctrl+1..9 页签快捷档：`0`/空串/多字符不得触发（历史上 Ctrl+0 的 u8 下溢会 panic）。
+#[test]
+fn page_shortcut_only_accepts_1_to_9() {
+    use orbit_gpui::logic::page_shortcut_index;
+    assert_eq!(page_shortcut_index("1"), Some(0));
+    assert_eq!(page_shortcut_index("5"), Some(4));
+    assert_eq!(page_shortcut_index("9"), Some(8));
+    assert_eq!(page_shortcut_index("0"), None);
+    assert_eq!(page_shortcut_index(""), None);
+    assert_eq!(page_shortcut_index("10"), None);
+    assert_eq!(page_shortcut_index("a"), None);
+}
+
+/// 保存筛选器的截止窗口档与倒置区间判定（对齐 Tauri 6 档 + 左闭右开语义）。
+#[test]
+fn saved_filter_due_window_and_range_validation() {
+    use orbit_gpui::logic::{DUE_WINDOW_CHOICES, due_range_is_inverted, due_window_label};
+    assert_eq!(DUE_WINDOW_CHOICES.len(), 6);
+    assert_eq!(due_window_label(1), Some("1 天内到期"));
+    assert_eq!(due_window_label(90), Some("90 天内到期"));
+    assert_eq!(due_window_label(5), None);
+    assert!(due_range_is_inverted(Some(10), Some(10)));
+    assert!(due_range_is_inverted(Some(20), Some(10)));
+    assert!(!due_range_is_inverted(Some(10), Some(20)));
+    assert!(!due_range_is_inverted(Some(10), None));
+    assert!(!due_range_is_inverted(None, Some(20)));
+}
+
+/// 任务描述 5000 字符上限（按字符而非字节截断，CJK 不被切坏）。
+#[test]
+fn description_clamps_at_5000_chars() {
+    use orbit_gpui::logic::{DESCRIPTION_MAX_CHARS, clamp_description};
+    assert_eq!(DESCRIPTION_MAX_CHARS, 5000);
+    let short = "描述";
+    assert_eq!(clamp_description(short), short);
+    let long = "字".repeat(5001);
+    let clamped = clamp_description(&long);
+    assert_eq!(clamped.chars().count(), 5000);
+    assert!(clamped.chars().all(|ch| ch == '字'));
+    let exact = "a".repeat(5000);
+    assert_eq!(clamp_description(&exact).chars().count(), 5000);
 }

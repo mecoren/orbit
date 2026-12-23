@@ -2056,6 +2056,10 @@ impl OrbitApp {
                 }
                 crate::scheduler::start_on_change_watcher(self.service.handle(), deps);
                 crate::views::date_picker::set_holidays(&snapshot.holidays);
+                // 首屏装载即携带索引与逾期边界（与 reload 同口径；漏拷会让首次
+                // 勾选/编辑的乐观 patch 失效并触发整表 reload）。
+                self.task_by_id = snapshot.task_by_id.clone();
+                self.next_overdue_ms.set(snapshot.next_overdue_ms);
                 self.snapshot = Some(snapshot);
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
                 self.phase = Phase::Ready;
@@ -4975,11 +4979,9 @@ impl Render for OrbitApp {
                 } else if modifiers.control
                     && !modifiers.shift
                     && !modifiers.alt
-                    && key.len() == 1
-                    && key.as_bytes()[0].is_ascii_digit()
+                    && let Some(index) = crate::logic::page_shortcut_index(key)
                 {
-                    // Ctrl+1..9 直达页签。
-                    let index = (key.as_bytes()[0] - b'1') as usize;
+                    // Ctrl+1..9 直达页签（Ctrl+0 不匹配，避免 u8 下溢 panic）。
                     if let Some(page) = Page::ALL.get(index).copied() {
                         this.switch_page(page, cx);
                         cx.stop_propagation();

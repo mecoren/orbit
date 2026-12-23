@@ -103,7 +103,8 @@ pub const COMPONENTS: &[ComponentRow] = &[
     },
     ComponentRow {
         name: "orbit-core",
-        version: "0.1.4",
+        // 版本随壳版本单一来源在编译期注入，避免发版后关于页仍显示旧版本。
+        version: env!("CARGO_PKG_VERSION"),
         license: "MIT",
         description: "业务核心：任务、项目、标签、同步、备份与统计。",
     },

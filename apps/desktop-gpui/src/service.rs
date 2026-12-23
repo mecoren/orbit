@@ -854,6 +854,14 @@ pub async fn update_project_layout(
     sort_order: Option<f64>,
     parent_uuid: Option<Option<String>>,
 ) -> Result<(), String> {
+    // 纯排序更新（拖拽重排、不改父级）走 core 专用排序 API，与 Tauri 同口径。
+    if parent_uuid.is_none()
+        && let Some(sort_order) = sort_order
+    {
+        return orbit_core::api::todo_api::update_todo_project_sort_order(pool, id, sort_order)
+            .await
+            .map_err(|e| e.to_string());
+    }
     let input = orbit_core::models::business::TodoProjectUpdateInput {
         title: None,
         description: None,
