@@ -25,6 +25,16 @@
 
 ## [Unreleased]
 
+### GPUI G55：UI 表现力 / 功能覆盖 / 运行时性能满分冲刺（2026-12-23）
+
+- **UI / 高 DPI / 字体（U1/U2/U4/U5）**：`pure_logic` 新增高 DPI × 主题 × 字号几何矩阵（29,400 组合）与字体家族往返；`ui_behavior` 新增分数 DPI（125%–200%）原语绘制；真实 175% 宿主 `dpi-matrix-probe` **62 场景**（7 主题 × 24 表面 × 1280×832/900×600 × 字号档轮转）62/62；主题强调色前景改按 WCAG 对比度择优；`font_family` 接通主题/外观页输入与 `FontFamilyChanged` 宿主事件；`ORBIT_THEME=dark|light` 同时覆盖 `theme_mode`，修复被窗口外观观察者覆写导致亮暗场景失真；新增 `perf-metrics/gpui-style-audit.mjs` **99/99**（18/18 视图共享 Palette/原语、裸 `px` ≤1、语义色约束）并接入 CI/parity-report。
+- **修复 4 个真实运行缺陷（U3/U6，E2E 到屏暴露）**：事件泵在 GPUI 前台执行器上调用 `tokio::time::sleep` 导致「no reactor running」panic（`panic=abort` 下快速添加即进程退出）→ 改用 GPUI 定时器；退出前同步 12s `tokio::time::timeout` 移入 Tokio 任务；命令面板/搜索/新建抽屉关闭归还根焦点，新建抽屉注册 App 级 Esc 拦截器（脏草稿先转内联确认）；7 个关键输入框补 `accessibility_id`/`aria_label`，分段/开关补 `aria_selected`/`aria_toggled`。
+- **功能对齐（F1）**：接入 `trash_api::trash_meta`、`sync_conflict_api::count_conflicts`（冲突页权威计数）、`full_sync_backup_api::save_backup_prefs`（async + 调度器统一）、`csv_import_api::import_limits`、`changelog_api::changelog_versions`；`gpui-parity` 共享 **132→137**、Tauri 独有 **29→24**、GPUI 独有 **13→12**，P0=0。
+- **发布 / 包体（F4/P5）**：release `panic="abort"` 使 exe **56.5–59.8 MiB → 37,901,312 B（36.15 MiB）**；重打 0.1.5 侧装 NSIS `Orbit-GPUI_0.1.5_x64-setup.exe` **10,310,423 B（9.83 MiB，`/FINAL` + 64MB 字典；原 13.8 MiB）**；`release-artifacts-audit` `RELEASE_ARTIFACTS_OK version=0.1.5 stale=0 missing=0`。
+- **测试 / 自动化（F7）**：`pure_logic` **152 ×2**、`workflow` 3、`ui_behavior` 6、`check --bins --examples`/`clippy --lib -D warnings`/`fmt` 全 0；新增 `scripts/e2e-smoke.ps1`（UIA 真实主窗 **21 步 ×2**）与 `scripts/visual-baseline.ps1`（6 场景 dHash **×2 零差异**）；`uia-probe` `action_ok=True/db_action=True`、`ime-probe` `composed=True [你好]`。
+- **性能复采与边界**：干净 20k 首帧 **487ms** / WS **97.2MB** / render p95 **0.404ms** / idle **0 s/5s**；50k 499ms / 114.5MB；100k 520ms / **157.9MB**（>150 → P6 9）；`baselines.json#gpui` 已回写（measuredAt=2026-12-23）。docs/42 复评 **90.10 → 93.00**（UI 29.10 / 功能 35.00 / 性能 28.90）；三平台真机/读屏/真实签名升级/175% 以外物理 DPI、F1 余 24 条等价读白名单、F2 test-data 合并与 U3 present p95 探针仍为边界。
+
+
 ### Rune R54：端到端全流程交付——上游追新 9c801146、功能/UI/性能审计收口（2026-12-22）
 
 - **上游追新**：Rune / Rune Kit `4093099add` → 终验前追新至互联网最新 dev `f4b57769`（2026-12-22 12:20 +1100，自旧 pin +102 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊/drop-shadow uniform 打包、SVG FilterGraph/tight-bbox 复用、paint glyph 索引、BlurAtlas 顶点流 GPU slab、PNG/JPEG/WebP/AVIF/GIF/APNG 流式解码、a11y RootWebArea/scroll 焦点重定向/UIA Link 与 live-document range 修复、flex min-size 布局修复、text/font 形状缓存、input/focus 修复等）；零 API 适配；关于页/诊断/README 版本串同步 `dev f4b57769`；三阶段计划落 `docs/39`。

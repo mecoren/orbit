@@ -110,7 +110,7 @@
     "thresholds": {
       "startupMs_20k": 750,
       "startupMs_50k": 600,
-      "idleCpuPct": 1.0,
+      "idleCpuPct": 1,
       "rssMB_hidden": 120,
       "renderUs_p95": 2,
       "renderUs_p95_100k": 2,
@@ -130,21 +130,21 @@
       "wakeMs": 100
     },
     "measured": {
-      "startupMs_20k": 441,
-      "startupMs_50k": 458,
-      "idleCpuPct": 0.47,
-      "rssMB_hidden": 89.0,
-      "renderUs_p95": 0.515,
-      "wsMB_20k": 89.1,
-      "wsMB_50k": 111.8,
-      "wsMB_100k": 149.6,
-      "renderUs_p95_100k": 0.529,
-      "wakeMs": 15,
-      "exeMB": 56.5,
-      "installerMB": 13.8
+      "startupMs_20k": 487,
+      "startupMs_50k": 499,
+      "idleCpuPct": 0,
+      "rssMB_hidden": 97.2,
+      "renderUs_p95": 0.4,
+      "wsMB_20k": 97.2,
+      "wsMB_50k": 114.5,
+      "wsMB_100k": 157.9,
+      "renderUs_p95_100k": 0.44,
+      "wakeMs": 16,
+      "exeMB": 36.1,
+      "installerMB": 9.8
     },
-    "measuredAt": "2026-12-22",
-    "$measuredSource": "2026-12-22 第七十五轮 gpui-kit 1.1.0 release 复采（orbit-gpui.exe 59,272,704 B / 56.5MiB）：20k 三跑（seed 结束后干净系统）first_frame 455/441/423ms 中位 441、12s WS 88.9/93.8/89.1MB 中位 89.1、render p95 0.523/0.494/0.515ms 中位 0.515；50k 三跑 507/458/458ms 中位 458、WS 121/108.9/111.8MB 中位 111.8、render p95 中位 0.512；100k 三跑 443/444/490ms 中位 444、WS 154.3/147.1/149.6MB 中位 149.6、render p95 中位 0.529；hidden/wake 20k 一跑：隐藏 WS 89.0MB、唤醒可见 17/15/15ms 中位 15ms（锁屏会话 foreground_all=false）；exe 59,272,704 B 为本轮 release 实测。idleCpuPct 仍采用 2026-12-21 解锁桌面 G52 复采 0.47%（0.0235s/5s）：本机会话处于锁屏（LockApp 前台）时可见窗 12s 空闲窗读数 0.062–0.297s/5s（中位 0.094s=1.88%，空库同测 0.125s；同进程隐藏后 0.016s/5s=0.32%），属锁屏/呈现空转环境边界，未用于收紧或放宽阈值；待解锁桌面复采。installerMB 13.8 沿用 2026-12-17 基线（本机无 makensis 未重打）。",
+    "measuredAt": "2026-12-23",
+    "$measuredSource": "2026-12-23 满分冲刺干净复采（orbit-gpui.exe 37,901,312 B / 36.15MiB，panic=abort；NSIS 10,310,423 B / 9.83MiB）：20k 夹具（examples/seed.rs 20000）三跑 first_frame 486/487/492ms 中位 487、12s WS 101.1/96.1/97.2MB 中位 97.2、idle 0/0/0 s/5s、render p95 0.467/0.404/0.396ms 中位 0.404；50k 两跑 512/486ms 中位 499、12s WS 114.4/114.5MB 中位 114.5、render p95 中位 0.4385；100k 两跑 559/481ms 中位 520、12s WS 162.3/153.5MB 中位 157.9、render p95 0.437/0.447ms 中位 0.442；hidden/wake（20k，1min/15s）：hidden WS 97.2MB（97.3/97.3/97.3/97.2）、wake 23/16/16ms 中位 16ms、foreground_all=true、cpu_hidden 0.062s/60s、scheduler_ticks=2/reminder_polls=4；20k/50k/100k 均 >2s 空窗后采样且同期无并发编译。",
     "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95；idleCpuPct = idle_cpu_s / 5 × 100。"
   },
   "rune": {
