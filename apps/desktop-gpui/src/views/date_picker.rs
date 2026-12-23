@@ -166,6 +166,51 @@ impl DatePicker {
         self.open
     }
 
+    /// 文本输入框是否持有键盘焦点（宿主根级 Ctrl+Z 据此让位给字段撤销）。
+    pub fn has_text_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return false;
+        };
+        self.hour_input.read(cx).focus_handle(cx) == focused
+            || self.minute_input.read(cx).focus_handle(cx) == focused
+    }
+
+    /// 步进小时：同时回写输入框，避免确认时用旧文本覆盖（曾导致 ± 按钮无效）。
+    fn step_hour(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self
+            .hour_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u32>()
+            .map(|hour| hour.min(23))
+            .unwrap_or(self.hour);
+        let next = (current as i32 + delta).rem_euclid(24) as u32;
+        self.hour = next;
+        self.hour_input.update(cx, |state, cx| {
+            state.set_value(format!("{next:02}"), window, cx)
+        });
+        cx.notify();
+    }
+
+    /// 步进分钟（15 分钟一档）：同样回写输入框。
+    fn step_minute(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self
+            .minute_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u32>()
+            .map(|minute| minute.min(59))
+            .unwrap_or(self.minute);
+        let next = (current as i32 + delta).rem_euclid(60) as u32;
+        self.minute = next;
+        self.minute_input.update(cx, |state, cx| {
+            state.set_value(format!("{next:02}"), window, cx)
+        });
+        cx.notify();
+    }
+
     fn confirm(&mut self, cx: &mut Context<Self>) {
         // 键入优先，越界钳制到合法时分（空/非数字回落步进值）。
         self.hour = self
@@ -334,10 +379,10 @@ impl DatePicker {
             .justify_center()
             .gap(px(SPACE_XS))
             .child(
-                widgets::icon_button(p, "picker-hour-prev", "icons/minus.svg", 14., false)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.hour = (this.hour + 23) % 24;
-                        cx.notify();
+                widgets::icon_button(p, "picker-hour-prev", "icons/minus.svg", 24., false)
+                    .aria_label("上一小时")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.step_hour(-1, window, cx)
                     })),
             )
             .child(
@@ -364,12 +409,11 @@ impl DatePicker {
                     .child("时"),
             )
             .child(
-                widgets::icon_button(p, "picker-hour-next", "icons/plus.svg", 14., false).on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.hour = (this.hour + 1) % 24;
-                        cx.notify();
-                    }),
-                ),
+                widgets::icon_button(p, "picker-hour-next", "icons/plus.svg", 24., false)
+                    .aria_label("下一小时")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.step_hour(1, window, cx)
+                    })),
             )
             .child(
                 div()
@@ -395,17 +439,17 @@ impl DatePicker {
                     .child("分"),
             )
             .child(
-                widgets::icon_button(p, "picker-minute-prev", "icons/minus.svg", 14., false)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.minute = (this.minute + 45) % 60;
-                        cx.notify();
+                widgets::icon_button(p, "picker-minute-prev", "icons/minus.svg", 24., false)
+                    .aria_label("减少 15 分钟")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.step_minute(-15, window, cx)
                     })),
             )
             .child(
-                widgets::icon_button(p, "picker-minute-next", "icons/plus.svg", 14., false)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.minute = (this.minute + 15) % 60;
-                        cx.notify();
+                widgets::icon_button(p, "picker-minute-next", "icons/plus.svg", 24., false)
+                    .aria_label("增加 15 分钟")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.step_minute(15, window, cx)
                     })),
             );
 

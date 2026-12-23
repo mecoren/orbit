@@ -430,7 +430,9 @@ impl CommandPalette {
     fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let results = self.results(cx);
         match key {
-            "down" | "j" => {
+            // 焦点始终在输入框，j/k 会作为查询文本进入输入法；导航只认方向键，
+            // 避免列表里出现永远触达不到的键位分支。
+            "down" => {
                 if !results.is_empty() {
                     self.cursor = (self.cursor + 1) % results.len();
                     self.scroll_to_cursor(&results);
@@ -438,7 +440,7 @@ impl CommandPalette {
                 }
                 true
             }
-            "up" | "k" => {
+            "up" => {
                 if !results.is_empty() {
                     self.cursor = (self.cursor + results.len() - 1) % results.len();
                     self.scroll_to_cursor(&results);

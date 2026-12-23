@@ -330,6 +330,16 @@ impl CreateDrawer {
             },
         );
         this.subscriptions.push(label_sub);
+        let desc_sub = cx.subscribe_in(
+            &this.description,
+            window,
+            |_this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        this.subscriptions.push(desc_sub);
         let picker_sub = cx.subscribe_in(
             &date_picker,
             window,
@@ -440,6 +450,8 @@ impl CreateDrawer {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.subtask_input
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.new_label
+            .update(cx, |state, cx| state.set_value("", window, cx));
         let handle = self.title.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
@@ -503,13 +515,20 @@ impl CreateDrawer {
         let Some(focused) = window.focused(cx) else {
             return false;
         };
-        if [&self.title, &self.duration, &self.subtask_input]
-            .iter()
-            .any(|input| input.read(cx).focus_handle(cx) == focused)
+        if [
+            &self.title,
+            &self.duration,
+            &self.subtask_input,
+            &self.new_label,
+        ]
+        .iter()
+        .any(|input| input.read(cx).focus_handle(cx) == focused)
         {
             return true;
         }
         self.description.read(cx).focus_handle(cx) == focused
+            || self.date_picker.read(cx).has_text_focus(window, cx)
+            || self.repeat_editor.read(cx).has_text_focus(window, cx)
     }
 
     /// 尝试关闭：脏草稿先转内联确认（规格「放弃这份草稿？」），否则直接关。
@@ -531,6 +550,8 @@ impl CreateDrawer {
         !self.title.read(cx).value().trim().is_empty()
             || !self.description.read(cx).value().trim().is_empty()
             || !self.duration.read(cx).value().trim().is_empty()
+            || !self.new_label.read(cx).value().trim().is_empty()
+            || !self.subtask_input.read(cx).value().trim().is_empty()
             || !self.selected_labels.is_empty()
             || !self.subtasks.iter().all(|item| item.trim().is_empty())
             || self.reminder_at.is_some()
@@ -543,12 +564,31 @@ impl CreateDrawer {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.duration
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.subtask_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.new_label
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.subtasks.clear();
         self.selected_labels.clear();
         self.project_id = None;
         self.priority = 0;
         self.status = "pending".to_string();
         self.due_date = None;
         self.start_date = None;
+        self.my_day_date = None;
+        self.is_favorite = false;
+        self.reminder_at = None;
+        self.reminder_constant = false;
+        self.reminder_interval_min = 5;
+        self.repeat_mode = 0;
+        self.repeat_after = 1;
+        self.repeat_weekdays = 0;
+        self.repeat_end_type = 0;
+        self.repeat_end_param = 0;
+        self.repeat_from_done = 0;
+        self.repeat_month_mode = 0;
+        self.repeat_nth_week = 0;
+        self.repeat_open = false;
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -577,6 +617,7 @@ impl CreateDrawer {
         };
         let description = {
             let text = self.description.read(cx).value().trim().to_string();
+            let text = logic::clamp_description(&text);
             if text.is_empty() { None } else { Some(text) }
         };
         // 「已完成」必须走完成引擎（写 done/done_at、重复任务滚下一期）；
@@ -1446,7 +1487,8 @@ impl CreateDrawer {
             .into_any_element()
     }
 
-    fn render_description(&mut self, p: &Palette) -> AnyElement {
+    fn render_description(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.description.read(cx).value().chars().count();
         div()
             .flex()
             .flex_col()
@@ -1464,6 +1506,15 @@ impl CreateDrawer {
                             .text_size(crate::theme::font(13.))
                             .h(px(96.)),
                     ),
+            )
+            .child(
+                div()
+                    .mt(px(SPACE_XS))
+                    .flex()
+                    .justify_end()
+                    .text_size(crate::theme::font(11.))
+                    .text_color(p.muted)
+                    .child(format!("{count}/{}", logic::DESCRIPTION_MAX_CHARS)),
             )
             .into_any_element()
     }
@@ -1882,7 +1933,7 @@ impl Render for CreateDrawer {
             .px(px(SPACE_XXL))
             .py(px(SPACE_LG));
         body = body.child(self.render_properties(&p, cx));
-        body = body.child(self.render_description(&p));
+        body = body.child(self.render_description(&p, cx));
         body = body.child(self.render_labels(&p, cx));
         body = body.child(self.render_subtasks(&p, cx));
         body = body.child(self.render_reminder(&p, cx));

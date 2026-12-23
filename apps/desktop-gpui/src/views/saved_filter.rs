@@ -441,8 +441,20 @@ impl SavedFilterDialog {
                 return;
             }
         }
-        self.conditions.due_from = parse_date_ms(&date_fields[0].1);
-        self.conditions.due_until = parse_date_ms(&date_fields[1].1);
+        let due_from = parse_date_ms(&date_fields[0].1);
+        let due_until = parse_date_ms(&date_fields[1].1);
+        if crate::logic::due_range_is_inverted(due_from, due_until) {
+            self.message = Some("截止区间起始日必须早于结束日（左闭右开）".into());
+            cx.notify();
+            return;
+        }
+        // 截止区间与「相对窗口/仅逾期」互斥（Tauri 同口径）：区间一旦填写即接管该维度。
+        if due_from.is_some() || due_until.is_some() {
+            self.conditions.due_within_days = None;
+            self.conditions.due_overdue = None;
+        }
+        self.conditions.due_from = due_from;
+        self.conditions.due_until = due_until;
         self.conditions.created_from = parse_date_ms(&date_fields[2].1);
         self.conditions.done_from = parse_date_ms(&date_fields[3].1);
         let conditions = self.conditions.to_json();
@@ -564,25 +576,27 @@ impl SavedFilterDialog {
             }
             ConditionField::Due => {
                 let current = if self.conditions.due_overdue == Some(true) {
-                    3
+                    Some(0)
                 } else {
-                    match self.conditions.due_within_days {
-                        Some(7) => 1,
-                        Some(30) => 2,
-                        _ => 0,
-                    }
+                    self.conditions.due_within_days
                 };
-                vec![
-                    ("不限", current == 0),
-                    ("7 天内到期", current == 1),
-                    ("30 天内到期", current == 2),
-                    ("仅逾期", current == 3),
-                ]
+                let mut options = vec![("不限", current.is_none())];
+                for (days, label) in crate::logic::DUE_WINDOW_CHOICES {
+                    options.push((label, current == Some(days)));
+                }
+                options.push(("仅逾期", current == Some(0)));
+                options
             }
         }
     }
 
-    fn apply_condition(&mut self, field: ConditionField, index: usize) {
+    fn apply_condition(
+        &mut self,
+        field: ConditionField,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match field {
             ConditionField::Status => {
                 self.conditions.status = match index {
@@ -596,12 +610,25 @@ impl SavedFilterDialog {
                 self.conditions.priority_min = (index > 0).then_some(index as i32 - 1);
             }
             ConditionField::Due => {
-                self.conditions.due_overdue = (index == 3).then_some(true);
-                self.conditions.due_within_days = match index {
-                    1 => Some(7),
-                    2 => Some(30),
-                    _ => None,
-                };
+                // 选相对窗口/仅逾期时清空绝对区间输入（三互斥，Tauri 同口径）。
+                self.conditions.due_from = None;
+                self.conditions.due_until = None;
+                self.due_from_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.due_until_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                let windows = crate::logic::DUE_WINDOW_CHOICES.len();
+                if index == 0 {
+                    self.conditions.due_overdue = None;
+                    self.conditions.due_within_days = None;
+                } else if index <= windows {
+                    self.conditions.due_overdue = None;
+                    self.conditions.due_within_days =
+                        Some(crate::logic::DUE_WINDOW_CHOICES[index - 1].0);
+                } else {
+                    self.conditions.due_overdue = Some(true);
+                    self.conditions.due_within_days = None;
+                }
             }
         }
     }
@@ -639,9 +666,9 @@ impl SavedFilterDialog {
                         let dialog = dialog.clone();
                         OrbitMenuItem::new(label)
                             .checked(checked)
-                            .on_click(move |_window, cx| {
+                            .on_click(move |window, cx| {
                                 let _ = dialog.update(cx, |this, cx| {
-                                    this.apply_condition(field, index);
+                                    this.apply_condition(field, index, window, cx);
                                     cx.notify();
                                 });
                             })
@@ -724,10 +751,13 @@ impl SavedFilterDialog {
         let due_label = if self.conditions.due_overdue == Some(true) {
             "仅逾期"
         } else {
-            match self.conditions.due_within_days {
-                Some(7) => "7 天内到期",
-                Some(30) => "30 天内到期",
-                _ => "不限",
+            match self
+                .conditions
+                .due_within_days
+                .and_then(crate::logic::due_window_label)
+            {
+                Some(label) => label,
+                None => "不限",
             }
         };
         form = form.child(self.condition_menu_row(
@@ -910,6 +940,35 @@ impl SavedFilterDialog {
             .child(date_row("截止止", &self.due_until_input))
             .child(date_row("创建起", &self.created_from_input))
             .child(date_row("完成起", &self.done_from_input));
+        let due_from_raw = self.due_from_input.read(cx).value().trim().to_string();
+        let due_until_raw = self.due_until_input.read(cx).value().trim().to_string();
+        if !due_from_raw.is_empty() || !due_until_raw.is_empty() {
+            form = form.child(
+                div().flex().justify_end().child(
+                    widgets::button(p, "filter-clear-due-range", "清除区间", ButtonKind::Ghost)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.due_from_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.due_until_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.conditions.due_from = None;
+                            this.conditions.due_until = None;
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        if crate::logic::due_range_is_inverted(
+            parse_date_ms(&due_from_raw),
+            parse_date_ms(&due_until_raw),
+        ) {
+            form = form.child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.danger)
+                    .child("截止区间起始不早于结束，该维度恒无命中（左闭右开）"),
+            );
+        }
 
         for (label, value, id) in [
             (

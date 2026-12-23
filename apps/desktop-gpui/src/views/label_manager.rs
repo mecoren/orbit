@@ -224,6 +224,60 @@ impl LabelManager {
         .detach();
     }
 
+    /// 取消编辑：回到新建模式并清空标题输入（避免陷入只能保存的死路）。
+    fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.message = None;
+        self.selected_color = SWATCHES[0].1;
+        self.title_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// 单标签一键改色（Tauri `changeColor` 同口径：不进入编辑态，点色即保存）。
+    fn change_color(&mut self, id: i64, hex: u32, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let color = format!("#{hex:06X}");
+        if let Some(label) = self.labels.iter_mut().find(|label| label.id == id) {
+            label.hex_color = color.clone();
+        }
+        let handle = self.service.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    business_api::update_todo_label(
+                        &pool,
+                        id,
+                        &TodoLabelUpdateInput {
+                            title: None,
+                            hex_color: Some(color),
+                        },
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.message = None;
+                        cx.emit(LabelManagerEvent::Changed);
+                        this.refresh(cx);
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 删除标签：本地先摘行并交给宿主延迟提交（A9：5 秒撤销窗，Tauri 同口径）。
     fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(index) = self.labels.iter().position(|label| label.id == id) else {
@@ -291,17 +345,20 @@ impl Render for LabelManager {
 
         // 色板
         let mut swatches = div().flex().flex_wrap().gap(px(SPACE_SM));
-        for (_, hex) in SWATCHES {
+        for (name, hex) in SWATCHES {
             let color = Hsla::from(gpui_kit::rgb(hex));
             let selected = self.selected_color == hex;
             swatches = swatches.child(
                 div()
                     .id(("swatch", hex as usize))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(format!("新建标签颜色：{name}")))
                     .size(px(22.))
                     .rounded(px(11.))
                     .bg(color)
                     .border_2()
                     .border_color(if selected { p.ink } else { p.stroke })
+                    .hover(move |style| style.border_color(p.ink))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.selected_color = hex;
@@ -319,51 +376,55 @@ impl Render for LabelManager {
             "label-manager-scrollbar",
             list,
         ));
-        body = body.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(32.))
-                        .rounded(px(RADIUS))
-                        .border_1()
-                        .border_color(p.stroke)
-                        .bg(p.control)
-                        .px(px(SPACE_SM))
-                        .flex()
-                        .items_center()
-                        .child(
-                            crate::ui::field::input(&self.title_input)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                )
-                .child(
-                    widgets::button(
-                        &p,
-                        "label-submit",
-                        if self.editing.is_some() {
-                            "保存"
-                        } else {
-                            "添加"
-                        },
-                        ButtonKind::Primary,
-                    )
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx)),
+        let mut editor_row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(32.))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .px(px(SPACE_SM))
+                    .flex()
+                    .items_center()
+                    .child(
+                        crate::ui::field::input(&self.title_input)
+                            .appearance(false)
+                            .bordered(false),
                     ),
+            )
+            .child(
+                widgets::button(
+                    &p,
+                    "label-submit",
+                    if self.editing.is_some() {
+                        "保存"
+                    } else {
+                        "添加"
+                    },
+                    ButtonKind::Primary,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
+            );
+        if self.editing.is_some() {
+            editor_row = editor_row.child(
+                widgets::button(&p, "label-cancel-edit", "取消编辑", ButtonKind::Ghost).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.cancel_edit(window, cx)),
                 ),
-        );
+            );
+        }
+        body = body.child(editor_row);
         body = body.child(swatches);
         if self.editing.is_some() {
             body = body.child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
-                    .child("正在编辑已有标签；清空输入后点「添加」即新建。"),
+                    .child("正在编辑已有标签：改完点「保存」，或点「取消编辑」返回新建。"),
             );
         }
         if let Some(message) = &self.message {
@@ -503,22 +564,57 @@ impl LabelManager {
                 )
                 .into_any_element();
         }
-        row.child(
-            widgets::button(p, ("label-edit", id as usize), "编辑", ButtonKind::Ghost).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.begin_edit(&label_for_edit, window, cx)
-                }),
-            ),
-        )
-        .child(
-            widgets::button(p, ("label-del", id as usize), "删除", ButtonKind::Ghost).on_click(
-                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.confirm_delete = Some(id);
-                    cx.notify();
-                }),
-            ),
-        )
-        .into_any_element()
+        let row = row
+            .child(
+                widgets::button(p, ("label-edit", id as usize), "编辑", ButtonKind::Ghost)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.begin_edit(&label_for_edit, window, cx)
+                    })),
+            )
+            .child(
+                widgets::button(p, ("label-del", id as usize), "删除", ButtonKind::Ghost).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.confirm_delete = Some(id);
+                        cx.notify();
+                    }),
+                ),
+            );
+        // 单标签色板：点色即改色（Tauri label-manager 同行色板同口径）。
+        let current_hex = parse_hex(&label.hex_color).unwrap_or(0);
+        let mut swatch_row = div().flex().items_center().gap(px(SPACE_XS)).pl(px(18.));
+        for (name, hex) in SWATCHES {
+            let selected = current_hex == hex;
+            swatch_row = swatch_row.child(
+                div()
+                    .id((
+                        "label-swatch",
+                        (id as usize).wrapping_mul(1009) ^ hex as usize,
+                    ))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(format!(
+                        "将「{}」设为{}",
+                        label.title, name
+                    )))
+                    .size(px(18.))
+                    .rounded(px(9.))
+                    .bg(Hsla::from(gpui_kit::rgb(hex)))
+                    .border_2()
+                    .border_color(if selected { p.ink } else { p.stroke })
+                    .hover(move |style| style.border_color(p.ink))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.change_color(id, hex, cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .pb(px(4.))
+            .child(row)
+            .child(swatch_row)
+            .into_any_element()
     }
 }
 

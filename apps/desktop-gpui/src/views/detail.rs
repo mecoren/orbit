@@ -1375,11 +1375,12 @@ impl DetailDrawer {
         let Some(focused) = window.focused(cx) else {
             return false;
         };
-        let inputs: [&Entity<InputState>; 4] = [
+        let inputs: [&Entity<InputState>; 5] = [
             &self.subtask_input,
             &self.reminder_at_input,
             &self.reminder_edit_input,
             &self.relation_input,
+            &self.new_label,
         ];
         if inputs
             .iter()
@@ -1397,9 +1398,15 @@ impl DetailDrawer {
         {
             return true;
         }
-        self.desc_input
+        if self
+            .desc_input
             .as_ref()
             .is_some_and(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return true;
+        }
+        self.date_picker.read(cx).has_text_focus(window, cx)
+            || self.repeat_editor.read(cx).has_text_focus(window, cx)
     }
 
     fn begin_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1477,6 +1484,7 @@ impl DetailDrawer {
                     }
                 }
                 InputEvent::Blur => this.commit_description(window, cx),
+                InputEvent::Change => cx.notify(),
                 _ => {}
             },
         );
@@ -1499,6 +1507,7 @@ impl DetailDrawer {
             .map(|state| state.read(cx).value().to_string())
             .unwrap_or_else(|| self.desc_draft.clone());
         let value = value.trim().to_string();
+        let value = logic::clamp_description(&value);
         self.desc_editing = false;
         self.desc_input = None;
         self.desc_sub = None;
@@ -3568,6 +3577,7 @@ impl DetailDrawer {
 
         if self.desc_editing {
             if let Some(state) = self.desc_input.clone() {
+                let draft_count = state.read(cx).value().chars().count();
                 section = section
                     .child(
                         div()
@@ -3595,9 +3605,13 @@ impl DetailDrawer {
                     .child(
                         div()
                             .mt(px(SPACE_XS))
+                            .flex()
+                            .items_center()
+                            .justify_between()
                             .text_size(crate::theme::font(11.))
                             .text_color(p.muted)
-                            .child("Ctrl+Enter 保存 · Esc 取消并还原"),
+                            .child("Ctrl+Enter 保存 · Esc 取消并还原")
+                            .child(format!("{draft_count}/{}", logic::DESCRIPTION_MAX_CHARS)),
                     );
             }
         } else if description.trim().is_empty() {

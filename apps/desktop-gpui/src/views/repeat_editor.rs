@@ -120,6 +120,16 @@ impl RepeatEditor {
         self.draft
     }
 
+    /// 任一重复规则输入框持有键盘焦点时返回 true（宿主 Ctrl+Z 让位给字段撤销）。
+    pub fn has_text_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return false;
+        };
+        [&self.interval, &self.end_count, &self.end_date]
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
         if self.draft.mode == 0 {
             cx.emit(RepeatEditorEvent::Applied(RepeatDraft::default()));
