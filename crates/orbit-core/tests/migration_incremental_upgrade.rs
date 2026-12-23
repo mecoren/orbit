@@ -328,3 +328,46 @@ async fn task_start_keyset_index_in_baseline() {
     .unwrap();
     assert_eq!(count, 1, "开始时间档键集分页索引应在 0001 基线内建好");
 }
+
+
+/// 首屏快照 `updated DESC, id DESC` 键集分页须命中 0004 复合索引（不得退回临时 B 树排序）
+#[tokio::test]
+async fn task_updated_keyset_index_serves_snapshot_query() {
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    sqlx::migrate!("./src/db/migrations")
+        .run(&pool)
+        .await
+        .unwrap();
+
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_todo_tasks_keyset_updated'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1, "updated_at 档键集分页索引应随 0004 增量迁移建好");
+
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "EXPLAIN QUERY PLAN SELECT id FROM todo_tasks WHERE is_deleted = 0          AND (project_id IS NULL OR project_id NOT IN               (SELECT id FROM todo_projects WHERE is_deleted = 0 AND is_archived = 1))          AND (updated_at < ? OR (updated_at = ? AND id < ?))          ORDER BY updated_at DESC, id DESC LIMIT 1001",
+    )
+    .bind(1i64)
+    .bind(1i64)
+    .bind(1i64)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let detail = plan
+        .iter()
+        .map(|row| row.3.as_str())
+        .collect::<Vec<_>>()
+        .join("
+");
+    assert!(
+        detail.contains("idx_todo_tasks_keyset_updated"),
+        "快照键集分页应命中 updated 复合索引：{detail}"
+    );
+    assert!(
+        !detail.contains("TEMP B-TREE"),
+        "快照键集分页不得退化为临时 B 树排序：{detail}"
+    );
+}
