@@ -62,6 +62,7 @@ pub fn toggle_with(
         .id(ElementId::Name(id.clone()))
         .role(Role::Switch)
         .aria_label(label)
+        .when(disabled, |track| track.aria_description("不可用"))
         .aria_toggled(value.into())
         .group(group.clone())
         .relative()

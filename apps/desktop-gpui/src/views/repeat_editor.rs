@@ -535,18 +535,25 @@ impl Render for RepeatEditor {
             card = card.child(end);
             card = card.child(
                 div().flex().items_center().gap(px(6.)).child(
-                    chip(
-                        &p,
-                        ("repeat-from-done", 0),
-                        "按完成日推进",
-                        self.draft.from_done != 0,
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &ClickEvent, _window, cx| {
-                            this.draft.from_done = if this.draft.from_done != 0 { 0 } else { 1 };
-                            cx.notify();
-                        },
-                    )),
+                    crate::ui::tooltip::trigger(
+                        "tip-repeat-from-done",
+                        "默认按原定日期推进（节奏恒定）；勾选后按实际完成日推进（迟到完成，下次顺延一个完整周期）",
+                        chip(
+                            &p,
+                            ("repeat-from-done", 0),
+                            "按完成日推进",
+                            self.draft.from_done != 0,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                this.draft.from_done =
+                                    if this.draft.from_done != 0 { 0 } else { 1 };
+                                cx.notify();
+                            },
+                        ))
+                        .into_any_element(),
+                        cx,
+                    ),
                 ),
             );
         }

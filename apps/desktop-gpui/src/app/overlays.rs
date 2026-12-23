@@ -784,12 +784,17 @@ impl OrbitApp {
                             swatches = swatches.child(
                                 div()
                                     .id(("project-color", index))
+                                    .role(Role::Button)
+                                    .aria_label(SharedString::from(format!("项目颜色 {color}")))
+                                    .aria_toggled(selected.into())
+                                    .tab_index(0)
                                     .size(px(22.))
                                     .rounded(px(RADIUS))
                                     .border_2()
                                     .border_color(if selected { p.accent } else { p.stroke })
                                     .bg(project_color(color))
                                     .cursor_pointer()
+                                    .hover(move |style| style.border_color(p.accent))
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _window, cx| {
                                             if let Some(edit) = this.edit_project.as_mut() {
@@ -844,6 +849,10 @@ impl OrbitApp {
                             choices = choices.child(
                                 div()
                                     .id(("review-choice", days as usize))
+                                    .role(Role::Button)
+                                    .aria_label(label)
+                                    .aria_toggled(selected.into())
+                                    .tab_index(0)
                                     .h(px(26.))
                                     .px(px(10.))
                                     .rounded(px(RADIUS))
@@ -853,6 +862,11 @@ impl OrbitApp {
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(if selected { p.accent } else { p.muted })
                                     .cursor_pointer()
+                                    .hover(
+                                        move |style| {
+                                            if selected { style } else { style.bg(p.hover) }
+                                        },
+                                    )
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _window, cx| {
                                             if let Some(edit) = this.edit_project.as_mut() {

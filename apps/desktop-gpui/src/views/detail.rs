@@ -490,6 +490,8 @@ pub struct DetailDrawer {
     picker_target: DetailPickerTarget,
     /// 详情主内容滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
     scroll: ScrollHandle,
+    /// 描述展示区滚动句柄（限高 256px 可滚动，Tauri `max-h-64` 同口径）。
+    desc_scroll: ScrollHandle,
     subscriptions: Vec<Subscription>,
 }
 
@@ -564,6 +566,7 @@ impl DetailDrawer {
             date_picker: date_picker.clone(),
             picker_target: DetailPickerTarget::Due,
             scroll: ScrollHandle::new(),
+            desc_scroll: ScrollHandle::new(),
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -695,6 +698,7 @@ impl DetailDrawer {
         self.pool = Some(pool.clone());
         if self.task_id != task_id {
             self.scroll.set_offset(point(px(0.), px(0.)));
+            self.desc_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.task_id = task_id;
         self.load_seq = self.load_seq.wrapping_add(1);
@@ -3632,10 +3636,16 @@ impl DetailDrawer {
             section = section.child(
                 div()
                     .id("detail-desc")
+                    .role(Role::Button)
+                    .aria_label("点击编辑描述（支持 Markdown）")
+                    .tab_index(0)
                     .cursor_pointer()
                     .rounded(px(theme::RADIUS_SM))
                     .px(px(SPACE_XS))
                     .py(px(SPACE_XS))
+                    .max_h(px(256.))
+                    .track_scroll(&self.desc_scroll)
+                    .overflow_y_scroll()
                     .hover(move |style| style.bg(p.hover))
                     .child(crate::views::markdown::render_markdown(
                         &description,
@@ -3644,6 +3654,12 @@ impl DetailDrawer {
                     ))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.begin_desc_edit(window, cx);
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+                            this.begin_desc_edit(window, cx);
+                            cx.stop_propagation();
+                        }
                     })),
             );
         }
@@ -4107,6 +4123,12 @@ impl DetailDrawer {
                 .child(
                     div()
                         .id(("edit-reminder", id as usize))
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(format!(
+                            "编辑提醒 {}",
+                            format_full(remind_at)
+                        )))
+                        .tab_index(0)
                         .flex_1()
                         .min_w_0()
                         .text_size(crate::theme::font(12.))
@@ -4120,6 +4142,10 @@ impl DetailDrawer {
                 row = row.child(
                     div()
                         .id(("toggle-reminder-constant", id as usize))
+                        .role(Role::Button)
+                        .aria_label("持续提醒")
+                        .aria_toggled(true.into())
+                        .tab_index(0)
                         .px(px(6.))
                         .py(px(1.))
                         .rounded(px(theme::RADIUS_SM))
@@ -4164,6 +4190,7 @@ impl DetailDrawer {
                             20.,
                             false,
                         )
+                        .aria_label("删除提醒")
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _window, cx| {
                                 this.reminder_confirm = Some(id);
