@@ -641,6 +641,8 @@ export function DropdownMenuItem(props: {
   disabled?: boolean;
   destructive?: boolean;
   icon?: string;
+  /** 行尾次要提示（快捷日期时刻/星期，右对齐弱化色）。 */
+  hint?: string;
   class?: string;
   children?: Children;
   onSelect?: () => void;
@@ -671,6 +673,9 @@ export function DropdownMenuItem(props: {
       <Text class={cn("flex-1 min-w-0 text-[15px]", props.destructive ? "text-destructive" : "text-foreground")}>
         {props.children}
       </Text>
+      <If when={props.hint != null}>
+        <Text class="shrink-0 text-[12px] text-muted-foreground">{props.hint}</Text>
+      </If>
     </MenuItem>
   );
 }

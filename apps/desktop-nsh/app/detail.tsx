@@ -35,7 +35,6 @@ import {
   loadAttachments,
   patchTask,
   projects,
-  quickDue,
   readAttachment,
   relationsForTask,
   removeAttachment,
@@ -77,6 +76,11 @@ import {
 } from "./format";
 import { DatePickerDialog } from "./date_picker";
 import { MarkdownView } from "./markdown";
+import {
+  buildQuickDateTimeOptions,
+  buildReminderOptionGroups,
+  reminderEndMs,
+} from "./quickdates";
 import {
   nthWeekLabel,
   repeatLabel,
@@ -416,14 +420,31 @@ export function DetailPanel() {
                   />
                 }
               >
-                <DropdownMenuItem onSelect={() => quickDue(current(), 0)}>今天 18:00</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => quickDue(current(), 1)}>明天 18:00</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => quickDue(current(), 7)}>下周 18:00</DropdownMenuItem>
+                <Each of={buildQuickDateTimeOptions()} key={(option) => option.key}>
+                  {(option) => (
+                    <DropdownMenuItem
+                      hint={option().hint}
+                      onSelect={() => {
+                        const task = current();
+                        if (task) void patchTask(task.id, { due_date: option().value.getTime() });
+                      }}
+                    >
+                      {option().label}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => duePickerOpen.set(true)}>
-                  自定义日期…
+                  选择日期和时间…
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => quickDue(current(), null)}>清除截止</DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const task = current();
+                    if (task) void patchTask(task.id, { due_date: null });
+                  }}
+                >
+                  清除截止
+                </DropdownMenuItem>
               </DropdownMenu>
 
               <DropdownMenu
@@ -947,29 +968,41 @@ export function DetailPanel() {
                 )}
               </Each>
               <DropdownMenu trigger={<FieldTrigger label="提醒" value="添加提醒时间" />}>
-                <DropdownMenuItem
-                  onSelect={() => void addReminder(current().id, Date.now() + 3_600_000)}
-                >
-                  1 小时后
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void addReminder(current().id, todayAt(0, 18))}
-                >
-                  今天 18:00
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void addReminder(current().id, todayAt(1, 9))}
-                >
-                  明天 09:00
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void addReminder(current().id, todayAt(1, 18))}
-                >
-                  明天 18:00
-                </DropdownMenuItem>
+                <If when={reminderGroups(current()).relative.length > 0}>
+                  <Each of={reminderGroups(current()).relative} key={(option) => option.key}>
+                    {(option) => (
+                      <DropdownMenuItem
+                        hint={option().hint}
+                        onSelect={() => {
+                          const task = current();
+                          if (task) void addReminder(task.id, option().value.getTime());
+                        }}
+                      >
+                        {option().label}
+                      </DropdownMenuItem>
+                    )}
+                  </Each>
+                  <DropdownMenuSeparator />
+                </If>
+                <Each of={reminderGroups(current()).general} key={(option) => option.key}>
+                  {(option) => (
+                    <DropdownMenuItem
+                      hint={option().hint}
+                      onSelect={() => {
+                        const task = current();
+                        if (task) void addReminder(task.id, option().value.getTime());
+                      }}
+                    >
+                      {option().label}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onSelect={() => void addReminder(current().id, Date.now() + 3_600_000, true)}
+                  onSelect={() => {
+                    const task = current();
+                    if (task) void addReminder(task.id, Date.now() + 3_600_000, true);
+                  }}
                 >
                   1 小时后（持续提醒）
                 </DropdownMenuItem>
@@ -1529,8 +1562,15 @@ function startLabel(task: TaskDetail): string {
   return formatDue(task.start_date, todayZero());
 }
 
-function todayAt(offsetDays: number, hour: number): number {
-  const date = new Date(todayZero() + offsetDays * DAY);
-  date.setHours(hour, 0, 0, 0);
-  return date.getTime();
+function reminderGroups(task: TaskDetail | null) {
+  return buildReminderOptionGroups({
+    dueMs: task?.due_date ?? null,
+    endMs: task
+      ? reminderEndMs({
+          start_date: task.start_date,
+          due_date: task.due_date,
+          duration_minutes: task.duration_minutes,
+        })
+      : null,
+  });
 }

@@ -118,6 +118,11 @@ import { listColumnsVisible, shortLayout, workspaceWidth } from "./layout";
 import { syncProgressLabel } from "./syncprogress";
 import { planDayOpen } from "./dialogs";
 import { MarkdownView } from "./markdown";
+import {
+  buildQuickDateTimeOptions,
+  buildReminderOptionGroups,
+  reminderEndMs,
+} from "./quickdates";
 import { DatePickerDialog } from "./date_picker";
 import {
   parseProjectDrag,
@@ -1916,6 +1921,7 @@ export function StatusBar() {
 function ContextRow(props: {
   label: string;
   icon?: string;
+  hint?: string;
   destructive?: boolean;
   onPress: () => void;
 }) {
@@ -1942,8 +1948,18 @@ function ContextRow(props: {
       >
         {props.label}
       </Text>
+      <If when={props.hint != null}>
+        <Text class="shrink-0 text-[12px] text-muted-foreground">{props.hint}</Text>
+      </If>
     </View>
   );
+}
+
+function taskReminderGroups(task: Task | null) {
+  return buildReminderOptionGroups({
+    dueMs: task?.due_date ?? null,
+    endMs: task ? reminderEndMs(task) : null,
+  });
 }
 
 /** 任务右键菜单：列表/表格/日历/看板共用的快捷动作浮层（点外关闭；支持优先级/项目/标签/提醒/评论二级面板与日期时间弹层）。 */
@@ -1962,12 +1978,6 @@ export function TaskContextMenuOverlay() {
   });
   const dueTask = () => tasks().find((row) => row.id === dueTaskId()) ?? null;
   const reminderTask = () => tasks().find((row) => row.id === reminderTaskId()) ?? null;
-  const presetAt = (dayOffset: number, hour: number) => {
-    const date = new Date();
-    date.setDate(date.getDate() + dayOffset);
-    date.setHours(hour, 0, 0, 0);
-    return date.getTime();
-  };
   const panelHeight = () => {
     switch (panel()) {
       case "main":
@@ -1975,7 +1985,7 @@ export function TaskContextMenuOverlay() {
       case "labels":
         return 320;
       case "reminder":
-        return 280;
+        return 450;
       default:
         return 200;
     }
@@ -2079,24 +2089,27 @@ export function TaskContextMenuOverlay() {
                         }
                       />
                       <View class="my-[4px] h-[1px] w-full bg-border" />
-                      <ContextRow
-                        icon="Schedule"
-                        label="今天 18:00"
-                        onPress={() => run(() => quickDue(task(), 0))}
-                      />
+                      <Each of={buildQuickDateTimeOptions()} key={(option) => option.key}>
+                        {(option) => (
+                          <ContextRow
+                            icon={
+                              option().key === "in1h" || option().key === "tonight"
+                                ? "Schedule"
+                                : "Calendar"
+                            }
+                            label={option().label}
+                            hint={option().hint}
+                            onPress={() =>
+                              run(() =>
+                                patchTask(task().id, { due_date: option().value.getTime() }),
+                              )
+                            }
+                          />
+                        )}
+                      </Each>
                       <ContextRow
                         icon="Date"
-                        label="明天 18:00"
-                        onPress={() => run(() => quickDue(task(), 1))}
-                      />
-                      <ContextRow
-                        icon="Calendar"
-                        label="下周 18:00"
-                        onPress={() => run(() => quickDue(task(), 7))}
-                      />
-                      <ContextRow
-                        icon="Date"
-                        label="选择截止时间…"
+                        label="选择日期和时间…"
                         onPress={() => {
                           const id = task().id;
                           close();
@@ -2190,26 +2203,41 @@ export function TaskContextMenuOverlay() {
                     </If>
                     <If when={panel() === "reminder"}>
                       {backRow("设置提醒")}
-                      <ContextRow
-                        icon="Schedule"
-                        label="1 小时后"
-                        onPress={() => run(() => addReminder(task().id, Date.now() + 3_600_000))}
-                      />
-                      <ContextRow
-                        icon="Date"
-                        label="今天 18:00"
-                        onPress={() => run(() => addReminder(task().id, presetAt(0, 18)))}
-                      />
-                      <ContextRow
-                        icon="Date"
-                        label="明天 09:00"
-                        onPress={() => run(() => addReminder(task().id, presetAt(1, 9)))}
-                      />
-                      <ContextRow
-                        icon="Date"
-                        label="明天 18:00"
-                        onPress={() => run(() => addReminder(task().id, presetAt(1, 18)))}
-                      />
+                      <If when={taskReminderGroups(task()).relative.length > 0}>
+                        <Each
+                          of={taskReminderGroups(task()).relative}
+                          key={(option) => option.key}
+                        >
+                          {(option) => (
+                            <ContextRow
+                              icon={option().key === "endAt" ? "Bell" : "Schedule"}
+                              label={option().label}
+                              hint={option().hint}
+                              onPress={() =>
+                                run(() => addReminder(task().id, option().value.getTime()))
+                              }
+                            />
+                          )}
+                        </Each>
+                        <View class="my-[4px] h-[1px] w-full bg-border" />
+                      </If>
+                      <Each of={taskReminderGroups(task()).general} key={(option) => option.key}>
+                        {(option) => (
+                          <ContextRow
+                            icon={
+                              option().key === "in1h" || option().key === "tonight"
+                                ? "Schedule"
+                                : "Calendar"
+                            }
+                            label={option().label}
+                            hint={option().hint}
+                            onPress={() =>
+                              run(() => addReminder(task().id, option().value.getTime()))
+                            }
+                          />
+                        )}
+                      </Each>
+                      <View class="my-[4px] h-[1px] w-full bg-border" />
                       <ContextRow
                         icon="Bell"
                         label="1 小时后（持续提醒）"

@@ -2,6 +2,13 @@
 import { expect, open, test } from "nsh/test";
 import { OrbitCore } from "orbit-native";
 import { describeActivity } from "./app/activity";
+import {
+  buildQuickDateOptions,
+  buildQuickDateTimeOptions,
+  buildReminderDueOptions,
+  buildReminderOptionGroups,
+  reminderEndMs,
+} from "./app/quickdates";
 import { buildFilterConditions } from "./app/filterform";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
@@ -589,6 +596,94 @@ test("formats activity history details like Tauri", () => {
   expect(describeActivity("complete", "{}")).toBe("标记为完成");
   expect(describeActivity("create", "not-json")).toBe("创建了任务");
   expect(describeActivity("future_action", "{}")).toBe("future_action");
+});
+
+test("builds quick date/time options and relative reminder presets like Tauri", () => {
+  const now = new Date(2026, 7, 25, 15, 0); // 2026-08-25 周二
+  const days = buildQuickDateOptions(now);
+  expect(days.map((option) => option.label)).toEqual(["今天", "明天", "下周"]);
+  expect(days[0].hint).toBe("周二");
+  expect(days[1].hint).toBe("周三");
+  expect(days[2].hint).toBe("周一");
+  expect(days[0].value).toEqual(new Date(2026, 7, 25));
+  expect(days[1].value).toEqual(new Date(2026, 7, 26));
+  expect(days[2].value).toEqual(new Date(2026, 7, 31));
+  expect(buildQuickDateOptions(new Date(2026, 7, 24, 9, 0))[2].value).toEqual(
+    new Date(2026, 7, 31),
+  );
+  expect(buildQuickDateOptions(new Date(2026, 7, 30, 9, 0))[2].value).toEqual(
+    new Date(2026, 7, 31),
+  );
+
+  const quick = buildQuickDateTimeOptions(now);
+  expect(quick.map((option) => option.key)).toEqual(["in1h", "tonight", "tomorrow", "nextWeek"]);
+  expect(quick[0].value).toEqual(new Date(2026, 7, 25, 16, 0));
+  expect(quick[0].hint).toBe("16:00");
+  expect(quick[1].value).toEqual(new Date(2026, 7, 25, 22, 0));
+  expect(quick[2].value).toEqual(new Date(2026, 7, 26, 9, 0));
+  expect(quick[2].hint).toBe("周三, 09:00");
+  expect(quick[3].value).toEqual(new Date(2026, 7, 31, 9, 0));
+  expect(quick[3].hint).toBe("周一, 09:00");
+  expect(
+    buildQuickDateTimeOptions(new Date(2026, 7, 25, 23, 0)).some(
+      (option) => option.key === "tonight",
+    ),
+  ).toBe(false);
+
+  const due = new Date(2026, 8, 23, 18, 0).getTime();
+  const relative = buildReminderDueOptions(due);
+  expect(relative.map((option) => option.key)).toEqual([
+    "dueDay9",
+    "dueBefore1h",
+    "dueBefore30m",
+    "dueBefore15m",
+  ]);
+  expect(relative[0].value).toEqual(new Date(2026, 8, 23, 9, 0));
+  expect(relative[1].value).toEqual(new Date(2026, 8, 23, 17, 0));
+  expect(relative[2].value).toEqual(new Date(2026, 8, 23, 17, 30));
+  expect(relative[3].value).toEqual(new Date(2026, 8, 23, 17, 45));
+  expect(
+    buildReminderDueOptions(new Date(2026, 8, 23, 9, 15).getTime()).map((option) => option.key),
+  ).toEqual(["dueDay9", "dueBefore1h", "dueBefore30m"]);
+  expect(buildReminderDueOptions(null)).toEqual([]);
+  expect(buildReminderDueOptions(Number.NaN)).toEqual([]);
+
+  const start = new Date(2026, 8, 23, 17, 0).getTime();
+  expect(reminderEndMs({ start_date: start, duration_minutes: 60 })).toBe(
+    new Date(2026, 8, 23, 18, 0).getTime(),
+  );
+  expect(
+    reminderEndMs({
+      start_date: start,
+      due_date: new Date(2026, 8, 23, 20, 0).getTime(),
+      duration_minutes: 30,
+    }),
+  ).toBe(new Date(2026, 8, 23, 17, 30).getTime());
+  expect(reminderEndMs({ due_date: due })).toBe(due);
+  expect(reminderEndMs({ start_date: start })).toBeNull();
+  expect(reminderEndMs({ start_date: start, duration_minutes: 0 })).toBeNull();
+  expect(reminderEndMs({ start_date: new Date(2026, 8, 23).getTime(), duration_minutes: 60 })).toBeNull();
+
+  const groups = buildReminderOptionGroups({
+    now,
+    dueMs: due,
+    endMs: new Date(2026, 8, 23, 19, 0).getTime(),
+  });
+  expect(groups.relative[0].key).toBe("endAt");
+  expect(groups.relative[0].label).toBe("结束时");
+  expect(groups.relative[0].hint).toBe("19:00");
+  expect(groups.general.map((option) => option.key)).toEqual([
+    "in1h",
+    "tonight",
+    "tomorrow",
+    "nextWeek",
+  ]);
+  const sameTime = buildReminderOptionGroups({
+    now,
+    dueMs: due,
+    endMs: new Date(2026, 8, 23, 18, 0).getTime(),
+  });
+  expect(sameTime.relative.filter((option) => option.value.getTime() === due).length).toBe(1);
 });
 
 test("renders sync conflict records from the bridge", async () => {
@@ -1542,8 +1637,8 @@ test("picks an arbitrary due date from the reusable date picker", async () => {
   await app.press(`text:${title}`);
   await app.waitFor("id:detail-title", { timeout: 15000 });
   await app.press("text:截止");
-  await app.waitFor("text:自定义日期…", { timeout: 15000 });
-  await app.press("text:自定义日期…");
+  await app.waitFor("text:选择日期和时间…", { timeout: 15000 });
+  await app.press("text:选择日期和时间…");
   await app.waitFor("id:due-date-picker", { timeout: 15000 });
 
   const now = new Date();
@@ -1739,8 +1834,9 @@ test("task context menu toggles labels, adds comment, and sets reminder", async 
   await app.rightClick(`text:${title}`);
   await app.waitFor("label:设置提醒", { timeout: 15000 });
   await app.press("label:设置提醒");
-  await app.waitFor("label:1 小时后", { timeout: 15000 });
-  await app.press("label:1 小时后");
+  await app.waitFor("label:一小时后", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("今天晚些时候"))).toBe(true);
+  await app.press("label:一小时后");
   let hasReminder = false;
   for (let attempt = 0; attempt < 40 && !hasReminder; attempt += 1) {
     snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
