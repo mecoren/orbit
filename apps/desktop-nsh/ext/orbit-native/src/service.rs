@@ -236,7 +236,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String, String> {
                 "boot" => boot_json().await,
                 "snapshot" => {
                     let pool = take_pool()?;
-                    snapshot_json(&pool).await.map(|(json, _)| json)
+                    // 刷新可显式要紧凑列式快照；默认保持对象数组供测试/旧调用方消费。
+                    if body.get("compact").and_then(Value::as_bool) == Some(true) {
+                        compact_snapshot_json(&pool).await.map(|(json, _)| json)
+                    } else {
+                        snapshot_json(&pool).await.map(|(json, _)| json)
+                    }
                 }
                 "unlock" => {
                     let password = body

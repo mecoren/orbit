@@ -703,11 +703,14 @@ function applySnapshot(wire: WireSnapshot) {
   void loadTaskFlags();
 }
 
-export async function refresh() {
+export async function refresh(options?: { detail?: boolean }) {
   try {
-    const snap = await request<Snapshot>("snapshot");
+    // 刷新也走紧凑列式快照（20k 行 2.65MB vs 对象数组 7.7MB），applySnapshot 同一解码路径。
+    const snap = await request<WireSnapshot>("snapshot", { compact: true });
     applySnapshot(snap);
-    if (selectedTaskId() != null) await loadDetail(selectedTaskId()!);
+    if (options?.detail !== false && selectedTaskId() != null) {
+      await loadDetail(selectedTaskId()!);
+    }
     if (phase() === "ready") scheduleOnChangeSync();
   } catch (err) {
     showToast(`刷新失败：${errText(err)}`);
@@ -991,6 +994,8 @@ export function projectCount(projectId: number): number {
   return total;
 }
 
+const TITLE_COLLATOR = new Intl.Collator("zh-CN");
+
 const SORT_BASE: Record<Exclude<SortKey, "manual">, (a: Task, b: Task) => number> = {
   due: (a, b) => {
     const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
@@ -998,7 +1003,7 @@ const SORT_BASE: Record<Exclude<SortKey, "manual">, (a: Task, b: Task) => number
     return ad - bd;
   },
   priority: (a, b) => b.priority - a.priority,
-  title: (a, b) => a.title.localeCompare(b.title, "zh-CN"),
+  title: (a, b) => TITLE_COLLATOR.compare(a.title, b.title),
   created: (a, b) => b.created_at - a.created_at,
   done_at: (a, b) => (b.done_at ?? 0) - (a.done_at ?? 0),
 };
@@ -1041,16 +1046,17 @@ export const activeFilterConditions = computed<Record<string, unknown> | null>((
   }
 });
 
-function reminderTaskIdSet(): Set<number> {
+/** 有提醒的任务 id 集：按快照投影一次构建，供筛选器 has_reminder 判定复用。 */
+const reminderTaskIds = computed(() => {
   const out = new Set<number>();
   for (const [taskId, rows] of Object.entries(remindersByTask())) {
     if (rows.length > 0) out.add(Number(taskId));
   }
   return out;
-}
+});
 
 function matchesExistence(task: Task, key: string, want: boolean): boolean {
-  if (key === "has_reminder") return reminderTaskIdSet().has(task.id) === want;
+  if (key === "has_reminder") return reminderTaskIds().has(task.id) === want;
   if (key === "has_attachment") return taskFlagSets().attachments.has(task.id) === want;
   if (key === "has_open_subtask") return taskFlagSets().openSubtasks.has(task.id) === want;
   return true;
@@ -1123,6 +1129,13 @@ export function matchesSavedFilter(task: Task, conditionsJson: string, today: nu
   return matchesConditions(task, cond ?? {}, today);
 }
 
+/** 任务 id → 行索引：详情关联/右键菜单等按 id 查找不再每次线性扫描全库。 */
+export const taskById = computed(() => {
+  const map = new Map<number, Task>();
+  for (const task of tasks()) map.set(task.id, task);
+  return map;
+});
+
 /** 当前视图的任务（搜索优先于视图；已完成默认隐藏，done 视图除外）。 */
 export const visibleTasks = computed(() => {
   const q = searchQuery().trim().toLowerCase();
@@ -1166,8 +1179,8 @@ export const visibleTasks = computed(() => {
         if (pid == null) {
           list = [];
         } else {
-          const scope = projectScopeMap().get(pid) ?? [pid];
-          list = list.filter((t) => t.project_id != null && scope.includes(t.project_id));
+          const scope = new Set(projectScopeMap().get(pid) ?? [pid]);
+          list = list.filter((t) => t.project_id != null && scope.has(t.project_id));
         }
         break;
       }
@@ -1188,13 +1201,15 @@ export const visibleTasks = computed(() => {
     list = list.filter((t) => t.done === 0);
   }
   if (cond != null) list = list.filter((t) => matchesConditions(t, cond, today));
-  const currentSort = sortKey();
+  // 过滤结果已是新数组可直接原地排序；仅「无过滤源数组」需拷贝防改写 tasks 信号值。
+  const source = tasks();
+  const sortable = list === source ? list.slice() : list;  const currentSort = sortKey();
   if (viewKey === "done" && currentSort === "manual") {
-    return list
-      .slice()
-      .sort((a, b) => (b.done_at ?? b.updated_at) - (a.done_at ?? a.updated_at) || a.id - b.id);
+    return sortable.sort(
+      (a, b) => (b.done_at ?? b.updated_at) - (a.done_at ?? a.updated_at) || a.id - b.id,
+    );
   }
-  return list.slice().sort(buildTaskComparator(currentSort, sortDir()));
+  return sortable.sort(buildTaskComparator(currentSort, sortDir()));
 });
 
 export interface TaskGroup {
@@ -1926,7 +1941,7 @@ export async function toggleLabel(task: TaskDetail, label: Label) {
       await request("task.label.add", { task_id: task.id, label_id: label.id });
     }
     await loadDetail(task.id);
-    await refresh();
+    await refresh({ detail: false });
   } catch (err) {
     showToast(`标签更新失败：${errText(err)}`);
   }
@@ -1942,7 +1957,7 @@ export async function toggleTaskLabelById(taskId: number, label: Label) {
     } else {
       await request("task.label.add", { task_id: taskId, label_id: label.id });
     }
-    await refresh();
+    await refresh({ detail: false });
     if (selectedTaskId() === taskId) await loadDetail(taskId);
   } catch (err) {
     showToast(`标签更新失败：${errText(err)}`);
@@ -1974,13 +1989,13 @@ export async function updateSubtaskParent(subtask: Subtask, parentUuid: string |
 export async function toggleSubtask(subtask: Subtask) {
   await request("subtask.toggle", { id: subtask.id, done: subtask.done === 0 });
   await loadDetail(subtask.task_id);
-  await refresh();
+  await refresh({ detail: false });
 }
 
 export async function deleteSubtask(subtask: Subtask) {
   await request("subtask.delete", { id: subtask.id });
   await loadDetail(subtask.task_id);
-  await refresh();
+  await refresh({ detail: false });
 }
 
 export async function renameSubtask(subtask: Subtask, title: string) {
@@ -1999,7 +2014,7 @@ export async function promoteSubtask(subtask: Subtask) {
   try {
     await request("subtask.promote", { id: subtask.id });
     await loadDetail(subtask.task_id);
-    await refresh();
+    await refresh({ detail: false });
     showToast("子任务已提升为任务");
   } catch (err) {
     showToast(`提升子任务失败：${errText(err)}`);
@@ -2347,7 +2362,7 @@ export async function addReminder(
       constant_interval_ms: intervalMs,
     });
     await loadDetail(taskId);
-    await refresh();
+    await refresh({ detail: false });
   } catch (err) {
     showToast(`添加提醒失败：${errText(err)}`);
   }
@@ -2357,7 +2372,7 @@ export async function removeReminder(taskId: number, reminderId: number) {
   try {
     await request("reminder.delete", { id: reminderId });
     await loadDetail(taskId);
-    await refresh();
+    await refresh({ detail: false });
   } catch (err) {
     showToast(`删除提醒失败：${errText(err)}`);
   }
@@ -2377,7 +2392,7 @@ export async function snoozeReminder(taskId: number, reminder: Reminder, minutes
       },
     });
     await loadDetail(taskId);
-    await refresh();
+    await refresh({ detail: false });
     showToast(`提醒已推迟 ${minutes} 分钟`);
   } catch (err) {
     showToast(`推迟提醒失败：${errText(err)}`);
@@ -2401,7 +2416,7 @@ export async function updateReminder(
       constant_interval_ms: Math.max(60_000, Math.min(86_400_000, intervalMs)),
     });
     await loadDetail(taskId);
-    await refresh();
+    await refresh({ detail: false });
     showToast("提醒已更新");
   } catch (err) {
     showToast(`更新提醒失败：${errText(err)}`);
@@ -4237,12 +4252,36 @@ export async function loadDayPlan() {
 
 export async function applyDayPlan(dayStart: number, taskStarts: { task_id: number; start_ms: number }[]) {
   try {
-    await request("planner.apply", {
+    const result = await request<{
+      applied?: {
+        task_id: number;
+        prev_my_day_date: number | null;
+        prev_start_date: number | null;
+      }[];
+    }>("planner.apply", {
       day_start_ms: dayStart,
       slots: taskStarts,
     });
     await refresh();
-    showToast("已按预览写入我的一天");
+    const applied = result?.applied ?? [];
+    if (applied.length > 0) {
+      const entry = await pushUndo(`应用排程（${applied.length} 项）`, async () => {
+        for (const row of applied) {
+          await request("task.update", {
+            id: row.task_id,
+            input: {
+              my_day_date: row.prev_my_day_date ?? null,
+              start_date: row.prev_start_date ?? null,
+            },
+          });
+        }
+      });
+      showToast(`已按预览写入我的一天（${applied.length} 项）`, "撤销", () =>
+        void runUndoEntry(entry),
+      );
+    } else {
+      showToast("已按预览写入我的一天");
+    }
   } catch (err) {
     showToast(`应用排程失败：${errText(err)}`);
   }

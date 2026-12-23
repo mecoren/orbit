@@ -1,5 +1,5 @@
 // 分诊 / 周回顾 / 项目回顾中心 / 全局搜索 / 命令面板：与 Tauri 同名功能对齐的对话框与视图。
-import { effect, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import {
   Button,
   Card,
@@ -24,6 +24,7 @@ import {
   patchTask,
   projects,
   projectScopeMap,
+  refresh,
   request,
   reviewDue,
   selectTask,
@@ -412,16 +413,32 @@ export function WeeklyReviewDialog() {
       return next;
     });
   };
-  const setDue = async (task: Task, preset: "today" | "tomorrow" | "nextWeek") => {
+  const dueForPreset = (preset: "today" | "tomorrow" | "nextWeek") => {
     const today = todayZero();
-    const due =
-      preset === "today"
-        ? at18(today)
-        : preset === "tomorrow"
-          ? at18(today + DAY)
-          : at18(nextMondayMs(today));
-    await patchTask(task.id, { due_date: due });
+    return preset === "today"
+      ? at18(today)
+      : preset === "tomorrow"
+        ? at18(today + DAY)
+        : at18(nextMondayMs(today));
+  };
+  const setDue = async (task: Task, preset: "today" | "tomorrow" | "nextWeek") => {
+    await patchTask(task.id, { due_date: dueForPreset(preset) });
     mark([task.id]);
+  };
+  // 批量顺延：串行写完只 refresh 一次（避免 N 条任务触发 N 次全量快照与重排）。
+  const setDueMany = async (items: Task[], preset: "today" | "tomorrow" | "nextWeek") => {
+    if (items.length === 0) return;
+    const due = dueForPreset(preset);
+    try {
+      for (const task of items) {
+        await request("task.update", { id: task.id, input: { due_date: due } });
+      }
+      await refresh({ detail: false });
+      mark(items.map((task) => task.id));
+    } catch (err) {
+      showToast(`批量顺延失败：${err instanceof Error ? err.message : String(err)}`);
+      await refresh();
+    }
   };
   const wake = async (task: Task) => {
     await patchTask(task.id, {});
@@ -483,7 +500,7 @@ export function WeeklyReviewDialog() {
                   <Button
                     size="xs"
                     onPress={() => {
-                      for (const task of currentList().slice()) void setDue(task, "today");
+                      void setDueMany(currentList().slice(), "today");
                     }}
                   >
                     全部顺延到今天
@@ -491,7 +508,7 @@ export function WeeklyReviewDialog() {
                   <Button
                     size="xs"
                     onPress={() => {
-                      for (const task of currentList().slice()) void setDue(task, "tomorrow");
+                      void setDueMany(currentList().slice(), "tomorrow");
                     }}
                   >
                     全部顺延到明天
@@ -703,12 +720,13 @@ export function GlobalSearchDialog() {
   const loading = signal(false);
   const error = signal("");
   const active = signal(0);
+  let searchSeq = 0;
 
   type Hit =
     | { kind: "project"; id: number; key: string }
     | { kind: "task"; id: number; key: string }
     | { kind: "comment"; taskId: number; key: string };
-  const flatResults = (): Hit[] => {
+  const flatResults = computed<Hit[]>(() => {
     const r = results();
     if (r == null) return [];
     return [
@@ -720,7 +738,7 @@ export function GlobalSearchDialog() {
         key: `c:${c.comment_id}`,
       })),
     ];
-  };
+  });
   const moveActive = (delta: number) => {
     const items = flatResults();
     if (items.length === 0) return;
@@ -729,6 +747,7 @@ export function GlobalSearchDialog() {
 
   effect(() => {
     if (!globalSearchOpen()) return;
+    const seq = ++searchSeq;
     const query = keyword().trim();
     if (query === "") {
       untracked(() => {
@@ -739,6 +758,7 @@ export function GlobalSearchDialog() {
       return;
     }
     const timer = setTimeout(async () => {
+      if (seq !== searchSeq) return;
       loading.set(true);
       error.set("");
       try {
@@ -746,14 +766,20 @@ export function GlobalSearchDialog() {
           keyword: query,
           limit: 20,
         });
+        if (seq !== searchSeq) return;
         results.set(hit);
       } catch (err) {
-        error.set(err instanceof Error ? err.message : String(err));
+        if (seq === searchSeq) {
+          error.set(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        loading.set(false);
+        if (seq === searchSeq) loading.set(false);
       }
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (searchSeq === seq) searchSeq += 1;
+    };
   });
 
   const close = () => globalSearchOpen.set(false);
@@ -775,10 +801,9 @@ export function GlobalSearchDialog() {
     else openTask(item.taskId);
   };
 
+  const activeKey = () => flatResults()[active()]?.key;
   const hitClass = (key: string, base: string) =>
-    active() === flatResults().findIndex((item) => item.key === key)
-      ? `${base} bg-accent active:bg-accent`
-      : `${base} hover:bg-muted active:bg-accent`;
+    activeKey() === key ? `${base} bg-accent active:bg-accent` : `${base} hover:bg-muted active:bg-accent`;
 
   effect(() => {
     keyword();
@@ -983,21 +1008,27 @@ export function CommandPaletteDialog() {
     })),
   ];
 
-  const recent = () =>
-    tasks()
-      .slice()
-      .sort((a, b) => b.updated_at - a.updated_at)
-      .slice(0, 5)
-      .map<PaletteItem>((task) => ({
-        key: `t:${task.id}`,
-        label: task.title,
-        hint: "最近任务",
-        icon: "Tasks",
-        run: () => {
-          selectView("all");
-          void selectTask(task.id);
-        },
-      }));
+  // 最近任务只保留 updated_at 前 5：单遍 top-k 插入，避免每次重排全库。
+  const recent = computed<PaletteItem[]>(() => {
+    const top: ReturnType<typeof tasks>[number][] = [];
+    for (const task of tasks()) {
+      let index = top.length;
+      while (index > 0 && top[index - 1].updated_at < task.updated_at) index -= 1;
+      if (index >= 5) continue;
+      top.splice(index, 0, task);
+      if (top.length > 5) top.pop();
+    }
+    return top.map<PaletteItem>((task) => ({
+      key: `t:${task.id}`,
+      label: task.title,
+      hint: "最近任务",
+      icon: "Tasks",
+      run: () => {
+        selectView("all");
+        void selectTask(task.id);
+      },
+    }));
+  });
 
   const filter = (items: PaletteItem[]) => {
     const text = query().trim().toLowerCase();
@@ -1016,13 +1047,13 @@ export function CommandPaletteDialog() {
     item.run();
   };
 
-  const groups = () => [
+  const groups = computed(() => [
     { title: "命令", items: filter(commands) },
     { title: "跳转", items: filter(routes) },
     { title: "最近任务", items: filter(recent()) },
-  ];
+  ]);
 
-  const flatItems = () => groups().flatMap((group) => group.items);
+  const flatItems = computed(() => groups().flatMap((group) => group.items));
 
   const moveActive = (delta: number) => {
     const items = flatItems();
@@ -1035,8 +1066,9 @@ export function CommandPaletteDialog() {
     if (item != null) runItem(item);
   };
 
+  const activeKey = () => flatItems()[active()]?.key;
   const paletteRowClass = (key: string) =>
-    active() === flatItems().findIndex((item) => item.key === key)
+    activeKey() === key
       ? "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] bg-accent active:bg-accent"
       : "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent";
 

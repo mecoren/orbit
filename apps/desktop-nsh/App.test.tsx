@@ -51,6 +51,15 @@ test("snapshot loads through keyset pagination with truncation flag", async () =
   expect(snap.counts.all).toBe(snap.tasks.length);
   expect(typeof snap.counts.inbox).toBe("number");
   expect(typeof snap.counts.planned).toBe("number");
+
+  // 刷新可显式要紧凑列式快照（refresh 默认路径）；不带 compact 仍返回对象数组兼容旧调用。
+  const compact = JSON.parse(await OrbitCore.request("snapshot", JSON.stringify({ compact: true })));
+  expect(Array.isArray(compact.taskColumns)).toBe(true);
+  expect(compact.taskColumns[0]).toBe("id");
+  expect(Array.isArray(compact.tasks)).toBe(true);
+  if (compact.tasks.length > 0) expect(Array.isArray(compact.tasks[0])).toBe(true);
+  expect(compact.tasksTruncated).toBe(false);
+  expect(compact.counts.all).toBe(snap.counts.all);
 });
 
 test("snapshot counts match the full library after creating a task", async () => {
@@ -118,7 +127,7 @@ test("quick-adds in the current view", async () => {
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   expect(app.texts()).toContain(title);
 
-  // submitBehavior=submit 保留焦点：提交后输入框清空，连续回车可继续录入下一条。
+  // 提交后输入框清空，可继续录入下一条；NLP 预览多槽位共享一次解析结果。
   const second = `快捷任务二 ${Date.now()}`;
   await app.type("label:快速添加", second);
   await app.submit("label:快速添加");

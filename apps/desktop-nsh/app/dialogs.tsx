@@ -1196,6 +1196,38 @@ export function PlanDayDialog() {
             </DropdownMenu>
             <DropdownMenu
               trigger={
+                <FieldTrigger label="午休始" value={hm(dayPlanPrefs()!.lunch_start_minute)} />
+              }
+            >
+              <Each of={[11 * 60, 11 * 60 + 30, 12 * 60]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={dayPlanPrefs()!.lunch_start_minute === minute()}
+                    onSelect={() => void patchPrefs({ lunch_start_minute: minute() })}
+                  >
+                    {hm(minute())}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <DropdownMenu
+              trigger={
+                <FieldTrigger label="午休止" value={hm(dayPlanPrefs()!.lunch_end_minute)} />
+              }
+            >
+              <Each of={[12 * 60 + 30, 13 * 60, 13 * 60 + 30, 14 * 60]} key={(minute) => minute}>
+                {(minute) => (
+                  <DropdownMenuItem
+                    checked={dayPlanPrefs()!.lunch_end_minute === minute()}
+                    onSelect={() => void patchPrefs({ lunch_end_minute: minute() })}
+                  >
+                    {hm(minute())}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
+            <DropdownMenu
+              trigger={
                 <FieldTrigger
                   label="粒度"
                   value={`${dayPlanPrefs()!.granularity_minutes} 分钟`}
@@ -1249,7 +1281,7 @@ export function PlanDayDialog() {
           <View class="flex-col gap-[2px]">
           <Each of={dayPlan()?.slots ?? []} key={(slot) => slot.task_id}>
             {(slot) => (
-              <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
+              <View class="min-h-[30px] flex-row items-center gap-[8px] px-[4px] py-[2px]">
                 <Checkbox
                   checked={selected().includes(slot().task_id)}
                   onChange={() =>
@@ -1261,8 +1293,15 @@ export function PlanDayDialog() {
                   }
                   accessibilityLabel={`选择 ${slot().title}`}
                 />
-                <Text class="flex-1 text-[12px] text-foreground">{slot().title}</Text>
-                <Text class="text-[12px] text-muted-foreground">
+                <View class="flex-1 min-w-0 flex-col">
+                  <Text class="text-[12px] text-foreground line-clamp-1">{slot().title}</Text>
+                  <If when={slot().reason !== ""}>
+                    <Text class="text-[11px] text-muted-foreground line-clamp-1">
+                      {slot().reason}
+                    </Text>
+                  </If>
+                </View>
+                <Text class="shrink-0 text-[12px] text-muted-foreground">
                   {formatDueTime(slot().start_ms)}
                 </Text>
               </View>
@@ -1271,9 +1310,25 @@ export function PlanDayDialog() {
           </View>
         </ScrollArea>
         <If when={(dayPlan()?.unscheduled.length ?? 0) > 0}>
-          <UiText textType="footnote2" tone="muted">
-            {dayPlan()!.unscheduled.length} 项未排入（容量不足或无可排时段）
-          </UiText>
+          <View class="flex-col gap-[2px]">
+            <UiText textType="footnote2" tone="muted">
+              {dayPlan()!.unscheduled.length} 项未排入
+            </UiText>
+            <Each of={dayPlan()!.unscheduled} key={(row) => row.task_id}>
+              {(row) => (
+                <View class="min-h-[24px] flex-row items-center gap-[8px] px-[4px]">
+                  <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">
+                    {row().title}
+                  </Text>
+                  <If when={row().reason !== ""}>
+                    <Text class="shrink-0 text-[11px] text-muted-foreground line-clamp-1">
+                      {row().reason}
+                    </Text>
+                  </If>
+                </View>
+              )}
+            </Each>
+          </View>
         </If>
       </View>
     </Dialog>

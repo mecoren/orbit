@@ -1,5 +1,5 @@
 // 右侧详情面板：字段编辑、子任务、评论、标签与删除确认。
-import { effect, Image, linkedSignal, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, Image, linkedSignal, signal, Text, untracked, View, windowSize } from "nsh";
 import {
   Button,
   Checkbox,
@@ -47,6 +47,7 @@ import {
   setRepeat,
   setStartDate,
   snoozeReminder,
+  taskById,
   tasks,
   toggleLabel,
   toggleSubtask,
@@ -140,12 +141,13 @@ function LabelToggle(props: { task: TaskDetail; label: Label; checked: boolean }
   );
 }
 
-/** 关联候选：未完成、非自身，最多 30 条（菜单长度有界）。 */
-function relationCandidates(taskId: number) {
+/** 关联候选：未完成、非自身，最多 30 条（菜单长度有界；computed 供长度/列表共用一次扫描）。 */
+const relationCandidates = computed(() => {
+  const self = detail()?.id ?? null;
   return tasks()
-    .filter((task) => task.id !== taskId && task.done === 0)
+    .filter((task) => task.id !== self && task.done === 0)
     .slice(0, 30);
-}
+});
 
 /** 随任务 id / 撤销纪元重置的草稿信号：同任务刷新不覆盖用户编辑，撤销后回读真值。 */
 function createTaskDraft<T>(fallback: T, read: (row: TaskDetail) => T) {
@@ -1288,7 +1290,7 @@ export function DetailPanel() {
                   <View class="h-[26px] flex-row items-center gap-[6px] px-[4px]">
                     <Icon name="Link" size="xs" />
                     <Text class="flex-1 text-[12px] text-foreground">
-                      {tasks().find((task) => task.id === row().otherId)?.title ?? "任务"}
+                      {taskById().get(row().otherId)?.title ?? "任务"}
                     </Text>
                     <IconButton
                       icon="Delete"
@@ -1311,10 +1313,10 @@ export function DetailPanel() {
                   搜索任务…
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <If when={relationCandidates(current().id).length === 0}>
+                <If when={relationCandidates().length === 0}>
                   <DropdownMenuItem disabled>没有可关联的任务</DropdownMenuItem>
                 </If>
-                <Each of={relationCandidates(current().id)} key={(task) => task.id}>
+                <Each of={relationCandidates()} key={(task) => task.id}>
                   {(task) => (
                     <DropdownMenuItem
                       onSelect={() => void addTaskRelation(current().id, task().id)}

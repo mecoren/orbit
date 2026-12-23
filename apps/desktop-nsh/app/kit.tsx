@@ -239,8 +239,6 @@ export function TextField(props: {
   readonly?: boolean;
   multiline?: boolean;
   autoFocus?: boolean;
-  selectTextOnFocus?: boolean;
-  submitBehavior?: "submit" | "blurAndSubmit" | "newline";
   size?: "sm" | "md";
   error?: string;
   testID?: string;
@@ -261,10 +259,9 @@ export function TextField(props: {
           readonly={props.readonly || props.disabled}
           multiline={props.multiline}
           autoFocus={props.autoFocus}
-          selectTextOnFocus={props.selectTextOnFocus}
           testID={props.testID}
           accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
-          submitBehavior={props.submitBehavior ?? (props.multiline ? "newline" : "blurAndSubmit")}
+          submitBehavior={props.multiline ? "newline" : "blurAndSubmit"}
           onChange={(e) => props.onChange?.({ value: e.value })}
           onSubmit={(e) => props.onSubmit?.({ value: e.text })}
           class={cn(

@@ -278,38 +278,55 @@ function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Tas
     const sorted = projects()
       .slice()
       .sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
+    // 单遍分桶：避免 项目数 × 任务数 的重复扫描。
+    const buckets = new Map<number | null, Task[]>();
+    for (const task of list) {
+      const key = task.project_id ?? null;
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(task);
+      else buckets.set(key, [task]);
+    }
     const columns = sorted.map((project) => ({
       key: String(project.id),
       label: project.title,
-      tasks: list.filter((task) => task.project_id === project.id),
+      tasks: buckets.get(project.id) ?? [],
     }));
     columns.push({
       key: "none",
       label: "未分组",
-      tasks: list.filter((task) => task.project_id == null),
+      tasks: buckets.get(null) ?? [],
     });
     return columns;
   }
   if (group === "priority") {
     // 与 Tauri 看板同口径：0-5 六档精确分列（最高 → 无优先级）。
+    const buckets: Task[][] = [[], [], [], [], [], []];
+    for (const task of list) {
+      const level = task.priority >= 0 && task.priority <= 5 ? task.priority : 0;
+      buckets[level].push(task);
+    }
     return [5, 4, 3, 2, 1, 0].map((level) => ({
       key: `pri:${level}`,
       label: PRIORITY_LABEL[level] ?? `P${level}`,
-      tasks: list.filter((task) => task.priority === level),
+      tasks: buckets[level],
     }));
   }
-  const columns = [
-    { key: "pending", label: "未开始", match: (t: Task) => t.done === 0 && t.status !== "doing" },
-    { key: "doing", label: "进行中", match: (t: Task) => t.done === 0 && t.status === "doing" },
-  ];
-  if (showDone() || list.some((task) => task.done !== 0)) {
-    columns.push({ key: "done", label: "已完成", match: (t: Task) => t.done !== 0 });
+  const pending: Task[] = [];
+  const doing: Task[] = [];
+  const done: Task[] = [];
+  for (const task of list) {
+    if (task.done !== 0) done.push(task);
+    else if (task.status === "doing") doing.push(task);
+    else pending.push(task);
   }
-  return columns.map((column) => ({
-    key: column.key,
-    label: column.label,
-    tasks: list.filter(column.match),
-  }));
+  const columns = [
+    { key: "pending", label: "未开始", tasks: pending },
+    { key: "doing", label: "进行中", tasks: doing },
+  ];
+  if (showDone() || done.length > 0) {
+    columns.push({ key: "done", label: "已完成", tasks: done });
+  }
+  return columns;
 }
 
 function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {

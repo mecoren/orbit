@@ -99,6 +99,7 @@ import {
   sortDir,
   sortKey,
   layout,
+  taskById,
   taskContextMenu,
   taskHasFlag,
   taskReminders,
@@ -1369,7 +1370,6 @@ export function QuickAddBar() {
           placeholder="添加任务，回车创建"
           accessibilityLabel="快速添加"
           testID="quick-add-input"
-          submitBehavior="submit"
           value={quickTitle()}
           onChange={(e) => quickTitle.set(e.value)}
           onSubmit={async (e) => {
@@ -1979,8 +1979,14 @@ export function TaskContextMenuOverlay() {
       });
     }
   });
-  const dueTask = () => tasks().find((row) => row.id === dueTaskId()) ?? null;
-  const reminderTask = () => tasks().find((row) => row.id === reminderTaskId()) ?? null;
+  const dueTask = () => {
+    const id = dueTaskId();
+    return id == null ? null : taskById().get(id) ?? null;
+  };
+  const reminderTask = () => {
+    const id = reminderTaskId();
+    return id == null ? null : taskById().get(id) ?? null;
+  };
   const panelHeight = () => {
     switch (panel()) {
       case "main":
@@ -2009,7 +2015,7 @@ export function TaskContextMenuOverlay() {
     <>
       <If when={taskContextMenu()}>
         {(menu) => (
-          <If when={tasks().find((row) => row.id === menu().taskId)}>
+          <If when={taskById().get(menu().taskId) ?? null}>
             {(task) => {
               const close = () => {
                 panel.set("main");
