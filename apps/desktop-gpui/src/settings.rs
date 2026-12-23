@@ -160,7 +160,12 @@ impl Settings {
 
     /// 字号档位 0..=4 → 缩放（与 React `font_size_level` 同档：12/13/14/15/16）。
     pub fn font_scale(&self) -> f32 {
-        match self.font_size_level {
+        Self::font_scale_for_level(self.font_size_level)
+    }
+
+    /// 字号档位缩放纯函数（验收钩子 `ORBIT_START_FONT_SIZE` 与默认路径共用）。
+    pub fn font_scale_for_level(level: u32) -> f32 {
+        match level {
             0 => 12. / 13.,
             1 => 1.,
             2 => 14. / 13.,

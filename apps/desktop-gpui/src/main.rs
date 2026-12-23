@@ -26,22 +26,27 @@ fn main() {
     orbit_gpui::PROCESS_START
         .set(std::time::Instant::now())
         .ok();
+    orbit_gpui::startup_trace("main_enter");
     // 文件日志 + 崩溃留痕：{data}/logs/app_log.log（4MB×5）与 crash.log（1MB×2）。
     // 与 Tauri 壳的 tauri-plugin-log/panic hook 同口径；目录不可写时静默退化 stderr。
     orbit_gpui::logging::init(&orbit_gpui::service::resolve_data_dir());
+    orbit_gpui::startup_trace("logging_done");
 
     // 单实例：第二个实例把已有窗口提到前台后直接退出（与 Tauri 壳 single_instance 插件同口径）。
     let Some(_single_instance) = single_instance::acquire() else {
         log::info!("orbit-gpui: another instance is running, activating it and exiting");
         return;
     };
+    orbit_gpui::startup_trace("singleton_done");
     // 先写一次心跳，主循环随后每 2s 刷新（UI 卡死时心跳停走，供第二实例判活）。
     single_instance::heartbeat();
 
     gpui_kit::application()
         .with_assets(assets::OrbitAssets)
         .run(move |cx: &mut App| {
+            orbit_gpui::startup_trace("app_run_enter");
             gpui_kit::init(cx);
+            orbit_gpui::startup_trace("gpui_init_done");
 
             // 高对比度：调色板切最大对比档，窗口退 Mica（透壁纸会破坏对比度）。
             let high_contrast = theme::system_high_contrast();
@@ -52,6 +57,7 @@ fn main() {
             // 遮罩合成层与窗口背景同一判据（见下方 WindowOptions）。
             let opaque = high_contrast || std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
             theme::set_backdrop(!opaque && mica::supported_on_this_machine());
+            orbit_gpui::startup_trace("theme_env_done");
 
             // 恢复上次窗口位置/尺寸；没有存档或存档损坏时居中打开。
             // 存档可能来自更高分辨率的屏幕（或本机 175% DPI 下按物理像素存下的
@@ -71,8 +77,17 @@ fn main() {
             if launched_hidden {
                 log::info!("orbit-gpui: launched hidden (autostart)");
             }
+            // 截图/验收辅助：`ORBIT_START_WINDOW=900x600` 强制初始逻辑尺寸（高 DPI 矩阵用）。
+            let forced_bounds = std::env::var("ORBIT_START_WINDOW").ok().and_then(|value| {
+                let (width, height) = value.split_once('x')?;
+                let width: f32 = width.trim().parse().ok()?;
+                let height: f32 = height.trim().parse().ok()?;
+                (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| {
+                    WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))
+                })
+            });
             let options = WindowOptions {
-                window_bounds: Some(restored.unwrap_or(fallback)),
+                window_bounds: Some(forced_bounds.or(restored).unwrap_or(fallback)),
                 window_min_size: Some(size(
                     px(theme::WINDOW_MIN_WIDTH),
                     px(theme::WINDOW_MIN_HEIGHT),
@@ -95,9 +110,20 @@ fn main() {
                 ..Default::default()
             };
 
+            orbit_gpui::startup_trace("pre_open_window");
             // gpui 0.3 起 `open_window` 异步返回 Task；短命 Task 会被取消，
             // 必须持有并等待完成后再装托盘/热键（窗口句柄这时才存在）。
             let open = cx.open_window(options, |window, cx| {
+                orbit_gpui::startup_trace("window_closure_enter");
+                // 验收辅助：`ORBIT_FORCE_SCALE_FACTOR=1.75` 强制逻辑 DPI 倍率，
+                // 在无硬件缩放切换的 CI/本机也能覆盖分数 DPI 的像素对齐路径。
+                if let Ok(value) = std::env::var("ORBIT_FORCE_SCALE_FACTOR")
+                    && let Ok(scale) = value.trim().parse::<f32>()
+                    && scale.is_finite()
+                    && scale > 0.
+                {
+                    window.set_scale_factor(scale);
+                }
                 window.set_window_title(i18n::window_title());
                 // 关闭按钮默认收进托盘（最小化）；托盘「退出」才会真正退出。
                 // 退出前同步（R10）：X / 托盘退出都只置请求，由 OrbitApp 决定
@@ -121,11 +147,14 @@ fn main() {
                     tray::set_window_visible(window, false);
                     false
                 });
+                orbit_gpui::startup_trace("before_app_new");
                 let view = cx.new(|cx| app::OrbitApp::new(window, cx));
+                orbit_gpui::startup_trace("after_app_new");
                 // 窗口建好后再启动门控：解锁页需要已挂载的输入框实体。
                 view.update(cx, |this, cx| this.start_boot(cx));
                 cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
             });
+            orbit_gpui::startup_trace("open_window_called");
 
             cx.spawn(async move |cx| {
                 if let Err(err) = open.await {

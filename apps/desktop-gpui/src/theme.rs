@@ -298,17 +298,19 @@ fn read_system_accent() -> Option<(u32, u32)> {
     None
 }
 
-/// sRGB 相对亮度（0.2126R + 0.7152G + 0.0722B，线性化后）。
-fn relative_luminance(hex: u32) -> f32 {
-    let channel = |shift: u32| {
-        let value = ((hex >> shift) & 0xFF) as f32 / 255.;
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+/// 强调色上的前景色：墨色与白色取对比度更高者（WCAG 相对亮度）。
+///
+/// 旧实现按 0.55 阈值切白/黑，导致 `deep-sea` #38bdf8（亮度 0.44）上的白字
+/// 对比度仅 ~2.1:1；按实际对比度择优后浅蓝/橙/绿都落到深墨字，满足 ≥3:1。
+fn on_accent_for(hex: u32) -> Hsla {
+    let ink: Hsla = rgb(0x111114).into();
+    let white: Hsla = rgb(0xffffff).into();
+    let bg: Hsla = rgb(hex).into();
+    if contrast_ratio(ink, bg) >= contrast_ratio(white, bg) {
+        ink
+    } else {
+        white
+    }
 }
 
 /// 窗口尺寸基线：与 Tauri 版一致（1280×832 / min 900×600）。
@@ -638,12 +640,7 @@ impl Palette {
         });
         if let Some(hex) = accent {
             palette.accent = rgb(hex).into();
-            // 亮色强调色配深字、深色强调色配白字（阈值按 sRGB 亮度）。
-            palette.on_accent = if relative_luminance(hex) > 0.55 {
-                rgb(0x111114).into()
-            } else {
-                rgb(0xffffff).into()
-            };
+            palette.on_accent = on_accent_for(hex);
         }
         palette
     }
@@ -671,11 +668,7 @@ impl Palette {
         palette.hover_strong = rgba(preset.hover_tint.0, (preset.hover_tint.1 + 0.06).min(0.50));
         palette.press = rgba(preset.hover_tint.0, (preset.hover_tint.1 + 0.10).min(0.50));
         palette.accent = accent;
-        palette.on_accent = if relative_luminance(preset.accent) > 0.55 {
-            rgb(0x111114).into()
-        } else {
-            rgb(0xffffff).into()
-        };
+        palette.on_accent = on_accent_for(preset.accent);
         palette.selection = accent;
         palette.fav = accent;
         palette.scroll_thumb = rgba(preset.ink, if preset.dark { 0.20 } else { 0.22 });

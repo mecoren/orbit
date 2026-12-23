@@ -244,3 +244,33 @@ fn select_host_steps_and_picks_with_keyboard(cx: &mut TestAppContext) {
         "选中后 83ms 收起窗内不再消费键"
     );
 }
+
+/// 分数 DPI（125%/150%/175%/200%）下原语仍可绘制、缩放因子按设置生效。
+#[gpui::test]
+fn fractional_scale_factors_keep_primitives_drawable(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| CounterView {
+        clicks: Rc::new(Cell::new(0)),
+        focus: cx.focus_handle(),
+    });
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            window.set_scale_factor(scale);
+            window.draw(cx).clear(cx);
+            assert!(
+                (window.scale_factor() - scale).abs() < 1e-6,
+                "缩放因子应保持 {scale}，实际 {}",
+                window.scale_factor()
+            );
+            assert!(
+                window.viewport_size().width > px(0.),
+                "分数 DPI {scale} 视口宽度不得坍缩"
+            );
+        }
+        // 画回 1.0 后再释放视图，确认视图在多次分数缩放后仍可读。
+        window.set_scale_factor(1.0);
+        window.draw(cx).clear(cx);
+        let _ = view.read(cx);
+    });
+}

@@ -1233,14 +1233,23 @@ impl OrbitApp {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
             )
         });
-        theme::set_font_scale(settings.font_scale());
+        // 截图/验收辅助：ORBIT_START_FONT_SIZE=0..4 直接以指定字号档启动（高 DPI 矩阵）。
+        let font_level = std::env::var("ORBIT_START_FONT_SIZE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(settings.font_size_level)
+            .min(4);
+        theme::set_font_scale(crate::settings::Settings::font_scale_for_level(font_level));
         // 截图辅助：ORBIT_START_FONT_WEIGHT=0..4 直接以指定字重启动（60 号证据图）。
         let weight_level = std::env::var("ORBIT_START_FONT_WEIGHT")
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(settings.font_weight_level);
         theme::set_font_weight_level(weight_level);
-        theme::set_palette_preset(&settings.color_palette);
+        // 截图/验收辅助：ORBIT_START_PALETTE_PRESET 直接指定主题预设（高 DPI 矩阵）。
+        let palette_preset = std::env::var("ORBIT_START_PALETTE_PRESET")
+            .unwrap_or_else(|_| settings.color_palette.clone());
+        theme::set_palette_preset(&palette_preset);
         theme::set_follow_system_accent(settings.follow_system_accent);
         theme::set_accent_override(
             settings
@@ -4207,6 +4216,7 @@ impl Render for OrbitApp {
             }
         }
         let probes = probe_env();
+        crate::startup_trace_once("first_render");
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
         if !self.geometry_probed && probes.geometry {
@@ -4218,7 +4228,7 @@ impl Render for OrbitApp {
                 .unwrap_or(0);
             log::info!(
                 target: "orbit::geometry",
-                "window={}x{} first_frame_ms={} titlebar={} tabs={} status={} nav={} details={} row={} group_header={} table_header={}",
+                "window={}x{} first_frame_ms={} titlebar={} tabs={} status={} nav={} details={} row={} group_header={} table_header={} scale={}",
                 bounds.size.width,
                 bounds.size.height,
                 first_frame_ms,
@@ -4230,6 +4240,7 @@ impl Render for OrbitApp {
                 ROW_HEIGHT,
                 GROUP_HEADER_HEIGHT,
                 TABLE_HEADER_HEIGHT,
+                window.scale_factor(),
             );
         }
         // 历史 `notice = Some(…)` 统一转成右下 Toast：文案归类 + 下一帧出现，
