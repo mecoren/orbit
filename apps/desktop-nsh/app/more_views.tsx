@@ -8,6 +8,7 @@ import {
   Icon,
   ScrollArea,
 } from "./kit";
+import { BatchActionBar } from "./batch_bar";
 import {
   batchMode,
   detailPaneOpen,
@@ -101,6 +102,7 @@ export function TableView() {
   return (
     <View class="flex-1 min-h-0 flex-col px-[16px] py-[12px]">
       <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border overflow-hidden">
+        <BatchActionBar />
         <View class="h-[34px] shrink-0 flex-row items-center gap-[8px] px-[22px] border-b border-border">
           <View class="w-[18px] shrink-0" />
           <View
@@ -452,6 +454,7 @@ export function BoardView() {
   const acceptsTask = (value: unknown) => parseTaskDrag(value) != null;
   return (
     <View class="flex-1 min-h-0 flex-col">
+      <BatchActionBar />
       <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[16px]">
         <Text class="text-[13px] font-medium text-muted-foreground">
           分组：{group() === "status" ? "状态" : group() === "priority" ? "优先级" : "项目"}
@@ -564,6 +567,8 @@ export function MatrixView() {
   const listHeight = (count: number) =>
     Math.min(Math.max(140, count * 76), Math.max(220, Math.floor((windowSize().height - 360) / 2)));
   return (
+    <View class="flex-1 min-h-0 flex-col">
+    <BatchActionBar />
     <ScrollArea class="flex-1 min-h-0">
       <View class="flex-row flex-wrap gap-[10px] p-[16px]">
         <Each of={meta} key={(item) => item.title}>
@@ -609,5 +614,6 @@ export function MatrixView() {
         </Each>
       </View>
     </ScrollArea>
+    </View>
   );
 }

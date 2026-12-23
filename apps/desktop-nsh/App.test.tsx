@@ -769,6 +769,27 @@ test("undoes detail field edits and single task completion", async () => {
   expect(restored).toBe(true);
 });
 
+test("keeps the batch action bar available in board and table views", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const title = `看板批量 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.rightClick(`text:${title}`);
+  await app.waitFor("label:多选任务", { timeout: 15000 });
+  await app.press("label:多选任务");
+  await app.waitFor("text:已选 1 项", { timeout: 15000 });
+  await app.press("label:更多操作");
+  await app.press("text:看板");
+  await app.waitFor("label:批量完成", { timeout: 15000 });
+  expect(app.texts()).toContain("已选 1 项");
+  await app.press("label:更多操作");
+  await app.press("text:表格");
+  await app.waitFor("label:批量完成", { timeout: 15000 });
+  await app.press("label:退出批量选择");
+});
+
 test("renders sync conflict records from the bridge", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
