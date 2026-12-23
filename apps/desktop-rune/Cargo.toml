@@ -125,10 +125,11 @@ opt-level = 2
 debug = 0
 
 [profile.release]
-# 只 strip 符号，不启用 LTO/codegen-units=1：Rune 的 wgpu/parley 依赖图在
-# 本机并发构建下 thin LTO 单 crate 可跑 >60min；strip 已能把 76.8MB 压到
-# 目标安装包 ≤20MiB，且不改变滚动帧耗时。后续无并发时可单独试 LTO 批次。
+# 2026-12-23 R56：再压包体（P5 目标安装包 ≤15MiB）启用 thin LTO + 单 codegen
+# 单元（此前只 strip；R55 panic=abort 后 54.45MiB exe / 16.94MiB NSIS）。
 strip = true
+lto = "thin"
+codegen-units = 1
 # 桌面壳 release 无跨 FFI 的 panic 恢复语义：abort 去掉展开表/landing pad，
 # 缩减 exe 与 NSIS 包体（2026-12-22 R55 起；测试 profile 仍走 unwind）。
 panic = "abort"
