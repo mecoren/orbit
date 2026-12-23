@@ -472,13 +472,17 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             .px(SPACE_TEN)
             .gap(SPACE_XS)
             .center_y();
-        let labels = s
+        let (label_ids, labels) = s
             .snapshot
             .as_ref()
-            .and_then(|snap| snap.task_labels.get(&id))
-            .map(|labels| labels.as_slice())
-            .unwrap_or(&[]);
-        for label in labels.iter().take(2) {
+            .map(|snap| {
+                let ids = snap.task_label_ids(id);
+                let labels: Vec<&orbit_core::models::business::TodoLabel> =
+                    snap.task_labels_for(id).take(2).collect();
+                (ids, labels)
+            })
+            .unwrap_or((&[], Vec::new()));
+        for label in labels {
             chips = chips.child(
                 text(label.title.clone())
                     .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
@@ -491,14 +495,14 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .truncate(),
             );
         }
-        if labels.len() > 2 {
+        if label_ids.len() > 2 {
             chips = chips.child(
-                text(format!("+{}", labels.len() - 2))
+                text(format!("+{}", label_ids.len() - 2))
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint),
             );
         }
-        if labels.is_empty() {
+        if label_ids.is_empty() {
             chips = chips.child(text("—").font(theme::style(theme::TEXT_XS)).color(p.faint));
         }
         r = r.child(chips).child(el().w(COL_DIVIDER_WIDTH));

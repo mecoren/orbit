@@ -213,6 +213,7 @@
         "maxMs": 60
       },
       "$measuredSource": "apps/desktop-rune/scripts/present_probe.py（24 samples；input_to_present p50/p95/max，含 60Hz 等待；R50 GPU/Mica 默认 tooling release 20k 两跑上界：run1 p50 10.453/p95 26.692/max 59.4ms；run2 9.077/25.926/52.894ms；run1 记入 measured；阈值 12/30/60）"
-    }
+    },
+    "$r55Remarks": "2026-12-23 R55 复采（HEAD 工作区，生产 release 57,092,096 B sha256 前 16 7ed70ea4f75e0785，panic=abort）：20k 暖启 126ms / WS 183.2–184.8MB / private 153.5MB；50k 69ms / WS 218.3MB / private 188.5MB；100k 97ms / WS 255.0MB / private 228.7MB（均干净 20k/50k/100k 夹具、0 reminders）。20k/100k WS 高于 R50 基线阈值（125.2/193.0MB，R50 pin c5cfdca44d；R54 追新至 f4b57769 +700 提交后上游运行内存上浮），门禁阈值按「只许收紧」未放宽、measured 仍为 R50 终验读数；本机当前为锁屏/受限会话（GPU present 线程 30s 内忙等，idle 读数不作门禁）。上游内存回归已登记 docs/41 §五 R-P1-3。"
   }
 }

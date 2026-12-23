@@ -594,7 +594,7 @@ fn list_body(s: &State, p: &Palette) -> El {
 
 fn row_key<'a>(s: &'a State, i: usize) -> Cow<'a, str> {
     match &s.rows[i] {
-        ListRow::Header { key, .. } => Cow::Borrowed(key.as_str()),
+        ListRow::Header(header) => Cow::Borrowed(header.key.as_str()),
         ListRow::Task(idx) => Cow::Owned(format!("task-{}", s.task_refs[*idx].id)),
     }
 }
@@ -636,13 +636,13 @@ fn row_version(
 
 fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
     match &s.rows[i] {
-        ListRow::Header {
-            key,
-            title,
-            count,
-            kind,
-        } => {
+        ListRow::Header(header) => {
             // 静态分组头：切视图/弹层动画期间同一 rows_gen 内复用上一帧子树。
+            let header = header.as_ref();
+            let key = &header.key;
+            let title = &header.title;
+            let count = header.count;
+            let kind = header.kind;
             let collapsed = s.collapsed.contains(key);
             let version = (
                 s.rows_gen,
@@ -653,7 +653,7 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
                 collapsed,
             );
             rune::memo(format!("list-head-{key}"), version, || {
-                header_row(p, key, title, *count, *kind, collapsed)
+                header_row(p, key, title, count, kind, collapsed)
             })
         }
         ListRow::Task(idx) => {
@@ -790,12 +790,9 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     if overdue && !done {
         title_cell = title_cell.child(widgets::soft_chip(p, "已逾期", p.danger));
     }
-    if let Some(labels) = s
-        .snapshot
-        .as_ref()
-        .and_then(|snap| snap.task_labels.get(&id))
-    {
-        for (i, label) in labels.iter().take(2).enumerate() {
+    if let Some(snap) = s.snapshot.as_ref() {
+        let label_ids = snap.task_label_ids(id);
+        for (i, label) in snap.task_labels_for(id).take(2).enumerate() {
             title_cell = title_cell.child(
                 row()
                     .key(format!("label-{i}"))
@@ -803,6 +800,8 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .px(SPACE_MD)
                     .gap(SPACE_XS)
                     .center_y()
+                    .min_w(0.0)
+                    .shrink()
                     .radius(RADIUS_PILL)
                     .fill(p.on_card(p.hover))
                     .child(
@@ -813,13 +812,16 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .child(
                         text(label.title.clone())
                             .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                            .color(p.muted),
+                            .color(p.muted)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate(),
                     ),
             );
         }
-        if labels.len() > 2 {
+        if label_ids.len() > 2 {
             title_cell = title_cell.child(
-                text(format!("+{}", labels.len() - 2))
+                text(format!("+{}", label_ids.len() - 2))
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint),
             );
@@ -842,6 +844,8 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .key(format!("reminder-{id}"))
                     .gap(2.0)
                     .center_y()
+                    .min_w(0.0)
+                    .shrink()
                     .help(if fired {
                         format!("提醒已到期（{}）", logic::format_hm(remind_at))
                     } else {
@@ -851,7 +855,10 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .child(
                         text(logic::format_hm(remind_at))
                             .font(theme::style(theme::TEXT_MICRO))
-                            .color(color),
+                            .color(color)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate(),
                     ),
             );
         }
@@ -861,12 +868,16 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .key(format!("relation-{id}"))
                     .gap(2.0)
                     .center_y()
+                    .min_w(0.0)
                     .help(format!("关联任务 {count} 个"))
                     .child(meta_icon(&icons::LINK))
                     .child(
                         text(count.to_string())
                             .font(theme::style(theme::TEXT_MICRO))
-                            .color(p.faint),
+                            .color(p.faint)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate(),
                     ),
             );
         } else if snap.relation_task_ids.contains(&id) {
@@ -877,14 +888,20 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         title_cell = title_cell.child(
             text(format!("{:.0}%", task.percent_done))
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint),
+                .color(p.faint)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
         );
     }
     if task.duration_minutes.is_some() {
         title_cell = title_cell.child(
             text(logic::duration_label(task.duration_minutes))
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint),
+                .color(p.faint)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
         );
     }
 
@@ -1093,6 +1110,8 @@ fn batch_button_tx(
         .label(label)
         .h(24.0)
         .px(SPACE_MD)
+        .min_w(0.0)
+        .shrink()
         .center()
         .radius(RADIUS)
         .hover(p.hover)
@@ -1101,7 +1120,10 @@ fn batch_button_tx(
         .child(
             text(label)
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.muted),
+                .color(p.muted)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
         )
 }
 
@@ -1117,6 +1139,8 @@ fn batch_button(
         .label(label)
         .h(24.0)
         .px(SPACE_MD)
+        .min_w(0.0)
+        .shrink()
         .center()
         .radius(RADIUS)
         .hover(p.hover)
@@ -1125,6 +1149,9 @@ fn batch_button(
         .child(
             text(label)
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.muted),
+                .color(p.muted)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
         )
 }

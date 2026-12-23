@@ -111,21 +111,15 @@ const TAURI_ONLY = new Map([
   ["business_api::get_todo_reminder", "同上"],
   ["business_api::get_todo_task_relation", "同上"],
   // —— 壳层序列化 / 事件流：Rune 直接消费 core 类型，无 IPC 层 ——
-  ["changelog_api::changelog_versions", "Rune 关于页直接读 models::changelog::all()"],
   ["oss_components_api::oss_components", "Rune 关于页只列本壳直接依赖（OSS_COMPONENTS 常量）"],
-  ["sync_conflict_api::count_conflicts", "Rune 冲突页按列表本地计数"],
   ["todo_api::task_description_flags", "Rune 列表行直接读快照 has_description"],
   ["todo_api::recalc_task_percent_done", "core 子任务写路径内部已重算；Rune 无独立 UI 命令"],
   ["todo_api::update_todo_project_sort_order", "Rune 走 update_project_layout（update_todo_project 带 sort_order）批量落位"],
-  ["trash_api::trash_meta", "Rune 只读保留档位（get_trash_retention_days）"],
   ["asset_api::gc_local_attachments", "Rune 启动轻维护/手动维护内部覆盖，无独立入口"],
   ["business_api::list_todo_task_relations", "Rune 详情走 todo_api::list_task_relations 双向下推；Tauri 走分页通道内存过滤"],
-  ["full_sync_backup_api::save_backup_prefs", "Rune 走 full_sync_backup::save_prefs（service 封装）"],
-  ["cloud_sync_api::force_sync", "同上"],
   ["cloud_sync_api::get_state", "Rune 同步状态在 State 内（进度/取消/结果），无 IPC 查询"],
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；Rune 无 IPC 层"],
   ["cloud_sync_api::result_to_json", "同上"],
-  ["csv_import_api::import_limits", "Rune 本地文件选择后 check_import_bytes 自校验"],
   ["holiday_api::is_holiday_on", "Rune 日历一次取全年 holiday_map，按日查表"],
 ]);
 
@@ -142,7 +136,6 @@ const RUNE_ONLY = new Map([
   ["full_sync_backup_api::peek_backup_preview_from_path", "Rune 恢复前预览（Tauri 同能力在 full_sync_cmd）"],
   ["full_sync_backup_api::delete_backup", "Rune 备份删除（Tauri 在 full_sync_cmd）"],
   ["ics_import_api::map_ics_rows", "Rune ICS 导入落库映射（Tauri 走 ics_export_cmd 对侧）"],
-  ["trash_api::get_trash_retention_days", "Rune 回收站保留档位（Tauri trash_meta 的字段子集）"],
   ["csv_import_api::check_import_bytes", "Rune 本地文件选择后自校验字节上限"],
   [
     "holiday_api::holiday_fetch_year_max",

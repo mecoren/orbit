@@ -79,6 +79,10 @@ pub fn notify_due(
 fn show_and_wait(job: NotifyJob) {
     let NotifyJob { handle, pool, row } = job;
     let reminder_id = row.id;
+    if !crate::aumid::identity_available() {
+        log::debug!("notify: skip system toast (notification identity unavailable)");
+        return;
+    }
     {
         let Ok(mut active) = ACTIVE_NOTIFICATIONS.lock() else {
             return;
@@ -238,6 +242,10 @@ fn fmt_time(ms: i64) -> String {
 
 /// 每日摘要系统通知（正文由 core `summary_body` 生成；失败只记日志）。
 pub fn notify_digest(body: &str) {
+    if !crate::aumid::identity_available() {
+        log::debug!("notify: skip digest toast (notification identity unavailable)");
+        return;
+    }
     let mut notification = notify_rust::Notification::new();
     #[cfg(target_os = "windows")]
     {
@@ -280,6 +288,10 @@ pub fn notify_digest(body: &str) {
 
 /// 首次收进托盘的一次性系统提示（此后只有托盘图标可恢复；退出走托盘菜单）。
 pub fn notify_tray_hint() {
+    if !crate::aumid::identity_available() {
+        log::debug!("notify: skip tray hint (notification identity unavailable)");
+        return;
+    }
     let mut notification = notify_rust::Notification::new();
     #[cfg(target_os = "windows")]
     {

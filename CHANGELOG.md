@@ -35,6 +35,17 @@
 - **性能复采与边界**：干净 20k 首帧 **487ms** / WS **97.2MB** / render p95 **0.404ms** / idle **0 s/5s**；50k 499ms / 114.5MB；100k 520ms / **157.9MB**（>150 → P6 9）；`baselines.json#gpui` 已回写（measuredAt=2026-12-23）。docs/42 复评 **90.10 → 93.00**（UI 29.10 / 功能 35.00 / 性能 28.90）；三平台真机/读屏/真实签名升级/175% 以外物理 DPI、F1 余 24 条等价读白名单、F2 test-data 合并与 U3 present p95 探针仍为边界。
 
 
+### Rune R55：满分冲刺复评——高 DPI/主题矩阵、UIA+IME 实测、跨壳 6 能力与 0.1.5 重打（2026-12-23）
+
+- **UI 表现力 / 高 DPI 矩阵（U1/U4）**：新增 `src/lib.rs::tests::dpi_theme_overlay_matrix_have_no_escape`（150%/175% Env.scale × 6 套主题预设 × 亮暗 × 字号档 0/2/4 × 主视图 5 + 日历五档 + 快捷视图 8 + 3 页面 + 关于 4 页签 + 13 设置分区 + 20 弹层 + 详情编辑态 + 云端孤儿 = **354 场景**全零横向 Escape）；顺带修复 12 类真实溢出：详情截止/开始/时长/子任务编辑 `TextInput` 缺可收缩 flex 槽、标签芯片/关联行/提醒行未截断、提醒四档预设与相对档胶囊越界、标签选择器/重复模式段大字号溢出、日历窄格任务计数挤掉日期徽标、年视图迷你日号分数 DPI 溢出、四象限信息行按可用宽度预算（`measure` + `take`）、批量条 10 钮可收缩截断、`detail-resize` 贴卡片左缘。
+- **无障碍（U6）**：修 `scripts/uia-probe.ps1`——输入后页头搜索框随查询词重建使旧 AutomationElement Pattern 失效 → 读值前按 AutomationId 重取节点；`SendKeys` 前 `AppActivate` 激活主窗。真实 release 进程实测：`CHECKBOXES=33 … FOCUSABLE=True`、`TOGGLE before=Off after=removed`、`IME_VALUE=你好 / IME_OK / UIA_OK`。
+- **功能对齐（F1）**：跨壳共享能力 127→**133**：`cloud_sync_api::force_sync`（手动/退出/启动同步等待引擎空闲 3s）、`trash_api::trash_meta`、`full_sync_backup_api::save_backup_prefs`（async + `Msg::BackupPrefsSaved`）、`sync_conflict_api::count_conflicts`（权威待处理计数 + 角标/冲突页）、`csv_import_api::import_limits`（CSV 弹层限额）、`changelog_api::changelog_versions`（关于页/搜索目录）；`rune-parity` 白名单 34→**28** / Rune 独有 12→**11**，P0=0。
+- **系统集成 / 数据安全（F3/F5）**：`aumid::identity_available()` + `identity_present()` 只读复用已有身份，身份缺失时跳过 `notify_due`/`notify_digest`/`notify_tray_hint` 防 notify-rust 等待线程自旋（+回归用例）；Windows Credential Manager 自检 `KEYRING_OK`。
+- **发布/包体（F4/P5）**：release profile `panic = "abort"` + 平台专属 Rune 特性按 `target_os` 拆到 target-specific deps；生产 release `orbit-rune.exe` **57,092,096 B（54.45 MiB）**（−28.5%）；重打 0.1.5 NSIS `Orbit-Rune_0.1.5_x64-setup.exe` **17,764,508 B（16.94 MiB）**（原 19.85 MiB）；`release-artifacts-audit` Rune OK。
+- **性能收口（承接并发会话遗留 WIP，本轮验证并纳入）**：`ListRow::Header(Box<ListHeader>)`（64→16B）、`Snapshot` 标签投影去重（`task_label_index` + `label_index` 单份标签定义）、看板整列子树 `rune::memo`。
+- **测试/自动化（F7）**：`cargo test --lib` **268 passed**（单线程 ×2）；CI `rune-shell` 单测改 `-- --test-threads=1`；`rune-style-audit` 54→**60/60**（新增 6 组 R55 守卫）。
+- **诚实回落与边界**：新 pin `f4b57769` 干净夹具复采 20k WS 183–185MB / private 153.5MB、50k 218.3MB、100k 255.0MB（R50 基线 125.2/193.0），登记 **R-P1-3 上游内存回归**（`baselines.json#rune.$r55Remarks`，门禁阈值未放宽）→ docs/41 复评分 P2 9→7、P6 9→8；总分 **84.90 → 87.30**（UI 27.10 / 功能 35.20 / 性能 25.00）。`perf_interact` 本轮受并行编译负载、`present_probe` 受限会话 0 trace 不作门禁；锁屏 GPU present 忙等、物理 175% 显示器、读屏、mac/Linux 真机、签名升级、rune-kit 两项硬编码、剩余 28 条快照/详情等价读白名单仍为边界。
+
 ### Rune R54：端到端全流程交付——上游追新 9c801146、功能/UI/性能审计收口（2026-12-22）
 
 - **上游追新**：Rune / Rune Kit `4093099add` → 终验前追新至互联网最新 dev `f4b57769`（2026-12-22 12:20 +1100，自旧 pin +102 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊/drop-shadow uniform 打包、SVG FilterGraph/tight-bbox 复用、paint glyph 索引、BlurAtlas 顶点流 GPU slab、PNG/JPEG/WebP/AVIF/GIF/APNG 流式解码、a11y RootWebArea/scroll 焦点重定向/UIA Link 与 live-document range 修复、flex min-size 布局修复、text/font 形状缓存、input/focus 修复等）；零 API 适配；关于页/诊断/README 版本串同步 `dev f4b57769`；三阶段计划落 `docs/39`。

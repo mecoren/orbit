@@ -439,8 +439,11 @@ jobs:
       - name: clippy（-D warnings）
         run: cargo clippy --all-targets -- -D warnings
 
+      # 单线程：主题字体缩放/全局 Kit 是进程级测试状态（R54 本地口径 266×2 为
+      # `--test-threads=1`）；并行会在菜单几何/日历矩阵等用例间串状态产生假红。
+      # 新增的高 DPI/主题预设/20 弹层零 Escape 矩阵也在此步跑。
       - name: 单元测试
-        run: cargo test --lib
+        run: cargo test --lib -- --test-threads=1
 
   nsh-shell:
     runs-on: windows-latest

@@ -340,6 +340,60 @@ ok(
     /timeline_cache_buckets_blocks_by_local_day/.test(libSource),
 );
 
+// ── 9. R55 端到端守卫（高 DPI/主题矩阵、真实弹层零逃逸、跨壳能力接入） ────
+const detailView = read("views/detail.rs");
+const matrixView = read("views/matrix.rs");
+const calendarView = read("views/calendar.rs");
+ok(
+  "高 DPI 150%/175% × 6 主题预设 × 字号档 × 20 弹层零 Escape 矩阵用例在位",
+  /dpi_theme_overlay_matrix_have_no_escape/.test(libSource) &&
+    /1\.75/.test(libSource) &&
+    /"emerald-night"/.test(libSource) &&
+    /Overlay\/BatchLabels/.test(libSource) &&
+    /Detail\/RepeatEditor/.test(libSource) &&
+    /Settings\/CloudOrphans/.test(libSource) &&
+    /state\.apply_theme_preset\(preset\)/.test(libSource),
+);
+ok(
+  "详情属性输入（截止/开始/时长/子任务编辑）走可收缩 flex 槽，关系/提醒行可截断",
+  (detailView.match(/el\(\)\.grow\(1\.0\)\.min_w\(0\.0\)\.center_y\(\)\.child\(/g) ?? []).length >= 4 &&
+    /relation-row-/.test(detailView) &&
+    /\.min_w\(0\.0\)\s*\.shrink\(\)/.test(detailView) &&
+    /detail-reminder-presets/.test(detailView) &&
+    /preset_btn/.test(detailView),
+);
+ok(
+  "四象限信息行按可用宽度预算（measure + take），窄格/大字只保关键元信息",
+  /info_budget/.test(matrixView) &&
+    /rune::text::measure\(value, &\[\], micro, None\)/.test(matrixView) &&
+    /let mut take = \|want: f32\|/.test(matrixView) &&
+    /matrix-reminder-/.test(matrixView),
+);
+ok(
+  "日历窄格日期徽标让位任务计数 + 年视图迷你日号随大字号收缩",
+  /let show_day_count = calendar_content_width\(s\) >= 480\.0;/.test(calendarView) &&
+    /mini_day_style/.test(calendarView) &&
+    /tasks\.is_empty\(\) \|\| !show_day_count/.test(calendarView),
+);
+ok(
+  "批量条按钮可收缩截断（10 钮在 900 宽/特大字号下不横向溢出）",
+  /\.h\(24\.0\)\s*\.px\(SPACE_MD\)\s*\.min_w\(0\.0\)\s*\.shrink\(\)/.test(listView) &&
+    /fn batch_button\(/.test(listView),
+);
+ok(
+  "跨壳能力接入：force_sync/trash_meta/save_backup_prefs/count_conflicts/import_limits/changelog_versions",
+  /cloud_sync_api::force_sync/.test(read("service.rs")) &&
+    /trash_api::trash_meta/.test(read("service.rs")) &&
+    /full_sync_backup_api::save_backup_prefs/.test(read("service.rs")) &&
+    /sync_conflict_api::count_conflicts/.test(read("service.rs")) &&
+    /csv_import_api::import_limits/.test(dialogs) &&
+    /changelog_api::changelog_versions/.test(settingsView) &&
+    /Msg::BackupPrefsSaved/.test(read("state.rs")) &&
+    !/cloud_sync_api::force_sync/.test(paritySource) &&
+    !/trash_api::trash_meta/.test(paritySource) &&
+    !/csv_import_api::import_limits/.test(paritySource),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

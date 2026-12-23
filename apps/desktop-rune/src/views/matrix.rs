@@ -179,85 +179,164 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
     let id = task.id;
     let selected = s.multi.contains(&id) || s.selected == Some(id);
     let overdue = task.due.is_some_and(|due| due < now && !task.done);
-    let mut info = row().key("matrix-info").gap(SPACE_SM).center_y().min_w(0.0);
-    if let Some(labels) = s
-        .snapshot
-        .as_ref()
-        .and_then(|snap| snap.task_labels.get(&id))
-    {
-        for (i, label) in labels.iter().take(2).enumerate() {
-            info = info.child(
-                row()
-                    .key(format!("matrix-label-{i}"))
-                    .gap(SPACE_XS)
-                    .center_y()
-                    .child(
-                        el().size(6.0, 6.0)
-                            .radius(3.0)
-                            .fill(parse_hex(&label.hex_color, p.accent)),
-                    )
-                    .child(
-                        text(label.title.clone())
-                            .font(theme::style(theme::TEXT_MICRO))
-                            .color(p.muted),
-                    ),
-            );
+
+    // 信息行按象限格可用宽度做预算（实测文案宽度 + 图标/间距）：900 宽 + 详情并排时
+    // 格内只剩 ~60pt，先保截止/提醒，再按剩余预算放标签/项目/进度；放不下的项截断或
+    // 省略——整行不被撑出格宽（高 DPI / 大字号布局矩阵回归）。
+    let info_budget = {
+        let sidebar = s.sidebar_effective_width();
+        let detail = if s.detail_open { s.detail_width } else { 0.0 };
+        let content = (s.viewport_w - sidebar - detail - 4.0 * SPACE_LG).max(240.0);
+        let cell = (content - SPACE_MD) / 2.0;
+        (cell - 96.0).max(0.0)
+    };
+    let micro = theme::style(theme::TEXT_MICRO);
+    let measure = |value: &str| rune::text::measure(value, &[], micro, None).0;
+    let gap = SPACE_SM;
+    let mut remaining = info_budget;
+    let mut take = |want: f32| -> Option<f32> {
+        if remaining < 20.0 {
+            return None;
         }
-        if labels.len() > 2 {
-            info = info.child(
-                text(format!("+{}", labels.len() - 2))
-                    .font(theme::style(theme::TEXT_MICRO))
-                    .color(p.faint),
-            );
+        let take = want.min(remaining);
+        remaining = (remaining - take - gap).max(0.0);
+        Some(take)
+    };
+
+    let due_row = if task.due.is_some() {
+        let value = (*task.due_text).to_string();
+        let want = 12.0 + measure(&value).min(96.0);
+        take(want).map(|take| (value, take))
+    } else {
+        None
+    };
+    let reminder_row = s
+        .display_reminder(id, now, task.done)
+        .and_then(|(at, fired)| {
+            let hm = logic::format_hm(at);
+            let want = 12.0 + measure(&hm).min(76.0);
+            take(want).map(|take| (at, fired, take))
+        });
+    let mut label_rows: Vec<(String, rune::Color, f32)> = Vec::new();
+    if let Some(snap) = s.snapshot.as_ref() {
+        for label in snap.task_labels_for(id).take(2) {
+            let want = 14.0 + measure(&label.title).min(120.0);
+            let Some(take) = take(want) else {
+                break;
+            };
+            label_rows.push((
+                label.title.clone(),
+                parse_hex(&label.hex_color, p.accent),
+                take,
+            ));
         }
     }
-    if let Some(project) = task.project.and_then(|pid| s.project_of(pid)) {
+    let project_row = task
+        .project
+        .and_then(|pid| s.project_of(pid))
+        .and_then(|project| {
+            let want = measure(&project.title).min(96.0);
+            take(want).map(|take| {
+                (
+                    project.title.clone(),
+                    parse_hex(&project.hex_color, p.accent),
+                    take,
+                )
+            })
+        });
+    let percent_row = if task.percent_done > 0.0 && task.percent_done < 100.0 {
+        let value = format!("{:.0}%", task.percent_done);
+        let want = measure(&value);
+        take(want).map(|take| (value, take))
+    } else {
+        None
+    };
+
+    let mut info = row()
+        .key("matrix-info")
+        .gap(gap)
+        .center_y()
+        .min_w(0.0)
+        .shrink();
+    for (i, (title, color, take)) in label_rows.into_iter().enumerate() {
+        let text_w = (take - 14.0).max(12.0);
         info = info.child(
-            text(project.title.clone())
-                .font(theme::style(theme::TEXT_MICRO))
-                .color(parse_hex(&project.hex_color, p.accent))
-                .max_w(96.0)
+            row()
+                .key(format!("matrix-label-{i}"))
+                .gap(SPACE_XS)
+                .center_y()
+                .min_w(0.0)
+                .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+                .child(
+                    text(title)
+                        .font(micro)
+                        .color(p.muted)
+                        .max_w(text_w)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        );
+    }
+    if let Some((title, color, take)) = project_row {
+        info = info.child(
+            text(title)
+                .font(micro)
+                .color(color)
+                .max_w(take)
+                .min_w(0.0)
                 .truncate(),
         );
     }
-    if let Some((remind_at, fired)) = s.display_reminder(id, now, task.done) {
+    if let Some((at, fired, take)) = reminder_row {
         let color = if fired { p.danger } else { p.faint };
+        let text_w = (take - 12.0).max(12.0);
         info = info.child(
             row()
                 .key(format!("matrix-reminder-{id}"))
                 .gap(2.0)
                 .center_y()
                 .help(if fired {
-                    format!("提醒已到期（{}）", logic::format_hm(remind_at))
+                    format!("提醒已到期（{}）", logic::format_hm(at))
                 } else {
-                    format!("提醒 {}", logic::format_hm(remind_at))
+                    format!("提醒 {}", logic::format_hm(at))
                 })
                 .child(icon(&icons::BELL, 10.0).color(color))
                 .child(
-                    text(logic::format_hm(remind_at))
-                        .font(theme::style(theme::TEXT_MICRO))
-                        .color(color),
+                    text(logic::format_hm(at))
+                        .font(micro)
+                        .color(color)
+                        .max_w(text_w)
+                        .min_w(0.0)
+                        .truncate(),
                 ),
         );
     }
-    if task.due.is_some() {
+    if let Some((value, take)) = due_row {
+        let text_w = (take - 12.0).max(12.0);
         info = info.child(
             row()
                 .gap(2.0)
                 .center_y()
+                .help(value.clone())
                 .child(icon(&icons::CLOCK, 10.0).color(if overdue { p.danger } else { p.muted }))
                 .child(
-                    text(&*task.due_text)
-                        .font(theme::style(theme::TEXT_MICRO))
-                        .color(if overdue { p.danger } else { p.muted }),
+                    text(value)
+                        .font(micro)
+                        .color(if overdue { p.danger } else { p.muted })
+                        .max_w(text_w)
+                        .min_w(0.0)
+                        .truncate(),
                 ),
         );
     }
-    if task.percent_done > 0.0 && task.percent_done < 100.0 {
+    if let Some((value, take)) = percent_row {
         info = info.child(
-            text(format!("{:.0}%", task.percent_done))
-                .font(theme::style(theme::TEXT_MICRO))
-                .color(p.faint),
+            text(value)
+                .font(micro)
+                .color(p.faint)
+                .max_w(take)
+                .min_w(0.0)
+                .truncate(),
         );
     }
     row()

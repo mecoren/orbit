@@ -48,16 +48,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507f
     "aat",
     "autohint",
     "tt-hinting",
-    # 无障碍（UIA / AccessKit 树）与平台集成（Linux 托盘/深色/Wayland、macOS 菜单与 Metal、X11）
+    # 无障碍（UIA / AccessKit 树）；平台专属特性（Linux 托盘/深色/Wayland/X11、macOS 菜单与 Metal）
+    # 按 target_os 在下方 target-specific dependencies 中启用，避免 Windows 包体带上无用的平台代码。
     "a11y-tree",
     "accessibility",
-    "dbus",
-    "x11",
-    "wayland-csd-frame",
-    "wayland-csd-title",
-    "macos-standard-menus",
-    "metal-backend",
-    "metal-wgsl-compiler",
     # 附件缩略图/灯箱解码（png/jpeg/gif/webp + 动图；ico/bmp/svg 兜底）
     "png",
     "jpeg",
@@ -97,11 +91,15 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [target.'cfg(target_os = "macos")'.dependencies]
 # 同步密码持久会话：macOS Keychain（与 GPUI/Tauri 同服务名与账号）。
 keyring = { version = "3", features = ["apple-native"] }
+# macOS 专属渲染/菜单特性（Windows 包不再编译/链接 Metal 与 macOS 菜单代码）。
+rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = ["metal-backend", "metal-wgsl-compiler", "macos-standard-menus"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # 同步密码持久会话：Secret Service（GNOME Keyring/KWallet 经 DBus 实现）。
 # crypto-rust 避免为钥匙串额外引入 OpenSSL 依赖。
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# Linux 专属托盘/深色/Wayland/X11 特性。
+rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = ["dbus", "x11", "wayland-csd-frame", "wayland-csd-title"] }
 
 # Rune 官方要求：所有 patch 与本仓 rune 依赖同源同 rev。开发期用本地 checkout
 # 的 path 形态（docs/19 §5）；提交前切回 git rev（R3）。
@@ -131,3 +129,6 @@ debug = 0
 # 本机并发构建下 thin LTO 单 crate 可跑 >60min；strip 已能把 76.8MB 压到
 # 目标安装包 ≤20MiB，且不改变滚动帧耗时。后续无并发时可单独试 LTO 批次。
 strip = true
+# 桌面壳 release 无跨 FFI 的 panic 恢复语义：abort 去掉展开表/landing pad，
+# 缩减 exe 与 NSIS 包体（2026-12-22 R55 起；测试 profile 仍走 unwind）。
+panic = "abort"

@@ -5117,7 +5117,7 @@ mod tests {
         assert!(
             matches!(
                 rt.state.rows.first(),
-                Some(crate::logic::ListRow::Header { key, .. }) if key == "overdue"
+                Some(crate::logic::ListRow::Header(header)) if header.key == "overdue"
             ),
             "首行应为逾期分组头：{:?}",
             rt.state.rows.len()
@@ -5267,6 +5267,394 @@ mod tests {
             failures.is_empty(),
             "字号档 0/2/4 / 900×600 横向逃逸：{}",
             failures.join("; ")
+        );
+    }
+
+    /// R55：150%/175% 渲染缩放 × 6 套主题预设 × 字号档 × 主视图/关于页签/
+    /// 13 设置分区/20 种弹层的零横向 Escape 矩阵（高 DPI 与主题覆盖面守卫）。
+    #[test]
+    fn dpi_theme_overlay_matrix_have_no_escape() {
+        use crate::state::{DateTarget, Page, PlanDayState, QuickView, SimpleConfirm, ViewMode};
+        use orbit_core::api::cloud_sync_api::{CloudUnusedAttachmentView, CloudUnusedScanResult};
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+        use orbit_core::models::business::TodoTaskCreateInput;
+
+        fn reset_overlays(s: &mut State) {
+            s.page = Page::Todo;
+            s.quick = QuickView::All;
+            s.view_mode = ViewMode::List;
+            s.detail_open = true;
+            s.detail_project_open = false;
+            s.detail_labels_open = false;
+            s.detail_repeat_open = false;
+            s.detail_delete_open = false;
+            s.desc_preview_open = false;
+            s.palette_open = false;
+            s.search_open = false;
+            s.shortcut_help_open = false;
+            s.create_open = false;
+            s.project_editor_open = false;
+            s.label_editor.open = false;
+            s.filter_editor.open = false;
+            s.batch_labels_open = false;
+            s.review_open = false;
+            s.weekly_review.open = false;
+            s.plan_day.open = false;
+            s.triage.open = false;
+            s.csv_import.open = false;
+            s.date_picker.open = false;
+            s.theme_editor_open = false;
+            s.holiday_range_open = false;
+            s.simple_confirm = None;
+            s.cloud_orphans = None;
+            s.settings_section = 0;
+            s.about_tab = 0;
+            s.multi_mode = false;
+            s.multi.clear();
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-dpi-matrix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let today = crate::logic::local_today_zero();
+        let make = |title: &str| TodoTaskCreateInput {
+            title: title.to_string(),
+            description: Some(
+                "带一段很长中文描述用于检查详情描述区在 175% 缩放与最大字号下不横向逃逸与正确换行"
+                    .to_string(),
+            ),
+            priority: Some(3),
+            due_date: Some(today + 3_600_000),
+            start_date: Some(today),
+            duration_minutes: Some(45),
+            ..Default::default()
+        };
+        let task = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_task(
+                &pool,
+                &make("高 DPI 矩阵主任务标题用于检查截断与换行行为是否正确"),
+            ))
+            .expect("task");
+        let related = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_task(
+                &pool,
+                &make("关联任务名称也写得很长用于检查双向关联行在窄栏下的截断处理"),
+            ))
+            .expect("related");
+        let label = tokio_rt
+            .block_on(crate::service::create_label(
+                &pool,
+                "很长的标签名称用于检查标签芯片截断".to_string(),
+                Some("#3b82f6".to_string()),
+            ))
+            .expect("label");
+        tokio_rt
+            .block_on(crate::service::toggle_task_label(
+                &pool, task.id, label, false,
+            ))
+            .expect("attach label");
+        tokio_rt
+            .block_on(crate::service::create_subtask(
+                &pool,
+                task.id,
+                "很长的子任务标题用于检查子任务行在高字号下的截断与换行".to_string(),
+            ))
+            .expect("subtask");
+        tokio_rt
+            .block_on(crate::service::create_comment(
+                &pool,
+                task.id,
+                "很长的一条评论内容用于检查评论卡片在最小窗与最大字号下不横向逃逸".to_string(),
+            ))
+            .expect("comment");
+        tokio_rt
+            .block_on(crate::service::create_reminder(
+                &pool,
+                task.id,
+                today + 3_600_000,
+            ))
+            .expect("reminder");
+        tokio_rt
+            .block_on(crate::service::create_relation(&pool, task.id, related.id))
+            .expect("relation");
+        let snapshot = tokio_rt
+            .block_on(crate::service::load_snapshot(&pool))
+            .expect("snapshot");
+        let detail = tokio_rt
+            .block_on(crate::service::load_detail(&pool, task.id))
+            .expect("detail");
+
+        // 用例：窗口尺寸、Env.scale、暗色、字号档、主题预设 id。
+        type MatrixCase<'a> = ((f32, f32), f32, bool, usize, &'a str);
+        let cases: [MatrixCase<'_>; 6] = [
+            ((900.0, 600.0), 1.75, true, 4, "default"),
+            ((900.0, 600.0), 1.75, false, 4, "daylight"),
+            ((900.0, 600.0), 1.5, true, 2, "obsidian"),
+            ((1280.0, 832.0), 1.75, false, 2, "deep-sea"),
+            ((1280.0, 832.0), 1.5, true, 0, "twilight"),
+            ((1280.0, 832.0), 1.0, false, 0, "emerald-night"),
+        ];
+        let mut failures = Vec::new();
+        for ((width, height), env_scale, dark, font_level, preset) in cases {
+            let mut state = State::default();
+            state.boot = crate::state::Boot::Ready;
+            state.snapshot = Some(snapshot.clone());
+            state.selected = Some(task.id);
+            state.detail_open = true;
+            state.detail_data = Some(detail.clone());
+            state.data_dir = dir.clone();
+            state.settings_data = Some(crate::service::SettingsData::default());
+            state.apply_theme_preset(preset);
+            state.set_font_scale_level(font_level);
+            state.rebuild_rows();
+            let case = format!(
+                "{width:.0}x{height:.0}@{env_scale}/{preset}/s{font_level}/{}",
+                if dark { "暗" } else { "亮" }
+            );
+            let mut rt = Runtime::new(state, app::view, (width, height), Env::new(dark, env_scale));
+            rt.update(|s, _| {
+                s.viewport_w = width;
+                s.viewport_h = height;
+            });
+            rt.frame(0.0);
+            let check = |rt: &Runtime<State>, label: &str, failures: &mut Vec<String>| {
+                for warning in rt.overflow_warnings() {
+                    if matches!(warning.kind, rune::OverflowKind::Escape) {
+                        failures.push(format!(
+                            "[{case}/{label}] {}（{:.1}pt）",
+                            warning.message, warning.overflow_pt
+                        ));
+                    }
+                }
+            };
+
+            for view in ViewMode::ALL {
+                rt.update(|s, _| {
+                    s.page = Page::Todo;
+                    s.view_mode = view;
+                });
+                if view == ViewMode::Calendar {
+                    for mode in crate::state::CalendarMode::ALL {
+                        rt.update(|s, _| s.calendar_mode = mode);
+                        rt.frame(0.0);
+                        check(&rt, &format!("Calendar/{}", mode.label()), &mut failures);
+                    }
+                } else {
+                    rt.frame(0.0);
+                    check(&rt, &format!("View/{}", view.key()), &mut failures);
+                }
+            }
+            rt.update(|s, _| s.view_mode = ViewMode::List);
+            for quick in QuickView::ALL {
+                rt.update(|s, _| {
+                    s.page = Page::Todo;
+                    s.quick = quick;
+                });
+                rt.frame(0.0);
+                check(&rt, &format!("Quick/{}", quick.key()), &mut failures);
+            }
+            rt.update(|s, _| s.quick = QuickView::All);
+            for page in [Page::Stats, Page::Trash, Page::Settings] {
+                rt.update(|s, _| s.page = page);
+                rt.frame(0.0);
+                check(&rt, &format!("Page/{page:?}"), &mut failures);
+            }
+            // 关于页四页签（应用信息 / 更新日志 / 开源许可 / 开源组件）。
+            for tab in 0..=3u8 {
+                rt.update(|s, _| {
+                    s.page = Page::About;
+                    s.about_tab = tab;
+                });
+                rt.frame(0.0);
+                check(&rt, &format!("About/{tab}"), &mut failures);
+            }
+            // 设置 13 分区。
+            for section in 0..=12u8 {
+                rt.update(|s, _| {
+                    s.page = Page::Settings;
+                    s.settings_section = section;
+                });
+                rt.frame(0.0);
+                check(&rt, &format!("Settings/{section}"), &mut failures);
+            }
+
+            // 弹层表面逐个检查：每次先回到基线，防叠加遮挡与状态串扰。
+            reset_overlays(&mut rt.state);
+            rt.frame(0.0);
+
+            rt.update(|s, _| {
+                s.palette_open = true;
+                s.palette_query = rune::TextEdit::new("任务");
+            });
+            rt.frame(0.0);
+            check(&rt, "Overlay/Palette", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| {
+                s.search_open = true;
+                s.search = rune::TextEdit::new("周报");
+                s.search_results = Some(Default::default());
+            });
+            rt.frame(0.0);
+            check(&rt, "Overlay/Search", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| s.shortcut_help_open = true);
+            rt.frame(0.0);
+            check(&rt, "Overlay/ShortcutHelp", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, tx| s.open_create(tx));
+            rt.frame(0.0);
+            check(&rt, "Overlay/CreateDrawer", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, tx| s.open_project_editor(None, tx));
+            rt.frame(0.0);
+            check(&rt, "Overlay/ProjectEditor", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| s.open_label_manager());
+            rt.frame(0.0);
+            check(&rt, "Overlay/LabelManager", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| s.open_filter_editor());
+            rt.frame(0.0);
+            check(&rt, "Overlay/FilterEditor", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| {
+                s.multi.insert(task.id);
+                s.multi_mode = true;
+                s.open_batch_labels();
+            });
+            rt.frame(0.0);
+            check(&rt, "Overlay/BatchLabels", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, tx| s.open_review(tx));
+            rt.frame(0.0);
+            check(&rt, "Overlay/ReviewCenter", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| s.open_weekly_review());
+            rt.frame(0.0);
+            check(&rt, "Overlay/WeeklyReview", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| {
+                s.plan_day = PlanDayState {
+                    open: true,
+                    loading: false,
+                    ..PlanDayState::default()
+                };
+            });
+            rt.frame(0.0);
+            check(&rt, "Overlay/PlanDay", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| s.open_triage());
+            rt.frame(0.0);
+            check(&rt, "Overlay/Triage", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| s.csv_import.open = true);
+            rt.frame(0.0);
+            check(&rt, "Overlay/CsvImport", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| {
+                s.open_date_picker(DateTarget::DetailDue, Some(crate::logic::now_ms()))
+            });
+            rt.frame(0.0);
+            check(&rt, "Overlay/DatePicker", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, tx| s.open_theme_editor(None, tx));
+            rt.frame(0.0);
+            check(&rt, "Overlay/ThemeEditor", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            rt.update(|s, _| {
+                s.simple_confirm = Some(SimpleConfirm {
+                    kind: "batch-delete",
+                    title: "删除任务",
+                    message: "确定删除所选任务吗？删除后可在 5 秒内撤销，之后进入回收站。"
+                        .to_string(),
+                    confirm_label: "删除",
+                    aux: false,
+                    target: None,
+                });
+            });
+            rt.frame(0.0);
+            check(&rt, "Overlay/Confirm", &mut failures);
+            reset_overlays(&mut rt.state);
+
+            // 详情抽屉内展开编辑态与描述悬浮预览。
+            for (label, mode) in [
+                ("Detail/ProjectMenu", "project"),
+                ("Detail/LabelsMenu", "labels"),
+                ("Detail/RepeatEditor", "repeat"),
+                ("Detail/DeleteConfirm", "delete"),
+                ("Detail/DescPreview", "desc"),
+            ] {
+                rt.update(|s, _| match mode {
+                    "project" => s.detail_project_open = true,
+                    "labels" => s.detail_labels_open = true,
+                    "repeat" => s.detail_repeat_open = true,
+                    "delete" => s.detail_delete_open = true,
+                    _ => s.desc_preview_open = true,
+                });
+                rt.frame(0.0);
+                check(&rt, label, &mut failures);
+                reset_overlays(&mut rt.state);
+            }
+
+            // 云端孤儿诊断清单（长文件名 + 勾选态）在设置诊断分区。
+            rt.update(|s, _| {
+                s.page = Page::Settings;
+                s.settings_section = 11;
+                s.cloud_orphans = Some(CloudUnusedScanResult {
+                    items: vec![CloudUnusedAttachmentView {
+                        hash: "0123456789abcdef0123456789abcdef".to_string(),
+                        cipher_bytes: 2_097_152,
+                        last_modified: 1_797_293_600,
+                        kind: "both".to_string(),
+                        original_name:
+                            "一个非常非常长的云端孤儿附件文件名用于验证在高 DPI 与最大字号下不会横向逃逸.png"
+                                .to_string(),
+                        size_bytes: 4_194_304,
+                        is_local_cached: 1,
+                        is_uploaded: 1,
+                    }],
+                    epoch: 1,
+                    min_age_secs: 30 * 86_400,
+                });
+                s.cloud_orphans_checked
+                    .insert("0123456789abcdef0123456789abcdef".to_string());
+            });
+            rt.frame(0.0);
+            check(&rt, "Settings/CloudOrphans", &mut failures);
+        }
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+        // 还原全局字号缩放，避免影响同进程并行/后续测试。
+        crate::theme::set_font_scale(1.0);
+        assert!(
+            failures.is_empty(),
+            "高 DPI/主题预设/弹层横向逃逸（{} 处）：\n{}",
+            failures.len(),
+            failures.join("\n")
         );
     }
 

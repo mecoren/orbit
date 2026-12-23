@@ -8011,15 +8011,22 @@ impl State {
         message: &'static str,
     ) {
         let data_dir = self.data_dir.clone();
-        match service::save_backup_prefs(&data_dir, &prefs) {
-            Ok(()) => {
-                if let Some(data) = &mut self.settings_data {
-                    data.backup_prefs = prefs;
-                }
-                self.settings_message = Some((true, message.to_string()));
+        // core `save_backup_prefs` 为 async（调度档校验 + 原子写一体）；完成后由
+        // `Msg::BackupPrefsSaved` 回填设置数据与提示，不在 UI 线程阻塞。
+        self.spawn(async move {
+            match service::save_backup_prefs(&data_dir, &prefs).await {
+                Ok(()) => Msg::BackupPrefsSaved {
+                    ok: true,
+                    message: message.to_string(),
+                    prefs: Box::new(prefs),
+                },
+                Err(error) => Msg::BackupPrefsSaved {
+                    ok: false,
+                    message: error,
+                    prefs: Box::new(prefs),
+                },
             }
-            Err(error) => self.settings_message = Some((false, error)),
-        }
+        });
     }
 
     /// 本地备份：先解密预览，确认后才覆盖。
@@ -9224,7 +9231,7 @@ impl State {
             .unwrap_or_default();
         prefs.local_backup_enabled = enabled;
         self.spawn_operation(async move {
-            service::save_backup_prefs(&data_dir, &prefs)?;
+            service::save_backup_prefs(&data_dir, &prefs).await?;
             Ok(if enabled {
                 "已开启同步前自动备份".to_string()
             } else {
@@ -9242,7 +9249,7 @@ impl State {
             .unwrap_or_default();
         prefs.keep_latest = keep;
         self.spawn_operation(async move {
-            service::save_backup_prefs(&data_dir, &prefs)?;
+            service::save_backup_prefs(&data_dir, &prefs).await?;
             Ok(if keep {
                 "已设为仅保留最新备份".to_string()
             } else {
@@ -11529,7 +11536,7 @@ impl State {
                 let current = self
                     .snapshot
                     .as_ref()
-                    .and_then(|snap| snap.task_primary_label.get(&id).copied());
+                    .and_then(|snap| snap.task_primary_label(id));
                 if current == target {
                     return;
                 }
@@ -12442,6 +12449,16 @@ impl State {
                 // 设置装载失败同样要落加载位（load_settings 的 Err 走本消息），
                 // 否则设置页 spinner 会让 poll 永久续帧。
                 self.settings_loading = false;
+            }
+            Msg::BackupPrefsSaved { ok, message, prefs } => {
+                if ok {
+                    if let Some(data) = &mut self.settings_data {
+                        data.backup_prefs = *prefs;
+                    }
+                    self.settings_message = Some((true, message));
+                } else {
+                    self.settings_message = Some((false, message));
+                }
             }
             Msg::Toast(message, kind) => {
                 self.push_toast(message, None, kind);

@@ -14,7 +14,6 @@ use std::sync::{Arc, OnceLock};
 
 use chrono::{Local, TimeZone};
 use orbit_core::api::business_api;
-use orbit_core::api::todo_api::ProjectedTaskLabel;
 use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
 use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
@@ -130,6 +129,8 @@ pub struct Snapshot {
     pub project_index: std::collections::HashMap<i64, usize>,
     pub archived_projects: Vec<TodoProject>,
     pub labels: Vec<TodoLabel>,
+    /// 标签 id → `labels` 下标（行内标签展示 O(1) 解析，标签文案/色值只存一份）。
+    pub label_index: HashMap<i64, usize>,
     pub templates: Vec<TodoTemplate>,
     pub saved_filters: Vec<TodoSavedFilter>,
     /// 保存筛选器条件预解析（侧栏每帧直接读，不重复 serde 解析；损坏项 None）。
@@ -139,9 +140,9 @@ pub struct Snapshot {
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
     pub task_by_id: HashMap<i64, usize>,
-    pub task_labels: HashMap<i64, Vec<ProjectedTaskLabel>>,
+    /// 任务 id → 标签 id 表（升序；唯一一份按任务归属的标签投影，标签文案/色值统一
+    /// 走 `labels` + `label_index` 解析，100k 库不再为每条关联复制标题/色值字符串）。
     pub task_label_index: HashMap<i64, Vec<i64>>,
-    pub task_primary_label: HashMap<i64, i64>,
     /// 任务 id → 存活提醒行（remind_at 升序；行内徽标「未来最近/全过期最早」数据源）。
     pub task_reminders: HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>>,
     pub reminder_task_ids: HashSet<i64>,
@@ -178,14 +179,50 @@ impl Snapshot {
     /// 标签域局部 patch：替换标签选择器数据源（新建标签写后只重载标签表）。
     pub fn apply_labels(&mut self, labels: Vec<TodoLabel>) {
         self.labels = labels;
+        self.rebuild_label_index();
     }
 
     /// 设置实体域局部 patch：标签 / 模板 / 保存筛选器（含预解析条件）一次替换。
     pub fn apply_meta_patch(&mut self, patch: MetaPatch) {
         self.labels = patch.labels;
+        self.rebuild_label_index();
         self.templates = patch.templates;
         self.saved_filters = patch.saved_filters;
         self.filter_conditions = patch.filter_conditions;
+    }
+
+    fn rebuild_label_index(&mut self) {
+        self.label_index.clear();
+        for (index, label) in self.labels.iter().enumerate() {
+            self.label_index.insert(label.id, index);
+        }
+    }
+
+    /// 按标签 id 取定义（文案/色值唯一来源为 `labels`）。
+    pub fn label(&self, id: i64) -> Option<&TodoLabel> {
+        self.label_index
+            .get(&id)
+            .and_then(|index| self.labels.get(*index))
+    }
+
+    /// 任务已贴标签 id 切片（升序，缺失返回空切片）。
+    pub fn task_label_ids(&self, task_id: i64) -> &[i64] {
+        self.task_label_index
+            .get(&task_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// 任务已贴标签定义迭代器（按标签 id 升序；未知 id 静默跳过）。
+    pub fn task_labels_for<'a>(&'a self, task_id: i64) -> impl Iterator<Item = &'a TodoLabel> + 'a {
+        self.task_label_ids(task_id)
+            .iter()
+            .filter_map(move |id| self.label(*id))
+    }
+
+    /// 任务首标签 id（批量切主标签/冲突收敛用；与装载投影 ORDER BY l.id 同序）。
+    pub fn task_primary_label(&self, task_id: i64) -> Option<i64> {
+        self.task_label_ids(task_id).first().copied()
     }
 
     /// 写路径乐观 patch 后重算侧栏/摘要计数（与 [`load_snapshot`] 同口径）。
@@ -387,9 +424,7 @@ impl Snapshot {
             self.tasks.retain(|task| !removed_set.contains(&task.id));
             index_changed = true;
             for id in &removed_set {
-                self.task_labels.remove(id);
                 self.task_label_index.remove(id);
-                self.task_primary_label.remove(id);
                 self.task_reminders.remove(id);
                 self.reminder_task_ids.remove(id);
                 self.attachment_task_ids.remove(id);
@@ -446,9 +481,7 @@ impl Snapshot {
             self.task_by_id.insert(task.id, index);
         }
         for id in &set {
-            self.task_labels.remove(id);
             self.task_label_index.remove(id);
-            self.task_primary_label.remove(id);
             self.task_reminders.remove(id);
             self.reminder_task_ids.remove(id);
             self.attachment_task_ids.remove(id);
@@ -487,27 +520,30 @@ impl Snapshot {
         data: &DetailData,
         detail: &orbit_core::api::todo_api::TodoTaskDetail,
     ) {
-        // 标签投影：按 label id 升序，首标签为 task_primary_label（与装载同序）。
-        let mut labels: Vec<_> = detail.labels.iter().collect();
-        labels.sort_by_key(|item| item.label.id);
-        if labels.is_empty() {
-            self.task_labels.remove(&data.task_id);
+        // 标签投影：按 label id 升序（与装载投影 ORDER BY tl.task_id, l.id 同序）；
+        // 只存标签 id 表，文案/色值由 snapshot.labels 单份解析。详情包里的标签定义
+        // 同时并回 labels（新建标签后任务 patch 走局部收敛时无需等待整量重载）。
+        for item in &detail.labels {
+            match self.label_index.get(&item.label.id).copied() {
+                Some(index) => {
+                    if let Some(existing) = self.labels.get_mut(index) {
+                        *existing = item.label.clone();
+                    }
+                }
+                None => {
+                    let index = self.labels.len();
+                    self.labels.push(item.label.clone());
+                    self.label_index.insert(item.label.id, index);
+                }
+            }
+        }
+        let mut label_ids: Vec<i64> = detail.labels.iter().map(|item| item.label.id).collect();
+        label_ids.sort_unstable();
+        label_ids.dedup();
+        if label_ids.is_empty() {
             self.task_label_index.remove(&data.task_id);
-            self.task_primary_label.remove(&data.task_id);
         } else {
-            let chips: Vec<ProjectedTaskLabel> = labels
-                .iter()
-                .map(|item| ProjectedTaskLabel {
-                    id: item.label.id,
-                    title: item.label.title.clone(),
-                    hex_color: item.label.hex_color.clone(),
-                })
-                .collect();
-            let primary = chips[0].id;
-            self.task_label_index
-                .insert(data.task_id, chips.iter().map(|chip| chip.id).collect());
-            self.task_labels.insert(data.task_id, chips);
-            self.task_primary_label.insert(data.task_id, primary);
+            self.task_label_index.insert(data.task_id, label_ids);
         }
         // 提醒投影：remind_at 升序（只读徽标数据源）。
         let mut reminders: Vec<orbit_core::api::todo_api::ProjectedReminder> = detail
@@ -786,6 +822,12 @@ pub enum Msg {
     DevSeedDone {
         clear: bool,
         result: Result<(i64, i64, i64), String>,
+    },
+    /// 备份偏好保存完成（core `save_backup_prefs`）：成功回填 `settings_data.backup_prefs`。
+    BackupPrefsSaved {
+        ok: bool,
+        message: String,
+        prefs: Box<orbit_core::full_sync_backup::backup_prefs::BackupPrefs>,
     },
 }
 
@@ -1184,23 +1226,25 @@ async fn load_snapshot_with_limit_and_page(
                 .collect()
         })
         .unwrap_or_default();
-    let mut task_labels: HashMap<i64, Vec<ProjectedTaskLabel>> = HashMap::new();
-    let mut task_label_index: HashMap<i64, Vec<i64>> = HashMap::new();
-    let task_primary_label = label_groups
+    // 标签投影：只保留任务→标签 id 表（标签文案/色值统一由 snapshot.labels 单份承载）。
+    let task_label_index: HashMap<i64, Vec<i64>> = label_groups
         .map(|groups| {
             groups
                 .into_iter()
-                .filter_map(|group| {
-                    task_labels.insert(group.task_id, group.labels.clone());
-                    task_label_index.insert(
+                .map(|group| {
+                    (
                         group.task_id,
-                        group.labels.iter().map(|chip| chip.id).collect(),
-                    );
-                    group.labels.first().map(|chip| (group.task_id, chip.id))
+                        group.labels.into_iter().map(|chip| chip.id).collect(),
+                    )
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let label_index: HashMap<i64, usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (label.id, index))
+        .collect();
     let saved_filters = saved_filters.unwrap_or_default();
     let filter_conditions: HashMap<i64, Option<crate::logic::SavedFilterConditions>> =
         saved_filters
@@ -1270,6 +1314,7 @@ async fn load_snapshot_with_limit_and_page(
         projects,
         archived_projects,
         labels,
+        label_index,
         templates,
         saved_filters,
         filter_conditions,
@@ -1278,9 +1323,7 @@ async fn load_snapshot_with_limit_and_page(
         ungrouped_undone,
         tasks,
         task_by_id,
-        task_labels,
         task_label_index,
-        task_primary_label,
         task_reminders,
         reminder_task_ids,
         attachment_task_ids,
@@ -3033,12 +3076,13 @@ pub async fn run_sync(
     let device_id = orbit_core::context::require_device_id()?;
     let attachments = data_dir.join("attachments");
     let attachments = attachments.to_string_lossy().into_owned();
-    let result = cloud_sync_api::sync_now(
+    let result = cloud_sync_api::force_sync(
         engine,
         &config,
         SyncOrigin::Manual,
         &device_id,
         &attachments,
+        3_000,
     )
     .await
     .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
@@ -3271,16 +3315,14 @@ pub async fn backup_prefs(
         .map_err(|error| format!("[backup] 读取备份偏好失败：{error}"))
 }
 
-pub fn save_backup_prefs(
+pub async fn save_backup_prefs(
     data_dir: &Path,
     prefs: &orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
 ) -> Result<(), String> {
-    // 与 core `save_backup_prefs` 同口径：先校验调度档（UI clamp 之外的兜底，
-    // 防手写配置文件/旧版本偏好把非法分钟、星期写回）。
-    prefs
-        .validate_schedule()
-        .map_err(|error| format!("[backup] 调度配置无效：{error}"))?;
-    orbit_core::full_sync_backup::save_prefs(data_dir, prefs)
+    // 走 core `full_sync_backup_api::save_backup_prefs`（双端同口径入口：内部先做
+    // 调度档校验，防手写配置文件/旧版本偏好把非法分钟、星期写回）。
+    orbit_core::api::full_sync_backup_api::save_backup_prefs(data_dir, prefs)
+        .await
         .map_err(|error| format!("[backup] 保存备份偏好失败：{error}"))
 }
 
@@ -3664,8 +3706,9 @@ pub fn start_idle_maintenance(rt: &Runtime, pool: SqlitePool, data_dir: PathBuf)
 }
 
 pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {
-    orbit_core::api::trash_api::get_trash_retention_days(pool)
+    orbit_core::api::trash_api::trash_meta(pool)
         .await
+        .map(|meta| meta.retention_days)
         .map_err(|error| error.to_string())
 }
 
@@ -3864,6 +3907,8 @@ pub struct SettingsData {
     pub sync_config: Option<orbit_core::models::sync_config::SyncConfigRecord>,
     pub sync_history: Vec<orbit_core::models::business::SyncHistory>,
     pub conflicts: Vec<orbit_core::api::sync_conflict_api::SyncConflict>,
+    /// 待处理冲突总数（core `count_conflicts` 权威计数；列表可能分页截断）。
+    pub conflict_unresolved_count: i64,
     pub cloud_backups: Vec<CloudBackupEntry>,
     /// 今日摘要预览（`summary_body` 纯文本；生成失败为 None）。
     pub digest_preview: Option<String>,
@@ -3886,6 +3931,7 @@ impl Default for SettingsData {
             sync_config: None,
             sync_history: Vec::new(),
             conflicts: Vec::new(),
+            conflict_unresolved_count: 0,
             cloud_backups: Vec::new(),
             digest_preview: None,
         }
@@ -3907,6 +3953,7 @@ pub async fn load_settings(
         sync_config,
         history,
         conflicts,
+        conflict_unresolved_count,
         digest_text,
         holiday_cache,
     ) = tokio::join!(
@@ -3919,6 +3966,7 @@ pub async fn load_settings(
         sync_config_record(pool),
         sync_history(pool, history_scope, 50),
         conflict_list(pool, false),
+        orbit_core::api::sync_conflict_api::count_conflicts(pool, Some("unresolved".to_string())),
         digest_preview(pool),
         orbit_core::api::holiday_api::list_holidays(pool),
     );
@@ -3940,6 +3988,7 @@ pub async fn load_settings(
         sync_config: sync_config.ok().flatten(),
         sync_history: history.unwrap_or_default(),
         conflicts: conflicts.unwrap_or_default(),
+        conflict_unresolved_count: conflict_unresolved_count.unwrap_or(0),
         cloud_backups: Vec::new(),
         digest_preview: digest_text.ok(),
     };
@@ -4389,19 +4438,14 @@ mod tests {
                 assert_eq!(snapshot.tasks[*index].id, *id, "{step}: task_by_id {id}");
             }
             assert_eq!(
-                format!("{:?}", snapshot.task_labels),
-                format!("{:?}", fresh.task_labels),
-                "{step}: task_labels"
-            );
-            assert_eq!(
                 format!("{:?}", snapshot.task_label_index),
                 format!("{:?}", fresh.task_label_index),
                 "{step}: task_label_index"
             );
             assert_eq!(
-                format!("{:?}", snapshot.task_primary_label),
-                format!("{:?}", fresh.task_primary_label),
-                "{step}: task_primary_label"
+                format!("{:?}", snapshot.label_index),
+                format!("{:?}", fresh.label_index),
+                "{step}: label_index"
             );
             assert_eq!(
                 format!("{:?}", snapshot.task_reminders),
@@ -4608,8 +4652,12 @@ mod tests {
         assert_eq!(patched.project_undone, fresh.project_undone);
         assert_eq!(format!("{:?}", patched.tasks), format!("{:?}", fresh.tasks));
         assert_eq!(
-            format!("{:?}", patched.task_labels),
-            format!("{:?}", fresh.task_labels)
+            format!("{:?}", patched.task_label_index),
+            format!("{:?}", fresh.task_label_index)
+        );
+        assert_eq!(
+            format!("{:?}", patched.labels),
+            format!("{:?}", fresh.labels)
         );
         assert_eq!(
             format!("{:?}", patched.task_reminders),
@@ -4692,7 +4740,7 @@ mod tests {
         assert_eq!(snapshot.planned, fresh.planned);
         assert_eq!(snapshot.project_undone, fresh.project_undone);
         assert_eq!(rows(&snapshot), rows(&fresh));
-        assert!(!snapshot.task_labels.contains_key(&first));
+        assert!(!snapshot.task_label_index.contains_key(&first));
         assert!(!snapshot.task_reminders.contains_key(&first));
         assert!(!snapshot.open_subtask_task_ids.contains(&first));
         assert_eq!(snapshot.task_by_id.len(), 1);
@@ -4710,8 +4758,12 @@ mod tests {
         assert_eq!(snapshot.project_undone, fresh.project_undone);
         assert_eq!(rows(&snapshot), rows(&fresh));
         assert_eq!(
-            format!("{:?}", snapshot.task_labels),
-            format!("{:?}", fresh.task_labels)
+            format!("{:?}", snapshot.task_label_index),
+            format!("{:?}", fresh.task_label_index)
+        );
+        assert_eq!(
+            format!("{:?}", snapshot.labels),
+            format!("{:?}", fresh.labels)
         );
         assert_eq!(
             format!("{:?}", snapshot.task_reminders),
@@ -4750,8 +4802,8 @@ mod tests {
         assert_eq!(snapshot.project_undone, fresh.project_undone);
         assert_eq!(rows(&snapshot), rows(&fresh));
         assert_eq!(
-            format!("{:?}", snapshot.task_labels),
-            format!("{:?}", fresh.task_labels)
+            format!("{:?}", snapshot.task_label_index),
+            format!("{:?}", fresh.task_label_index)
         );
         assert_eq!(snapshot.task_by_id.len(), 2);
 
@@ -4833,18 +4885,8 @@ mod tests {
         assert_eq!(snapshot.planned, fresh.planned);
         assert_eq!(snapshot.project_undone, fresh.project_undone);
         assert_eq!(rows(&snapshot), rows(&fresh));
-        assert_eq!(snapshot.task_primary_label, fresh.task_primary_label);
-        let labels = |snap: &Snapshot| {
-            let mut rows: Vec<(i64, String)> = snap
-                .task_labels
-                .iter()
-                .map(|(id, labels)| (*id, format!("{labels:?}")))
-                .collect();
-            rows.sort_by_key(|row| row.0);
-            rows
-        };
-        assert_eq!(labels(&snapshot), labels(&fresh));
         assert_eq!(snapshot.task_label_index, fresh.task_label_index);
+        assert_eq!(snapshot.label_index, fresh.label_index);
         assert_eq!(snapshot.task_by_id.len(), 2);
         assert!(!snapshot.patch_tasks_from_details(&[]));
         let mut missing = details[0].clone();
@@ -5177,24 +5219,16 @@ mod tests {
                 rows
             };
             assert_eq!(rows(snap), rows(fresh), "{step}: tasks");
-            let labels = |snapshot: &Snapshot| {
-                let mut rows: Vec<(i64, String)> = snapshot
-                    .task_labels
-                    .iter()
-                    .map(|(id, labels)| (*id, format!("{labels:?}")))
-                    .collect();
-                rows.sort();
-                rows
-            };
-            assert_eq!(labels(snap), labels(fresh), "{step}: task_labels");
             assert_eq!(
                 snap.task_label_index, fresh.task_label_index,
                 "{step}: task_label_index"
             );
             assert_eq!(
-                snap.task_primary_label, fresh.task_primary_label,
-                "{step}: task_primary_label"
+                format!("{:?}", snap.labels),
+                format!("{:?}", fresh.labels),
+                "{step}: labels"
             );
+            assert_eq!(snap.label_index, fresh.label_index, "{step}: label_index");
             let reminders = |snapshot: &Snapshot| {
                 let mut rows: Vec<(i64, String)> = snapshot
                     .task_reminders

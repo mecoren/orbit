@@ -94,6 +94,9 @@ if (-not $edit) {
 }
 
 try {
+    # SendKeys 只送到前台窗口：先把主窗激活到前台，再让输入框取焦。
+    try { (New-Object -ComObject WScript.Shell).AppActivate($ProcessId) | Out-Null } catch { }
+    Start-Sleep -Milliseconds 200
     $edit.SetFocus()
     Start-Sleep -Milliseconds 300
     # 常见中文输入法切换：Shift 或 Ctrl+Space；失败不阻断。
@@ -103,14 +106,21 @@ try {
     Start-Sleep -Milliseconds 300
     [System.Windows.Forms.SendKeys]::SendWait("nihao ")
     Start-Sleep -Milliseconds 800
+    # 输入后页头搜索框随查询词重建（memo 缓存失效），旧元素句柄已脱离树、
+    # 所有 Pattern 都报「不支持的模式」——读值前按 AutomationId 重新取当前节点。
+    $fresh = (Read-Root).FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        $editCondition
+    )
+    if (-not $fresh) { $fresh = $edit }
     try {
-        $value = $edit.GetCurrentPattern(
+        $value = $fresh.GetCurrentPattern(
             [System.Windows.Automation.ValuePattern]::Pattern
         ).Current.Value
     } catch {
         # Rune 的输入框同时暴露 TextPattern；部分 UIA 客户端对 ValuePattern
         # 取不到时回落到文本范围读取（2026-12-14 探针实测）。
-        $value = $edit.GetCurrentPattern(
+        $value = $fresh.GetCurrentPattern(
             [System.Windows.Automation.TextPattern]::Pattern
         ).DocumentRange.GetText(-1)
     }

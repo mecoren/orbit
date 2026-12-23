@@ -1633,6 +1633,20 @@ fn mini_month(
     let start = week_start(first, s.calendar_week_start);
     let today = Local::now().date_naive();
     let offset = (year - today.year()) * 12 + month as i32 - today.month() as i32;
+    // 年视图迷你月格仅 18pt 高、7 列等分：字号档 ≥ 特大 时按 0.9 系数收一档，
+    // 避免分数 DPI（150%/175%）下两位日号比格宽多出 1px 被判横向逃逸。
+    let mini_day_style = {
+        let style = theme::style(theme::TEXT_MICRO);
+        if theme::font_scale() > 1.25 {
+            rune::TextStyle {
+                size: style.size * 0.9,
+                line_height: style.line_height * 0.9,
+                ..style
+            }
+        } else {
+            style
+        }
+    };
     let mut grid = col().w_full().gap(1.0);
     for week in 0..6 {
         let mut row_ = row().w_full().gap(1.0);
@@ -1650,47 +1664,46 @@ fn mini_month(
             } else {
                 None
             };
-            let mut cell = col()
-                .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
-                .role("button")
-                .focusable(true)
-                .label(format!("{} 月 {} 日", date.month(), date.day()))
-                .help(format!("跳到 {} 月 {} 日", date.month(), date.day()))
-                .grow(1.0)
-                .min_w(0.0)
-                .h(18.0)
-                .items_center()
-                .justify_center()
-                .radius(3.0)
-                .fill(if date == today {
-                    p.accent
-                } else if !in_month {
-                    NONE
-                } else if tasks > 0 {
-                    p.hover
-                } else {
-                    NONE
-                })
-                .hover_fill(if date == today {
-                    p.accent
-                } else if !in_month {
-                    p.hover
-                } else {
-                    p.hover_strong
-                })
-                .press(p.press)
-                .on_press(move |s: &mut State| s.jump_calendar_day(day_ms))
-                .child(
-                    text(date.day().to_string())
-                        .font(theme::style(theme::TEXT_MICRO))
-                        .color(if date == today {
+            let mut cell =
+                col()
+                    .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
+                    .role("button")
+                    .focusable(true)
+                    .label(format!("{} 月 {} 日", date.month(), date.day()))
+                    .help(format!("跳到 {} 月 {} 日", date.month(), date.day()))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h(18.0)
+                    .items_center()
+                    .justify_center()
+                    .radius(3.0)
+                    .fill(if date == today {
+                        p.accent
+                    } else if !in_month {
+                        NONE
+                    } else if tasks > 0 {
+                        p.hover
+                    } else {
+                        NONE
+                    })
+                    .hover_fill(if date == today {
+                        p.accent
+                    } else if !in_month {
+                        p.hover
+                    } else {
+                        p.hover_strong
+                    })
+                    .press(p.press)
+                    .on_press(move |s: &mut State| s.jump_calendar_day(day_ms))
+                    .child(text(date.day().to_string()).font(mini_day_style).color(
+                        if date == today {
                             p.on_accent
                         } else if in_month {
                             p.muted
                         } else {
                             p.faint
-                        }),
-                );
+                        },
+                    ));
             if let Some(color) = lunar_mark {
                 cell = cell.child(el().w(12.0).h(2.0).radius(1.0).fill(color));
             }
@@ -1837,6 +1850,9 @@ fn day_cell(
     let today_ms = logic::day_start(logic::now_ms());
     let selected = s.calendar_selected_day.unwrap_or(today_ms) == day_ms;
     let today_badge = 18.0 * theme::font_scale().max(1.0);
+    // 窄内容区（900 宽 + 详情并排 / 大字号）日格仅 ~26pt：任务计数让位给日期徽标，
+    // 否则「日期 + 计数」同行横向溢出（任务条数在格内 chips 已可见）。
+    let show_day_count = calendar_content_width(s) >= 480.0;
     col()
         .key(format!("cal-day-{}", date.num_days_from_ce()))
         .role("button")
@@ -1948,7 +1964,7 @@ fn day_cell(
                         }),
                 )
                 .child(
-                    text(if tasks.is_empty() {
+                    text(if tasks.is_empty() || !show_day_count {
                         String::new()
                     } else {
                         tasks.len().to_string()

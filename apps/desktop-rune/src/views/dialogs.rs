@@ -2286,6 +2286,17 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .color(p.muted),
         )
         .child(segment)
+        .child({
+            // 导入限额单一来源在 core（`import_limits`）：不硬编码阈值，和选文件校验同口径。
+            let limits = orbit_core::api::csv_import_api::import_limits();
+            text(format!(
+                "单文件上限 {} MB / {} 行（超出会在选择文件时拒绝导入）",
+                limits.max_bytes / (1024 * 1024),
+                limits.max_rows
+            ))
+            .font(theme::style(theme::TEXT_CAPTION))
+            .color(p.faint)
+        })
         .child(
             col()
                 .key("csv-preview-scroll")

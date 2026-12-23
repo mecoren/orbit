@@ -7,6 +7,11 @@
 /// 应用 AUMID（系统通知归组身份；与 Tauri/GPUI 壳同一值）。
 pub const APP_ID: &str = "cn.wait.orbit";
 
+/// 系统通知身份是否可用（AUMID 写入成功，或已有可读的 DisplayName + IconUri）。
+/// 不可用时通知调用方跳过 `notify-rust`，避免无 WinRT 身份时等待线程空转/报错。
+static IDENTITY_AVAILABLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "windows")]
 const AUMID_KEY: &str = r"Software\Classes\AppUserModelId\cn.wait.orbit";
 #[cfg(target_os = "windows")]
@@ -14,15 +19,101 @@ const DISPLAY_NAME: &str = "循迹";
 #[cfg(target_os = "windows")]
 const ICON_FILE: &str = "app-icon.ico";
 
+/// 通知身份可用性（非 Windows 恒为 true；Windows 需注册成功或已存在完整键值）。
+pub fn identity_available() -> bool {
+    if cfg!(target_os = "windows") {
+        IDENTITY_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed)
+    } else {
+        true
+    }
+}
+
 /// 注册通知身份。图标从内嵌品牌 ICO 导出到 `<data_dir>/cache/`（任务栏/开始菜单
 /// 读同一 IconUri，必须给 `.ico`，PNG 会回落成系统占位图）。
+///
+/// 受限策略下未签名进程写 `HKCU\Software\Classes` 可能返回错误码 5；此时若已有
+/// 可读的 `DisplayName + IconUri`（安装器/上一次运行已注册）则复用，不再告警。
 pub fn register_identity() {
     #[cfg(target_os = "windows")]
     {
-        if let Err(error) = register_windows() {
-            log::warn!("aumid: notification identity registration failed: {error}");
+        let result = register_windows();
+        let existing = result.is_err() && identity_present();
+        IDENTITY_AVAILABLE.store(
+            result.is_ok() || existing,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        match result {
+            Ok(()) => {}
+            Err(error) if existing => {
+                log::debug!("aumid: existing notification identity reused: {error}");
+            }
+            Err(error) => {
+                log::warn!("aumid: notification identity registration failed: {error}");
+            }
         }
     }
+}
+
+/// 已有 AUMID 键是否完整可读（只读检查，不尝试写入）。
+#[cfg(target_os = "windows")]
+fn identity_present() -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW};
+
+    let key_path = wide(AUMID_KEY);
+    let mut key = std::ptr::null_mut();
+    let status = unsafe {
+        RegOpenKeyExW(
+            hkey_current_user(),
+            key_path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return false;
+    }
+    let present = read_string_value(key, "DisplayName") && read_string_value(key, "IconUri");
+    unsafe { RegCloseKey(key) };
+    present
+}
+
+/// 读取一个非空 REG_SZ 值（只读探针；失败返回 false）。
+#[cfg(target_os = "windows")]
+fn read_string_value(key: windows_sys::Win32::System::Registry::HKEY, name: &str) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{REG_SZ, RegQueryValueExW};
+
+    let name = wide(name);
+    let mut value_type = 0u32;
+    let mut bytes = 0u32;
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut value_type,
+            std::ptr::null_mut(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS || value_type != REG_SZ || bytes < 4 {
+        return false;
+    }
+    let mut data = vec![0u16; (bytes as usize).div_ceil(2)];
+    let mut bytes_read = bytes;
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut value_type,
+            data.as_mut_ptr().cast(),
+            &mut bytes_read,
+        )
+    };
+    status == ERROR_SUCCESS && !data.is_empty() && data[0] != 0
 }
 
 #[cfg(target_os = "windows")]

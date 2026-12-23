@@ -119,7 +119,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .scroll_with_bar(p);
 
     // Apple 风格浮起详情卡：air 底内嵌 26pt 圆角白卡（hairline + 轻阴影），
-    // 与左侧菜单浮卡同一层次；宽度拖拽把手在卡片左缘外侧（不入裁剪区）。
+    // 宽度拖拽把手贴卡片左缘（6pt 热区落在卡内，避免绝对负偏移在窄窗被判为横向逃逸）。
     col()
         .key("detail-shell")
         .w(s.detail_width)
@@ -130,7 +130,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             el().key("detail-resize")
                 .w(6.0)
                 .h_full()
-                .absolute(-3.0, 0.0)
+                .absolute(0.0, 0.0)
                 .hover(p.hover)
                 .on_drag(|s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
                     match drag.phase {
@@ -363,14 +363,18 @@ fn properties(
                 .center_y()
                 .child(icon(&icons::CALENDAR, ICON_XS).color(p.faint))
                 .child(
-                    TextInput::new(&s.due_input)
-                        .placeholder("自定义日期时间，如 2026-12-31 18:00")
-                        .plain()
-                        .width(None)
-                        .height(26.0)
-                        .on_edit(|s: &mut State| &mut s.due_input)
-                        .on_submit(|s: &mut State, _| s.set_due_from_input())
-                        .build(kit),
+                    // TextInput 根节点自带 w_full：必须放进可收缩的 flex 槽，
+                    // 否则「图标 + 100% 宽输入框」会横向溢出行宽（窄详情栏必现）。
+                    el().grow(1.0).min_w(0.0).center_y().child(
+                        TextInput::new(&s.due_input)
+                            .placeholder("自定义日期时间，如 2026-12-31 18:00")
+                            .plain()
+                            .width(None)
+                            .height(26.0)
+                            .on_edit(|s: &mut State| &mut s.due_input)
+                            .on_submit(|s: &mut State, _| s.set_due_from_input())
+                            .build(kit),
+                    ),
                 ),
         )
         .child(prop_row(
@@ -393,14 +397,16 @@ fn properties(
                 .center_y()
                 .child(icon(&icons::CALENDAR, ICON_XS).color(p.faint))
                 .child(
-                    TextInput::new(&s.start_input)
-                        .placeholder("开始时间，如 2026-12-31 09:00（空=清除）")
-                        .plain()
-                        .width(None)
-                        .height(26.0)
-                        .on_edit(|s: &mut State| &mut s.start_input)
-                        .on_submit(|s: &mut State, _| s.set_start_from_input())
-                        .build(kit),
+                    el().grow(1.0).min_w(0.0).center_y().child(
+                        TextInput::new(&s.start_input)
+                            .placeholder("开始时间，如 2026-12-31 09:00（空=清除）")
+                            .plain()
+                            .width(None)
+                            .height(26.0)
+                            .on_edit(|s: &mut State| &mut s.start_input)
+                            .on_submit(|s: &mut State, _| s.set_start_from_input())
+                            .build(kit),
+                    ),
                 )
                 .child({
                     let glyph = icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted);
@@ -441,14 +447,16 @@ fn properties(
                 .center_y()
                 .child(icon(&icons::CLOCK, ICON_XS).color(p.faint))
                 .child(
-                    TextInput::new(&s.duration_input)
-                        .placeholder("时长分钟，如 45（空=清除）")
-                        .plain()
-                        .width(None)
-                        .height(26.0)
-                        .on_edit(|s: &mut State| &mut s.duration_input)
-                        .on_submit(|s: &mut State, _| s.set_duration_from_input())
-                        .build(kit),
+                    el().grow(1.0).min_w(0.0).center_y().child(
+                        TextInput::new(&s.duration_input)
+                            .placeholder("时长分钟，如 45（空=清除）")
+                            .plain()
+                            .width(None)
+                            .height(26.0)
+                            .on_edit(|s: &mut State| &mut s.duration_input)
+                            .on_submit(|s: &mut State, _| s.set_duration_from_input())
+                            .build(kit),
+                    ),
                 ),
         )
         .child(prop_row(
@@ -515,6 +523,19 @@ pub fn repeat_editor(
 ) -> El {
     let mode = s.repeat_draft_mode.clamp(0, 5);
     let modes = ["无", "每天", "每周", "工作日", "每月", "每年"];
+    // 六档等分窄栏：特大字号下把档位文案收至 0.88（"工作日"三字刚好不出格）。
+    let repeat_label_style = {
+        let style = theme::style(theme::TEXT_CAPTION);
+        if theme::font_scale() > 1.25 {
+            rune::TextStyle {
+                size: style.size * 0.88,
+                line_height: style.line_height * 0.88,
+                ..style
+            }
+        } else {
+            style
+        }
+    };
     let mut segment = row().key(format!("{prefix}repeat-mode")).w_full().gap(2.0);
     for (index, label) in modes.iter().enumerate() {
         let value = index as i32;
@@ -536,7 +557,7 @@ pub fn repeat_editor(
                 .on_press(move |s: &mut State| s.set_repeat_draft_mode(value))
                 .child(
                     text(label.to_string())
-                        .font(theme::style(theme::TEXT_CAPTION))
+                        .font(repeat_label_style)
                         .color(if active { p.on_accent } else { p.muted }),
                 ),
         );
@@ -891,7 +912,7 @@ fn labels_section(
     detail: &orbit_core::api::todo_api::TodoTaskDetail,
     kit: &rune_kit::Kit,
 ) -> El {
-    let mut attached = row().w_full().gap(SPACE_XS);
+    let mut attached = row().w_full().gap(SPACE_XS).min_w(0.0);
     if detail.labels.is_empty() {
         attached = attached.child(
             text("暂无标签")
@@ -913,6 +934,8 @@ fn labels_section(
                 .px(SPACE_SM)
                 .gap(SPACE_XS)
                 .center_y()
+                .min_w(0.0)
+                .shrink()
                 .radius(RADIUS_PILL)
                 .fill(p.hover)
                 .hover(p.hover_strong)
@@ -922,7 +945,10 @@ fn labels_section(
                 .child(
                     text(item.label.title.clone())
                         .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.muted),
+                        .color(p.muted)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
                 )
                 .child(icon(&icons::X, 10.0).color(p.faint)),
         );
@@ -1010,7 +1036,10 @@ fn labels_section(
                         text(title)
                             .font(theme::style(theme::TEXT_SMALL))
                             .color(if on { p.accent } else { p.muted })
-                            .grow(1.0),
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate(),
                     ),
             );
         }
@@ -1064,6 +1093,8 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                 .child(icon(&icons::LINK, ICON_XS).color(p.muted))
                 .child(
                     el().grow(1.0)
+                        .min_w(0.0)
+                        .shrink()
                         .h(22.0)
                         .center_y()
                         .role("button")
@@ -1078,6 +1109,7 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                             text(title)
                                 .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.ink)
+                                .min_w(0.0)
                                 .truncate(),
                         ),
                 )
@@ -1186,14 +1218,16 @@ fn subtasks_section(
             ));
         if editing {
             line = line.child(
-                TextInput::new(&s.subtask_edit_input)
-                    .placeholder("子任务标题，回车保存")
-                    .plain()
-                    .width(None)
-                    .height(26.0)
-                    .on_edit(|s: &mut State| &mut s.subtask_edit_input)
-                    .on_submit(|s: &mut State, _| s.commit_subtask_edit())
-                    .build(kit),
+                el().grow(1.0).min_w(0.0).center_y().child(
+                    TextInput::new(&s.subtask_edit_input)
+                        .placeholder("子任务标题，回车保存")
+                        .plain()
+                        .width(None)
+                        .height(26.0)
+                        .on_edit(|s: &mut State| &mut s.subtask_edit_input)
+                        .on_submit(|s: &mut State, _| s.commit_subtask_edit())
+                        .build(kit),
+                ),
             );
         } else {
             let title = title_text.clone();
@@ -1355,7 +1389,10 @@ fn reminders_section(
                 .child(
                     text(logic::format_relative(item.remind_at, now))
                         .font(theme::style(theme::TEXT_SMALL))
-                        .color(if fired { p.danger } else { p.ink }),
+                        .color(if fired { p.danger } else { p.ink })
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
                 )
                 .child(
                     text(if constant {
@@ -1369,7 +1406,10 @@ fn reminders_section(
                     })
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(if constant { p.accent } else { p.faint })
-                    .grow(1.0),
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate(),
                 )
                 .child(widgets::icon_button_small(
                     s,
@@ -1425,6 +1465,8 @@ fn reminders_section(
                     .focusable(true)
                     .label(label.clone())
                     .h(22.0)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .px(SPACE_MD)
                     .center()
                     .radius(RADIUS)
@@ -1436,7 +1478,9 @@ fn reminders_section(
                     .child(
                         text(label)
                             .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.muted),
+                            .color(p.muted)
+                            .min_w(0.0)
+                            .truncate(),
                     ),
             );
         }
@@ -1462,24 +1506,60 @@ fn reminders_section(
                 .on_submit(|s: &mut State, _| s.add_reminder())
                 .build(kit),
         )
-        .child(
-            row()
+        .child({
+            // 四档预设两行两列：窄详情栏 / 大字号下每个按钮可收缩并截断文案，
+            // 避免固定内边距的 4 连按钮把行宽撑出详情卡（高 DPI 矩阵回归）。
+            let preset_btn = |key: &'static str, label: &'static str, f: fn(&mut State)| {
+                el().key(key)
+                    .role("button")
+                    .focusable(true)
+                    .label(label)
+                    .h(26.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .px(SPACE_SM)
+                    .center()
+                    .radius(RADIUS_PILL)
+                    .border(1.0, p.stroke)
+                    .fill(p.control)
+                    .hover_fill(p.control_hover)
+                    .press_fill(p.press)
+                    .on_press(f)
+                    .child(
+                        text(label)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                            .color(p.muted)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+            };
+            col()
                 .key("detail-reminder-presets")
                 .w_full()
                 .gap(SPACE_XS)
-                .child(small_action(p, "remind-1h", "1 小时后", |s| {
-                    s.add_reminder_preset(0)
-                }))
-                .child(small_action(p, "remind-tonight", "今晚 18:00", |s| {
-                    s.add_reminder_preset(1)
-                }))
-                .child(small_action(p, "remind-tomorrow", "明天 9:00", |s| {
-                    s.add_reminder_preset(2)
-                }))
-                .child(small_action(p, "remind-3d", "3 天后", |s| {
-                    s.add_reminder_preset(3)
-                })),
-        );
+                .child(
+                    row()
+                        .w_full()
+                        .gap(SPACE_XS)
+                        .child(preset_btn("remind-1h", "1 小时后", |s| {
+                            s.add_reminder_preset(0)
+                        }))
+                        .child(preset_btn("remind-tonight", "今晚 18:00", |s| {
+                            s.add_reminder_preset(1)
+                        })),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(SPACE_XS)
+                        .child(preset_btn("remind-tomorrow", "明天 9:00", |s| {
+                            s.add_reminder_preset(2)
+                        }))
+                        .child(preset_btn("remind-3d", "3 天后", |s| {
+                            s.add_reminder_preset(3)
+                        })),
+                )
+        });
     if !presets.is_empty() {
         section = section.child(relative);
     }

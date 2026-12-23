@@ -186,10 +186,14 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
                         .settings_data
                         .as_ref()
                         .map(|data| {
-                            data.conflicts
+                            let listed = data
+                                .conflicts
                                 .iter()
                                 .filter(|conflict| conflict.resolution == "unresolved")
-                                .count()
+                                .count();
+                            // core count_conflicts 为权威总数（列表可能分页截断），
+                            // 与本地列表计数取大，兼容未走 load_settings 的单测夹具。
+                            listed.max(data.conflict_unresolved_count.max(0) as usize)
                         })
                         .unwrap_or(0);
                     let row = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
@@ -277,7 +281,7 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
             icon: &icons::LAYERS,
         });
     }
-    for version in orbit_core::models::changelog::all() {
+    for version in orbit_core::api::changelog_api::changelog_versions() {
         out.push(DynamicSetting {
             section: 12,
             title: format!("{} · {}", version.version, version.date),
@@ -302,7 +306,7 @@ fn about_tab_for_title(title: &str) -> Option<u8> {
     if matches!(title, "版本详情" | "摘要" | "变更") {
         return Some(1);
     }
-    if orbit_core::models::changelog::all()
+    if orbit_core::api::changelog_api::changelog_versions()
         .iter()
         .any(|version| format!("{} · {}", version.version, version.date) == title)
     {
@@ -3175,7 +3179,13 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
     let pending = all
         .iter()
         .filter(|conflict| conflict.resolution == "unresolved")
-        .count();
+        .count()
+        .max(
+            s.settings_data
+                .as_ref()
+                .map(|d| d.conflict_unresolved_count.max(0) as usize)
+                .unwrap_or(0),
+        );
     let rows: Vec<_> = all
         .iter()
         .filter(|conflict| !s.conflict_pending_only || conflict.resolution == "unresolved")
@@ -4767,7 +4777,7 @@ fn about_card(s: &State, p: &Palette) -> El {
             |s: &mut State, index| s.about_tab = index as u8,
         )),
     )];
-    let versions = orbit_core::models::changelog::all();
+    let versions = orbit_core::api::changelog_api::changelog_versions();
     match tab {
         0 => {
             rows.push(setting_row(

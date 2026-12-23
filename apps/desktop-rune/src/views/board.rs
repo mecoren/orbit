@@ -93,131 +93,150 @@ pub fn render(s: &State, p: &Palette) -> El {
     let now = logic::now_ms();
     let groups = cached_groups(s, snap, p);
     let palette = *p;
+    let multi_hash = s.multi.iter().fold(0u64, |hash, id| {
+        hash ^ (*id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    });
+    // 视图切换分段滑块/滚动动画期间根视图每帧重建：列容器与卡内容均未变化时复用
+    // 整棵看板子树，只让父级动画推进 —— 避免每帧重建全部列/卡并重跑 memo 查表。
+    let columns_version = (
+        s.rows_gen,
+        s.snapshot_gen,
+        board_group_code(s.board_group),
+        theme::palette_key(p),
+        theme::font_scale().to_bits(),
+        theme::font_weight_level(),
+        s.selected,
+        s.multi_mode,
+        multi_hash,
+        now.div_euclid(5_000),
+    );
+    let columns = rune::memo("board-columns-body", columns_version, || {
+        let group_keys: std::rc::Rc<Vec<String>> =
+            std::rc::Rc::new(groups.iter().map(|group| group.key.clone()).collect());
+        let mut columns = row()
+            .key("board-columns")
+            .h_full()
+            .gap(SPACE_TEN)
+            .padding(SPACE_LG);
 
-    let group_keys: std::rc::Rc<Vec<String>> =
-        std::rc::Rc::new(groups.iter().map(|group| group.key.clone()).collect());
-    let mut columns = row()
-        .key("board-columns")
-        .h_full()
-        .gap(SPACE_TEN)
-        .padding(SPACE_LG);
-
-    for (column_index, group) in groups.iter().enumerate() {
-        // 列内卡序（同列纵向拖拽排序用；每列一次、各卡共享 Rc；虚拟化后用全量 id 表）。
-        let items = group.items.clone();
-        let column_ids = group.column_ids.clone();
-        let count = items.len();
-        let key_items = items.clone();
-        let build_items = items;
-        let build_group_keys = group_keys.clone();
-        let build_column_ids = column_ids.clone();
-        // 空列不挂虚拟列表/滚动容器（固定空列仅占位可落卡）：少构建一棵滚动子树，
-        // 看板切换动画帧更轻；居中给出轻量空态提示，避免整列空白。
-        let cards_body = if count == 0 {
-            col()
-                .key(format!("board-cards-empty-{}", group.key))
-                .grow(1.0)
-                .min_h(0.0)
-                .center()
-                .gap(SPACE_SM)
-                .child(icon(&icons::INBOX, 20.0).color(p.faint))
-                .child(
-                    text("暂无任务")
-                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                        .color(p.faint),
-                )
-        } else {
-            // 列内卡表：只构建视口 ± 两屏的卡（原先 60 张硬上限取消）。
-            let cards = col()
-                .key(format!("board-col-list-{}", group.key))
-                .w_full()
-                .gap(SPACE_MD)
-                .growth(GrowthSpec::default())
-                .virtual_rows(
-                    count,
-                    CARD_ESTIMATE,
-                    move |s: &State, i| {
-                        let id = key_items
-                            .get(i)
-                            .and_then(|idx| s.task_refs.get(*idx))
-                            .map(|task| task.id)
-                            .unwrap_or(0);
-                        format!("board-card-{id}").into()
-                    },
-                    move |s: &State, i| {
-                        let Some(idx) = build_items.get(i).copied() else {
-                            return el();
-                        };
-                        let Some(task) = s.task_refs.get(idx) else {
-                            return el();
-                        };
-                        let id = task.id;
-                        // 卡片记忆化版本：数据代际 / 调色板 / 字阶 / 选中与多选 /
-                        // 5s 时钟桶（逾期与提醒 fired）/ 所在列（拖拽跨列换算）。
-                        let version = (
-                            s.rows_gen,
-                            s.snapshot_gen,
-                            theme::palette_key(&palette),
-                            theme::font_scale().to_bits(),
-                            theme::font_weight_level(),
-                            s.selected == Some(id),
-                            s.multi.contains(&id),
-                            now.div_euclid(5_000),
-                            column_index,
-                        );
-                        rune::memo(format!("board-card-{id}"), version, || {
-                            board_card(
-                                s,
-                                &palette,
-                                task,
-                                now,
-                                build_group_keys.clone(),
+        for (column_index, group) in groups.iter().enumerate() {
+            // 列内卡序（同列纵向拖拽排序用；每列一次、各卡共享 Rc；虚拟化后用全量 id 表）。
+            let items = group.items.clone();
+            let column_ids = group.column_ids.clone();
+            let count = items.len();
+            let key_items = items.clone();
+            let build_items = items;
+            let build_group_keys = group_keys.clone();
+            let build_column_ids = column_ids.clone();
+            // 空列不挂虚拟列表/滚动容器（固定空列仅占位可落卡）：少构建一棵滚动子树，
+            // 看板切换动画帧更轻；居中给出轻量空态提示，避免整列空白。
+            let cards_body = if count == 0 {
+                col()
+                    .key(format!("board-cards-empty-{}", group.key))
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .center()
+                    .gap(SPACE_SM)
+                    .child(icon(&icons::INBOX, 20.0).color(p.faint))
+                    .child(
+                        text("暂无任务")
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                            .color(p.faint),
+                    )
+            } else {
+                // 列内卡表：只构建视口 ± 两屏的卡（原先 60 张硬上限取消）。
+                let cards = col()
+                    .key(format!("board-col-list-{}", group.key))
+                    .w_full()
+                    .gap(SPACE_MD)
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        CARD_ESTIMATE,
+                        move |s: &State, i| {
+                            let id = key_items
+                                .get(i)
+                                .and_then(|idx| s.task_refs.get(*idx))
+                                .map(|task| task.id)
+                                .unwrap_or(0);
+                            format!("board-card-{id}").into()
+                        },
+                        move |s: &State, i| {
+                            let Some(idx) = build_items.get(i).copied() else {
+                                return el();
+                            };
+                            let Some(task) = s.task_refs.get(idx) else {
+                                return el();
+                            };
+                            let id = task.id;
+                            // 卡片记忆化版本：数据代际 / 调色板 / 字阶 / 选中与多选 /
+                            // 5s 时钟桶（逾期与提醒 fired）/ 所在列（拖拽跨列换算）。
+                            let version = (
+                                s.rows_gen,
+                                s.snapshot_gen,
+                                theme::palette_key(&palette),
+                                theme::font_scale().to_bits(),
+                                theme::font_weight_level(),
+                                s.selected == Some(id),
+                                s.multi.contains(&id),
+                                now.div_euclid(5_000),
                                 column_index,
-                                build_column_ids.clone(),
+                            );
+                            rune::memo(format!("board-card-{id}"), version, || {
+                                board_card(
+                                    s,
+                                    &palette,
+                                    task,
+                                    now,
+                                    build_group_keys.clone(),
+                                    column_index,
+                                    build_column_ids.clone(),
+                                )
+                            })
+                        },
+                    )
+                    // 默认 overscan 2 屏（共 5 屏卡）在 8-10 列看板里会挂数百张离屏卡；
+                    // 收紧到 ±0.5 屏（共 2 屏）+ 0.25 边缘触发，切换动画帧/滚动更轻。
+                    .virtual_overscan(0.5, 0.25)
+                    .virtual_rows_version(s.rows_gen);
+                col()
+                    .key(format!("board-cards-scroll-{}", group.key))
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(cards)
+                    .scroll_with_bar(p)
+            };
+            columns = columns.child(
+                widgets::panel(p)
+                    .key(format!("board-col-{}", group.key))
+                    .w(COLUMN_WIDTH)
+                    .h_full()
+                    .padding(SPACE_MD)
+                    .gap(SPACE_MD)
+                    .child(
+                        row()
+                            .gap(SPACE_SM)
+                            .center_y()
+                            .h(28.0)
+                            .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
+                            .child(
+                                text(group.title.clone())
+                                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                                    .color(p.ink)
+                                    .grow(1.0)
+                                    .truncate(),
                             )
-                        })
-                    },
-                )
-                // 默认 overscan 2 屏（共 5 屏卡）在 8-10 列看板里会挂数百张离屏卡；
-                // 收紧到 ±0.5 屏（共 2 屏）+ 0.25 边缘触发，切换动画帧/滚动更轻。
-                .virtual_overscan(0.5, 0.25)
-                .virtual_rows_version(s.rows_gen);
-            col()
-                .key(format!("board-cards-scroll-{}", group.key))
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(cards)
-                .scroll_with_bar(p)
-        };
-        columns = columns.child(
-            widgets::panel(p)
-                .key(format!("board-col-{}", group.key))
-                .w(COLUMN_WIDTH)
-                .h_full()
-                .padding(SPACE_MD)
-                .gap(SPACE_MD)
-                .child(
-                    row()
-                        .gap(SPACE_SM)
-                        .center_y()
-                        .h(28.0)
-                        .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
-                        .child(
-                            text(group.title.clone())
-                                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                                .color(p.ink)
-                                .grow(1.0)
-                                .truncate(),
-                        )
-                        .child(
-                            widgets::count_pill(p, group.items.len())
-                                .key(format!("board-count-{}", group.key)),
-                        ),
-                )
-                .child(cards_body),
-        );
-    }
+                            .child(
+                                widgets::count_pill(p, group.items.len())
+                                    .key(format!("board-count-{}", group.key)),
+                            ),
+                    )
+                    .child(cards_body),
+            );
+        }
+        columns
+    });
 
     widgets::card(p)
         .key("board-card")
@@ -476,10 +495,11 @@ fn board_card(
     let id = task.id;
     let due_text = &*task.due_text;
     let overdue = task.due.is_some_and(|due| due < now);
-    let labels = s
+    let label_ids = s
         .snapshot
         .as_ref()
-        .and_then(|snap| snap.task_labels.get(&id));
+        .map(|snap| snap.task_label_ids(id))
+        .unwrap_or(&[]);
 
     // 标题行：勾选 + 标题 + 收藏（优先级/截止移到 meta 行，给中文标题留更多宽度）。
     let mut title_text = text(&*task.title)
@@ -645,14 +665,16 @@ fn board_card(
                         })),
                 ),
         );
-    if let Some(labels) = labels.filter(|labels| !labels.is_empty()) {
+    if let Some(snap) = s.snapshot.as_ref()
+        && !label_ids.is_empty()
+    {
         let mut label_row = row()
             .key("card-labels")
             .w_full()
             .min_w(0.0)
             .gap(SPACE_MD)
             .center_y();
-        for (i, label) in labels.iter().take(2).enumerate() {
+        for (i, label) in snap.task_labels_for(id).take(2).enumerate() {
             label_row = label_row.child(
                 row()
                     .key(format!("card-label-{i}"))
@@ -672,9 +694,9 @@ fn board_card(
                     ),
             );
         }
-        if labels.len() > 2 {
+        if label_ids.len() > 2 {
             label_row = label_row.child(
-                text(format!("+{}", labels.len() - 2))
+                text(format!("+{}", label_ids.len() - 2))
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint),
             );

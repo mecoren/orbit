@@ -4016,3 +4016,19 @@ commit 后合并 main 并推送远端。
 - **提交链**：`b34f9bd8`（计划）→ `a1357e32` → `958bdfe2` → `b5a6bbe4` → `3f3f8dad` → `809d6740` → `c595ffe6` → `e4599784` → `36dd6ba7` → `d7660bd0` → `6c093f9f` → `f926f754` → `52c84895` → `33f35fcf` → `2f7b6721` → `2bf9aedd` → `6d44b5b8` → `459c2e16` → `433acadb` → `408ab5c4` → `ac099944` → `2ff85d0a` → `947a0c8f` → `1356dbb4`（最终 pin `f4b57769`）；逐节点推送 `origin/main`。
 - **生产构建**：最终 pin `f4b57769` 上 `cargo build --release` 成功，`orbit-rune.exe` **79,861,248 B**，sha256 `21f87f5e2b96e82958e5c02a9037dbbe29b33db3a726fbe8497a7734094574f5`；`perf_probe.py` 以测试数据目录 `target/tmp/rune-r54-final-data` 真窗启动两跑成功（冷启 2510ms / 暖启 90ms，WS 155.4/153.1MB，private 121.7/119.5MB）；受限会话 AUMID 写注册表错误码 5 致 notify-rust 自旋，空闲 CPU 读数不作门禁（边界见 docs/39 §五）。
 - **保留边界**：真实签名跨版本升级、非 Windows 真机/keyring/IME/托盘、读屏/NVDA、真实 175% DPI 矩阵、`>200k` 快照硬上限、rune-kit 两项上游硬编码、真机 `perf_interact`/`present_probe` 未入 CI；本轮未重打 NSIS/发布包，性能门禁沿用既有真机基线。
+
+
+## 六十八、R55 满分冲刺复评与端到端交付（2026-12-23）
+
+> 复评全文与 19 项明细见 [`docs/41`](41_rune-r55-full-score-2026-12-23.md)；本节为状态源摘要。
+
+- **复评结论**：按 docs/40 的 19 项锚点，Rune **84.90 → 87.30**（UI 25.10→**27.10** / 功能 33.10→**35.20** / 性能 26.70→**25.00**）。跨档：U1 9→10、U4 9→10、U6 7→9、F3 8→9、F4 8→9、F5 8→9、F7 8→9；诚实回落 P2 9→7、P6 9→8（上游 pin 内存回归，R-P1-3）。
+- **UI 表现力（U1/U4）**：新增 `dpi_theme_overlay_matrix_have_no_escape`（150%/175% × 6 主题预设 × 亮暗 × 字号档 0/2/4 × 5 视图 + 日历五档 + 8 快捷视图 + 3 页面 + 关于 4 页签 + 13 设置分区 + 20 弹层 + 详情编辑态 + 云端孤儿 = 354 场景全零 Escape）；修复 12 类真实溢出（详情 TextInput flex 槽/标签芯片/关联行/提醒行与预设/标签选择器/重复模式段/日历窄格日期徽标/年视图迷你日号/四象限信息行预算/批量条收缩/detail-resize）。
+- **无障碍（U6）**：`scripts/uia-probe.ps1` 读值前重取重建后的搜索框节点 + `AppActivate` 前台激活；真实 release 进程实测 `CHECKBOXES=33 … FOCUSABLE=True`、`TOGGLE before=Off after=removed`、`IME_VALUE=你好` / `IME_OK` / `UIA_OK`。
+- **功能覆盖（F1）**：共享 127→**133**（`force_sync` / `trash_meta` / `save_backup_prefs` / `count_conflicts` / `import_limits` / `changelog_versions`）；`rune-parity` 白名单 34→28、Rune 独有 12→11；`sync_conflicts` 权威计数入 `SettingsData`；CSV 弹层显示限额。
+- **系统集成/安全（F3/F5）**：`aumid::identity_available()` 守卫 + `identity_present()` 只读复用（写注册表失败不告警，身份缺失跳过三处 notify-rust 调用防等待线程自旋）；`verify_keyring` → `KEYRING_OK`。
+- **发布与包体（F4/P5）**：`[profile.release] panic = "abort"`；Rune 平台特性（metal/macos/dbus/x11/wayland）按 `target_os` 拆入 target-specific deps；生产 release exe **57,092,096 B（54.45 MiB，−28.5%）** sha256 `67f288e852aafe0f…`；0.1.5 NSIS **17,764,508 B（16.94 MiB）** sha256 `25633189a734790a…`（`release-artifacts-audit` Rune OK）。
+- **性能收口（遗留 WIP 纳入）**：`ListRow::Header(Box<ListHeader>)`（64→16B）、`Snapshot` 标签投影去重（`task_label_index` + `label_index`）、看板整列 `rune::memo`。
+- **验证**：`cargo test --lib -- --test-threads=1` **268 passed ×2**；`cargo fmt --check` 0；`cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -- -D warnings` 0；八门禁 ×2 全绿：`RUNE_PARITY_OK`（133/28/11 + 流程 20 项）、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`RUNE_STYLE_AUDIT_OK（60/60）`、`audit-unbounded --gate` 0、`oss-parity --gate`、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`；CI `rune-shell` 单测改 `-- --test-threads=1`。
+- **性能复采（2026-12-23 干净夹具）**：20k 暖启 126ms / WS 184.8·183.2MB / private 153.5MB；50k 69ms / 218.3MB；100k 97ms / 255.0MB；CPU 回退 20k 130.0MB / 116.3MB；空库 153.7MB。上游 pin `f4b57769`（自 R50 `c5cfdca44d` +700 提交）运行内存基线较 R50 +~58MB，登记 **R-P1-3**；`baselines.json#rune` 保留 R50 门禁读数并加 `$r55Remarks` 记录复采与回归结论（阈值不放宽）。`perf_interact` 本轮受同机并行编译负载（8.4–10.0ms）、`present_probe` 本机受限会话 0 trace，不作降档依据，沿用 R50 趋势基线。
+- **保留边界**：R-P1-3 上游内存回归待二分/修复；锁屏 GPU present 线程 ~30s 内忙等（解锁桌面复采）；物理 175% 显示器矩阵、NVDA/VoiceOver/Orca、mac/Linux 真机、真实签名跨版本升级、`>200k` 硬上限、rune-kit 两项上游硬编码（输入框 boxed 面 / 菜单 icon16/gap10）、真机探针未入 CI、无到屏像素基线；F1 剩余 28 条快照/详情等价读白名单；U5/F2 Logbook 1 项深度差。

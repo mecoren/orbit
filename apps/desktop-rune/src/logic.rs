@@ -505,16 +505,37 @@ pub fn saved_filter_summary(conditions: &SavedFilterConditions) -> String {
     }
 }
 
+/// 分组头载荷（装箱存放：`ListRow` 枚举保持 16 字节，100k 行表两份（平铺/折叠）
+/// 由 12.8MB 降到 3.2MB，重建与克隆也只移动枚举标签而非整块 String 头）。
+#[derive(Clone, Debug)]
+pub struct ListHeader {
+    pub key: String,
+    pub title: String,
+    pub count: usize,
+    pub kind: HeaderKind,
+}
+
 /// 列表行：分组头或任务行。
 #[derive(Clone, Debug)]
 pub enum ListRow {
-    Header {
-        key: String,
-        title: String,
+    Header(Box<ListHeader>),
+    Task(usize),
+}
+
+impl ListRow {
+    pub fn header(
+        key: impl Into<String>,
+        title: impl Into<String>,
         count: usize,
         kind: HeaderKind,
-    },
-    Task(usize),
+    ) -> Self {
+        ListRow::Header(Box::new(ListHeader {
+            key: key.into(),
+            title: title.into(),
+            count,
+            kind,
+        }))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -534,9 +555,9 @@ pub fn overdue_group_ids(rows: &[ListRow], tasks: &[TaskRef]) -> Vec<i64> {
     let mut remaining = 0usize;
     for row in rows {
         match row {
-            ListRow::Header { kind, count, .. } => {
-                remaining = if *kind == HeaderKind::Overdue {
-                    *count
+            ListRow::Header(header) => {
+                remaining = if header.kind == HeaderKind::Overdue {
+                    header.count
                 } else {
                     0
                 };
@@ -1061,12 +1082,12 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         let flush = |rows: &mut Vec<ListRow>, day: Option<i64>, bucket: &mut Vec<usize>| {
             let Some(day) = day else { return };
             let title = done_day_label(day, today);
-            rows.push(ListRow::Header {
-                key: format!("done-{day}"),
+            rows.push(ListRow::header(
+                format!("done-{day}"),
                 title,
-                count: bucket.len(),
-                kind: HeaderKind::DoneDay,
-            });
+                bucket.len(),
+                HeaderKind::DoneDay,
+            ));
             rows.extend(bucket.drain(..).map(ListRow::Task));
         };
         for task in filtered {
@@ -1097,12 +1118,12 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
                 .map(|t| t.row_idx)
                 .collect();
             if !ids.is_empty() {
-                rows.push(ListRow::Header {
-                    key: format!("planned-{title}"),
-                    title: title.to_string(),
-                    count: ids.len(),
+                rows.push(ListRow::header(
+                    format!("planned-{title}"),
+                    title,
+                    ids.len(),
                     kind,
-                });
+                ));
                 rows.extend(ids.into_iter().map(ListRow::Task));
             }
         }
@@ -1116,12 +1137,12 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         .map(|t| t.row_idx)
         .collect();
     if !overdue.is_empty() {
-        rows.push(ListRow::Header {
-            key: "overdue".to_string(),
-            title: "已逾期".to_string(),
-            count: overdue.len(),
-            kind: HeaderKind::Overdue,
-        });
+        rows.push(ListRow::header(
+            "overdue",
+            "已逾期",
+            overdue.len(),
+            HeaderKind::Overdue,
+        ));
         rows.extend(overdue.into_iter().map(ListRow::Task));
     }
     // 与 Tauri 列表同口径：非手动排序档把已完成行整段沉尾（manual 拖拽档保持传入顺序）；
@@ -1267,8 +1288,12 @@ pub fn apply_collapsed(rows: Vec<ListRow>, collapsed: &HashSet<String>) -> Vec<L
     let mut skip_remaining = 0usize;
     for row in rows {
         let skip = match &row {
-            ListRow::Header { key, count, .. } => {
-                skip_remaining = if collapsed.contains(key) { *count } else { 0 };
+            ListRow::Header(header) => {
+                skip_remaining = if collapsed.contains(&header.key) {
+                    header.count
+                } else {
+                    0
+                };
                 false
             }
             ListRow::Task(_) if skip_remaining > 0 => {
@@ -1294,8 +1319,12 @@ pub fn apply_collapsed_ref(rows: &[ListRow], collapsed: &HashSet<String>) -> Vec
     let mut skip_remaining = 0usize;
     for row in rows {
         let skip = match row {
-            ListRow::Header { key, count, .. } => {
-                skip_remaining = if collapsed.contains(key) { *count } else { 0 };
+            ListRow::Header(header) => {
+                skip_remaining = if collapsed.contains(&header.key) {
+                    header.count
+                } else {
+                    0
+                };
                 false
             }
             ListRow::Task(_) if skip_remaining > 0 => {
@@ -1878,7 +1907,7 @@ mod tests {
         // hide_completed=false 时与 Tauri 同口径：今天视图含已完成行（完成行沉尾/随排序），
         // 计划内仍始终只含未完成。
         assert_eq!(ids, vec![1, 2, 4]);
-        assert!(matches!(&rows[0], ListRow::Header { title, .. } if title == "已逾期"));
+        assert!(matches!(&rows[0], ListRow::Header(header) if header.title == "已逾期"));
 
         let hidden = build_rows(
             &tasks,
@@ -2058,7 +2087,7 @@ mod tests {
         let titles: Vec<&str> = rows
             .iter()
             .filter_map(|r| match r {
-                ListRow::Header { title, .. } => Some(title.as_str()),
+                ListRow::Header(header) => Some(header.title.as_str()),
                 _ => None,
             })
             .collect();
@@ -2092,7 +2121,7 @@ mod tests {
         let headers: Vec<&str> = rows
             .iter()
             .filter_map(|r| match r {
-                ListRow::Header { title, .. } => Some(title.as_str()),
+                ListRow::Header(header) => Some(header.title.as_str()),
                 _ => None,
             })
             .collect();
@@ -3998,5 +4027,29 @@ mod r9_logic_tests {
             cloud_delete_hashes(&items, &selected, true),
             vec!["abcdef1234567890", "fedcba0987654321", "0123456789abcdef"]
         );
+    }
+}
+
+#[cfg(test)]
+mod compact_row_tests {
+    use super::*;
+
+    /// 100k 大库两份行表（平铺 + 折叠）常驻成本回归守卫：
+    /// 分组头必须装箱，`ListRow` 保持单指针 + 判别位大小（16B），不得回涨到 64B。
+    #[test]
+    fn list_row_enum_stays_compact() {
+        assert!(
+            std::mem::size_of::<ListRow>() <= 16,
+            "ListRow 回涨到 {}B（应 <=16B）；分组头载荷必须继续 Box 装箱",
+            std::mem::size_of::<ListRow>()
+        );
+        let row = ListRow::header("done-1", "今天", 3, HeaderKind::DoneDay);
+        match row {
+            ListRow::Header(header) => {
+                assert_eq!(header.key, "done-1");
+                assert_eq!(header.count, 3);
+            }
+            _ => panic!("expected header"),
+        }
     }
 }
