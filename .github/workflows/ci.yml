@@ -122,6 +122,11 @@ jobs:
       - name: GPUI 性能基线门禁
         run: node perf-metrics/gpui-gate.mjs --gate
 
+      # GPUI 设计系统审计：Apple 色板 / 圆角 / 字阶 / 共享偏好 / 原语层 / 动效焦点 /
+      # 无障碍锚点 / 高 DPI 验收入口（静态防漂移）。
+      - name: GPUI 设计系统与原语审计
+        run: node perf-metrics/gpui-style-audit.mjs
+
       # Rune 真机探针同样依赖 Windows 交互桌面；这里守 20k/50k 读数与阈值。
       # 50k 空闲 CPU 是 2026-12-14 新发现（baselines.$knownIssues），暂不拦停。
       - name: Rune 性能基线门禁

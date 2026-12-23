@@ -228,6 +228,15 @@ check("ui-entry", "跨壳 UI 入口（设置分类 + 顶层路由）", () => {
   return out.trim();
 });
 
+check("style-audit", "GPUI 设计系统与原语守卫（gpui-style-audit）", () => {
+  const out = execFileSync(process.execPath, ["perf-metrics/gpui-style-audit.mjs"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert(has(out, "GPUI_STYLE_AUDIT_OK"), `gpui-style-audit 未通过：${out.trim()}`);
+  return out.trim().split("\n").at(-1);
+});
+
 check("argus-parity", "Argus 原语对齐：滚动条几何 + 设置搜索/定位高亮", () => {
   const scrollbar = read("apps/desktop-gpui/src/ui/scrollbar.rs");
   for (const anchor of [

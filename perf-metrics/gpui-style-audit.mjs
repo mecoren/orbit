@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+/**
+ * GPUI 桌面壳设计系统与交互原语审计（零依赖，CI 可跑）。
+ *
+ * 为什么需要它：GPUI 的视觉令牌、原语层、弹层/动效/焦点语义、无障碍锚点与
+ * 高 DPI 验收入口分散在 theme / ui / views / tests 多处；没有像素基线时一次
+ * 「顺手改色/改圆角/删掉 aria」不会让任何测试变红。本脚本把 docs/40 的 U1–U6
+ * 可静态核对的锚点固化为守卫（数值出处：Apple-inspired 令牌 + docs/04/05）。
+ *
+ * 用法：node perf-metrics/gpui-style-audit.mjs
+ * 退出码：0 = 全部通过；1 = 有违规。
+ */
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const SHELL = path.join(ROOT, "apps", "desktop-gpui");
+const SRC = path.join(SHELL, "src");
+const read = (rel) => fs.readFileSync(path.join(SRC, rel), "utf8");
+const readShell = (rel) => fs.readFileSync(path.join(SHELL, rel), "utf8");
+const exists = (rel) => fs.existsSync(path.join(SHELL, rel));
+const existsSrc = (rel) => fs.existsSync(path.join(SRC, rel));
+const stripTests = (text) => text.split("#[cfg(test)]")[0];
+
+const checks = [];
+const ok = (name, cond, detail = "") => {
+  checks.push({ name, ok: cond, detail });
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : ` — ${detail}`}`);
+};
+
+const theme = stripTests(read("theme.rs"));
+const tokens = read("ui/tokens.rs");
+const widgets = stripTests(read("ui/widgets.rs"));
+const settings = stripTests(read("settings.rs"));
+const app = read("app.rs");
+const main = read("main.rs");
+const settingsView = read("views/settings.rs");
+const pureLogic = readShell("tests/pure_logic.rs");
+const uiBehavior = readShell("tests/ui_behavior.rs");
+const workflow = readShell("tests/workflow.rs");
+
+// ── 1. Palette：Apple-inspired 亮暗基底 ───────────────────────────────────
+const paletteTokens = [
+  ["air #F3F4F6", "0xf3f4f6"],
+  ["ink #111114", "0x111114"],
+  ["titanium #63636A", "0x63636a"],
+  ["titanium2 #9C9CA3", "0x9c9ca3"],
+  ["jade #1A9E6F", "0x1a9e6f"],
+  ["ember #D9480F", "0xd9480f"],
+  ["dark bg #0F1013", "0x0f1013"],
+  ["dark ink #F5F5F7", "0xf5f5f7"],
+];
+for (const [name, hex] of paletteTokens) {
+  ok(`Palette ${name}`, theme.toLowerCase().includes(hex), `theme.rs 缺 ${hex}`);
+}
+
+// ── 2. 5 套主题预设 + 对比度择优前景 ──────────────────────────────────────
+for (const id of ["obsidian", "deep-sea", "twilight", "emerald-night", "daylight"]) {
+  ok(`主题预设 ${id}`, theme.includes(`id: "${id}"`), `theme.rs 缺预设 ${id}`);
+}
+for (const label of ["黑曜石", "深海", "暮光", "翡翠夜", "日光"]) {
+  ok(`预设标签 ${label}`, theme.includes(`label: "${label}"`), `theme.rs 缺标签 ${label}`);
+}
+ok(
+  "强调色前景按 WCAG 对比度择优",
+  /fn on_accent_for\(hex: u32\) -> Hsla/.test(theme) &&
+    /contrast_ratio\(ink, bg\) >= contrast_ratio\(white, bg\)/.test(theme),
+);
+
+// ── 3. 同心圆角 / 字阶 / 控件几何 ─────────────────────────────────────────
+const radii = [
+  ["RADIUS 12", /pub const RADIUS: f32 = 12\.;/],
+  ["RADIUS_MENU 14", /pub const RADIUS_MENU: f32 = 14\.;/],
+  ["RADIUS_CARD 26", /pub const RADIUS_CARD: f32 = 26\.;/],
+  ["RADIUS_PILL 999", /pub const RADIUS_PILL: f32 = 999\.;/],
+];
+for (const [name, re] of radii) ok(`圆角 ${name}`, re.test(tokens), `tokens.rs 缺 ${name}`);
+
+const typeScale = [
+  ["FONT_CAPTION 12", /pub const FONT_CAPTION: f32 = 12\.;/],
+  ["FONT_SM 15", /pub const FONT_SM: f32 = 15\.;/],
+  ["FONT_TITLE 32", /pub const FONT_TITLE: f32 = 32\.;/],
+  ["FONT_METRIC 56", /pub const FONT_METRIC: f32 = 56\.;/],
+];
+for (const [name, re] of typeScale) ok(`字阶 ${name}`, re.test(tokens), `tokens.rs 缺 ${name}`);
+
+const geometry = [
+  ["窗口 1280×832", /pub const WINDOW_WIDTH: f32 = 1280\.;[\s\S]*?pub const WINDOW_HEIGHT: f32 = 832\.;/],
+  ["最小窗 900×600", /pub const WINDOW_MIN_WIDTH: f32 = 900\.;[\s\S]*?pub const WINDOW_MIN_HEIGHT: f32 = 600\.;/],
+  ["标题栏 48", /pub const TOOLBAR_HEIGHT: f32 = 48\.;/],
+  ["页签 32", /pub const TAB_BAR_HEIGHT: f32 = 32\.;/],
+  ["状态栏 31", /pub const STATUS_HEIGHT: f32 = 31\.;/],
+  ["侧栏 184 / rail 48", /pub const NAV_WIDTH: f32 = 184\.;[\s\S]*?pub const NAV_RAIL: f32 = 48\.;/],
+  ["详情 348", /pub const DETAILS_WIDTH: f32 = 348\.;/],
+  ["详情 45% 上限", /pub const DETAILS_WINDOW_SHARE: f32 = 0\.45;/],
+  ["行高 30", /pub const ROW_HEIGHT: f32 = 30\.;/],
+  ["分组头 30", /pub const GROUP_HEADER_HEIGHT: f32 = 30\.;/],
+  ["表头 34", /pub const TABLE_HEADER_HEIGHT: f32 = 34\.;/],
+  ["设置行 68", /pub const SETTINGS_ROW_HEIGHT: f32 = 68\.;/],
+];
+for (const [name, re] of geometry) {
+  ok(`几何 ${name}`, re.test(theme) || re.test(tokens), `theme/tokens 缺 ${name}`);
+}
+
+// ── 4. 共享偏好（20 键）/ 字体三轴 / 原子写与损坏隔离 ─────────────────────
+const sharedBlock = settings.match(/pub const SHARED_KEYS: \[&str; (\d+)\] = \[([\s\S]*?)\];/);
+ok("共享偏好键 20 项", sharedBlock && Number(sharedBlock[1]) === 20, "SHARED_KEYS 数量漂移");
+for (const key of ["theme_mode", "color_palette", "font_family", "font_size_level", "font_weight_level"]) {
+  ok(`共享键 ${key}`, settings.includes(`"${key}"`), `settings.rs 缺 ${key}`);
+}
+ok(
+  "字体三轴：家族/字号/字重",
+  /pub fn font_scale_for_level\(level: u32\)/.test(settings) &&
+    /pub fn set_font_family\(family: Option<&str>\)/.test(theme) &&
+    /pub fn set_font_weight_level\(level: u32\)/.test(theme) &&
+    /theme\.font_family = fonts::active_sans\(\)/.test(theme),
+);
+ok(
+  "字体家族外观页输入/应用/清除",
+  /fn font_family_row\(/.test(settingsView) &&
+    settingsView.includes("settings-font-family-apply") &&
+    settingsView.includes("settings-font-family-clear") &&
+    /FontFamilyChanged/.test(settingsView),
+);
+ok(
+  "设置损坏隔离 .corrupt 与原子写 .tmp+rename",
+  /with_extension\("json\.corrupt"\)/.test(settings) &&
+    /with_extension\("json\.tmp"\)/.test(settings) &&
+    /fs::rename\(&tmp, &path\)/.test(settings),
+);
+ok("共享偏好走 core ui_preferences_api", /ui_preferences_api::merge/.test(settings));
+
+// ── 5. 原语层文件齐全（缺件沉淀进 ui/，页面不手搓） ───────────────────────
+const primitives = [
+  "ui/tokens.rs",
+  "ui/widgets.rs",
+  "ui/field.rs",
+  "ui/menu.rs",
+  "ui/select.rs",
+  "ui/tooltip.rs",
+  "ui/presence.rs",
+  "ui/scrim.rs",
+  "ui/motion.rs",
+  "ui/flip.rs",
+  "ui/scrollbar.rs",
+  "ui/smooth_scroll.rs",
+  "ui/segmented.rs",
+  "ui/toggle.rs",
+  "ui/toast.rs",
+  "ui/spinner.rs",
+  "ui/wheel.rs",
+];
+const missingPrimitives = primitives.filter((rel) => !existsSrc(rel));
+ok("共享原语层 17 文件齐全", missingPrimitives.length === 0, missingPrimitives.join(", "));
+ok(
+  "按钮/图标钮带 Button 角色与无障碍名",
+  (widgets.match(/\.role\(Role::Button\)/g) ?? []).length >= 4 &&
+    widgets.includes(".aria_label(accessible_label)") &&
+    widgets.includes(".aria_label(accessible)"),
+);
+
+// 页面只经共用原语：18 个视图文件全部吃 Palette 且引用 ui/widgets 或 ui/field。
+const viewDir = path.join(SRC, "views");
+const viewFiles = fs
+  .readdirSync(viewDir)
+  .filter((name) => name.endsWith(".rs") && name !== "mod.rs");
+const badViews = viewFiles.filter((name) => {
+  const text = fs.readFileSync(path.join(viewDir, name), "utf8");
+  return !text.includes("Palette") || !/widgets::|crate::ui::field|crate::ui::/.test(text);
+});
+ok(
+  `页面统一走共享原语（${viewFiles.length} 视图）`,
+  viewFiles.length >= 18 && badViews.length === 0,
+  badViews.join(", "),
+);
+ok("视图清单 19 个 .rs（含 mod）", fs.readdirSync(viewDir).filter((n) => n.endsWith(".rs")).length >= 19);
+
+// ── 6. 动效 / 遮罩 / 焦点安全 / 减少动效 ─────────────────────────────────
+ok("动效档 167ms/250ms + 页面 24px 入移", /pub const MOTION_FAST: u64 = 167;/.test(theme) && /pub const MOTION_SLOW: u64 = 250;/.test(theme) && /PAGE_ENTER_SHIFT: f32 = 24\./.test(theme));
+ok("减少动效闸门（系统开关 + reduce 归零）", /pub fn reduced_motion\(\) -> bool/.test(theme) && /if reduced_motion\(\) \{[\s\S]{0,80}0/.test(theme) && /cx\.set_reduce_motion\(theme::reduced_motion\(\)\)/.test(app));
+ok("对话框存在态退出 167ms", /EXIT_SCALE_MS: u64 = 167/.test(read("ui/presence.rs")));
+ok("共享遮罩 167ms 双向淡变", /SCRIM_FADE: Duration = Duration::from_millis\(167\)/.test(read("ui/scrim.rs")));
+ok("确认弹层焦点归还", /confirm_return_focus/.test(app) && /confirm_return_focus\.take\(\)/.test(app) && /window\.focus\(&handle, cx\)/.test(app));
+ok("Esc 页面级拦截器（弹层不泄漏到页面）", /intercept_keystrokes|on_key_down/.test(app) && app.includes("\"escape\""));
+ok("菜单键盘导航（Down/Right/Enter/Esc 用例）", /menu_keyboard_navigation_activates_enabled_item/.test(uiBehavior) && /menu_keyboard_opens_submenu_and_activates_child/.test(uiBehavior) && /menu_escape_closes_without_action/.test(uiBehavior));
+ok("对话框入场/退场续播用例", /dialog_presence_closing_during_entrance_continues_from_current_pose/.test(pureLogic) && /dialog_presence_exit_recedes_and_fades_out/.test(pureLogic));
+ok("遮罩反向续播用例", /scrim_reversal_resumes_from_the_visible_level/.test(pureLogic) && /scrim_fade_finishes_after_the_panel_is_gone/.test(pureLogic));
+
+// ── 7. 无障碍 / IME 锚点 ─────────────────────────────────────────────────
+const dialogRoles = (read("app.rs").match(/Role::Dialog/g) ?? []).length +
+  viewFiles.reduce((total, name) => {
+    const text = fs.readFileSync(path.join(viewDir, name), "utf8");
+    return total + (text.match(/Role::Dialog/g) ?? []).length;
+  }, 0);
+ok("Dialog 语义覆盖 ≥12 处", dialogRoles >= 12, `仅 ${dialogRoles} 处`);
+ok("复选框/表格无障碍锚点", /Role::CheckBox/.test(read("views/table.rs")) && /aria_toggled/.test(read("views/table.rs")) && /accessibility_id/.test(read("views/table.rs")) && /Role::Table/.test(read("views/table.rs")));
+ok("UIA / IME 探针脚本在位", exists("scripts/uia-probe.ps1") && exists("scripts/ime-probe.ps1"));
+ok("原生输入 IME 组合保护", /is_composing\(\)/.test(app));
+
+// ── 8. 主题 / 高 DPI / 视觉验收入口 ───────────────────────────────────────
+ok("Mica 窗口背景与高对比度回退", /WindowBackgroundAppearance::MicaBackdrop/.test(main) && /theme::set_backdrop/.test(main) && /system_high_contrast/.test(main));
+ok("高 DPI 强制倍率与窗口尺寸钩子", /ORBIT_FORCE_SCALE_FACTOR/.test(main) && /set_scale_factor/.test(main) && /ORBIT_START_WINDOW/.test(main));
+ok("字号档/主题预设启动钩子", /ORBIT_START_FONT_SIZE/.test(app) && /ORBIT_START_PALETTE_PRESET/.test(app));
+ok("高 DPI × 主题 × 字号几何矩阵用例", /dpi_theme_font_layout_matrix_has_no_escape/.test(pureLogic) && /font_family_setting_roundtrips_shared_and_drives_theme_font/.test(pureLogic));
+ok("分数 DPI 原语绘制用例", /fractional_scale_factors_keep_primitives_drawable/.test(uiBehavior));
+ok("DPI 矩阵真实进程探针脚本", exists("scripts/dpi-matrix-probe.mjs") && readShell("scripts/dpi-matrix-probe.mjs").includes("DPI_MATRIX_OK"));
+ok("几何探针脚本与首帧探针", exists("scripts/check-geometry.mjs") && /ORBIT_GEOMETRY_PROBE/.test(app) && /first_frame_ms=/.test(app));
+
+// ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
+const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
+const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
+ok("顶层路由 5 个（Page 枚举）", pageVariants.length === 5, pageVariants.join(","));
+const settingsEnum = settingsView.match(/pub enum SettingsSection \{([\s\S]*?)\}/);
+const sectionVariants = settingsEnum ? [...settingsEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
+ok("设置 13 分区", sectionVariants.length === 13, `仅 ${sectionVariants.length}`);
+ok("视图五档（列表/看板/日历/表格/矩阵）", /enum ViewMode \{[\s\S]*?List[\s\S]*?Kanban[\s\S]*?Calendar[\s\S]*?Table[\s\S]*?Matrix/.test(read("state.rs")));
+ok("日历五档（月/周/时间轴/年/议程）", /enum CalendarSubMode \{[\s\S]*?Month[\s\S]*?Week[\s\S]*?Timeline[\s\S]*?Year[\s\S]*?Agenda/.test(app));
+ok("快捷视图 8 档（含 Logbook=Done 分组）", /pub const ALL: \[QuickView; 8\]/.test(read("state.rs")) && /logbook_groups_done_by_day_desc/.test(pureLogic));
+ok("主列表/表格/回顾虚拟化", /v_virtual_list/.test(app) && /v_virtual_list/.test(read("views/table.rs")) && /v_virtual_list/.test(read("views/weekly_review.rs")));
+ok("渲染帧探针 render_us", /ORBIT_FRAME_TRACE/.test(app) && /render_us=/.test(app));
+ok("启动阶段探针 startup_trace", /startup_trace/.test(read("lib.rs")) && /startup_trace/.test(main) && /startup_trace_once\("first_render"\)/.test(app));
+
+// ── 10. 测试与门禁资产 ────────────────────────────────────────────────────
+const pureCount = (pureLogic.match(/#\[test\]/g) ?? []).length;
+const uiCount = (uiBehavior.match(/#\[gpui::test\]/g) ?? []).length;
+const workflowCount = (workflow.match(/#\[test\]/g) ?? []).length;
+ok(`pure_logic ≥152 用例（现 ${pureCount}）`, pureCount >= 152);
+ok(`ui_behavior ≥6 用例（现 ${uiCount}）`, uiCount >= 6);
+ok(`workflow ≥3 用例（现 ${workflowCount}）`, workflowCount >= 3);
+ok("JS 侧门禁脚本在位", exists("scripts/parity-report.mjs") && exists("scripts/perf-probe.ps1") && exists("scripts/capture-screens.ps1"));
+
+// ── 11. 旧蓝/饱和强调色不得回流核心主题 ───────────────────────────────────
+const legacyBlue = /#?(0067c0|4cc2ff|0071e3|007aff|4e8cff)/i;
+const legacyLines = theme
+  .split(/\r?\n/)
+  .filter((line) => legacyBlue.test(line.replace(/\/\/.*$/, "")));
+ok("核心主题无旧蓝/饱和强调色回流", legacyLines.length === 0, legacyLines.slice(0, 3).join(" | "));
+
+const failed = checks.filter((check) => !check.ok);
+if (failed.length > 0) {
+  console.error(`\nGPUI_STYLE_AUDIT_FAILED（${checks.length - failed.length}/${checks.length}）`);
+  process.exit(1);
+}
+console.log(`\nGPUI_STYLE_AUDIT_OK（${checks.length}/${checks.length}）`);
