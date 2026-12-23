@@ -540,10 +540,11 @@ impl OrbitApp {
     }
     /// 侧栏拖拽结束：吸附到 150–320 并落盘。
     pub(super) fn end_sidebar_drag(&mut self, cx: &mut Context<Self>) {
-        let Some((_, width)) = self.sidebar_drag.take() else {
+        if self.sidebar_drag.take().is_none() {
             return;
-        };
-        self.sidebar_width = theme::clamp_nav_width(width);
+        }
+        // 拖拽中 `sidebar_width` 已是实时宽度；此前误取起点宽度导致松手即弹回。
+        self.sidebar_width = theme::clamp_nav_width(self.sidebar_width);
         self.prefs.sidebar_width = Some(self.sidebar_width);
         self.prefs.save();
         cx.notify();

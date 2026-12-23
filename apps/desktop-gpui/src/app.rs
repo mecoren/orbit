@@ -2989,7 +2989,7 @@ impl OrbitApp {
     }
 
     /// 打开完整字段新建抽屉（Ctrl+N 与页签「新建」共用）。
-    fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_create_prefilled(None, window, cx);
     }
 
@@ -4866,7 +4866,14 @@ impl Render for OrbitApp {
             .track_focus(&self.focus)
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_details_drag(cx)),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    // 指针在调宽热区外松手时也要清拖状态并落盘（热区自身收不到 mouse_up）。
+                    this.end_details_drag(cx);
+                    this.end_sidebar_drag(cx);
+                    if let Some(view) = this.table_view.clone() {
+                        view.update(cx, |view, cx| view.end_column_resize(cx));
+                    }
+                }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();

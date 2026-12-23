@@ -460,12 +460,22 @@ impl OrbitApp {
                         .tab_index(0)
                         .focus_visible(move |style| style.bg(p.accent_soft()))
                         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                            match event.keystroke.key.as_str() {
-                                "enter" => this.select_task(id, window, cx),
-                                "space" => this.toggle_task(id, done, cx),
-                                _ => {}
+                            let handled = match event.keystroke.key.as_str() {
+                                "enter" => {
+                                    this.select_task(id, window, cx);
+                                    true
+                                }
+                                "space" => {
+                                    this.toggle_task(id, done, cx);
+                                    true
+                                }
+                                _ => false,
+                            };
+                            if handled {
+                                cx.notify();
+                                // 阻止冒泡到根层列表导航，避免点击聚焦后二次触发开关详情。
+                                cx.stop_propagation();
                             }
-                            cx.notify();
                         }))
                         .hover(move |style| {
                             style.border_color(if selected { p.accent } else { p.stroke_strong })

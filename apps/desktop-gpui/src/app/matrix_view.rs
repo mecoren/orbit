@@ -66,18 +66,18 @@ impl OrbitApp {
             matrix_cache.quadrants[2].len(),
             matrix_cache.quadrants[3].len(),
         ];
+        // 象限色取 Palette 语义色：暗色主题下不再使用固定深色导致标题/色条不可见。
         let labels = [
-            ("重要且紧急", 0x111114, "Ⅰ"),
-            ("重要不紧急", 0x63636A, "Ⅱ"),
-            ("不重要但紧急", 0xD9480F, "Ⅲ"),
-            ("不重要不紧急", 0x9C9CA3, "Ⅳ"),
+            ("重要且紧急", p.danger, "Ⅰ"),
+            ("重要不紧急", p.accent, "Ⅱ"),
+            ("不重要但紧急", p.warn, "Ⅲ"),
+            ("不重要不紧急", p.muted, "Ⅳ"),
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
-        for (index, (label, color, roman)) in labels.into_iter().enumerate() {
+        for (index, (label, quadrant_color, roman)) in labels.into_iter().enumerate() {
             let indices = matrix_cache.quadrants[index].clone();
             let sizes = matrix_cache.sizes[index].clone();
             let tasks_for_list = tasks.clone();
-            let quadrant_color = Hsla::from(rgb(color));
             let list = v_virtual_list(
                 cx.entity(),
                 ("matrix-list", index),
@@ -157,16 +157,16 @@ impl OrbitApp {
                             .pb(px(4.))
                             .child(
                                 div()
-                                    .size(px(16.))
+                                    .size(px(18.))
                                     .flex_shrink_0()
                                     .rounded(px(RADIUS_PILL))
-                                    .bg(quadrant_color)
+                                    .bg(quadrant_color.opacity(0.18))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(crate::theme::font(9.))
+                                    .text_size(crate::theme::font(FONT_TINY))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(Hsla::from(rgb(0xffffff)))
+                                    .text_color(quadrant_color)
                                     .child(roman),
                             )
                             .child(
@@ -174,7 +174,7 @@ impl OrbitApp {
                                     .truncate()
                                     .text_size(crate::theme::font(FONT_SM))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(quadrant_color)
+                                    .text_color(p.ink)
                                     .child(label),
                             )
                             .child(div().flex_1())
@@ -359,6 +359,7 @@ impl OrbitApp {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     this.select_task(id, window, cx);
+                    cx.stop_propagation();
                 }
             }))
             .on_mouse_down(

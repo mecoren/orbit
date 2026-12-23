@@ -88,9 +88,10 @@ impl OrbitApp {
             .tab_index(0)
             .focus_visible(move |style| style.bg(p.accent_soft()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "enter" | "space" => this.select_task(id, window, cx),
-                    _ => {}
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    this.select_task(id, window, cx);
+                    // 行已处理，阻止冒泡到根层列表导航（否则 Enter 会打开后立即关闭）。
+                    cx.stop_propagation();
                 }
             }))
             .h(px(ROW_HEIGHT))

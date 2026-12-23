@@ -751,14 +751,10 @@ impl SavedFilterDialog {
         let due_label = if self.conditions.due_overdue == Some(true) {
             "仅逾期"
         } else {
-            match self
-                .conditions
+            self.conditions
                 .due_within_days
                 .and_then(crate::logic::due_window_label)
-            {
-                Some(label) => label,
-                None => "不限",
-            }
+                .unwrap_or("不限")
         };
         form = form.child(self.condition_menu_row(
             p,

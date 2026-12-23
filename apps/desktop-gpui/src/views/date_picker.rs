@@ -23,8 +23,9 @@ use crate::ui::tokens::{FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_S
 use crate::ui::widgets::{self, ButtonKind};
 
 const DAY_MS: i64 = 86_400_000;
-const CELL: f32 = 34.0;
-const CELL_HEIGHT: f32 = 42.0;
+/// 日格尺寸对齐 Tauri picker（368 宽 / 49 格宽档的 44px 紧凑档，容 4 字副标签）。
+const CELL: f32 = 44.0;
+const CELL_HEIGHT: f32 = 48.0;
 
 /// 节假日表（快照装载时注入；日期弹层与日历视图共用同一份 holiday 数据）。
 // bounded-by-data: core 内置节假日 + 本地缓存，数百行量级，随快照整体替换。
@@ -301,7 +302,7 @@ impl DatePicker {
                     .absolute()
                     .top(px(1.))
                     .right(px(1.))
-                    .size(px(13.))
+                    .size(px(16.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -311,24 +312,24 @@ impl DatePicker {
                     } else {
                         Hsla::from(gpui_kit::rgb(0xff7043))
                     })
-                    .text_size(px(8.))
-                    .font_weight(FontWeight(800.))
+                    .text_size(crate::theme::font(10.))
+                    .font_weight(FontWeight::BOLD)
                     .text_color(Hsla::from(gpui_kit::rgb(0xffffff)))
                     .child(if *is_holiday { "休" } else { "班" }),
             );
         }
         cell.child(
             div()
-                .text_size(crate::theme::font(FONT_XS))
+                .text_size(crate::theme::font(FONT_SM))
                 .font_weight(FontWeight::MEDIUM)
                 .child(dt.day().to_string()),
         )
         .child(
             div()
                 .max_w(px(CELL - 2.))
-                .min_h(px(10.))
+                .min_h(px(12.))
                 .truncate()
-                .text_size(px(9.))
+                .text_size(crate::theme::font(10.))
                 .text_color(if is_selected {
                     p.on_accent.opacity(0.9)
                 } else if is_today {
@@ -349,7 +350,7 @@ impl DatePicker {
 
         let mut grid = div().flex().flex_col().gap(px(2.));
         for row in 0..6 {
-            let mut line = div().flex().gap(px(2.));
+            let mut line = div().flex().justify_center().gap(px(2.));
             for column in 0..7 {
                 let index = row * 7 + column;
                 let day = grid_start + index as i64 * DAY_MS;
@@ -360,14 +361,14 @@ impl DatePicker {
             grid = grid.child(line);
         }
 
-        let mut weekday = div().flex().gap(px(2.));
+        let mut weekday = div().flex().justify_center().gap(px(2.));
         for label in ["一", "二", "三", "四", "五", "六", "日"] {
             weekday = weekday.child(
                 div()
                     .w(px(CELL))
                     .flex()
                     .justify_center()
-                    .text_size(crate::theme::font(10.))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(label),
             );
@@ -454,7 +455,7 @@ impl DatePicker {
             );
 
         let card = widgets::card(p)
-            .w(px(300.))
+            .w(px(368.))
             .flex()
             .flex_col()
             .gap(px(SPACE_SM))

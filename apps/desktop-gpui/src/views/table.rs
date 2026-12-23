@@ -716,6 +716,14 @@ impl TableView {
         }
     }
 
+    /// 列宽拖拽在热区外松手时的统一收尾（根级 mouse_up 也会调用）。
+    pub(crate) fn end_column_resize(&mut self, cx: &mut Context<Self>) {
+        if self.resize.take().is_some() {
+            self.persist_layout(cx);
+            cx.notify();
+        }
+    }
+
     /// 释放：被拖列从当前视觉位置滑入新列位，顺序落盘。
     fn end_column_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.column_drag.take() else {
@@ -1230,10 +1238,12 @@ impl TableView {
                         let _ = app_key.update(cx, |app, cx| {
                             app.row_click(task_id, false, false, window, cx)
                         });
+                        cx.stop_propagation();
                     }
                     "space" => {
                         let _ =
                             app_key.update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                        cx.stop_propagation();
                     }
                     _ => {}
                 }
@@ -1395,7 +1405,7 @@ impl Render for TableView {
             cx.notify();
         }
         let body: AnyElement = if self.rows.is_empty() {
-            empty_state(&p)
+            empty_state(&p, self.app.clone())
         } else {
             let content_height = self.content_height;
             let list = v_virtual_list(
@@ -1837,11 +1847,7 @@ impl TableView {
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseUpEvent, _window, cx| {
-                        if this.resize.is_some() {
-                            this.resize = None;
-                            this.persist_layout(cx);
-                            cx.notify();
-                        }
+                        this.end_column_resize(cx);
                     }),
                 )
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -1981,8 +1987,8 @@ fn date_cell(
     cell
 }
 
-/// 空态：表格整体无任务时的居中提示。
-fn empty_state(p: &Palette) -> AnyElement {
+/// 空态：表格整体无任务时的居中提示（图标与容器撞色已修正，并补新建入口）。
+fn empty_state(p: &Palette, app: WeakEntity<OrbitApp>) -> AnyElement {
     div()
         .flex()
         .flex_1()
@@ -1998,7 +2004,9 @@ fn empty_state(p: &Palette) -> AnyElement {
                 .justify_center()
                 .size(px(56.))
                 .rounded(px(theme::RADIUS_XL))
-                .bg(p.muted)
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.control)
                 .text_color(p.muted)
                 .child(widgets::glyph("icons/inbox.svg", 28.)),
         )
@@ -2007,6 +2015,17 @@ fn empty_state(p: &Palette) -> AnyElement {
                 .text_size(crate::theme::font(FONT_SM))
                 .text_color(p.muted)
                 .child("暂无任务"),
+        )
+        .child(
+            widgets::button(
+                p,
+                "table-empty-create",
+                "新建任务",
+                widgets::ButtonKind::Primary,
+            )
+            .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = app.update(cx, |app, cx| app.open_create(window, cx));
+            }),
         )
         .into_any_element()
 }
