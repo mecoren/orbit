@@ -394,6 +394,16 @@ ok(
     !/csv_import_api::import_limits/.test(paritySource),
 );
 
+ok(
+  "Logbook 完成日头非交互版式（勾 + 今日胶囊 + N 条 + 分隔线）且 done-* 忽略折叠",
+  /fn done_day_header\(/.test(listView) &&
+    /HeaderKind::DoneDay/.test(listView) &&
+    /title == "今天"/.test(listView) &&
+    /format!\("\{count\} 条"\)/.test(listView) &&
+    /key\.starts_with\("done-"\)/.test(stripTests(read("state.rs"))) &&
+    /header\.kind != HeaderKind::DoneDay/.test(stripTests(read("logic.rs"))),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

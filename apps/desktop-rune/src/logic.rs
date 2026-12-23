@@ -1289,11 +1289,12 @@ pub fn apply_collapsed(rows: Vec<ListRow>, collapsed: &HashSet<String>) -> Vec<L
     for row in rows {
         let skip = match &row {
             ListRow::Header(header) => {
-                skip_remaining = if collapsed.contains(&header.key) {
-                    header.count
-                } else {
-                    0
-                };
+                skip_remaining =
+                    if header.kind != HeaderKind::DoneDay && collapsed.contains(&header.key) {
+                        header.count
+                    } else {
+                        0
+                    };
                 false
             }
             ListRow::Task(_) if skip_remaining > 0 => {
@@ -1320,11 +1321,12 @@ pub fn apply_collapsed_ref(rows: &[ListRow], collapsed: &HashSet<String>) -> Vec
     for row in rows {
         let skip = match row {
             ListRow::Header(header) => {
-                skip_remaining = if collapsed.contains(&header.key) {
-                    header.count
-                } else {
-                    0
-                };
+                skip_remaining =
+                    if header.kind != HeaderKind::DoneDay && collapsed.contains(&header.key) {
+                        header.count
+                    } else {
+                        0
+                    };
                 false
             }
             ListRow::Task(_) if skip_remaining > 0 => {
@@ -2126,6 +2128,44 @@ mod tests {
             })
             .collect();
         assert_eq!(headers, vec!["今天", "昨天"]);
+    }
+
+    #[test]
+    fn logbook_done_day_headers_ignore_collapsed_state() {
+        let mut tasks = vec![task(1, true, None, 1.0), task(2, true, None, 2.0)];
+        tasks[0].done_at = Some(today());
+        tasks[1].done_at = Some(today());
+        let rows = build_rows(
+            &tasks,
+            ListQuery {
+                view: QuickView::Done,
+                today: today(),
+                now: now_ms(),
+                hide_completed: false,
+                keyword: "",
+                description_hits: None,
+                project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
+            },
+        );
+        let day_key = rows
+            .iter()
+            .find_map(|row| match row {
+                ListRow::Header(header) => Some(header.key.clone()),
+                _ => None,
+            })
+            .expect("完成日头");
+        let collapsed: std::collections::HashSet<String> = [day_key].into_iter().collect();
+        let filtered = apply_collapsed_ref(&rows, &collapsed);
+        let task_rows = filtered
+            .iter()
+            .filter(|row| matches!(row, ListRow::Task(_)))
+            .count();
+        assert_eq!(
+            task_rows, 2,
+            "Logbook 日头不可折叠，旧 done-* 键不得隐藏任务"
+        );
     }
 
     #[test]

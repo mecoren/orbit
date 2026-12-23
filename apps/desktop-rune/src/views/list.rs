@@ -643,6 +643,21 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
             let title = &header.title;
             let count = header.count;
             let kind = header.kind;
+            if kind == HeaderKind::DoneDay {
+                // Logbook 完成日头：非交互日头（勾 + 今日胶囊 + N 条 + 分隔线），
+                // 与 Tauri `logbook-view.tsx` / GPUI `logbook_day_header` 同版式。
+                return rune::memo(
+                    format!("list-head-{key}"),
+                    (
+                        s.rows_gen,
+                        s.snapshot_gen,
+                        theme::palette_key(p),
+                        theme::font_scale().to_bits(),
+                        theme::font_weight_level(),
+                    ),
+                    || done_day_header(p, key, title, count),
+                );
+            }
             let collapsed = s.collapsed.contains(key);
             let version = (
                 s.rows_gen,
@@ -666,6 +681,38 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
             })
         }
     }
+}
+
+fn done_day_header(p: &Palette, key: &str, title: &str, count: usize) -> El {
+    let is_today = title == "今天";
+    let tag = row()
+        .h(20.0)
+        .px(6.0)
+        .radius(RADIUS)
+        .center_y()
+        .fill(if is_today { p.accent } else { NONE })
+        .child(
+            text(title.to_string())
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                .color(if is_today { p.on_accent } else { p.muted }),
+        );
+    row()
+        .key(format!("header-{key}"))
+        .role("text")
+        .label(format!("{title} · {count} 条"))
+        .w_full()
+        .h(GROUP_HEADER_HEIGHT)
+        .px(CELL_PADDING)
+        .gap(SPACE_MD)
+        .center_y()
+        .child(icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.ok))
+        .child(tag)
+        .child(
+            text(format!("{count} 条"))
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        )
+        .child(el().grow(1.0).h(1.0).fill(p.stroke))
 }
 
 fn header_row(

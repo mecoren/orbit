@@ -2492,6 +2492,10 @@ impl State {
     }
 
     pub fn toggle_group(&mut self, key: &str) {
+        // 完成日头（Logbook）不是可折叠分组：旧设置里残留的 done-* 键也不得折叠。
+        if key.starts_with("done-") {
+            return;
+        }
         if !self.collapsed.remove(key) {
             self.collapsed.insert(key.to_string());
         }
