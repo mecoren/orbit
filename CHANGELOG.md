@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### R58：GPUI 端到端交付——present 探针门禁、交互缺陷修复与启动/渲染优化（2026-12-24）
+
+- **核查**：`main` 与 `origin/main` 同步且无其它分支；`gpui = 0.3.0` / `gpui-kit = 1.1.0` 为 crates.io 与 GitHub 当前最新（无更新预发布），精确锁版未变；`pure_logic` 156、`ui_behavior` 6、`workflow` 3、到屏 E2E 21 步 ×2、几何/视觉/全部静态门禁通过。
+- **阶段一 功能对齐**：关于页 `orbit-core` 版本改编译期壳版本（`v0.1.5`）并补断言；项目排序改走 `todo_api::update_todo_project_sort_order`（跨壳共享 138 / Tauri 独有 23 / GPUI 独有 12）；`apply_boot` 补 `task_by_id`/`next_overdue_ms`；修复 Ctrl+0 u8 下溢 panic、日期步进被确认读旧值覆盖、Ctrl+Z 未让位 new_label/重复编辑器/日期输入、新建抽屉残留文本与脏判定、命令面板 j/k 死键、标签管理取消编辑+单标签改色、保存筛选器 6 档截止窗口/区间互斥/倒置校验/清除区间、任务描述 5000 字符上限与计数。
+- **阶段二 UI 优化**：列表/看板/矩阵/表格行 Enter/Space `stop_propagation`；表格空态图标对比度修正 + 新建任务入口；矩阵四象限改用 `Palette` 语义色（暗色可读）；修复侧栏拖拽松手弹回并统一鼠标松手收尾侧栏/表头列宽/详情拖拽；日期弹层 368 宽/44×48 日格/24px 步进钮/缩放字号；标签色板 aria/hover。
+- **阶段三 性能/动效**：新增默认关闭的 `present-probe = ["gpui-kit/profiler"]` 特性（gpui foreground journal → `present_us`/`frame_us`），`perf-probe.ps1` 输出 `present_p95_ms`/`frame_p95_ms`，`gpui-gate` 增 `presentP95Ms`/`frameP95Ms`（≤16.7ms，14 项），`gpui-style-audit` **100/100**；20k present-probe 两跑 `present p95 0.556/0.589ms`、`dirty→present p95 6.103/6.441ms`；低风险优化：帧/启动/表格探针环境缓存、启动共享偏好同值不写盘+去重复 load、`load_snapshot` 单遍产出计数/id 索引/逾期边界、快捷视图边界外提、undo toast 借用、心跳/窗口存档/后台轮询节流；常规 release 复采 20k first_frame 640/549ms、WS 95.8/92.4MB、render p95 0.402/0.452ms；100k WS 126.5MB、render p95 0.465ms；exe **37,950,976 B（36.19MiB）** + NSIS **10,314,475 B（9.84MiB）**，`release-artifacts-audit` OK。
+- **文档/边界**：新增 `docs/45_gpui-r58-e2e-delivery-2026-12-24.md`；如实登记当前宿主 `idle_cpu_s` 0.094–0.156s/5s（官方 gpui 0.3.0 Windows VSyncProvider 唤醒口径，未覆盖门禁 0% 基线）、启动复采高于 487ms 历史干净基线（阈值 750ms 内）、DEV 测试数据仍单次确认等边界。
+
 ### R57：三壳续轮——NSH 紧凑快照/静默换值、Rune Logbook 日头与探针、GPUI 列表投影零克隆（2026-12-23）
 
 - **NSH 83.60 → 85.50**：`boot/unlock` 首屏快照改列式紧凑线格式（`COMPACT_TASK_COLUMNS` 17 列 + `taskColumns` 表头，7.7MB→3.2MB JSON 字符）；JS `decodeCompactTasks` 固定列序展开 + `largeArraySignal.setSilent` 首屏静默换值（`tasksSetMs` 60→0）→ 干净 20k `interactiveMs` 628→**552–624ms（中位 ~580，最优 537）**，维持 P1 8（距 ≤550 一档 ~30ms）；core 快照查询试探顺序扫描+固定列序下标解码（Python 155→103ms，Rust tasksMs 仍 188–215ms）；滚动探针新增 `scrollUpdateP95Ms≈0.02ms`（rAF p95 11–19ms、dropped 0）→ P3 6→9；Dialog fade/菜单入退场守卫 → U3 7→8；修复 `package-windows.mjs` ISCC 默认路径转义并切 Inno `lzma2/ultra64`（安装器 23,414,347→**23,116,610 B**）；`nsh-style-audit` **36/36**；单测 117 passed ×2。
