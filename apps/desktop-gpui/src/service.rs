@@ -36,6 +36,13 @@ pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
 /// 截图/集成测试额外支持 `ORBIT_DATA_DIR=<绝对路径>` 直指夹具库；生产路径
 /// 仍走 identifier + `data_dir_override.json`，不改变双壳共用同一数据目录的约定。
 pub fn resolve_data_dir() -> PathBuf {
+    // 进程内数据目录固定（env 仅在进程启动前注入，设置页每帧渲染都会调用这里）。
+    // 缓存后不再每帧做 env 查找 + create_dir_all/exists 文件系统调用。
+    static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    CACHE.get_or_init(resolve_data_dir_uncached).clone()
+}
+
+fn resolve_data_dir_uncached() -> PathBuf {
     if let Some(custom) = std::env::var_os("ORBIT_DATA_DIR") {
         let custom = PathBuf::from(custom);
         if custom.is_absolute() {

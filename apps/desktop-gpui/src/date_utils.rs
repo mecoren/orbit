@@ -241,18 +241,29 @@ pub fn format_due_label(due_ms: i64, now_ms: i64) -> String {
     if due_ms.abs_diff(now_ms) > DUE_WINDOW_MS {
         return month_day(due_ms);
     }
-    if local_datetime(due_ms).is_none() || local_datetime(now_ms).is_none() {
+    let (Some(due_dt), Some(now_dt)) = (local_datetime(due_ms), local_datetime(now_ms)) else {
         return UNKNOWN.to_string();
-    }
+    };
 
     // date-fns 的 minutes：先按 UTC 秒差算，再用两端时区偏移修正成墙面时间差。
-    let (earlier_ms, later_ms) = if due_ms <= now_ms {
-        (due_ms, now_ms)
+    // 复用上面已取到的本地 DateTime，避免对两端再做两次时区换算。
+    let (earlier_ms, later_ms, earlier_offset, later_offset) = if due_ms <= now_ms {
+        (
+            due_ms,
+            now_ms,
+            due_dt.offset().local_minus_utc() as i64,
+            now_dt.offset().local_minus_utc() as i64,
+        )
     } else {
-        (now_ms, due_ms)
+        (
+            now_ms,
+            due_ms,
+            now_dt.offset().local_minus_utc() as i64,
+            due_dt.offset().local_minus_utc() as i64,
+        )
     };
     let seconds = (later_ms - earlier_ms) / 1000;
-    let offset_seconds = utc_offset_seconds(earlier_ms) - utc_offset_seconds(later_ms);
+    let offset_seconds = earlier_offset - later_offset;
     let minutes = ((seconds - offset_seconds) as f64 / 60.0).round() as i64;
 
     let mut text = if minutes < 2 {
@@ -302,13 +313,6 @@ fn month_day(ms: i64) -> String {
     local_datetime(ms)
         .map(|value| value.format("%m-%d").to_string())
         .unwrap_or_else(|| UNKNOWN.to_string())
-}
-
-/// 该时刻本地时区相对 UTC 的偏移（东向为正，秒）。
-fn utc_offset_seconds(ms: i64) -> i64 {
-    local_datetime(ms)
-        .map(|value| value.offset().local_minus_utc() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

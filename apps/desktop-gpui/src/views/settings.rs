@@ -51,6 +51,12 @@ type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// 破坏性确认冷静期：Tauri `DangerousConfirmDialog` 默认 5s 同口径。
 const CONFIRM_HOLD_SECS: u64 = 5;
+
+/// 截图钩子只读一次：避免设置页每帧渲染都做一次环境变量查询。
+fn accent_locked_hook() -> bool {
+    static HOOK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HOOK.get_or_init(|| std::env::var_os("ORBIT_START_ACCENT_LOCKED").is_some())
+}
 /// DEV 测试数据两步确认每步的冷静期（Tauri `holdSeconds={3}` 同口径）。
 #[cfg(debug_assertions)]
 const DEV_SEED_HOLD_SECS: u64 = 3;
@@ -7137,7 +7143,7 @@ impl SettingsPage {
         let current_accent = self.settings.accent_color.clone();
         // C12：系统强调色仅在未选自选强调色/自定义主题时生效（禁用态说明原因）。
         // 截图钩子 ORBIT_START_ACCENT_LOCKED=1 只影响展示，不改用户设置。
-        let accent_locked = std::env::var_os("ORBIT_START_ACCENT_LOCKED").is_some()
+        let accent_locked = accent_locked_hook()
             || current_accent.is_some()
             || self.settings.current_custom_theme_id.is_some()
             || preset_active.is_some();

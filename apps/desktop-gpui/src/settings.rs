@@ -178,10 +178,14 @@ impl Settings {
 /// `<app_data_dir>/gpui/settings.json`（与 window_state 同目录；debug 走
 /// `cn.wait.orbit.dev`，支持 `data_dir_override.json` 覆盖）。
 pub fn settings_path() -> Option<PathBuf> {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
     Some(
-        crate::service::resolve_data_dir()
-            .join("gpui")
-            .join("settings.json"),
+        PATH.get_or_init(|| {
+            crate::service::resolve_data_dir()
+                .join("gpui")
+                .join("settings.json")
+        })
+        .clone(),
     )
 }
 

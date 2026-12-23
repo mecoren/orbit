@@ -122,6 +122,7 @@ impl OrbitApp {
         {
             return counts;
         }
+        let (my_day, planned) = logic::special_quick_view_counts(&snapshot.tasks, today_zero);
         let mut counts = [0i64; 8];
         for (index, view) in QuickView::ALL.iter().enumerate() {
             counts[index] = match view {
@@ -131,11 +132,8 @@ impl OrbitApp {
                 QuickView::Today => snapshot.today,
                 QuickView::Week => snapshot.week,
                 QuickView::Favorite => snapshot.favorite,
-                QuickView::MyDay | QuickView::Planned => snapshot
-                    .tasks
-                    .iter()
-                    .filter(|task| logic::matches_quick_view(task, *view, today_zero))
-                    .count() as i64,
+                QuickView::MyDay => my_day,
+                QuickView::Planned => planned,
             };
         }
         *self.quick_counts_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, counts));
@@ -654,9 +652,17 @@ impl OrbitApp {
             ..Default::default()
         };
         let day_end = today_zero + DAY_MS;
+        let mut activity = logic::DailyActivityCounter::new(today_zero);
+        let mut next_overdue: Option<i64> = None;
         for task in &snapshot.tasks {
-            if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
-                stats.overdue += 1;
+            if task.done == 0
+                && let Some(due) = task.due_date
+            {
+                if due < now {
+                    stats.overdue += 1;
+                } else if due > now {
+                    next_overdue = Some(next_overdue.map_or(due, |best| best.min(due)));
+                }
             }
             // 今日已达成：按完成时刻落本地日界（Tauri `today-strip.tsx` 同口径）。
             if task.done != 0
@@ -679,9 +685,10 @@ impl OrbitApp {
                 let index = task.priority.clamp(0, 5) as usize;
                 stats.priority_counts[index] += 1;
             }
+            activity.observe(task);
         }
-        // 近 7 天分桶并入同一派生周期（纯函数单遍扫描）。
-        let (created_days, done_days) = logic::daily_activity(&snapshot.tasks, today_zero);
+        // 近 7 天分桶并入同一派生周期（主循环单遍完成，不再二次扫全表）。
+        let (created_days, done_days) = activity.finish();
         for offset in (0..7).rev() {
             let day = today_zero - offset * DAY_MS;
             let label = date_utils::format_day_label_at(day, now);
@@ -713,8 +720,7 @@ impl OrbitApp {
         }
         project_rows.sort_by_key(|row| std::cmp::Reverse(row.2));
         stats.project_rows = project_rows.into_iter().take(6).collect();
-        self.stats_until
-            .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+        self.stats_until.set(next_overdue);
         // N5：命中与返回都只克隆 Rc，统计包每代次只构造一次。
         let stats = std::rc::Rc::new(stats);
         *self.stats_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, stats.clone()));

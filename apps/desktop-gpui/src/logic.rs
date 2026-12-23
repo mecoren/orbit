@@ -2625,7 +2625,7 @@ pub fn format_count(value: i64) -> String {
     }
     let first = digits.len() % 3;
     for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && index >= first && (index - first) % 3 == 0 {
+        if index > 0 && index >= first && (index - first).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);

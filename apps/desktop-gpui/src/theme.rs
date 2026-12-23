@@ -54,6 +54,8 @@ pub fn font_weight_level() -> u32 {
 /// 单槽有界：随外观设置整体替换，旧值丢弃；进程退出即释放。
 // bounded-by-lifecycle: 单槽仅存当前字体家族，进程退出释放。
 static FONT_FAMILY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// 字体家族版本号：每次 set 递增，用于失效 `fonts` 的线程本地 Font 缓存。
+static FONT_FAMILY_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn set_font_family(family: Option<&str>) {
     let next = family
@@ -63,10 +65,15 @@ pub fn set_font_family(family: Option<&str>) {
     if let Ok(mut slot) = FONT_FAMILY.lock() {
         *slot = next;
     }
+    FONT_FAMILY_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn font_family() -> Option<String> {
     FONT_FAMILY.lock().ok().and_then(|slot| slot.clone())
+}
+
+pub fn font_family_version() -> u64 {
+    FONT_FAMILY_VERSION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// 系统高对比度（Windows「高对比度模式」）。
@@ -552,24 +559,53 @@ pub mod fonts {
         }
     }
 
+    thread_local! {
+        // 每线程缓存 4 种常用 Font（ui/display/mono/tooltip），键 = 字体家族版本 + 字重档。
+        // Font 字段均为 Arc/SharedString 轻量句柄，命中后只做一次 clone，不再重建
+        // fallbacks Vec 或锁全局字体家族。
+        static FONT_CACHE: std::cell::RefCell<[Option<(u64, u32, Font)>; 4]> =
+            const { std::cell::RefCell::new([None, None, None, None]) };
+    }
+
+    fn cached(
+        kind: usize,
+        family_version: u64,
+        family: impl FnOnce() -> SharedString,
+        mono: bool,
+    ) -> Font {
+        let weight = super::font_weight_level();
+        FONT_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if let Some((cached_version, cached_weight, font)) = &cache[kind]
+                && *cached_version == family_version
+                && *cached_weight == weight
+            {
+                return font.clone();
+            }
+            let font = build(family(), mono);
+            cache[kind] = Some((family_version, weight, font.clone()));
+            font
+        })
+    }
+
     /// 界面默认字体（根节点 `.font()` 一次）。
     pub fn ui_font() -> Font {
-        build(active_sans(), false)
+        cached(0, super::font_family_version(), active_sans, false)
     }
 
     /// 大号标题字体。
     pub fn display_font() -> Font {
-        build(display(), false)
+        cached(1, 0, display, false)
     }
 
     /// 等宽字体。
     pub fn mono_font() -> Font {
-        build(mono(), true)
+        cached(2, 0, mono, true)
     }
 
     /// 系统提示浮层字体（Argus `tooltip` 族序）。
     pub fn tooltip_font() -> Font {
-        build(TOOLTIP.into(), false)
+        cached(3, 0, || TOOLTIP.into(), false)
     }
 
     /// 兼容旧名：界面正文字体。
