@@ -175,6 +175,18 @@ ok(
   badViews.join(", "),
 );
 ok("视图清单 19 个 .rs（含 mod）", fs.readdirSync(viewDir).filter((n) => n.endsWith(".rs")).length >= 19);
+{
+  const literalPx = viewFiles.reduce(
+    (total, name) => total + (read(`views/${name}`).match(/px\([0-9]+\.[0-9]+\)/g) ?? []).length,
+    0,
+  );
+  const rawRgb = viewFiles.reduce(
+    (total, name) => total + (read(`views/${name}`).match(/\brgb\(0x[0-9a-fA-F]+\)/g) ?? []).length,
+    0,
+  );
+  ok(`视图层无裸 px 魔法数（≤2 处，现 ${literalPx}）`, literalPx <= 2);
+  ok(`视图层语义色常量集中（raw rgb ≤25 处，现 ${rawRgb}）`, rawRgb <= 25);
+}
 
 // ── 6. 动效 / 遮罩 / 焦点安全 / 减少动效 ─────────────────────────────────
 ok("动效档 167ms/250ms + 页面 24px 入移", /pub const MOTION_FAST: u64 = 167;/.test(theme) && /pub const MOTION_SLOW: u64 = 250;/.test(theme) && /PAGE_ENTER_SHIFT: f32 = 24\./.test(theme));
@@ -183,6 +195,25 @@ ok("对话框存在态退出 167ms", /EXIT_SCALE_MS: u64 = 167/.test(read("ui/pr
 ok("共享遮罩 167ms 双向淡变", /SCRIM_FADE: Duration = Duration::from_millis\(167\)/.test(read("ui/scrim.rs")));
 ok("确认弹层焦点归还", /confirm_return_focus/.test(app) && /confirm_return_focus\.take\(\)/.test(app) && /window\.focus\(&handle, cx\)/.test(app));
 ok("Esc 页面级拦截器（弹层不泄漏到页面）", /intercept_keystrokes|on_key_down/.test(app) && app.includes("\"escape\""));
+ok(
+  "创建抽屉 App 级 Esc 拦截器（输入框焦点时仍可关闭）",
+  /escape_interceptor/.test(read("views/create.rs")) &&
+    /install_escape_interceptor/.test(read("views/create.rs")),
+);
+ok(
+  "弹层关闭归还根焦点（命令面板/全局搜索）",
+  /CommandEvent::Closed => \{[\s\S]{0,600}window\.focus\(&this\.focus, cx\)/.test(app) &&
+    /SearchEvent::Closed => \{[\s\S]{0,600}window\.focus\(&this\.focus, cx\)/.test(app),
+);
+ok(
+  "事件泵用 GPUI 定时器（不在 GPUI 执行器上碰 Tokio reactor）",
+  /cx\.background_executor\(\)[\s\S]{0,200}\.timer\(std::time::Duration::from_millis\(250\)\)/.test(app) &&
+    !/fn start_event_pump[\s\S]{0,900}tokio::time::sleep\(std::time::Duration::from_millis\(250\)\)/.test(app),
+);
+ok(
+  "到屏 e2e / 视觉基线脚本在位",
+  exists("scripts/e2e-smoke.ps1") && exists("scripts/visual-baseline.ps1"),
+);
 ok("菜单键盘导航（Down/Right/Enter/Esc 用例）", /menu_keyboard_navigation_activates_enabled_item/.test(uiBehavior) && /menu_keyboard_opens_submenu_and_activates_child/.test(uiBehavior) && /menu_escape_closes_without_action/.test(uiBehavior));
 ok("对话框入场/退场续播用例", /dialog_presence_closing_during_entrance_continues_from_current_pose/.test(pureLogic) && /dialog_presence_exit_recedes_and_fades_out/.test(pureLogic));
 ok("遮罩反向续播用例", /scrim_reversal_resumes_from_the_visible_level/.test(pureLogic) && /scrim_fade_finishes_after_the_panel_is_gone/.test(pureLogic));
@@ -195,13 +226,24 @@ const dialogRoles = (read("app.rs").match(/Role::Dialog/g) ?? []).length +
   }, 0);
 ok("Dialog 语义覆盖 ≥12 处", dialogRoles >= 12, `仅 ${dialogRoles} 处`);
 ok("复选框/表格无障碍锚点", /Role::CheckBox/.test(read("views/table.rs")) && /aria_toggled/.test(read("views/table.rs")) && /accessibility_id/.test(read("views/table.rs")) && /Role::Table/.test(read("views/table.rs")));
+for (const anchor of [
+  "search-input",
+  "quick-add-input",
+  "new-project-input",
+  "settings-font-family-input",
+  "command-palette-input",
+  "create-title-input",
+  "detail-title-input",
+]) {
+  ok(`自动控件锚点 ${anchor}`, app.includes(anchor) || viewFiles.some((name) => fs.readFileSync(path.join(viewDir, name), "utf8").includes(anchor)) || read("app/chrome.rs").includes(anchor) || read("app/todo_page.rs").includes(anchor) || read("app/sidebar.rs").includes(anchor));
+}
 ok("UIA / IME 探针脚本在位", exists("scripts/uia-probe.ps1") && exists("scripts/ime-probe.ps1"));
 ok("原生输入 IME 组合保护", /is_composing\(\)/.test(app));
 
 // ── 8. 主题 / 高 DPI / 视觉验收入口 ───────────────────────────────────────
 ok("Mica 窗口背景与高对比度回退", /WindowBackgroundAppearance::MicaBackdrop/.test(main) && /theme::set_backdrop/.test(main) && /system_high_contrast/.test(main));
-ok("高 DPI 强制倍率与窗口尺寸钩子", /ORBIT_FORCE_SCALE_FACTOR/.test(main) && /set_scale_factor/.test(main) && /ORBIT_START_WINDOW/.test(main));
-ok("字号档/主题预设启动钩子", /ORBIT_START_FONT_SIZE/.test(app) && /ORBIT_START_PALETTE_PRESET/.test(app));
+ok("高 DPI 窗口尺寸钩子与宿主倍率探针", /ORBIT_START_WINDOW/.test(main) && /scale=\{\}/.test(app) && /hostScale=/.test(readShell("scripts/dpi-matrix-probe.mjs")));
+ok("字号档/主题预设启动钩子", /ORBIT_START_FONT_SIZE/.test(app) && /ORBIT_START_PALETTE_PRESET/.test(app) && /let forced_theme = match std::env::var\("ORBIT_THEME"\)/.test(app) && /theme_mode: forced_theme/.test(app));
 ok("高 DPI × 主题 × 字号几何矩阵用例", /dpi_theme_font_layout_matrix_has_no_escape/.test(pureLogic) && /font_family_setting_roundtrips_shared_and_drives_theme_font/.test(pureLogic));
 ok("分数 DPI 原语绘制用例", /fractional_scale_factors_keep_primitives_drawable/.test(uiBehavior));
 ok("DPI 矩阵真实进程探针脚本", exists("scripts/dpi-matrix-probe.mjs") && readShell("scripts/dpi-matrix-probe.mjs").includes("DPI_MATRIX_OK"));

@@ -237,6 +237,29 @@ check("style-audit", "GPUI 设计系统与原语守卫（gpui-style-audit）", (
   return out.trim().split("\n").at(-1);
 });
 
+check("e2e-visual", "到屏 e2e 冒烟 + 视觉回归基线资产", () => {
+  const e2e = read("apps/desktop-gpui/scripts/e2e-smoke.ps1");
+  for (const anchor of [
+    "quick-add-input",
+    "search-input",
+    "command-palette-input",
+    "settings-font-family-input",
+    "create-title-input",
+    "E2E_SMOKE_OK",
+  ]) {
+    assert(has(e2e, anchor), `e2e-smoke.ps1 缺锚点：${anchor}`);
+  }
+  const visual = read("apps/desktop-gpui/scripts/visual-baseline.ps1");
+  for (const anchor of ["VISUAL_BASELINE_OK", "dhash", "PrintWindow"]) {
+    assert(has(visual, anchor), `visual-baseline.ps1 缺锚点：${anchor}`);
+  }
+  assert(
+    existsSync(path.join(ROOT, "apps/desktop-gpui/scripts/visual-baseline.json")),
+    "缺少视觉基线 scripts/visual-baseline.json（先跑 -Record）",
+  );
+  return "e2e 21 步 UIA 到屏链路 + 6 场景 dHash 视觉基线";
+});
+
 check("argus-parity", "Argus 原语对齐：滚动条几何 + 设置搜索/定位高亮", () => {
   const scrollbar = read("apps/desktop-gpui/src/ui/scrollbar.rs");
   for (const anchor of [

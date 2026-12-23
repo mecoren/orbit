@@ -2,10 +2,12 @@
 /**
  * GPUI 高 DPI / 主题 / 字号 / 表面零逃逸矩阵探针（Windows 本机；release/debug exe）。
  *
- * 口径：每个场景独立起进程，用只读启动钩子固定「窗口逻辑尺寸 × DPI 倍率 ×
- * 主题预设/亮暗 × 字号档 × 页面/弹层」，等待 `orbit::geometry` 首帧探针行，
- * 校验几何常量（标题栏 48 / 页签 32 / 状态栏随字号 / 导航 184 / 详情 348 /
- * 行 30 / 分组头 30 / 表头 34）与 `scale=` 生效值，并确保进程未在首帧前崩溃。
+ * 口径：每个场景独立起进程，用只读启动钩子固定「窗口逻辑尺寸 × 主题预设/亮暗 ×
+ * 字号档 × 页面/弹层」，等待 `orbit::geometry` 首帧探针行，校验几何常量
+ * （标题栏 48 / 页签 32 / 状态栏随字号 / 导航 184 / 详情 348 / 行 30 / 分组头 30 /
+ * 表头 34）与宿主真实 DPI 倍率（`window.scale_factor()`，非测试构建不可伪造，
+ * 分数 DPI 的合成倍率由 `ui_behavior` 的 TestAppContext 用例覆盖），并确保
+ * 进程未在首帧前崩溃。
  *
  * 用法：
  *   node scripts/dpi-matrix-probe.mjs [--exe target/release/orbit-gpui.exe]
@@ -91,51 +93,43 @@ const fontScaleFor = (level) => {
 const scenarios = [];
 if (quick) {
   for (const theme of THEMES.slice(0, 4)) {
-    for (const scale of [1.5, 1.75]) {
-      scenarios.push({
-        name: `${theme.name}@${scale}`,
-        window: "1280x832",
-        scale,
-        font: 1,
-        env: { ...theme.env },
-      });
-    }
+    scenarios.push({
+      name: theme.name,
+      window: "1280x832",
+      font: 1,
+      env: { ...theme.env },
+    });
   }
   scenarios.push({
-    name: "900-list@1.75-f4",
+    name: "900-list-f4",
     window: "900x600",
-    scale: 1.75,
     font: 4,
     env: { ...THEMES[0].env, ...SURFACES[0].env, ORBIT_START_FONT_SIZE: "4" },
   });
 } else {
-  // 阶段 A：全部 7 套主题 × 150%/175% × 主窗。
+  // 阶段 A：全部 7 套主题 × 主窗/最小窗。
   for (const theme of THEMES) {
-    for (const scale of [1.5, 1.75]) {
+    for (const window of ["1280x832", "900x600"]) {
       scenarios.push({
-        name: `theme:${theme.name}@${scale}`,
-        window: "1280x832",
-        scale,
+        name: `theme:${theme.name}:${window}`,
+        window,
         font: 1,
         env: { ...theme.env },
       });
     }
   }
-  // 阶段 B：全部表面 × 最小窗/主窗 × 150%/175% × 字号档 0/2/4 轮转。
+  // 阶段 B：全部表面 × 主窗/最小窗 × 字号档 0/2/4 轮转 × 主题轮转。
   for (const window of ["900x600", "1280x832"]) {
-    for (const scale of [1.5, 1.75]) {
-      SURFACES.forEach((surface, index) => {
-        const font = [0, 2, 4][index % 3];
-        const theme = THEMES[index % THEMES.length];
-        scenarios.push({
-          name: `${surface.name}:${window}@${scale}-f${font}`,
-          window,
-          scale,
-          font,
-          env: { ...theme.env, ...surface.env, ORBIT_START_FONT_SIZE: String(font) },
-        });
+    SURFACES.forEach((surface, index) => {
+      const font = [0, 2, 4][index % 3];
+      const theme = THEMES[index % THEMES.length];
+      scenarios.push({
+        name: `${surface.name}:${window}-f${font}`,
+        window,
+        font,
+        env: { ...theme.env, ...surface.env, ORBIT_START_FONT_SIZE: String(font) },
       });
-    }
+    });
   }
 }
 
@@ -161,12 +155,12 @@ function runScenario(scenario) {
     const env = cleanEnv({
       ...scenario.env,
       ORBIT_START_WINDOW: scenario.window,
-      ORBIT_FORCE_SCALE_FACTOR: String(scenario.scale),
     });
     const child = spawn(exe, [], { env, stdio: ["ignore", "pipe", "pipe"] });
     let buffer = "";
     let settled = false;
     let firstFrameMs = null;
+    let hostScale = null;
     const finish = (error) => {
       if (settled) return;
       settled = true;
@@ -190,7 +184,12 @@ function runScenario(scenario) {
         }
       }
       setTimeout(
-        () => resolve(error ? { ok: false, name: scenario.name, error } : { ok: true, name: scenario.name, firstFrameMs }),
+        () =>
+          resolve(
+            error
+              ? { ok: false, name: scenario.name, error }
+              : { ok: true, name: scenario.name, firstFrameMs, hostScale },
+          ),
         150,
       );
     };
@@ -220,6 +219,7 @@ function runScenario(scenario) {
         scale: match[12] ? Number(match[12]) : null,
       };
       firstFrameMs = actual.firstFrameMs;
+      hostScale = actual.scale;
       const failures = [];
       if (actual.window !== scenario.window) {
         failures.push(`window: expected ${scenario.window}, got ${actual.window}`);
@@ -240,8 +240,8 @@ function runScenario(scenario) {
       for (const [key, expected] of Object.entries(expectedGeometry)) {
         if (actual[key] !== expected) failures.push(`${key}: expected ${expected}, got ${actual[key]}`);
       }
-      if (actual.scale === null || Math.abs(actual.scale - scenario.scale) > 0.01) {
-        failures.push(`scale: expected ${scenario.scale}, got ${actual.scale}`);
+      if (actual.scale === null || !Number.isFinite(actual.scale) || actual.scale < 1 || actual.scale > 4) {
+        failures.push(`scale: invalid host scale factor ${actual.scale}`);
       }
       finish(failures.length > 0 ? failures.join("; ") : null);
     };
@@ -257,13 +257,17 @@ function runScenario(scenario) {
 let passed = 0;
 let failed = 0;
 const failures = [];
+const hostScales = new Set();
 const started = Date.now();
 for (const scenario of scenarios) {
   const result = await runScenario(scenario);
   if (result.ok) {
     passed++;
+    if (result.hostScale !== null) hostScales.add(result.hostScale);
     if (process.env.DPI_MATRIX_VERBOSE === "1") {
-      console.log(`ok   ${result.name}${result.firstFrameMs ? ` (${result.firstFrameMs}ms)` : ""}`);
+      console.log(
+        `ok   ${result.name}${result.firstFrameMs ? ` (${result.firstFrameMs}ms)` : ""} scale=${result.hostScale}`,
+      );
     }
   } else {
     failed++;
@@ -278,5 +282,5 @@ if (failed > 0) {
   process.exit(1);
 }
 console.log(
-  `DPI_MATRIX_OK scenarios=${scenarios.length} passed=${passed} themes=${THEMES.length} surfaces=${SURFACES.length} scales=1.5,1.75 windows=1280x832,900x600 (${elapsed}s)`,
+  `DPI_MATRIX_OK scenarios=${scenarios.length} passed=${passed} themes=${THEMES.length} surfaces=${SURFACES.length} windows=1280x832,900x600 hostScale=${[...hostScales].join(",")} (${elapsed}s)`,
 );

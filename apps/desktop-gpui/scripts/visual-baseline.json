@@ -1,0 +1,56 @@
+﻿{
+    "version":  1,
+    "maxDistance":  6,
+    "generatedAt":  "2026-12-23",
+    "exe":  "orbit-gpui.exe",
+    "scenarios":  {
+                      "list-dark-900":  {
+                                            "width":  1599,
+                                            "height":  1062,
+                                            "bytes":  195174,
+                                            "dhash":  "30b8339192d29393",
+                                            "file":  "D:\\DevTools\\project\\orbit\\apps\\desktop-gpui\\target\\tmp\\visual-baseline\\list-dark-900.png",
+                                            "window":  "900x600"
+                                        },
+                      "list-light-900":  {
+                                             "width":  1599,
+                                             "height":  1062,
+                                             "bytes":  198293,
+                                             "dhash":  "8987e596adad8c80",
+                                             "file":  "D:\\DevTools\\project\\orbit\\apps\\desktop-gpui\\target\\tmp\\visual-baseline\\list-light-900.png",
+                                             "window":  "900x600"
+                                         },
+                      "list-light-1280":  {
+                                              "width":  2264,
+                                              "height":  1468,
+                                              "bytes":  434492,
+                                              "dhash":  "8bc3b2b3b3b3b3a0",
+                                              "file":  "D:\\DevTools\\project\\orbit\\apps\\desktop-gpui\\target\\tmp\\visual-baseline\\list-light-1280.png",
+                                              "window":  "1280x832"
+                                          },
+                      "detail-dark-1280":  {
+                                               "width":  2264,
+                                               "height":  1468,
+                                               "bytes":  485646,
+                                               "dhash":  "369c8b4fcfcfcfcf",
+                                               "file":  "D:\\DevTools\\project\\orbit\\apps\\desktop-gpui\\target\\tmp\\visual-baseline\\detail-dark-1280.png",
+                                               "window":  "1280x832"
+                                           },
+                      "kanban-light-1280":  {
+                                                "width":  2264,
+                                                "height":  1468,
+                                                "bytes":  418078,
+                                                "dhash":  "8bc2a6bbababab80",
+                                                "file":  "D:\\DevTools\\project\\orbit\\apps\\desktop-gpui\\target\\tmp\\visual-baseline\\kanban-light-1280.png",
+                                                "window":  "1280x832"
+                                            },
+                      "list-dark-1280":  {
+                                             "width":  2264,
+                                             "height":  1468,
+                                             "bytes":  426519,
+                                             "dhash":  "369c894dcdcdcdcd",
+                                             "file":  "D:\\DevTools\\project\\orbit\\apps\\desktop-gpui\\target\\tmp\\visual-baseline\\list-dark-1280.png",
+                                             "window":  "1280x832"
+                                         }
+                  }
+}

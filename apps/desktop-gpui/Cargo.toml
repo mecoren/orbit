@@ -87,6 +87,9 @@ debug = 0
 lto = "thin"
 codegen-units = 1
 strip = true
+# 去掉 unwind 表/landing pad，压缩 exe 与 NSIS 包体（P5）；桌面壳不靠
+# catch_unwind 恢复，panic 走 abort 与 release 语义一致。
+panic = "abort"
 
 # 单测独立成 integration test：`cargo test --test pure_logic` 只编纯函数模块
 # 与测试文件，不参与 `app.rs` 的渲染树代码生成。
