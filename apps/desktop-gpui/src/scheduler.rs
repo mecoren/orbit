@@ -15,7 +15,6 @@ use orbit_core::api::{
 use orbit_core::cloud_sync::engine::SyncEngine;
 use orbit_core::cloud_sync::progress::SyncOrigin;
 use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
-use orbit_core::full_sync_backup::save_prefs;
 use orbit_core::full_sync_backup::scheduler::calculate_next_backup_at;
 use orbit_core::models::sync_config::SyncConfigRecord;
 use orbit_core::sync_crypto::SyncCryptoService;
@@ -156,7 +155,7 @@ async fn backup_tick(deps: &Deps) {
     let now_ts = chrono::Utc::now().timestamp();
     if prefs.next_backup_at == 0 {
         prefs.next_backup_at = calculate_next_backup_at(now_ts, &prefs);
-        let _ = save_prefs(&deps.data_dir, &prefs);
+        let _ = full_sync_backup_api::save_backup_prefs(&deps.data_dir, &prefs).await;
         return;
     }
     if now_ts < prefs.next_backup_at || prefs.validate_schedule().is_err() {
@@ -198,7 +197,7 @@ async fn backup_tick(deps: &Deps) {
                     export.local_error.as_deref().unwrap_or("unknown")
                 );
                 prefs.next_backup_at = calculate_next_backup_at(now_ts, &prefs);
-                let _ = save_prefs(&deps.data_dir, &prefs);
+                let _ = full_sync_backup_api::save_backup_prefs(&deps.data_dir, &prefs).await;
             } else {
                 let _ = full_sync_backup_api::update_scheduler_state_after_trigger(
                     &deps.data_dir,
@@ -210,7 +209,7 @@ async fn backup_tick(deps: &Deps) {
         Err(error) => {
             log::warn!("[scheduler] automatic backup failed: {error}");
             prefs.next_backup_at = calculate_next_backup_at(now_ts, &prefs);
-            let _ = save_prefs(&deps.data_dir, &prefs);
+            let _ = full_sync_backup_api::save_backup_prefs(&deps.data_dir, &prefs).await;
         }
     }
     BACKUP_RUNNING.store(false, Ordering::SeqCst);

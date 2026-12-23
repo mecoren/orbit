@@ -101,16 +101,11 @@ const TAURI_ONLY = new Map([
   // —— 壳层序列化 / 事件流：GPUI 直接消费 core 类型，无 IPC 层 ——
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；GPUI 直接读 SyncState"],
   ["cloud_sync_api::result_to_json", "同上"],
-  ["changelog_api::changelog_versions", "GPUI 关于页直接读 models::changelog::data::ALL_VERSIONS"],
   ["oss_components_api::oss_components", "GPUI 关于页只列本壳直接依赖（about_data.rs，刻意非共享目录）"],
   ["todo_api::task_description_flags", "GPUI 列表行直接读快照字段，无批量标志位 IPC"],
   ["todo_api::recalc_task_percent_done", "core 的 subtask 写路径内部已重算；GPUI 无独立 UI 命令"],
   ["todo_api::update_todo_project_sort_order", "GPUI drop_project 逐项走 update_todo_project(sort_order)"],
-  ["trash_api::trash_meta", "GPUI 只读保留档位（get_trash_retention_days）"],
-  ["sync_conflict_api::count_conflicts", "GPUI 冲突页按列表本地计数（settings SyncConflicts）"],
-  ["full_sync_backup_api::save_backup_prefs", "GPUI 走 core::full_sync_backup::save_prefs（service 封装）"],
   ["holiday_api::is_holiday_on", "GPUI 日历一次取全年 holiday_map，按日查表"],
-  ["csv_import_api::import_limits", "GPUI 预览固定 50 行，硬上限由 core execute 校验"],
   ["asset_api::gc_local_attachments", "GPUI 走 db_maintenance（内联附件 GC）+ 云端未使用附件扫描"],
 ]);
 
@@ -136,7 +131,6 @@ const GPUI_ONLY = new Map([
   ["holiday_api::holiday_fetch_year_max", "GPUI 节假日订阅上限提示"],
   ["ics_import_api::map_ics_rows", "GPUI ICS 导入落库映射（Tauri ICS 走 ics_export_cmd 对侧）"],
   ["project_review_api::review_due_day_index", "GPUI 回顾中心本地算到期日"],
-  ["trash_api::get_trash_retention_days", "GPUI 回收站保留档位（Tauri trash_meta 的字段子集）"],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);

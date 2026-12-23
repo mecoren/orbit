@@ -388,6 +388,9 @@ pub struct SettingsPage {
     /// 同步冲突记录（仅本地留档，不随同步）。
     conflicts: Vec<orbit_core::api::sync_conflict_api::SyncConflict>,
     conflicts_loaded: bool,
+    /// 冲突总数/待处理数（core 权威计数，列表分页截断时角标仍准确）。
+    conflicts_total: i64,
+    conflicts_pending: i64,
     /// 冲突行内确认：(记录 id, true = 恢复 / false = 忽略)。
     confirm_conflict: Option<(i64, bool)>,
     /// 展开字段 diff 的冲突记录 id。
@@ -954,6 +957,8 @@ impl SettingsPage {
             backup_minute_prefill: None,
             conflicts: Vec::new(),
             conflicts_loaded: false,
+            conflicts_total: 0,
+            conflicts_pending: 0,
             confirm_conflict: None,
             conflict_expanded: None,
             confirm_clear_conflicts: false,
@@ -3719,14 +3724,28 @@ impl SettingsPage {
         let now = chrono::Utc::now().timestamp();
         prefs.next_backup_at =
             orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(now, &prefs);
-        match service::save_backup_prefs(&self.data_dir, &prefs) {
-            Ok(()) => {
-                self.backup_time_prefill = Some(prefs.schedule_time.clone());
-                self.backup_prefs = Some(prefs);
-                self.sync_message = Some("自动备份偏好已保存".into());
-            }
-            Err(error) => self.sync_message = Some(error),
-        }
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        let saved = prefs.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::save_backup_prefs(&data_dir, &saved).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.backup_time_prefill = Some(prefs.schedule_time.clone());
+                        this.backup_prefs = Some(prefs);
+                        this.sync_message = Some("自动备份偏好已保存".into());
+                    }
+                    Err(error) => this.sync_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -4593,16 +4612,35 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let loaded = handle
                 .spawn(async move {
-                    orbit_core::api::sync_conflict_api::list_conflicts(&pool, None, 200, 0)
+                    let list =
+                        orbit_core::api::sync_conflict_api::list_conflicts(&pool, None, 200, 0)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                    let total = orbit_core::api::sync_conflict_api::count_conflicts(&pool, None)
                         .await
-                        .map_err(|error| error.to_string())
+                        .unwrap_or(list.len() as i64);
+                    let pending = orbit_core::api::sync_conflict_api::count_conflicts(
+                        &pool,
+                        Some("unresolved".into()),
+                    )
+                    .await
+                    .unwrap_or_else(|_| {
+                        list.iter()
+                            .filter(|conflict| conflict.resolution == "unresolved")
+                            .count() as i64
+                    });
+                    Ok::<_, String>((list, total, pending))
                 })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
             this.update(cx, |this, cx| {
                 match loaded {
-                    Ok(conflicts) => this.conflicts = conflicts,
+                    Ok((conflicts, total, pending)) => {
+                        this.conflicts = conflicts;
+                        this.conflicts_total = total;
+                        this.conflicts_pending = pending;
+                    }
                     Err(error) => {
                         this.conflicts_loaded = false;
                         this.error = Some(format!("加载冲突记录失败：{error}"));
@@ -4705,12 +4743,23 @@ impl SettingsPage {
             "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
         ));
 
-        // 筛选：待处理 / 全部（Tauri 冲突页签同语义）。
-        let pending_count = self
+        // 筛选：待处理 / 全部（Tauri 冲突页签同语义）。列表分页截断时
+        // 角标取 core 权威计数（count_conflicts），不再按当前页长度冒充总数。
+        let list_pending = self
             .conflicts
             .iter()
             .filter(|conflict| conflict.resolution == "unresolved")
-            .count();
+            .count() as i64;
+        let pending_count = if self.conflicts_loaded {
+            self.conflicts_pending
+        } else {
+            list_pending
+        };
+        let total_count = if self.conflicts_loaded {
+            self.conflicts_total
+        } else {
+            self.conflicts.len() as i64
+        };
         card = card.child(
             row_frame(p, false).child(label_cell(p, "筛选")).child(
                 div()
@@ -4741,7 +4790,7 @@ impl SettingsPage {
                         widgets::button(
                             p,
                             "conflicts-all",
-                            format!("全部 {}", self.conflicts.len()),
+                            format!("全部 {total_count}"),
                             if self.conflicts_pending_only {
                                 ButtonKind::Ghost
                             } else {
@@ -7895,12 +7944,17 @@ impl SettingsPage {
                         .items_center()
                         .justify_end()
                         .gap(px(SPACE_MD))
-                        .child(
+                        .child({
+                            let limits = orbit_core::api::csv_import_api::import_limits();
                             div()
                                 .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
-                                .child("先预览再写入；支持 Orbit / Todoist / TickTick"),
-                        )
+                                .child(format!(
+                                    "先预览再写入；支持 Orbit / Todoist / TickTick · 单文件上限 {} MB / {} 行",
+                                    limits.max_bytes / (1024 * 1024),
+                                    limits.max_rows
+                                ))
+                        })
                         .child(
                             widgets::button(
                                 p,
@@ -10588,7 +10642,7 @@ impl SettingsPage {
 
         // ── 更新日志（core 同源数据；点版本行展开要点）──
         card = card.child(section_subtitle(p, "更新日志"));
-        let versions = orbit_core::models::changelog::all();
+        let versions = orbit_core::api::changelog_api::changelog_versions();
         if versions.is_empty() {
             card = card.child(empty_row(p, "暂无更新日志"));
         }

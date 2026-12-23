@@ -999,11 +999,18 @@ pub async fn load_trash(
         .map_err(|error| error.to_string())
 }
 
-/// 回收站保留天数（0 = 永久）。
-pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {
-    orbit_core::api::trash_api::get_trash_retention_days(pool)
+/// 回收站元数据（保留档位 + 上次清理时间，设置页与调度共用同一 core 入口）。
+pub async fn trash_meta(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::trash_api::TrashMeta, String> {
+    orbit_core::api::trash_api::trash_meta(pool)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// 回收站保留天数（0 = 永久）。
+pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {
+    trash_meta(pool).await.map(|meta| meta.retention_days)
 }
 
 /// 设置回收站保留天数（仅接受 0/7/30/90，core 侧强校验）。
@@ -1881,12 +1888,13 @@ pub async fn backup_prefs(
         .map_err(|error| format!("[backup] 读取备份偏好失败：{error}"))
 }
 
-/// 写入自动备份偏好（core 落 `full_sync_backup_prefs.json`）。
-pub fn save_backup_prefs(
+/// 写入自动备份偏好（core 落 `full_sync_backup_prefs.json`，含调度档校验）。
+pub async fn save_backup_prefs(
     data_dir: &Path,
     prefs: &orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
 ) -> Result<(), String> {
-    orbit_core::full_sync_backup::save_prefs(data_dir, prefs)
+    orbit_core::api::full_sync_backup_api::save_backup_prefs(data_dir, prefs)
+        .await
         .map_err(|error| format!("[backup] 保存备份偏好失败：{error}"))
 }
 
