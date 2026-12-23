@@ -721,6 +721,20 @@ impl DetailDrawer {
         }
     }
 
+    /// 详情内嵌日期选择器实体：宿主把它挂到根级 overlay 渲染，避免被 348px
+    /// 详情卡片 `overflow_hidden` 裁切（368px 弹层需全窗遮罩）。
+    pub fn date_picker_overlay(&self) -> Entity<DatePicker> {
+        self.date_picker.clone()
+    }
+
+    pub fn date_picker_open(&self, cx: &App) -> bool {
+        self.date_picker.read(cx).is_open()
+    }
+
+    pub fn cancel_date_picker(&mut self, cx: &mut Context<Self>) {
+        self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
+    }
+
     fn load_task(&mut self, pool: SqlitePool, task_id: i64, cx: &mut Context<Self>) {
         self.pool = Some(pool.clone());
         if self.task_id != task_id {
@@ -4676,8 +4690,7 @@ impl Render for DetailDrawer {
                         this.paste_clipboard_attachment(cx);
                     }
                 }))
-                .child(panel)
-                .child(self.date_picker.clone());
+                .child(panel);
             if let Some(lightbox) = lightbox {
                 root = root.child(lightbox);
             }

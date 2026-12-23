@@ -391,16 +391,16 @@ impl CommandPalette {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         self.recent.truncate(5);
-        self.open = false;
-        self.interceptor = None;
+        // 走统一关闭路径（发 Closed），宿主据此把焦点还给根节点；否则执行
+        // 不接管焦点的命令后根级快捷键全部失联。
+        self.close(cx);
         cx.emit(CommandEvent::Execute(command));
         cx.notify();
     }
 
-    /// 打开最近任务（宿主负责打开详情；面板先关闭）。
+    /// 打开最近任务（宿主负责打开详情；面板先关闭并归还焦点）。
     fn execute_task(&mut self, task_id: i64, cx: &mut Context<Self>) {
-        self.open = false;
-        self.interceptor = None;
+        self.close(cx);
         cx.emit(CommandEvent::OpenTask(task_id));
         cx.notify();
     }

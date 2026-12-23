@@ -257,6 +257,19 @@ impl DatePicker {
         let is_off_day = holiday.as_ref().is_some_and(|(is_holiday, _)| *is_holiday);
         let mut cell = div()
             .id(("picker-day", index))
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!(
+                "{}年{}月{}日{}",
+                dt.year(),
+                dt.month(),
+                dt.day(),
+                if lunar_label.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {lunar_label}")
+                }
+            )))
+            .aria_toggled(is_selected.into())
             .relative()
             .flex()
             .flex_col()

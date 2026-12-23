@@ -494,9 +494,9 @@ impl OrbitApp {
                 .aria_label("分诊未分组")
                 .cursor_pointer()
                 .hover(|style| style.bg(p.hover_strong))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_triage(cx);
+                    this.open_triage(window, cx);
                 }))
                 .child(widgets::icon("icons/inbox.svg", 14., p.muted)),
         )
@@ -1156,14 +1156,10 @@ impl OrbitApp {
                         widgets::rail_item(&p, id, icon, false).on_click(cx.listener(
                             move |this, _: &ClickEvent, window, cx| match action {
                                 RailAction::Expand => this.toggle_sidebar(cx),
-                                RailAction::Trash => {
-                                    this.page = Page::Trash;
-                                    cx.notify();
-                                }
-                                RailAction::Stats => {
-                                    this.page = Page::Stats;
-                                    cx.notify();
-                                }
+                                // 统一走 switch_page：回收站懒加载、离开 Todo/Stats 的
+                                // 清理与过渡动效都只有这一条入口（rail 直接赋值会漏）。
+                                RailAction::Trash => this.switch_page(Page::Trash, cx),
+                                RailAction::Stats => this.switch_page(Page::Stats, cx),
                                 RailAction::Review => this.open_review(window, cx),
                             },
                         )),

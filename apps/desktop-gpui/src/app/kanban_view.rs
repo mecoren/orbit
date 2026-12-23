@@ -602,6 +602,8 @@ impl OrbitApp {
                             .id(("kanban-check", id as usize))
                             .child(widgets::checkbox(&p, done, p.accent))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                // 勾选不冒泡到卡片 on_click 打开详情（多选态同口径）。
+                                cx.stop_propagation();
                                 this.toggle_task(id, done, cx)
                             }))
                     };

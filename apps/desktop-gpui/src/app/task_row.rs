@@ -164,6 +164,8 @@ impl OrbitApp {
                         }
                     }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        // 勾选只切完成态，不冒泡到行 on_click 打开详情（Tauri stopPropagation 同口径）。
+                        cx.stop_propagation();
                         if this.selected_ids.is_empty() {
                             this.toggle_task(id, done, cx);
                         } else {

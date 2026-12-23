@@ -62,6 +62,10 @@ impl OrbitApp {
     pub(super) fn page_overlay_open(&self, cx: &Context<Self>) -> bool {
         self.help_open
             || self.picker_target.is_some()
+            || self
+                .detail_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).date_picker_open(cx))
             || self.comment_target.is_some()
             || self.edit_project.is_some()
             || self
@@ -102,6 +106,106 @@ impl OrbitApp {
                 .is_some_and(|view| view.read(cx).is_open())
     }
 
+    /// 关闭当前最上层页内瞬态弹层（Esc 统一入口）；无弹层返回 false。
+    ///
+    /// 必须在列表键盘导航之前执行：否则待办页根焦点按 Esc 会被列表导航先吞掉，
+    /// 只清选中而不关弹层（R59 UI 审计）。确认/菜单/listbox 由各自焦点链处理。
+    pub(super) fn dismiss_page_overlay_on_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.help_open {
+            self.close_help(cx);
+            return true;
+        }
+        if let Some(view) = self.search_overlay.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |overlay, cx| overlay.close(window, cx));
+            return true;
+        }
+        if let Some(view) = self.command_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |palette, cx| palette.close(cx));
+            return true;
+        }
+        if self
+            .detail_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).date_picker_open(cx))
+        {
+            if let Some(view) = self.detail_view.clone() {
+                view.update(cx, |detail, cx| detail.cancel_date_picker(cx));
+            }
+            return true;
+        }
+        if self.picker_target.is_some() {
+            self.picker_target = None;
+            self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
+            return true;
+        }
+        if self.comment_target.is_some() {
+            self.close_comment(cx);
+            return true;
+        }
+        if self.edit_project.is_some() {
+            self.close_project_edit(cx);
+            return true;
+        }
+        if let Some(view) = self.triage_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |dialog, cx| dialog.close(cx));
+            return true;
+        }
+        if let Some(view) = self.review_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |center, cx| center.close(cx));
+            return true;
+        }
+        if let Some(view) = self.weekly_review_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |dialog, cx| dialog.close(cx));
+            return true;
+        }
+        if let Some(view) = self.plan_day_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |dialog, cx| dialog.close(cx));
+            return true;
+        }
+        if let Some(view) = self.label_manager_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |manager, cx| manager.close(cx));
+            return true;
+        }
+        if let Some(view) = self.saved_filter_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |dialog, cx| dialog.close(cx));
+            return true;
+        }
+        if let Some(view) = self.create_view.clone()
+            && view.read(cx).is_open()
+        {
+            view.update(cx, |drawer, cx| drawer.request_close(window, cx));
+            return true;
+        }
+        false
+    }
+
+    /// 弹层关闭后归还根焦点（仅当没有其它弹层/确认占用前台）。
+    pub(super) fn restore_root_focus_if_free(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm.is_none() && !self.page_overlay_open(cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// 键盘导航是否可用：焦点在文本输入里时让位给输入法/编辑。
     pub(super) fn keyboard_nav_ok(&self, window: &Window, cx: &Context<Self>) -> bool {
         let Some(focused) = window.focused(cx) else {
@@ -113,6 +217,7 @@ impl OrbitApp {
             &self.quick_add,
             &self.new_project,
             &self.detail_title,
+            &self.capacity_input,
         ];
         if inputs
             .iter()
@@ -121,6 +226,15 @@ impl OrbitApp {
             return false;
         }
         if self.detail_desc.read(cx).focus_handle(cx) == focused {
+            return false;
+        }
+        // 详情内嵌输入框（标题/描述草稿、子任务、评论、标签、关联、提醒、重复、
+        // 日期选择器）由 DetailDrawer 自持实体，逐个对比焦点句柄。
+        if self
+            .detail_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_text_focus(window, cx))
+        {
             return false;
         }
         true

@@ -153,6 +153,8 @@ impl PlanDayDialog {
         self.default_task_minutes = prefs_default.default_task_minutes;
         self.include_overdue = prefs_default.include_overdue;
         self.refresh(cx);
+        // 打开即接管焦点：focus_trap 激活，Esc 由卡片收到后再卸载。
+        window.focus(&self.focus, cx);
         // 读取已保存偏好并回填控件，再刷新一次预览（首次预览已用 core 值，不会白屏）。
         let Some(pool) = self.pool.clone() else {
             return;

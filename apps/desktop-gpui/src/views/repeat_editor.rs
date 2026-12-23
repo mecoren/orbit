@@ -336,6 +336,7 @@ impl Render for RepeatEditor {
                             22.,
                             false,
                         )
+                        .aria_label("减少重复间隔")
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, window, cx| {
                                 let current = this
@@ -361,6 +362,7 @@ impl Render for RepeatEditor {
                             22.,
                             false,
                         )
+                        .aria_label("增加重复间隔")
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, window, cx| {
                                 let current = this
@@ -534,6 +536,9 @@ impl Render for RepeatEditor {
                 .child(
                     div()
                         .id("repeat-cancel")
+                        .role(Role::Button)
+                        .aria_label("取消重复规则编辑")
+                        .tab_index(0)
                         .h(px(28.))
                         .px(px(10.))
                         .rounded(px(theme::RADIUS_SM))
@@ -549,6 +554,9 @@ impl Render for RepeatEditor {
                 .child(
                     div()
                         .id("repeat-apply")
+                        .role(Role::Button)
+                        .aria_label("应用重复规则")
+                        .tab_index(0)
                         .h(px(28.))
                         .px(px(12.))
                         .rounded(px(theme::RADIUS_SM))
@@ -573,6 +581,10 @@ fn chip(
     let label: SharedString = label.into();
     div()
         .id(SharedString::from(format!("{}-{}", prefix, id.1)))
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_toggled(active.into())
+        .tab_index(0)
         .h(px(24.))
         .px(px(8.))
         .flex()

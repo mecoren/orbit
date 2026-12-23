@@ -333,6 +333,8 @@ impl SavedFilterDialog {
         self.done_from_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.refresh(cx);
+        // 打开即接管焦点：focus_trap 激活，Esc 由卡片收到后再卸载。
+        window.focus(&self.focus, cx);
     }
 
     /// 关闭弹层。

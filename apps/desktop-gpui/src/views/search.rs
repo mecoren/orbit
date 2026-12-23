@@ -580,6 +580,8 @@ impl SearchOverlay {
             .overflow_hidden()
             .role(Role::Dialog)
             .aria_label("全局搜索")
+            // 卡片内按下不再冒泡到遮罩的 on_mouse_down，否则点击结果会先关浮层。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .track_focus(&self.focus)
             .focus_trap("search-overlay", &self.focus)
             .child(

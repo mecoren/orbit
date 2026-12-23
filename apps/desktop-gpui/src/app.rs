@@ -820,8 +820,12 @@ pub struct OrbitApp {
     help_leaving: bool,
     /// 评论弹层正在播 167ms 退场。
     comment_leaving: bool,
+    /// 评论弹层上一帧是否打开（关闭后归还根焦点）。
+    comment_was_open: bool,
     /// 项目编辑弹层正在播 167ms 退场。
     edit_project_leaving: bool,
+    /// 项目编辑弹层上一帧是否打开（关闭后归还根焦点）。
+    edit_project_was_open: bool,
     /// 根级对话框共享遮罩（167ms 双向/反向续播；四个根级对话框共用一条时钟）。
     scrim: std::rc::Rc<crate::ui::scrim::ScrimState>,
     /// 四个根级对话框各自的出入场时钟（A29-8：入场未播完即关闭时从当前姿态继续）。
@@ -1485,7 +1489,9 @@ impl OrbitApp {
             help_scroll: ScrollHandle::new(),
             help_leaving: false,
             comment_leaving: false,
+            comment_was_open: false,
             edit_project_leaving: false,
+            edit_project_was_open: false,
             scrim: std::rc::Rc::new(crate::ui::scrim::ScrimState::default()),
             help_presence: crate::ui::presence::Presence::default(),
             comment_presence: crate::ui::presence::Presence::default(),
@@ -2480,18 +2486,29 @@ impl OrbitApp {
     }
 
     /// 分诊弹层按需创建（首次打开分诊时）。
-    fn ensure_triage_view(&mut self, cx: &mut Context<Self>) -> Entity<TriageDialog> {
+    fn ensure_triage_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TriageDialog> {
         if let Some(view) = self.triage_view.clone() {
             return view;
         }
         let handle = self.service.handle();
         let view = cx.new(|cx| TriageDialog::new(handle, cx));
-        let sub = cx.subscribe(&view, |this, _view, event: &TriageEvent, cx| match event {
-            TriageEvent::Changed => this.reload(cx),
-            // 分诊删除与列表删除同口径：软删已落库，挂 5 秒撤销条（撤销 = 恢复）。
-            TriageEvent::Deleted { id, title } => this.arm_undo(*id, title.clone(), cx),
-            TriageEvent::Closed => cx.notify(),
-        });
+        let sub = cx.subscribe_in(
+            &view,
+            window,
+            |this, _view, event: &TriageEvent, window, cx| match event {
+                TriageEvent::Changed => this.reload(cx),
+                // 分诊删除与列表删除同口径：软删已落库，挂 5 秒撤销条（撤销 = 恢复）。
+                TriageEvent::Deleted { id, title } => this.arm_undo(*id, title.clone(), cx),
+                TriageEvent::Closed => {
+                    this.restore_root_focus_if_free(window, cx);
+                    cx.notify();
+                }
+            },
+        );
         self._subs.push(sub);
         self.triage_view = Some(view.clone());
         view
@@ -2513,7 +2530,10 @@ impl OrbitApp {
             window,
             |this, _view, event: &ReviewEvent, window, cx| match event {
                 ReviewEvent::Changed => this.reload(cx),
-                ReviewEvent::Closed => cx.notify(),
+                ReviewEvent::Closed => {
+                    this.restore_root_focus_if_free(window, cx);
+                    cx.notify();
+                }
                 ReviewEvent::StartReview { id, title } => {
                     this.open_weekly_review_for_project(*id, title.clone(), window, cx)
                 }
@@ -2535,11 +2555,15 @@ impl OrbitApp {
         }
         let handle = self.service.handle();
         let view = cx.new(|cx| WeeklyReviewDialog::new(handle, window, cx));
-        let sub = cx.subscribe(
+        let sub = cx.subscribe_in(
             &view,
-            |this, _view, event: &WeeklyReviewEvent, cx| match event {
+            window,
+            |this, _view, event: &WeeklyReviewEvent, window, cx| match event {
                 WeeklyReviewEvent::Changed => this.reload(cx),
-                WeeklyReviewEvent::Closed => cx.notify(),
+                WeeklyReviewEvent::Closed => {
+                    this.restore_root_focus_if_free(window, cx);
+                    cx.notify();
+                }
             },
         );
         self._subs.push(sub);
@@ -2558,11 +2582,15 @@ impl OrbitApp {
         }
         let handle = self.service.handle();
         let view = cx.new(|cx| SavedFilterDialog::new(handle, window, cx));
-        let sub = cx.subscribe(
+        let sub = cx.subscribe_in(
             &view,
-            |this, _dialog, event: &SavedFilterEvent, cx| match event {
+            window,
+            |this, _dialog, event: &SavedFilterEvent, window, cx| match event {
                 SavedFilterEvent::Changed => this.reload(cx),
-                SavedFilterEvent::Closed => cx.notify(),
+                SavedFilterEvent::Closed => {
+                    this.restore_root_focus_if_free(window, cx);
+                    cx.notify();
+                }
             },
         );
         self._subs.push(sub);
@@ -2581,14 +2609,18 @@ impl OrbitApp {
         }
         let handle = self.service.handle();
         let view = cx.new(|cx| LabelManager::new(handle, window, cx));
-        let sub = cx.subscribe(
+        let sub = cx.subscribe_in(
             &view,
-            |this, _mgr, event: &LabelManagerEvent, cx| match event {
+            window,
+            |this, _mgr, event: &LabelManagerEvent, window, cx| match event {
                 LabelManagerEvent::Changed => this.reload(cx),
                 LabelManagerEvent::DeleteRequested { label, index } => {
                     this.request_label_delete(label.clone(), *index, cx)
                 }
-                LabelManagerEvent::Closed => cx.notify(),
+                LabelManagerEvent::Closed => {
+                    this.restore_root_focus_if_free(window, cx);
+                    cx.notify();
+                }
             },
         );
         self._subs.push(sub);
@@ -2607,9 +2639,10 @@ impl OrbitApp {
         }
         let handle = self.service.handle();
         let view = cx.new(|cx| PlanDayDialog::new(handle, window, cx));
-        let sub = cx.subscribe(
+        let sub = cx.subscribe_in(
             &view,
-            |this, _dialog, event: &PlanDayEvent, cx| match event {
+            window,
+            |this, _dialog, event: &PlanDayEvent, window, cx| match event {
                 PlanDayEvent::Applied(rows) => {
                     this.notice = Some(format!("已应用 {} 个排程槽位", rows.len()).into());
                     if !rows.is_empty() {
@@ -2637,7 +2670,10 @@ impl OrbitApp {
                     }
                     this.reload(cx);
                 }
-                PlanDayEvent::Closed => cx.notify(),
+                PlanDayEvent::Closed => {
+                    this.restore_root_focus_if_free(window, cx);
+                    cx.notify();
+                }
             },
         );
         self._subs.push(sub);
@@ -2710,7 +2746,7 @@ impl OrbitApp {
             Command::LabelManager => self.open_label_manager(window, cx),
             Command::SavedFilter => self.open_saved_filter(window, cx),
             Command::WeeklyReview => self.open_weekly_review(window, cx),
-            Command::Triage => self.open_triage(cx),
+            Command::Triage => self.open_triage(window, cx),
             Command::ViewList => self.set_view_mode(ViewMode::List, cx),
             Command::ViewTable => self.set_view_mode(ViewMode::Table, cx),
             Command::ViewKanban => self.set_view_mode(ViewMode::Kanban, cx),
@@ -2758,11 +2794,11 @@ impl OrbitApp {
     }
 
     /// 打开分诊弹层。
-    fn open_triage(&mut self, cx: &mut Context<Self>) {
+    fn open_triage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let view = self.ensure_triage_view(cx);
+        let view = self.ensure_triage_view(window, cx);
         view.update(cx, |triage, cx| triage.open(pool, cx));
         cx.notify();
     }
@@ -2781,7 +2817,7 @@ impl OrbitApp {
             .unwrap_or_default();
         view.update(cx, |dialog, cx| {
             dialog.set_pool(pool);
-            dialog.open(buckets, cx);
+            dialog.open(buckets, window, cx);
         });
         cx.notify();
     }
@@ -2826,7 +2862,13 @@ impl OrbitApp {
             .unwrap_or_default();
         let buckets = logic::collect_weekly_review(&tasks, self.now_ms());
         view.update(cx, |dialog, cx| {
-            dialog.open_for_project(project_id, format!("项目回顾 · {title}"), buckets, cx)
+            dialog.open_for_project(
+                project_id,
+                format!("项目回顾 · {title}"),
+                buckets,
+                window,
+                cx,
+            )
         });
         cx.notify();
     }
@@ -4338,8 +4380,11 @@ impl Render for OrbitApp {
                 self.confirm_started = std::time::Instant::now();
                 self.confirm_scroll = ScrollHandle::new();
                 self.confirm_presence.open();
-                // P0-4：记录打开前的焦点，关闭后归还触发钮/行。
-                self.confirm_return_focus = window.focused(cx);
+                // P0-4：记录打开前的焦点，关闭后归还触发钮/行。两段确认复用同一次
+                // 打开的触发点，第二段不得把已卸载的 confirm_focus 覆盖进去。
+                if self.confirm_return_focus.is_none() {
+                    self.confirm_return_focus = window.focused(cx);
+                }
                 let handle = self.confirm_focus.clone();
                 window.on_next_frame(move |window, cx| {
                     window.focus(&handle, cx);
@@ -4378,6 +4423,19 @@ impl Render for OrbitApp {
                 window.on_next_frame(move |window, cx| {
                     window.focus(&handle, cx);
                 });
+            }
+        }
+        // 评论/项目编辑关闭后归还根焦点：否则焦点落在已卸载输入框上，全局快捷键失联。
+        if self.comment_target.is_some() != self.comment_was_open {
+            self.comment_was_open = self.comment_target.is_some();
+            if !self.comment_was_open {
+                self.restore_root_focus_if_free(window, cx);
+            }
+        }
+        if self.edit_project.is_some() != self.edit_project_was_open {
+            self.edit_project_was_open = self.edit_project.is_some();
+            if !self.edit_project_was_open {
+                self.restore_root_focus_if_free(window, cx);
             }
         }
         if let Some(text) = self.notice.take() {
@@ -4824,6 +4882,10 @@ impl Render for OrbitApp {
             root_children.push(self.toast_layer(&p, window, cx));
             root_children.push(self.shortcut_help_overlay(&p, cx));
             root_children.push(self.date_picker.clone().into_any_element());
+            // 详情日期选择器挂根层：全窗遮罩 + 不被 348px 详情卡 overflow 裁切。
+            if let Some(view) = self.detail_view.clone() {
+                root_children.push(view.read(cx).date_picker_overlay().into_any_element());
+            }
             root_children.push(self.comment_overlay(&p, cx));
             root_children.push(self.tooltip_host.clone().into_any_element());
             // 菜单最后挂：独立 overlay，盖住页面与对话框。
@@ -4949,8 +5011,9 @@ impl Render for OrbitApp {
                         return;
                     }
                 }
-                if this.help_open && key == "escape" {
-                    this.close_help(cx);
+                // 页内弹层 Esc 必须在列表导航之前关闭（R59 UI 审计：否则待办页
+                // 根焦点按 Esc 会被 keyboard_act 先清选区，弹层永远关不掉）。
+                if key == "escape" && this.dismiss_page_overlay_on_escape(window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -5037,44 +5100,9 @@ impl Render for OrbitApp {
                     }
                     cx.stop_propagation();
                 } else if key == "escape" {
-                    // 页内瞬态弹层统一由根层兜底：焦点不在弹层内（如刚点开
-                    // 日期选择器）时，卡片的 on_key_down 收不到 Esc。
-                    let weekly = this.weekly_review_view.clone();
-                    let plan_day = this.plan_day_view.clone();
-                    let labels = this.label_manager_view.clone();
-                    let filters = this.saved_filter_view.clone();
-                    let create = this.create_view.clone();
-                    let triage = this.triage_view.clone();
-                    let review = this.review_view.clone();
-                    if this.confirm.is_some() {
-                        this.close_confirm(cx);
-                    } else if this.picker_target.is_some() {
-                        this.picker_target = None;
-                        this.date_picker.update(cx, |picker, cx| picker.cancel(cx));
-                    } else if this.comment_target.is_some() {
-                        this.close_comment(cx);
-                    } else if this.edit_project.is_some() {
-                        this.close_project_edit(cx);
-                    } else if triage.as_ref().is_some_and(|view| view.read(cx).is_open()) {
-                        triage.unwrap().update(cx, |view, cx| view.close(cx));
-                    } else if review.as_ref().is_some_and(|view| view.read(cx).is_open()) {
-                        review.unwrap().update(cx, |view, cx| view.close(cx));
-                    } else if weekly.as_ref().is_some_and(|view| view.read(cx).is_open()) {
-                        weekly.unwrap().update(cx, |view, cx| view.close(cx));
-                    } else if plan_day
-                        .as_ref()
-                        .is_some_and(|view| view.read(cx).is_open())
-                    {
-                        plan_day.unwrap().update(cx, |view, cx| view.close(cx));
-                    } else if labels.as_ref().is_some_and(|view| view.read(cx).is_open()) {
-                        labels.unwrap().update(cx, |view, cx| view.close(cx));
-                    } else if filters.as_ref().is_some_and(|view| view.read(cx).is_open()) {
-                        filters.unwrap().update(cx, |view, cx| view.close(cx));
-                    } else if create.as_ref().is_some_and(|view| view.read(cx).is_open()) {
-                        create
-                            .unwrap()
-                            .update(cx, |view, cx| view.request_close(window, cx));
-                    } else if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
+                    // 弹层关闭已由上面的 dismiss_page_overlay_on_escape 统一处理；
+                    // 此处仅兜底焦点在输入框时的快速添加重置 / 列表关键词清空。
+                    if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
                         this.reset_quick_add(window, cx);
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();

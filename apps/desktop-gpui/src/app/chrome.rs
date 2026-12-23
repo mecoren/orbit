@@ -511,8 +511,8 @@ impl OrbitApp {
         items.push(
             OrbitMenuItem::new("分诊收件箱")
                 .icon(icons::INBOX, p.muted)
-                .on_click(move |_window, cx| {
-                    let _ = triage.update(cx, |this, cx| this.open_triage(cx));
+                .on_click(move |window, cx| {
+                    let _ = triage.update(cx, |this, cx| this.open_triage(window, cx));
                 }),
         );
         let weekly = entity.clone();

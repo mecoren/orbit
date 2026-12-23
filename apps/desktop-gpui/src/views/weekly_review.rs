@@ -217,10 +217,15 @@ impl WeeklyReviewDialog {
     }
 
     /// 打开向导并注入当前全量任务（未完成项在三步里归集）。
-    pub fn open(&mut self, buckets: logic::WeeklyReviewBuckets, cx: &mut Context<Self>) {
+    pub fn open(
+        &mut self,
+        buckets: logic::WeeklyReviewBuckets,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.title = "周回顾".into();
         self.project_id = None;
-        self.open_inner(buckets, cx);
+        self.open_inner(buckets, window, cx);
     }
 
     /// 项目回顾入口：同一向导按项目任务子集运行，标题带项目名；
@@ -230,14 +235,20 @@ impl WeeklyReviewDialog {
         project_id: i64,
         title: impl Into<SharedString>,
         buckets: logic::WeeklyReviewBuckets,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.title = title.into();
         self.project_id = Some(project_id);
-        self.open_inner(buckets, cx);
+        self.open_inner(buckets, window, cx);
     }
 
-    fn open_inner(&mut self, buckets: logic::WeeklyReviewBuckets, cx: &mut Context<Self>) {
+    fn open_inner(
+        &mut self,
+        buckets: logic::WeeklyReviewBuckets,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // P11：调用方按快照直接归集三组子集，弹层不再持有整份任务副本。
         let buckets = ReviewBuckets::new(buckets);
         self.remaining_cache = buckets.total_len();
@@ -246,6 +257,8 @@ impl WeeklyReviewDialog {
         self.busy = false;
         self.message = None;
         self.open = true;
+        // 打开即接管焦点：focus_trap 才激活，Esc/快捷键不会落到背后列表。
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
