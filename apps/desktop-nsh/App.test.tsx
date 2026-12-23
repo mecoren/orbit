@@ -2642,3 +2642,180 @@ test("merges shared ui_preferences preserving unknown keys", async () => {
   expect(loaded.values.font_size_level).toBe("2");
   expect(loaded.updated_at).toBeGreaterThanOrEqual(first.updated_at);
 });
+
+/** 新建任务弹层内容滚动：目标不在视口内时逐屏下滚，再执行动作。 */
+async function pressInNewTask(
+  app: Awaited<ReturnType<typeof open>>,
+  selector: string,
+) {
+  for (let i = 0; i < 16; i += 1) {
+    try {
+      await app.press(selector);
+      return;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? error);
+      if (!code.includes("ERR_NSH_TEST_COVERED") && !code.includes("ERR_NSH_TEST_NOT_FOUND")) {
+        throw error;
+      }
+      await app.scroll("id:new-task-scroll", 300);
+    }
+  }
+  throw new Error(`press ${selector}: 16 屏内未进入视口`);
+}
+
+async function typeInNewTask(
+  app: Awaited<ReturnType<typeof open>>,
+  selector: string,
+  text: string,
+) {
+  for (let i = 0; i < 16; i += 1) {
+    try {
+      await app.type(selector, text);
+      return;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? error);
+      if (!code.includes("ERR_NSH_TEST_COVERED") && !code.includes("ERR_NSH_TEST_NOT_FOUND")) {
+        throw error;
+      }
+      await app.scroll("id:new-task-scroll", 300);
+    }
+  }
+  throw new Error(`type ${selector}: 16 屏内未进入视口`);
+}
+
+test("deepens the new task dialog with status, repeat rules, subtasks and reminder", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+  const title = `深度新建 ${Date.now()}`;
+  await app.type("id:new-task-title", title);
+  await app.press("text:状态");
+  await app.waitFor("text:进行中", { timeout: 15000 });
+  await app.press("text:进行中");
+  await typeInNewTask(app, "label:自定义时长（分钟）", "75");
+  await pressInNewTask(app, "text:重复");
+  await app.waitFor("text:每周", { timeout: 15000 });
+  await app.press("text:每周");
+  await app.waitFor("text:重复星期（不选则按截止日）", { timeout: 15000 });
+  await pressInNewTask(app, "label:星期一");
+  await pressInNewTask(app, "label:星期三");
+  await pressInNewTask(app, "label:星期五");
+  await app.waitFor("text:每周一三五", { timeout: 15000 });
+  await pressInNewTask(app, "text:结束");
+  await app.waitFor("text:指定次数", { timeout: 15000 });
+  await app.press("text:指定次数");
+  await app.waitFor("text:剩余 5 次", { timeout: 15000 });
+  await pressInNewTask(app, "text:次数");
+  await app.waitFor("text:10 次", { timeout: 15000 });
+  await app.press("text:10 次");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("每周一三五（剩 10 次）")),
+    { timeout: 15000 },
+  );
+
+  await typeInNewTask(app, "label:新建子任务", "子任务甲");
+  await pressInNewTask(app, "text:添加");
+  await app.waitFor("text:子任务甲", { timeout: 15000 });
+
+  await pressInNewTask(app, "text:提醒");
+  await app.waitFor("text:自定义时间…", { timeout: 15000 });
+  await app.press("text:自定义时间…");
+  await typeInNewTask(app, "label:自定义提醒时间", "2030-01-02 09:30");
+  await pressInNewTask(app, "label:持续提醒");
+  await app.waitFor("text:每 5 分钟", { timeout: 15000 });
+  await pressInNewTask(app, "label:提醒间隔");
+  await app.waitFor("text:30 分钟", { timeout: 15000 });
+  await app.press("text:30 分钟 >> nth=1");
+  await app.waitFor("text:每 30 分钟", { timeout: 15000 });
+
+  await pressInNewTask(app, "text:创建");
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  const snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  const created = snapshot.tasks.find((task: { title: string }) => task.title === title);
+  expect(created).toBeTruthy();
+  expect(created.status).toBe("doing");
+  expect(created.duration_minutes).toBe(75);
+  expect(created.repeat_mode).toBe(2);
+  const detail = JSON.parse(
+    await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+  );
+  expect(detail.repeat_weekdays).toBe(1 | 4 | 16);
+  expect(detail.repeat_end_type).toBe(2);
+  expect(detail.repeat_end_param).toBe(10);
+  expect(detail.subtasks.some((row: { title: string }) => row.title === "子任务甲")).toBe(true);
+  const reminder = (detail.reminders ?? []).find(
+    (row: { remind_at: number }) => row.remind_at === new Date(2030, 0, 2, 9, 30).getTime(),
+  );
+  expect(reminder).toBeTruthy();
+  expect(reminder.is_constant).toBe(1);
+  expect(reminder.constant_interval_ms).toBe(30 * 60_000);
+  expect(app.texts().some((text) => text.includes("每周一三五（剩 10 次）"))).toBe(true);
+});
+
+test("picks due and start dates from the new task dialog pickers", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+  const title = `日期新建 ${Date.now()}`;
+  await app.type("id:new-task-title", title);
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const targetKey = `picker-day-${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(
+    target.getDate(),
+  )}`;
+  const openPickerAndPickTomorrow = async (trigger: string, pickerId: string) => {
+    await app.press(trigger);
+    await app.waitFor(`id:${pickerId}`, { timeout: 15000 });
+    if (target.getMonth() !== now.getMonth() || target.getFullYear() !== now.getFullYear()) {
+      await app.press("label:下个月");
+    }
+    await app.press(`id:${targetKey}`);
+    await app.press("text:确定");
+  };
+  await openPickerAndPickTomorrow("label:选择截止日期", "new-task-due-picker");
+  await app.waitUntil(() => app.texts().includes("明天 18:00"), { timeout: 15000 });
+  await openPickerAndPickTomorrow("label:选择开始日期", "new-task-start-picker");
+  await app.waitUntil(() => app.texts().includes("明天 00:00"), { timeout: 15000 });
+  await app.press("text:创建");
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  const snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  const created = snapshot.tasks.find((task: { title: string }) => task.title === title);
+  expect(created).toBeTruthy();
+  const startZero = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0);
+  const dueAt = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 18, 0, 0, 0);
+  expect(created.start_date).toBe(startZero.getTime());
+  expect(created.due_date).toBe(dueAt.getTime());
+});
+
+test("supports dev test data seeding, clearing and the idle maintenance routine", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const routine = JSON.parse(await OrbitCore.request("maintenance.routine", "{}"));
+  expect(typeof routine.wal_bytes_after_checkpoint).toBe("number");
+  expect(routine.pages_reclaimed).toBe(0);
+
+  const seeded = JSON.parse(
+    await OrbitCore.request("dev.seed_demo", JSON.stringify({ tasks: 40 })),
+  );
+  expect(seeded.created.tasks).toBeGreaterThan(0);
+  const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  expect(snap.tasks.some((task: { title: string }) => task.title.startsWith("【示例】"))).toBe(true);
+
+  await app.press("label:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-diagnostics");
+  await app.waitFor("text:诊断与维护", { timeout: 15000 });
+  await app.waitUntil(() => app.texts().includes("测试数据"), { timeout: 15000 });
+  await pressInSettings(app, "label:清除测试数据");
+  await app.waitFor("text:清除测试数据", { timeout: 15000 });
+  await app.press("text:确认清除");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已清除")),
+    { timeout: 15000 },
+  );
+  const cleared = JSON.parse(await OrbitCore.request("dev.clear_demo", "{}"));
+  expect(cleared.removed.tasks).toBe(0);
+});

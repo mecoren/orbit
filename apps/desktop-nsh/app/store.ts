@@ -485,6 +485,29 @@ export const importJobId = signal<string | null>(null);
 export const importProgress = signal<{ processed: number; total: number | null } | null>(null);
 export const digestPreview = signal<DigestSummary | null>(null);
 
+// ── 测试数据（DEV-only：仅开发构建暴露入口，release 后端拒绝）──
+export interface DevSeedCounts {
+  projects: number;
+  labels: number;
+  tasks: number;
+  subtasks: number;
+  reminders: number;
+  comments: number;
+  task_labels: number;
+  task_relations: number;
+}
+export interface DevSeedResult {
+  created: DevSeedCounts;
+  cleared: DevSeedCounts;
+  elapsed_ms: number;
+}
+export interface DevSeedClearResult {
+  removed: DevSeedCounts;
+  elapsed_ms: number;
+}
+export const devSeedResult = signal<DevSeedResult | null>(null);
+export const devSeedBusy = signal(false);
+
 // ── 通知历史 / 附件 ──
 export const notifications = signal<NotificationRow[]>([]);
 export const attachments = signal<Attachment[]>([]);
@@ -1601,11 +1624,17 @@ export interface CreateTaskInput {
   due_date?: number | null;
   start_date?: number | null;
   priority?: number;
+  status?: "pending" | "doing" | "done";
   my_day_date?: number | null;
   duration_minutes?: number | null;
   repeat_mode?: number;
   repeat_after?: number;
   repeat_weekdays?: number;
+  repeat_end_type?: number;
+  repeat_end_param?: number;
+  repeat_from_done?: number;
+  repeat_month_mode?: number;
+  repeat_nth_week?: number;
   is_favorite?: number;
   label_ids?: number[];
 }
@@ -1626,10 +1655,17 @@ export async function createTask(input: CreateTaskInput) {
     }
     if (input.start_date != null) payload.start_date = input.start_date;
     if (input.duration_minutes != null) payload.duration_minutes = input.duration_minutes;
+    // 新建即完成由调用方在标签/子任务/提醒挂载后走完成引擎；这里只落非完成态
+    if (input.status != null && input.status !== "done") payload.status = input.status;
     if (input.repeat_mode != null && input.repeat_mode > 0) {
       payload.repeat_mode = input.repeat_mode;
       payload.repeat_after = input.repeat_after ?? 1;
       payload.repeat_weekdays = input.repeat_weekdays ?? 0;
+      payload.repeat_end_type = input.repeat_end_type ?? 0;
+      payload.repeat_end_param = input.repeat_end_param ?? 0;
+      payload.repeat_from_done = input.repeat_from_done ?? 0;
+      payload.repeat_month_mode = input.repeat_month_mode ?? 0;
+      payload.repeat_nth_week = input.repeat_nth_week ?? 0;
     }
     if (input.is_favorite != null) payload.is_favorite = input.is_favorite;
     const created = await request<Task>("task.create", payload);
@@ -3629,6 +3665,8 @@ export function startBackgroundServices() {
   setInterval(() => void pollDigest(), 60_000);
   setInterval(() => void request("trash.purge_expired").catch(() => {}), 3_600_000);
   setInterval(() => void autoHolidayTick(), 3_600_000);
+  // 首屏就绪后跑一次轻维护（WAL checkpoint / 孤儿附件 / 缓存 LRU / 日志 TTL；不 VACUUM）。
+  setTimeout(() => void request("maintenance.routine").catch(() => {}), 20_000);
   setInterval(() => {
     // 跨零点滚动：todayZero 变化后刷新快照，今日/逾期口径随日界更新。
     const next = todayZeroMs();
@@ -4283,6 +4321,38 @@ export async function pruneLogs() {
     showToast(`日志清理完成：活动 ${result.activity} 条 / 通知 ${result.notifications} 条`);
   } catch (err) {
     showToast(`日志清理失败：${errText(err)}`);
+  }
+}
+
+/** DEV-only 测试数据：生成示例库（先清上一批 dev-seed- 行，不碰手工数据）。 */
+export async function devSeedDemo(tasks: number) {
+  if (devSeedBusy()) return;
+  devSeedBusy.set(true);
+  try {
+    const result = await request<DevSeedResult>("dev.seed_demo", { tasks });
+    devSeedResult.set(result);
+    await refresh();
+    showToast(`已生成 ${result.created.tasks} 条示例任务`);
+  } catch (err) {
+    showToast(`生成测试数据失败：${errText(err)}`);
+  } finally {
+    devSeedBusy.set(false);
+  }
+}
+
+/** DEV-only 测试数据：按 uuid 前缀清除示例行。 */
+export async function devSeedClear() {
+  if (devSeedBusy()) return;
+  devSeedBusy.set(true);
+  try {
+    const result = await request<DevSeedClearResult>("dev.clear_demo");
+    devSeedResult.set(null);
+    await refresh();
+    showToast(`已清除 ${result.removed.tasks} 条示例任务`);
+  } catch (err) {
+    showToast(`清除测试数据失败：${errText(err)}`);
+  } finally {
+    devSeedBusy.set(false);
   }
 }
 

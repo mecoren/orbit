@@ -25,6 +25,10 @@ import {
   cloudUnused,
   conflicts,
   dataDir,
+  devSeedBusy,
+  devSeedClear,
+  devSeedDemo,
+  devSeedResult,
   diagnostics,
   digestPrefs,
   digestPreview,
@@ -861,6 +865,9 @@ export function DiagnosticsSection() {
     localItems()
       .filter((item) => localSelected().has(item.hash))
       .reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
+  // DEV-only 测试数据：规模档 + 生成/清除二次确认（信息来自 appInfo().development）。
+  const devSeedTasks = signal(1200);
+  const devSeedConfirm = signal<"seed" | "clear" | null>(null);
   return (
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="诊断与维护" />
@@ -965,6 +972,79 @@ export function DiagnosticsSection() {
           </Text>
         </View>
       </Card>
+      <If when={info.development}>
+        <Card>
+          <Row
+            title="测试数据"
+            summary="写入覆盖项目/标签/子任务/提醒/评论/关联的示例任务（dev-seed- 前缀，不碰手工数据）"
+          />
+          <View class="px-[16px] pb-[12px] flex-row flex-wrap items-center gap-[6px]">
+            <Each of={[300, 1200, 5000]} key={(n) => n}>
+              {(n) => (
+                <Button
+                  size="sm"
+                  variant={devSeedTasks() === n() ? "primary" : "default"}
+                  selected={devSeedTasks() === n()}
+                  accessibilityLabel={`测试数据规模 ${n()}`}
+                  onPress={() => devSeedTasks.set(n())}
+                >
+                  {`${n()} 条`}
+                </Button>
+              )}
+            </Each>
+            <View class="flex-1" />
+            <Button
+              size="sm"
+              busy={devSeedBusy()}
+              accessibilityLabel="生成测试数据"
+              onPress={() => devSeedConfirm.set("seed")}
+            >
+              生成示例数据
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={devSeedBusy()}
+              accessibilityLabel="清除测试数据"
+              onPress={() => devSeedConfirm.set("clear")}
+            >
+              清除示例数据
+            </Button>
+          </View>
+          <If when={devSeedResult() != null}>
+            <View class="px-[16px] py-[10px] border-t border-border">
+              <Text class="text-[12px] text-muted-foreground">
+                上次生成 {devSeedResult()!.created.tasks} 条任务 ·{" "}
+                {devSeedResult()!.created.projects} 个项目 · {devSeedResult()!.created.labels}{" "}
+                个标签 · {devSeedResult()!.created.subtasks} 个子任务 ·{" "}
+                {devSeedResult()!.created.reminders} 个提醒 · 耗时{" "}
+                {devSeedResult()!.elapsed_ms}ms
+              </Text>
+            </View>
+          </If>
+        </Card>
+      </If>
+      <Dialog
+        open={devSeedConfirm() != null}
+        title={devSeedConfirm() === "clear" ? "清除测试数据" : "生成测试数据"}
+        summary={
+          devSeedConfirm() === "clear"
+            ? "按 dev-seed- 前缀物理清除示例数据（项目/标签/任务/子任务/提醒/评论/关联），手工数据不受影响。"
+            : `将先清除上一批示例数据，再写入 ${devSeedTasks()} 条示例任务；仅作用于开发构建。`
+        }
+        cancelText="取消"
+        confirmText={devSeedConfirm() === "clear" ? "确认清除" : "确认生成"}
+        destructive={devSeedConfirm() === "clear"}
+        onOpenChange={(e) => {
+          if (!e.open) devSeedConfirm.set(null);
+        }}
+        onConfirm={() => {
+          const action = devSeedConfirm();
+          devSeedConfirm.set(null);
+          if (action === "seed") void devSeedDemo(devSeedTasks());
+          else if (action === "clear") void devSeedClear();
+        }}
+      />
       <Dialog
         open={localCleanupOpen()}
         title="清理孤儿附件"

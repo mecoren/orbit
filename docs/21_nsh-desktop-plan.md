@@ -1169,3 +1169,17 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - **滚动更新成本**：`ui.tsx` 滚动探针新增单步 `scrollToOffset` JS 更新成本 p50/p95/max（`scrollUpdateP95Ms≈0.02ms`），与 60Hz rAF 帧间隔（p95 11.5–13ms、dropped 0）分开记；`perf-probe-fixture.mjs` 输出 `scrollUpdateP95Ms`；`nsh-style-audit` **36/36**。
 - **安装器**：`package-windows.mjs` 修复 ISCC 默认路径转义（`/`）并启用 Inno `Compression=lzma2/ultra64` → `Orbit-setup.exe` **23,116,610 B（22.05MiB）**，写入 `artifact-manifest.json`；117 无头单测 **passed ×2**（含紧凑快照解码路径）；docs/44 复评 **83.60 → 85.50**。
 - **边界**：nsh 宿主 UIA 查询超时、无 fontFamily API、NSH_UPDATER_SECRET 未配置、P2 129–133MB 卡 130 边界、P5 22.04MiB 未进 ≤20MiB 档（移除 dxcompiler.dll 会退化软件渲染）沿用登记。
+
+
+## 29. 第 76 轮：最新 nightly 58f2f64、新建任务深度对齐、测试数据与轻维护（2026-12-24）
+
+触发：用户要求完整端到端全流程开发——desktop-nsh 必须使用互联网最新 nsh / nsh-kit（允许 nightly/测试版），先同步 main 与可合并分支，按「功能对齐 → UI 优化 → 性能优化」三阶段执行，以 Tauri 为功能唯一基准并交付可直接编译运行的生产版本。
+
+- **工具链**：GitHub `longbridge/nsh` `nightly` 最新 `58f2f6415d38ed36bb25d62bee5037da32301e80`（2026-12-23T02:23:34Z 发布）；`nsh-windows-x86_64.zip` **141,822,155 B**，SHA256 `7ac15bb6322419038fc6534354b189a0c6f36cf97ec6695a48e0708b0ec4e83f` 与官方 `.sha256` 一致；解压到 `~/.nsh-dist/nightly-2026-12-23/extracted/nsh` 并同步至 PATH 的 `%LOCALAPPDATA%/nsh`，`nsh --version` → `nsh 0.10.0 (58f2f64 nightly 2026-12-22)`。`nsh-kit` 在 npm/crates.io 均无独立包，仍为随行 `nsh/base`（同 nightly 构建）。
+- **阶段一 · 功能对齐（新建任务面板深度对齐 Tauri `task-create-drawer`）**：
+  - `app/dialogs.tsx` `NewTaskDialog`：新增 状态（待办/进行中/已完成；新建即完成挂载标签/子任务/提醒后走 core 完成引擎，重复任务可承接下一期）、开始/截止复用 `DatePickerDialog`（可清除、含时刻、快捷今天/明天/下周；替换旧自由文本输入）、预计时长 15/30/45/60/90/120 预设 + 自定义分钟、完整重复规则（间隔、周几掩码、按月按日号/第 N 个星期 + 星期几、结束永不/日期/次数、按完成日、实时重复预览）、子任务草稿（增删、随模板套用）、提醒自定义时间 + 持续提醒与间隔；
+  - `app/store.ts` `CreateTaskInput`/`createTask` 透传 `status` 与 repeat 扩展八字段（`repeat_end_*`/`repeat_from_done`/`repeat_month_mode`/`repeat_nth_week`），新建弹层内 `refresh()` 收敛子任务/提醒/完成后的快照；
+  - **测试数据（DEV-only）**：`ext/orbit-native/src/service.rs` 新增 `dev.seed_demo` / `dev.clear_demo` 路由（`cfg!(debug_assertions)` 门禁，release 拒绝；转发 core `dev_seed_api` 幂等单事务）；`settings_advanced.tsx` 诊断分区在 `appInfo().development` 时展示测试数据卡（300/1,200/5,000 三档、生成/清除二次确认、结果计数），`store.ts` 增 `devSeedDemo/devSeedClear`；
+  - **启动空闲轻维护**：`service.rs` 新增 `maintenance.routine` 路由调用 `db_maintenance_routine`（不含 VACUUM），`store.ts` 桌面启动 20s 后触发一次（对齐 GPUI/Rune，不影响首屏与探针窗口）；
+  - `nsh-parity` 白名单同步移除 `dev_seed_api::seed_demo_data` / `clear_demo_data` / `db_maintenance_api::db_maintenance_routine` 三条 → 共享 **138** / Tauri 独有 **23** / NSH 独有 **8**。
+- **验证读数（2026-12-24）**：`nsh check . --format json` → `ok:true, errors:0, warnings:0`（带 `OPENSSL_NO_VENDOR=1` + 共享 OpenSSL 缓存 `OPENSSL_DIR` 跑，避免与并行会话争 `shared-deps` 重编 vendored OpenSSL）；`tsc -p tsconfig.json --noEmit` 0；无头用例 **120/120 passed**（新增 3 例：新建任务全字段落库/开始截止日期选择器/测试数据生成清除与轻维护路由）；`NSH_PARITY_OK`（138/23/8）、`NSH_STYLE_AUDIT_OK（36/36）`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`；无头测试日志见 `target/tmp/phase1-test.log`（本机临时产物不入库）。

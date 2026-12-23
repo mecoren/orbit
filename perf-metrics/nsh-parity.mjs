@@ -93,12 +93,9 @@ const TAURI_ONLY = new Map([
   // ——— 壳层序列化 / 事件流：NSH 无 Tauri IPC 层 ———
   ["todo_api::recalc_task_percent_done", "core 子任务写路径内部已重算；NSH 无独立 UI 命令"],
   ["todo_api::update_todo_project_sort_order", "NSH 项目拖拽走 project.update 写 sort_order/parent_uuid（无独立排序命令）"],
-  ["db_maintenance_api::db_maintenance_routine", "NSH 维护走 db_maintenance（等价聚合入口）"],
   // ——— 同步引擎序列化：NSH 单入口路由不做 IPC 事件层（引擎构造已接进度发送器）———
   ["cloud_sync_api::result_to_json", "Tauri 事件 payload 序列化；NSH 无 IPC 层"],
   ["csv_import_api::execute_csv_import", "NSH 走可取消作业 start_csv_import_job + 状态轮询"],
-  ["dev_seed_api::seed_demo_data", "开发辅助命令；NSH 无 seed 入口"],
-  ["dev_seed_api::clear_demo_data", "同上"],
   ["holiday_api::subscribe_holiday_progress", "NSH 以更新中状态 + 取消按钮替代事件流订阅"],
   // 双壳 UI 偏好镜像仅 Tauri↔GPUI；NSH 偏好全量在自身 nsh.json，无 localStorage 载体。
 ]);

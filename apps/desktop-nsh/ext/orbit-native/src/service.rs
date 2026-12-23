@@ -15,10 +15,10 @@ use base64::Engine as _;
 use chrono::{Local, TimeZone};
 use orbit_core::api::{
     activity_log_api, asset_api, business_api, changelog_api, cloud_sync_api, csv_import_api,
-    day_planner_api, db_maintenance_api, diagnostics_api, digest_api, full_sync_backup_api,
-    holiday_api, ics_export_api, notification_log_api, oss_components_api, plaintext_export_api,
-    project_review_api, saved_filter_api, stats_api, sync_conflict_api, template_api, todo_api,
-    trash_api, ui_preferences_api,
+    day_planner_api, db_maintenance_api, dev_seed_api, diagnostics_api, digest_api,
+    full_sync_backup_api, holiday_api, ics_export_api, notification_log_api,
+    oss_components_api, plaintext_export_api, project_review_api, saved_filter_api, stats_api,
+    sync_conflict_api, template_api, todo_api, trash_api, ui_preferences_api,
 };
 use orbit_core::cloud_sync::progress::{ProgressSender, SyncProgress};
 use orbit_core::crypto::master_auth::{
@@ -1944,6 +1944,16 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
             Ok(json!(result))
         }
+        // 启动后的空闲轻维护（WAL checkpoint / 孤儿附件 / 缓存 LRU / 日志 TTL，不含 VACUUM）
+        "maintenance.routine" => {
+            let pool = take_pool()?;
+            let attachments = service().data_dir.join("attachments");
+            let result =
+                db_maintenance_api::db_maintenance_routine(&pool, &attachments.to_string_lossy())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
         "maintenance.logs.prune" => {
             let pool = take_pool()?;
             let activity_days = body
@@ -2061,6 +2071,32 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(json!(stats))
+        }
+
+        // ─────────── 测试数据（DEV-only：release 构建拒绝；与 Tauri/Rune 同口径）───────────
+        "dev.seed_demo" => {
+            if !cfg!(debug_assertions) {
+                return Err("测试数据仅在开发构建可用".to_string());
+            }
+            let pool = take_pool()?;
+            let plan = match body.get("tasks").and_then(Value::as_i64) {
+                Some(tasks) => dev_seed_api::DevSeedPlan { tasks },
+                None => dev_seed_api::DevSeedPlan::default(),
+            };
+            let result = dev_seed_api::seed_demo_data(&pool, &plan)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
+        "dev.clear_demo" => {
+            if !cfg!(debug_assertions) {
+                return Err("测试数据仅在开发构建可用".to_string());
+            }
+            let pool = take_pool()?;
+            let result = dev_seed_api::clear_demo_data(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(result))
         }
 
         // ─────────── 版本日志 / 任务行角标 ───────────
