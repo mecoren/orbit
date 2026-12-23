@@ -484,6 +484,36 @@ pub async fn list_tasks_page_with_description(
     list_tasks_page_inner(pool, filter, cursor, limit, true).await
 }
 
+/// 首屏快照单次查询（NSH 20k 启动优化）：与键集分页同谓词/排序/列裁剪，但一次取回
+/// 至多 `limit` 行，省掉分页循环的 20 次往返与重复 prepare（更新档已走
+/// `idx_todo_tasks_keyset_updated` 范围扫）。调用方负责硬上限并自行判截断。
+pub async fn list_tasks_snapshot_with_description(
+    pool: &SqlitePool,
+    filter: &ListFilter,
+    limit: u32,
+) -> CoreResult<Vec<TodoTaskListItem>> {
+    let sort = TaskSortKey::parse(filter.sort_key.as_deref())?;
+    let desc = sort.is_desc(filter.sort_dir.as_deref());
+    let where_clause = build_task_where(filter, sort, desc, None);
+    let select_expr = task_list_columns(true);
+    let sql = format!(
+        "SELECT {} FROM todo_tasks WHERE is_deleted = 0{} {} LIMIT ?",
+        select_expr,
+        where_clause.clause,
+        sort.order_by(desc),
+    );
+    let mut q = sqlx::query_as::<_, TodoTaskListItem>(&sql);
+    for bind in where_clause.binds {
+        q = match bind {
+            BindVal::Text(v) => q.bind(v),
+            BindVal::Int(v) => q.bind(v),
+            BindVal::Real(v) => q.bind(v),
+        };
+    }
+    q = q.bind(limit.max(1) as i64);
+    Ok(q.fetch_all(pool).await?)
+}
+
 async fn list_tasks_page_inner(
     pool: &SqlitePool,
     filter: &ListFilter,

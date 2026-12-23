@@ -253,6 +253,15 @@ pub async fn list_todo_tasks_page_with_description(
     generic_repo::list_tasks_page_with_description(pool, filter, cursor, limit).await
 }
 
+/// 首屏全量快照单次读取（NSH 20k 启动优化；与分页同谓词/排序/列裁剪，`limit` 由调用方钳制）。
+pub async fn list_todo_tasks_snapshot_with_description(
+    pool: &SqlitePool,
+    filter: &ListFilter,
+    limit: u32,
+) -> CoreResult<Vec<TodoTaskListItem>> {
+    generic_repo::list_tasks_snapshot_with_description(pool, filter, limit).await
+}
+
 /// 任务总览（P1 窗口化配套）：总数 + 按项目的未完成计数。
 ///
 /// 侧栏角标不再依赖「壳层拉万行再内存聚合」；`total` 供列表显示
