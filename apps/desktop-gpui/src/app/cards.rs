@@ -49,7 +49,6 @@ impl OrbitApp {
             }
         } else {
             let rows_for_render = rows.clone();
-            let tasks_for_render = self.visible_tasks_shared();
             let sizes = self.visible_row_sizes();
             let content_height = self.visible_content_height();
             let list = v_virtual_list(
@@ -58,9 +57,7 @@ impl OrbitApp {
                 sizes,
                 move |this, range, _window, cx| {
                     range
-                        .map(|index| {
-                            this.render_list_row(&rows_for_render, &tasks_for_render, index, cx)
-                        })
+                        .map(|index| this.render_list_row(&rows_for_render, index, cx))
                         .collect::<Vec<_>>()
                 },
             )
@@ -755,7 +752,6 @@ impl OrbitApp {
     pub(super) fn render_list_row(
         &self,
         rows: &[ListRow],
-        tasks: &[TodoTaskListItem],
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -772,7 +768,11 @@ impl OrbitApp {
                 self.logbook_day_header(&p, label, *count)
             }
             Some(ListRow::Task(task_index)) => {
-                let Some(task) = tasks.get(*task_index) else {
+                let Some(task) = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.tasks.get(*task_index))
+                else {
                     return div().into_any_element();
                 };
                 self.task_row(&p, TableLayout::List, task, cx)

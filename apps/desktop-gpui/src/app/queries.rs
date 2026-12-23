@@ -388,9 +388,9 @@ impl OrbitApp {
                 .map(|accept| accept as &dyn Fn(&TodoTaskListItem) -> bool),
         );
         let rows = std::rc::Rc::new(projection.rows);
-        // P5：行只存下标，任务数据在本缓存里只出现一次；列表行与
-        // `visible_tasks_shared()` 的消费者（日历/看板/矩阵/表格）共用这一份。
-        let task_list = std::rc::Rc::new(projection.tasks);
+        // P5：行只存快照下标，任务数据只在快照里存一份；`visible_tasks_shared()`
+        // 的消费者（日历/看板/矩阵/表格）按需物化，默认列表视图零整表 clone。
+        let indices = std::rc::Rc::new(projection.indices);
         let task_count = rows
             .iter()
             .filter(|row| matches!(row, ListRow::Task(_)))
@@ -398,7 +398,14 @@ impl OrbitApp {
         let done_count = rows
             .iter()
             .filter_map(|row| match row {
-                ListRow::Task(index) if task_list[*index].done != 0 => Some(1i64),
+                ListRow::Task(index)
+                    if snapshot
+                        .tasks
+                        .get(*index)
+                        .is_some_and(|task| task.done != 0) =>
+                {
+                    Some(1i64)
+                }
                 _ => None,
             })
             .sum();
@@ -429,7 +436,8 @@ impl OrbitApp {
             label_filter: self.label_filter,
             sizes,
             content_height,
-            tasks: task_list,
+            indices,
+            tasks_owned: std::cell::RefCell::new(None),
             task_count,
             done_count,
             nav: std::cell::RefCell::new(None),
@@ -456,54 +464,51 @@ impl OrbitApp {
     /// 下一次 `visible_rows` 直接命中，不再整表过滤+排序。日历/表格的派生模型按
     /// Rc 身份缓存，patch 前先释放旧引用（惰性重建，避免拿到过期任务副本）。
     pub(super) fn patch_rows_content(&mut self, ids: &[i64], cx: &mut Context<Self>) {
-        // 释放共享 Rc，保证下面的 make_mut 原地修改而不是整表克隆。
+        // 释放共享 Rc；行缓存只存快照下标，快照任务本体已在写路径 patch。
         self.release_task_view_caches();
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return;
-        };
-        let mut changed: HashMap<i64, &TodoTaskListItem> = HashMap::new();
-        for id in ids {
-            if let Some(index) = self.task_by_id.get(id).copied()
-                && let Some(task) = snapshot.tasks.get(index)
+        if let Some(cached) = self.rows_cache.borrow_mut().as_mut() {
+            cached.snapshot_rev = self.snapshot_rev;
+            *cached.tasks_owned.borrow_mut() = None;
+        }
+        let table_changed: Vec<TodoTaskListItem> = {
+            let Some(snapshot) = self.snapshot.as_ref() else {
+                return;
+            };
+            let mut changed: HashMap<i64, &TodoTaskListItem> = HashMap::new();
+            for id in ids {
+                if let Some(index) = self.task_by_id.get(id).copied()
+                    && let Some(task) = snapshot.tasks.get(index)
+                {
+                    changed.insert(*id, task);
+                }
+            }
+            if changed.is_empty() {
+                return;
+            }
+            if self.prefs.view_mode == ViewMode::Table
+                && let Some(view) = self.table_view.clone()
             {
-                changed.insert(*id, task);
+                let rows: Vec<TodoTaskListItem> =
+                    changed.values().map(|task| (*task).clone()).collect();
+                // 表格行是独立字段快照：按 id patch 命中行，顺序/尺寸不动。
+                view.update(cx, |view, cx| {
+                    view.patch_rows(
+                        &rows,
+                        &snapshot.projects,
+                        &snapshot.labels,
+                        &snapshot.task_label_index,
+                        &snapshot.task_reminders,
+                        cx,
+                    );
+                });
+                rows
+            } else {
+                Vec::new()
             }
-        }
-        if changed.is_empty() {
-            return;
-        }
-        let mut cache = self.rows_cache.borrow_mut();
-        let Some(cached) = cache.as_mut() else {
-            return;
         };
-        let tasks = std::rc::Rc::make_mut(&mut cached.tasks);
-        for task in tasks.iter_mut() {
-            if let Some(next) = changed.get(&task.id) {
-                *task = (*next).clone();
-            }
-        }
-        cached.snapshot_rev = self.snapshot_rev;
-        let patched = cached.tasks.clone();
-        drop(cache);
-        // 表格行是独立字段快照：按 id patch 命中行，顺序/尺寸不动。
-        if self.prefs.view_mode == ViewMode::Table
-            && let Some(view) = self.table_view.clone()
-        {
-            let rows: Vec<TodoTaskListItem> = patched
-                .iter()
-                .filter(|task| changed.contains_key(&task.id))
-                .cloned()
-                .collect();
-            view.update(cx, |view, cx| {
-                view.patch_rows(
-                    &rows,
-                    &snapshot.projects,
-                    &snapshot.labels,
-                    &snapshot.task_label_index,
-                    &snapshot.task_reminders,
-                    cx,
-                );
-            });
+        if self.prefs.view_mode == ViewMode::Table {
+            let _ = table_changed;
+            let patched = self.visible_tasks_shared();
             self.table_data = Some(patched);
         }
     }
@@ -553,6 +558,9 @@ impl OrbitApp {
                 row: std::collections::HashMap::new(),
             })
         };
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return empty();
+        };
         let cache = self.rows_cache.borrow();
         let Some(cache) = cache.as_ref() else {
             return empty();
@@ -564,8 +572,9 @@ impl OrbitApp {
         let mut order = std::collections::HashMap::new();
         let mut row = std::collections::HashMap::new();
         for (index, item) in cache.rows.iter().enumerate() {
-            if let ListRow::Task(task_index) = item {
-                let task = &cache.tasks[*task_index];
+            if let ListRow::Task(task_index) = item
+                && let Some(task) = snapshot.tasks.get(*task_index)
+            {
                 order.insert(task.id, ids.len());
                 row.insert(task.id, index);
                 ids.push(task.id);
@@ -575,16 +584,39 @@ impl OrbitApp {
         *cache.nav.borrow_mut() = Some(nav.clone());
         nav
     }
-    pub(super) fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
-        if let Some(cache) = self.rows_cache.borrow().as_ref() {
-            return cache.tasks.clone();
+    /// 可见任务的快照下标（有序；视图消费者按需物化，列表视图零 clone）。
+    pub(super) fn visible_indices_shared(&self) -> std::rc::Rc<Vec<usize>> {
+        if self.rows_cache.borrow().is_none() {
+            self.visible_rows();
         }
-        self.visible_rows();
         self.rows_cache
             .borrow()
             .as_ref()
-            .map(|cache| cache.tasks.clone())
+            .map(|cache| cache.indices.clone())
             .unwrap_or_else(|| std::rc::Rc::new(Vec::new()))
+    }
+    pub(super) fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
+        if self.rows_cache.borrow().is_none() {
+            self.visible_rows();
+        }
+        let cache = self.rows_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        if let Some(tasks) = cache.tasks_owned.borrow().as_ref() {
+            return tasks.clone();
+        }
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        let tasks: Vec<TodoTaskListItem> = cache
+            .indices
+            .iter()
+            .filter_map(|index| snapshot.tasks.get(*index).cloned())
+            .collect();
+        let tasks = std::rc::Rc::new(tasks);
+        *cache.tasks_owned.borrow_mut() = Some(tasks.clone());
+        tasks
     }
     /// 兼容旧调用点（需要独有 Vec 时用；热路径改用 [`Self::visible_tasks_shared`]）。
     pub(super) fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
@@ -691,13 +723,13 @@ impl OrbitApp {
     /// 当前列表每个任务行相对列表顶部的 Y（FLIP 基线；含分组头高度）。
     pub(super) fn task_row_positions(&self) -> HashMap<i64, f32> {
         let rows = self.visible_rows();
-        let tasks = self.visible_tasks_shared();
         let sizes = self.visible_row_sizes();
+        let snapshot = self.snapshot.as_ref();
         let mut y = 0f32;
         let mut positions = HashMap::new();
         for (index, row) in rows.iter().enumerate() {
             if let ListRow::Task(task_index) = row
-                && let Some(task) = tasks.get(*task_index)
+                && let Some(task) = snapshot.and_then(|snapshot| snapshot.tasks.get(*task_index))
             {
                 positions.insert(task.id, y);
             }

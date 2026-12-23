@@ -873,8 +873,8 @@ pub struct OrbitApp {
     selected_ids: HashSet<i64>,
     /// 多选区间锚点（最近一次非 Shift 勾选/点击的行；Tauri anchorId 同口径）。
     selection_anchor: Option<i64>,
-    /// 上次多选裁剪对应的可见任务集合（Rc 身份比较，避免每帧重建 id 集）。
-    selection_pruned_for: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
+    /// 上次多选裁剪对应的可见索引集（Rc 身份比较，避免每帧重建 id 集）。
+    selection_pruned_for: std::cell::RefCell<Option<std::rc::Rc<Vec<usize>>>>,
     /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
     undo_delete: Option<UndoEntry>,
     /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
@@ -1180,8 +1180,10 @@ struct RowsCache {
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
-    /// 行模型引用的可见任务（唯一副本；列表行与各视图投影共用同一份）。
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    /// 可见任务在快照 `tasks` 里的有序下标（行模型共用；任务本体不复制）。
+    indices: std::rc::Rc<Vec<usize>>,
+    /// 视图消费者按需物化的可见任务副本（默认列表视图不触发；随缓存换代回收）。
+    tasks_owned: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
     /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
     sizes: std::rc::Rc<Vec<Size<Pixels>>>,
     /// 列表内容总高（滚动条 content 与虚拟列表共用；不再每帧求和）。
@@ -4249,16 +4251,26 @@ impl Render for OrbitApp {
         // 多选集合随可见任务收敛：切项目/快捷视图/筛选/搜索后把已离场的 id 摘掉，
         // 否则批量工具条计数虚高且普通点击会被「有选中」劫持打不开详情（Tauri 同口径）。
         if !self.selected_ids.is_empty() {
-            let tasks = self.visible_tasks_shared();
+            let indices = self.visible_indices_shared();
             let unchanged = self
                 .selection_pruned_for
                 .borrow()
                 .as_ref()
-                .is_some_and(|prev| std::rc::Rc::ptr_eq(prev, &tasks));
+                .is_some_and(|prev| std::rc::Rc::ptr_eq(prev, &indices));
             if !unchanged {
-                let live: HashSet<i64> = tasks.iter().map(|task| task.id).collect();
+                let live: HashSet<i64> = self
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| {
+                        indices
+                            .iter()
+                            .filter_map(|index| snapshot.tasks.get(*index))
+                            .map(|task| task.id)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 self.selected_ids.retain(|id| live.contains(id));
-                *self.selection_pruned_for.borrow_mut() = Some(tasks);
+                *self.selection_pruned_for.borrow_mut() = Some(indices);
                 if self.selected_ids.is_empty() {
                     self.selection_anchor = None;
                 }
@@ -4889,9 +4901,11 @@ impl Render for OrbitApp {
                     && ((key == "f10" && modifiers.shift) || key == "menu")
                 {
                     let target = this.cursor.or(this.selected_task).or_else(|| {
-                        let tasks = this.visible_tasks_shared();
+                        let snapshot = this.snapshot.as_ref()?;
                         this.visible_rows().iter().find_map(|row| match row {
-                            ListRow::Task(task_index) => tasks.get(*task_index).map(|task| task.id),
+                            ListRow::Task(task_index) => {
+                                snapshot.tasks.get(*task_index).map(|task| task.id)
+                            }
                             _ => None,
                         })
                     });

@@ -89,8 +89,8 @@ fn main() {
             &collapsed,
             None,
         );
-        assert_eq!(hit.tasks.len(), 1, "描述关键词应唯一命中 #9999");
-        assert!(hit.tasks[0].title.contains("#9999"));
+        assert_eq!(hit.indices.len(), 1, "描述关键词应唯一命中 #9999");
+        assert!(snapshot.tasks[hit.indices[0]].title.contains("#9999"));
 
         // 标题前缀命中全部存活行（关键词过滤不丢行）。
         let all_hit = logic::build_list_projection(
@@ -101,15 +101,15 @@ fn main() {
             &collapsed,
             None,
         );
-        assert_eq!(all_hit.tasks.len(), active, "全量关键词过滤丢行");
+        assert_eq!(all_hit.indices.len(), active, "全量关键词过滤丢行");
 
         // 完成/未完成筛选与快照计数一致。
         let done_view =
             logic::build_list_projection(&snapshot.tasks, done, &prefs, "", &collapsed, None);
         let undone_view =
             logic::build_list_projection(&snapshot.tasks, undone, &prefs, "", &collapsed, None);
-        assert_eq!(done_view.tasks.len() as i64, snapshot.done);
-        assert_eq!(undone_view.tasks.len() as i64, snapshot.undone);
+        assert_eq!(done_view.indices.len() as i64, snapshot.done);
+        assert_eq!(undone_view.indices.len() as i64, snapshot.undone);
 
         // 六档排序：行数不变、可重复、关键档位单调。
         for (key, dir) in [
@@ -163,7 +163,7 @@ fn main() {
 
         println!(
             "VERIFY_SNAPSHOT_OK total={total} active={active} done={} undone={} search=1 all_keyword={}",
-            snapshot.done, snapshot.undone, all_hit.tasks.len()
+            snapshot.done, snapshot.undone, all_hit.indices.len()
         );
     });
 }

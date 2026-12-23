@@ -650,13 +650,14 @@ fn logbook_groups_done_by_day_desc() {
         updated_at: 1_000 + id,
     };
     let today = today_zero();
+    let tasks = [
+        // 昨天完成（组 2），今早完成（组 1 内较早），上午完成（组 1 内较晚）。
+        done_task(1, today - DAY_MS + 3_600_000),
+        done_task(2, today + 3_600_000),
+        done_task(3, today + 7_200_000),
+    ];
     let projection = build_list_projection(
-        &[
-            // 昨天完成（组 2），今早完成（组 1 内较早），上午完成（组 1 内较晚）。
-            done_task(1, today - DAY_MS + 3_600_000),
-            done_task(2, today + 3_600_000),
-            done_task(3, today + 7_200_000),
-        ],
+        &tasks,
         Selection::QuickView(QuickView::Done),
         &Prefs::default(),
         "",
@@ -669,13 +670,13 @@ fn logbook_groups_done_by_day_desc() {
         matches!(&rows[0], ListRow::DoneDay { label, count: 2, .. } if label == "今天"),
         "最新完成日应排在最前，且今天组含两条"
     );
-    assert!(matches!(&rows[1], ListRow::Task(task) if projection.tasks[*task].id == 3));
-    assert!(matches!(&rows[2], ListRow::Task(task) if projection.tasks[*task].id == 2));
+    assert!(matches!(&rows[1], ListRow::Task(task) if tasks[*task].id == 3));
+    assert!(matches!(&rows[2], ListRow::Task(task) if tasks[*task].id == 2));
     assert!(
         matches!(&rows[3], ListRow::DoneDay { label, count: 1, .. } if label != "今天"),
         "昨天组应带具体日期与条数"
     );
-    assert!(matches!(&rows[4], ListRow::Task(task) if projection.tasks[*task].id == 1));
+    assert!(matches!(&rows[4], ListRow::Task(task) if tasks[*task].id == 1));
 }
 
 #[test]
@@ -1791,8 +1792,9 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
     };
     let today = today_zero();
     // 输入顺序故意把逾期行放前面：输出必须按 position（1 在 2 前）。
+    let tasks = [task(2, 2.0, Some(today - DAY_MS)), task(1, 1.0, None)];
     let projection = build_list_projection(
-        &[task(2, 2.0, Some(today - DAY_MS)), task(1, 1.0, None)],
+        &tasks,
         Selection::QuickView(QuickView::All),
         &Prefs::default(),
         "",
@@ -1809,8 +1811,8 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
             ..
         }
     ));
-    assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 1));
-    assert!(matches!(&rows[2], ListRow::Task(t) if projection.tasks[*t].id == 2));
+    assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 1));
+    assert!(matches!(&rows[2], ListRow::Task(t) if tasks[*t].id == 2));
 }
 
 /// A16：时间轴首屏滚动——含今天时贴当前时刻前 1.5h（下限 0），否则第 7 小时。
@@ -3214,7 +3216,7 @@ fn planned_buckets_sort_by_due_then_position_then_created_desc() {
         .rows
         .iter()
         .filter_map(|row| match row {
-            ListRow::Task(index) => Some(projection.tasks[*index].id),
+            ListRow::Task(index) => Some(tasks[*index].id),
             _ => None,
         })
         .collect();
@@ -3271,7 +3273,7 @@ fn non_manual_sort_pins_done_rows_to_tail_including_status_done() {
         .rows
         .iter()
         .filter_map(|row| match row {
-            ListRow::Task(index) => Some(projection.tasks[*index].id),
+            ListRow::Task(index) => Some(tasks[*index].id),
             _ => None,
         })
         .collect();

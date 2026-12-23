@@ -677,17 +677,17 @@ pub enum ListRow {
         label: String,
         count: usize,
     },
-    /// 任务行：指向 [`ListProjection::tasks`] 的下标。
+    /// 任务行：指向输入任务切片（快照 `tasks`）的下标。
     ///
-    /// 行模型不拥有任务数据（P5）：20k 任务下整表行只存 usize，任务唯一副本
-    /// 由行缓存持有，列表与日历/看板等投影共用同一份。
+    /// 行模型不拥有任务数据（P5）：整表行只存 usize，任务唯一副本留在快照里，
+    /// 列表/日历/看板等视图按需共享，不再整表 clone 一份可见任务。
     Task(usize),
 }
 
-/// 列表投影：行模型 + 行引用的可见任务（过滤 + 排序后的唯一副本）。
+/// 列表投影：行模型 + 可见任务在输入切片里的有序下标（不复制任务本体）。
 pub struct ListProjection {
     pub rows: Vec<ListRow>,
-    pub tasks: Vec<TodoTaskListItem>,
+    pub indices: Vec<usize>,
 }
 
 /// 构建当前视图的有序行：先过滤/排序，再按 React 规则分段。
@@ -739,10 +739,15 @@ fn logbook_day_label(day: i64, today_day: i64) -> String {
 ///
 /// 组序 = 完成日倒序（最近的一天在前）；组内 = `done_at` 倒序，同一时刻按 id
 /// 倒序稳定收尾。`done_at` 缺失的脏行归入「更早」并沉到最后，不丢行。
-fn build_logbook_rows(tasks: &[TodoTaskListItem], today_zero: i64) -> Vec<ListRow> {
+fn build_logbook_rows(
+    tasks: &[TodoTaskListItem],
+    visible: &[usize],
+    today_zero: i64,
+) -> Vec<ListRow> {
     let today_day = local_day_index(today_zero).unwrap_or(0);
     let mut groups: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
-    for (index, task) in tasks.iter().enumerate() {
+    for &index in visible {
+        let task = &tasks[index];
         let day = task.done_at.and_then(local_day_index).unwrap_or(i64::MIN);
         groups.entry(day).or_default().push(index);
     }
@@ -873,13 +878,21 @@ pub fn build_list_projection(
     // P9：批量过滤前只把 needle 转一次小写。
     let keyword = keyword.trim();
     let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
-    let mut visible: Vec<TodoTaskListItem> = tasks
+    let mut visible: Vec<usize> = tasks
         .iter()
-        .filter(|task| prefilter.is_none_or(|accept| accept(task)))
-        .filter(|task| is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero))
-        .cloned()
+        .enumerate()
+        .filter(|(_, task)| prefilter.is_none_or(|accept| accept(task)))
+        .filter(|(_, task)| {
+            is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero)
+        })
+        .map(|(index, _)| index)
         .collect();
-    sort_tasks(&mut visible, prefs.sort_key, prefs.effective_sort_dir());
+    sort_task_indices(
+        &mut visible,
+        tasks,
+        prefs.sort_key,
+        prefs.effective_sort_dir(),
+    );
 
     let mut rows = Vec::with_capacity(visible.len() + 4);
     let view = selection.quick_view();
@@ -888,16 +901,17 @@ pub fn build_list_projection(
         // Logbook（Tauri `logbook-view.tsx`）：完成日倒序分组、组内完成时刻倒序。
         // 不复用 prefs 排序档——完成历史按「最近成就排最前」是固定语义，
         // 与列表排序偏好无关。
-        rows.extend(build_logbook_rows(&visible, today_zero));
+        rows.extend(build_logbook_rows(tasks, &visible, today_zero));
         return ListProjection {
             rows,
-            tasks: visible,
+            indices: visible,
         };
     }
 
     if view == Some(QuickView::Planned) {
         let mut buckets: [Vec<usize>; 4] = Default::default();
-        for (index, task) in visible.iter().enumerate() {
+        for &index in &visible {
+            let task = &tasks[index];
             let Some(due) = task.due_date else { continue };
             let today_day = local_day_index(today_zero).unwrap_or(0);
             let bucket = match local_day_index(due) {
@@ -912,8 +926,8 @@ pub fn build_list_projection(
         // 再回落 created_at 降序，与工具栏排序档无关（日计划必须按时间读）。
         for bucket in &mut buckets {
             bucket.sort_by(|&left, &right| {
-                let a = &visible[left];
-                let b = &visible[right];
+                let a = &tasks[left];
+                let b = &tasks[right];
                 a.due_date
                     .cmp(&b.due_date)
                     .then_with(|| a.position.total_cmp(&b.position))
@@ -940,7 +954,7 @@ pub fn build_list_projection(
         }
         return ListProjection {
             rows,
-            tasks: visible,
+            indices: visible,
         };
     }
 
@@ -950,7 +964,10 @@ pub fn build_list_projection(
     if prefs.sort_key == SortKey::Manual {
         let overdue_count = visible
             .iter()
-            .filter(|task| task.done == 0 && task.due_date.is_some_and(|due| due < now))
+            .filter(|&&index| {
+                let task = &tasks[index];
+                task.done == 0 && task.due_date.is_some_and(|due| due < now)
+            })
             .count();
         if overdue_count > 0 {
             rows.push(ListRow::Header {
@@ -961,10 +978,10 @@ pub fn build_list_projection(
                 collapsible: false,
             });
         }
-        rows.extend((0..visible.len()).map(ListRow::Task));
+        rows.extend(visible.iter().copied().map(ListRow::Task));
         return ListProjection {
             rows,
-            tasks: visible,
+            indices: visible,
         };
     }
 
@@ -973,7 +990,8 @@ pub fn build_list_projection(
     let mut overdue = Vec::new();
     let mut rest = Vec::new();
     let mut done = Vec::new();
-    for (index, task) in visible.iter().enumerate() {
+    for &index in &visible {
+        let task = &tasks[index];
         if task_is_done(task) {
             done.push(index);
         } else if task.due_date.is_some_and(|due| due < now) {
@@ -982,7 +1000,7 @@ pub fn build_list_projection(
             rest.push(index);
         }
     }
-    sort_task_indices(&mut overdue, &visible, SortKey::Due, SortDir::Asc);
+    sort_task_indices(&mut overdue, tasks, SortKey::Due, SortDir::Asc);
 
     const OVERDUE_KEY: &str = "overdue";
     if !overdue.is_empty() {
@@ -1004,7 +1022,7 @@ pub fn build_list_projection(
     rows.extend(done.into_iter().map(ListRow::Task));
     ListProjection {
         rows,
-        tasks: visible,
+        indices: visible,
     }
 }
 
@@ -1062,8 +1080,9 @@ mod tests {
         today_early.done_at = Some(today + 3_600_000);
         let mut today_late = task(3, 1);
         today_late.done_at = Some(today + 7_200_000);
+        let tasks = [older, today_early, today_late];
         let projection = build_list_projection(
-            &[older, today_early, today_late],
+            &tasks,
             Selection::QuickView(QuickView::Done),
             &Prefs::default(),
             "",
@@ -1075,13 +1094,13 @@ mod tests {
             &rows[0],
             ListRow::DoneDay { label, count: 2, .. } if label == "今天"
         ));
-        assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 3));
-        assert!(matches!(&rows[2], ListRow::Task(t) if projection.tasks[*t].id == 2));
+        assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 3));
+        assert!(matches!(&rows[2], ListRow::Task(t) if tasks[*t].id == 2));
         assert!(matches!(
             &rows[3],
             ListRow::DoneDay { count: 1, label, .. } if label != "今天"
         ));
-        assert!(matches!(&rows[4], ListRow::Task(t) if projection.tasks[*t].id == 1));
+        assert!(matches!(&rows[4], ListRow::Task(t) if tasks[*t].id == 1));
     }
 
     #[test]
@@ -1091,8 +1110,9 @@ mod tests {
         done_today.done_at = Some(today + 3_600_000);
         let mut legacy = task(2, 1);
         legacy.done_at = None;
+        let tasks = [legacy, done_today];
         let projection = build_list_projection(
-            &[legacy, done_today],
+            &tasks,
             Selection::QuickView(QuickView::Done),
             &Prefs::default(),
             "",
@@ -1101,9 +1121,9 @@ mod tests {
         );
         let rows = &projection.rows;
         assert!(matches!(&rows[0], ListRow::DoneDay { label, .. } if label == "今天"));
-        assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 1));
+        assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 1));
         assert!(matches!(&rows[2], ListRow::DoneDay { label, .. } if label == "更早"));
-        assert!(matches!(&rows[3], ListRow::Task(t) if projection.tasks[*t].id == 2));
+        assert!(matches!(&rows[3], ListRow::Task(t) if tasks[*t].id == 2));
     }
 
     #[test]
@@ -1158,8 +1178,9 @@ mod tests {
         let mut second = task(2, 0);
         second.position = 2.0;
         second.due_date = Some(today - DAY_MS);
+        let tasks = [second, first];
         let projection = build_list_projection(
-            &[second, first],
+            &tasks,
             Selection::QuickView(QuickView::All),
             &Prefs::default(),
             "",
@@ -1176,8 +1197,8 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 1));
-        assert!(matches!(&rows[2], ListRow::Task(t) if projection.tasks[*t].id == 2));
+        assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 1));
+        assert!(matches!(&rows[2], ListRow::Task(t) if tasks[*t].id == 2));
     }
 
     #[test]
@@ -1260,28 +1281,30 @@ mod tests {
         let mut second = task(2, 0);
         second.title = "beta".into();
         let only_first = |task: &TodoTaskListItem| task.id == 1;
+        let tasks = [first.clone(), second.clone()];
         let projection = build_list_projection(
-            &[first.clone(), second.clone()],
+            &tasks,
             Selection::QuickView(QuickView::All),
             &Prefs::default(),
             "",
             &Default::default(),
             Some(&only_first),
         );
-        assert_eq!(projection.tasks.len(), 1);
-        assert_eq!(projection.tasks[0].id, 1);
+        assert_eq!(projection.indices.len(), 1);
+        assert_eq!(tasks[projection.indices[0]].id, 1);
 
         let all = |_: &TodoTaskListItem| true;
+        let tasks = [first, second];
         let projection = build_list_projection(
-            &[first, second],
+            &tasks,
             Selection::QuickView(QuickView::All),
             &Prefs::default(),
             "beta",
             &Default::default(),
             Some(&all),
         );
-        assert_eq!(projection.tasks.len(), 1);
-        assert_eq!(projection.tasks[0].title.as_str(), "beta");
+        assert_eq!(projection.indices.len(), 1);
+        assert_eq!(tasks[projection.indices[0]].title.as_str(), "beta");
     }
 
     /// 标题排序按拼音全拼（与 Tauri/移动端口径一致）：李四 < 王五 < 张三。
