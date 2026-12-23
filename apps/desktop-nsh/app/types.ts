@@ -19,7 +19,7 @@ export interface Task {
   repeat_from_done?: number;
   repeat_month_mode?: number;
   repeat_nth_week?: number;
-  percent_done: number;
+  percent_done?: number;
   position: number;
   is_favorite: number;
   my_day_date?: number | null;

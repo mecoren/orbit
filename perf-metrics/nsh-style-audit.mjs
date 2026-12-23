@@ -190,7 +190,18 @@ ok(
     appEntry.includes("armPerfProbe") &&
     perfFixtureScript.includes("ORBIT_PERF_PROBE") &&
     perfFixtureScript.includes("perf-interactive.json") &&
-    perfFixtureScript.includes("scrollP95Ms"),
+    perfFixtureScript.includes("scrollP95Ms") &&
+    perfFixtureScript.includes("scrollUpdateP95Ms"),
+);
+const storeForWire = fs.readFileSync(path.join(APP, "app/store.ts"), "utf8");
+ok(
+  "首屏紧凑快照线格式（列式数组 + taskColumns 表头 + 解码）与首屏静默换值",
+  service.includes("COMPACT_TASK_COLUMNS") &&
+    service.includes("CompactSnapshotPayload") &&
+    service.includes("compact_snapshot_json") &&
+    storeForWire.includes("decodeCompactTasks") &&
+    storeForWire.includes("setSilent") &&
+    ui.includes("updateP95Ms"),
 );
 const rawControls = [];
 for (const file of appFiles) {
@@ -206,10 +217,12 @@ ok(
   rawControls.slice(0, 5).join(" | "),
 );
 ok(
-  "Dialog 语义 role/accessibilityLabel + 菜单/控件动效降级钩子",
+  "Dialog 语义 role/accessibilityLabel + 菜单/控件动效降级钩子（入退场 + 减少动效）",
   kit.includes('role={props.destructive ? "alertdialog" : "dialog"}') &&
     kit.includes("accessibilityLabel={props.title}") &&
+    kit.includes('animation="fade"') &&
     kit.includes("popupStartingClass=") &&
+    kit.includes("popupEndingClass=") &&
     kit.includes("motion-reduce:transition-none"),
 );
 const packageScript = read("scripts/package-windows.mjs");

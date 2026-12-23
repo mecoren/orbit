@@ -2135,6 +2135,101 @@ struct SnapshotPayload {
     today_zero: i64,
 }
 
+/// 首屏热路径（boot/unlock）紧凑线格式：任务按固定列序打成数组，
+/// 去掉每行重复的字段名（20k 行 JSON 7.7MB → 3.2MB），JS 侧 `decodeSnapshot`
+/// 按 `taskColumns` 还原对象；`snapshot` 路由仍走旧对象格式兼容测试/刷新。
+const COMPACT_TASK_COLUMNS: &[&str] = &[
+    "id",
+    "title",
+    "description",
+    "project_id",
+    "priority",
+    "status",
+    "done",
+    "done_at",
+    "due_date",
+    "start_date",
+    "repeat_mode",
+    "position",
+    "is_favorite",
+    "my_day_date",
+    "duration_minutes",
+    "created_at",
+    "updated_at",
+];
+
+struct CompactTask<'a>(&'a TodoTaskListItem);
+
+impl serde::Serialize for CompactTask<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeTuple;
+        let task = self.0;
+        let mut tuple = serializer.serialize_tuple(COMPACT_TASK_COLUMNS.len())?;
+        tuple.serialize_element(&task.id)?;
+        tuple.serialize_element(&task.title)?;
+        tuple.serialize_element(&task.description)?;
+        tuple.serialize_element(&task.project_id)?;
+        tuple.serialize_element(&task.priority)?;
+        tuple.serialize_element(&task.status)?;
+        tuple.serialize_element(&task.done)?;
+        tuple.serialize_element(&task.done_at)?;
+        tuple.serialize_element(&task.due_date)?;
+        tuple.serialize_element(&task.start_date)?;
+        tuple.serialize_element(&task.repeat_mode)?;
+        tuple.serialize_element(&task.position)?;
+        tuple.serialize_element(&task.is_favorite)?;
+        tuple.serialize_element(&task.my_day_date)?;
+        tuple.serialize_element(&task.duration_minutes)?;
+        tuple.serialize_element(&task.created_at)?;
+        tuple.serialize_element(&task.updated_at)?;
+        tuple.end()
+    }
+}
+
+struct CompactTasks<'a>(&'a [TodoTaskListItem]);
+
+impl serde::Serialize for CompactTasks<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for task in self.0 {
+            seq.serialize_element(&CompactTask(task))?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(serde::Serialize)]
+struct CompactSnapshotPayload<'a> {
+    #[serde(rename = "dataDir")]
+    data_dir: &'a str,
+    #[serde(rename = "taskColumns")]
+    task_columns: &'static [&'static str],
+    tasks: CompactTasks<'a>,
+    #[serde(rename = "tasksTruncated")]
+    tasks_truncated: bool,
+    projects: &'a Value,
+    #[serde(rename = "archivedProjects")]
+    archived_projects: &'a Value,
+    labels: &'a Value,
+    templates: &'a Value,
+    #[serde(rename = "savedFilters")]
+    saved_filters: &'a Value,
+    #[serde(rename = "taskLabels")]
+    task_labels: &'a Value,
+    #[serde(rename = "taskReminders")]
+    task_reminders: &'a Value,
+    counts: &'a Value,
+    #[serde(rename = "todayZero")]
+    today_zero: i64,
+}
+
 #[derive(Clone, Copy)]
 struct SnapshotMeta {
     tasks: usize,
@@ -2161,7 +2256,7 @@ async fn boot_json() -> Result<String, String> {
     let open_ms = started.elapsed().as_millis() as u64;
     store_pool(pool.clone());
     let snapshot_started = Instant::now();
-    let result = snapshot_json(&pool).await;
+    let result = compact_snapshot_json(&pool).await;
     restore_sync_session(&svc.data_dir);
     if perf_probe_enabled() {
         let tasks = result.as_ref().map(|(_, meta)| meta.tasks).unwrap_or(0);
@@ -2196,7 +2291,7 @@ async fn unlock_json(password: &str) -> Result<String, String> {
     let open_ms = started.elapsed().as_millis() as u64;
     store_pool(pool.clone());
     let snapshot_started = Instant::now();
-    let result = snapshot_json(&pool).await;
+    let result = compact_snapshot_json(&pool).await;
     restore_sync_session(&svc.data_dir);
     if perf_probe_enabled() {
         let tasks = result.as_ref().map(|(_, meta)| meta.tasks).unwrap_or(0);
@@ -2347,10 +2442,33 @@ async fn snapshot_payload(pool: &SqlitePool) -> Result<(SnapshotPayload, Snapsho
     Ok((payload, meta))
 }
 
-/// 快照 JSON 字符串（热路径：boot/unlock/snapshot 直接回序列化串给桥）。
+/// 快照 JSON 字符串（snapshot 路由 / 测试兼容路径；对象数组格式）。
 async fn snapshot_json(pool: &SqlitePool) -> Result<(String, SnapshotMeta), String> {
     let (payload, meta) = snapshot_payload(pool).await?;
     let json = serde_json::to_string(&payload).map_err(|e| format!("快照序列化失败：{e}"))?;
+    Ok((json, meta))
+}
+
+/// 首屏热路径紧凑快照（boot/unlock）：任务列式数组 + taskColumns 表头。
+async fn compact_snapshot_json(pool: &SqlitePool) -> Result<(String, SnapshotMeta), String> {
+    let (payload, meta) = snapshot_payload(pool).await?;
+    let compact = CompactSnapshotPayload {
+        data_dir: &payload.data_dir,
+        task_columns: COMPACT_TASK_COLUMNS,
+        tasks: CompactTasks(&payload.tasks),
+        tasks_truncated: payload.tasks_truncated,
+        projects: &payload.projects,
+        archived_projects: &payload.archived_projects,
+        labels: &payload.labels,
+        templates: &payload.templates,
+        saved_filters: &payload.saved_filters,
+        task_labels: &payload.task_labels,
+        task_reminders: &payload.task_reminders,
+        counts: &payload.counts,
+        today_zero: payload.today_zero,
+    };
+    let json =
+        serde_json::to_string(&compact).map_err(|e| format!("快照序列化失败：{e}"))?;
     Ok((json, meta))
 }
 

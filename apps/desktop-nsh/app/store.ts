@@ -163,6 +163,34 @@ function signal<T>(value: T): Signal<T> {
   return state;
 }
 
+/** 大数组信号：值存普通数组 + 版本号驱动，避免 nsh 反应式对 20k 任务数组逐项包装/拷贝。 */
+function largeArraySignal<T>(initial: T[]): Signal<T[]> {
+  let value = initial;
+  const revision = rawSignal(0);
+  const state = (() => {
+    revision();
+    return value;
+  }) as Signal<T[]>;
+  state.set = (next) => {
+    untracked(() => {
+      value = next;
+      revision.update((n) => n + 1);
+    });
+  };
+  state.update = (fn) => {
+    untracked(() => {
+      value = fn(value);
+      revision.update((n) => n + 1);
+    });
+  };
+  // 首屏装载期（phase 未 ready、尚无 tasks() 消费者）直接换值不推进版本号，
+  // 避免 20k 数组在挂载前触发一轮无意义的反应传播。
+  (state as unknown as { setSilent: (next: T[]) => void }).setSilent = (next) => {
+    value = next;
+  };
+  return state;
+}
+
 /** JSON 路由的 TS 侧唯一入口；Rust 侧失败会 reject。 */
 export async function request<T>(route: string, body: unknown = {}): Promise<T> {
   const raw = await OrbitCore.request(route, JSON.stringify(body));
@@ -268,7 +296,7 @@ export const errorText = signal("");
 export const dataDir = signal("");
 export const bootError = signal("");
 
-export const tasks = signal<Task[]>([]);
+export const tasks = largeArraySignal<Task>([]);
 /** 首屏快照是否因 200k 上限被截断（UI 提示 + 全库计数回退判据）。 */
 export const tasksTruncated = signal(false);
 /** 快照附带的全库计数（截断时 counts computed 改用它，角标/状态栏保持全库口径）。 */
@@ -343,6 +371,8 @@ let perfProbeMarked = false;
 let bootRequestMs = 0;
 let bootApplyMs = 0;
 let bootReadyAtMs = 0;
+/** applySnapshot 细分（紧凑解码 / tasks 信号写 / 其余），随 interactive 探针落盘定位首屏热点。 */
+const bootApplyDetail = { decodeMs: 0, dataDirMs: 0, tasksSetMs: 0, restMs: 0 };
 
 /** 首次可交互帧标记：phase=ready 后下一帧写入标记；探针激活时切到全部任务供滚动采样。 */
 export function armPerfProbe() {
@@ -356,6 +386,7 @@ export function armPerfProbe() {
       sinceStartMs: Math.round(performance.now() * 100) / 100,
       bootRequestMs,
       bootApplyMs,
+      bootApplyDetail: { ...bootApplyDetail },
       readyAtMs: bootReadyAtMs,
       tasks: tasks().length,
     })
@@ -518,14 +549,14 @@ export function ensureBoot() {
 export async function boot() {
   try {
     const startedAt = performance.now();
-    const result = await request<{ unlockRequired: boolean; dataDir?: string } & Snapshot>("boot");
+    const result = await request<{ unlockRequired: boolean; dataDir?: string } & WireSnapshot>("boot");
     const fetchedAt = performance.now();
     if (result.unlockRequired) {
       dataDir.set(result.dataDir ?? "");
       phase.set("unlock");
       return;
     }
-    applySnapshot(result as Snapshot);
+    applySnapshot(result);
     const appliedAt = performance.now();
     bootRequestMs = Math.round((fetchedAt - startedAt) * 100) / 100;
     bootApplyMs = Math.round((appliedAt - fetchedAt) * 100) / 100;
@@ -554,7 +585,7 @@ export async function unlock() {
   unlockBusy.set(true);
   try {
     const startedAt = performance.now();
-    const snapshot = await request<Snapshot>("unlock", { password: unlockPassword() });
+    const snapshot = await request<WireSnapshot>("unlock", { password: unlockPassword() });
     const fetchedAt = performance.now();
     unlockPassword.set("");
     applySnapshot(snapshot);
@@ -571,9 +602,61 @@ export async function unlock() {
   }
 }
 
-function applySnapshot(snap: Snapshot) {
+/** boot/unlock 紧凑线格式：tasks 为列式数组 + taskColumns 表头；snapshot 路由仍为对象数组。 */
+type WireSnapshot = Omit<Snapshot, "tasks"> & {
+  tasks: Task[] | unknown[][];
+  taskColumns?: string[];
+};
+
+/** 把紧凑任务数组还原为对象（固定列序展开，避免动态键赋值在 nsh 解释器里逐键查找）。 */
+function decodeCompactTasks(rows: unknown[][]): Task[] {
+  const out = new Array<Task>(rows.length);
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+    out[i] = {
+      id: r[0] as number,
+      title: r[1] as string,
+      description: r[2] as string | null | undefined,
+      project_id: r[3] as number | null | undefined,
+      priority: r[4] as number,
+      status: r[5] as string,
+      done: r[6] as number,
+      done_at: r[7] as number | null | undefined,
+      due_date: r[8] as number | null | undefined,
+      start_date: r[9] as number | null | undefined,
+      repeat_mode: r[10] as number,
+      position: r[11] as number,
+      is_favorite: r[12] as number,
+      my_day_date: r[13] as number | null | undefined,
+      duration_minutes: r[14] as number | null | undefined,
+      created_at: r[15] as number,
+      updated_at: r[16] as number,
+    };
+  }
+  rows.length = 0;
+  return out;
+}
+
+function applySnapshot(wire: WireSnapshot) {
+  const applyStarted = performance.now();
+  let snap: Snapshot;
+  if (wire.taskColumns == null) {
+    snap = wire as Snapshot;
+  } else {
+    const rows = wire.tasks as unknown[][];
+    (wire as unknown as { tasks: Task[] }).tasks = decodeCompactTasks(rows);
+    delete wire.taskColumns;
+    snap = wire as unknown as Snapshot;
+  }
+  const decodedAt = performance.now();
   dataDir.set(snap.dataDir);
-  tasks.set(snap.tasks);
+  const dataDirAt = performance.now();
+  if (phase() === "ready") {
+    tasks.set(snap.tasks);
+  } else {
+    (tasks as unknown as { setSilent: (next: Task[]) => void }).setSilent(snap.tasks);
+  }
+  const tasksSetAt = performance.now();
   tasksTruncated.set(snap.tasksTruncated === true);
   snapshotCounts.set(
     snap.counts == null
@@ -612,6 +695,11 @@ function applySnapshot(snap: Snapshot) {
     reminderMap[row.task_id] = row.reminders;
   }
   remindersByTask.set(reminderMap);
+  const applyFinished = performance.now();
+  bootApplyDetail.decodeMs = Math.round((decodedAt - applyStarted) * 100) / 100;
+  bootApplyDetail.dataDirMs = Math.round((dataDirAt - decodedAt) * 100) / 100;
+  bootApplyDetail.tasksSetMs = Math.round((tasksSetAt - dataDirAt) * 100) / 100;
+  bootApplyDetail.restMs = Math.round((applyFinished - tasksSetAt) * 100) / 100;
   void loadTaskFlags();
 }
 

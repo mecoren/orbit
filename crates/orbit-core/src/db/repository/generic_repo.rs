@@ -484,9 +484,37 @@ pub async fn list_tasks_page_with_description(
     list_tasks_page_inner(pool, filter, cursor, limit, true).await
 }
 
+/// 按 `task_list_columns(true)` 的固定列序（0..18）直接下标解码列表行：
+/// 绕开 `FromRow` 对每列做列名查表（20k 行 × 19 列），列序变更须同步此处与常量。
+fn row_to_task_list_item(row: &sqlx::sqlite::SqliteRow) -> Result<TodoTaskListItem, sqlx::Error> {
+    use sqlx::Row;
+    Ok(TodoTaskListItem {
+        id: row.try_get(0)?,
+        title: row.try_get(1)?,
+        description: row.try_get(2)?,
+        project_id: row.try_get(3)?,
+        priority: row.try_get(4)?,
+        status: row.try_get(5)?,
+        done: row.try_get(6)?,
+        done_at: row.try_get(7)?,
+        due_date: row.try_get(8)?,
+        start_date: row.try_get(9)?,
+        repeat_mode: row.try_get(10)?,
+        percent_done: row.try_get(11)?,
+        position: row.try_get(12)?,
+        is_favorite: row.try_get(13)?,
+        my_day_date: row.try_get(14)?,
+        duration_minutes: row.try_get(15)?,
+        is_deleted: row.try_get(16)?,
+        created_at: row.try_get(17)?,
+        updated_at: row.try_get(18)?,
+    })
+}
+
 /// 首屏快照单次查询（NSH 20k 启动优化）：与键集分页同谓词/排序/列裁剪，但一次取回
-/// 至多 `limit` 行，省掉分页循环的 20 次往返与重复 prepare（更新档已走
-/// `idx_todo_tasks_keyset_updated` 范围扫）。调用方负责硬上限并自行判截断。
+/// 至多 `limit` 行，省掉分页循环的 20 次往返与重复 prepare。Updated 档改为顺序表扫
+/// + 内存排序 + 列序下标解码，绕开索引回表随机读与 `FromRow` 列名查找。调用方负责
+/// 硬上限并自行判截断。
 pub async fn list_tasks_snapshot_with_description(
     pool: &SqlitePool,
     filter: &ListFilter,
@@ -496,6 +524,41 @@ pub async fn list_tasks_snapshot_with_description(
     let desc = sort.is_desc(filter.sort_dir.as_deref());
     let where_clause = build_task_where(filter, sort, desc, None);
     let select_expr = task_list_columns(true);
+    let fast_updated = matches!(sort, TaskSortKey::Updated);
+    if fast_updated {
+        let sql = format!(
+            "SELECT {} FROM todo_tasks WHERE is_deleted = 0{}",
+            select_expr, where_clause.clause,
+        );
+        let mut q = sqlx::query(&sql);
+        for bind in where_clause.binds {
+            q = match bind {
+                BindVal::Text(v) => q.bind(v),
+                BindVal::Int(v) => q.bind(v),
+                BindVal::Real(v) => q.bind(v),
+            };
+        }
+        let raw = q.fetch_all(pool).await?;
+        let mut rows = Vec::with_capacity(raw.len());
+        for row in &raw {
+            rows.push(row_to_task_list_item(row)?);
+        }
+        if desc {
+            rows.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| b.id.cmp(&a.id))
+            });
+        } else {
+            rows.sort_by(|a, b| {
+                a.updated_at
+                    .cmp(&b.updated_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+        rows.truncate(limit.max(1) as usize);
+        return Ok(rows);
+    }
     let sql = format!(
         "SELECT {} FROM todo_tasks WHERE is_deleted = 0{} {} LIMIT ?",
         select_expr,

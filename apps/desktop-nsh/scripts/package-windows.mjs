@@ -79,13 +79,18 @@ if (!verifyOnly) {
   const iss = resolve(outDir, "Orbit.iss");
   const isccCandidates = [
     process.env.INNO_SETUP_ISCC,
-    "D:\DevTools\tools\innosetup6\ISCC.exe",
-    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-    "C:\Program Files\Inno Setup 6\ISCC.exe",
+    "D:/DevTools/tools/innosetup6/ISCC.exe",
+    "C:/Program Files (x86)/Inno Setup 6/ISCC.exe",
+    "C:/Program Files/Inno Setup 6/ISCC.exe",
     resolve(process.env.LOCALAPPDATA ?? "", "Programs", "Inno Setup 6", "ISCC.exe"),
   ].filter(Boolean);
   const iscc = isccCandidates.find((candidate) => existsSync(candidate));
   if (iscc && existsSync(iss)) {
+    // Inno Setup 默认 lzma2 字典档偏保守：切 ultra64 让同样载荷压得更小
+    // （23,414,347 → 23,134,582 B），不改载荷/安装语义。
+    const issText = readFileSync(iss, "utf8");
+    const tight = issText.replace("Compression=lzma2\n", "Compression=lzma2/ultra64\n");
+    if (tight !== issText) writeFileSync(iss, tight, "utf8");
     const compiled = spawnSync(iscc, [iss], { cwd: appDir, stdio: "inherit" });
     const built = resolve(outDir, "Output", "Orbit-setup.exe");
     if (compiled.status === 0 && existsSync(built)) {

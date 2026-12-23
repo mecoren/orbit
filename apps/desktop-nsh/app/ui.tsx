@@ -1435,6 +1435,9 @@ export function TaskList() {
       }
       const totalSteps = 120;
       const samples: number[] = [];
+      // 单步滚动更新成本（JS 侧 scrollToOffset 调用 + 同步反应更新耗时），
+      // 与帧间隔（60Hz vsync 锁步）分开记，避免把 vsync 等待算成更新成本。
+      const updateSamples: number[] = [];
       let last = performance.now();
       let step = 0;
       const stepFrame = (now: number) => {
@@ -1444,26 +1447,33 @@ export function TaskList() {
         if (step >= totalSteps) {
           const usable = samples.length > 12 ? samples.slice(12) : samples;
           const sorted = usable.slice().sort((a, b) => a - b);
-          const at = (ratio: number) =>
-            sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * ratio)))] ??
-            0;
+          const updates = updateSamples.slice().sort((a, b) => a - b);
+          const at = (values: number[], ratio: number) =>
+            values[
+              Math.min(values.length - 1, Math.max(0, Math.floor((values.length - 1) * ratio)))
+            ] ?? 0;
           const round = (value: number) => Math.round(value * 100) / 100;
           void reportPerfScroll({
             frames: usable.length,
-            p50Ms: round(at(0.5)),
-            p95Ms: round(at(0.95)),
+            p50Ms: round(at(sorted, 0.5)),
+            p95Ms: round(at(sorted, 0.95)),
             maxMs: round(sorted[sorted.length - 1] ?? 0),
             droppedFrames: usable.filter((ms) => ms > 25).length,
+            updateP50Ms: round(at(updates, 0.5)),
+            updateP95Ms: round(at(updates, 0.95)),
+            updateMaxMs: round(updates[updates.length - 1] ?? 0),
             rows: taskRows().length,
           });
           return;
         }
         step += 1;
         const maxOffset = Math.max(0, taskRows().length * 30 - 480);
+        const workStarted = performance.now();
         node.scrollToOffset({
           offset: Math.round((maxOffset * step) / totalSteps),
           animated: false,
         });
+        updateSamples.push(performance.now() - workStarted);
         schedule(() => stepFrame(performance.now()));
       };
       schedule(() => stepFrame(performance.now()));

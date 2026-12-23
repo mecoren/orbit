@@ -152,8 +152,11 @@ const result = {
   scrollMaxMs: scrollReport?.maxMs ?? null,
   scrollFrames: scrollReport?.frames ?? null,
   scrollDroppedFrames: scrollReport?.droppedFrames ?? null,
+  scrollUpdateP50Ms: scrollReport?.updateP50Ms ?? null,
+  scrollUpdateP95Ms: scrollReport?.updateP95Ms ?? null,
+  scrollUpdateMaxMs: scrollReport?.updateMaxMs ?? null,
 };
 console.log(JSON.stringify(result));
 console.log(
-  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} interactiveMs=${result.interactiveMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s} scrollP95Ms=${result.scrollP95Ms} settleSec=${result.settleSec} windowSec=${result.windowSec}`,
+  `ORBIT_NSH_FIXTURE_PROBE_OK bootMs=${result.bootMs} interactiveMs=${result.interactiveMs} idleRssMB=${result.idleRssMB} steadyRssMB=${result.steadyRssMB} idleCpu5s=${result.idleCpu5s} scrollP95Ms=${result.scrollP95Ms} scrollUpdateP95Ms=${result.scrollUpdateP95Ms} settleSec=${result.settleSec} windowSec=${result.windowSec}`,
 );
