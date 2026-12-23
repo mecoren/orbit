@@ -1250,6 +1250,7 @@ impl OrbitApp {
         let palette_preset = std::env::var("ORBIT_START_PALETTE_PRESET")
             .unwrap_or_else(|_| settings.color_palette.clone());
         theme::set_palette_preset(&palette_preset);
+        theme::set_font_family(settings.font_family.as_deref());
         theme::set_follow_system_accent(settings.follow_system_accent);
         theme::set_accent_override(
             settings
@@ -1860,6 +1861,12 @@ impl OrbitApp {
                 }
                 SettingsEvent::FontWeightChanged(level) => {
                     theme::set_font_weight_level(u32::from(*level));
+                    theme::apply(this.dark, Some(window), cx);
+                    this.settings_view.update(cx, |page, cx| page.refresh(cx));
+                    cx.notify();
+                }
+                SettingsEvent::FontFamilyChanged(family) => {
+                    theme::set_font_family(family.as_deref());
                     theme::apply(this.dark, Some(window), cx);
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
                     cx.notify();

@@ -3449,6 +3449,35 @@ fn settings_preserve_theme_preset_across_shared_sync() {
     );
 }
 
+/// 字体家族设置：共享偏好往返 + 主题字体槽生效/清除（U4 字体三轴之家族轴）。
+#[test]
+fn font_family_setting_roundtrips_shared_and_drives_theme_font() {
+    let mut settings = gpui_settings::Settings::default();
+    settings.font_family = Some("Microsoft YaHei UI".into());
+    let values = gpui_settings::shared_values(&settings);
+    assert_eq!(
+        values.get("font_family").and_then(|v| v.as_deref()),
+        Some("Microsoft YaHei UI")
+    );
+
+    let mut incoming = gpui_settings::Settings::default();
+    let mut shared = BTreeMap::new();
+    shared.insert("font_family".into(), "DengXian".into());
+    gpui_settings::apply_shared_values(&mut incoming, &shared);
+    assert_eq!(incoming.font_family.as_deref(), Some("DengXian"));
+
+    theme::set_font_family(Some("DengXian"));
+    assert_eq!(theme::font_family().as_deref(), Some("DengXian"));
+    assert_eq!(theme::fonts::ui_font().family.to_string(), "DengXian");
+    assert_eq!(theme::fonts::active_sans().to_string(), "DengXian");
+    theme::set_font_family(Some("   "));
+    assert!(theme::font_family().is_none());
+    assert_eq!(
+        theme::fonts::ui_font().family.to_string(),
+        theme::fonts::SANS
+    );
+}
+
 /// 字号档纯函数（U4 字号轴）：0..=4 单调递增，默认档 1 恒为 1.0。
 #[test]
 fn font_scale_levels_are_monotonic_and_default_is_one() {

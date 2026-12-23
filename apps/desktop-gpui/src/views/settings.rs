@@ -323,6 +323,8 @@ pub enum SettingsEvent {
     FontSizeChanged(u8),
     /// 字重档位改变（0..=4 对应 settings.font_weight_level）。
     FontWeightChanged(u8),
+    /// 字体家族改变（None = 恢复系统默认 sans）。
+    FontFamilyChanged(Option<String>),
     /// 强调色改变（`Some("#RRGGBB")`；None = 跟随亮暗默认蓝）。
     AccentChanged(Option<String>),
     /// 跟随系统强调色开关（C12；主题需重应用）。
@@ -403,6 +405,8 @@ pub struct SettingsPage {
     todo_prefs_loaded: bool,
     digest_enabled: bool,
     digest_time: Entity<InputState>,
+    /// 字体家族输入框（外观分区；空 = 系统默认 sans）。
+    font_family_input: Entity<InputState>,
     /// 今日摘要实时预览（due_today / overdue / done_today）。
     digest_preview: Option<orbit_core::api::digest_api::DigestSummary>,
     /// 每日摘要输入框的异步预填值（下一帧写入 InputState）。
@@ -730,6 +734,25 @@ impl SettingsPage {
                 .masked(true)
         });
         let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
+        let initial_font_family = settings.font_family.clone();
+        let font_family_input = cx.new(|cx| {
+            let mut state =
+                InputState::new(window, cx).placeholder("系统默认（如 Microsoft YaHei UI）");
+            if let Some(family) = initial_font_family.as_deref() {
+                state.set_value(family, window, cx);
+            }
+            state
+        });
+        let font_family_sub = cx.subscribe_in(
+            &font_family_input,
+            window,
+            |this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let value = this.font_family_input.read(cx).value().trim().to_string();
+                    this.apply_font_family((!value.is_empty()).then_some(value), cx);
+                }
+            },
+        );
         let backup_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let backup_day = cx.new(|cx| InputState::new(window, cx).placeholder("1-28"));
         let backup_minute = cx.new(|cx| InputState::new(window, cx).placeholder("0-59"));
@@ -884,6 +907,7 @@ impl SettingsPage {
             todo_prefs_loaded: false,
             digest_enabled: false,
             digest_time,
+            font_family_input,
             digest_preview: None,
             digest_prefill: None,
             template_editor_open: false,
@@ -934,7 +958,7 @@ impl SettingsPage {
             conflict_expanded: None,
             confirm_clear_conflicts: false,
             conflicts_pending_only: true,
-            subscriptions: vec![section_search_sub, search_interceptor],
+            subscriptions: vec![section_search_sub, font_family_sub, search_interceptor],
         };
         // 验收钩子（只读环境变量，与 ORBIT_START_* 同族）：
         // 让截图批采能展开同步账本/自定义主题编辑器。
@@ -4170,6 +4194,18 @@ impl SettingsPage {
         }
     }
 
+    /// 应用字体家族（空串/None = 恢复系统默认 sans）。
+    fn apply_font_family(&mut self, family: Option<String>, cx: &mut Context<Self>) {
+        let next = family
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if self.settings.font_family != next {
+            self.settings.font_family = next.clone();
+            self.persist(cx);
+            cx.emit(SettingsEvent::FontFamilyChanged(next));
+        }
+    }
+
     /// 切换强调色（None = 恢复亮暗主题的默认强调色）。
     fn choose_accent(&mut self, hex: Option<&'static str>, cx: &mut Context<Self>) {
         let next = hex.map(str::to_string);
@@ -7183,10 +7219,11 @@ impl SettingsPage {
                         this.choose_font_weight(value, cx)
                     }))
                 },
-                true,
+                false,
                 window,
                 cx,
             ))
+            .child(self.font_family_row(p, window, cx))
             .child(accent_row)
             .child(follow_row)
             .child(self.palette_presets_section(p, cx))
@@ -10277,6 +10314,66 @@ impl SettingsPage {
             card = card.child(message_line(p, message));
         }
         card.into_any_element()
+    }
+
+    /// 外观分区：字体家族输入行（空 = 系统默认；回车/应用生效，清除恢复默认）。
+    fn font_family_row(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self
+            .font_family_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        row_frame(p, false)
+            .child(label_cell(p, "字体家族"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        div().flex_1().min_w_0().child(crate::ui::field::field(
+                            p,
+                            crate::ui::field::input(&self.font_family_input)
+                                .appearance(false)
+                                .bordered(false),
+                            crate::ui::field::FieldKind::Boxed,
+                            focused,
+                        )),
+                    )
+                    .child(
+                        widgets::button_small(
+                            p,
+                            "settings-font-family-apply",
+                            "应用",
+                            ButtonKind::Secondary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                let value =
+                                    this.font_family_input.read(cx).value().trim().to_string();
+                                this.apply_font_family((!value.is_empty()).then_some(value), cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::button_small(
+                            p,
+                            "settings-font-family-clear",
+                            "清除",
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| {
+                                this.font_family_input
+                                    .update(cx, |state, cx| state.set_value("", window, cx));
+                                this.apply_font_family(None, cx);
+                            },
+                        )),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// 一行文本输入（设置行高 44，输入框 32 居中）。

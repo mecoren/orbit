@@ -667,7 +667,7 @@ pub fn field_value(palette: &Palette, value: impl Into<SharedString>) -> Div {
     div()
         .text_color(palette.ink)
         .text_size(crate::theme::font(FONT_XS))
-        .font_family(crate::theme::fonts::sans())
+        .font_family(crate::theme::fonts::active_sans())
         .child(value)
 }
 

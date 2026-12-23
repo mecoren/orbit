@@ -49,6 +49,26 @@ pub fn font_weight_level() -> u32 {
     FONT_WEIGHT_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// 用户自选字体家族（None = 系统默认 sans）。
+///
+/// 单槽有界：随外观设置整体替换，旧值丢弃；进程退出即释放。
+// bounded-by-lifecycle: 单槽仅存当前字体家族，进程退出释放。
+static FONT_FAMILY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_font_family(family: Option<&str>) {
+    let next = family
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if let Ok(mut slot) = FONT_FAMILY.lock() {
+        *slot = next;
+    }
+}
+
+pub fn font_family() -> Option<String> {
+    FONT_FAMILY.lock().ok().and_then(|slot| slot.clone())
+}
+
 /// 系统高对比度（Windows「高对比度模式」）。
 ///
 /// 开启时 [`Palette`] 切最大对比档（纯黑白文字/描边、不透明表面），主窗在
@@ -496,6 +516,13 @@ pub mod fonts {
         MONO.into()
     }
 
+    /// 当前界面字体家族：用户自选优先，未设置时回落系统 sans。
+    pub fn active_sans() -> SharedString {
+        super::font_family()
+            .map(SharedString::from)
+            .unwrap_or_else(sans)
+    }
+
     /// 等宽数字特性：时间戳、大小、计数、序号在同一列里不横向抖动。
     pub fn tabular() -> FontFeatures {
         use std::sync::OnceLock;
@@ -527,7 +554,7 @@ pub mod fonts {
 
     /// 界面默认字体（根节点 `.font()` 一次）。
     pub fn ui_font() -> Font {
-        build(sans(), false)
+        build(active_sans(), false)
     }
 
     /// 大号标题字体。
@@ -1073,7 +1100,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
             );
     }
     let theme = Theme::global_mut(cx);
-    theme.font_family = fonts::sans();
+    theme.font_family = fonts::active_sans();
     let mut tokens = theme.semantic_tokens();
     tokens.colors.background = p.background;
     tokens.colors.foreground = p.ink;
@@ -1096,7 +1123,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     tokens.colors.input = p.control;
     tokens.colors.ring = p.accent;
     // 文本选择色不覆写：Argus 用 gpui-component 默认（#55a0fc / #1d4ed8）。
-    tokens.typography.sans = fonts::sans();
+    tokens.typography.sans = fonts::active_sans();
     tokens.typography.mono = fonts::mono();
     let scale = font_scale();
     tokens.typography.xs.size = px(11. * scale);
