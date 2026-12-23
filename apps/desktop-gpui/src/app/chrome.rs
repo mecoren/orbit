@@ -60,7 +60,9 @@ impl OrbitApp {
                     crate::ui::field::input(&self.search)
                         .appearance(false)
                         .bordered(false) // 清空钮（Argus `.cleanable(true)`）。
-                        .cleanable(true),
+                        .cleanable(true)
+                        .accessibility_id("search-input")
+                        .aria_label("搜索任务"),
                 ),
             );
         if !filled && !self.search_focused {

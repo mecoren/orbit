@@ -1359,9 +1359,19 @@ impl OrbitApp {
         cx.set_global(crate::ui::tooltip::TooltipHostGlobal(tooltip_host.clone()));
 
         let encrypted = service::master_auth_has(&service.data_dir);
+        // 截图/验收钩子 `ORBIT_THEME=dark|light` 必须同时覆盖 theme_mode：
+        // 否则窗口外观观察者（theme_mode == "system"）在启动后立刻按系统亮暗
+        // 覆写回去，dark/light 场景实际都渲染成系统主题（E2E 截图实测）。
+        let forced_theme = match std::env::var("ORBIT_THEME").as_deref() {
+            Ok("dark") => Some("dark"),
+            Ok("light") => Some("light"),
+            _ => None,
+        };
         let mut this = Self {
             dark,
-            theme_mode: settings.theme_mode.clone(),
+            theme_mode: forced_theme
+                .map(str::to_string)
+                .unwrap_or_else(|| settings.theme_mode.clone()),
             on_top: settings.always_on_top,
             desc_preview_enabled: settings.desc_preview_enabled,
             desc_preview_delay_ms: u64::from(settings.desc_preview_delay_ms),
@@ -2145,7 +2155,12 @@ impl OrbitApp {
                     break;
                 }
                 let mut received_at = std::time::Instant::now();
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                // GPUI 前台执行器没有 Tokio reactor：`tokio::time::sleep` 会在
+                // 「there is no reactor running」处 panic（E2E 首屏快速添加实测
+                // 进程 abort）；改用 GPUI 自己的定时器。
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
                 let mut events = Vec::new();
                 while let Ok(event) = receiver.try_recv() {
                     events.push(event);
@@ -2205,6 +2220,15 @@ impl OrbitApp {
     /// 数据写路径成功后刷新快照（等价于 db-change 触发的 reload）。
     pub fn request_reload(&mut self, cx: &mut Context<Self>) {
         self.reload(cx);
+    }
+
+    /// 关闭瞬态弹层后把键盘焦点归还根节点（恢复根级快捷键）。
+    ///
+    /// 调用方在弹层自身 `close()` 的 update 内调用；此时不可再读取该弹层
+    /// 实体（`page_overlay_open` 会 `read` 正在更新的 CreateDrawer 并 panic），
+    /// 因此这里无条件聚焦根节点，由调用方保证没有其它浮层。
+    pub fn restore_root_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
     }
 
     /// 勾选/取消勾选任务（表格、看板、矩阵视图共用）。
@@ -2411,7 +2435,14 @@ impl OrbitApp {
                 match event {
                     CommandEvent::Execute(command) => this.execute_command(*command, window, cx),
                     CommandEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
-                    CommandEvent::Closed => {}
+                    CommandEvent::Closed => {
+                        // 关闭命令面板后把键盘焦点还给根节点：面板打开期间焦点在
+                        // 内部输入框，Esc 关闭若不归还，根级快捷键（Ctrl+, / Ctrl+N
+                        // / Ctrl+Tab 等）全部失效（E2E 到屏实测）。
+                        if this.confirm.is_none() && !this.page_overlay_open(cx) {
+                            window.focus(&this.focus, cx);
+                        }
+                    }
                 }
                 cx.notify();
             },
@@ -2627,7 +2658,13 @@ impl OrbitApp {
                         this.sync_views(cx);
                         cx.notify();
                     }
-                    SearchEvent::Closed => cx.notify(),
+                    SearchEvent::Closed => {
+                        // 同命令面板：关闭全局搜索后归还根焦点，避免全局快捷键失联。
+                        if this.confirm.is_none() && !this.page_overlay_open(cx) {
+                            window.focus(&this.focus, cx);
+                        }
+                        cx.notify();
+                    }
                 },
             );
         self._subs.push(sub);
@@ -3802,23 +3839,28 @@ impl OrbitApp {
         self.notice = Some("正在同步，完成后自动退出…".into());
         cx.notify();
         cx.spawn(async move |_this, cx| {
-            let result = tokio::time::timeout(std::time::Duration::from_secs(12), async {
-                handle
-                    .spawn(async move {
+            // 超时必须放进 Tokio handle 的任务内：GPUI 前台执行器没有 Tokio
+            // reactor，外层直接 await `tokio::time::timeout` 会在退出前同步时
+            // panic「there is no reactor running」。
+            let result = handle
+                .spawn(async move {
+                    match tokio::time::timeout(std::time::Duration::from_secs(12), async {
                         let record = service::sync_config_record(&pool)
                             .await?
                             .ok_or_else(|| "尚未配置云同步".to_string())?;
                         service::run_sync(&engine, &record, &data_dir).await
                     })
                     .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|result| result)
-            })
-            .await;
+                    {
+                        Ok(result) => result,
+                        Err(_) => Err("退出前同步超时（12s）".to_string()),
+                    }
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("退出前同步任务失败：{error}")));
             match result {
-                Ok(Ok(summary)) => log::info!("退出前同步完成：{summary}"),
-                Ok(Err(error)) => log::warn!("退出前同步失败，直接退出：{error}"),
-                Err(_) => log::warn!("退出前同步超时（12s），直接退出"),
+                Ok(summary) => log::info!("退出前同步完成：{summary}"),
+                Err(error) => log::warn!("退出前同步失败，直接退出：{error}"),
             }
             cx.update(|cx| {
                 schedule();

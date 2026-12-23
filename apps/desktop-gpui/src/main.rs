@@ -115,15 +115,6 @@ fn main() {
             // 必须持有并等待完成后再装托盘/热键（窗口句柄这时才存在）。
             let open = cx.open_window(options, |window, cx| {
                 orbit_gpui::startup_trace("window_closure_enter");
-                // 验收辅助：`ORBIT_FORCE_SCALE_FACTOR=1.75` 强制逻辑 DPI 倍率，
-                // 在无硬件缩放切换的 CI/本机也能覆盖分数 DPI 的像素对齐路径。
-                if let Ok(value) = std::env::var("ORBIT_FORCE_SCALE_FACTOR")
-                    && let Ok(scale) = value.trim().parse::<f32>()
-                    && scale.is_finite()
-                    && scale > 0.
-                {
-                    window.set_scale_factor(scale);
-                }
                 window.set_window_title(i18n::window_title());
                 // 关闭按钮默认收进托盘（最小化）；托盘「退出」才会真正退出。
                 // 退出前同步（R10）：X / 托盘退出都只置请求，由 OrbitApp 决定

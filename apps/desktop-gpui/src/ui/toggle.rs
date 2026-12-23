@@ -62,6 +62,7 @@ pub fn toggle_with(
         .id(ElementId::Name(id.clone()))
         .role(Role::Switch)
         .aria_label(label)
+        .aria_toggled(value.into())
         .group(group.clone())
         .relative()
         .flex_shrink_0()

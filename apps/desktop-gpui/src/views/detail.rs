@@ -3011,6 +3011,8 @@ impl DetailDrawer {
                     crate::ui::field::input(&state)
                         .appearance(false)
                         .bordered(false)
+                        .accessibility_id("detail-title-input")
+                        .aria_label("任务标题")
                         .text_size(crate::theme::font(FONT_LG))
                         .h(px(32.)),
                 )

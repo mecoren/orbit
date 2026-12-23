@@ -243,7 +243,9 @@ impl OrbitApp {
                     .child(
                         crate::ui::field::input(&self.new_project)
                             .appearance(false)
-                            .bordered(false),
+                            .bordered(false)
+                            .accessibility_id("new-project-input")
+                            .aria_label("新项目名称"),
                     )
                     .into_any_element(),
             );

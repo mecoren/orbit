@@ -10391,7 +10391,9 @@ impl SettingsPage {
                             p,
                             crate::ui::field::input(&self.font_family_input)
                                 .appearance(false)
-                                .bordered(false),
+                                .bordered(false)
+                                .accessibility_id("settings-font-family-input")
+                                .aria_label("字体家族"),
                             crate::ui::field::FieldKind::Boxed,
                             focused,
                         )),

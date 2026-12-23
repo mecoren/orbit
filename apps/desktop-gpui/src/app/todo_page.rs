@@ -419,7 +419,9 @@ impl OrbitApp {
                 div().flex_1().min_w_0().child(
                     crate::ui::field::input(&self.quick_add)
                         .appearance(false)
-                        .bordered(false),
+                        .bordered(false)
+                        .accessibility_id("quick-add-input")
+                        .aria_label("快速添加任务"),
                 ),
             )
             .child(self.quick_add_tools(&p, cx))

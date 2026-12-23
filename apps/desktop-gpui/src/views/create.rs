@@ -8,8 +8,8 @@
 //!
 //! 隐藏约束（GPUI Kit 0.11 口径，与 `views/detail.rs` 同源）：
 //! - `InputEvent` 只有 Change / PressEnter / Focus / Blur，**没有 Escape**
-//!   （gpui-base 里 escape 被 Input 内部消费），因此 Esc 只能在根级 div 的
-//!   `on_key_down` 上兜底（焦点在输入框内时可能被吞，属已知差异）；
+//!   （gpui-base 里 escape 被 Input 内部消费），因此抽屉打开时会注册 App 级
+//!   `intercept_keystrokes` 拦截器先于焦点链处理 Esc；根级 `on_key_down` 作兜底。
 //! - 抽屉是 app 根 flex-col 的最后一个 child，自己用 `absolute().inset_0()` 铺满
 //!   根级 overlay，右侧面板宽 560；
 //! - 草稿只写本地 state：取消/关闭不产生行，创建成功才 `business_api::create_todo_task`
@@ -229,6 +229,9 @@ pub struct CreateDrawer {
     focus: FocusHandle,
     /// 抽屉正文滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
     scroll: ScrollHandle,
+    /// 打开期间的 App 级 Esc 拦截器：焦点在输入框内时 Input 会吞掉 escape，
+    /// 根级 on_key_down 收不到；与命令面板/搜索浮层同口径先于焦点链处理。
+    escape_interceptor: Option<Subscription>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -291,6 +294,7 @@ impl CreateDrawer {
             confirm_discard: false,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            escape_interceptor: None,
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -373,6 +377,8 @@ impl CreateDrawer {
         cx: &mut Context<Self>,
     ) {
         self.open = true;
+        self.escape_interceptor = None;
+        self.install_escape_interceptor(cx);
         self.pool = Some(pool);
         self.projects = projects;
         self.labels = labels;
@@ -439,11 +445,51 @@ impl CreateDrawer {
         cx.notify();
     }
 
+    /// 打开期间注册 App 级 Esc 拦截器（先于 Input 的 escape 绑定）：
+    /// 脏草稿先转内联放弃确认，否则直接关闭；日期选择器打开时让位给它。
+    fn install_escape_interceptor(&mut self, cx: &mut Context<Self>) {
+        if self.escape_interceptor.is_some() {
+            return;
+        }
+        let this = cx.weak_entity();
+        self.escape_interceptor = Some(cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let handled = this
+                .update(&mut *cx, |this, cx| {
+                    if !this.open {
+                        return false;
+                    }
+                    if this.date_picker.read(cx).is_open() {
+                        return false;
+                    }
+                    if this.confirm_discard {
+                        this.confirm_discard = false;
+                        cx.notify();
+                    } else {
+                        this.request_close(window, cx);
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        }));
+    }
+
     /// 关闭并清空草稿（公共契约入口；提交成功与取消共用）。
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        self.escape_interceptor = None;
         self.reset_draft(window, cx);
         cx.notify();
+        // Esc 走 App 级拦截器关闭时，根节点并未收到按键；归还根焦点，
+        // 否则关闭抽屉后的全局快捷键（Ctrl+Tab / Ctrl+, 等）失联。
+        let _ = self
+            .app
+            .update(cx, |app, cx| app.restore_root_focus(window, cx));
     }
 
     #[allow(dead_code)] // 公共契约方法，主壳按需读取。
@@ -1002,6 +1048,8 @@ impl CreateDrawer {
                             crate::ui::field::input(&self.title)
                                 .appearance(false)
                                 .bordered(false)
+                                .accessibility_id("create-title-input")
+                                .aria_label("任务标题")
                                 .text_size(crate::theme::font(FONT_LG))
                                 .h(px(36.)),
                         ),
@@ -1884,7 +1932,7 @@ impl Render for CreateDrawer {
             .justify_end()
             .child(mask)
             .child(panel);
-        // Esc 兜底（Input 内部会消费 escape，焦点在输入框时可能不触发，属已知差异）。
+        // Esc 兜底（焦点不在输入框时的根级路径；输入框内由 App 级拦截器处理）。
         root = root
             .child(self.date_picker.clone())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

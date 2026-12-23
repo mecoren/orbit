@@ -609,7 +609,9 @@ impl Render for CommandPalette {
                                 div().flex_1().min_w_0().child(
                                     crate::ui::field::input(&self.input)
                                         .appearance(false)
-                                        .bordered(false),
+                                        .bordered(false)
+                                        .accessibility_id("command-palette-input")
+                                        .aria_label("命令面板输入"),
                                 ),
                             )
                             .child(widgets::kbd(&p, "Esc")),

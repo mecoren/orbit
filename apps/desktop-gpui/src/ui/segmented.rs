@@ -203,6 +203,7 @@ pub fn segments_at_epoch<T: 'static>(
             })
             .role(Role::Tab)
             .aria_label(item.label.clone())
+            .aria_selected(chosen.into())
             .cursor_pointer()
             // 选中项不再叠 hover 底：浮起胶囊已经是选中反馈。
             .when(!chosen, move |option| {
