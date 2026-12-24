@@ -521,6 +521,7 @@ impl Render for RepeatEditor {
                         .rounded(px(crate::ui::tokens::RADIUS))
                         .border_1()
                         .border_color(p.stroke)
+                        .focus_visible(move |style| style.border_color(p.accent))
                         .bg(p.control)
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if has_value { p.ink } else { p.muted })
@@ -589,6 +590,7 @@ impl Render for RepeatEditor {
                         .text_color(p.muted)
                         .cursor_pointer()
                         .hover(move |style| style.bg(p.hover))
+                        .focus_visible(move |style| style.bg(p.hover))
                         .child("取消")
                         .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
                             cx.emit(RepeatEditorEvent::Cancelled)
@@ -607,6 +609,7 @@ impl Render for RepeatEditor {
                         .text_color(p.on_accent)
                         .text_size(crate::theme::font(FONT_XS))
                         .cursor_pointer()
+                        .focus_visible(move |style| style.bg(p.accent.opacity(0.85)))
                         .child("应用")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.apply(cx))),
                 ),
@@ -644,5 +647,12 @@ fn chip(
         .text_color(if active { p.accent } else { p.muted })
         .cursor_pointer()
         .hover(move |style| style.bg(p.hover))
+        .focus_visible(move |style| {
+            if active {
+                style.border_color(p.ink)
+            } else {
+                style.border_color(p.accent)
+            }
+        })
         .child(label)
 }

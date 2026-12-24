@@ -600,76 +600,91 @@ impl Render for PlanDayDialog {
                 .child(crate::ui::spinner::spinner_text(&p, "正在计算今日排程…"))
                 .into_any_element()
         } else if let Some(plan) = &self.plan {
-            let cap = format!(
-                "剩余容量 {} · 候选 {} 分钟",
-                minutes_text(plan.capacity_minutes),
-                minutes_text(plan.load_minutes)
-            );
-            let mut column = div().flex().flex_col().gap(px(SPACE_SM)).w_full();
-            column = column.child(
+            // 无任何可规划任务：整块空态（Tauri plan-day-dialog 同口径）。
+            if plan.slots.is_empty() && plan.unscheduled.is_empty() {
                 div()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(if plan.overloaded { p.danger } else { p.muted })
-                    .child(SharedString::from(cap)),
-            );
-            if plan.slots.is_empty() {
-                column = column.child(
-                    div()
-                        .py(px(SPACE_XL))
-                        .flex()
-                        .justify_center()
-                        .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.muted)
-                        .child("今天没有可排入的任务"),
-                );
+                    .py(px(SPACE_XL))
+                    .flex()
+                    .justify_center()
+                    .child(widgets::empty_state(
+                        &p,
+                        widgets::icons::CALENDAR_CLOCK,
+                        "没有可规划的任务",
+                        "给任务设置截止日期、加入我的一天或填写预计时长后，这里会给出排程建议",
+                    ))
+                    .into_any_element()
             } else {
-                let mut rows = div()
-                    .id("plan-day-slots")
-                    .flex()
-                    .flex_col()
-                    .max_h(px(280.))
-                    .track_scroll(&self.slots_scroll)
-                    .overflow_y_scroll();
-                for slot in &plan.slots {
-                    rows = rows.child(self.render_slot(&p, slot, cx));
-                }
-                column = column.child(crate::ui::scrollbar::scrolled(
-                    &self.slots_scroll,
-                    crate::ui::smooth_scroll::glide_key("plan-day-slots"),
-                    p.dark,
-                    cx.entity().entity_id(),
-                    "plan-day-slots-scrollbar",
-                    rows,
-                ));
-            }
-            if !plan.unscheduled.is_empty() {
+                let cap = format!(
+                    "剩余容量 {} · 候选 {} 分钟",
+                    minutes_text(plan.capacity_minutes),
+                    minutes_text(plan.load_minutes)
+                );
+                let mut column = div().flex().flex_col().gap(px(SPACE_SM)).w_full();
                 column = column.child(
                     div()
                         .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.faint)
-                        .pt(px(SPACE_SM))
-                        .child(format!("未排入 {} 项", plan.unscheduled.len())),
+                        .text_color(if plan.overloaded { p.danger } else { p.muted })
+                        .child(SharedString::from(cap)),
                 );
-                let mut rows = div()
-                    .id("plan-day-unscheduled")
-                    .flex()
-                    .flex_col()
-                    .max_h(px(120.))
-                    .track_scroll(&self.unscheduled_scroll)
-                    .overflow_y_scroll();
-                for task in &plan.unscheduled {
-                    rows = rows.child(render_unscheduled(&p, task));
+                if plan.slots.is_empty() {
+                    column = column.child(
+                        div()
+                            .py(px(SPACE_XL))
+                            .flex()
+                            .justify_center()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child("今天没有可排入的任务"),
+                    );
+                } else {
+                    let mut rows = div()
+                        .id("plan-day-slots")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(280.))
+                        .track_scroll(&self.slots_scroll)
+                        .overflow_y_scroll();
+                    for slot in &plan.slots {
+                        rows = rows.child(self.render_slot(&p, slot, cx));
+                    }
+                    column = column.child(crate::ui::scrollbar::scrolled(
+                        &self.slots_scroll,
+                        crate::ui::smooth_scroll::glide_key("plan-day-slots"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "plan-day-slots-scrollbar",
+                        rows,
+                    ));
                 }
-                column = column.child(crate::ui::scrollbar::scrolled(
-                    &self.unscheduled_scroll,
-                    crate::ui::smooth_scroll::glide_key("plan-day-unscheduled"),
-                    p.dark,
-                    cx.entity().entity_id(),
-                    "plan-day-unscheduled-scrollbar",
-                    rows,
-                ));
+                if !plan.unscheduled.is_empty() {
+                    column = column.child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.faint)
+                            .pt(px(SPACE_SM))
+                            .child(format!("未排入 {} 项", plan.unscheduled.len())),
+                    );
+                    let mut rows = div()
+                        .id("plan-day-unscheduled")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(120.))
+                        .track_scroll(&self.unscheduled_scroll)
+                        .overflow_y_scroll();
+                    for task in &plan.unscheduled {
+                        rows = rows.child(render_unscheduled(&p, task));
+                    }
+                    column = column.child(crate::ui::scrollbar::scrolled(
+                        &self.unscheduled_scroll,
+                        crate::ui::smooth_scroll::glide_key("plan-day-unscheduled"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "plan-day-unscheduled-scrollbar",
+                        rows,
+                    ));
+                }
+                column.into_any_element()
             }
-            column.into_any_element()
         } else {
             div()
                 .h(px(160.))

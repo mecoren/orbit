@@ -18,8 +18,8 @@ impl OrbitApp {
                 .child(widgets::empty_state(
                     &p,
                     icons::MATRIX,
-                    "还没有任务",
-                    "创建任务或调整筛选后，在这里按象限查看",
+                    "暂无任务",
+                    "在顶部「添加任务」栏快速记录，四象限帮你排好先后",
                 ))
                 .into_any_element();
         }

@@ -531,6 +531,13 @@ impl DatePicker {
             .rounded(px(theme::RADIUS_SM))
             .border_1()
             .border_color(if active { p.accent } else { p.stroke })
+            .focus_visible(move |style| {
+                if active {
+                    style.border_color(p.ink)
+                } else {
+                    style.border_color(p.accent)
+                }
+            })
             .bg(if active { p.accent_soft() } else { p.control })
             .text_size(crate::theme::font(FONT_XS))
             .font_weight(FontWeight::SEMIBOLD)
@@ -579,6 +586,13 @@ impl DatePicker {
                         .rounded(px(theme::RADIUS_SM))
                         .border_1()
                         .border_color(if active { p.accent } else { p.stroke })
+                        .focus_visible(move |style| {
+                            if active {
+                                style.border_color(p.ink)
+                            } else {
+                                style.border_color(p.accent)
+                            }
+                        })
                         .bg(if active { p.accent } else { p.control })
                         .text_size(crate::theme::font(FONT_XS))
                         .font_weight(if active {
@@ -672,6 +686,13 @@ impl DatePicker {
                         .rounded(px(theme::RADIUS_SM))
                         .border_1()
                         .border_color(if active { p.accent } else { p.stroke })
+                        .focus_visible(move |style| {
+                            if active {
+                                style.border_color(p.ink)
+                            } else {
+                                style.border_color(p.accent)
+                            }
+                        })
                         .bg(if active { p.accent } else { p.control })
                         .text_size(crate::theme::font(FONT_XS))
                         .font_weight(if active {
