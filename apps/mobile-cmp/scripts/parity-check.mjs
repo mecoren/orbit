@@ -494,6 +494,26 @@ check('第四十轮：预测返回/侧滑返回/卡片展开来源与 Manifest',
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round40NavStackTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round40NavigationUiTest.kt')));
 
+// 4.41 第四十轮阶段二：应用内更新双通道（稳定/预览）+ 滚动预发布 + 回滚扩展
+const r40UpdateService = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/UpdateService.kt');
+const r40Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+const r40BetaWorkflow = readFileSync(join(repo, '.github/workflows/mobile-cmp-beta.yml'), 'utf8');
+const r40BetaScript = read('scripts/beta-version.mjs');
+const r40Rollback = read('scripts/release-rollback.mjs');
+check('第四十轮：应用内更新双通道（稳定/预览）与 SemVer/versionCode 比较',
+  r40UpdateService.includes('enum class UpdateChannel') && r40UpdateService.includes('BETA_MANIFEST_URL') &&
+  r40UpdateService.includes('latest-cmp-beta.json') && r40UpdateService.includes('fun compareVersions(') &&
+  r40UpdateService.includes('fun isNewerVersion(') && r40UpdateService.includes('version_code') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val updateChannel: String = "STABLE"') &&
+  r40Settings.includes('更新通道') && r40Settings.includes('checkLatest(updateChannel)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round40UpdateChannelUiTest.kt')));
+check('第四十轮：预览通道滚动工作流、版本脚本与回滚扩展',
+  r40BetaWorkflow.includes('mobile-cmp-beta') && r40BetaWorkflow.includes('cmp-beta') &&
+  r40BetaWorkflow.includes('beta-version.mjs --apply --run') && r40BetaWorkflow.includes('BETA_RELEASE_OK') &&
+  r40BetaScript.includes('BETA_VERSION_SELF_TEST_OK') && r40BetaScript.includes('nextBetaVersion(') &&
+  r40Rollback.includes('betaChannel') && r40Rollback.includes('latest-cmp-beta.json') &&
+  read('docs/RELEASE.md').includes('### 4.4'));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

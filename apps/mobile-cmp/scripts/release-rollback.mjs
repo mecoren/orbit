@@ -92,8 +92,17 @@ export function validateRollbackManifest(previousRaw, currentVersion) {
   if (!SHA256_RE.test(sha256)) throw new Error('清单 sha256 必须是 64 位十六进制');
   const pubDate = doc.pub_date == null ? '' : String(doc.pub_date);
   const notes = doc.notes == null ? '' : String(doc.notes);
+  let versionCode;
+  if (doc.version_code != null) {
+    versionCode = Number(doc.version_code);
+    if (!Number.isInteger(versionCode) || versionCode < 1) throw new Error('清单 version_code 必须是正整数');
+  }
+  const tagRaw = doc.tag == null ? '' : String(doc.tag).trim();
+  if (tagRaw && !/^[0-9A-Za-z._-]+$/.test(tagRaw)) throw new Error('清单 tag 非法');
   return {
     version,
+    ...(versionCode != null ? { version_code: versionCode } : {}),
+    ...(tagRaw ? { tag: tagRaw } : {}),
     pub_date: pubDate,
     notes,
     apk,
@@ -156,7 +165,31 @@ function selfTest() {
   if (rcNumeric.version !== '0.1.4-rc.1') throw new Error('self-test 失败：rc.1 应低于 rc.10（数值排序）');
   assertThrows(() => buildRollbackManifest(rc3, '0.1.4-rc.2'), 'rc.10 不得低于 rc.2');
   assertThrows(() => buildRollbackManifest(valid, '0.1.3-rc.1'), '稳定版不得回滚到更低的预发布当前版本');
-  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（13 项正/负向断言）');
+  // 第四十轮：预览通道（cmp-beta）滚动清单回滚保留 tag/version_code。
+  const beta = JSON.stringify({
+    version: '0.1.6-beta.7',
+    version_code: 11,
+    tag: 'cmp-beta',
+    pub_date: '2026-12-25T00:00:00Z',
+    notes: '预览构建',
+    apk: 'Orbit-CMP_0.1.6-beta.7.apk',
+    sha256: sha,
+  });
+  const betaOut = JSON.parse(buildRollbackManifest(beta, '0.1.6-beta.8'));
+  if (betaOut.version !== '0.1.6-beta.7' || betaOut.tag !== 'cmp-beta' || betaOut.version_code !== 11) {
+    throw new Error('self-test 失败：beta 回滚清单未保留 tag/version_code');
+  }
+  assertThrows(() => buildRollbackManifest(beta, '0.1.6-beta.7'), '同版本 beta 回滚');
+  assertThrows(() => buildRollbackManifest(beta, '0.1.6-beta.6'), 'beta 目标高于当前');
+  assertThrows(
+    () => buildRollbackManifest(JSON.stringify({ ...JSON.parse(beta), version_code: 0 }), '0.1.6-beta.8'),
+    '非法 version_code',
+  );
+  assertThrows(
+    () => buildRollbackManifest(JSON.stringify({ ...JSON.parse(beta), tag: '../evil' }), '0.1.6-beta.8'),
+    '非法 tag',
+  );
+  console.log('RELEASE_ROLLBACK_SELF_TEST_OK（18 项正/负向断言）');
 }
 
 function arg(args, name, fallback) {
@@ -173,18 +206,21 @@ function main() {
   const previousPath = arg(args, '--previous-manifest', '');
   const currentVersion = arg(args, '--current-version', '');
   if (!previousPath || !currentVersion) {
-    console.error('用法：node scripts/release-rollback.mjs --previous-manifest <file> --current-version <X.Y.Z> [--out <file>] [--apply --tag vX.Y.Z]');
+    console.error('用法：node scripts/release-rollback.mjs --previous-manifest <file> --current-version <X.Y.Z> [--out <file>] [--apply --tag vX.Y.Z | --tag cmp-beta]');
     process.exit(1);
   }
   const outPath = path.resolve(arg(args, '--out', 'latest-cmp.json'));
   const apply = args.includes('--apply');
-  const tag = arg(args, '--tag', `v${currentVersion.trim()}`);
-  if (apply && tag !== `v${currentVersion.trim()}`) {
-    console.error(`--apply 的 --tag 必须等于 v${currentVersion.trim()}（实际 ${tag}）`);
+  const tagArg = arg(args, '--tag', '');
+  const betaChannel = tagArg === 'cmp-beta';
+  const tag = tagArg || `v${currentVersion.trim()}`;
+  if (apply && tag !== `v${currentVersion.trim()}` && !betaChannel) {
+    console.error(`--apply 的 --tag 必须等于 v${currentVersion.trim()} 或 cmp-beta（实际 ${tag}）`);
     process.exit(1);
   }
-  if (apply && path.basename(outPath) !== 'latest-cmp.json') {
-    console.error('--apply 时输出文件名必须是 latest-cmp.json（GitHub Release 资产名必须匹配）');
+  const expectedOutName = betaChannel ? 'latest-cmp-beta.json' : 'latest-cmp.json';
+  if (apply && path.basename(outPath) !== expectedOutName) {
+    console.error(`--apply 时输出文件名必须是 ${expectedOutName}（GitHub Release 资产名必须匹配）`);
     process.exit(1);
   }
   let manifest;
@@ -204,16 +240,21 @@ function main() {
   }
   // 回滚前校验上一稳定版 Release 资产真实存在且 SHA-256 与清单一致。
   const targetManifest = JSON.parse(manifest);
+  if (betaChannel && targetManifest.tag !== 'cmp-beta') {
+    console.error('RELEASE_ROLLBACK_FAIL：beta 通道回滚目标清单必须带 tag=cmp-beta');
+    process.exit(1);
+  }
+  const downloadTag = betaChannel ? 'cmp-beta' : `v${targetManifest.version}`;
   const verifyDir = mkdtempSync(path.join(tmpdir(), 'orbit-rollback-'));
   try {
     const dl = spawnSync(
       'gh',
-      ['release', 'download', `v${targetManifest.version}`, '-p', targetManifest.apk, '-D', verifyDir, '--clobber'],
+      ['release', 'download', downloadTag, '-p', targetManifest.apk, '-D', verifyDir, '--clobber'],
       { encoding: 'utf8' },
     );
     if (dl.status !== 0) {
       console.error(
-        `RELEASE_ROLLBACK_APPLY_FAIL：无法下载上一稳定版资产 v${targetManifest.version}/${targetManifest.apk}（${(dl.stderr || '').trim()}）`,
+        `RELEASE_ROLLBACK_APPLY_FAIL：无法下载上一稳定版资产 ${downloadTag}/${targetManifest.apk}（${(dl.stderr || '').trim()}）`,
       );
       process.exit(1);
     }
@@ -232,7 +273,7 @@ function main() {
     console.error(`RELEASE_ROLLBACK_APPLY_FAIL：gh release upload ${tag} 退出码 ${result.status}`);
     process.exit(1);
   }
-  console.log(`RELEASE_ROLLBACK_APPLIED ${tag} ← latest-cmp.json(version=${target})（上一稳定版资产/哈希已复核）`);
+  console.log(`RELEASE_ROLLBACK_APPLIED ${tag} ← ${expectedOutName}(version=${target})（上一稳定版资产/哈希已复核）`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

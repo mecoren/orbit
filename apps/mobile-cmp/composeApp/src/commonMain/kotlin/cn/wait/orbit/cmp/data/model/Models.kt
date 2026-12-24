@@ -425,6 +425,8 @@ data class AppSettings(
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
     /** 减弱动态效果（本机无障碍偏好；开启动画直接落终态）。 */
     val reduceMotion: Boolean = false,
+    /** 应用内更新通道（UpdateChannel.name：STABLE 稳定版 / BETA 预览版；本机偏好，不随导入/同步覆盖）。 */
+    val updateChannel: String = "STABLE",
 )
 
 /**

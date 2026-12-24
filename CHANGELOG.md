@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### CMP 第四十轮（阶段二）：灰度发布通道与回滚闭环（2026-12-25）
+
+- **应用内双通道更新**：`AppSettings.updateChannel`（STABLE/BETA，本机偏好，导入不覆盖）+ 关于页「更新通道」下拉偏好行；`UpdateService` 支持稳定 `latest-cmp.json` 与预览 `latest-cmp-beta.json`（`tag=cmp-beta`、可选 `version_code`）；版本比较升级为 SemVer 2.0（预发布数字/字典序）并在同版本名时比较 `version_code`；旧稳定清单缺省字段向后兼容。
+- **预览通道（beta canary）**：新增 `scripts/beta-version.mjs`（下一补丁 `X.Y.(Z+1)-beta.<run>` 计算、`--apply` 改写 BuildInfo/android versionName、`--write-manifest` 生成 beta 清单，14 项自检）；新增 `.github/workflows/mobile-cmp-beta.yml`：命中路径 main 推送/手动触发，先跑与正式发版同口径静态门禁，签名四件缺失显式 SKIP（绝不发未签名 beta），构建签名 Release APK 并验签/校验包名与 versionName，滚动覆盖 GitHub prerelease `cmp-beta`（APK + `SHA256SUMS.cmp-beta` + `latest-cmp-beta.json`）。
+- **回滚工具扩展**：`release-rollback.mjs` 支持 `--tag cmp-beta` 预览通道回滚（保留 `tag`/`version_code`、校验上一预览版本严格低于当前、下载 `cmp-beta` 旧包复核 SHA-256 后覆盖清单，自检 13→18 项）；`release-readiness` 新增预览工作流/文档断言（8→10 项负向变异）；`parity-report` 纳入 beta 版本自检（10 门禁）；RELEASE §4.4 记录预览通道灰度/退出/回滚流程。
+- **验证**：`UpdateServiceTest` +2 例（SemVer/versionCode、beta 清单与旧清单兼容）、`Round40UpdateChannelUiTest` 2 例（关于页通道切换持久化、导入保留本机通道）；`beta-version --self-test` 14 项、`release-rollback --self-test` 18 项、`release-readiness --self-test` 10 项、`parity-report` 10/10 全绿。
+
 ### CMP 第四十轮（阶段一）：Miuix 原生导航与转场（2026-12-25）
 
 - **技术栈/依赖**：接入 Miuix 官方 `miuix-nav`（`0.9.5-rc06`，与全家桶同版本最新发布线）；其公开内联导航 API 以 JVM 21 字节码发布，`composeApp`/`desktopApp`/`androidApp` 的 JVM 目标统一升到 21（单测/桌面打包/CI 仍用 JDK 25），仍零非 Miuix UI 依赖。

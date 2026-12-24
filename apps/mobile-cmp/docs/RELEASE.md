@@ -152,7 +152,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
      ```
      脚本先强校验上一稳定版清单（版本严格低于当前、APK 命名与版本一致、SHA-256 合法），
      再生成回滚清单并 `gh release upload --clobber`；本地/CI 可用
-     `node scripts/release-rollback.mjs --self-test` 执行 11 项正/负向断言（含预发布版本排序）。
+     `node scripts/release-rollback.mjs --self-test` 执行 18 项正/负向断言（含预发布与 beta 通道排序）。
    - 正确修复路径仍是发布更高 versionCode 的修复版并上传新 `latest-cmp.json`：
      `gh release upload vX.Y.(Z+1) latest-cmp.json --clobber`。
    - 已安装坏版本的用户：先导出备份；Android 系统安装器**拒绝 versionCode 降级**
@@ -172,10 +172,41 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
    （今天勾选→撤销、快速添加 NLP、搜索、同步、恢复备份），Play vitals 连续观察 24h；
    把事故原因、影响版本、回滚时间与验证结果写入当轮计划文档。
 
+### 4.4 预览通道（beta canary）灰度与回滚（第四十轮）
+
+- **通道与构建**：`.github/workflows/mobile-cmp-beta.yml` 在命中路径的 `main` 推送（或手动
+  `workflow_dispatch`）触发；先跑与正式发版同口径的静态门禁（同步/单调/对标/token/样式/ktlint/
+  日志/`release-readiness --self-test`/`release-rollback --self-test`/`beta-version --self-test`），
+  再检查 `ORBIT_CMP_*` 签名四件（缺 secrets 显式 SKIP，绝不产出未签名 beta）。通过后
+  `node scripts/beta-version.mjs --apply --run <run_number>` 把构建期版本改写为下一补丁
+  `X.Y.(Z+1)-beta.<run>`（`versionCode` 保持 pubspec `+build`，正式版升版后自然高于 beta），
+  构建签名 Release APK、`apksigner` 验签并用 `aapt2` 校验包名与 `versionName`，滚动发布到
+  GitHub prerelease tag **`cmp-beta`**（不占用正式 `v*` 序列）：`Orbit-CMP_<ver>.apk`、
+  `SHA256SUMS.cmp-beta`、`latest-cmp-beta.json`（`version`/`version_code`/`tag=cmp-beta`/
+  `pub_date`/`notes`/`apk`/`sha256`）。
+- **应用内获取**：设置 → 关于 → 「更新通道」选「预览版」后，「检查更新」读
+  `latest-cmp-beta.json`（`https://github.com/mecoren/orbit/releases/download/cmp-beta/latest-cmp-beta.json`），
+  版本名按 SemVer（预发布数字序）比较、同版本名再比 `version_code`；切回「稳定版」只读正式
+  `latest-cmp.json`，不会向预览版用户推荐更旧稳定版。
+- **预览回滚**：坏 beta 不删 `latest-cmp-beta.json`，把 `cmp-beta` 的清单替换为指向上一预览包
+  （保留 `tag=cmp-beta` 与 `version_code`）：
+  ```bash
+  gh release download cmp-beta -p latest-cmp-beta.json --dir /tmp/stable-cmp
+  node apps/mobile-cmp/scripts/release-rollback.mjs \
+    --previous-manifest /tmp/stable-cmp/latest-cmp-beta.json \
+    --current-version X.Y.Z-beta.N \
+    --out /tmp/stable-cmp/rollback/latest-cmp-beta.json \
+    --apply --tag cmp-beta
+  ```
+  脚本校验上一预览版本严格低于当前、资产名/哈希合法且保留 `tag/version_code`，并先从 `cmp-beta`
+  下载旧 APK 复核 SHA-256 再 `gh release upload --clobber`。
+- **退出门槛**：预览包仅作 canary 早期验证（不替代 4.1 的正式分档灰度）；发现崩溃/启动超时/
+  数据损坏立即执行上述回滚并修复后重新构建；正式发布仍以 4.1/4.2/4.3 为准。
+
 ## 5. 发布检查单
 
 - [ ] `pnpm bump X.Y.Z` 已执行；`sync-version.mjs --check`（`VERSION_SYNC_OK`）与 `version-monotonic.mjs`（`VERSION_MONOTONIC_OK`）通过；`git tag --list vX.Y.Z` 为空
-- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` / `release-rollback --self-test`（11 项）/ `cmp-mobile --self-test`（10 项）全 0；`parity-report` 生成并归档
+- [ ] `desktopTest --rerun-tasks` 全绿（连跑两遍）；`parity-check` / `token-parity` / `style-check` / `ktlint-check` / `release-log-check` / `release-readiness --self-test` / `release-rollback --self-test`（18 项）/ `beta-version --self-test`（14 项）/ `cmp-mobile --self-test`（10 项）全 0；`parity-report` 生成并归档
 - [ ] `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` 成功（未签名校验显式 `-PorbitCmpAllowUnsignedRelease=true`；正式发布注入签名四件），APK/AAB 证书指纹与 keystore 一致
 - [ ] 真机/模拟器冒烟：今天勾选→撤销、快速添加 NLP、日历四档、详情改期、四象限勾选/星标、
       侧栏项目重排、回收站恢复、通知历史、自动备份、S3/WebDAV 连接、指纹解锁（Android）
@@ -188,7 +219,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**（构建目标 JVM 21，供 `miuix-nav` 公开内联 API）。
 
 > **纯 Compose + Miuix OS4 技术栈（ADR 0020）**：唯一 UI 组件库为 Miuix，第二十六轮曾恢复的
 > SaltUI 已在第三十二轮彻底移除（依赖/主题桥/Switcher/盐系 ripple 清零）；禁止 SaltUI、Material3、
