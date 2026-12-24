@@ -456,9 +456,13 @@ impl OrbitApp {
                         .bg(if selected { p.accent_soft() } else { p.card() })
                         .shadow(card_shadow.clone())
                         .cursor_pointer()
-                        // 看板卡语义 + Tab 焦点：Enter 打开、Space 切换完成。
+                        // 看板卡语义 + Tab 焦点：Enter 打开、Space 切换完成、x 多选。
                         .role(Role::ListItem)
-                        .aria_label(SharedString::from(format!("任务：{}", task.title)))
+                        .aria_label(SharedString::from(format!(
+                            "{}任务：{}",
+                            if done { "已完成" } else { "未完成" },
+                            task.title
+                        )))
                         .aria_selected(selected)
                         .tab_index(0)
                         .focus_visible(move |style| style.bg(p.accent_soft()))
@@ -470,6 +474,18 @@ impl OrbitApp {
                                 }
                                 "space" => {
                                     this.toggle_task(id, done, cx);
+                                    true
+                                }
+                                "x" => {
+                                    this.toggle_selected(id, cx);
+                                    true
+                                }
+                                "escape" => {
+                                    if !this.selected_ids.is_empty() {
+                                        this.selected_ids.clear();
+                                        this.sync_views(cx);
+                                        cx.notify();
+                                    }
                                     true
                                 }
                                 _ => false,

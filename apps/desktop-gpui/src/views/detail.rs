@@ -432,6 +432,8 @@ pub struct DetailDrawer {
     clear_date_confirm: Option<bool>,
     /// 评论多行输入（Tauri 评论支持换行；Ctrl+Enter 或按钮提交）。
     comment_input: Entity<TextareaState>,
+    /// 评论撰写态：false = 折叠为「添加评论」入口（Tauri `composing` 同口径）。
+    comment_composing: bool,
     /// 单任务活动流（默认最近 30 条；「显示更多」扩到 core 上限 100）。
     activity: Vec<ActivityLogRow>,
     /// 活动取数档位（30 / 100；切任务复位 30）。
@@ -499,8 +501,7 @@ impl DetailDrawer {
     ) -> Self {
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
-        let comment_input =
-            cx.new(|cx| TextareaState::new(window, cx).placeholder("写评论，Ctrl+Enter 提交"));
+        let comment_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("输入评论..."));
         let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
         let new_label = cx.new(|cx| InputState::new(window, cx).placeholder("新建标签，回车添加"));
         let date_picker = cx.new(|cx| DatePicker::new(window, cx));
@@ -540,6 +541,7 @@ impl DetailDrawer {
             delete_confirm: None,
             clear_date_confirm: None,
             comment_input,
+            comment_composing: false,
             activity: Vec::new(),
             activity_limit: 30,
             relation_titles: Vec::new(),
@@ -659,9 +661,13 @@ impl DetailDrawer {
         &mut self,
         pool: SqlitePool,
         task_id: i64,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 切换任务：评论撰写区收起并清空草稿（Tauri 以 task id 重挂载同语义）。
+        self.comment_composing = false;
+        self.comment_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.load_task(pool, task_id, cx);
         cx.notify();
     }
@@ -844,6 +850,7 @@ impl DetailDrawer {
         self.title_draft.clear();
         self.desc_draft.clear();
         self.desc_editing = false;
+        self.comment_composing = false;
         self.reset_desc_preview();
         self.title_input = None;
         self.title_sub = None;
@@ -976,12 +983,16 @@ impl DetailDrawer {
     /// Esc 的最近层回退：先还原正在编辑的标题/描述，再收图片预览/附件确认/
     /// 删除确认，最后才关详情。输入框内部的 Esc 动作会 `propagate`，根级
     /// `on_key_down` 能收到；这里必须排在关闭详情之前，否则一次 Esc 直接丢抽屉。
-    fn handle_escape(&mut self, cx: &mut Context<Self>) {
+    fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.title_input.is_some() {
             self.cancel_title_edit(cx);
             return;
         } else if self.desc_editing {
             self.cancel_desc_edit(cx);
+            return;
+        } else if self.comment_composing {
+            // Esc 只收评论撰写区，不关详情（Tauri 评论输入框同口径）。
+            self.collapse_comment(window, cx);
             return;
         } else if self.preview_image.is_some() {
             self.preview_image = None;
@@ -1024,6 +1035,7 @@ impl DetailDrawer {
         self.title_draft.clear();
         self.desc_draft.clear();
         self.desc_editing = false;
+        self.comment_composing = false;
         self.reset_desc_preview();
         self.title_input = None;
         self.title_sub = None;
@@ -2180,12 +2192,31 @@ impl DetailDrawer {
         let task_id = self.task_id;
         self.comment_input
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.comment_composing = false;
+        let _ = self.app.update(cx, |app, cx| app.focus_root(window, cx));
         self.spawn_write(cx, move |pool| async move {
             business_api::create_todo_comment(&pool, &TodoCommentCreateInput { task_id, content })
                 .await
                 .map(|_| ())
                 .map_err(|error| error.to_string())
         });
+    }
+
+    /// 展开评论撰写区并聚焦输入框。
+    fn begin_comment_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment_composing = true;
+        let handle = self.comment_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 收起评论撰写区（Esc / 取消 / 提交后；Tauri `collapse` 同口径），归还根焦点。
+    fn collapse_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment_composing = false;
+        self.comment_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let _ = self.app.update(cx, |app, cx| app.focus_root(window, cx));
+        cx.notify();
     }
 
     fn delete_comment(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -3874,9 +3905,10 @@ impl DetailDrawer {
         ));
 
         let mut list = div().flex().flex_col().gap(px(2.));
-        for subtask in &detail.subtasks {
+        for row in logic::flatten_subtask_tree(&detail.subtasks) {
+            let subtask = &detail.subtasks[row.index];
             let done = subtask.done != 0;
-            let depth = if subtask.parent_uuid.is_some() { 1 } else { 0 };
+            let depth = row.depth;
             let subtask_id = subtask.id;
             let child_uuid = subtask.uuid.clone();
             let child_title = subtask.title.clone();
@@ -4639,43 +4671,119 @@ impl DetailDrawer {
                     )),
             );
         }
-        comments = comments.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_XS))
-                .mt(px(SPACE_XS))
-                .child(
-                    div()
-                        .rounded(px(theme::RADIUS))
-                        .border_1()
-                        .border_color(p.stroke)
-                        .bg(p.control)
-                        .p(px(SPACE_SM))
-                        .child(
-                            Textarea::new(&self.comment_input)
-                                .appearance(false)
-                                .bordered(false)
-                                .text_size(crate::theme::font(13.))
-                                .h(px(64.)),
-                        ),
-                )
-                .child(
-                    div().flex().items_center().justify_end().child(
-                        widgets::button(p, "comment-submit", "提交评论", ButtonKind::Ghost)
-                            .h(px(28.))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.submit_comment(window, cx)
-                            })),
-                    ),
-                )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "enter" && event.keystroke.modifiers.control {
-                        this.submit_comment(window, cx);
-                        cx.stop_propagation();
-                    }
-                })),
-        );
+        if self.comment_composing {
+            comments = comments.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_XS))
+                    .mt(px(SPACE_XS))
+                    .child(
+                        div()
+                            .rounded(px(theme::RADIUS))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.control)
+                            .p(px(SPACE_SM))
+                            .child(
+                                Textarea::new(&self.comment_input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .text_size(crate::theme::font(13.))
+                                    .h(px(64.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(11.))
+                                    .text_color(p.muted)
+                                    .child("Ctrl+Enter 发送 · Esc 取消"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(SPACE_SM))
+                                    .child(
+                                        widgets::button(
+                                            p,
+                                            "comment-cancel",
+                                            "取消",
+                                            ButtonKind::Secondary,
+                                        )
+                                        .h(px(28.))
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.collapse_comment(window, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        widgets::button(
+                                            p,
+                                            "comment-submit",
+                                            "提交评论",
+                                            ButtonKind::Ghost,
+                                        )
+                                        .h(px(28.))
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.submit_comment(window, cx)
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            this.collapse_comment(window, cx);
+                        } else if event.keystroke.key == "enter"
+                            && event.keystroke.modifiers.control
+                        {
+                            this.submit_comment(window, cx);
+                            cx.stop_propagation();
+                        }
+                    })),
+            );
+        } else {
+            comments = comments.child(
+                div()
+                    .id("comment-compose-open")
+                    .role(Role::Button)
+                    .aria_label("添加评论")
+                    .tab_index(0)
+                    .mt(px(SPACE_XS))
+                    .flex()
+                    .items_center()
+                    .h(px(36.))
+                    .px(px(SPACE_SM))
+                    .rounded(px(theme::RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .cursor_pointer()
+                    .text_size(crate::theme::font(13.))
+                    .text_color(p.muted)
+                    .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                    .focus_visible(move |style| style.border_color(p.accent))
+                    .child("添加评论")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.begin_comment_compose(window, cx)
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            this.begin_comment_compose(window, cx);
+                        }
+                    })),
+            );
+        }
 
         let mut activity = Self::section_card(p).child(Self::section_header(
             p,
@@ -4959,9 +5067,9 @@ impl Render for DetailDrawer {
                 .relative()
                 .w_full()
                 .h_full()
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
-                        this.handle_escape(cx);
+                        this.handle_escape(window, cx);
                     } else if event.keystroke.modifiers.control && event.keystroke.key == "v" {
                         this.paste_clipboard_attachment(cx);
                     }
@@ -4989,9 +5097,9 @@ impl Render for DetailDrawer {
             .inset_0()
             .flex()
             .justify_end()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.handle_escape(cx);
+                    this.handle_escape(window, cx);
                 } else if event.keystroke.modifiers.control && event.keystroke.key == "v" {
                     this.paste_clipboard_attachment(cx);
                 }

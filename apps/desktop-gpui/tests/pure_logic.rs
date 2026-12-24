@@ -1829,6 +1829,99 @@ fn trash_retention_label_and_streak_today_hint_match_tauri() {
 }
 
 #[test]
+fn input_length_caps_match_tauri() {
+    use orbit_gpui::logic::{PROJECT_TITLE_MAX_CHARS, TASK_TITLE_MAX_CHARS, clamp_chars};
+    assert_eq!(TASK_TITLE_MAX_CHARS, 200);
+    assert_eq!(PROJECT_TITLE_MAX_CHARS, 50);
+    let long = "任".repeat(250);
+    let clamped = clamp_chars(&long, TASK_TITLE_MAX_CHARS);
+    assert_eq!(clamped.chars().count(), 200);
+    assert_eq!(clamp_chars("短标题", TASK_TITLE_MAX_CHARS), "短标题");
+    assert_eq!(
+        clamp_chars(&"项".repeat(60), PROJECT_TITLE_MAX_CHARS),
+        "项".repeat(50)
+    );
+}
+
+#[test]
+fn command_palette_matches_english_aliases() {
+    use orbit_gpui::views::command_palette::{Command, filter_commands};
+    assert!(filter_commands("CTRL", &[]).is_empty());
+    assert_eq!(
+        filter_commands("new task", &[])[0].command,
+        Command::NewTask
+    );
+    assert_eq!(
+        filter_commands("theme", &[])[0].command,
+        Command::ToggleTheme
+    );
+    assert!(
+        filter_commands("kanban", &[])
+            .iter()
+            .any(|item| item.command == Command::ViewKanban)
+    );
+    assert!(
+        filter_commands("dark", &[])
+            .iter()
+            .any(|item| item.command == Command::ToggleTheme)
+    );
+    assert!(!filter_commands("新建", &[]).is_empty());
+}
+
+#[test]
+fn subtask_tree_flattens_dfs_with_depth_and_cycle_fallback() {
+    use orbit_core::models::business::TodoSubtask;
+    use orbit_gpui::logic::flatten_subtask_tree;
+
+    let make = |id: i64, uuid: &str, parent: Option<&str>| TodoSubtask {
+        id,
+        uuid: uuid.to_string(),
+        task_id: 1,
+        title: uuid.to_string(),
+        done: 0,
+        done_at: None,
+        position: id as f64,
+        parent_uuid: parent.map(str::to_string),
+        is_deleted: 0,
+        created_at: 0,
+        updated_at: 0,
+        deleted_at: None,
+        version: 1,
+    };
+    let subtasks = vec![
+        make(1, "a", None),
+        make(2, "b", Some("a")),
+        make(3, "c", Some("b")),
+        make(4, "orphan", Some("missing")),
+        make(5, "self", Some("self")),
+        make(6, "f", Some("g")),
+        make(7, "g", Some("f")),
+        make(8, "h", Some("f")),
+        make(9, "blank", Some("  ")),
+    ];
+    let rows = flatten_subtask_tree(&subtasks);
+    let order: Vec<(&str, usize)> = rows
+        .iter()
+        .map(|row| (subtasks[row.index].uuid.as_str(), row.depth))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("a", 0),
+            ("b", 1),
+            ("c", 2),
+            ("orphan", 0),
+            ("self", 0),
+            ("f", 0),
+            ("h", 1),
+            ("g", 0),
+            ("blank", 0),
+        ]
+    );
+    assert!(flatten_subtask_tree(&[]).is_empty());
+}
+
+#[test]
 fn mica_build_threshold_matches_windows_11_21h2() {
     assert!(!orbit_gpui::mica::mica_supported_for_build(21999));
     assert!(orbit_gpui::mica::mica_supported_for_build(22000));

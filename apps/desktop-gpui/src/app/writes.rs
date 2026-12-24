@@ -171,6 +171,14 @@ impl OrbitApp {
         self.toggle_selected(id, cx);
         self.sync_views(cx);
     }
+    /// 清空多选（独立视图行内 Esc 调用；Tauri 行级 Escape 同口径）。
+    pub fn clear_selection_public(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_ids.is_empty() {
+            self.selected_ids.clear();
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
     /// 批量完成：一次 runtime 内循环写库，完成后只 reload 一次。
     pub(super) fn complete_selected(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
@@ -551,7 +559,10 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let title = self.edit_project_title.read(cx).value().trim().to_string();
+        let title = logic::clamp_chars(
+            self.edit_project_title.read(cx).value().trim(),
+            logic::PROJECT_TITLE_MAX_CHARS,
+        );
         if title.is_empty() {
             if let Some(edit) = self.edit_project.as_mut() {
                 edit.error = Some("项目名称不能为空".into());

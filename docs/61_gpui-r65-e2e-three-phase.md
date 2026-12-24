@@ -63,6 +63,25 @@
 
 > 审计方法：`gpui-parity.mjs` 能力差集 + `ui-entry-parity.mjs` 入口差集 + 逐视图对照 Tauri 组件与 GPUI 实现；逐文件中文文案差集仅用于定位差异点，均人工复核为文案变体或已对齐。本轮未发现除 F1/F2 外的新功能缺口。
 
+### 阶段一补丁 · 审计发现的功能缺口收口（2026-12-25）
+
+逐视图深度审计（Tauri 参考实现 ↔ GPUI 实现）确认无整块功能域缺失，另发现 10 项边界行为差异，已全部收口：
+
+| # | 缺口 | 收口实现 | 验证 |
+| --- | --- | --- | --- |
+| 1 | 快速添加连按 Enter 重复建任务（P1） | `OrbitApp.quick_add_inflight` 在途锁：Enter/提交入口拦截、成功/失败回调复位（Tauri `submitLock` 同口径） | 读代码路径确认；e2e 快速添加步骤回归 |
+| 2 | 多层子任务层级/顺序错误 | `logic::flatten_subtask_tree`（DFS + depth，父缺失/自引用/成环回落顶层）；`detail.rs` 按深度缩进 `depth*14+4` | `pure_logic` 新增用例（含三层/断链/自引用/环/空白父） |
+| 3 | 日历行/时间轴块仅鼠标可操作 | 行与块补 `role=Button` / `tab_index` / `aria_label`（带完成态或时段）/ `focus_visible` / Enter·Space 打开详情 | check/clippy 0 |
+| 4 | 键盘 Tab 聚焦行时 `x` 无效 | 列表/表格/看板行 `x` 直接切换该行多选，行内 `Esc` 清空多选；表格走 `toggle_selected_public` / `clear_selection_public` | check/clippy 0 |
+| 5 | 行无障碍名缺完成态 / 无 live region | 列表/表格/看板/日历行统一 `"{已完成|未完成}任务：{title}"`（Tauri 同文）；GPUI 0.3 的 div 无 `aria_live` API（已在边界登记） | check/clippy 0 |
+| 6 | 快速添加解析 chips 不可键盘取消 | 每枚 chip 补 `role=Button` / `tab_index` / `aria_label("取消：…")` / Enter·Space 取消 / 焦点环 | check/clippy 0 |
+| 7 | 评论输入框 Esc 直接关详情 | 评论撰写态 `comment_composing`：默认折叠「添加评论」入口，展开态 Esc/取消/提交收起并归还根焦点（`focus_root`），Ctrl+Enter 提交 | check/clippy 0 |
+| 8 | 命令面板不识别 Tauri 英文别名 | `Command::keywords()` 补 `new task` / `theme` / `kanban` / `list` / `dark` 等别名并参与过滤 | `pure_logic` 新增用例 |
+| 9 | 分诊连按快捷键双写/跳卡 | `TriageDialog.busy` 在途锁：所有写路径串行化，回调复位；在途时键盘除 Esc 外拦截 | check/clippy 0 |
+| 10 | 输入长度上限未生效 | `logic::TASK_TITLE_MAX_CHARS=200` / `PROJECT_TITLE_MAX_CHARS=50` / `clamp_chars`；新建标题与项目编辑实时钳回 + 落库防御截断 | `pure_logic` 新增用例 |
+
+> 阶段一补丁验证：`pure_logic` **182 passed**；`workflow` **4 passed**；check / clippy / fmt 0。
+
 ## 4. 验证门禁（每阶段与终验）
 
 ```bash

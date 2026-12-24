@@ -755,6 +755,8 @@ pub struct OrbitApp {
     qa_reminder: Option<i64>,
     /// 快速添加预览 chips 的逐项取消集合（due/priority/project/label/duration/repeat/reminder）。
     qa_dismissed: HashSet<String>,
+    /// 快速添加提交在途锁（防连按 Enter 重复建任务；Tauri `submitLock` 同口径）。
+    quick_add_inflight: bool,
     selected_task: Option<i64>,
     /// C6：当前打开右键菜单的任务（表格行画 1px 描边，菜单关闭即清）。
     pub(crate) context_row: Option<i64>,
@@ -1462,6 +1464,7 @@ impl OrbitApp {
             qa_project: None,
             qa_reminder: None,
             qa_dismissed: HashSet::new(),
+            quick_add_inflight: false,
             selected_task: None,
             context_row: None,
             details_open: true,
@@ -1727,6 +1730,21 @@ impl OrbitApp {
                     && !input.read(cx).is_composing()
                 {
                     this.save_detail(window, cx);
+                }
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.edit_project_title,
+            window,
+            |_this, input, event: &InputEvent, window, cx| {
+                if let InputEvent::Change = event {
+                    // 实时 50 字符上限（Tauri 编辑项目 maxLength=50）：超限即钳回。
+                    let value = input.read(cx).value().to_string();
+                    if value.chars().count() > logic::PROJECT_TITLE_MAX_CHARS {
+                        let clamped = logic::clamp_chars(&value, logic::PROJECT_TITLE_MAX_CHARS);
+                        input.update(cx, |state, cx| state.set_value(clamped, window, cx));
+                    }
                 }
             },
         ));
@@ -2316,6 +2334,11 @@ impl OrbitApp {
     /// 打开右侧详情面板（Argus 348px 内联面板，与标题栏/行点击同一入口）。
     pub fn open_detail(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.select_task(id, window, cx);
+    }
+
+    /// 归还根键盘焦点（弹层/输入框收起后恢复全局快捷键；Tauri 焦点归还同口径）。
+    pub fn focus_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
     }
 
     /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
@@ -3586,9 +3609,16 @@ impl OrbitApp {
         }
         let mut row = div().flex().items_center().gap(px(4.)).h(px(22.));
         for (key, label) in chips {
+            let aria = SharedString::from(format!("取消：{label}"));
+            let chip_id = SharedString::from(format!("qa-chip-{key}"));
+            let dismiss_click = key.clone();
+            let dismiss_key = key;
             row = row.child(
                 div()
-                    .id(SharedString::from(format!("qa-chip-{key}")))
+                    .id(chip_id)
+                    .role(Role::Button)
+                    .aria_label(aria)
+                    .tab_index(0)
                     .flex()
                     .items_center()
                     .gap(px(3.))
@@ -3599,11 +3629,19 @@ impl OrbitApp {
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.accent)
                     .cursor_pointer()
+                    .focus_visible(move |style| style.bg(p.accent.opacity(0.2)))
                     .child(label)
                     .child(widgets::icon(icons::X, 10., p.accent))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.qa_dismissed.insert(key.clone());
+                        this.qa_dismissed.insert(dismiss_click.clone());
                         cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            this.qa_dismissed.insert(dismiss_key.clone());
+                            cx.notify();
+                        }
                     })),
             );
         }
@@ -3623,6 +3661,9 @@ impl OrbitApp {
     }
 
     fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_add_inflight {
+            return;
+        }
         let raw = self.quick_add.read(cx).value().to_string();
         let raw = raw.trim().to_string();
         if raw.is_empty() {
@@ -3720,6 +3761,7 @@ impl OrbitApp {
             .filter(|id| !dismissed.contains(&format!("label:{id}")))
             .collect();
 
+        self.quick_add_inflight = true;
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -3782,6 +3824,7 @@ impl OrbitApp {
             match result.unwrap_or_else(|error| Err(error.to_string())) {
                 Ok((task, reminder_failed, attached_labels, reminder)) => {
                     this.update_in(cx, |this, window, cx| {
+                        this.quick_add_inflight = false;
                         this.reset_quick_add(window, cx);
                         this.notice = Some("已添加任务".into());
                         if reminder_failed {
@@ -3799,6 +3842,7 @@ impl OrbitApp {
                 }
                 Err(error) => {
                     this.update(cx, |this, cx| {
+                        this.quick_add_inflight = false;
                         this.notice = Some(format!("创建失败：{error}").into());
                         cx.notify();
                     })

@@ -86,15 +86,32 @@ impl OrbitApp {
             .items_center()
             .w_full()
             .role(Role::Button)
-            .aria_label(SharedString::from(task.title.clone()))
-            // 键盘可达：Tab 聚焦行，Enter/Space 都打开详情（完成切换走勾选框或 x）。
+            .aria_label(SharedString::from(format!(
+                "{}任务：{}",
+                if done { "已完成" } else { "未完成" },
+                task.title
+            )))
+            // 键盘可达：Tab 聚焦行，Enter/Space 打开详情，x 多选，Esc 退出多选。
             .tab_index(0)
             .focus_visible(move |style| style.bg(p.accent_soft()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    this.select_task(id, window, cx);
-                    // 行已处理，阻止冒泡到根层列表导航（否则 Enter 会打开后立即关闭）。
-                    cx.stop_propagation();
+                match event.keystroke.key.as_str() {
+                    "enter" | "space" => {
+                        this.select_task(id, window, cx);
+                        // 行已处理，阻止冒泡到根层列表导航（否则 Enter 会打开后立即关闭）。
+                        cx.stop_propagation();
+                    }
+                    "x" => {
+                        this.toggle_selected(id, cx);
+                        cx.stop_propagation();
+                    }
+                    "escape" if !this.selected_ids.is_empty() => {
+                        this.selected_ids.clear();
+                        this.sync_views(cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
                 }
             }))
             .h(px(ROW_HEIGHT))
