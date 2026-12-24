@@ -25,6 +25,20 @@
 
 ## [Unreleased]
 
+### CMP 第四十轮（终验）：全量回归、构建产物与发布彩排（2026-12-25）
+
+- **全量回归**：`desktopTest --rerun-tasks` **423/423 通过**（113 suites，0 fail/0 error/0 skip，10m32s）；运行时记分板 `SCORECARD_OK`（20k 单编辑 361B / 34,307.98×，100k 172,014.07×；2k 批量 2,881B / 4,298.92× 与 21,554.00×；20k 搜索编辑后 4.777ms、统计 0.684ms）。
+- **构建产物**：Debug APK **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**；`aapt2` 校验 Release APK 包名 `cn.wait.orbit.cmp`、versionName 0.1.5、versionCode 11、targetSdk 36、compileSdk 37。
+- **发布彩排**：10 项静态/发版门禁全绿（含 `release-readiness` 10 项、`release-rollback` 18 项、`beta-version` 14 项、`cmp-mobile` 14 项），`parity-report` **10/10** 生成 `docs/对齐报告-CMP-2026-12-25.md`；beta 回滚清单本地演练通过；MSI 本机受 zh-CN WiX 输出本地化限制（CI en-US 构建），无 adb 设备（性能采样显式 SKIP）。
+
+### NSH 第 78 轮：功能对齐 / UI 优化 / 性能优化端到端交付（2026-12-25）
+
+- **工具链**：nsh nightly `b57d470`（`nsh 0.11.0 nightly 2026-12-23`，`nsh upgrade nightly` 确认 latest；`nsh-kit`=随行 `nsh/base`）+ `nsh-core = "=0.11.0"`；main 同步（合入远端 GPUI R64/R65 与 CMP 第四十轮）。
+- **功能对齐**：列表状态多选/优先级筛选 + 开始时间排序（空值恒沉底/默认方向/表格开始列）；看板按标签/截止日期分组 + 跨列换主标签/改期 + 列内完成与提醒徽标；同步冲突记录（待处理/全部、载荷解析与字段 diff、损坏禁用、恢复/清空二次确认、中文化）；同步生命周期（启动延迟强制同步、退出 flush 遮罩、标题栏状态钮、后台失败退避、KeyMismatch 自动引导与恢复区解锁/v2 升级/确认）；新建任务描述 Markdown 双态（5000 上限/Esc/Ctrl+Enter）与提醒快捷档/日期时间选择器；QuickAdd 内联截止/提醒/优先级/项目控件（NLP 显式优先）；附件未缓存「立即同步」、32px 缩略图有界缓存、全局 Ctrl+V、移除二次确认、未缓存预览守卫。
+- **UI 优化**：新控件全部走 kit 原语/主题 token/焦点环/motion-reduce；冲突工具条独立换行适配窄窗；新建任务描述焦点与 Esc/Ctrl+Enter 收起闭环。
+- **性能优化**：`visibleTasks` 单遍过滤（视图/状态/优先级/隐藏完成/保存筛选合并）、看板项目列序 computed 缓存、附件缩略图 ≤40 条 LRU、看板标签/截止单遍分桶、排序空值比较器去每比较读信号。
+- **验证**：`nsh check` ok（0 errors/0 warnings）、`tsc --noEmit` 0、无头用例 **143/143 ×2**、`nsh-style-audit` **60/60**、`nsh-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `oss-parity` 全绿；20k 打包探针与产物指纹见 `docs/62_nsh-r78-e2e-2026-12-25.md`。
+
 ### CMP 第四十轮（阶段二）：灰度发布通道与回滚闭环（2026-12-25）
 
 - **应用内双通道更新**：`AppSettings.updateChannel`（STABLE/BETA，本机偏好，导入不覆盖）+ 关于页「更新通道」下拉偏好行；`UpdateService` 支持稳定 `latest-cmp.json` 与预览 `latest-cmp-beta.json`（`tag=cmp-beta`、可选 `version_code`）；版本比较升级为 SemVer 2.0（预发布数字/字典序）并在同版本名时比较 `version_code`；旧稳定清单缺省字段向后兼容。

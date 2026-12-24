@@ -1218,3 +1218,14 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - **阶段二·UI**：活动行可换行排版；任务右键菜单按窗高约束 + ScrollArea；snackbar/日历格/看板列/任务行/表格行/看板卡补 motion-reduce 与焦点环/角色标签；快速添加 NLP 预览改 computed 单次解析、多行占位符顶对齐。
 - **阶段三·性能**：`snapshot` 路由支持 `compact:true`，`refresh` 走紧凑列式快照并去掉详情双拉；命令面板/全局搜索 computed + top-k/O(1) 激活行 + 请求序号防旧回包；`reminderTaskIds`/`taskById`/`Intl.Collator`/过滤零二次拷贝/看板单遍分桶；周回顾批量顺延仅刷新一次。
 - **终验**：`nsh check` ok、`tsc` 0、无头 **131/131 ×2**、`nsh-style-audit` **51/51**、`nsh-parity` 全绿；打包/冒烟/20k 探针读数与遗留边界见 docs/47。
+
+
+## 33. 第 78 轮：最新 nightly b57d470、功能对齐、UI/PERF 优化与终验（2026-12-25）
+
+> 完整计划/交付报告、逐节点验收与边界见 [`docs/62_nsh-r78-e2e-2026-12-25.md`](62_nsh-r78-e2e-2026-12-25.md)。
+
+- **工具链**：`nsh upgrade nightly` → `nsh 0.11.0 (b57d470 nightly 2026-12-23)` 为 latest（官方 `nightly` tag 一致；上游 12-24 main 尚未产出新 nightly），`nsh-core = "=0.11.0"`；nsh-kit 为随行 `nsh/base`（无独立包）；合入远端 GPUI R64/R65 与 CMP 第四十轮，main 同步。
+- **阶段一·功能对齐**：列表状态多选/优先级筛选与开始时间排序（due/start 空值恒沉底、`BASE_SORT_DIR`、表格开始列）；看板按标签/截止日期分组（五桶+代表时刻 18:00、跨列换主标签/改期、列内完成钮与标签/提醒徽标）；同步冲突记录（待处理/全部、载荷解析与字段 diff、载荷损坏禁用、恢复/清空二次确认、表/字段中文化）；同步生命周期（启动延迟强制同步、退出 flush 遮罩、标题栏状态钮、后台失败指数退避、KeyMismatch 自动引导一次与恢复区解锁/v2 升级/确认弹层）；新建任务描述 Markdown 双态（5000 上限/计数/Esc/Ctrl+Enter）与提醒快捷档/日期时间选择器；QuickAdd 内联截止/提醒/优先级/项目控件（NLP 显式命中 > 手动选择 > 视图默认，提醒随手创建）；附件未缓存「立即同步」、32px 缩略图（≤40 条有界 LRU）、全局 Ctrl+V、移除二次确认、未缓存预览守卫。
+- **阶段二·UI**：新控件全走 kit 原语/主题 token/焦点环/motion-reduce；冲突列表工具条独立换行适配窄窗；新建任务描述 Esc/Ctrl+Enter 由 keymap 在输入框焦点内消费（不误关弹层）；看板卡/附件行与既有 hover/focus 语言一致。
+- **阶段三·性能**：`visibleTasks` 单遍过滤（视图谓词/状态/优先级/隐藏完成/保存筛选合并一次遍历）、看板项目列序 computed 缓存、看板标签/截止单遍分桶、附件缩略图有界缓存、排序比较器空值先行短路；20k 打包探针与产物指纹见 docs/61。
+- **终验**：`nsh check` ok、`tsc` 0、无头 **143/143 ×2**、`nsh-style-audit` **60/60**、`nsh-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `oss-parity` 全绿；打包/冒烟/20k 探针读数与边界见 docs/61。

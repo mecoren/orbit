@@ -572,41 +572,40 @@ export function ConflictSection() {
         <Row
           title="冲突列表"
           summary={onlyPending() ? `待处理 ${pendingCount()} 条` : `共 ${conflicts().length} 条`}
-        >
-          <View class="flex-row items-center gap-[6px]">
-            <Button
-              size="sm"
-              variant={onlyPending() ? "primary" : "default"}
-              onPress={() => {
-                expandedId.set(null);
-                onlyPending.set(true);
-              }}
-            >
-              待处理
-            </Button>
-            <Button
-              size="sm"
-              variant={!onlyPending() ? "primary" : "default"}
-              onPress={() => {
-                expandedId.set(null);
-                onlyPending.set(false);
-              }}
-            >
-              全部
-            </Button>
-            <Button size="sm" onPress={() => void loadConflicts(onlyPending())}>
-              刷新
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={conflicts().length === 0}
-              onPress={() => clearOpen.set(true)}
-            >
-              清空记录
-            </Button>
-          </View>
-        </Row>
+        />
+        <View class="px-[16px] pb-[10px] flex-row items-center gap-[6px] flex-wrap">
+          <Button
+            size="sm"
+            variant={onlyPending() ? "primary" : "default"}
+            onPress={() => {
+              expandedId.set(null);
+              onlyPending.set(true);
+            }}
+          >
+            待处理
+          </Button>
+          <Button
+            size="sm"
+            variant={!onlyPending() ? "primary" : "default"}
+            onPress={() => {
+              expandedId.set(null);
+              onlyPending.set(false);
+            }}
+          >
+            全部
+          </Button>
+          <Button size="sm" onPress={() => void loadConflicts(onlyPending())}>
+            刷新
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={conflicts().length === 0}
+            onPress={() => clearOpen.set(true)}
+          >
+            清空记录
+          </Button>
+        </View>
         <If when={conflicts().length === 0}>
           <View class="px-[16px] pb-[12px]">
             <UiText textType="body2" tone="muted">

@@ -514,7 +514,7 @@ const flowChecks = [
   },
   {
     label: "第 78 轮三阶段计划与交付文档",
-    file: "docs/61_nsh-r78-e2e-2026-12-25.md",
+    file: "docs/62_nsh-r78-e2e-2026-12-25.md",
     needle: "完成判据",
   },
   {

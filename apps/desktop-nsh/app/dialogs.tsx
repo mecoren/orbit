@@ -1,5 +1,5 @@
 // 新建任务 / 新建项目：app/kit 的 Dialog + 字段原语，不手搓弹层。
-import { effect, linkedSignal, signal, Text, View, windowSize } from "nsh";
+import { effect, keymap, linkedSignal, signal, Text, View, windowSize } from "nsh";
 import {
   Button,
   Checkbox,
@@ -459,6 +459,18 @@ export function NewTaskDialog() {
       endMs: reminderEndMs({ start_date: startMs, due_date: dueMs, duration_minutes: duration }),
     });
   };
+
+  // 描述编辑态：Esc 收起回预览、Ctrl/Cmd+Enter 完成（对齐 Tauri DescriptionDraft）。
+  effect(() => {
+    if (!newTaskOpen() || !descEditing()) return;
+    const offs = [
+      keymap.bind("escape", () => descEditing.set(false), { when: "always" }),
+      keymap.bind("mod+enter", () => descEditing.set(false), { when: "always" }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  });
 
   return (
     <>
