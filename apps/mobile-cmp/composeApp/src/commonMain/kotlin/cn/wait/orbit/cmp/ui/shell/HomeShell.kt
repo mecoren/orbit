@@ -348,10 +348,8 @@ private fun OrbitBottomNav(
     modifier: Modifier = Modifier,
 ) {
     val today = todayLocal().epochDay()
-    val todayCount = remember(state.repo.tasksRevision, today) {
-        state.repo.activeTasks.count { task ->
-            !task.done && task.dueDate != null && task.dueDate <= today
-        }
+    val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
+        state.repo.insights(today).todayActionCount
     }
     val modules = state.bottomModules
     val items = remember(modules, todayCount) {
@@ -431,10 +429,8 @@ private fun OrbitNavigationRail(
 ) {
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
-    val todayCount = remember(state.repo.tasksRevision, today) {
-        state.repo.activeTasks.count { task ->
-            !task.done && task.dueDate != null && task.dueDate <= today
-        }
+    val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
+        state.repo.insights(today).todayActionCount
     }
     NavigationRail(
         modifier = Modifier.fillMaxHeight(),

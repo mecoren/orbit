@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十七轮收尾）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十九轮运行时引擎）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -414,6 +414,17 @@
 | UI 表现力（阶段三） | ✅ | `orbitTween`/`orbitSpring` + 减弱动态开关（外观页持久化、根装配注入）；按压弹簧、微光骨架、数值滚动、错峰入场原语；接入任务行/详情标题/统计数字与分布条/热力图/日历月网格/搜索骨架/同步阶段/FAB；`Round38MotionUiTest` 2 例 |
 | 功能覆盖（阶段四） | ✅ | Logbook 完成历史（「更多」菜单 + 已完成卡入口、项目/时间筛选、恢复/删除撤销、空态）；看板跨列拖拽（把手长按、五档纯函数落点、列高亮/浮层、撤销）；表格五列表头排序（升降序/空值沉底/设置持久化）；`Round38FeatureTest` 6 例 |
 | 门禁与构建 | ✅ | 全量 `desktopTest`、静态门禁（style/token/parity/ktlint 基线随行号重建）、Android Debug 构建通过 |
+
+## 一之二十六、第三十九轮：运行时引擎 2.0（2026-12-24，阶段一）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 增量搜索索引 | ✅ | `SearchIndex` 小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay 只叠加变更文档，`updatedAt` 变化或增删重排才重建；100k 热命中 2.4ms、编辑后 3.2ms（原整表扫描约 56ms）；`Round39RepositoryTest` 与全量参考实现逐查询对拍。 |
+| 增量统计索引 | ✅ | `StatsAccumulator` 随同序任务更新 O(变更数) 维护，`repo.stats` 按 revision + 年/日缓存；`Round39RuntimeLogicTest` 80 次随机变更逐步对拍 `StatsCalc.aggregate`；100k 热命中 0.001ms、编辑后 0.86ms。 |
+| 批量派生索引与日志帧 | ✅ | 同序更新取消 8 条上限并一次重建受影响列表；`TaskLookup` overlay 避免每次复制 100k 映射；日志 v2 批量差分帧（短 id 编码 + 共享字段列 + 活动追加 + 特殊/派生任务全量项）让 2k 批量完成只追加单帧 **2,881B**（20k 写放大 4,299×、100k 21,554×），单编辑零快照重写；v1 帧含旧 AAD 加密兼容（`JournalPersistenceTest` 4 新例）。 |
+| 有界投影缓存与统一摘要 | ✅ | `BoundedProjectionCache` 32/16/4 项有界 LRU；`repo.taskList` / `repo.stats` / `repo.insights` 统一复用；底栏/导航轨今日计数、每日摘要、启动器角标与桌面小组件共用一次扫描；100k 列表投影缓存命中 0.002ms。 |
+| 记分板 2.0 | ✅ | `CmpScorecardTest` + `cmp-scorecard.mjs` 新增编辑后搜索/统计、缓存命中、2k 批量帧字节与写放大；门禁 50 项（新增 2k 批量为硬 ≥1000×、批量帧 ≤12KB、批量零快照重写/单帧追加、100k 搜索编辑后 ≤12ms、统计编辑后 ≤4ms 等），实测与门槛回写 `cmp-scorecard-baselines.json`。 |
+| 回归 | ✅ | 新增 `Round39RuntimeLogicTest` 6 例 + `Round39RepositoryTest` 3 例 + `JournalPersistenceTest` 4 例；全量测试/门禁/Android 构建见本轮计划文档验证记录。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

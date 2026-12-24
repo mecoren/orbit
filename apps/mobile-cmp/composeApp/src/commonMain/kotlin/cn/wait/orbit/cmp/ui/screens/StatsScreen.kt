@@ -65,7 +65,6 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.DistributionSlice
-import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.data.StatsSummary
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
@@ -92,17 +91,16 @@ private fun rememberStatsSummary(
     today: LocalDate,
 ): StatsSummary {
     val tasks = state.repo.activeTasks
-    val projects = state.repo.projects
     if (tasks.size < LARGE_STATS_PROJECTION_THRESHOLD) {
         return remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
-            StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
+            state.repo.stats(year, today)
         }
     }
-    val initial = remember { StatsCalc.aggregate(tasks, projects, year, today) }
+    val initial = remember { state.repo.stats(year, today) }
     var summary by remember { mutableStateOf(initial) }
     LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision, year) {
         summary = withContext(Dispatchers.Default) {
-            StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
+            state.repo.stats(year, today)
         }
     }
     return summary

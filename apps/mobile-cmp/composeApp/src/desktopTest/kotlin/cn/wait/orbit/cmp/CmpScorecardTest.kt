@@ -198,6 +198,7 @@ class CmpScorecardTest {
 
         // 搜索：仓库就绪后测 5 次，保留派生索引缓存的影响（与生产查询路径一致）。
         val searchRepo = OrbitRepository(CountingStorage(encoded))
+        searchRepo.search("性能任务 1")
         val searchTimes =
             sampleMs(warmups = 1, runs = 5) {
                 searchRepo.search("性能任务 1")
@@ -205,6 +206,50 @@ class CmpScorecardTest {
         assertTrue(searchRepo.search("性能任务 1").tasks.isNotEmpty())
         metrics["searchMs"] = round3(median(searchTimes))
         metrics["searchP95Ms"] = round3(p95(searchTimes))
+        metrics["searchWarmMs"] = round3(median(searchTimes))
+
+        // 索引后的首次查询：包含一次同序变更的派生索引/搜索文档增量和查询本身。
+        val searchEditRepo = OrbitRepository(CountingStorage(encoded))
+        searchEditRepo.search("性能任务 1")
+        val searchEditIds = tasks.filter { !it.done }.take(10).map { it.id }
+        val searchAfterEdit =
+            searchEditIds.map { id ->
+                searchEditRepo.toggleDone(id)
+                val start = System.nanoTime()
+                val hit = searchEditRepo.search("性能任务 1")
+                val ms = (System.nanoTime() - start) / 1_000_000.0
+                assertTrue(hit.tasks.isNotEmpty())
+                ms
+            }
+        metrics["searchAfterEditMs"] = round3(median(searchAfterEdit))
+
+        val fixedToday = LocalDate(2026, 12, 24)
+        val statsRepo = OrbitRepository(CountingStorage(encoded))
+        statsRepo.stats(2026, fixedToday)
+        val statsWarmTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                statsRepo.stats(2026, fixedToday)
+            }
+        metrics["statsWarmMs"] = round3(median(statsWarmTimes))
+        val statsEditIds = tasks.filter { !it.done }.drop(10).take(10).map { it.id }
+        val statsAfterEdit =
+            statsEditIds.map { id ->
+                statsRepo.toggleDone(id)
+                val start = System.nanoTime()
+                val summary = statsRepo.stats(2026, fixedToday)
+                val ms = (System.nanoTime() - start) / 1_000_000.0
+                assertTrue(summary.total > 0)
+                ms
+            }
+        metrics["statsAfterEditMs"] = round3(median(statsAfterEdit))
+
+        val filterRepo = OrbitRepository(CountingStorage(encoded))
+        filterRepo.taskList(spec, options, emptySet())
+        val filterWarmTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                filterRepo.taskList(spec, options, emptySet())
+            }
+        metrics["filterWarmMs"] = round3(median(filterWarmTimes))
 
         // 单条勾选 200 次：异步落盘生产档，分别记录主线程变异耗时与单次落盘字节。
         val toggleRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
@@ -249,6 +294,20 @@ class CmpScorecardTest {
         }
         runBlocking { batchRepo.flush() }
         metrics["batchDoneMs"] = round3(median(batchTimes))
+
+        val batchStorage = CountingStorage(encoded)
+        val batchPersistRepo = OrbitRepository(batchStorage, asyncPersist = true)
+        runBlocking { batchPersistRepo.flush() }
+        batchStorage.resetCounters()
+        val batchResult = batchPersistRepo.batchSetDone(batchIds)
+        runBlocking { batchPersistRepo.flush() }
+        val batchPersistBytes = batchStorage.writtenBytes.coerceAtLeast(0L)
+        metrics["batchPersistBytes"] = batchPersistBytes.toDouble()
+        metrics["batchSnapshotWrites"] = batchStorage.snapshotWrites.toDouble()
+        metrics["batchJournalAppends"] = batchStorage.journalAppends.toDouble()
+        metrics["batchWriteAmplificationRatio"] =
+            if (batchPersistBytes > 0) round3(fullBytes.toDouble() / batchPersistBytes) else 0.0
+        assertTrue(batchResult.changed > 0)
 
         return metrics
     }

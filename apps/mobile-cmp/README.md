@@ -306,6 +306,8 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 - 启动/内存以模拟器 Release 实测为准（`perf-metrics/cmp-mobile.mjs`：冷启动 p50 约 0.8–2.0s、warm p50 约 0.5–1.0s、PSS 约 32–40MB；阈值缺失/指标缺项 fail-closed exit 1，software-gpu 下 jank 记 null 并按门禁显式 SKIP，不伪造真机帧数据）；20k 纯逻辑探针（过滤/统计/JSON）纳入全量测试。
 - 桌面性能记分板（第三十八轮）：`node ../../perf-metrics/cmp-scorecard.mjs --run --gate` 跑 1k/20k/100k 任务固定夹具并输出 `cmp-scorecard.json`；基线读数与 gates 存 `perf-metrics/cmp-scorecard-baselines.json`，fail-closed 防数量级回归。
 - 快照 + 增量日志（第三十八轮）：生产存储支持日志的平台在单任务编辑时只追加一帧（20k 实测 355B，写放大 34,887×；原整库快照 12.4MB）；同序更新/首尾增删走增量，重排与恢复导入整库兜底；快照带序号、日志帧带 AAD，启动重放并修复坏尾，64 帧/256KB 自动压缩。
+- 增量运行时引擎（第三十九轮）：搜索改为小写文档索引 + `updatedAt` 降序桶（命中 20 条提前结束，overlay 增量更新）；统计由增量累加器维护并按 revision + 年/日缓存摘要；列表投影/根装配摘要（底栏角标、每日摘要、桌面小组件）按 revision 做有界缓存并合并为一次扫描。`IncrementalJournal` v2 增加批量差分帧（共享字段列 + 短 id 编码 + 活动追加 + 重复任务派生项），2k 批量完成只追加 **2,881B** 单帧（20k 写放大 **4,299×**、100k **21,554×**），旧 v1 帧继续可读。
+- 记分板 2.0（第三十九轮实测，Windows 11 / JDK 25）：100k 搜索热命中 **2.4ms**、编辑后 **3.2ms**（基线 56ms）；统计热命中 **0.001ms**、编辑后 **0.86ms**（基线 14.8ms）；列表投影缓存命中 **0.002ms**；100k 单条勾选 **4.4ms**、冷加载 **339ms**、堆 **117MB**；门禁阈值与实测见 `perf-metrics/cmp-scorecard-baselines.json`。
 
 ## 发版
 

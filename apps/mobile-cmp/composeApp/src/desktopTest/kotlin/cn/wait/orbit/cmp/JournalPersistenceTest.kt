@@ -1,6 +1,9 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
+import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.data.IncrementalJournal
+import cn.wait.orbit.cmp.data.OrbitDelta
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.WrongPasswordException
@@ -364,6 +367,112 @@ class JournalPersistenceTest {
             repo.archiveProject(1L)
             verifyDerived(repo)
             repo.flush()
+        }
+
+    @Test
+    fun batchDoneWritesCompactFrameAndReplaysExactTasks() =
+        runBlocking {
+            val data = seedData(4_000)
+            val storage = JournalStorage(encoded(data))
+            val repo = OrbitRepository(storage, asyncPersist = true)
+            repo.flush()
+            storage.snapshotWrites = 0
+            storage.journalAppends = 0
+            storage.journalBytes = 0
+            val ids = data.tasks.filter { !it.done }.take(2_000).map { it.id }
+
+            val result = repo.batchSetDone(ids)
+            repo.flush()
+            assertTrue(result.changed >= 2_000)
+            assertEquals(0, storage.snapshotWrites)
+            assertEquals(1, storage.journalAppends)
+            assertTrue(storage.journalBytes < 12_000, "批量帧 ${storage.journalBytes}B 应小于 12KB")
+            assertTrue(storage.journal!!.contains("\"batchDone\""))
+            val afterDone = OrbitRepository(storage)
+            assertEquals(repo.data.tasks, afterDone.data.tasks)
+            assertEquals(repo.data.nextId, afterDone.data.nextId)
+
+            storage.snapshotWrites = 0
+            storage.journalAppends = 0
+            repo.batchSetDone(ids)
+            repo.flush()
+            assertEquals(0, storage.snapshotWrites)
+            assertEquals(1, storage.journalAppends)
+            val afterReopen = OrbitRepository(storage)
+            assertEquals(repo.data.tasks, afterReopen.data.tasks)
+            assertEquals(repo.data.nextId, afterReopen.data.nextId)
+        }
+
+    @Test
+    fun batchUpdateWritesSharedFieldFrameAndReplaysExactTasks() =
+        runBlocking {
+            val data = seedData(600)
+            val storage = JournalStorage(encoded(data))
+            val repo = OrbitRepository(storage, asyncPersist = true)
+            repo.flush()
+            storage.snapshotWrites = 0
+            storage.journalAppends = 0
+            storage.journalBytes = 0
+            val ids = data.tasks.take(300).map { it.id }
+            val due = LocalDate(2026, 12, 24).toEpochDays().toInt() + 3
+            repo.batchUpdate(ids) { it.copy(priority = 4, dueDate = due) }
+            repo.flush()
+            assertEquals(0, storage.snapshotWrites)
+            assertEquals(1, storage.journalAppends)
+            assertTrue(
+                storage.journalBytes < 6_000,
+                "批量字段帧 ${storage.journalBytes}B 过大: ${storage.journal!!.take(900)}",
+            )
+            assertTrue(storage.journal!!.contains("\"batchFields\""))
+            val reloaded = OrbitRepository(storage)
+            assertEquals(repo.data.tasks, reloaded.data.tasks)
+        }
+
+    @Test
+    fun legacyV1JournalFrameDecodesWithLegacyAad() {
+        val data = seedData(4)
+        val updated =
+            data.copy(
+                tasks = data.tasks.mapIndexed { index, task ->
+                    if (index == 0) task.copy(title = "旧帧更新", doneAt = 9) else task
+                },
+            )
+        val delta = IncrementalJournal.diff(data, updated)
+        assertNotNull(delta)
+        val payload = json.encodeToString(OrbitDelta.serializer(), delta)
+        val plainLine = """{"seq":1,"enc":false,"payload":$payload}"""
+        val decoded = IncrementalJournal.decodeFrame(plainLine, null)
+        assertEquals(1L, decoded.seq)
+        assertEquals(updated, IncrementalJournal.apply(data, decoded.delta))
+
+        val key = OrbitCrypto.sha256("journal-key".encodeToByteArray())
+        val nonce = ByteArray(12) { (it + 1).toByte() }
+        val cipher = OrbitCrypto.encryptAad(key, payload.encodeToByteArray(), nonce, "orbit-cmp-journal-v1:1".encodeToByteArray())
+        val encLine =
+            """{"v":1,"seq":1,"enc":true,"nonce":"${nonce.b64()}","payload":"${cipher.b64()}"}"""
+        val decodedEnc = IncrementalJournal.decodeFrame(encLine, key)
+        assertEquals(updated, IncrementalJournal.apply(data, decodedEnc.delta))
+    }
+
+    @Test
+    fun encryptedBatchDoneFrameRoundTripsWithoutPlaintext() =
+        runBlocking {
+            val data = seedData(200)
+            val storage = JournalStorage(encoded(data))
+            val repo = OrbitRepository(storage, asyncPersist = true)
+            repo.flush()
+            repo.enableEncryption("batch-secret")
+            val ids = data.tasks.filter { !it.done }.take(120).map { it.id }
+            storage.snapshotWrites = 0
+            storage.journalAppends = 0
+            repo.batchSetDone(ids)
+            repo.flush()
+            assertEquals(0, storage.snapshotWrites)
+            assertEquals(1, storage.journalAppends)
+            assertTrue(storage.journal!!.contains("\"enc\":true"))
+            assertTrue(!storage.journal!!.contains("日志任务"))
+            val unlocked = OrbitRepository(storage, password = "batch-secret")
+            assertEquals(repo.data.tasks, unlocked.data.tasks)
         }
 
     private fun verifyDerived(repo: OrbitRepository) {
