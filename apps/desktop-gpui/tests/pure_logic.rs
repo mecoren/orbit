@@ -1799,6 +1799,36 @@ fn capacity_hint_matches_tauri_wording() {
 }
 
 #[test]
+fn trash_retention_label_and_streak_today_hint_match_tauri() {
+    use orbit_gpui::date_utils::format_ymd;
+    use orbit_gpui::logic::{DAY_MS, streak_today_hint, trash_expires_label};
+
+    assert_eq!(trash_expires_label(None, 30, 0), "—");
+    let deleted = 1_800_000_000_000i64;
+    let date = format_ymd(deleted);
+    assert_eq!(
+        trash_expires_label(Some(deleted), 0, deleted),
+        format!("删除于 {date}")
+    );
+    assert_eq!(
+        trash_expires_label(Some(deleted), 30, deleted),
+        "30 天后自动清除"
+    );
+    // 剩余不足一天按一天计（TS Math.ceil 同口径）。
+    assert_eq!(
+        trash_expires_label(Some(deleted), 30, deleted + 30 * DAY_MS - 1),
+        "1 天后自动清除"
+    );
+    // 到达保留期边界（含已过期）进入「即将自动清除」。
+    assert_eq!(
+        trash_expires_label(Some(deleted), 30, deleted + 30 * DAY_MS),
+        "即将自动清除"
+    );
+    assert_eq!(streak_today_hint(true), "今天已完成 ✅");
+    assert_eq!(streak_today_hint(false), "今天还没完成任何任务");
+}
+
+#[test]
 fn mica_build_threshold_matches_windows_11_21h2() {
     assert!(!orbit_gpui::mica::mica_supported_for_build(21999));
     assert!(orbit_gpui::mica::mica_supported_for_build(22000));

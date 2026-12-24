@@ -17,6 +17,7 @@ use gpui_kit::*;
 use orbit_core::api::stats_api::{self, ProjectDistRow, StatsAggregate, StatsOverview, StreakData};
 use sqlx::SqlitePool;
 
+use crate::logic;
 use crate::stats_data::{HeatmapLayout, dist_bar_segments, done_percent, layout_heatmap};
 use crate::theme::{self, Palette};
 use crate::ui::motion;
@@ -634,7 +635,11 @@ fn metric_cards(
             "metric-streak",
             "连续完成",
             format!("{} 天", streak.current),
-            format!("最长 {} 天", streak.best),
+            format!(
+                "最长 {} 天 · {}",
+                streak.best,
+                logic::streak_today_hint(streak.done_today)
+            ),
             p.fav,
             epoch,
         ))
@@ -795,7 +800,11 @@ fn summary_cards(
             "streak-current",
             "连续完成",
             format!("{} 天", data.streak.current),
-            format!("最长 {} 天", data.streak.best),
+            format!(
+                "最长 {} 天 · {}",
+                data.streak.best,
+                logic::streak_today_hint(data.streak.done_today)
+            ),
             epoch,
         ))
         .child(div().w(px(1.)).h(px(24.)).bg(p.stroke))

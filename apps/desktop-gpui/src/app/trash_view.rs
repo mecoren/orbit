@@ -141,8 +141,9 @@ impl OrbitApp {
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _window, cx| {
                                 this.confirm = Some(Confirm {
-                                    title: "彻底删除选中项",
-                                    message: "选中条目将被彻底删除，无法恢复。确定继续？".into(),
+                                    title: "彻底删除任务",
+                                    message: "选中条目将被彻底删除，5 秒内可撤销。确定继续？"
+                                        .into(),
                                     label: "彻底删除",
                                     kind: ConfirmKind::PurgeSelected,
                                     hold_seconds: 3,
@@ -256,10 +257,8 @@ impl OrbitApp {
             return div().into_any_element();
         };
         let id = task.id;
-        let deleted = task
-            .deleted_at
-            .map(date_utils::format_date_time)
-            .unwrap_or_else(|| "—".into());
+        let expires_label =
+            logic::trash_expires_label(task.deleted_at, self.trash_retention, self.now_ms());
         let selected = self.trash_selected.contains(&id);
         let expired = self.trash_retention > 0
             && task
@@ -303,19 +302,7 @@ impl OrbitApp {
                     .w(px(150.))
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if expired { p.danger } else { p.faint })
-                    .child(if self.trash_retention <= 0 {
-                        deleted
-                    } else if expired {
-                        format!("{deleted} · 已过期")
-                    } else {
-                        let remaining = task
-                            .deleted_at
-                            .map(|at| self.trash_retention - (self.now_ms() - at) / DAY_MS);
-                        match remaining {
-                            Some(days) if days > 0 => format!("{deleted} · 剩 {days} 天"),
-                            _ => deleted,
-                        }
-                    }),
+                    .child(expires_label),
             )
             .child(
                 widgets::button(
@@ -347,8 +334,9 @@ impl OrbitApp {
                 .h(px(28.))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.confirm = Some(Confirm {
-                        title: "彻底删除",
-                        message: "彻底删除后无法恢复，也不会再进入同步墓碑。确定继续？".into(),
+                        title: "彻底删除任务",
+                        message: "任务及其子任务、评论、提醒将一并被清除，删除后 5 秒内可撤销。确定继续？"
+                            .into(),
                         label: "彻底删除",
                         kind: ConfirmKind::Purge(id),
                         hold_seconds: 0,
