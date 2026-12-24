@@ -60,6 +60,13 @@ const projectNameMap = computed(() => {
   return map;
 });
 
+/** 看板项目列序缓存：中文拼音序只在项目列表变化时重排，切分组/滚动不再重复排序。 */
+const sortedProjects = computed(() =>
+  projects()
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN")),
+);
+
 function projectNameFast(task: Task): string {
   if (task.project_id == null) return "收件箱";
   return projectNameMap().get(task.project_id) ?? "收件箱";
@@ -290,9 +297,7 @@ function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Tas
   const list = visibleTasks();
   const now = Date.now();
   if (group === "project") {
-    const sorted = projects()
-      .slice()
-      .sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
+    const sorted = sortedProjects();
     // 单遍分桶：避免 项目数 × 任务数 的重复扫描。
     const buckets = new Map<number | null, Task[]>();
     for (const task of list) {

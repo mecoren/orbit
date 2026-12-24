@@ -3678,7 +3678,8 @@ test("new task description previews markdown and reminder lists relative presets
   expect(app.texts()).toContain("加粗");
   await app.press("id:new-task-desc-preview");
   await app.waitFor("label:任务描述", { timeout: 15000 });
-  await app.press("text:完成");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:new-task-desc-preview", { timeout: 15000 });
 
   // 设置截止日期后，提醒菜单给出「结束与截止」相对档。
   await app.press("label:选择截止日期");

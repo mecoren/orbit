@@ -188,7 +188,7 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
   `node apps/desktop-nsh/scripts/perf-probe.mjs`（启动耗时 + 内存/CPU 采样）。
   宿主程序 `nsh-windows-host.exe` / `nsh-windows-app.exe` 随官方 nightly zip 的 `nsh/runtime/windows/` 分发，与 `nsh.exe` 同目录；本机用官方 `install.ps1`（`NSH_VERSION=nightly`）或 `nsh upgrade nightly` 保持最新，CI/release 同口径用官方脚本拉最新 nightly。
 - **口径**：信息架构与功能面取 Tauri 桌面版（含日历五档/分诊/周回顾/项目回顾/全局搜索/命令面板/批量/右键菜单/NLP v2）；布局几何与视觉表面取 Apple-inspired 设计体系（同心圆角/字阶/墨色玻璃胶囊，GPUI/Argus 几何基线）；组件层只用 nsh 原生 View/Text/Scroll/Canvas 与 `nsh/base`（零第三方 UI 库，2026-12-15 已移除 `nsh-miuix`，见 `docs/21` §13）；系统集成走 nsh 0.11 原生 API（`singleInstance`、`GlobalShortcut`、`Application.launchAtLogin`、`Tray`、`updater`）；`window.backdrop = "window"` 走 DWM Mica、`titleBar.controls = "app"` + `windowControl` 自绘 46×32 窗口钮、字号走 `setFontScale`、长列表走 `List` 虚拟化；数据目录/主密码/设备标识与其它壳共用。
-- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口、§13 去 miuix 记录、§14–§31 历轮记录）与 `docs/47_nsh-r77-e2e-2026-12-24.md`（第 77 轮三阶段交付）。
+- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口、§13 去 miuix 记录、§14–§33 历轮记录）、`docs/47_nsh-r77-e2e-2026-12-24.md`（第 77 轮三阶段交付）与 `docs/61_nsh-r78-e2e-2026-12-25.md`（第 78 轮三阶段交付）。
   版本真值仍只取 `apps/desktop-tauri/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
 
 ## 版本发布与更新流程（改版本号时自动执行）
