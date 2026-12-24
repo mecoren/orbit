@@ -15,6 +15,8 @@ on:
       - 'scripts/bump-version.mjs'
       - 'perf-metrics/cmp-mobile.*'
       - 'perf-metrics/cmp-mobile-baselines.json'
+      - 'perf-metrics/cmp-scorecard.*'
+      - 'perf-metrics/cmp-scorecard-baselines.json'
       - '.github/workflows/mobile-cmp.yml'
       - '.github/workflows/mobile-cmp-release.yml'
       - '.github/workflows/ci.yml'
@@ -34,6 +36,8 @@ on:
       - 'scripts/bump-version.mjs'
       - 'perf-metrics/cmp-mobile.*'
       - 'perf-metrics/cmp-mobile-baselines.json'
+      - 'perf-metrics/cmp-scorecard.*'
+      - 'perf-metrics/cmp-scorecard-baselines.json'
       - '.github/workflows/mobile-cmp.yml'
       - '.github/workflows/mobile-cmp-release.yml'
       - '.github/workflows/ci.yml'
@@ -111,6 +115,11 @@ jobs:
 
       - name: 对齐度与发版检查报告（汇总静态门禁 + PARITY 差距）
         run: node scripts/parity-report.mjs --out build/parity-report.md
+
+      - name: CMP 桌面性能记分板门禁（fail-closed）
+        run: |
+          node ../../perf-metrics/cmp-scorecard.mjs --self-test
+          node ../../perf-metrics/cmp-scorecard.mjs --run --gate
 
       - name: Upload parity report
         if: always()

@@ -585,7 +585,10 @@ jobs:
           node scripts/release-readiness.mjs --self-test
           node scripts/release-rollback.mjs --self-test
           node ../../perf-metrics/cmp-mobile.mjs --self-test
+          node ../../perf-metrics/cmp-scorecard.mjs --self-test
           node scripts/parity-report.mjs --out build/parity-report.md
+      - name: CMP 桌面性能记分板门禁
+        run: node ../../perf-metrics/cmp-scorecard.mjs --run --gate
       - name: CMP Unit tests（连跑两遍）
         run: |
           chmod +x gradlew
