@@ -19,6 +19,7 @@ impl OrbitApp {
                 22.,
                 false,
             )
+            .aria_label("收起 / 展开侧栏")
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx))),
         );
         children.push(view_header.into_any_element());
@@ -69,11 +70,11 @@ impl OrbitApp {
         if !saved_filters.is_empty() {
             let mut filter_header = shell::nav_section(&p, "筛选器");
             filter_header = filter_header.child(
-                widgets::icon_button(&p, "new-saved-filter", icons::PLUS, 22., false).on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                widgets::icon_button(&p, "new-saved-filter", icons::PLUS, 22., false)
+                    .aria_label("保存当前筛选")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_saved_filter(window, cx);
-                    }),
-                ),
+                    })),
             );
             children.push(filter_header.into_any_element());
             for (id, name, conditions) in saved_filters.iter().cloned() {
@@ -183,6 +184,7 @@ impl OrbitApp {
         let mut project_header = shell::nav_section(&p, "项目");
         project_header = project_header.child(
             widgets::icon_button(&p, "new-project", icons::PLUS, 22., self.show_new_project)
+                .aria_label("新建项目")
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.show_new_project = !this.show_new_project;
                     if this.show_new_project {
@@ -504,6 +506,27 @@ impl OrbitApp {
     }
 
     /// 侧栏项目行（项目树）：深度缩进 + 折叠箭头 + 项目色文件夹 + 未完成计数。
+    /// 选中项目视图（行点击与键盘 Enter/Space 共用）。
+    fn activate_project(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.selection = Selection::Project(id);
+        self.active_filter = None;
+        self.page = Page::Todo;
+        self.selected_task = None;
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    /// 折叠/展开项目子项（箭头点击与键盘 Enter/Space 共用）。
+    fn toggle_project_collapsed(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.collapsed_projects.contains(&id) {
+            self.collapsed_projects.remove(&id);
+        } else {
+            self.collapsed_projects.insert(id);
+        }
+        self.persist_collapsible_state();
+        cx.notify();
+    }
+
     fn project_tree_row(
         &self,
         p: &Palette,
@@ -541,18 +564,27 @@ impl OrbitApp {
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
             .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!(
+                "项目 {}，{} 项未完成",
+                project.title, count
+            )))
+            .aria_selected(selected)
+            .tab_index(0)
+            .focus_visible(move |style| style.opacity(0.7))
             .hover(move |style| {
                 style
                     .bg(if selected { p.accent } else { p.hover })
                     .text_color(if selected { p.on_accent } else { p.ink })
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.selection = Selection::Project(id);
-                this.active_filter = None;
-                this.page = Page::Todo;
-                this.selected_task = None;
-                this.sync_views(cx);
-                cx.notify();
+                this.activate_project(id, cx);
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.activate_project(id, cx);
+                }
             }));
 
         if has_children {
@@ -564,6 +596,15 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .rounded(px(RADIUS))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(format!(
+                        "{}子项目 {}",
+                        if expanded { "折叠" } else { "展开" },
+                        project.title
+                    )))
+                    .aria_expanded(expanded)
+                    .tab_index(0)
+                    .focus_visible(move |style| style.bg(p.hover_strong))
                     .hover(move |style| style.bg(p.hover_strong))
                     .text_color(if selected { p.on_accent } else { p.faint })
                     .child(widgets::glyph(
@@ -574,16 +615,16 @@ impl OrbitApp {
                         },
                         12.,
                     ))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        if this.collapsed_projects.contains(&id) {
-                            this.collapsed_projects.remove(&id);
-                        } else {
-                            this.collapsed_projects.insert(id);
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            this.toggle_project_collapsed(id, cx);
                         }
-                        this.persist_collapsible_state();
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         // 折叠箭头只切展开态，不触发整行的「选中项目」。
                         cx.stop_propagation();
-                        cx.notify();
+                        this.toggle_project_collapsed(id, cx);
                     })),
             );
         } else {
@@ -609,21 +650,32 @@ impl OrbitApp {
                         if selected { p.on_accent } else { color },
                     )),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(project.title.clone()),
-            );
+            .child(crate::ui::tooltip::trigger_styled(
+                ("project-title-tip", id as usize),
+                SharedString::from(format!("{} · {} 项未完成", project.title, count)),
+                None,
+                |inner| inner.flex_1().min_w_0(),
+                div().min_w_0().truncate().child(project.title.clone()),
+                cx,
+            ));
         if review_due {
             row = row.child(
                 div()
                     .id(("review-dot", id as usize))
                     .size(px(6.))
                     .rounded(px(RADIUS_PILL))
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(format!("{} 待回顾", project.title)))
+                    .tab_index(0)
+                    .focus_visible(move |style| style.bg(p.hover_strong))
                     .bg(if selected { p.on_accent } else { p.accent })
                     .cursor_pointer()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            this.open_review(window, cx);
+                        }
+                    }))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_review(window, cx);

@@ -1210,6 +1210,12 @@ impl TableView {
         } else {
             ("icons/star.svg", p.muted.opacity(0.45))
         };
+        let myday_tip = if my_day_today {
+            "移出我的一天"
+        } else {
+            "加入我的一天"
+        };
+        let star_tip = if favorite { "取消收藏" } else { "收藏" };
         cells.push(
             div()
                 .w(px(TRAILING_WIDTH))
@@ -1218,7 +1224,11 @@ impl TableView {
                 .items_center()
                 .justify_end()
                 // A13：行尾「我的一天」+ 星标（Tauri 表格行尾双钮，同位同序）。
-                .child(
+                .child(crate::ui::tooltip::trigger_styled(
+                    ("table-myday-tip", task_id as usize),
+                    myday_tip,
+                    None,
+                    |inner| inner.flex_shrink_0(),
                     div()
                         .id(("table-myday", task_id as usize))
                         .flex()
@@ -1226,6 +1236,8 @@ impl TableView {
                         .justify_center()
                         .size(px(COL_ACTION))
                         .rounded(px(theme::RADIUS_SM))
+                        .role(Role::Button)
+                        .aria_label(myday_tip)
                         .cursor_pointer()
                         .text_color(if my_day_today {
                             Hsla::from(rgb(crate::state::MY_DAY_COLOR))
@@ -1240,8 +1252,13 @@ impl TableView {
                                 app.toggle_my_day_public(task_id, my_day_today, cx)
                             });
                         })),
-                )
-                .child(
+                    cx,
+                ))
+                .child(crate::ui::tooltip::trigger_styled(
+                    ("table-star-tip", task_id as usize),
+                    star_tip,
+                    None,
+                    |inner| inner.flex_shrink_0(),
                     div()
                         .id(("table-star", task_id as usize))
                         .flex()
@@ -1249,6 +1266,8 @@ impl TableView {
                         .justify_center()
                         .size(px(COL_ACTION))
                         .rounded(px(theme::RADIUS_SM))
+                        .role(Role::Button)
+                        .aria_label(star_tip)
                         .cursor_pointer()
                         .text_color(star_color)
                         .hover(move |style| style.bg(p.hover.opacity(0.6)))
@@ -1259,7 +1278,8 @@ impl TableView {
                                 app.set_favorite_public(task_id, !favorite, cx)
                             });
                         })),
-                )
+                    cx,
+                ))
                 .into_any_element(),
         );
 

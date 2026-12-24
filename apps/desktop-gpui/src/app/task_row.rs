@@ -385,33 +385,56 @@ impl OrbitApp {
         }
 
         row = row
-            .child(
+            .child({
                 // 我的一天快捷钮（今日已加入时实心高亮；Tauri 行尾同入口）。
-                widgets::icon_button(
+                let tip = if my_day_today {
+                    "移出我的一天"
+                } else {
+                    "加入我的一天"
+                };
+                let button = widgets::icon_button(
                     &p,
                     ("myday-task", id as usize),
                     icons::SUNRISE,
                     24.,
                     my_day_today,
                 )
-                .flex_shrink_0()
+                .aria_label(tip)
                 .when(my_day_today, |style| {
                     style.text_color(Hsla::from(rgb(state::MY_DAY_COLOR)))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.toggle_my_day(id, my_day_today, cx)
-                })),
-            )
-            .child(
-                widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
-                    .flex_shrink_0()
-                    .when(favorite, |style| {
-                        style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_favorite(id, !favorite, cx)
-                    })),
-            )
+                }));
+                crate::ui::tooltip::trigger_styled(
+                    ("myday-task-tip", id as usize),
+                    tip,
+                    None,
+                    |inner| inner.flex_shrink_0(),
+                    button,
+                    cx,
+                )
+            })
+            .child({
+                let tip = if favorite { "取消收藏" } else { "收藏" };
+                let button =
+                    widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
+                        .aria_label(tip)
+                        .when(favorite, |style| {
+                            style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.set_favorite(id, !favorite, cx)
+                        }));
+                crate::ui::tooltip::trigger_styled(
+                    ("fav-task-tip", id as usize),
+                    tip,
+                    None,
+                    |inner| inner.flex_shrink_0(),
+                    button,
+                    cx,
+                )
+            })
             .when(self.prefs.sort_key == SortKey::Manual, {
                 let drag_entity = drag_entity.clone();
                 let title = task.title.clone();

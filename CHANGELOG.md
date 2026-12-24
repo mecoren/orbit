@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R62（切片 4）：GPUI 侧栏项目行与任务行动作无障碍 / 悬浮提示对齐（2026-12-24）
+
+- **UI/无障碍**：侧栏项目行补 `Role::Button` + `aria_label("项目 {title}，{N} 项未完成")` + `aria_selected` + tab 焦点与 Enter/Space 选中；折叠箭头补角色/`aria_label`/`aria_expanded`/键盘切换；待回顾徽标补角色/可访问名/键盘入口；项目标题悬停显示「{title} · {N} 项未完成」并保持省略布局；侧栏头三个图标钮补 `aria_label`；列表/表格行尾「我的一天 / 收藏」补动态 `aria_label` 与悬浮提示（表格自绘钮补 `Role::Button`）。
+- **验证**：check/clippy/fmt 0；`pure_logic` 173、`workflow` 3、`ui_behavior` 6；debug exe KimiCU 读取 UIA 树确认项目行/折叠/待回顾/行尾按钮名称全部可见；`check-geometry` OK、`visual-baseline` 6/6、`e2e-smoke` 21/21；`gpui-style-audit` 100/100、`audit-unbounded` 0 命中。
+- **文档**：新增 `docs/53_gpui-r62-a11y-sidebar-rows.md`。
+
 ### R62（切片 3）：GPUI 全局搜索关键词高亮与选中指示条（2026-12-24）
 
 - **UI 表现力**：新增 `logic::highlight_ranges`（大小写不敏感、非重叠、字符边界安全的命中区间，支持 Unicode 小写展开）；全局搜索标题/副标题命中片段以主题强调色 + 16% 强调底 + 半粗体高亮，未命中回落普通文本；键盘选中行补 2px 左缘强调色指示条（与导航选中同语言）。

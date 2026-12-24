@@ -139,6 +139,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [50_gpui-r62-snapshot-fast-path.md](50_gpui-r62-snapshot-fast-path.md) | 2026-12-24 R62（切片 1）GPUI 首屏快照高速只读通道：`lock_handle()` 借池连接原始 `sqlite3*` 句柄 + 固定列序下标解码（任务 19 列 + 标签投影），失败回落通用 sqlx 通道；`boot_dir` 413.8→88.9ms（4.65×）、`load_snapshot` 259.9–287.8→61.7–65.3ms（4.2×）、release 启动 trace 查询 308→52–65ms；999/171/3/6 测试与全门禁绿 |
 | [51_gpui-r62-date-display-parity.md](51_gpui-r62-date-display-parity.md) | 2026-12-24 R62（切片 2）GPUI 日期/时间展示口径对齐 Tauri 规格：表格开始/截止 ±15 天相对文案 + 截断悬浮完整日期、详情/新建 `yyyy-MM-dd` / `yyyy-MM-dd HH:mm`、评论相对时间 <7 天、历史绝对时间、看板截止 tooltip；172 测试与 geometry/visual/e2e/静态门禁全绿 |
 | [52_gpui-r62-search-highlight.md](52_gpui-r62-search-highlight.md) | 2026-12-24 R62（切片 3）GPUI 全局搜索关键词高亮与选中指示条：`logic::highlight_ranges` 大小写不敏感/Unicode 安全区间、标题与副标题强调色高亮、选中行 2px 左缘指示条；pure_logic 173 与 debug 实机/geometry/visual/e2e/静态门禁全绿 |
+| [53_gpui-r62-a11y-sidebar-rows.md](53_gpui-r62-a11y-sidebar-rows.md) | 2026-12-24 R62（切片 4）GPUI 侧栏项目行与任务行动作无障碍/悬浮提示对齐：项目行 role/aria/键盘选中、折叠箭头 aria_expanded、待回顾徽标、标题全名 tooltip、列表/表格行尾动作 aria+提示；KimiCU UIA 树核对通过 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
