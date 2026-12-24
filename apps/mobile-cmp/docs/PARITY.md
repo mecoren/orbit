@@ -419,7 +419,7 @@
 
 | 项 | 状态 | 落地证据 |
 | --- | --- | --- |
-| 增量搜索索引 | ✅ | `SearchIndex` 小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay 只叠加变更文档，`updatedAt` 变化或增删重排才重建；100k 热命中 2.4ms、编辑后 3.2ms（原整表扫描约 56ms）；`Round39RepositoryTest` 与全量参考实现逐查询对拍。 |
+| 增量搜索索引 | ✅ | `SearchIndex` 小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay 只叠加变更文档，`updatedAt` 跨日变化仅用原始 int 表重建日期桶、不重建 10 万文档；100k 热命中 1.4–3.1ms、编辑后 3.0–8.8ms（原整表扫描约 56ms）；`Round39RepositoryTest` 与全量参考实现逐查询对拍。 |
 | 增量统计索引 | ✅ | `StatsAccumulator` 随同序任务更新 O(变更数) 维护，`repo.stats` 按 revision + 年/日缓存；`Round39RuntimeLogicTest` 80 次随机变更逐步对拍 `StatsCalc.aggregate`；100k 热命中 0.001ms、编辑后 0.86ms。 |
 | 批量派生索引与日志帧 | ✅ | 同序更新取消 8 条上限并一次重建受影响列表；`TaskLookup` overlay 避免每次复制 100k 映射；日志 v2 批量差分帧（短 id 编码 + 共享字段列 + 活动追加 + 特殊/派生任务全量项）让 2k 批量完成只追加单帧 **2,881B**（20k 写放大 4,299×、100k 21,554×），单编辑零快照重写；v1 帧含旧 AAD 加密兼容（`JournalPersistenceTest` 4 新例）。 |
 | 有界投影缓存与统一摘要 | ✅ | `BoundedProjectionCache` 32/16/4 项有界 LRU；`repo.taskList` / `repo.stats` / `repo.insights` 统一复用；底栏/导航轨今日计数、每日摘要、启动器角标与桌面小组件共用一次扫描；100k 列表投影缓存命中 0.002ms。 |

@@ -117,6 +117,32 @@ class Round39RuntimeLogicTest {
     }
 
     @Test
+    fun searchIndexWithUpdatesHandlesUpdatedAtDayChangeWithoutFullDocRebuild() {
+        val tasks =
+            (1L..30L).map { id ->
+                Task(id, "t-$id", "标题 $id", createdAt = 1, updatedAt = 100)
+            }
+        val built = SearchIndex.build(tasks)
+        val changed =
+            tasks.toMutableList().also { list ->
+                list[20] = list[20].copy(title = "更新后的标题", updatedAt = 200)
+            }
+        val updated = built.withUpdates(tasks, changed, mapOf(21L to changed[20]), updatedAtChanged = true)
+        assertNotNull(updated)
+        val order = ArrayList<Long>()
+        val docsHit = ArrayList<Boolean>()
+        updated.forEachTaskInOrder(changed) { index, task ->
+            order += task.id
+            docsHit += updated.docAt(index, task).matches("更新后的标题")
+            true
+        }
+        assertEquals(21L, order.first())
+        assertEquals(tasks.map { it.id } - 21L, order.drop(1))
+        assertEquals(true, docsHit.first())
+        assertTrue(docsHit.drop(1).all { !it })
+    }
+
+    @Test
     fun searchTopKIsBoundedAndStableOnTies() {
         val top = SearchTopK<Int>(3) { a, b -> a.compareTo(b) }
         listOf(5, 1, 4, 2, 3, 5).forEach(top::offer)
