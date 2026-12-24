@@ -18,7 +18,9 @@
     "singleEditPersistBytes",
     "singleEditWriteCalls",
     "writeAmplificationRatio",
-    "batchDoneMs"
+    "batchDoneMs",
+    "singleEditSnapshotWrites",
+    "singleEditJournalAppends"
   ],
   "gates": {
     "1000.heapMb": {
@@ -108,13 +110,13 @@
     },
     "20000.singleEditPersistBytes": {
       "op": "<=",
-      "limit": 15000000,
-      "rationale": "实测 12,385,183B（一次整库快照写盘）；阶段二改为增量日志帧并收紧到 <2000B。"
+      "limit": 2000,
+      "rationale": "阶段二增量日志帧实测 355B（原整库快照 12,385,183B）；上限 2000B 守住写放大 ≥1000×。"
     },
     "20000.writeAmplificationRatio": {
       "op": ">=",
-      "limit": 0.5,
-      "rationale": "阶段一完整快照口径实测 1.0；阶段二目标 >=1000。"
+      "limit": 1000,
+      "rationale": "硬指标：单任务编辑写放大 = 完整快照字节 / 单帧字节；阶段二实测 34,887×。"
     },
     "100000.heapMb": {
       "op": "<=",
@@ -160,73 +162,99 @@
       "op": "<=",
       "limit": 1800,
       "rationale": "实测 419.8ms。"
+    },
+    "20000.singleEditSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "单任务编辑不得触发完整快照重写。"
+    },
+    "20000.singleEditJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "单任务编辑合并为 1 帧日志追加。"
+    },
+    "1000.singleEditPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "同一单任务编辑帧不含整库；1000 任务夹具实测 355B。"
+    },
+    "100000.singleEditPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "同一单任务编辑帧不含整库；1000 任务夹具实测 355B。"
     }
   },
   "measured": {
     "schema": 1,
-    "generatedAt": 1798100292418,
+    "generatedAt": 1798104643849,
     "jvm": "25.0.5.1",
     "os": "Windows 11 amd64",
     "workloads": {
       "1000": {
         "heapMb": 7,
-        "filterSortMs": 0.349,
-        "filterSortP95Ms": 0.391,
-        "statsMs": 0.895,
-        "statsP95Ms": 1.054,
+        "filterSortMs": 0.532,
+        "filterSortP95Ms": 0.614,
+        "statsMs": 1.083,
+        "statsP95Ms": 1.365,
         "fullSnapshotBytes": 616302,
-        "encodeMs": 6.576,
-        "decodeMs": 18.361,
-        "coldLoadMs": 10.484,
-        "searchMs": 3.428,
-        "searchP95Ms": 5.139,
-        "singleToggleAvgMs": 0.732,
-        "singleToggleP95Ms": 1.884,
-        "singleEditPersistBytes": 616389,
+        "encodeMs": 9.795,
+        "decodeMs": 16.326,
+        "coldLoadMs": 9.254,
+        "searchMs": 2.045,
+        "searchP95Ms": 3.556,
+        "singleToggleAvgMs": 0.574,
+        "singleToggleP95Ms": 1.368,
+        "singleEditPersistBytes": 355,
         "singleEditWriteCalls": 1,
-        "writeAmplificationRatio": 1,
-        "batchDoneMs": 2.84
+        "singleEditSnapshotWrites": 0,
+        "singleEditJournalAppends": 1,
+        "writeAmplificationRatio": 1736.062,
+        "batchDoneMs": 4.633
       },
       "20000": {
-        "heapMb": 23,
-        "filterSortMs": 3.038,
-        "filterSortP95Ms": 5.164,
-        "statsMs": 2.746,
-        "statsP95Ms": 5.373,
+        "heapMb": 22,
+        "filterSortMs": 5.801,
+        "filterSortP95Ms": 8.505,
+        "statsMs": 4.491,
+        "statsP95Ms": 13.605,
         "fullSnapshotBytes": 12385096,
-        "encodeMs": 39.4,
-        "decodeMs": 60.861,
-        "coldLoadMs": 60.547,
-        "searchMs": 14.677,
-        "searchP95Ms": 16.81,
-        "singleToggleAvgMs": 1.158,
-        "singleToggleP95Ms": 3.048,
-        "singleEditPersistBytes": 12385183,
+        "encodeMs": 56.549,
+        "decodeMs": 134.502,
+        "coldLoadMs": 74.756,
+        "searchMs": 16.802,
+        "searchP95Ms": 19.031,
+        "singleToggleAvgMs": 1.192,
+        "singleToggleP95Ms": 3.078,
+        "singleEditPersistBytes": 355,
         "singleEditWriteCalls": 1,
-        "writeAmplificationRatio": 1,
-        "batchDoneMs": 12.496
+        "singleEditSnapshotWrites": 0,
+        "singleEditJournalAppends": 1,
+        "writeAmplificationRatio": 34887.594,
+        "batchDoneMs": 17.959
       },
       "100000": {
-        "heapMb": 107,
-        "filterSortMs": 5.542,
-        "filterSortP95Ms": 6.011,
-        "statsMs": 13.734,
-        "statsP95Ms": 14.741,
+        "heapMb": 108,
+        "filterSortMs": 4.205,
+        "filterSortP95Ms": 5.132,
+        "statsMs": 14.779,
+        "statsP95Ms": 20.339,
         "fullSnapshotBytes": 62096994,
-        "encodeMs": 225.3,
-        "decodeMs": 356.626,
-        "coldLoadMs": 419.79,
-        "searchMs": 56.946,
-        "searchP95Ms": 68.081,
-        "singleToggleAvgMs": 6.922,
-        "singleToggleP95Ms": 10.322,
-        "singleEditPersistBytes": 62097081,
+        "encodeMs": 288.157,
+        "decodeMs": 508.931,
+        "coldLoadMs": 390.724,
+        "searchMs": 55.979,
+        "searchP95Ms": 57.902,
+        "singleToggleAvgMs": 6.763,
+        "singleToggleP95Ms": 8.208,
+        "singleEditPersistBytes": 355,
         "singleEditWriteCalls": 1,
-        "writeAmplificationRatio": 1,
-        "batchDoneMs": 20.763
+        "singleEditSnapshotWrites": 0,
+        "singleEditJournalAppends": 1,
+        "writeAmplificationRatio": 174921.11,
+        "batchDoneMs": 33.885
       }
     },
-    "recordedAt": "2026-12-24T08:20:15.707Z",
+    "recordedAt": "2026-12-24T09:31:23.923Z",
     "host": "win32-x64"
   }
 }

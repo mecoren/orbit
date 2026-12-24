@@ -44,19 +44,46 @@ class CmpScorecardTest {
             private set
         var writeCalls = 0
             private set
+        var snapshotWrites = 0
+            private set
+        var journalAppends = 0
+            private set
         private var text: String? = initial
+        private var journal: String? = null
+
+        override val supportsJournal: Boolean get() = true
 
         override fun read(): String? = text
 
         override fun write(text: String) {
             this.text = text
+            snapshotWrites += 1
             writtenBytes += text.encodeToByteArray().size.toLong()
             writeCalls += 1
+        }
+
+        override fun readJournal(): String? = journal
+
+        override fun appendJournal(line: String) {
+            journal = (journal ?: "") + line + "\n"
+            journalAppends += 1
+            writtenBytes += line.encodeToByteArray().size.toLong() + 1
+            writeCalls += 1
+        }
+
+        override fun writeJournal(text: String) {
+            journal = text
+        }
+
+        override fun clearJournal() {
+            journal = null
         }
 
         fun resetCounters() {
             writtenBytes = 0L
             writeCalls = 0
+            snapshotWrites = 0
+            journalAppends = 0
         }
     }
 
@@ -203,6 +230,8 @@ class CmpScorecardTest {
         val singleEditBytes = singleEditStorage.writtenBytes.coerceAtLeast(0L)
         metrics["singleEditPersistBytes"] = singleEditBytes.toDouble()
         metrics["singleEditWriteCalls"] = singleEditStorage.writeCalls.toDouble()
+        metrics["singleEditSnapshotWrites"] = singleEditStorage.snapshotWrites.toDouble()
+        metrics["singleEditJournalAppends"] = singleEditStorage.journalAppends.toDouble()
         metrics["writeAmplificationRatio"] =
             if (singleEditBytes > 0) round3(fullBytes.toDouble() / singleEditBytes) else 0.0
 

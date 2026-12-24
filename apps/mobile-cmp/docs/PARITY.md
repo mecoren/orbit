@@ -403,6 +403,16 @@
 | 勾选触感 | ✅ | `OrbitCheckbox` 勾选/取消触发 `HapticFeedbackType.ToggleOn/ToggleOff`（桌面/iOS 安全忽略） |
 | 用例与门禁 | ✅ | 新增 `HighlightRangesTest` 4 例 + `NavIntentTest.desktopShortcutEventsRoundTripAndConsume` + `NavigationIntentUiTest.desktopShortcutEventsDriveSearchQuickAddSettingsAndBack`（真实根装配链路）；`:desktopApp:classes` 编译通过；`style-check` 40/157 文件全 0、`parity-check` PARITY_OK、`token-parity` 85/85、`ktlint-check` KTLINT_OK；全量 `desktopTest` **362/362**（0 fail/0 skip，单跑 7m53s）；`:androidApp:assembleDebug` 成功（Debug APK 19,930,863 B） |
 
+## 一之二十五、第三十八轮：三线优化（运行时引擎阶段）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 性能记分板 | ✅ | `CmpScorecardTest` 1k/20k/100k 夹具 + `perf-metrics/cmp-scorecard.mjs` fail-closed 门禁；20k 完整快照 12,385,096B，单编辑基线写放大 1× |
+| 增量日志持久化 | ✅ | 桌面/Android/iOS 存储新增快照 + 增量日志；单任务编辑只追加 355B 帧（20k 写放大 **34,887×**、100k 174,921×），加密帧 AAD、坏尾修复、压缩残帧跳过、重排/恢复兜底；`JournalPersistenceTest` 10 例 |
+| 增量派生索引 | ✅ | 同序单/少量任务更新增量维护映射与项目计数；`incrementalDerivedIndexesMatchFullRebuildAcrossMutations` 逐步对照全量口径 |
+| 后台视图投影 | ✅ | ≥2000 任务列表筛选与统计移出主线程，变更期间保留上一结果；`Round38ProjectionUiTest` 2100 任务刷新回归 |
+| 门禁与构建 | ✅ | 全量 `desktopTest`、静态门禁（style/token/parity/ktlint 基线随行号重建）、Android Debug 构建通过 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
