@@ -33,6 +33,33 @@ fun highlightRanges(
     return out
 }
 
+/**
+ * 多关键词命中区间：合并各词命中并去重叠/相邻合并，按起点升序。
+ * 供结构化搜索只高亮自由词（不把 `project:` 等操作符当关键词）。
+ */
+fun highlightRanges(
+    text: String,
+    queries: List<String>,
+): List<IntRange> {
+    if (text.isEmpty() || queries.isEmpty()) return emptyList()
+    val raw = ArrayList<IntRange>()
+    for (query in queries) raw += highlightRanges(text, query)
+    if (raw.isEmpty()) return emptyList()
+    raw.sortBy { it.first }
+    val merged = ArrayList<IntRange>()
+    for (range in raw) {
+        val last = merged.lastOrNull()
+        when {
+            last == null -> merged += range
+            range.first <= last.last + 1 -> {
+                if (range.last > last.last) merged[merged.lastIndex] = last.first..range.last
+            }
+            else -> merged += range
+        }
+    }
+    return merged
+}
+
 /** 命中高亮 Span：主题强调色 + 12% 底纹 + 加粗，亮暗主题均走 token。 */
 internal fun highlightSpanStyle(highlightColor: Color): SpanStyle =
     SpanStyle(
