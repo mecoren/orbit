@@ -135,7 +135,8 @@ impl OrbitApp {
         self.selected_ids
             .iter()
             .filter_map(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| (*id, invert_batch_patch(task, patch)))
@@ -237,7 +238,8 @@ impl OrbitApp {
         };
         !self.selected_ids.is_empty()
             && self.selected_ids.iter().all(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .is_some_and(|task| task.done != 0)
@@ -303,7 +305,8 @@ impl OrbitApp {
         let items: Vec<(i64, Option<i64>)> = ids
             .iter()
             .filter_map(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| (task.id, task.due_date))
@@ -431,7 +434,7 @@ impl OrbitApp {
         let previous: Vec<(i64, TodoTaskUpdateInput)> = ids
             .iter()
             .filter_map(|id| {
-                let task = self
+                let task = snapshot
                     .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))?;

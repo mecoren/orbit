@@ -13,8 +13,8 @@
 // 提到 4096 留出余量。
 #![recursion_limit = "8192"]
 use orbit_gpui::{
-    app, assets, aumid, autostart, hotkey, i18n, mica, reminder, settings, single_instance, theme,
-    tray, window_state,
+    app, assets, aumid, autostart, hotkey, i18n, mica, reminder, service, settings,
+    single_instance, theme, tray, window_state,
 };
 
 use gpui_kit::{
@@ -40,6 +40,12 @@ fn main() {
     orbit_gpui::startup_trace("singleton_done");
     // 先写一次心跳，主循环随后每 2s 刷新（UI 卡死时心跳停走，供第二实例判活）。
     single_instance::heartbeat();
+
+    // 启动预取：在 gpui_kit::init / 窗口创建之前就把数据库打开与首屏快照
+    // 投到进程内 runtime，窗口就绪后直接取结果（首屏数据不再串行等框架初始化）。
+    let core_service = service::CoreService::new();
+    let preboot = core_service.prewarm_boot();
+    orbit_gpui::startup_trace("prewarm_spawned");
 
     gpui_kit::application()
         .with_assets(assets::OrbitAssets)
@@ -113,7 +119,7 @@ fn main() {
             orbit_gpui::startup_trace("pre_open_window");
             // gpui 0.3 起 `open_window` 异步返回 Task；短命 Task 会被取消，
             // 必须持有并等待完成后再装托盘/热键（窗口句柄这时才存在）。
-            let open = cx.open_window(options, |window, cx| {
+            let open = cx.open_window(options, move |window, cx| {
                 orbit_gpui::startup_trace("window_closure_enter");
                 window.set_window_title(i18n::window_title());
                 // 关闭按钮默认收进托盘（最小化）；托盘「退出」才会真正退出。
@@ -139,7 +145,7 @@ fn main() {
                     false
                 });
                 orbit_gpui::startup_trace("before_app_new");
-                let view = cx.new(|cx| app::OrbitApp::new(window, cx));
+                let view = cx.new(|cx| app::OrbitApp::new(window, cx, core_service, Some(preboot)));
                 orbit_gpui::startup_trace("after_app_new");
                 // 窗口建好后再启动门控：解锁页需要已挂载的输入框实体。
                 view.update(cx, |this, cx| this.start_boot(cx));

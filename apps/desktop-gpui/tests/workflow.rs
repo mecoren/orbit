@@ -304,3 +304,284 @@ fn workflow_backup_export_and_restore_roundtrip() {
         pool.close().await;
     });
 }
+
+/// 本地增量补丁 ↔ 全新 `load_snapshot` 的逐字段等价（写路径零整快照重载的正确性护栏）。
+#[test]
+fn local_snapshot_patches_match_full_reload() {
+    use orbit_core::api::dev_seed_api::{DevSeedPlan, seed_demo_data};
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::service::Snapshot;
+
+    fn compare_task(a: &TodoTaskListItem, b: &TodoTaskListItem, stage: &str) {
+        assert_eq!(a.id, b.id, "{stage}: id");
+        assert_eq!(a.title, b.title, "{stage}: title");
+        assert_eq!(a.description, b.description, "{stage}: description");
+        assert_eq!(a.project_id, b.project_id, "{stage}: project_id");
+        assert_eq!(a.priority, b.priority, "{stage}: priority");
+        assert_eq!(a.status, b.status, "{stage}: status");
+        assert_eq!(a.done, b.done, "{stage}: done");
+        assert_eq!(a.done_at, b.done_at, "{stage}: done_at");
+        assert_eq!(a.due_date, b.due_date, "{stage}: due_date");
+        assert_eq!(a.start_date, b.start_date, "{stage}: start_date");
+        assert_eq!(a.repeat_mode, b.repeat_mode, "{stage}: repeat_mode");
+        assert_eq!(a.percent_done, b.percent_done, "{stage}: percent_done");
+        assert_eq!(a.position, b.position, "{stage}: position");
+        assert_eq!(a.is_favorite, b.is_favorite, "{stage}: is_favorite");
+        assert_eq!(a.my_day_date, b.my_day_date, "{stage}: my_day_date");
+        assert_eq!(
+            a.duration_minutes, b.duration_minutes,
+            "{stage}: duration_minutes"
+        );
+        assert_eq!(a.is_deleted, b.is_deleted, "{stage}: is_deleted");
+        assert_eq!(a.created_at, b.created_at, "{stage}: created_at");
+        assert_eq!(a.updated_at, b.updated_at, "{stage}: updated_at");
+    }
+
+    fn assert_equivalent(local: &Snapshot, truth: &Snapshot, stage: &str) {
+        assert_eq!(
+            (
+                local.all,
+                local.undone,
+                local.done,
+                local.today,
+                local.week,
+                local.favorite
+            ),
+            (
+                truth.all,
+                truth.undone,
+                truth.done,
+                truth.today,
+                truth.week,
+                truth.favorite
+            ),
+            "{stage}: counts"
+        );
+        assert_eq!(
+            local.project_undone, truth.project_undone,
+            "{stage}: project_undone"
+        );
+        assert_eq!(
+            local.ungrouped_undone, truth.ungrouped_undone,
+            "{stage}: ungrouped_undone"
+        );
+        assert_eq!(
+            local.next_overdue_ms, truth.next_overdue_ms,
+            "{stage}: next_overdue_ms"
+        );
+        assert_eq!(
+            local.tasks_truncated, truth.tasks_truncated,
+            "{stage}: truncated"
+        );
+
+        let mut local_tasks: Vec<&TodoTaskListItem> = local.tasks.iter().collect();
+        let mut truth_tasks: Vec<&TodoTaskListItem> = truth.tasks.iter().collect();
+        local_tasks.sort_by_key(|task| task.id);
+        truth_tasks.sort_by_key(|task| task.id);
+        assert_eq!(local_tasks.len(), truth_tasks.len(), "{stage}: task count");
+        for (a, b) in local_tasks.iter().zip(truth_tasks.iter()) {
+            compare_task(a, b, stage);
+        }
+        assert_eq!(
+            local.task_by_id.len(),
+            local.tasks.len(),
+            "{stage}: id index size"
+        );
+        for (index, task) in local.tasks.iter().enumerate() {
+            assert_eq!(
+                local.task_by_id.get(&task.id).copied(),
+                Some(index),
+                "{stage}: id index mismatch for {}",
+                task.id
+            );
+        }
+
+        assert_eq!(
+            local.task_primary_label, truth.task_primary_label,
+            "{stage}: primary labels"
+        );
+        assert_eq!(
+            local.task_label_index, truth.task_label_index,
+            "{stage}: label index"
+        );
+        assert_eq!(
+            local.reminder_task_ids, truth.reminder_task_ids,
+            "{stage}: reminder ids"
+        );
+        assert_eq!(
+            local.attachment_task_ids, truth.attachment_task_ids,
+            "{stage}: attachment ids"
+        );
+        assert_eq!(
+            local.open_subtask_task_ids, truth.open_subtask_task_ids,
+            "{stage}: subtask ids"
+        );
+        assert_eq!(
+            local.relation_task_ids, truth.relation_task_ids,
+            "{stage}: relation ids"
+        );
+        assert_eq!(
+            local.task_reminders.len(),
+            truth.task_reminders.len(),
+            "{stage}: reminder map"
+        );
+        for (task_id, rows) in &local.task_reminders {
+            let mut local_rows: Vec<(i64, i64)> =
+                rows.iter().map(|row| (row.id, row.remind_at)).collect();
+            local_rows.sort_unstable();
+            let mut truth_rows: Vec<(i64, i64)> = truth
+                .task_reminders
+                .get(task_id)
+                .map(|rows| rows.iter().map(|row| (row.id, row.remind_at)).collect())
+                .unwrap_or_default();
+            truth_rows.sort_unstable();
+            assert_eq!(local_rows, truth_rows, "{stage}: reminders for {task_id}");
+        }
+        assert_eq!(
+            serde_json::to_value(&local.projects).unwrap(),
+            serde_json::to_value(&truth.projects).unwrap(),
+            "{stage}: projects"
+        );
+        assert_eq!(
+            serde_json::to_value(&local.archived_projects).unwrap(),
+            serde_json::to_value(&truth.archived_projects).unwrap(),
+            "{stage}: archived_projects"
+        );
+        assert_eq!(
+            serde_json::to_value(&local.labels).unwrap(),
+            serde_json::to_value(&truth.labels).unwrap(),
+            "{stage}: labels"
+        );
+        assert_eq!(
+            serde_json::to_value(&local.templates).unwrap(),
+            serde_json::to_value(&truth.templates).unwrap(),
+            "{stage}: templates"
+        );
+        assert_eq!(
+            serde_json::to_value(&local.saved_filters).unwrap(),
+            serde_json::to_value(&truth.saved_filters).unwrap(),
+            "{stage}: saved_filters"
+        );
+        assert_eq!(local.holidays, truth.holidays, "{stage}: holidays");
+    }
+
+    let dir = TempDir::new("local-patch");
+    let rt = runtime();
+    rt.block_on(async {
+        let pool = open_plaintext(&dir).await;
+        seed_demo_data(&pool, &DevSeedPlan { tasks: 400 })
+            .await
+            .expect("seed demo data");
+        let mut local = service::load_snapshot(&pool)
+            .await
+            .expect("initial snapshot");
+        let now = chrono::Local::now().timestamp_millis();
+        let label_id = local.labels.first().expect("seed label").id;
+        let project_id = local.projects.first().map(|project| project.id);
+        let due = service::local_today_zero() + 2 * 86_400_000;
+
+        // 1) 快速添加等价：创建任务 + 挂标签 + 建提醒 → 本地插入。
+        let created = service::create_task_full(
+            &pool,
+            "本地补丁-新建".to_string(),
+            project_id,
+            Some(due),
+            None,
+            Some(2),
+            Some(45),
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect("create task");
+        let created_id = created.id;
+        service::attach_label(&pool, created_id, label_id)
+            .await
+            .expect("attach label");
+        let reminder_id = service::create_reminder(&pool, created_id, due)
+            .await
+            .expect("create reminder");
+        local.insert_task_local(
+            service::task_list_item(&created),
+            &[label_id],
+            Some((reminder_id, due)),
+            now,
+        );
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after create");
+        assert_equivalent(&local, &truth, "after local create");
+
+        // 2) 标签挂/卸本地投影。
+        let existing_id = truth
+            .tasks
+            .iter()
+            .find(|task| task.id != created_id && !local.task_label_index.contains_key(&task.id))
+            .expect("seed task without label")
+            .id;
+        service::toggle_task_label(&pool, existing_id, label_id, false)
+            .await
+            .expect("attach existing label");
+        local.attach_label_local(existing_id, label_id);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after attach");
+        assert_equivalent(&local, &truth, "after local attach label");
+        service::toggle_task_label(&pool, existing_id, label_id, true)
+            .await
+            .expect("detach existing label");
+        local.detach_label_local(existing_id, label_id);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after detach");
+        assert_equivalent(&local, &truth, "after local detach label");
+
+        // 3) 已有任务新增提醒。
+        let remind_at = now + 123_456_789;
+        let extra_reminder = service::create_reminder(&pool, existing_id, remind_at)
+            .await
+            .expect("create existing reminder");
+        local.add_reminder_local(existing_id, extra_reminder, remind_at);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after reminder");
+        assert_equivalent(&local, &truth, "after local reminder");
+
+        // 4) 新建项目本地插入。
+        let project = service::create_project(&pool, "本地补丁项目".to_string())
+            .await
+            .expect("create project");
+        local.insert_project_local(project);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after project");
+        assert_equivalent(&local, &truth, "after local project");
+
+        // 5) 删除（尾部新建任务 + 中间存量任务，校验下标重排）。
+        service::delete_task(&pool, created_id)
+            .await
+            .expect("delete created");
+        local
+            .remove_task_local(created_id, now)
+            .expect("local remove created");
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after delete");
+        assert_equivalent(&local, &truth, "after local delete created");
+
+        let mid_id = truth.tasks[truth.tasks.len() / 2].id;
+        service::delete_task(&pool, mid_id)
+            .await
+            .expect("delete middle");
+        local
+            .remove_task_local(mid_id, now)
+            .expect("local remove middle");
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after delete middle");
+        assert_equivalent(&local, &truth, "after local delete middle");
+
+        pool.close().await;
+    });
+}

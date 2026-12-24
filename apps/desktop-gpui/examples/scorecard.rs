@@ -281,7 +281,45 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         materialize_alloc.push(allocated);
     }
 
-    // 5) 统计聚合（core 只读 API）。
+    // 5) 本地增量补丁（写路径新实现）：插入/删除只改快照与索引，不重拉整快照。
+    let mut local_snapshot = snapshot;
+    let now_ms = Local::now().timestamp_millis();
+    let base_id = 900_000_000_i64 + tasks;
+    let mut local_create_ms = Vec::new();
+    let mut local_create_alloc = Vec::new();
+    for batch in 0..3 {
+        let mut elapsed = 0.0;
+        let mut allocated = 0u64;
+        for step in 0..200 {
+            let id = base_id + (batch * 1000 + step) as i64;
+            let task = synthetic_task(id, "scorecard-local-create", now_ms);
+            reset_total();
+            let started = Instant::now();
+            local_snapshot.insert_task_local(task, &[1, 2], Some((id, now_ms + 60_000)), now_ms);
+            elapsed += started.elapsed().as_secs_f64() * 1000.0;
+            allocated += total_alloc();
+            black_box(local_snapshot.remove_task_local(id, now_ms));
+        }
+        local_create_ms.push(elapsed / 200.0);
+        local_create_alloc.push(allocated / 200);
+    }
+    let mut local_delete_ms = Vec::new();
+    let mut local_delete_alloc = Vec::new();
+    for _ in 0..3 {
+        reset_total();
+        let started = Instant::now();
+        for _ in 0..100 {
+            let mid = local_snapshot.tasks.len() / 2;
+            let id = local_snapshot.tasks[mid].id;
+            black_box(local_snapshot.remove_task_local(id, now_ms));
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        local_delete_ms.push(elapsed / 100.0);
+        local_delete_alloc.push(total_alloc() / 100);
+    }
+    drop(local_snapshot);
+
+    // 6) 统计聚合（core 只读 API）。
     let year = Local::now().year() as i64;
     let mut stats_ms = Vec::new();
     for _ in 0..3 {
@@ -301,7 +339,7 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     for sample in 0..3 {
         let title = format!("scorecard-create-{}-{sample}", std::process::id());
         let started = Instant::now();
-        let id = rt
+        let task = rt
             .block_on(service::create_task_full(
                 &pool,
                 title.clone(),
@@ -315,6 +353,7 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
                 false,
             ))
             .expect("create task");
+        let id = task.id;
         create_ms.push(started.elapsed().as_secs_f64() * 1000.0);
 
         reset_total();
@@ -340,7 +379,8 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
             .block_on(service::create_task_full(
                 &pool, title, None, None, None, None, None, None, None, false,
             ))
-            .expect("create cleanup task");
+            .expect("create cleanup task")
+            .id;
         let started = Instant::now();
         rt.block_on(service::delete_task(&pool, id))
             .expect("delete task");
@@ -407,7 +447,56 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         "taskDeleteMs".into(),
         json!(round_ms(median(&mut delete_ms))),
     );
+    out.insert(
+        "localCreateMs".into(),
+        json!(round_precise(median(&mut local_create_ms), 4)),
+    );
+    out.insert(
+        "localCreateAllocBytes".into(),
+        json!(median_u64(&mut local_create_alloc)),
+    );
+    out.insert(
+        "localDeleteMs".into(),
+        json!(round_precise(median(&mut local_delete_ms), 4)),
+    );
+    out.insert(
+        "localDeleteAllocBytes".into(),
+        json!(median_u64(&mut local_delete_alloc)),
+    );
     out
+}
+
+fn synthetic_task(
+    id: i64,
+    title: &str,
+    now_ms: i64,
+) -> orbit_core::models::business::TodoTaskListItem {
+    orbit_core::models::business::TodoTaskListItem {
+        id,
+        title: title.to_string(),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".to_string(),
+        done: 0,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: now_ms,
+        updated_at: now_ms,
+    }
+}
+
+fn round_precise(value: f64, digits: i32) -> f64 {
+    let factor = 10_f64.powi(digits);
+    (value * factor).round() / factor
 }
 
 fn main() {

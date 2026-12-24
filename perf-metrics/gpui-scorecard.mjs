@@ -25,6 +25,76 @@ import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BASELINES = path.join(ROOT, "perf-metrics", "gpui-scorecard-baselines.json");
+const SHELL_SRC = path.join(ROOT, "apps", "desktop-gpui", "src");
+
+/** 覆盖写路径的静态守卫：这些处理函数成功后不得再走整快照 reload。 */
+const SOURCE_GUARDS = [
+  { file: "app.rs", func: "submit_quick_add" },
+  { file: "app/writes.rs", func: "delete_task" },
+  { file: "app/writes.rs", func: "delete_selected" },
+  { file: "app/writes.rs", func: "clear_due" },
+  { file: "app/writes.rs", func: "set_reminder_at" },
+  { file: "app/writes.rs", func: "toggle_task_label" },
+  { file: "app/writes.rs", func: "create_project" },
+];
+
+/** 提取 `fn <name>(...) { ... }` 的平衡花括号函数体（跳过注释与字符串字面量）。 */
+function extractFunctionBody(source, name) {
+  const start = source.indexOf(`fn ${name}(`);
+  if (start < 0) return null;
+  const open = source.indexOf("{", start);
+  if (open < 0) return null;
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      i = source.indexOf("\n", i);
+      if (i < 0) return null;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i = source.indexOf("*/", i + 2);
+      if (i < 0) return null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      for (i += 1; i < source.length; i += 1) {
+        if (source[i] === "\\") i += 1;
+        else if (source[i] === '"') break;
+      }
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, i + 1);
+    }
+  }
+  return null;
+}
+
+function checkSourceGuards() {
+  const errors = [];
+  for (const guard of SOURCE_GUARDS) {
+    const file = path.join(SHELL_SRC, guard.file);
+    let source;
+    try {
+      source = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      errors.push(`源码守卫读不到 ${guard.file}: ${error.message}`);
+      continue;
+    }
+    const body = extractFunctionBody(source, guard.func);
+    if (!body) {
+      errors.push(`源码守卫找不到函数 ${guard.file}::${guard.func}`);
+    } else if (/\breload\s*\(/.test(body)) {
+      errors.push(`${guard.file}::${guard.func} 仍在写后调用 reload（应走本地增量补丁）`);
+    }
+  }
+  return errors;
+}
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -65,6 +135,9 @@ function validate(payload, config, datasets) {
       }
     }
     for (const gate of ratioGates) {
+      if (Array.isArray(gate.datasets) && !gate.datasets.includes(String(dataset))) {
+        continue;
+      }
       const numerator = row[gate.numerator];
       const denominator = row[gate.denominator];
       if (
@@ -76,7 +149,7 @@ function validate(payload, config, datasets) {
         errors.push(`${dataset}.${gate.name} 缺数值（${gate.numerator}/${gate.denominator}）`);
         continue;
       }
-      const ratio = numerator / Math.max(denominator, Number.EPSILON);
+      const ratio = numerator / (denominator > 0 ? denominator : 1);
       if (ratio < gate.min) {
         errors.push(
           `${dataset}.${gate.name}=${ratio.toFixed(2)}× < ${gate.min}×（${gate.numerator}/${gate.denominator}）`,
@@ -113,8 +186,11 @@ function displayDatasets(payload, config) {
     for (const dataset of rows) {
       const row = payload.datasets[dataset];
       for (const gate of config.gates.ratioGates) {
+        if (Array.isArray(gate.datasets) && !gate.datasets.includes(String(dataset))) {
+          continue;
+        }
         const ratio =
-          Number(row[gate.numerator]) / Math.max(Number(row[gate.denominator]), Number.EPSILON);
+          Number(row[gate.numerator]) / (Number(row[gate.denominator]) > 0 ? Number(row[gate.denominator]) : 1);
         console.log(
           `[${dataset}] ${gate.name}=${Number.isFinite(ratio) ? ratio.toFixed(2) : "NaN"}× (min ${gate.min}×)`,
         );
@@ -136,8 +212,11 @@ function runSelfTest(config) {
   }
   const base = { datasets: { "1000": baseRow } };
   for (const gate of config.gates?.ratioGates ?? []) {
-    base.datasets["1000"][gate.numerator] = 1_000_000;
-    base.datasets["1000"][gate.denominator] = 1;
+    const limit = thresholds1000[gate.numerator];
+    const numerator =
+      typeof limit === "number" ? Math.max(limit * 0.25, 0.001) : 1_000_000;
+    base.datasets["1000"][gate.numerator] = numerator;
+    base.datasets["1000"][gate.denominator] = Math.max(numerator / (gate.min * 2), 1e-9);
   }
   for (const gate of config.gates?.maxGates ?? []) {
     base.datasets["1000"][gate.metric] = gate.max;
@@ -154,7 +233,10 @@ function runSelfTest(config) {
   const anyThreshold = Object.entries(config.thresholds?.["1000"] ?? {})[0];
   if (anyThreshold) cases[2][1].datasets["1000"][anyThreshold[0]] = anyThreshold[1] + 1;
   const ratioGate = config.gates?.ratioGates?.[0];
-  if (ratioGate) cases[3][1].datasets["1000"][ratioGate.denominator] = 1e9;
+  if (ratioGate) {
+    cases[3][1].datasets["1000"][ratioGate.denominator] =
+      Number(cases[3][1].datasets["1000"][ratioGate.numerator]) * 10;
+  }
   const maxGate = config.gates?.maxGates?.[0];
   if (maxGate) cases[4][1].datasets["1000"][maxGate.metric] = maxGate.max + 1;
 
@@ -226,6 +308,9 @@ function main() {
     : (baseline.gates?.requiredDatasets ?? Object.keys(payload.datasets ?? {})).map(String);
   displayDatasets(payload, baseline);
   const errors = validate(payload, baseline, datasets);
+  if (flag("--gate")) {
+    errors.push(...checkSourceGuards());
+  }
   if (flag("--gate") || checkFile) {
     if (errors.length > 0) {
       for (const error of errors) console.error(`::error::${error}`);
