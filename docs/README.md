@@ -141,6 +141,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [52_gpui-r62-search-highlight.md](52_gpui-r62-search-highlight.md) | 2026-12-24 R62（切片 3）GPUI 全局搜索关键词高亮与选中指示条：`logic::highlight_ranges` 大小写不敏感/Unicode 安全区间、标题与副标题强调色高亮、选中行 2px 左缘指示条；pure_logic 173 与 debug 实机/geometry/visual/e2e/静态门禁全绿 |
 | [53_gpui-r62-a11y-sidebar-rows.md](53_gpui-r62-a11y-sidebar-rows.md) | 2026-12-24 R62（切片 4）GPUI 侧栏项目行与任务行动作无障碍/悬浮提示对齐：项目行 role/aria/键盘选中、折叠箭头 aria_expanded、待回顾徽标、标题全名 tooltip、列表/表格行尾动作 aria+提示；KimiCU UIA 树核对通过 |
 | [54_gpui-r62-list-filter-highlight.md](54_gpui-r62-list-filter-highlight.md) | 2026-12-24 R62（切片 5）GPUI 页头列表过滤关键词高亮：高亮文本上收 `widgets::highlighted_text` 原语（搜索浮层与列表行共用），命中强调色+浅底+半粗、未命中零 styled runs；KimiCU 实机目检「读书」过滤高亮通过 |
+| [55_gpui-r62-command-palette-highlight.md](55_gpui-r62-command-palette-highlight.md) | 2026-12-24 R62（切片 6）GPUI 命令面板关键词高亮与选中指示条：复用 `widgets::highlighted_text` 原语、选中行 2px 左缘强调条；KimiCU 实机 Ctrl+P「视图」目检与 geometry/visual/e2e/静态门禁全绿 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

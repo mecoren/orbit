@@ -474,6 +474,7 @@ impl Render for CommandPalette {
             return div().into_any_element();
         }
         let p = Palette::current(cx);
+        let keyword = self.input.read(cx).value().trim().to_string();
         let results = self.results(cx);
         if self.cursor >= results.len() {
             self.cursor = results.len().saturating_sub(1);
@@ -508,6 +509,7 @@ impl Render for CommandPalette {
             let highlighted = index == self.cursor;
             let mut row = div()
                 .id(("command-item", index))
+                .relative()
                 .role(Role::MenuItem)
                 .aria_label(SharedString::from(label.clone()))
                 .flex()
@@ -519,6 +521,18 @@ impl Render for CommandPalette {
                 .cursor_pointer()
                 .when(highlighted, |style| style.bg(p.accent_soft()))
                 .hover(|style| style.bg(p.hover))
+                .when(highlighted, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(SPACE_MD))
+                            .bottom(px(SPACE_MD))
+                            .w(px(SPACE_XXS))
+                            .rounded(px(RADIUS_PILL))
+                            .bg(p.accent),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()
@@ -526,7 +540,14 @@ impl Render for CommandPalette {
                         .truncate()
                         .text_size(crate::theme::font(FONT_SM))
                         .text_color(if highlighted { p.accent } else { p.ink })
-                        .child(label),
+                        .child(widgets::highlighted_text(
+                            &label,
+                            &keyword,
+                            if highlighted { p.accent } else { p.ink },
+                            p.accent,
+                            FONT_SM,
+                            false,
+                        )),
                 );
             if let Some(task_id) = task_id {
                 row = row

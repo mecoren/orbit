@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R62（切片 6）：GPUI 命令面板关键词高亮与选中指示条（2026-12-24）
+
+- **UI 表现力**：命令面板（Ctrl+P）输入过滤后，命令/最近任务标题中的命中关键词复用 `widgets::highlighted_text` 原语高亮（强调色 + 16% 强调底 + 半粗体），未命中回落普通文本；选中行补 2px 左缘强调色指示条，与全局搜索/侧栏选中态同语言。
+- **验证**：check/clippy/fmt 0；`pure_logic` 173、`workflow` 3、`ui_behavior` 6；debug exe KimiCU 实机 Ctrl+P 输入「视图」目检高亮与选中条；`check-geometry` OK、`visual-baseline` 6/6、`e2e-smoke` 21/21；`gpui-style-audit` 100/100、`audit-unbounded` 0 命中。
+- **文档**：新增 `docs/55_gpui-r62-command-palette-highlight.md`。
+
 ### R62（切片 5）：GPUI 页头列表过滤关键词高亮（高亮文本上收原语层）（2026-12-24）
 
 - **UI 表现力**：高亮文本上收为 `widgets::highlighted_text(text, keyword, color, accent, size, strikethrough)` 原语（搜索浮层与列表行共用），命中片段强调色 + 16% 强调底 + 半粗体，未命中回落普通文本零 styled runs；页头搜索过滤列表时任务标题命中关键词直接高亮，已完成标题保留划线语义；全局搜索改走同一原语。
