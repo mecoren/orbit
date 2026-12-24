@@ -116,6 +116,23 @@ pub fn dialog_shadow(dark: bool) -> Vec<BoxShadow> {
 }
 
 /// 遮罩色：Argus scrim。
+/// 卡片阴影（Tauri `shadow-sm hover:shadow-md` 同档）：休息态很轻，
+/// 悬停态略抬升；深色主题提高黑度避免阴影不可见。
+pub fn card_shadow(dark: bool, hover: bool) -> Vec<BoxShadow> {
+    let (alpha, offset, blur) = if hover {
+        (if dark { 0.36 } else { 0.12 }, 4., 12.)
+    } else {
+        (if dark { 0.24 } else { 0.05 }, 1., 4.)
+    };
+    vec![BoxShadow {
+        color: hsla(0., 0., 0., alpha),
+        offset: point(px(0.), px(offset)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 pub fn scrim(palette: &crate::theme::Palette) -> Hsla {
     palette.scrim
 }

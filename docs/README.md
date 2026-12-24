@@ -143,6 +143,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [54_gpui-r62-list-filter-highlight.md](54_gpui-r62-list-filter-highlight.md) | 2026-12-24 R62（切片 5）GPUI 页头列表过滤关键词高亮：高亮文本上收 `widgets::highlighted_text` 原语（搜索浮层与列表行共用），命中强调色+浅底+半粗、未命中零 styled runs；KimiCU 实机目检「读书」过滤高亮通过 |
 | [55_gpui-r62-command-palette-highlight.md](55_gpui-r62-command-palette-highlight.md) | 2026-12-24 R62（切片 6）GPUI 命令面板关键词高亮与选中指示条：复用 `widgets::highlighted_text` 原语、选中行 2px 左缘强调条；KimiCU 实机 Ctrl+P「视图」目检与 geometry/visual/e2e/静态门禁全绿 |
 | [56_gpui-r62-release-closeout.md](56_gpui-r62-release-closeout.md) | 2026-12-24 R62 收口：六切片提交链、release exe 38,177,280B + NSIS 10,360,899B 重打、20k perf-probe（first_frame 558/591ms、ws 96.8/97.0MB、render max 2.16/4.15ms、idle 0.016/0s）与 release 启动 trace / e2e / geometry / visual 复验 |
+| [57_gpui-r63-hover-affordance.md](57_gpui-r63-hover-affordance.md) | 2026-12-24 R63（切片 1）GPUI 看板卡片 `shadow-sm/hover:shadow-md` 阴影层次与日历翻页/翻年按钮 aria_label + 悬浮提示；geometry/visual/e2e/静态门禁验证 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

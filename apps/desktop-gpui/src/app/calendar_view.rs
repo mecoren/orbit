@@ -431,6 +431,7 @@ impl OrbitApp {
             32.,
             false,
         )
+        .aria_label("上一页")
         .on_click(prev);
         let next_btn = widgets::icon_button(
             &p,
@@ -439,6 +440,7 @@ impl OrbitApp {
             32.,
             false,
         )
+        .aria_label("下一页")
         .on_click(next);
         let today_btn = widgets::icon_button(
             &p,
@@ -463,8 +465,18 @@ impl OrbitApp {
             .flex_shrink_0()
             .items_center()
             .gap(px(4.))
-            .child(prev_btn)
-            .child(next_btn)
+            .child(crate::ui::tooltip::trigger(
+                SharedString::from(format!("{id_prefix}-prev-tip")),
+                "上一页",
+                prev_btn,
+                cx,
+            ))
+            .child(crate::ui::tooltip::trigger(
+                SharedString::from(format!("{id_prefix}-next-tip")),
+                "下一页",
+                next_btn,
+                cx,
+            ))
             .child(crate::ui::tooltip::trigger(
                 SharedString::from(format!("{id_prefix}-today-tip")),
                 "回到今天",
@@ -1977,10 +1989,12 @@ impl OrbitApp {
             .child(div().flex_1())
             .child(
                 widgets::icon_button(&p, "cal-year-prev", "icons/chevron-left.svg", 32., false)
+                    .aria_label("上一年")
                     .on_click(prev),
             )
             .child(
                 widgets::icon_button(&p, "cal-year-next", "icons/chevron-right.svg", 32., false)
+                    .aria_label("下一年")
                     .on_click(next),
             );
 

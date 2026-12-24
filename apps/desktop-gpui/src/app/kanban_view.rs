@@ -388,6 +388,7 @@ impl OrbitApp {
         }
 
         let now = self.now_ms();
+        let card_shadow = crate::ui::motion::card_shadow(p.dark, false);
         let mut columns: Vec<AnyElement> = Vec::new();
         for (column_index, def) in defs.iter().enumerate() {
             let card_column = def.key.clone();
@@ -441,6 +442,7 @@ impl OrbitApp {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let card_hover_shadow = crate::ui::motion::card_shadow(p.dark, true);
                     let mut card = div()
                         .id(("kanban-card", id as usize))
                         .relative()
@@ -452,6 +454,7 @@ impl OrbitApp {
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.card() })
+                        .shadow(card_shadow.clone())
                         .cursor_pointer()
                         // 看板卡语义 + Tab 焦点：Enter 打开、Space 切换完成。
                         .role(Role::ListItem)
@@ -478,7 +481,9 @@ impl OrbitApp {
                             }
                         }))
                         .hover(move |style| {
-                            style.border_color(if selected { p.accent } else { p.stroke_strong })
+                            style
+                                .border_color(if selected { p.accent } else { p.stroke_strong })
+                                .shadow(card_hover_shadow.clone())
                         })
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             let (shift, control) = match event {

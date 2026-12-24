@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R63（切片 1）：GPUI 看板卡片阴影层次与日历导航提示/无障碍（2026-12-24）
+
+- **UI 表现力/无障碍**：新增 `motion::card_shadow(dark, hover)` 单点定义两级卡片阴影；看板卡片休息态 `shadow-sm`、悬停态 `hover:shadow-md`（对齐 Tauri 卡面层次，选中态强调描边优先）；日历上一页/下一页按钮补 `aria_label` 与 500ms 悬浮提示，年视图上一年/下一年按钮补可访问名。
+- **验证**：check/clippy/fmt 0；`pure_logic` 173；debug exe `check-geometry` OK、`visual-baseline` 6/6（含 kanban-light）、`e2e-smoke` 21/21（重跑；首次受宿主焦点抖动失败 2 步）；`gpui-style-audit` 100/100、`audit-unbounded` 0 命中。
+- **文档**：新增 `docs/57_gpui-r63-hover-affordance.md`。
+
 ### R62（收口）：六切片交付、release 重打与 20k 复采（2026-12-24）
 
 - **交付链**：R62 六个独立提交（`120171b3` 快照快通道 → `a45a1ba5` 日期口径 → `632e0545` 搜索高亮 → `ecb8598f` 无障碍 → `9aa74b33` 列表过滤高亮 → `53c568f9` 命令面板高亮）合入 `main`。
