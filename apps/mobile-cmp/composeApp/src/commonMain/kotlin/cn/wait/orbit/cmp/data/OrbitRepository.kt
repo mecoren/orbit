@@ -3140,6 +3140,7 @@ class OrbitRepository(
                 syncCrypto = previous.settings.syncCrypto,
                 syncHistory = previous.settings.syncHistory,
                 backup = previous.settings.backup,
+                updateChannel = previous.settings.updateChannel,
             ),
         )
         val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +

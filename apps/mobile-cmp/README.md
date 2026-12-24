@@ -319,11 +319,18 @@ node scripts/sync-version.mjs          # 从 apps/desktop-tauri/package.json 同
 node scripts/sync-version.mjs --check  # CI 校验
 node scripts/parity-check.mjs          # 功能面静态对标（Compose + Miuix 全家桶依赖断言，禁 SaltUI/Material3）
 node scripts/token-parity.mjs          # Miuix OS4 基线 + 功能色/间距/圆角/组件几何逐值校验（85 项）
-node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检（8 项精确变异）
-node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（13 项）
+node scripts/release-readiness.mjs --self-test # 发版就绪 + 负向自检（10 项精确变异）
+node scripts/release-rollback.mjs --self-test  # 回滚清单校验/生成工具自检（18 项，含 beta 通道）
+node scripts/beta-version.mjs --self-test      # 预览通道版本计算/改写/清单自检（14 项）
 node ../../perf-metrics/cmp-mobile.mjs --self-test # 性能门禁自检（14 项 fail-closed）
-node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md（9 门禁）
+node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD.md（10 门禁）
 ```
+
+**预览通道（第四十轮）**：`main` 命中路径推送由 `.github/workflows/mobile-cmp-beta.yml` 自动构建签名预览包
+（`X.Y.(Z+1)-beta.<run>`，`versionCode` 保持 `+build`），滚动发布到 GitHub prerelease `cmp-beta`
+（`Orbit-CMP_<ver>.apk` + `SHA256SUMS.cmp-beta` + `latest-cmp-beta.json`）；应用内「关于 → 更新通道」切到
+「预览版」即可检查更新，切回「稳定版」只读正式 `latest-cmp.json`。缺失签名 Secrets 时工作流显式 SKIP，
+不产出未签名 beta。预览回滚见 [docs/RELEASE.md](docs/RELEASE.md) §4.4。
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
 

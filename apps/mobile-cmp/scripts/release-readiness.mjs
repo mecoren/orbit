@@ -43,6 +43,7 @@ function loadSources() {
     changelog: readRepo('CHANGELOG.md'),
     coreLog: readRepo('crates/orbit-core/src/models/changelog/data.rs'),
     ci: readRepo('.github/workflows/mobile-cmp.yml'),
+    betaWorkflow: readRepo('.github/workflows/mobile-cmp-beta.yml'),
     rootCi: readRepo('.github/workflows/ci.yml'),
     releaseWorkflow: readRepo('.github/workflows/mobile-cmp-release.yml'),
     rootReleaseWorkflow: readRepo('.github/workflows/release.yml'),
@@ -61,6 +62,7 @@ function loadSources() {
       releaseLogCheck: existsApp('scripts/release-log-check.mjs'),
       parityReport: existsApp('scripts/parity-report.mjs'),
       releaseRollback: existsApp('scripts/release-rollback.mjs'),
+      betaVersion: existsApp('scripts/beta-version.mjs'),
     },
     ios: [
       'iosApp/iosApp/iOSApp.swift',
@@ -215,6 +217,18 @@ export function evaluate(s) {
   }
   check('发版文档：灰度档位与门槛完整', ['Internal testing', 'Closed testing', 'Production 1% → 5% → 20% → 50% → 100%', 'crash-free sessions ≥ 99.5%', 'ANR ≤ 0.5%'].every((k) => s.releaseDoc.includes(k)));
   check('发版文档：回滚动作覆盖三端', ['Google Play', 'GitHub Release', 'MSI/DMG/DEB', 'latest-cmp.json', 'Halt rollout'].every((k) => s.releaseDoc.includes(k)));
+  check(
+    '预览通道工作流：main 推送 + 静态门禁 + beta 版本改写 + 滚动 prerelease 挂载',
+    s.betaWorkflow.includes('branches: [main]') &&
+      s.betaWorkflow.includes('beta-version.mjs --self-test') &&
+      s.betaWorkflow.includes('beta-version.mjs --apply --run') &&
+      s.betaWorkflow.includes('latest-cmp-beta.json') &&
+      s.betaWorkflow.includes('gh release upload cmp-beta') &&
+      s.betaWorkflow.includes('BETA_RELEASE_OK') &&
+      s.betaWorkflow.includes('steps.signing.outputs.ok') &&
+      s.betaWorkflow.includes('ORBIT_CMP_KEYSTORE_BASE64'),
+  );
+  check('发版文档：预览通道灰度与回滚完整', ['### 4.4', 'latest-cmp-beta.json', 'cmp-beta', 'beta-version.mjs'].every((k) => s.releaseDoc.includes(k)));
 
   // 6. 对标治理物与依赖唯一性
   check('对标表与第三十四轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第三十四轮'));
@@ -312,6 +326,19 @@ function main() {
             '"versionName": "0.0.0-stale"',
           ),
         }),
+      },
+      {
+        label: '预览通道工作流缺失版本改写',
+        needle: '预览通道工作流',
+        mutate: (s) => ({
+          ...s,
+          betaWorkflow: s.betaWorkflow.replace('beta-version.mjs --apply --run', 'beta-version.mjs --print'),
+        }),
+      },
+      {
+        label: '预览通道文档缺失',
+        needle: '预览通道灰度与回滚',
+        mutate: (s) => ({ ...s, releaseDoc: s.releaseDoc.replace('### 4.4', '### removed') }),
       },
     ];
     let detected = 0;
