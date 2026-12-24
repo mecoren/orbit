@@ -148,6 +148,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [58_gpui-r63-detail-a11y.md](58_gpui-r63-detail-a11y.md) | 2026-12-24 R63（切片 2）GPUI 详情抽屉图标动作无障碍名补齐：行内删除/复制描述/附件添加删除/子任务三枚图标钮 aria_label；e2e/geometry/静态门禁全绿 |
 | [59_gpui-r63-snapshot-decode-micro.md](59_gpui-r63-snapshot-decode-micro.md) | 2026-12-24 R63（切片 3）快照快通道非空列直读微优化：免去 NOT NULL 列逐列 column_type 调用、可空列保留 NULL 判定、删除未用辅助；3 单测等价通过，release 采样受宿主抖动不宣称收益 |
 | [60_gpui-r64-three-line-upgrade.md](60_gpui-r64-three-line-upgrade.md) | 2026-12-25 R64 GPUI 三线跃升：性能记分板 → 本地增量补丁/启动预取（写刷新 16,620×/52,167×，80B）→ 减弱动效设置与动效/骨架原语 → Logbook 2.0 与无障碍残项；release 100k 稳态 157.9→143.8MB，e2e/visual/geometry 全绿 |
+| [61_gpui-r65-e2e-three-phase.md](61_gpui-r65-e2e-three-phase.md) | 2026-12-25 R65 GPUI 端到端三阶段：功能对齐（回收站/统计语义 + 审计十项缺口收口）→ UI 优化（空态/时间轴空态/焦点环补齐）→ 性能优化（重复完成/复制/归档/拖拽本地补丁 + 统计聚合单遍化+原始句柄直读+结果缓存）；pure_logic 182 / workflow 4 / e2e 21 / visual 6 全绿 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

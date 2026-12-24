@@ -136,3 +136,26 @@ node scripts/parity-report.mjs
 - 阶段二分支 `gpui/r65-phase2-ui` → 合并 `main` → 推送。
 - 阶段三分支 `gpui/r65-phase3-perf` → 合并 `main` → 推送。
 - 收口文档与终验读数单独提交并推送。
+
+## 6. 终验与提交链（2026-12-25）
+
+### 提交链（均在 `main`，已推送）
+
+| 阶段 | 功能提交 | 合并提交 |
+| --- | --- | --- |
+| 计划 | `270dc68a` R65 端到端三阶段实施计划 | — |
+| 一 功能对齐 | `bab161af` 回收站/统计语义 + 功能面对照审计 | `504cff9f` |
+| 一 补丁 | `78217f6c` 审计十项功能边界缺口收口 | `feb14dc8` |
+| 二 UI 优化 | `4782cc99` 空态/时间轴空态/焦点环补齐 | `c6acfa16`（合入远端 `82fdc00d`） |
+| 三 性能优化 | `ecab7e41` 本地增量补丁 + 统计聚合单遍化/直读/缓存 | `8cca7a49`（合入远端 `8d0e608d`） |
+| 收口 | 本文档 / CHANGELOG / docs 索引 | 收口提交见 `git log` |
+
+### 终验读数
+
+- **依赖基线**：`gpui =0.3.0`、`gpui-kit =1.1.0`（2026-12-25 crates.io 索引最新版本，无更新可用），全链锁版不变。
+- **构建**：debug `cargo check --bins --examples` / `build` 0；release `build_gpui.bat build --release --offline` 0；`orbit-gpui.exe` **38,402,048 B**（sha256 前缀 `95dff397ab2c05a2`）。
+- **测试**：`pure_logic` **182 passed**；`workflow` **4 passed**（含本地补丁↔整快照对拍 4 步）；`ui_behavior` **6 passed**；`orbit-core --lib` **1000 passed**（`TEMP/TMP` 指到仓库内目录避免宿主权限假红；`stats_api` 9 + `snapshot_fast` 4 全绿）。
+- **到屏**：debug 与 release 均 `check-geometry` OK（1280×832 全项）、`e2e-smoke` **21/21 `E2E_SMOKE_OK`**、`visual-baseline` **6/6 `VISUAL_BASELINE_OK maxDistance=6`**（dHash 0/0/0/0/1/0）。
+- **静态门禁**：`gpui-style-audit` **100/100**；`gpui-scorecard --gate` OK（源码守卫覆盖全部本地补丁写路径）；`gpui-parity` 138 shared / 23 / 14；`ui-entry-parity` OK；`cross-shell-geometry` OK；`audit-unbounded --gate` 0 命中；`parity-report` **14/14**。
+- **性能复采**：100k 统计聚合（同夹具 debug 探针）969–1466ms → **238–268ms**；release scorecard `statsAggregateMs` = **512.7ms**（同轮宿主 `snapshotLoadMs` 724.66ms，R64 记录为 1280–1452ms；`gpui-scorecard --check --datasets 100000 --gate` → `GPUI_SCORECARD_OK datasets=100000`）；原始 sqlite 句柄四列直读 + 项目/优先级同遍分桶。
+- **已知边界**：GPUI 0.3 的 div 无 `aria_live` API，行级/多选实时播报仅做到无障碍名带完成态（live region 未实现）；`generic_repo.rs` / `csv_import_api.rs` 在本机 clippy 1.96 下存在 2 处既有 lint（非本批改动文件，未触碰）；NSIS 安装包未重打（版本仍 0.1.5）。
