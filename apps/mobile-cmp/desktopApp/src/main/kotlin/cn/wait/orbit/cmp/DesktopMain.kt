@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
@@ -19,13 +20,14 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * 桌面快捷键映射：仅按下事件触发，Ctrl/Cmd 组合（与文本输入不冲突）。
- * - Ctrl/Cmd+N 新建任务；Ctrl/Cmd+F / K 全局搜索；Ctrl/Cmd+, 设置；
+ * - Ctrl/Cmd+N 新建任务；Ctrl/Cmd+F / K 全局搜索；Ctrl/Cmd+Shift+P 命令面板；Ctrl/Cmd+, 设置；
  * - Esc 发返回动作（根装配先关弹层再退栈；不吞事件，让弹层/输入法仍能收到）。
  */
 private fun shortcutFor(event: KeyEvent): AppShortcut? {
     if (event.type != KeyEventType.KeyDown) return null
     val accel = event.isCtrlPressed || event.isMetaPressed
     return when {
+        accel && event.isShiftPressed && event.key == Key.P -> AppShortcut.PALETTE
         accel && event.key == Key.N -> AppShortcut.NEW_TASK
         accel && (event.key == Key.F || event.key == Key.K) -> AppShortcut.SEARCH
         accel && event.key == Key.Comma -> AppShortcut.SETTINGS

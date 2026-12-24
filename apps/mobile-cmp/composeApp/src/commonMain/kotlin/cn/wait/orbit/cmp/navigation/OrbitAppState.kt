@@ -58,6 +58,8 @@ class OrbitAppState(val repo: OrbitRepository) {
     private val stacks = mutableStateMapOf<NavModule, androidx.compose.runtime.snapshots.SnapshotStateList<Screen>>()
     /** 跨模块访问历史（LIFO、相邻去重、上限 32；对齐 Flutter OrbitNavHistory）。 */
     private val moduleHistory = mutableListOf<NavModule>()
+    // bounded: 6 项最近命令（会话内 LRU，去重，重启清空）
+    private val recentCommandIds = ArrayList<CommandId>(6)
     private var toastSeq = 0L
 
     val enabledModules: List<NavModule> get() = repo.settings.enabledModules
@@ -234,6 +236,15 @@ class OrbitAppState(val repo: OrbitRepository) {
     fun showToast(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         toast = ToastState(++toastSeq, text, actionLabel, onAction)
     }
+
+    /** 记录命令面板最近执行项（会话内有界 LRU，最多 6 项）。 */
+    fun rememberCommand(id: CommandId) {
+        recentCommandIds.remove(id)
+        recentCommandIds.add(0, id)
+        while (recentCommandIds.size > 6) recentCommandIds.removeAt(recentCommandIds.lastIndex)
+    }
+
+    fun recentCommands(): List<CommandId> = recentCommandIds.toList()
 
     fun dismissToast() {
         toast = null

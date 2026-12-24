@@ -58,6 +58,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.OrbitToastHost
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.showCommandPalette
 import cn.wait.orbit.cmp.ui.shell.HomeShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -239,6 +240,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
         when (shortcut) {
             AppShortcut.NEW_TASK -> showQuickAdd(state, overlay)
             AppShortcut.SEARCH -> state.selectModule(NavModule.SEARCH)
+            AppShortcut.PALETTE -> showCommandPalette(state, overlay)
             AppShortcut.SETTINGS -> state.selectModule(NavModule.SETTINGS)
             AppShortcut.TODAY -> state.selectModule(NavModule.TODAY)
             AppShortcut.BACK -> when {

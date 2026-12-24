@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十九轮阶段二宽屏工作区）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第三十九轮阶段三检索与命令面板）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -435,6 +435,15 @@
 | 状态保持与动效 | ✅ | `SaveableStateHolder` 以 screen/detail key 保存滚动状态，缩窄/扩宽/收栏不丢主栏与详情状态；详情栏按 `OrbitMotion.pageEnter/pageInCubic` 轻滑淡入，`LocalOrbitReduceMotion` 开启直接终态；分栏阴影/分隔线走 token。 |
 | 指针/键盘反馈 | ✅ | 任务行共享 interactionSource 接 hover/focus 环；`OrbitIconButton` 改自绘 48dp 圆钮（contentDescription/click/按压指示保持），hover 弱强调描边、键盘 focus 2dp 主题色环；页头动作槽高度 44→48dp。 |
 | 视觉/几何守卫 | ✅ | `Round39WideWorkspaceTest` 3 例：主从分栏与 48dp 关闭钮、替换右栏/收栏、900/1200 往返状态保持、浅/深色截图守卫（`39-wide-workspace-light/dark.png`、`39-medium-detail.png` 本机 gitignore 留存）；`OrbitUiSmokeTest` 2 例、`OrbitA11yTest` 4 例、`OrbitGlassTest` 4 例、`NavigationIntentUiTest` 3 例通过。 |
+
+## 一之二十八、第三十九轮：高阶检索与命令面板（2026-12-25，阶段三）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 搜索查询语法 | ✅ | `data/SearchQuery.kt` 解析自由词/引号短语/`-排除词`/`project:`（含子孙项目）/`tag:`/`is:open|done`/`due:overdue|today|week|none`/`priority:>=N`/`p:N`/`has:reminder|attachment|subtask`；不识别的 `key:value` 回落自由词；`repo.searchQuery` 走索引降序桶并返回未知项目/标签未命中说明；纯查询无操作符仍委托旧三路全文搜索。 |
+| 搜索页筛选 chip 与高亮 | ✅ | 命中条件在输入框下方显示可点删 chip（`项目: 工作 ×` 等）与「清除筛选」；未知项目/标签空态提示「未找到项目「…」」；结构化结果只出任务段，多自由词高亮合并区间（仅高亮自由词，不把操作符当关键词）；`Round39SearchQueryTest` 7 例 + `Round39RepositoryTest` 结构化查询用例 + 搜索 UI 链路。 |
+| 全局命令面板 | ✅ | `navigation/CommandPalette.kt` 定义 21 个固定命令与子序列模糊匹配（连续/词边界/靠前加分 + 命中区间）；`OrbitCommandPalette.kt` 根 Overlay 层：模糊过滤与高亮、最近使用（会话内 LRU 上限 6）、命令/项目/最近任务/匹配任务分组、↑↓/Enter/Esc/点击执行；只调用现有 `OrbitAppState`/仓储动作，不复制业务逻辑。 |
+| 入口、快捷键与帮助 | ✅ | 桌面 `Ctrl/Cmd+Shift+P` 映射 `AppShortcut.PALETTE`；搜索页页头与宽屏导航轨提供「打开命令面板」入口；面板内「快捷键与查询语法」帮助层列出全部桌面快捷键与搜索操作符；`OrbitCommandPaletteUiTest` 3 例覆盖快捷键打开/过滤/执行/最近使用/帮助返回层级/项目打开/主题切换与结构化搜索 chip/未命中提示。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

@@ -59,11 +59,13 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitFab
+import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitWindowClass
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.orbitDetailPaneWidth
 import cn.wait.orbit.cmp.ui.components.orbitWindowClass
 import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
+import cn.wait.orbit.cmp.ui.components.showCommandPalette
 import cn.wait.orbit.cmp.ui.screens.AboutScreen
 import cn.wait.orbit.cmp.ui.screens.AppearanceScreen
 import cn.wait.orbit.cmp.ui.screens.BackupScreen
@@ -550,6 +552,7 @@ private fun OrbitNavigationRail(
     onMoreExpandedChange: (Boolean) -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val overlay = LocalOverlay.current
     val today = todayLocal().epochDay()
     val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
         state.repo.insights(today).todayActionCount
@@ -562,6 +565,13 @@ private fun OrbitNavigationRail(
         minWidth = 88.dp,
         expandedWidth = 280.dp,
     ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            OrbitIconButton(
+                icon = OrbitIconName.ellipsis,
+                contentDescription = "打开命令面板",
+                onClick = { showCommandPalette(state, overlay) },
+            )
+        }
         state.bottomModules.forEach { module ->
             NavigationRailItem(
                 selected = state.activeModule == module,

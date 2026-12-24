@@ -2633,6 +2633,46 @@ class OrbitRepository(
         val comments: List<Pair<Task, Comment>>,
     )
 
+    data class QuerySearchResult(
+        val result: SearchResult,
+        val unmatched: List<String>,
+    )
+
+    /**
+     * 结构化查询：项目/标签按名称解析（不区分大小写，项目含子孙项目范围），
+     * 未知引用返回空结果与未命中引用说明；仅返回任务（按 updatedAt 降序、稳定
+     * 顺序取 20），不混入项目/评论段；无操作符时委托 [search] 保持旧口径。
+     */
+    fun searchQuery(
+        query: SearchQuery,
+        today: Int = todayLocal().epochDay(),
+    ): QuerySearchResult {
+        if (!query.structured) return QuerySearchResult(search(query.raw), emptyList())
+        val current = derived()
+        val active = current.activeTasks
+        val index = ensureSearchIndex(active)
+        val project = query.projectName?.let { name -> current.aliveProjects.firstOrNull { it.title.equals(name, true) } }
+        val label = query.tagName?.let { name -> current.aliveLabels.firstOrNull { it.title.equals(name, true) } }
+        val unmatched = ArrayList<String>()
+        if (query.projectName != null && project == null) unmatched += "项目「${query.projectName}」"
+        if (query.tagName != null && label == null) unmatched += "标签「${query.tagName}」"
+        if (unmatched.isNotEmpty()) {
+            return QuerySearchResult(SearchResult(emptyList(), emptyList(), emptyList()), unmatched)
+        }
+        val scope =
+            if (project == null) {
+                emptySet()
+            } else {
+                setOf(project.id) + descendantProjectIds(current.aliveProjects, project.id)
+            }
+        val hits = ArrayList<Task>(SEARCH_LIMIT)
+        index.forEachTaskInOrder(active) { _, task ->
+            if (query.matches(task, today, scope, label?.id)) hits += task
+            hits.size < SEARCH_LIMIT
+        }
+        return QuerySearchResult(SearchResult(hits, emptyList(), emptyList()), emptyList())
+    }
+
     private data class CommentHit(
         val task: Task,
         val comment: Comment,

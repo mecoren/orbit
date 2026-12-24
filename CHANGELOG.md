@@ -38,6 +38,12 @@
 - **交互/无障碍**：任务行与自绘 48dp `OrbitIconButton` 接 hover/focus 环（2dp 主题色 focus），页头动作槽 48dp；详情栏轻滑淡入遵循减弱动态；`SaveableStateHolder` 保存主栏/详情滚动状态。
 - **验证**：新增 `Round39WideWorkspaceTest` 3 例 + `Round39AdaptiveLogicTest` 2 例；`OrbitUiSmokeTest` 2 例、`OrbitA11yTest` 4 例、`OrbitGlassTest` 4 例、`NavigationIntentUiTest` 3 例通过；浅/深色 1200×800 与 900×800 截图本机留存并目检；全量测试与 Android 构建记录见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
 
+### CMP 第三十九轮（阶段三）：高阶检索与命令面板（2026-12-25）
+
+- **功能覆盖/搜索**：搜索支持操作符 `project:` / `tag:` / `is:` / `due:` / `priority:` / `has:`、引号短语与 `-` 排除词；过滤条件显示可点删 chip 与清除筛选，未知项目/标签给出未命中提示；结构化结果只高亮自由词，无操作符查询保持旧三路搜索口径。
+- **功能覆盖/命令面板**：新增全局命令面板（`Ctrl/Cmd+Shift+P`、搜索页与宽屏导航轨入口），支持模糊匹配与命中高亮、最近使用 6 项、命令/项目/最近任务/匹配任务分组、键盘与点击执行；内置「快捷键与查询语法」帮助层；面板只调用既有导航/仓储动作。
+- **验证**：新增 `Round39SearchQueryTest` 7 例 + `Round39CommandPaletteUiTest` 3 例 + 仓库结构化查询/最近命令回归；`parity-check` 增补第三十九轮四项断言；全量测试与 Android 构建记录见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
+
 ### R63（切片 3）：GPUI 快照快通道非空列直读微优化（2026-12-24）
 
 - **性能**：`snapshot_fast` 对迁移 DDL 保证 NOT NULL 的列（id/title/priority/status/done/数值/时间戳）免去逐列 `sqlite3_column_type` 二次 FFI，可空列仍保留 NULL 判定；标签投影同步直读；删除 4 个不再使用的辅助函数。release 探针受宿主抖动影响（tasks 24–45ms、`load_snapshot` 33–35ms 与切片 1 同档），不宣称显著收益；等价性/连接复用/标签投影 3 单测全绿。
