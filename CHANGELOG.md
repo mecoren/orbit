@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### CMP 第三十九轮（阶段一）：运行时引擎 2.0（2026-12-24）
+
+- **性能**：新增增量搜索索引（小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay）、增量统计累加器与有界摘要缓存；100k 搜索热命中 **2.4ms**、编辑后 **3.2ms**（基线约 56ms），统计热命中 **0.001ms**、编辑后 **0.86ms**（基线约 14.8ms），列表投影缓存命中 **0.002ms**。
+- **持久化**：`IncrementalJournal` v2 新增批量差分帧（短 id 编码 + 共享字段列 + 活动追加 + 重复任务派生项全量携带），2k 批量完成只追加 **2,881B** 单帧（20k 写放大 **4,299×**、100k **21,554×**，零快照重写），并兼容旧 v1 明文/加密帧；同序派生索引取消 8 条更新上限，`TaskLookup` overlay 消除每次编辑复制 100k 映射。
+- **内存/主线程**：`BoundedProjectionCache` 管理 32/16/4 项有界 LRU；底栏今日计数、每日摘要、启动器角标与桌面小组件统一由一次摘要扫描产出；搜索/统计/投影派生状态均不持久化、不进同步。
+- **验证**：`CmpScorecardTest` 记分板 50 项门禁 + `--self-test` 5 项通过；新增 `Round39RuntimeLogicTest` 6 例、`Round39RepositoryTest` 3 例、`JournalPersistenceTest` +4 例；全量 `desktopTest` 与 Android Debug 构建见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
+
 ### R63（切片 3）：GPUI 快照快通道非空列直读微优化（2026-12-24）
 
 - **性能**：`snapshot_fast` 对迁移 DDL 保证 NOT NULL 的列（id/title/priority/status/done/数值/时间戳）免去逐列 `sqlite3_column_type` 二次 FFI，可空列仍保留 NULL 判定；标签投影同步直读；删除 4 个不再使用的辅助函数。release 探针受宿主抖动影响（tasks 24–45ms、`load_snapshot` 33–35ms 与切片 1 同档），不宣称显著收益；等价性/连接复用/标签投影 3 单测全绿。

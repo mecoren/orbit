@@ -33,6 +33,8 @@ import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.SyncCryptoMeta
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.data.model.TaskListOptions
+import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
@@ -153,6 +155,7 @@ class OrbitRepository(
     // 引用相等策略：每次 mutation 都会产出新 OrbitData 实例，直接跳过 20k 任务的
     // 结构深比较（默认 structuralEqualityPolicy 会逐字段比较 tasks 列表直到差异点）。
     var data: OrbitData by mutableStateOf(backfillSyncKeys(load()), referentialEqualityPolicy())
+
 
     // 分域修订号：派生缓存键用它替代整份 data（O(1) 比较，避免 remember 深比较
     // 整个 OrbitData；且只在对应表引用变化时重算派生）。
@@ -688,6 +691,10 @@ class OrbitRepository(
     /** 撤销用：整体恢复变更前快照（列表结构共享，成本极低）。 */
     fun restore(snapshot: OrbitData) {
         val previous = data
+        taskListCache.clear()
+        statsCache.clear()
+        insightsCache.clear()
+        searchIndex = null
         data = snapshot
         bumpRevisions(previous)
         bumpBusinessWrite(previous, snapshot)
@@ -740,6 +747,39 @@ class OrbitRepository(
     // tasks/projects/labels/templates/filters 任一列表引用变化时才重建；
     // 设置/主题/同步历史等写入保持列表引用不变，不再触发全表重建（20k 任务场景）。
     // 单对象发布 + @Volatile 保证后台线程（提醒/备份/同步）读到完整索引，不出现半成品。
+    /**
+     * 任务 id → Task 的持久查找表：同序更新以少量 overlay 层叠加在旧表上，
+     * 避免每次编辑复制 100k 映射；层数达到阈值时折叠回完整 HashMap。
+     */
+    private class TaskLookup(
+        private val base: Map<Long, Task>,
+        private val overlays: List<Map<Long, Task>> = emptyList(),
+    ) {
+        operator fun get(id: Long): Task? {
+            for (i in overlays.indices.reversed()) overlays[i][id]?.let { return it }
+            return base[id]
+        }
+
+        fun getValue(id: Long): Task = get(id) ?: throw NoSuchElementException("Task $id 不存在")
+
+        fun withOverlay(changes: Map<Long, Task>): TaskLookup {
+            if (changes.isEmpty()) return this
+            val next = overlays + changes
+            return if (next.size >= TASK_LOOKUP_OVERLAY_LIMIT) {
+                val merged = HashMap<Long, Task>(base.size + changes.size)
+                merged.putAll(base)
+                for (overlay in next) merged.putAll(overlay)
+                TaskLookup(merged)
+            } else {
+                TaskLookup(base, next)
+            }
+        }
+
+        companion object {
+            private const val TASK_LOOKUP_OVERLAY_LIMIT = 12
+        }
+    }
+
     private class DerivedIndexes(
         val tasksSource: List<Task>,
         val projectsSource: List<Project>,
@@ -757,16 +797,59 @@ class OrbitRepository(
         val aliveLabels: List<Label>,
         val aliveTemplates: List<TaskTemplate>,
         val aliveFilters: List<SavedFilter>,
-        val taskById: Map<Long, Task>,
+        val taskById: TaskLookup,
         val projectById: Map<Long, Project>,
         val labelById: Map<Long, Label>,
         val openCounts: Map<Long, Int>,
         val projectTotals: Map<Long, Int>,
         val allOpen: Int,
+        val statsAccumulator: StatsAccumulator,
     )
 
     @Volatile
     private var derivedIndexes: DerivedIndexes? = null
+
+    /** 搜索文档索引（首次搜索构建、任务同序更新时增量维护；增删/重排失效重建）。 */
+    @Volatile
+    private var searchIndex: SearchIndex? = null
+
+    // bounded: 32 项 LRU（有界投影缓存，随 revision 键淘汰；不持久化）
+    private val taskListCache = BoundedProjectionCache<TaskListKey, List<Task>>(32)
+
+    // bounded: 16 项 LRU（统计摘要按任务/项目 revision + 年/日缓存）
+    private val statsCache = BoundedProjectionCache<StatsKey, StatsSummary>(16)
+
+    // bounded: 4 项 LRU（根装配摘要按 revision + 日缓存）
+    private val insightsCache = BoundedProjectionCache<InsightsKey, AppInsights>(4)
+
+    private data class TaskListKey(
+        val tasksRevision: Long,
+        val projectsRevision: Long,
+        val spec: cn.wait.orbit.cmp.data.model.TaskListSpec,
+        val options: cn.wait.orbit.cmp.data.model.TaskListOptions,
+        val projectIds: Set<Long>,
+    )
+
+    private data class StatsKey(
+        val tasksRevision: Long,
+        val projectsRevision: Long,
+        val year: Int,
+        val todayDay: Int,
+    )
+
+    private data class InsightsKey(
+        val tasksRevision: Long,
+        val projectsRevision: Long,
+        val todayDay: Int,
+    )
+
+    private fun reconcileSearchIndex(
+        previous: DerivedIndexes?,
+        next: DerivedIndexes,
+    ) {
+        val current = searchIndex ?: return
+        searchIndex = if (previous == null) null else current.updated(previous.activeTasks, next.activeTasks)
+    }
 
     private fun derived(): DerivedIndexes {
         val current = data
@@ -839,20 +922,23 @@ class OrbitRepository(
             aliveLabels = aliveLabels,
             aliveTemplates = aliveTemplates,
             aliveFilters = aliveFilters,
-            taskById = taskById,
+            taskById = TaskLookup(taskById),
             projectById = aliveProjects.associateBy { it.id },
             labelById = aliveLabels.associateBy { it.id },
             openCounts = open,
             projectTotals = totals,
             allOpen = allOpen,
+            statsAccumulator = StatsAccumulator.fromTasks(active),
         )
         derivedIndexes = built
+        reconcileSearchIndex(cached, built)
         return built
     }
 
     /**
-     * 单任务/少量任务原地更新（勾选、改期、改优先级等）的派生索引快速路径：
-     * 列表顺序与归属桶不变时只替换受影响项并增量调整项目计数；其余情况返回 null 走全量重建。
+     * 同序任务原地更新（勾选、改期、改优先级、批量操作等）的派生索引快速路径：
+     * 列表顺序与归属桶不变时一次拷贝重建受影响列表并增量维护计数/统计/搜索文档；
+     * 新增、删除、重排或回收站/归档归属变化返回 null 走全量重建兜底。
      */
     private fun tryIncrementalTaskIndexes(cached: DerivedIndexes, current: OrbitData): DerivedIndexes? {
         if (cached.projectsSource !== current.projects ||
@@ -864,55 +950,79 @@ class OrbitRepository(
         }
         val delta = IncrementalJournal.diffTasks(cached.tasksSource, current.tasks) ?: return null
         if (delta.prepend.isNotEmpty() || delta.append.isNotEmpty() || delta.remove.isNotEmpty()) return null
-        if (delta.update.isEmpty() || delta.update.size > 8) return null
-        val updates = LinkedHashMap<Long, Task>(delta.update.size)
+        if (delta.update.isEmpty()) return null
+        val activeUpdates = LinkedHashMap<Long, Task>(delta.update.size)
+        val allActiveUpdates = LinkedHashMap<Long, Task>(delta.update.size)
+        val trashUpdates = LinkedHashMap<Long, Task>(delta.update.size)
         for (task in delta.update) {
             val old = cached.taskById[task.id] ?: return null
             if (old.inTrash != task.inTrash) return null
             val oldActive = !old.inTrash && (old.projectId == null || old.projectId !in cached.archivedIds)
             val newActive = !task.inTrash && (task.projectId == null || task.projectId !in cached.archivedIds)
             if (oldActive != newActive) return null
-            updates[task.id] = task
+            if (task.inTrash) {
+                trashUpdates[task.id] = task
+            } else {
+                allActiveUpdates[task.id] = task
+                if (newActive) activeUpdates[task.id] = task
+            }
         }
-        var activeOut = cached.activeTasks
-        var allActiveOut = cached.allActiveTasks
-        var trashOut = cached.trashTasks
+        fun replaceAll(
+            list: List<Task>,
+            updates: Map<Long, Task>,
+        ): List<Task> {
+            if (updates.isEmpty()) return list
+            if (updates.size <= 4) {
+                // 单/少量更新：数组级复制 + 原地按 id 定位，避免对整表做装箱 id 的 Map 查询。
+                val copy = ArrayList(list)
+                for ((id, task) in updates) {
+                    for (i in copy.indices) {
+                        if (copy[i].id == id) {
+                            copy[i] = task
+                            break
+                        }
+                    }
+                }
+                return copy
+            }
+            val out = ArrayList<Task>(list.size)
+            for (task in list) out += updates[task.id] ?: task
+            return out
+        }
+        val activeOut = replaceAll(cached.activeTasks, activeUpdates)
+        val allActiveOut = replaceAll(cached.allActiveTasks, allActiveUpdates)
+        val trashOut = replaceAll(cached.trashTasks, trashUpdates)
         val openOut = HashMap(cached.openCounts)
         val totalsOut = HashMap(cached.projectTotals)
         var allOpen = cached.allOpen
         var countersChanged = false
-        for ((id, newTask) in updates) {
+        var activeUpdatedAtChanged = false
+        val removedActive = ArrayList<Task>(activeUpdates.size)
+        val addedActive = ArrayList<Task>(activeUpdates.size)
+        for ((id, newTask) in activeUpdates) {
             val old = cached.taskById.getValue(id)
-            if (newTask.inTrash) {
-                trashOut = replaceTask(trashOut, id, newTask) ?: return null
-            } else {
-                allActiveOut = replaceTask(allActiveOut, id, newTask) ?: return null
-                val newActive = newTask.projectId == null || newTask.projectId !in cached.archivedIds
-                if (newActive) {
-                    activeOut = replaceTask(activeOut, id, newTask) ?: return null
-                    val oldPid = old.projectId
-                    val newPid = newTask.projectId
-                    val oldDone = old.done
-                    val newDone = newTask.done
-                    if (oldPid != newPid || oldDone != newDone) {
-                        if (oldPid != null) {
-                            val total = (totalsOut[oldPid] ?: 0) - 1
-                            if (total > 0) totalsOut[oldPid] = total else totalsOut.remove(oldPid)
-                            if (!oldDone) {
-                                val open = (openOut[oldPid] ?: 0) - 1
-                                if (open > 0) openOut[oldPid] = open else openOut.remove(oldPid)
-                            }
-                        }
-                        if (newPid != null) {
-                            totalsOut[newPid] = (totalsOut[newPid] ?: 0) + 1
-                            if (!newDone) openOut[newPid] = (openOut[newPid] ?: 0) + 1
-                        }
-                        if (oldDone != newDone) allOpen += if (newDone) -1 else 1
-                        countersChanged = true
+            removedActive += old
+            addedActive += newTask
+            if (old.updatedAt != newTask.updatedAt) activeUpdatedAtChanged = true
+            val oldPid = old.projectId
+            val newPid = newTask.projectId
+            val oldDone = old.done
+            val newDone = newTask.done
+            if (oldPid != newPid || oldDone != newDone) {
+                if (oldPid != null) {
+                    val total = (totalsOut[oldPid] ?: 0) - 1
+                    if (total > 0) totalsOut[oldPid] = total else totalsOut.remove(oldPid)
+                    if (!oldDone) {
+                        val open = (openOut[oldPid] ?: 0) - 1
+                        if (open > 0) openOut[oldPid] = open else openOut.remove(oldPid)
                     }
-                } else if (activeOut.any { it.id == id }) {
-                    return null
                 }
+                if (newPid != null) {
+                    totalsOut[newPid] = (totalsOut[newPid] ?: 0) + 1
+                    if (!newDone) openOut[newPid] = (openOut[newPid] ?: 0) + 1
+                }
+                if (oldDone != newDone) allOpen += if (newDone) -1 else 1
+                countersChanged = true
             }
         }
         return DerivedIndexes(
@@ -932,23 +1042,33 @@ class OrbitRepository(
             aliveLabels = cached.aliveLabels,
             aliveTemplates = cached.aliveTemplates,
             aliveFilters = cached.aliveFilters,
-            taskById = HashMap(cached.taskById).also { map -> updates.forEach { (id, task) -> map[id] = task } },
+            taskById =
+                cached.taskById.withOverlay(
+                    HashMap<Long, Task>(allActiveUpdates.size + trashUpdates.size).also { map ->
+                        map.putAll(allActiveUpdates)
+                        map.putAll(trashUpdates)
+                    },
+                ),
             projectById = cached.projectById,
             labelById = cached.labelById,
             openCounts = if (countersChanged) openOut else cached.openCounts,
             projectTotals = if (countersChanged) totalsOut else cached.projectTotals,
             allOpen = allOpen,
-        )
+            statsAccumulator =
+                if (removedActive.isEmpty()) {
+                    cached.statsAccumulator
+                } else {
+                    cached.statsAccumulator.applyDelta(removedActive, addedActive)
+                },
+        ).also { built ->
+            val current = searchIndex
+            if (current != null) {
+                searchIndex =
+                    current.withUpdates(cached.activeTasks, built.activeTasks, activeUpdates, activeUpdatedAtChanged)
+            }
+        }
     }
 
-    private fun replaceTask(list: List<Task>, id: Long, task: Task): List<Task>? {
-        val index = list.indexOfFirst { it.id == id }
-        if (index < 0) return null
-        val copy = ArrayList<Task>(list.size)
-        copy.addAll(list)
-        copy[index] = task
-        return copy
-    }
 
     val tasks: List<Task> get() = data.tasks
     val projects: List<Project> get() = derived().aliveProjects
@@ -964,7 +1084,7 @@ class OrbitRepository(
     val activeProjects: List<Project> get() = derived().activeProjects
     val archivedProjects: List<Project> get() = derived().archivedProjects
 
-    fun task(id: Long): Task? = derived().taskById[id]
+    fun task(id: Long): Task? = derived().taskById.get(id)
     fun project(id: Long?): Project? = if (id == null) null else derived().projectById[id]
     fun label(id: Long): Label? = derived().labelById[id]
     fun labelsOf(task: Task): List<Label> {
@@ -981,6 +1101,39 @@ class OrbitRepository(
     fun projectTaskCount(projectId: Long): Int = derived().projectTotals[projectId] ?: 0
 
     fun sortedProjects(): List<Project> = derived().sortedProjects
+
+    /** 列表投影（有界缓存）：同一 revision + 查询条件下复用筛选/排序结果。 */
+    fun taskList(
+        spec: TaskListSpec,
+        options: TaskListOptions,
+        projectIds: Set<Long> = emptySet(),
+    ): List<Task> {
+        val key = TaskListKey(tasksRevision, projectsRevision, spec, options, projectIds)
+        return taskListCache.getOrPut(key) {
+            val source = if (spec.projectId != null) allActiveTasks else activeTasks
+            TaskQuery.filter(source, spec, options, projectIds)
+        }
+    }
+
+    /** 统计聚合（增量累加器 + 有界摘要缓存，口径与 [StatsCalc.aggregate] 一致）。 */
+    fun stats(
+        year: Int,
+        today: kotlinx.datetime.LocalDate = todayLocal(),
+    ): StatsSummary {
+        val key = StatsKey(tasksRevision, projectsRevision, year, today.epochDay())
+        return statsCache.getOrPut(key) {
+            val current = derived()
+            current.statsAccumulator.toSummary(current.aliveProjects, year, today)
+        }
+    }
+
+    /** 根装配摘要：一次扫描产出底栏/启动器角标、每日摘要正文与桌面小组件快照。 */
+    fun insights(today: Int = todayLocal().epochDay()): AppInsights {
+        val key = InsightsKey(tasksRevision, projectsRevision, today)
+        return insightsCache.getOrPut(key) {
+            AppInsightsCalc.compute(derived().activeTasks, today)
+        }
+    }
 
     // ── 任务写 ─────────────────────────────────────────────
 
@@ -2480,38 +2633,72 @@ class OrbitRepository(
         val comments: List<Pair<Task, Comment>>,
     )
 
+    private data class CommentHit(
+        val task: Task,
+        val comment: Comment,
+        val taskIndex: Int,
+        val commentIndex: Int,
+    )
+
+    private fun ensureSearchIndex(active: List<Task>): SearchIndex {
+        val existing = searchIndex
+        if (existing != null && existing.source === active) return existing
+        val built = SearchIndex.build(active)
+        searchIndex = built
+        return built
+    }
+
     /**
      * 全局搜索（对齐 Flutter `globalSearch`）：任务/项目/评论各最多 [SEARCH_LIMIT] 条。
      *
      * 排序同 core：任务按最后修改倒序、项目按排序键、评论按时间倒序；
-     * 三路各自截断，不提供分页（Flutter 搜索页同样不分页）。
+     * 三路各自截断，不提供分页（Flutter 搜索页同样不分页）。搜索走增量小写
+     * 文档索引与有界 Top-K（同分按 activeTasks/评论顺序稳定优先），避免整表排序。
      */
     fun search(keyword: String): SearchResult {
         val q = keyword.trim()
         if (q.isEmpty()) return SearchResult(emptyList(), emptyList(), emptyList())
-        return SearchResult(
-            tasks = activeTasks.asSequence()
-                .filter {
-                    it.title.contains(q, true) ||
-                        it.description?.contains(q, true) == true ||
-                        it.subtasks.any { sub -> sub.title.contains(q, true) }
+        val current = derived()
+        val active = current.activeTasks
+        val index = ensureSearchIndex(active)
+        val qLower = q.lowercase()
+
+        val taskHits = ArrayList<Task>(SEARCH_LIMIT)
+        index.forEachTaskInOrder(active) { i, task ->
+            if (index.docAt(i, task).matches(qLower)) taskHits += task
+            taskHits.size < SEARCH_LIMIT
+        }
+
+        val commentHits =
+            SearchTopK<CommentHit>(SEARCH_LIMIT) { a, b ->
+                val byTime = b.comment.createdAt.compareTo(a.comment.createdAt)
+                when {
+                    byTime != 0 -> byTime
+                    a.taskIndex != b.taskIndex -> a.taskIndex.compareTo(b.taskIndex)
+                    else -> a.commentIndex.compareTo(b.commentIndex)
                 }
-                .sortedByDescending { it.updatedAt }
-                .take(SEARCH_LIMIT)
-                .toList(),
-            projects = projects.asSequence()
-                .filter { it.title.contains(q, true) }
-                .sortedBy { it.sortOrder }
-                .take(SEARCH_LIMIT)
-                .toList(),
-            comments = activeTasks.asSequence().flatMap { task ->
-                task.comments.asSequence()
-                    .filter { it.content.contains(q, true) }
-                    .map { task to it }
             }
-                .sortedByDescending { it.second.createdAt }
-                .take(SEARCH_LIMIT)
-                .toList(),
+        for (i in active.indices) {
+            val task = active[i]
+            if (task.comments.isEmpty()) continue
+            for (ci in task.comments.indices) {
+                val comment = task.comments[ci]
+                if (comment.content.contains(q, ignoreCase = true)) {
+                    val worstComment = commentHits.worst()?.comment
+                    if (worstComment == null || comment.createdAt > worstComment.createdAt) {
+                        commentHits.offer(CommentHit(task, comment, i, ci))
+                    }
+                }
+            }
+        }
+        return SearchResult(
+            tasks = taskHits,
+            projects =
+                current.aliveProjects
+                    .filter { it.title.contains(q, true) }
+                    .sortedBy { it.sortOrder }
+                    .take(SEARCH_LIMIT),
+            comments = commentHits.toList().map { it.task to it.comment },
         )
     }
 
