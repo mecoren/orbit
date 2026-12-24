@@ -1927,8 +1927,11 @@ impl OrbitApp {
                         });
                     }
                     if let Some(view) = this.detail_view.clone() {
+                        let enabled = this.desc_preview_enabled;
+                        let delay_ms = this.desc_preview_delay_ms;
                         view.update(cx, |view, cx| {
-                            view.apply_constant_interval_default(minutes, cx)
+                            view.apply_constant_interval_default(minutes, cx);
+                            view.set_desc_preview(enabled, delay_ms, cx);
                         });
                     }
                     cx.notify();
@@ -1988,6 +1991,7 @@ impl OrbitApp {
         self.phase = Phase::Checking;
         self.error = None;
         cx.notify();
+        crate::startup_trace("boot_spawn");
 
         let dir = self.service.data_dir.clone();
         let handle = self.service.handle();
@@ -2008,6 +2012,7 @@ impl OrbitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::startup_trace("apply_boot_enter");
         match result {
             Ok(BootOutcome::UnlockRequired) => {
                 self.phase = Phase::Unlock;
@@ -2415,7 +2420,12 @@ impl OrbitApp {
         let handle = self.service.handle();
         let weak = cx.entity().downgrade();
         let view = cx.new(|cx| DetailDrawer::new(handle, weak, self.dark, window, cx));
-        view.update(cx, |drawer, cx| drawer.set_inline(true, cx));
+        let enabled = self.desc_preview_enabled;
+        let delay_ms = self.desc_preview_delay_ms;
+        view.update(cx, |drawer, cx| {
+            drawer.set_inline(true, cx);
+            drawer.set_desc_preview(enabled, delay_ms, cx);
+        });
         self.detail_view = Some(view);
     }
 
@@ -4885,6 +4895,13 @@ impl Render for OrbitApp {
             // 详情日期选择器挂根层：全窗遮罩 + 不被 348px 详情卡 overflow 裁切。
             if let Some(view) = self.detail_view.clone() {
                 root_children.push(view.read(cx).date_picker_overlay().into_any_element());
+                // 详情描述悬浮预览同样挂根层：浮层落在描述区左侧（Tauri
+                // Popover 同口径），不受详情卡 overflow_hidden 裁切。
+                if let Some(preview) =
+                    view.update(cx, |drawer, cx| drawer.render_desc_preview(window, cx))
+                {
+                    root_children.push(preview);
+                }
             }
             // 保存筛选器日期选择器挂根层：全窗遮罩，不被 520 弹层滚动区裁切。
             if let Some(view) = self.saved_filter_view.clone() {
@@ -4955,13 +4972,41 @@ impl Render for OrbitApp {
             .track_focus(&self.focus)
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
                     // 指针在调宽热区外松手时也要清拖状态并落盘（热区自身收不到 mouse_up）。
                     this.end_details_drag(cx);
                     this.end_sidebar_drag(cx);
                     if let Some(view) = this.table_view.clone() {
                         view.update(cx, |view, cx| view.end_column_resize(cx));
                     }
+                    // 拖拽落点外松手兜底：松手当帧先让 on_drop 消费落点，下一帧
+                    // 再清残留的插入线/时间轴预览（docs/46 F6 登记项）。延迟到
+                    // 下一帧可避免与 on_drop 的先后顺序不确定导致吃掉落点。
+                    let weak = cx.entity().downgrade();
+                    window.on_next_frame(move |_window, cx| {
+                        weak.update(cx, |this, cx| {
+                            let mut changed = false;
+                            if this.drag_hover.take().is_some() {
+                                changed = true;
+                            }
+                            if this.project_drag_hover.take().is_some() {
+                                changed = true;
+                            }
+                            if this.ungrouped_drag_hover.take().is_some() {
+                                changed = true;
+                            }
+                            if this.timeline_preview.take().is_some() {
+                                changed = true;
+                            }
+                            if this.timeline_drag_origin.take().is_some() {
+                                changed = true;
+                            }
+                            if changed {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    });
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

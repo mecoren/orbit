@@ -2160,6 +2160,9 @@ impl OrbitApp {
             let tasks_for_render = agenda_cache.tasks.clone();
             let sizes = agenda_cache.sizes.clone();
             let content_height = agenda_cache.content_height;
+            // 帧级时钟：可见行共用一次本地时区换算（旧实现每行各做 2~4 次）。
+            let frame_now = self.now_ms();
+            let frame_today = date_utils::start_of_day(frame_now);
             let list = v_virtual_list(
                 cx.entity(),
                 "calendar-agenda-rows",
@@ -2167,7 +2170,14 @@ impl OrbitApp {
                 move |this, range, _window, cx| {
                     range
                         .map(|index| {
-                            this.render_agenda_row(&rows_for_render, &tasks_for_render, index, cx)
+                            this.render_agenda_row(
+                                &rows_for_render,
+                                &tasks_for_render,
+                                index,
+                                frame_now,
+                                frame_today,
+                                cx,
+                            )
                         })
                         .collect::<Vec<_>>()
                 },
@@ -2226,18 +2236,19 @@ impl OrbitApp {
         rows: &[AgendaRow],
         tasks: &[TodoTaskListItem],
         index: usize,
+        now: i64,
+        today: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = Palette::current(cx);
         match rows.get(index) {
             Some(AgendaRow::Header { day, count }) => {
-                let today = date_utils::start_of_day(self.now_ms());
                 self.calendar_day_header(&p, *day, *count, today, false, true)
             }
             Some(AgendaRow::Task { task_index, time }) => {
                 let task = &tasks[*task_index];
                 let time = (!time.is_empty()).then(|| SharedString::from(time.clone()));
-                self.calendar_task_row(&p, task, time, "agenda-task", cx)
+                self.calendar_task_row(&p, task, time, "agenda-task", now, today, cx)
             }
             None => div().into_any_element(),
         }
@@ -2254,11 +2265,12 @@ impl OrbitApp {
         task: &TodoTaskListItem,
         time: Option<SharedString>,
         id_prefix: &'static str,
+        now: i64,
+        today_zero: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = task.id;
         let done = task.done != 0;
-        let today_zero = crate::logic::today_zero();
         let overdue = !done && task.due_date.is_some_and(|due| due < today_zero);
         let snapshot = self.snapshot.as_ref();
         let projects = self.project_map_shared();
@@ -2282,28 +2294,25 @@ impl OrbitApp {
         let has_labels = !labels.is_empty();
         let reminder = snapshot
             .and_then(|snapshot| snapshot.task_reminders.get(&id))
-            .and_then(|rows| crate::logic::display_reminder(rows, self.now_ms(), done));
+            .and_then(|rows| crate::logic::display_reminder(rows, now, done));
         let has_description = task
             .description
             .as_deref()
             .is_some_and(|text| !text.trim().is_empty());
         let title = task.title.clone();
-        let due_label = task.due_date.and_then(|due| {
-            Local
-                .timestamp_millis_opt(due)
-                .single()
-                .map(|dt| dt.format("%m-%d").to_string())
-        });
-        let due_tooltip = task.due_date.and_then(|due| {
-            Local.timestamp_millis_opt(due).single().map(|dt| {
-                format!(
-                    "已逾期 · 截止 {}月{}日 {:02}:{:02}",
-                    dt.month(),
-                    dt.day(),
-                    dt.hour(),
-                    dt.minute()
-                )
-            })
+        // 单次本地时间换算同时产出展示标签与逾期 tooltip（旧实现每行两次）。
+        let due_dt = task
+            .due_date
+            .and_then(|due| Local.timestamp_millis_opt(due).single());
+        let due_label = due_dt.map(|dt| dt.format("%m-%d").to_string());
+        let due_tooltip = due_dt.map(|dt| {
+            format!(
+                "已逾期 · 截止 {}月{}日 {:02}:{:02}",
+                dt.month(),
+                dt.day(),
+                dt.hour(),
+                dt.minute()
+            )
         });
         let priority = task.priority;
         let has_meta = !labels.is_empty()
@@ -2937,6 +2946,7 @@ impl OrbitApp {
                             &tasks_for_render,
                             &rows_for_render,
                             index,
+                            now,
                             today,
                             selected,
                             field,
@@ -2985,6 +2995,7 @@ impl OrbitApp {
         tasks: &[TodoTaskListItem],
         rows: &[CalendarPanelRow],
         index: usize,
+        now: i64,
         today: i64,
         selected: i64,
         _field: CalendarDateField,
@@ -3019,7 +3030,7 @@ impl OrbitApp {
             }
             CalendarPanelRow::Task { index, time } => {
                 let task = &tasks[*index];
-                self.calendar_task_row(p, task, time.clone(), "cal-task", cx)
+                self.calendar_task_row(p, task, time.clone(), "cal-task", now, today, cx)
             }
         }
     }

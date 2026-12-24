@@ -4095,3 +4095,131 @@ fn describe_activity_matches_tauri_cases() {
         "更新（重复规则：每月 → 每月第 2 个周二）"
     );
 }
+
+/// 详情描述悬浮预览：门控三条件 + 左侧翻转/下缘上移/窄窗收缩布局。
+#[test]
+fn desc_preview_gating_and_layout_flip_left() {
+    assert!(logic::desc_preview_allowed(true, false, true));
+    assert!(!logic::desc_preview_allowed(false, false, true));
+    assert!(!logic::desc_preview_allowed(true, true, true));
+    assert!(!logic::desc_preview_allowed(true, false, false));
+
+    // 1280 宽：描述区 left≈932 → 浮层贴其左侧 8px，宽 420 封顶。
+    let (left, top, width, max_h) = logic::desc_preview_layout(932., 100., 1280., 832.);
+    assert_eq!(width, 420.);
+    assert_eq!(left, 932. - 8. - 420.);
+    assert_eq!(top, 100.);
+    assert!((max_h - 832. * 0.6).abs() < 0.01);
+
+    // 下缘越界：上移到可容纳 60vh 且留 12px 边距（832 - 12 - 499.2 = 320.8）。
+    let (_, top, _, max_h) = logic::desc_preview_layout(932., 800., 1280., 832.);
+    assert!((top - (832. - 12. - max_h)).abs() < 0.01);
+    assert!((top - 320.8).abs() < 0.01);
+
+    // 窄窗：宽度收缩到描述左侧可用空间，左缘恒 >= 12。
+    let (left, _, width, _) = logic::desc_preview_layout(300., 200., 900., 600.);
+    assert_eq!(left, 12.);
+    assert_eq!(width, 280.);
+    let (left, _, width, _) = logic::desc_preview_layout(80., 200., 900., 600.);
+    assert_eq!(left, 12.);
+    assert!(width >= 160.);
+}
+
+/// contains_ci 快路径：中文/中英混合/ASCII 与原全量小写实现逐例等价。
+#[test]
+fn contains_ci_fast_paths_match_lowercase_semantics() {
+    let cases = [
+        ("【示例】检查备份任务 #3451", "检查", true),
+        ("【示例】检查备份任务 #3451", "备份", true),
+        ("【示例】检查备份任务 #3451", "缺失", false),
+        ("【示例】QP17310 说明", "qp17310", true),
+        ("【示例】QP17310 说明", "qp9999", false),
+        ("Mixed Case Title", "case", true),
+        ("Mixed Case Title", "title", true),
+        ("Mixed Case Title", "xyz", false),
+        ("Über Größe", "größe", true),
+        ("Über Größe", "über", true),
+        ("Über Größe", "uber", false),
+        ("İstanbul", "i\u{307}stanbul", true),
+        ("中文\u{212A}elvin", "kelvin", true),
+        ("abc", "", true),
+        ("", "a", false),
+        ("短", "短文本更长", false),
+    ];
+    for (haystack, needle, expected) in cases {
+        assert_eq!(
+            logic::contains_ci(haystack, needle),
+            expected,
+            "contains_ci({haystack:?}, {needle:?})"
+        );
+        assert_eq!(
+            logic::contains_ci(haystack, needle),
+            haystack.to_lowercase().contains(needle),
+            "与全量小写语义不一致：{haystack:?} / {needle:?}"
+        );
+    }
+}
+
+/// `is_uncased_stable` 区间内每个字符的 `to_lowercase()` 必须保持不变
+/// （快路径正确性的前提，逐字符校验 Rust 实际 Unicode 表）。
+#[test]
+fn contains_ci_uncased_ranges_are_stable() {
+    let ranges = [
+        ('\u{00A0}', '\u{00BF}'),
+        ('\u{1100}', '\u{11FF}'),
+        ('\u{2000}', '\u{206F}'),
+        ('\u{3000}', '\u{303F}'),
+        ('\u{3040}', '\u{30FF}'),
+        ('\u{3400}', '\u{4DBF}'),
+        ('\u{4E00}', '\u{9FFF}'),
+        ('\u{AC00}', '\u{D7AF}'),
+        ('\u{F900}', '\u{FAFF}'),
+        ('\u{FF01}', '\u{FF20}'),
+        ('\u{FF3B}', '\u{FF40}'),
+        ('\u{FF5B}', '\u{FFEF}'),
+    ];
+    for (start, end) in ranges {
+        for code in (start as u32)..=(end as u32) {
+            let Some(ch) = char::from_u32(code) else {
+                continue;
+            };
+            let mut lower = ch.to_lowercase();
+            assert!(
+                lower.next() == Some(ch) && lower.next().is_none(),
+                "区间字符 U+{code:04X} 存在大小写映射"
+            );
+        }
+    }
+}
+
+/// `next_day_start` 返回下一个本地零点（与 `start_of_day` 同口径，夏令时安全）。
+#[test]
+fn next_day_start_is_next_local_midnight() {
+    let base = 1_700_000_000_000_i64;
+    let zero = date_utils::start_of_day(base);
+    let next = date_utils::next_day_start(zero);
+    assert!(next > zero);
+    assert_eq!(date_utils::start_of_day(next), next);
+    assert_eq!(date_utils::start_of_day(next - 1), zero);
+    assert_eq!(date_utils::start_of_day(next + 1), next);
+}
+
+/// `day_bounds_ending` 输出连续 7 个本地日的 8 个边界（含今天零点与明天零点）。
+#[test]
+fn day_bounds_ending_covers_seven_local_days() {
+    use orbit_gpui::date_utils;
+    let today = date_utils::start_of_day(1_798_095_000_000_i64);
+    let bounds = date_utils::day_bounds_ending(today);
+    assert_eq!(bounds[6], today);
+    assert_eq!(bounds[7], date_utils::next_day_start(today));
+    for pair in bounds.windows(2) {
+        assert!(pair[1] > pair[0], "日界必须严格递增");
+        let span = pair[1] - pair[0];
+        assert!(
+            (20..=28).contains(&(span / 3_600_000)),
+            "本地日跨度异常：{span}ms（夏令时边界处理）"
+        );
+    }
+    // 与旧参考：窗口起点 = 6 个日历日前的零点（非简单减 6×24h 的夏令时安全值）。
+    assert_eq!(bounds[0], date_utils::start_of_day(bounds[0]));
+}

@@ -51,13 +51,27 @@ impl OrbitApp {
             let rows_for_render = rows.clone();
             let sizes = self.visible_row_sizes();
             let content_height = self.visible_content_height();
+            // 帧级时钟：可见行共用一个 now/今日边界，避免每行各做 3~4 次
+            // chrono 本地时区换算（30 行滚动帧从 ~100+ 次降到 2 次）。
+            let frame_now = self.now_ms();
+            let today_zero = date_utils::start_of_day(frame_now);
+            let today_end = date_utils::next_day_start(today_zero);
             let list = v_virtual_list(
                 cx.entity(),
                 "list-rows",
                 sizes,
                 move |this, range, _window, cx| {
                     range
-                        .map(|index| this.render_list_row(&rows_for_render, index, cx))
+                        .map(|index| {
+                            this.render_list_row(
+                                &rows_for_render,
+                                index,
+                                frame_now,
+                                today_zero,
+                                today_end,
+                                cx,
+                            )
+                        })
                         .collect::<Vec<_>>()
                 },
             )
@@ -749,10 +763,14 @@ impl OrbitApp {
         )
     }
     /// 虚拟列表按索引取行：分组头与任务行共用同一行模型。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_list_row(
         &self,
         rows: &[ListRow],
         index: usize,
+        now: i64,
+        today_zero: i64,
+        today_end: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = Palette::current(cx);
@@ -775,7 +793,7 @@ impl OrbitApp {
                 else {
                     return div().into_any_element();
                 };
-                self.task_row(&p, TableLayout::List, task, cx)
+                self.task_row(&p, TableLayout::List, task, now, today_zero, today_end, cx)
             }
             None => div().into_any_element(),
         }
@@ -783,6 +801,9 @@ impl OrbitApp {
     pub(super) fn table_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let tasks = self.visible_tasks_shared();
+        let frame_now = self.now_ms();
+        let today_zero = date_utils::start_of_day(frame_now);
+        let today_end = date_utils::next_day_start(today_zero);
         let mut body: Vec<AnyElement> = Vec::new();
         if tasks.is_empty() {
             body.push(
@@ -807,7 +828,15 @@ impl OrbitApp {
             );
         } else {
             for task in tasks.iter() {
-                body.push(self.task_row(&p, TableLayout::Table, task, cx));
+                body.push(self.task_row(
+                    &p,
+                    TableLayout::Table,
+                    task,
+                    frame_now,
+                    today_zero,
+                    today_end,
+                    cx,
+                ));
             }
         }
 

@@ -5,11 +5,15 @@
 use super::*;
 
 impl OrbitApp {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn task_row(
         &self,
         p: &Palette,
         layout: TableLayout,
         task: &TodoTaskListItem,
+        now: i64,
+        today_zero: i64,
+        today_end: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *p;
@@ -18,7 +22,6 @@ impl OrbitApp {
         let a11y_entity = cx.entity();
         let done = task.done != 0;
         let favorite = task.is_favorite != 0;
-        let now = self.now_ms();
         let overdue = !done && task.due_date.is_some_and(|due| due < now);
         let selected = self.selected_task == Some(id) || self.cursor == Some(id);
         let project = task
@@ -49,7 +52,7 @@ impl OrbitApp {
             .is_some_and(|snapshot| snapshot.relation_task_ids.contains(&id));
         let my_day_today = task
             .my_day_date
-            .is_some_and(|day| date_utils::start_of_day(day) == date_utils::start_of_day(now));
+            .is_some_and(|day| day >= today_zero && day < today_end);
 
         let project_cell = match &project {
             Some((title, color)) => div()

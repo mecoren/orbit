@@ -74,6 +74,8 @@ impl OrbitApp {
             ("不重要不紧急", p.muted, "Ⅳ"),
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
+        // 帧级时钟：四个象限的可见行共用一次 `now`（旧实现每行各调一次）。
+        let frame_now = self.now_ms();
         for (index, (label, quadrant_color, roman)) in labels.into_iter().enumerate() {
             let indices = matrix_cache.quadrants[index].clone();
             let sizes = matrix_cache.sizes[index].clone();
@@ -86,7 +88,7 @@ impl OrbitApp {
                     range
                         .map(|row| {
                             let task = &tasks_for_list[indices[row]];
-                            this.matrix_task_row(&p, task, cx)
+                            this.matrix_task_row(&p, task, frame_now, cx)
                         })
                         .collect::<Vec<_>>()
                 },
@@ -223,13 +225,13 @@ impl OrbitApp {
         &self,
         p: &Palette,
         task: &TodoTaskListItem,
+        now: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *p;
         let id = task.id;
         let done = task.done != 0;
         let favorite = task.is_favorite != 0;
-        let now = self.now_ms();
         let overdue = !done && task.due_date.is_some_and(|due| due < now);
         let project = task
             .project_id

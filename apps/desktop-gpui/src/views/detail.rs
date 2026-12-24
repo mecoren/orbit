@@ -492,6 +492,19 @@ pub struct DetailDrawer {
     scroll: ScrollHandle,
     /// 描述展示区滚动句柄（限高 256px 可滚动，Tauri `max-h-64` 同口径）。
     desc_scroll: ScrollHandle,
+    /// 描述悬浮预览开关/延迟（设置页「描述预览」同步；Tauri `desc_preview_*`）。
+    desc_preview_enabled: bool,
+    desc_preview_delay_ms: u64,
+    /// 指针是否停在描述展示区（延迟期内移开即取消）。
+    desc_preview_hovered: bool,
+    /// 全量 Markdown 预览浮层当前是否在屏。
+    desc_preview_visible: bool,
+    /// 悬停代次：延迟回调只在代次未变时弹出（移开/切任务作废）。
+    desc_preview_seq: u64,
+    /// 预览浮层的滚动句柄。
+    desc_preview_scroll: ScrollHandle,
+    /// 描述展示区左上角窗口坐标（paint 期探针写入，供浮层定位）。
+    desc_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -567,6 +580,13 @@ impl DetailDrawer {
             picker_target: DetailPickerTarget::Due,
             scroll: ScrollHandle::new(),
             desc_scroll: ScrollHandle::new(),
+            desc_preview_enabled: true,
+            desc_preview_delay_ms: 800,
+            desc_preview_hovered: false,
+            desc_preview_visible: false,
+            desc_preview_seq: 0,
+            desc_preview_scroll: ScrollHandle::new(),
+            desc_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -694,6 +714,131 @@ impl DetailDrawer {
         self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
     }
 
+    /// 同步「详情描述悬浮预览」偏好（设置页改动即时生效，Tauri 同口径）。
+    pub fn set_desc_preview(&mut self, enabled: bool, delay_ms: u64, cx: &mut Context<Self>) {
+        self.desc_preview_enabled = enabled;
+        self.desc_preview_delay_ms = delay_ms;
+        if !enabled {
+            self.reset_desc_preview();
+        }
+        cx.notify();
+    }
+
+    fn reset_desc_preview(&mut self) {
+        self.desc_preview_hovered = false;
+        self.desc_preview_visible = false;
+        self.desc_preview_seq = self.desc_preview_seq.wrapping_add(1);
+    }
+
+    /// 指针进入描述展示区：满设定延迟且内容确实溢出限高时弹出全量预览。
+    fn schedule_desc_preview(&mut self, cx: &mut Context<Self>) {
+        self.desc_preview_hovered = true;
+        self.desc_preview_seq = self.desc_preview_seq.wrapping_add(1);
+        let seq = self.desc_preview_seq;
+        let overflow = f32::from(self.desc_scroll.max_offset().y) > 0.5;
+        if !logic::desc_preview_allowed(self.desc_preview_enabled, self.desc_editing, overflow) {
+            return;
+        }
+        let delay = std::time::Duration::from_millis(self.desc_preview_delay_ms);
+        cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.desc_preview_seq == seq
+                    && this.desc_preview_hovered
+                    && logic::desc_preview_allowed(
+                        this.desc_preview_enabled,
+                        this.desc_editing,
+                        true,
+                    )
+                    && !this.desc_preview_visible
+                {
+                    this.desc_preview_scroll.set_offset(point(px(0.), px(0.)));
+                    this.desc_preview_visible = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 指针离开描述展示区（或进入编辑态）：作废延迟并收起预览。
+    fn cancel_desc_preview(&mut self, cx: &mut Context<Self>) {
+        let was_visible = self.desc_preview_visible;
+        self.reset_desc_preview();
+        if was_visible {
+            cx.notify();
+        }
+    }
+
+    /// 根级渲染：详情描述全量 Markdown 预览浮层（宿主挂到 root overlay，
+    /// 避免被 348px 详情卡的 overflow_hidden 裁切）。未在屏时返回 None。
+    pub fn render_desc_preview(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.desc_preview_visible || self.desc_editing {
+            return None;
+        }
+        let detail = self.detail.as_ref()?;
+        let description = detail
+            .task
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())?;
+        let p = Palette::current(cx);
+        let viewport = window.viewport_size();
+        let (desc_x, desc_y) = self
+            .desc_bounds
+            .get()
+            .unwrap_or((f32::from(viewport.width) - 368., 160.));
+        let (left, top, width, max_height) = logic::desc_preview_layout(
+            desc_x,
+            desc_y,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+        );
+        let scroll = self.desc_preview_scroll.clone();
+        let card = div()
+            .id("detail-desc-preview")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .max_h(px(max_height))
+            .flex()
+            .flex_col()
+            .rounded(px(theme::RADIUS_MENU))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.flyout)
+            .shadow(crate::ui::motion::dialog_shadow(p.dark))
+            .text_color(p.ink)
+            .occlude()
+            .track_scroll(&scroll)
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .p(px(SPACE_MD))
+                    .text_size(crate::theme::font(13.))
+                    .child(crate::views::markdown::render_markdown(
+                        description,
+                        &p,
+                        13.,
+                    )),
+            )
+            .with_animation(
+                "detail-desc-preview-enter",
+                Animation::new(crate::ui::motion::duration(crate::ui::motion::BASE))
+                    .with_easing(crate::ui::motion::ease_out()),
+                move |card, delta| card.opacity(delta).left(px(left - (1. - delta) * 4.)),
+            );
+        Some(card.into_any_element())
+    }
+
     fn load_task(&mut self, pool: SqlitePool, task_id: i64, cx: &mut Context<Self>) {
         self.pool = Some(pool.clone());
         if self.task_id != task_id {
@@ -718,6 +863,7 @@ impl DetailDrawer {
         self.title_draft.clear();
         self.desc_draft.clear();
         self.desc_editing = false;
+        self.reset_desc_preview();
         self.title_input = None;
         self.title_sub = None;
         self.desc_input = None;
@@ -897,6 +1043,7 @@ impl DetailDrawer {
         self.title_draft.clear();
         self.desc_draft.clear();
         self.desc_editing = false;
+        self.reset_desc_preview();
         self.title_input = None;
         self.title_sub = None;
         self.desc_input = None;
@@ -1393,6 +1540,7 @@ impl DetailDrawer {
     }
 
     fn begin_desc_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_desc_preview();
         let text = self.desc_draft.clone();
         let state = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx).placeholder("添加描述…");
@@ -2738,7 +2886,15 @@ impl DetailDrawer {
     {
         let accent = p.control_hover;
         let foreground = p.ink;
-        let mut button = div()
+        let accessible: SharedString = match id {
+            "detail-star" => "收藏".into(),
+            "detail-my-day" => "我的一天".into(),
+            "detail-copy" => "复制任务".into(),
+            "detail-trash" => "删除任务".into(),
+            "detail-close" => "关闭详情".into(),
+            _ => id.into(),
+        };
+        let base = div()
             .id(id)
             .flex()
             .items_center()
@@ -2750,7 +2906,10 @@ impl DetailDrawer {
             .bg(p.control)
             .cursor_pointer()
             .text_color(color)
+            .role(Role::Button)
+            .aria_label(accessible)
             .hover(move |style| style.bg(accent).text_color(foreground));
+        let mut button = widgets::keyboard_focus(base, p.accent);
         if let Some(background) = active_background {
             button = button.bg(background);
         }
@@ -2973,6 +3132,11 @@ impl DetailDrawer {
             .border_color(if done { p.muted } else { priority_color })
             .bg(if done { p.muted } else { p.card() })
             .cursor_pointer()
+            .role(Role::CheckBox)
+            .aria_toggled(done.into())
+            .aria_label("完成任务")
+            .tab_index(0)
+            .focus_visible(move |style| style.bg(p.accent_soft()))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.toggle_done(cx);
             }));
@@ -3007,6 +3171,10 @@ impl DetailDrawer {
                 .min_w_0()
                 .truncate()
                 .cursor_pointer()
+                .role(Role::Button)
+                .aria_label("编辑任务标题")
+                .tab_index(0)
+                .focus_visible(move |style| style.bg(p.accent_soft()))
                 .text_size(crate::theme::font(FONT_LG))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if done { p.muted } else { p.ink })
@@ -3560,13 +3728,21 @@ impl DetailDrawer {
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
         };
-        let description = detail.task.description.clone().unwrap_or_default();
+        let description = detail.task.description.as_deref().unwrap_or_default();
         // 纯展示的 StyledText 不可选中；提供一键复制原文作为兜底（P2 打磨项）。
+        // 复制文本在点击时才从最新详情取，避免每帧为按钮克隆整段描述。
         let copy_trailing = (!description.trim().is_empty() && !self.desc_editing).then(|| {
-            let text = description.clone();
             widgets::icon_button(p, "detail-desc-copy", widgets::icons::COPY, 24., false)
-                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    if let Some(text) = this
+                        .detail
+                        .as_ref()
+                        .and_then(|detail| detail.task.description.as_deref())
+                    {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            text.to_string(),
+                        ));
+                    }
                 }))
                 .into_any_element()
         });
@@ -3633,34 +3809,60 @@ impl DetailDrawer {
                     })),
             );
         } else {
+            // 外层 relative 承托 paint 期坐标探针：描述区溢出且有悬停时，
+            // 根级预览浮层按该左上角窗口坐标贴左侧弹出（Tauri 同口径）。
+            let bounds_cell = self.desc_bounds.clone();
             section = section.child(
                 div()
-                    .id("detail-desc")
-                    .role(Role::Button)
-                    .aria_label("点击编辑描述（支持 Markdown）")
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .rounded(px(theme::RADIUS_SM))
-                    .px(px(SPACE_XS))
-                    .py(px(SPACE_XS))
-                    .max_h(px(256.))
-                    .track_scroll(&self.desc_scroll)
-                    .overflow_y_scroll()
-                    .hover(move |style| style.bg(p.hover))
-                    .child(crate::views::markdown::render_markdown(
-                        &description,
-                        p,
-                        13.,
-                    ))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.begin_desc_edit(window, cx);
-                    }))
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "enter" || event.keystroke.key == "space" {
-                            this.begin_desc_edit(window, cx);
-                            cx.stop_propagation();
-                        }
-                    })),
+                    .relative()
+                    .child(
+                        div()
+                            .id("detail-desc")
+                            .role(Role::Button)
+                            .aria_label("点击编辑描述（支持 Markdown）")
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .rounded(px(theme::RADIUS_SM))
+                            .px(px(SPACE_XS))
+                            .py(px(SPACE_XS))
+                            .max_h(px(256.))
+                            .track_scroll(&self.desc_scroll)
+                            .overflow_y_scroll()
+                            .hover(move |style| style.bg(p.hover))
+                            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                                if *hovered {
+                                    this.schedule_desc_preview(cx);
+                                } else {
+                                    this.cancel_desc_preview(cx);
+                                }
+                            }))
+                            .child(crate::views::markdown::render_markdown(description, p, 13.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.begin_desc_edit(window, cx);
+                            }))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                if event.keystroke.key == "enter" || event.keystroke.key == "space"
+                                {
+                                    this.begin_desc_edit(window, cx);
+                                    cx.stop_propagation();
+                                }
+                            })),
+                    )
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, _, _| {
+                                bounds_cell.set(Some((
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.origin.y),
+                                )));
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_0(),
+                    ),
             );
         }
 

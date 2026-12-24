@@ -364,22 +364,54 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let today_zero = local_today_zero();
     let today_end = today_zero + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
+    crate::startup_trace("snapshot_queries_start");
 
     // M2：一次装载全部任务（当前真实库 1200 行量级），由 UI 侧按选中态/
     // 关键词/隐藏已完成过滤并排序（React 的谓词下推在 M3 虚拟滚动窗口化时再切）。
-    let mut tasks = business_api::list_todo_tasks_with_description(
-        pool,
-        &ListFilter {
-            page: 1,
-            // 100k 与 perf 文档的终态压测档一致：桌面端全量装载的内存上界。
-            // 取上限 +1 条只为判定「是否被截断」，截断后 UI 明确提示
-            //（不再静默丢数据）。
-            page_size: SNAPSHOT_TASK_LIMIT as u32 + 1,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let task_filter = ListFilter {
+        page: 1,
+        // 100k 与 perf 文档的终态压测档一致：桌面端全量装载的内存上界。
+        // 取上限 +1 条只为判定「是否被截断」，截断后 UI 明确提示
+        //（不再静默丢数据）。
+        page_size: SNAPSHOT_TASK_LIMIT as u32 + 1,
+        ..Default::default()
+    };
+    // P28：任务主查询与辅助查询互不依赖，全部合并为一轮并发（sqlite 池多连接），
+    // 不再串行 12 次往返；任务查询占用 1 条连接时其余投影在另一条连接上并行。
+    let list_filter = ListFilter {
+        page: 1,
+        page_size: 500,
+        ..Default::default()
+    };
+    let (
+        tasks_result,
+        projects,
+        archived_projects,
+        labels,
+        templates,
+        holidays,
+        label_groups,
+        saved_filters,
+        reminder_rows,
+        attachment_rows,
+        open_subtask_rows,
+        relation_rows,
+    ) = tokio::join!(
+        business_api::list_todo_tasks_with_description(pool, &task_filter),
+        business_api::list_todo_projects(pool, &list_filter),
+        business_api::list_archived_todo_projects(pool),
+        business_api::list_todo_labels(pool, &list_filter),
+        orbit_core::api::template_api::list_templates(pool),
+        orbit_core::api::holiday_api::list_holidays(pool),
+        orbit_core::api::todo_api::task_labels_projection(pool),
+        orbit_core::api::saved_filter_api::list_saved_filters(pool),
+        orbit_core::api::todo_api::task_reminders_projection(pool),
+        orbit_core::api::todo_api::task_attachment_flags(pool),
+        orbit_core::api::todo_api::task_open_subtask_flags(pool),
+        orbit_core::api::todo_api::task_dependency_flags(pool),
+    );
+    let mut tasks = tasks_result.map_err(|e| e.to_string())?;
+    crate::startup_trace("snapshot_queries_done");
     let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
     if tasks_truncated {
         tasks.truncate(SNAPSHOT_TASK_LIMIT);
@@ -428,38 +460,6 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     }
     let all = undone + done;
 
-    // P28：辅助查询互不依赖，合并为一轮并发（sqlite 池多连接），
-    // 不再串行 11 次往返。
-    let list_filter = ListFilter {
-        page: 1,
-        page_size: 500,
-        ..Default::default()
-    };
-    let (
-        projects,
-        archived_projects,
-        labels,
-        templates,
-        holidays,
-        label_groups,
-        saved_filters,
-        reminder_rows,
-        attachment_rows,
-        open_subtask_rows,
-        relation_rows,
-    ) = tokio::join!(
-        business_api::list_todo_projects(pool, &list_filter),
-        business_api::list_archived_todo_projects(pool),
-        business_api::list_todo_labels(pool, &list_filter),
-        orbit_core::api::template_api::list_templates(pool),
-        orbit_core::api::holiday_api::list_holidays(pool),
-        orbit_core::api::todo_api::task_labels_projection(pool),
-        orbit_core::api::saved_filter_api::list_saved_filters(pool),
-        orbit_core::api::todo_api::task_reminders_projection(pool),
-        orbit_core::api::todo_api::task_attachment_flags(pool),
-        orbit_core::api::todo_api::task_open_subtask_flags(pool),
-        orbit_core::api::todo_api::task_dependency_flags(pool),
-    );
     let projects = projects.map_err(|e| e.to_string())?;
     let labels = labels.map_err(|e| e.to_string())?;
     let archived_projects = archived_projects.unwrap_or_default();
@@ -517,6 +517,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         .unwrap_or_default();
 
     let task_by_id = std::sync::Arc::new(task_by_id);
+    crate::startup_trace("snapshot_post_done");
     Ok(Snapshot {
         // 「全部任务」= 未完成 + 已完成。只算未完成会让完成率算出
         // 118%（done/undone），状态栏「X 个任务」也等于未完成数。
@@ -971,6 +972,7 @@ pub fn local_today_zero() -> i64 {
 /// 启动任务（独立函数：需要 `'static` 才能投递到 tokio runtime）。
 pub async fn boot_dir(dir: PathBuf) -> Result<BootOutcome, String> {
     // 设备标识必须在任何写路径/云同步之前就绪（对齐 React 壳 db_set_device_id）。
+    crate::startup_trace("boot_enter");
     let device_id = crate::settings::ensure_device_id();
     let _ = orbit_core::context::set_device_id(device_id);
     let db_path = lifecycle::db_path(&dir);
@@ -980,9 +982,11 @@ pub async fn boot_dir(dir: PathBuf) -> Result<BootOutcome, String> {
     let pool = init_pool_unencrypted(&db_path)
         .await
         .map_err(|e| format!("数据库初始化失败：{e}"))?;
+    crate::startup_trace("db_pool_ready");
     let snapshot = load_snapshot(&pool)
         .await
         .map_err(|e| format!("首屏数据加载失败：{e}"))?;
+    crate::startup_trace("snapshot_ready");
     Ok(BootOutcome::Ready { pool, snapshot })
 }
 

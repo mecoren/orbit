@@ -27,7 +27,7 @@
 
 #![allow(dead_code)] // 接入列表行 / 详情前 bin 里暂无调用点（quick_add.rs 同口径）
 
-use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, TimeZone};
+use chrono::{DateTime, Datelike, Days, Duration, Local, LocalResult, NaiveDate, TimeZone};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 3_600_000;
@@ -72,6 +72,43 @@ fn now_millis() -> i64 {
 /// 当日零点（本地时区）毫秒，等价 TS `startOfDay(new Date(ms))`；无效时间戳原样返回。
 pub fn start_of_day(ms: i64) -> i64 {
     start_of_day_opt(ms).unwrap_or(ms)
+}
+
+/// 下一个本地日历日零点（处理夏令时 23/25 小时日）；无效时间戳回落 +24h。
+pub fn next_day_start(ms: i64) -> i64 {
+    local_date(ms)
+        .and_then(|date| date.succ_opt())
+        .and_then(local_midnight_of)
+        .unwrap_or_else(|| ms.saturating_add(DAY_MS))
+}
+
+/// 以上述 `today_zero` 为今天零点，返回连续 7 个本地日历日的 8 个边界：
+/// `[今天-6 零点, 今天-5 零点, …, 今天零点, 明天零点]`。
+///
+/// 只做 8 次本地区间换算；供 7 日分桶（统计活动量）按边界比较定位日期，
+/// 避免对每条任务各做一次 `start_of_day`（20k 近 7 日任务从 1.4 万次降为 8 次）。
+/// 夏令时 23/25 小时日由逐日 `local_midnight_of` 自然处理。
+pub fn day_bounds_ending(today_zero: i64) -> [i64; 8] {
+    let today_zero = start_of_day(today_zero);
+    let mut out = [today_zero; 8];
+    let Some(date) = local_date(today_zero) else {
+        for (index, slot) in out.iter_mut().enumerate() {
+            *slot = today_zero + (index as i64 - 6) * DAY_MS;
+        }
+        return out;
+    };
+    for (index, slot) in out.iter_mut().enumerate() {
+        let delta = index as i64 - 6;
+        let target = if delta >= 0 {
+            date.checked_add_days(Days::new(delta as u64))
+        } else {
+            date.checked_sub_days(Days::new((-delta) as u64))
+        };
+        *slot = target
+            .and_then(local_midnight_of)
+            .unwrap_or(today_zero + delta * DAY_MS);
+    }
+    out
 }
 
 /// 某本地日历日的 23:59:59 毫秒（重复规则「结束=日期」落库口径，Tauri 同款）。

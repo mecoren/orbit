@@ -595,12 +595,87 @@ fn is_visible_prepared(
             .is_some_and(|description| contains_ci(description, lower_keyword))
 }
 
+/// 确定不会因 `to_lowercase()` 改变的字符区间（中文/标点/假名/谚文等无大小写映射区）。
+///
+/// 单测 `contains_ci_uncased_ranges_are_stable` 逐字符校验当前 Rust Unicode 表，
+/// 保证快路径与回退路径完全等价。
+#[inline]
+fn is_uncased_stable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A0}'..='\u{00BF}'
+            | '\u{1100}'..='\u{11FF}'
+            | '\u{2000}'..='\u{206F}'
+            | '\u{3000}'..='\u{303F}'
+            | '\u{3040}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF01}'..='\u{FF20}'
+            | '\u{FF3B}'..='\u{FF40}'
+            | '\u{FF5B}'..='\u{FFEF}'
+    )
+}
+
+/// 零分配 ASCII 大小写不敏感子串匹配（`needle` 为 ASCII 小写字节）。
+///
+/// UTF-8 多字节序列的每个字节都 >= 0x80，不可能与 ASCII 小写字节相等，
+/// 因此可直接在字节层比对，不会跨字符误命中。
+fn ascii_ci_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    let first = needle[0];
+    let mut index = 0;
+    while index + needle.len() <= haystack.len() {
+        if haystack[index].to_ascii_lowercase() == first {
+            let mut matched = 1;
+            while matched < needle.len()
+                && haystack[index + matched].to_ascii_lowercase() == needle[matched]
+            {
+                matched += 1;
+            }
+            if matched == needle.len() {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 /// 大小写不敏感子串匹配：`lower_needle` 必须已小写（调用方批量转换一次）。
 ///
-/// 当 haystack 不含可大小写折叠的字符（中文/小写 ASCII 等常见场景）时直接
-/// `contains`，避免逐任务分配临时小写 `String`；含大写或特殊展开字符时回退
-/// `to_lowercase()`，保证与旧实现完全等价。
+/// 快路径（零分配，命中中文/中英混合/纯 ASCII 常态）：
+/// - 关键词为 ASCII：haystack 的非 ASCII 字符全部处于无大小写映射区间时，
+///   直接做 ASCII 字节忽略大小写比对（UTF-8 多字节字节恒 >= 0x80，不会误命中）；
+/// - 关键词为非 ASCII 且双方均只含无大小写映射字符（纯中文/标点）：直接 `contains`。
+///
+/// 其余含大小写映射的字符（拉丁扩展/希腊/西里尔等）回退原实现，保证完全等价。
 pub fn contains_ci(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    let haystack_ascii = haystack.is_ascii();
+    let haystack_uncased = haystack_ascii
+        || haystack
+            .chars()
+            .all(|ch| ch.is_ascii() || is_uncased_stable(ch));
+    if lower_needle.is_ascii() {
+        if haystack_uncased {
+            return ascii_ci_contains(haystack.as_bytes(), lower_needle.as_bytes());
+        }
+    } else if haystack_uncased
+        && lower_needle
+            .chars()
+            .all(|ch| !ch.is_ascii() && is_uncased_stable(ch))
+    {
+        return haystack.contains(lower_needle);
+    }
     let unchanged = haystack.chars().all(|ch| {
         let mut lower = ch.to_lowercase();
         lower.next() == Some(ch) && lower.next().is_none()
@@ -919,11 +994,13 @@ pub fn next_overdue_boundary(tasks: &[TodoTaskListItem], now: i64) -> Option<i64
 
 /// 近 7 天创建/完成分桶累加器（`today_zero` 固定后逐任务 observe）。
 ///
-/// 窗口外的旧任务（绝大多数历史行）用 2 天缓冲做常数快筛，直接跳过本地
-/// 时区换算；窗口内与跨日边界仍走 `start_of_day`，与旧实现逐值等价。
+/// 7 天窗口的本地日边界在构造时一次算好（[`crate::date_utils::day_bounds_ending`]）；
+/// `observe` 只做边界比较，零逐任务 `start_of_day` 时区换算（与旧实现逐值等价，
+/// 见 `pure_logic` 的 `daily_activity_counter_matches_reference_buckets`）。
 pub struct DailyActivityCounter {
-    window_start: i64,
-    today_zero: i64,
+    /// 7 天窗口的 8 个本地日边界（`[今天-6 零点, …, 今天零点, 明天零点]`）。
+    /// 构造时一次算好；`observe` 只做边界比较，不再逐任务时区换算。
+    starts: [i64; 8],
     created: [i64; 7],
     done: [i64; 7],
 }
@@ -931,24 +1008,22 @@ pub struct DailyActivityCounter {
 impl DailyActivityCounter {
     pub fn new(today_zero: i64) -> Self {
         Self {
-            window_start: today_zero - 6 * DAY_MS,
-            today_zero,
+            starts: crate::date_utils::day_bounds_ending(today_zero),
             created: [0; 7],
             done: [0; 7],
         }
     }
 
     fn bucket(&self, ms: i64) -> Option<usize> {
-        // 本地日界最多比时间戳早约 26 小时；2 天缓冲足以保证窗口外必不命中。
-        if ms < self.window_start - 2 * DAY_MS || ms >= self.today_zero + 2 * DAY_MS {
+        if ms < self.starts[0] || ms >= self.starts[7] {
             return None;
         }
-        let day = crate::date_utils::start_of_day(ms);
-        if day < self.window_start || day > self.today_zero {
-            return None;
+        // 窗口内 7 天：边界单调，线性定位（至多 7 次比较）；夏令时由本地零点边界处理。
+        let mut index = 0;
+        while index + 1 < 8 && ms >= self.starts[index + 1] {
+            index += 1;
         }
-        let index = (day - self.window_start) / DAY_MS;
-        (0..7).contains(&index).then_some(index as usize)
+        (index < 7).then_some(index)
     }
 
     pub fn observe(&mut self, task: &TodoTaskListItem) {
@@ -2619,6 +2694,37 @@ pub fn clamp_description(text: &str) -> String {
         return text.to_string();
     }
     text.chars().take(DESCRIPTION_MAX_CHARS).collect()
+}
+
+// ── 详情描述悬浮预览（Tauri `DescriptionPreviewHover` 同口径）──
+
+/// 悬浮预览是否应弹出：设置开启、非编辑态且展示区内容确实溢出限高。
+pub fn desc_preview_allowed(enabled: bool, editing: bool, overflow: bool) -> bool {
+    enabled && !editing && overflow
+}
+
+/// 悬浮预览浮层的窗口内布局：优先落在描述区左侧 8px 处（详情面板贴右缘，
+/// Tauri Popover 的 `side="right"` 在 GPUI 侧对应向左翻转），下缘越界时上移，
+/// 高度封顶视口 60%。
+///
+/// 返回 `(left, top, width, max_height)`（单位 px）。
+pub fn desc_preview_layout(
+    desc_x: f32,
+    desc_y: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> (f32, f32, f32, f32) {
+    const GAP: f32 = 8.;
+    const MARGIN: f32 = 12.;
+    let avail = desc_x - GAP - MARGIN;
+    let width = avail
+        .clamp(160., 420.)
+        .min((viewport_w - 2. * MARGIN).max(160.));
+    let left = (desc_x - GAP - width).max(MARGIN);
+    let max_height = (viewport_h * 0.6).max(120.);
+    let top_max = (viewport_h - MARGIN - max_height).max(MARGIN);
+    let top = desc_y.clamp(MARGIN, top_max);
+    (left, top, width, max_height)
 }
 
 // ── 持续提醒默认间隔（Tauri `shared/constant-interval.ts` 同口径）──
