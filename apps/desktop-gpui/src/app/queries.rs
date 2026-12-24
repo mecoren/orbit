@@ -591,34 +591,55 @@ impl OrbitApp {
         self.after_local_snapshot_change(cx);
     }
 
-    /// 批量完成（非重复任务）的本地行更新：一次重算计数并刷新视图，不整快照 reload。
-    pub(super) fn apply_local_task_done_rows(
+    /// 完成/批量完成（含重复任务派生下一期）的本地补丁：完成行、旧提醒、
+    /// 新实例及其提醒/子任务标记一次收敛，不整快照 reload。
+    pub(super) fn apply_local_completed_tasks(
         &mut self,
-        rows: &[orbit_core::models::business::TodoTask],
+        completed: &[service::CompletedTaskLocal],
         cx: &mut Context<Self>,
     ) {
+        if completed.is_empty() {
+            return;
+        }
         let now = self.now_ms();
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
-        let mut changed = false;
-        for row in rows {
-            let Some(index) = snapshot.task_by_id.get(&row.id).copied() else {
-                continue;
-            };
-            let Some(task) = snapshot.tasks.get_mut(index) else {
-                continue;
-            };
-            task.done = row.done;
-            task.done_at = row.done_at;
-            task.status = row.status.clone();
-            task.updated_at = row.updated_at;
-            changed = true;
+        for item in completed {
+            snapshot.apply_completed_local(item, now);
         }
-        if !changed {
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 复制任务的本地插入（子任务克隆全为未完成，用于存在性筛选标记）。
+    pub(super) fn apply_local_task_duplicated(
+        &mut self,
+        task: orbit_core::models::business::TodoTask,
+        has_open_subtasks: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.now_ms();
+        let task_id = task.id;
+        let Some(snapshot) = self.snapshot.as_mut() else {
             return;
+        };
+        snapshot.insert_task_local(service::task_list_item(&task), &[], None, now);
+        if has_open_subtasks {
+            snapshot.mark_open_subtasks_local(task_id);
         }
-        snapshot.refresh_counts_and_boundary(now);
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 项目编辑/归档/恢复的本地替换（按真值排序规则插回活跃/归档列表）。
+    pub(super) fn apply_local_project_updated(
+        &mut self,
+        project: orbit_core::models::business::TodoProject,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        snapshot.update_project_local(project);
         self.after_local_snapshot_change(cx);
     }
 

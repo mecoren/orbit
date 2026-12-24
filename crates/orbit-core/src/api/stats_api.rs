@@ -15,7 +15,7 @@
 //! 一次性聚合（overview / heatmap / streak / by_project / by_priority /
 //! by_weekday / available_years 七路一次往返），单次 UI 渲染一调用即可。
 
-use chrono::{Datelike, TimeZone, Utc};
+use chrono::{Datelike, Offset, TimeZone, Utc};
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -108,11 +108,14 @@ pub struct WeekdayDistRow {
     pub done_count: i64,
 }
 
-/// 单任务行的统计最小投影（overview / heatmap / streak / weekday 共用）
+/// 单任务行的统计最小投影（overview / heatmap / streak / weekday /
+/// project / priority 分布共用；一次全表扫描产出全部维度）。
 #[derive(Debug, sqlx::FromRow)]
 struct TaskStatRow {
     done: i64,
     done_at: Option<i64>,
+    project_id: Option<i64>,
+    priority: i64,
 }
 
 /// 天 → 毫秒
@@ -143,23 +146,89 @@ pub(crate) fn local_day_index(ts_ms: i64) -> i64 {
 // 聚合实现
 // ============================================================================
 
+/// 完成行的本地日期预计算（单遍 chrono 本地时区换算，供总览/热力图/streak/
+/// 星期/年份五路复用；此前每路各自再转一次，100k 档约 5× 本地换算）。
+#[derive(Clone, Copy)]
+struct DoneDayInfo {
+    day_idx: i64,
+    weekday: i64,
+    year: i64,
+}
+
+fn collect_done_days(rows: &[TaskStatRow]) -> Vec<DoneDayInfo> {
+    // 本地时区偏移按 UTC 日缓存：日内（起/中/末三点）偏移不变则整日复用，
+    // 把每行一次 chrono 本地换算降到每日 3 次；夏令时切换日回落逐行精确换算。
+    // bounded: 键 = 完成时刻覆盖的 UTC 日数（数据时间跨度），函数返回即释放
+    let mut offset_cache: std::collections::HashMap<i64, Option<i32>> =
+        std::collections::HashMap::new();
+    rows.iter()
+        .filter(|row| row.done == 1)
+        .filter_map(|row| row.done_at)
+        .map(|ts| {
+            let local = local_datetime_cached(ts, &mut offset_cache);
+            DoneDayInfo {
+                day_idx: local.num_days_from_ce() as i64 - 719_163,
+                weekday: local.weekday().num_days_from_monday() as i64,
+                year: local.year() as i64,
+            }
+        })
+        .collect()
+}
+
+/// 某 UTC 时刻的本地时区偏移（秒）。
+fn local_offset_secs(ts: i64) -> i32 {
+    Utc.timestamp_millis_opt(ts)
+        .single()
+        .unwrap_or_else(|| Utc.timestamp_millis_opt(0).single().unwrap())
+        .with_timezone(&chrono::Local)
+        .offset()
+        .fix()
+        .local_minus_utc()
+}
+
+/// 带按日偏移缓存的本地时间换算；偏移在日内不稳定的日子回退 `chrono::Local`。
+fn local_datetime_cached(
+    ts: i64,
+    cache: &mut std::collections::HashMap<i64, Option<i32>>,
+) -> chrono::DateTime<chrono::FixedOffset> {
+    let utc = Utc
+        .timestamp_millis_opt(ts)
+        .single()
+        .unwrap_or_else(|| Utc.timestamp_millis_opt(0).single().unwrap());
+    let day = ts.div_euclid(86_400_000);
+    let offset = *cache.entry(day).or_insert_with(|| {
+        let start = day * 86_400_000;
+        let a = local_offset_secs(start);
+        let b = local_offset_secs(start + 43_200_000);
+        let c = local_offset_secs(start + 86_399_999);
+        (a == b && b == c).then_some(a)
+    });
+    match offset {
+        Some(secs) => chrono::FixedOffset::east_opt(secs)
+            .expect("cached local offset in range")
+            .from_utc_datetime(&utc.naive_utc()),
+        None => utc.with_timezone(&chrono::Local).fixed_offset(),
+    }
+}
+
 /// 一次性聚合入口（UI 单次调用拿到全部卡片；year 为热力图年份，None = 当前年）
 pub async fn aggregate(pool: &SqlitePool, year: Option<i64>) -> CoreResult<StatsAggregate> {
     // 年份钳制到有意义的区间（避免离谱输入拉爆铺格循环）
     let current_year = chrono::Local::now().year() as i64;
     let year = year.unwrap_or(current_year).clamp(1900, 9999);
 
-    // 五路 impl 共享同一份全表行——此前各自 fetch_stat_rows 拉 5 遍
-    // （万任务下统计页一次点击 = 5 次全表行解码）；by_project/by_priority
-    // 是独立 SQL（带 join），不受影响
+    // 五路 impl 共享同一份全表行与同一份完成行本地日期预计算；
+    // 项目/优先级分布也在 Rust 侧同遍分桶（替代两条独立 SQL GROUP BY 全表扫描）
     let rows = fetch_stat_rows(pool).await?;
-    let overview = stats_overview_impl(&rows).await?;
-    let heatmap = stats_heatmap_impl(&rows, year).await?;
-    let streak = stats_streak_impl(&rows).await?;
-    let by_project = stats_by_project_impl(pool).await?;
-    let by_priority = stats_by_priority_impl(pool).await?;
-    let by_weekday = stats_by_weekday_impl(&rows).await?;
-    let available_years = stats_available_years_impl(&rows).await?;
+    let projects = fetch_project_meta(pool).await?;
+    let done_days = collect_done_days(&rows);
+    let overview = stats_overview_from_info(&rows, &done_days);
+    let heatmap = stats_heatmap_from_info(&done_days, year);
+    let streak = stats_streak_from_info(&done_days);
+    let by_weekday = stats_by_weekday_from_info(&done_days);
+    let available_years = stats_available_years_from_info(&done_days);
+    let by_project = stats_by_project_from_rows(&rows, &projects);
+    let by_priority = stats_by_priority_from_rows(&rows);
 
     Ok(StatsAggregate {
         overview,
@@ -180,36 +249,50 @@ pub async fn stats_overview(pool: &SqlitePool) -> CoreResult<StatsOverview> {
 
 // bounded-by-lifecycle: 统计聚合的全表行临时集合，函数返回即释放（只读聚合必须全量扫）
 async fn fetch_stat_rows(pool: &SqlitePool) -> CoreResult<Vec<TaskStatRow>> {
-    let rows: Vec<TaskStatRow> =
-        sqlx::query_as("SELECT done, done_at FROM todo_tasks WHERE is_deleted = 0")
-            .fetch_all(pool)
-            .await?;
+    // 优先走池连接原始 sqlite3 句柄定长列直读（100k 行免逐列 sqlx 解码）；
+    // 任何错误回落通用异步通道，保证语义一致。
+    if let Ok(rows) = crate::db::snapshot_fast::read_stats_rows(pool).await {
+        return Ok(rows
+            .into_iter()
+            .map(|(done, done_at, project_id, priority)| TaskStatRow {
+                done,
+                done_at,
+                project_id,
+                priority,
+            })
+            .collect());
+    }
+    let rows: Vec<TaskStatRow> = sqlx::query_as(
+        "SELECT done, done_at, project_id, priority FROM todo_tasks WHERE is_deleted = 0",
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(rows)
 }
 
-async fn stats_overview_impl(rows: &[TaskStatRow]) -> CoreResult<StatsOverview> {
+fn stats_overview_from_info(rows: &[TaskStatRow], done_days: &[DoneDayInfo]) -> StatsOverview {
     let total = rows.len() as i64;
     let done = rows.iter().filter(|r| r.done == 1).count() as i64;
     let pending = total - done;
 
     let today_idx = local_day_index(now_ms());
     let in_last = |n: i64| {
-        rows.iter()
-            .filter(|r| {
-                r.done == 1
-                    && r.done_at
-                        .map(|ts| local_day_index(ts) >= today_idx - (n - 1))
-                        .unwrap_or(false)
-            })
+        done_days
+            .iter()
+            .filter(|row| row.day_idx >= today_idx - (n - 1))
             .count() as i64
     };
-    Ok(StatsOverview {
+    StatsOverview {
         total,
         pending,
         done,
         done_last_7d: in_last(7),
         done_last_30d: in_last(30),
-    })
+    }
+}
+
+async fn stats_overview_impl(rows: &[TaskStatRow]) -> CoreResult<StatsOverview> {
+    Ok(stats_overview_from_info(rows, &collect_done_days(rows)))
 }
 
 /// 热力图年份窗口（本地日期）：当前年 = 滚动 365 天（今天往前 364 天到今天，
@@ -232,7 +315,7 @@ fn day_index_to_date(idx: i64) -> chrono::NaiveDate {
         .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
 }
 
-async fn stats_heatmap_impl(rows: &[TaskStatRow], year: i64) -> CoreResult<HeatmapData> {
+fn stats_heatmap_from_info(done_days: &[DoneDayInfo], year: i64) -> HeatmapData {
     let (from, to) = heatmap_year_range(year);
     // 逐日铺格：日期序号整除即本地日界（chrono NaiveDate 全程本地语义，
     // 与 done_at 毫秒 → 本地日 index 的 local_day_index 口径一致）
@@ -244,12 +327,9 @@ async fn stats_heatmap_impl(rows: &[TaskStatRow], year: i64) -> CoreResult<Heatm
     let end_idx = to.num_days_from_ce() as i64 - 719_163;
 
     let mut counts: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
-    for r in rows.iter().filter(|r| r.done == 1) {
-        if let Some(ts) = r.done_at {
-            let idx = local_day_index(ts);
-            if idx >= start_idx && idx <= end_idx {
-                *counts.entry(idx).or_insert(0) += 1;
-            }
+    for row in done_days {
+        if row.day_idx >= start_idx && row.day_idx <= end_idx {
+            *counts.entry(row.day_idx).or_insert(0) += 1;
         }
     }
 
@@ -264,35 +344,37 @@ async fn stats_heatmap_impl(rows: &[TaskStatRow], year: i64) -> CoreResult<Heatm
         })
         .collect();
 
-    Ok(HeatmapData {
+    HeatmapData {
         year,
         start_date: cells.first().map(|c| c.date.clone()).unwrap_or_default(),
         end_date: cells.last().map(|c| c.date.clone()).unwrap_or_default(),
         cells,
-    })
+    }
+}
+
+#[cfg(test)]
+async fn stats_heatmap_impl(rows: &[TaskStatRow], year: i64) -> CoreResult<HeatmapData> {
+    Ok(stats_heatmap_from_info(&collect_done_days(rows), year))
 }
 
 /// 可选年份：汇总全部完成记录的年份（升序去重；无任何完成记录回退 [当前年]）。
 /// 只按 done_at 聚合（与热力图同口径），不看创建时间——补录的历史完成也该能切到。
-async fn stats_available_years_impl(rows: &[TaskStatRow]) -> CoreResult<Vec<i64>> {
+fn stats_available_years_from_info(done_days: &[DoneDayInfo]) -> Vec<i64> {
     let current_year = chrono::Local::now().year() as i64;
-    let mut years: std::collections::BTreeSet<i64> = rows
+    let mut years: std::collections::BTreeSet<i64> = done_days
         .iter()
-        .filter(|r| r.done == 1)
-        .filter_map(|r| r.done_at)
-        .map(|ts| {
-            Utc.timestamp_millis_opt(ts)
-                .single()
-                .unwrap_or_else(|| Utc.timestamp_millis_opt(0).single().unwrap())
-                .with_timezone(&chrono::Local)
-                .year() as i64
-        })
+        .map(|row| row.year)
         .filter(|&y| (1900..=current_year).contains(&y))
         .collect();
     if years.is_empty() {
         years.insert(current_year);
     }
-    Ok(years.into_iter().collect())
+    years.into_iter().collect()
+}
+
+#[cfg(test)]
+async fn stats_available_years_impl(rows: &[TaskStatRow]) -> CoreResult<Vec<i64>> {
+    Ok(stats_available_years_from_info(&collect_done_days(rows)))
 }
 
 /// streak 双值计算（纯函数，单测注入固定日集）
@@ -327,93 +409,123 @@ fn compute_streak(done_indices: &std::collections::HashSet<i64>, today_idx: i64)
     }
 }
 
-async fn stats_streak_impl(rows: &[TaskStatRow]) -> CoreResult<StreakData> {
+fn stats_streak_from_info(done_days: &[DoneDayInfo]) -> StreakData {
     let today_idx = local_day_index(now_ms());
-    let done_indices: std::collections::HashSet<i64> = rows
-        .iter()
-        .filter(|r| r.done == 1)
-        .filter_map(|r| r.done_at)
-        .map(local_day_index)
-        .collect();
-    Ok(compute_streak(&done_indices, today_idx))
+    let done_indices: std::collections::HashSet<i64> =
+        done_days.iter().map(|row| row.day_idx).collect();
+    compute_streak(&done_indices, today_idx)
+}
+
+#[cfg(test)]
+async fn stats_streak_impl(rows: &[TaskStatRow]) -> CoreResult<StreakData> {
+    Ok(stats_streak_from_info(&collect_done_days(rows)))
 }
 
 // bounded-by-data: GROUP BY 项目，结果集 = 项目数（百级），与任务总数无关
-async fn stats_by_project_impl(pool: &SqlitePool) -> CoreResult<Vec<ProjectDistRow>> {
-    // GROUP BY 仍按本地 project_id（NULL 归「未分组」），但投影出 uuid：
-    // 自增 id 在换机/清库重同步后会重排，直接透出会让同一份数据在三端产出不同结果。
-    let rows: Vec<(Option<String>, String, String, i64, i64)> = sqlx::query_as(
-        "SELECT p.uuid, \
-                CASE WHEN t.project_id IS NULL THEN '' ELSE p.title END, \
-                CASE WHEN t.project_id IS NULL THEN '' ELSE p.hex_color END, \
-                SUM(CASE WHEN t.done = 1 THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN t.done = 0 THEN 1 ELSE 0 END) \
-         FROM todo_tasks t LEFT JOIN todo_projects p ON t.project_id = p.id \
-         WHERE t.is_deleted = 0 \
-         GROUP BY t.project_id \
-         ORDER BY 4 DESC",
-    )
-    .fetch_all(pool)
-    .await?;
+/// 项目分布元数据（id → (uuid, title, hex_color)；与旧 SQL LEFT JOIN 同口径含全部项目行）。
+async fn fetch_project_meta(
+    pool: &SqlitePool,
+) -> CoreResult<std::collections::HashMap<i64, (String, String, String)>> {
+    let rows: Vec<(i64, String, String, String)> =
+        sqlx::query_as("SELECT id, uuid, title, hex_color FROM todo_projects")
+            .fetch_all(pool)
+            .await?;
     Ok(rows
         .into_iter()
-        .map(|(puuid, title, hex, done, pending)| {
-            let grouped = puuid.is_some();
+        .map(|(id, uuid, title, hex_color)| (id, (uuid, title, hex_color)))
+        .collect())
+}
+
+/// 项目分布：全表行单遍分桶（替代独立 SQL GROUP BY 全表扫描）。
+///
+/// 分组键仍按本地 project_id（NULL 归「未分组」），投影出 uuid：自增 id 在换机/
+/// 清库重同步后会重排，直接透出会让同一份数据在三端产出不同结果。
+/// 排序与旧 SQL `ORDER BY 4 DESC` 一致：按完成数降序（同分保持分组键升序）。
+fn stats_by_project_from_rows(
+    rows: &[TaskStatRow],
+    projects: &std::collections::HashMap<i64, (String, String, String)>,
+) -> Vec<ProjectDistRow> {
+    let mut buckets: std::collections::BTreeMap<Option<i64>, (i64, i64)> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        let entry = buckets.entry(row.project_id).or_default();
+        if row.done == 1 {
+            entry.0 += 1;
+        } else {
+            entry.1 += 1;
+        }
+    }
+    let mut out: Vec<ProjectDistRow> = buckets
+        .into_iter()
+        .map(|(project_id, (done, pending))| {
+            let meta = project_id.and_then(|id| projects.get(&id));
             ProjectDistRow {
-                project_uuid: puuid,
-                project_title: if grouped { Some(title) } else { None },
-                project_hex_color: if grouped { Some(hex) } else { None },
+                project_uuid: meta.map(|value| value.0.clone()),
+                project_title: meta.map(|value| value.1.clone()),
+                project_hex_color: meta.map(|value| value.2.clone()),
                 done_count: done,
                 pending_count: pending,
             }
         })
-        .collect())
+        .collect();
+    out.sort_by_key(|right| std::cmp::Reverse(right.done_count));
+    out
 }
 
-// bounded-by-data: GROUP BY 优先级，结果集 = 六档优先级（固定 ≤6 行）
-async fn stats_by_priority_impl(pool: &SqlitePool) -> CoreResult<Vec<PriorityDistRow>> {
-    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
-        "SELECT priority, \
-                SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) \
-         FROM todo_tasks WHERE is_deleted = 0 \
-         GROUP BY priority ORDER BY priority ASC",
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
+/// 优先级分布：全表行单遍分桶（结果行 = 实际出现的优先级档，升序）。
+fn stats_by_priority_from_rows(rows: &[TaskStatRow]) -> Vec<PriorityDistRow> {
+    let mut buckets: std::collections::BTreeMap<i64, (i64, i64)> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        let entry = buckets.entry(row.priority).or_default();
+        if row.done == 1 {
+            entry.0 += 1;
+        } else {
+            entry.1 += 1;
+        }
+    }
+    buckets
         .into_iter()
-        .map(|(p, done, pending)| PriorityDistRow {
-            priority: p,
+        .map(|(priority, (done, pending))| PriorityDistRow {
+            priority,
             done_count: done,
             pending_count: pending,
         })
-        .collect())
+        .collect()
 }
 
-async fn stats_by_weekday_impl(rows: &[TaskStatRow]) -> CoreResult<Vec<WeekdayDistRow>> {
-    // 星期分桶在 Rust 侧做（SQLite 无本地时区日界概念）
+#[cfg(test)]
+async fn stats_by_project_impl(pool: &SqlitePool) -> CoreResult<Vec<ProjectDistRow>> {
+    let rows = fetch_stat_rows(pool).await?;
+    let projects = fetch_project_meta(pool).await?;
+    Ok(stats_by_project_from_rows(&rows, &projects))
+}
+
+#[cfg(test)]
+async fn stats_by_priority_impl(pool: &SqlitePool) -> CoreResult<Vec<PriorityDistRow>> {
+    let rows = fetch_stat_rows(pool).await?;
+    Ok(stats_by_priority_from_rows(&rows))
+}
+
+fn stats_by_weekday_from_info(done_days: &[DoneDayInfo]) -> Vec<WeekdayDistRow> {
+    // 星期分桶在 Rust 侧做（SQLite 无本地时区日界概念）；预计算见 DoneDayInfo。
     let mut counts = vec![0i64; 7];
-    for r in rows.iter().filter(|r| r.done == 1) {
-        if let Some(ts) = r.done_at {
-            let wd = Utc
-                .timestamp_millis_opt(ts)
-                .single()
-                .unwrap_or_else(|| Utc.timestamp_millis_opt(0).single().unwrap())
-                .with_timezone(&chrono::Local)
-                .weekday()
-                .num_days_from_monday() as i64;
-            counts[wd as usize] += 1;
-        }
+    for row in done_days {
+        counts[row.weekday as usize] += 1;
     }
-    Ok(counts
+    counts
         .into_iter()
         .enumerate()
         .map(|(wd, c)| WeekdayDistRow {
             weekday: wd as i64,
             done_count: c,
         })
-        .collect())
+        .collect()
+}
+
+#[cfg(test)]
+async fn stats_by_weekday_impl(rows: &[TaskStatRow]) -> CoreResult<Vec<WeekdayDistRow>> {
+    Ok(stats_by_weekday_from_info(&collect_done_days(rows)))
 }
 
 fn now_ms() -> i64 {

@@ -425,6 +425,88 @@ impl Snapshot {
             self.projects.push(project);
         }
     }
+
+    /// 写路径本地替换已存在任务行（完成/取消完成收敛）：保持下标与顺序，
+    /// 按新旧行差量维护计数与逾期边界。
+    pub fn replace_task_local(&mut self, task: TodoTaskListItem, now_ms: i64) {
+        let Some(index) = self.task_by_id.get(&task.id).copied() else {
+            return;
+        };
+        let Some(old) = self.tasks.get(index).cloned() else {
+            return;
+        };
+        self.adjust_counts_for_task(&old, -1);
+        self.adjust_counts_for_task(&task, 1);
+        let boundary_touched = old.due_date.is_some() && old.due_date == self.next_overdue_ms
+            || task.done == 0
+                && task.due_date.is_some_and(|due| {
+                    due > now_ms && due < self.next_overdue_ms.unwrap_or(i64::MAX)
+                });
+        self.tasks[index] = task;
+        if boundary_touched {
+            self.recompute_overdue_boundary(now_ms);
+        }
+    }
+
+    /// 写路径本地清空某任务的全部提醒投影（任务完成时旧实例提醒被软删）。
+    pub fn clear_reminders_local(&mut self, task_id: i64) {
+        if self.task_reminders.remove(&task_id).is_some() {
+            self.reminder_task_ids.remove(&task_id);
+        }
+    }
+
+    /// 写路径本地标记任务存在未完成子任务（重复任务新实例克隆子任务全为未完成）。
+    pub fn mark_open_subtasks_local(&mut self, task_id: i64) {
+        self.open_subtask_task_ids.insert(task_id);
+    }
+
+    /// 应用一次「完成 + 派生下一期」的本地补丁（与整快照 `load_snapshot` 逐字段等价）：
+    /// 本行收敛为完成态；旧实例提醒投影清空；下一期插入本行 + 平移后的提醒投影 +
+    /// 子任务存在性标记。
+    pub fn apply_completed_local(&mut self, completed: &CompletedTaskLocal, now_ms: i64) {
+        self.replace_task_local(task_list_item(&completed.task), now_ms);
+        self.clear_reminders_local(completed.task.id);
+        if let Some(next) = &completed.next_instance {
+            let next_id = next.task.id;
+            self.insert_task_local(task_list_item(&next.task), &[], None, now_ms);
+            for (reminder_id, remind_at) in &next.reminders {
+                self.add_reminder_local(next_id, *reminder_id, *remind_at);
+            }
+            if next.has_open_subtasks {
+                self.mark_open_subtasks_local(next_id);
+            }
+        }
+    }
+
+    /// 写路径本地替换项目（归档/恢复/编辑）：按真值排序规则插回对应列表。
+    ///
+    /// 活跃项目 `sort_order ASC, id ASC`；归档项目 `updated_at DESC, id DESC`。
+    pub fn update_project_local(&mut self, project: TodoProject) {
+        let id = project.id;
+        self.projects.retain(|item| item.id != id);
+        self.archived_projects.retain(|item| item.id != id);
+        if project.is_archived != 0 {
+            let pos = self
+                .archived_projects
+                .iter()
+                .position(|item| {
+                    item.updated_at < project.updated_at
+                        || (item.updated_at == project.updated_at && item.id < project.id)
+                })
+                .unwrap_or(self.archived_projects.len());
+            self.archived_projects.insert(pos, project);
+        } else {
+            let pos = self
+                .projects
+                .iter()
+                .position(|item| {
+                    item.sort_order.total_cmp(&project.sort_order).is_gt()
+                        || (item.sort_order == project.sort_order && item.id > project.id)
+                })
+                .unwrap_or(self.projects.len());
+            self.projects.insert(pos, project);
+        }
+    }
 }
 
 /// `TodoTask` → 列表瘦行（本地插入快照用；字段一一对应，不做额外查询）。
@@ -793,14 +875,56 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     })
 }
 
-/// 勾选/取消勾选任务后重载首屏。
-pub async fn complete_task(
-    pool: &SqlitePool,
-    id: i64,
-) -> Result<orbit_core::api::todo_api::CompleteTaskResult, String> {
-    orbit_core::api::todo_api::complete_todo_task(pool, id)
+/// 重复任务派生下一期的本地补丁载荷。
+pub struct NextInstanceLocal {
+    pub task: orbit_core::models::business::TodoTask,
+    /// 新实例的存活提醒（core 完成引擎按 delta 平移克隆，升序）。
+    pub reminders: Vec<(i64, i64)>,
+    /// 新实例克隆的子任务（全部未完成）是否存在。
+    pub has_open_subtasks: bool,
+}
+
+/// 完成任务的本地补丁载荷：完成行 + 可选派生下一期（不再整快照重载）。
+pub struct CompletedTaskLocal {
+    pub task: orbit_core::models::business::TodoTask,
+    pub next_instance: Option<NextInstanceLocal>,
+}
+
+/// 完成任务并返回本地补丁载荷（`next_instance` 含新实例提醒/子任务投影）。
+pub async fn complete_task(pool: &SqlitePool, id: i64) -> Result<CompletedTaskLocal, String> {
+    let result = orbit_core::api::todo_api::complete_todo_task(pool, id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let Some(next) = result.next_instance else {
+        return Ok(CompletedTaskLocal {
+            task: result.task,
+            next_instance: None,
+        });
+    };
+    // bounded-by-data: 按新实例 task_id 取克隆提醒/子任务（个位数/十行级）
+    let reminders: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT id, remind_at FROM todo_reminders \
+         WHERE task_id = ? AND is_deleted = 0 ORDER BY remind_at ASC, id ASC",
+    )
+    .bind(next.id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let subtask_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM todo_subtasks WHERE task_id = ? AND is_deleted = 0",
+    )
+    .bind(next.id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(CompletedTaskLocal {
+        task: result.task,
+        next_instance: Some(NextInstanceLocal {
+            task: next,
+            reminders,
+            has_open_subtasks: subtask_count > 0,
+        }),
+    })
 }
 
 pub async fn uncomplete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
@@ -946,10 +1070,36 @@ pub async fn toggle_task_label(
 }
 
 /// 复制任务（右键「复制任务」）：字段与子任务由 core 克隆，完成态重置。
-pub async fn duplicate_task(pool: &SqlitePool, id: i64) -> Result<i64, String> {
-    orbit_core::api::todo_api::duplicate_todo_task(pool, id)
+/// 返回（新任务, 是否存在克隆子任务——克隆子任务一律重置为未完成）。
+pub async fn duplicate_task(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<(orbit_core::models::business::TodoTask, bool), String> {
+    let task = orbit_core::api::todo_api::duplicate_todo_task(pool, id)
         .await
-        .map(|task| task.id)
+        .map_err(|e| e.to_string())?;
+    // bounded-by-data: 单任务子任务数（十行级）
+    let subtask_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM todo_subtasks WHERE task_id = ? AND is_deleted = 0",
+    )
+    .bind(task.id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok((task, subtask_count > 0))
+}
+
+/// 列表拖拽落位并返回落库后的任务（本地补丁用：position 与 updated_at 同步）。
+pub async fn update_task_position(
+    pool: &SqlitePool,
+    id: i64,
+    position: f64,
+) -> Result<orbit_core::models::business::TodoTask, String> {
+    orbit_core::api::todo_api::update_todo_task_position(pool, id, position)
+        .await
+        .map_err(|e| e.to_string())?;
+    business_api::get_todo_task(pool, id)
+        .await
         .map_err(|e| e.to_string())
 }
 
@@ -1078,7 +1228,7 @@ pub async fn update_project(
     title: Option<String>,
     hex_color: Option<String>,
     is_archived: Option<i32>,
-) -> Result<(), String> {
+) -> Result<TodoProject, String> {
     let input = orbit_core::models::business::TodoProjectUpdateInput {
         title,
         description: None,
@@ -1092,8 +1242,34 @@ pub async fn update_project(
     };
     business_api::update_todo_project(pool, id, &input)
         .await
-        .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// 编辑项目（名称/颜色/上级 + 回顾节奏）并返回落库后的项目（本地补丁用）。
+pub async fn edit_project(
+    pool: &SqlitePool,
+    id: i64,
+    title: String,
+    hex_color: String,
+    parent_uuid: Option<String>,
+    review_days: i64,
+) -> Result<TodoProject, String> {
+    let input = orbit_core::models::business::TodoProjectUpdateInput {
+        title: Some(title),
+        hex_color: Some(hex_color),
+        parent_uuid: Some(parent_uuid),
+        ..Default::default()
+    };
+    business_api::update_todo_project(pool, id, &input)
+        .await
+        .map_err(|error| error.to_string())?;
+    orbit_core::api::project_review_api::set_project_review_interval(
+        pool,
+        id,
+        (review_days > 0).then_some(review_days),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// 项目拖拽落库：写 `sort_order` 与（可选）`parent_uuid`；其余字段不动。

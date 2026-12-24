@@ -24,8 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::{business_api, saved_filter_api};
 use orbit_core::models::business::{
-    TodoProject, TodoProjectUpdateInput, TodoTask, TodoTaskLabelCreateInput, TodoTaskListItem,
-    TodoTaskUpdateInput,
+    TodoProject, TodoTask, TodoTaskLabelCreateInput, TodoTaskListItem, TodoTaskUpdateInput,
 };
 use sqlx::SqlitePool;
 
@@ -2427,6 +2426,7 @@ impl OrbitApp {
         };
         self.stats_view.update(cx, |page, cx| {
             page.set_summary(summary, cx);
+            page.set_data_rev(self.snapshot_rev);
             page.refresh(pool, cx);
         });
     }

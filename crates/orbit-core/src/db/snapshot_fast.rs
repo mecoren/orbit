@@ -54,6 +54,15 @@ fn labels_sql() -> &'static CString {
     SQL.get_or_init(|| CString::new(LABELS_SQL).expect("labels SQL 无内嵌 NUL"))
 }
 
+/// 与 `stats_api` 的 sqlx 统计行查询逐字同形。
+const STATS_SQL: &str =
+    "SELECT done, done_at, project_id, priority FROM todo_tasks WHERE is_deleted = 0";
+
+fn stats_sql() -> &'static CString {
+    static SQL: OnceLock<CString> = OnceLock::new();
+    SQL.get_or_init(|| CString::new(STATS_SQL).expect("stats SQL 无内嵌 NUL"))
+}
+
 struct Statement(*mut sqlite3_stmt);
 
 impl Drop for Statement {
@@ -248,6 +257,66 @@ pub async fn read_task_labels_projection(
     let mut locked = conn.lock_handle().await?;
     let raw = locked.as_raw_handle().as_ptr();
     unsafe { read_label_rows(raw) }
+}
+
+/// 统计聚合行投影：(done, done_at, project_id, priority)。
+pub type StatsRow = (i64, Option<i64>, Option<i64>, i64);
+
+/// 统计聚合任务行高速读取：等价于
+/// `SELECT done, done_at, project_id, priority FROM todo_tasks WHERE is_deleted = 0`。
+///
+/// 走池连接原始 `sqlite3*` 句柄按固定列序直读，避免 100k 行 sqlx 逐列解码开销；
+/// 项目/优先级分布由调用方在 Rust 侧单遍分桶，不再各自 SQL 全表 GROUP BY。
+/// 失败由调用方回落通用异步通道（不静默丢行）。
+pub async fn read_stats_rows(pool: &SqlitePool) -> CoreResult<Vec<StatsRow>> {
+    let mut conn = pool.acquire().await?;
+    let mut locked = conn.lock_handle().await?;
+    let raw = locked.as_raw_handle().as_ptr();
+    // SAFETY: `locked` 存活期间工作线程不会对该句柄发起 FFI；
+    // 本函数只做 prepare / step / 列直读 / finalize。
+    unsafe { read_stats_rows_raw(raw) }
+}
+
+unsafe fn read_stats_rows_raw(db: *mut sqlite3) -> CoreResult<Vec<StatsRow>> {
+    unsafe {
+        let mut raw_stmt: *mut sqlite3_stmt = ptr::null_mut();
+        let rc = sqlite3_prepare_v2(db, stats_sql().as_ptr(), -1, &mut raw_stmt, ptr::null_mut());
+        if rc != SQLITE_OK {
+            return Err(CoreError::Other(format!(
+                "stats fast prepare({rc}): {}",
+                last_error(db)
+            )));
+        }
+        let stmt = Statement(raw_stmt);
+        let mut out: Vec<StatsRow> = Vec::with_capacity(1024);
+        loop {
+            match sqlite3_step(stmt.0) {
+                SQLITE_ROW => {
+                    let done = sqlite3_column_int64(stmt.0, 0);
+                    let done_at = if sqlite3_column_type(stmt.0, 1) == SQLITE_NULL {
+                        None
+                    } else {
+                        Some(sqlite3_column_int64(stmt.0, 1))
+                    };
+                    let project_id = if sqlite3_column_type(stmt.0, 2) == SQLITE_NULL {
+                        None
+                    } else {
+                        Some(sqlite3_column_int64(stmt.0, 2))
+                    };
+                    let priority = sqlite3_column_int64(stmt.0, 3);
+                    out.push((done, done_at, project_id, priority));
+                }
+                SQLITE_DONE => break,
+                rc => {
+                    return Err(CoreError::Other(format!(
+                        "stats fast step({rc}): {}",
+                        last_error(db)
+                    )));
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -455,5 +524,26 @@ mod tests {
         );
         assert_eq!(actual.len(), 2);
         assert_eq!(actual[0].labels.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stats_rows_match_generic_query() {
+        let pool = setup_db().await;
+        seed(&pool).await;
+        // 软删一条：统计行读取必须与通用异步查询同样过滤墓碑。
+        sqlx::query(
+            "UPDATE todo_tasks SET is_deleted = 1 WHERE id = (SELECT MIN(id) FROM todo_tasks)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let generic: Vec<(i64, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+            "SELECT done, done_at, project_id, priority FROM todo_tasks WHERE is_deleted = 0",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let fast = read_stats_rows(&pool).await.unwrap();
+        assert_eq!(fast, generic);
     }
 }

@@ -5,6 +5,10 @@
 use super::*;
 
 impl OrbitApp {
+    /// 写路径失败回滚：仅失败分支整快照 reload 收敛真值（成功路径禁止 reload）。
+    fn rollback_after_write_error(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+    }
     pub(super) fn toggle_task(&mut self, id: i64, done: bool, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
@@ -16,7 +20,7 @@ impl OrbitApp {
             .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
             .and_then(|task| task.done_at);
         let prev_done = if done { 1 } else { 0 };
-        // P4：先乐观翻转本行（完成器续排的下一期仍由 reload 带入）。
+        // P4：先乐观翻转本行；重复任务下一期在写成功回调里本地插入。
         let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
             done: Some(if done { 0 } else { 1 }),
             done_at: Some(if done { None } else { Some(self.now_ms()) }),
@@ -31,21 +35,18 @@ impl OrbitApp {
                     if done {
                         service::uncomplete_task(&pool, id).await.map(|_| None)
                     } else {
-                        service::complete_task(&pool, id)
-                            .await
-                            // 下一期 id 供撤销删除，due_date 供「已生成下一期」提示。
-                            .map(|result| result.next_instance.map(|task| (task.id, task.due_date)))
+                        service::complete_task(&pool, id).await.map(Some)
                     }
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            let next_instance = match result {
-                Ok(next_instance) => next_instance,
+            let completed = match result {
+                Ok(completed) => completed,
                 Err(error) => {
                     this.update(cx, |this, cx| {
                         this.notice = Some(format!("更新失败：{error}").into());
                         // 写库失败：回滚乐观 patch。
-                        this.reload(cx);
+                        this.rollback_after_write_error(cx);
                         cx.notify();
                     })
                     .ok();
@@ -53,40 +54,45 @@ impl OrbitApp {
                 }
             };
             this.update(cx, |this, cx| {
+                let next_id = completed
+                    .as_ref()
+                    .and_then(|local| local.next_instance.as_ref())
+                    .map(|next| next.task.id);
+                let next_due = completed
+                    .as_ref()
+                    .and_then(|local| local.next_instance.as_ref())
+                    .and_then(|next| next.task.due_date);
                 this.arm_undo_entry(
                     UndoKind::ToggleDone {
                         id,
                         prev_done,
                         prev_done_at,
-                        next_instance: next_instance.map(|(next_id, _)| next_id),
+                        next_instance: next_id,
                     },
                     cx,
                 );
-                // 重复任务完成会派生下一期，必须 reload 带入新行；普通任务
-                // 已由乐观 patch 收敛，不再全量重载（P1 审计）。
-                match next_instance {
-                    Some((_, due)) => {
-                        this.reload(cx);
-                        // Tauri `task-actions.ts` 同口径：明确告知列表里多出的那条从哪来。
-                        if let Some(due) = due
-                            && let Some(dt) = Local.timestamp_millis_opt(due).single()
-                        {
-                            let weekday = ["一", "二", "三", "四", "五", "六", "日"]
-                                [dt.weekday().num_days_from_monday() as usize];
-                            this.push_toast(
-                                format!(
-                                    "已完成，已生成下一期：{}月{}日（周{}）",
-                                    dt.month(),
-                                    dt.day(),
-                                    weekday
-                                ),
-                                crate::ui::toast::ToastKind::Success,
-                                cx,
-                            );
-                        }
+                // 写后本地收敛：完成行/旧提醒/派生的下一期一次补齐，不整快照 reload。
+                if let Some(local) = &completed {
+                    this.apply_local_completed_tasks(std::slice::from_ref(local), cx);
+                    // Tauri `task-actions.ts` 同口径：明确告知列表里多出的那条从哪来。
+                    if let Some(due) = next_due
+                        && let Some(dt) = Local.timestamp_millis_opt(due).single()
+                    {
+                        let weekday = ["一", "二", "三", "四", "五", "六", "日"]
+                            [dt.weekday().num_days_from_monday() as usize];
+                        this.push_toast(
+                            format!(
+                                "已完成，已生成下一期：{}月{}日（周{}）",
+                                dt.month(),
+                                dt.day(),
+                                weekday
+                            ),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
                     }
-                    None => cx.notify(),
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -228,27 +234,25 @@ impl OrbitApp {
             let result = handle
                 .spawn(async move {
                     let mut completed = Vec::new();
-                    let mut next_instances = Vec::new();
                     let mut failed = 0usize;
                     for id in targets {
                         match service::complete_task(&pool, id).await {
-                            Ok(result) => {
-                                if let Some(next) = result.next_instance {
-                                    next_instances.push(next.id);
-                                }
-                                completed.push(result.task);
-                            }
+                            Ok(result) => completed.push(result),
                             Err(_) => failed += 1,
                         }
                     }
-                    (completed, next_instances, failed)
+                    (completed, failed)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok((completed_rows, next_instances, failed)) => {
+                    Ok((completed, failed)) => {
                         let completed_ids: Vec<i64> =
-                            completed_rows.iter().map(|row| row.id).collect();
+                            completed.iter().map(|item| item.task.id).collect();
+                        let next_instances: Vec<i64> = completed
+                            .iter()
+                            .filter_map(|item| item.next_instance.as_ref().map(|next| next.task.id))
+                            .collect();
                         let patches: Vec<(i64, TodoTaskUpdateInput)> = undo_patches
                             .into_iter()
                             .filter(|(id, _)| completed_ids.contains(id))
@@ -267,8 +271,7 @@ impl OrbitApp {
                             this.notice =
                                 Some(format!("批量完成：{total} 条中 {failed} 条失败").into());
                         } else {
-                            this.notice =
-                                Some(format!("已批量完成 {}", completed_rows.len()).into());
+                            this.notice = Some(format!("已批量完成 {}", completed.len()).into());
                         }
                         // 重复任务推进提示（Tauri `clones.length > 0` 同口径）。
                         if !next_instances.is_empty() {
@@ -277,11 +280,9 @@ impl OrbitApp {
                                 crate::ui::toast::ToastKind::Success,
                                 cx,
                             );
-                            // 派生新行仍由整快照 reload 带入（结构性变化）。
-                            this.reload(cx);
-                        } else {
-                            this.apply_local_task_done_rows(&completed_rows, cx);
                         }
+                        // 完成行 + 派生下一期均走本地补丁，不再整快照 reload。
+                        this.apply_local_completed_tasks(&completed, cx);
                     }
                     Err(error) => this.notice = Some(format!("批量完成失败：{error}").into()),
                 }
@@ -494,7 +495,7 @@ impl OrbitApp {
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => {
+                    Ok(project) => {
                         this.notice = Some(
                             if archived {
                                 "项目已归档"
@@ -516,9 +517,8 @@ impl OrbitApp {
                                 .map(Selection::Project)
                                 .unwrap_or(Selection::QuickView(QuickView::All));
                             this.selected_task = None;
-                            this.sync_views(cx);
                         }
-                        this.reload(cx);
+                        this.apply_local_project_updated(project, cx);
                     }
                     Err(error) => this.notice = Some(format!("归档项目失败：{error}").into()),
                 }
@@ -575,33 +575,18 @@ impl OrbitApp {
             let project_id = state.id;
             let parent = state.parent_uuid.clone();
             let days = state.review_days;
+            let hex_color = state.hex_color;
             let result = handle
                 .spawn(async move {
-                    let input = TodoProjectUpdateInput {
-                        title: Some(title),
-                        hex_color: Some(state.hex_color),
-                        parent_uuid: Some(parent),
-                        ..Default::default()
-                    };
-                    business_api::update_todo_project(&pool, project_id, &input)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    orbit_core::api::project_review_api::set_project_review_interval(
-                        &pool,
-                        project_id,
-                        (days > 0).then_some(days),
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?;
-                    Ok::<(), String>(())
+                    service::edit_project(&pool, project_id, title, hex_color, parent, days).await
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| match result {
-                Ok(()) => {
+                Ok(project) => {
                     this.close_project_edit(cx);
                     this.notice = Some("项目已更新".into());
-                    this.reload(cx);
+                    this.apply_local_project_updated(project, cx);
                 }
                 Err(error) => {
                     if let Some(edit) = this.edit_project.as_mut() {
@@ -1492,22 +1477,17 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let title = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
-            .map(|task| task.title.clone())
-            .unwrap_or_else(|| "任务".to_string());
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::duplicate_task(&pool, id).await })
                 .await;
             match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(_) => {
+                Ok((task, has_open_subtasks)) => {
+                    let copy_title = task.title.clone();
                     this.update(cx, |this, cx| {
-                        this.notice = Some(format!("已复制为「{title}」").into());
-                        this.reload(cx);
+                        this.notice = Some(format!("已复制为「{copy_title}」").into());
+                        this.apply_local_task_duplicated(task, has_open_subtasks, cx);
                         cx.notify();
                     })
                     .ok();
@@ -1856,25 +1836,34 @@ impl OrbitApp {
         if (position - dragged_position).abs() < f64::EPSILON {
             return;
         }
-        // R4 FLIP：记录落位前的行 Y，reload 落地后按新旧位移做归位动画。
+        // R4 FLIP：记录落位前的行 Y，本地落位后按新旧位移做归位动画。
         self.pending_flip = Some(self.task_row_positions());
         cx.spawn(async move |this, cx| {
             let result = handle
-                .spawn(async move {
-                    orbit_core::api::todo_api::update_todo_task_position(
-                        &pool, dragged_id, position,
-                    )
-                    .await
-                    .map_err(|error| error.to_string())
-                })
+                .spawn(
+                    async move { service::update_task_position(&pool, dragged_id, position).await },
+                )
                 .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result);
+                .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.notice = Some(format!("排序失败：{error}").into());
+                match result {
+                    Ok(task) => {
+                        // 写后本地收敛：tasks 行（position/updated_at）替换后走统一
+                        // 本地收口 + FLIP，不整快照 reload（20k/100k 拖拽落位零全量重拉）。
+                        let item = service::task_list_item(&task);
+                        let now = this.now_ms();
+                        if let Some(snapshot) = this.snapshot.as_mut() {
+                            snapshot.replace_task_local(item, now);
+                        }
+                        this.after_local_snapshot_change(cx);
+                        this.prepare_flip();
+                    }
+                    Err(error) => {
+                        this.notice = Some(format!("排序失败：{error}").into());
+                        this.pending_flip = None;
+                        this.rollback_after_write_error(cx);
+                    }
                 }
-                this.reload(cx);
                 cx.notify();
             })
             .ok();
