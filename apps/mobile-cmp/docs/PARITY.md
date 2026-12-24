@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第四十轮阶段二灰度发布通道与回滚闭环）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第四十轮可发布终验）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -462,6 +462,15 @@
 | 预览通道（beta canary） | ✅ | `scripts/beta-version.mjs`（下一补丁 `X.Y.(Z+1)-beta.<run>`、`--apply` 构建期版本改写、`--write-manifest`，14 项自检）；`.github/workflows/mobile-cmp-beta.yml`：main 推送/手动触发→与正式发版同口径静态门禁→签名四件检查（缺失显式 SKIP，不发未签名 beta）→签名 Release APK + 验签/包名/versionName 校验→滚动覆盖 prerelease `cmp-beta`（APK + `SHA256SUMS.cmp-beta` + `latest-cmp-beta.json`）。 |
 | 回滚工具扩展 | ✅ | `release-rollback.mjs` 支持 `--tag cmp-beta`（保留 `tag`/`version_code`、上一预览版本严格低于当前、下载 `cmp-beta` 旧包复核 SHA-256 后覆盖清单，自检 18 项）；`release-readiness` 10 项负向变异；`parity-report` 纳入 beta 自检（10 门禁）；RELEASE §4.4 记录预览灰度/退出/回滚。 |
 
+## 一之三十一、第四十轮：可发布终验（2026-12-25，阶段三）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 全量回归 | ✅ | `desktopTest --rerun-tasks` **423/423 通过**（113 suites，0 fail / 0 error / 0 skip，10m32s）；定向导航/玻璃/无障碍/命令面板/宽屏/更新通道用例全绿。 |
+| 运行时记分板 | ✅ | `cmp-scorecard --run --gate` `SCORECARD_OK`：20k 单编辑 361B / **34,307.98×**、100k **172,014.07×**；2k 批量完成 2,881B 单帧 / **4,298.92×（20k）**、**21,554.00×（100k）**；20k 搜索编辑后 4.777ms、统计编辑后 0.684ms、100k 堆 72MB。 |
+| 构建产物 | ✅ | Debug APK **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**；`aapt2 dump badging` 校验包名/版本/versionCode/targetSdk/compileSdk；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）。 |
+| 发布彩排 | ✅ | 静态/发版门禁全绿：sync-version 0.1.5 (11)、version-monotonic 11、parity-check、token-parity 85/85、style-check、ktlint、release-log、release-readiness 10 项、release-rollback 18 项、beta-version 14 项、cmp-mobile 14 项；`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-25.md`；beta 回滚清单演练通过。 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
@@ -545,11 +554,11 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest           # 362/362（0 fail / 0 skip；第三十七轮实测）
-./gradlew :androidApp:assembleDebug      # Debug APK 20,255,835 B
-./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 3,951,500 B（未传属性时默认硬失败；签名走发版密钥）
-./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,478,134 B
-./gradlew :desktopApp:createDistributable # app 目录 135,007,948 B（242 文件，runtime JDK 25）
+./gradlew :composeApp:desktopTest           # 423/423（113 suites，0 fail / 0 skip；第四十轮实测）
+./gradlew :androidApp:assembleDebug      # Debug APK 20,527,225 B
+./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 4,115,613 B（未传属性时默认硬失败；签名走发版密钥）
+./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,893,930 B
+./gradlew :desktopApp:createDistributable # app 目录 136,182,494 B（runtime JDK 25）
 ./gradlew :desktopApp:packageMsi         # MSI 71,229,071 B（WiX 3.11；解压到 $GRADLE_USER_HOME/compose-jb/wix311 或设 WIX_PATH）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.5 (11)
 node scripts/version-monotonic.mjs       # VERSION_MONOTONIC_OK 11
@@ -558,8 +567,9 @@ node scripts/token-parity.mjs            # TOKEN_PARITY_OK（85/85：Miuix OS4 �
 node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
 node scripts/ktlint-check.mjs            # KTLINT_OK（基线零新增）
 node scripts/release-log-check.mjs       # RELEASE_LOG_OK 0.1.5（CHANGELOG + core + AboutContent 同源）
-node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（8 项精确负向自检）
-node scripts/release-rollback.mjs --self-test  # RELEASE_ROLLBACK_SELF_TEST_OK（13 项）
+node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（10 项精确负向自检）
+node scripts/release-rollback.mjs --self-test  # RELEASE_ROLLBACK_SELF_TEST_OK（18 项，含 beta 通道）
+node scripts/beta-version.mjs --self-test # BETA_VERSION_SELF_TEST_OK（14 项）
 node ../../perf-metrics/cmp-mobile.mjs --self-test # PERF_SELF_TEST_OK（14 项 fail-closed）
 node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-21.md
 ```
@@ -573,12 +583,12 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
-| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/第三十四轮计划绑定逐项 `PASS`（8 项精确负向变异） |
-| 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 9 项静态门禁（含 `release-rollback --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
-| 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 13 项正/负向断言（版本严格低于当前、预发布排序、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json` 并经 `gh release upload --clobber` 挂载 |
+| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/预览通道工作流与文档/第三十四轮计划绑定逐项 `PASS`（10 项精确负向变异） |
+| 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 10 项静态门禁（含 `release-rollback --self-test`、`beta-version --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
+| 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 18 项正/负向断言（版本严格低于当前、预发布与 beta 排序、`tag`/`version_code` 保留、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json`/`latest-cmp-beta.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第三十七轮 **362/362**，0 fail / 0 skip） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / desktop app **135,007,948 B**（242 文件）/ MSI **71,229,071 B**；未签名 release 默认硬失败（负向 exit 1） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十轮 **423/423**，113 suites，0 fail / 0 skip） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**（runtime JDK 25）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 本轮复测（Release 签名包 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：冷启动 p50 **1076ms** / p95 **1883ms**、热启动 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null`（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed；Flutter 参照包在同 16KB 模拟器启动超时，无同口径读数（不伪造 A/B） |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 

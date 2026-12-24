@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### CMP 第四十轮（终验）：全量回归、构建产物与发布彩排（2026-12-25）
+
+- **全量回归**：`desktopTest --rerun-tasks` **423/423 通过**（113 suites，0 fail/0 error/0 skip，10m32s）；运行时记分板 `SCORECARD_OK`（20k 单编辑 361B / 34,307.98×，100k 172,014.07×；2k 批量 2,881B / 4,298.92× 与 21,554.00×；20k 搜索编辑后 4.777ms、统计 0.684ms）。
+- **构建产物**：Debug APK **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**；`aapt2` 校验 Release APK 包名 `cn.wait.orbit.cmp`、versionName 0.1.5、versionCode 11、targetSdk 36、compileSdk 37。
+- **发布彩排**：10 项静态/发版门禁全绿（含 `release-readiness` 10 项、`release-rollback` 18 项、`beta-version` 14 项、`cmp-mobile` 14 项），`parity-report` **10/10** 生成 `docs/对齐报告-CMP-2026-12-25.md`；beta 回滚清单本地演练通过；MSI 本机受 zh-CN WiX 输出本地化限制（CI en-US 构建），无 adb 设备（性能采样显式 SKIP）。
+
 ### NSH 第 78 轮：功能对齐 / UI 优化 / 性能优化端到端交付（2026-12-25）
 
 - **工具链**：nsh nightly `b57d470`（`nsh 0.11.0 nightly 2026-12-23`，`nsh upgrade nightly` 确认 latest；`nsh-kit`=随行 `nsh/base`）+ `nsh-core = "=0.11.0"`；main 同步（合入远端 GPUI R64/R65 与 CMP 第四十轮）。
