@@ -104,19 +104,21 @@ internal class SearchIndex private constructor(
         if (source !== previous) return null
         if (updates.isEmpty()) return if (next === previous) this else null
         if (next.size != previous.size) return null
-        if (updatedAtChanged) return build(next)
         val merged = HashMap<Long, SearchDoc>((overlays?.size ?: 0) + updates.size)
         overlays?.let(merged::putAll)
         for ((id, task) in updates) merged[id] = SearchDoc.from(task)
+        // 跨日编辑会改变 updatedAt：只重建日期桶顺序，基础文档仍复用 overlay，
+        // 避免为少量变更重建 10 万条小写搜索文档。
+        val nextBuckets = if (updatedAtChanged) buildBuckets(next) else buckets
         if (merged.size >= OVERLAY_LIMIT) {
             val nextDocs = ArrayList<SearchDoc>(next.size)
             for (i in next.indices) {
                 val task = next[i]
                 nextDocs += merged[task.id] ?: docs[i]
             }
-            return SearchIndex(next, nextDocs, null, buckets)
+            return SearchIndex(next, nextDocs, null, nextBuckets)
         }
-        return SearchIndex(next, docs, merged, buckets)
+        return SearchIndex(next, docs, merged, nextBuckets)
     }
 
     companion object {
@@ -125,11 +127,93 @@ internal class SearchIndex private constructor(
         fun build(tasks: List<Task>): SearchIndex = SearchIndex(tasks, tasks.map(SearchDoc::from), null, buildBuckets(tasks))
 
         private fun buildBuckets(tasks: List<Task>): List<DayBucket> {
-            val byDay = HashMap<Int, ArrayList<Int>>()
+            if (tasks.isEmpty()) return emptyList()
+            // 按 updatedAt 分桶：原始 int 开放定址表统计计数（避免 10 万次装箱），
+            // 再一趟填充各桶索引，保持桶内索引按 active 顺序升序。
+            val table = IntCountTable()
+            for (i in tasks.indices) table.increment(tasks[i].updatedAt)
+            val distinct = table.distinctKeys()
+            distinct.sortDescending()
+            val arrays = Array(distinct.size) { dayIndex -> IntArray(table.get(distinct[dayIndex])) }
+            val fill = IntArray(distinct.size)
             for (i in tasks.indices) {
-                byDay.getOrPut(tasks[i].updatedAt) { ArrayList() }.add(i)
+                val pos = indexDescending(distinct, tasks[i].updatedAt)
+                if (pos >= 0) arrays[pos][fill[pos]++] = i
             }
-            return byDay.keys.sortedDescending().map { day -> DayBucket(byDay.getValue(day).toIntArray()) }
+            return distinct.indices.map { DayBucket(arrays[it]) }.filter { it.indices.isNotEmpty() }
+        }
+
+        private fun indexDescending(
+            days: IntArray,
+            target: Int,
+        ): Int {
+            var low = 0
+            var high = days.lastIndex
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                val value = days[mid]
+                if (value == target) return mid
+                if (value > target) low = mid + 1 else high = mid - 1
+            }
+            return -1
+        }
+    }
+}
+
+/** 原始 int 键开放定址计数表（搜索桶构建专用；键非空时计数 > 0）。 */
+private class IntCountTable(
+    initial: Int = 32,
+) {
+    private var keys = IntArray(initial)
+    private var values = IntArray(initial)
+    private var size = 0
+
+    fun increment(key: Int) {
+        if ((size + 1) * 2 >= keys.size) grow()
+        var slot = slotOf(key)
+        while (values[slot] != 0 && keys[slot] != key) slot = (slot + 1) and (keys.size - 1)
+        if (values[slot] == 0) {
+            keys[slot] = key
+            size++
+        }
+        values[slot]++
+    }
+
+    fun get(key: Int): Int {
+        var slot = slotOf(key)
+        while (values[slot] != 0) {
+            if (keys[slot] == key) return values[slot]
+            slot = (slot + 1) and (keys.size - 1)
+        }
+        return 0
+    }
+
+    fun distinctKeys(): IntArray {
+        val out = IntArray(size)
+        var p = 0
+        for (i in values.indices) {
+            if (values[i] != 0) out[p++] = keys[i]
+        }
+        return out
+    }
+
+    private fun slotOf(key: Int): Int {
+        var h = key * -1640531527 // 0x9E3779B9
+        h = h xor (h ushr 16)
+        return h and (keys.size - 1)
+    }
+
+    private fun grow() {
+        val oldKeys = keys
+        val oldValues = values
+        keys = IntArray(oldKeys.size * 2)
+        values = IntArray(oldKeys.size * 2)
+        for (i in oldKeys.indices) {
+            if (oldValues[i] == 0) continue
+            var slot = slotOf(oldKeys[i])
+            while (values[slot] != 0) slot = (slot + 1) and (keys.size - 1)
+            keys[slot] = oldKeys[i]
+            values[slot] = oldValues[i]
         }
     }
 }
