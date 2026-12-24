@@ -6,7 +6,7 @@
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use orbit_core::api::holiday_api::HolidayProgress;
 use orbit_core::api::todo_api::ProjectedReminder;
-use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
+use orbit_core::models::business::{TodoSubtask, TodoTaskListItem, TodoTaskUpdateInput};
 use std::collections::HashSet;
 
 use crate::service::local_today_zero;
@@ -1259,6 +1259,155 @@ pub fn build_list_projection(
     }
 }
 
+/// Logbook 时间范围档（R64）：全部 / 近 7 / 30 / 90 天（按本地完成日）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogbookRange {
+    #[default]
+    All,
+    Days7,
+    Days30,
+    Days90,
+}
+
+impl LogbookRange {
+    pub const ALL: [LogbookRange; 4] = [Self::All, Self::Days7, Self::Days30, Self::Days90];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::Days90 => "90d",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Days7 => "近 7 天",
+            Self::Days30 => "近 30 天",
+            Self::Days90 => "近 90 天",
+        }
+    }
+
+    pub fn days(self) -> Option<i64> {
+        match self {
+            Self::All => None,
+            Self::Days7 => Some(7),
+            Self::Days30 => Some(30),
+            Self::Days90 => Some(90),
+        }
+    }
+}
+
+/// Logbook 项目筛选档（全部 / 未分组 / 指定项目）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogbookProject {
+    #[default]
+    All,
+    Ungrouped,
+    Project(i64),
+}
+
+/// 任务完成日（本地日序号；`done_at` 缺失的脏行返回 None，与「更早」分组一致）。
+pub fn logbook_done_day(task: &TodoTaskListItem) -> Option<i64> {
+    task.done_at.and_then(local_day_index)
+}
+
+/// Logbook 过滤谓词：已完成 ∩ 项目/未分组 ∩ 时间范围（按本地完成日）。
+pub fn matches_logbook(
+    task: &TodoTaskListItem,
+    range: LogbookRange,
+    project: LogbookProject,
+    today_zero: i64,
+) -> bool {
+    if task.done == 0 {
+        return false;
+    }
+    match project {
+        LogbookProject::All => {}
+        LogbookProject::Ungrouped => {
+            if task.project_id.is_some() {
+                return false;
+            }
+        }
+        LogbookProject::Project(id) => {
+            if task.project_id != Some(id) {
+                return false;
+            }
+        }
+    }
+    if let Some(days) = range.days() {
+        let Some(today_day) = local_day_index(today_zero) else {
+            return false;
+        };
+        let since = today_day - days + 1;
+        if !logbook_done_day(task).is_some_and(|day| day >= since) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Logbook 过滤后的输入下标（保持原顺序；分组/组内排序交给 `build_logbook_rows`）。
+pub fn filter_logbook(
+    tasks: &[TodoTaskListItem],
+    today_zero: i64,
+    range: LogbookRange,
+    project: LogbookProject,
+) -> Vec<usize> {
+    tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| matches_logbook(task, range, project, today_zero))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Logbook 摘要（过滤后口径）：累计完成数、活跃天数、最近完成日（本地日序号）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LogbookSummary {
+    pub total: usize,
+    pub active_days: usize,
+    pub latest_day: Option<i64>,
+}
+
+/// 汇总当前可见完成记录（输入为 `tasks` 下标；跳过非完成任务与缺失完成日的脏行天数）。
+pub fn summarize_logbook(tasks: &[TodoTaskListItem], indices: &[usize]) -> LogbookSummary {
+    let mut total = 0usize;
+    let mut days = std::collections::BTreeSet::new();
+    for &index in indices {
+        let Some(task) = tasks.get(index) else {
+            continue;
+        };
+        if task.done == 0 {
+            continue;
+        }
+        total += 1;
+        if let Some(day) = logbook_done_day(task) {
+            days.insert(day);
+        }
+    }
+    LogbookSummary {
+        total,
+        active_days: days.len(),
+        latest_day: days.iter().next_back().copied(),
+    }
+}
+
+/// 摘要里的「最近完成」文案：今天 / M月d日 / 更早。
+pub fn logbook_latest_label(day: i64, today_zero: i64) -> String {
+    let today_day = local_day_index(today_zero).unwrap_or(day);
+    if day == today_day {
+        return "今天".to_string();
+    }
+    let ce = (day + 719_163).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    match chrono::NaiveDate::from_num_days_from_ce_opt(ce) {
+        Some(date) => format!("{}月{}日", date.month(), date.day()),
+        None => "更早".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2451,6 +2600,35 @@ pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
     }
 }
 
+/// 回收站条目保留期文案（Tauri `trash-page.tsx::expiresLabel` 同口径）：
+/// 永久档（≤0）→「删除于 YYYY-MM-DD」；有档位按剩余毫秒向上取整到天，
+/// 已到期 →「即将自动清除」，否则「N 天后自动清除」。删除时刻缺失回退 `—`。
+pub fn trash_expires_label(deleted_at: Option<i64>, retention_days: i64, now_ms: i64) -> String {
+    let Some(deleted_at) = deleted_at else {
+        return "—".to_string();
+    };
+    let deleted_text = crate::date_utils::format_ymd(deleted_at);
+    if retention_days <= 0 {
+        return format!("删除于 {deleted_text}");
+    }
+    let remain_days =
+        ((deleted_at + retention_days * DAY_MS - now_ms) as f64 / DAY_MS as f64).ceil() as i64;
+    if remain_days <= 0 {
+        "即将自动清除".to_string()
+    } else {
+        format!("{remain_days} 天后自动清除")
+    }
+}
+
+/// 连续完成卡的今日状态说明（Tauri `stats-page.tsx` 同口径）。
+pub fn streak_today_hint(done_today: bool) -> &'static str {
+    if done_today {
+        "今天已完成 ✅"
+    } else {
+        "今天还没完成任何任务"
+    }
+}
+
 /// 容量提示文案（双端同一措辞）：超载报超出量，未设预算只报已排量。
 pub fn capacity_hint(load: i64, budget: Option<i64>) -> String {
     let load_text = format_minutes_short(load);
@@ -2724,15 +2902,116 @@ pub fn due_range_is_inverted(from: Option<i64>, until: Option<i64>) -> bool {
     matches!((from, until), (Some(from), Some(until)) if from >= until)
 }
 
+/// 子任务树的一行（DFS 展开顺序 + 层级深度）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubtaskTreeRow {
+    pub index: usize,
+    pub depth: usize,
+}
+
+fn normalize_subtask_uuid(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// 子任务按 `parent_uuid` 构建树并 DFS 展平（Tauri `subtask-tree.ts` 同口径）。
+///
+/// 容错：父缺失/已软删 → 回落顶层；父指向自身 → 回落顶层；处于环上的节点整体
+/// 回落顶层（保证递归终止）；父接入环但自身不在环上的节点仍挂父下；同层保持
+/// 入参顺序（详情查询已按 position 排序）。
+pub fn flatten_subtask_tree(subtasks: &[TodoSubtask]) -> Vec<SubtaskTreeRow> {
+    let mut index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (i, subtask) in subtasks.iter().enumerate() {
+        if let Some(uuid) = normalize_subtask_uuid(Some(subtask.uuid.as_str())) {
+            index.entry(uuid).or_insert(i);
+        }
+    }
+    let parent_of = |i: usize| -> Option<usize> {
+        let up = normalize_subtask_uuid(subtasks.get(i)?.parent_uuid.as_deref())?;
+        index.get(up).copied()
+    };
+    // 三色迭代 DFS 标定「处于环上」的节点（含自引用）。
+    let mut state = vec![0u8; subtasks.len()];
+    let mut cyclic = std::collections::HashSet::new();
+    for start in 0..subtasks.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut path = Vec::new();
+        let mut pos_in_path = std::collections::HashMap::new();
+        let mut cur = Some(start);
+        while let Some(node) = cur {
+            if state[node] != 0 {
+                break;
+            }
+            state[node] = 1;
+            pos_in_path.insert(node, path.len());
+            path.push(node);
+            let next = parent_of(node);
+            if next == Some(node) {
+                cyclic.insert(node);
+                cur = None;
+            } else {
+                cur = next;
+            }
+        }
+        if let Some(node) = cur
+            && state[node] == 1
+            && let Some(&from) = pos_in_path.get(&node)
+        {
+            for &n in &path[from..] {
+                cyclic.insert(n);
+            }
+        }
+        for &n in &path {
+            state[n] = 2;
+        }
+    }
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); subtasks.len()];
+    let mut roots = Vec::new();
+    for i in 0..subtasks.len() {
+        let parent = if cyclic.contains(&i) {
+            None
+        } else {
+            parent_of(i).filter(|parent| *parent != i)
+        };
+        match parent {
+            Some(parent) => children[parent].push(i),
+            None => roots.push(i),
+        }
+    }
+
+    let mut out = Vec::with_capacity(subtasks.len());
+    let mut stack: Vec<(usize, usize)> = roots.into_iter().rev().map(|root| (root, 0)).collect();
+    while let Some((idx, depth)) = stack.pop() {
+        out.push(SubtaskTreeRow { index: idx, depth });
+        for &child in children[idx].iter().rev() {
+            stack.push((child, depth + 1));
+        }
+    }
+    out
+}
+
 /// 任务描述长度上限（Tauri `maxLength=5000` 同口径，按字符计）。
 pub const DESCRIPTION_MAX_CHARS: usize = 5000;
 
-/// 按字符数截断描述（超出上限时保留前 5000 个字符）。
-pub fn clamp_description(text: &str) -> String {
-    if text.chars().count() <= DESCRIPTION_MAX_CHARS {
+/// 任务标题长度上限（Tauri 新建抽屉 `maxLength=200` 同口径）。
+pub const TASK_TITLE_MAX_CHARS: usize = 200;
+
+/// 项目名称长度上限（Tauri 编辑项目 `maxLength=50` 同口径）。
+pub const PROJECT_TITLE_MAX_CHARS: usize = 50;
+
+/// 按字符数截断文本（超出上限保留前 `max` 个字符）。
+pub fn clamp_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
         return text.to_string();
     }
-    text.chars().take(DESCRIPTION_MAX_CHARS).collect()
+    text.chars().take(max).collect()
+}
+
+/// 按字符数截断描述（超出上限时保留前 5000 个字符）。
+pub fn clamp_description(text: &str) -> String {
+    clamp_chars(text, DESCRIPTION_MAX_CHARS)
 }
 
 // ── 详情描述悬浮预览（Tauri `DescriptionPreviewHover` 同口径）──

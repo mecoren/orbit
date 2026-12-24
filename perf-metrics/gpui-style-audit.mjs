@@ -150,9 +150,10 @@ const primitives = [
   "ui/toast.rs",
   "ui/spinner.rs",
   "ui/wheel.rs",
+  "ui/skeleton.rs",
 ];
 const missingPrimitives = primitives.filter((rel) => !existsSrc(rel));
-ok("共享原语层 17 文件齐全", missingPrimitives.length === 0, missingPrimitives.join(", "));
+ok("共享原语层 18 文件齐全", missingPrimitives.length === 0, missingPrimitives.join(", "));
 ok(
   "按钮/图标钮带 Button 角色与无障碍名",
   (widgets.match(/\.role\(Role::Button\)/g) ?? []).length >= 4 &&

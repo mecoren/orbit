@@ -300,6 +300,8 @@ impl OrbitApp {
             && cached.status_filter == self.status_filter
             && cached.priority_filter == self.priority_filter
             && cached.label_filter == self.label_filter
+            && cached.logbook_range == self.logbook_range
+            && cached.logbook_project == self.logbook_project
         {
             return cached.rows.clone();
         }
@@ -321,8 +323,15 @@ impl OrbitApp {
             .active_filter
             .as_ref()
             .map(|(_, _, conditions)| conditions);
-        let needs_prefilter =
-            conditions.is_some() || has_toolbar_filters || project_scope.is_some();
+        let logbook_active = self.selection.quick_view() == Some(QuickView::Done)
+            && (self.logbook_range != logic::LogbookRange::All
+                || self.logbook_project != logic::LogbookProject::All);
+        let logbook_range = self.logbook_range;
+        let logbook_project = self.logbook_project;
+        let needs_prefilter = conditions.is_some()
+            || has_toolbar_filters
+            || project_scope.is_some()
+            || logbook_active;
         // N3：保存筛选/工具栏筛选/项目作用域谓词下推，和可见性/关键词合成一趟扫描。
         let prefilter = needs_prefilter.then_some(|task: &TodoTaskListItem| -> bool {
             if let Some(conditions) = conditions
@@ -364,7 +373,8 @@ impl OrbitApp {
             {
                 return false;
             }
-            true
+            !logbook_active
+                || logic::matches_logbook(task, logbook_range, logbook_project, today_zero)
         });
         let rows_selection = match self.selection {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
@@ -423,6 +433,8 @@ impl OrbitApp {
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
+            logbook_range: self.logbook_range,
+            logbook_project: self.logbook_project,
             rows_key: self.rows_cache_key(),
             keyword: self.keyword.clone(),
             collapsed: self.collapsed.clone(),
@@ -452,7 +464,190 @@ impl OrbitApp {
         *self.kanban_cache.borrow_mut() = None;
         *self.matrix_cache.borrow_mut() = None;
         *self.selection_pruned_for.borrow_mut() = None;
-        self.table_data = None;
+        self.table_indices = None;
+    }
+
+    /// 写路径本地变更后的统一收口：推进快照代次、同步逾期边界、失效派生缓存并刷新视图。
+    /// 不走后台整快照 reload（`load_snapshot`），把写后刷新从 O(N) 查询/解码降为本地 O(1)。
+    pub(super) fn after_local_snapshot_change(&mut self, cx: &mut Context<Self>) {
+        self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        if let Some(snapshot) = &self.snapshot {
+            self.next_overdue_ms.set(snapshot.next_overdue_ms);
+        }
+        *self.rows_cache.borrow_mut() = None;
+        self.release_task_view_caches();
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    /// Logbook 筛选是否激活（项目/时间范围任一非 All）。
+    pub(super) fn logbook_filters_active(&self) -> bool {
+        self.logbook_range != logic::LogbookRange::All
+            || self.logbook_project != logic::LogbookProject::All
+    }
+
+    pub(super) fn set_logbook_range(&mut self, range: logic::LogbookRange, cx: &mut Context<Self>) {
+        if self.logbook_range != range {
+            self.logbook_range = range;
+            *self.rows_cache.borrow_mut() = None;
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_logbook_project(
+        &mut self,
+        project: logic::LogbookProject,
+        cx: &mut Context<Self>,
+    ) {
+        if self.logbook_project != project {
+            self.logbook_project = project;
+            *self.rows_cache.borrow_mut() = None;
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn clear_logbook_filters(&mut self, cx: &mut Context<Self>) {
+        if self.logbook_filters_active() {
+            self.logbook_range = logic::LogbookRange::All;
+            self.logbook_project = logic::LogbookProject::All;
+            *self.rows_cache.borrow_mut() = None;
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
+
+    /// 当前 Logbook 过滤结果摘要（可见下标口径；与列表行缓存同源）。
+    pub(super) fn logbook_summary(&self) -> logic::LogbookSummary {
+        let _ = self.visible_rows();
+        let cache = self.rows_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return logic::LogbookSummary::default();
+        };
+        let Some(snapshot) = &self.snapshot else {
+            return logic::LogbookSummary::default();
+        };
+        logic::summarize_logbook(&snapshot.tasks, &cache.indices)
+    }
+
+    /// 快速添加/复制路径的本地插入（不重拉整快照）。
+    pub(super) fn apply_local_task_created(
+        &mut self,
+        task: TodoTaskListItem,
+        label_ids: &[i64],
+        reminder: Option<(i64, i64)>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.now_ms();
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        snapshot.insert_task_local(task, label_ids, reminder, now);
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 单/批量删除的本地摘除（保持顺序与其余下标一致）。
+    pub(super) fn apply_local_task_deleted(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        for id in ids {
+            if snapshot.remove_task_local(*id, now).is_some() {
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        self.selected_ids.retain(|id| !ids.contains(id));
+        if self.cursor.is_some_and(|id| ids.contains(&id)) {
+            self.cursor = None;
+        }
+        if self.selected_task.is_some_and(|id| ids.contains(&id)) {
+            self.selected_task = None;
+        }
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 标签挂/卸的本地投影更新。
+    pub(super) fn apply_local_label_change(
+        &mut self,
+        task_id: i64,
+        label_id: i64,
+        linked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        if linked {
+            snapshot.detach_label_local(task_id, label_id);
+        } else {
+            snapshot.attach_label_local(task_id, label_id);
+        }
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 批量完成（非重复任务）的本地行更新：一次重算计数并刷新视图，不整快照 reload。
+    pub(super) fn apply_local_task_done_rows(
+        &mut self,
+        rows: &[orbit_core::models::business::TodoTask],
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.now_ms();
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        for row in rows {
+            let Some(index) = snapshot.task_by_id.get(&row.id).copied() else {
+                continue;
+            };
+            let Some(task) = snapshot.tasks.get_mut(index) else {
+                continue;
+            };
+            task.done = row.done;
+            task.done_at = row.done_at;
+            task.status = row.status.clone();
+            task.updated_at = row.updated_at;
+            changed = true;
+        }
+        if !changed {
+            return;
+        }
+        snapshot.refresh_counts_and_boundary(now);
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 新增提醒的本地投影更新。
+    pub(super) fn apply_local_reminder_added(
+        &mut self,
+        task_id: i64,
+        reminder_id: i64,
+        remind_at: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        snapshot.add_reminder_local(task_id, reminder_id, remind_at);
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 新建项目的本地树尾插入。
+    pub(super) fn apply_local_project_created(
+        &mut self,
+        project: orbit_core::models::business::TodoProject,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        snapshot.insert_project_local(project);
+        self.after_local_snapshot_change(cx);
     }
 
     /// 乐观字段写的行缓存原地 patch（N2）。
@@ -462,52 +657,46 @@ impl OrbitApp {
     /// 下一次 `visible_rows` 直接命中，不再整表过滤+排序。日历/表格的派生模型按
     /// Rc 身份缓存，patch 前先释放旧引用（惰性重建，避免拿到过期任务副本）。
     pub(super) fn patch_rows_content(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        // 字段 patch 不换可见下标：保留 table_indices 身份，表格走行内 patch
+        // 后 sync_views 只同步选中态，不再整表重建 `visible_tasks_shared()`。
+        let preserved_indices = self.table_indices.clone();
         // 释放共享 Rc；行缓存只存快照下标，快照任务本体已在写路径 patch。
         self.release_task_view_caches();
+        self.table_indices = preserved_indices;
         if let Some(cached) = self.rows_cache.borrow_mut().as_mut() {
             cached.snapshot_rev = self.snapshot_rev;
             *cached.tasks_owned.borrow_mut() = None;
         }
-        let table_changed: Vec<TodoTaskListItem> = {
-            let Some(snapshot) = self.snapshot.as_ref() else {
-                return;
-            };
-            let mut changed: HashMap<i64, &TodoTaskListItem> = HashMap::new();
-            for id in ids {
-                if let Some(index) = self.task_by_id.get(id).copied()
-                    && let Some(task) = snapshot.tasks.get(index)
-                {
-                    changed.insert(*id, task);
-                }
-            }
-            if changed.is_empty() {
-                return;
-            }
-            if self.prefs.view_mode == ViewMode::Table
-                && let Some(view) = self.table_view.clone()
-            {
-                let rows: Vec<TodoTaskListItem> =
-                    changed.values().map(|task| (*task).clone()).collect();
-                // 表格行是独立字段快照：按 id patch 命中行，顺序/尺寸不动。
-                view.update(cx, |view, cx| {
-                    view.patch_rows(
-                        &rows,
-                        &snapshot.projects,
-                        &snapshot.labels,
-                        &snapshot.task_label_index,
-                        &snapshot.task_reminders,
-                        cx,
-                    );
-                });
-                rows
-            } else {
-                Vec::new()
-            }
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
         };
-        if self.prefs.view_mode == ViewMode::Table {
-            let _ = table_changed;
-            let patched = self.visible_tasks_shared();
-            self.table_data = Some(patched);
+        let mut changed: HashMap<i64, &TodoTaskListItem> = HashMap::new();
+        for id in ids {
+            if let Some(index) = snapshot.task_by_id.get(id).copied()
+                && let Some(task) = snapshot.tasks.get(index)
+            {
+                changed.insert(*id, task);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        if self.prefs.view_mode == ViewMode::Table
+            && let Some(view) = self.table_view.clone()
+        {
+            let rows: Vec<TodoTaskListItem> =
+                changed.values().map(|task| (*task).clone()).collect();
+            // 表格行是独立字段快照：按 id patch 命中行，顺序/尺寸不动。
+            view.update(cx, |view, cx| {
+                view.patch_rows(
+                    &rows,
+                    &snapshot.projects,
+                    &snapshot.labels,
+                    &snapshot.task_label_index,
+                    &snapshot.task_reminders,
+                    cx,
+                );
+            });
         }
     }
     /// 行缓存里的 (任务数, 已完成数)；未命中时先构建缓存。

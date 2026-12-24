@@ -8,44 +8,82 @@ impl OrbitApp {
     pub(super) fn list_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let rows = self.visible_rows();
+        let logbook = self.selection.quick_view() == Some(QuickView::Done);
+        let logbook_filtered_empty = logbook
+            && self.logbook_filters_active()
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.done > 0);
 
         // 虚拟列表：只渲染可见行（分组头 30 / 任务行 36），10k 行不建全量 Element。
         let body: AnyElement = if rows.is_empty() {
-            let logbook = self.selection.quick_view() == Some(QuickView::Done);
-            let empty = widgets::empty_state(
-                &p,
-                icons::INBOX,
-                if logbook {
-                    "还没有完成记录"
-                } else {
-                    "没有符合条件的任务"
-                },
-                if logbook {
-                    "完成的任务会按完成日归档在这里，形成你的完成历史"
-                } else if self.keyword.is_empty() {
-                    // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
-                    "在顶部「添加任务」栏输入标题，回车即可创建。"
-                } else {
-                    "换个关键词，或清空搜索后再看看。"
-                },
-            );
-            // 空态入口：非搜索/非完成记录时给「新建任务」（Tauri 空态同语义）。
-            if logbook || !self.keyword.is_empty() {
-                empty.into_any_element()
-            } else {
+            if logbook_filtered_empty {
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(empty)
+                    .child(widgets::empty_state(
+                        &p,
+                        icons::INBOX,
+                        "当前筛选下没有完成记录",
+                        "调整项目或时间范围，或清除筛选后再看看。",
+                    ))
                     .child(
-                        widgets::button(&p, "empty-create-task", "新建任务", ButtonKind::Primary)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.pending_create = true;
-                                cx.notify();
-                            })),
+                        widgets::button(
+                            &p,
+                            "logbook-empty-clear",
+                            "清除筛选",
+                            ButtonKind::Secondary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| this.clear_logbook_filters(cx),
+                        )),
                     )
                     .into_any_element()
+            } else {
+                let empty = widgets::empty_state(
+                    &p,
+                    icons::INBOX,
+                    if logbook {
+                        "还没有完成记录"
+                    } else {
+                        "没有符合条件的任务"
+                    },
+                    if logbook {
+                        "完成的任务会按完成日归档在这里，形成你的完成历史"
+                    } else if self.keyword.is_empty() {
+                        // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
+                        "在顶部「添加任务」栏输入标题，回车即可创建。"
+                    } else {
+                        "换个关键词，或清空搜索后再看看。"
+                    },
+                );
+                // 空态入口：非搜索/非完成记录时给「新建任务」（Tauri 空态同语义）。
+                if logbook || !self.keyword.is_empty() {
+                    empty.into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(empty)
+                        .child(
+                            widgets::button(
+                                &p,
+                                "empty-create-task",
+                                "新建任务",
+                                ButtonKind::Primary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.pending_create = true;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .into_any_element()
+                }
             }
         } else {
             let rows_for_render = rows.clone();
@@ -103,7 +141,7 @@ impl OrbitApp {
                 .into_any_element()
         };
 
-        let card = widgets::card(&p)
+        let mut card = widgets::card(&p)
             .flex()
             .flex_col()
             .flex_1()
@@ -118,6 +156,9 @@ impl OrbitApp {
                         }))
                         .into_any_element()],
             ));
+        if logbook {
+            card = card.child(self.logbook_filter_bar(&p, cx));
+        }
         // 今日条由共享 card_header 统一挂载（A6），列表卡不再重复。
         card.child(self.column_header(&p, TableLayout::List))
             .child(body)
@@ -135,7 +176,8 @@ impl OrbitApp {
         self.selected_ids
             .iter()
             .filter_map(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| (*id, invert_batch_patch(task, patch)))
@@ -237,7 +279,8 @@ impl OrbitApp {
         };
         !self.selected_ids.is_empty()
             && self.selected_ids.iter().all(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .is_some_and(|task| task.done != 0)
@@ -303,7 +346,8 @@ impl OrbitApp {
         let items: Vec<(i64, Option<i64>)> = ids
             .iter()
             .filter_map(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| (task.id, task.due_date))
@@ -431,7 +475,7 @@ impl OrbitApp {
         let previous: Vec<(i64, TodoTaskUpdateInput)> = ids
             .iter()
             .filter_map(|id| {
-                let task = self
+                let task = snapshot
                     .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))?;
@@ -1018,6 +1062,144 @@ impl OrbitApp {
             );
         }
         head.into_any_element()
+    }
+    /// Logbook 摘要 + 筛选条（R64）：累计完成/活跃天数/最近完成 + 时间范围 + 项目筛选。
+    pub(super) fn logbook_filter_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let summary = self.logbook_summary();
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let latest = summary
+            .latest_day
+            .map(|day| logic::logbook_latest_label(day, today_zero))
+            .unwrap_or_else(|| "—".to_string());
+        let project_label = match self.logbook_project {
+            logic::LogbookProject::All => "全部项目".to_string(),
+            logic::LogbookProject::Ungrouped => "未分组".to_string(),
+            logic::LogbookProject::Project(id) => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .map(|project| project.title.clone())
+                })
+                .unwrap_or_else(|| "项目".to_string()),
+        };
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .h(px(36.))
+            .px(px(SPACE_LG))
+            .border_b_1()
+            .border_color(p.stroke)
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.muted)
+                    .child(format!(
+                        "累计完成 {} · 活跃 {} 天 · 最近完成 {}",
+                        summary.total, summary.active_days, latest
+                    )),
+            );
+        for (index, range) in logic::LogbookRange::ALL.into_iter().enumerate() {
+            let active = self.logbook_range == range;
+            bar = bar.child(
+                widgets::button(
+                    &p,
+                    ("logbook-range", index),
+                    range.label(),
+                    if active {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .h(px(24.))
+                .px(px(8.))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_logbook_range(range, cx)
+                })),
+            );
+        }
+        let entity = cx.entity().downgrade();
+        let owner = cx.entity().downgrade();
+        let mut project_items = vec![
+            OrbitMenuItem::new("全部项目")
+                .icon(icons::LIST, p.ink)
+                .checked(self.logbook_project == logic::LogbookProject::All)
+                .on_click(move |_window, cx| {
+                    entity
+                        .update(cx, |this, cx| {
+                            this.set_logbook_project(logic::LogbookProject::All, cx)
+                        })
+                        .ok();
+                }),
+            OrbitMenuItem::new("未分组")
+                .icon(icons::INBOX, p.ink)
+                .checked(self.logbook_project == logic::LogbookProject::Ungrouped)
+                .on_click(move |_window, cx| {
+                    owner
+                        .update(cx, |this, cx| {
+                            this.set_logbook_project(logic::LogbookProject::Ungrouped, cx)
+                        })
+                        .ok();
+                }),
+        ];
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                let owner = cx.entity().downgrade();
+                let id = project.id;
+                let checked = self.logbook_project == logic::LogbookProject::Project(id);
+                project_items.push(
+                    OrbitMenuItem::new(project.title.clone())
+                        .icon(icons::FOLDER, project_color(&project.hex_color))
+                        .checked(checked)
+                        .on_click(move |_window, cx| {
+                            owner
+                                .update(cx, |this, cx| {
+                                    this.set_logbook_project(logic::LogbookProject::Project(id), cx)
+                                })
+                                .ok();
+                        }),
+                );
+            }
+        }
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        bar = bar.child(
+            widgets::button(&p, "logbook-project", project_label, ButtonKind::Ghost)
+                .h(px(24.))
+                .px(px(8.))
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        project_items.clone(),
+                        window,
+                        cx,
+                    );
+                })),
+        );
+        if self.logbook_filters_active() {
+            bar = bar.child(
+                widgets::button(&p, "logbook-clear-filters", "清除筛选", ButtonKind::Ghost)
+                    .h(px(24.))
+                    .px(px(8.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.clear_logbook_filters(cx)
+                    })),
+            );
+        }
+        bar.into_any_element()
     }
     /// Logbook 完成日头：勾选图标 + 日期（今天为强调色胶囊）+ N 条 + 分隔线。
     ///

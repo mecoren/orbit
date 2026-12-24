@@ -435,9 +435,33 @@ pub const MOTION_SLOW: u64 = 250;
 /// （`frontend/widgets.rs:1816-1821`；顶导航档的横向 32 不适用）。
 pub const PAGE_ENTER_SHIFT: f32 = 24.;
 
-/// 减少动效：可执行文件同目录放 `reduced-motion` 空文件即视为开启
-/// （截图/评测固定动效），Windows 下再读系统「显示动画」开关。
+use std::sync::atomic::{AtomicU8, Ordering};
+
+static REDUCED_MOTION_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+
+/// 减弱动效解析：显式设置优先，否则回落系统开关/测试 marker。
+pub fn resolve_reduced_motion(override_value: Option<bool>, system_enabled: bool) -> bool {
+    override_value.unwrap_or(system_enabled)
+}
+
+/// 设置应用内「减弱动态效果」覆盖（None = 跟随系统）。
+pub fn set_reduced_motion_override(value: Option<bool>) {
+    let next = match value {
+        Some(true) => 2,
+        Some(false) => 1,
+        None => 0,
+    };
+    REDUCED_MOTION_OVERRIDE.store(next, Ordering::Relaxed);
+}
+
+/// 减少动效：应用内设置 > 可执行文件同目录 `reduced-motion` marker >
+/// Windows 系统「显示动画」开关（截图/评测固定动效）。
 pub fn reduced_motion() -> bool {
+    match REDUCED_MOTION_OVERRIDE.load(Ordering::Relaxed) {
+        1 => return false,
+        2 => return true,
+        _ => {}
+    }
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {

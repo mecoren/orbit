@@ -88,6 +88,8 @@ pub struct TriageDialog {
     projects: Vec<TodoProject>,
     /// 正在选项目。
     picking_project: bool,
+    /// 写库在途锁：动作串行化，防止连按快捷键双写/跳卡（Tauri `busy` 同口径）。
+    busy: bool,
     message: Option<SharedString>,
     /// 已分诊（指派项目/日期/优先级等）计数。
     handled: usize,
@@ -113,6 +115,7 @@ impl TriageDialog {
             index: 0,
             projects: Vec::new(),
             picking_project: false,
+            busy: false,
             message: None,
             handled: 0,
             skipped: 0,
@@ -128,6 +131,7 @@ impl TriageDialog {
         self.pool = Some(pool);
         self.open = true;
         self.picking_project = false;
+        self.busy = false;
         self.message = None;
         self.handled = 0;
         self.skipped = 0;
@@ -150,6 +154,7 @@ impl TriageDialog {
             self.queue.clear();
             self.projects.clear();
             self.index = 0;
+            self.busy = false;
             self.history.clear();
             self.pool = None;
             cx.emit(TriageEvent::Closed);
@@ -228,6 +233,9 @@ impl TriageDialog {
 
     /// 指派到项目：写 project_id 后游标前进。
     fn assign_project(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(task) = self.current().cloned() else {
             return;
         };
@@ -242,6 +250,9 @@ impl TriageDialog {
 
     /// 定今天：due_date = 今天 18:00。
     fn due_today(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(task) = self.current().cloned() else {
             return;
         };
@@ -257,6 +268,9 @@ impl TriageDialog {
 
     /// 定明天：due_date = 明天 18:00。
     fn due_tomorrow(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(task) = self.current().cloned() else {
             return;
         };
@@ -272,6 +286,9 @@ impl TriageDialog {
 
     /// 清除截止日期（字段修正：不出队，就地更新当前卡）。
     fn clear_due(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(task) = self.current().cloned() else {
             return;
         };
@@ -289,20 +306,25 @@ impl TriageDialog {
         };
         let task_id = task.id;
         let handle = self.service.clone();
+        self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::set_task_due(&pool, task_id, None).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| match result {
-                Ok(()) => {
-                    if let Some(item) = this.queue.iter_mut().find(|item| item.id == task_id) {
-                        item.due_date = None;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(item) = this.queue.iter_mut().find(|item| item.id == task_id) {
+                            item.due_date = None;
+                        }
+                        this.history.push(undo);
+                        cx.emit(TriageEvent::Changed);
                     }
-                    this.history.push(undo);
-                    cx.emit(TriageEvent::Changed);
+                    Err(error) => this.message = Some(error.into()),
                 }
-                Err(error) => this.message = Some(error.into()),
+                cx.notify();
             })
             .ok();
         })
@@ -312,6 +334,9 @@ impl TriageDialog {
 
     /// 优先级循环：无 → 高 → 紧急 → 无（Tauri 分诊三档同源）。
     fn cycle_priority(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(task) = self.current().cloned() else {
             return;
         };
@@ -328,27 +353,32 @@ impl TriageDialog {
         };
         let task_id = undo.task.id;
         let handle = self.service.clone();
+        self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::set_task_priority(&pool, task_id, priority).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| match result {
-                Ok(()) => {
-                    if let Some(item) = this.queue.iter_mut().find(|item| item.id == task_id) {
-                        item.priority = priority;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(item) = this.queue.iter_mut().find(|item| item.id == task_id) {
+                            item.priority = priority;
+                        }
+                        this.history.push(undo);
+                        this.message = Some(
+                            format!(
+                                "优先级：{}",
+                                crate::state::PRIORITY_LABELS[priority as usize]
+                            )
+                            .into(),
+                        );
+                        cx.emit(TriageEvent::Changed);
                     }
-                    this.history.push(undo);
-                    this.message = Some(
-                        format!(
-                            "优先级：{}",
-                            crate::state::PRIORITY_LABELS[priority as usize]
-                        )
-                        .into(),
-                    );
-                    cx.emit(TriageEvent::Changed);
+                    Err(error) => this.message = Some(error.into()),
                 }
-                Err(error) => this.message = Some(error.into()),
+                cx.notify();
             })
             .ok();
         })
@@ -358,6 +388,9 @@ impl TriageDialog {
 
     /// 删除当前任务（软删进回收站，宿主挂 5 秒撤销条）。
     fn delete_current(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(task) = self.current().cloned() else {
             return;
         };
@@ -365,22 +398,27 @@ impl TriageDialog {
             return;
         };
         let handle = self.service.clone();
+        self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::delete_task(&pool, task.id).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| match result {
-                Ok(()) => {
-                    this.index += 1;
-                    this.deleted += 1;
-                    cx.emit(TriageEvent::Deleted {
-                        id: task.id,
-                        title: task.title.clone(),
-                    });
-                    cx.emit(TriageEvent::Changed);
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => {
+                        this.index += 1;
+                        this.deleted += 1;
+                        cx.emit(TriageEvent::Deleted {
+                            id: task.id,
+                            title: task.title.clone(),
+                        });
+                        cx.emit(TriageEvent::Changed);
+                    }
+                    Err(error) => this.message = Some(error.into()),
                 }
-                Err(error) => this.message = Some(error.into()),
+                cx.notify();
             })
             .ok();
         })
@@ -390,6 +428,9 @@ impl TriageDialog {
 
     /// 跳过：不写库，游标直接前进（单向，不再回到队尾）。
     fn skip(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         if self.current().is_some() {
             self.skipped += 1;
             self.index += 1;
@@ -405,16 +446,21 @@ impl TriageDialog {
         undo: Option<TriageUndo>,
         cx: &mut Context<Self>,
     ) {
+        if self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
         let handle = self.service.clone();
+        self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::set_task_project(&pool, task_id, project_id).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         this.index += 1;
@@ -441,16 +487,21 @@ impl TriageDialog {
         undo: Option<TriageUndo>,
         cx: &mut Context<Self>,
     ) {
+        if self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
         let handle = self.service.clone();
+        self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::set_task_due(&pool, task_id, due).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         this.index += 1;
@@ -472,6 +523,9 @@ impl TriageDialog {
     /// Backspace：撤销最近一次动作。归属/排期动作回退游标与计数；
     /// 字段修正只把当前卡字段改回原值。
     fn undo_last(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(undo) = self.history.pop() else {
             return;
         };
@@ -486,6 +540,7 @@ impl TriageDialog {
             dequeued,
         } = undo;
         let task_id = task.id;
+        self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
@@ -504,6 +559,7 @@ impl TriageDialog {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         if let Some(item) = this.queue.iter_mut().find(|item| item.id == task_id) {
@@ -869,6 +925,10 @@ impl Render for TriageDialog {
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, _window, cx| {
                     let key = event.keystroke.key.as_str();
+                    if this.busy && key != "escape" {
+                        cx.stop_propagation();
+                        return;
+                    }
                     match key {
                         "escape" => this.close(cx),
                         // Enter/S 跳过当前条（Tauri 同键位）。

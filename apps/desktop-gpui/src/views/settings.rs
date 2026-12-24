@@ -97,6 +97,12 @@ const SEGMENT_HEIGHT: f32 = 26.0;
 /// 主题模式三档（值, 文案）。
 const THEME_MODES: [(&str, &str); 3] =
     [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")];
+/// 减弱动态效果三档（None = 跟随系统；Some(true)=开启；Some(false)=关闭）。
+const REDUCE_MOTION_MODES: [(Option<bool>, &str); 3] = [
+    (None, "跟随系统"),
+    (Some(true), "开启"),
+    (Some(false), "关闭"),
+];
 /// 字号五档（settings.font_size_level 0..=4）。
 const FONT_SIZES: [(u8, &str); 5] = [(0, "很小"), (1, "小"), (2, "标准"), (3, "大"), (4, "很大")];
 /// 字重五档：0=细(300)、1=常规(400)、2=中等(500)、3=半粗(600)、4=粗体(700)。
@@ -343,6 +349,8 @@ pub enum SettingsEvent {
     AccentChanged(Option<String>),
     /// 跟随系统强调色开关（C12；主题需重应用）。
     FollowSystemAccentChanged(bool),
+    /// 减弱动态效果覆盖（None = 跟随系统；Some(true/false) = 开/关）。
+    ReduceMotionChanged(Option<bool>),
     /// 请求关闭设置页（宿主据此回退页面/关闭窗口）。
     Closed,
     /// 数据被整体替换（备份恢复）——宿主必须重载快照。
@@ -4271,6 +4279,16 @@ impl SettingsPage {
         }
     }
 
+    /// 切换「减弱动态效果」：写本机设置并即时通知宿主刷新动效闸门。
+    fn choose_reduce_motion(&mut self, value: Option<bool>, cx: &mut Context<Self>) {
+        if self.settings.reduce_motion != value {
+            self.settings.reduce_motion = value;
+            self.persist(cx);
+            cx.emit(SettingsEvent::ReduceMotionChanged(value));
+            cx.notify();
+        }
+    }
+
     /// 打开自定义主题编辑器（`editing_id = None` 为新增）。
     fn open_theme_editor(
         &mut self,
@@ -7368,6 +7386,21 @@ impl SettingsPage {
                 |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.choose_font_weight(value, cx)
+                    }))
+                },
+                false,
+                window,
+                cx,
+            ))
+            .child(segmented_row(
+                p,
+                "减弱动态效果",
+                "settings-reduce-motion",
+                &REDUCE_MOTION_MODES,
+                self.settings.reduce_motion,
+                |value, _, cx| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.choose_reduce_motion(value, cx)
                     }))
                 },
                 false,

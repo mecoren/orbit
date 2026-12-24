@@ -1799,6 +1799,129 @@ fn capacity_hint_matches_tauri_wording() {
 }
 
 #[test]
+fn trash_retention_label_and_streak_today_hint_match_tauri() {
+    use orbit_gpui::date_utils::format_ymd;
+    use orbit_gpui::logic::{DAY_MS, streak_today_hint, trash_expires_label};
+
+    assert_eq!(trash_expires_label(None, 30, 0), "—");
+    let deleted = 1_800_000_000_000i64;
+    let date = format_ymd(deleted);
+    assert_eq!(
+        trash_expires_label(Some(deleted), 0, deleted),
+        format!("删除于 {date}")
+    );
+    assert_eq!(
+        trash_expires_label(Some(deleted), 30, deleted),
+        "30 天后自动清除"
+    );
+    // 剩余不足一天按一天计（TS Math.ceil 同口径）。
+    assert_eq!(
+        trash_expires_label(Some(deleted), 30, deleted + 30 * DAY_MS - 1),
+        "1 天后自动清除"
+    );
+    // 到达保留期边界（含已过期）进入「即将自动清除」。
+    assert_eq!(
+        trash_expires_label(Some(deleted), 30, deleted + 30 * DAY_MS),
+        "即将自动清除"
+    );
+    assert_eq!(streak_today_hint(true), "今天已完成 ✅");
+    assert_eq!(streak_today_hint(false), "今天还没完成任何任务");
+}
+
+#[test]
+fn input_length_caps_match_tauri() {
+    use orbit_gpui::logic::{PROJECT_TITLE_MAX_CHARS, TASK_TITLE_MAX_CHARS, clamp_chars};
+    assert_eq!(TASK_TITLE_MAX_CHARS, 200);
+    assert_eq!(PROJECT_TITLE_MAX_CHARS, 50);
+    let long = "任".repeat(250);
+    let clamped = clamp_chars(&long, TASK_TITLE_MAX_CHARS);
+    assert_eq!(clamped.chars().count(), 200);
+    assert_eq!(clamp_chars("短标题", TASK_TITLE_MAX_CHARS), "短标题");
+    assert_eq!(
+        clamp_chars(&"项".repeat(60), PROJECT_TITLE_MAX_CHARS),
+        "项".repeat(50)
+    );
+}
+
+#[test]
+fn command_palette_matches_english_aliases() {
+    use orbit_gpui::views::command_palette::{Command, filter_commands};
+    assert!(filter_commands("CTRL", &[]).is_empty());
+    assert_eq!(
+        filter_commands("new task", &[])[0].command,
+        Command::NewTask
+    );
+    assert_eq!(
+        filter_commands("theme", &[])[0].command,
+        Command::ToggleTheme
+    );
+    assert!(
+        filter_commands("kanban", &[])
+            .iter()
+            .any(|item| item.command == Command::ViewKanban)
+    );
+    assert!(
+        filter_commands("dark", &[])
+            .iter()
+            .any(|item| item.command == Command::ToggleTheme)
+    );
+    assert!(!filter_commands("新建", &[]).is_empty());
+}
+
+#[test]
+fn subtask_tree_flattens_dfs_with_depth_and_cycle_fallback() {
+    use orbit_core::models::business::TodoSubtask;
+    use orbit_gpui::logic::flatten_subtask_tree;
+
+    let make = |id: i64, uuid: &str, parent: Option<&str>| TodoSubtask {
+        id,
+        uuid: uuid.to_string(),
+        task_id: 1,
+        title: uuid.to_string(),
+        done: 0,
+        done_at: None,
+        position: id as f64,
+        parent_uuid: parent.map(str::to_string),
+        is_deleted: 0,
+        created_at: 0,
+        updated_at: 0,
+        deleted_at: None,
+        version: 1,
+    };
+    let subtasks = vec![
+        make(1, "a", None),
+        make(2, "b", Some("a")),
+        make(3, "c", Some("b")),
+        make(4, "orphan", Some("missing")),
+        make(5, "self", Some("self")),
+        make(6, "f", Some("g")),
+        make(7, "g", Some("f")),
+        make(8, "h", Some("f")),
+        make(9, "blank", Some("  ")),
+    ];
+    let rows = flatten_subtask_tree(&subtasks);
+    let order: Vec<(&str, usize)> = rows
+        .iter()
+        .map(|row| (subtasks[row.index].uuid.as_str(), row.depth))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("a", 0),
+            ("b", 1),
+            ("c", 2),
+            ("orphan", 0),
+            ("self", 0),
+            ("f", 0),
+            ("h", 1),
+            ("g", 0),
+            ("blank", 0),
+        ]
+    );
+    assert!(flatten_subtask_tree(&[]).is_empty());
+}
+
+#[test]
 fn mica_build_threshold_matches_windows_11_21h2() {
     assert!(!orbit_gpui::mica::mica_supported_for_build(21999));
     assert!(orbit_gpui::mica::mica_supported_for_build(22000));
@@ -4290,4 +4413,161 @@ fn highlight_ranges_match_case_insensitively() {
     assert!(logic::highlight_ranges("", "todo").is_empty());
     // 无重叠：同一次命中不被重复切分
     assert_eq!(logic::highlight_ranges("aaaa", "aa").len(), 2);
+}
+
+#[test]
+fn motion_reveal_stagger_is_bounded_and_terminal() {
+    use orbit_gpui::ui::motion::{
+        STAGGER_MAX_MS, reveal_offset, reveal_opacity, reveal_progress, reveal_progress_or,
+        stagger_delay_ms,
+    };
+    assert_eq!(stagger_delay_ms(0), 0);
+    assert_eq!(stagger_delay_ms(11), 198.min(STAGGER_MAX_MS));
+    assert_eq!(stagger_delay_ms(10_000), STAGGER_MAX_MS);
+    assert_eq!(reveal_progress(0.0, 0), 0.0);
+    assert_eq!(reveal_progress(1.0, 11), 1.0);
+    assert_eq!(reveal_progress_or(0.0, 11, true), 1.0);
+    assert_eq!(reveal_offset(1.0), 0.0);
+    assert!(reveal_offset(0.0) > 0.0);
+    assert_eq!(reveal_opacity(1.4), 1.0);
+}
+
+#[test]
+fn motion_count_and_skeleton_math() {
+    use orbit_gpui::ui::motion::{count_display, count_text, count_value, skeleton_opacity};
+    assert_eq!(count_value(0.0, 42.0), 0.0);
+    assert_eq!(count_value(1.0, 42.0), 42.0);
+    assert_eq!(count_display(42.0, 0.0, true), 42.0);
+    assert_eq!(count_text("42", 1.0, false), "42");
+    assert_eq!(count_text("45%", 1.0, false), "45%");
+    assert_eq!(count_text("7 天", 0.0, false), "0 天");
+    assert_eq!(count_text("7 天", 1.0, false), "7 天");
+    assert_eq!(count_text("—", 0.5, false), "—");
+    assert_eq!(count_text("abc", 0.5, false), "abc");
+    assert_eq!(count_text("9", 0.0, true), "9");
+    let dim = skeleton_opacity(0.5);
+    let bright = skeleton_opacity(0.0);
+    assert!((dim - 0.55).abs() < 1e-4);
+    assert!((bright - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn reduce_motion_resolution_prefers_explicit_setting() {
+    use orbit_gpui::theme::resolve_reduced_motion;
+    assert!(resolve_reduced_motion(Some(true), false));
+    assert!(!resolve_reduced_motion(Some(false), true));
+    assert!(resolve_reduced_motion(None, true));
+    assert!(!resolve_reduced_motion(None, false));
+}
+
+#[test]
+fn reduce_motion_setting_roundtrips_in_settings_json() {
+    let mut settings = orbit_gpui::settings::Settings::default();
+    assert_eq!(settings.reduce_motion, None);
+    settings.reduce_motion = Some(true);
+    let raw = serde_json::to_string(&settings).expect("serialize settings");
+    let parsed: orbit_gpui::settings::Settings =
+        serde_json::from_str(&raw).expect("deserialize settings");
+    assert_eq!(parsed.reduce_motion, Some(true));
+    let missing: orbit_gpui::settings::Settings =
+        serde_json::from_str("{}").expect("deserialize empty settings");
+    assert_eq!(missing.reduce_motion, None);
+}
+
+#[test]
+fn logbook_filters_project_range_and_summarizes() {
+    use orbit_gpui::logic::{
+        LogbookProject, LogbookRange, filter_logbook, logbook_latest_label, matches_logbook,
+        summarize_logbook,
+    };
+    let today = logic::today_zero();
+    let day_ms = 86_400_000i64;
+    let mut today_done = timeline_task(1, None, None, None);
+    today_done.done = 1;
+    today_done.done_at = Some(today + 3_600_000);
+    today_done.project_id = Some(10);
+    let mut ten_days = timeline_task(2, None, None, None);
+    ten_days.done = 1;
+    ten_days.done_at = Some(today - 10 * day_ms + 3_600_000);
+    ten_days.project_id = Some(10);
+    let mut forty_days = timeline_task(3, None, None, None);
+    forty_days.done = 1;
+    forty_days.done_at = Some(today - 40 * day_ms + 3_600_000);
+    let pending = timeline_task(4, None, None, None);
+    let mut dirty = timeline_task(5, None, None, None);
+    dirty.done = 1;
+    dirty.done_at = None;
+    let tasks = [today_done, ten_days, forty_days, pending, dirty];
+
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::Days7, LogbookProject::All),
+        vec![0]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::Days30, LogbookProject::All),
+        vec![0, 1]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::Days90, LogbookProject::All),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        filter_logbook(
+            &tasks,
+            today,
+            LogbookRange::All,
+            LogbookProject::Project(10)
+        ),
+        vec![0, 1]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::All, LogbookProject::Ungrouped),
+        vec![2, 4]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::All, LogbookProject::All),
+        vec![0, 1, 2, 4]
+    );
+    assert!(!matches_logbook(
+        &tasks[3],
+        LogbookRange::All,
+        LogbookProject::All,
+        today
+    ));
+
+    let summary = summarize_logbook(&tasks, &[0, 1, 2, 4]);
+    assert_eq!(summary.total, 4);
+    assert_eq!(summary.active_days, 3);
+    assert!(summary.latest_day.is_some());
+    assert_eq!(
+        logbook_latest_label(summary.latest_day.unwrap(), today),
+        "今天"
+    );
+    assert_ne!(
+        logbook_latest_label(summary.latest_day.unwrap() - 40, today),
+        "今天"
+    );
+
+    // 预过滤接入 Done 投影：只剩 30 天内的完成行（今天 + 10 天前）。
+    let mut prefs = orbit_gpui::state::Prefs::default();
+    prefs.sort_key = orbit_gpui::state::SortKey::Due;
+    let projection = logic::build_list_projection(
+        &tasks,
+        orbit_gpui::state::Selection::QuickView(orbit_gpui::state::QuickView::Done),
+        &prefs,
+        "",
+        &Default::default(),
+        Some(&|task: &TodoTaskListItem| {
+            matches_logbook(task, LogbookRange::Days30, LogbookProject::All, today)
+        }),
+    );
+    let task_ids: Vec<i64> = projection
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            logic::ListRow::Task(index) => Some(tasks[*index].id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(task_ids, vec![1, 2]);
 }

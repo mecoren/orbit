@@ -39,6 +39,42 @@
 - **返回与展开**：`PlatformBackHandler` 仅兜底弹层、宽屏分栏与模块历史，页面栈返回交给 NavDisplay 的预测返回/边缘侧滑返回；Manifest 开启 `enableOnBackInvokedCallback`；任务行绑定展开来源键（深度 + 1 与 `openTask` 同口径）。
 - **验证**：新增 `Round40NavStackTest` 4 例 + `Round40NavigationUiTest` 3 例；定向回归 `OrbitUiSmokeTest`/`NavigationIntentUiTest`/`Round39WideWorkspaceTest`/`OrbitA11yTest`/`OrbitGlassTest`/`Round39CommandPaletteUiTest`/`ViewModesParityTest` 全绿；`:androidApp:assembleDebug`（20,230,979 B）与 `assembleRelease`（未签名 R8 校验 4,099,229 B）成功；静态门禁全过（`PARITY_OK`/`TOKEN_PARITY_OK`/`KTLINT_OK`/`RELEASE_READINESS_OK`）。
 
+
+### R64（收口）：GPUI 三线跃升整体验证与 release 复采（2026-12-25）
+
+- **提交链**：记分板 `9e55d009` → 运行时 `9da8c05c` → 表现力 `74313d57` → 功能 `6f264d59` 四阶段均合入 `main`（`82be570b` / `81198866` / `5c506ce4` / `f1c5c0f3`）。
+- **release 复采**：`orbit-gpui.exe` 38,313,472B（sha256 `fb73bf4b…`）；启动 trace 20k `prewarm_spawned=2ms → snapshot_ready=218ms → window_closure=670ms → phase_ready=701ms`（窗口后 29ms 数据就绪）；20k `first_frame` 606/589ms、`ws_late` 97.5/95.7MB、render p95 0.47/0.667ms；100k `ws_late` **142.4/145.2MB（中位 143.8MB，原 157.9MB，−8.9%）**、render p95 0.585ms，`baselines.json` 已回写 100k 读数，`gpui-gate` 14 项全过。
+- **到屏/门禁**：release e2e 21/21、geometry OK、visual 6/6（maxDistance=6）、scorecard ratioGates+源码守卫 OK、style audit 100/100、parity/ui-entry/cross-shell/audit-unbounded/parity-report 全绿；pure_logic 178、workflow 4、ui_behavior 6。
+- **文档**：`docs/60_gpui-r64-three-line-upgrade.md` 终验节、`docs/README.md` 索引、`AGENTS.md` GPUI 状态源已回填；NSIS 未重打（版本仍 0.1.5）。
+
+### R64（阶段四）：GPUI 功能覆盖——Logbook 2.0 与无障碍残项（2026-12-25）
+
+- **Logbook 2.0**：`logic` 新增 `LogbookRange`/`LogbookProject`/`filter_logbook`/`summarize_logbook`/`logbook_latest_label`；Done 视图新增「累计完成 · 活跃天数 · 最近完成」摘要与时间范围/项目筛选条（并入行缓存 prefilter 与缓存键）、筛选空态区分与清除入口。
+- **行快捷动作**：Done 视图完成行新增「恢复为待办」（乐观补丁 + 撤销）与「删除（可撤销）」图标钮（aria_label + 悬浮提示）。
+- **无障碍**：禁用开关补 `aria_value("不可用")`；项目编辑色板/回顾节奏选项补 Enter/Space 键盘激活与 `focus_visible`。
+- **验证**：pure_logic **178**（新增 1 例）、workflow 4、check/clippy/fmt 0、geometry OK、debug e2e **21/21**、静态门禁全绿；docs/60 阶段四。
+
+### R64（阶段三）：GPUI UI 表现力——减弱动效设置、骨架与动效原语（2026-12-25）
+
+- **减弱动效设置**：`Settings.reduce_motion`（跟随系统/开启/关闭，本机设置）+ 外观页分段行 + `SettingsEvent::ReduceMotionChanged` 即时刷新；`theme::reduced_motion` 支持运行期覆盖。
+- **原语**：`ui/motion.rs` 错峰揭示/数值滚动/骨架脉动纯函数；新增 `ui/skeleton.rs`（呼吸骨架 + 读屏「加载中」，减弱动效静态占位；style audit 原语 18 文件）。
+- **五处接入**：统计页骨架加载 + 数字滚动 + 分布条增长 + 热力图/分布卡错峰揭示；日历切期揭示；详情骨架加载 + 任务切换揭示；列表完成态复选框一次反馈；全局搜索/命令面板 167ms 入场。
+- **验证**：pure_logic **177**（新增 4 例）、check/clippy/fmt 0、geometry OK、debug e2e **21/21**、visual-baseline **6/6 maxDistance=1**、style audit 100/100、scorecard gate OK；docs/60 阶段三。
+
+### R64（阶段二）：GPUI 运行时性能——写路径本地增量补丁、启动预取与视图物化收敛（2026-12-25）
+
+- **写路径零整快照重载**：`Snapshot` 本地增量层（O(1) 计数、id 下标、标签/提醒/项目投影）+ 写路径切换（快速添加创建、单/批量删除、清除截止、设置提醒、标签挂卸、新建项目、无重复派生的批量完成）；`load_snapshot` 按存活任务裁剪投影；`create_task_full`/`create_project` 返回落库模型。
+- **启动预取**：`main()` 在 `gpui_kit::init` 前启动 `CoreService::prewarm_boot()`（DB 打开 + 首屏快照并行于窗口初始化），`start_boot` 直接 await；debug 20k trace `prewarm_spawned=3ms → snapshot_ready=256ms → window_closure_enter=621ms → phase_ready=651ms`。
+- **视图物化**：表格数据代次改用可见下标 `Rc<Vec<usize>>`，字段 patch 走行内 patch + 仅同步选中态，不再每次编辑整表克隆任务。
+- **门禁与实测**：`gpui-scorecard` 新增本地补丁必需指标 + ratioGates（20k/100k 本地创建耗时/分配均 ≥1000×、删除分配 ≥1000×/耗时 ≥50×）+ 写路径源码守卫；20k/100k 本地创建 **2.5µs/5.1µs、80B**（对比冻结整快照刷新 16,620×/52,167×、159,238×/711,977×），本地删除 0.416ms/3.185ms、0B 分配。
+- **验证**：workflow 4（新增本地补丁↔全新快照逐字段等价测试）、pure_logic 173、debug e2e 21/21、check/clippy/fmt 与静态门禁全绿；文档 `docs/60` 阶段二。
+- **文档**：`docs/60_gpui-r64-three-line-upgrade.md` 续写阶段二。
+
+### R64（阶段一）：GPUI 无窗口三线性能记分板与 fail-closed 门禁（2026-12-24）
+
+- **性能基线**：新增 `apps/desktop-gpui/examples/scorecard.rs`（headless release，1k/20k/100k seed 夹具、自定义 `GlobalAlloc` 统计分配字节）+ `perf-metrics/gpui-scorecard.mjs`（`--gate` / `--check` / `--record` / `--self-test`）+ `perf-metrics/gpui-scorecard-baselines.json` 冻结基线；实测 20k 整快照刷新 41.55ms / 12.74MB、100k 266.05ms / 56.96MB，100k 视图物化 32.6ms / 35.6MB、统计聚合 1.45s。
+- **门禁**：`perf-gate` 接入 `gpui-scorecard --gate` + `--self-test`；Windows `gpui-shell` 实跑 release 记分板 1k+20k 并 `--check`（不回写基线）。
+- **文档**：新增 `docs/60_gpui-r64-three-line-upgrade.md`。
 ### CMP 第三十九轮（阶段一）：运行时引擎 2.0（2026-12-24）
 
 - **性能**：新增增量搜索索引（小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay）、增量统计累加器与有界摘要缓存；100k 搜索热命中 **2.4ms**、编辑后 **3.2ms**（基线约 56ms），统计热命中 **0.001ms**、编辑后 **0.86ms**（基线约 14.8ms），列表投影缓存命中 **0.002ms**。

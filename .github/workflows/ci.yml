@@ -122,6 +122,14 @@ jobs:
       - name: GPUI 性能基线门禁
         run: node perf-metrics/gpui-gate.mjs --gate
 
+      # GPUI 无窗口数据层/写路径记分板：静态校验冻结基线（真机 release 基准由
+      # Windows gpui-shell job 实跑 --check）；缺指标/超阈值/倍数门禁不达标即拦停。
+      - name: GPUI 性能记分板门禁
+        run: node perf-metrics/gpui-scorecard.mjs --gate
+
+      - name: GPUI 性能记分板自检
+        run: node perf-metrics/gpui-scorecard.mjs --self-test
+
       # GPUI 设计系统审计：Apple 色板 / 圆角 / 字阶 / 共享偏好 / 原语层 / 动效焦点 /
       # 无障碍锚点 / 高 DPI 验收入口（静态防漂移）。
       - name: GPUI 设计系统与原语审计
@@ -308,6 +316,16 @@ jobs:
           name: gpui-workflow-${{ runner.os }}
           path: apps/desktop-gpui/workflow.log
           if-no-files-found: ignore
+
+      # 无窗口数据层/写路径记分板：release 基准实跑 1k+20k（100k 本地按需），
+      # 结果直接对冻结阈值/倍数门禁校验，不回写基线。
+      - name: 性能记分板（release 无窗口基准）
+        shell: pwsh
+        run: |
+          build_gpui.bat run --release --example scorecard --offline -- --datasets 1000,20000 --out target/tmp/gpui-scorecard.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ../../perf-metrics/gpui-scorecard.mjs --check target/tmp/gpui-scorecard.json --datasets 1000,20000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # 非 Windows 运行时（自启/热键/托盘/钥匙串/更新）靠三平台编译与纯逻辑测试兜底；
   # 交互桌面能力（几何/截图）仍只在本机 Windows 验收。

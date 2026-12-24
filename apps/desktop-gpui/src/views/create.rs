@@ -264,11 +264,19 @@ impl CreateDrawer {
         let subscription = cx.subscribe_in(
             &this.title,
             window,
-            |this, input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
-                {
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    // 实时 200 字符上限（Tauri 新建抽屉 maxLength=200）：超限即钳回。
+                    let value = input.read(cx).value().to_string();
+                    if value.chars().count() > logic::TASK_TITLE_MAX_CHARS {
+                        let clamped = logic::clamp_chars(&value, logic::TASK_TITLE_MAX_CHARS);
+                        input.update(cx, |state, cx| state.set_value(clamped, window, cx));
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
                     this.submit(window, cx);
                 }
+                _ => {}
             },
         );
         this.subscriptions.push(subscription);
@@ -613,7 +621,10 @@ impl CreateDrawer {
         if self.submitting {
             return;
         }
-        let title = self.title.read(cx).value().trim().to_string();
+        let title = logic::clamp_chars(
+            self.title.read(cx).value().trim(),
+            logic::TASK_TITLE_MAX_CHARS,
+        );
         if title.is_empty() {
             self.error = Some("请先填写标题，再创建任务".to_string());
             let handle = self.title.read(cx).focus_handle(cx);

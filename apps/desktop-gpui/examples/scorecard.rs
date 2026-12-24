@@ -1,0 +1,527 @@
+//! GPUI 壳性能记分板（无窗口、headless）。
+//!
+//! 仅本地/CI 基准使用，不进 release 包：
+//! `cargo run --release --example scorecard -- --datasets 1000,20000,100000 --out target/tmp/gpui-scorecard.json`
+//!
+//! 口径：
+//! - 夹具走 core `dev_seed_api::seed_demo_data`（单事务），按任务数落独立数据目录，已种过则复用；
+//! - 分配字节用 example 内自定义 `GlobalAlloc` 统计（只影响本二进制）；
+//! - 每个工作负载多次取中位；毫秒为墙钟耗时，分配字节为操作期累计申请量。
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashSet;
+use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use chrono::{Datelike, Local};
+use orbit_core::api::dev_seed_api::{DevSeedPlan, seed_demo_data};
+use orbit_core::api::stats_api;
+use orbit_core::db::lifecycle;
+use orbit_core::db::pool::init_pool_unencrypted;
+use orbit_gpui::logic;
+use orbit_gpui::service;
+use orbit_gpui::state::{Prefs, QuickView, Selection};
+use serde_json::{Map, Value, json};
+use sqlx::SqlitePool;
+use tokio::runtime::Runtime;
+
+static TOTAL_ALLOC: AtomicU64 = AtomicU64::new(0);
+static LIVE_ALLOC: AtomicU64 = AtomicU64::new(0);
+
+struct CountingAllocator;
+
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let size = layout.size() as u64;
+        TOTAL_ALLOC.fetch_add(size, Ordering::Relaxed);
+        LIVE_ALLOC.fetch_add(size, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE_ALLOC.fetch_sub(layout.size() as u64, Ordering::Relaxed);
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let size = layout.size() as u64;
+        TOTAL_ALLOC.fetch_add(size, Ordering::Relaxed);
+        LIVE_ALLOC.fetch_add(size, Ordering::Relaxed);
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let old = layout.size() as u64;
+        let new = new_size as u64;
+        if new >= old {
+            TOTAL_ALLOC.fetch_add(new - old, Ordering::Relaxed);
+            LIVE_ALLOC.fetch_add(new - old, Ordering::Relaxed);
+        } else {
+            LIVE_ALLOC.fetch_sub(old - new, Ordering::Relaxed);
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+fn reset_total() {
+    TOTAL_ALLOC.store(0, Ordering::Relaxed);
+}
+
+fn total_alloc() -> u64 {
+    TOTAL_ALLOC.load(Ordering::Relaxed)
+}
+
+fn live_alloc() -> u64 {
+    LIVE_ALLOC.load(Ordering::Relaxed)
+}
+
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        (values[mid - 1] + values[mid]) / 2.0
+    }
+}
+
+fn round_ms(ms: f64) -> f64 {
+    (ms * 100.0).round() / 100.0
+}
+
+fn median_u64(values: &mut [u64]) -> u64 {
+    values.sort_unstable();
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        (values[mid - 1] + values[mid]) / 2
+    }
+}
+
+struct Args {
+    datasets: Vec<i64>,
+    seed_dir: PathBuf,
+    out: Option<PathBuf>,
+}
+
+fn parse_args() -> Args {
+    let mut datasets = vec![1000_i64, 20_000, 100_000];
+    let mut seed_dir = PathBuf::from("target/tmp/gpui-scorecard");
+    let mut out = None;
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--datasets" => {
+                if let Some(raw) = iter.next() {
+                    datasets = raw
+                        .split(',')
+                        .filter_map(|part| part.trim().parse::<i64>().ok())
+                        .filter(|value| *value > 0)
+                        .collect();
+                }
+            }
+            "--seed-dir" => {
+                if let Some(raw) = iter.next() {
+                    seed_dir = PathBuf::from(raw);
+                }
+            }
+            "--out" => {
+                if let Some(raw) = iter.next() {
+                    out = Some(PathBuf::from(raw));
+                }
+            }
+            other => {
+                eprintln!("未知参数：{other}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if datasets.is_empty() {
+        eprintln!("--datasets 不能为空");
+        std::process::exit(2);
+    }
+    Args {
+        datasets,
+        seed_dir,
+        out,
+    }
+}
+
+fn runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .thread_name("scorecard-core")
+        .build()
+        .expect("create tokio runtime")
+}
+
+async fn ensure_seeded(pool: &SqlitePool, tasks: i64) {
+    let existing: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM todo_tasks WHERE uuid LIKE 'dev-seed-%'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0,));
+    if existing.0 == tasks {
+        return;
+    }
+    let result = seed_demo_data(pool, &DevSeedPlan { tasks })
+        .await
+        .unwrap_or_else(|error| panic!("seed {tasks} tasks failed: {error}"));
+    eprintln!(
+        "seeded tasks={} subtasks={} reminders={} elapsed={}ms",
+        result.created.tasks, result.created.subtasks, result.created.reminders, result.elapsed_ms
+    );
+}
+
+fn fixture_dir(root: &Path, tasks: i64) -> PathBuf {
+    root.join(format!("tasks-{tasks}"))
+}
+
+fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> {
+    let dir = fixture_dir(root, tasks);
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let db_path = lifecycle::db_path(&dir);
+    let pool = rt
+        .block_on(init_pool_unencrypted(&db_path))
+        .expect("init pool");
+    rt.block_on(ensure_seeded(&pool, tasks));
+
+    // 暖机：不计量，排除首次连接/页缓存冷启动。
+    let warm = rt
+        .block_on(service::load_snapshot(&pool))
+        .expect("warm snapshot");
+    drop(warm);
+
+    // 1) 快照装载（= 写后整快照 reload 基线）：耗时 / 累计分配 / 驻留净增。
+    let mut load_ms_runs = Vec::new();
+    let mut load_alloc_runs = Vec::new();
+    let mut retained_runs = Vec::new();
+    let mut snapshot = None;
+    for _ in 0..3 {
+        drop(snapshot.take());
+        let live_before = live_alloc();
+        reset_total();
+        let started = Instant::now();
+        let loaded = rt
+            .block_on(service::load_snapshot(&pool))
+            .expect("load snapshot");
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        let retained = live_alloc().saturating_sub(live_before);
+        load_ms_runs.push(elapsed);
+        load_alloc_runs.push(allocated);
+        retained_runs.push(retained);
+        snapshot = Some(loaded);
+    }
+    let snapshot = snapshot.expect("snapshot");
+    let task_count = snapshot.tasks.len();
+
+    // 2) 列表投影（默认 All 视图 + hide_done）：耗时 / 分配。
+    let prefs = Prefs::default();
+    let selection = Selection::QuickView(QuickView::All);
+    let collapsed = HashSet::new();
+    let mut projection_ms = Vec::new();
+    let mut projection_alloc = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        let projection =
+            logic::build_list_projection(&snapshot.tasks, selection, &prefs, "", &collapsed, None);
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        black_box((projection.rows.len(), projection.indices.len()));
+        projection_ms.push(elapsed);
+        projection_alloc.push(allocated);
+    }
+    let projection =
+        logic::build_list_projection(&snapshot.tasks, selection, &prefs, "", &collapsed, None);
+
+    // 3) 关键词扫描（ASCII 小写 needle，走零分配快路径）。
+    let mut search_ms = Vec::new();
+    let mut search_alloc = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        let mut hits = 0usize;
+        for task in &snapshot.tasks {
+            if logic::contains_ci(&task.title, "qp") {
+                hits += 1;
+            }
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        black_box(hits);
+        search_ms.push(elapsed);
+        search_alloc.push(allocated);
+    }
+
+    // 4) 视图物化（与 `visible_tasks_shared` 同口径：按可见下标 clone 整表任务）。
+    let mut materialize_ms = Vec::new();
+    let mut materialize_alloc = Vec::new();
+    for _ in 0..3 {
+        reset_total();
+        let started = Instant::now();
+        let owned: Vec<orbit_core::models::business::TodoTaskListItem> = projection
+            .indices
+            .iter()
+            .filter_map(|index| snapshot.tasks.get(*index).cloned())
+            .collect();
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        black_box(owned.len());
+        drop(owned);
+        materialize_ms.push(elapsed);
+        materialize_alloc.push(allocated);
+    }
+
+    // 5) 本地增量补丁（写路径新实现）：插入/删除只改快照与索引，不重拉整快照。
+    let mut local_snapshot = snapshot;
+    let now_ms = Local::now().timestamp_millis();
+    let base_id = 900_000_000_i64 + tasks;
+    let mut local_create_ms = Vec::new();
+    let mut local_create_alloc = Vec::new();
+    for batch in 0..3 {
+        let mut elapsed = 0.0;
+        let mut allocated = 0u64;
+        for step in 0..200 {
+            let id = base_id + (batch * 1000 + step) as i64;
+            let task = synthetic_task(id, "scorecard-local-create", now_ms);
+            reset_total();
+            let started = Instant::now();
+            local_snapshot.insert_task_local(task, &[1, 2], Some((id, now_ms + 60_000)), now_ms);
+            elapsed += started.elapsed().as_secs_f64() * 1000.0;
+            allocated += total_alloc();
+            black_box(local_snapshot.remove_task_local(id, now_ms));
+        }
+        local_create_ms.push(elapsed / 200.0);
+        local_create_alloc.push(allocated / 200);
+    }
+    let mut local_delete_ms = Vec::new();
+    let mut local_delete_alloc = Vec::new();
+    for _ in 0..3 {
+        reset_total();
+        let started = Instant::now();
+        for _ in 0..100 {
+            let mid = local_snapshot.tasks.len() / 2;
+            let id = local_snapshot.tasks[mid].id;
+            black_box(local_snapshot.remove_task_local(id, now_ms));
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        local_delete_ms.push(elapsed / 100.0);
+        local_delete_alloc.push(total_alloc() / 100);
+    }
+    drop(local_snapshot);
+
+    // 6) 统计聚合（core 只读 API）。
+    let year = Local::now().year() as i64;
+    let mut stats_ms = Vec::new();
+    for _ in 0..3 {
+        let started = Instant::now();
+        let aggregate = rt
+            .block_on(stats_api::aggregate(&pool, Some(year)))
+            .expect("stats aggregate");
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        black_box(aggregate.by_project.len());
+        stats_ms.push(elapsed);
+    }
+
+    // 6) 写路径基线：创建任务（DB 写）与「创建 + 整快照刷新」。
+    let mut create_ms = Vec::new();
+    let mut create_reload_ms = Vec::new();
+    let mut create_reload_alloc = Vec::new();
+    for sample in 0..3 {
+        let title = format!("scorecard-create-{}-{sample}", std::process::id());
+        let started = Instant::now();
+        let task = rt
+            .block_on(service::create_task_full(
+                &pool,
+                title.clone(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                false,
+            ))
+            .expect("create task");
+        let id = task.id;
+        create_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+
+        reset_total();
+        let started = Instant::now();
+        let reloaded = rt
+            .block_on(service::load_snapshot(&pool))
+            .expect("reload after create");
+        create_reload_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        create_reload_alloc.push(total_alloc());
+        black_box(reloaded.tasks.len());
+
+        rt.block_on(async {
+            let _ = service::delete_task(&pool, id).await;
+            let _ = service::purge_task(&pool, id).await;
+        });
+    }
+
+    // 7) 删除任务（DB 写）基线。
+    let mut delete_ms = Vec::new();
+    for sample in 0..3 {
+        let title = format!("scorecard-delete-{}-{sample}", std::process::id());
+        let id = rt
+            .block_on(service::create_task_full(
+                &pool, title, None, None, None, None, None, None, None, false,
+            ))
+            .expect("create cleanup task")
+            .id;
+        let started = Instant::now();
+        rt.block_on(service::delete_task(&pool, id))
+            .expect("delete task");
+        delete_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        rt.block_on(service::purge_task(&pool, id)).ok();
+    }
+
+    let mut out = Map::new();
+    out.insert("tasks".into(), json!(tasks));
+    out.insert("snapshotTasks".into(), json!(task_count));
+    out.insert(
+        "snapshotLoadMs".into(),
+        json!(round_ms(median(&mut load_ms_runs))),
+    );
+    out.insert(
+        "snapshotLoadAllocBytes".into(),
+        json!(median_u64(&mut load_alloc_runs)),
+    );
+    out.insert(
+        "snapshotRetainedBytes".into(),
+        json!(median_u64(&mut retained_runs)),
+    );
+    out.insert(
+        "listProjectionMs".into(),
+        json!(round_ms(median(&mut projection_ms))),
+    );
+    out.insert(
+        "listProjectionAllocBytes".into(),
+        json!(median_u64(&mut projection_alloc)),
+    );
+    out.insert(
+        "searchScanMs".into(),
+        json!(round_ms(median(&mut search_ms))),
+    );
+    out.insert(
+        "searchScanAllocBytes".into(),
+        json!(median_u64(&mut search_alloc)),
+    );
+    out.insert(
+        "visibleMaterializeMs".into(),
+        json!(round_ms(median(&mut materialize_ms))),
+    );
+    out.insert(
+        "visibleMaterializeAllocBytes".into(),
+        json!(median_u64(&mut materialize_alloc)),
+    );
+    out.insert(
+        "statsAggregateMs".into(),
+        json!(round_ms(median(&mut stats_ms))),
+    );
+    out.insert(
+        "taskCreateMs".into(),
+        json!(round_ms(median(&mut create_ms))),
+    );
+    out.insert(
+        "reloadAfterCreateMs".into(),
+        json!(round_ms(median(&mut create_reload_ms))),
+    );
+    out.insert(
+        "reloadAfterCreateAllocBytes".into(),
+        json!(median_u64(&mut create_reload_alloc)),
+    );
+    out.insert(
+        "taskDeleteMs".into(),
+        json!(round_ms(median(&mut delete_ms))),
+    );
+    out.insert(
+        "localCreateMs".into(),
+        json!(round_precise(median(&mut local_create_ms), 4)),
+    );
+    out.insert(
+        "localCreateAllocBytes".into(),
+        json!(median_u64(&mut local_create_alloc)),
+    );
+    out.insert(
+        "localDeleteMs".into(),
+        json!(round_precise(median(&mut local_delete_ms), 4)),
+    );
+    out.insert(
+        "localDeleteAllocBytes".into(),
+        json!(median_u64(&mut local_delete_alloc)),
+    );
+    out
+}
+
+fn synthetic_task(
+    id: i64,
+    title: &str,
+    now_ms: i64,
+) -> orbit_core::models::business::TodoTaskListItem {
+    orbit_core::models::business::TodoTaskListItem {
+        id,
+        title: title.to_string(),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".to_string(),
+        done: 0,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: now_ms,
+        updated_at: now_ms,
+    }
+}
+
+fn round_precise(value: f64, digits: i32) -> f64 {
+    let factor = 10_f64.powi(digits);
+    (value * factor).round() / factor
+}
+
+fn main() {
+    let args = parse_args();
+    let _ = orbit_core::context::set_device_id(format!("gpui-scorecard-{}", std::process::id()));
+    let rt = runtime();
+    let mut datasets = Map::new();
+    for tasks in args.datasets {
+        eprintln!("scorecard: measuring dataset {tasks}");
+        let metrics = measure_dataset(tasks, &args.seed_dir, &rt);
+        datasets.insert(tasks.to_string(), Value::Object(metrics));
+    }
+    let payload = json!({
+        "schema": 1,
+        "generatedAt": chrono::Utc::now().to_rfc3339(),
+        "datasets": datasets,
+    });
+    let text = serde_json::to_string_pretty(&payload).expect("serialize scorecard");
+    if let Some(out) = args.out {
+        if let Some(parent) = out.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&out, format!("{text}\n")).expect("write scorecard json");
+        eprintln!("scorecard: wrote {}", out.display());
+    } else {
+        println!("{text}");
+    }
+}
