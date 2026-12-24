@@ -55,7 +55,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，349 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，356 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK

@@ -19,23 +19,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.platform.orbitNativeGlassSupported
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -198,42 +203,34 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                             }
                         }
                     } else {
-                        when (val screen = current) {
-                            Screen.Today -> TodayScreen(state)
-                            Screen.Sidebar -> SidebarScreen(state)
-                            Screen.Calendar -> CalendarScreen(state)
-                            Screen.Matrix -> MatrixScreen(state)
-                            Screen.Stats -> StatsScreen(state)
-                            Screen.Search -> SearchScreen(state)
-                            Screen.Trash -> TrashScreen(state)
-                            Screen.Settings -> SettingsScreen(state)
-                            Screen.Appearance -> AppearanceScreen(state)
-                            Screen.Labels -> LabelManagerScreen(state)
-                            Screen.Templates -> TemplateManagerScreen(state)
-                            Screen.NavModules -> NavModulesScreen(state)
-                            Screen.QuickActions -> QuickActionsScreen(state)
-                            Screen.Diagnostics -> DiagnosticsScreen(state)
-                            Screen.StorageCleanup -> StorageCleanupScreen(state)
-                            Screen.About -> AboutScreen(state)
-                            Screen.Changelog -> ChangelogScreen(state)
-                            is Screen.ChangelogDetail -> ChangelogDetailScreen(state, screen.version)
-                            Screen.OssComponents -> OssComponentsScreen(state)
-                            is Screen.OssDetail -> OssDetailScreen(state, screen.name)
-                            Screen.Licenses -> LicenseListScreen(state)
-                            is Screen.LicenseDetail -> LicenseDetailScreen(state, screen.spdx)
-                            Screen.NotificationHistory -> NotificationHistoryScreen(state)
-                            Screen.HolidayCache -> HolidayCacheScreen(state)
-                            Screen.TestData -> cn.wait.orbit.cmp.ui.screens.TestDataScreen(state)
-                            Screen.SavedFilters -> SavedFiltersScreen(state)
-                            Screen.Triage -> TriageScreen(state)
-                            Screen.SyncSettings -> SyncSettingsScreen(state)
-                            Screen.SyncConflicts -> SyncConflictsScreen(state)
-                            Screen.Backup -> BackupScreen(state)
-                            is Screen.TaskList -> TaskListScreen(state, screen.spec)
-                            is Screen.Detail -> DetailScreen(state, screen.taskId)
-                            is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId, screen.parentId)
-                            is Screen.YearOverview -> YearOverviewScreen(state, screen.year)
-                            is Screen.ReviewCenter -> ReviewCenterScreen(state, screen.projectId)
+                        val forward = state.navForward
+                        val entering = state.stack().size > 1
+                        key(current) {
+                            // 入栈转场：新页自右侧轻滑入并淡入（出栈反向自左轻滑入）；
+                            // 根页首次展示为静态终态，不播放动画。
+                            val enter = remember { Animatable(if (entering) 1f else 0f) }
+                            LaunchedEffect(Unit) {
+                                if (enter.value > 0f) {
+                                    enter.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(
+                                            durationMillis = OrbitMotion.pageEnter,
+                                            easing = OrbitMotion.pageInCubic,
+                                        ),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        translationX =
+                                            enter.value * size.width * 0.16f * if (forward) 1f else -1f
+                                        alpha = 1f - enter.value * 0.5f
+                                    },
+                            ) {
+                                ScreenContent(state, current)
+                            }
                         }
                     }
                 }
@@ -279,6 +276,47 @@ private fun ModuleRootScreen(state: OrbitAppState, module: NavModule) {
         NavModule.SEARCH -> SearchScreen(state)
         NavModule.TRASH -> TrashScreen(state)
         NavModule.SETTINGS -> SettingsScreen(state)
+    }
+}
+
+@Composable
+private fun ScreenContent(state: OrbitAppState, screen: Screen) {
+    when (screen) {
+        Screen.Today -> TodayScreen(state)
+        Screen.Sidebar -> SidebarScreen(state)
+        Screen.Calendar -> CalendarScreen(state)
+        Screen.Matrix -> MatrixScreen(state)
+        Screen.Stats -> StatsScreen(state)
+        Screen.Search -> SearchScreen(state)
+        Screen.Trash -> TrashScreen(state)
+        Screen.Settings -> SettingsScreen(state)
+        Screen.Appearance -> AppearanceScreen(state)
+        Screen.Labels -> LabelManagerScreen(state)
+        Screen.Templates -> TemplateManagerScreen(state)
+        Screen.NavModules -> NavModulesScreen(state)
+        Screen.QuickActions -> QuickActionsScreen(state)
+        Screen.Diagnostics -> DiagnosticsScreen(state)
+        Screen.StorageCleanup -> StorageCleanupScreen(state)
+        Screen.About -> AboutScreen(state)
+        Screen.Changelog -> ChangelogScreen(state)
+        is Screen.ChangelogDetail -> ChangelogDetailScreen(state, screen.version)
+        Screen.OssComponents -> OssComponentsScreen(state)
+        is Screen.OssDetail -> OssDetailScreen(state, screen.name)
+        Screen.Licenses -> LicenseListScreen(state)
+        is Screen.LicenseDetail -> LicenseDetailScreen(state, screen.spdx)
+        Screen.NotificationHistory -> NotificationHistoryScreen(state)
+        Screen.HolidayCache -> HolidayCacheScreen(state)
+        Screen.TestData -> cn.wait.orbit.cmp.ui.screens.TestDataScreen(state)
+        Screen.SavedFilters -> SavedFiltersScreen(state)
+        Screen.Triage -> TriageScreen(state)
+        Screen.SyncSettings -> SyncSettingsScreen(state)
+        Screen.SyncConflicts -> SyncConflictsScreen(state)
+        Screen.Backup -> BackupScreen(state)
+        is Screen.TaskList -> TaskListScreen(state, screen.spec)
+        is Screen.Detail -> DetailScreen(state, screen.taskId)
+        is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId, screen.parentId)
+        is Screen.YearOverview -> YearOverviewScreen(state, screen.year)
+        is Screen.ReviewCenter -> ReviewCenterScreen(state, screen.projectId)
     }
 }
 

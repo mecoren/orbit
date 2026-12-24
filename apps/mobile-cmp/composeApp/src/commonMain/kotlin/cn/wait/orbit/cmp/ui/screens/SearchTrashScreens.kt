@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +50,7 @@ import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -268,12 +268,13 @@ private fun SearchTaskResultRow(task: Task, state: OrbitAppState, onClick: () ->
             OrbitIcon(if (done) OrbitIconName.checkCircle2 else OrbitIconName.circle, ring, size = 22.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    task.title,
-                    color = if (done) colors.secondaryText else colors.titleText,
+                OrbitStrikethroughText(
+                    text = task.title,
+                    done = done,
+                    color = colors.titleText,
+                    doneColor = colors.secondaryText,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    textDecoration = if (done) TextDecoration.LineThrough else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

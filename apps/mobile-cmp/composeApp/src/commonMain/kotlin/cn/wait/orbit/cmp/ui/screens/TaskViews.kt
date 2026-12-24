@@ -36,7 +36,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +60,7 @@ import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.dueShortText
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -379,14 +379,15 @@ private fun BoardCard(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Text(
-                task.title,
-                color = if (task.done) colors.secondaryText else colors.bodyText,
+            OrbitStrikethroughText(
+                text = task.title,
+                done = task.done,
+                color = colors.bodyText,
+                doneColor = colors.secondaryText,
                 fontSize = 14.sp,
                 lineHeight = 18.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                textDecoration = if (task.done) TextDecoration.LineThrough else null,
                 modifier = Modifier.weight(1f),
             )
             if (task.favorite) {
@@ -633,13 +634,14 @@ private fun TableRow(
                     }
                 },
             )
-            Text(
-                task.title,
-                color = if (task.done) colors.secondaryText else colors.bodyText,
+            OrbitStrikethroughText(
+                text = task.title,
+                done = task.done,
+                color = colors.bodyText,
+                doneColor = colors.secondaryText,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textDecoration = if (task.done) TextDecoration.LineThrough else null,
                 modifier = Modifier.weight(1f),
             )
             if (pct in 1..99) {

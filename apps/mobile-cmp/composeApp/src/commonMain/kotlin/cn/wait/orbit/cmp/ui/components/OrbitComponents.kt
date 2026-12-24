@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.platform.orbitNativeGlassSupported
 import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
@@ -279,9 +281,16 @@ fun OrbitPageHeader(
             }
         }
         if (progress != null) {
+            // 首次组合直接落在目标值（animateFloatAsState 首帧即终态），
+            // 之后随进度变化平滑过渡，不闪跳。
+            val animatedProgress by animateFloatAsState(
+                targetValue = progress.coerceIn(0f, 1f),
+                animationSpec = tween(OrbitMotion.normal, easing = OrbitMotion.standard),
+                label = "header-progress",
+            )
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
-                progress = progress.coerceIn(0f, 1f),
+                progress = animatedProgress,
                 height = 2.dp,
                 colors = ProgressIndicatorDefaults.progressIndicatorColors(
                     foregroundColor = colors.accent,
@@ -358,11 +367,26 @@ fun OrbitChip(
 ) {
     val colors = OrbitTheme.colors
     val shape = OrbitShapes.small
+    val background by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        label = "chip-bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.55f) else colors.outline,
+        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        label = "chip-border",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else colors.bodyText,
+        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        label = "chip-text",
+    )
     Row(
         modifier = modifier
             .clip(shape)
-            .background(if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent)
-            .border(1.dp, if (selected) colors.accent.copy(alpha = 0.55f) else colors.outline, shape)
+            .background(background)
+            .border(1.dp, borderColor, shape)
             .orbitClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +402,7 @@ fun OrbitChip(
         }
         Text(
             text = text,
-            color = if (selected) colors.accent else colors.bodyText,
+            color = textColor,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,

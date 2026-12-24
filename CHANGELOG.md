@@ -34,6 +34,12 @@
 - **产物**：release `orbit-gpui.exe` **38,086,656 B（36.32MiB）** sha256 `e8c87ee73569d0c0d9f0a4ac09874a48658119b9f66a54909ef6e3611c6eb569`；NSIS `Orbit-GPUI_0.1.5_x64-setup.exe` **10,344,546 B（9.87MiB）** sha256 `ade25e45a4ef073edf3eb4942100b1b57c8789aeb84ebe93e79784ba240737fb`（`INSTALLER_OK`）。
 - **文档/边界**：新增 `docs/49_gpui-r61-performance-ui-2026-12-24.md`（差距、实现、A/B 与 debug 基准、复跑命令）；遗留：详情/新建日期紧凑格式（`MM-DD` vs Tauri `yyyy-MM-dd`）、新浮层未单列 UIA 脚本、`present` 路径未重采沿用 R58 0.57ms/6.27ms、非 Windows/读屏/多屏与真机拖拽回归等既有边界。
 
+### CMP 第三十六轮：动效体系、完成态划线动画与筛选热路径（2026-12-24）
+
+- **UI 表现力**：新增 `core/theme/OrbitMotion.kt` 动效 Token（与 Flutter `AppMotion` 同源的时长/曲线/缩放档）；新增 `OrbitStrikethroughText` 完成态标题划线动画（真实 `Text` 节点 + 行度量绘制 1.5dp 删除线自左向右 260ms 绘入 + 文字色过渡，首帧即终态），接入任务行/详情标题与子任务/四象限/搜索行/看板卡/表格行 7 处；任务行收藏/我的一天切换加颜色过渡与 1.3× 弹跳，`OrbitChip` 颜色过渡，页头进度线平滑推进，FAB 按压缩放 + 长按触感，`OrbitAppState.navForward` 驱动入栈/出栈页轻滑入淡入转场。
+- **运行时性能**：`TaskQuery.filter` 7 层 `Sequence` 链改单趟循环（谓词逐条等价，`matchesView` 单点），20k 任务过滤+排序桌面实测 7–13ms；`PerformanceProbeTest` 补 20k 任务 `toggleDone` 200 次写路径探针（1.5–4ms/op）。
+- **验证**：全量 `desktopTest` **356/356**（0 fail / 0 skip，新增 2 例）；`style-check` / `parity-check` / `token-parity` 85/85 / `ktlint-check` / `sync-version` / `version-monotonic` / `release-log-check` / `release-readiness` / `release-rollback --self-test` 全绿；计划与边界见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round36.md`。字面「1000 倍」不可验证，按可测最大幅度改进并登记剩余架构项（增量索引/分段持久化）。
+
 ### R60：GPUI 端到端全流程——F6 功能长尾收口、UI 细节与渲染热路径（2026-12-24）
 
 - **核查**：`git pull --ff-only origin main` 至 `22871aab`；远端仅 `main` 无其它分支；crates.io 与 GitHub release 核对 `gpui = 0.3.0` / `gpui-kit = 1.1.0` 为当前最新（无预发布更新）且已精确锁版。

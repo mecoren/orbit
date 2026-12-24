@@ -1,13 +1,19 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -34,11 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -186,12 +196,33 @@ fun OrbitFab(
     glassSource: LayerBackdrop? = null,
 ) {
     val colors = OrbitTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    // 按压缩放反馈：跟手弹簧下压到 0.97，松手回弹；长按加触感反馈。
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) OrbitMotion.pressScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "fab-press",
+    )
+    val longPress: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        onLongClick()
+    }
+    val pressModifier = Modifier.graphicsLayer {
+        scaleX = pressScale
+        scaleY = pressScale
+    }
     if (glassSource != null) {
         OrbitGlassPanel(
             source = glassSource,
             shape = CircleShape,
             modifier = modifier
                 .size(56.dp)
+                .then(pressModifier)
                 .shadow(6.dp, CircleShape),
         ) {
             Box(
@@ -200,7 +231,12 @@ fun OrbitFab(
                     .clip(CircleShape)
                     .border(1.dp, colors.outline.copy(alpha = 0.85f), CircleShape)
                     .semantics { contentDescription = "新建任务" }
-                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        onClick = onClick,
+                        onLongClick = longPress,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(OrbitIconName.plus, colors.accent, size = 26.dp, strokeWidth = 2.2f)
@@ -211,13 +247,20 @@ fun OrbitFab(
     Box(
         modifier = modifier
             .size(56.dp)
+            .then(pressModifier)
             .shadow(6.dp, CircleShape)
             .clip(CircleShape)
             .background(colors.accent)
             .semantics { contentDescription = "新建任务" }
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = longPress,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         OrbitIcon(OrbitIconName.plus, Color.White, size = 26.dp, strokeWidth = 2.2f)
     }
 }
+
