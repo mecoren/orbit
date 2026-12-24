@@ -91,6 +91,9 @@ pub struct Settings {
     pub table_column_order: Option<Vec<String>>,
     /// 表格隐藏列（列 key 数组；标题/操作列不可隐藏）。
     pub table_hidden_columns: Option<Vec<String>>,
+    /// 减弱动态效果：None = 跟随系统（默认）；Some(true/false) = 应用内显式覆盖
+    /// （本机设置，不进共享 20 键；对齐 R64 动效可访问性）。
+    pub reduce_motion: Option<bool>,
 }
 
 /// 自定义主题：单强调色 + 明暗基底（对齐 Tauri `color-theme.ts::CustomTheme`）。
@@ -139,6 +142,7 @@ impl Default for Settings {
             table_column_widths: None,
             table_column_order: None,
             table_hidden_columns: None,
+            reduce_motion: None,
         }
     }
 }

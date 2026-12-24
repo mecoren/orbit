@@ -79,3 +79,30 @@
 ### 边界（阶段二）
 
 - 统计聚合 100k 约 1.28–1.45s（core SQL 口径未改，阶段三用加载骨架/反馈改善观感）；稳态内存未另立新目标，视图物化只在字段 patch 路径消除重建。
+
+## 阶段三：UI 表现力——减弱动效设置、统一动效/骨架原语与五处表面接入
+
+### 落地
+
+- **减弱动效成为应用内设置**：`Settings.reduce_motion: Option<bool>`（None=跟随系统，Some(true)/Some(false)=显式覆盖；本机 `settings.json` 字段，不进共享 20 键）；`theme::reduced_motion` 改为「应用内覆盖 > exe 旁 marker/系统显示动画」单点解析（`resolve_reduced_motion` 纯函数）；外观页新增「减弱动态效果」三档分段行（跟随系统/开启/关闭），`SettingsEvent::ReduceMotionChanged` 即时更新 `cx.set_reduce_motion` 并刷新窗口；启动时按已存设置注入覆盖。
+- **动效原语（`ui/motion.rs` + `ui/skeleton.rs`）**：
+  - `stagger_delay_ms`（18ms 步长，180ms 封顶，不随列表长度线性增长）、`reveal_progress/reveal_offset/reveal_opacity`、`count_value/count_display/count_text`（数字前缀滚动 + 后缀保留）、`skeleton_opacity`；
+  - `skeleton::block/line/pulse`：呼吸脉动块 + 读屏 `aria_label("加载中")`，减弱动效静态占位；整组占位只挂一条循环动画；style audit 原语清单 17→18。
+- **五处表面接入**：
+  1. **统计页**：加载态由转圈文本改为 vitals/热力图/分布卡骨架；vitals/摘要数字按 `fetch_seq` 纪元 400ms 滚动（`metric_card`/`vital_card`/`stat_pair`）；项目/优先级双段条从 0 增长；热力图与项目/优先级/星期卡按纪元错峰揭示（淡入 + 6px 上移）；
+  2. **日历**：月/周/时间轴/年/议程按 `(mode, anchor)` 切换重播内容区轻揭示；
+  3. **详情**：首次加载改为骨架行；按 `(task_id, load_seq)` 重播内容区揭示；
+  4. **列表**：完成态复选框切换做一次 180ms 不透明度反馈（`done && !multi`，减弱动效跳过；静止态无持续动画，不改变行高/虚拟窗）；
+  5. **全局搜索 / 命令面板**：遮罩与卡面补齐 167ms 入场淡入（卡面 6px 落位），与其它弹层动效常量同源。
+- 所有动画在 `theme::reduced_motion()` 开启时走终态分支或零时长；`with_animation` key 使用纪元/内容 id，避免重绘重复触发。
+
+### 验证（阶段三）
+
+- `pure_logic` **177 passed**（新增 4 例：错峰有界与终态、数值/骨架数学、减弱动效解析优先级、设置 JSON 往返与缺省 None）。
+- check / clippy / fmt 0；`GPUI_STYLE_AUDIT_OK（100/100，原语 18 文件）`；`gpui-scorecard --gate` 仍 `GPUI_SCORECARD_OK`。
+- debug exe：`check-geometry` OK（1280×832 几何不变）；`e2e-smoke` **21/21**；`visual-baseline` **6/6 `VISUAL_BASELINE_OK maxDistance=1`**（动效落定后静态布局不变）。
+
+### 边界（阶段三）
+
+- 统计 100k 聚合耗时未变（core SQL 口径）；骨架只改善加载观感。
+- 减弱动效设置为本机偏好，不同步跨设备；列表完成反馈为轻量不透明度脉冲（GPUI 0.3 无任意子树绘制期变换，沿用 FLIP 的 top 偏移近似边界）。

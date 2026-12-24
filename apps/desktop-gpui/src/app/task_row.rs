@@ -175,11 +175,25 @@ impl OrbitApp {
                             this.toggle_selected(id, cx);
                         }
                     }))
-                    .child(widgets::checkbox(
-                        &p,
-                        checked_state,
-                        if overdue { p.danger } else { p.accent },
-                    ))
+                    .child({
+                        let checkbox = widgets::checkbox(
+                            &p,
+                            checked_state,
+                            if overdue { p.danger } else { p.accent },
+                        );
+                        if done && !multi && !crate::theme::reduced_motion() {
+                            checkbox
+                                .with_animation(
+                                    ("task-check-pop", id as u64),
+                                    Animation::new(std::time::Duration::from_millis(180))
+                                        .with_easing(motion::ease_out()),
+                                    |el, delta| el.opacity(0.55 + 0.45 * delta),
+                                )
+                                .into_any_element()
+                        } else {
+                            checkbox.into_any_element()
+                        }
+                    })
             })
             .child({
                 let mut cell = div()

@@ -22,6 +22,8 @@ use crate::logic;
 use crate::service;
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::motion;
+use crate::ui::skeleton;
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
     SPACE_XXL,
@@ -4751,15 +4753,24 @@ impl DetailDrawer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.loading && self.detail.is_none() {
+            let p = *p;
+            let loading = div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_LG))
+                .px(px(SPACE_XL))
+                .pt(px(SPACE_LG))
+                .w_full()
+                .child(skeleton::line(&p, SPACE_XXL * 8., SPACE_LG))
+                .child(skeleton::block(&p, SPACE_XXL * 12., SPACE_XXL * 2.))
+                .child(skeleton::line(&p, SPACE_XXL * 10., SPACE_MD))
+                .child(skeleton::line(&p, SPACE_XXL * 14., SPACE_MD))
+                .child(skeleton::line(&p, SPACE_XXL * 7., SPACE_MD));
             return div()
                 .flex_1()
                 .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(crate::theme::font(13.))
-                .text_color(p.muted)
-                .child("正在加载任务…")
+                .w_full()
+                .child(skeleton::pulse("detail-loading", loading))
                 .into_any_element();
         }
 
@@ -4830,7 +4841,7 @@ impl DetailDrawer {
         body = body.child(self.render_labels(p, cx));
         body = body.child(self.render_attachments(p, cx));
         body = body.child(self.render_meta_sections(p, window, cx));
-        crate::ui::scrollbar::scrolled(
+        let scrolled = crate::ui::scrollbar::scrolled(
             &self.scroll,
             crate::ui::smooth_scroll::glide_key("detail"),
             p.dark,
@@ -4842,8 +4853,26 @@ impl DetailDrawer {
         .flex_col()
         .flex_1()
         .min_h_0()
-        .w_full()
-        .into_any_element()
+        .w_full();
+        if crate::theme::reduced_motion() {
+            return scrolled.into_any_element();
+        }
+        let reveal_key = (self.task_id as u64)
+            .wrapping_mul(1_000_003)
+            .wrapping_add(self.load_seq);
+        scrolled
+            .with_animation(
+                ("detail-reveal", reveal_key),
+                Animation::new(Duration::from_millis(motion::REVEAL_TOTAL_MS))
+                    .with_easing(motion::ease_out()),
+                move |element, delta| {
+                    let local = motion::reveal_progress_or(delta, 0, false);
+                    element
+                        .opacity(motion::reveal_opacity(local))
+                        .top(px(motion::reveal_offset(local)))
+                },
+            )
+            .into_any_element()
     }
 
     /// 只渲染面板本体（标题行 + 内容），不铺遮罩。
