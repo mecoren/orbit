@@ -25,6 +25,10 @@
 
 ## [Unreleased]
 
+### CMP 第三十八轮：三线优化交付（2026-12-24）
+
+- **性能记分板（阶段一）**：新增 `CmpScorecardTest`（1k/20k/100k 任务过滤/统计/搜索/勾选/批量/编解码/冷加载/堆/落盘字节）与 `perf-metrics/cmp-scorecard.mjs` fail-closed 门禁，冻结基线读数；实测生产存储 `encodeDefaults=true` 下 20k 完整快照 12,385,096B，单任务编辑整库写盘 12,385,183B（写放大 1×），100k 冷加载 420ms、搜索 56.9ms，作为阶段二运行时引擎主攻依据。
+
 ### R61：GPUI 综合冲刺——UI 表现力、功能覆盖与运行时性能（2026-12-24）
 
 - **功能覆盖**：详情描述悬浮预览对齐 Tauri `DescriptionPreviewHover`——设置开关/延迟热同步、仅描述溢出 256px 限高且非编辑态触发、根级左侧浮层（`desc_preview_layout` 左侧翻转/下缘上移/窄窗收缩）、60vh 封顶可滚动、167ms 淡入 + 4px 滑入、移开/切任务/进入编辑即收起；拖拽落点外松手后 `window.on_next_frame` 兜底清理 `drag_hover`/`project_drag_hover`/`ungrouped_drag_hover`/`timeline_preview`/`timeline_drag_origin` 残留（docs/46 F6 登记项，延后一帧规避与 `on_drop` 顺序冲突）。

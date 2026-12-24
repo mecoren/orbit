@@ -1,0 +1,273 @@
+package cn.wait.orbit.cmp
+
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.StatsCalc
+import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.model.OrbitData
+import cn.wait.orbit.cmp.data.model.Project
+import cn.wait.orbit.cmp.data.model.QuickView
+import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskListOptions
+import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.model.TaskStatus
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Test
+import java.io.File
+import kotlin.math.ceil
+import kotlin.test.assertTrue
+
+/**
+ * CMP 桌面性能记分板（阶段一冻结基线，后续运行时阶段对照用）。
+ *
+ * 工作负载固定为 1k / 20k / 100k 任务，每项在预热后取多次样本的中位数与 p95；
+ * 结果写入 `build/perf/cmp-scorecard.json`，由 `perf-metrics/cmp-scorecard.mjs` 做
+ * fail-closed 门禁。断言只防数量级异常，阈值判定在脚本侧完成。
+ */
+class CmpScorecardTest {
+    private val storageJson =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+    private class CountingStorage(
+        initial: String? = null,
+    ) : OrbitStorage {
+        var writtenBytes = 0L
+            private set
+        var writeCalls = 0
+            private set
+        private var text: String? = initial
+
+        override fun read(): String? = text
+
+        override fun write(text: String) {
+            this.text = text
+            writtenBytes += text.encodeToByteArray().size.toLong()
+            writeCalls += 1
+        }
+
+        fun resetCounters() {
+            writtenBytes = 0L
+            writeCalls = 0
+        }
+    }
+
+    private fun buildTasks(count: Int): List<Task> {
+        val today = LocalDate(2026, 12, 24).toEpochDays().toInt()
+        return (1..count).map { i ->
+            Task(
+                id = i.toLong(),
+                uuid = "score-$i",
+                title = "性能任务 $i",
+                description = if (i % 5 == 0) "记分板样本描述 $i" else "",
+                projectId = (i % 8).toLong(),
+                priority = i % 6,
+                status = if (i % 3 == 0) TaskStatus.DONE else TaskStatus.PENDING,
+                doneAt = if (i % 3 == 0) today - (i % 300) else null,
+                dueDate = if (i % 7 == 0) null else today + (i % 60) - 10,
+                dueTime = if (i % 4 == 0) 9 * 60 + (i % 600) else null,
+                position = i,
+                createdAt = today - 30,
+                updatedAt = today,
+            )
+        }
+    }
+
+    private fun projects(): List<Project> =
+        (1L..8L).map {
+            Project(it, "p-$it", "项目 $it", sortOrder = it.toInt())
+        }
+
+    private fun median(values: List<Double>): Double {
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2.0
+    }
+
+    private fun p95(values: List<Double>): Double {
+        val sorted = values.sorted()
+        val index = ceil((sorted.size - 1) * 0.95).toInt().coerceIn(0, sorted.lastIndex)
+        return sorted[index]
+    }
+
+    private fun <T> sampleMs(
+        warmups: Int = 1,
+        runs: Int = 5,
+        block: () -> T,
+    ): List<Double> {
+        repeat(warmups) { block() }
+        return (1..runs).map {
+            val start = System.nanoTime()
+            block()
+            (System.nanoTime() - start) / 1_000_000.0
+        }
+    }
+
+    private fun round3(value: Double): Double = kotlin.math.round(value * 1000) / 1000.0
+
+    private fun heapMb(): Long {
+        System.gc()
+        Thread.sleep(120)
+        val runtime = Runtime.getRuntime()
+        return (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024
+    }
+
+    private fun workload(count: Int): Map<String, Double> {
+        val tasks = buildTasks(count)
+        val projectList = projects()
+        val metrics = LinkedHashMap<String, Double>()
+
+        val heap = heapMb()
+        metrics["heapMb"] = heap.toDouble()
+
+        val spec = TaskListSpec(title = "全部", quickView = QuickView.OPEN)
+        val options = TaskListOptions(hideCompleted = true)
+        val filtered =
+            measurePair {
+                TaskQuery.filter(tasks, spec, options, emptySet())
+            }
+        assertTrue(filtered.first.isNotEmpty())
+        metrics["filterSortMs"] = round3(median(filtered.second))
+        metrics["filterSortP95Ms"] = round3(p95(filtered.second))
+
+        val stats =
+            measurePair {
+                StatsCalc.aggregate(tasks, projectList, 2026)
+            }
+        assertTrue(stats.first.total == count)
+        metrics["statsMs"] = round3(median(stats.second))
+        metrics["statsP95Ms"] = round3(p95(stats.second))
+
+        val fullData = OrbitData(tasks = tasks, projects = projectList)
+        val encoded = storageJson.encodeToString(OrbitData.serializer(), fullData)
+        val fullBytes = encoded.encodeToByteArray().size.toLong()
+        metrics["fullSnapshotBytes"] = fullBytes.toDouble()
+
+        val encodeTimes =
+            sampleMs(runs = 3) {
+                storageJson.encodeToString(OrbitData.serializer(), fullData)
+            }
+        metrics["encodeMs"] = round3(median(encodeTimes))
+
+        val decodeTimes =
+            sampleMs(runs = 3) {
+                storageJson.decodeFromString(OrbitData.serializer(), encoded)
+            }
+        metrics["decodeMs"] = round3(median(decodeTimes))
+
+        val loadTimes =
+            sampleMs(warmups = 1, runs = 3) {
+                OrbitRepository(CountingStorage(encoded))
+            }
+        metrics["coldLoadMs"] = round3(median(loadTimes))
+
+        // 搜索：仓库就绪后测 5 次，保留派生索引缓存的影响（与生产查询路径一致）。
+        val searchRepo = OrbitRepository(CountingStorage(encoded))
+        val searchTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                searchRepo.search("性能任务 1")
+            }
+        assertTrue(searchRepo.search("性能任务 1").tasks.isNotEmpty())
+        metrics["searchMs"] = round3(median(searchTimes))
+        metrics["searchP95Ms"] = round3(p95(searchTimes))
+
+        // 单条勾选 200 次：异步落盘生产档，分别记录主线程变异耗时与单次落盘字节。
+        val toggleRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        val ids = tasks.filter { !it.done }.take(200).map { it.id }
+        toggleRepo.toggleDone(ids.first())
+        runBlocking { toggleRepo.flush() }
+        val toggleSamples = ArrayList<Double>(ids.size)
+        for (id in ids) {
+            val start = System.nanoTime()
+            toggleRepo.toggleDone(id)
+            toggleSamples += (System.nanoTime() - start) / 1_000_000.0
+        }
+        runBlocking { toggleRepo.flush() }
+        metrics["singleToggleAvgMs"] = round3(toggleSamples.average())
+        metrics["singleToggleP95Ms"] = round3(p95(toggleSamples))
+
+        val singleEditStorage = CountingStorage(encoded)
+        val singleEditRepo = OrbitRepository(singleEditStorage, asyncPersist = true)
+        runBlocking { singleEditRepo.flush() }
+        singleEditStorage.resetCounters()
+        singleEditRepo.toggleDone(ids.first())
+        runBlocking { singleEditRepo.flush() }
+        val singleEditBytes = singleEditStorage.writtenBytes.coerceAtLeast(0L)
+        metrics["singleEditPersistBytes"] = singleEditBytes.toDouble()
+        metrics["singleEditWriteCalls"] = singleEditStorage.writeCalls.toDouble()
+        metrics["writeAmplificationRatio"] =
+            if (singleEditBytes > 0) round3(fullBytes.toDouble() / singleEditBytes) else 0.0
+
+        val batchRepo = OrbitRepository(CountingStorage(), asyncPersist = true)
+        batchRepo.restore(fullData)
+        val batchIds = tasks.filter { !it.done }.take(2_000).map { it.id }
+        val batchTimes = ArrayList<Double>(3)
+        repeat(4) { round ->
+            val start = System.nanoTime()
+            batchRepo.batchSetDone(batchIds)
+            if (round > 0) batchTimes += (System.nanoTime() - start) / 1_000_000.0
+            batchRepo.batchUpdate(batchIds) {
+                it.copy(status = TaskStatus.PENDING, doneAt = null, doneAtMs = null)
+            }
+        }
+        runBlocking { batchRepo.flush() }
+        metrics["batchDoneMs"] = round3(median(batchTimes))
+
+        return metrics
+    }
+
+    private fun <T> measurePair(block: () -> T): Pair<T, List<Double>> {
+        val first = block()
+        block()
+        val samples =
+            (1..5).map {
+                val start = System.nanoTime()
+                block()
+                (System.nanoTime() - start) / 1_000_000.0
+            }
+        return first to samples
+    }
+
+    @Test
+    fun scorecardBaseline() {
+        val allMetrics = LinkedHashMap<String, Map<String, Double>>()
+        for (count in listOf(1_000, 20_000, 100_000)) {
+            val metrics = workload(count)
+            allMetrics[count.toString()] = metrics
+            System.gc()
+            Thread.sleep(100)
+        }
+
+        val root =
+            buildJsonObject {
+                put("schema", 1)
+                put("generatedAt", System.currentTimeMillis())
+                put("jvm", System.getProperty("java.version") ?: "?")
+                put("os", "${System.getProperty("os.name") ?: "?"} ${System.getProperty("os.arch") ?: "?"}")
+                putJsonObject("workloads") {
+                    for ((count, metrics) in allMetrics) {
+                        putJsonObject(count) {
+                            for ((key, value) in metrics) {
+                                if (key.endsWith("Bytes")) put(key, value.toLong()) else put(key, value)
+                            }
+                        }
+                    }
+                }
+            }
+        val out = File(System.getenv("ORBIT_SCORECARD_OUT") ?: "build/perf/cmp-scorecard.json")
+        out.parentFile?.mkdirs()
+        out.writeText(Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), root))
+
+        val twentyK = allMetrics.getValue("20000")
+        assertTrue(twentyK.getValue("singleEditPersistBytes") > 0.0)
+        assertTrue(twentyK.getValue("coldLoadMs") < 5_000.0)
+    }
+}
