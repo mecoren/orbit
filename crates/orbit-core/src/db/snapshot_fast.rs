@@ -89,67 +89,52 @@ unsafe fn opt_i64(stmt: *mut sqlite3_stmt, col: c_int) -> Option<i64> {
     }
 }
 
-unsafe fn req_i64(stmt: *mut sqlite3_stmt, col: c_int) -> CoreResult<i64> {
-    unsafe { opt_i64(stmt, col) }
-        .ok_or_else(|| CoreError::Other(format!("snapshot fast: 列 {col} 意外为 NULL")))
-}
-
-unsafe fn req_i32(stmt: *mut sqlite3_stmt, col: c_int) -> CoreResult<i32> {
-    Ok(unsafe { req_i64(stmt, col)? } as i32)
-}
-
-unsafe fn req_f64(stmt: *mut sqlite3_stmt, col: c_int) -> CoreResult<f64> {
-    if unsafe { is_null(stmt, col) } {
-        return Err(CoreError::Other(format!(
-            "snapshot fast: 列 {col} 意外为 NULL"
-        )));
+/// 非空 TEXT 列：迁移 DDL 约束保证 NOT NULL，免去逐列 `sqlite3_column_type`
+/// 的额外 FFI 调用；NULL/空串都按空串处理（调用方只用它读取展示字段）。
+unsafe fn text_value(stmt: *mut sqlite3_stmt, col: c_int) -> CoreResult<String> {
+    let ptr = unsafe { sqlite3_column_text(stmt, col) };
+    let len = unsafe { sqlite3_column_bytes(stmt, col) };
+    if ptr.is_null() || len <= 0 {
+        return Ok(String::new());
     }
-    Ok(unsafe { sqlite3_column_double(stmt, col) })
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+    String::from_utf8(bytes.to_vec())
+        .map_err(|error| CoreError::Other(format!("snapshot fast: 列 {col} 非法 UTF-8: {error}")))
 }
 
 unsafe fn opt_text(stmt: *mut sqlite3_stmt, col: c_int) -> CoreResult<Option<String>> {
     if unsafe { is_null(stmt, col) } {
         return Ok(None);
     }
-    let ptr = unsafe { sqlite3_column_text(stmt, col) };
-    let len = unsafe { sqlite3_column_bytes(stmt, col) };
-    if ptr.is_null() || len <= 0 {
-        return Ok(Some(String::new()));
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-    String::from_utf8(bytes.to_vec())
-        .map(Some)
-        .map_err(|error| CoreError::Other(format!("snapshot fast: 列 {col} 非法 UTF-8: {error}")))
-}
-
-unsafe fn req_text(stmt: *mut sqlite3_stmt, col: c_int) -> CoreResult<String> {
-    unsafe { opt_text(stmt, col)? }
-        .ok_or_else(|| CoreError::Other(format!("snapshot fast: 列 {col} 意外为 NULL")))
+    unsafe { text_value(stmt, col) }.map(Some)
 }
 
 /// 解码一行（列序与 `LIST_COLUMNS_TASKS` 严格一致）。
+///
+/// 非空列直接按 DDL 约束读取（id/title/priority/status/done/... 均 NOT NULL），
+/// 可空列仍先查 `sqlite3_column_type`；热路径 19 列 × 2 万行节省约 30 万次 FFI 调用。
 unsafe fn decode_row(stmt: *mut sqlite3_stmt) -> CoreResult<TodoTaskListItem> {
     unsafe {
         Ok(TodoTaskListItem {
-            id: req_i64(stmt, 0)?,
-            title: req_text(stmt, 1)?,
+            id: sqlite3_column_int64(stmt, 0),
+            title: text_value(stmt, 1)?,
             description: opt_text(stmt, 2)?,
             project_id: opt_i64(stmt, 3),
-            priority: req_i32(stmt, 4)?,
-            status: req_text(stmt, 5)?,
-            done: req_i32(stmt, 6)?,
+            priority: sqlite3_column_int64(stmt, 4) as i32,
+            status: text_value(stmt, 5)?,
+            done: sqlite3_column_int64(stmt, 6) as i32,
             done_at: opt_i64(stmt, 7),
             due_date: opt_i64(stmt, 8),
             start_date: opt_i64(stmt, 9),
-            repeat_mode: req_i32(stmt, 10)?,
-            percent_done: req_f64(stmt, 11)?,
-            position: req_f64(stmt, 12)?,
-            is_favorite: req_i32(stmt, 13)?,
+            repeat_mode: sqlite3_column_int64(stmt, 10) as i32,
+            percent_done: sqlite3_column_double(stmt, 11),
+            position: sqlite3_column_double(stmt, 12),
+            is_favorite: sqlite3_column_int64(stmt, 13) as i32,
             my_day_date: opt_i64(stmt, 14),
             duration_minutes: opt_i64(stmt, 15),
-            is_deleted: req_i32(stmt, 16)?,
-            created_at: req_i64(stmt, 17)?,
-            updated_at: req_i64(stmt, 18)?,
+            is_deleted: sqlite3_column_int64(stmt, 16) as i32,
+            created_at: sqlite3_column_int64(stmt, 17),
+            updated_at: sqlite3_column_int64(stmt, 18),
         })
     }
 }
@@ -228,11 +213,11 @@ unsafe fn read_label_rows(db: *mut sqlite3) -> CoreResult<Vec<TaskLabelsProjecti
         loop {
             match sqlite3_step(stmt.0) {
                 SQLITE_ROW => {
-                    let task_id = req_i64(stmt.0, 0)?;
+                    let task_id = sqlite3_column_int64(stmt.0, 0);
                     let chip = ProjectedTaskLabel {
-                        id: req_i64(stmt.0, 1)?,
-                        title: req_text(stmt.0, 2)?,
-                        hex_color: req_text(stmt.0, 3)?,
+                        id: sqlite3_column_int64(stmt.0, 1),
+                        title: text_value(stmt.0, 2)?,
+                        hex_color: text_value(stmt.0, 3)?,
                     };
                     match out.last_mut() {
                         Some(group) if group.task_id == task_id => group.labels.push(chip),

@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R63（切片 3）：GPUI 快照快通道非空列直读微优化（2026-12-24）
+
+- **性能**：`snapshot_fast` 对迁移 DDL 保证 NOT NULL 的列（id/title/priority/status/done/数值/时间戳）免去逐列 `sqlite3_column_type` 二次 FFI，可空列仍保留 NULL 判定；标签投影同步直读；删除 4 个不再使用的辅助函数。release 探针受宿主抖动影响（tasks 24–45ms、`load_snapshot` 33–35ms 与切片 1 同档），不宣称显著收益；等价性/连接复用/标签投影 3 单测全绿。
+- **验证**：`orbit-core --lib snapshot_fast` 3 passed；GPUI check/clippy 0；纯逻辑 173 沿用；未重打 release/NSIS。
+- **文档**：新增 `docs/59_gpui-r63-snapshot-decode-micro.md`，并说明新增可空列须同步移出直读名单。
+
 ### R63（切片 2）：GPUI 详情抽屉图标动作无障碍名补齐（2026-12-24）
 
 - **无障碍**：详情抽屉行内删除按语义补 `aria_label`（删除子任务/评论/关联），描述复制（复制描述）、附件添加/删除、子任务提到顶层/添加子任务/升级为独立任务等剩余无文本图标钮全部补齐 UIA 可访问名。
