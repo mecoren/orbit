@@ -39,9 +39,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.platform.orbitNavExpansionSupported
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
@@ -53,8 +55,12 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.navigation.LocalOrbitNavDepth
+import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.navigation.orbitNavKeyOf
 import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 import kotlin.time.Clock
 
 /**
@@ -116,8 +122,28 @@ fun TaskRow(
         )
     val togglesAvailable = !selectionMode && (onToggleFavorite != null || onToggleMyDay != null)
     val rowInteraction = remember { MutableInteractionSource() }
+    // 卡片→详情展开转场（第四十轮）：仅在 NavDisplay 条目内且平台支持展开时绑定来源；
+    // 目标键与 state.openTask 推入的栈深（当前深度 + 1）同口径，按值相等命中。
+    val navDepth = LocalOrbitNavDepth.current
+    val expansionSupported = remember { orbitNavExpansionSupported() }
+    val expandRoute = if (navDepth != null && expansionSupported) {
+        orbitNavKeyOf(Screen.Detail(task.id), navDepth + 1)
+    } else {
+        null
+    }
     val baseModifier = modifier
         .fillMaxWidth()
+        .then(
+            if (expandRoute != null) {
+                Modifier.navTransitionSource(
+                    route = expandRoute,
+                    cornerRadius = OrbitShapes.radiusMedium.dp,
+                    containerColor = colors.background,
+                )
+            } else {
+                Modifier
+            },
+        )
         .then(
             if (edge == OrbitCardEdge.NONE) {
                 // 卡外扁平行（搜索/分诊/日历等复用）：仅画下沿 1px 分隔线。

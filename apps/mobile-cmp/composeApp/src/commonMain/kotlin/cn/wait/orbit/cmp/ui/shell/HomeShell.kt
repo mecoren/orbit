@@ -57,6 +57,7 @@ import cn.wait.orbit.cmp.core.ui.orbitIconVector
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.navigation.supportsWideMaster
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitFab
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
@@ -190,8 +191,8 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                         .then(if (showChrome && glassEnabled) Modifier.layerBackdrop(glassSource) else Modifier),
                 ) {
                     val bottomModules = state.bottomModules
-                    val atRootPage = stack.size == 1 &&
-                        state.activeModule in bottomModules && bottomModules.isNotEmpty()
+                    val activeInBottom = state.activeModule in bottomModules && bottomModules.isNotEmpty()
+                    val pagerMode = !wideLayout && activeInBottom
                     val pagerState = rememberPagerState(
                         initialPage = bottomModules.indexOf(state.activeModule).coerceAtLeast(0),
                     ) { bottomModules.size.coerceAtLeast(1) }
@@ -202,26 +203,21 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                             pagerState.springAnimateToPage(target)
                         }
                     }
-                    LaunchedEffect(pagerState, bottomModules) {
-                        snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { page ->
-                            val module = bottomModules.getOrNull(page) ?: return@collect
-                            if (state.activeModule != module && state.stack().size == 1) {
-                                state.selectModule(module)
+                    if (pagerMode) {
+                        LaunchedEffect(pagerState, bottomModules) {
+                            snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { page ->
+                                val module = bottomModules.getOrNull(page) ?: return@collect
+                                if (state.activeModule != module && state.stack().size == 1) {
+                                    state.selectModule(module)
+                                }
                             }
                         }
                     }
-                    if (splitMaster != null && detailScreen != null) {
-                        WideDetailWorkspace(
-                            state = state,
-                            master = splitMaster,
-                            detail = detailScreen,
-                            availableWidth = maxWidth,
-                            stateHolder = saveableStateHolder,
-                        )
-                    } else if (!wideLayout && atRootPage) {
+                    if (pagerMode) {
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize(),
+                            userScrollEnabled = !state.canGoBack,
                             key = { bottomModules.getOrNull(it)?.name ?: it.toString() },
                             beyondViewportPageCount = 0,
                         ) { page ->
@@ -232,40 +228,47 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                                     .then(if (active) Modifier else Modifier.clearAndSetSemantics {}),
                             ) {
                                 bottomModules.getOrNull(page)?.let { module ->
-                                    ModuleRootScreen(state, module)
+                                    OrbitNavHost(
+                                        state = state,
+                                        screens = state.stack(module).toList(),
+                                        enableCornerClip = true,
+                                    )
                                 }
                             }
                         }
                     } else {
-                        val forward = state.navForward
-                        val entering = stack.size > 1
-                        key(current) {
-                            // 入栈转场：新页自右侧轻滑入并淡入（出栈反向自左轻滑入）；
-                            // 根页首次展示为静态终态，不播放动画。
-                            val enter = remember { Animatable(if (entering) 1f else 0f) }
-                            LaunchedEffect(Unit) {
-                                if (enter.value > 0f) {
-                                    enter.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = tween(
-                                            durationMillis = OrbitMotion.pageEnter,
-                                            easing = OrbitMotion.pageInCubic,
-                                        ),
+                        val splitDetail = if (splitMaster != null) detailScreen else null
+                        val paneAvailableWidth = maxWidth
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .then(
+                                        if (splitDetail != null) {
+                                            Modifier.semantics { contentDescription = "任务列表主栏" }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            ) {
+                                // 同一 NavDisplay 宿主在分栏切换时保持主栏条目不变（滚动位置不丢）；
+                                // 分栏态只喂到任务来源页（栈顶详情由右栏承载）。
+                                key(state.activeModule) {
+                                    OrbitNavHost(
+                                        state = state,
+                                        screens = if (splitDetail != null) stack.dropLast(1) else stack.toList(),
+                                        enableCornerClip = splitDetail == null && !wideLayout,
                                     )
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        translationX =
-                                            enter.value * size.width * 0.16f * if (forward) 1f else -1f
-                                        alpha = 1f - enter.value * 0.5f
-                                    },
-                            ) {
-                                saveableStateHolder.SaveableStateProvider(screenStateKey(current)) {
-                                    ScreenContent(state, current)
-                                }
+                            if (splitDetail != null) {
+                                WideDetailPane(
+                                    state = state,
+                                    detail = splitDetail,
+                                    availableWidth = paneAvailableWidth,
+                                    stateHolder = saveableStateHolder,
+                                )
                             }
                         }
                     }
@@ -300,30 +303,21 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
     }
 }
 
-/** 可作为宽屏左侧主栏的任务来源页。 */
-private fun supportsWideMaster(screen: Screen): Boolean =
-    when (screen) {
-        Screen.Today, Screen.Sidebar, Screen.Calendar, Screen.Matrix, Screen.Search, Screen.Logbook,
-        is Screen.TaskList -> true
-        else -> false
-    }
-
 /** 跨布局保存页面状态（滚动位置等）：分栏↔全屏↔收栏切换时主栏/详情状态不丢。 */
-private fun screenStateKey(screen: Screen): String =
+internal fun screenStateKey(screen: Screen): String =
     when (screen) {
         is Screen.Detail -> "detail-${screen.taskId}"
         else -> "screen-$screen"
     }
 
 /**
- * Expanded 主从分栏：左侧保留任务来源页，右侧嵌入任务详情。
+ * Expanded 主从分栏的右栏：嵌入任务详情（左主栏由 HomeShell 的 NavDisplay 承载）。
  * 详情进入/切换任务自右侧轻滑淡入，减弱动态时直接终态；分栏宽度由
  * [orbitDetailPaneWidth] 保证主栏最小宽度与详情 360–480dp 夹取。
  */
 @Composable
-private fun WideDetailWorkspace(
+private fun WideDetailPane(
     state: OrbitAppState,
-    master: Screen,
     detail: Screen.Detail,
     availableWidth: Dp,
     stateHolder: SaveableStateHolder,
@@ -331,81 +325,54 @@ private fun WideDetailWorkspace(
     val colors = OrbitTheme.colors
     val reduceMotion = LocalOrbitReduceMotion.current
     val detailWidth = orbitDetailPaneWidth(availableWidth)
-    Row(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .width(OrbitDimens.widePaneDividerWidth)
+            .fillMaxHeight()
+            .background(colors.divider),
+    )
+    key(detail.taskId) {
+        val enter = remember { Animatable(if (reduceMotion) 1f else 0f) }
+        LaunchedEffect(detail.taskId, reduceMotion) {
+            if (reduceMotion) {
+                enter.snapTo(1f)
+            } else {
+                enter.snapTo(0f)
+                enter.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = OrbitMotion.pageEnter,
+                        easing = OrbitMotion.pageInCubic,
+                    ),
+                )
+            }
+        }
         Box(
             modifier = Modifier
-                .weight(1f)
+                .width(detailWidth)
                 .fillMaxHeight()
-                .semantics { contentDescription = "任务列表主栏" },
+                .shadow(OrbitDimens.widePaneShadow, RectangleShape)
+                .graphicsLayer {
+                    translationX = (1f - enter.value) * size.width * 0.08f
+                    alpha = 0.7f + enter.value * 0.3f
+                }
+                .background(colors.background)
+                .semantics { contentDescription = "任务详情栏" },
         ) {
-            stateHolder.SaveableStateProvider(screenStateKey(master)) {
-                ScreenContent(state, master)
-            }
-        }
-        Box(
-            modifier = Modifier
-                .width(OrbitDimens.widePaneDividerWidth)
-                .fillMaxHeight()
-                .background(colors.divider),
-        )
-        key(detail.taskId) {
-            val enter = remember { Animatable(if (reduceMotion) 1f else 0f) }
-            LaunchedEffect(detail.taskId, reduceMotion) {
-                if (reduceMotion) {
-                    enter.snapTo(1f)
-                } else {
-                    enter.snapTo(0f)
-                    enter.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(
-                            durationMillis = OrbitMotion.pageEnter,
-                            easing = OrbitMotion.pageInCubic,
-                        ),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .width(detailWidth)
-                    .fillMaxHeight()
-                    .shadow(OrbitDimens.widePaneShadow, RectangleShape)
-                    .graphicsLayer {
-                        translationX = (1f - enter.value) * size.width * 0.08f
-                        alpha = 0.7f + enter.value * 0.3f
-                    }
-                    .background(colors.background)
-                    .semantics { contentDescription = "任务详情栏" },
-            ) {
-                stateHolder.SaveableStateProvider(screenStateKey(detail)) {
-                    DetailScreen(
-                        state = state,
-                        taskId = detail.taskId,
-                        embedded = true,
-                        onClose = { state.back() },
-                    )
-                }
+            stateHolder.SaveableStateProvider(screenStateKey(detail)) {
+                DetailScreen(
+                    state = state,
+                    taskId = detail.taskId,
+                    embedded = true,
+                    onClose = { state.back() },
+                )
             }
         }
     }
 }
 
-/** 底部模块根页分发（横向 Pager 页内容与宽屏/更多模块共用）。 */
 @Composable
-private fun ModuleRootScreen(state: OrbitAppState, module: NavModule) {
-    when (module) {
-        NavModule.TODAY -> TodayScreen(state)
-        NavModule.SIDEBAR -> SidebarScreen(state)
-        NavModule.CALENDAR -> CalendarScreen(state)
-        NavModule.MATRIX -> MatrixScreen(state)
-        NavModule.STATS -> StatsScreen(state)
-        NavModule.SEARCH -> SearchScreen(state)
-        NavModule.TRASH -> TrashScreen(state)
-        NavModule.SETTINGS -> SettingsScreen(state)
-    }
-}
-
-@Composable
-private fun ScreenContent(state: OrbitAppState, screen: Screen) {
+internal fun ScreenContent(state: OrbitAppState, screen: Screen) {
     when (screen) {
         Screen.Today -> TodayScreen(state)
         Screen.Sidebar -> SidebarScreen(state)

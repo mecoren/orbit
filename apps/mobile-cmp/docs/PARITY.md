@@ -1,8 +1,8 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第三十九轮阶段三检索与命令面板）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第四十轮阶段一 Miuix 原生导航与转场）。
 >
-> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
+> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
@@ -444,6 +444,15 @@
 | 搜索页筛选 chip 与高亮 | ✅ | 命中条件在输入框下方显示可点删 chip（`项目: 工作 ×` 等）与「清除筛选」；未知项目/标签空态提示「未找到项目「…」」；结构化结果只出任务段，多自由词高亮合并区间（仅高亮自由词，不把操作符当关键词）；`Round39SearchQueryTest` 7 例 + `Round39RepositoryTest` 结构化查询用例 + 搜索 UI 链路。 |
 | 全局命令面板 | ✅ | `navigation/CommandPalette.kt` 定义 21 个固定命令与子序列模糊匹配（连续/词边界/靠前加分 + 命中区间）；`OrbitCommandPalette.kt` 根 Overlay 层：模糊过滤与高亮、最近使用（会话内 LRU 上限 6）、命令/项目/最近任务/匹配任务分组、↑↓/Enter/Esc/点击执行；只调用现有 `OrbitAppState`/仓储动作，不复制业务逻辑。 |
 | 入口、快捷键与帮助 | ✅ | 桌面 `Ctrl/Cmd+Shift+P` 映射 `AppShortcut.PALETTE`；搜索页页头与宽屏导航轨提供「打开命令面板」入口；面板内「快捷键与查询语法」帮助层列出全部桌面快捷键与搜索操作符；`OrbitCommandPaletteUiTest` 3 例覆盖快捷键打开/过滤/执行/最近使用/帮助返回层级/项目打开/主题切换与结构化搜索 chip/未命中提示。 |
+
+## 一之二十九、第四十轮：Miuix 原生导航与转场（2026-12-25，阶段一）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖与构建目标 | ✅ | 新增 `miuix-nav 0.9.5-rc06`（Miuix 官方仓库同版本最新发布线），仍零 Non-Miuix UI 依赖；其公开内联导航 API 需 JVM 21，`composeApp` 桌面/Android 与 `desktopApp`/`androidApp` 统一 JVM 21（JDK 25 跑测/打包不变）。`parity-check` / `release-readiness` / 开源组件清单同步。 |
+| 原生页面栈与转场 | ✅ | `navigation/OrbitNavStack.kt`（`OrbitNavKey(screen, depth)` + `syncOrbitNavBackStack` 单向同步）+ `ui/shell/OrbitNavHost.kt`（`NavDisplay` + `NavTransitions.MiuixDefault` + `NavDisplayEffects` 系统圆角/遮罩/背景 + 减弱动态 `NavTransitions.None` 直落）；`HomeShell` 底栏 Pager 页与宽/窄页路径统一接入，移除手写页面滑入；非顶层条目语义屏蔽、遮挡层保留视差/状态；Expanded 分栏左主栏复用同一 NavDisplay、右栏 `WideDetailPane` 保留轻滑淡入。 |
+| 预测返回/侧滑返回/卡片展开 | ✅ | `PlatformBackHandler` 只在弹层、宽屏分栏或模块历史兜底时启用，页面栈返回交给 NavDisplay 原生预测返回与边缘侧滑返回（`onBack` 回写 `OrbitAppState.back()`，弹层优先关闭）；Manifest 开启 `enableOnBackInvokedCallback`；任务行在 NavDisplay 内绑定 `navTransitionSource` → 详情 `NavTransitions.expansion`（Android 13+ 真机 GPU / 桌面 / iOS；软件 GPU 与低版本回落 `MiuixDefault`）。 |
+| 回归 | ✅ | `Round40NavStackTest` 4 例 + `Round40NavigationUiTest` 3 例；`OrbitUiSmokeTest`/`NavigationIntentUiTest`/`Round39WideWorkspaceTest`/`OrbitA11yTest`/`OrbitGlassTest`/`Round39CommandPaletteUiTest`/`ViewModesParityTest` 全绿；Android Debug 20,230,979 B / Release unsigned 4,099,229 B 构建成功；静态门禁全过。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

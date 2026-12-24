@@ -331,6 +331,14 @@ object AboutContent {
                 OssSource.COMPOSE,
             ),
             OssComponent(
+                "Miuix Nav",
+                "0.9.5-rc06",
+                "Apache-2.0",
+                "https://github.com/compose-miuix-ui/miuix",
+                "原生页面导航与转场（NavDisplay / 预测返回 / 侧滑返回 / 卡片展开）",
+                OssSource.COMPOSE,
+            ),
+            OssComponent(
                 "Material Color Utilities",
                 "6.1.0",
                 "Apache-2.0",

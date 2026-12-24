@@ -232,6 +232,9 @@ export function evaluate(s) {
       s.catalog.includes('top.yukonga.miuix.kmp:miuix-blur') &&
       s.catalog.includes('top.yukonga.miuix.kmp:miuix-glass') &&
       s.catalog.includes('top.yukonga.miuix.kmp:miuix-preference') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-nav') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-material') &&
+      s.catalog.includes('top.yukonga.miuix.kmp:miuix-icons-symbol') &&
       !s.catalog.includes('moriafly'),
   );
 

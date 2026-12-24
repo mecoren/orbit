@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### CMP 第四十轮（阶段一）：Miuix 原生导航与转场（2026-12-25）
+
+- **技术栈/依赖**：接入 Miuix 官方 `miuix-nav`（`0.9.5-rc06`，与全家桶同版本最新发布线）；其公开内联导航 API 以 JVM 21 字节码发布，`composeApp`/`desktopApp`/`androidApp` 的 JVM 目标统一升到 21（单测/桌面打包/CI 仍用 JDK 25），仍零非 Miuix UI 依赖。
+- **导航与转场**：新增 `OrbitNavHost` 用 `miuix-nav` 的 `NavDisplay` 承载模块页面栈（`OrbitNavKey(screen, depth)` + 单向 `syncOrbitNavBackStack`）；全局转场取 Miuix 原生 `NavTransitions.MiuixDefault`，Android 13+ 真机 GPU 与桌面/iOS 启用 `NavTransitions.expansion`（任务卡经 `navTransitionSource` 展开为详情，无来源回落滑动），减弱动态直落终态；圆角/遮罩/背景走 `NavDisplayEffects`，非顶层条目屏蔽语义、遮挡层保留视差与状态；Expanded 分栏左主栏复用同一 NavDisplay（分栏切换主栏状态保持），右栏 `WideDetailPane` 保留轻滑淡入。
+- **返回与展开**：`PlatformBackHandler` 仅兜底弹层、宽屏分栏与模块历史，页面栈返回交给 NavDisplay 的预测返回/边缘侧滑返回；Manifest 开启 `enableOnBackInvokedCallback`；任务行绑定展开来源键（深度 + 1 与 `openTask` 同口径）。
+- **验证**：新增 `Round40NavStackTest` 4 例 + `Round40NavigationUiTest` 3 例；定向回归 `OrbitUiSmokeTest`/`NavigationIntentUiTest`/`Round39WideWorkspaceTest`/`OrbitA11yTest`/`OrbitGlassTest`/`Round39CommandPaletteUiTest`/`ViewModesParityTest` 全绿；`:androidApp:assembleDebug`（20,230,979 B）与 `assembleRelease`（未签名 R8 校验 4,099,229 B）成功；静态门禁全过（`PARITY_OK`/`TOKEN_PARITY_OK`/`KTLINT_OK`/`RELEASE_READINESS_OK`）。
+
 ### CMP 第三十九轮（阶段一）：运行时引擎 2.0（2026-12-24）
 
 - **性能**：新增增量搜索索引（小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay）、增量统计累加器与有界摘要缓存；100k 搜索热命中 **2.4ms**、编辑后 **3.2ms**（基线约 56ms），统计热命中 **0.001ms**、编辑后 **0.86ms**（基线约 14.8ms），列表投影缓存命中 **0.002ms**。

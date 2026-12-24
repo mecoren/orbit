@@ -27,6 +27,14 @@ data class ToastState(
     val onAction: (() -> Unit)? = null,
 )
 
+/** 可作为宽屏左侧主栏的任务来源页（Expanded 主从分栏判定；HomeShell 与返回优先级共用）。 */
+fun supportsWideMaster(screen: Screen): Boolean =
+    when (screen) {
+        Screen.Today, Screen.Sidebar, Screen.Calendar, Screen.Matrix, Screen.Search, Screen.Logbook,
+        is Screen.TaskList -> true
+        else -> false
+    }
+
 /**
  * 应用导航状态机。
  *
@@ -90,6 +98,16 @@ class OrbitAppState(val repo: OrbitRepository) {
     /** 宽屏 Expanded 布局（主从分栏由 HomeShell 按窗口宽度维护）。 */
     var expandedLayout by mutableStateOf(false)
         private set
+
+    /** Expanded 主从分栏当前是否生效（任务来源页 + 详情右栏；壳层与返回优先级共用同一判据）。 */
+    val wideSplitActive: Boolean
+        get() {
+            if (!expandedLayout) return false
+            val current = stack()
+            return current.size >= 2 &&
+                current.last() is Screen.Detail &&
+                supportsWideMaster(current[current.size - 2])
+        }
 
     fun updateExpandedLayout(expanded: Boolean) {
         if (expandedLayout != expanded) expandedLayout = expanded

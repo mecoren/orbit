@@ -16,10 +16,14 @@ kotlin {
         // （gradle.properties: android.experimental.disableCompileSdkChecks）。
         compileSdk = 37
         minSdk = 26
+        // miuix-nav 的公开内联导航 API 以 JVM 21 字节码发布，消费端统一 JVM 21。
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_21)
+        }
     }
     jvm("desktop") {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
+            jvmTarget.set(JvmTarget.JVM_21)
         }
     }
     iosArm64()
@@ -36,6 +40,7 @@ kotlin {
             implementation(libs.miuix.glass)
             implementation(libs.miuix.preference)
             implementation(libs.miuix.material)
+            implementation(libs.miuix.nav)
             implementation(libs.miuix.icons.symbol)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
