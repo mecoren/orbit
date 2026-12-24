@@ -4291,3 +4291,62 @@ fn highlight_ranges_match_case_insensitively() {
     // 无重叠：同一次命中不被重复切分
     assert_eq!(logic::highlight_ranges("aaaa", "aa").len(), 2);
 }
+
+#[test]
+fn motion_reveal_stagger_is_bounded_and_terminal() {
+    use orbit_gpui::ui::motion::{
+        STAGGER_MAX_MS, reveal_offset, reveal_opacity, reveal_progress, reveal_progress_or,
+        stagger_delay_ms,
+    };
+    assert_eq!(stagger_delay_ms(0), 0);
+    assert_eq!(stagger_delay_ms(11), 198.min(STAGGER_MAX_MS));
+    assert_eq!(stagger_delay_ms(10_000), STAGGER_MAX_MS);
+    assert_eq!(reveal_progress(0.0, 0), 0.0);
+    assert_eq!(reveal_progress(1.0, 11), 1.0);
+    assert_eq!(reveal_progress_or(0.0, 11, true), 1.0);
+    assert_eq!(reveal_offset(1.0), 0.0);
+    assert!(reveal_offset(0.0) > 0.0);
+    assert_eq!(reveal_opacity(1.4), 1.0);
+}
+
+#[test]
+fn motion_count_and_skeleton_math() {
+    use orbit_gpui::ui::motion::{count_display, count_text, count_value, skeleton_opacity};
+    assert_eq!(count_value(0.0, 42.0), 0.0);
+    assert_eq!(count_value(1.0, 42.0), 42.0);
+    assert_eq!(count_display(42.0, 0.0, true), 42.0);
+    assert_eq!(count_text("42", 1.0, false), "42");
+    assert_eq!(count_text("45%", 1.0, false), "45%");
+    assert_eq!(count_text("7 天", 0.0, false), "0 天");
+    assert_eq!(count_text("7 天", 1.0, false), "7 天");
+    assert_eq!(count_text("—", 0.5, false), "—");
+    assert_eq!(count_text("abc", 0.5, false), "abc");
+    assert_eq!(count_text("9", 0.0, true), "9");
+    let dim = skeleton_opacity(0.5);
+    let bright = skeleton_opacity(0.0);
+    assert!((dim - 0.55).abs() < 1e-4);
+    assert!((bright - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn reduce_motion_resolution_prefers_explicit_setting() {
+    use orbit_gpui::theme::resolve_reduced_motion;
+    assert!(resolve_reduced_motion(Some(true), false));
+    assert!(!resolve_reduced_motion(Some(false), true));
+    assert!(resolve_reduced_motion(None, true));
+    assert!(!resolve_reduced_motion(None, false));
+}
+
+#[test]
+fn reduce_motion_setting_roundtrips_in_settings_json() {
+    let mut settings = orbit_gpui::settings::Settings::default();
+    assert_eq!(settings.reduce_motion, None);
+    settings.reduce_motion = Some(true);
+    let raw = serde_json::to_string(&settings).expect("serialize settings");
+    let parsed: orbit_gpui::settings::Settings =
+        serde_json::from_str(&raw).expect("deserialize settings");
+    assert_eq!(parsed.reduce_motion, Some(true));
+    let missing: orbit_gpui::settings::Settings =
+        serde_json::from_str("{}").expect("deserialize empty settings");
+    assert_eq!(missing.reduce_motion, None);
+}

@@ -26,9 +26,9 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, Window, div, px, rgb,
+    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role,
+    ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px, rgb,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::ListFilter;
@@ -564,6 +564,11 @@ impl SearchOverlay {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _window, cx| this.close_impl(cx)),
             )
+            .with_animation(
+                "search-scrim-enter",
+                Animation::new(motion::duration(motion::BASE)).with_easing(motion::ease_out()),
+                |element, delta| element.opacity(delta),
+            )
             .into_any_element()
     }
 
@@ -623,6 +628,11 @@ impl SearchOverlay {
             .child(self.render_body(&p, cx))
             .child(widgets::divider(&p))
             .child(footer)
+            .with_animation(
+                "search-card-enter",
+                Animation::new(motion::duration(motion::BASE)).with_easing(motion::ease_out()),
+                |card, delta| card.opacity(delta).top(px((1. - delta) * 6.)),
+            )
     }
 }
 

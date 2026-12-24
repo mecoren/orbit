@@ -8,6 +8,7 @@
 #![allow(dead_code)] // 视图接线由并发会话推进，公共入口先按契约保留。
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::base::ElementExt as _;
@@ -18,6 +19,8 @@ use sqlx::SqlitePool;
 
 use crate::stats_data::{HeatmapLayout, dist_bar_segments, done_percent, layout_heatmap};
 use crate::theme::{self, Palette};
+use crate::ui::motion;
+use crate::ui::skeleton;
 use crate::ui::tokens::{
     FONT_MD, FONT_METRIC, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, RADIUS, RADIUS_CARD, RADIUS_PILL,
     SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXS, SPACE_XXXL,
@@ -323,15 +326,15 @@ impl StatsPage {
                 .into_any_element(),
         };
 
-        widgets::card(p)
+        let card = widgets::card(p)
             .flex()
             .flex_col()
             .gap(px(SPACE_LG))
             .p(px(SPACE_XL))
             .w_full()
             .child(header)
-            .child(body)
-            .into_any_element()
+            .child(body);
+        reveal_card(self.fetch_seq, "heatmap", 0, card)
     }
 
     /// 错误态：红字 + 「重试」按钮（仅无数据时占满内容区）。
@@ -431,14 +434,14 @@ impl Render for StatsPage {
                 }
                 column
                     .child(match self.summary.as_ref() {
-                        Some(summary) => summary_cards(&p, summary, data),
-                        None => metric_cards(&p, &data.overview, &data.streak),
+                        Some(summary) => summary_cards(&p, summary, data, self.fetch_seq),
+                        None => metric_cards(&p, &data.overview, &data.streak, self.fetch_seq),
                     })
                     .child(self.heatmap_card(&p, data, cx))
                     .child(year_overview_card(&p, &self.year_counts(data)))
-                    .child(projects_card(&p, data))
-                    .child(priority_card(&p, data))
-                    .child(weekday_card(&p, data))
+                    .child(projects_card(&p, data, self.fetch_seq))
+                    .child(priority_card(&p, data, self.fetch_seq))
+                    .child(weekday_card(&p, data, self.fetch_seq))
                     .into_any_element()
             }
             None => {
@@ -527,8 +530,72 @@ fn truncate_project_title(title: &str) -> String {
 // 绘制辅助
 // ============================================================================
 
+/// 数值滚动文本（进度 0..1；减弱动效直接终态）。
+fn animated_counter(raw: &str, id: String, epoch: u64) -> AnyElement {
+    let raw = raw.to_string();
+    if crate::theme::reduced_motion() {
+        return div().child(raw).into_any_element();
+    }
+    div()
+        .with_animation(
+            ElementId::Name(format!("stat-count-{epoch}-{id}").into()),
+            Animation::new(Duration::from_millis(motion::COUNT_MS)).with_easing(motion::ease_out()),
+            move |el, delta| el.child(motion::count_text(&raw, delta, false)),
+        )
+        .into_any_element()
+}
+
+/// 分布条增长（宽度 0→ratio；减弱动效直接终态）。
+fn grow_bar(ratio: f32, height: f32, color: Hsla, id: String, epoch: u64) -> AnyElement {
+    let ratio = ratio.clamp(0., 1.);
+    if crate::theme::reduced_motion() {
+        return div()
+            .h(px(height))
+            .w(relative(ratio))
+            .bg(color)
+            .into_any_element();
+    }
+    div()
+        .h(px(height))
+        .bg(color)
+        .with_animation(
+            ElementId::Name(format!("stat-bar-{epoch}-{id}").into()),
+            Animation::new(Duration::from_millis(motion::REVEAL_TOTAL_MS))
+                .with_easing(motion::ease_out()),
+            move |el, delta| {
+                let local = motion::reveal_progress_or(delta, 0, false);
+                el.w(relative(ratio * local))
+            },
+        )
+        .into_any_element()
+}
+
+/// 卡片/热力图揭示（淡入 + 6px 上移；减弱动效直接终态）。
+fn reveal_card(epoch: u64, id: &'static str, index: usize, element: Div) -> AnyElement {
+    if crate::theme::reduced_motion() {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(
+            ElementId::Name(format!("stat-reveal-{epoch}-{id}").into()),
+            Animation::new(Duration::from_millis(motion::REVEAL_TOTAL_MS))
+                .with_easing(motion::ease_out()),
+            move |el, delta| {
+                let local = motion::reveal_progress_or(delta, index, false);
+                el.opacity(motion::reveal_opacity(local))
+                    .top(px(motion::reveal_offset(local)))
+            },
+        )
+        .into_any_element()
+}
+
 /// 5 张 vitals 卡：总任务 / 已完成 / 完成率 / 连续完成 / 近 30 天完成。
-fn metric_cards(p: &Palette, overview: &StatsOverview, streak: &StreakData) -> AnyElement {
+fn metric_cards(
+    p: &Palette,
+    overview: &StatsOverview,
+    streak: &StreakData,
+    epoch: u64,
+) -> AnyElement {
     let rate = done_percent(overview.done, overview.total);
     div()
         .flex()
@@ -537,38 +604,48 @@ fn metric_cards(p: &Palette, overview: &StatsOverview, streak: &StreakData) -> A
         .w_full()
         .child(metric_card(
             p,
+            "metric-total",
             "总任务",
             overview.total.to_string(),
             format!("未完成 {}", overview.pending),
             p.accent,
+            epoch,
         ))
         .child(metric_card(
             p,
+            "metric-done",
             "已完成",
             overview.done.to_string(),
             format!("近 7 天 {}", overview.done_last_7d),
             p.success(),
+            epoch,
         ))
         .child(metric_card(
             p,
+            "metric-rate",
             "完成率",
             format!("{rate:.0}%"),
             "已完成 / 总任务".to_string(),
             p.warn,
+            epoch,
         ))
         .child(metric_card(
             p,
+            "metric-streak",
             "连续完成",
             format!("{} 天", streak.current),
             format!("最长 {} 天", streak.best),
             p.fav,
+            epoch,
         ))
         .child(metric_card(
             p,
+            "metric-30d",
             "近 30 天完成",
             overview.done_last_30d.to_string(),
             format!("近 7 天 {}", overview.done_last_7d),
             p.accent,
+            epoch,
         ))
         .into_any_element()
 }
@@ -576,10 +653,12 @@ fn metric_cards(p: &Palette, overview: &StatsOverview, streak: &StreakData) -> A
 /// 单张 vitals 卡：色点 + 名称（12px muted）+ display 数字 + 次行说明（11px faint）。
 fn metric_card(
     p: &Palette,
+    id: &'static str,
     label: &'static str,
     value: String,
     hint: String,
     dot: Hsla,
+    epoch: u64,
 ) -> AnyElement {
     div()
         .flex()
@@ -611,7 +690,7 @@ fn metric_card(
                 .text_size(crate::theme::font(METRIC_VALUE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
-                .child(value),
+                .child(animated_counter(&value, id.to_string(), epoch)),
         )
         .child(
             div()
@@ -626,7 +705,12 @@ fn metric_card(
 ///
 /// 卡面、数值字号与迷你柱和原待办页 vitals 行一致；仅位置从列表页顶部
 /// 移到统计页首屏（2026-12-07 用户要求）。
-fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> AnyElement {
+fn summary_cards(
+    p: &Palette,
+    summary: &SummaryStats,
+    data: &StatsAggregate,
+    epoch: u64,
+) -> AnyElement {
     let p = *p;
     let rate = done_percent(summary.done, summary.total);
     let row = div()
@@ -645,6 +729,7 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
             &format!("已完成 {} · 逾期 {}", summary.done_today, summary.overdue),
             &summary.daily_done,
             false,
+            epoch,
         ))
         .child(vital_card(
             &p,
@@ -656,6 +741,7 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
             &format!("未完成 {} · 项目 {}", summary.undone, summary.projects),
             &summary.daily_created,
             false,
+            epoch,
         ))
         .child(vital_card(
             &p,
@@ -667,6 +753,7 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
             &format!("已完成 {} · 本周 {}", summary.done, summary.week),
             &summary.daily_done,
             false,
+            epoch,
         ))
         .child(vital_card(
             &p,
@@ -678,6 +765,7 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
             "需要尽快处理",
             &summary.daily_done,
             true,
+            epoch,
         ))
         .child(vital_card(
             &p,
@@ -689,6 +777,7 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
             "标记为星标的关注任务",
             &summary.daily_done,
             false,
+            epoch,
         ));
 
     let secondary = div()
@@ -703,16 +792,20 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
         .bg(p.card())
         .child(stat_pair(
             &p,
+            "streak-current",
             "连续完成",
             format!("{} 天", data.streak.current),
             format!("最长 {} 天", data.streak.best),
+            epoch,
         ))
         .child(div().w(px(1.)).h(px(24.)).bg(p.stroke))
         .child(stat_pair(
             &p,
+            "streak-30d",
             "近 30 天完成",
             data.overview.done_last_30d.to_string(),
             format!("近 7 天 {}", data.overview.done_last_7d),
+            epoch,
         ));
 
     div()
@@ -726,7 +819,14 @@ fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> 
 }
 
 /// 摘要条里的「标签 + 数值 + 补充」一组。
-fn stat_pair(p: &Palette, label: &'static str, value: String, hint: String) -> AnyElement {
+fn stat_pair(
+    p: &Palette,
+    id: &'static str,
+    label: &'static str,
+    value: String,
+    hint: String,
+    epoch: u64,
+) -> AnyElement {
     div()
         .flex()
         .items_baseline()
@@ -743,7 +843,7 @@ fn stat_pair(p: &Palette, label: &'static str, value: String, hint: String) -> A
                 .text_size(crate::theme::font(FONT_XXL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
-                .child(value),
+                .child(animated_counter(&value, id.to_string(), epoch)),
         )
         .child(
             div()
@@ -766,6 +866,7 @@ fn vital_card(
     sub: &str,
     series: &[(String, i64)],
     danger: bool,
+    epoch: u64,
 ) -> AnyElement {
     let p = *p;
     let max = series
@@ -836,7 +937,7 @@ fn vital_card(
                         } else {
                             p.ink
                         })
-                        .child(value.to_string()),
+                        .child(animated_counter(value, id.to_string(), epoch)),
                 )
                 .child(
                     div()
@@ -1002,7 +1103,7 @@ fn month_labels_row(p: &Palette, layout: &HeatmapLayout) -> Div {
 }
 
 /// 项目分布卡：标题行 + 每项目一行（名称、完成/总数、双段条）。
-fn projects_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+fn projects_card(p: &Palette, data: &StatsAggregate, epoch: u64) -> AnyElement {
     let rows = &data.by_project;
     let max_total = rows
         .iter()
@@ -1037,24 +1138,30 @@ fn projects_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
             if row.done_count + row.pending_count <= 0 {
                 continue;
             }
-            list = list.child(project_row(p, row, max_total));
+            list = list.child(project_row(
+                p,
+                row,
+                max_total,
+                format!("proj-{}", row.project_uuid.as_deref().unwrap_or("none")),
+                epoch,
+            ));
         }
         list.into_any_element()
     };
 
-    widgets::card(p)
+    let card = widgets::card(p)
         .flex()
         .flex_col()
         .gap(px(SPACE_LG))
         .p(px(SPACE_XL))
         .w_full()
         .child(header)
-        .child(body)
-        .into_any_element()
+        .child(body);
+    reveal_card(epoch, "projects", 1, card)
 }
 
 /// 优先级分布卡：六档的完成/未完成双段条（Tauri `stats-page.tsx` 同字段）。
-fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+fn priority_card(p: &Palette, data: &StatsAggregate, epoch: u64) -> AnyElement {
     let mut counts = [(0i64, 0i64); 6];
     for row in &data.by_priority {
         if let Some(slot) = counts.get_mut(row.priority as usize) {
@@ -1097,18 +1204,20 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                         .rounded(px(RADIUS_PILL))
                         .overflow_hidden()
                         .bg(p.stroke.alpha(0.25))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(done as f32 / max_total as f32))
-                                .bg(color),
-                        )
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(pending as f32 / max_total as f32))
-                                .bg(color.opacity(0.28)),
-                        ),
+                        .child(grow_bar(
+                            done as f32 / max_total as f32,
+                            DIST_BAR_HEIGHT,
+                            color,
+                            format!("priority-{priority}-done"),
+                            epoch,
+                        ))
+                        .child(grow_bar(
+                            pending as f32 / max_total as f32,
+                            DIST_BAR_HEIGHT,
+                            color.opacity(0.28),
+                            format!("priority-{priority}-pending"),
+                            epoch,
+                        )),
                 )
                 .child(
                     div()
@@ -1130,7 +1239,7 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
     } else {
         list.into_any_element()
     };
-    widgets::card(p)
+    let card = widgets::card(p)
         .flex()
         .flex_col()
         .gap(px(SPACE_LG))
@@ -1151,12 +1260,12 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 .child(div().flex_1())
                 .child(widgets::count_pill(p, format!("{total} 个任务"))),
         )
-        .child(body)
-        .into_any_element()
+        .child(body);
+    reveal_card(epoch, "priority", 2, card)
 }
 
 /// 星期分布卡：周一至周日的完成数柱状（Tauri `stats-page.tsx` 同字段）。
-fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+fn weekday_card(p: &Palette, data: &StatsAggregate, epoch: u64) -> AnyElement {
     let mut counts = [0i64; 7];
     for row in &data.by_weekday {
         if let Some(slot) = counts.get_mut(row.weekday as usize) {
@@ -1211,7 +1320,7 @@ fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 ),
         );
     }
-    widgets::card(p)
+    let card = widgets::card(p)
         .flex()
         .flex_col()
         .gap(px(SPACE_LG))
@@ -1232,12 +1341,18 @@ fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 .child(div().flex_1())
                 .child(widgets::count_pill(p, format!("已完成 {total}"))),
         )
-        .child(bars)
-        .into_any_element()
+        .child(bars);
+    reveal_card(epoch, "weekday", 3, card)
 }
 
 /// 一行项目分布：名称（16 字符截断）+ 完成/总数 + 双段条。
-fn project_row(p: &Palette, row: &ProjectDistRow, max_total: i64) -> AnyElement {
+fn project_row(
+    p: &Palette,
+    row: &ProjectDistRow,
+    max_total: i64,
+    id: String,
+    epoch: u64,
+) -> AnyElement {
     let total = row.done_count + row.pending_count;
     let (done_pct, pending_pct) = dist_bar_segments(row.done_count, row.pending_count, max_total);
     let name = row
@@ -1253,18 +1368,20 @@ fn project_row(p: &Palette, row: &ProjectDistRow, max_total: i64) -> AnyElement 
         .w_full()
         .rounded(px(RADIUS_PILL))
         .overflow_hidden()
-        .child(
-            div()
-                .h(px(DIST_BAR_HEIGHT))
-                .w(relative(pct_ratio(done_pct)))
-                .bg(p.accent),
-        )
-        .child(
-            div()
-                .h(px(DIST_BAR_HEIGHT))
-                .w(relative(pct_ratio(pending_pct)))
-                .bg(p.stroke.alpha(0.3)),
-        );
+        .child(grow_bar(
+            pct_ratio(done_pct),
+            DIST_BAR_HEIGHT,
+            p.accent,
+            format!("{id}-done"),
+            epoch,
+        ))
+        .child(grow_bar(
+            pct_ratio(pending_pct),
+            DIST_BAR_HEIGHT,
+            p.stroke.alpha(0.3),
+            format!("{id}-pending"),
+            epoch,
+        ));
 
     div()
         .flex()
@@ -1361,18 +1478,62 @@ fn empty_view(p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// 加载中占位。
+/// 加载中占位：骨架卡（呼吸脉动 + 读屏「加载中」；减弱动效静态占位）。
 fn loading_view(p: &Palette) -> AnyElement {
-    div()
+    let p = *p;
+    let mut cards = div().flex().flex_row().gap(px(SPACE_LG)).w_full();
+    for _ in 0..5 {
+        cards = cards.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(SPACE_LG))
+                .p(px(SPACE_XL))
+                .rounded(px(RADIUS_CARD))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.card())
+                .child(skeleton::line(&p, SPACE_XXXL * 2., SPACE_MD))
+                .child(skeleton::block(&p, SPACE_XXXL * 3., SPACE_XXL * 1.6))
+                .child(skeleton::line(&p, SPACE_XXXL * 3., SPACE_MD)),
+        );
+    }
+    let body = div()
         .flex()
-        .items_center()
-        .justify_center()
+        .flex_col()
+        .gap(px(SPACE_XXXL))
         .w_full()
-        .py(px(96.))
-        .text_size(crate::theme::font(FONT_SM))
-        .text_color(p.muted)
-        .child(crate::ui::spinner::spinner_text(p, "加载中…"))
-        .into_any_element()
+        .child(cards)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_LG))
+                .p(px(SPACE_XL))
+                .rounded(px(RADIUS_CARD))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.card())
+                .child(skeleton::line(&p, SPACE_XXXL * 2., SPACE_MD))
+                .child(skeleton::block(&p, SPACE_XXXL * 14., SPACE_XXXL * 5.)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_LG))
+                .p(px(SPACE_XL))
+                .rounded(px(RADIUS_CARD))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.card())
+                .child(skeleton::line(&p, SPACE_XXXL * 2., SPACE_MD))
+                .child(skeleton::line(&p, SPACE_XXXL * 10., SPACE_XL))
+                .child(skeleton::line(&p, SPACE_XXXL * 8., SPACE_XL)),
+        );
+    skeleton::pulse("stats-loading", body)
 }
 
 #[cfg(test)]

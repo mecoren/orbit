@@ -136,3 +136,99 @@ pub fn card_shadow(dark: bool, hover: bool) -> Vec<BoxShadow> {
 pub fn scrim(palette: &crate::theme::Palette) -> Hsla {
     palette.scrim
 }
+
+// ───────────────────────── 错峰揭示 / 数值滚动 / 骨架（R64） ─────────────────────────
+
+/// 列表/卡片错峰步长（毫秒）：总延迟封顶，不随列表长度线性增长。
+pub const STAGGER_STEP_MS: u64 = 18;
+/// 错峰总延迟上界（毫秒）：第 11 项起同批入场。
+pub const STAGGER_MAX_MS: u64 = 180;
+/// 单个元素揭示时长（毫秒）。
+pub const REVEAL_ITEM_MS: u64 = 220;
+/// 整批揭示总时长（毫秒）= 错峰上界 + 单项时长。
+pub const REVEAL_TOTAL_MS: u64 = STAGGER_MAX_MS + REVEAL_ITEM_MS;
+/// 数值滚动时长（毫秒）。
+pub const COUNT_MS: u64 = 400;
+/// 骨架呼吸周期（毫秒）。
+pub const SKELETON_PULSE_MS: u64 = 900;
+/// 揭示起始纵向偏移（px）。
+pub const REVEAL_SHIFT_PX: f32 = 6.;
+
+/// 第 `index` 项的错峰起始延迟（毫秒，封顶 `STAGGER_MAX_MS`）。
+pub fn stagger_delay_ms(index: usize) -> u64 {
+    (index as u64)
+        .saturating_mul(STAGGER_STEP_MS)
+        .min(STAGGER_MAX_MS)
+}
+
+/// 给定整批进度 0..1 与项下标，返回该项的本地揭示进度 0..1。
+pub fn reveal_progress(overall: f32, index: usize) -> f32 {
+    let total = REVEAL_TOTAL_MS as f32;
+    let elapsed = overall.clamp(0., 1.) * total;
+    ((elapsed - stagger_delay_ms(index) as f32) / REVEAL_ITEM_MS as f32).clamp(0., 1.)
+}
+
+/// 减弱动效时直接返回终态 1；否则同 [`reveal_progress`]。
+pub fn reveal_progress_or(overall: f32, index: usize, reduced: bool) -> f32 {
+    if reduced {
+        1.
+    } else {
+        reveal_progress(overall, index)
+    }
+}
+
+/// 揭示进度 → 不透明度。
+pub fn reveal_opacity(progress: f32) -> f32 {
+    progress.clamp(0., 1.)
+}
+
+/// 揭示进度 → 纵向起始偏移（px，线性收敛到 0）。
+pub fn reveal_offset(progress: f32) -> f32 {
+    (1. - progress.clamp(0., 1.)) * REVEAL_SHIFT_PX
+}
+
+/// 数值滚动：进度 → 当前值。
+pub fn count_value(progress: f32, target: f64) -> f64 {
+    target * f64::from(progress.clamp(0., 1.))
+}
+
+/// 数值滚动（带减弱动效闸门：直接落目标值）。
+pub fn count_display(target: f64, progress: f32, reduced: bool) -> f64 {
+    if reduced {
+        target
+    } else {
+        count_value(progress, target)
+    }
+}
+
+/// 把「前缀数字 + 后缀」文案按进度滚动（如 `45%` / `7 天` / `128`）。
+/// 无数字前缀的文案原样返回；减弱动效时原样返回。
+pub fn count_text(raw: &str, progress: f32, reduced: bool) -> String {
+    if reduced {
+        return raw.to_string();
+    }
+    let trimmed = raw.trim();
+    let split = trimmed
+        .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
+        .unwrap_or(trimmed.len());
+    let (number, suffix) = trimmed.split_at(split);
+    let Ok(target) = number.parse::<f64>() else {
+        return raw.to_string();
+    };
+    let decimals = number
+        .split_once('.')
+        .map(|(_, frac)| frac.len())
+        .unwrap_or(0);
+    let value = count_display(target, progress, false);
+    if decimals > 0 {
+        format!("{value:.decimals$}{suffix}")
+    } else {
+        format!("{}{suffix}", value.round() as i64)
+    }
+}
+
+/// 骨架呼吸不透明度：0→1（亮）→0.55（暗）→1 周期变化。
+pub fn skeleton_opacity(progress: f32) -> f32 {
+    let phase = progress.clamp(0., 1.) * std::f32::consts::TAU;
+    0.55 + 0.45 * (0.5 + 0.5 * phase.cos())
+}

@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### R64（阶段三）：GPUI UI 表现力——减弱动效设置、骨架与动效原语（2026-12-25）
+
+- **减弱动效设置**：`Settings.reduce_motion`（跟随系统/开启/关闭，本机设置）+ 外观页分段行 + `SettingsEvent::ReduceMotionChanged` 即时刷新；`theme::reduced_motion` 支持运行期覆盖。
+- **原语**：`ui/motion.rs` 错峰揭示/数值滚动/骨架脉动纯函数；新增 `ui/skeleton.rs`（呼吸骨架 + 读屏「加载中」，减弱动效静态占位；style audit 原语 18 文件）。
+- **五处接入**：统计页骨架加载 + 数字滚动 + 分布条增长 + 热力图/分布卡错峰揭示；日历切期揭示；详情骨架加载 + 任务切换揭示；列表完成态复选框一次反馈；全局搜索/命令面板 167ms 入场。
+- **验证**：pure_logic **177**（新增 4 例）、check/clippy/fmt 0、geometry OK、debug e2e **21/21**、visual-baseline **6/6 maxDistance=1**、style audit 100/100、scorecard gate OK；docs/60 阶段三。
+
 ### R64（阶段二）：GPUI 运行时性能——写路径本地增量补丁、启动预取与视图物化收敛（2026-12-25）
 
 - **写路径零整快照重载**：`Snapshot` 本地增量层（O(1) 计数、id 下标、标签/提醒/项目投影）+ 写路径切换（快速添加创建、单/批量删除、清除截止、设置提醒、标签挂卸、新建项目、无重复派生的批量完成）；`load_snapshot` 按存活任务裁剪投影；`create_task_full`/`create_project` 返回落库模型。

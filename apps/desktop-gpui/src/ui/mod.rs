@@ -12,7 +12,8 @@
 //! - [`toggle`] 40×20 开关；
 //! - [`tooltip`] 12px 系统提示浮层；
 //! - [`scrollbar`] Argus 自绘滚动条（10px 槽 / 4px 拇指 / 轨道按压连翻）；
-//! - [`shell`] 窗口按钮、页签、导航行、状态栏片段。
+//! - [`shell`] 窗口按钮、页签、导航行、状态栏片段；
+//! - [`skeleton`] 加载骨架（呼吸脉动块 + 读屏「加载中」）。
 
 pub mod field;
 pub mod flip;
@@ -26,6 +27,7 @@ pub mod segmented;
 pub mod select;
 pub mod settings;
 pub mod shell;
+pub mod skeleton;
 pub mod smooth_scroll;
 pub mod spinner;
 pub mod toast;

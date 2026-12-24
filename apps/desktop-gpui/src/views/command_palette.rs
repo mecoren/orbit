@@ -14,11 +14,12 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle,
-    SharedString, Subscription, Window, div, px,
+    Animation, AnimationExt as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Role, ScrollHandle, SharedString, Subscription, Window, div, px,
 };
 
 use crate::theme::{Palette, RADIUS_CARD};
+use crate::ui::motion;
 use crate::ui::tokens::*;
 use crate::ui::widgets;
 
@@ -661,6 +662,12 @@ impl Render for CommandPalette {
                             .child("↑↓ 选择")
                             .child("Enter 执行")
                             .child("Esc 关闭"),
+                    )
+                    .with_animation(
+                        "command-panel-enter",
+                        Animation::new(motion::duration(motion::BASE))
+                            .with_easing(motion::ease_out()),
+                        |panel, delta| panel.opacity(delta).top(px((1. - delta) * 6.)),
                     ),
             )
             .into_any_element()

@@ -1244,6 +1244,7 @@ impl OrbitApp {
         preboot: Option<service::Preboot>,
     ) -> Self {
         let settings = settings::load();
+        theme::set_reduced_motion_override(settings.reduce_motion);
         let dark = settings::initial_dark_for(&settings).unwrap_or_else(|| {
             matches!(
                 window.appearance(),
@@ -1914,6 +1915,11 @@ impl OrbitApp {
                 SettingsEvent::FollowSystemAccentChanged(follow) => {
                     theme::set_follow_system_accent(*follow);
                     theme::apply(this.dark, Some(window), cx);
+                    cx.notify();
+                }
+                SettingsEvent::ReduceMotionChanged(value) => {
+                    theme::set_reduced_motion_override(*value);
+                    cx.set_reduce_motion(theme::reduced_motion());
                     cx.notify();
                 }
                 SettingsEvent::DataChanged => {

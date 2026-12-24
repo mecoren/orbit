@@ -110,7 +110,7 @@ impl OrbitApp {
                 || stats.today_planned_minutes.max(0) > 0
                 || self.capacity_minutes.is_some()
         };
-        div()
+        let container = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -120,7 +120,34 @@ impl OrbitApp {
             .child(self.calendar_quick_add(&p, cx))
             .child(self.calendar_toolbar(&p, cx))
             .when(has_today_strip, |column| column.child(self.today_strip(&p)))
-            .child(card)
+            .child(card);
+        if crate::theme::reduced_motion() {
+            return container.into_any_element();
+        }
+        let (mode, anchor) = match self.calendar_sub_mode {
+            CalendarSubMode::Month => ("month", self.calendar_month),
+            CalendarSubMode::Week => ("week", self.calendar_day.unwrap_or(self.calendar_month)),
+            CalendarSubMode::Timeline => {
+                ("timeline", self.calendar_day.unwrap_or(self.calendar_month))
+            }
+            CalendarSubMode::Year => ("year", self.calendar_month),
+            CalendarSubMode::Agenda => ("agenda", self.calendar_month),
+        };
+        let reveal_key = format!("cal-reveal-{mode}-{anchor}");
+        container
+            .with_animation(
+                ElementId::Name(reveal_key.into()),
+                Animation::new(motion::duration(std::time::Duration::from_millis(
+                    motion::REVEAL_TOTAL_MS,
+                )))
+                .with_easing(motion::ease_out()),
+                move |element, delta| {
+                    let local = motion::reveal_progress_or(delta, 0, false);
+                    element
+                        .opacity(motion::reveal_opacity(local))
+                        .top(px(motion::reveal_offset(local)))
+                },
+            )
             .into_any_element()
     }
     /// 日历外层工具栏（Tauri `calendar-view.tsx` 工具栏 1:1）：大标题 +
