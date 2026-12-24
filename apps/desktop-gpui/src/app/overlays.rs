@@ -794,7 +794,22 @@ impl OrbitApp {
                                     .border_color(if selected { p.accent } else { p.stroke })
                                     .bg(project_color(color))
                                     .cursor_pointer()
+                                    .focus_visible(move |style| style.border_color(p.accent))
                                     .hover(move |style| style.border_color(p.accent))
+                                    .on_key_down(cx.listener(
+                                        move |this, event: &gpui_kit::KeyDownEvent, _window, cx| {
+                                            if matches!(
+                                                event.keystroke.key.as_str(),
+                                                "enter" | "space"
+                                            ) {
+                                                cx.stop_propagation();
+                                                if let Some(edit) = this.edit_project.as_mut() {
+                                                    edit.hex_color = color.to_string();
+                                                    cx.notify();
+                                                }
+                                            }
+                                        },
+                                    ))
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _window, cx| {
                                             if let Some(edit) = this.edit_project.as_mut() {
@@ -862,11 +877,26 @@ impl OrbitApp {
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(if selected { p.accent } else { p.muted })
                                     .cursor_pointer()
+                                    .focus_visible(move |style| style.border_color(p.accent))
                                     .hover(
                                         move |style| {
                                             if selected { style } else { style.bg(p.hover) }
                                         },
                                     )
+                                    .on_key_down(cx.listener(
+                                        move |this, event: &gpui_kit::KeyDownEvent, _window, cx| {
+                                            if matches!(
+                                                event.keystroke.key.as_str(),
+                                                "enter" | "space"
+                                            ) {
+                                                cx.stop_propagation();
+                                                if let Some(edit) = this.edit_project.as_mut() {
+                                                    edit.review_days = days;
+                                                    cx.notify();
+                                                }
+                                            }
+                                        },
+                                    ))
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _window, cx| {
                                             if let Some(edit) = this.edit_project.as_mut() {

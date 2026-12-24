@@ -106,3 +106,25 @@
 
 - 统计 100k 聚合耗时未变（core SQL 口径）；骨架只改善加载观感。
 - 减弱动效设置为本机偏好，不同步跨设备；列表完成反馈为轻量不透明度脉冲（GPUI 0.3 无任意子树绘制期变换，沿用 FLIP 的 top 偏移近似边界）。
+
+## 阶段四：功能覆盖——Logbook 2.0 与无障碍残项收口
+
+### 落地
+
+- **Logbook 2.0 纯逻辑（`logic.rs`）**：`LogbookRange`（全部/近 7/30/90 天，按本地完成日）、`LogbookProject`（全部/未分组/项目）、`logbook_done_day`、`matches_logbook`、`filter_logbook`、`summarize_logbook`（累计完成 / 活跃天数 / 最近完成日）、`logbook_latest_label`（今天 / M月d日 / 更早）。
+- **筛选接入行缓存**：`OrbitApp.logbook_range/logbook_project` 会话态；`RowsCache` 缓存键纳入两字段；`visible_rows` 在 Done 视图把 Logbook 谓词并入现有 prefilter（与关键词/工具栏筛选单趟扫描），`set_logbook_range/set_logbook_project/clear_logbook_filters` 变更即失效行缓存并同步视图。
+- **Logbook 摘要 + 筛选条（`app/cards.rs`）**：Done 视图卡片头下新增 36px 工具条——左侧「累计完成 N · 活跃 D 天 · 最近完成 X」；时间范围 4 档按钮（当前档强调胶囊）；项目筛选菜单（全部项目/未分组/各活跃项目，带勾选态与项目色）；有筛选时出现「清除筛选」。
+- **空态区分**：已有完成记录但被筛选清空 → 「当前筛选下没有完成记录」+「清除筛选」按钮；从未有完成记录保持原「还没有完成记录」空态。
+- **行快捷动作（`app/task_row.rs`）**：Done 视图完成行行尾新增「恢复为待办」（复用 `toggle_task` 乐观补丁 + 撤销）与「删除（可撤销）」（复用 `delete_task` 软删 + 撤销条），均带 aria_label 与 500ms 悬浮提示；右键菜单既有动作保持不变。
+- **无障碍残项**：`ui/toggle.rs` 禁用态在描述外补 `aria_value("不可用")`；项目编辑弹层的颜色色板与回顾节奏选项在既有 `role=Button`/`aria_toggled`/`tab_index(0)` 基础上补 Enter/Space 键盘激活与 `focus_visible` 焦点环（键盘可达闭环）。
+
+### 验证（阶段四）
+
+- `pure_logic` **178 passed**（新增 `logbook_filters_project_range_and_summarizes`：范围/项目/未分组过滤、摘要与最近完成文案、Done 投影 prefilter 接入）；`workflow` **4 passed**。
+- check / clippy / fmt 0；debug exe `check-geometry` OK；`e2e-smoke` **21/21**。
+- 静态门禁（style audit / scorecard / parity / ui-entry / cross-shell / audit-unbounded）沿用全绿。
+
+### 边界（阶段四）
+
+- Logbook 筛选为会话级状态（不写 settings，重开归「全部」）；`done_at` 缺失的脏行只在「全部」范围出现（与既有「更早」分组一致），不计入活跃天数/最近完成日。
+- 详情关联选择器沿用既有焦点陷阱结构未重构；本轮无障碍收口聚焦禁用开关与项目编辑键盘激活。

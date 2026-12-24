@@ -686,6 +686,10 @@ pub struct OrbitApp {
     /// 本页首帧 paint 探针（零尺寸 canvas 的 paint 回调写入）。
     page_presented: std::rc::Rc<std::cell::Cell<bool>>,
     selection: Selection,
+    /// Logbook（已完成视图）时间范围筛选（会话级）。
+    logbook_range: logic::LogbookRange,
+    /// Logbook 项目筛选（会话级）。
+    logbook_project: logic::LogbookProject,
     phase: Phase,
     error: Option<SharedString>,
     service: CoreService,
@@ -1174,6 +1178,8 @@ struct NavIndex {
 struct RowsCache {
     snapshot_rev: u64,
     selection: Selection,
+    logbook_range: logic::LogbookRange,
+    logbook_project: logic::LogbookProject,
     /// 只影响行构建的偏好子集（hide_done / sort_key / 方向）：侧栏宽、
     /// 表格列宽、看板分组等变化不再连带重跑 50k 过滤+排序。
     rows_key: (bool, SortKey, SortDir),
@@ -1418,6 +1424,8 @@ impl OrbitApp {
             page_pending: false,
             page_presented: std::rc::Rc::new(std::cell::Cell::new(false)),
             selection,
+            logbook_range: logic::LogbookRange::All,
+            logbook_project: logic::LogbookProject::All,
             phase: Phase::Checking,
             error: None,
             service,

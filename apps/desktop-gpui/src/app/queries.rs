@@ -300,6 +300,8 @@ impl OrbitApp {
             && cached.status_filter == self.status_filter
             && cached.priority_filter == self.priority_filter
             && cached.label_filter == self.label_filter
+            && cached.logbook_range == self.logbook_range
+            && cached.logbook_project == self.logbook_project
         {
             return cached.rows.clone();
         }
@@ -321,8 +323,15 @@ impl OrbitApp {
             .active_filter
             .as_ref()
             .map(|(_, _, conditions)| conditions);
-        let needs_prefilter =
-            conditions.is_some() || has_toolbar_filters || project_scope.is_some();
+        let logbook_active = self.selection.quick_view() == Some(QuickView::Done)
+            && (self.logbook_range != logic::LogbookRange::All
+                || self.logbook_project != logic::LogbookProject::All);
+        let logbook_range = self.logbook_range;
+        let logbook_project = self.logbook_project;
+        let needs_prefilter = conditions.is_some()
+            || has_toolbar_filters
+            || project_scope.is_some()
+            || logbook_active;
         // N3：保存筛选/工具栏筛选/项目作用域谓词下推，和可见性/关键词合成一趟扫描。
         let prefilter = needs_prefilter.then_some(|task: &TodoTaskListItem| -> bool {
             if let Some(conditions) = conditions
@@ -364,7 +373,8 @@ impl OrbitApp {
             {
                 return false;
             }
-            true
+            !logbook_active
+                || logic::matches_logbook(task, logbook_range, logbook_project, today_zero)
         });
         let rows_selection = match self.selection {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
@@ -423,6 +433,8 @@ impl OrbitApp {
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
+            logbook_range: self.logbook_range,
+            logbook_project: self.logbook_project,
             rows_key: self.rows_cache_key(),
             keyword: self.keyword.clone(),
             collapsed: self.collapsed.clone(),
@@ -466,6 +478,57 @@ impl OrbitApp {
         self.release_task_view_caches();
         self.sync_views(cx);
         cx.notify();
+    }
+
+    /// Logbook 筛选是否激活（项目/时间范围任一非 All）。
+    pub(super) fn logbook_filters_active(&self) -> bool {
+        self.logbook_range != logic::LogbookRange::All
+            || self.logbook_project != logic::LogbookProject::All
+    }
+
+    pub(super) fn set_logbook_range(&mut self, range: logic::LogbookRange, cx: &mut Context<Self>) {
+        if self.logbook_range != range {
+            self.logbook_range = range;
+            *self.rows_cache.borrow_mut() = None;
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_logbook_project(
+        &mut self,
+        project: logic::LogbookProject,
+        cx: &mut Context<Self>,
+    ) {
+        if self.logbook_project != project {
+            self.logbook_project = project;
+            *self.rows_cache.borrow_mut() = None;
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn clear_logbook_filters(&mut self, cx: &mut Context<Self>) {
+        if self.logbook_filters_active() {
+            self.logbook_range = logic::LogbookRange::All;
+            self.logbook_project = logic::LogbookProject::All;
+            *self.rows_cache.borrow_mut() = None;
+            self.sync_views(cx);
+            cx.notify();
+        }
+    }
+
+    /// 当前 Logbook 过滤结果摘要（可见下标口径；与列表行缓存同源）。
+    pub(super) fn logbook_summary(&self) -> logic::LogbookSummary {
+        let _ = self.visible_rows();
+        let cache = self.rows_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return logic::LogbookSummary::default();
+        };
+        let Some(snapshot) = &self.snapshot else {
+            return logic::LogbookSummary::default();
+        };
+        logic::summarize_logbook(&snapshot.tasks, &cache.indices)
     }
 
     /// 快速添加/复制路径的本地插入（不重拉整快照）。

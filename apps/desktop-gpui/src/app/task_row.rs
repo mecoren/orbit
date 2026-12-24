@@ -456,6 +456,53 @@ impl OrbitApp {
                     cx,
                 )
             })
+            .when(
+                self.selection.quick_view() == Some(QuickView::Done) && done,
+                |row| {
+                    row.child({
+                        let button = widgets::icon_button(
+                            &p,
+                            ("restore-task", id as usize),
+                            icons::ARCHIVE_RESTORE,
+                            24.,
+                            false,
+                        )
+                        .aria_label("恢复为待办")
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| this.toggle_task(id, true, cx),
+                        ));
+                        crate::ui::tooltip::trigger_styled(
+                            ("restore-task-tip", id as usize),
+                            "恢复为待办",
+                            None,
+                            |inner| inner.flex_shrink_0(),
+                            button,
+                            cx,
+                        )
+                    })
+                    .child({
+                        let button = widgets::icon_button(
+                            &p,
+                            ("delete-task", id as usize),
+                            icons::TRASH,
+                            24.,
+                            false,
+                        )
+                        .aria_label("删除")
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| this.delete_task(id, cx),
+                        ));
+                        crate::ui::tooltip::trigger_styled(
+                            ("delete-task-tip", id as usize),
+                            "删除（可撤销）",
+                            None,
+                            |inner| inner.flex_shrink_0(),
+                            button,
+                            cx,
+                        )
+                    })
+                },
+            )
             .when(self.prefs.sort_key == SortKey::Manual, {
                 let drag_entity = drag_entity.clone();
                 let title = task.title.clone();

@@ -4350,3 +4350,101 @@ fn reduce_motion_setting_roundtrips_in_settings_json() {
         serde_json::from_str("{}").expect("deserialize empty settings");
     assert_eq!(missing.reduce_motion, None);
 }
+
+#[test]
+fn logbook_filters_project_range_and_summarizes() {
+    use orbit_gpui::logic::{
+        LogbookProject, LogbookRange, filter_logbook, logbook_latest_label, matches_logbook,
+        summarize_logbook,
+    };
+    let today = logic::today_zero();
+    let day_ms = 86_400_000i64;
+    let mut today_done = timeline_task(1, None, None, None);
+    today_done.done = 1;
+    today_done.done_at = Some(today + 3_600_000);
+    today_done.project_id = Some(10);
+    let mut ten_days = timeline_task(2, None, None, None);
+    ten_days.done = 1;
+    ten_days.done_at = Some(today - 10 * day_ms + 3_600_000);
+    ten_days.project_id = Some(10);
+    let mut forty_days = timeline_task(3, None, None, None);
+    forty_days.done = 1;
+    forty_days.done_at = Some(today - 40 * day_ms + 3_600_000);
+    let pending = timeline_task(4, None, None, None);
+    let mut dirty = timeline_task(5, None, None, None);
+    dirty.done = 1;
+    dirty.done_at = None;
+    let tasks = [today_done, ten_days, forty_days, pending, dirty];
+
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::Days7, LogbookProject::All),
+        vec![0]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::Days30, LogbookProject::All),
+        vec![0, 1]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::Days90, LogbookProject::All),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        filter_logbook(
+            &tasks,
+            today,
+            LogbookRange::All,
+            LogbookProject::Project(10)
+        ),
+        vec![0, 1]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::All, LogbookProject::Ungrouped),
+        vec![2, 4]
+    );
+    assert_eq!(
+        filter_logbook(&tasks, today, LogbookRange::All, LogbookProject::All),
+        vec![0, 1, 2, 4]
+    );
+    assert!(!matches_logbook(
+        &tasks[3],
+        LogbookRange::All,
+        LogbookProject::All,
+        today
+    ));
+
+    let summary = summarize_logbook(&tasks, &[0, 1, 2, 4]);
+    assert_eq!(summary.total, 4);
+    assert_eq!(summary.active_days, 3);
+    assert!(summary.latest_day.is_some());
+    assert_eq!(
+        logbook_latest_label(summary.latest_day.unwrap(), today),
+        "今天"
+    );
+    assert_ne!(
+        logbook_latest_label(summary.latest_day.unwrap() - 40, today),
+        "今天"
+    );
+
+    // 预过滤接入 Done 投影：只剩 30 天内的完成行（今天 + 10 天前）。
+    let mut prefs = orbit_gpui::state::Prefs::default();
+    prefs.sort_key = orbit_gpui::state::SortKey::Due;
+    let projection = logic::build_list_projection(
+        &tasks,
+        orbit_gpui::state::Selection::QuickView(orbit_gpui::state::QuickView::Done),
+        &prefs,
+        "",
+        &Default::default(),
+        Some(&|task: &TodoTaskListItem| {
+            matches_logbook(task, LogbookRange::Days30, LogbookProject::All, today)
+        }),
+    );
+    let task_ids: Vec<i64> = projection
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            logic::ListRow::Task(index) => Some(tasks[*index].id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(task_ids, vec![1, 2]);
+}
