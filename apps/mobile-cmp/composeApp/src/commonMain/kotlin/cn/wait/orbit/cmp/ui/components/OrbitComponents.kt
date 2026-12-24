@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -58,6 +59,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -98,7 +101,6 @@ import kotlinx.coroutines.delay
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -157,10 +159,11 @@ fun Modifier.orbitCombinedClickable(
     onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     role: Role? = null,
+    interactionSource: MutableInteractionSource? = null,
 ): Modifier {
-    val interactionSource = remember { MutableInteractionSource() }
+    val source = remember(interactionSource) { interactionSource ?: MutableInteractionSource() }
     return combinedClickable(
-        interactionSource = interactionSource,
+        interactionSource = source,
         indication = LocalIndication.current,
         enabled = enabled,
         role = role,
@@ -272,7 +275,7 @@ fun OrbitPageHeader(
                         Row(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .height(44.dp)
+                                .height(48.dp)
                                 .padding(end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -314,13 +317,22 @@ fun OrbitIconButton(
     compact: Boolean = false,
 ) {
     val minTarget = if (compact) 44.dp else 48.dp
-    IconButton(
-        onClick = onClick,
-        modifier = modifier,
-        minWidth = minTarget,
-        minHeight = minTarget,
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier =
+            modifier
+                .sizeIn(minWidth = minTarget, minHeight = minTarget)
+                .clip(CircleShape)
+                .orbitHoverFocusRing(interaction, cornerRadius = minTarget / 2)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
     ) {
-        OrbitIcon(icon, tint, size = size, contentDescription = contentDescription)
+        OrbitIcon(icon, tint, size = size)
     }
 }
 

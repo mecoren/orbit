@@ -32,6 +32,12 @@
 - **内存/主线程**：`BoundedProjectionCache` 管理 32/16/4 项有界 LRU；底栏今日计数、每日摘要、启动器角标与桌面小组件统一由一次摘要扫描产出；搜索/统计/投影派生状态均不持久化、不进同步。
 - **验证**：`CmpScorecardTest` 记分板 50 项门禁 + `--self-test` 5 项通过；新增 `Round39RuntimeLogicTest` 6 例、`Round39RepositoryTest` 3 例、`JournalPersistenceTest` +4 例；全量 `desktopTest` 与 Android Debug 构建见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
 
+### CMP 第三十九轮（阶段二）：宽屏自适应工作区与交互层（2026-12-24）
+
+- **UI/布局**：窗口分级 Compact <840 / Medium 840–1199 / Expanded ≥1200；Expanded 下任务详情以 360–480dp 右栏嵌入，左侧保留今天/清单/日历/矩阵/搜索/完成历史/任务列表主栏与常驻导航轨，点另一任务原地替换详情、关闭/返回收栏；缩窄到 Medium/Compact 保留页面栈与滚动状态并退回全屏详情，再扩宽恢复分栏。
+- **交互/无障碍**：任务行与自绘 48dp `OrbitIconButton` 接 hover/focus 环（2dp 主题色 focus），页头动作槽 48dp；详情栏轻滑淡入遵循减弱动态；`SaveableStateHolder` 保存主栏/详情滚动状态。
+- **验证**：新增 `Round39WideWorkspaceTest` 3 例 + `Round39AdaptiveLogicTest` 2 例；`OrbitUiSmokeTest` 2 例、`OrbitA11yTest` 4 例、`OrbitGlassTest` 4 例、`NavigationIntentUiTest` 3 例通过；浅/深色 1200×800 与 900×800 截图本机留存并目检；全量测试与 Android 构建记录见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
+
 ### R63（切片 3）：GPUI 快照快通道非空列直读微优化（2026-12-24）
 
 - **性能**：`snapshot_fast` 对迁移 DDL 保证 NOT NULL 的列（id/title/priority/status/done/数值/时间戳）免去逐列 `sqlite3_column_type` 二次 FFI，可空列仍保留 NULL 判定；标签投影同步直读；删除 4 个不再使用的辅助函数。release 探针受宿主抖动影响（tasks 24–45ms、`load_snapshot` 33–35ms 与切片 1 同档），不宣称显著收益；等价性/连接复用/标签投影 3 单测全绿。

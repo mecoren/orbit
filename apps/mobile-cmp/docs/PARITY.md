@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十九轮运行时引擎）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十九轮阶段二宽屏工作区）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -425,6 +425,16 @@
 | 有界投影缓存与统一摘要 | ✅ | `BoundedProjectionCache` 32/16/4 项有界 LRU；`repo.taskList` / `repo.stats` / `repo.insights` 统一复用；底栏/导航轨今日计数、每日摘要、启动器角标与桌面小组件共用一次扫描；100k 列表投影缓存命中 0.002ms。 |
 | 记分板 2.0 | ✅ | `CmpScorecardTest` + `cmp-scorecard.mjs` 新增编辑后搜索/统计、缓存命中、2k 批量帧字节与写放大；门禁 50 项（新增 2k 批量为硬 ≥1000×、批量帧 ≤12KB、批量零快照重写/单帧追加、100k 搜索编辑后 ≤12ms、统计编辑后 ≤4ms 等），实测与门槛回写 `cmp-scorecard-baselines.json`。 |
 | 回归 | ✅ | 新增 `Round39RuntimeLogicTest` 6 例 + `Round39RepositoryTest` 3 例 + `JournalPersistenceTest` 4 例；全量测试/门禁/Android 构建见本轮计划文档验证记录。 |
+
+## 一之二十七、第三十九轮：宽屏自适应工作区与交互层（2026-12-24，阶段二）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 窗口分级与分栏几何 | ✅ | `OrbitAdaptive.kt` 定义 Compact <840 / Medium 840–1199 / Expanded ≥1200 与 `orbitDetailPaneWidth`（40% 夹取 360–480dp、主栏 ≥420dp）；`OrbitTheme` 新增宽屏几何 token；`Round39AdaptiveLogicTest` 2 例覆盖 839/840/1199/1200 与宽度夹取。 |
+| Expanded 任务主从工作区 | ✅ | `HomeShell` 在 Expanded 且任务来源页（今天/清单/日历/矩阵/搜索/完成历史/任务列表）推入详情时渲染左主栏 + 右详情栏，保留导航轨与 FAB；`OrbitAppState.openTask` 已开详情时原地替换右栏，返回关闭收栏；`Screen.Detail` 嵌入模式去重复返回箭头，页头提供 48dp「关闭详情」；缩窄到 Medium 退回全屏详情、再扩宽恢复分栏。 |
+| 状态保持与动效 | ✅ | `SaveableStateHolder` 以 screen/detail key 保存滚动状态，缩窄/扩宽/收栏不丢主栏与详情状态；详情栏按 `OrbitMotion.pageEnter/pageInCubic` 轻滑淡入，`LocalOrbitReduceMotion` 开启直接终态；分栏阴影/分隔线走 token。 |
+| 指针/键盘反馈 | ✅ | 任务行共享 interactionSource 接 hover/focus 环；`OrbitIconButton` 改自绘 48dp 圆钮（contentDescription/click/按压指示保持），hover 弱强调描边、键盘 focus 2dp 主题色环；页头动作槽高度 44→48dp。 |
+| 视觉/几何守卫 | ✅ | `Round39WideWorkspaceTest` 3 例：主从分栏与 48dp 关闭钮、替换右栏/收栏、900/1200 往返状态保持、浅/深色截图守卫（`39-wide-workspace-light/dark.png`、`39-medium-detail.png` 本机 gitignore 留存）；`OrbitUiSmokeTest` 2 例、`OrbitA11yTest` 4 例、`OrbitGlassTest` 4 例、`NavigationIntentUiTest` 3 例通过。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

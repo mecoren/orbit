@@ -115,16 +115,30 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 /** 任务详情：标题、信息、描述、标签、子任务、提醒、评论、活动。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DetailScreen(state: OrbitAppState, taskId: Long) {
+fun DetailScreen(
+    state: OrbitAppState,
+    taskId: Long,
+    embedded: Boolean = false,
+    onClose: (() -> Unit)? = null,
+) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val task = state.repo.task(taskId)
+    val closeDetail: () -> Unit = { (onClose ?: { state.back() }).invoke() }
     if (task == null) {
         // 已删除/不存在的任务（通知、关系、小组件可能残留旧 id）：给出空态与返回，
         // 不再渲染空白页。
         OrbitGlassHeaderPage(
             header = {
-                OrbitPageHeader(title = "任务详情", onBack = { state.back() })
+                OrbitPageHeader(
+                    title = "任务详情",
+                    onBack = if (embedded) null else ({ state.back() }),
+                    actions = {
+                        if (embedded) {
+                            OrbitIconButton(OrbitIconName.x, "关闭详情", onClick = closeDetail)
+                        }
+                    },
+                )
             },
         ) {
             Box(
@@ -147,9 +161,12 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
             OrbitPageHeader(
                 title = "任务详情",
             subtitle = project?.title,
-            onBack = { state.back() },
+            onBack = if (embedded) null else ({ state.back() }),
             actions = {
                 OrbitIconButton(OrbitIconName.ellipsis, "任务操作", onClick = { showTaskActions(state, overlay, taskId) })
+                if (embedded) {
+                    OrbitIconButton(OrbitIconName.x, "关闭详情", onClick = closeDetail)
+                }
             },
         )
             },

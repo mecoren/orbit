@@ -85,6 +85,14 @@ class OrbitAppState(val repo: OrbitRepository) {
     var navForward by mutableStateOf(true)
         private set
 
+    /** 宽屏 Expanded 布局（主从分栏由 HomeShell 按窗口宽度维护）。 */
+    var expandedLayout by mutableStateOf(false)
+        private set
+
+    fun updateExpandedLayout(expanded: Boolean) {
+        if (expandedLayout != expanded) expandedLayout = expanded
+    }
+
     /** 是否还有可回退的跨模块历史（模块栈底返回上一操作模块，对齐 Flutter goBack）。 */
     val hasModuleHistory: Boolean
         get() = moduleHistory.any { it != activeModule && it in enabledModules }
@@ -150,7 +158,15 @@ class OrbitAppState(val repo: OrbitRepository) {
         return false
     }
 
-    fun openTask(taskId: Long) = navigate(Screen.Detail(taskId))
+    fun openTask(taskId: Long) {
+        if (expandedLayout && currentScreen is Screen.Detail) {
+            // 宽屏主从分栏已打开详情时点另一任务：原地替换右栏，不叠加第二层详情。
+            navForward = true
+            replaceCurrent(Screen.Detail(taskId))
+        } else {
+            navigate(Screen.Detail(taskId))
+        }
+    }
 
     fun openTaskList(spec: TaskListSpec) = navigate(Screen.TaskList(spec))
 
@@ -187,7 +203,14 @@ class OrbitAppState(val repo: OrbitRepository) {
             QuickView.FAVORITE -> QuickAddDefaults(favorite = true)
             else -> QuickAddDefaults()
         }
-        return when (val screen = currentScreen) {
+        return when (
+            val screen =
+                if (expandedLayout && currentScreen is Screen.Detail && stack().size > 1) {
+                    stack()[stack().size - 2]
+                } else {
+                    currentScreen
+                }
+        ) {
             is Screen.Today -> viewDefaults(
                 runCatching { QuickView.valueOf(repo.settings.todayQuickView) }.getOrDefault(QuickView.TODAY),
             )
