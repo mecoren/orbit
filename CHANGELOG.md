@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### R62（切片 1）：GPUI 首屏快照高速只读通道——池连接原始句柄 + 定长列序解码（2026-12-24）
+
+- **运行时性能**：新增 `orbit-core::db::snapshot_fast`——经 `SqliteConnection::lock_handle()` 借出连接池已认证连接的 `sqlite3*` 句柄，按 `LIST_COLUMNS_TASKS` 固定列序下标解码（`list_tasks_snapshot_default`）与标签投影 `read_task_labels_projection`；任何错误返回 `Err` 由调用方回落原 sqlx 通道。GPUI `service::load_snapshot` 任务主查询走 `business_api::list_todo_tasks_snapshot_fast`（独立 `tokio::spawn`，失败回落 `list_todo_tasks_with_description`）；`todo_api::task_labels_projection` 优先快通道、失败回落原实现。`gpui-parity` 白名单登记 `list_todo_tasks_snapshot_fast`（138/23/14）。
+- **实测收益**：debug 分项探针 `boot_dir` **413.8ms→88.9ms（约 4.65×）**、任务查询 **149.6–169.2ms→26.3–27.1ms（约 5.6×）**、`load_snapshot` **259.9–287.8ms→61.7–65.3ms（约 4.2×）**；release 启动 trace `snapshot_queries_start→done` **308ms→52–65ms**、`boot_enter→phase_ready` **341ms→66–80ms**、数据到达后首帧 render **10,523µs→2,099–2,776µs**（3 跑）。
+- **验证**：`orbit-core --lib` **999 passed**（含 3 个新等价/连接复用用例；本机 `TEMP` 指仓库 `target/tmp`）、GPUI `pure_logic` 171 / `workflow` 3 / `ui_behavior` 6、check/clippy/fmt 0、release `e2e-smoke` **21/21**、静态门禁全绿；新 release exe 38,113,792 B sha256 `93e8271a…`；NSIS 未重打。
+- **文档**：新增 `docs/50_gpui-r62-snapshot-fast-path.md`（审计、实现、A/B 读数与遗留）。
+
 ### R61：GPUI 综合冲刺——UI 表现力、功能覆盖与运行时性能（2026-12-24）
 
 - **功能覆盖**：详情描述悬浮预览对齐 Tauri `DescriptionPreviewHover`——设置开关/延迟热同步、仅描述溢出 256px 限高且非编辑态触发、根级左侧浮层（`desc_preview_layout` 左侧翻转/下缘上移/窄窗收缩）、60vh 封顶可滚动、167ms 淡入 + 4px 滑入、移开/切任务/进入编辑即收起；拖拽落点外松手后 `window.on_next_frame` 兜底清理 `drag_hover`/`project_drag_hover`/`ungrouped_drag_hover`/`timeline_preview`/`timeline_drag_origin` 残留（docs/46 F6 登记项，延后一帧规避与 `on_drop` 顺序冲突）。

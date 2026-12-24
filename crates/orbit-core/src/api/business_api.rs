@@ -224,6 +224,17 @@ pub async fn list_todo_tasks_with_description(
     generic_repo::list_with_description(pool, "todo_tasks", filter, true).await
 }
 
+/// 首屏快照任务表高速通道（GPUI 启动/刷新）：与
+/// `list_todo_tasks_with_description` 默认过滤等价（`is_deleted = 0` + 归档项目
+/// 排除 + `updated_at DESC` + 单页 `LIMIT`），借池连接原始 `sqlite3*` 句柄按
+/// 固定列序下标解码。任何失败都返回 `Err`，调用方回落上面的通用异步通道。
+pub async fn list_todo_tasks_snapshot_fast(
+    pool: &SqlitePool,
+    limit: u32,
+) -> CoreResult<Vec<TodoTaskListItem>> {
+    crate::db::snapshot_fast::list_tasks_snapshot_default(pool, limit).await
+}
+
 /// 任务键集分页（P1 50k 规模档）：列表窗口化/增量加载的唯一读通道。
 ///
 /// - `filter.sort_key` 只接受 manual/due/start/priority/created/updated/done_at（title 走旧通道）；

@@ -205,6 +205,19 @@ struct FlatReminderRow {
 /// 任务→标签投影（一次往返替代 labels+task_labels 两次整表拉取；只读）
 // bounded-by-lifecycle: 只读投影，Rust 侧不持有；壳层按查询生命周期缓存（db-change 失效即释放）
 pub async fn task_labels_projection(pool: &SqlitePool) -> CoreResult<Vec<TaskLabelsProjection>> {
+    match crate::db::snapshot_fast::read_task_labels_projection(pool).await {
+        Ok(groups) => Ok(groups),
+        Err(error) => {
+            log::warn!(target: "orbit::snapshot", "labels fast path failed: {error}");
+            task_labels_projection_generic(pool).await
+        }
+    }
+}
+
+/// 通用异步通道（快通道失败回落；测试等价基准）。
+pub(crate) async fn task_labels_projection_generic(
+    pool: &SqlitePool,
+) -> CoreResult<Vec<TaskLabelsProjection>> {
     let rows: Vec<FlatTaskLabelRow> = sqlx::query_as(
         "SELECT tl.task_id AS task_id, l.id AS id, l.title AS title, l.hex_color AS hex_color \
          FROM todo_task_labels tl INNER JOIN todo_labels l ON l.id = tl.label_id \

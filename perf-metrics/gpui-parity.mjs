@@ -119,6 +119,10 @@ const GPUI_ONLY = new Map([
     "business_api::list_todo_tasks_with_description",
     "GPUI 首屏全量快照需 description 原文做内存搜索；Tauri 分页通道继续走 list_todo_tasks（裁剪 description）",
   ],
+  [
+    "business_api::list_todo_tasks_snapshot_fast",
+    "GPUI 启动/刷新快照借池连接原始 sqlite3 句柄定长列序解码（20k 行 210–270ms → 60ms 级），失败回落 list_todo_tasks_with_description",
+  ],
   ["business_api::find_todo_task_label", "GPUI 标签筛选按 (task,label) 查关系，Tauri 由前端传 id"],
   ["csv_import_api::check_import_bytes", "GPUI 本地文件选择后自校验字节上限"],
   ["digest_api::format_hhmm", "GPUI 摘要设置页就地格式化"],

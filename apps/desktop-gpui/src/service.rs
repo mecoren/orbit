@@ -383,6 +383,30 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         page_size: 500,
         ..Default::default()
     };
+    // 任务主表走高速只读通道（池连接借原始 sqlite3 句柄 + 固定列序解码，
+    // 20k 行实测 210–270ms → 60ms 级）；丢到独立任务避免同步解码阻塞
+    // 同一轮 join 里的辅助查询发射。任何失败回落通用异步通道。
+    let fast_pool = pool.clone();
+    let fast_tasks = tokio::spawn(async move {
+        business_api::list_todo_tasks_snapshot_fast(
+            &fast_pool,
+            SNAPSHOT_TASK_LIMIT.saturating_add(1) as u32,
+        )
+        .await
+    });
+    let tasks_future = async move {
+        match fast_tasks.await {
+            Ok(Ok(tasks)) => Ok(tasks),
+            Ok(Err(error)) => {
+                log::warn!(target: "orbit::snapshot", "snapshot fast path failed: {error}");
+                business_api::list_todo_tasks_with_description(pool, &task_filter).await
+            }
+            Err(error) => {
+                log::warn!(target: "orbit::snapshot", "snapshot fast task join failed: {error}");
+                business_api::list_todo_tasks_with_description(pool, &task_filter).await
+            }
+        }
+    };
     let (
         tasks_result,
         projects,
@@ -397,7 +421,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         open_subtask_rows,
         relation_rows,
     ) = tokio::join!(
-        business_api::list_todo_tasks_with_description(pool, &task_filter),
+        tasks_future,
         business_api::list_todo_projects(pool, &list_filter),
         business_api::list_archived_todo_projects(pool),
         business_api::list_todo_labels(pool, &list_filter),

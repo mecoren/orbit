@@ -16,4 +16,5 @@ pub mod migrate;
 pub mod pool;
 pub mod repository;
 pub mod search_pinyin;
+pub mod snapshot_fast;
 pub mod sync_registry;
