@@ -12,9 +12,7 @@
 - `gpui-parity`：两侧共享 138 项；Tauri 独有 23（白名单 23）；GPUI 独有 14（白名单 14）。
 - `gpui-style-audit` 100/100、`gpui-gate --gate` 14 项、`gpui-scorecard --gate`、`ui-entry-parity`、`cross-shell-geometry`、`parity-report` 14/14 全绿。
 
-## 阶段一 · 功能对齐（Tauri 基准收口）
-
-| 节点 | 实施内容 | 交付标准 | 验收条件 | 预估 |
+## 阶段一 · 功能对齐（Tauri 基准收口）| 节点 | 实施内容 | 交付标准 | 验收条件 | 预估 |
 | --- | --- | --- | --- | --- |
 | F1 | 回收站保留期与彻底删除语义对齐 Tauri：`logic::trash_expires_label` 纯函数（永久→`删除于 YYYY-MM-DD`；有档位→`N 天后自动清除` / `即将自动清除`）；行尾接入；单条/批量/清空确认文案改为「5 秒内可撤销」，移除与延迟提交实现矛盾的「无法恢复」 | 纯函数 + 行尾 + 确认文案三处同口径；与 `arm_purge_undo` 延迟提交一致 | `pure_logic` 新增用例覆盖四档；check/clippy/fmt 0；`gpui-style-audit` 绿 | 40min |
 | F2 | 统计页连续完成卡补齐 Tauri「今天已完成 ✅ / 今天还没完成任何任务」状态（`logic::streak_today_hint` 纯函数 + 单测；vitals 卡说明行接入） | 文案与 Tauri `stats-page.tsx` 一致；`done_today` 口径来自 core `StreakData` | `pure_logic` 新增用例；check/clippy/fmt 0；统计页布局无回归 | 30min |
@@ -36,6 +34,34 @@
 | P2 | 复制任务 / 项目归档与编辑本地增量补丁：service 返回 `TodoTask`/`TodoProject`，本地插入/移动项目；源码守卫登记 `duplicate_task`、`archive_project` | 成功路径零 `reload`；失败路径仍真值 reload 回滚 | `workflow` 对拍；源码守卫通过；check/clippy 0 | 45min |
 | P3 | 统计聚合单遍化 + 结果缓存：core `stats_api::aggregate` 对完成行一次性预计算（本地日/星期/年），消除 5 次重复 chrono 本地换算；GPUI `StatsPage` 以 `(snapshot_rev, year)` 缓存聚合结果，离页不再丢失、切年回退命中缓存 | 100k `statsAggregateMs` 显著下降（scorecard 复采对比）；切页/切年重复读取不重算 | orbit-core 单测全绿；scorecard `--gate` 通过；GPUI check/clippy 0 | 60min |
 | P4 | 列表任务拖拽重排本地收敛：`drop_task_row` 成功后本地更新快照 position 并走 `after_local_snapshot_change`（保留 FLIP），不再整快照 `reload`；失败路径 reload | 拖拽落位零整快照 reload；FLIP 动画保持 | `workflow` 对拍/拖拽 position 单测；源码守卫登记；check/clippy 0 | 30min |
+
+## 阶段一 · 落地与审计（2026-12-25）
+
+- **F1 已落地**：`logic::trash_expires_label`（永久 `删除于 YYYY-MM-DD` / `N 天后自动清除` / `即将自动清除`，`Math.ceil` 同口径）接入回收站行尾；单条/批量彻底删除确认改为「5 秒内可撤销」，与 `arm_purge_undo` 延迟提交一致。
+- **F2 已落地**：`logic::streak_today_hint`（`今天已完成 ✅` / `今天还没完成任何任务`）接入统计页连续完成卡（vitals 与待办摘要卡两处）。
+- **验证**：`pure_logic` **179 passed**（新增 1 例含 F1/F2 五组断言）；check / clippy / fmt 0；`gpui-parity` 138 shared / 23 / 14 白名单全绿；`ui-entry-parity` OK；`parity-report` 14/14。
+
+### F3 Tauri↔GPUI 功能面对面表
+
+| 域 | Tauri 基准 | GPUI 现状 | 结论 |
+| --- | --- | --- | --- |
+| 跨壳 core 能力 | `gpui-parity.mjs` 扫描命令体 | 共享 138 项；Tauri 独有 23 全部白名单注明由 GPUI 本地投影/快照覆盖；GPUI 独有 14 白名单 | ✅ 对齐 |
+| 设置分区 | 13 类（通用/安全/主题/待办/日历/同步与备份/冲突记录/快捷键/任务模板/通知历史/诊断/关于与更新/测试数据） | 14 分区（外观/数据/待办/日历/安全/同步/备份/快捷键/模板/冲突记录/通知/诊断/测试数据/关于），`ui-entry-parity` 校验 | ✅ 对齐 |
+| 快捷键 | `shortcut-help.ts` 三组 13 条 | `logic::SHORTCUT_GROUPS` 逐条同文（`?` 帮助面板与设置分区同源） | ✅ 对齐 |
+| 侧栏/任务列表 | 快捷视图、项目树/归档、标签/筛选器、搜索、视图切换 | 见 `app/sidebar.rs` / `app/todo_page.rs` / `app/chrome.rs` | ✅ 对齐 |
+| 任务详情 | 标题/属性/描述/子任务/标签/提醒/关联/评论 8 区块（+活动、附件） | `views/detail.rs` 全 8 区块 + 活动流 + 附件预览/下载 + 重复规则编辑器 | ✅ 对齐（并超出附件/活动） |
+| 日历五档 | 月/周/时间轴/年/议程 | `app/calendar_view.rs` 五档 + 农历/节气/节假日/拖拽改期 | ✅ 对齐 |
+| 看板分组 | 项目/状态/优先级/标签/截止日期五档 + 跨列拖拽 | `app/kanban_view.rs` + `kanban_group.rs` 五档与跨列改写 | ✅ 对齐 |
+| 批量动作 | 完成/状态/优先级/我的一天/收藏/改期/移动项目/删除/退出多选 + 撤销 | `app/cards.rs` 批量条与 `batch_*` 写路径逐项对应 | ✅ 对齐 |
+| 回收站 | 恢复/彻底删除/清空/清理过期/多选/保留期四档/5 秒撤销 | 功能齐备；本轮 F1 对齐保留期文案与撤销确认语义 | ✅ 对齐 |
+| 计划今天/周回顾/项目回顾/分诊 | 作息/粒度/逾期纳入、三档问题清单、周期回顾、数字键分诊 | `views/plan_day.rs` / `weekly_review.rs` / `review.rs` / `triage.rs` | ✅ 对齐 |
+| 筛选器/模板/标签 | 14 键筛选器、模板填充、标签管理 | `views/saved_filter.rs` / `logic::SavedFilterConditions` / `views/create.rs` / `label_manager.rs` | ✅ 对齐 |
+| 导入导出 | CSV 预检+导入、明文导出、ICS VTODO | `service.rs` 同 core API 接入，设置页入口齐备 | ✅ 对齐 |
+| 同步/备份/更新 | WebDAV/S3/OSS、备份列表/预览/恢复、冲突记录、应用内更新 | `views/settings.rs` 同步/备份/冲突分区 + `updater.rs` + `latest-gpui.json` | ✅ 对齐 |
+| 系统集成 | 托盘/单实例/全局热键/自启/通知动作（完成+三档推迟）/主密码 | `tray.rs` / `single_instance.rs` / `hotkey.rs` / `autostart.rs` / `reminder.rs` / `scheduled_toast.rs` | ✅ 对齐 |
+| 统计 | 总览/连续/热力图/项目/优先级/星期分布 | `views/stats.rs`（本轮 F2 补齐今日完成状态） | ✅ 对齐 |
+
+> 审计方法：`gpui-parity.mjs` 能力差集 + `ui-entry-parity.mjs` 入口差集 + 逐视图对照 Tauri 组件与 GPUI 实现；逐文件中文文案差集仅用于定位差异点，均人工复核为文案变体或已对齐。本轮未发现除 F1/F2 外的新功能缺口。
 
 ## 4. 验证门禁（每阶段与终验）
 

@@ -2600,6 +2600,35 @@ pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
     }
 }
 
+/// 回收站条目保留期文案（Tauri `trash-page.tsx::expiresLabel` 同口径）：
+/// 永久档（≤0）→「删除于 YYYY-MM-DD」；有档位按剩余毫秒向上取整到天，
+/// 已到期 →「即将自动清除」，否则「N 天后自动清除」。删除时刻缺失回退 `—`。
+pub fn trash_expires_label(deleted_at: Option<i64>, retention_days: i64, now_ms: i64) -> String {
+    let Some(deleted_at) = deleted_at else {
+        return "—".to_string();
+    };
+    let deleted_text = crate::date_utils::format_ymd(deleted_at);
+    if retention_days <= 0 {
+        return format!("删除于 {deleted_text}");
+    }
+    let remain_days =
+        ((deleted_at + retention_days * DAY_MS - now_ms) as f64 / DAY_MS as f64).ceil() as i64;
+    if remain_days <= 0 {
+        "即将自动清除".to_string()
+    } else {
+        format!("{remain_days} 天后自动清除")
+    }
+}
+
+/// 连续完成卡的今日状态说明（Tauri `stats-page.tsx` 同口径）。
+pub fn streak_today_hint(done_today: bool) -> &'static str {
+    if done_today {
+        "今天已完成 ✅"
+    } else {
+        "今天还没完成任何任务"
+    }
+}
+
 /// 容量提示文案（双端同一措辞）：超载报超出量，未设预算只报已排量。
 pub fn capacity_hint(load: i64, budget: Option<i64>) -> String {
     let load_text = format_minutes_short(load);
