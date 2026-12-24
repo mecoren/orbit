@@ -229,7 +229,7 @@ fun SidebarScreen(state: OrbitAppState) {
             }
             item(key = "features") {
                 // 对齐 Flutter 功能入口卡四行：搜索 / 筛选器 / 回顾 / 回收站
-                // （未分组在下方独立单段卡，分诊在任务列表 ⋮ 菜单）。
+                // （未分组在下方独立单段卡，分诊在任务列表 ⋮ 菜单；完成历史入口在「更多」菜单）。
                 val featureCount = 4
                 Column {
                     SidebarFeatureRow(
