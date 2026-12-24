@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### R64（阶段四）：GPUI 功能覆盖——Logbook 2.0 与无障碍残项（2026-12-25）
+
+- **Logbook 2.0**：`logic` 新增 `LogbookRange`/`LogbookProject`/`filter_logbook`/`summarize_logbook`/`logbook_latest_label`；Done 视图新增「累计完成 · 活跃天数 · 最近完成」摘要与时间范围/项目筛选条（并入行缓存 prefilter 与缓存键）、筛选空态区分与清除入口。
+- **行快捷动作**：Done 视图完成行新增「恢复为待办」（乐观补丁 + 撤销）与「删除（可撤销）」图标钮（aria_label + 悬浮提示）。
+- **无障碍**：禁用开关补 `aria_value("不可用")`；项目编辑色板/回顾节奏选项补 Enter/Space 键盘激活与 `focus_visible`。
+- **验证**：pure_logic **178**（新增 1 例）、workflow 4、check/clippy/fmt 0、geometry OK、debug e2e **21/21**、静态门禁全绿；docs/60 阶段四。
+
 ### R64（阶段三）：GPUI UI 表现力——减弱动效设置、骨架与动效原语（2026-12-25）
 
 - **减弱动效设置**：`Settings.reduce_motion`（跟随系统/开启/关闭，本机设置）+ 外观页分段行 + `SettingsEvent::ReduceMotionChanged` 即时刷新；`theme::reduced_motion` 支持运行期覆盖。

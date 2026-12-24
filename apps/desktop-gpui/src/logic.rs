@@ -1259,6 +1259,155 @@ pub fn build_list_projection(
     }
 }
 
+/// Logbook 时间范围档（R64）：全部 / 近 7 / 30 / 90 天（按本地完成日）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogbookRange {
+    #[default]
+    All,
+    Days7,
+    Days30,
+    Days90,
+}
+
+impl LogbookRange {
+    pub const ALL: [LogbookRange; 4] = [Self::All, Self::Days7, Self::Days30, Self::Days90];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::Days90 => "90d",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Days7 => "近 7 天",
+            Self::Days30 => "近 30 天",
+            Self::Days90 => "近 90 天",
+        }
+    }
+
+    pub fn days(self) -> Option<i64> {
+        match self {
+            Self::All => None,
+            Self::Days7 => Some(7),
+            Self::Days30 => Some(30),
+            Self::Days90 => Some(90),
+        }
+    }
+}
+
+/// Logbook 项目筛选档（全部 / 未分组 / 指定项目）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogbookProject {
+    #[default]
+    All,
+    Ungrouped,
+    Project(i64),
+}
+
+/// 任务完成日（本地日序号；`done_at` 缺失的脏行返回 None，与「更早」分组一致）。
+pub fn logbook_done_day(task: &TodoTaskListItem) -> Option<i64> {
+    task.done_at.and_then(local_day_index)
+}
+
+/// Logbook 过滤谓词：已完成 ∩ 项目/未分组 ∩ 时间范围（按本地完成日）。
+pub fn matches_logbook(
+    task: &TodoTaskListItem,
+    range: LogbookRange,
+    project: LogbookProject,
+    today_zero: i64,
+) -> bool {
+    if task.done == 0 {
+        return false;
+    }
+    match project {
+        LogbookProject::All => {}
+        LogbookProject::Ungrouped => {
+            if task.project_id.is_some() {
+                return false;
+            }
+        }
+        LogbookProject::Project(id) => {
+            if task.project_id != Some(id) {
+                return false;
+            }
+        }
+    }
+    if let Some(days) = range.days() {
+        let Some(today_day) = local_day_index(today_zero) else {
+            return false;
+        };
+        let since = today_day - days + 1;
+        if !logbook_done_day(task).is_some_and(|day| day >= since) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Logbook 过滤后的输入下标（保持原顺序；分组/组内排序交给 `build_logbook_rows`）。
+pub fn filter_logbook(
+    tasks: &[TodoTaskListItem],
+    today_zero: i64,
+    range: LogbookRange,
+    project: LogbookProject,
+) -> Vec<usize> {
+    tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| matches_logbook(task, range, project, today_zero))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Logbook 摘要（过滤后口径）：累计完成数、活跃天数、最近完成日（本地日序号）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LogbookSummary {
+    pub total: usize,
+    pub active_days: usize,
+    pub latest_day: Option<i64>,
+}
+
+/// 汇总当前可见完成记录（输入为 `tasks` 下标；跳过非完成任务与缺失完成日的脏行天数）。
+pub fn summarize_logbook(tasks: &[TodoTaskListItem], indices: &[usize]) -> LogbookSummary {
+    let mut total = 0usize;
+    let mut days = std::collections::BTreeSet::new();
+    for &index in indices {
+        let Some(task) = tasks.get(index) else {
+            continue;
+        };
+        if task.done == 0 {
+            continue;
+        }
+        total += 1;
+        if let Some(day) = logbook_done_day(task) {
+            days.insert(day);
+        }
+    }
+    LogbookSummary {
+        total,
+        active_days: days.len(),
+        latest_day: days.iter().next_back().copied(),
+    }
+}
+
+/// 摘要里的「最近完成」文案：今天 / M月d日 / 更早。
+pub fn logbook_latest_label(day: i64, today_zero: i64) -> String {
+    let today_day = local_day_index(today_zero).unwrap_or(day);
+    if day == today_day {
+        return "今天".to_string();
+    }
+    let ce = (day + 719_163).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    match chrono::NaiveDate::from_num_days_from_ce_opt(ce) {
+        Some(date) => format!("{}月{}日", date.month(), date.day()),
+        None => "更早".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
