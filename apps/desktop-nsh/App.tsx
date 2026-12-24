@@ -1,6 +1,6 @@
 // Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全部由 nsh 原生原语 + nsh/base 组件承载。
 import { effect, keymap, mount, Storage, Text, View, windowSize } from "nsh";
-import { Application, Window } from "nsh/desktop";
+import { Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
 import {
   EditProjectDialog,
@@ -38,7 +38,13 @@ import {
   newTaskOpen,
   phase,
   dismissToast,
+  exitSyncing,
+  keyMismatch,
+  openSettings,
+  pasteAttachment,
+  quitWithSync,
   selectTask,
+  selectedTaskId,
   showToast,
   shortcutHelpOpen,
   startBackgroundServices,
@@ -217,6 +223,9 @@ const FONT_WEIGHT_CLASSES = [
   "font-bold",
 ];
 
+/** 后台/手动同步命中 key_mismatch 时只自动引导一次到同步恢复分区（用户手动离开后不反复拉回）。 */
+let keyMismatchRouted = false;
+
 function App() {
   ensureBoot();
   startBackgroundServices();
@@ -224,11 +233,40 @@ function App() {
     if (phase() === "ready") armPerfProbe();
   });
   effect(() => {
+    if (!keyMismatch()) {
+      keyMismatchRouted = false;
+      return;
+    }
+    if (!keyMismatchRouted && phase() === "ready") {
+      keyMismatchRouted = true;
+      openSettings("sync");
+    }
+  });
+  effect(() => {
     const offs = [
       keymap.bind("mod+f", () => focusTitlebarSearch()),
       keymap.bind("mod+n", () => newTaskOpen.set(true), { when: "notEditing" }),
       keymap.bind("mod+k", () => globalSearchOpen.set(true)),
       keymap.bind("mod+p", () => commandPaletteOpen.set(true)),
+      keymap.bind(
+        "mod+v",
+        () => {
+          const taskId = selectedTaskId();
+          if (taskId == null || !detailPaneOpen()) return;
+          const modalOpen =
+            newTaskOpen() ||
+            newProjectOpen() ||
+            newLabelOpen() ||
+            shortcutHelpOpen() ||
+            triageOpen() ||
+            weeklyReviewOpen() ||
+            globalSearchOpen() ||
+            commandPaletteOpen();
+          if (modalOpen) return;
+          void pasteAttachment(taskId);
+        },
+        { when: "notEditing" },
+      ),
       keymap.bind("shift+/", () => shortcutHelpOpen.set(true), { when: "notEditing" }),
       keymap.bind(
         "mod+z",
@@ -278,7 +316,7 @@ function App() {
   });
   return (
     <ThemeScope
-      class={`w-full h-full flex-1 min-h-0 flex-col bg-background/60 dark:bg-background/85 ${
+      class={`relative w-full h-full flex-1 min-h-0 flex-col bg-background/60 dark:bg-background/85 ${
         FONT_WEIGHT_CLASSES[fontWeightLevel()]
       }`}
       appearance={forcedAppearance()}
@@ -330,6 +368,17 @@ function App() {
       <WeeklyReviewDialog />
       <GlobalSearchDialog />
       <CommandPaletteDialog />
+      <If when={exitSyncing()}>
+        <View
+          testID="exit-sync-mask"
+          class="absolute inset-0 z-[60] items-center justify-center bg-background/70"
+        >
+          <View class="flex-col items-center gap-[10px] rounded-[20px] border border-border bg-card px-[24px] py-[20px] shadow-[0_18px_40px_rgba(17,17,20,0.12)]">
+            <ProgressIndicator variant="infinite" />
+            <Text class="text-[13px] text-foreground">正在同步云端数据…</Text>
+          </View>
+        </View>
+      </If>
     </ThemeScope>
   );
 }
@@ -342,7 +391,7 @@ mount(() => (
       // 关闭主窗收进托盘（与 GPUI/Tauri 驻留口径一致）；托盘不可用时退出应用，
       // 避免窗口隐藏后既看不到界面也没有托盘图标可唤回。
       if (!trayAvailable()) {
-        Application.quit();
+        void quitWithSync();
         return;
       }
       try {

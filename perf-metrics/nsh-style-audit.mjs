@@ -435,6 +435,107 @@ ok(
     ui.includes("focus-visible:ring-2 focus-visible:ring-primary/50"),
 );
 
+const dragSource = read("app/drag.ts");
+const syncStatus = read("app/syncstatus.ts");
+const conflictHelpers = read("app/conflict.ts");
+ok(
+  "列表状态多选/优先级筛选与开始日期排序（nulls-last + 默认方向 + 过滤菜单）",
+  store.includes("export function statusFilterMatches") &&
+    store.includes("export const BASE_SORT_DIR") &&
+    store.includes('"start"') &&
+    store.includes("const activePriority") &&
+    ui.includes("开始时间") &&
+    ui.includes("全部优先级") &&
+    ui.includes("清除过滤") &&
+    moreViews.includes("按开始日期排序"),
+);
+ok(
+  "看板按标签/截止日期分组 + 跨列换主标签/代表时刻 + 列内完成与提醒徽标",
+  dragSource.includes("BOARD_GROUP_LABEL") &&
+    dragSource.includes("export function dueBucketOf") &&
+    dragSource.includes("export function dueBucketRepresentative") &&
+    dragSource.includes("export function primaryLabelId") &&
+    moreViews.includes("按截止日期") &&
+    moreViews.includes("未贴标签") &&
+    moreViews.includes("board-complete-") &&
+    moreViews.includes("标记完成") &&
+    store.includes("task.label.add") &&
+    store.includes("dueBucketRepresentative"),
+);
+ok(
+  "同步冲突记录对齐 Tauri（载荷解析/字段 diff/待处理-全部/恢复与清空确认/损坏禁用）",
+  fs.existsSync(path.join(APP, "app/conflict.ts")) &&
+    conflictHelpers.includes("parseConflictPayload") &&
+    conflictHelpers.includes("diffConflictFields") &&
+    settingsAdvanced.includes("查看差异（") &&
+    settingsAdvanced.includes("被覆盖（败方") &&
+    settingsAdvanced.includes("载荷损坏") &&
+    settingsAdvanced.includes("恢复为败方版本") &&
+    settingsAdvanced.includes("清空冲突记录") &&
+    store.includes('resolution: onlyPending ? "unresolved" : null'),
+);
+ok(
+  "同步生命周期与标题栏状态钮（启动强制同步/退出 flush/状态派生/KeyMismatch 路由）",
+  syncStatus.includes("deriveSyncStatus") &&
+    syncStatus.includes("syncErrorAction") &&
+    store.includes("startupForceSync") &&
+    store.includes("quitWithSync") &&
+    store.includes('runSyncNow(true, "force", "exit")') &&
+    store.includes("syncRunPhase") &&
+    ui.includes("SyncStatusButton") &&
+    ui.includes('testID="sync-status-button"') &&
+    appEntry.includes('testID="exit-sync-mask"') &&
+    appEntry.includes("keyMismatchRouted") &&
+    appEntry.includes("quitWithSync"),
+);
+ok(
+  "KeyMismatch 恢复对齐（解锁引导/重置确认/v1→v2 升级/强制导入确认）",
+  settingsAdvanced.includes("解锁密钥") &&
+    settingsAdvanced.includes("以本机为准重置云端") &&
+    settingsAdvanced.includes("升级密钥方案到 v2") &&
+    settingsAdvanced.includes("仍然导入") &&
+    store.includes("keyMismatch.set(false)"),
+);
+ok(
+  "新建任务描述 Markdown 双态与提醒快捷档/选择器（5000 上限 + 相对档分组）",
+  dialogs.includes("MarkdownView") &&
+    dialogs.includes("点击编辑描述（支持 Markdown）") &&
+    dialogs.includes("Ctrl+Enter 完成 · Esc 收起") &&
+    dialogs.includes("/5000") &&
+    dialogs.includes("结束与截止") &&
+    dialogs.includes("new-task-remind-picker") &&
+    dialogs.includes("buildReminderOptionGroups"),
+);
+ok(
+  "QuickAdd 内联日期/提醒/优先级/项目控件（NLP 显式优先于手动选择）",
+  ui.includes("快速添加截止") &&
+    ui.includes("快速添加提醒") &&
+    ui.includes("快速添加优先级") &&
+    ui.includes("快速添加项目") &&
+    ui.includes("自定义日期…") &&
+    store.includes("opts.projectId !== undefined") &&
+    store.includes("parsed.priority > 0 ? parsed.priority : (opts.priority ?? 0)"),
+);
+ok(
+  "附件立即同步/缩略图有界缓存/Ctrl+V/移除确认/未缓存预览守卫",
+  detail.includes("AttachmentThumb") &&
+    detail.includes("ATTACHMENT_THUMB_CACHE_LIMIT") &&
+    detail.includes("立即同步") &&
+    detail.includes("移除附件") &&
+    detail.includes("附件尚未从云端同步到本机") &&
+    detail.includes("Ctrl+V 粘贴") &&
+    appEntry.includes('"mod+v"') &&
+    store.includes("已移除附件") &&
+    store.includes("粘贴图片_"),
+);
+ok(
+  "热路径单遍过滤与有界缩略图缓存（20k 库少分配/少重算）",
+  store.includes("单遍过滤") &&
+    store.includes("const out: Task[] = []") &&
+    /ATTACHMENT_THUMB_CACHE_LIMIT = 40/.test(detail) &&
+    moreViews.includes("const buckets: Record<DueBucket, Task[]>"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

@@ -11,7 +11,14 @@ import {
   reminderEndMs,
 } from "./app/quickdates";
 import { buildFilterConditions, parseDateInputMs } from "./app/filterform";
-import { parseFilterConditionsSafe } from "./app/store";
+import {
+  BASE_SORT_DIR,
+  buildTaskComparator,
+  isDoneOnlyStatusFilter,
+  parseFilterConditionsSafe,
+  statusFilterMatches,
+} from "./app/store";
+import type { Task } from "./app/types";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
 import { repeatLabel, weekdayMaskLabel } from "./app/repeat";
@@ -26,6 +33,28 @@ import {
 } from "./app/syncprogress";
 import { createDelayedRun } from "./app/undo";
 import { decodeCompactTasks } from "./app/snapshot_wire";
+import {
+  boardColumnKey,
+  DUE_BUCKET_ORDER,
+  dueBucketOf,
+  dueBucketRepresentative,
+  primaryLabelId,
+} from "./app/drag";
+import {
+  conflictFieldLabel,
+  conflictTableLabel,
+  diffConflictFields,
+  formatConflictTime,
+  formatConflictValue,
+  parseConflictPayload,
+} from "./app/conflict";
+import {
+  deriveSyncStatus,
+  estimateNextSyncAt,
+  formatNextSync,
+  syncErrorAction,
+  syncStatusLabel,
+} from "./app/syncstatus";
 import {
   calendarWide,
   listColumnsVisible,
@@ -790,15 +819,19 @@ test("keeps the batch action bar available in board and table views", async () =
   await app.press("label:退出批量选择");
 });
 
-test("renders sync conflict records from the bridge", async () => {
+test("renders sync conflict records with diff, filters and confirmations", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
+  const listBodies: string[] = [];
+  const calls: string[] = [];
   const app = await open("./App.tsx", {
     width: 1280,
     height: 832,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
+          calls.push(route);
           if (route === "conflict.list") {
+            listBodies.push(body);
             return JSON.stringify([
               {
                 id: 7,
@@ -808,16 +841,35 @@ test("renders sync conflict records from the bridge", async () => {
                 decision: "lww",
                 loser_side: "cloud",
                 winner_side: "local",
-                loser_payload: "{}",
+                loser_payload: JSON.stringify({ title: "旧标题", priority: 1, id: 7, uuid: "u" }),
+                winner_payload: JSON.stringify({ title: "新标题", priority: 3, id: 7, uuid: "u" }),
+                loser_updated_at: 1,
+                winner_updated_at: 2,
+                resolution: "unresolved",
+                created_at: 1798000000000,
+                resolved_at: 0,
+              },
+              {
+                id: 8,
+                table_name: "todo_tasks",
+                record_uuid: "broken-uuid",
+                record_title: "损坏冲突",
+                decision: "tie_version",
+                loser_side: "local",
+                winner_side: "cloud",
+                loser_payload: "{bad",
                 winner_payload: "{}",
                 loser_updated_at: 1,
                 winner_updated_at: 2,
                 resolution: "unresolved",
-                created_at: 3,
+                created_at: 1798000001000,
                 resolved_at: 0,
               },
             ]);
           }
+          if (route === "conflict.restore") return JSON.stringify({ affected: 1 });
+          if (route === "conflict.dismiss") return JSON.stringify({ ok: true });
+          if (route === "conflict.clear") return JSON.stringify({ removed: 2 });
           return realRequest(route, body);
         },
       },
@@ -827,8 +879,43 @@ test("renders sync conflict records from the bridge", async () => {
   await app.press("text:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
   await app.press("id:settings-nav-conflicts");
-  await app.waitFor("text:同步冲突", { timeout: 15000 });
+  await app.waitFor("text:冲突记录", { timeout: 15000 });
   expect(app.texts()).toContain("冲突任务 X");
+  expect(app.texts()).toContain("待处理 2 条");
+  expect(app.texts().some((text) => text.includes("任务 · 他端版本被本端保留丢弃 · 按修改时间裁决"))).toBe(true);
+  expect(app.texts()).toContain("载荷损坏");
+  expect(app.texts().some((text) => text.includes("冲突载荷解析失败"))).toBe(true);
+
+  // 展开字段差异：当前（胜方）vs 被覆盖（败方）。
+  await app.press("text:查看差异（2）");
+  await app.waitFor("text:旧标题", { timeout: 15000 });
+  expect(app.texts()).toContain("新标题");
+  expect(app.texts().some((text) => text.includes("被覆盖（败方 · 他端）"))).toBe(true);
+
+  // 恢复二次确认：取消不触发，确认后调用 conflict.restore。
+  await app.press("text:恢复 >> nth=0");
+  await app.waitFor("text:恢复为败方版本", { timeout: 15000 });
+  await app.press("text:取消");
+  expect(calls.includes("conflict.restore")).toBe(false);
+  await app.press("text:恢复 >> nth=0");
+  await app.waitFor("text:恢复为败方版本", { timeout: 15000 });
+  await app.press("text:确认恢复");
+  await app.waitUntil(() => calls.includes("conflict.restore"), { timeout: 15000 });
+
+  // 待处理 / 全部切换：全部页签请求 resolution=null，计数显示共 N 条。
+  await app.press("text:全部 >> nth=0");
+  await app.waitUntil(
+    () =>
+      listBodies.some((body) => body.includes('"resolution":null')) &&
+      app.texts().includes("共 2 条"),
+    { timeout: 15000 },
+  );
+
+  // 清空二次确认。
+  await app.press("text:清空记录");
+  await app.waitFor("text:清空冲突记录", { timeout: 15000 });
+  await app.press("text:确认清空");
+  await app.waitUntil(() => calls.includes("conflict.clear"), { timeout: 15000 });
 });
 
 test("shows holiday badges in the calendar", async () => {
@@ -3018,6 +3105,27 @@ async function typeInNewTask(
   throw new Error(`type ${selector}: 16 屏内未进入视口`);
 }
 
+/** 轮询 core 快照直到任务落库（大库虚拟列表里新任务常不在首屏视口）。 */
+async function waitForTaskByTitle(
+  title: string,
+): Promise<{ id: number; priority: number; project_id: number | null; due_date: number | null }> {
+  for (let i = 0; i < 80; i += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const hit = snap.tasks.find((row: { title: string }) => row.title === title);
+    if (hit) return hit;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`task not found: ${title}`);
+}
+
+/** 标题栏搜索过滤到指定任务，让虚拟列表/看板卡进入可见视口。 */
+async function searchTasks(
+  app: Awaited<ReturnType<typeof open>>,
+  keyword: string,
+) {
+  await app.type("label:全局搜索", keyword);
+}
+
 test("deepens the new task dialog with status, repeat rules, subtasks and reminder", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("text:全部任务");
@@ -3056,7 +3164,9 @@ test("deepens the new task dialog with status, repeat rules, subtasks and remind
   await pressInNewTask(app, "text:提醒");
   await app.waitFor("text:自定义时间…", { timeout: 15000 });
   await app.press("text:自定义时间…");
-  await typeInNewTask(app, "label:自定义提醒时间", "2030-01-02 09:30");
+  await app.waitFor("text:选择提醒时间", { timeout: 15000 });
+  await app.press("text:确定");
+  await app.waitFor("label:持续提醒", { timeout: 15000 });
   await pressInNewTask(app, "label:持续提醒");
   await app.waitFor("text:每 5 分钟", { timeout: 15000 });
   await pressInNewTask(app, "label:提醒间隔");
@@ -3079,8 +3189,18 @@ test("deepens the new task dialog with status, repeat rules, subtasks and remind
   expect(detail.repeat_end_type).toBe(2);
   expect(detail.repeat_end_param).toBe(10);
   expect(detail.subtasks.some((row: { title: string }) => row.title === "子任务甲")).toBe(true);
+  const today = new Date();
+  const expectedRemind = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate(),
+    9,
+    0,
+    0,
+    0,
+  ).getTime();
   const reminder = (detail.reminders ?? []).find(
-    (row: { remind_at: number }) => row.remind_at === new Date(2030, 0, 2, 9, 30).getTime(),
+    (row: { remind_at: number }) => row.remind_at === expectedRemind,
   );
   expect(reminder).toBeTruthy();
   expect(reminder.is_constant).toBe(1);
@@ -3294,4 +3414,409 @@ test("new task dialog fits 900x600 at max font and 175% zoom", async () => {
   await app.press("label:新建任务");
   await app.waitFor("label:任务标题", { timeout: 15000 });
   expect(layoutEscapes(app, 900, 600)).toEqual([]);
+});
+
+test("filters tasks by multi-status and exact priority with done-only exemption", () => {
+  const mk = (patch: Partial<Task>) =>
+    ({
+      id: 1,
+      title: "t",
+      priority: 0,
+      status: "pending",
+      done: 0,
+      created_at: 1,
+      position: 0,
+      ...patch,
+    }) as Task;
+  // 多状态 OR；done 兼容 done=1 与 status="done"；脏 status 回落 pending。
+  expect(statusFilterMatches(mk({ status: "pending" }), [])).toBe(true);
+  expect(statusFilterMatches(mk({ status: "doing" }), ["pending", "doing"])).toBe(true);
+  expect(statusFilterMatches(mk({ status: "doing" }), ["pending"])).toBe(false);
+  expect(statusFilterMatches(mk({ done: 1, status: "pending" }), ["done"])).toBe(true);
+  expect(statusFilterMatches(mk({ status: "done" }), ["done"])).toBe(true);
+  expect(statusFilterMatches(mk({ status: "stale" as never }), ["pending"])).toBe(true);
+  // 仅完成集豁免 hideDone；混合档不豁免。
+  expect(isDoneOnlyStatusFilter(["done"])).toBe(true);
+  expect(isDoneOnlyStatusFilter(["done", "pending"])).toBe(false);
+  expect(BASE_SORT_DIR.priority).toBe("desc");
+  expect(BASE_SORT_DIR.start).toBe("asc");
+});
+
+test("sorts start/due with nulls always last and per-key default directions", () => {
+  const mk = (id: number, patch: Partial<Task> = {}) =>
+    ({
+      id,
+      title: `t${id}`,
+      priority: 0,
+      status: "pending",
+      done: 0,
+      created_at: id,
+      position: id,
+      due_date: null,
+      start_date: null,
+      ...patch,
+    }) as Task;
+  const byStart = [
+    mk(1, { start_date: null }),
+    mk(2, { start_date: 200 }),
+    mk(3, { start_date: 100 }),
+  ];
+  expect(byStart.slice().sort(buildTaskComparator("start", "asc")).map((t) => t.id)).toEqual([
+    3, 2, 1,
+  ]);
+  // 降序时无开始日期仍沉底（方向不翻转空值）。
+  expect(byStart.slice().sort(buildTaskComparator("start", "desc")).map((t) => t.id)).toEqual([
+    2, 3, 1,
+  ]);
+  const byDue = [mk(1, { due_date: null }), mk(2, { due_date: 500 }), mk(3, { due_date: 100 })];
+  expect(byDue.slice().sort(buildTaskComparator("due", "desc")).map((t) => t.id)).toEqual([
+    2, 3, 1,
+  ]);
+  const byPriority = [mk(1, { priority: 0 }), mk(2, { priority: 4 }), mk(3, { priority: 2 })];
+  expect(
+    byPriority.slice().sort(buildTaskComparator("priority", "desc")).map((t) => t.id),
+  ).toEqual([2, 3, 1]);
+});
+
+test("filters list by status/priority and sorts by start date through the toolbar", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const plain = `过滤普通 ${stamp}`;
+  const urgentRaw = `过滤高优 ${stamp} !3`;
+  const urgentTitle = `过滤高优 ${stamp}`;
+  await app.type("label:快速添加", plain);
+  await app.submit("label:快速添加");
+  await waitForTaskByTitle(plain);
+  await app.type("label:快速添加", urgentRaw);
+  await app.submit("label:快速添加");
+  const urgentTask = await waitForTaskByTitle(urgentTitle);
+  expect(urgentTask.priority).toBe(3);
+
+  await searchTasks(app, "过滤");
+  await app.waitFor(`text:${urgentTitle}`, { timeout: 15000 });
+  await app.waitFor(`text:${plain}`, { timeout: 15000 });
+
+  await app.press("label:列表过滤");
+  await app.waitFor("text:全部优先级", { timeout: 15000 });
+  await app.press("text:高");
+  await app.waitUntil(
+    () => app.texts().includes(urgentTitle) && !app.texts().includes(plain),
+    { timeout: 15000 },
+  );
+  await app.press("label:列表过滤");
+  await app.waitFor("text:清除过滤", { timeout: 15000 });
+  await app.press("text:清除过滤");
+  await app.waitUntil(() => app.texts().includes(plain), { timeout: 15000 });
+
+  await app.press("text:排序");
+  await app.waitFor("text:开始时间", { timeout: 15000 });
+  await app.press("text:开始时间");
+  await app.waitUntil(
+    () =>
+      app.storage().orbit_sort_key === "start" && app.storage().orbit_sort_dir === "asc",
+    { timeout: 15000 },
+  );
+});
+
+test("buckets board due columns, primary label, and representatives like Tauri", () => {
+  const now = new Date(2026, 11, 25, 10, 0, 0, 0).getTime();
+  const todayZero = new Date(2026, 11, 25, 0, 0, 0, 0).getTime();
+  expect(dueBucketOf(null, now)).toBe("none");
+  expect(dueBucketOf(todayZero - 1, now)).toBe("overdue");
+  expect(dueBucketOf(todayZero, now)).toBe("today");
+  expect(dueBucketOf(todayZero + 86_400_000, now)).toBe("week");
+  expect(dueBucketOf(todayZero + 7 * 86_400_000, now)).toBe("later");
+  for (const bucket of DUE_BUCKET_ORDER) {
+    const rep = dueBucketRepresentative(bucket, now);
+    if (bucket === "none") {
+      expect(rep).toBeNull();
+    } else {
+      expect(dueBucketOf(rep, now)).toBe(bucket);
+      expect(new Date(rep!).getHours()).toBe(18);
+    }
+  }
+  expect(primaryLabelId(undefined)).toBeNull();
+  expect(primaryLabelId([{ id: 9 }, { id: 3 }, { id: 7 }])).toBe(3);
+  const task = {
+    status: "pending",
+    done: 0,
+    priority: 0,
+    project_id: null,
+    due_date: todayZero + 3_600_000,
+  };
+  expect(boardColumnKey("due", task, null, now)).toBe("due:today");
+  expect(boardColumnKey("label", task, [{ id: 5 }], now)).toBe("lbl:5");
+  expect(boardColumnKey("label", task, [], now)).toBe("lbl:none");
+});
+
+test("groups board by label/due and completes inline from the card", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const title = `看板内联完成 ${stamp}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  const created = await waitForTaskByTitle(title);
+  await searchTasks(app, title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:看板", { timeout: 15000 });
+  await app.press("text:看板");
+  await app.waitFor(`id:board-card-${created.id}`, { timeout: 15000 });
+
+  await app.press("text:切换分组");
+  await app.waitFor("text:按截止日期", { timeout: 15000 });
+  await app.press("text:按截止日期");
+  await app.waitFor("label:看板列 无截止日期", { timeout: 15000 });
+  expect(app.texts()).toContain("分组：截止日期");
+
+  await app.press("text:切换分组");
+  await app.waitFor("text:按标签", { timeout: 15000 });
+  await app.press("text:按标签");
+  await app.waitFor("label:看板列 未贴标签", { timeout: 15000 });
+
+  await app.press(`id:board-complete-${created.id}`);
+  let completed = false;
+  for (let i = 0; i < 30; i += 1) {
+    const detail = JSON.parse(
+      await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+    );
+    if (detail.done === 1) {
+      completed = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(completed).toBe(true);
+});
+
+test("parses conflict payloads and diffs fields like Tauri", () => {
+  expect(parseConflictPayload("{bad")).toBeNull();
+  expect(parseConflictPayload("[]")).toBeNull();
+  expect(parseConflictPayload("null")).toBeNull();
+  const loser = { title: "旧", priority: 1, id: 7, uuid: "u", updated_at: 1, onlyLoser: 1 };
+  const winner = { title: "新", priority: 1, id: 7, uuid: "u", updated_at: 2, onlyWinner: 2 };
+  expect(diffConflictFields(loser, winner)).toEqual([
+    { key: "title", before: "旧", after: "新" },
+  ]);
+  expect(conflictTableLabel("todo_tasks")).toBe("任务");
+  expect(conflictTableLabel("unknown")).toBe("unknown");
+  expect(conflictFieldLabel("due_date")).toBe("截止日期");
+  expect(formatConflictValue("due_date", 1798000000000)).toContain("2026-");
+  expect(formatConflictValue("title", "x".repeat(130))).toContain("…");
+  expect(formatConflictValue("title", null)).toBe("（空）");
+  expect(formatConflictTime(0)).toBe("—");
+});
+
+test("derives sync status, next sync and error actions like Tauri", () => {
+  expect(
+    deriveSyncStatus({ hasConfig: false, hasPassword: false, isUnlocked: false, runPhase: "idle" }),
+  ).toBe("unconfigured");
+  expect(
+    deriveSyncStatus({ hasConfig: true, hasPassword: false, isUnlocked: false, runPhase: "idle" }),
+  ).toBe("locked");
+  expect(syncStatusLabel("locked", false)).toBe("未设置同步密码");
+  expect(syncStatusLabel("locked", true)).toBe("同步密码已锁定");
+  expect(
+    deriveSyncStatus({ hasConfig: true, hasPassword: true, isUnlocked: true, runPhase: "syncing" }),
+  ).toBe("syncing");
+  expect(syncStatusLabel("success")).toBe("同步完成");
+  expect(
+    estimateNextSyncAt({ auto_sync_enabled: true, interval_minutes: 10, last_synced_at: 1000 }),
+  ).toBe(1000 + 600_000);
+  expect(
+    estimateNextSyncAt({ auto_sync_enabled: false, interval_minutes: 10, last_synced_at: 1000 }),
+  ).toBeNull();
+  expect(formatNextSync(null)).toBe("未启用定时同步");
+  expect(syncErrorAction("sync failed [key_mismatch]")).toBe("recovery");
+  expect(syncErrorAction("[not_unlocked] x")).toBe("unlock");
+  expect(syncErrorAction("[payload_version] x")).toBe("upgrade");
+  expect(syncErrorAction("network error")).toBe("none");
+});
+
+test("titlebar sync status button derives state and opens sync settings", async () => {
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "sync.config.get") return JSON.stringify(null);
+          if (route === "sync.crypto.status") {
+            return JSON.stringify({ hasPassword: false, unlocked: false, version: null });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  await app.waitFor("label:云同步：未配置云同步", { timeout: 15000 });
+  await app.press("label:云同步：未配置云同步");
+  await app.waitFor("text:云同步", { timeout: 15000 });
+  expect(app.texts()).toContain("云同步");
+});
+
+test("new task description previews markdown and reminder lists relative presets", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("label:新建任务");
+  await app.waitFor("label:任务标题", { timeout: 15000 });
+
+  // 描述空态 → 编辑 → 完成 → Markdown 预览 → 再点击编辑。
+  await pressInNewTask(app, "label:添加描述");
+  await app.waitFor("label:任务描述", { timeout: 15000 });
+  await typeInNewTask(app, "label:任务描述", "**加粗**\n- 列表项");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("/5000")), {
+    timeout: 15000,
+  });
+  await app.press("text:完成");
+  await app.waitFor("id:new-task-desc-preview", { timeout: 15000 });
+  expect(app.texts()).toContain("加粗");
+  await app.press("id:new-task-desc-preview");
+  await app.waitFor("label:任务描述", { timeout: 15000 });
+  await app.press("text:完成");
+
+  // 设置截止日期后，提醒菜单给出「结束与截止」相对档。
+  await app.press("label:选择截止日期");
+  await app.waitFor("text:选择截止日期", { timeout: 15000 });
+  await app.press("id:new-task-due-picker >> text:今天");
+  await app.press("id:new-task-due-picker >> text:确定");
+  await pressInNewTask(app, "text:提醒");
+  await app.waitFor("text:截止当天 09:00", { timeout: 15000 });
+  expect(app.texts()).toContain("截止前 1 小时");
+  expect(app.texts()).toContain("截止前 30 分钟");
+  await app.press("text:截止前 1 小时");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("单次提醒")),
+    { timeout: 15000 },
+  );
+});
+
+test("quick add inline controls set priority, project, due and reminder", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `快捷内联 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.waitFor("label:快速添加优先级", { timeout: 15000 });
+
+  await app.press("label:快速添加优先级");
+  await app.waitFor("text:紧急", { timeout: 15000 });
+  await app.press("text:紧急");
+  await app.press("label:快速添加项目");
+  await app.waitFor("text:未分组", { timeout: 15000 });
+  await app.press("text:未分组");
+  await app.press("label:快速添加截止");
+  await app.waitFor("text:明天", { timeout: 15000 });
+  await app.press("text:明天");
+  await app.press("label:快速添加提醒");
+  await app.waitFor("text:一小时后", { timeout: 15000 });
+  await app.press("text:一小时后");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.startsWith("提醒 ")),
+    { timeout: 15000 },
+  );
+  await app.submit("label:快速添加");
+  const created = await waitForTaskByTitle(title);
+  expect(created.priority).toBe(4);
+  expect(created.project_id).toBeNull();
+  expect(Number(created.due_date)).toBeGreaterThan(Date.now());
+  const detail = JSON.parse(
+    await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+  );
+  expect((detail.reminders ?? []).length).toBeGreaterThan(0);
+});
+
+test("shows image thumbnails and confirms attachment removal", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `附件任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  const task = await waitForTaskByTitle(title);
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await OrbitCore.request(
+    "attachment.add",
+    JSON.stringify({ id: task.id, name: "点.png", mime: "image/png", data_base64: png }),
+  );
+  await searchTasks(app, title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("label:删除附件 点.png", { timeout: 15000 });
+  await app.waitFor("label:附件缩略图", { timeout: 15000 });
+
+  await app.press("label:删除附件 点.png");
+  await app.waitFor("text:移除附件", { timeout: 15000 });
+  await app.press("text:取消");
+  await app.waitFor("label:删除附件 点.png", { timeout: 15000 });
+  await app.press("label:删除附件 点.png");
+  await app.waitFor("text:移除附件", { timeout: 15000 });
+  await app.press("text:移除");
+  await app.waitFor("label:删除附件 点.png", { state: "gone", timeout: 15000 });
+});
+
+test("offers immediate sync for uncached attachments", async () => {
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  let syncCalls = 0;
+  let syncBody = "";
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "task.attachments") {
+            return JSON.stringify([
+              {
+                link_id: 11,
+                task_id: 1,
+                hash: "cloudhash",
+                original_name: "云文件.png",
+                mime_type: "image/png",
+                size_bytes: 2048,
+                is_local_cached: 0,
+                created_at: Date.now(),
+              },
+            ]);
+          }
+          if (route === "sync.now") {
+            syncCalls += 1;
+            syncBody = body;
+            return JSON.stringify({
+              skipped: false,
+              pushed_modules: 0,
+              pulled_modules: 0,
+              conflicts: 0,
+              duration_ms: 1,
+            });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  const title = `未缓存附件 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await waitForTaskByTitle(title);
+  await searchTasks(app, title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("text:云文件.png", { timeout: 15000 });
+  await app.waitFor("text:立即同步", { timeout: 15000 });
+  await app.press("label:预览附件 云文件.png");
+  await app.waitFor(
+    "text:附件尚未从云端同步到本机：可点行尾「立即同步」手动拉取，或稍后等待后台同步",
+    { timeout: 15000 },
+  );
+  await app.press("text:立即同步");
+  await app.waitUntil(() => syncCalls > 0 && syncBody.includes('"mode":"now"'), {
+    timeout: 15000,
+  });
+  await app.waitFor("text:已触发同步，附件清单已刷新", { timeout: 15000 });
 });

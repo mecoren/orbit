@@ -10,6 +10,7 @@ import {
 } from "./kit";
 import { BatchActionBar } from "./batch_bar";
 import {
+  BASE_SORT_DIR,
   batchMode,
   detailPaneOpen,
   dropTaskOnBoard,
@@ -25,6 +26,7 @@ import {
   sortDir,
   sortKey,
   taskContextMenu,
+  taskReminders,
   todayZero,
   toggleSelectTask,
   toggleTask,
@@ -36,11 +38,17 @@ import type { Task } from "./types";
 import { formatDue, formatDueTime, isOverdue, localDayZero, priorityColor, PRIORITY_LABEL } from "./format";
 import { formatMinutesShort } from "./capacity";
 import {
+  BOARD_GROUP_LABEL,
   boardColumnKey,
+  DUE_BUCKET_LABEL,
+  DUE_BUCKET_ORDER,
+  dueBucketOf,
   parseTaskDrag,
   placementForY,
+  primaryLabelId,
   type BoardGroup,
   type DropPlacement,
+  type DueBucket,
 } from "./drag";
 
 /** 看板卡片拖拽落点提示（虚拟化/嵌套卡共享的瞬态信号）。 */
@@ -92,10 +100,7 @@ export function TableView() {
   };
   const toggleSort = (key: SortKey) => {
     if (sortKey() === key) setSortDir(sortDir() === "asc" ? "desc" : "asc");
-    else {
-      setSortKey(key);
-      setSortDir("asc");
-    }
+    else setSortKey(key);
   };
   const arrow = (key: SortKey) =>
     sortKey() === key ? (sortDir() === "asc" ? " ↑" : " ↓") : "";
@@ -122,9 +127,16 @@ export function TableView() {
             <Text class="w-[56px] shrink-0 text-[12px] font-semibold text-muted-foreground">
               状态
             </Text>
-            <Text class="w-[78px] shrink-0 text-[12px] font-semibold text-muted-foreground">
-              开始
-            </Text>
+            <View
+              class="w-[78px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
+              role="button"
+              accessibilityLabel="按开始日期排序"
+              onPress={() => toggleSort("start")}
+            >
+              <Text class="text-[12px] font-semibold text-muted-foreground">
+                开始{arrow("start")}
+              </Text>
+            </View>
           </If>
           <View
             class="w-[92px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
@@ -276,6 +288,7 @@ export function TableView() {
 
 function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Task[] }[] {
   const list = visibleTasks();
+  const now = Date.now();
   if (group === "project") {
     const sorted = projects()
       .slice()
@@ -311,6 +324,53 @@ function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Tas
       key: `pri:${level}`,
       label: PRIORITY_LABEL[level] ?? `P${level}`,
       tasks: buckets[level],
+    }));
+  }
+  if (group === "label") {
+    // 有任务的标签各一列（中文拼音序）+ 末列未贴标签；多标签按最小 label id 单归属。
+    const byTask = labelsByTask();
+    const seen = new Map<number, { id: number; title: string; hex_color: string }>();
+    const buckets = new Map<string, Task[]>();
+    for (const task of list) {
+      const taskLabels = byTask[task.id] ?? [];
+      const primary = primaryLabelId(taskLabels);
+      const key = primary == null ? "lbl:none" : `lbl:${primary}`;
+      if (primary != null && !seen.has(primary)) {
+        const label = taskLabels.find((row) => row.id === primary);
+        if (label) seen.set(primary, label);
+      }
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(task);
+      else buckets.set(key, [task]);
+    }
+    const columns = [...seen.values()]
+      .sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"))
+      .map((label) => ({
+        key: `lbl:${label.id}`,
+        label: label.title,
+        tasks: buckets.get(`lbl:${label.id}`) ?? [],
+      }));
+    columns.push({
+      key: "lbl:none",
+      label: "未贴标签",
+      tasks: buckets.get("lbl:none") ?? [],
+    });
+    return columns;
+  }
+  if (group === "due") {
+    // 逾期 / 今天 / 本周 / 以后 / 无截止日期五桶（含空桶，固定顺序）。
+    const buckets: Record<DueBucket, Task[]> = {
+      overdue: [],
+      today: [],
+      week: [],
+      later: [],
+      none: [],
+    };
+    for (const task of list) buckets[dueBucketOf(task.due_date, now)].push(task);
+    return DUE_BUCKET_ORDER.map((bucket) => ({
+      key: `due:${bucket}`,
+      label: DUE_BUCKET_LABEL[bucket],
+      tasks: buckets[bucket],
     }));
   }
   const pending: Task[] = [];
@@ -351,6 +411,8 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
     const payload = parseTaskDrag(value);
     return dragGroup != null && payload != null && payload.id !== props.task.id;
   };
+  const taskLabels = () => labelsByTask()[props.task.id] ?? [];
+  const reminders = () => taskReminders(props.task.id);
   return (
     <View
       testID={`board-card-${props.task.id}`}
@@ -391,7 +453,7 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
               void dropTaskOnBoard(
                 dragGroup,
                 payload.id,
-                boardColumnKey(dragGroup, props.task),
+                boardColumnKey(dragGroup, props.task, labelsByTask()[props.task.id]),
                 {
                   taskId: props.task.id,
                   placement: placementForY(event.y, event.height),
@@ -421,15 +483,26 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
         })
       }
     >
-      <Text
-        class={
-          props.task.done !== 0
-            ? "text-[13px] text-muted-foreground line-through line-clamp-2"
-            : "text-[13px] text-foreground line-clamp-2"
-        }
-      >
-        {props.task.title}
-      </Text>
+      <View class="flex-row items-start gap-[6px]">
+        <Checkbox
+          checked={props.task.done !== 0}
+          testID={`board-complete-${props.task.id}`}
+          accessibilityLabel={props.task.done !== 0 ? "标记未完成" : "标记完成"}
+          onChange={() => void toggleTask(props.task)}
+        />
+        <Text
+          class={
+            props.task.done !== 0
+              ? "flex-1 min-w-0 text-[13px] text-muted-foreground line-through line-clamp-2"
+              : "flex-1 min-w-0 text-[13px] text-foreground line-clamp-2"
+          }
+        >
+          {props.task.title}
+        </Text>
+        <If when={props.task.is_favorite !== 0}>
+          <Icon name="Star" size="xs" />
+        </If>
+      </View>
       <View class="flex-row items-center gap-[6px]">
         <If when={props.task.priority > 0}>
           <View
@@ -441,7 +514,32 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
         <Text class="flex-1 text-[12px] text-muted-foreground line-clamp-1">
           {projectNameFast(props.task)}
         </Text>
+        <If when={reminders().length > 0}>
+          <View class="flex-row items-center gap-[2px]">
+            <Icon name="Schedule" size="xs" />
+            <Text class="text-[12px] text-muted-foreground">
+              {formatDueTime(reminders()[0].remind_at)}
+            </Text>
+          </View>
+        </If>
       </View>
+      <If when={taskLabels().length > 0}>
+        <View class="flex-row items-center flex-wrap gap-[6px]">
+          <Each of={taskLabels().slice(0, 2)} key={(label) => label.id}>
+            {(label) => (
+              <View class="flex-row items-center gap-[3px]">
+                <View
+                  class="w-[5px] h-[5px] rounded-full"
+                  style={{ backgroundColor: label().hex_color }}
+                />
+                <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                  {label().title}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
     </View>
   );
 }
@@ -457,33 +555,28 @@ export function BoardView() {
       <BatchActionBar />
       <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[16px]">
         <Text class="text-[13px] font-medium text-muted-foreground">
-          分组：{group() === "status" ? "状态" : group() === "priority" ? "优先级" : "项目"}
+          分组：{BOARD_GROUP_LABEL[group()]}
         </Text>
         <DropdownMenu trigger={<Button size="xs">切换分组</Button>}>
-          <DropdownMenuItem
-            checked={group() === "status"}
-            onSelect={() => {
-              group.set("status");
-            }}
+          <Each
+            of={[
+              { key: "status", label: "按状态" },
+              { key: "priority", label: "按优先级" },
+              { key: "project", label: "按项目" },
+              { key: "label", label: "按标签" },
+              { key: "due", label: "按截止日期" },
+            ]}
+            key={(item) => item.key}
           >
-            按状态
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            checked={group() === "priority"}
-            onSelect={() => {
-              group.set("priority");
-            }}
-          >
-            按优先级
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            checked={group() === "project"}
-            onSelect={() => {
-              group.set("project");
-            }}
-          >
-            按项目
-          </DropdownMenuItem>
+            {(item) => (
+              <DropdownMenuItem
+                checked={group() === item().key}
+                onSelect={() => group.set(item().key as BoardGroup)}
+              >
+                {item().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
         </DropdownMenu>
         <Button
           size="xs"

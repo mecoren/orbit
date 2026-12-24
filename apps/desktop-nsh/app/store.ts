@@ -85,9 +85,13 @@ import { parseQuickInput } from "./nlp";
 import {
   boardColumnKey,
   boardColumnPatch,
+  dueBucketRepresentative,
+  parseDueColumnKey,
+  parseLabelColumnKey,
   planProjectDrop,
   positionForAppend,
   positionForDrop,
+  primaryLabelId,
   rescheduleDue,
   rescheduleStartDate,
   type BoardGroup,
@@ -101,6 +105,11 @@ import {
   normalizeSyncProgress,
   type SyncProgressFrame,
 } from "./syncprogress";
+import {
+  syncErrorAction,
+  syncResultSummary,
+  type SyncRunPhase,
+} from "./syncstatus";
 import { createDelayedRun, UNDO_DELETE_MS, type DelayedRun } from "./undo";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
@@ -136,7 +145,20 @@ export type ViewKey =
   | "settings"
   | "review";
 
-export type SortKey = "manual" | "due" | "priority" | "title" | "created" | "done_at";
+export type SortKey = "manual" | "due" | "start" | "priority" | "title" | "created" | "done_at";
+
+/** 列表状态多选档（对齐 Tauri `TaskStatusFilterSet`：空数组 = 全部；多档之间是「或」）。 */
+export type TaskStatusFilter = "pending" | "doing" | "done";
+
+/** 各排序档默认方向（对齐 Tauri `BASE_SORT_DIR`：due/start/title 升序，priority/created/done_at 降序）。 */
+export const BASE_SORT_DIR: Record<Exclude<SortKey, "manual">, "asc" | "desc"> = {
+  due: "asc",
+  start: "asc",
+  priority: "desc",
+  title: "asc",
+  created: "desc",
+  done_at: "desc",
+};
 
 export interface ToastAction {
   label: string;
@@ -262,7 +284,7 @@ async function adoptSharedPreferences(values: Record<string, string>) {
     await put("orbit_layout", values.todo_view_mode);
   }
   if (
-    ["manual", "due", "priority", "title", "created", "done_at"].includes(
+    ["manual", "due", "start", "priority", "title", "created", "done_at"].includes(
       values.todo_sort_key ?? "",
     )
   ) {
@@ -325,6 +347,9 @@ export const searchQuery = signal("");
 export const showDone = signal(false);
 export const sortKey = signal<SortKey>("manual");
 export const sortDir = signal<"asc" | "desc">("asc");
+/** 列表工具栏状态多选与优先级精确筛选（对齐 Tauri：面板私有、不持久化；仅非项目/标签视图生效）。 */
+export const statusFilters = signal<TaskStatusFilter[]>([]);
+export const priorityFilter = signal<number | null>(null);
 /** 日历分桶口径（截止 / 开始）；跨会话持久化。 */
 export const calendarBasis = signal<"due" | "start">("due");
 export const selectedIds = signal<Set<number>>(new Set());
@@ -482,6 +507,12 @@ export const syncRunning = signal(false);
 /** 当前同步的逐模块进度（Rust `sync.progress` 轮询快照；空闲时为空帧）。 */
 export const syncProgress = signal<SyncProgressFrame>(IDLE_SYNC_PROGRESS);
 export const keyMismatch = signal(false);
+/** 同步运行态（标题栏云图标 / 状态栏共用；成功态短暂保留后回落 idle）。 */
+export const syncRunPhase = signal<SyncRunPhase>("idle");
+/** 最近一次同步失败原因（标题栏悬浮提示展示）。 */
+export const syncError = signal("");
+/** 退出前正在做同步 flush（根级遮罩显示「正在同步云端数据…」）。 */
+export const exitSyncing = signal(false);
 export const backups = signal<BackupEntry[]>([]);
 export const backupPrefs = signal<BackupPrefs | null>(null);
 export const importBusy = signal(false);
@@ -756,6 +787,33 @@ export function setSortKey(key: SortKey) {
   sortKey.set(key);
   void Storage.setItem("orbit_sort_key", key);
   void mirrorShared("todo_sort_key", key);
+  // 切档落回该档默认方向（对齐 Tauri BASE_SORT_DIR；优先级/创建/完成时间默认降序）。
+  if (key !== "manual") {
+    const dir = BASE_SORT_DIR[key];
+    sortDir.set(dir);
+    void Storage.setItem("orbit_sort_dir", dir);
+    void mirrorShared("todo_sort_dir", dir);
+  }
+}
+
+export function toggleStatusFilter(status: TaskStatusFilter) {
+  const current = statusFilters();
+  statusFilters.set(
+    current.includes(status) ? current.filter((s) => s !== status) : [...current, status],
+  );
+}
+
+export function clearStatusFilters() {
+  statusFilters.set([]);
+}
+
+export function setPriorityFilter(level: number | null) {
+  priorityFilter.set(level);
+}
+
+export function clearListFilters() {
+  statusFilters.set([]);
+  priorityFilter.set(null);
 }
 
 export function setSortDir(dir: "asc" | "desc") {
@@ -831,7 +889,11 @@ function primeReadyServices() {
     void loadCsvImportLimits();
     // 启动补跑：与 Tauri 回收站调度启动 catch-up 同口径（core 同日最多清一次）。
     void request("trash.purge_expired").catch(() => {});
-    if (platform.desktop) void pollReminders();
+    if (platform.desktop) {
+      void pollReminders();
+      // 进入应用延迟强制同步（对齐 Tauri use-startup-sync：1.5s 后避让首屏）。
+      setTimeout(() => void startupForceSync(), 1500);
+    }
   }, 60);
 }
 
@@ -996,40 +1058,63 @@ export function projectCount(projectId: number): number {
 
 const TITLE_COLLATOR = new Intl.Collator("zh-CN");
 
-const SORT_BASE: Record<Exclude<SortKey, "manual">, (a: Task, b: Task) => number> = {
-  due: (a, b) => {
-    const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
-    const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
-    return ad - bd;
-  },
-  priority: (a, b) => b.priority - a.priority,
-  title: (a, b) => TITLE_COLLATOR.compare(a.title, b.title),
-  created: (a, b) => b.created_at - a.created_at,
-  done_at: (a, b) => (b.done_at ?? 0) - (a.done_at ?? 0),
-};
+/** 状态多选匹配（派生状态口径对齐 Tauri `statusMatches`：done 兼容 done=1 与 status="done"，脏 status 回落 pending）。 */
+export function statusFilterMatches(task: Task, filters: TaskStatusFilter[]): boolean {
+  if (filters.length === 0) return true;
+  if (task.done !== 0 || task.status === "done") return filters.includes("done");
+  return filters.includes(task.status === "doing" ? "doing" : "pending");
+}
 
-/** 按已读出的排序档/方向构造比较器：大库排序时不在每次比较里重复读信号。 */
-function buildTaskComparator(
+/** 是否「只看完成集」：多选里只有 done 一档时，hideDone 不剔除。 */
+export function isDoneOnlyStatusFilter(filters: TaskStatusFilter[]): boolean {
+  return filters.length === 1 && filters[0] === "done";
+}
+
+/** 按已读出的排序档/方向构造比较器：大库排序时不在每次比较里重复读信号。
+ *  `due`/`start` 空值恒沉底（与方向无关），同值回落创建时间降序（对齐 Tauri `sortTasks`）。 */
+export function buildTaskComparator(
   key: SortKey,
   dir: "asc" | "desc",
 ): (a: Task, b: Task) => number {
-  if (key !== "manual") {
-    const base = SORT_BASE[key];
-    const desc = dir === "desc";
+  if (key === "manual") {
     return (a, b) => {
-      const diff = base(a, b);
-      if (diff !== 0) return desc ? -diff : diff;
-      return a.id - b.id;
+      if (a.done !== b.done) return a.done - b.done;
+      const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
+      const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
+      if (ad !== bd) return ad - bd;
+      if (a.priority !== b.priority) return b.priority - a.priority;
+      return a.position - b.position || a.id - b.id;
     };
   }
-  return (a, b) => {
-    if (a.done !== b.done) return a.done - b.done;
-    const ad = a.due_date ?? Number.MAX_SAFE_INTEGER;
-    const bd = b.due_date ?? Number.MAX_SAFE_INTEGER;
-    if (ad !== bd) return ad - bd;
-    if (a.priority !== b.priority) return b.priority - a.priority;
-    return a.position - b.position || a.id - b.id;
-  };
+  const desc = dir === "desc";
+  if (key === "due" || key === "start") {
+    return (a, b) => {
+      const av = key === "due" ? a.due_date : a.start_date;
+      const bv = key === "due" ? b.due_date : b.start_date;
+      if (av == null && bv == null) return b.created_at - a.created_at || a.id - b.id;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (av !== bv) return desc ? bv - av : av - bv;
+      return b.created_at - a.created_at || a.id - b.id;
+    };
+  }
+  const sign = desc ? -1 : 1;
+  switch (key) {
+    case "priority":
+      return (a, b) => {
+        if (a.priority !== b.priority) return sign * (a.priority - b.priority);
+        if (a.position !== b.position) return a.position - b.position;
+        return a.id - b.id;
+      };
+    case "title":
+      return (a, b) => sign * TITLE_COLLATOR.compare(a.title, b.title) || a.id - b.id;
+    case "created":
+      return (a, b) => sign * (a.created_at - b.created_at) || a.id - b.id;
+    case "done_at":
+      return (a, b) => sign * ((a.done_at ?? 0) - (b.done_at ?? 0)) || a.id - b.id;
+    default:
+      return (a, b) => a.id - b.id;
+  }
 }
 
 /** 当前激活的保存筛选器（解析一次，避免逐任务 JSON.parse）。 */
@@ -1136,80 +1221,91 @@ export const taskById = computed(() => {
   return map;
 });
 
-/** 当前视图的任务（搜索优先于视图；已完成默认隐藏，done 视图除外）。 */
+/** 当前视图的任务（搜索优先于视图；已完成默认隐藏，done 视图除外）。
+ *  单遍过滤：视图谓词 + 状态/优先级 + 隐藏完成 + 保存筛选合并一次遍历，避免 20k 库多轮数组分配。 */
 export const visibleTasks = computed(() => {
   const q = searchQuery().trim().toLowerCase();
   const today = todayZero();
   const viewKey = view();
-  let list = tasks();
+  const source = tasks();
+  const cond = !q ? activeFilterConditions() : null;
+  // 工具栏状态/优先级筛选：对齐 Tauri，仅非项目/标签目标生效（项目/标签视图沿用项目语境）。
+  const filterableView = viewKey !== "project" && viewKey !== "label";
+  const activeStatus = filterableView ? statusFilters() : [];
+  const activePriority = filterableView ? priorityFilter() : null;
+  // 筛选器明确要「已完成」或状态多选仅「已完成」时不再应用默认隐藏，否则套用后永远是空列表。
+  const filterWantsDone =
+    (cond != null && cond.status === "done") || isDoneOnlyStatusFilter(activeStatus);
+  const hideDone = viewKey !== "done" && !showDone() && !filterWantsDone;
+
+  let matchView: (t: Task) => boolean = () => true;
   if (q) {
-    list = list.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        (t.description ?? "").toLowerCase().includes(q),
-    );
+    // 搜索优先于视图：全库匹配标题/描述，不套视图过滤。
+    matchView = (t) =>
+      t.title.toLowerCase().includes(q) || (t.description ?? "").toLowerCase().includes(q);
   } else {
     switch (viewKey) {
       case "myday":
-        list = list.filter((t) => inMyDay(t, today));
+        matchView = (t) => inMyDay(t, today);
         break;
       case "today":
-        list = list.filter((t) => t.due_date != null && t.due_date < today + DAY);
+        matchView = (t) => t.due_date != null && t.due_date < today + DAY;
         break;
       case "week":
-        list = list.filter((t) => t.due_date != null && t.due_date < today + 7 * DAY);
+        matchView = (t) => t.due_date != null && t.due_date < today + 7 * DAY;
         break;
       case "inbox":
-        list = list.filter((t) => t.project_id == null);
+        matchView = (t) => t.project_id == null;
         break;
       case "undone":
-        list = list.filter((t) => t.done === 0);
+        matchView = (t) => t.done === 0;
         break;
       case "done":
-        list = list.filter((t) => t.done !== 0);
+        matchView = (t) => t.done !== 0;
         break;
       case "planned":
-        list = list.filter((t) => t.done === 0 && t.due_date != null);
+        matchView = (t) => t.done === 0 && t.due_date != null;
         break;
       case "favorite":
-        list = list.filter((t) => t.is_favorite !== 0);
+        matchView = (t) => t.is_favorite !== 0;
         break;
       case "project": {
         const pid = activeProjectId();
         if (pid == null) {
-          list = [];
+          matchView = () => false;
         } else {
           const scope = new Set(projectScopeMap().get(pid) ?? [pid]);
-          list = list.filter((t) => t.project_id != null && scope.has(t.project_id));
+          matchView = (t) => t.project_id != null && scope.has(t.project_id);
         }
         break;
       }
       case "label": {
         const id = activeLabelId();
         const map = labelsByTask();
-        list = list.filter((t) => (map[t.id] ?? []).some((l) => l.id === id));
+        matchView = (t) => (map[t.id] ?? []).some((l) => l.id === id);
         break;
       }
       default:
         break;
     }
   }
-  const cond = !q ? activeFilterConditions() : null;
-  // 筛选器明确要「已完成」时不再应用默认隐藏，否则套用后永远是空列表。
-  const filterWantsDone = cond != null && cond.status === "done";
-  if (viewKey !== "done" && !showDone() && !filterWantsDone) {
-    list = list.filter((t) => t.done === 0);
+  const hasStatus = activeStatus.length > 0;
+  const out: Task[] = [];
+  for (const t of source) {
+    if (!matchView(t)) continue;
+    if (hideDone && t.done !== 0) continue;
+    if (hasStatus && !statusFilterMatches(t, activeStatus)) continue;
+    if (activePriority != null && t.priority !== activePriority) continue;
+    if (cond != null && !matchesConditions(t, cond, today)) continue;
+    out.push(t);
   }
-  if (cond != null) list = list.filter((t) => matchesConditions(t, cond, today));
-  // 过滤结果已是新数组可直接原地排序；仅「无过滤源数组」需拷贝防改写 tasks 信号值。
-  const source = tasks();
-  const sortable = list === source ? list.slice() : list;  const currentSort = sortKey();
+  const currentSort = sortKey();
   if (viewKey === "done" && currentSort === "manual") {
-    return sortable.sort(
+    return out.sort(
       (a, b) => (b.done_at ?? b.updated_at) - (a.done_at ?? a.updated_at) || a.id - b.id,
     );
   }
-  return sortable.sort(buildTaskComparator(currentSort, sortDir()));
+  return out.sort(buildTaskComparator(currentSort, sortDir()));
 });
 
 export interface TaskGroup {
@@ -1735,7 +1831,16 @@ export function viewDefaultDueMs(viewKey: ViewKey = view(), now = new Date()): n
  */
 export async function createTaskFromQuickInput(
   raw: string,
-  opts: { viewKey?: ViewKey; defaultProjectId?: number | null; defaultDue?: number | null } = {},
+  opts: {
+    viewKey?: ViewKey;
+    defaultProjectId?: number | null;
+    defaultDue?: number | null;
+    /** 手动选择（NLP 显式命中 > 手动选择 > 视图默认）。 */
+    priority?: number;
+    due?: number | null;
+    projectId?: number | null;
+    remindAt?: number | null;
+  } = {},
 ) {
   const now = new Date();
   const parsed = parseQuickInput(raw, {
@@ -1745,27 +1850,32 @@ export async function createTaskFromQuickInput(
   });
   if (!parsed.title.trim()) return null;
   const currentView = opts.viewKey ?? view();
-  let due: number | null = parsed.dueDate
-    ? parsed.dueDate.getTime()
-    : (opts.defaultDue ?? null);
+  let due: number | null;
+  if (parsed.dueDate != null) {
+    due = parsed.dueDate.getTime();
+    // 今天/近 7 天视图内 NLP 未显式给时刻时统一 18:00；显式时刻原样保留。
+    if ((currentView === "today" || currentView === "week") && !parsed.dueHasTime) {
+      due = atViewDueHour(due);
+    }
+  } else if (opts.due != null) {
+    due = opts.due;
+  } else {
+    due = opts.defaultDue ?? viewDefaultDueMs(currentView, now);
+  }
   let myDay: number | null = null;
   let favorite: number | null = null;
-  if (due == null) {
-    if (currentView === "today") due = atViewDueHour(todayZero());
-    else if (currentView === "week") due = weekDefaultDueMs(now);
-  } else if (currentView === "today" || currentView === "week") {
-    // 今天/近 7 天视图内截止统一 18:00；NLP 显式时刻原样保留。
-    if (!parsed.dueHasTime) due = atViewDueHour(due);
-  }
   if (currentView === "myday") myDay = todayZero();
   if (currentView === "favorite") favorite = 1;
   const projectId =
-    parsed.projectId ?? opts.defaultProjectId ?? (currentView === "project" ? activeProjectId() : null);
-  return createTask({
+    parsed.projectId ??
+    (opts.projectId !== undefined
+      ? opts.projectId
+      : (opts.defaultProjectId ?? (currentView === "project" ? activeProjectId() : null)));
+  const created = await createTask({
     title: parsed.title,
     project_id: projectId,
     due_date: due,
-    priority: parsed.priority,
+    priority: parsed.priority > 0 ? parsed.priority : (opts.priority ?? 0),
     my_day_date: myDay,
     duration_minutes: parsed.durationMinutes,
     repeat_mode: parsed.repeat?.mode,
@@ -1774,6 +1884,20 @@ export async function createTaskFromQuickInput(
     is_favorite: favorite ?? undefined,
     label_ids: parsed.labelIds,
   });
+  if (created != null && opts.remindAt != null) {
+    try {
+      await request("reminder.create", {
+        task_id: created.id,
+        remind_at: opts.remindAt,
+        is_constant: 0,
+        constant_interval_ms: constantReminderDefaultMinutes() * 60_000,
+      });
+      await refresh({ detail: false });
+    } catch (err) {
+      showToast(`任务已创建，但提醒设置失败：${errText(err)}`);
+    }
+  }
+  return created;
 }
 
 /** 任务状态切换（pending/doing/done）：完成/取消走 core 完成引擎，其余更新 status 列。 */
@@ -2173,7 +2297,7 @@ export async function dropTaskOnList(
   await updateTaskPosition(draggedId, position);
 }
 
-/** 看板跨列改归属（status / priority / project 三档；done 列走 core 完成引擎）。 */
+/** 看板跨列改归属（status / priority / project / label / due；done 列走 core 完成引擎）。 */
 async function changeTaskBoardColumn(task: Task, group: BoardGroup, colKey: string) {
   if (group === "status") {
     if (colKey === "done") {
@@ -2184,6 +2308,38 @@ async function changeTaskBoardColumn(task: Task, group: BoardGroup, colKey: stri
     if (patch == null) return;
     if (task.done !== 0) await request("task.uncomplete", { id: task.id });
     await request("task.update", { id: task.id, input: patch });
+    return;
+  }
+  if (group === "due") {
+    const bucket = parseDueColumnKey(colKey);
+    if (bucket == null) return;
+    await request("task.update", {
+      id: task.id,
+      input: { due_date: dueBucketRepresentative(bucket) },
+    });
+    return;
+  }
+  if (group === "label") {
+    // 拖到标签列 = 换主标签（删源挂目，其余标签不动）；拖到未贴标签 = 仅移除主标签。
+    const currentLabels = labelsByTask()[task.id] ?? [];
+    const primary = primaryLabelId(currentLabels);
+    if (colKey === "lbl:none") {
+      if (primary == null) return;
+      const detail = await request<TaskDetail>("task.detail", { id: task.id });
+      const link = detail.labels.find((row) => row.id === primary);
+      if (link) await request("task.label.remove", { task_label_id: link.task_label_id });
+      return;
+    }
+    const targetId = parseLabelColumnKey(colKey);
+    if (targetId == null || primary === targetId) return;
+    const detail = await request<TaskDetail>("task.detail", { id: task.id });
+    if (primary != null) {
+      const link = detail.labels.find((row) => row.id === primary);
+      if (link) await request("task.label.remove", { task_label_id: link.task_label_id });
+    }
+    if (!detail.labels.some((row) => row.id === targetId)) {
+      await request("task.label.add", { task_id: task.id, label_id: targetId });
+    }
     return;
   }
   const patch = boardColumnPatch(group, colKey);
@@ -2203,16 +2359,20 @@ export async function dropTaskOnBoard(
 ) {
   const task = tasks().find((row) => row.id === draggedId);
   if (task == null) return;
-  const sourceCol = boardColumnKey(group, task);
+  const now = Date.now();
+  const labelMap = labelsByTask();
+  const sourceCol = boardColumnKey(group, task, labelMap[task.id], now);
   const crossColumn = sourceCol !== colKey;
   try {
     if (crossColumn) await changeTaskBoardColumn(task, group, colKey);
     const all = visibleTasks();
     const columnTasks = crossColumn
       ? all.filter(
-          (row) => row.id !== draggedId && boardColumnKey(group, row) === colKey,
+          (row) =>
+            row.id !== draggedId &&
+            boardColumnKey(group, row, labelMap[row.id], now) === colKey,
         )
-      : all.filter((row) => boardColumnKey(group, row) === colKey);
+      : all.filter((row) => boardColumnKey(group, row, labelMap[row.id], now) === colKey);
     let position: number | null = null;
     if (target != null) {
       if (!crossColumn && sortKey() !== "manual") {
@@ -2811,6 +2971,8 @@ export async function initSyncPassword(password: string) {
 export async function unlockSyncPassword(password: string) {
   try {
     await request("sync.crypto.unlock", { password });
+    keyMismatch.set(false);
+    syncError.set("");
     await loadSyncState();
     showToast("同步加密已解锁");
   } catch (err) {
@@ -2849,6 +3011,8 @@ export async function exportSyncBundle(): Promise<unknown | null> {
 export async function importSyncBundle(bundle: unknown, password: string, force: boolean) {
   try {
     await request("sync.crypto.bundle.import", { bundle, password, force });
+    keyMismatch.set(false);
+    syncError.set("");
     await loadSyncState();
     showToast("密钥包已导入");
   } catch (err) {
@@ -2865,6 +3029,9 @@ export async function rekeyCloud() {
       uploaded_attachments: number;
       duration_ms: number;
     }>("sync.rekey");
+    keyMismatch.set(false);
+    syncError.set("");
+    syncRunPhase.set("idle");
     showToast(
       `云端已按本机密钥重加密：${result.pushed_modules} 个模块 / ${result.uploaded_attachments} 个附件，${result.duration_ms}ms`,
     );
@@ -2918,6 +3085,13 @@ function scheduleOnChangeSync() {
 
 export type SyncMode = "now" | "push_only" | "pull_then_push" | "force";
 
+export interface SyncOutcome {
+  ok: boolean;
+  skipped?: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
 let syncProgressTimer: ReturnType<typeof setInterval> | null = null;
 
 function stopSyncProgressPolling() {
@@ -2947,14 +3121,32 @@ function startSyncProgressPolling() {
   syncProgressTimer = setInterval(() => void poll(), 200);
 }
 
+let syncSuccessTimer: ReturnType<typeof setTimeout> | null = null;
+let syncBackoffMs = 0;
+let syncBackoffUntil = 0;
+
+function scheduleSyncSuccessClear() {
+  if (syncSuccessTimer != null) clearTimeout(syncSuccessTimer);
+  if (!platform.desktop) return;
+  syncSuccessTimer = setTimeout(() => {
+    syncSuccessTimer = null;
+    if (syncRunPhase() === "success") syncRunPhase.set("idle");
+  }, 1800);
+}
+
 export async function runSyncNow(
   silent = false,
   mode: SyncMode = "now",
   origin: "manual" | "background" | "exit" = "manual",
-) {
-  if (syncBusy()) return;
+): Promise<SyncOutcome> {
+  if (syncBusy()) {
+    if (!silent) showToast("已有同步任务在进行中（可在设置页取消）");
+    return { ok: false, skipped: true };
+  }
   syncBusy.set(true);
   syncRunning.set(true);
+  syncRunPhase.set("syncing");
+  syncError.set("");
   startSyncProgressPolling();
   lastSyncAt = Date.now();
   try {
@@ -2969,27 +3161,60 @@ export async function runSyncNow(
       duration_ms?: number;
       pulled?: number;
       pushed?: number;
+      errors?: unknown[];
     }>("sync.now", { mode, origin, wait_for_idle_ms: 3000 });
     if (!silent) {
       showToast(
-        result.skipped
-          ? "已有同步在进行，已跳过"
-          : result.cancelled
-            ? "同步已取消"
-            : `同步完成：推送 ${result.pushed_modules ?? 0} / 拉取 ${result.pulled_modules ?? 0} 个模块，冲突 ${result.conflicts ?? 0}，${result.duration_ms ?? 0}ms`,
+        result.cancelled
+          ? "同步已取消"
+          : result.skipped
+            ? "已有同步在进行中，请稍后再试"
+            : `${syncResultSummary(result)}，冲突 ${result.conflicts ?? 0}，${result.duration_ms ?? 0}ms`,
       );
+    }
+    if (result.skipped || result.cancelled) {
+      if (syncRunPhase() === "syncing") syncRunPhase.set("idle");
+    } else {
+      syncRunPhase.set("success");
+      keyMismatch.set(false);
+      syncError.set("");
+      syncBackoffMs = 0;
+      syncBackoffUntil = 0;
+      scheduleSyncSuccessClear();
     }
     await refresh();
     await loadSyncState();
+    if (result.skipped || result.cancelled) {
+      return { ok: false, skipped: result.skipped, cancelled: result.cancelled };
+    }
+    return { ok: true };
   } catch (err) {
     const text = errText(err);
-    if (text.includes("[key_mismatch]")) {
+    const action = syncErrorAction(text);
+    syncError.set(text);
+    syncRunPhase.set("error");
+    if (action === "recovery") {
       keyMismatch.set(true);
-      showToast("同步密钥不匹配：请到「同步恢复」选择恢复方式");
+      if (!silent) {
+        showToast("同步密钥不匹配：请到「同步恢复」选择恢复方式");
+      } else {
+        // 后台/启动同步命中密钥不匹配：与 Tauri 事件路由同口径，提示并直达同步设置分区。
+        showToast("同步密钥不匹配：请到「同步恢复」选择恢复方式");
+        if (phase() === "ready" && platform.desktop) openSettings("sync");
+      }
+    } else if (action === "unlock") {
+      if (!silent) showToast(`同步密码未解锁或已失效：${text}`);
+    } else if (action === "upgrade") {
+      if (!silent) showToast(`云端载荷版本高于本端，请升级应用：${text}`);
     } else if (!silent) {
       showToast(`同步失败：${text}`);
     }
+    if (origin === "background") {
+      syncBackoffMs = syncBackoffMs === 0 ? 60_000 : Math.min(900_000, syncBackoffMs * 2);
+      syncBackoffUntil = Date.now() + syncBackoffMs;
+    }
     await loadSyncState();
+    return { ok: false, error: text };
   } finally {
     stopSyncProgressPolling();
     syncBusy.set(false);
@@ -2997,6 +3222,50 @@ export async function runSyncNow(
     syncProgress.set(IDLE_SYNC_PROGRESS);
     lastSyncAt = Date.now();
   }
+}
+
+/** 无头测试共享同一个临时数据目录（`orbit-nsh-test-*`）：前序用例保存过同步配置与密钥，
+ *  启动自动同步与退出 flush 跳过该目录，避免测试进程访问真实网络并留下在途同步状态。 */
+function isEphemeralTestDataDir(): boolean {
+  return dataDir().includes("orbit-nsh-test-");
+}
+
+/** 启动后延迟强制同步（对齐 Tauri use-startup-sync：未配置/未解锁跳过，失败静默）。 */
+async function startupForceSync() {
+  if (phase() !== "ready" || syncBusy() || isEphemeralTestDataDir()) return;
+  try {
+    const config = await request<SyncConfigView | null>("sync.config.get");
+    if (!config) return;
+    const crypto = await request<SyncCryptoStatus>("sync.crypto.status");
+    if (!crypto.unlocked) return;
+    await runSyncNow(true, "force", "background");
+  } catch {
+    // 启动场景静默，不阻断
+  }
+}
+
+/** 退出前尽力同步一次（origin=exit），5s 超时后仍退出；无配置/未解锁直接退出。 */
+export async function quitWithSync() {
+  if (exitSyncing()) return;
+  if (
+    platform.desktop &&
+    !isEphemeralTestDataDir() &&
+    syncConfig() != null &&
+    syncCrypto().unlocked
+  ) {
+    exitSyncing.set(true);
+    try {
+      await Promise.race([
+        runSyncNow(true, "force", "exit"),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    } catch {
+      // 退出同步尽力而为
+    } finally {
+      exitSyncing.set(false);
+    }
+  }
+  Application.quit();
 }
 
 export async function disconnectSync() {
@@ -3514,6 +3783,7 @@ export async function loadPreferences() {
     if (
       savedSortKey === "manual" ||
       savedSortKey === "due" ||
+      savedSortKey === "start" ||
       savedSortKey === "priority" ||
       savedSortKey === "title" ||
       savedSortKey === "created" ||
@@ -3687,6 +3957,9 @@ function startSystemIntegration() {
       focusMainWindow();
       if (launch.args.includes("--quick-add")) newTaskOpen.set(true);
     });
+    Application.on("quitRequest", () => {
+      void quitWithSync();
+    });
   } catch (err) {
     console.warn("单实例事件接线失败", err);
   }
@@ -3720,7 +3993,7 @@ export function startBackgroundServices() {
             onSelect: () => openQuickAdd(),
           },
           { type: "separator" },
-          { label: "退出", onSelect: () => Application.quit() },
+          { label: "退出", onSelect: () => void quitWithSync() },
         ],
       });
       trayAvailable.set(true);
@@ -3782,8 +4055,10 @@ async function autoSyncTick() {
   const config = syncConfig();
   if (!config || !config.auto_sync_enabled || config.interval_minutes <= 0) return;
   if (!syncCrypto().unlocked) return;
-  const last = config.last_synced_at ?? 0;
   const now = Date.now();
+  // 后台失败指数退避（60s→120s→240s→480s→900s，对齐 Tauri sync_scheduler），避免持续失败刷请求。
+  if (now < syncBackoffUntil) return;
+  const last = config.last_synced_at ?? 0;
   if (last !== 0 && now - last < config.interval_minutes * 60_000) return;
   await runSyncNow(true, "now", "background");
 }
@@ -3925,13 +4200,14 @@ export async function pasteAttachment(taskId: number) {
     }
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
       now.getHours(),
     )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    await addAttachmentBytes(taskId, `粘贴图片-${stamp}.png`, "image/png", bytes);
+    const name = `粘贴图片_${stamp}.png`;
+    await addAttachmentBytes(taskId, name, "image/png", bytes);
     await loadAttachments(taskId);
     await loadDetail(taskId);
-    showToast("已粘贴图片附件");
+    showToast(`已粘贴附件「${name}」`);
   } catch (err) {
     showToast(`粘贴图片失败：${errText(err)}`);
   }
@@ -3961,7 +4237,7 @@ export async function exportAttachment(attachment: Attachment) {
 export async function openAttachment(attachment: Attachment) {
   try {
     if (attachment.is_local_cached === 0) {
-      showToast("附件尚未同步到本机，请先同步");
+      showToast("附件尚未从云端同步到本机：可点行尾「立即同步」手动拉取，或稍后等待后台同步");
       return;
     }
     const result = await request<{ path: string; bytes: number }>("attachment.export", {
@@ -3979,8 +4255,9 @@ export async function removeAttachment(taskId: number, linkId: number) {
     await request("attachment.remove", { link_id: linkId });
     await loadAttachments(taskId);
     await loadDetail(taskId);
+    showToast("已移除附件");
   } catch (err) {
-    showToast(`删除附件失败：${errText(err)}`);
+    showToast(`移除附件失败：${errText(err)}`);
   }
 }
 
@@ -4054,11 +4331,15 @@ export async function removeTaskRelation(taskId: number, relationId: number) {
 
 // ══════════════ 冲突留档 ══════════════
 
-export async function loadConflicts() {
+let conflictOnlyPending = true;
+
+/** 读取冲突记录（待处理 / 全部；默认沿用上次页签，供恢复/忽略/清空后刷新）。 */
+export async function loadConflicts(onlyPending: boolean = conflictOnlyPending) {
+  conflictOnlyPending = onlyPending;
   try {
     const rows = await request<SyncConflict[]>("conflict.list", {
-      resolution: "unresolved",
-      limit: 100,
+      resolution: onlyPending ? "unresolved" : null,
+      limit: 200,
       offset: 0,
     });
     conflicts.set(rows);
@@ -4072,9 +4353,9 @@ export async function restoreConflict(id: number) {
     await request("conflict.restore", { id });
     await refresh();
     await loadConflicts();
-    showToast("已用败方副本覆盖当前记录");
+    showToast("已恢复为败方版本；下次同步会以该版本为准");
   } catch (err) {
-    showToast(`恢复冲突失败：${errText(err)}`);
+    showToast(`恢复失败：${errText(err)}`);
   }
 }
 
@@ -4083,17 +4364,19 @@ export async function dismissConflict(id: number) {
     await request("conflict.dismiss", { id });
     await loadConflicts();
   } catch (err) {
-    showToast(`忽略冲突失败：${errText(err)}`);
+    showToast(`忽略失败：${errText(err)}`);
   }
 }
 
 export async function clearConflicts() {
   try {
-    await request("conflict.clear", {});
+    const result = await request<{ removed?: number }>("conflict.clear", {
+      resolution: null,
+    });
     await loadConflicts();
-    showToast("冲突记录已清空");
+    showToast(`已清空冲突记录（${result.removed ?? 0} 条）`);
   } catch (err) {
-    showToast(`清空冲突失败：${errText(err)}`);
+    showToast(`清空失败：${errText(err)}`);
   }
 }
 

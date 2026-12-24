@@ -31,7 +31,9 @@ import {
   applySavedFilter,
   batchMode,
   capacityBudget,
+  clearListFilters,
   clearSelection,
+  clearStatusFilters,
   commandPaletteOpen,
   counts,
   createTaskFromQuickInput,
@@ -49,11 +51,15 @@ import {
   triageOpen,
   weeklyReviewOpen,
   weeklyReviewProjectId,
+  priorityFilter,
   quickDue,
   setMyDay,
+  setPriorityFilter,
+  statusFilters,
   tasks,
   tasksTruncated,
   toggleFavorite,
+  toggleStatusFilter,
   toggleTaskLabelById,
   labels,
   labelsByTask,
@@ -88,9 +94,17 @@ import {
   syncRunning,
   REPEAT_LABELS,
   searchQuery,
+  showToast,
   sortDir,
   sortKey,
   layout,
+  syncConfig,
+  syncCrypto,
+  syncError,
+  syncRunPhase,
+  syncState,
+  runSyncNow,
+  request,
   taskById,
   taskContextMenu,
   taskHasFlag,
@@ -100,19 +114,28 @@ import {
   toggleTask,
   todayZero,
   view,
+  viewDefaultDueMs,
   viewTitle,
   visibleTasks,
 } from "./store";
 import type { ListRow, ViewKey } from "./store";
-import type { Project, Task } from "./types";
-import { DAY, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
+import type { Project, SyncCryptoStatus, Task } from "./types";
+import { DAY, formatDateTime, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
 import { listColumnsVisible, shortLayout, workspaceWidth } from "./layout";
 import { syncProgressLabel } from "./syncprogress";
+import {
+  deriveSyncStatus,
+  estimateNextSyncAt,
+  formatLastSynced,
+  formatNextSync,
+  syncStatusLabel,
+} from "./syncstatus";
 import { BatchActionBar } from "./batch_bar";
 import { planDayOpen } from "./dialogs";
 import { MarkdownView } from "./markdown";
 import {
+  buildQuickDateOptions,
   buildQuickDateTimeOptions,
   buildReminderOptionGroups,
   reminderEndMs,
@@ -227,6 +250,93 @@ function WindowButton(props: {
 }
 
 /** 顶部 48 高自绘标题栏（系统标题栏隐藏、窗口钮自绘 46×48 满高）；品牌块 184 + 居中搜索。 */
+/** 标题栏云同步状态钮（对齐 Tauri SyncStatusButton：状态派生 + 悬浮详情 + 点击立即同步/前往设置）。 */
+function SyncStatusButton() {
+  const status = () =>
+    deriveSyncStatus({
+      hasConfig: syncConfig() != null,
+      hasPassword: syncCrypto().hasPassword,
+      isUnlocked: syncCrypto().unlocked,
+      runPhase: syncRunning() ? "syncing" : syncRunPhase(),
+    });
+  const label = () => syncStatusLabel(status(), syncCrypto().hasPassword);
+  const nextAt = () => estimateNextSyncAt(syncConfig());
+  const lastSynced = () =>
+    syncConfig()?.last_synced_at ?? syncState()?.last_synced_at ?? null;
+  const dotColor = () => {
+    switch (status()) {
+      case "success":
+      case "syncing":
+        return token("primary");
+      case "error":
+        return token("destructive");
+      case "locked":
+        return token("titanium");
+      default:
+        return token("titanium-2");
+    }
+  };
+  const onPress = async () => {
+    if (syncRunning()) {
+      showToast("已有同步任务在进行中（可在设置页取消）");
+      return;
+    }
+    if (syncConfig() == null) {
+      openSettings("sync");
+      return;
+    }
+    let crypto = syncCrypto();
+    try {
+      crypto = await request<SyncCryptoStatus>("sync.crypto.status");
+    } catch {
+      // 读状态失败按本地态判定
+    }
+    if (!crypto.hasPassword || !crypto.unlocked) {
+      openSettings("sync");
+      return;
+    }
+    await runSyncNow();
+  };
+  return (
+    <View
+      testID="sync-status-button"
+      role="button"
+      accessibilityLabel={`云同步：${label()}`}
+      tooltip={
+        <View class="max-w-[300px] flex-col gap-[2px] p-[10px] rounded-[14px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.12)]">
+          <Text class="text-[13px] font-semibold text-foreground">{label()}</Text>
+          <Text class="text-[12px] text-muted-foreground">
+            上次同步：{formatLastSynced(lastSynced())}
+          </Text>
+          <Text class="text-[12px] text-muted-foreground">
+            下次自动同步：{formatNextSync(nextAt())}
+          </Text>
+          <If when={status() === "error" && syncError() !== ""}>
+            <Text class="text-[12px] text-destructive">原因：{syncError()}</Text>
+          </If>
+          <Text class="text-[12px] text-muted-foreground">
+            {status() === "syncing"
+              ? "同步进行中…"
+              : status() === "unconfigured" || status() === "locked"
+                ? "点击前往设置"
+                : "点击立即同步"}
+          </Text>
+        </View>
+      }
+      onPress={() => void onPress()}
+      class="h-[28px] w-[28px] items-center justify-center rounded-full border border-border bg-card hover:bg-muted active:bg-accent transition duration-150 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    >
+      <View class="relative h-[16px] w-[16px] items-center justify-center">
+        <Icon name="Refresh" size="xs" />
+        <View
+          class="absolute right-[0px] bottom-[0px] h-[6px] w-[6px] rounded-full border border-card"
+          style={{ backgroundColor: dotColor() }}
+        />
+      </View>
+    </View>
+  );
+}
+
 export function Titlebar() {
   const info = appInfo();
   const searchWidth = () => titlebarSearchWidth();
@@ -241,6 +351,7 @@ export function Titlebar() {
         <Text class="text-[15px] font-semibold text-foreground">Orbit</Text>
         <Text class="text-[12px] text-muted-foreground">{info.version ?? ""}</Text>
       </View>
+      <SyncStatusButton />
       <View class="flex-1" />
       <If when={windowSize().width >= 840}>
         <View
@@ -1335,9 +1446,16 @@ function TaskRowCell(props: { row: () => ListRow }) {
   return <TaskRow task={props.row().task!} />;
 }
 
-/** 全局快速添加条（Tauri QuickAddBar 同口径）：所有任务视图底部常驻，NLP 解析预览。 */
+/** 全局快速添加条（Tauri QuickAddBar 同口径）：所有任务视图底部常驻；
+ *  NLP 解析预览 + 内联日期/提醒/优先级/项目控件（NLP 显式命中 > 手动选择 > 视图默认）。 */
 export function QuickAddBar() {
   const quickTitle = signal("");
+  const quickDue = signal<number | null>(null);
+  const quickRemind = signal<number | null>(null);
+  const quickPriority = signal(0);
+  const quickProject = signal<number | null | "default">("default");
+  const quickDuePicker = signal(false);
+  const quickRemindPicker = signal(false);
   // 15 个预览槽位共用一次解析结果；computed 只在文本/项目/标签变化时重算。
   const parsedQuick = computed(() => {
     const raw = quickTitle();
@@ -1356,64 +1474,291 @@ export function QuickAddBar() {
       parsed.repeat != null;
     return hasHits ? parsed : null;
   });
+  const hasInput = () => quickTitle().trim() !== "";
+  const resetQuick = () => {
+    quickTitle.set("");
+    quickDue.set(null);
+    quickRemind.set(null);
+    quickPriority.set(0);
+    quickProject.set("default");
+  };
+  const submitQuick = async (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    const priority = quickPriority();
+    const due = quickDue();
+    const project = quickProject();
+    const remindAt = quickRemind();
+    resetQuick();
+    await createTaskFromQuickInput(text, {
+      priority,
+      due,
+      projectId: project === "default" ? undefined : project,
+      remindAt,
+    });
+  };
+  const reminderGroups = () => {
+    const dueMs = quickDue() ?? viewDefaultDueMs(view());
+    return buildReminderOptionGroups({
+      now: new Date(),
+      dueMs,
+      endMs: reminderEndMs({ due_date: dueMs }),
+    });
+  };
+  const projectTriggerLabel = () => {
+    const selected = quickProject();
+    if (selected === "default") return "项目";
+    if (selected == null) return "未分组";
+    return projects().find((project) => project.id === selected)?.title ?? "项目";
+  };
   return (
-    <View class="w-full shrink-0 px-[16px] pb-[12px]">
-      <View class="rounded-[18px] border border-border bg-card px-[10px] py-[6px] shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
-        <TextField
-          placeholder="添加任务，回车创建"
-          accessibilityLabel="快速添加"
-          testID="quick-add-input"
-          value={quickTitle()}
-          onChange={(e) => quickTitle.set(e.value)}
-          onSubmit={async (e) => {
-            const text = e.value.trim();
-            if (!text) return;
-            quickTitle.set("");
-            await createTaskFromQuickInput(text);
-          }}
-        />
-        <If when={parsedQuick() != null}>
-          <View class="flex-row items-center flex-wrap gap-[6px] mt-[6px] px-[4px]">
-            <If when={parsedQuick()?.dueDate != null}>
-              <Text class="text-[12px] text-primary">
-                {formatDue(parsedQuick()!.dueDate!.getTime(), todayZero())}
-                {parsedQuick()!.dueHasTime
-                  ? ` ${formatDueTime(parsedQuick()!.dueDate!.getTime())}`
-                  : ""}
-              </Text>
-            </If>
-            <If when={(parsedQuick()?.priority ?? 0) > 0}>
-              <Text class="text-[12px] text-destructive">
-                优先级 {PRIORITY_LABEL[parsedQuick()!.priority]}
-              </Text>
-            </If>
-            <If when={parsedQuick()?.projectId != null}>
-              <Text class="text-[12px] text-muted-foreground">
-                #{projects().find((p) => p.id === parsedQuick()!.projectId)?.title ?? "项目"}
-              </Text>
-            </If>
-            <If when={(parsedQuick()?.labelIds.length ?? 0) > 0}>
-              <Text class="text-[12px] text-muted-foreground">
-                @{parsedQuick()!.labelIds
-                  .map((id) => labels().find((l) => l.id === id)?.title ?? "")
-                  .filter(Boolean)
-                  .join(" @")}
-              </Text>
-            </If>
-            <If when={parsedQuick()?.durationMinutes != null}>
-              <Text class="text-[12px] text-muted-foreground">
-                时长 {parsedQuick()!.durationMinutes} 分钟
-              </Text>
-            </If>
-            <If when={parsedQuick()?.repeat != null}>
-              <Text class="text-[12px] text-muted-foreground">
-                {REPEAT_LABELS[parsedQuick()!.repeat!.mode] ?? "重复"}
-              </Text>
-            </If>
-          </View>
-        </If>
+    <>
+      <View class="w-full shrink-0 px-[16px] pb-[12px]">
+        <View class="rounded-[18px] border border-border bg-card px-[10px] py-[6px] shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
+          <TextField
+            placeholder="添加任务，回车创建"
+            accessibilityLabel="快速添加"
+            testID="quick-add-input"
+            value={quickTitle()}
+            onChange={(e) => quickTitle.set(e.value)}
+            onSubmit={(e) => void submitQuick(e.value)}
+          />
+          <If when={hasInput()}>
+            <View class="flex-row items-center flex-wrap gap-[6px] mt-[6px] px-[4px]">
+              <DropdownMenu
+                trigger={
+                  <Button
+                    size="xs"
+                    variant={quickDue() != null ? "primary" : "default"}
+                    accessibilityLabel="快速添加截止"
+                  >
+                    截止
+                  </Button>
+                }
+              >
+                <Each of={buildQuickDateOptions(new Date())} key={(item) => item.key}>
+                  {(item) => (
+                    <DropdownMenuItem
+                      hint={item().hint}
+                      onSelect={() => quickDue.set(item().value.getTime())}
+                    >
+                      {item().label}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => quickDuePicker.set(true)}>
+                  自定义日期…
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={quickDue() == null}
+                  onSelect={() => quickDue.set(null)}
+                >
+                  清除截止
+                </DropdownMenuItem>
+              </DropdownMenu>
+              <DropdownMenu
+                trigger={
+                  <Button
+                    size="xs"
+                    variant={quickRemind() != null ? "primary" : "default"}
+                    accessibilityLabel="快速添加提醒"
+                  >
+                    提醒
+                  </Button>
+                }
+              >
+                <If when={reminderGroups().relative.length > 0}>
+                  <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">
+                    结束与截止
+                  </Text>
+                  <Each of={reminderGroups().relative} key={(item) => item.key}>
+                    {(item) => (
+                      <DropdownMenuItem
+                        hint={item().hint}
+                        onSelect={() => quickRemind.set(item().value.getTime())}
+                      >
+                        {item().label}
+                      </DropdownMenuItem>
+                    )}
+                  </Each>
+                  <DropdownMenuSeparator />
+                </If>
+                <Each of={reminderGroups().general} key={(item) => item.key}>
+                  {(item) => (
+                    <DropdownMenuItem
+                      hint={item().hint}
+                      onSelect={() => quickRemind.set(item().value.getTime())}
+                    >
+                      {item().label}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => quickRemindPicker.set(true)}>
+                  自定义时间…
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={quickRemind() == null}
+                  onSelect={() => quickRemind.set(null)}
+                >
+                  清除提醒
+                </DropdownMenuItem>
+              </DropdownMenu>
+              <DropdownMenu
+                trigger={
+                  <Button
+                    size="xs"
+                    variant={quickPriority() > 0 ? "primary" : "default"}
+                    accessibilityLabel="快速添加优先级"
+                  >
+                    {quickPriority() > 0 ? PRIORITY_LABEL[quickPriority()] : "优先级"}
+                  </Button>
+                }
+              >
+                <DropdownMenuItem
+                  checked={quickPriority() === 0}
+                  role="menuitemradio"
+                  onSelect={() => quickPriority.set(0)}
+                >
+                  无
+                </DropdownMenuItem>
+                <Each of={[1, 2, 3, 4, 5]} key={(level) => level}>
+                  {(level) => (
+                    <DropdownMenuItem
+                      checked={quickPriority() === level()}
+                      role="menuitemradio"
+                      onSelect={() => quickPriority.set(level())}
+                    >
+                      {PRIORITY_LABEL[level()]}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+              </DropdownMenu>
+              <DropdownMenu
+                trigger={
+                  <Button
+                    size="xs"
+                    variant={quickProject() !== "default" ? "primary" : "default"}
+                    accessibilityLabel="快速添加项目"
+                  >
+                    {projectTriggerLabel()}
+                  </Button>
+                }
+              >
+                <DropdownMenuItem
+                  checked={quickProject() === "default"}
+                  onSelect={() => quickProject.set("default")}
+                >
+                  默认（当前视图）
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  checked={quickProject() === null}
+                  onSelect={() => quickProject.set(null)}
+                >
+                  未分组
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <Each of={projects()} key={(project) => project.id}>
+                  {(project) => (
+                    <DropdownMenuItem
+                      checked={quickProject() === project().id}
+                      onSelect={() => quickProject.set(project().id)}
+                    >
+                      {project().title}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+              </DropdownMenu>
+            </View>
+          </If>
+          <If when={parsedQuick() != null || (hasInput() && (quickDue() != null || quickRemind() != null || quickPriority() > 0 || quickProject() !== "default"))}>
+            <View class="flex-row items-center flex-wrap gap-[6px] mt-[6px] px-[4px]">
+              <If when={quickDue() != null}>
+                <Text class="text-[12px] text-primary">
+                  截止 {formatDue(quickDue(), todayZero())} {formatDueTime(quickDue())}
+                </Text>
+              </If>
+              <If when={quickRemind() != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  提醒 {formatDateTime(quickRemind()!)}
+                </Text>
+              </If>
+              <If when={quickPriority() > 0}>
+                <Text class="text-[12px] text-destructive">
+                  优先级 {PRIORITY_LABEL[quickPriority()]}
+                </Text>
+              </If>
+              <If when={quickProject() !== "default"}>
+                <Text class="text-[12px] text-muted-foreground">
+                  项目 {quickProject() === null ? "未分组" : projectTriggerLabel()}
+                </Text>
+              </If>
+              <If when={parsedQuick()?.dueDate != null}>
+                <Text class="text-[12px] text-primary">
+                  {formatDue(parsedQuick()!.dueDate!.getTime(), todayZero())}
+                  {parsedQuick()!.dueHasTime
+                    ? ` ${formatDueTime(parsedQuick()!.dueDate!.getTime())}`
+                    : ""}
+                </Text>
+              </If>
+              <If when={(parsedQuick()?.priority ?? 0) > 0}>
+                <Text class="text-[12px] text-destructive">
+                  优先级 {PRIORITY_LABEL[parsedQuick()!.priority]}
+                </Text>
+              </If>
+              <If when={parsedQuick()?.projectId != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  #{projects().find((p) => p.id === parsedQuick()!.projectId)?.title ?? "项目"}
+                </Text>
+              </If>
+              <If when={(parsedQuick()?.labelIds.length ?? 0) > 0}>
+                <Text class="text-[12px] text-muted-foreground">
+                  @{parsedQuick()!.labelIds
+                    .map((id) => labels().find((l) => l.id === id)?.title ?? "")
+                    .filter(Boolean)
+                    .join(" @")}
+                </Text>
+              </If>
+              <If when={parsedQuick()?.durationMinutes != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  时长 {parsedQuick()!.durationMinutes} 分钟
+                </Text>
+              </If>
+              <If when={parsedQuick()?.repeat != null}>
+                <Text class="text-[12px] text-muted-foreground">
+                  {REPEAT_LABELS[parsedQuick()!.repeat!.mode] ?? "重复"}
+                </Text>
+              </If>
+            </View>
+          </If>
+        </View>
       </View>
-    </View>
+      <DatePickerDialog
+        open={quickDuePicker()}
+        title="选择截止日期"
+        testID="quick-add-due-picker"
+        withTime
+        defaultHour={18}
+        defaultMinute={0}
+        clearable
+        value={quickDue()}
+        onOpenChange={(open) => quickDuePicker.set(open)}
+        onPick={(ms) => quickDue.set(ms)}
+      />
+      <DatePickerDialog
+        open={quickRemindPicker()}
+        title="选择提醒时间"
+        testID="quick-add-remind-picker"
+        withTime
+        defaultHour={9}
+        defaultMinute={0}
+        clearable
+        value={quickRemind()}
+        onOpenChange={(open) => quickRemindPicker.set(open)}
+        onPick={(ms) => quickRemind.set(ms)}
+      />
+    </>
   );
 }
 
@@ -1583,6 +1928,7 @@ export function TaskList() {
               of={[
                 { key: "manual", label: "手工顺序" },
                 { key: "due", label: "截止日期" },
+                { key: "start", label: "开始时间" },
                 { key: "priority", label: "优先级" },
                 { key: "title", label: "标题" },
                 { key: "created", label: "创建时间" },
@@ -1611,6 +1957,72 @@ export function TaskList() {
               onSelect={() => setSortDir("desc")}
             >
               降序
+            </DropdownMenuItem>
+          </DropdownMenu>
+          <DropdownMenu
+            trigger={
+              <Button
+                size="xs"
+                variant={
+                  statusFilters().length > 0 || priorityFilter() != null ? "primary" : "default"
+                }
+                accessibilityLabel="列表过滤"
+              >
+                过滤
+              </Button>
+            }
+          >
+            <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">状态（可多选）</Text>
+            <Each
+              of={[
+                { key: "pending", label: "待办" },
+                { key: "doing", label: "进行中" },
+                { key: "done", label: "已完成" },
+              ]}
+              key={(item) => item.key}
+            >
+              {(item) => (
+                <DropdownMenuItem
+                  checked={statusFilters().includes(item().key as never)}
+                  closeOnSelect={false}
+                  onSelect={() => toggleStatusFilter(item().key as never)}
+                >
+                  {item().label}
+                </DropdownMenuItem>
+              )}
+            </Each>
+            <DropdownMenuItem
+              disabled={statusFilters().length === 0}
+              onSelect={() => clearStatusFilters()}
+            >
+              全部状态
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">优先级</Text>
+            <DropdownMenuItem
+              checked={priorityFilter() == null}
+              role="menuitemradio"
+              onSelect={() => setPriorityFilter(null)}
+            >
+              全部优先级
+            </DropdownMenuItem>
+            <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
+              {(level) => (
+                <DropdownMenuItem
+                  checked={priorityFilter() === level()}
+                  role="menuitemradio"
+                  onSelect={() => setPriorityFilter(level())}
+                >
+                  {PRIORITY_LABEL[level()]}
+                </DropdownMenuItem>
+              )}
+            </Each>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={statusFilters().length === 0 && priorityFilter() == null}
+              onSelect={() => clearListFilters()}
+            >
+              清除过滤
             </DropdownMenuItem>
           </DropdownMenu>
           <Button
