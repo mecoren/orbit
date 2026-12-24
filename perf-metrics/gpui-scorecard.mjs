@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+/**
+ * GPUI 壳三线性能记分板门禁（零依赖，CI 可跑）。
+ *
+ * 数据来源：`apps/desktop-gpui/examples/scorecard.rs`（release 无窗口基准）产出的 JSON。
+ *
+ * 为什么需要它：GPUI 的 20k/50k/100k 真机探针依赖 Windows 交互桌面，不能进
+ * ubuntu CI；而 `baselines.json#gpui` 只覆盖启动/内存/渲染。本脚本把无窗口
+ * 数据层/写路径的记分板冻结为可静态复算的判据：
+ *
+ * - `--gate`（默认）：校验仓库内 baselines 的必需指标、阈值与倍数门禁；
+ * - `--check <result.json> --datasets 1000,20000`：校验一次实测输出，不改基线；
+ * - `--record <result.json>`：只回写 measured，不动 thresholds/gates；
+ * - `--self-test`：负向自检（缺指标 / 超阈值 / 倍数不达标 / 超上限）。
+ *
+ * 用法：
+ *   node perf-metrics/gpui-scorecard.mjs --gate
+ *   node perf-metrics/gpui-scorecard.mjs --self-test
+ *   node perf-metrics/gpui-scorecard.mjs --record target/tmp/gpui-scorecard.json
+ *   node perf-metrics/gpui-scorecard.mjs --check target/tmp/gpui-scorecard.json --datasets 1000,20000 --gate
+ */
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const BASELINES = path.join(ROOT, "perf-metrics", "gpui-scorecard-baselines.json");
+
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(name);
+const option = (name) => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+};
+
+/** 校验一份结果/基线 payload。返回错误列表（空 = 通过）。 */
+function validate(payload, config, datasets) {
+  const errors = [];
+  const measured = payload?.datasets;
+  if (!measured || typeof measured !== "object") {
+    return ["缺少 datasets 对象"];
+  }
+  const requiredMetrics = config.gates?.requiredMetrics ?? [];
+  const thresholds = config.thresholds ?? {};
+  const ratioGates = config.gates?.ratioGates ?? [];
+  const maxGates = config.gates?.maxGates ?? [];
+  for (const dataset of datasets) {
+    const row = measured[dataset];
+    if (!row || typeof row !== "object") {
+      errors.push(`dataset ${dataset} 缺失`);
+      continue;
+    }
+    for (const metric of requiredMetrics) {
+      const value = row[metric];
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        errors.push(`${dataset}.${metric} 缺失或非数值`);
+      }
+    }
+    for (const [metric, limit] of Object.entries(thresholds[dataset] ?? {})) {
+      const value = row[metric];
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        errors.push(`${dataset}.${metric} 有阈值但缺读数`);
+      } else if (value > limit) {
+        errors.push(`${dataset}.${metric}=${value} 超过阈值 ${limit}`);
+      }
+    }
+    for (const gate of ratioGates) {
+      const numerator = row[gate.numerator];
+      const denominator = row[gate.denominator];
+      if (
+        typeof numerator !== "number" ||
+        typeof denominator !== "number" ||
+        !Number.isFinite(numerator) ||
+        !Number.isFinite(denominator)
+      ) {
+        errors.push(`${dataset}.${gate.name} 缺数值（${gate.numerator}/${gate.denominator}）`);
+        continue;
+      }
+      const ratio = numerator / Math.max(denominator, Number.EPSILON);
+      if (ratio < gate.min) {
+        errors.push(
+          `${dataset}.${gate.name}=${ratio.toFixed(2)}× < ${gate.min}×（${gate.numerator}/${gate.denominator}）`,
+        );
+      }
+    }
+    for (const gate of maxGates) {
+      const value = row[gate.metric];
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        errors.push(`${dataset}.${gate.name} 缺数值（${gate.metric}）`);
+      } else if (value > gate.max) {
+        errors.push(`${dataset}.${gate.name}=${value} > ${gate.max}`);
+      }
+    }
+  }
+  return errors;
+}
+
+function loadJson(file) {
+  return JSON.parse(fs.readFileSync(path.resolve(process.cwd(), file), "utf8"));
+}
+
+function displayDatasets(payload, config) {
+  const rows = Object.keys(payload.datasets ?? {}).sort((a, b) => Number(a) - Number(b));
+  for (const dataset of rows) {
+    const row = payload.datasets[dataset];
+    const summary = Object.entries(row)
+      .filter(([key]) => !["tasks", "snapshotTasks"].includes(key))
+      .map(([key, value]) => `${key}=${value}`)
+      .join(" ");
+    console.log(`[${dataset}] ${summary}`);
+  }
+  if (config.gates?.ratioGates?.length) {
+    for (const dataset of rows) {
+      const row = payload.datasets[dataset];
+      for (const gate of config.gates.ratioGates) {
+        const ratio =
+          Number(row[gate.numerator]) / Math.max(Number(row[gate.denominator]), Number.EPSILON);
+        console.log(
+          `[${dataset}] ${gate.name}=${Number.isFinite(ratio) ? ratio.toFixed(2) : "NaN"}× (min ${gate.min}×)`,
+        );
+      }
+    }
+  }
+}
+
+function runSelfTest(config) {
+  const thresholds1000 = config.thresholds?.["1000"] ?? {};
+  const metrics = new Set([
+    ...(config.gates?.requiredMetrics ?? []),
+    ...Object.keys(thresholds1000),
+  ]);
+  const baseRow = {};
+  for (const metric of metrics) {
+    const limit = thresholds1000[metric];
+    baseRow[metric] = typeof limit === "number" ? Math.max(limit * 0.25, 0) : 1;
+  }
+  const base = { datasets: { "1000": baseRow } };
+  for (const gate of config.gates?.ratioGates ?? []) {
+    base.datasets["1000"][gate.numerator] = 1_000_000;
+    base.datasets["1000"][gate.denominator] = 1;
+  }
+  for (const gate of config.gates?.maxGates ?? []) {
+    base.datasets["1000"][gate.metric] = gate.max;
+  }
+  const cases = [
+    ["正向：完整且达标", structuredClone(base), 0],
+    ["负向：缺必需指标", structuredClone(base), 1],
+    ["负向：超阈值", structuredClone(base), 1],
+    ["负向：倍数不足", structuredClone(base), 1],
+    ["负向：超上限", structuredClone(base), 1],
+  ];
+  const required = config.gates?.requiredMetrics ?? [];
+  if (required.length > 0) delete cases[1][1].datasets["1000"][required[0]];
+  const anyThreshold = Object.entries(config.thresholds?.["1000"] ?? {})[0];
+  if (anyThreshold) cases[2][1].datasets["1000"][anyThreshold[0]] = anyThreshold[1] + 1;
+  const ratioGate = config.gates?.ratioGates?.[0];
+  if (ratioGate) cases[3][1].datasets["1000"][ratioGate.denominator] = 1e9;
+  const maxGate = config.gates?.maxGates?.[0];
+  if (maxGate) cases[4][1].datasets["1000"][maxGate.metric] = maxGate.max + 1;
+
+  let failed = 0;
+  for (const [name, payload, expectErrors] of cases) {
+    if (expectErrors === 1 && !(anyThreshold || ratioGate || maxGate || required.length)) continue;
+    if (name.startsWith("负向")) {
+      // 仅构造与配置匹配的负向载荷；无对应门禁配置时跳过。
+      if (name.includes("超阈值") && !anyThreshold) continue;
+      if (name.includes("倍数不足") && !ratioGate) continue;
+      if (name.includes("超上限") && !maxGate) continue;
+      if (name.includes("缺必需指标") && required.length === 0) continue;
+    }
+    const errors = validate(payload, config, ["1000"]);
+    const ok = expectErrors === 0 ? errors.length === 0 : errors.length > 0;
+    console.log(`${ok ? "PASS" : "FAIL"}  self-test ${name}${ok ? "" : ` — ${errors.join("; ")}`}`);
+    if (!ok) failed += 1;
+  }
+  if (failed > 0) {
+    console.error(`GPUI_SCORECARD_SELFTEST_FAIL failed=${failed}`);
+    process.exit(1);
+  }
+  console.log("GPUI_SCORECARD_SELFTEST_OK");
+}
+
+function main() {
+  let baseline;
+  try {
+    baseline = JSON.parse(fs.readFileSync(BASELINES, "utf8"));
+  } catch (error) {
+    console.error(`::error::读不到 ${path.relative(ROOT, BASELINES)}: ${error.message}`);
+    process.exit(1);
+  }
+
+  const recordFile = option("--record");
+  if (recordFile) {
+    const result = loadJson(recordFile);
+    const known = new Set([
+      ...(baseline.gates?.requiredMetrics ?? []),
+      ...Object.values(baseline.thresholds ?? {}).flatMap((row) => Object.keys(row)),
+      ...Object.values(baseline.datasets ?? {}).flatMap((row) => Object.keys(row)),
+    ]);
+    for (const [dataset, row] of Object.entries(result.datasets ?? {})) {
+      const merged = { ...(baseline.datasets?.[dataset] ?? {}) };
+      for (const [key, value] of Object.entries(row)) {
+        if (known.size > 0 && !known.has(key) && !["tasks", "snapshotTasks"].includes(key)) {
+          continue;
+        }
+        if (typeof value === "number" && Number.isFinite(value)) merged[key] = value;
+      }
+      baseline.datasets = { ...(baseline.datasets ?? {}), [dataset]: merged };
+    }
+    baseline.measuredAt = new Date().toISOString().slice(0, 10);
+    fs.writeFileSync(BASELINES, `${JSON.stringify(baseline, null, 2)}\n`);
+    console.log(`GPUI_SCORECARD_RECORDED datasets=${Object.keys(result.datasets ?? {}).join(",")}`);
+    process.exit(0);
+  }
+
+  if (flag("--self-test")) {
+    runSelfTest(baseline);
+    return;
+  }
+
+  const checkFile = option("--check");
+  const payload = checkFile ? loadJson(checkFile) : baseline;
+  const datasetsArg = option("--datasets");
+  const datasets = datasetsArg
+    ? datasetsArg.split(",").map((value) => value.trim()).filter(Boolean)
+    : (baseline.gates?.requiredDatasets ?? Object.keys(payload.datasets ?? {})).map(String);
+  displayDatasets(payload, baseline);
+  const errors = validate(payload, baseline, datasets);
+  if (flag("--gate") || checkFile) {
+    if (errors.length > 0) {
+      for (const error of errors) console.error(`::error::${error}`);
+      console.error(`\nGPUI_SCORECARD_FAIL errors=${errors.length}`);
+      process.exit(1);
+    }
+    console.log(`GPUI_SCORECARD_OK datasets=${datasets.join(",")}`);
+  } else if (errors.length > 0) {
+    for (const error of errors) console.log(`WARN  ${error}`);
+  }
+}
+
+main();

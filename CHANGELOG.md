@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R64（阶段一）：GPUI 无窗口三线性能记分板与 fail-closed 门禁（2026-12-24）
+
+- **性能基线**：新增 `apps/desktop-gpui/examples/scorecard.rs`（headless release，1k/20k/100k seed 夹具、自定义 `GlobalAlloc` 统计分配字节）+ `perf-metrics/gpui-scorecard.mjs`（`--gate` / `--check` / `--record` / `--self-test`）+ `perf-metrics/gpui-scorecard-baselines.json` 冻结基线；实测 20k 整快照刷新 41.55ms / 12.74MB、100k 266.05ms / 56.96MB，100k 视图物化 32.6ms / 35.6MB、统计聚合 1.45s。
+- **门禁**：`perf-gate` 接入 `gpui-scorecard --gate` + `--self-test`；Windows `gpui-shell` 实跑 release 记分板 1k+20k 并 `--check`（不回写基线）。
+- **文档**：新增 `docs/60_gpui-r64-three-line-upgrade.md`。
+
 ### R63（切片 3）：GPUI 快照快通道非空列直读微优化（2026-12-24）
 
 - **性能**：`snapshot_fast` 对迁移 DDL 保证 NOT NULL 的列（id/title/priority/status/done/数值/时间戳）免去逐列 `sqlite3_column_type` 二次 FFI，可空列仍保留 NULL 判定；标签投影同步直读；删除 4 个不再使用的辅助函数。release 探针受宿主抖动影响（tasks 24–45ms、`load_snapshot` 33–35ms 与切片 1 同档），不宣称显著收益；等价性/连接复用/标签投影 3 单测全绿。
