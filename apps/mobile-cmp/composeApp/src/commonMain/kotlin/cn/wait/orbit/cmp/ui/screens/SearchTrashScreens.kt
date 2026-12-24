@@ -59,6 +59,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.dueShortText
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
+import cn.wait.orbit.cmp.ui.components.OrbitSkeletonList
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -161,8 +162,18 @@ fun SearchScreen(state: OrbitAppState) {
             return@Column
         }
         if (pending && empty) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                OrbitEmptyState(icon = OrbitIconName.search, title = "搜索中…")
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            ) {
+                Text(
+                    "搜索中…",
+                    color = colors.deactivatedText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+                )
+                OrbitSkeletonList(rows = 4)
             }
             return@Column
         }

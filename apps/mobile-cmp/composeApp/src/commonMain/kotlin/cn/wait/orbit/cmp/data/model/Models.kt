@@ -420,6 +420,8 @@ data class AppSettings(
     val calendarDayCompact: Boolean = false,
     /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
+    /** 减弱动态效果（本机无障碍偏好；开启动画直接落终态）。 */
+    val reduceMotion: Boolean = false,
 )
 
 /**

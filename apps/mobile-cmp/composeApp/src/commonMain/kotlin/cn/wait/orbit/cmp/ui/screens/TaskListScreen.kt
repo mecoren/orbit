@@ -92,6 +92,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
 import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
@@ -489,6 +490,7 @@ fun TaskListScreen(
                 ) {
                     val rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit =
                         { task, edge, rowModifier, draggable ->
+                            OrbitReveal(index = task.position.coerceAtLeast(0)) {
                             SwipeableTaskRow(
                                 state = state,
                                 task = task,
@@ -560,6 +562,7 @@ fun TaskListScreen(
                                 selected = task.id in selectedIds,
                                 showProject = spec.projectId == null && state.repo.settings.showProject,
                             )
+                            }
                         }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),

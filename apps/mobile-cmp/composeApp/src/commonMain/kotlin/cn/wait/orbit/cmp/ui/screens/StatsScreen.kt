@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
@@ -71,6 +74,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
 import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -198,14 +202,16 @@ fun StatsScreen(state: OrbitAppState) {
                         Text("$year 年 · ${summary.heatmap.values.sum()} 个完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(8.dp))
-                    OrbitHeatmap(
-                        startDay = summary.heatmapStart,
-                        endDay = summary.heatmapEnd,
-                        counts = summary.heatmap,
-                        availableYears = summary.availableYears,
-                        year = year,
-                        onYearChange = { if (it <= today.year) year = it },
-                    )
+                    OrbitReveal {
+                        OrbitHeatmap(
+                            startDay = summary.heatmapStart,
+                            endDay = summary.heatmapEnd,
+                            counts = summary.heatmap,
+                            availableYears = summary.availableYears,
+                            year = year,
+                            onYearChange = { if (it <= today.year) year = it },
+                        )
+                    }
                 }
             }
             item(key = "project-dist") {
@@ -440,6 +446,12 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(slice.label, color = colors.bodyText, fontSize = 12.sp, modifier = Modifier.width(72.dp), maxLines = 1)
+                val targetFraction = total.toFloat() / max
+                val fraction by animateFloatAsState(
+                    targetValue = targetFraction,
+                    animationSpec = orbitTween(OrbitMotion.slow, OrbitMotion.standard),
+                    label = "orbitDist-${slice.label}",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -449,7 +461,7 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth(total.toFloat() / max)
+                            .fillMaxWidth(fraction)
                             .height(6.dp),
                     ) {
                         if (slice.done > 0) {
