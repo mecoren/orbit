@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### R62（收口）：六切片交付、release 重打与 20k 复采（2026-12-24）
+
+- **交付链**：R62 六个独立提交（`120171b3` 快照快通道 → `a45a1ba5` 日期口径 → `632e0545` 搜索高亮 → `ecb8598f` 无障碍 → `9aa74b33` 列表过滤高亮 → `53c568f9` 命令面板高亮）合入 `main`。
+- **release 复验**：重打 exe **38,177,280 B**（sha256 `78ed0df4…`）+ NSIS **10,360,899 B**（sha256 `89c19588…`，`INSTALLER_OK`）；release `e2e-smoke` 21/21、`check-geometry` OK、`visual-baseline` 6/6；20k `perf-probe` 两跑 `first_frame` **558/591ms**、`ws_late` **96.8/97.0MB**、`render p95` 0.541/1.371ms、`render max` **2.160/4.145ms**、idle CPU **0.016/0s**；release 启动 trace warm `snapshot_queries` **51–53ms** / `boot_enter→phase_ready` **63–65ms**（冷缓存 run0 179/197ms）、数据后首帧 render **1.9–2.6ms**。
+- **验证**：`pure_logic` 173、`workflow` 3、`ui_behavior` 6、`orbit-core --lib` 999；静态门禁全绿。
+- **文档**：新增 `docs/56_gpui-r62-release-closeout.md`（提交链、产物指纹、trace/perf 读数与遗留）。
+
 ### R62（切片 6）：GPUI 命令面板关键词高亮与选中指示条（2026-12-24）
 
 - **UI 表现力**：命令面板（Ctrl+P）输入过滤后，命令/最近任务标题中的命中关键词复用 `widgets::highlighted_text` 原语高亮（强调色 + 16% 强调底 + 半粗体），未命中回落普通文本；选中行补 2px 左缘强调色指示条，与全局搜索/侧栏选中态同语言。
