@@ -1298,7 +1298,10 @@ impl TableView {
             .cursor_pointer()
             // 表格行语义 + Tab 焦点：读屏可定位，Enter 打开、Space 切换完成。
             .role(Role::Row)
-            .aria_label(SharedString::from(format!("任务：{title}")))
+            .aria_label(SharedString::from(format!(
+                "{}任务：{title}",
+                if done { "已完成" } else { "未完成" }
+            )))
             .aria_selected(selected)
             .focus_visible(move |style| style.bg(p.accent_soft()))
             .on_key_down(cx.listener(move |_this, event: &KeyDownEvent, window, cx| {
@@ -1312,6 +1315,15 @@ impl TableView {
                     "space" => {
                         let _ =
                             app_key.update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                        cx.stop_propagation();
+                    }
+                    "x" => {
+                        let _ =
+                            app_key.update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
+                        cx.stop_propagation();
+                    }
+                    "escape" => {
+                        let _ = app_key.update(cx, |app, cx| app.clear_selection_public(cx));
                         cx.stop_propagation();
                     }
                     _ => {}

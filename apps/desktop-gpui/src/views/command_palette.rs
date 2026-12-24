@@ -170,6 +170,34 @@ impl Command {
         }
     }
 
+    /// 英文/别名检索词（Tauri `command-palette.tsx` 的 `value` 英文别名同口径）。
+    pub fn keywords(self) -> &'static str {
+        match self {
+            Self::NewTask => "new task create",
+            Self::PlanDay => "plan day schedule",
+            Self::LabelManager => "label labels",
+            Self::SavedFilter => "saved filter filters",
+            Self::WeeklyReview => "weekly review",
+            Self::Triage => "triage inbox",
+            Self::ViewList => "view list",
+            Self::ViewTable => "view table",
+            Self::ViewKanban => "view kanban board",
+            Self::ViewCalendar => "view calendar",
+            Self::ViewMatrix => "view matrix quadrant",
+            Self::PageTodo => "todo page",
+            Self::PageStats => "stats statistics",
+            Self::PageTrash => "trash page",
+            Self::PageSettings => "settings page",
+            Self::PageAbout => "about page",
+            Self::ToggleTheme => "theme light dark system",
+            Self::ToggleSidebar => "sidebar toggle",
+            Self::ToggleDetails => "details toggle panel",
+            Self::ToggleHideDone => "hide done completed",
+            Self::FocusSearch => "search focus",
+            Self::Reload => "reload refresh",
+        }
+    }
+
     /// 快捷键提示。
     pub fn shortcut(self) -> Option<&'static str> {
         match self {
@@ -256,10 +284,14 @@ pub fn filter_commands(keyword: &str, recent: &[&str]) -> Vec<FilteredCommand> {
     let mut result: Vec<FilteredCommand> = Vec::new();
     for command in Command::ALL {
         let label = command.label().to_lowercase();
-        if let Some(position) = label.find(&needle) {
+        let keywords = command.keywords().to_lowercase();
+        let label_hit = label.find(&needle);
+        let keyword_hit = keywords.find(&needle);
+        if label_hit.is_some() || keyword_hit.is_some() {
+            let prefix_hit = label_hit == Some(0) || keyword_hit == Some(0);
             result.push(FilteredCommand {
                 command,
-                prefix_hit: position == 0,
+                prefix_hit,
             });
         }
     }
@@ -722,10 +754,29 @@ mod tests {
     }
 
     #[test]
-    fn keyword_is_case_insensitive_for_ascii() {
-        // 命令名全中文，这里验证大小写归一不 panic 且能命中子串。
+    fn keyword_is_case_insensitive_for_ascii_and_matches_english_aliases() {
+        // Tauri 命令面板的英文别名（new task / theme / kanban ...）同口径命中；
+        // 快捷键提示不在检索文本内，保持不命中。
         assert!(filter_commands("CTRL", &[]).is_empty());
         assert!(!filter_commands("新建", &[]).is_empty());
+        assert_eq!(
+            filter_commands("new task", &[])[0].command,
+            Command::NewTask
+        );
+        assert_eq!(
+            filter_commands("theme", &[])[0].command,
+            Command::ToggleTheme
+        );
+        assert!(
+            filter_commands("kanban", &[])
+                .iter()
+                .any(|item| item.command == Command::ViewKanban)
+        );
+        assert!(
+            filter_commands("dark", &[])
+                .iter()
+                .any(|item| item.command == Command::ToggleTheme)
+        );
     }
 
     #[test]

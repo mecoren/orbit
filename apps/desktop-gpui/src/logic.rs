@@ -6,7 +6,7 @@
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use orbit_core::api::holiday_api::HolidayProgress;
 use orbit_core::api::todo_api::ProjectedReminder;
-use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
+use orbit_core::models::business::{TodoSubtask, TodoTaskListItem, TodoTaskUpdateInput};
 use std::collections::HashSet;
 
 use crate::service::local_today_zero;
@@ -2902,15 +2902,116 @@ pub fn due_range_is_inverted(from: Option<i64>, until: Option<i64>) -> bool {
     matches!((from, until), (Some(from), Some(until)) if from >= until)
 }
 
+/// 子任务树的一行（DFS 展开顺序 + 层级深度）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubtaskTreeRow {
+    pub index: usize,
+    pub depth: usize,
+}
+
+fn normalize_subtask_uuid(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// 子任务按 `parent_uuid` 构建树并 DFS 展平（Tauri `subtask-tree.ts` 同口径）。
+///
+/// 容错：父缺失/已软删 → 回落顶层；父指向自身 → 回落顶层；处于环上的节点整体
+/// 回落顶层（保证递归终止）；父接入环但自身不在环上的节点仍挂父下；同层保持
+/// 入参顺序（详情查询已按 position 排序）。
+pub fn flatten_subtask_tree(subtasks: &[TodoSubtask]) -> Vec<SubtaskTreeRow> {
+    let mut index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (i, subtask) in subtasks.iter().enumerate() {
+        if let Some(uuid) = normalize_subtask_uuid(Some(subtask.uuid.as_str())) {
+            index.entry(uuid).or_insert(i);
+        }
+    }
+    let parent_of = |i: usize| -> Option<usize> {
+        let up = normalize_subtask_uuid(subtasks.get(i)?.parent_uuid.as_deref())?;
+        index.get(up).copied()
+    };
+    // 三色迭代 DFS 标定「处于环上」的节点（含自引用）。
+    let mut state = vec![0u8; subtasks.len()];
+    let mut cyclic = std::collections::HashSet::new();
+    for start in 0..subtasks.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut path = Vec::new();
+        let mut pos_in_path = std::collections::HashMap::new();
+        let mut cur = Some(start);
+        while let Some(node) = cur {
+            if state[node] != 0 {
+                break;
+            }
+            state[node] = 1;
+            pos_in_path.insert(node, path.len());
+            path.push(node);
+            let next = parent_of(node);
+            if next == Some(node) {
+                cyclic.insert(node);
+                cur = None;
+            } else {
+                cur = next;
+            }
+        }
+        if let Some(node) = cur
+            && state[node] == 1
+            && let Some(&from) = pos_in_path.get(&node)
+        {
+            for &n in &path[from..] {
+                cyclic.insert(n);
+            }
+        }
+        for &n in &path {
+            state[n] = 2;
+        }
+    }
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); subtasks.len()];
+    let mut roots = Vec::new();
+    for i in 0..subtasks.len() {
+        let parent = if cyclic.contains(&i) {
+            None
+        } else {
+            parent_of(i).filter(|parent| *parent != i)
+        };
+        match parent {
+            Some(parent) => children[parent].push(i),
+            None => roots.push(i),
+        }
+    }
+
+    let mut out = Vec::with_capacity(subtasks.len());
+    let mut stack: Vec<(usize, usize)> = roots.into_iter().rev().map(|root| (root, 0)).collect();
+    while let Some((idx, depth)) = stack.pop() {
+        out.push(SubtaskTreeRow { index: idx, depth });
+        for &child in children[idx].iter().rev() {
+            stack.push((child, depth + 1));
+        }
+    }
+    out
+}
+
 /// 任务描述长度上限（Tauri `maxLength=5000` 同口径，按字符计）。
 pub const DESCRIPTION_MAX_CHARS: usize = 5000;
 
-/// 按字符数截断描述（超出上限时保留前 5000 个字符）。
-pub fn clamp_description(text: &str) -> String {
-    if text.chars().count() <= DESCRIPTION_MAX_CHARS {
+/// 任务标题长度上限（Tauri 新建抽屉 `maxLength=200` 同口径）。
+pub const TASK_TITLE_MAX_CHARS: usize = 200;
+
+/// 项目名称长度上限（Tauri 编辑项目 `maxLength=50` 同口径）。
+pub const PROJECT_TITLE_MAX_CHARS: usize = 50;
+
+/// 按字符数截断文本（超出上限保留前 `max` 个字符）。
+pub fn clamp_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
         return text.to_string();
     }
-    text.chars().take(DESCRIPTION_MAX_CHARS).collect()
+    text.chars().take(max).collect()
+}
+
+/// 按字符数截断描述（超出上限时保留前 5000 个字符）。
+pub fn clamp_description(text: &str) -> String {
+    clamp_chars(text, DESCRIPTION_MAX_CHARS)
 }
 
 // ── 详情描述悬浮预览（Tauri `DescriptionPreviewHover` 同口径）──

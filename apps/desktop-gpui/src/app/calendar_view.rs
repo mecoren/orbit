@@ -1524,10 +1524,27 @@ impl OrbitApp {
         let task_id = task.id;
         let title = task.title.clone();
         let done = block.done;
+        let hm = |ms: i64| {
+            Local
+                .timestamp_millis_opt(ms)
+                .single()
+                .map(|dt| dt.format("%H:%M").to_string())
+                .unwrap_or_default()
+        };
+        let block_end = (block.start_ms + block.duration_min * 60_000).min(day_start + DAY_MS);
+        let block_label = SharedString::from(format!(
+            "{}–{} · {}",
+            hm(block.start_ms.max(day_start)),
+            hm(block_end),
+            title
+        ));
         let top_px = (top * 24.0 * f64::from(logic::HOUR_PX)) as f32;
         let height_px = ((height * 24.0 * f64::from(logic::HOUR_PX)) as f32).max(18.0);
         let mut el = div()
             .id(SharedString::from(format!("timeline-block-{task_id}")))
+            .role(Role::Button)
+            .aria_label(block_label)
+            .tab_index(0)
             .absolute()
             .top(px(top_px))
             .left(relative(lane as f32 / lane_count as f32))
@@ -1547,10 +1564,19 @@ impl OrbitApp {
             .text_size(crate::theme::font(11.))
             .text_color(p.ink)
             .when(done, |style| style.opacity(0.5).line_through())
+            .focus_visible(move |style| style.bg(color.opacity(0.30)))
             .child(div().truncate().child(title))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_detail(task_id, window, cx);
             }))
+            .on_key_down(
+                cx.listener(move |this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.open_detail(task_id, window, cx);
+                    }
+                }),
+            )
             .on_drag(
                 TimelineDrag {
                     task_id,
@@ -2341,6 +2367,12 @@ impl OrbitApp {
             .as_deref()
             .is_some_and(|text| !text.trim().is_empty());
         let title = task.title.clone();
+        // 无障碍名带完成态（Tauri `CalendarTaskRow` 同口径）。
+        let row_label = SharedString::from(format!(
+            "{}任务：{}",
+            if done { "已完成" } else { "未完成" },
+            title
+        ));
         // 单次本地时间换算同时产出展示标签与逾期 tooltip（旧实现每行两次）。
         let due_dt = task
             .due_date
@@ -2501,6 +2533,9 @@ impl OrbitApp {
 
         div()
             .id((id_prefix, id as usize))
+            .role(Role::Button)
+            .aria_label(row_label)
+            .tab_index(0)
             .relative()
             .h(px(CALENDAR_TASK_ROW_HEIGHT))
             .px(px(12.))
@@ -2511,6 +2546,7 @@ impl OrbitApp {
             .gap(px(8.))
             .cursor_pointer()
             .hover(move |style| style.bg(p.hover))
+            .focus_visible(move |style| style.bg(p.accent_soft()))
             .child(
                 div()
                     .absolute()
@@ -2549,6 +2585,14 @@ impl OrbitApp {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.reveal_task(id, window, cx);
             }))
+            .on_key_down(
+                cx.listener(move |this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        this.reveal_task(id, window, cx);
+                    }
+                }),
+            )
             .into_any_element()
     }
 
