@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R63（切片 2）：GPUI 详情抽屉图标动作无障碍名补齐（2026-12-24）
+
+- **无障碍**：详情抽屉行内删除按语义补 `aria_label`（删除子任务/评论/关联），描述复制（复制描述）、附件添加/删除、子任务提到顶层/添加子任务/升级为独立任务等剩余无文本图标钮全部补齐 UIA 可访问名。
+- **验证**：check/clippy/fmt 0；`pure_logic` 173；debug exe `e2e-smoke` 21/21、`check-geometry` OK；`gpui-style-audit` 100/100、`gpui-parity` 138/23/14、`audit-unbounded` 0 命中。
+- **文档**：新增 `docs/58_gpui-r63-detail-a11y.md`。
+
 ### R63（切片 1）：GPUI 看板卡片阴影层次与日历导航提示/无障碍（2026-12-24）
 
 - **UI 表现力/无障碍**：新增 `motion::card_shadow(dark, hover)` 单点定义两级卡片阴影；看板卡片休息态 `shadow-sm`、悬停态 `hover:shadow-md`（对齐 Tauri 卡面层次，选中态强调描边优先）；日历上一页/下一页按钮补 `aria_label` 与 500ms 悬浮提示，年视图上一年/下一年按钮补可访问名。

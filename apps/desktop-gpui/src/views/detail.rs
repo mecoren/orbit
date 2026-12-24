@@ -363,6 +363,14 @@ impl DetailDeleteKind {
             Self::SubTask(id) | Self::Comment(id) | Self::Relation(id) => id,
         }
     }
+
+    fn aria_label(self) -> &'static str {
+        match self {
+            Self::SubTask(_) => "删除子任务",
+            Self::Comment(_) => "删除评论",
+            Self::Relation(_) => "删除关联",
+        }
+    }
 }
 
 /// 详情根级日期选择器的本次写回目标（R60：开始/截止/提醒新增/提醒编辑/重复结束）。
@@ -1710,6 +1718,7 @@ impl DetailDrawer {
                 .into_any_element()
         } else {
             let button = widgets::icon_button(&p, (prefix, id as usize), icon, 20., false)
+                .aria_label(kind.aria_label())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.delete_confirm = Some(kind);
                     cx.notify();
@@ -2602,11 +2611,11 @@ impl DetailDrawer {
     fn render_attachments(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.attachment_busy;
         let _ = busy;
-        let add = widgets::icon_button(p, "attachment-add", "icons/plus.svg", 14., false).on_click(
-            cx.listener(|this, _: &ClickEvent, _window, cx| {
+        let add = widgets::icon_button(p, "attachment-add", "icons/plus.svg", 14., false)
+            .aria_label("添加附件")
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.pick_attachment(cx);
-            }),
-        );
+            }));
         let drop_highlight = p.accent_soft();
         let mut section = Self::section_card(p)
             .on_drop(cx.listener(
@@ -2740,6 +2749,7 @@ impl DetailDrawer {
                         14.,
                         false,
                     )
+                    .aria_label("删除附件")
                     .on_click(cx.listener(
                         move |this, _: &ClickEvent, _window, cx| {
                             this.attachment_confirm = Some(link_id);
@@ -3706,6 +3716,7 @@ impl DetailDrawer {
         // 复制文本在点击时才从最新详情取，避免每帧为按钮克隆整段描述。
         let copy_trailing = (!description.trim().is_empty() && !self.desc_editing).then(|| {
             widgets::icon_button(p, "detail-desc-copy", widgets::icons::COPY, 24., false)
+                .aria_label("复制描述")
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     if let Some(text) = this
                         .detail
@@ -3917,6 +3928,7 @@ impl DetailDrawer {
                                 20.,
                                 false,
                             )
+                            .aria_label("提到顶层")
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, _window, cx| {
                                     this.lift_subtask(subtask_id, cx)
@@ -3932,6 +3944,7 @@ impl DetailDrawer {
                             20.,
                             false,
                         )
+                        .aria_label("添加子任务")
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, window, cx| {
                                 this.subtask_parent =
@@ -3950,6 +3963,7 @@ impl DetailDrawer {
                             20.,
                             false,
                         )
+                        .aria_label("升级为独立任务")
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _window, cx| {
                                 this.promote_subtask(subtask_id, cx)
