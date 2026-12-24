@@ -113,6 +113,9 @@ jobs:
       - name: Release rollback tool self-test（回滚清单校验/生成工具自检）
         run: node scripts/release-rollback.mjs --self-test
 
+      - name: Beta version tool self-test（预览通道版本计算/改写/清单自检）
+        run: node scripts/beta-version.mjs --self-test
+
       - name: 对齐度与发版检查报告（汇总静态门禁 + PARITY 差距）
         run: node scripts/parity-report.mjs --out build/parity-report.md
 

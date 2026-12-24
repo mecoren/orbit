@@ -415,7 +415,12 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    PlatformBackHandler(enabled = overlay.content != null || state.canGoBack || state.hasModuleHistory) {
+    // 页面栈返回优先由 NavDisplay 的原生预测返回/侧滑返回处理（含动画进度）；
+    // 根装配仅在弹层、宽屏主从分栏（无 NavDisplay）或模块历史需要在系统返回上兜底时注册。
+    val pageBackOwnedByNav = state.canGoBack && !state.wideSplitActive
+    PlatformBackHandler(
+        enabled = overlay.content != null || (!pageBackOwnedByNav && (state.canGoBack || state.hasModuleHistory)),
+    ) {
         when {
             overlay.content != null -> overlay.dismiss()
             state.canGoBack || state.hasModuleHistory -> state.back()

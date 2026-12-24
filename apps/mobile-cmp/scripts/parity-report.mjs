@@ -38,6 +38,7 @@ const gates = [
   { name: '更新日志同源', script: 'release-log-check.mjs', args: [] },
   { name: '发版就绪静态门禁', script: 'release-readiness.mjs', args: [] },
   { name: '发布回滚工具自检', script: 'release-rollback.mjs', args: ['--self-test'] },
+  { name: '预览通道版本工具自检', script: 'beta-version.mjs', args: ['--self-test'] },
 ];
 
 function tailLine(text) {
@@ -47,7 +48,7 @@ function tailLine(text) {
     .filter(Boolean);
   if (!lines.length) return '(无输出)';
   // JVM / npm 警告可能落在 stderr 末尾；优先取带成功标记的那一行。
-  const marker = [...lines].reverse().find((l) => /(?:KTLINT_OK|PARITY_OK|TOKEN_PARITY_OK|VERSION_SYNC_OK|VERSION_MONOTONIC_OK|RELEASE_LOG_OK|RELEASE_READINESS_OK|RELEASE_ROLLBACK_SELF_TEST_OK)|通过/.test(l));
+  const marker = [...lines].reverse().find((l) => /(?:KTLINT_OK|PARITY_OK|TOKEN_PARITY_OK|VERSION_SYNC_OK|VERSION_MONOTONIC_OK|RELEASE_LOG_OK|RELEASE_READINESS_OK|RELEASE_ROLLBACK_SELF_TEST_OK|BETA_VERSION_SELF_TEST_OK)|通过/.test(l));
   return (marker ?? lines[lines.length - 1]).slice(0, 180);
 }
 

@@ -1,6 +1,6 @@
 // 设置页高级分区：主密码、同步密钥恢复、冲突留档、云端备份、日历、摘要、回顾、诊断维护。
 // 业务全部经 store 的 JSON 路由；本文件只做表单与列表呈现。
-import { appInfo, effect, linkedSignal, signal, Text, View } from "nsh";
+import { appInfo, computed, effect, linkedSignal, signal, Text, View } from "nsh";
 import {
   testDataConfirmCopy,
   type TestDataAction,
@@ -75,7 +75,9 @@ import {
   snoozeReview,
   syncBusy,
   syncCrypto,
+  unlockSyncPassword,
   updateHolidays,
+  upgradeSyncV2,
   unusedAttachments,
 } from "./store";
 import { formatDateTime } from "./format";
@@ -84,7 +86,18 @@ import {
   orderedTableCounts,
   sampleTaskTitles,
 } from "./backuppreview";
-import type { BackupPreview, CloudBackupEntry } from "./types";
+import {
+  conflictDecisionText,
+  conflictFieldLabel,
+  conflictOutcomeText,
+  conflictSideLabel,
+  conflictTableLabel,
+  diffConflictFields,
+  formatConflictTime,
+  formatConflictValue,
+  parseConflictPayload,
+} from "./conflict";
+import type { BackupPreview, CloudBackupEntry, SyncConflict } from "./types";
 
 function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
@@ -327,6 +340,19 @@ export function SyncRecoverySection() {
   const bundleText = signal("");
   const bundlePassword = signal("");
   const bundleForce = signal(false);
+  const unlockPw = signal("");
+  const upgradePw = signal("");
+  const confirmRekey = signal(false);
+  const confirmUpgrade = signal(false);
+  const confirmImport = signal(false);
+  const canUpgradeV2 = () => syncCrypto().hasPassword && syncCrypto().version !== "v2";
+  const doImportBundle = async () => {
+    try {
+      await importSyncBundle(JSON.parse(bundleText()), bundlePassword(), bundleForce());
+    } catch {
+      showToast("密钥包 JSON 非法");
+    }
+  };
 
   return (
     <View class="flex-col gap-[6px]">
@@ -348,6 +374,31 @@ export function SyncRecoverySection() {
             </Button>
           </If>
         </Row>
+        <If when={syncCrypto().hasPassword && !syncCrypto().unlocked}>
+          <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
+            <UiText textType="footnote2" tone="muted">
+              路径一：输入云同步密码解锁。若此密码正是加密云端的密码，解锁后回到同步设置点「立即同步」完成对账。
+            </UiText>
+            <TextField
+              label="云同步密码"
+              masked
+              size="sm"
+              value={unlockPw()}
+              onChange={(e) => unlockPw.set(e.value)}
+            />
+            <Button
+              size="sm"
+              disabled={syncBusy() || unlockPw().trim() === ""}
+              onPress={async () => {
+                const pw = unlockPw();
+                await unlockSyncPassword(pw);
+                unlockPw.set("");
+              }}
+            >
+              解锁密钥
+            </Button>
+          </View>
+        </If>
         <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
           <TextField
             label="当前同步密码"
@@ -384,11 +435,30 @@ export function SyncRecoverySection() {
               size="sm"
               variant="destructive"
               disabled={syncBusy()}
-              onPress={() => void rekeyCloud()}
+              onPress={() => confirmRekey.set(true)}
             >
               重加密云端（KeyMismatch 恢复）
             </Button>
           </View>
+          <If when={canUpgradeV2()}>
+            <UiText textType="footnote2" tone="muted">
+              路径二：v1 密钥方案升级到 v2（密码确定性派生，云端全量重传）。
+            </UiText>
+            <TextField
+              label="同步密码（升级 v2）"
+              masked
+              size="sm"
+              value={upgradePw()}
+              onChange={(e) => upgradePw.set(e.value)}
+            />
+            <Button
+              size="sm"
+              disabled={syncBusy() || upgradePw().trim().length < 6}
+              onPress={() => confirmUpgrade.set(true)}
+            >
+              升级密钥方案到 v2
+            </Button>
+          </If>
           <If when={bundleText() !== ""}>
             <UiText textType="footnote2" tone="muted">
               密钥包已导出到下方文本框，可复制到另一设备导入：
@@ -422,18 +492,61 @@ export function SyncRecoverySection() {
           <Button
             size="sm"
             disabled={bundleText().trim() === "" || bundlePassword().trim() === ""}
-            onPress={async () => {
-              try {
-                await importSyncBundle(JSON.parse(bundleText()), bundlePassword(), bundleForce());
-              } catch {
-                showToast("密钥包 JSON 非法");
-              }
+            onPress={() => {
+              if (bundleForce()) confirmImport.set(true);
+              else void doImportBundle();
             }}
           >
             导入密钥包
           </Button>
         </View>
       </Card>
+      <Dialog
+        open={confirmRekey()}
+        title="以本机为准重置云端"
+        summary="将以本机同步密钥重加密云端全部数据（模块与附件），当前云端内容会被覆盖且不可恢复。确认后其他设备需重新同步。"
+        cancelText="取消"
+        confirmText="确认重置云端"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) confirmRekey.set(false);
+        }}
+        onConfirm={() => {
+          confirmRekey.set(false);
+          void rekeyCloud();
+        }}
+      />
+      <Dialog
+        open={confirmUpgrade()}
+        title="升级密钥方案到 v2"
+        summary="将把本机密钥方案升级为 v2（密码确定性派生）并全量重传云端；其他设备输入相同密码即可同步。"
+        cancelText="取消"
+        confirmText="确认升级"
+        onOpenChange={(e) => {
+          if (!e.open) confirmUpgrade.set(false);
+        }}
+        onConfirm={() => {
+          const pw = upgradePw();
+          confirmUpgrade.set(false);
+          upgradePw.set("");
+          void upgradeSyncV2(pw);
+        }}
+      />
+      <Dialog
+        open={confirmImport()}
+        title="本机已存在同步密钥"
+        summary="强制覆盖会替换本机同步密钥，若未先导出旧密钥包将无法恢复旧云端内容。"
+        cancelText="取消"
+        confirmText="仍然导入"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) confirmImport.set(false);
+        }}
+        onConfirm={() => {
+          confirmImport.set(false);
+          void doImportBundle();
+        }}
+      />
     </View>
   );
 }
@@ -441,62 +554,196 @@ export function SyncRecoverySection() {
 // ══════════════ 冲突留档 ══════════════
 
 export function ConflictSection() {
+  const onlyPending = signal(true);
+  const expandedId = signal<number | null>(null);
+  const restoreTarget = signal<SyncConflict | null>(null);
+  const clearOpen = signal(false);
   effect(() => {
-    void loadConflicts();
+    void loadConflicts(onlyPending());
   });
+  const pendingCount = () => conflicts().filter((row) => row.resolution === "unresolved").length;
   return (
     <View class="flex-col gap-[6px]">
-      <SettingsTitle text="同步冲突" />
+      <SettingsTitle text="冲突记录" />
+      <UiText textType="body2" tone="muted">
+        多端同时改同一条数据时，本端会保留被覆盖的那一版。在此查看差异并恢复到该版本。本表仅存本机，不随云同步。
+      </UiText>
       <Card>
         <Row
-          title="未处理冲突"
-          summary="败方副本留档；可覆盖恢复或忽略"
+          title="冲突列表"
+          summary={onlyPending() ? `待处理 ${pendingCount()} 条` : `共 ${conflicts().length} 条`}
         >
           <View class="flex-row items-center gap-[6px]">
-            <Button size="sm" onPress={() => void loadConflicts()}>
+            <Button
+              size="sm"
+              variant={onlyPending() ? "primary" : "default"}
+              onPress={() => {
+                expandedId.set(null);
+                onlyPending.set(true);
+              }}
+            >
+              待处理
+            </Button>
+            <Button
+              size="sm"
+              variant={!onlyPending() ? "primary" : "default"}
+              onPress={() => {
+                expandedId.set(null);
+                onlyPending.set(false);
+              }}
+            >
+              全部
+            </Button>
+            <Button size="sm" onPress={() => void loadConflicts(onlyPending())}>
               刷新
             </Button>
             <Button
               size="sm"
               variant="destructive"
               disabled={conflicts().length === 0}
-              onPress={() => void clearConflicts()}
+              onPress={() => clearOpen.set(true)}
             >
-              清空
+              清空记录
             </Button>
           </View>
         </Row>
         <If when={conflicts().length === 0}>
           <View class="px-[16px] pb-[12px]">
             <UiText textType="body2" tone="muted">
-              没有未处理的冲突
+              暂无冲突；多端并发修改同一记录后会在这里留档。
             </UiText>
           </View>
         </If>
         <Each of={conflicts()} key={(row) => row.id}>
-          {(row) => (
-            <View class="px-[16px] py-[8px] flex-col gap-[4px] border-t border-border">
-              <View class="flex-row items-center gap-[6px]">
-                <Text class="flex-1 text-[12px] text-foreground">
-                  {row().record_title || row().record_uuid}
-                </Text>
-                <Text class="text-[12px] text-muted-foreground">{row().table_name}</Text>
+          {(row) => {
+            const loser = computed(() => parseConflictPayload(row().loser_payload));
+            const winner = computed(() => parseConflictPayload(row().winner_payload));
+            const broken = computed(() => loser() === null || winner() === null);
+            const diffs = computed(() => {
+              const l = loser();
+              const w = winner();
+              return l != null && w != null ? diffConflictFields(l, w) : [];
+            });
+            const open = computed(() => expandedId() === row().id && !broken());
+            return (
+              <View class="px-[16px] py-[10px] flex-col gap-[6px] border-t border-border">
+                <View class="flex-row items-start gap-[8px]">
+                  <View class="flex-1 min-w-0 flex-col gap-[2px]">
+                    <Text class="text-[13px] text-foreground line-clamp-1">
+                      {row().record_title || row().record_uuid}
+                    </Text>
+                    <Text class="text-[12px] text-muted-foreground">
+                      {conflictTableLabel(row().table_name)} ·{" "}
+                      {conflictOutcomeText(row().loser_side)} ·{" "}
+                      {conflictDecisionText(row().decision)} ·{" "}
+                      {formatConflictTime(row().created_at)}
+                      {row().resolution === "restored" ? " · 已恢复" : ""}
+                      {row().resolution === "dismissed" ? " · 已忽略" : ""}
+                    </Text>
+                    <If when={broken()}>
+                      <Text class="text-[12px] text-destructive">
+                        冲突载荷解析失败，无法比较字段差异或恢复；请保留此记录并联系支持。
+                      </Text>
+                    </If>
+                  </View>
+                  <View class="flex-row items-center gap-[6px]">
+                    <Button
+                      size="sm"
+                      disabled={broken()}
+                      onPress={() => expandedId.set(open() ? null : row().id)}
+                    >
+                      {broken()
+                        ? "载荷损坏"
+                        : open()
+                          ? "收起"
+                          : `查看差异（${diffs().length}）`}
+                    </Button>
+                    <If when={row().resolution === "unresolved"}>
+                      <Button
+                        size="sm"
+                        disabled={broken()}
+                        onPress={() => restoreTarget.set(row())}
+                      >
+                        恢复
+                      </Button>
+                      <Button size="sm" onPress={() => void dismissConflict(row().id)}>
+                        忽略
+                      </Button>
+                    </If>
+                  </View>
+                </View>
+                <If when={open()}>
+                  <ScrollArea class="max-h-[260px] w-full">
+                    <View class="rounded-[12px] border border-border overflow-hidden">
+                      <View class="flex-row bg-muted/40 px-[10px] py-[6px] gap-[8px]">
+                        <Text class="w-[100px] shrink-0 text-[12px] text-muted-foreground">
+                          字段
+                        </Text>
+                        <Text class="flex-1 text-[12px] text-muted-foreground">
+                          当前（胜方 · {conflictSideLabel(row().winner_side)}）
+                        </Text>
+                        <Text class="flex-1 text-[12px] text-muted-foreground">
+                          被覆盖（败方 · {conflictSideLabel(row().loser_side)}）
+                        </Text>
+                      </View>
+                      <If when={diffs().length === 0}>
+                        <Text class="px-[10px] py-[8px] text-[12px] text-muted-foreground">
+                          两侧业务字段无可见差异（差异可能只存在于记录元数据）。
+                        </Text>
+                      </If>
+                      <Each of={diffs()} key={(d) => d.key}>
+                        {(d) => (
+                          <View class="flex-row px-[10px] py-[6px] gap-[8px] border-t border-border">
+                            <Text class="w-[100px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
+                              {conflictFieldLabel(d().key)}
+                            </Text>
+                            <Text class="flex-1 text-[12px] text-foreground">
+                              {formatConflictValue(d().key, d().after)}
+                            </Text>
+                            <Text class="flex-1 text-[12px] text-destructive">
+                              {formatConflictValue(d().key, d().before)}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </ScrollArea>
+                </If>
               </View>
-              <Text class="text-[12px] text-muted-foreground">
-                保留 {row().winner_side} · 败方 {row().loser_side} · {row().decision}
-              </Text>
-              <View class="flex-row items-center gap-[6px]">
-                <Button size="sm" onPress={() => void restoreConflict(row().id)}>
-                  恢复败方
-                </Button>
-                <Button size="sm" onPress={() => void dismissConflict(row().id)}>
-                  忽略
-                </Button>
-              </View>
-            </View>
-          )}
+            );
+          }}
         </Each>
       </Card>
+      <Dialog
+        open={clearOpen()}
+        title="清空冲突记录"
+        summary={`将删除全部 ${conflicts().length} 条本地冲突记录，此操作不可撤销。记录仅存于本机，不影响任务数据与云同步。`}
+        cancelText="取消"
+        confirmText="确认清空"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) clearOpen.set(false);
+        }}
+        onConfirm={() => {
+          clearOpen.set(false);
+          void clearConflicts();
+        }}
+      />
+      <Dialog
+        open={restoreTarget() != null}
+        title="恢复为败方版本"
+        summary={`将把「${restoreTarget()?.record_title || restoreTarget()?.record_uuid || ""}」的内容回放为被覆盖的那一版，并作为一次新的本端修改参与同步。当前内容会被覆盖，且不会另存副本。`}
+        cancelText="取消"
+        confirmText="确认恢复"
+        onOpenChange={(e) => {
+          if (!e.open) restoreTarget.set(null);
+        }}
+        onConfirm={() => {
+          const target = restoreTarget();
+          restoreTarget.set(null);
+          if (target) void restoreConflict(target.id);
+        }}
+      />
     </View>
   );
 }

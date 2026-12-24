@@ -40,6 +40,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl+K", action: "全局搜索（任务 / 项目 / 评论）" },
       { keys: "Ctrl+P", action: "命令面板" },
       { keys: "Ctrl+N", action: "新建任务" },
+      { keys: "Ctrl+V", action: "详情面板打开时粘贴剪贴板图片为附件" },
       { keys: "Ctrl+Z", action: "撤销上一步操作（删除 / 批量 / 顺延等，最多 30 步）" },
       { keys: "?", action: "打开本快捷键速查" },
       { keys: "Esc", action: "关闭弹层 / 菜单 / 详情面板" },
@@ -72,7 +73,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "看板 / 日历 / 项目",
     items: [
-      { keys: "拖拽看板卡片", action: "跨列改状态 / 优先级 / 项目，或手工顺序下重排" },
+      { keys: "拖拽看板卡片", action: "跨列改状态 / 优先级 / 项目 / 主标签 / 截止分桶，或手工顺序下重排" },
       { keys: "拖拽日历任务", action: "改期到目标日期（保留原时刻；零点补 18:00）" },
       { keys: "拖拽项目行", action: "上下半区重排，右移嵌套为子项，拖到「项目」标题移回顶层" },
     ],

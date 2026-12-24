@@ -1,8 +1,8 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第三十九轮阶段三检索与命令面板）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第四十轮阶段二灰度发布通道与回滚闭环）。
 >
-> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
+> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
@@ -445,13 +445,31 @@
 | 全局命令面板 | ✅ | `navigation/CommandPalette.kt` 定义 21 个固定命令与子序列模糊匹配（连续/词边界/靠前加分 + 命中区间）；`OrbitCommandPalette.kt` 根 Overlay 层：模糊过滤与高亮、最近使用（会话内 LRU 上限 6）、命令/项目/最近任务/匹配任务分组、↑↓/Enter/Esc/点击执行；只调用现有 `OrbitAppState`/仓储动作，不复制业务逻辑。 |
 | 入口、快捷键与帮助 | ✅ | 桌面 `Ctrl/Cmd+Shift+P` 映射 `AppShortcut.PALETTE`；搜索页页头与宽屏导航轨提供「打开命令面板」入口；面板内「快捷键与查询语法」帮助层列出全部桌面快捷键与搜索操作符；`OrbitCommandPaletteUiTest` 3 例覆盖快捷键打开/过滤/执行/最近使用/帮助返回层级/项目打开/主题切换与结构化搜索 chip/未命中提示。 |
 
+## 一之二十九、第四十轮：Miuix 原生导航与转场（2026-12-25，阶段一）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖与构建目标 | ✅ | 新增 `miuix-nav 0.9.5-rc06`（Miuix 官方仓库同版本最新发布线），仍零 Non-Miuix UI 依赖；其公开内联导航 API 需 JVM 21，`composeApp` 桌面/Android 与 `desktopApp`/`androidApp` 统一 JVM 21（JDK 25 跑测/打包不变）。`parity-check` / `release-readiness` / 开源组件清单同步。 |
+| 原生页面栈与转场 | ✅ | `navigation/OrbitNavStack.kt`（`OrbitNavKey(screen, depth)` + `syncOrbitNavBackStack` 单向同步）+ `ui/shell/OrbitNavHost.kt`（`NavDisplay` + `NavTransitions.MiuixDefault` + `NavDisplayEffects` 系统圆角/遮罩/背景 + 减弱动态 `NavTransitions.None` 直落）；`HomeShell` 底栏 Pager 页与宽/窄页路径统一接入，移除手写页面滑入；非顶层条目语义屏蔽、遮挡层保留视差/状态；Expanded 分栏左主栏复用同一 NavDisplay、右栏 `WideDetailPane` 保留轻滑淡入。 |
+| 预测返回/侧滑返回/卡片展开 | ✅ | `PlatformBackHandler` 只在弹层、宽屏分栏或模块历史兜底时启用，页面栈返回交给 NavDisplay 原生预测返回与边缘侧滑返回（`onBack` 回写 `OrbitAppState.back()`，弹层优先关闭）；Manifest 开启 `enableOnBackInvokedCallback`；任务行在 NavDisplay 内绑定 `navTransitionSource` → 详情 `NavTransitions.expansion`（Android 13+ 真机 GPU / 桌面 / iOS；软件 GPU 与低版本回落 `MiuixDefault`）。 |
+| 回归 | ✅ | `Round40NavStackTest` 4 例 + `Round40NavigationUiTest` 3 例；`OrbitUiSmokeTest`/`NavigationIntentUiTest`/`Round39WideWorkspaceTest`/`OrbitA11yTest`/`OrbitGlassTest`/`Round39CommandPaletteUiTest`/`ViewModesParityTest` 全绿；Android Debug 20,230,979 B / Release unsigned 4,099,229 B 构建成功；静态门禁全过。 |
+
+## 一之三十、第四十轮：灰度发布通道与回滚闭环（2026-12-25，阶段二）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 应用内更新双通道 | ✅ | `AppSettings.updateChannel`（STABLE/BETA，本机偏好，全量导入不覆盖）；关于页「更新通道」下拉偏好行；`UpdateService` 稳定 `latest-cmp.json` / 预览 `latest-cmp-beta.json`（`tag=cmp-beta`、可选 `version_code`、旧清单向后兼容）；SemVer 2.0 预发布比较 + 同版本名 versionCode 比较；`UpdateServiceTest` +2 例 + `Round40UpdateChannelUiTest` 2 例。 |
+| 预览通道（beta canary） | ✅ | `scripts/beta-version.mjs`（下一补丁 `X.Y.(Z+1)-beta.<run>`、`--apply` 构建期版本改写、`--write-manifest`，14 项自检）；`.github/workflows/mobile-cmp-beta.yml`：main 推送/手动触发→与正式发版同口径静态门禁→签名四件检查（缺失显式 SKIP，不发未签名 beta）→签名 Release APK + 验签/包名/versionName 校验→滚动覆盖 prerelease `cmp-beta`（APK + `SHA256SUMS.cmp-beta` + `latest-cmp-beta.json`）。 |
+| 回滚工具扩展 | ✅ | `release-rollback.mjs` 支持 `--tag cmp-beta`（保留 `tag`/`version_code`、上一预览版本严格低于当前、下载 `cmp-beta` 旧包复核 SHA-256 后覆盖清单，自检 18 项）；`release-readiness` 10 项负向变异；`parity-report` 纳入 beta 自检（10 门禁）；RELEASE §4.4 记录预览灰度/退出/回滚。 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017）；**`orbit-cmp-ffi` 已由 5 op 扩至 48 op 并具备 `OrbitCoreBridge` 门面与端到端测试（第三十五轮），但尚未切主路径**；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
 | 残余体验/语义边界 | 🟡 | `updatedAt` 仍为本地 epochDay 日粒度 LWW（周回顾 7 天边界与 Flutter 毫秒口径有差异；完成时刻已由第三十五轮 `doneAtMs` 补毫秒并贯通 ICS/OFS2/CSV）；附件上限已对齐 20 个 / 50MB（单文件 50MB）并补非图片系统「打开」端口（仍内嵌整库 JSON，Flutter 为独立文件表）；重复任务提醒生命周期/下一实例克隆字段已对齐；CSV/ICS 极端时区与重复字段差异另列审计报告 |
-| 应用商店灰度 / 回滚账号动作 | 🟡 | `release-rollback.mjs` 覆盖 GitHub Release `latest-cmp.json` 回滚清单；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
+| 应用商店灰度 / 回滚账号动作 | 🟡 | GitHub Release 稳定清单回滚 + **预览通道 `cmp-beta` 自动滚动构建/清单/回滚工具（第四十轮）** 已落地；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
+| 预览通道（beta canary） | ✅ | `.github/workflows/mobile-cmp-beta.yml`（main 推送自动构建签名 beta + 滚动 prerelease）、`latest-cmp-beta.json`、关于页更新通道切换、`release-rollback.mjs --tag cmp-beta`、`beta-version.mjs --self-test`（14 项）；真实签名发布需仓库配置 `ORBIT_CMP_*` Secrets（缺失时工作流显式 SKIP 并在本地/CI 以未签名构建与自检验证链路） |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；冷启动/热启动/PSS 有模拟器实测；真机帧耗时与 Android vitals 需真实设备/商店后台 |
 | iOS Xcode 工程 / 真机打包 | 🟡 | K/N 平台能力与 SwiftUI/Widget 源码已备，CI macOS job 链接三套 framework；Xcode 工程/签名 IPA/TestFlight 需 macOS Xcode 人工落地 |
 | 桌面/iOS 生物识别 | 🟡 | iOS 已接 LAContext + Keychain；桌面无等价系统闸门（显式边界） |

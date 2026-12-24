@@ -1602,6 +1602,7 @@ fun AboutScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val scope = rememberCoroutineScope()
+    val updateChannel = cn.wait.orbit.cmp.data.UpdateChannel.fromName(state.repo.settings.updateChannel)
     var checkingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
     var downloadVersion by remember { mutableStateOf("") }
@@ -1707,10 +1708,17 @@ fun AboutScreen(state: OrbitAppState) {
                             scope.launch {
                                 try {
                                     val info = withContext(Dispatchers.IO) {
-                                        cn.wait.orbit.cmp.data.UpdateService.checkLatest()
+                                        cn.wait.orbit.cmp.data.UpdateService.checkLatest(updateChannel)
                                     }
                                     val current = cn.wait.orbit.cmp.BuildInfo.VERSION
-                                    if (!cn.wait.orbit.cmp.data.UpdateService.isNewerVersion(info.version, current)) {
+                                    if (
+                                        !cn.wait.orbit.cmp.data.UpdateService.isNewerVersion(
+                                            info.version,
+                                            current,
+                                            info.versionCode,
+                                            cn.wait.orbit.cmp.BuildInfo.VERSION_CODE,
+                                        )
+                                    ) {
                                         state.showToast("已是最新版本（$current）")
                                         return@launch
                                     }
@@ -1720,6 +1728,9 @@ fun AboutScreen(state: OrbitAppState) {
                                         overlay,
                                         "发现新版本 ${info.version}",
                                         buildString {
+                                            if (updateChannel == cn.wait.orbit.cmp.data.UpdateChannel.BETA) {
+                                                append("预览版通道：构建自 main，可能不稳定。\n\n")
+                                            }
                                             info.pubDate?.takeIf { it.isNotBlank() }?.let {
                                                 append("发布于 $it\n\n")
                                             }
@@ -1742,13 +1753,46 @@ fun AboutScreen(state: OrbitAppState) {
                                         "打开发布页",
                                     ) {
                                         cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(
-                                            cn.wait.orbit.cmp.data.UpdateService.RELEASES_PAGE_URL,
+                                            cn.wait.orbit.cmp.data.UpdateService.releasePageUrl(
+                                                if (updateChannel == cn.wait.orbit.cmp.data.UpdateChannel.BETA) {
+                                                    cn.wait.orbit.cmp.data.UpdateService.BETA_RELEASE_TAG
+                                                } else {
+                                                    null
+                                                },
+                                            ),
                                         )
                                     }
                                 } finally {
                                     checkingUpdate = false
                                 }
                             }
+                        },
+                    )
+                }
+            }
+            item(key = "update-channel") {
+                OrbitSettingsCard {
+                    cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference(
+                        title = "更新通道",
+                        summary = if (updateChannel == cn.wait.orbit.cmp.data.UpdateChannel.BETA) {
+                            "接收 main 预览构建（可能不稳定）"
+                        } else {
+                            "仅接收正式版更新"
+                        },
+                        items = cn.wait.orbit.cmp.data.UpdateChannel.entries.map { it.label },
+                        selectedIndex = updateChannel.ordinal,
+                        onSelectedIndexChange = { index ->
+                            val next = cn.wait.orbit.cmp.data.UpdateChannel.entries.getOrElse(index) {
+                                cn.wait.orbit.cmp.data.UpdateChannel.STABLE
+                            }
+                            state.repo.updateSettings { it.copy(updateChannel = next.name) }
+                            state.showToast(
+                                if (next == cn.wait.orbit.cmp.data.UpdateChannel.BETA) {
+                                    "已切换到预览版通道"
+                                } else {
+                                    "已切换到稳定版通道"
+                                },
+                            )
                         },
                     )
                 }

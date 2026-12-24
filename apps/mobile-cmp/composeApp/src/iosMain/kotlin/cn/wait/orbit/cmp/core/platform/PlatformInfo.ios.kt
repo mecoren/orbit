@@ -13,3 +13,6 @@ actual fun platformRssBytes(): Long? = null
 actual fun isDebugBuild(): Boolean = Platform.isDebugBinary
 
 actual fun orbitNativeGlassSupported(): Boolean = true
+
+/** iOS Compose 图形层支持形状与轮廓形变，直接启用 Miuix 卡片展开转场。 */
+actual fun orbitNavExpansionSupported(): Boolean = true

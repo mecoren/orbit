@@ -239,6 +239,7 @@ export function TextField(props: {
   readonly?: boolean;
   multiline?: boolean;
   autoFocus?: boolean;
+  maxLength?: number;
   size?: "sm" | "md";
   error?: string;
   testID?: string;
@@ -259,6 +260,7 @@ export function TextField(props: {
           readonly={props.readonly || props.disabled}
           multiline={props.multiline}
           autoFocus={props.autoFocus}
+          maxLength={props.maxLength}
           testID={props.testID}
           accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
           submitBehavior={props.multiline ? "newline" : "blurAndSubmit"}
@@ -351,6 +353,7 @@ export function Checkbox(props: {
   checked?: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
+  testID?: string;
   class?: string;
   children?: Children;
   onChange?: (e: { checked: boolean }) => void;
@@ -360,6 +363,7 @@ export function Checkbox(props: {
       checked={props.checked === true}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
+      testID={props.testID}
       onChange={(e) => props.onChange?.(e)}
       class={cn("flex-row items-center gap-[8px]", props.class)}
       indicatorClass={cn(
@@ -649,6 +653,10 @@ export function DropdownMenuItem(props: {
   hint?: string;
   class?: string;
   children?: Children;
+  /** 多选连选时保持菜单展开（如状态筛选、标签勾选）。 */
+  closeOnSelect?: boolean;
+  /** 单选组用 menuitemradio（读屏按单选播报）。 */
+  role?: "menuitem" | "menuitemradio" | "menuitemcheckbox" | null;
   onSelect?: () => void;
 }) {
   return (
@@ -656,6 +664,8 @@ export function DropdownMenuItem(props: {
       checked={props.checked === undefined || props.checked === null ? null : props.checked}
       disabled={props.disabled}
       destructive={props.destructive}
+      role={props.role}
+      closeOnSelect={props.closeOnSelect}
       onSelect={props.onSelect}
       indicatorClass="w-[16px] items-center justify-center opacity-0 checked:opacity-100"
       indicator={

@@ -52,11 +52,12 @@ import {
   formatDateTime,
   formatDue,
   formatDueTime,
-  parseLocalDateTime,
   PRIORITY_LABEL,
 } from "./format";
 import { DatePickerDialog } from "./date_picker";
 import { parseQuickInput } from "./nlp";
+import { MarkdownView } from "./markdown";
+import { buildReminderOptionGroups, reminderEndMs } from "./quickdates";
 import {
   nthWeekLabel,
   repeatLabel,
@@ -248,13 +249,17 @@ export function NewTaskDialog() {
     newTaskOpen();
     return "";
   });
-  const remindChoice = linkedSignal<number>(() => {
+  const remindAt = linkedSignal<number | null>(() => {
     newTaskOpen();
-    return 0;
+    return null;
   });
-  const customRemind = linkedSignal(() => {
+  const remindPickerOpen = linkedSignal(() => {
     newTaskOpen();
-    return "";
+    return false;
+  });
+  const descEditing = linkedSignal(() => {
+    newTaskOpen();
+    return false;
   });
   const remindConstant = linkedSignal<number>(() => {
     newTaskOpen();
@@ -289,8 +294,7 @@ export function NewTaskDialog() {
     templateId() != null ||
     subtasks().length > 0 ||
     subtaskDraft().trim() !== "" ||
-    remindChoice() !== 0 ||
-    customRemind().trim() !== "";
+    remindAt() != null;
 
   const requestClose = () => {
     if (draftDirty()) {
@@ -369,27 +373,8 @@ export function NewTaskDialog() {
       due = dueValue() ?? viewDefaultDueMs(view());
     }
     const start = startTouched() ? startValue() : todayZero();
-    let remindAt: number | null = null;
-    let remindConst = false;
-    if (remindChoice() === 1) {
-      remindAt = Date.now() + 3_600_000;
-    } else if (remindChoice() === 2) {
-      const date = new Date(todayZero());
-      date.setHours(18, 0, 0, 0);
-      remindAt = date.getTime();
-    } else if (remindChoice() === 3) {
-      const date = new Date(todayZero() + DAY);
-      date.setHours(9, 0, 0, 0);
-      remindAt = date.getTime();
-    } else if (remindChoice() === 4) {
-      const parsedRemind = parseLocalDateTime(customRemind());
-      if (parsedRemind == null) {
-        formError.set("提醒时间格式应为 YYYY-MM-DD HH:mm");
-        return;
-      }
-      remindAt = parsedRemind;
-      remindConst = remindConstant() === 1;
-    }
+    const remindAtValue: number | null = remindAt();
+    const remindConst = remindAtValue != null && remindConstant() === 1;
     const customMinutes = Number.parseInt(durationCustom().trim(), 10);
     const duration =
       Number.isFinite(customMinutes) && customMinutes > 0
@@ -443,8 +428,8 @@ export function NewTaskDialog() {
         // 单个子任务失败不阻断任务创建
       }
     }
-    if (remindAt != null) {
-      await addReminder(created.id, remindAt, remindConst, remindInterval() * 60_000);
+    if (remindAtValue != null) {
+      await addReminder(created.id, remindAtValue, remindConst, remindInterval() * 60_000);
       postWrite = true;
     }
     // 新建即完成：标签/子任务/提醒挂载后再走完成引擎（重复任务才能承接下一期）
@@ -461,6 +446,18 @@ export function NewTaskDialog() {
     newTaskPresetDue.set(null);
     newTaskOpen.set(false);
     selectTask(created.id);
+  };
+
+  const reminderGroups = () => {
+    const dueMs = dueTouched() ? dueValue() : (newTaskPresetDue() ?? viewDefaultDueMs(view()));
+    const startMs = startTouched() ? startValue() : todayZero();
+    const custom = Number.parseInt(durationCustom().trim(), 10);
+    const duration = Number.isFinite(custom) && custom > 0 ? custom : durationChoice();
+    return buildReminderOptionGroups({
+      now: new Date(),
+      dueMs,
+      endMs: reminderEndMs({ start_date: startMs, due_date: dueMs, duration_minutes: duration }),
+    });
   };
 
   return (
@@ -495,14 +492,74 @@ export function NewTaskDialog() {
               onSubmit={() => void submit()}
             />
 
-            <TextField
-              label="描述"
-              accessibilityLabel="任务描述"
-              placeholder="补充说明（可选）"
-              multiline
-              value={description()}
-              onChange={(e) => description.set(e.value)}
-            />
+            <View class="w-full flex-col gap-[4px]">
+              <If when={descEditing()}>
+                <View
+                  class="w-full flex-col gap-[4px]"
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Escape" ||
+                      (e.key === "Enter" && (e.modifiers.control || e.modifiers.platform))
+                    ) {
+                      descEditing.set(false);
+                    }
+                  }}
+                >
+                  <TextField
+                    label="描述"
+                    accessibilityLabel="任务描述"
+                    placeholder="补充背景、验收标准或参考链接…"
+                    multiline
+                    autoFocus
+                    maxLength={5000}
+                    value={description()}
+                    onChange={(e) => description.set(e.value.slice(0, 5000))}
+                  />
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[12px] text-muted-foreground">
+                      Ctrl+Enter 完成 · Esc 收起
+                    </Text>
+                    <View class="flex-row items-center gap-[6px]">
+                      <Text class="text-[12px] text-muted-foreground">
+                        {description().length}/5000
+                      </Text>
+                      <Button size="xs" onPress={() => descEditing.set(false)}>
+                        完成
+                      </Button>
+                    </View>
+                  </View>
+                </View>
+              </If>
+              <If when={!descEditing()}>
+                <If
+                  when={description().trim() !== ""}
+                  else={
+                    <View class="flex-row items-center px-[4px] py-[4px]">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        accessibilityLabel="添加描述"
+                        onPress={() => descEditing.set(true)}
+                      >
+                        + 添加描述
+                      </Button>
+                    </View>
+                  }
+                >
+                  <View
+                    testID="new-task-desc-preview"
+                    role="button"
+                    accessibilityLabel="点击编辑描述（支持 Markdown）"
+                    class="max-h-[200px] w-full overflow-hidden rounded-[14px] border border-border bg-muted/40 px-[12px] py-[8px] hover:bg-accent/40 active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                    onPress={() => descEditing.set(true)}
+                  >
+                    <ScrollArea class="max-h-[180px] w-full">
+                      <MarkdownView text={description()} />
+                    </ScrollArea>
+                  </View>
+                </If>
+              </If>
+            </View>
 
             <If when={templates().length > 0}>
               <DropdownMenu
@@ -968,46 +1025,57 @@ export function NewTaskDialog() {
               trigger={
                 <FieldTrigger
                   label="提醒"
-                  value={
-                    remindChoice() === 0
-                      ? "不提醒"
-                      : remindChoice() === 1
-                        ? "1 小时后"
-                        : remindChoice() === 2
-                          ? "今天 18:00"
-                          : remindChoice() === 3
-                            ? "明天 09:00"
-                            : "自定义时间"
-                  }
+                  value={remindAt() == null ? "不提醒" : formatDateTime(remindAt()!)}
                 />
               }
             >
-              <DropdownMenuItem checked={remindChoice() === 0} onSelect={() => remindChoice.set(0)}>
+              <DropdownMenuItem
+                checked={remindAt() == null}
+                onSelect={() => {
+                  remindAt.set(null);
+                  remindConstant.set(0);
+                }}
+              >
                 不提醒
               </DropdownMenuItem>
-              <DropdownMenuItem checked={remindChoice() === 1} onSelect={() => remindChoice.set(1)}>
-                1 小时后
-              </DropdownMenuItem>
-              <DropdownMenuItem checked={remindChoice() === 2} onSelect={() => remindChoice.set(2)}>
-                今天 18:00
-              </DropdownMenuItem>
-              <DropdownMenuItem checked={remindChoice() === 3} onSelect={() => remindChoice.set(3)}>
-                明天 09:00
-              </DropdownMenuItem>
+              <If when={reminderGroups().relative.length > 0}>
+                <DropdownMenuSeparator />
+                <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">
+                  结束与截止
+                </Text>
+                <Each of={reminderGroups().relative} key={(item) => item.key}>
+                  {(item) => (
+                    <DropdownMenuItem
+                      checked={remindAt() === item().value.getTime()}
+                      hint={item().hint}
+                      onSelect={() => remindAt.set(item().value.getTime())}
+                    >
+                      {item().label}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+              </If>
+              <If when={reminderGroups().general.length > 0}>
+                <DropdownMenuSeparator />
+                <Each of={reminderGroups().general} key={(item) => item.key}>
+                  {(item) => (
+                    <DropdownMenuItem
+                      checked={remindAt() === item().value.getTime()}
+                      hint={item().hint}
+                      onSelect={() => remindAt.set(item().value.getTime())}
+                    >
+                      {item().label}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+              </If>
               <DropdownMenuSeparator />
-              <DropdownMenuItem checked={remindChoice() === 4} onSelect={() => remindChoice.set(4)}>
+              <DropdownMenuItem onSelect={() => remindPickerOpen.set(true)}>
                 自定义时间…
               </DropdownMenuItem>
             </DropdownMenu>
-            <If when={remindChoice() === 4}>
+            <If when={remindAt() != null}>
               <View class="flex-col gap-[6px] px-[8px]">
-                <TextField
-                  size="sm"
-                  placeholder="YYYY-MM-DD HH:mm"
-                  accessibilityLabel="自定义提醒时间"
-                  value={customRemind()}
-                  onChange={(e) => customRemind.set(e.value)}
-                />
                 <View class="flex-row items-center gap-[8px] flex-wrap">
                   <Checkbox
                     checked={remindConstant() === 1}
@@ -1036,6 +1104,17 @@ export function NewTaskDialog() {
                       </Each>
                     </DropdownMenu>
                   </If>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    accessibilityLabel="删除提醒"
+                    onPress={() => {
+                      remindAt.set(null);
+                      remindConstant.set(0);
+                    }}
+                  >
+                    删除提醒
+                  </Button>
                 </View>
                 <Text class="text-[12px] text-muted-foreground">
                   {remindConstant() === 1
@@ -1076,6 +1155,21 @@ export function NewTaskDialog() {
         onPick={(ms) => {
           startValue.set(ms);
           startTouched.set(true);
+        }}
+      />
+      <DatePickerDialog
+        open={remindPickerOpen()}
+        title="选择提醒时间"
+        testID="new-task-remind-picker"
+        withTime
+        defaultHour={9}
+        defaultMinute={0}
+        clearable
+        value={remindAt()}
+        onOpenChange={(open) => remindPickerOpen.set(open)}
+        onPick={(ms) => {
+          remindAt.set(ms);
+          if (ms == null) remindConstant.set(0);
         }}
       />
       <Dialog

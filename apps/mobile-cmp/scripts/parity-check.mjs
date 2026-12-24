@@ -87,6 +87,10 @@ check(
   ['miuix-glass', 'miuix-preference', 'miuix-material', 'miuix-icons-symbol'].every((m) => catalog.includes(`top.yukonga.miuix.kmp:${m}`)) &&
     ['libs.miuix.glass', 'libs.miuix.preference', 'libs.miuix.material', 'libs.miuix.icons.symbol'].every((m) => gradle.includes(m)),
 );
+check(
+  'Miuix 原生导航模块存在（第四十轮：NavDisplay 转场/预测返回/侧滑返回/卡片展开）',
+  catalog.includes('top.yukonga.miuix.kmp:miuix-nav') && gradle.includes('libs.miuix.nav'),
+);
 const themeSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
 check(
   '主题层走 Miuix ThemeController + Orbit 语义 token 派生',
@@ -458,7 +462,8 @@ check('第三十九轮：运行时索引/批量日志/投影缓存',
   existsSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json')));
 check('第三十九轮：宽屏主从工作区与分栏 token',
   r39Adaptive.includes('enum class OrbitWindowClass') && r39Adaptive.includes('fun orbitDetailPaneWidth(') &&
-  r39HomeShell.includes('private fun WideDetailWorkspace(') && r39HomeShell.includes('SaveableStateProvider') &&
+  r39HomeShell.includes('private fun WideDetailPane(') && r39HomeShell.includes('SaveableStateProvider') &&
+  r39HomeShell.includes('OrbitNavHost(') &&
   r39Detail.includes('embedded: Boolean = false') && r39Detail.includes('"关闭详情"'));
 check('第三十九轮：结构化搜索查询与筛选 chip',
   r39SearchQuery.includes('data class SearchQuery(') && r39SearchQuery.includes('fun parse(raw: String)') &&
@@ -469,6 +474,45 @@ check('第三十九轮：全局命令面板、模糊匹配与快捷键帮助',
   r39CommandPalette.includes('fun search(query: String)') && r39PaletteUi.includes('fun showCommandPalette(') &&
   r39PaletteUi.includes('shortcutHelpOverlay') && r39AppShortcuts.includes('PALETTE') &&
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt').includes('showCommandPalette(state, overlay)'));
+
+// 4.40 第四十轮：Miuix 原生导航（NavDisplay/转场/预测返回/侧滑返回/卡片展开）
+const r40NavStack = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitNavStack.kt');
+const r40NavHost = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/OrbitNavHost.kt');
+const r40HomeShell = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
+const r40TaskRow = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt');
+check('第四十轮：Miuix NavDisplay 导航宿主与栈同步',
+  r40NavStack.includes('data class OrbitNavKey') && r40NavStack.includes('fun syncOrbitNavBackStack(') &&
+  r40NavHost.includes('NavDisplay(') && r40NavHost.includes('NavTransitions.MiuixDefault') &&
+  r40NavHost.includes('NavTransitions.expansion(') && r40NavHost.includes('NavTransitions.None') &&
+  r40NavHost.includes('syncOrbitNavBackStack(backStack, screens)') &&
+  r40HomeShell.includes('OrbitNavHost(') && r40HomeShell.includes('WideDetailPane('));
+check('第四十轮：预测返回/侧滑返回/卡片展开来源与 Manifest',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt').includes('pageBackOwnedByNav') &&
+  manifest.includes('android:enableOnBackInvokedCallback="true"') &&
+  r40TaskRow.includes('navTransitionSource(') && r40TaskRow.includes('orbitNavKeyOf(Screen.Detail(task.id), navDepth + 1)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/PlatformInfo.kt').includes('expect fun orbitNavExpansionSupported()') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round40NavStackTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round40NavigationUiTest.kt')));
+
+// 4.41 第四十轮阶段二：应用内更新双通道（稳定/预览）+ 滚动预发布 + 回滚扩展
+const r40UpdateService = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/UpdateService.kt');
+const r40Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+const r40BetaWorkflow = readFileSync(join(repo, '.github/workflows/mobile-cmp-beta.yml'), 'utf8');
+const r40BetaScript = read('scripts/beta-version.mjs');
+const r40Rollback = read('scripts/release-rollback.mjs');
+check('第四十轮：应用内更新双通道（稳定/预览）与 SemVer/versionCode 比较',
+  r40UpdateService.includes('enum class UpdateChannel') && r40UpdateService.includes('BETA_MANIFEST_URL') &&
+  r40UpdateService.includes('latest-cmp-beta.json') && r40UpdateService.includes('fun compareVersions(') &&
+  r40UpdateService.includes('fun isNewerVersion(') && r40UpdateService.includes('version_code') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val updateChannel: String = "STABLE"') &&
+  r40Settings.includes('更新通道') && r40Settings.includes('checkLatest(updateChannel)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round40UpdateChannelUiTest.kt')));
+check('第四十轮：预览通道滚动工作流、版本脚本与回滚扩展',
+  r40BetaWorkflow.includes('mobile-cmp-beta') && r40BetaWorkflow.includes('cmp-beta') &&
+  r40BetaWorkflow.includes('beta-version.mjs --apply --run') && r40BetaWorkflow.includes('BETA_RELEASE_OK') &&
+  r40BetaScript.includes('BETA_VERSION_SELF_TEST_OK') && r40BetaScript.includes('nextBetaVersion(') &&
+  r40Rollback.includes('betaChannel') && r40Rollback.includes('latest-cmp-beta.json') &&
+  read('docs/RELEASE.md').includes('### 4.4'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));

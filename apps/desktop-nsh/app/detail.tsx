@@ -43,10 +43,13 @@ import {
   removeTaskRelation,
   REPEAT_LABELS,
   REPEAT_END_LABELS,
+  runSyncNow,
   selectTask,
   setRepeat,
   setStartDate,
+  showToast,
   snoozeReminder,
+  syncRunning,
   taskById,
   tasks,
   toggleLabel,
@@ -65,7 +68,7 @@ import {
   updateReminder,
   updateSubtaskParent,
 } from "./store";
-import type { Label, Subtask, TaskDetail, Comment } from "./types";
+import type { Attachment, Label, Subtask, TaskDetail, Comment } from "./types";
 import {
   DAY,
   formatConstantInterval,
@@ -178,6 +181,65 @@ function createTaskDraft<T>(fallback: T, read: (row: TaskDetail) => T) {
   return draft;
 }
 
+const attachmentThumbCache = new Map<string, string>();
+const ATTACHMENT_THUMB_CACHE_LIMIT = 40;
+const ATTACHMENT_THUMB_MAX_BYTES = 2 * 1024 * 1024;
+
+function cacheAttachmentThumb(hash: string, encoded: string) {
+  if (attachmentThumbCache.has(hash)) attachmentThumbCache.delete(hash);
+  attachmentThumbCache.set(hash, encoded);
+  while (attachmentThumbCache.size > ATTACHMENT_THUMB_CACHE_LIMIT) {
+    const oldest = attachmentThumbCache.keys().next().value;
+    if (oldest == null) break;
+    attachmentThumbCache.delete(oldest);
+  }
+}
+
+/** 附件行缩略图：已缓存图片 ≤2MB 读 base64 展示 32×32 缩略图；失败/未缓存/大图回落文件图标。 */
+function AttachmentThumb(props: { row: () => Attachment }) {
+  const encoded = signal<string | null>(null);
+  const failed = signal(false);
+  let started = false;
+  effect(() => {
+    const row = props.row();
+    if (
+      row.is_local_cached !== 1 ||
+      !row.mime_type.startsWith("image/") ||
+      row.size_bytes > ATTACHMENT_THUMB_MAX_BYTES
+    ) {
+      return;
+    }
+    const cached = attachmentThumbCache.get(row.hash);
+    if (cached != null) {
+      untracked(() => encoded.set(cached));
+      return;
+    }
+    if (started || failed()) return;
+    started = true;
+    void readAttachment(row.hash)
+      .then((value) => {
+        if (value == null) {
+          failed.set(true);
+          return;
+        }
+        cacheAttachmentThumb(row.hash, value);
+        encoded.set(value);
+      })
+      .catch(() => failed.set(true));
+  });
+  return (
+    <View class="w-[32px] h-[32px] shrink-0 items-center justify-center rounded-[8px] bg-muted overflow-hidden">
+      <If when={encoded() != null && !failed()} else={<Icon name="Folder" size="xs" />}>
+        <Image
+          src={`data:${props.row().mime_type};base64,${encoded()}`}
+          accessibilityLabel="附件缩略图"
+          class="w-[32px] h-[32px]"
+        />
+      </If>
+    </View>
+  );
+}
+
 /** 348 宽详情面板；未选中任务时显示占位。 */
 export function DetailPanel() {
   // 标题/描述草稿仅在切换任务（id 变化）时重算；同任务的刷新不覆盖用户编辑。
@@ -190,6 +252,8 @@ export function DetailPanel() {
   const duePickerOpen = signal(false);
   const startPickerOpen = signal(false);
   const confirmDelete = signal(false);
+  const removeTarget = signal<{ taskId: number; linkId: number; name: string } | null>(null);
+  const syncingAttachment = signal<number | null>(null);
   /** 附件预览：图片走 `attachment.read` → data URL；其它类型只提示不支持。 */
   const preview = signal<{ name: string; url: string | null } | null>(null);
   const previewError = signal(false);
@@ -293,6 +357,20 @@ export function DetailPanel() {
     const current = detail();
     if (current) untracked(() => void loadAttachments(current.id));
   });
+
+  const syncAttachmentNow = async (taskId: number, linkId: number) => {
+    if (syncingAttachment() != null) return;
+    syncingAttachment.set(linkId);
+    try {
+      const outcome = await runSyncNow(true, "now", "manual");
+      if (outcome.skipped) showToast("已有同步任务在进行中，请稍后再试");
+      else if (!outcome.ok) showToast(`同步失败：${outcome.error ?? "未知错误"}`);
+      else showToast("已触发同步，附件清单已刷新");
+      await loadAttachments(taskId);
+    } finally {
+      syncingAttachment.set(null);
+    }
+  };
 
   const wide = () => windowSize().width >= 760;
 
@@ -1214,19 +1292,25 @@ export function DetailPanel() {
                 <If when={attachments().length === 0}>
                   <View class="py-[10px] items-center">
                     <UiText textType="footnote2" tone="muted">
-                      拖放文件到这里，或点下方按钮添加
+                      拖放文件到这里，或点下方按钮添加（支持 Ctrl+V 粘贴截图）
                     </UiText>
                   </View>
                 </If>
                 <Each of={attachments()} key={(row) => row.link_id}>
                   {(row) => (
-                    <View class="h-[30px] flex-row items-center gap-[8px] px-[4px] rounded-[10px] hover:bg-muted/60">
-                      <Icon name="Folder" size="xs" />
+                    <View class="min-h-[38px] flex-row items-center gap-[8px] px-[4px] py-[2px] rounded-[10px] hover:bg-muted/60">
+                      <AttachmentThumb row={row} />
                       <View
                         class="flex-1 min-w-0"
                         role="button"
                         accessibilityLabel={`预览附件 ${row().original_name}`}
                         onPress={async () => {
+                          if (row().is_local_cached === 0) {
+                            showToast(
+                              "附件尚未从云端同步到本机：可点行尾「立即同步」手动拉取，或稍后等待后台同步",
+                            );
+                            return;
+                          }
                           const isImage = row().mime_type.startsWith("image/");
                           const encoded = isImage ? await readAttachment(row().hash) : null;
                           previewError.set(false);
@@ -1244,11 +1328,19 @@ export function DetailPanel() {
                         </Text>
                       </View>
                       <If when={row().is_local_cached === 0}>
-                        <Text class="text-[12px] text-muted-foreground">未同步</Text>
+                        <Button
+                          size="xs"
+                          disabled={syncingAttachment() === row().link_id || syncRunning()}
+                          onPress={() => void syncAttachmentNow(current().id, row().link_id)}
+                        >
+                          {syncingAttachment() === row().link_id ? "同步中…" : "立即同步"}
+                        </Button>
                       </If>
-                      <Text class="text-[12px] text-muted-foreground">
-                        {formatBytes(row().size_bytes)}
-                      </Text>
+                      <If when={row().is_local_cached !== 0}>
+                        <Text class="text-[12px] text-muted-foreground">
+                          {formatBytes(row().size_bytes)}
+                        </Text>
+                      </If>
                       <IconButton
                         icon="ExternalLink"
                         size="xs"
@@ -1265,7 +1357,13 @@ export function DetailPanel() {
                         icon="Delete"
                         size="xs"
                         accessibilityLabel={`删除附件 ${row().original_name}`}
-                        onPress={() => void removeAttachment(current().id, row().link_id)}
+                        onPress={() =>
+                          removeTarget.set({
+                            taskId: current().id,
+                            linkId: row().link_id,
+                            name: row().original_name,
+                          })
+                        }
                       />
                     </View>
                   )}
@@ -1279,7 +1377,7 @@ export function DetailPanel() {
                   粘贴图片
                 </Button>
                 <UiText textType="footnote2" tone="muted">
-                  内容寻址 · 单文件 ≤ 50MB · 可拖放
+                  内容寻址 · 单文件 ≤ 50MB · 可拖放 · Ctrl+V 粘贴
                 </UiText>
               </View>
 
@@ -1525,6 +1623,22 @@ export function DetailPanel() {
           const current = detail();
           confirmDelete.set(false);
           if (current) void deleteTask(current);
+        }}
+      />
+      <Dialog
+        open={removeTarget() != null}
+        title="移除附件"
+        summary={`确定要移除「${removeTarget()?.name ?? ""}」吗？仅解除与任务的关联。`}
+        cancelText="取消"
+        confirmText="移除"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) removeTarget.set(null);
+        }}
+        onConfirm={() => {
+          const target = removeTarget();
+          removeTarget.set(null);
+          if (target) void removeAttachment(target.taskId, target.linkId);
         }}
       />
       </View>

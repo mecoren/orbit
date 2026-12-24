@@ -2,17 +2,98 @@
 // 口径对齐 Tauri 桌面实现（shared/position.ts、reschedule-due.ts、calendar-date-field.ts、
 // project-tree.planProjectDrop、kanban-view 跨列语义），全部无副作用便于单测与无头断言。
 import type { Project, Task } from "./types";
-import { localDayZero } from "./format";
+import { DAY, localDayZero } from "./format";
 
-export type BoardGroup = "status" | "priority" | "project";
+export type BoardGroup = "status" | "priority" | "project" | "label" | "due";
+
+/** 看板分组中文名（工具栏回显，对齐 Tauri KANBAN_GROUP_LABEL）。 */
+export const BOARD_GROUP_LABEL: Record<BoardGroup, string> = {
+  status: "状态",
+  priority: "优先级",
+  project: "项目",
+  label: "标签",
+  due: "截止日期",
+};
+
+/** 看板标签/截止分组纯函数口径（对齐 Tauri kanban-group.ts）。 */
+export type DueBucket = "overdue" | "today" | "week" | "later" | "none";
+
+export const DUE_BUCKET_ORDER: DueBucket[] = ["overdue", "today", "week", "later", "none"];
+
+export const DUE_BUCKET_LABEL: Record<DueBucket, string> = {
+  overdue: "逾期",
+  today: "今天",
+  week: "本周",
+  later: "以后",
+  none: "无截止日期",
+};
+
+/** 截止时间 → 互斥五分桶（本地日界）。 */
+export function dueBucketOf(dueMs: number | null | undefined, nowMs = Date.now()): DueBucket {
+  if (dueMs == null || !Number.isFinite(dueMs)) return "none";
+  const t0 = localDayZero(nowMs);
+  if (dueMs < t0) return "overdue";
+  if (dueMs < t0 + DAY) return "today";
+  if (dueMs < t0 + 7 * DAY) return "week";
+  return "later";
+}
+
+function atBoardDueHour(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 18, 0, 0, 0).getTime();
+}
+
+/** 桶代表时刻（跨列拖拽改期；恒落自家桶，none → null）。 */
+export function dueBucketRepresentative(bucket: DueBucket, nowMs = Date.now()): number | null {
+  const t0 = localDayZero(nowMs);
+  switch (bucket) {
+    case "overdue":
+      return atBoardDueHour(t0 - DAY);
+    case "today":
+      return atBoardDueHour(t0);
+    case "week":
+      return atBoardDueHour(t0 + 3 * DAY);
+    case "later":
+      return atBoardDueHour(t0 + 14 * DAY);
+    case "none":
+      return null;
+  }
+}
+
+/** 任务主标签 id（多标签取最小 id；无标签 null）。 */
+export function primaryLabelId(labels: { id: number }[] | null | undefined): number | null {
+  if (labels == null || labels.length === 0) return null;
+  let min = labels[0].id;
+  for (const l of labels) if (l.id < min) min = l.id;
+  return min;
+}
+
+/** 解析看板列键中的标签 id（lbl:<id>）。 */
+export function parseLabelColumnKey(colKey: string): number | null {
+  const match = /^lbl:(\d+)$/.exec(colKey);
+  return match ? Number(match[1]) : null;
+}
+
+/** 解析看板列键中的截止桶（due:<bucket>）。 */
+export function parseDueColumnKey(colKey: string): DueBucket | null {
+  const match = /^due:(overdue|today|week|later|none)$/.exec(colKey);
+  return match ? (match[1] as DueBucket) : null;
+}
 
 /** 看板列归属键（与 BoardView 分列同口径）。 */
 export function boardColumnKey(
   group: BoardGroup,
-  task: Pick<Task, "status" | "done" | "priority" | "project_id">,
+  task: Pick<Task, "status" | "done" | "priority" | "project_id" | "due_date">,
+  labels?: { id: number }[] | null,
+  nowMs = Date.now(),
 ): string {
   if (group === "priority") return `pri:${task.priority}`;
   if (group === "project") return task.project_id == null ? "none" : String(task.project_id);
+  if (group === "label") {
+    const id = primaryLabelId(labels);
+    return id == null ? "lbl:none" : `lbl:${id}`;
+  }
+  if (group === "due") return `due:${dueBucketOf(task.due_date, nowMs)}`;
   if (task.done !== 0) return "done";
   return task.status === "doing" ? "doing" : "pending";
 }

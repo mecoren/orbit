@@ -512,6 +512,51 @@ const flowChecks = [
     file: "docs/38b_gpui-nsh-e2e-2026-12-22.md",
     needle: "## 二、分阶段计划与原子节点",
   },
+  {
+    label: "第 78 轮三阶段计划与交付文档",
+    file: "docs/61_nsh-r78-e2e-2026-12-25.md",
+    needle: "完成判据",
+  },
+  {
+    label: "列表状态多选/优先级筛选与开始日期排序",
+    file: "apps/desktop-nsh/app/store.ts",
+    needle: "statusFilterMatches",
+  },
+  {
+    label: "看板标签/截止分组与列内完成",
+    file: "apps/desktop-nsh/app/drag.ts",
+    needle: "dueBucketRepresentative",
+  },
+  {
+    label: "同步冲突 diff 与确认流",
+    file: "apps/desktop-nsh/app/conflict.ts",
+    needle: "diffConflictFields",
+  },
+  {
+    label: "同步状态派生与 KeyMismatch 错误归类",
+    file: "apps/desktop-nsh/app/syncstatus.ts",
+    needle: "deriveSyncStatus",
+  },
+  {
+    label: "同步生命周期（启动强制同步/退出 flush/标题栏状态钮）",
+    file: "apps/desktop-nsh/app/store.ts",
+    needle: "quitWithSync",
+  },
+  {
+    label: "新建任务描述 Markdown 双态与提醒选择器",
+    file: "apps/desktop-nsh/app/dialogs.tsx",
+    needle: "new-task-remind-picker",
+  },
+  {
+    label: "QuickAdd 内联日期/提醒/优先级/项目控件",
+    file: "apps/desktop-nsh/app/ui.tsx",
+    needle: "快速添加优先级",
+  },
+  {
+    label: "附件立即同步/缩略图/Ctrl+V/移除确认",
+    file: "apps/desktop-nsh/app/detail.tsx",
+    needle: "AttachmentThumb",
+  },
 ];
 
 out("流程对标：");
