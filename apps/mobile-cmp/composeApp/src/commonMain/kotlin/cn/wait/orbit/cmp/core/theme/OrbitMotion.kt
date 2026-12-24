@@ -1,7 +1,14 @@
 package cn.wait.orbit.cmp.core.theme
 
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 
 /**
  * 应用动效 token —— 与 Flutter 参考壳 `core/theme/app_motion.dart` 同源。
@@ -40,6 +47,16 @@ object OrbitMotion {
     /** 滚动定位时长（日历选中日滚到分组 / 年视图翻年）。 */
     val scrollSettle = 260
 
+    /** 数值滚动（统计卡片计数）。 */
+    val counter = 520
+
+    /** 列表错峰入场单行时长与步进延迟。 */
+    val reveal = 320
+    val staggerStep = 24
+
+    /** 骨架屏微光周期。 */
+    val shimmer = 1100
+
     // ── 曲线 ──
 
     /** 通用收尾曲线：起势快、收尾干净（easeOutQuint 近似）。 */
@@ -74,3 +91,30 @@ object OrbitMotion {
     /** 按压缩放（可点击卡片/按钮的按下反馈）。 */
     val pressScale = 0.97f
 }
+
+/** 应用内「减弱动态效果」开关（外观页持久化）；默认关闭。 */
+val LocalOrbitReduceMotion = compositionLocalOf { false }
+
+/** 统一 tween 规格：减弱动态时落 snap() 直接到终态。 */
+@Composable
+fun orbitTween(
+    durationMillis: Int,
+    easing: Easing = OrbitMotion.standard,
+): AnimationSpec<Float> =
+    if (LocalOrbitReduceMotion.current || durationMillis <= 0) {
+        snap()
+    } else {
+        tween(durationMillis = durationMillis, easing = easing)
+    }
+
+/** 统一弹簧规格：减弱动态时落 snap()。 */
+@Composable
+fun orbitSpring(
+    dampingRatio: Float = Spring.DampingRatioNoBouncy,
+    stiffness: Float = Spring.StiffnessMedium,
+): AnimationSpec<Float> =
+    if (LocalOrbitReduceMotion.current) {
+        snap()
+    } else {
+        spring(dampingRatio = dampingRatio, stiffness = stiffness)
+    }

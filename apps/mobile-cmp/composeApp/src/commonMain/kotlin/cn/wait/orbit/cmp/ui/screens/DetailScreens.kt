@@ -75,6 +75,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
@@ -159,6 +160,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "title") {
+                OrbitReveal {
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.Top) {
                         OrbitCheckbox(
@@ -198,6 +200,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             tint = if (task.favorite) hexColor("#FACC15") else colors.deactivatedText,
                         )
                     }
+                }
                 }
             }
             item(key = "info") {

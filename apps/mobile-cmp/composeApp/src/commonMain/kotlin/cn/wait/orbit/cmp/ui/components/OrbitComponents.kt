@@ -936,7 +936,12 @@ fun OrbitStatTile(label: String, value: String, modifier: Modifier = Modifier) {
     ) {
         Text(label, color = colors.secondaryText, fontSize = 12.sp)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = colors.titleText, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        val numeric = value.toIntOrNull()
+        if (numeric != null) {
+            OrbitAnimatedNumber(value = numeric, label = label, fontWeight = FontWeight.SemiBold)
+        } else {
+            Text(value, color = colors.titleText, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

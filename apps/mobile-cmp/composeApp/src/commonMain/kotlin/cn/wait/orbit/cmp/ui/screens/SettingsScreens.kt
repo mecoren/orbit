@@ -745,6 +745,16 @@ fun AppearanceScreen(state: OrbitAppState) {
                                 state.showToast("字重已切换")
                             },
                         )
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "减弱动态效果",
+                            summary = "关闭过渡与错峰动画，立即显示最终状态",
+                            checked = settings.reduceMotion,
+                            onCheckedChange = { reduce ->
+                                state.repo.updateSettings { it.copy(reduceMotion = reduce) }
+                                state.showToast(if (reduce) "已开启减弱动态效果" else "已恢复完整动效")
+                            },
+                        )
                     }
                     Text(
                         "预览：字号与字重即时作用于全文，主题即时切换亮暗（默认跟随系统）。",

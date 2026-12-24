@@ -198,7 +198,10 @@ private fun OrbitRoot(repo: OrbitRepository) {
     }
 
     OrbitTheme(darkTheme = dark, accent = hexColor(settings.accentHex)) {
-        CompositionLocalProvider(LocalOverlay provides overlay) {
+        CompositionLocalProvider(
+            LocalOverlay provides overlay,
+            cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion provides settings.reduceMotion,
+        ) {
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(

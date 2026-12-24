@@ -1,7 +1,6 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
+import cn.wait.orbit.cmp.core.theme.orbitSpring
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -202,10 +202,7 @@ fun OrbitFab(
     // 按压缩放反馈：跟手弹簧下压到 0.97，松手回弹；长按加触感反馈。
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) OrbitMotion.pressScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        animationSpec = orbitSpring(),
         label = "fab-press",
     )
     val longPress: () -> Unit = {

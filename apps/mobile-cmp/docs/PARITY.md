@@ -411,6 +411,7 @@
 | 增量日志持久化 | ✅ | 桌面/Android/iOS 存储新增快照 + 增量日志；单任务编辑只追加 355B 帧（20k 写放大 **34,887×**、100k 174,921×），加密帧 AAD、坏尾修复、压缩残帧跳过、重排/恢复兜底；`JournalPersistenceTest` 10 例 |
 | 增量派生索引 | ✅ | 同序单/少量任务更新增量维护映射与项目计数；`incrementalDerivedIndexesMatchFullRebuildAcrossMutations` 逐步对照全量口径 |
 | 后台视图投影 | ✅ | ≥2000 任务列表筛选与统计移出主线程，变更期间保留上一结果；`Round38ProjectionUiTest` 2100 任务刷新回归 |
+| UI 表现力（阶段三） | ✅ | `orbitTween`/`orbitSpring` + 减弱动态开关（外观页持久化、根装配注入）；按压弹簧、微光骨架、数值滚动、错峰入场原语；接入任务行/详情标题/统计数字与分布条/热力图/日历月网格/搜索骨架/同步阶段/FAB；`Round38MotionUiTest` 2 例 |
 | 门禁与构建 | ✅ | 全量 `desktopTest`、静态门禁（style/token/parity/ktlint 基线随行号重建）、Android Debug 构建通过 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
