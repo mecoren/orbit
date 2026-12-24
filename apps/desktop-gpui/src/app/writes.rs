@@ -149,7 +149,7 @@ impl OrbitApp {
                 this.cursor = None;
                 this.notice = Some("已移入回收站".into());
                 this.arm_undo(id, title, cx);
-                this.reload(cx);
+                this.apply_local_task_deleted(&[id], cx);
                 cx.notify();
             })
             .ok();
@@ -189,7 +189,8 @@ impl OrbitApp {
                 .filter(|id| {
                     snapshot
                         .and_then(|snapshot| {
-                            self.task_by_id
+                            snapshot
+                                .task_by_id
                                 .get(id)
                                 .and_then(|index| snapshot.tasks.get(*index))
                         })
@@ -224,10 +225,10 @@ impl OrbitApp {
                     for id in targets {
                         match service::complete_task(&pool, id).await {
                             Ok(result) => {
-                                completed.push(id);
                                 if let Some(next) = result.next_instance {
                                     next_instances.push(next.id);
                                 }
+                                completed.push(result.task);
                             }
                             Err(_) => failed += 1,
                         }
@@ -237,10 +238,12 @@ impl OrbitApp {
                 .await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok((completed, next_instances, failed)) => {
+                    Ok((completed_rows, next_instances, failed)) => {
+                        let completed_ids: Vec<i64> =
+                            completed_rows.iter().map(|row| row.id).collect();
                         let patches: Vec<(i64, TodoTaskUpdateInput)> = undo_patches
                             .into_iter()
-                            .filter(|(id, _)| completed.contains(id))
+                            .filter(|(id, _)| completed_ids.contains(id))
                             .collect();
                         if !patches.is_empty() {
                             this.arm_undo_entry(
@@ -256,7 +259,8 @@ impl OrbitApp {
                             this.notice =
                                 Some(format!("批量完成：{total} 条中 {failed} 条失败").into());
                         } else {
-                            this.notice = Some(format!("已批量完成 {}", completed.len()).into());
+                            this.notice =
+                                Some(format!("已批量完成 {}", completed_rows.len()).into());
                         }
                         // 重复任务推进提示（Tauri `clones.length > 0` 同口径）。
                         if !next_instances.is_empty() {
@@ -265,8 +269,11 @@ impl OrbitApp {
                                 crate::ui::toast::ToastKind::Success,
                                 cx,
                             );
+                            // 派生新行仍由整快照 reload 带入（结构性变化）。
+                            this.reload(cx);
+                        } else {
+                            this.apply_local_task_done_rows(&completed_rows, cx);
                         }
-                        this.reload(cx);
                     }
                     Err(error) => this.notice = Some(format!("批量完成失败：{error}").into()),
                 }
@@ -310,9 +317,10 @@ impl OrbitApp {
             this.update(cx, |this, cx| {
                 match result.unwrap_or_else(|error| Err(error.to_string())) {
                     Ok(()) => {
+                        let ids_for_delete = undo_ids.clone();
                         this.arm_undo_entry(UndoKind::BatchRestoreDeleted { ids: undo_ids }, cx);
                         this.notice = Some("已批量移入回收站".into());
-                        this.reload(cx);
+                        this.apply_local_task_deleted(&ids_for_delete, cx);
                     }
                     Err(error) => this.notice = Some(format!("批量删除失败：{error}").into()),
                 }
@@ -1067,14 +1075,13 @@ impl OrbitApp {
                 .spawn(async move { service::create_project(&pool, title).await })
                 .await;
             match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(()) => {
+                Ok(project) => {
                     this.update_in(cx, |this, window, cx| {
                         this.new_project
                             .update(cx, |state, cx| state.set_value("", window, cx));
                         this.show_new_project = false;
                         this.notice = Some("已创建项目".into());
-                        this.reload(cx);
-                        cx.notify();
+                        this.apply_local_project_created(project, cx);
                     })
                     .ok();
                 }
@@ -1304,24 +1311,13 @@ impl OrbitApp {
         .detach();
     }
     pub(super) fn clear_due(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(pool) = self.db.clone() else {
-            return;
-        };
-        let handle = self.service.handle();
-        cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move { service::clear_due_date(&pool, id).await })
-                .await;
-            if let Ok(Ok(())) = result {
-                this.update(cx, |this, cx| {
-                    this.notice = Some("已清除截止日期".into());
-                    this.reload(cx);
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
+        // 走通用字段 patch：乐观清空 + 写成功不再整快照 reload。
+        self.patch_task(
+            id,
+            serde_json::json!({ "due_date": null }),
+            "已清除截止日期",
+            cx,
+        );
     }
     /// 保存标题/描述（Enter 或「保存」按钮触发）。
     pub(super) fn save_detail(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1401,11 +1397,10 @@ impl OrbitApp {
                 .spawn(async move { service::create_reminder(&pool, id, remind_at).await })
                 .await;
             match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(_) => {
+                Ok(reminder_id) => {
                     this.update(cx, |this, cx| {
                         this.notice = Some("已设置提醒".into());
-                        this.reload(cx);
-                        cx.notify();
+                        this.apply_local_reminder_added(id, reminder_id, remind_at, cx);
                     })
                     .ok();
                 }
@@ -1461,11 +1456,10 @@ impl OrbitApp {
                         .spawn(async move { service::create_reminder(&pool, id, remind_at).await })
                         .await;
                     match result.unwrap_or_else(|error| Err(error.to_string())) {
-                        Ok(_) => {
+                        Ok(reminder_id) => {
                             this.update(cx, |this, cx| {
                                 this.notice = Some("已设置提醒".into());
-                                this.reload(cx);
-                                cx.notify();
+                                this.apply_local_reminder_added(id, reminder_id, remind_at, cx);
                             })
                             .ok();
                         }
@@ -1547,8 +1541,7 @@ impl OrbitApp {
                             }
                             .into(),
                         );
-                        this.reload(cx);
-                        cx.notify();
+                        this.apply_local_label_change(task_id, label_id, linked, cx);
                     })
                     .ok();
                 }
@@ -1689,7 +1682,7 @@ impl OrbitApp {
             };
             let mut changed = false;
             for id in ids {
-                let Some(index) = self.task_by_id.get(id).copied() else {
+                let Some(index) = snapshot.task_by_id.get(id).copied() else {
                     continue;
                 };
                 let Some(task) = snapshot.tasks.get_mut(index) else {

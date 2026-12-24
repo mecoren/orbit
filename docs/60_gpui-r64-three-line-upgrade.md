@@ -40,3 +40,42 @@
 
 - `node perf-metrics/gpui-scorecard.mjs --gate` → `GPUI_SCORECARD_OK datasets=1000,20000,100000`；`--self-test` → `GPUI_SCORECARD_SELFTEST_OK`。
 - 后续阶段在同一文档续写。
+
+## 阶段二：运行时性能——写路径本地增量补丁、启动预取与视图物化收敛
+
+### 落地
+
+- **本地增量快照层（`service.rs`）**：
+  - `Snapshot::task_by_id` 成为唯一持有者（移除 `OrbitApp.task_by_id` 重复 Arc 克隆），写路径用 `Arc::make_mut` 原地维护；`load_snapshot` 的标签/提醒/附件/子任务/关联投影按存活任务集裁剪，软删任务悬挂投影不再进快照。
+  - 新增 `Snapshot::insert_task_local`（O(1) 增量计数 + id 下标 + 标签/提醒投影）、`remove_task_local`（保序摘除并重排下标记）、`attach_label_local` / `detach_label_local`、`add_reminder_local`、`insert_project_local`、`refresh_counts_and_boundary`。
+  - `service::create_task_full` 返回创建后的 `TodoTask`（含字段，不再二次查库），`service::create_project` 返回 `TodoProject`；新增 `service::task_list_item` 纯映射。
+- **写路径切换（不再成功后整快照 `reload`）**：
+  - 快速添加（任务 + 标签 + 提醒一次本地插入）、单条/批量删除、清除截止（复用 `patch_task` 乐观写）、设置提醒（两处入口）、标签挂/卸、新建项目、批量完成（无重复任务派生时本地行更新；有下一期仍 reload 带入派生新行）。
+  - 保留整快照 `reload`：重复任务完成派生下一期、导入/同步/外部 db-change、失败回滚、恢复/彻底删除/复制任务、项目编辑/归档/删除/标签 CRUD、拖拽重排（结构性或派生投影复杂）；`gpui-scorecard` 源码守卫锁定已覆盖处理函数禁止 `reload()`。
+- **启动预取（`main.rs` / `service.rs` / `app.rs` / `app.rs::start_boot`）**：
+  - `main()` 在单实例检查之后、`gpui_kit::init` 之前构造唯一 `CoreService` 并 `prewarm_boot()`：DB 打开 + `load_snapshot` 在 gpui 初始化/窗口创建期间并行完成，以 oneshot 交给 `OrbitApp::new`；`start_boot` 优先 await 预取结果，`UnlockRequired`/通道断开失败回落原路径。
+  - debug 启动 trace（20k 夹具）：`prewarm_spawned=3ms` → `boot_enter=3ms` → `db_pool_ready=21ms` → `snapshot_ready=256ms`；`window_closure_enter=621ms` → `boot_spawn=625ms` → `phase_ready=651ms`（窗口就绪后 26ms 完成数据切换，快照装载完全藏在 gpui 初始化窗内）。
+- **视图物化收敛（`app.rs::sync_views` / `app/queries.rs::patch_rows_content`）**：
+  - 表格数据代次由 `table_data: Rc<Vec<TodoTaskListItem>>` 改为 `table_indices: Rc<Vec<usize>>`；同步前先校验行缓存，只有可见下标 Rc 换代（结构性/筛选/排序）才整表物化并 `set_data`。
+  - 字段 patch 保留下标身份、只走 `TableView::patch_rows` 行内更新；`sync_views` 只同步选中态，不再在每次编辑后重建整表任务克隆。
+- **记分板收紧（`gpui-scorecard` 硬门禁）**：新增 `localCreateMs/AllocBytes`、`localDeleteMs/AllocBytes` 必需指标与 `ratioGates`：20k/100k 本地创建耗时比与分配字节比均 ≥1000×，本地删除分配字节比 ≥1000×、耗时比 ≥50×（保序删除含 O(N) 下标/内存移动，不虚标 1000×）。源码守卫覆盖 `submit_quick_add` / `delete_task` / `delete_selected` / `clear_due` / `set_reminder_at` / `toggle_task_label` / `create_project`。
+
+### 实测（Windows 11，release 无窗口基准，2026-12-25）
+
+| 指标 | 20k | 100k | 对比整快照刷新基线（冻结阶段一） |
+| --- | ---: | ---: | --- |
+| `snapshotLoadMs`（整快照刷新） | 32.02ms | 752.97ms（宿主噪声；冻结基线 266.05ms） | — |
+| `snapshotLoadAllocBytes` | 12,804,958B | 57,558,676B | — |
+| `localCreateMs` / alloc | **0.0025ms / 80B** | **0.0051ms / 80B** | 耗时 16,620× / 52,167×（按冻结基线）；同轮 gate 12,808× / 147,641×；分配 159,238× / 711,977×（同轮 160,062× / 719,483×） |
+| `localDeleteMs` / alloc | 0.4163ms / 0B | 3.1851ms / 0B | 耗时 76.92× / 236.40×（保序删除）；分配 0B 对比 12.8/57.6MB |
+
+### 验证（阶段二）
+
+- `workflow` **4 passed**（新增 `local_snapshot_patches_match_full_reload`：创建+标签+提醒+项目+尾部/中间删除逐步与全新 `load_snapshot` 逐字段/计数/投影/索引对拍）；`pure_logic` **173 passed**。
+- check / clippy / fmt 0；e2e-smoke（debug exe）**21/21 `E2E_SMOKE_OK`**（覆盖快速添加/勾选/搜索/命令面板/设置/新建抽屉，验证本地补丁到屏链路）。
+- `gpui-scorecard --gate` `GPUI_SCORECARD_OK`：ratioGates 全过；`--self-test` 4 项负向自检全过。
+- 边界：100k 首次 seed 耗时约 18 分钟（复用 fixture 后秒级）；`localCreateAllocBytes` 为 80B 级，随 HashMap/标签容量增长存在摊还量子；本地补丁不承诺恢复/复制/归档等复杂派生写的零 reload（仍走真值 reload）。
+
+### 边界（阶段二）
+
+- 统计聚合 100k 约 1.28–1.45s（core SQL 口径未改，阶段三用加载骨架/反馈改善观感）；稳态内存未另立新目标，视图物化只在字段 patch 路径消除重建。

@@ -448,7 +448,8 @@ impl OrbitApp {
             .recent_task_ids
             .iter()
             .filter_map(|id| {
-                self.task_by_id
+                snapshot
+                    .task_by_id
                     .get(id)
                     .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| RecentTask {

@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### R64（阶段二）：GPUI 运行时性能——写路径本地增量补丁、启动预取与视图物化收敛（2026-12-25）
+
+- **写路径零整快照重载**：`Snapshot` 本地增量层（O(1) 计数、id 下标、标签/提醒/项目投影）+ 写路径切换（快速添加创建、单/批量删除、清除截止、设置提醒、标签挂卸、新建项目、无重复派生的批量完成）；`load_snapshot` 按存活任务裁剪投影；`create_task_full`/`create_project` 返回落库模型。
+- **启动预取**：`main()` 在 `gpui_kit::init` 前启动 `CoreService::prewarm_boot()`（DB 打开 + 首屏快照并行于窗口初始化），`start_boot` 直接 await；debug 20k trace `prewarm_spawned=3ms → snapshot_ready=256ms → window_closure_enter=621ms → phase_ready=651ms`。
+- **视图物化**：表格数据代次改用可见下标 `Rc<Vec<usize>>`，字段 patch 走行内 patch + 仅同步选中态，不再每次编辑整表克隆任务。
+- **门禁与实测**：`gpui-scorecard` 新增本地补丁必需指标 + ratioGates（20k/100k 本地创建耗时/分配均 ≥1000×、删除分配 ≥1000×/耗时 ≥50×）+ 写路径源码守卫；20k/100k 本地创建 **2.5µs/5.1µs、80B**（对比冻结整快照刷新 16,620×/52,167×、159,238×/711,977×），本地删除 0.416ms/3.185ms、0B 分配。
+- **验证**：workflow 4（新增本地补丁↔全新快照逐字段等价测试）、pure_logic 173、debug e2e 21/21、check/clippy/fmt 与静态门禁全绿；文档 `docs/60` 阶段二。
+- **文档**：`docs/60_gpui-r64-three-line-upgrade.md` 续写阶段二。
+
 ### R64（阶段一）：GPUI 无窗口三线性能记分板与 fail-closed 门禁（2026-12-24）
 
 - **性能基线**：新增 `apps/desktop-gpui/examples/scorecard.rs`（headless release，1k/20k/100k seed 夹具、自定义 `GlobalAlloc` 统计分配字节）+ `perf-metrics/gpui-scorecard.mjs`（`--gate` / `--check` / `--record` / `--self-test`）+ `perf-metrics/gpui-scorecard-baselines.json` 冻结基线；实测 20k 整快照刷新 41.55ms / 12.74MB、100k 266.05ms / 56.96MB，100k 视图物化 32.6ms / 35.6MB、统计聚合 1.45s。

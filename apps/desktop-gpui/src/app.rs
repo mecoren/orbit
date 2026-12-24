@@ -693,9 +693,9 @@ pub struct OrbitApp {
     snapshot: Option<Snapshot>,
     /// 快照代次：reload 换入新快照时自增，列表派生缓存据此失效。
     snapshot_rev: u64,
-    /// 快照任务 id → 下标（批量撤销/全选判定 O(1) 查表，P1）。
-    /// 任务 id → 快照下标（随快照在后台构建，`Arc` 克隆零拷贝）。
-    task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
+    /// 快照任务 id → 下标由 `Snapshot.task_by_id` 单点持有（移除重复 Arc 克隆，
+    /// 本地增量补丁可 `Arc::make_mut` 原地维护）。
+    preboot: Option<service::Preboot>,
     /// 下一条未完成任务的截止时间（逾期强制重算边界，P15）。
     next_overdue_ms: std::cell::Cell<Option<i64>>,
     /// 逾期代次计数（跨过截止时 +1，作为行缓存键）。
@@ -942,8 +942,9 @@ pub struct OrbitApp {
     create_view: Option<Entity<CreateDrawer>>,
     /// 表格视图（虚拟滚动；数据由宿主 push）。
     table_view: Option<Entity<TableView>>,
-    /// 表格行模型的数据代次（持有 tasks Rc 防地址复用；选中态变化不触发 set_data，P6）。
-    table_data: Option<std::rc::Rc<Vec<TodoTaskListItem>>>,
+    /// 表格行模型的数据代次（持有可见下标 Rc 防地址复用；选中态变化不触发 set_data，P6）。
+    /// 只存下标不存任务副本：字段 patch 走行内 patch，不再重建整表任务克隆。
+    table_indices: Option<std::rc::Rc<Vec<usize>>>,
     /// 表格行模型最近一次同步的（逾期代次, 今日日界）：跨过截止/跨日时补一次
     /// set_data，否则表格的逾期与我的一天标记会停在构建时刻（P2 审计）。
     table_synced: std::cell::Cell<(u64, i64)>,
@@ -1236,7 +1237,12 @@ fn probe_env() -> &'static ProbeEnv {
 }
 
 impl OrbitApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: CoreService,
+        preboot: Option<service::Preboot>,
+    ) -> Self {
         let settings = settings::load();
         let dark = settings::initial_dark_for(&settings).unwrap_or_else(|| {
             matches!(
@@ -1320,7 +1326,6 @@ impl OrbitApp {
             .map(theme::clamp_nav_width)
             .unwrap_or(theme::NAV_WIDTH);
 
-        let service = CoreService::new();
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("输入主密码…")
@@ -1418,7 +1423,7 @@ impl OrbitApp {
             db: None,
             snapshot: None,
             snapshot_rev: 0,
-            task_by_id: std::sync::Arc::new(std::collections::HashMap::new()),
+            preboot,
             next_overdue_ms: std::cell::Cell::new(None),
             overdue_gen: std::cell::Cell::new(0),
             reload_inflight: false,
@@ -1557,7 +1562,7 @@ impl OrbitApp {
             detail_view: None,
             create_view: None,
             table_view: None,
-            table_data: None,
+            table_indices: None,
             table_synced: std::cell::Cell::new((0, 0)),
             kanban_drop_hint: None,
             calendar_panel_scroll: VirtualListScrollHandle::new(),
@@ -1995,11 +2000,22 @@ impl OrbitApp {
 
         let dir = self.service.data_dir.clone();
         let handle = self.service.handle();
+        let preboot = self.preboot.take();
         cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(service::boot_dir(dir))
-                .await
-                .unwrap_or_else(|error| Err(format!("启动任务失败：{error}")));
+            let result = if let Some(preboot) = preboot {
+                match preboot.rx.await {
+                    Ok(result) => result,
+                    Err(_) => handle
+                        .spawn(service::boot_dir(dir))
+                        .await
+                        .unwrap_or_else(|error| Err(format!("启动任务失败：{error}"))),
+                }
+            } else {
+                handle
+                    .spawn(service::boot_dir(dir))
+                    .await
+                    .unwrap_or_else(|error| Err(format!("启动任务失败：{error}")))
+            };
             this.update_in(cx, |this, window, cx| this.apply_boot(result, window, cx))
                 .ok();
         })
@@ -2089,7 +2105,6 @@ impl OrbitApp {
                 crate::views::date_picker::set_holidays(&snapshot.holidays);
                 // 首屏装载即携带索引与逾期边界（与 reload 同口径；漏拷会让首次
                 // 勾选/编辑的乐观 patch 失效并触发整表 reload）。
-                self.task_by_id = snapshot.task_by_id.clone();
                 self.next_overdue_ms.set(snapshot.next_overdue_ms);
                 self.snapshot = Some(snapshot);
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
@@ -2296,11 +2311,12 @@ impl OrbitApp {
         if self.prefs.view_mode == ViewMode::Table
             && let Some(view) = self.table_view.clone()
         {
-            let tasks = self.visible_tasks_shared();
+            // 先校验行缓存（key/rev 变化时重建），拿到的可见下标 Rc 作为表格数据代次。
+            // 字段 patch 不换下标 Rc，sync_views 只同步选中态，不重建 50k 行模型。
+            let _ = self.visible_rows();
+            let indices = self.visible_indices_shared();
             let sort_key = self.prefs.sort_key;
             let sort_dir = self.prefs.effective_sort_dir();
-            // P6：选中态切换不重建 50k 行模型——行缓存未换代时 tasks 仍是同一
-            // Rc，仅同步选中集合；数据/排序/筛选变化才 set_data。
             // 跨过逾期边界/跨本地日时也要重建：TableRow 缓存 overdue/提醒已触发/
             // 我的一天等时间派生字段，仅 Rc 判重会让表格停在旧样式。
             let time_synced = (
@@ -2308,14 +2324,17 @@ impl OrbitApp {
                 date_utils::start_of_day(self.now_ms()),
             );
             let refresh_data = !self
-                .table_data
+                .table_indices
                 .as_ref()
-                .is_some_and(|cached| std::rc::Rc::ptr_eq(cached, &tasks))
+                .is_some_and(|cached| std::rc::Rc::ptr_eq(cached, &indices))
                 || self.table_synced.get() != time_synced;
-            if refresh_data {
-                self.table_data = Some(tasks.clone());
+            let tasks = if refresh_data {
+                self.table_indices = Some(indices);
                 self.table_synced.set(time_synced);
-            }
+                Some(self.visible_tasks_shared())
+            } else {
+                None
+            };
             if let Some(snapshot) = self.snapshot.as_ref() {
                 let projects = if refresh_data {
                     snapshot.projects.clone()
@@ -2324,7 +2343,7 @@ impl OrbitApp {
                 };
                 view.update(cx, |view, cx| {
                     view.set_sort(sort_key, sort_dir, cx);
-                    if refresh_data {
+                    if let Some(tasks) = &tasks {
                         view.set_data(
                             tasks.as_slice(),
                             projects,
@@ -3174,7 +3193,6 @@ impl OrbitApp {
                 } else if let Ok(Ok(snapshot)) = result {
                     this.reload_error = None;
                     // 索引与逾期边界已随后台装载建好（UI 线程零扫描）。
-                    this.task_by_id = snapshot.task_by_id.clone();
                     this.next_overdue_ms.set(snapshot.next_overdue_ms);
                     this.snapshot = Some(snapshot);
                     // A9：待删项目在撤销窗内不被 reload 拉回。
@@ -3692,7 +3710,7 @@ impl OrbitApp {
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
-                    let task_id = service::create_task_full(
+                    let task = service::create_task_full(
                         &pool,
                         parsed.title.clone(),
                         project_id,
@@ -3705,16 +3723,20 @@ impl OrbitApp {
                         view_favorite,
                     )
                     .await?;
-                    // 标签挂载：单个失败不阻断任务本身（Tauri 同口径）。
+                    let task_id = task.id;
+                    // 标签挂载：单个失败不阻断任务本身（Tauri 同口径）；成功的同步进本地投影。
+                    let mut attached_labels = Vec::new();
                     for label_id in label_ids {
-                        if let Err(error) = service::attach_label(&pool, task_id, label_id).await {
-                            log::warn!("quick add attach label failed: {error}");
+                        match service::attach_label(&pool, task_id, label_id).await {
+                            Ok(()) => attached_labels.push(label_id),
+                            Err(error) => log::warn!("quick add attach label failed: {error}"),
                         }
                     }
                     // 提醒为独立实体：任务已创建成功，失败不回滚、不保留草稿（否则重试会重复建任务）。
                     let mut reminder_failed = false;
-                    if let Some(remind_at) = reminder_at
-                        && let Err(error) = orbit_core::api::business_api::create_todo_reminder(
+                    let mut reminder = None;
+                    if let Some(remind_at) = reminder_at {
+                        match orbit_core::api::business_api::create_todo_reminder(
                             &pool,
                             &orbit_core::models::business::TodoReminderCreateInput {
                                 task_id,
@@ -3724,15 +3746,27 @@ impl OrbitApp {
                             },
                         )
                         .await
-                    {
-                        log::warn!("quick add reminder failed: {error}");
-                        reminder_failed = true;
+                        {
+                            Ok(row) => reminder = Some((row.id, remind_at)),
+                            Err(error) => {
+                                log::warn!("quick add reminder failed: {error}");
+                                reminder_failed = true;
+                            }
+                        }
                     }
-                    Ok::<(i64, bool), String>((task_id, reminder_failed))
+                    Ok::<
+                        (
+                            orbit_core::models::business::TodoTask,
+                            bool,
+                            Vec<i64>,
+                            Option<(i64, i64)>,
+                        ),
+                        String,
+                    >((task, reminder_failed, attached_labels, reminder))
                 })
                 .await;
             match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok((_, reminder_failed)) => {
+                Ok((task, reminder_failed, attached_labels, reminder)) => {
                     this.update_in(cx, |this, window, cx| {
                         this.reset_quick_add(window, cx);
                         this.notice = Some("已添加任务".into());
@@ -3743,8 +3777,9 @@ impl OrbitApp {
                                 cx,
                             );
                         }
-                        this.reload(cx);
-                        cx.notify();
+                        // 本地插入快照（计数/下标/标签/提醒一次补齐），不再整快照 reload。
+                        let item = service::task_list_item(&task);
+                        this.apply_local_task_created(item, &attached_labels, reminder, cx);
                     })
                     .ok();
                 }

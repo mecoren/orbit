@@ -1,7 +1,7 @@
 {
   "$comment": "GPUI 壳无窗口三线性能记分板（examples/scorecard.rs release 产出）。thresholds 是防数量级回归的拦停值（约 4–5× 抖动余量），targets/门槛由 gates.ratioGates 表达；--record 只回写 datasets.measured，不动 thresholds/gates。",
   "schema": 1,
-  "measuredAt": "2026-12-24",
+  "measuredAt": "2026-12-25",
   "$measuredSource": "apps/desktop-gpui/examples/scorecard.rs（release，Windows 11 本机 1000/20000/100000 夹具，--record 回写）",
   "gates": {
     "requiredDatasets": [
@@ -23,9 +23,54 @@
       "taskCreateMs",
       "reloadAfterCreateMs",
       "reloadAfterCreateAllocBytes",
-      "taskDeleteMs"
+      "taskDeleteMs",
+      "localCreateMs",
+      "localCreateAllocBytes",
+      "localDeleteMs",
+      "localDeleteAllocBytes"
     ],
-    "ratioGates": [],
+    "ratioGates": [
+      {
+        "name": "localCreateSpeedup",
+        "numerator": "snapshotLoadMs",
+        "denominator": "localCreateMs",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      },
+      {
+        "name": "localCreateAllocRatio",
+        "numerator": "snapshotLoadAllocBytes",
+        "denominator": "localCreateAllocBytes",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      },
+      {
+        "name": "localDeleteSpeedup",
+        "numerator": "snapshotLoadMs",
+        "denominator": "localDeleteMs",
+        "min": 50,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      },
+      {
+        "name": "localDeleteAllocRatio",
+        "numerator": "snapshotLoadAllocBytes",
+        "denominator": "localDeleteAllocBytes",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      }
+    ],
     "maxGates": []
   },
   "thresholds": {
@@ -43,7 +88,11 @@
       "taskCreateMs": 100,
       "reloadAfterCreateMs": 50,
       "reloadAfterCreateAllocBytes": 4194304,
-      "taskDeleteMs": 100
+      "taskDeleteMs": 100,
+      "localCreateMs": 1,
+      "localCreateAllocBytes": 65536,
+      "localDeleteMs": 50,
+      "localDeleteAllocBytes": 65536
     },
     "20000": {
       "snapshotLoadMs": 200,
@@ -59,7 +108,11 @@
       "taskCreateMs": 150,
       "reloadAfterCreateMs": 250,
       "reloadAfterCreateAllocBytes": 67108864,
-      "taskDeleteMs": 200
+      "taskDeleteMs": 200,
+      "localCreateMs": 1,
+      "localCreateAllocBytes": 65536,
+      "localDeleteMs": 50,
+      "localDeleteAllocBytes": 65536
     },
     "100000": {
       "snapshotLoadMs": 1200,
@@ -75,63 +128,80 @@
       "taskCreateMs": 200,
       "reloadAfterCreateMs": 1200,
       "reloadAfterCreateAllocBytes": 268435456,
-      "taskDeleteMs": 500
+      "taskDeleteMs": 500,
+      "localCreateMs": 1,
+      "localCreateAllocBytes": 65536,
+      "localDeleteMs": 50,
+      "localDeleteAllocBytes": 65536
     }
   },
   "datasets": {
     "1000": {
       "tasks": 1000,
       "snapshotTasks": 981,
-      "snapshotLoadMs": 2.94,
-      "snapshotLoadAllocBytes": 589634,
-      "snapshotRetainedBytes": 395826,
-      "listProjectionMs": 0.04,
+      "snapshotLoadMs": 2.8,
+      "snapshotLoadAllocBytes": 593346,
+      "snapshotRetainedBytes": 398286,
+      "listProjectionMs": 0.05,
       "listProjectionAllocBytes": 58864,
-      "searchScanMs": 0.05,
+      "searchScanMs": 0.07,
       "searchScanAllocBytes": 0,
-      "visibleMaterializeMs": 0.12,
+      "visibleMaterializeMs": 0.11,
       "visibleMaterializeAllocBytes": 287942,
-      "statsAggregateMs": 4.09,
-      "taskCreateMs": 8.51,
-      "reloadAfterCreateMs": 2.98,
-      "reloadAfterCreateAllocBytes": 581589,
-      "taskDeleteMs": 9.49
+      "statsAggregateMs": 3.31,
+      "taskCreateMs": 4.71,
+      "reloadAfterCreateMs": 2.51,
+      "reloadAfterCreateAllocBytes": 590152,
+      "taskDeleteMs": 3.85,
+      "localCreateMs": 0.0023,
+      "localCreateAllocBytes": 80,
+      "localDeleteMs": 0.0174,
+      "localDeleteAllocBytes": 0
     },
     "20000": {
       "tasks": 20000,
       "snapshotTasks": 19601,
-      "snapshotLoadMs": 41.55,
-      "snapshotLoadAllocBytes": 12739006,
-      "snapshotRetainedBytes": 10229780,
-      "listProjectionMs": 0.63,
+      "snapshotLoadMs": 32.02,
+      "snapshotLoadAllocBytes": 12804958,
+      "snapshotRetainedBytes": 10230048,
+      "listProjectionMs": 0.42,
       "listProjectionAllocBytes": 1139344,
-      "searchScanMs": 1.71,
+      "searchScanMs": 1,
       "searchScanAllocBytes": 0,
-      "visibleMaterializeMs": 3.57,
+      "visibleMaterializeMs": 2.02,
       "visibleMaterializeAllocBytes": 4828930,
-      "statsAggregateMs": 82.99,
-      "taskCreateMs": 8.95,
-      "reloadAfterCreateMs": 48.12,
-      "reloadAfterCreateAllocBytes": 12675837,
-      "taskDeleteMs": 25.04
+      "statsAggregateMs": 66.22,
+      "taskCreateMs": 4.55,
+      "reloadAfterCreateMs": 42.5,
+      "reloadAfterCreateAllocBytes": 12829898,
+      "taskDeleteMs": 21.53,
+      "localCreateMs": 0.0025,
+      "localCreateAllocBytes": 80,
+      "localDeleteMs": 0.4163,
+      "localDeleteAllocBytes": 0
     },
     "100000": {
       "tasks": 100000,
       "snapshotTasks": 98001,
-      "snapshotLoadMs": 266.05,
-      "snapshotLoadAllocBytes": 56958192,
-      "snapshotRetainedBytes": 44097520,
-      "listProjectionMs": 6.12,
+      "snapshotLoadMs": 752.97,
+      "snapshotLoadAllocBytes": 57558676,
+      "snapshotRetainedBytes": 44098656,
+      "listProjectionMs": 4.64,
       "listProjectionAllocBytes": 6088848,
-      "searchScanMs": 6.12,
+      "searchScanMs": 5.73,
       "searchScanAllocBytes": 0,
-      "visibleMaterializeMs": 32.6,
+      "visibleMaterializeMs": 21.56,
       "visibleMaterializeAllocBytes": 35596578,
-      "statsAggregateMs": 1452.03,
-      "taskCreateMs": 15.6,
-      "reloadAfterCreateMs": 282.92,
-      "reloadAfterCreateAllocBytes": 56864509,
-      "taskDeleteMs": 104.92
+      "statsAggregateMs": 1280.44,
+      "taskCreateMs": 8.56,
+      "reloadAfterCreateMs": 277.31,
+      "reloadAfterCreateAllocBytes": 57341794,
+      "taskDeleteMs": 85.18,
+      "localCreateMs": 0.0051,
+      "localCreateAllocBytes": 80,
+      "localDeleteMs": 3.1851,
+      "localDeleteAllocBytes": 0
     }
-  }
+  },
+  "$r64Phase2": "写路径本地增量补丁门禁：20k/100k 本地创建刷新相对整快照重拉耗时 ≥1000×、分配字节 ≥1000×；本地删除分配字节 ≥1000×且耗时 ≥50×；源码守卫覆盖写路径禁止 reload。"
 }

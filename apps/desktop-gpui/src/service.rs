@@ -262,6 +262,199 @@ impl Snapshot {
         self.project_undone = project_undone;
         self.ungrouped_undone = ungrouped_undone;
     }
+
+    fn adjust_counts_for_task(&mut self, task: &TodoTaskListItem, delta: i64) {
+        let today_end = local_today_zero() + 86_400_000;
+        let week_end = today_end + 6 * 86_400_000;
+        self.all += delta;
+        if task.done != 0 {
+            self.done += delta;
+            return;
+        }
+        self.undone += delta;
+        if task.due_date.is_some_and(|due| due < today_end) {
+            self.today += delta;
+        }
+        if task.due_date.is_some_and(|due| due < week_end) {
+            self.week += delta;
+        }
+        if task.is_favorite != 0 {
+            self.favorite += delta;
+        }
+        match task.project_id {
+            Some(id) => {
+                let entry = self.project_undone.entry(id).or_insert(0);
+                *entry += delta;
+                if *entry <= 0 {
+                    self.project_undone.remove(&id);
+                }
+            }
+            None => self.ungrouped_undone += delta,
+        }
+    }
+
+    /// 本地批量字段变更后重算计数与逾期边界（单次 O(N)，与 load_snapshot 同口径）。
+    pub fn refresh_counts_and_boundary(&mut self, now_ms: i64) {
+        self.recompute_counts();
+        self.recompute_overdue_boundary(now_ms);
+    }
+
+    fn recompute_overdue_boundary(&mut self, now_ms: i64) {
+        self.next_overdue_ms = self
+            .tasks
+            .iter()
+            .filter(|task| task.done == 0)
+            .filter_map(|task| task.due_date)
+            .filter(|due| *due > now_ms)
+            .min();
+    }
+
+    /// 写路径本地插入一条新建任务（快速添加/复制等价路径）：
+    /// 同步计数、id 下标、标签投影与提醒投影，避免整快照重拉。
+    pub fn insert_task_local(
+        &mut self,
+        task: TodoTaskListItem,
+        label_ids: &[i64],
+        reminder: Option<(i64, i64)>,
+        now_ms: i64,
+    ) {
+        self.adjust_counts_for_task(&task, 1);
+        if task.done == 0
+            && let Some(due) = task.due_date
+            && due > now_ms
+        {
+            self.next_overdue_ms = Some(self.next_overdue_ms.map_or(due, |min| min.min(due)));
+        }
+        let id = task.id;
+        let index = self.tasks.len();
+        self.tasks.push(task);
+        std::sync::Arc::make_mut(&mut self.task_by_id).insert(id, index);
+        let mut labels: Vec<i64> = label_ids.to_vec();
+        labels.sort_unstable();
+        labels.dedup();
+        if !labels.is_empty() {
+            self.task_primary_label.insert(id, labels[0]);
+            self.task_label_index.insert(id, labels);
+        }
+        if let Some((reminder_id, remind_at)) = reminder {
+            let rows = self.task_reminders.entry(id).or_default();
+            rows.push(orbit_core::api::todo_api::ProjectedReminder {
+                id: reminder_id,
+                remind_at,
+            });
+            rows.sort_by_key(|row| (row.remind_at, row.id));
+            self.reminder_task_ids.insert(id);
+        }
+    }
+
+    /// 写路径本地删除一条任务（软删/批量删除）：清理投影并保持其余下标不漂移。
+    pub fn remove_task_local(&mut self, id: i64, now_ms: i64) -> Option<TodoTaskListItem> {
+        let index = self.task_by_id.get(&id).copied()?;
+        if index >= self.tasks.len() {
+            return None;
+        }
+        let removed = self.tasks.remove(index);
+        {
+            let map = std::sync::Arc::make_mut(&mut self.task_by_id);
+            map.remove(&id);
+            for (offset, task) in self.tasks[index..].iter().enumerate() {
+                map.insert(task.id, index + offset);
+            }
+        }
+        self.adjust_counts_for_task(&removed, -1);
+        self.task_primary_label.remove(&id);
+        self.task_label_index.remove(&id);
+        if self.task_reminders.remove(&id).is_some() {
+            self.reminder_task_ids.remove(&id);
+        }
+        self.attachment_task_ids.remove(&id);
+        self.open_subtask_task_ids.remove(&id);
+        self.relation_task_ids.remove(&id);
+        self.recompute_overdue_boundary(now_ms);
+        Some(removed)
+    }
+
+    /// 写路径本地挂标签（保留升序投影与最小 id 主标签口径）。
+    pub fn attach_label_local(&mut self, task_id: i64, label_id: i64) {
+        if !self.task_by_id.contains_key(&task_id) {
+            return;
+        }
+        let labels = self.task_label_index.entry(task_id).or_default();
+        if !labels.contains(&label_id) {
+            labels.push(label_id);
+            labels.sort_unstable();
+        }
+        if let Some(first) = labels.first() {
+            self.task_primary_label.insert(task_id, *first);
+        }
+    }
+
+    /// 写路径本地卸标签（空集时同时摘掉主标签与索引行）。
+    pub fn detach_label_local(&mut self, task_id: i64, label_id: i64) {
+        let Some(labels) = self.task_label_index.get_mut(&task_id) else {
+            return;
+        };
+        labels.retain(|id| *id != label_id);
+        if labels.is_empty() {
+            self.task_label_index.remove(&task_id);
+            self.task_primary_label.remove(&task_id);
+        } else if let Some(first) = labels.first() {
+            self.task_primary_label.insert(task_id, *first);
+        }
+    }
+
+    /// 写路径本地新增提醒并保持 `remind_at` 升序。
+    pub fn add_reminder_local(&mut self, task_id: i64, reminder_id: i64, remind_at: i64) {
+        if !self.task_by_id.contains_key(&task_id) {
+            return;
+        }
+        let rows = self.task_reminders.entry(task_id).or_default();
+        rows.push(orbit_core::api::todo_api::ProjectedReminder {
+            id: reminder_id,
+            remind_at,
+        });
+        rows.sort_by_key(|row| (row.remind_at, row.id));
+        self.reminder_task_ids.insert(task_id);
+    }
+
+    /// 写路径本地新建项目（项目树尾插入，与 `load_snapshot` 顺序一致）。
+    pub fn insert_project_local(&mut self, project: TodoProject) {
+        if project.is_archived != 0 {
+            self.archived_projects.insert(0, project);
+        } else {
+            self.projects.push(project);
+        }
+    }
+}
+
+/// `TodoTask` → 列表瘦行（本地插入快照用；字段一一对应，不做额外查询）。
+pub fn task_list_item(task: &orbit_core::models::business::TodoTask) -> TodoTaskListItem {
+    TodoTaskListItem {
+        id: task.id,
+        title: task.title.clone(),
+        description: task.description.clone(),
+        project_id: task.project_id,
+        priority: task.priority,
+        status: task.status.clone(),
+        done: task.done,
+        done_at: task.done_at,
+        due_date: task.due_date,
+        start_date: task.start_date,
+        repeat_mode: task.repeat_mode,
+        percent_done: task.percent_done,
+        position: task.position,
+        is_favorite: task.is_favorite,
+        my_day_date: task.my_day_date,
+        duration_minutes: task.duration_minutes,
+        is_deleted: task.is_deleted,
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+    }
+}
+
+/// 启动预取句柄：`main` 在 gpui 初始化前就绪数据库与首屏快照，窗口就绪后直接取结果。
+pub struct Preboot {
+    pub rx: tokio::sync::oneshot::Receiver<Result<BootOutcome, String>>,
 }
 
 /// 进程内核心服务：唯一 tokio runtime + 当前数据库连接池。
@@ -301,6 +494,18 @@ impl CoreService {
     /// 供 UI 侧投递 core 异步任务的句柄（UI 线程禁止 block_on）。
     pub fn handle(&self) -> tokio::runtime::Handle {
         self.runtime.handle().clone()
+    }
+
+    /// 启动预取：在 gpui 初始化之前就把 `boot_dir` 投到进程内 runtime，
+    /// 窗口创建完成后由 `start_boot` 直接 await 结果（避免首屏数据串行等待）。
+    pub fn prewarm_boot(&self) -> Preboot {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let dir = self.data_dir.clone();
+        self.handle().spawn(async move {
+            let result = boot_dir(dir).await;
+            let _ = tx.send(result);
+        });
+        Preboot { rx }
     }
 
     /// 同步加密服务（懒初始化；Data Key 内存态在此进程内共享）。
@@ -504,6 +709,10 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
             groups
                 .into_iter()
                 .filter_map(|group| {
+                    // 只保留仍在快照任务集内的投影（软删任务的悬挂标签行不进快照）。
+                    if !task_by_id.contains_key(&group.task_id) {
+                        return None;
+                    }
                     task_label_index.insert(
                         group.task_id,
                         group.labels.iter().map(|chip| chip.id).collect(),
@@ -520,21 +729,32 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     > = reminder_rows
         .map(|rows| {
             rows.into_iter()
+                .filter(|group| task_by_id.contains_key(&group.task_id))
                 .map(|group| (group.task_id, group.reminders))
                 .collect()
         })
         .unwrap_or_default();
     let reminder_task_ids = task_reminders.keys().copied().collect();
     let attachment_task_ids = attachment_rows
-        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .map(|rows| {
+            rows.into_iter()
+                .filter(|row| task_by_id.contains_key(&row.task_id))
+                .map(|row| row.task_id)
+                .collect()
+        })
         .unwrap_or_default();
     let open_subtask_task_ids = open_subtask_rows
-        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .map(|rows| {
+            rows.into_iter()
+                .filter(|row| task_by_id.contains_key(&row.task_id))
+                .map(|row| row.task_id)
+                .collect()
+        })
         .unwrap_or_default();
     let relation_task_ids = relation_rows
         .map(|rows| {
             rows.into_iter()
-                .filter(|row| row.relation_count > 0)
+                .filter(|row| row.relation_count > 0 && task_by_id.contains_key(&row.task_id))
                 .map(|row| row.task_id)
                 .collect()
         })
@@ -673,7 +893,7 @@ pub async fn create_task_full(
     repeat: Option<(i32, i32, i32)>,
     my_day_date: Option<i64>,
     favorite: bool,
-) -> Result<i64, String> {
+) -> Result<orbit_core::models::business::TodoTask, String> {
     let input = TodoTaskCreateInput {
         title,
         project_id,
@@ -688,10 +908,9 @@ pub async fn create_task_full(
         is_favorite: favorite.then_some(1),
         ..Default::default()
     };
-    let task = business_api::create_todo_task(pool, &input)
+    business_api::create_todo_task(pool, &input)
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(task.id)
+        .map_err(|e| e.to_string())
 }
 
 /// 新建任务后挂标签（快速添加 `@标签` 用）。
@@ -826,7 +1045,7 @@ pub async fn clear_due_date(pool: &SqlitePool, id: i64) -> Result<(), String> {
 }
 
 /// 侧栏内联新建项目（默认色按现有项目数在 10 色预设中轮换，Tauri 同口径）。
-pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), String> {
+pub async fn create_project(pool: &SqlitePool, title: String) -> Result<TodoProject, String> {
     // 新项目落在树尾：sort_order = 当前最大 + 1（与 Tauri 侧「树尾插入」同口径）。
     let next: f64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(sort_order), 0) FROM todo_projects WHERE is_deleted = 0",
@@ -849,8 +1068,7 @@ pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), Stri
     };
     business_api::create_todo_project(pool, &input)
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 /// 项目改名 / 改色 / 归档（侧栏右键菜单用；未传的字段一律不动）。
