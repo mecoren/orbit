@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R62（切片 5）：GPUI 页头列表过滤关键词高亮（高亮文本上收原语层）（2026-12-24）
+
+- **UI 表现力**：高亮文本上收为 `widgets::highlighted_text(text, keyword, color, accent, size, strikethrough)` 原语（搜索浮层与列表行共用），命中片段强调色 + 16% 强调底 + 半粗体，未命中回落普通文本零 styled runs；页头搜索过滤列表时任务标题命中关键词直接高亮，已完成标题保留划线语义；全局搜索改走同一原语。
+- **验证**：check/clippy/fmt 0；`pure_logic` 173、`workflow` 3、`ui_behavior` 6；debug exe KimiCU 实机输入「读书」目检列表高亮与省略布局；`check-geometry` OK、`visual-baseline` 6/6、`e2e-smoke` 21/21；`gpui-parity` 138/23/14、`gpui-style-audit` 100/100、`audit-unbounded` 0 命中。
+- **文档**：新增 `docs/54_gpui-r62-list-filter-highlight.md`。
+
 ### R62（切片 4）：GPUI 侧栏项目行与任务行动作无障碍 / 悬浮提示对齐（2026-12-24）
 
 - **UI/无障碍**：侧栏项目行补 `Role::Button` + `aria_label("项目 {title}，{N} 项未完成")` + `aria_selected` + tab 焦点与 Enter/Space 选中；折叠箭头补角色/`aria_label`/`aria_expanded`/键盘切换；待回顾徽标补角色/可访问名/键盘入口；项目标题悬停显示「{title} · {N} 项未完成」并保持省略布局；侧栏头三个图标钮补 `aria_label`；列表/表格行尾「我的一天 / 收藏」补动态 `aria_label` 与悬浮提示（表格自绘钮补 `Role::Button`）。

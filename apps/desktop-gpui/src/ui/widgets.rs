@@ -549,6 +549,52 @@ pub fn progress(palette: &Palette, ratio: f32) -> Div {
         )
 }
 
+/// 关键词高亮的单行文本（搜索浮层 / 列表过滤行共用）：命中片段用强调色 +
+/// 半透明强调底 + 半粗体，其余保持原色；未命中时退回普通文本，避免无谓构造
+/// styled runs。`strikethrough` 供已完成任务标题保持划线语义。
+pub fn highlighted_text(
+    text: &str,
+    keyword: &str,
+    color: Hsla,
+    accent: Hsla,
+    size: f32,
+    strikethrough: bool,
+) -> AnyElement {
+    let ranges = crate::logic::highlight_ranges(text, keyword);
+    if ranges.is_empty() {
+        return SharedString::from(text.to_string()).into_any_element();
+    }
+    let font = crate::theme::fonts::ui_font();
+    let default_style = TextStyle {
+        color,
+        font_family: font.family,
+        font_features: font.features,
+        font_fallbacks: font.fallbacks,
+        font_size: px(size).into(),
+        font_weight: FontWeight::NORMAL,
+        font_style: font.style,
+        strikethrough: strikethrough.then(gpui_kit::StrikethroughStyle::default),
+        ..Default::default()
+    };
+    let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ranges
+        .into_iter()
+        .map(|range| {
+            (
+                range,
+                HighlightStyle {
+                    color: Some(accent),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    background_color: Some(accent.opacity(0.16)),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    StyledText::new(SharedString::from(text.to_string()))
+        .with_default_highlights(&default_style, highlights)
+        .into_any_element()
+}
+
 /// 卡片容器（Apple Level 1）：26pt 连续圆角、近不透明白、hairline、极轻阴影。
 pub fn card(palette: &Palette) -> Div {
     div()

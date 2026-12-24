@@ -196,7 +196,14 @@ impl OrbitApp {
                             .truncate()
                             .text_size(crate::theme::font(FONT_SM))
                             .when(done, |style| style.line_through().text_color(p.faint))
-                            .child(task.title.clone()),
+                            .child(widgets::highlighted_text(
+                                &task.title,
+                                self.keyword.trim(),
+                                if done { p.faint } else { p.ink },
+                                p.accent,
+                                FONT_SM,
+                                done,
+                            )),
                     );
 
                 // A23：逾期行元信息首位红胶囊（Tauri `task-overdue-badge` 同款）。

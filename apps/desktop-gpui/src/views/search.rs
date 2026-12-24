@@ -27,8 +27,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role, ScrollHandle,
-    SharedString, Stateful, StyledText, Subscription, Task, TextStyle, Window, div, px, rgb,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, Window, div, px, rgb,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::ListFilter;
@@ -494,7 +494,7 @@ impl SearchOverlay {
     ) -> Stateful<Div> {
         let p = *palette;
         let kind = hit.kind;
-        let title = highlighted_text(&hit.title, keyword, p.ink, p.accent, FONT_SM);
+        let title = widgets::highlighted_text(&hit.title, keyword, p.ink, p.accent, FONT_SM, false);
         let subtitle = hit.subtitle.clone();
         let icon_color = match kind {
             SearchKind::Task | SearchKind::Comment => p.muted,
@@ -542,8 +542,8 @@ impl SearchOverlay {
                     .truncate()
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
-                    .child(highlighted_text(
-                        &subtitle, keyword, p.faint, p.accent, FONT_TINY,
+                    .child(widgets::highlighted_text(
+                        &subtitle, keyword, p.faint, p.accent, FONT_TINY, false,
                     )),
             )
         })
@@ -659,43 +659,6 @@ impl Render for SearchOverlay {
             }))
             .into_any_element()
     }
-}
-
-/// 关键词高亮的单行文本：命中片段用强调色 + 半透明底 + 半粗体，
-/// 其余保持原色；未命中时退回普通文本，避免无谓构造 styled runs。
-fn highlighted_text(text: &str, keyword: &str, color: Hsla, accent: Hsla, size: f32) -> AnyElement {
-    let ranges = crate::logic::highlight_ranges(text, keyword);
-    if ranges.is_empty() {
-        return SharedString::from(text.to_string()).into_any_element();
-    }
-    let font = theme::fonts::ui_font();
-    let default_style = TextStyle {
-        color,
-        font_family: font.family,
-        font_features: font.features,
-        font_fallbacks: font.fallbacks,
-        font_size: px(size).into(),
-        font_weight: FontWeight::NORMAL,
-        font_style: font.style,
-        ..Default::default()
-    };
-    let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ranges
-        .into_iter()
-        .map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    color: Some(accent),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    background_color: Some(accent.opacity(0.16)),
-                    ..Default::default()
-                },
-            )
-        })
-        .collect();
-    StyledText::new(SharedString::from(text.to_string()))
-        .with_default_highlights(&default_style, highlights)
-        .into_any_element()
 }
 
 /// 空态 / 加载 / 错误占位行。
