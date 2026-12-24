@@ -1,10 +1,11 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
 用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.5-rc06 全家桶**（`miuix-ui` / `miuix-blur` /
-`miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）复刻 Orbit Flutter
+`miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）复刻 Orbit Flutter
 移动端的原生多平台实现；**唯一 UI 组件库为 Miuix**，不引入 SaltUI、Material3、shadcn 或其它第三方
 UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
-主题、OS4 玻璃顶栏/胶囊底栏、偏好设置行、勾选、开关、按钮、输入、弹层与导航全部由 Miuix 原语承载；
+主题、OS4 玻璃顶栏/胶囊底栏、偏好设置行、勾选、开关、按钮、输入、弹层与导航全部由 Miuix 原语承载
+（页面栈与转场走官方 `miuix-nav`：`NavDisplay` / 预测返回 / 边缘侧滑返回 / 卡片展开）；
 业务口径与数据语义对齐 `apps/mobile-flutter`（Flutter），数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
 
@@ -14,9 +15,9 @@ UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
 | --- | --- | --- |
 | Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
-| Miuix UI | **0.9.5-rc06** | Maven Central 最新发布版（2026-12-19；0.9.4 为上一稳定，rc06 经编译/单测验证）：`miuix-ui` 组件主体 + `miuix-blur` 原生背景模糊 + `miuix-glass` OS4 玻璃顶栏/胶囊底栏/下拉偏好 + `miuix-preference` 偏好行 + `miuix-material` ThemeController 色板 + `miuix-icons-symbol` |
+| Miuix UI | **0.9.5-rc06** | Maven Central 最新发布版（2026-12-19；0.9.4 为上一稳定，rc06 经编译/单测验证）：`miuix-ui` 组件主体 + `miuix-blur` 原生背景模糊 + `miuix-glass` OS4 玻璃顶栏/胶囊底栏/下拉偏好 + `miuix-nav` 原生页面栈/转场/预测返回/卡片展开 + `miuix-preference` 偏好行 + `miuix-material` ThemeController 色板 + `miuix-icons-symbol` |
 | Gradle / AGP | **9.9.4** / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
-| JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21） |
+| JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21）；构建目标 JVM 21（`miuix-nav` 公开内联 API 要求） |
 | Ktor | **3.6.3** | WebDAV 同步 / 节假日更新 |
 | cryptography-kotlin | 0.6.0 | AES-256-GCM + PBKDF2（JDK/Apple provider） |
 | kotlinx-datetime | **0.9.0** | 本地日界日期运算（`kotlin.time.Instant` + `TimeZoneContext` 新 API） |

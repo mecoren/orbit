@@ -29,3 +29,6 @@ actual fun isDebugBuild(): Boolean {
 
 /** 桌面默认启用 Miuix 玻璃（可用 `-Dorbit.glass=false` 关闭做性能对照）。 */
 actual fun orbitNativeGlassSupported(): Boolean = System.getProperty("orbit.glass") != "false"
+
+/** 桌面 Compose 图形层支持形状与轮廓形变，直接启用 Miuix 卡片展开转场。 */
+actual fun orbitNavExpansionSupported(): Boolean = true

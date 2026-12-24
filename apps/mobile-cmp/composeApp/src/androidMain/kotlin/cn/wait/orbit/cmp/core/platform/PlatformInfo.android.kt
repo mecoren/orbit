@@ -42,3 +42,6 @@ private val orbitNativeGlassSupportedValue: Boolean by lazy {
 }
 
 actual fun orbitNativeGlassSupported(): Boolean = orbitNativeGlassSupportedValue
+
+/** 导航卡片展开转场与原生玻璃同门槛（API 33+ 且真机 GPU）；软件渲染回落 Miuix 滑动转场。 */
+actual fun orbitNavExpansionSupported(): Boolean = orbitNativeGlassSupportedValue

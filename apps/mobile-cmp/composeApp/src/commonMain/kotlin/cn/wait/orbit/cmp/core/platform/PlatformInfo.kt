@@ -29,3 +29,11 @@ expect fun isDebugBuild(): Boolean
  * 此时底栏回退 `surfaceContainer` 实色胶囊、FAB 回退实心强调色、页头回退纯色面。
  */
 expect fun orbitNativeGlassSupported(): Boolean
+
+/**
+ * 是否启用 Miuix 导航卡片展开转场（NavTransitions.expansion）。
+ *
+ * Android 13+ 真机 GPU 开启；软件渲染与低版本回落 Miuix 滑动转场；
+ * 桌面 / iOS 的 Compose 图形层支持形状与轮廓形变，直接开启。
+ */
+expect fun orbitNavExpansionSupported(): Boolean
