@@ -172,8 +172,9 @@ if (GATE || !RECORD) {
   console.log('[cmp-scorecard] SCORECARD_OK');
   for (const [count, metrics] of Object.entries(result.workloads || {})) {
     const ratio = metrics.writeAmplificationRatio;
+    const batchRatio = metrics.batchWriteAmplificationRatio;
     console.log(
-      `  ${count}: filter=${metrics.filterSortMs}ms stats=${metrics.statsMs}ms search=${metrics.searchMs}ms toggle=${metrics.singleToggleAvgMs}ms encode=${metrics.encodeMs}ms decode=${metrics.decodeMs}ms load=${metrics.coldLoadMs}ms heap=${metrics.heapMb}MB persist=${metrics.singleEditPersistBytes}B amp=${ratio}x`,
+      `  ${count}: filter=${metrics.filterSortMs}ms warmFilter=${metrics.filterWarmMs}ms stats=${metrics.statsMs}ms statsAfterEdit=${metrics.statsAfterEditMs}ms search=${metrics.searchMs}ms searchAfterEdit=${metrics.searchAfterEditMs}ms toggle=${metrics.singleToggleAvgMs}ms encode=${metrics.encodeMs}ms decode=${metrics.decodeMs}ms load=${metrics.coldLoadMs}ms heap=${metrics.heapMb}MB persist=${metrics.singleEditPersistBytes}B amp=${ratio}x batchPersist=${metrics.batchPersistBytes}B batchAmp=${batchRatio}x`,
     );
   }
 }

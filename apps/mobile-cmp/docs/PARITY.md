@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十七轮收尾）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第三十九轮阶段三检索与命令面板）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -414,6 +414,36 @@
 | UI 表现力（阶段三） | ✅ | `orbitTween`/`orbitSpring` + 减弱动态开关（外观页持久化、根装配注入）；按压弹簧、微光骨架、数值滚动、错峰入场原语；接入任务行/详情标题/统计数字与分布条/热力图/日历月网格/搜索骨架/同步阶段/FAB；`Round38MotionUiTest` 2 例 |
 | 功能覆盖（阶段四） | ✅ | Logbook 完成历史（「更多」菜单 + 已完成卡入口、项目/时间筛选、恢复/删除撤销、空态）；看板跨列拖拽（把手长按、五档纯函数落点、列高亮/浮层、撤销）；表格五列表头排序（升降序/空值沉底/设置持久化）；`Round38FeatureTest` 6 例 |
 | 门禁与构建 | ✅ | 全量 `desktopTest`、静态门禁（style/token/parity/ktlint 基线随行号重建）、Android Debug 构建通过 |
+
+## 一之二十六、第三十九轮：运行时引擎 2.0（2026-12-24，阶段一）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 增量搜索索引 | ✅ | `SearchIndex` 小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay 只叠加变更文档，`updatedAt` 跨日变化仅用原始 int 表重建日期桶、不重建 10 万文档；100k 热命中 1.4–3.1ms、编辑后 3.0–8.8ms（原整表扫描约 56ms）；`Round39RepositoryTest` 与全量参考实现逐查询对拍。 |
+| 增量统计索引 | ✅ | `StatsAccumulator` 随同序任务更新 O(变更数) 维护，`repo.stats` 按 revision + 年/日缓存；`Round39RuntimeLogicTest` 80 次随机变更逐步对拍 `StatsCalc.aggregate`；100k 热命中 0.001ms、编辑后 0.86ms。 |
+| 批量派生索引与日志帧 | ✅ | 同序更新取消 8 条上限并一次重建受影响列表；`TaskLookup` overlay 避免每次复制 100k 映射；日志 v2 批量差分帧（短 id 编码 + 共享字段列 + 活动追加 + 特殊/派生任务全量项）让 2k 批量完成只追加单帧 **2,881B**（20k 写放大 4,299×、100k 21,554×），单编辑零快照重写；v1 帧含旧 AAD 加密兼容（`JournalPersistenceTest` 4 新例）。 |
+| 有界投影缓存与统一摘要 | ✅ | `BoundedProjectionCache` 32/16/4 项有界 LRU；`repo.taskList` / `repo.stats` / `repo.insights` 统一复用；底栏/导航轨今日计数、每日摘要、启动器角标与桌面小组件共用一次扫描；100k 列表投影缓存命中 0.002ms。 |
+| 记分板 2.0 | ✅ | `CmpScorecardTest` + `cmp-scorecard.mjs` 新增编辑后搜索/统计、缓存命中、2k 批量帧字节与写放大；门禁 50 项（新增 2k 批量为硬 ≥1000×、批量帧 ≤12KB、批量零快照重写/单帧追加、100k 搜索编辑后 ≤12ms、统计编辑后 ≤4ms 等），实测与门槛回写 `cmp-scorecard-baselines.json`。 |
+| 回归 | ✅ | 新增 `Round39RuntimeLogicTest` 6 例 + `Round39RepositoryTest` 3 例 + `JournalPersistenceTest` 4 例；全量测试/门禁/Android 构建见本轮计划文档验证记录。 |
+
+## 一之二十七、第三十九轮：宽屏自适应工作区与交互层（2026-12-24，阶段二）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 窗口分级与分栏几何 | ✅ | `OrbitAdaptive.kt` 定义 Compact <840 / Medium 840–1199 / Expanded ≥1200 与 `orbitDetailPaneWidth`（40% 夹取 360–480dp、主栏 ≥420dp）；`OrbitTheme` 新增宽屏几何 token；`Round39AdaptiveLogicTest` 2 例覆盖 839/840/1199/1200 与宽度夹取。 |
+| Expanded 任务主从工作区 | ✅ | `HomeShell` 在 Expanded 且任务来源页（今天/清单/日历/矩阵/搜索/完成历史/任务列表）推入详情时渲染左主栏 + 右详情栏，保留导航轨与 FAB；`OrbitAppState.openTask` 已开详情时原地替换右栏，返回关闭收栏；`Screen.Detail` 嵌入模式去重复返回箭头，页头提供 48dp「关闭详情」；缩窄到 Medium 退回全屏详情、再扩宽恢复分栏。 |
+| 状态保持与动效 | ✅ | `SaveableStateHolder` 以 screen/detail key 保存滚动状态，缩窄/扩宽/收栏不丢主栏与详情状态；详情栏按 `OrbitMotion.pageEnter/pageInCubic` 轻滑淡入，`LocalOrbitReduceMotion` 开启直接终态；分栏阴影/分隔线走 token。 |
+| 指针/键盘反馈 | ✅ | 任务行共享 interactionSource 接 hover/focus 环；`OrbitIconButton` 改自绘 48dp 圆钮（contentDescription/click/按压指示保持），hover 弱强调描边、键盘 focus 2dp 主题色环；页头动作槽高度 44→48dp。 |
+| 视觉/几何守卫 | ✅ | `Round39WideWorkspaceTest` 3 例：主从分栏与 48dp 关闭钮、替换右栏/收栏、900/1200 往返状态保持、浅/深色截图守卫（`39-wide-workspace-light/dark.png`、`39-medium-detail.png` 本机 gitignore 留存）；`OrbitUiSmokeTest` 2 例、`OrbitA11yTest` 4 例、`OrbitGlassTest` 4 例、`NavigationIntentUiTest` 3 例通过。 |
+
+## 一之二十八、第三十九轮：高阶检索与命令面板（2026-12-25，阶段三）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 搜索查询语法 | ✅ | `data/SearchQuery.kt` 解析自由词/引号短语/`-排除词`/`project:`（含子孙项目）/`tag:`/`is:open|done`/`due:overdue|today|week|none`/`priority:>=N`/`p:N`/`has:reminder|attachment|subtask`；不识别的 `key:value` 回落自由词；`repo.searchQuery` 走索引降序桶并返回未知项目/标签未命中说明；纯查询无操作符仍委托旧三路全文搜索。 |
+| 搜索页筛选 chip 与高亮 | ✅ | 命中条件在输入框下方显示可点删 chip（`项目: 工作 ×` 等）与「清除筛选」；未知项目/标签空态提示「未找到项目「…」」；结构化结果只出任务段，多自由词高亮合并区间（仅高亮自由词，不把操作符当关键词）；`Round39SearchQueryTest` 7 例 + `Round39RepositoryTest` 结构化查询用例 + 搜索 UI 链路。 |
+| 全局命令面板 | ✅ | `navigation/CommandPalette.kt` 定义 21 个固定命令与子序列模糊匹配（连续/词边界/靠前加分 + 命中区间）；`OrbitCommandPalette.kt` 根 Overlay 层：模糊过滤与高亮、最近使用（会话内 LRU 上限 6）、命令/项目/最近任务/匹配任务分组、↑↓/Enter/Esc/点击执行；只调用现有 `OrbitAppState`/仓储动作，不复制业务逻辑。 |
+| 入口、快捷键与帮助 | ✅ | 桌面 `Ctrl/Cmd+Shift+P` 映射 `AppShortcut.PALETTE`；搜索页页头与宽屏导航轨提供「打开命令面板」入口；面板内「快捷键与查询语法」帮助层列出全部桌面快捷键与搜索操作符；`OrbitCommandPaletteUiTest` 3 例覆盖快捷键打开/过滤/执行/最近使用/帮助返回层级/项目打开/主题切换与结构化搜索 chip/未命中提示。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

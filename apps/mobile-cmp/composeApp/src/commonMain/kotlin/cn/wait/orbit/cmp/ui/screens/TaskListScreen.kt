@@ -60,6 +60,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.BatchActions
 import cn.wait.orbit.cmp.data.BatchReschedule
+import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.PlannedGroups
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
@@ -118,23 +119,23 @@ private const val LARGE_TASK_PROJECTION_THRESHOLD = 2_000
 
 @Composable
 private fun rememberFilteredTasks(
-    source: List<Task>,
+    repo: OrbitRepository,
     spec: TaskListSpec,
     options: TaskListOptions,
     projectIds: Set<Long>,
     tasksRevision: Long,
     projectsRevision: Long,
 ): List<Task> {
-    if (source.size < LARGE_TASK_PROJECTION_THRESHOLD) {
+    if (repo.tasks.size < LARGE_TASK_PROJECTION_THRESHOLD) {
         return remember(tasksRevision, projectsRevision, spec, options, projectIds) {
-            TaskQuery.filter(source, spec, options, projectIds)
+            repo.taskList(spec, options, projectIds)
         }
     }
-    val initial = remember { TaskQuery.filter(source, spec, options, projectIds) }
+    val initial = remember { repo.taskList(spec, options, projectIds) }
     var projected by remember { mutableStateOf(initial) }
     LaunchedEffect(tasksRevision, projectsRevision, spec, options, projectIds) {
         projected = withContext(Dispatchers.Default) {
-            TaskQuery.filter(source, spec, options, projectIds)
+            repo.taskList(spec, options, projectIds)
         }
     }
     return projected
@@ -209,7 +210,7 @@ fun TaskListScreen(
     // 已完成单独拆「已完成」折叠卡，查询时不再用 hideCompleted 过滤掉完成行。
     val listOptions = remember(options) { options.copy(hideCompleted = false) }
     val filtered = rememberFilteredTasks(
-        source = scopedTasks,
+        repo = state.repo,
         spec = spec,
         options = listOptions,
         projectIds = projectIds,

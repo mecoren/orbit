@@ -406,7 +406,7 @@ check('性能热路径：备份后台化 / 缓存单遍 / 搜索后台 / 统计�
     r27Backup.includes('withContext(Dispatchers.Default)') && r27Backup.includes('exportLocal()') &&
     r27Repo.includes('cached.tasksSource === current.tasks') && r27Repo.includes('private var derivedIndexes') &&
     r27Repo.includes('MAX_TASK_ACTIVITIES') &&
-    r27Search.includes('runCatching { state.repo.search(debounced) }') && r27Search.includes('var loading by remember') &&
+    r27Search.includes('state.repo.search(debounced)') && r27Search.includes('state.repo.searchQuery(effective)') && r27Search.includes('var loading by remember') &&
     r27Stats.includes('单遍聚合') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/ui/OrbitIcon.kt').includes('iconPathCache'));
 check('应用内更新：解析 apk/sha256 并在下载流中校验哈希',
     r27Update.includes('fun parseManifest(') && r27Update.includes('sha256') && r27Update.includes('apkName') &&
@@ -440,6 +440,35 @@ check('大列表窗口化增量加载（列表/表格/看板/四象限）',
     r28TaskList.includes('nextWindowLimit(') && r28TaskList.includes('windowedGroups') &&
     r28TaskViews.includes('BOARD_WINDOW_PAGE') && r28TaskViews.includes('visibleTasks') &&
     r28Matrix.includes('mutableStateMapOf<EisenhowerQuadrant, Int>()') && r28Matrix.includes('onLoadMore'));
+
+// 6.6 第三十九轮：运行时引擎 / 宽屏工作区 / 结构化搜索与命令面板
+const r39SearchQuery = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchQuery.kt');
+const r39CommandPalette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r39PaletteUi = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+const r39Adaptive = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitAdaptive.kt');
+const r39AppShortcuts = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/AppShortcuts.kt');
+const r39HomeShell = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
+const r39Detail = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
+check('第三十九轮：运行时索引/批量日志/投影缓存',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchIndex.kt').includes('internal class SearchIndex') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/StatsAccumulator.kt').includes('internal class StatsAccumulator') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/BoundedProjectionCache.kt').includes('internal class BoundedProjectionCache') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/IncrementalJournal.kt').includes('internal data class BatchDoneDelta') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt').includes('fun searchQuery(') &&
+  existsSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json')));
+check('第三十九轮：宽屏主从工作区与分栏 token',
+  r39Adaptive.includes('enum class OrbitWindowClass') && r39Adaptive.includes('fun orbitDetailPaneWidth(') &&
+  r39HomeShell.includes('private fun WideDetailWorkspace(') && r39HomeShell.includes('SaveableStateProvider') &&
+  r39Detail.includes('embedded: Boolean = false') && r39Detail.includes('"关闭详情"'));
+check('第三十九轮：结构化搜索查询与筛选 chip',
+  r39SearchQuery.includes('data class SearchQuery(') && r39SearchQuery.includes('fun parse(raw: String)') &&
+  r39SearchQuery.includes('fun withoutToken(') && r27Search.includes('parsed.tokens.forEach') &&
+  r27Search.includes('OrbitChip(') && r27Search.includes('state.repo.searchQuery(effective)'));
+check('第三十九轮：全局命令面板、模糊匹配与快捷键帮助',
+  r39CommandPalette.includes('enum class CommandId') && r39CommandPalette.includes('fun fuzzyMatch(') &&
+  r39CommandPalette.includes('fun search(query: String)') && r39PaletteUi.includes('fun showCommandPalette(') &&
+  r39PaletteUi.includes('shortcutHelpOverlay') && r39AppShortcuts.includes('PALETTE') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt').includes('showCommandPalette(state, overlay)'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));

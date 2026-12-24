@@ -60,6 +60,24 @@
 - **性能基线**：新增 `apps/desktop-gpui/examples/scorecard.rs`（headless release，1k/20k/100k seed 夹具、自定义 `GlobalAlloc` 统计分配字节）+ `perf-metrics/gpui-scorecard.mjs`（`--gate` / `--check` / `--record` / `--self-test`）+ `perf-metrics/gpui-scorecard-baselines.json` 冻结基线；实测 20k 整快照刷新 41.55ms / 12.74MB、100k 266.05ms / 56.96MB，100k 视图物化 32.6ms / 35.6MB、统计聚合 1.45s。
 - **门禁**：`perf-gate` 接入 `gpui-scorecard --gate` + `--self-test`；Windows `gpui-shell` 实跑 release 记分板 1k+20k 并 `--check`（不回写基线）。
 - **文档**：新增 `docs/60_gpui-r64-three-line-upgrade.md`。
+### CMP 第三十九轮（阶段一）：运行时引擎 2.0（2026-12-24）
+
+- **性能**：新增增量搜索索引（小写文档 + `updatedAt` 降序桶，命中 20 条提前结束；同序更新 overlay）、增量统计累加器与有界摘要缓存；100k 搜索热命中 **2.4ms**、编辑后 **3.2ms**（基线约 56ms），统计热命中 **0.001ms**、编辑后 **0.86ms**（基线约 14.8ms），列表投影缓存命中 **0.002ms**。
+- **持久化**：`IncrementalJournal` v2 新增批量差分帧（短 id 编码 + 共享字段列 + 活动追加 + 重复任务派生项全量携带），2k 批量完成只追加 **2,881B** 单帧（20k 写放大 **4,299×**、100k **21,554×**，零快照重写），并兼容旧 v1 明文/加密帧；同序派生索引取消 8 条更新上限，`TaskLookup` overlay 消除每次编辑复制 100k 映射；搜索索引跨日 `updatedAt` 变化仅重建原始 int 日期桶、不重建 10 万条文档。
+- **内存/主线程**：`BoundedProjectionCache` 管理 32/16/4 项有界 LRU；底栏今日计数、每日摘要、启动器角标与桌面小组件统一由一次摘要扫描产出；搜索/统计/投影派生状态均不持久化、不进同步。
+- **验证**：`CmpScorecardTest` 记分板 50 项门禁 + `--self-test` 5 项通过；新增 `Round39RuntimeLogicTest` 6 例、`Round39RepositoryTest` 3 例、`JournalPersistenceTest` +4 例；全量 `desktopTest` 与 Android Debug 构建见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
+
+### CMP 第三十九轮（阶段二）：宽屏自适应工作区与交互层（2026-12-24）
+
+- **UI/布局**：窗口分级 Compact <840 / Medium 840–1199 / Expanded ≥1200；Expanded 下任务详情以 360–480dp 右栏嵌入，左侧保留今天/清单/日历/矩阵/搜索/完成历史/任务列表主栏与常驻导航轨，点另一任务原地替换详情、关闭/返回收栏；缩窄到 Medium/Compact 保留页面栈与滚动状态并退回全屏详情，再扩宽恢复分栏。
+- **交互/无障碍**：任务行与自绘 48dp `OrbitIconButton` 接 hover/focus 环（2dp 主题色 focus），页头动作槽 48dp；详情栏轻滑淡入遵循减弱动态；`SaveableStateHolder` 保存主栏/详情滚动状态。
+- **验证**：新增 `Round39WideWorkspaceTest` 3 例 + `Round39AdaptiveLogicTest` 2 例；`OrbitUiSmokeTest` 2 例、`OrbitA11yTest` 4 例、`OrbitGlassTest` 4 例、`NavigationIntentUiTest` 3 例通过；浅/深色 1200×800 与 900×800 截图本机留存并目检；全量测试与 Android 构建记录见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
+
+### CMP 第三十九轮（阶段三）：高阶检索与命令面板（2026-12-25）
+
+- **功能覆盖/搜索**：搜索支持操作符 `project:` / `tag:` / `is:` / `due:` / `priority:` / `has:`、引号短语与 `-` 排除词；过滤条件显示可点删 chip 与清除筛选，未知项目/标签给出未命中提示；结构化结果只高亮自由词，无操作符查询保持旧三路搜索口径。
+- **功能覆盖/命令面板**：新增全局命令面板（`Ctrl/Cmd+Shift+P`、搜索页与宽屏导航轨入口），支持模糊匹配与命中高亮、最近使用 6 项、命令/项目/最近任务/匹配任务分组、键盘与点击执行；内置「快捷键与查询语法」帮助层；面板只调用既有导航/仓储动作。
+- **验证**：新增 `Round39SearchQueryTest` 7 例 + `Round39CommandPaletteUiTest` 3 例 + 仓库结构化查询/最近命令回归；`parity-check` 增补第三十九轮四项断言；全量测试与 Android 构建记录见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round39.md`。
 
 ### R63（切片 3）：GPUI 快照快通道非空列直读微优化（2026-12-24）
 

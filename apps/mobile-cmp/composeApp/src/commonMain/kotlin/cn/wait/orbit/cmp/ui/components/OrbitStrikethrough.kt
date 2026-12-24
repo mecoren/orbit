@@ -50,17 +50,29 @@ fun OrbitStrikethroughText(
     /** 搜索命中高亮（空串不处理）；与完成态划线可同时生效。 */
     highlightQuery: String = "",
     highlightColor: Color = Color.Unspecified,
+    /** 结构化搜索多自由词高亮；非空时优先于 [highlightQuery]。 */
+    highlightQueries: List<String> = emptyList(),
 ) {
     val progress = remember { Animatable(if (done) 1f else 0f) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val annotated = remember(text, highlightQuery, highlightColor) {
+    val annotated = remember(text, highlightQuery, highlightQueries, highlightColor) {
+        val ranges =
+            if (highlightColor != Color.Unspecified) {
+                if (highlightQueries.isNotEmpty()) {
+                    highlightRanges(text, highlightQueries)
+                } else if (highlightQuery.isNotBlank()) {
+                    highlightRanges(text, highlightQuery)
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
         buildAnnotatedString {
             append(text)
-            if (highlightQuery.isNotBlank() && highlightColor != Color.Unspecified) {
+            if (ranges.isNotEmpty()) {
                 val span = highlightSpanStyle(highlightColor)
-                highlightRanges(text, highlightQuery).forEach { range ->
-                    addStyle(span, range.first, range.last + 1)
-                }
+                ranges.forEach { range -> addStyle(span, range.first, range.last + 1) }
             }
         }
     }

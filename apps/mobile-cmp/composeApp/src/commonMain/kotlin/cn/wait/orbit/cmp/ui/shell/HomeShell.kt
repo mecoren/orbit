@@ -25,21 +25,29 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.platform.orbitNativeGlassSupported
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
+import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -51,8 +59,13 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitFab
+import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitWindowClass
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitDetailPaneWidth
+import cn.wait.orbit.cmp.ui.components.orbitWindowClass
 import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
+import cn.wait.orbit.cmp.ui.components.showCommandPalette
 import cn.wait.orbit.cmp.ui.screens.AboutScreen
 import cn.wait.orbit.cmp.ui.screens.AppearanceScreen
 import cn.wait.orbit.cmp.ui.screens.BackupScreen
@@ -119,18 +132,30 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 @Composable
 fun HomeShell(state: OrbitAppState) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        HomeShellScaffold(state, wideLayout = maxWidth >= 840.dp)
+        HomeShellScaffold(state, orbitWindowClass(maxWidth))
     }
 }
 
 @Composable
-private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
+private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClass) {
+    val wideLayout = windowClass != OrbitWindowClass.COMPACT
+    val expanded = windowClass == OrbitWindowClass.EXPANDED
+    SideEffect { state.updateExpandedLayout(expanded) }
     val overlay = LocalOverlay.current
-    val current = state.currentScreen
-    val showChrome = current.showsModuleChrome()
+    val stack = state.stack()
+    val current = stack.last()
+    val detailScreen = current as? Screen.Detail
+    val splitMaster =
+        if (expanded && detailScreen != null && stack.size >= 2) {
+            stack[stack.size - 2].takeIf(::supportsWideMaster)
+        } else {
+            null
+        }
+    val showChrome = current.showsModuleChrome() || splitMaster != null
     val colors = OrbitTheme.colors
     val glassSource = rememberOrbitGlassSource()
     val glassEnabled = remember { orbitNativeGlassSupported() }
+    val saveableStateHolder = rememberSaveableStateHolder()
     // 「更多」改锚定底栏上方的 Miuix 下拉菜单，不再弹底部抽屉。
     var moreExpanded by remember { mutableStateOf(false) }
     val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -158,14 +183,14 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                         onMoreExpandedChange = { moreExpanded = it },
                     )
                 }
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
                         .then(if (showChrome && glassEnabled) Modifier.layerBackdrop(glassSource) else Modifier),
                 ) {
                     val bottomModules = state.bottomModules
-                    val atRootPage = state.stack().size == 1 &&
+                    val atRootPage = stack.size == 1 &&
                         state.activeModule in bottomModules && bottomModules.isNotEmpty()
                     val pagerState = rememberPagerState(
                         initialPage = bottomModules.indexOf(state.activeModule).coerceAtLeast(0),
@@ -185,7 +210,15 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                             }
                         }
                     }
-                    if (!wideLayout && atRootPage) {
+                    if (splitMaster != null && detailScreen != null) {
+                        WideDetailWorkspace(
+                            state = state,
+                            master = splitMaster,
+                            detail = detailScreen,
+                            availableWidth = maxWidth,
+                            stateHolder = saveableStateHolder,
+                        )
+                    } else if (!wideLayout && atRootPage) {
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize(),
@@ -205,7 +238,7 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                         }
                     } else {
                         val forward = state.navForward
-                        val entering = state.stack().size > 1
+                        val entering = stack.size > 1
                         key(current) {
                             // 入栈转场：新页自右侧轻滑入并淡入（出栈反向自左轻滑入）；
                             // 根页首次展示为静态终态，不播放动画。
@@ -230,7 +263,9 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                                         alpha = 1f - enter.value * 0.5f
                                     },
                             ) {
-                                ScreenContent(state, current)
+                                saveableStateHolder.SaveableStateProvider(screenStateKey(current)) {
+                                    ScreenContent(state, current)
+                                }
                             }
                         }
                     }
@@ -260,6 +295,95 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                         .align(Alignment.BottomEnd)
                         .padding(end = 16.dp, bottom = fabBottom + if (wideLayout) navInset else 0.dp),
                 )
+            }
+        }
+    }
+}
+
+/** 可作为宽屏左侧主栏的任务来源页。 */
+private fun supportsWideMaster(screen: Screen): Boolean =
+    when (screen) {
+        Screen.Today, Screen.Sidebar, Screen.Calendar, Screen.Matrix, Screen.Search, Screen.Logbook,
+        is Screen.TaskList -> true
+        else -> false
+    }
+
+/** 跨布局保存页面状态（滚动位置等）：分栏↔全屏↔收栏切换时主栏/详情状态不丢。 */
+private fun screenStateKey(screen: Screen): String =
+    when (screen) {
+        is Screen.Detail -> "detail-${screen.taskId}"
+        else -> "screen-$screen"
+    }
+
+/**
+ * Expanded 主从分栏：左侧保留任务来源页，右侧嵌入任务详情。
+ * 详情进入/切换任务自右侧轻滑淡入，减弱动态时直接终态；分栏宽度由
+ * [orbitDetailPaneWidth] 保证主栏最小宽度与详情 360–480dp 夹取。
+ */
+@Composable
+private fun WideDetailWorkspace(
+    state: OrbitAppState,
+    master: Screen,
+    detail: Screen.Detail,
+    availableWidth: Dp,
+    stateHolder: SaveableStateHolder,
+) {
+    val colors = OrbitTheme.colors
+    val reduceMotion = LocalOrbitReduceMotion.current
+    val detailWidth = orbitDetailPaneWidth(availableWidth)
+    Row(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .semantics { contentDescription = "任务列表主栏" },
+        ) {
+            stateHolder.SaveableStateProvider(screenStateKey(master)) {
+                ScreenContent(state, master)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(OrbitDimens.widePaneDividerWidth)
+                .fillMaxHeight()
+                .background(colors.divider),
+        )
+        key(detail.taskId) {
+            val enter = remember { Animatable(if (reduceMotion) 1f else 0f) }
+            LaunchedEffect(detail.taskId, reduceMotion) {
+                if (reduceMotion) {
+                    enter.snapTo(1f)
+                } else {
+                    enter.snapTo(0f)
+                    enter.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = OrbitMotion.pageEnter,
+                            easing = OrbitMotion.pageInCubic,
+                        ),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(detailWidth)
+                    .fillMaxHeight()
+                    .shadow(OrbitDimens.widePaneShadow, RectangleShape)
+                    .graphicsLayer {
+                        translationX = (1f - enter.value) * size.width * 0.08f
+                        alpha = 0.7f + enter.value * 0.3f
+                    }
+                    .background(colors.background)
+                    .semantics { contentDescription = "任务详情栏" },
+            ) {
+                stateHolder.SaveableStateProvider(screenStateKey(detail)) {
+                    DetailScreen(
+                        state = state,
+                        taskId = detail.taskId,
+                        embedded = true,
+                        onClose = { state.back() },
+                    )
+                }
             }
         }
     }
@@ -348,10 +472,8 @@ private fun OrbitBottomNav(
     modifier: Modifier = Modifier,
 ) {
     val today = todayLocal().epochDay()
-    val todayCount = remember(state.repo.tasksRevision, today) {
-        state.repo.activeTasks.count { task ->
-            !task.done && task.dueDate != null && task.dueDate <= today
-        }
+    val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
+        state.repo.insights(today).todayActionCount
     }
     val modules = state.bottomModules
     val items = remember(modules, todayCount) {
@@ -430,11 +552,10 @@ private fun OrbitNavigationRail(
     onMoreExpandedChange: (Boolean) -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val overlay = LocalOverlay.current
     val today = todayLocal().epochDay()
-    val todayCount = remember(state.repo.tasksRevision, today) {
-        state.repo.activeTasks.count { task ->
-            !task.done && task.dueDate != null && task.dueDate <= today
-        }
+    val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
+        state.repo.insights(today).todayActionCount
     }
     NavigationRail(
         modifier = Modifier.fillMaxHeight(),
@@ -444,6 +565,13 @@ private fun OrbitNavigationRail(
         minWidth = 88.dp,
         expandedWidth = 280.dp,
     ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            OrbitIconButton(
+                icon = OrbitIconName.ellipsis,
+                contentDescription = "打开命令面板",
+                onClick = { showCommandPalette(state, overlay) },
+            )
+        }
         state.bottomModules.forEach { module ->
             NavigationRailItem(
                 selected = state.activeModule == module,

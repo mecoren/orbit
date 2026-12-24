@@ -9,11 +9,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * 根装配消费，热进程生效；消费后归零允许连续触发同一快捷键）。
  *
  * - `Ctrl/Cmd+N` 新建任务；`Ctrl/Cmd+F`/`Ctrl/Cmd+K` 全局搜索；
- * - `Ctrl/Cmd+,` 设置；`Esc` 返回（先关弹层再退栈，无路可退时无副作用）。
+ * - `Ctrl/Cmd+Shift+P` 命令面板；`Ctrl/Cmd+,` 设置；`Esc` 返回（先关弹层再退栈，无路可退时无副作用）。
  */
 enum class AppShortcut {
     NEW_TASK,
     SEARCH,
+    PALETTE,
     SETTINGS,
     TODAY,
     BACK,

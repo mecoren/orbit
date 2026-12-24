@@ -58,6 +58,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.OrbitToastHost
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.showCommandPalette
 import cn.wait.orbit.cmp.ui.shell.HomeShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -239,6 +240,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
         when (shortcut) {
             AppShortcut.NEW_TASK -> showQuickAdd(state, overlay)
             AppShortcut.SEARCH -> state.selectModule(NavModule.SEARCH)
+            AppShortcut.PALETTE -> showCommandPalette(state, overlay)
             AppShortcut.SETTINGS -> state.selectModule(NavModule.SETTINGS)
             AppShortcut.TODAY -> state.selectModule(NavModule.TODAY)
             AppShortcut.BACK -> when {
@@ -278,13 +280,11 @@ private fun OrbitRoot(repo: OrbitRepository) {
     // 仅任务数据变化时刷新小组件（主题/同步历史等 settings 写入不重扫全表）；
     // 快照构建与编码放后台线程，主线程只收结果。
     LaunchedEffect(state.repo.tasksRevision) {
+        val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
+        val now = Clock.System.now().toEpochMilliseconds()
         val snapshot =
             withContext(Dispatchers.Default) {
-                cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
-                    tasks = repo.activeTasks,
-                    today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay(),
-                    now = Clock.System.now().toEpochMilliseconds(),
-                )
+                repo.insights(today).widgetSnapshot.copy(updatedAt = now)
             }
         cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
     }
@@ -345,7 +345,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
         val body =
             if (settings.digestEnabled) {
                 withContext(Dispatchers.Default) {
-                    cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay())
+                    state.repo.insights(todayLocal().epochDay()).digestBody
                 }
             } else {
                 ""
@@ -362,12 +362,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
     LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision) {
         val count =
             withContext(Dispatchers.Default) {
-                val today = todayLocal().epochDay()
-                val archived = state.repo.archivedProjects.map { it.id }.toSet()
-                state.repo.activeTasks.count { task ->
-                    !task.done && task.dueDate != null && task.dueDate <= today &&
-                        (task.projectId == null || task.projectId !in archived)
-                }
+                state.repo.insights().todayActionCount
             }
         BadgePlatform.setCount(count)
     }

@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -47,12 +49,14 @@ import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.SearchQuery
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitHighlightedText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
@@ -64,6 +68,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.showCommandPalette
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import kotlinx.coroutines.delay
@@ -77,8 +82,10 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 @Composable
 fun SearchScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
+    val overlay = LocalOverlay.current
     var query by remember { mutableStateOf("") }
     var debounced by remember { mutableStateOf("") }
+    val parsed = remember(query) { SearchQuery.parse(query) }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     // 300ms 防抖：逐键全表扫描（标题/描述/评论）会在 20k 任务下阻塞输入。
@@ -90,36 +97,58 @@ fun SearchScreen(state: OrbitAppState) {
             debounced = query
         }
     }
-    // 全表扫描（20k 任务 + 评论）移出主线程；区分加载/失败/空结果，防抖窗口内
-    // 不再拿旧空结果误报「没有找到相关内容」（对齐 Flutter 搜索三态）。
+    // 全文/结构化查询均移出主线程；区分加载/失败/空结果，防抖窗口内不再拿
+    // 旧空结果误报「没有找到相关内容」（对齐 Flutter 搜索三态）。
     var result by remember {
         mutableStateOf(cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList()))
     }
+    var unmatched by remember { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(debounced, state.repo.tasksRevision, state.repo.projectsRevision) {
         if (debounced.isBlank()) {
             result = cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList())
+            unmatched = emptyList()
             loading = false
             error = null
         } else {
             loading = true
             error = null
+            val effective = SearchQuery.parse(debounced)
             val outcome =
                 withContext(Dispatchers.Default) {
-                    runCatching { state.repo.search(debounced) }
+                    runCatching {
+                        if (effective.structured) {
+                            val found = state.repo.searchQuery(effective)
+                            found.result to found.unmatched
+                        } else {
+                            state.repo.search(debounced) to emptyList()
+                        }
+                    }
                 }
             outcome
-                .onSuccess { result = it }
-                .onFailure { error = it.message ?: "搜索失败" }
+                .onSuccess {
+                    result = it.first
+                    unmatched = it.second
+                }.onFailure { error = it.message ?: "搜索失败" }
             loading = false
         }
     }
+    val effectiveQuery = remember(debounced) { SearchQuery.parse(debounced) }
     val pending = query.isNotBlank() && (query != debounced || loading)
     val empty = result.tasks.isEmpty() && result.projects.isEmpty() && result.comments.isEmpty()
     OrbitGlassHeaderPage(
         header = {
-            OrbitPageHeader(title = "搜索")
+            OrbitPageHeader(
+                title = "搜索",
+                actions = {
+                    OrbitIconButton(
+                        icon = OrbitIconName.ellipsis,
+                        contentDescription = "打开命令面板",
+                        onClick = { showCommandPalette(state, overlay) },
+                    )
+                },
+            )
         },
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
@@ -146,11 +175,37 @@ fun SearchScreen(state: OrbitAppState) {
                 },
             )
         }
+        if (parsed.tokens.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                parsed.tokens.forEach { token ->
+                    OrbitChip(
+                        text = "${token.label} ×",
+                        selected = true,
+                        onClick = { query = parsed.withoutToken(token) },
+                    )
+                }
+                if (parsed.tokens.size > 1) {
+                    OrbitChip(
+                        text = "清除筛选",
+                        selected = false,
+                        onClick = { query = parsed.clearFilters() },
+                    )
+                }
+            }
+        }
         if (query.isBlank()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 OrbitEmptyState(
                     icon = OrbitIconName.search,
                     title = "输入关键词，搜索任务、项目或评论",
+                    hint = "支持 project:名称、tag:名称、is:done、due:overdue、priority:>=3、has:reminder",
                 )
             }
             return@Column
@@ -179,7 +234,11 @@ fun SearchScreen(state: OrbitAppState) {
         }
         if (empty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                OrbitEmptyState(icon = OrbitIconName.search, title = "没有找到相关内容")
+                OrbitEmptyState(
+                    icon = OrbitIconName.search,
+                    title = "没有找到相关内容",
+                    hint = if (unmatched.isNotEmpty()) "未找到${unmatched.joinToString("、")}" else null,
+                )
             }
             return@Column
         }
@@ -193,11 +252,13 @@ fun SearchScreen(state: OrbitAppState) {
             if (result.tasks.isNotEmpty()) {
                 item(key = "tasks-label") { OrbitSectionLabel("任务", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 // 对齐 Flutter：搜索结果只读（完成/删除进详情做），结果走虚拟化列表。
+                val highlightTerms =
+                    if (effectiveQuery.structured) effectiveQuery.highlightTerms else listOf(debounced)
                 items(result.tasks, key = { "st-${it.id}" }) { task ->
                     SearchTaskResultRow(
                         task = task,
                         state = state,
-                        query = debounced,
+                        highlightTerms = highlightTerms,
                         onClick = { state.openTask(task.id) },
                     )
                 }
@@ -275,7 +336,7 @@ fun SearchScreen(state: OrbitAppState) {
  * 不带勾选框与侧滑——完成/删除操作进详情做。
  */
 @Composable
-private fun SearchTaskResultRow(task: Task, state: OrbitAppState, query: String, onClick: () -> Unit) {
+private fun SearchTaskResultRow(task: Task, state: OrbitAppState, highlightTerms: List<String>, onClick: () -> Unit) {
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val done = task.done
@@ -304,7 +365,7 @@ private fun SearchTaskResultRow(task: Task, state: OrbitAppState, query: String,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    highlightQuery = query,
+                    highlightQueries = highlightTerms,
                     highlightColor = colors.accent,
                 )
                 if (project != null) {
