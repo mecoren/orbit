@@ -1,7 +1,9 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.navigation.AppShortcut
 import cn.wait.orbit.cmp.navigation.NavIntent
 import cn.wait.orbit.cmp.navigation.PendingNavigation
+import cn.wait.orbit.cmp.navigation.PendingShortcuts
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,6 +15,7 @@ class NavIntentTest {
     @AfterTest
     fun clean() {
         PendingNavigation.consume()
+        PendingShortcuts.consume()
     }
 
     @Test
@@ -44,5 +47,16 @@ class NavIntentTest {
         assertEquals(7, value.taskId)
         assertEquals("snooze", value.action)
         assertEquals(9, value.reminderId)
+    }
+
+    @Test
+    fun desktopShortcutEventsRoundTripAndConsume() {
+        assertNull(PendingShortcuts.events.value)
+        PendingShortcuts.emit(AppShortcut.SEARCH)
+        assertEquals(AppShortcut.SEARCH, PendingShortcuts.events.value)
+        PendingShortcuts.consume()
+        assertNull(PendingShortcuts.events.value)
+        PendingShortcuts.emit(AppShortcut.NEW_TASK)
+        assertEquals(AppShortcut.NEW_TASK, PendingShortcuts.events.value)
     }
 }

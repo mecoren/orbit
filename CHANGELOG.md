@@ -34,6 +34,12 @@
 - **产物**：release `orbit-gpui.exe` **38,086,656 B（36.32MiB）** sha256 `e8c87ee73569d0c0d9f0a4ac09874a48658119b9f66a54909ef6e3611c6eb569`；NSIS `Orbit-GPUI_0.1.5_x64-setup.exe` **10,344,546 B（9.87MiB）** sha256 `ade25e45a4ef073edf3eb4942100b1b57c8789aeb84ebe93e79784ba240737fb`（`INSTALLER_OK`）。
 - **文档/边界**：新增 `docs/49_gpui-r61-performance-ui-2026-12-24.md`（差距、实现、A/B 与 debug 基准、复跑命令）；遗留：详情/新建日期紧凑格式（`MM-DD` vs Tauri `yyyy-MM-dd`）、新浮层未单列 UIA 脚本、`present` 路径未重采沿用 R58 0.57ms/6.27ms、非 Windows/读屏/多屏与真机拖拽回归等既有边界。
 
+### CMP 第三十七轮：桌面快捷键、搜索命中高亮与勾选触感（2026-12-24）
+
+- **功能覆盖**：新增桌面全局快捷键 `AppShortcut` / `PendingShortcuts` 通道与 `DesktopMain` 键盘映射（`Ctrl/Cmd+N` 新建任务、`Ctrl/Cmd+F`/`K` 搜索、`Ctrl/Cmd+,` 设置、`Esc` 返回），`OrbitApp` 根装配消费（新建走快速添加、返回先关弹层再退栈）。
+- **UI 表现力**：搜索命中片段高亮（`OrbitHighlightedText` + 纯函数 `highlightRanges`：大小写不敏感/不重叠/trim；任务标题与完成态划线叠加，项目/评论同步高亮）；`OrbitCheckbox` 勾选/取消补系统触感（`ToggleOn/ToggleOff`）。
+- **验证**：`:desktopApp:classes` 编译通过；新增 `HighlightRangesTest` 4 例、快捷键通道用例与根装配 UI 链路用例；`style-check` / `parity-check` / `token-parity` 85/85 / `ktlint-check` 全绿；全量 `desktopTest` **362/362**（0 fail / 0 skip）见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round37.md`。
+
 ### CMP 第三十六轮：动效体系、完成态划线动画与筛选热路径（2026-12-24）
 
 - **UI 表现力**：新增 `core/theme/OrbitMotion.kt` 动效 Token（与 Flutter `AppMotion` 同源的时长/曲线/缩放档）；新增 `OrbitStrikethroughText` 完成态标题划线动画（真实 `Text` 节点 + 行度量绘制 1.5dp 删除线自左向右 260ms 绘入 + 文字色过渡，首帧即终态），接入任务行/详情标题与子任务/四象限/搜索行/看板卡/表格行 7 处；任务行收藏/我的一天切换加颜色过渡与 1.3× 弹跳，`OrbitChip` 颜色过渡，页头进度线平滑推进，FAB 按压缩放 + 长按触感，`OrbitAppState.navForward` 驱动入栈/出栈页轻滑入淡入转场。

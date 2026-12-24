@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.state.ToggleableState
@@ -426,6 +428,7 @@ fun OrbitCheckbox(
     compact: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
+    val haptics = LocalHapticFeedback.current
     val ring = Priority.ringColor(priority)?.let(::hexColor)
     val targetW = if (compact) 44.dp else if (size < 48.dp) 48.dp else size
     val targetH = if (compact) size else if (size < 48.dp) 48.dp else size
@@ -436,7 +439,12 @@ fun OrbitCheckbox(
                 value = checked,
                 enabled = enabled,
                 role = Role.Checkbox,
-                onValueChange = { onClick() },
+                onValueChange = {
+                    haptics.performHapticFeedback(
+                        if (checked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                    )
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {

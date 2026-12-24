@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -46,9 +47,23 @@ fun OrbitStrikethroughText(
     lineHeight: TextUnit = TextUnit.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    /** 搜索命中高亮（空串不处理）；与完成态划线可同时生效。 */
+    highlightQuery: String = "",
+    highlightColor: Color = Color.Unspecified,
 ) {
     val progress = remember { Animatable(if (done) 1f else 0f) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val annotated = remember(text, highlightQuery, highlightColor) {
+        buildAnnotatedString {
+            append(text)
+            if (highlightQuery.isNotBlank() && highlightColor != Color.Unspecified) {
+                val span = highlightSpanStyle(highlightColor)
+                highlightRanges(text, highlightQuery).forEach { range ->
+                    addStyle(span, range.first, range.last + 1)
+                }
+            }
+        }
+    }
     LaunchedEffect(done) {
         progress.animateTo(
             targetValue = if (done) 1f else 0f,
@@ -56,7 +71,7 @@ fun OrbitStrikethroughText(
         )
     }
     Text(
-        text = text,
+        text = annotated,
         color = lerp(color, doneColor, progress.value),
         fontSize = fontSize,
         fontWeight = fontWeight,

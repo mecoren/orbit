@@ -42,7 +42,9 @@ import cn.wait.orbit.cmp.core.platform.BiometricVault
 import cn.wait.orbit.cmp.core.platform.DigestPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.navigation.AppShortcut
 import cn.wait.orbit.cmp.navigation.NavIntent
+import cn.wait.orbit.cmp.navigation.PendingShortcuts
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.ui.sheets.PendingImage
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
@@ -227,6 +229,23 @@ private fun OrbitRoot(repo: OrbitRepository) {
 
     // 通知点击 / 通知动作：StateFlow 持续收集，冷启动与热进程一致生效。
     val navIntent by PendingNavigation.intents.collectAsState()
+    // 桌面键盘快捷键（Ctrl+N 新建 / Ctrl+F 搜索 / Ctrl+, 设置 / Esc 返回）：
+    // 与通知意图同构，桌面壳写入、根装配消费；Esc 先关弹层再退栈。
+    val shortcut by PendingShortcuts.events.collectAsState()
+    LaunchedEffect(shortcut) {
+        when (shortcut) {
+            AppShortcut.NEW_TASK -> showQuickAdd(state, overlay)
+            AppShortcut.SEARCH -> state.selectModule(NavModule.SEARCH)
+            AppShortcut.SETTINGS -> state.selectModule(NavModule.SETTINGS)
+            AppShortcut.TODAY -> state.selectModule(NavModule.TODAY)
+            AppShortcut.BACK -> when {
+                overlay.content != null -> overlay.dismiss()
+                state.canGoBack || state.hasModuleHistory -> state.back()
+            }
+            null -> Unit
+        }
+        if (shortcut != null) PendingShortcuts.consume()
+    }
     // 桌面小组件：数据面随每次 mutation 刷新；勾选队列在每次回前台时落库。
     val widgetResumption by cn.wait.orbit.cmp.core.platform.WidgetEvents.resumptions.collectAsState()
     // 通知动作队列：锁屏/杀进程期间点「完成/推迟」先入持久队列，回前台/解锁后落库。
