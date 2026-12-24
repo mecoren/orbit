@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R62（切片 3）：GPUI 全局搜索关键词高亮与选中指示条（2026-12-24）
+
+- **UI 表现力**：新增 `logic::highlight_ranges`（大小写不敏感、非重叠、字符边界安全的命中区间，支持 Unicode 小写展开）；全局搜索标题/副标题命中片段以主题强调色 + 16% 强调底 + 半粗体高亮，未命中回落普通文本；键盘选中行补 2px 左缘强调色指示条（与导航选中同语言）。
+- **验证**：`pure_logic` **173**（新增 `highlight_ranges_match_case_insensitively`）、`workflow` 3、`ui_behavior` 6；check/clippy/fmt 0；debug exe 实机 KimiCU 输入「示例」目检高亮与选中条、`check-geometry` OK、`visual-baseline` 6/6、`e2e-smoke` 21/21；`gpui-parity` 138/23/14、`gpui-style-audit` 100/100、`parity-report` 14/14、`gpui-gate` 14 项、`audit-unbounded` 0 命中。
+- **文档**：新增 `docs/52_gpui-r62-search-highlight.md`（实现、实机证据与边界）。
+
 ### R62（切片 2）：GPUI 日期/时间展示口径对齐 Tauri 规格（2026-12-24）
 
 - **功能/UI 对齐**：表格「开始/截止」改按 `dateTextOf` 口径（±15 天内相对时间，否则 `MM-DD`）并在渲染帧取时；`date_cell` 加溢出裁剪与完整日期悬浮提示（`截止 yyyy-MM-dd HH:mm` / `开始 yyyy-MM-dd`），默认列宽 Start/Due 78→96；详情与新建的开始日期改 `yyyy-MM-dd`、截止/提醒改 `yyyy-MM-dd HH:mm`（统一走 `date_utils::format_date_time/format_ymd`，删除本地重复格式化器）；详情评论相对时间改 `<7 天无空格` + `yyyy-MM-dd` 回落，活动历史时间改绝对 `yyyy-MM-dd HH:mm`；看板卡片截止胶囊补「已逾期 · 截止 M月d日 HH:mm」/「截止 M月d日 HH:mm」悬浮提示（docs/04 §3.4）。

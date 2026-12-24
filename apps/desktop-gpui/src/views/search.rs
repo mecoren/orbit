@@ -27,18 +27,18 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, Window, div, px, rgb,
+    HighlightStyle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role, ScrollHandle,
+    SharedString, Stateful, StyledText, Subscription, Task, TextStyle, Window, div, px, rgb,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::ListFilter;
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
-use crate::theme::{self, Palette, PaletteId, RADIUS_CARD};
+use crate::theme::{self, Palette, PaletteId, RADIUS_CARD, RADIUS_PILL};
 use crate::ui::motion;
 use crate::ui::tokens::{
-    FONT_MD, FONT_SM, FONT_TINY, GROUP_HEADER_HEIGHT, ICON_MD, SPACE_MD, SPACE_XL,
+    FONT_MD, FONT_SM, FONT_TINY, GROUP_HEADER_HEIGHT, ICON_MD, SPACE_MD, SPACE_XL, SPACE_XXS,
 };
 use crate::ui::widgets;
 
@@ -450,13 +450,14 @@ impl SearchOverlay {
             .max_h(px(RESULTS_MAX_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        let keyword = self.input.read(cx).value().trim().to_string();
         let mut current_kind: Option<SearchKind> = None;
         for (index, hit) in self.results.iter().enumerate() {
             if current_kind != Some(hit.kind) {
                 current_kind = Some(hit.kind);
                 list = list.child(self.render_group_header(hit.kind, palette));
             }
-            list = list.child(self.render_hit(index, hit, palette, cx));
+            list = list.child(self.render_hit(index, hit, palette, &keyword, cx));
         }
         crate::ui::scrollbar::scrolled(
             &self.scroll,
@@ -488,11 +489,12 @@ impl SearchOverlay {
         index: usize,
         hit: &SearchHit,
         palette: &Palette,
+        keyword: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = *palette;
         let kind = hit.kind;
-        let title: SharedString = hit.title.clone().into();
+        let title = highlighted_text(&hit.title, keyword, p.ink, p.accent, FONT_SM);
         let subtitle = hit.subtitle.clone();
         let icon_color = match kind {
             SearchKind::Task | SearchKind::Comment => p.muted,
@@ -500,8 +502,9 @@ impl SearchOverlay {
         };
         let selected = self.selected == index;
 
-        div()
+        let row = div()
             .id(("search-hit", index))
+            .relative()
             .h(px(RESULT_HEIGHT))
             .flex()
             .items_center()
@@ -510,6 +513,18 @@ impl SearchOverlay {
             .cursor_pointer()
             .when(selected, |row| row.bg(p.hover_strong))
             .hover(move |style| style.bg(p.hover))
+            .when(selected, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(SPACE_MD))
+                        .bottom(px(SPACE_MD))
+                        .w(px(SPACE_XXS))
+                        .rounded(px(RADIUS_PILL))
+                        .bg(p.accent),
+                )
+            })
             .child(widgets::icon(kind.icon(), ICON_MD, icon_color))
             .child(
                 div()
@@ -519,21 +534,23 @@ impl SearchOverlay {
                     .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.ink)
                     .child(title),
+            );
+        row.when_some(subtitle, |row, subtitle| {
+            row.child(
+                div()
+                    .max_w(px(180.))
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(highlighted_text(
+                        &subtitle, keyword, p.faint, p.accent, FONT_TINY,
+                    )),
             )
-            .when_some(subtitle, |row, subtitle| {
-                row.child(
-                    div()
-                        .max_w(px(180.))
-                        .truncate()
-                        .text_size(crate::theme::font(FONT_TINY))
-                        .text_color(p.faint)
-                        .child(SharedString::from(subtitle)),
-                )
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.selected = index;
-                this.activate_selected(cx);
-            }))
+        })
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            this.selected = index;
+            this.activate_selected(cx);
+        }))
     }
 
     /// 遮罩：铺满窗口，点击关闭。
@@ -642,6 +659,43 @@ impl Render for SearchOverlay {
             }))
             .into_any_element()
     }
+}
+
+/// 关键词高亮的单行文本：命中片段用强调色 + 半透明底 + 半粗体，
+/// 其余保持原色；未命中时退回普通文本，避免无谓构造 styled runs。
+fn highlighted_text(text: &str, keyword: &str, color: Hsla, accent: Hsla, size: f32) -> AnyElement {
+    let ranges = crate::logic::highlight_ranges(text, keyword);
+    if ranges.is_empty() {
+        return SharedString::from(text.to_string()).into_any_element();
+    }
+    let font = theme::fonts::ui_font();
+    let default_style = TextStyle {
+        color,
+        font_family: font.family,
+        font_features: font.features,
+        font_fallbacks: font.fallbacks,
+        font_size: px(size).into(),
+        font_weight: FontWeight::NORMAL,
+        font_style: font.style,
+        ..Default::default()
+    };
+    let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ranges
+        .into_iter()
+        .map(|range| {
+            (
+                range,
+                HighlightStyle {
+                    color: Some(accent),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    background_color: Some(accent.opacity(0.16)),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    StyledText::new(SharedString::from(text.to_string()))
+        .with_default_highlights(&default_style, highlights)
+        .into_any_element()
 }
 
 /// 空态 / 加载 / 错误占位行。

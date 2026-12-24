@@ -4268,3 +4268,26 @@ fn date_display_formats_match_tauri_spec() {
         "03-05"
     );
 }
+
+/// 全局搜索关键词高亮：大小写不敏感、非重叠、按原始字节边界切分。
+#[test]
+fn highlight_ranges_match_case_insensitively() {
+    let text = "Todo TODO todo";
+    let ranges = logic::highlight_ranges(text, "todo");
+    let hits: Vec<&str> = ranges.iter().map(|range| &text[range.clone()]).collect();
+    assert_eq!(hits, vec!["Todo", "TODO", "todo"]);
+    for range in &ranges {
+        assert!(text.is_char_boundary(range.start));
+        assert!(text.is_char_boundary(range.end));
+    }
+    let mixed = "周报 Task 周报";
+    let ranges = logic::highlight_ranges(mixed, "周报");
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(&mixed[ranges[0].clone()], "周报");
+    assert_eq!(&mixed[ranges[1].clone()], "周报");
+    assert!(logic::highlight_ranges(text, "").is_empty());
+    assert!(logic::highlight_ranges(text, "xyz").is_empty());
+    assert!(logic::highlight_ranges("", "todo").is_empty());
+    // 无重叠：同一次命中不被重复切分
+    assert_eq!(logic::highlight_ranges("aaaa", "aa").len(), 2);
+}

@@ -687,6 +687,45 @@ pub fn contains_ci(haystack: &str, lower_needle: &str) -> bool {
     }
 }
 
+/// 大小写不敏感子串命中区间（原始文本字节范围，非重叠、升序、落在字符边界）。
+///
+/// 全局搜索高亮用：按 Unicode 小写展开逐字符匹配（支持 `İ` 等多字符映射），
+/// 中文/ASCII/混合关键词与 `contains_ci` 同口径。空关键词返回空集合。
+pub fn highlight_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let mut chars: Vec<(usize, usize, Vec<char>)> = Vec::new();
+    let mut iter = text.char_indices().peekable();
+    while let Some((start, ch)) = iter.next() {
+        let end = iter.peek().map(|(next, _)| *next).unwrap_or(text.len());
+        chars.push((start, end, ch.to_lowercase().collect()));
+    }
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let mut cursor = index;
+        let mut matched = 0;
+        while cursor < chars.len() && matched < needle.len() {
+            let lower = &chars[cursor].2;
+            if needle[matched..].starts_with(lower.as_slice()) {
+                matched += lower.len();
+                cursor += 1;
+            } else {
+                break;
+            }
+        }
+        if matched == needle.len() && cursor > index {
+            ranges.push(chars[index].0..chars[cursor - 1].1);
+            index = cursor;
+        } else {
+            index += 1;
+        }
+    }
+    ranges
+}
+
 fn cmp_optional_ms(
     left: Option<i64>,
     right: Option<i64>,
