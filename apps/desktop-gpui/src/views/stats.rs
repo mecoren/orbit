@@ -1482,7 +1482,7 @@ fn empty_view(p: &Palette) -> AnyElement {
             p,
             widgets::icons::CALENDAR_DAYS,
             "暂无统计数据",
-            "完成一些任务后，这里会出现完成趋势与分布",
+            "创建并完成一些任务后，这里会展示你的完成情况",
         ))
         .into_any_element()
 }

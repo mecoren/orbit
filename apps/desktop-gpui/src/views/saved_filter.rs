@@ -720,6 +720,7 @@ impl SavedFilterDialog {
             .rounded(px(RADIUS))
             .border_1()
             .border_color(p.stroke)
+            .focus_visible(move |style| style.border_color(p.accent))
             .bg(p.control)
             .text_size(crate::theme::font(FONT_XS))
             .text_color(if has_value { p.ink } else { p.muted })
@@ -781,6 +782,7 @@ impl SavedFilterDialog {
                     .cursor_pointer()
                     .text_color(p.muted)
                     .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                    .focus_visible(move |style| style.bg(p.hover).text_color(p.ink))
                     .child(widgets::icon(widgets::icons::X, 12., p.muted))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         match field {

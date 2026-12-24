@@ -31,7 +31,7 @@
 - **功能对齐**：列表状态多选/优先级筛选 + 开始时间排序（空值恒沉底/默认方向/表格开始列）；看板按标签/截止日期分组 + 跨列换主标签/改期 + 列内完成与提醒徽标；同步冲突记录（待处理/全部、载荷解析与字段 diff、损坏禁用、恢复/清空二次确认、中文化）；同步生命周期（启动延迟强制同步、退出 flush 遮罩、标题栏状态钮、后台失败退避、KeyMismatch 自动引导与恢复区解锁/v2 升级/确认）；新建任务描述 Markdown 双态（5000 上限/Esc/Ctrl+Enter）与提醒快捷档/日期时间选择器；QuickAdd 内联截止/提醒/优先级/项目控件（NLP 显式优先）；附件未缓存「立即同步」、32px 缩略图有界缓存、全局 Ctrl+V、移除二次确认、未缓存预览守卫。
 - **UI 优化**：新控件全部走 kit 原语/主题 token/焦点环/motion-reduce；冲突工具条独立换行适配窄窗；新建任务描述焦点与 Esc/Ctrl+Enter 收起闭环。
 - **性能优化**：`visibleTasks` 单遍过滤（视图/状态/优先级/隐藏完成/保存筛选合并）、看板项目列序 computed 缓存、附件缩略图 ≤40 条 LRU、看板标签/截止单遍分桶、排序空值比较器去每比较读信号。
-- **验证**：`nsh check` ok（0 errors/0 warnings）、`tsc --noEmit` 0、无头用例 **143/143 ×2**、`nsh-style-audit` **60/60**、`nsh-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `oss-parity` 全绿；20k 打包探针与产物指纹见 `docs/61_nsh-r78-e2e-2026-12-25.md`。
+- **验证**：`nsh check` ok（0 errors/0 warnings）、`tsc --noEmit` 0、无头用例 **143/143 ×2**、`nsh-style-audit` **60/60**、`nsh-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `oss-parity` 全绿；20k 打包探针与产物指纹见 `docs/62_nsh-r78-e2e-2026-12-25.md`。
 
 ### CMP 第四十轮（阶段二）：灰度发布通道与回滚闭环（2026-12-25）
 

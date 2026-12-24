@@ -2069,6 +2069,7 @@ impl DetailDrawer {
                             .rounded(px(theme::RADIUS_SM))
                             .border_1()
                             .border_color(p.stroke)
+                            .focus_visible(move |style| style.border_color(p.accent))
                             .bg(p.control)
                             .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.ink)
@@ -3846,6 +3847,7 @@ impl DetailDrawer {
                             .track_scroll(&self.desc_scroll)
                             .overflow_y_scroll()
                             .hover(move |style| style.bg(p.hover))
+                            .focus_visible(move |style| style.bg(p.hover))
                             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                                 if *hovered {
                                     this.schedule_desc_preview(cx);
@@ -4359,6 +4361,8 @@ impl DetailDrawer {
                         .min_w_0()
                         .text_size(crate::theme::font(12.))
                         .text_color(if fired { p.danger } else { p.ink })
+                        .rounded(px(theme::RADIUS_SM))
+                        .focus_visible(move |style| style.bg(p.hover))
                         .child(crate::date_utils::format_date_time(remind_at))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.begin_reminder_edit(id, remind_at, is_constant, interval_ms, cx)
@@ -4378,6 +4382,7 @@ impl DetailDrawer {
                         .bg(p.control)
                         .text_size(crate::theme::font(10.))
                         .text_color(p.warn)
+                        .focus_visible(move |style| style.bg(p.hover))
                         .child(format!("持续 · {}", format_constant_interval(interval_ms)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.toggle_reminder_constant(
