@@ -305,6 +305,7 @@ ORBIT_CMP_FFI_LIB=build/ffi/desktop/orbit_cmp_ffi.dll ./gradlew :composeApp:desk
 - 图标运行期解析一次后缓存；玻璃由 Miuix `miuix-blur` 按绘制层采样（页头/底栏/FAB 同源兄弟节点；API<33 / 无 shader 回退实色面）。
 - 启动/内存以模拟器 Release 实测为准（`perf-metrics/cmp-mobile.mjs`：冷启动 p50 约 0.8–2.0s、warm p50 约 0.5–1.0s、PSS 约 32–40MB；阈值缺失/指标缺项 fail-closed exit 1，software-gpu 下 jank 记 null 并按门禁显式 SKIP，不伪造真机帧数据）；20k 纯逻辑探针（过滤/统计/JSON）纳入全量测试。
 - 桌面性能记分板（第三十八轮）：`node ../../perf-metrics/cmp-scorecard.mjs --run --gate` 跑 1k/20k/100k 任务固定夹具并输出 `cmp-scorecard.json`；基线读数与 gates 存 `perf-metrics/cmp-scorecard-baselines.json`，fail-closed 防数量级回归。
+- 快照 + 增量日志（第三十八轮）：生产存储支持日志的平台在单任务编辑时只追加一帧（20k 实测 355B，写放大 34,887×；原整库快照 12.4MB）；同序更新/首尾增删走增量，重排与恢复导入整库兜底；快照带序号、日志帧带 AAD，启动重放并修复坏尾，64 帧/256KB 自动压缩。
 
 ## 发版
 

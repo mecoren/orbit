@@ -9,8 +9,10 @@ import java.nio.file.StandardCopyOption
 /** Application context 由 MainActivity 在 setContent 之前注入。 */
 object AndroidAppContext {
     lateinit var context: Context
+
     /** 当前 Activity（BiometricPrompt 需要 FragmentActivity）；无界面场景为 null。 */
     var activity: androidx.fragment.app.FragmentActivity? = null
+
     fun isInitialized(): Boolean = this::context.isInitialized
 }
 
@@ -27,6 +29,48 @@ private class AndroidOrbitStorage : OrbitStorage {
     private val dir: File get() = AndroidAppContext.context.filesDir
     private val file: File get() = File(dir, "orbit_cmp_data.json")
     private val backup: File get() = File(dir, "orbit_cmp_data.json.bak")
+    private val journal: File get() = File(dir, "orbit_cmp_data.journal")
+
+    override val supportsJournal: Boolean get() = true
+
+    override fun readJournal(): String? =
+        runCatching {
+            if (journal.isFile) journal.readText() else null
+        }.getOrNull()
+
+    override fun appendJournal(line: String) {
+        dir.mkdirs()
+        FileOutputStream(journal, true).use { out ->
+            out.write((line + "\n").encodeToByteArray())
+            out.fd.sync()
+        }
+    }
+
+    override fun writeJournal(text: String) {
+        dir.mkdirs()
+        val tmp = File(dir, "orbit_cmp_data.journal.tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(text.encodeToByteArray())
+            out.fd.sync()
+        }
+        runCatching {
+            Files.move(
+                tmp.toPath(),
+                journal.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }.onFailure {
+            tmp.copyTo(journal, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    override fun clearJournal() {
+        runCatching {
+            if (journal.exists()) Files.delete(journal.toPath())
+        }
+    }
 
     override fun read(): String? {
         val fromFile = runCatching { if (file.isFile) file.readText() else null }.getOrNull()
@@ -59,16 +103,18 @@ private class AndroidOrbitStorage : OrbitStorage {
         prefs.edit().remove("data").apply()
     }
 
-    override fun readBackup(): String? = runCatching {
-        if (backup.isFile) backup.readText() else null
-    }.getOrNull()
+    override fun readBackup(): String? =
+        runCatching {
+            if (backup.isFile) backup.readText() else null
+        }.getOrNull()
 
-    override fun quarantine(text: String): String? = runCatching {
-        dir.mkdirs()
-        val out = File(dir, "orbit_cmp_data.corrupt-${System.currentTimeMillis()}")
-        out.writeText(text)
-        out.absolutePath
-    }.getOrNull()
+    override fun quarantine(text: String): String? =
+        runCatching {
+            dir.mkdirs()
+            val out = File(dir, "orbit_cmp_data.corrupt-${System.currentTimeMillis()}")
+            out.writeText(text)
+            out.absolutePath
+        }.getOrNull()
 }
 
 actual fun createOrbitStorage(): OrbitStorage = AndroidOrbitStorage()

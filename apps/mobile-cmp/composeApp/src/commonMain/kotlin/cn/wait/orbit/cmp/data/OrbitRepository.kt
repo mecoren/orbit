@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -127,6 +128,18 @@ class OrbitRepository(
     private var secretKey: ByteArray? = null
     private var salt: ByteArray? = null
     private var iterations: Int = OrbitCrypto.MASTER_ITERATIONS
+
+    // 快照 + 增量日志状态：只允许在 writeMutex 内改写（load 在单线程初始化期写）。
+    private var persistedData: OrbitData? = null
+    private var journalSeq: Long = 0L
+    private var journalFrames: Int = 0
+    private var journalBytes: Long = 0L
+    private var lastPersistedKey: ByteArray? = null
+    private var lastPersistedSalt: ByteArray? = null
+    private var loadedSeq: Long = 0L
+    private var loadedFrames: Int = 0
+    private var loadedBytes: Long = 0L
+    private val journalEnabled: Boolean get() = asyncPersist && storage.supportsJournal
 
     /** 启动加载异常（主文件损坏/从备份恢复）的可读说明；UI 首帧提示一次。 */
     var loadError: String? by mutableStateOf(null)
@@ -225,6 +238,12 @@ class OrbitRepository(
 
     init {
         active = this
+        persistedData = data
+        journalSeq = loadedSeq
+        journalFrames = loadedFrames
+        journalBytes = loadedBytes
+        lastPersistedKey = secretKey
+        lastPersistedSalt = salt
         // 旧版把同步口令明文存在 SyncConfig 里：首次加载迁成校验器 + 会话，
         // 并清掉明文字段（同一份 settings 会随导出 JSON 落盘）。
         val legacy = data.settings.syncConfig.syncPassword
@@ -236,38 +255,57 @@ class OrbitRepository(
         val pruned = Tombstones.prune(data, todayLocal().epochDay())
         if (pruned !== data) {
             data = pruned
-            persist()
+            persistSync()
         }
     }
 
     /** 当前仓库是否处于加密态（本机存储为信封格式）。 */
     val encrypted: Boolean get() = secretKey != null
 
+    private fun decryptRaw(raw: String): String {
+        if (!EncryptedPayload.isEncrypted(raw)) return raw
+        val pwd = initialPassword ?: throw RepositoryLockedException()
+        val envelope = EncryptedPayload.decode(raw)
+        val key = OrbitCrypto.deriveKey(pwd, envelope.salt.unb64(), envelope.iterations)
+        val plain = try {
+            OrbitCrypto.decrypt(key, envelope.payload.unb64())
+        } catch (e: Throwable) {
+            throw WrongPasswordException()
+        }
+        salt = envelope.salt.unb64()
+        iterations = envelope.iterations
+        secretKey = key
+        return plain.decodeToString()
+    }
+
     private fun load(): OrbitData {
         val raw = initialRaw ?: runCatching { storage.read() }.getOrNull()
-        if (EncryptedPayload.isEncrypted(raw)) {
-            val pwd = initialPassword ?: throw RepositoryLockedException()
-            val envelope = EncryptedPayload.decode(raw!!)
-            val key = OrbitCrypto.deriveKey(pwd, envelope.salt.unb64(), envelope.iterations)
-            val plain = try {
-                OrbitCrypto.decrypt(key, envelope.payload.unb64())
-            } catch (e: Throwable) {
-                throw WrongPasswordException()
-            }
-            salt = envelope.salt.unb64()
-            iterations = envelope.iterations
-            secretKey = key
-            return json.decodeFromString(OrbitData.serializer(), plain.decodeToString())
-        }
         if (!raw.isNullOrBlank()) {
-            decodeOrNull(raw)?.let { return it }
+            val mainOutcome = runCatching { IncrementalJournal.decodeSnapshot(decryptRaw(raw)) }
+            mainOutcome.getOrNull()?.let { return replayJournal(it) }
+            val failure = mainOutcome.exceptionOrNull()
+            if (failure is RepositoryLockedException || failure is WrongPasswordException) throw failure
             // 主文件损坏：优先回退备份；两者都不可用则隔离原文后以空库启动，
             // 绝不再用种子数据覆盖用户文件（旧实现的数据丢失路径）。
-            decodeOrNull(storage.readBackup())?.let {
-                loadError = "数据文件损坏，已从备份恢复"
-                return it
+            val backupRaw = storage.readBackup()
+            if (!backupRaw.isNullOrBlank()) {
+                val backupOutcome = runCatching {
+                    if (!EncryptedPayload.isEncrypted(backupRaw)) {
+                        secretKey = null
+                        salt = null
+                        iterations = OrbitCrypto.MASTER_ITERATIONS
+                    }
+                    IncrementalJournal.decodeSnapshot(decryptRaw(backupRaw))
+                }
+                backupOutcome.getOrNull()?.let {
+                    loadError = "数据文件损坏，已从备份恢复"
+                    return replayJournal(it)
+                }
             }
             val saved = storage.quarantine(raw)
+            secretKey = null
+            salt = null
+            iterations = OrbitCrypto.MASTER_ITERATIONS
             loadError = if (saved != null) {
                 "数据文件无法解析，已留存至 $saved 并以空库启动"
             } else {
@@ -277,33 +315,146 @@ class OrbitRepository(
         return SeedData.build()
     }
 
-    private fun decodeOrNull(raw: String?): OrbitData? =
-        raw?.takeIf { it.isNotBlank() }?.let {
-            runCatching { json.decodeFromString(OrbitData.serializer(), it) }.getOrNull()
+    /**
+     * 重放快照之后的增量日志帧。
+     *
+     * 帧序号必须严格递增且紧接快照序号；快照之前的旧帧（压缩后崩溃残留）跳过。
+     * 尾部截断/损坏/断号时只保留此前有效前缀并原子重写日志，避免后续追加被坏尾拖累。
+     */
+    private fun replayJournal(snapshot: LoadedSnapshot): OrbitData {
+        var current = snapshot.data
+        var seq = snapshot.seq
+        loadedSeq = seq
+        loadedFrames = 0
+        loadedBytes = 0L
+        if (!storage.supportsJournal) return current
+        val rawJournal = runCatching { storage.readJournal() }.getOrNull() ?: return current
+        val lines = rawJournal.split('\n').filter { it.isNotBlank() }
+        if (lines.isEmpty()) {
+            loadedBytes = rawJournal.encodeToByteArray().size.toLong()
+            return current
         }
+        val valid = ArrayList<String>(lines.size)
+        var corrupt = false
+        for (line in lines) {
+            val decoded = try {
+                IncrementalJournal.decodeFrame(line, secretKey)
+            } catch (t: Throwable) {
+                corrupt = true
+                break
+            }
+            if (decoded.seq <= snapshot.seq || decoded.seq <= seq) continue
+            if (decoded.seq != seq + 1) {
+                corrupt = true
+                break
+            }
+            current = IncrementalJournal.apply(current, decoded.delta)
+            seq = decoded.seq
+            valid += line
+        }
+        loadedSeq = seq
+        loadedFrames = valid.size
+        loadedBytes = rawJournal.encodeToByteArray().size.toLong()
+        if (corrupt || valid.size != lines.size) {
+            val repaired = if (valid.isEmpty()) "" else valid.joinToString("\n") + "\n"
+            runCatching {
+                if (repaired.isEmpty()) storage.clearJournal() else storage.writeJournal(repaired)
+            }.onSuccess {
+                loadedBytes = repaired.encodeToByteArray().size.toLong()
+                if (corrupt && loadError == null) loadError = "持久化日志尾部损坏，已恢复到最近完整状态"
+            }
+        }
+        return current
+    }
 
-    private fun persist(value: OrbitData = data) {
-        val plain = json.encodeToString(OrbitData.serializer(), value)
+    private fun writeSnapshotLocked(value: OrbitData, seq: Long) {
+        val plain =
+            if (journalEnabled) {
+                IncrementalJournal.encodeSnapshot(value, seq)
+            } else {
+                json.encodeToString(OrbitData.serializer(), value)
+            }
         val key = secretKey
         val currentSalt = salt
-        val result = if (key != null && currentSalt != null) {
+        if (key != null && currentSalt != null) {
             val cipher = OrbitCrypto.encrypt(key, plain.encodeToByteArray())
-            runCatching { storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher)) }
+            storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher))
         } else {
-            runCatching { storage.write(plain) }
-        }
-        lastPersistError = result.exceptionOrNull()?.let {
-            "本机写盘失败：${it.message ?: it::class.simpleName}"
+            storage.write(plain)
         }
     }
 
     /**
-     * 写路径落盘：生产走后台单飞合并（同批多次 mutation 只写最后一次快照），
+     * 提交一次持久化：能增量表达时只追加一帧日志；超阈值/顺序重排/恢复导入/加密态变化
+     * 走完整快照 + 清日志。调用方必须持有 writeMutex。
+     */
+    private fun persistLocked(value: OrbitData, forceFull: Boolean) {
+        val previous = persistedData
+        val sameKey = secretKey === lastPersistedKey && salt === lastPersistedSalt
+        if (journalEnabled && !forceFull && previous != null && sameKey) {
+            val delta = IncrementalJournal.diff(previous, value)
+            if (delta != null && delta.isEmpty()) {
+                persistedData = value
+                lastPersistError = null
+                return
+            }
+            if (delta != null) {
+                val frame = runCatching { IncrementalJournal.encodeFrame(journalSeq + 1, delta, secretKey) }.getOrNull()
+                if (frame != null) {
+                    val bytes = frame.encodeToByteArray().size.toLong() + 1
+                    val withinLimits = bytes <= ORBIT_DELTA_MAX_BYTES &&
+                        journalFrames + 1 <= ORBIT_JOURNAL_MAX_FRAMES &&
+                        journalBytes + bytes <= ORBIT_JOURNAL_MAX_BYTES
+                    if (withinLimits) {
+                        val appended = runCatching {
+                            storage.appendJournal(frame)
+                            true
+                        }.getOrDefault(false)
+                        if (appended) {
+                            journalSeq += 1
+                            journalFrames += 1
+                            journalBytes += bytes
+                            persistedData = value
+                            lastPersistError = null
+                            return
+                        }
+                    }
+                }
+            }
+        }
+        val nextSeq = journalSeq + 1
+        try {
+            writeSnapshotLocked(value, nextSeq)
+            if (storage.supportsJournal) runCatching { storage.clearJournal() }
+            persistedData = value
+            journalSeq = nextSeq
+            journalFrames = 0
+            journalBytes = 0
+            lastPersistedKey = secretKey
+            lastPersistedSalt = salt
+            lastPersistError = null
+        } catch (t: Throwable) {
+            lastPersistError = "本机写盘失败：${t.message ?: t::class.simpleName}"
+        }
+    }
+
+    /** 直接写完整快照（加密切换/恢复/导入/维护路径）；后台 worker 存在时也在互斥内完成。 */
+    private fun persistSync() {
+        runBlocking {
+            writeMutex.withLock {
+                persistLocked(data, forceFull = true)
+                if (asyncPersist) writtenGeneration = generation
+            }
+        }
+    }
+
+    /**
+     * 写路径落盘：生产走后台单飞合并（同批多次变更只写最后一帧/快照），
      * 测试与显式同步路径直接写盘。
      */
     private fun schedulePersist() {
         if (!asyncPersist) {
-            persist(data)
+            persistSync()
             return
         }
         generation += 1
@@ -315,7 +466,7 @@ class OrbitRepository(
                 writeMutex.withLock {
                     val target = generation
                     if (writtenGeneration < target) {
-                        persist(data)
+                        persistLocked(data, forceFull = false)
                         writtenGeneration = target
                     }
                     if (generation == target) {
@@ -338,9 +489,19 @@ class OrbitRepository(
         val target = generation
         writeMutex.withLock {
             if (writtenGeneration < target) {
-                persist(data)
+                persistLocked(data, forceFull = false)
                 writtenGeneration = target
             }
+        }
+    }
+
+    /** 显式压缩：把当前内存快照写为完整快照并清空增量日志（备份/导出/恢复后可用）。 */
+    suspend fun compact() {
+        if (!asyncPersist || !journalEnabled) return
+        val target = generation
+        writeMutex.withLock {
+            persistLocked(data, forceFull = true)
+            writtenGeneration = target
         }
     }
 
@@ -362,7 +523,7 @@ class OrbitRepository(
                 ),
             )
         }
-        persist()
+        persistSync()
     }
 
     fun disableEncryption(password: String): Boolean {
@@ -371,7 +532,7 @@ class OrbitRepository(
         secretKey = null
         salt = null
         updateSettings { it.copy(masterAuth = MasterAuth()) }
-        persist()
+        persistSync()
         return true
     }
 
@@ -385,7 +546,7 @@ class OrbitRepository(
         updateSettings {
             it.copy(masterAuth = MasterAuth(true, newSalt.b64(), "", OrbitCrypto.MASTER_ITERATIONS))
         }
-        persist()
+        persistSync()
         return true
     }
 
@@ -591,6 +752,7 @@ class OrbitRepository(
         val aliveProjects: List<Project>,
         val activeProjects: List<Project>,
         val archivedProjects: List<Project>,
+        val archivedIds: Set<Long>,
         val sortedProjects: List<Project>,
         val aliveLabels: List<Label>,
         val aliveTemplates: List<TaskTemplate>,
@@ -617,6 +779,12 @@ class OrbitRepository(
             cached.filtersSource === current.savedFilters
         ) {
             return cached
+        }
+        if (cached != null) {
+            tryIncrementalTaskIndexes(cached, current)?.let {
+                derivedIndexes = it
+                return it
+            }
         }
         val aliveProjects = current.projects.filter { it.deletedAt == null }
         val activeProjects = aliveProjects.filter { !it.archived }
@@ -666,6 +834,7 @@ class OrbitRepository(
             aliveProjects = aliveProjects,
             activeProjects = activeProjects,
             archivedProjects = archivedProjects,
+            archivedIds = archivedIds,
             sortedProjects = sortedProjects,
             aliveLabels = aliveLabels,
             aliveTemplates = aliveTemplates,
@@ -679,6 +848,106 @@ class OrbitRepository(
         )
         derivedIndexes = built
         return built
+    }
+
+    /**
+     * 单任务/少量任务原地更新（勾选、改期、改优先级等）的派生索引快速路径：
+     * 列表顺序与归属桶不变时只替换受影响项并增量调整项目计数；其余情况返回 null 走全量重建。
+     */
+    private fun tryIncrementalTaskIndexes(cached: DerivedIndexes, current: OrbitData): DerivedIndexes? {
+        if (cached.projectsSource !== current.projects ||
+            cached.labelsSource !== current.labels ||
+            cached.templatesSource !== current.templates ||
+            cached.filtersSource !== current.savedFilters
+        ) {
+            return null
+        }
+        val delta = IncrementalJournal.diffTasks(cached.tasksSource, current.tasks) ?: return null
+        if (delta.prepend.isNotEmpty() || delta.append.isNotEmpty() || delta.remove.isNotEmpty()) return null
+        if (delta.update.isEmpty() || delta.update.size > 8) return null
+        val updates = LinkedHashMap<Long, Task>(delta.update.size)
+        for (task in delta.update) {
+            val old = cached.taskById[task.id] ?: return null
+            if (old.inTrash != task.inTrash) return null
+            val oldActive = !old.inTrash && (old.projectId == null || old.projectId !in cached.archivedIds)
+            val newActive = !task.inTrash && (task.projectId == null || task.projectId !in cached.archivedIds)
+            if (oldActive != newActive) return null
+            updates[task.id] = task
+        }
+        var activeOut = cached.activeTasks
+        var allActiveOut = cached.allActiveTasks
+        var trashOut = cached.trashTasks
+        val openOut = HashMap(cached.openCounts)
+        val totalsOut = HashMap(cached.projectTotals)
+        var allOpen = cached.allOpen
+        var countersChanged = false
+        for ((id, newTask) in updates) {
+            val old = cached.taskById.getValue(id)
+            if (newTask.inTrash) {
+                trashOut = replaceTask(trashOut, id, newTask) ?: return null
+            } else {
+                allActiveOut = replaceTask(allActiveOut, id, newTask) ?: return null
+                val newActive = newTask.projectId == null || newTask.projectId !in cached.archivedIds
+                if (newActive) {
+                    activeOut = replaceTask(activeOut, id, newTask) ?: return null
+                    val oldPid = old.projectId
+                    val newPid = newTask.projectId
+                    val oldDone = old.done
+                    val newDone = newTask.done
+                    if (oldPid != newPid || oldDone != newDone) {
+                        if (oldPid != null) {
+                            val total = (totalsOut[oldPid] ?: 0) - 1
+                            if (total > 0) totalsOut[oldPid] = total else totalsOut.remove(oldPid)
+                            if (!oldDone) {
+                                val open = (openOut[oldPid] ?: 0) - 1
+                                if (open > 0) openOut[oldPid] = open else openOut.remove(oldPid)
+                            }
+                        }
+                        if (newPid != null) {
+                            totalsOut[newPid] = (totalsOut[newPid] ?: 0) + 1
+                            if (!newDone) openOut[newPid] = (openOut[newPid] ?: 0) + 1
+                        }
+                        if (oldDone != newDone) allOpen += if (newDone) -1 else 1
+                        countersChanged = true
+                    }
+                } else if (activeOut.any { it.id == id }) {
+                    return null
+                }
+            }
+        }
+        return DerivedIndexes(
+            tasksSource = current.tasks,
+            projectsSource = current.projects,
+            labelsSource = current.labels,
+            templatesSource = current.templates,
+            filtersSource = current.savedFilters,
+            activeTasks = activeOut,
+            allActiveTasks = allActiveOut,
+            trashTasks = trashOut,
+            aliveProjects = cached.aliveProjects,
+            activeProjects = cached.activeProjects,
+            archivedProjects = cached.archivedProjects,
+            archivedIds = cached.archivedIds,
+            sortedProjects = cached.sortedProjects,
+            aliveLabels = cached.aliveLabels,
+            aliveTemplates = cached.aliveTemplates,
+            aliveFilters = cached.aliveFilters,
+            taskById = HashMap(cached.taskById).also { map -> updates.forEach { (id, task) -> map[id] = task } },
+            projectById = cached.projectById,
+            labelById = cached.labelById,
+            openCounts = if (countersChanged) openOut else cached.openCounts,
+            projectTotals = if (countersChanged) totalsOut else cached.projectTotals,
+            allOpen = allOpen,
+        )
+    }
+
+    private fun replaceTask(list: List<Task>, id: Long, task: Task): List<Task>? {
+        val index = list.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val copy = ArrayList<Task>(list.size)
+        copy.addAll(list)
+        copy[index] = task
+        return copy
     }
 
     val tasks: List<Task> get() = data.tasks
@@ -2510,7 +2779,7 @@ class OrbitRepository(
         val bytesAfter = json.encodeToString(OrbitData.serializer(), next).encodeToByteArray().size
         if (next !== before) data = next
         // 即使无需裁剪也重写一次：规范化格式、回收历史未知字段/空白占用的空间。
-        persist()
+        persistSync()
         val error = lastPersistError
         return StorageMaintenanceResult(
             bytesBefore = bytesBefore,
@@ -2651,7 +2920,7 @@ class OrbitRepository(
         data = imported.copy(nextId = maxOf(imported.nextId, maxId + 1))
         bumpRevisions(previous)
         bumpBusinessWrite(previous, data)
-        persist()
+        persistSync()
         scheduleReminderSync()
         return imported.tasks.size
     }
@@ -3145,7 +3414,7 @@ class OrbitRepository(
         )
         bumpRevisions(previous)
         bumpBusinessWrite(previous, data)
-        persist()
+        persistSync()
         scheduleReminderSync()
         return recorded.size
     }
@@ -3345,7 +3614,7 @@ class OrbitRepository(
         val previous = data
         data = SeedData.build()
         bumpRevisions(previous)
-        persist()
+        persistSync()
     }
 
     // ── 调试测试数据（对齐 Flutter test_data_page / core dev_seed_api）────

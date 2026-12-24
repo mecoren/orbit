@@ -29,8 +29,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.DistributionSlice
 import cn.wait.orbit.cmp.data.StatsCalc
+import cn.wait.orbit.cmp.data.StatsSummary
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -75,6 +78,32 @@ import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
+/** 大数据集统计聚合移到工作线程；小数据集保持同步。 */
+private const val LARGE_STATS_PROJECTION_THRESHOLD = 2_000
+
+@Composable
+private fun rememberStatsSummary(
+    state: OrbitAppState,
+    year: Int,
+    today: LocalDate,
+): StatsSummary {
+    val tasks = state.repo.activeTasks
+    val projects = state.repo.projects
+    if (tasks.size < LARGE_STATS_PROJECTION_THRESHOLD) {
+        return remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+            StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
+        }
+    }
+    val initial = remember { StatsCalc.aggregate(tasks, projects, year, today) }
+    var summary by remember { mutableStateOf(initial) }
+    LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+        summary = withContext(Dispatchers.Default) {
+            StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
+        }
+    }
+    return summary
+}
+
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
 @Composable
 fun StatsScreen(state: OrbitAppState) {
@@ -83,10 +112,7 @@ fun StatsScreen(state: OrbitAppState) {
     var year by remember { mutableStateOf(today.year) }
     var refreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
-    val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
-        // 与默认列表同口径：统计排除已归档项目任务（对齐 core 聚合查询）。
-        StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
-    }
+    val summary = rememberStatsSummary(state, year, today)
 
     OrbitGlassHeaderPage(
         header = {
