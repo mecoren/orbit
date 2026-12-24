@@ -41,44 +41,64 @@ object TaskQuery {
             if (task.projectId != null) return false
         }
         val view = spec.quickView ?: return true
-        return when (view) {
-            QuickView.MY_DAY -> !task.done && task.myDayDate == today
-            QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
-            // 计划内：所有有截止日的未完成任务（含逾期与今天），按 先前/今天/明天/稍后 分组。
-            QuickView.UPCOMING -> !task.done && task.dueDate != null
-            // 近 7 天 = 截止 <= 今天+6（含逾期，对齐 Flutter dueTo: weekEnd，不设下界）。
-            QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null &&
-                task.dueDate <= today + 6
-            QuickView.ALL -> true
-            QuickView.OPEN -> !task.done
-            QuickView.DONE -> task.done
-            QuickView.FAVORITE -> !task.done && task.favorite
-            QuickView.NO_DATE -> !task.done && task.dueDate == null
-        }
+        return matchesView(task, view, today)
     }
 
+    /** 快捷视图谓词（单点口径：列表过滤、侧栏计数、保存筛选器共用）。 */
+    private fun matchesView(task: Task, view: QuickView, today: Int): Boolean = when (view) {
+        QuickView.MY_DAY -> !task.done && task.myDayDate == today
+        QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
+        // 计划内：所有有截止日的未完成任务（含逾期与今天），按 先前/今天/明天/稍后 分组。
+        QuickView.UPCOMING -> !task.done && task.dueDate != null
+        // 近 7 天 = 截止 <= 今天+6（含逾期，对齐 Flutter dueTo: weekEnd，不设下界）。
+        QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null &&
+            task.dueDate <= today + 6
+        QuickView.ALL -> true
+        QuickView.OPEN -> !task.done
+        QuickView.DONE -> task.done
+        QuickView.FAVORITE -> !task.done && task.favorite
+        QuickView.NO_DATE -> !task.done && task.dueDate == null
+    }
+
+    /**
+     * 列表筛选：单趟循环完成全部谓词（替代 7 层 Sequence 链，20k 任务下减少
+     * 大量迭代器与 lambda 分配），谓词判定与旧链式实现逐条等价；最后统一排序。
+     */
     fun filter(tasks: List<Task>, spec: TaskListSpec, options: TaskListOptions, projectIds: Set<Long>): List<Task> {
         val today = todayLocal().epochDay()
-        return tasks.asSequence()
-            .filter { matchesSpec(it, spec, projectIds, today) }
-            .filter { spec.conditions == null || matchesConditions(it, spec.conditions, today) }
-            .filter { task ->
-                when {
-                    spec.quickView == QuickView.DONE -> true
-                    !options.hideCompleted -> true
-                    else -> !task.done
-                }
+        val conditions = spec.conditions
+        val view = spec.quickView
+        val hideCompleted = view != QuickView.DONE && options.hideCompleted
+        val statusFilter = options.statusFilter
+        val priorityFilter = options.priorityFilter
+        val labelFilter = options.labelFilter
+        val keyword = options.keyword
+        val hasKeyword = keyword.isNotBlank()
+        val projectScope = if (spec.projectId != null && projectIds.isEmpty()) setOf(spec.projectId) else projectIds
+        val out = ArrayList<Task>(tasks.size)
+        for (task in tasks) {
+            if (task.inTrash) continue
+            if (spec.projectId != null) {
+                if (task.projectId == null || task.projectId !in projectScope) continue
+            } else if (spec.ungrouped) {
+                if (task.projectId != null) continue
             }
-            .filter { options.statusFilter.isEmpty() || it.status in options.statusFilter }
-            .filter { options.priorityFilter.isEmpty() || it.priority in options.priorityFilter }
-            .filter { options.labelFilter.isEmpty() || it.labelIds.any(options.labelFilter::contains) }
-            .filter {
-                options.keyword.isBlank() ||
-                    it.title.contains(options.keyword, ignoreCase = true) ||
-                    it.description?.contains(options.keyword, ignoreCase = true) == true
+            if (view != null && !matchesView(task, view, today)) continue
+            if (conditions != null && !matchesConditions(task, conditions, today)) continue
+            if (hideCompleted && task.done) continue
+            if (statusFilter.isNotEmpty() && task.status !in statusFilter) continue
+            if (priorityFilter.isNotEmpty() && task.priority !in priorityFilter) continue
+            if (labelFilter.isNotEmpty() && task.labelIds.none(labelFilter::contains)) continue
+            if (hasKeyword &&
+                !task.title.contains(keyword, ignoreCase = true) &&
+                task.description?.contains(keyword, ignoreCase = true) != true
+            ) {
+                continue
             }
-            .sortedWith(comparator(spec, options, today))
-            .toList()
+            out += task
+        }
+        out.sortWith(comparator(spec, options, today))
+        return out
     }
 
     /**

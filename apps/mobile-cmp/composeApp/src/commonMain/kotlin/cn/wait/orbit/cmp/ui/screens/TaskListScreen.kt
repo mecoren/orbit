@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,8 @@ import cn.wait.orbit.cmp.data.model.SortKey
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.baseDirection
@@ -89,6 +92,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
 import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
@@ -108,6 +112,33 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
+
+/** 大数据集（≥2000 任务）筛选投影移到工作线程；小数据集保持同步以保证首帧与测试确定性。 */
+private const val LARGE_TASK_PROJECTION_THRESHOLD = 2_000
+
+@Composable
+private fun rememberFilteredTasks(
+    source: List<Task>,
+    spec: TaskListSpec,
+    options: TaskListOptions,
+    projectIds: Set<Long>,
+    tasksRevision: Long,
+    projectsRevision: Long,
+): List<Task> {
+    if (source.size < LARGE_TASK_PROJECTION_THRESHOLD) {
+        return remember(tasksRevision, projectsRevision, spec, options, projectIds) {
+            TaskQuery.filter(source, spec, options, projectIds)
+        }
+    }
+    val initial = remember { TaskQuery.filter(source, spec, options, projectIds) }
+    var projected by remember { mutableStateOf(initial) }
+    LaunchedEffect(tasksRevision, projectsRevision, spec, options, projectIds) {
+        projected = withContext(Dispatchers.Default) {
+            TaskQuery.filter(source, spec, options, projectIds)
+        }
+    }
+    return projected
+}
 
 /**
  * 通用任务列表：快捷视图 / 项目 / 未分组 / 今天页签根共用（对齐 Flutter `SubListScreen`）。
@@ -177,9 +208,14 @@ fun TaskListScreen(
     }
     // 已完成单独拆「已完成」折叠卡，查询时不再用 hideCompleted 过滤掉完成行。
     val listOptions = remember(options) { options.copy(hideCompleted = false) }
-    val filtered = remember(state.repo.tasksRevision, state.repo.projectsRevision, spec, listOptions, projectIds) {
-        TaskQuery.filter(scopedTasks, spec, listOptions, projectIds)
-    }
+    val filtered = rememberFilteredTasks(
+        source = scopedTasks,
+        spec = spec,
+        options = listOptions,
+        projectIds = projectIds,
+        tasksRevision = state.repo.tasksRevision,
+        projectsRevision = state.repo.projectsRevision,
+    )
     val undone = remember(filtered) { filtered.filter { !it.done } }
     val today = todayLocal()
     val todayDay = today.epochDay()
@@ -454,6 +490,7 @@ fun TaskListScreen(
                 ) {
                     val rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit =
                         { task, edge, rowModifier, draggable ->
+                            OrbitReveal(index = task.position.coerceAtLeast(0)) {
                             SwipeableTaskRow(
                                 state = state,
                                 task = task,
@@ -525,6 +562,7 @@ fun TaskListScreen(
                                 selected = task.id in selectedIds,
                                 showProject = spec.projectId == null && state.repo.settings.showProject,
                             )
+                            }
                         }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -605,7 +643,11 @@ fun TaskListScreen(
                                     }
                                 }
                                 if (!collapsed) {
-                                    itemsIndexed(shownTasks, key = { _, task -> task.id }) { index, task ->
+                                    itemsIndexed(
+                                        shownTasks,
+                                        key = { _, task -> task.id },
+                                        contentType = { _, _ -> "task" },
+                                    ) { index, task ->
                                         rowContent(
                                             task,
                                             OrbitCardEdge.of(index, shownTasks.size),
@@ -647,7 +689,11 @@ fun TaskListScreen(
                                             },
                                         )
                                     }
-                                    itemsIndexed(shownOverdueTasks, key = { _, task -> "o-${task.id}" }) { i, task ->
+                                    itemsIndexed(
+                                        shownOverdueTasks,
+                                        key = { _, task -> "o-${task.id}" },
+                                        contentType = { _, _ -> "task-overdue" },
+                                    ) { i, task ->
                                         rowContent(
                                             task,
                                             OrbitCardEdge.of(1 + i, cardSegments),
@@ -670,7 +716,11 @@ fun TaskListScreen(
                                         cursor += 1
                                     }
                                 }
-                                itemsIndexed(shownRestTasks, key = { _, task -> "r-${task.id}" }) { i, task ->
+                                itemsIndexed(
+                                    shownRestTasks,
+                                    key = { _, task -> "r-${task.id}" },
+                                    contentType = { _, _ -> "task-rest" },
+                                ) { i, task ->
                                     rowContent(
                                         task,
                                         OrbitCardEdge.of(cursor + i, cardSegments),
@@ -717,9 +767,7 @@ fun TaskListScreen(
                                         hasMore = hasMore,
                                         total = doneForFooter.size,
                                         onMore = {
-                                            state.openTaskList(
-                                                TaskListSpec(title = "已完成", quickView = QuickView.DONE),
-                                            )
+                                            state.navigate(Screen.Logbook)
                                         },
                                         rowContent = rowContent,
                                     )

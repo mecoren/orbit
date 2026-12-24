@@ -71,6 +71,7 @@ fun OrbitMonthGrid(
     val offset = firstDayOffsetOfMonth(year, month)
     val days = daysInMonth(year, month)
     val cells = 42
+    OrbitReveal(revealKey = "$year-$month") {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
@@ -253,6 +254,7 @@ fun OrbitMonthGrid(
                 }
             }
         }
+    }
     }
 }
 

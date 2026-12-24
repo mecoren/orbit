@@ -14,23 +14,32 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
@@ -139,12 +148,13 @@ fun TaskRow(
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                OrbitStrikethroughText(
                     text = task.title,
-                    color = if (done) muted else colors.titleText,
+                    done = done,
+                    color = colors.titleText,
+                    doneColor = muted,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    textDecoration = if (done) TextDecoration.LineThrough else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -304,15 +314,43 @@ private fun RowStateToggle(
     description: String,
     onClick: () -> Unit,
 ) {
+    val scale = remember { Animatable(1f) }
+    var wasActive by remember { mutableStateOf(active) }
+    LaunchedEffect(active) {
+        if (wasActive != active) {
+            wasActive = active
+            if (active) {
+                scale.animateTo(
+                    targetValue = OrbitMotion.starBounceScale,
+                    animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.decelerate),
+                )
+                scale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(OrbitMotion.normal, easing = OrbitMotion.bounce),
+                )
+            } else {
+                scale.animateTo(1f, animationSpec = tween(OrbitMotion.fast))
+            }
+        }
+    }
+    val tint by animateColorAsState(
+        targetValue = if (active) activeColor else inactiveColor,
+        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        label = "row-toggle-tint",
+    )
     Box(
         modifier = Modifier
             .size(32.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        OrbitIcon(icon, if (active) activeColor else inactiveColor, size = 12.dp)
+        OrbitIcon(icon, tint, size = 12.dp)
     }
 }
 

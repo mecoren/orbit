@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -17,6 +18,7 @@ import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.SeedData
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.ui.components.OrbitCardEdge
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import kotlinx.serialization.json.Json
@@ -91,5 +93,42 @@ class OrbitTaskRowTest {
         // 行点击仍打开详情（空白区域）。
         onNodeWithText("卡片行测试任务").performClick()
         assertTrue(opened, "点标题应触发 onOpen")
+    }
+
+    @Test
+    fun doneTogglePlaysStrikethroughWithoutLosingTextNode() = runSkikoComposeUiTest(size = Size(412f, 160f)) {
+        val repo = OrbitRepository(RowMemoryStorage())
+        val task = Task(
+            id = 9002,
+            uuid = "row-strike-test",
+            title = "完成态划线测试任务",
+            createdAt = 0,
+            updatedAt = 0,
+        )
+        val doneState = androidx.compose.runtime.mutableStateOf(false)
+        setContent {
+            OrbitTheme(darkTheme = false) {
+                Box(Modifier.fillMaxSize()) {
+                    TaskRow(
+                        task = task.copy(
+                            status = if (doneState.value) TaskStatus.DONE else TaskStatus.PENDING,
+                        ),
+                        repo = repo,
+                        onToggle = {},
+                        onOpen = {},
+                        onLongPress = {},
+                        edge = OrbitCardEdge.SINGLE,
+                    )
+                }
+            }
+        }
+        onNodeWithText("完成态划线测试任务").assertExists()
+        // 翻转完成态：删除线 260ms 绘制期间与结束后文字节点始终存在（真实 Text）。
+        doneState.value = true
+        waitForIdle()
+        onNodeWithText("完成态划线测试任务").assertExists()
+        doneState.value = false
+        waitForIdle()
+        onNodeWithText("完成态划线测试任务").assertExists()
     }
 }

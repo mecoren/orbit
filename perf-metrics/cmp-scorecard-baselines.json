@@ -1,0 +1,260 @@
+{
+  "$comment": "CMP 桌面性能记分板（阶段一冻结基线，2026-12-24）。gates 为 fail-closed 拦截阈值，measured 为最近一次实测；--record 只回写 measured，不改 gates。写放大 = 单任务编辑持久化总字节 / 完整快照字节的倒数，阶段二目标为 >=1000。",
+  "$measurement": "CmpScorecardTest：1k/20k/100k 任务；过滤+排序/搜索/统计/单条勾选 200 次/批量完成 2k/JSON 编解码/冷加载/堆；写盘字节由 CountingStorage 统计生产存储编码（encodeDefaults=true）下的一次单任务编辑。",
+  "requiredMetrics": [
+    "heapMb",
+    "filterSortMs",
+    "filterSortP95Ms",
+    "statsMs",
+    "statsP95Ms",
+    "fullSnapshotBytes",
+    "encodeMs",
+    "decodeMs",
+    "coldLoadMs",
+    "searchMs",
+    "searchP95Ms",
+    "singleToggleAvgMs",
+    "singleToggleP95Ms",
+    "singleEditPersistBytes",
+    "singleEditWriteCalls",
+    "writeAmplificationRatio",
+    "batchDoneMs",
+    "singleEditSnapshotWrites",
+    "singleEditJournalAppends"
+  ],
+  "gates": {
+    "1000.heapMb": {
+      "op": "<=",
+      "limit": 64,
+      "rationale": "1k 任务实测 7MB，留足类加载/GC 波动。"
+    },
+    "1000.filterSortMs": {
+      "op": "<=",
+      "limit": 5,
+      "rationale": "实测 0.35ms，拦数量级回归。"
+    },
+    "1000.statsMs": {
+      "op": "<=",
+      "limit": 10,
+      "rationale": "实测 0.9ms。"
+    },
+    "1000.searchMs": {
+      "op": "<=",
+      "limit": 20,
+      "rationale": "实测 3.4ms。"
+    },
+    "1000.coldLoadMs": {
+      "op": "<=",
+      "limit": 60,
+      "rationale": "实测 10.5ms。"
+    },
+    "1000.batchDoneMs": {
+      "op": "<=",
+      "limit": 15,
+      "rationale": "实测 2.8ms。"
+    },
+    "20000.heapMb": {
+      "op": "<=",
+      "limit": 128,
+      "rationale": "实测 23MB。"
+    },
+    "20000.filterSortMs": {
+      "op": "<=",
+      "limit": 40,
+      "rationale": "实测 3.0ms，留 10x 抖动余量。"
+    },
+    "20000.statsMs": {
+      "op": "<=",
+      "limit": 40,
+      "rationale": "实测 2.7ms。"
+    },
+    "20000.searchMs": {
+      "op": "<=",
+      "limit": 80,
+      "rationale": "实测 14.7ms。"
+    },
+    "20000.singleToggleAvgMs": {
+      "op": "<=",
+      "limit": 12,
+      "rationale": "实测 1.16ms/op（异步落盘生产档）。"
+    },
+    "20000.singleToggleP95Ms": {
+      "op": "<=",
+      "limit": 15,
+      "rationale": "实测 3.05ms。"
+    },
+    "20000.encodeMs": {
+      "op": "<=",
+      "limit": 200,
+      "rationale": "实测 39.4ms（encodeDefaults 全量快照）。"
+    },
+    "20000.decodeMs": {
+      "op": "<=",
+      "limit": 300,
+      "rationale": "实测 60.9ms。"
+    },
+    "20000.coldLoadMs": {
+      "op": "<=",
+      "limit": 400,
+      "rationale": "实测 60.5ms；阶段二目标相对基线不回退超过 10%。"
+    },
+    "20000.batchDoneMs": {
+      "op": "<=",
+      "limit": 80,
+      "rationale": "实测 12.5ms。"
+    },
+    "20000.fullSnapshotBytes": {
+      "op": "<=",
+      "limit": 15000000,
+      "rationale": "实测 12,385,096B；生产存储 encodeDefaults=true 口径。"
+    },
+    "20000.singleEditPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "阶段二增量日志帧实测 355B（原整库快照 12,385,183B）；上限 2000B 守住写放大 ≥1000×。"
+    },
+    "20000.writeAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：单任务编辑写放大 = 完整快照字节 / 单帧字节；阶段二实测 34,887×。"
+    },
+    "100000.heapMb": {
+      "op": "<=",
+      "limit": 512,
+      "rationale": "实测 107MB。"
+    },
+    "100000.filterSortMs": {
+      "op": "<=",
+      "limit": 60,
+      "rationale": "实测 5.5ms。"
+    },
+    "100000.statsMs": {
+      "op": "<=",
+      "limit": 80,
+      "rationale": "实测 13.7ms。"
+    },
+    "100000.searchMs": {
+      "op": "<=",
+      "limit": 200,
+      "rationale": "实测 56.9ms；阶段二主线程投影不得阻塞 UI。"
+    },
+    "100000.singleToggleAvgMs": {
+      "op": "<=",
+      "limit": 50,
+      "rationale": "实测 6.9ms/op。"
+    },
+    "100000.batchDoneMs": {
+      "op": "<=",
+      "limit": 120,
+      "rationale": "实测 20.8ms。"
+    },
+    "100000.encodeMs": {
+      "op": "<=",
+      "limit": 1200,
+      "rationale": "实测 225ms。"
+    },
+    "100000.decodeMs": {
+      "op": "<=",
+      "limit": 1800,
+      "rationale": "实测 356.6ms。"
+    },
+    "100000.coldLoadMs": {
+      "op": "<=",
+      "limit": 1800,
+      "rationale": "实测 419.8ms。"
+    },
+    "20000.singleEditSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "单任务编辑不得触发完整快照重写。"
+    },
+    "20000.singleEditJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "单任务编辑合并为 1 帧日志追加。"
+    },
+    "1000.singleEditPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "同一单任务编辑帧不含整库；1000 任务夹具实测 355B。"
+    },
+    "100000.singleEditPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "同一单任务编辑帧不含整库；1000 任务夹具实测 355B。"
+    }
+  },
+  "measured": {
+    "schema": 1,
+    "generatedAt": 1798104643849,
+    "jvm": "25.0.5.1",
+    "os": "Windows 11 amd64",
+    "workloads": {
+      "1000": {
+        "heapMb": 7,
+        "filterSortMs": 0.532,
+        "filterSortP95Ms": 0.614,
+        "statsMs": 1.083,
+        "statsP95Ms": 1.365,
+        "fullSnapshotBytes": 616302,
+        "encodeMs": 9.795,
+        "decodeMs": 16.326,
+        "coldLoadMs": 9.254,
+        "searchMs": 2.045,
+        "searchP95Ms": 3.556,
+        "singleToggleAvgMs": 0.574,
+        "singleToggleP95Ms": 1.368,
+        "singleEditPersistBytes": 355,
+        "singleEditWriteCalls": 1,
+        "singleEditSnapshotWrites": 0,
+        "singleEditJournalAppends": 1,
+        "writeAmplificationRatio": 1736.062,
+        "batchDoneMs": 4.633
+      },
+      "20000": {
+        "heapMb": 22,
+        "filterSortMs": 5.801,
+        "filterSortP95Ms": 8.505,
+        "statsMs": 4.491,
+        "statsP95Ms": 13.605,
+        "fullSnapshotBytes": 12385096,
+        "encodeMs": 56.549,
+        "decodeMs": 134.502,
+        "coldLoadMs": 74.756,
+        "searchMs": 16.802,
+        "searchP95Ms": 19.031,
+        "singleToggleAvgMs": 1.192,
+        "singleToggleP95Ms": 3.078,
+        "singleEditPersistBytes": 355,
+        "singleEditWriteCalls": 1,
+        "singleEditSnapshotWrites": 0,
+        "singleEditJournalAppends": 1,
+        "writeAmplificationRatio": 34887.594,
+        "batchDoneMs": 17.959
+      },
+      "100000": {
+        "heapMb": 108,
+        "filterSortMs": 4.205,
+        "filterSortP95Ms": 5.132,
+        "statsMs": 14.779,
+        "statsP95Ms": 20.339,
+        "fullSnapshotBytes": 62096994,
+        "encodeMs": 288.157,
+        "decodeMs": 508.931,
+        "coldLoadMs": 390.724,
+        "searchMs": 55.979,
+        "searchP95Ms": 57.902,
+        "singleToggleAvgMs": 6.763,
+        "singleToggleP95Ms": 8.208,
+        "singleEditPersistBytes": 355,
+        "singleEditWriteCalls": 1,
+        "singleEditSnapshotWrites": 0,
+        "singleEditJournalAppends": 1,
+        "writeAmplificationRatio": 174921.11,
+        "batchDoneMs": 33.885
+      }
+    },
+    "recordedAt": "2026-12-24T09:31:23.923Z",
+    "host": "win32-x64"
+  }
+}

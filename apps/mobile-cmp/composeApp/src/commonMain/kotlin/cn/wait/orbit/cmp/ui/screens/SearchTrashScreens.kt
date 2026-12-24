@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +50,8 @@ import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
+import cn.wait.orbit.cmp.ui.components.OrbitHighlightedText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -58,6 +59,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.dueShortText
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
+import cn.wait.orbit.cmp.ui.components.OrbitSkeletonList
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -160,8 +162,18 @@ fun SearchScreen(state: OrbitAppState) {
             return@Column
         }
         if (pending && empty) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                OrbitEmptyState(icon = OrbitIconName.search, title = "搜索中…")
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            ) {
+                Text(
+                    "搜索中…",
+                    color = colors.deactivatedText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+                )
+                OrbitSkeletonList(rows = 4)
             }
             return@Column
         }
@@ -182,7 +194,12 @@ fun SearchScreen(state: OrbitAppState) {
                 item(key = "tasks-label") { OrbitSectionLabel("任务", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 // 对齐 Flutter：搜索结果只读（完成/删除进详情做），结果走虚拟化列表。
                 items(result.tasks, key = { "st-${it.id}" }) { task ->
-                    SearchTaskResultRow(task = task, state = state, onClick = { state.openTask(task.id) })
+                    SearchTaskResultRow(
+                        task = task,
+                        state = state,
+                        query = debounced,
+                        onClick = { state.openTask(task.id) },
+                    )
                 }
             }
             if (result.projects.isNotEmpty()) {
@@ -199,9 +216,11 @@ fun SearchScreen(state: OrbitAppState) {
                     ) {
                         Box(Modifier.size(10.dp).clip(CircleShape).background(hexColor(project.hexColor)))
                         Spacer(Modifier.width(16.dp))
-                        Text(
-                            project.title,
+                        OrbitHighlightedText(
+                            text = project.title,
+                            query = debounced,
                             color = colors.titleText,
+                            highlightColor = colors.accent,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -225,7 +244,15 @@ fun SearchScreen(state: OrbitAppState) {
                         OrbitIcon(OrbitIconName.messageCircle, colors.secondaryText, size = 22.dp)
                         Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(comment.content, color = colors.titleText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            OrbitHighlightedText(
+                                text = comment.content,
+                                query = debounced,
+                                color = colors.titleText,
+                                highlightColor = colors.accent,
+                                fontSize = 14.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 "评论于「${task.title}」",
@@ -248,7 +275,7 @@ fun SearchScreen(state: OrbitAppState) {
  * 不带勾选框与侧滑——完成/删除操作进详情做。
  */
 @Composable
-private fun SearchTaskResultRow(task: Task, state: OrbitAppState, onClick: () -> Unit) {
+private fun SearchTaskResultRow(task: Task, state: OrbitAppState, query: String, onClick: () -> Unit) {
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val done = task.done
@@ -268,14 +295,17 @@ private fun SearchTaskResultRow(task: Task, state: OrbitAppState, onClick: () ->
             OrbitIcon(if (done) OrbitIconName.checkCircle2 else OrbitIconName.circle, ring, size = 22.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    task.title,
-                    color = if (done) colors.secondaryText else colors.titleText,
+                OrbitStrikethroughText(
+                    text = task.title,
+                    done = done,
+                    color = colors.titleText,
+                    doneColor = colors.secondaryText,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    textDecoration = if (done) TextDecoration.LineThrough else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    highlightQuery = query,
+                    highlightColor = colors.accent,
                 )
                 if (project != null) {
                     Spacer(Modifier.height(2.dp))

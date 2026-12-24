@@ -87,6 +87,13 @@
 - **验证**：`orbit-core --lib` **999 passed**（含 3 个新等价/连接复用用例；本机 `TEMP` 指仓库 `target/tmp`）、GPUI `pure_logic` 171 / `workflow` 3 / `ui_behavior` 6、check/clippy/fmt 0、release `e2e-smoke` **21/21**、静态门禁全绿；新 release exe 38,113,792 B sha256 `93e8271a…`；NSIS 未重打。
 - **文档**：新增 `docs/50_gpui-r62-snapshot-fast-path.md`（审计、实现、A/B 读数与遗留）。
 
+### CMP 第三十八轮：三线优化交付（2026-12-24）
+
+- **性能记分板（阶段一）**：新增 `CmpScorecardTest`（1k/20k/100k 任务过滤/统计/搜索/勾选/批量/编解码/冷加载/堆/落盘字节）与 `perf-metrics/cmp-scorecard.mjs` fail-closed 门禁，冻结基线读数；实测生产存储 `encodeDefaults=true` 下 20k 完整快照 12,385,096B，单任务编辑整库写盘 12,385,183B（写放大 1×），100k 冷加载 420ms、搜索 56.9ms，作为阶段二运行时引擎主攻依据。
+- **运行时数据引擎（阶段二）**：单任务/≤8 条同序更新走增量派生索引（项目计数/未完成数增量维护，全量兜底）；≥2000 任务列表筛选与统计投影移到工作线程（保留上一结果防闪空）；桌面/Android/iOS 存储新增快照 + 增量日志：单任务编辑只追加一帧（20k 实测 **355B vs 12,385,183B，写放大 34,887×**；100k 174,921×），加密帧 AAD 绑定序号，坏尾/截断修复、压缩残留跳过、重排/恢复/导入整库兜底，并发写入基准硬门禁 `≥1000×`。
+- **UI 表现力（阶段三）**：新增统一 `orbitTween`/`orbitSpring` 与「减弱动态效果」开关（外观页持久化、根装配注入）；新增按压弹簧/微光骨架/数值滚动/错峰入场原语；任务行、详情标题、统计数字与分布条/热力图、日历月网格、搜索骨架、同步阶段结果、FAB 按压接入；减弱动态时全部直接落终态并保留读屏语义。
+- **功能覆盖（阶段四）**：新增 Logbook 完成历史页（「更多」菜单 + 已完成卡入口、项目/时间筛选、恢复/删除撤销、空态）；看板卡片拖拽把手跨列改归属（项目/状态/优先级/标签换主/截止桶五档纯函数落点 + 撤销 + 浮层高亮）；表格五列表头排序（升降序、空值沉底、排序键/方向持久化）。
+
 ### R61：GPUI 综合冲刺——UI 表现力、功能覆盖与运行时性能（2026-12-24）
 
 - **功能覆盖**：详情描述悬浮预览对齐 Tauri `DescriptionPreviewHover`——设置开关/延迟热同步、仅描述溢出 256px 限高且非编辑态触发、根级左侧浮层（`desc_preview_layout` 左侧翻转/下缘上移/窄窗收缩）、60vh 封顶可滚动、167ms 淡入 + 4px 滑入、移开/切任务/进入编辑即收起；拖拽落点外松手后 `window.on_next_frame` 兜底清理 `drag_hover`/`project_drag_hover`/`ungrouped_drag_hover`/`timeline_preview`/`timeline_drag_origin` 残留（docs/46 F6 登记项，延后一帧规避与 `on_drop` 顺序冲突）。
@@ -95,6 +102,18 @@
 - **验证/门禁**：`pure_logic` **166→171 ×2**、`workflow` 3 ×2、`ui_behavior` 6 ×2；`check --bins --examples` / `clippy --lib -D warnings` / `fmt --check` 0；release `e2e-smoke` **21/21 ×2**、`check-geometry` OK ×2、`visual-baseline` **6/6**（maxDistance=6）×2；`gpui-parity` 138/23/13、`gpui-style-audit` 100/100、`parity-report` 14/14、`ui-entry-parity`/`cross-shell-geometry`/`gpui-gate --gate`（14 项）/`audit-unbounded --gate`（0）/`oss-parity --gate`/`VERSION_SYNC_OK 0.1.5`/`release-artifacts-audit --gate`（stale=0 missing=0）各两遍全绿；20k 同窗口 A/B `first_frame` 610→547ms（中位，噪声内偏优）、`render p95` 0.484→0.468ms（噪声内持平）、`render max` 23.17→5.98ms；debug 实机 hover 目检描述悬浮预览通过（截图 `docs/screenshots/gpui-r61-desc-preview.png` 本机留存）。
 - **产物**：release `orbit-gpui.exe` **38,086,656 B（36.32MiB）** sha256 `e8c87ee73569d0c0d9f0a4ac09874a48658119b9f66a54909ef6e3611c6eb569`；NSIS `Orbit-GPUI_0.1.5_x64-setup.exe` **10,344,546 B（9.87MiB）** sha256 `ade25e45a4ef073edf3eb4942100b1b57c8789aeb84ebe93e79784ba240737fb`（`INSTALLER_OK`）。
 - **文档/边界**：新增 `docs/49_gpui-r61-performance-ui-2026-12-24.md`（差距、实现、A/B 与 debug 基准、复跑命令）；遗留：详情/新建日期紧凑格式（`MM-DD` vs Tauri `yyyy-MM-dd`）、新浮层未单列 UIA 脚本、`present` 路径未重采沿用 R58 0.57ms/6.27ms、非 Windows/读屏/多屏与真机拖拽回归等既有边界。
+
+### CMP 第三十七轮：桌面快捷键、搜索命中高亮与勾选触感（2026-12-24）
+
+- **功能覆盖**：新增桌面全局快捷键 `AppShortcut` / `PendingShortcuts` 通道与 `DesktopMain` 键盘映射（`Ctrl/Cmd+N` 新建任务、`Ctrl/Cmd+F`/`K` 搜索、`Ctrl/Cmd+,` 设置、`Esc` 返回），`OrbitApp` 根装配消费（新建走快速添加、返回先关弹层再退栈）。
+- **UI 表现力**：搜索命中片段高亮（`OrbitHighlightedText` + 纯函数 `highlightRanges`：大小写不敏感/不重叠/trim；任务标题与完成态划线叠加，项目/评论同步高亮）；`OrbitCheckbox` 勾选/取消补系统触感（`ToggleOn/ToggleOff`）。
+- **验证**：`:desktopApp:classes` 编译通过；新增 `HighlightRangesTest` 4 例、快捷键通道用例与根装配 UI 链路用例；`style-check` / `parity-check` / `token-parity` 85/85 / `ktlint-check` 全绿；全量 `desktopTest` **362/362**（0 fail / 0 skip）见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round37.md`。
+
+### CMP 第三十六轮：动效体系、完成态划线动画与筛选热路径（2026-12-24）
+
+- **UI 表现力**：新增 `core/theme/OrbitMotion.kt` 动效 Token（与 Flutter `AppMotion` 同源的时长/曲线/缩放档）；新增 `OrbitStrikethroughText` 完成态标题划线动画（真实 `Text` 节点 + 行度量绘制 1.5dp 删除线自左向右 260ms 绘入 + 文字色过渡，首帧即终态），接入任务行/详情标题与子任务/四象限/搜索行/看板卡/表格行 7 处；任务行收藏/我的一天切换加颜色过渡与 1.3× 弹跳，`OrbitChip` 颜色过渡，页头进度线平滑推进，FAB 按压缩放 + 长按触感，`OrbitAppState.navForward` 驱动入栈/出栈页轻滑入淡入转场。
+- **运行时性能**：`TaskQuery.filter` 7 层 `Sequence` 链改单趟循环（谓词逐条等价，`matchesView` 单点），20k 任务过滤+排序桌面实测 7–13ms；`PerformanceProbeTest` 补 20k 任务 `toggleDone` 200 次写路径探针（1.5–4ms/op）。
+- **验证**：全量 `desktopTest` **356/356**（0 fail / 0 skip，新增 2 例）；`style-check` / `parity-check` / `token-parity` 85/85 / `ktlint-check` / `sync-version` / `version-monotonic` / `release-log-check` / `release-readiness` / `release-rollback --self-test` 全绿；计划与边界见 `apps/mobile-cmp/docs/PLAN-2026-12-24-round36.md`。字面「1000 倍」不可验证，按可测最大幅度改进并登记剩余架构项（增量索引/分段持久化）。
 
 ### R60：GPUI 端到端全流程——F6 功能长尾收口、UI 细节与渲染热路径（2026-12-24）
 

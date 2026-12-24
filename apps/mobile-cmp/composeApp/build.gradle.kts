@@ -70,3 +70,8 @@ kotlin {
         }
     }
 }
+
+// 100k 任务记分板同时保留两份快照与落盘字符串，默认测试堆会 OOM；统一给桌面测试 1.5G。
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    maxHeapSize = "1536m"
+}

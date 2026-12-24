@@ -2,6 +2,9 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -9,8 +12,10 @@ import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.SeedData
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.navigation.AppShortcut
 import cn.wait.orbit.cmp.navigation.NavIntent
 import cn.wait.orbit.cmp.navigation.PendingNavigation
+import cn.wait.orbit.cmp.navigation.PendingShortcuts
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -43,6 +48,7 @@ class NavigationIntentUiTest {
     @After
     fun clean() {
         PendingNavigation.consume()
+        PendingShortcuts.consume()
     }
 
     @Test
@@ -57,6 +63,34 @@ class NavigationIntentUiTest {
 
         onNodeWithText("任务详情").assertExists()
         assertEquals(taskId, repo.task(taskId)?.id)
+    }
+
+    @Test
+    fun desktopShortcutEventsDriveSearchQuickAddSettingsAndBack() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+        val repo = OrbitRepository(IntentStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+
+        PendingShortcuts.emit(AppShortcut.SEARCH)
+        waitForIdle()
+        onNodeWithText("输入关键词，搜索任务、项目或评论").assertExists()
+
+        PendingShortcuts.emit(AppShortcut.BACK)
+        waitForIdle()
+        // 模块历史回到今天页签根（视图菜单标题存在）。
+        onNodeWithContentDescription("视图菜单").assertExists()
+
+        PendingShortcuts.emit(AppShortcut.NEW_TASK)
+        waitForIdle()
+        onNodeWithContentDescription("更多操作").assertExists()
+
+        PendingShortcuts.emit(AppShortcut.BACK)
+        waitForIdle()
+        onAllNodesWithContentDescription("更多操作").assertCountEquals(0)
+
+        PendingShortcuts.emit(AppShortcut.SETTINGS)
+        waitForIdle()
+        onNodeWithText("设置").assertExists()
     }
 
     @Test

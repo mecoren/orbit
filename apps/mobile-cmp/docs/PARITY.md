@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-21（第三十四轮收尾）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-24（第三十七轮收尾）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -379,6 +379,42 @@
 | 云同步协议互通（P1-1） | ⏸ 边界 | 依赖全量 Rust 业务桥（当前 Kotlin 仓库仍为主路径；core 为分桶 manifest 协议 vs CMP 单文件快照），登记为 P0-1 全量迁移同批，不伪造互通 |
 | 真机 jank / iOS Xcode（P1-4/P1-5） | ⏸ 边界 | 当前无在线 Android 设备（adb 空）、历史为软件 GPU（jank null）；iOS Xcode/IPA/TestFlight 需 macOS |
 
+## 一之二十三、第三十六轮：动效体系、完成态划线动画与筛选热路径（2026-12-24）
+
+> 计划与边界全文见 `docs/PLAN-2026-12-24-round36.md`。目标口径：用户提出「UI 表现力、功能覆盖、运行时性能都提升 1000 倍」，按可验证的最大幅度优化执行，不宣称字面倍率。
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 动效 Token 单一来源 | ✅ | 新增 `core/theme/OrbitMotion.kt`（对齐 Flutter `AppMotion`：时长/曲线/缩放档）；`style-check` 0 裸 `Duration` |
+| 完成态划线动画 | ✅ | 新增 `OrbitStrikethroughText`（真实 `Text` 节点 + 行度量绘制 1.5dp 删除线 + 260ms 进度 + 文字色过渡，首帧即终态）；接入 TaskRow/详情标题与子任务/四象限/搜索行/看板卡/表格行 7 处 |
+| 微交互补齐 | ✅ | 任务行收藏/我的一天颜色过渡 + 1.3× 弹跳；`OrbitChip` 底色/描边/文字颜色过渡；页头进度线平滑推进；FAB 按压缩放 + 长按触感；`OrbitAppState.navForward` 驱动入栈/出栈页转场（页面自右/自左轻滑入 + 淡入，根页静态） |
+| 列表筛选热路径 | ✅ | `TaskQuery.filter` 7 层 Sequence 链改单趟循环（谓词逐条等价 + `matchesView` 单点）；20k 过滤+排序桌面 **7ms**（并发全量 13ms） |
+| 写路径探针 | ✅ | `PerformanceProbeTest.repositoryMutationProbe`：20k `toggleDone` 200 次 **312ms（1.5ms/op）**（并发 856ms/4ms/op）；基线 `filter 7–13ms / stats 12–25ms / encode 16–41ms / decode 49–57ms / heap 35–71MB` 宽松阈值守卫 |
+| 用例与门禁 | ✅ | 新增 `OrbitTaskRowTest.doneTogglePlaysStrikethroughWithoutLosingTextNode` + `repositoryMutationProbe`；全量 `desktopTest` **356/356**（0 fail/0 skip，单跑 10m17s）；`:androidApp:assembleDebug` 成功（Debug APK 19,925,859 B）；10 项静态门禁全 0（ktlint 基线随行号位移重建） |
+
+## 一之二十四、第三十七轮：桌面快捷键、搜索命中高亮与勾选触感（2026-12-24）
+
+> 计划与边界全文见 `docs/PLAN-2026-12-24-round37.md`。承接第三十六轮目标，本轮补齐「功能覆盖」：桌面快捷键、搜索可读性与系统触感。
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 桌面全局快捷键 | ✅ | 新增 `navigation/AppShortcuts.kt`（`AppShortcut` + `PendingShortcuts` StateFlow）；`DesktopMain.kt` `Window(onPreviewKeyEvent)` 映射 `Ctrl/Cmd+N` 新建、`Ctrl/Cmd+F`/`K` 搜索、`Ctrl/Cmd+,` 设置、`Esc` 返回（不消费，库内弹层仍可响应）；`OrbitApp` 根装配消费（新建走快速添加、搜索/设置切模块、返回先关弹层再退栈） |
+| 搜索命中高亮 | ✅ | 新增 `ui/components/OrbitHighlightText.kt`：纯函数 `highlightRanges(text, query)`（大小写不敏感/不重叠/升序/trim）+ `OrbitHighlightedText`（真实 `Text` + 主题色/12% 底纹/半粗 SpanStyle）；接入搜索页任务标题（与完成态划线叠加）、项目标题、评论正文 |
+| 勾选触感 | ✅ | `OrbitCheckbox` 勾选/取消触发 `HapticFeedbackType.ToggleOn/ToggleOff`（桌面/iOS 安全忽略） |
+| 用例与门禁 | ✅ | 新增 `HighlightRangesTest` 4 例 + `NavIntentTest.desktopShortcutEventsRoundTripAndConsume` + `NavigationIntentUiTest.desktopShortcutEventsDriveSearchQuickAddSettingsAndBack`（真实根装配链路）；`:desktopApp:classes` 编译通过；`style-check` 40/157 文件全 0、`parity-check` PARITY_OK、`token-parity` 85/85、`ktlint-check` KTLINT_OK；全量 `desktopTest` **362/362**（0 fail/0 skip，单跑 7m53s）；`:androidApp:assembleDebug` 成功（Debug APK 19,930,863 B） |
+
+## 一之二十五、第三十八轮：三线优化（运行时引擎阶段）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 性能记分板 | ✅ | `CmpScorecardTest` 1k/20k/100k 夹具 + `perf-metrics/cmp-scorecard.mjs` fail-closed 门禁；20k 完整快照 12,385,096B，单编辑基线写放大 1× |
+| 增量日志持久化 | ✅ | 桌面/Android/iOS 存储新增快照 + 增量日志；单任务编辑只追加 355B 帧（20k 写放大 **34,887×**、100k 174,921×），加密帧 AAD、坏尾修复、压缩残帧跳过、重排/恢复兜底；`JournalPersistenceTest` 10 例 |
+| 增量派生索引 | ✅ | 同序单/少量任务更新增量维护映射与项目计数；`incrementalDerivedIndexesMatchFullRebuildAcrossMutations` 逐步对照全量口径 |
+| 后台视图投影 | ✅ | ≥2000 任务列表筛选与统计移出主线程，变更期间保留上一结果；`Round38ProjectionUiTest` 2100 任务刷新回归 |
+| UI 表现力（阶段三） | ✅ | `orbitTween`/`orbitSpring` + 减弱动态开关（外观页持久化、根装配注入）；按压弹簧、微光骨架、数值滚动、错峰入场原语；接入任务行/详情标题/统计数字与分布条/热力图/日历月网格/搜索骨架/同步阶段/FAB；`Round38MotionUiTest` 2 例 |
+| 功能覆盖（阶段四） | ✅ | Logbook 完成历史（「更多」菜单 + 已完成卡入口、项目/时间筛选、恢复/删除撤销、空态）；看板跨列拖拽（把手长按、五档纯函数落点、列高亮/浮层、撤销）；表格五列表头排序（升降序/空值沉底/设置持久化）；`Round38FeatureTest` 6 例 |
+| 门禁与构建 | ✅ | 全量 `desktopTest`、静态门禁（style/token/parity/ktlint 基线随行号重建）、Android Debug 构建通过 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
@@ -461,7 +497,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest --rerun-tasks  # 349/349 ×2（0 fail / 0 skip）
+./gradlew :composeApp:desktopTest           # 362/362（0 fail / 0 skip；第三十七轮实测）
 ./gradlew :androidApp:assembleDebug      # Debug APK 20,255,835 B
 ./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 3,951,500 B（未传属性时默认硬失败；签名走发版密钥）
 ./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB 8,478,134 B
@@ -493,7 +529,7 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 9 项静态门禁（含 `release-rollback --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 13 项正/负向断言（版本严格低于当前、预发布排序、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（本轮 **349/349**，连跑两遍，0 fail / 0 skip） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第三十七轮 **362/362**，0 fail / 0 skip） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / desktop app **135,007,948 B**（242 文件）/ MSI **71,229,071 B**；未签名 release 默认硬失败（负向 exit 1） |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 本轮复测（Release 签名包 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：冷启动 p50 **1076ms** / p95 **1883ms**、热启动 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null`（默认 `--gate` 实测 exit 2 SKIP，不伪报通过）；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed；Flutter 参照包在同 16KB 模拟器启动超时，无同口径读数（不伪造 A/B） |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |

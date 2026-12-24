@@ -81,6 +81,10 @@ class OrbitAppState(val repo: OrbitRepository) {
     val currentScreen: Screen get() = stack().last()
     val canGoBack: Boolean get() = stack().size > 1
 
+    /** 最近一次页面栈操作方向：true=入栈（新页自右滑入），false=出栈（回到上一页）。 */
+    var navForward by mutableStateOf(true)
+        private set
+
     /** 是否还有可回退的跨模块历史（模块栈底返回上一操作模块，对齐 Flutter goBack）。 */
     val hasModuleHistory: Boolean
         get() = moduleHistory.any { it != activeModule && it in enabledModules }
@@ -91,6 +95,7 @@ class OrbitAppState(val repo: OrbitRepository) {
             // `goToModule(initialLocation: true)` 的语义）。
             val current = stack(module)
             if (current.size > 1) {
+                navForward = false
                 current.clear()
                 current.add(rootOf(module))
             }
@@ -107,10 +112,12 @@ class OrbitAppState(val repo: OrbitRepository) {
 
     /** 当前页签内推入页面（详情/子页），返回键逐层弹出。 */
     fun navigate(screen: Screen) {
+        navForward = true
         stack().add(screen)
     }
 
     fun replaceCurrent(screen: Screen) {
+        navForward = true
         val current = stack()
         current[current.lastIndex] = screen
     }
@@ -118,13 +125,17 @@ class OrbitAppState(val repo: OrbitRepository) {
     /** 移除当前页（保存后关闭编辑页等场景）。 */
     fun closeCurrent() {
         val current = stack()
-        if (current.size > 1) current.removeAt(current.lastIndex)
+        if (current.size > 1) {
+            navForward = false
+            current.removeAt(current.lastIndex)
+        }
     }
 
     /** 返回上一页；栈底先回上一操作模块（保持其页面栈），无历史返回 false 交平台退出。 */
     fun back(): Boolean {
         val current = stack()
         if (current.size > 1) {
+            navForward = false
             current.removeAt(current.lastIndex)
             return true
         }

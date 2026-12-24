@@ -410,6 +410,9 @@ data class AppSettings(
     val taskViewMode: String = "LIST",
     /** 看板分组档（BoardGroupBy.name；对齐 Flutter todo_kanban_group_by）。 */
     val kanbanGroupBy: String = "PROJECT",
+    /** 表格排序列（TableSortColumn.name；空 = 默认顺序）与方向。 */
+    val tableSortKey: String = "",
+    val tableSortDir: String = "ASC",
     /** 今天页签视图菜单选中档（QuickView.name；对齐 Flutter loadQuickView/saveQuickView 本机偏好）。 */
     val todayQuickView: String = "TODAY",
     /** 列表尾部「已完成」折叠卡展开态（对齐 Flutter todo_done_section_open，默认收起）。 */
@@ -420,6 +423,8 @@ data class AppSettings(
     val calendarDayCompact: Boolean = false,
     /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
     val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
+    /** 减弱动态效果（本机无障碍偏好；开启动画直接落终态）。 */
+    val reduceMotion: Boolean = false,
 )
 
 /**

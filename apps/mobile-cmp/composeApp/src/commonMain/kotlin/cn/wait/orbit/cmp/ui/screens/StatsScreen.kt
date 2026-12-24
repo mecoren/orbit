@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,8 +30,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
@@ -61,6 +66,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.DistributionSlice
 import cn.wait.orbit.cmp.data.StatsCalc
+import cn.wait.orbit.cmp.data.StatsSummary
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -68,12 +74,39 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
 import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
 import cn.wait.orbit.cmp.ui.components.hexColor
 import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
+
+/** 大数据集统计聚合移到工作线程；小数据集保持同步。 */
+private const val LARGE_STATS_PROJECTION_THRESHOLD = 2_000
+
+@Composable
+private fun rememberStatsSummary(
+    state: OrbitAppState,
+    year: Int,
+    today: LocalDate,
+): StatsSummary {
+    val tasks = state.repo.activeTasks
+    val projects = state.repo.projects
+    if (tasks.size < LARGE_STATS_PROJECTION_THRESHOLD) {
+        return remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+            StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
+        }
+    }
+    val initial = remember { StatsCalc.aggregate(tasks, projects, year, today) }
+    var summary by remember { mutableStateOf(initial) }
+    LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+        summary = withContext(Dispatchers.Default) {
+            StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
+        }
+    }
+    return summary
+}
 
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
 @Composable
@@ -83,10 +116,7 @@ fun StatsScreen(state: OrbitAppState) {
     var year by remember { mutableStateOf(today.year) }
     var refreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
-    val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
-        // 与默认列表同口径：统计排除已归档项目任务（对齐 core 聚合查询）。
-        StatsCalc.aggregate(state.repo.activeTasks, state.repo.projects, year, today)
-    }
+    val summary = rememberStatsSummary(state, year, today)
 
     OrbitGlassHeaderPage(
         header = {
@@ -172,14 +202,16 @@ fun StatsScreen(state: OrbitAppState) {
                         Text("$year 年 · ${summary.heatmap.values.sum()} 个完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(8.dp))
-                    OrbitHeatmap(
-                        startDay = summary.heatmapStart,
-                        endDay = summary.heatmapEnd,
-                        counts = summary.heatmap,
-                        availableYears = summary.availableYears,
-                        year = year,
-                        onYearChange = { if (it <= today.year) year = it },
-                    )
+                    OrbitReveal {
+                        OrbitHeatmap(
+                            startDay = summary.heatmapStart,
+                            endDay = summary.heatmapEnd,
+                            counts = summary.heatmap,
+                            availableYears = summary.availableYears,
+                            year = year,
+                            onYearChange = { if (it <= today.year) year = it },
+                        )
+                    }
                 }
             }
             item(key = "project-dist") {
@@ -414,6 +446,12 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(slice.label, color = colors.bodyText, fontSize = 12.sp, modifier = Modifier.width(72.dp), maxLines = 1)
+                val targetFraction = total.toFloat() / max
+                val fraction by animateFloatAsState(
+                    targetValue = targetFraction,
+                    animationSpec = orbitTween(OrbitMotion.slow, OrbitMotion.standard),
+                    label = "orbitDist-${slice.label}",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -423,7 +461,7 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth(total.toFloat() / max)
+                            .fillMaxWidth(fraction)
                             .height(6.dp),
                     ) {
                         if (slice.done > 0) {

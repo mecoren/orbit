@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.crypto.b64
@@ -76,6 +75,8 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
+import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
@@ -159,6 +160,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "title") {
+                OrbitReveal {
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.Top) {
                         OrbitCheckbox(
@@ -177,12 +179,13 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                 }
                                 .padding(vertical = 10.dp),
                         ) {
-                            Text(
-                                task.title,
-                                color = if (task.done) colors.deactivatedText else colors.titleText,
+                            OrbitStrikethroughText(
+                                text = task.title,
+                                done = task.done,
+                                color = colors.titleText,
+                                doneColor = colors.deactivatedText,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                textDecoration = if (task.done) TextDecoration.LineThrough else null,
                             )
                             Text(
                                 "${statusLabel(task.status)} · ${Priority.label(task.priority)}优先级",
@@ -197,6 +200,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             tint = if (task.favorite) hexColor("#FACC15") else colors.deactivatedText,
                         )
                     }
+                }
                 }
             }
             item(key = "info") {
@@ -980,11 +984,12 @@ private fun SubtaskRow(
             size = OrbitDimens.subtaskCheckboxSize,
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            subtask.title,
-            color = if (subtask.done) colors.deactivatedText else colors.bodyText,
+        OrbitStrikethroughText(
+            text = subtask.title,
+            done = subtask.done,
+            color = colors.bodyText,
+            doneColor = colors.deactivatedText,
             fontSize = 15.sp,
-            textDecoration = if (subtask.done) TextDecoration.LineThrough else null,
             modifier = Modifier.weight(1f).clickable(onClick = onToggle),
         )
         OrbitIconButton(OrbitIconName.plus, "添加子级", onClick = onAddChild, tint = colors.secondaryText, size = 14.dp, compact = true)

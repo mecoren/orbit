@@ -36,6 +36,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsActions
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsCard
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsDesc
@@ -402,13 +403,17 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         )
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stage.ifBlank { "同步中…" }, color = colors.secondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            OrbitReveal(revealKey = stage, modifier = Modifier.weight(1f)) {
+                                Text(stage.ifBlank { "同步中…" }, color = colors.secondaryText, fontSize = 12.sp)
+                            }
                             OrbitTonalButton("取消同步", onClick = { job?.cancel() })
                         }
                     }
                     if (result != null) {
                         Spacer(Modifier.height(10.dp))
-                        Text(result!!, color = if (result!!.contains("失败") || result!!.contains("错误")) colors.destructive else colors.secondaryText, fontSize = 12.sp)
+                        OrbitReveal(revealKey = result) {
+                            Text(result!!, color = if (result!!.contains("失败") || result!!.contains("错误")) colors.destructive else colors.secondaryText, fontSize = 12.sp)
+                        }
                     }
                     val last = state.repo.settings.syncConfig.lastSyncAt
                     if (last > 0) {

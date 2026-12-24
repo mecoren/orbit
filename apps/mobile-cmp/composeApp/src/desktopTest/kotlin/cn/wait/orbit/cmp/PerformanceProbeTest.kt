@@ -99,6 +99,22 @@ class PerformanceProbeTest {
     }
 
     @Test
+    fun repositoryMutationProbe() {
+        val tasks = buildTasks(20_000)
+        val repo = OrbitRepository(ProbeStorage(), asyncPersist = true)
+        repo.restore(OrbitData(tasks = tasks))
+        val ids = tasks.filter { !it.done }.take(200).map { it.id }
+        // 预热一轮（类加载/派生索引首次构建不计入）
+        repo.toggleDone(ids.first())
+        val start = System.nanoTime()
+        ids.forEach { repo.toggleDone(it) }
+        val ms = (System.nanoTime() - start) / 1_000_000
+        println("PERF toggleDone 200/20k ${ms}ms (${ms / 200}ms/op avg)")
+        assertTrue(ms < 5_000, "20k 单条勾选 200 次超时 ${ms}ms")
+        kotlinx.coroutines.runBlocking { repo.flush() }
+    }
+
+    @Test
     fun largeBatchAndTimelineProbe() {
         val tasks = buildTasks(5_000)
         val today = LocalDate(2026, 12, 13).toEpochDays().toInt()

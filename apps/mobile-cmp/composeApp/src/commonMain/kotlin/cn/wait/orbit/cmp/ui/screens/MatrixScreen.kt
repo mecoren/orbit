@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +46,7 @@ import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.nextWindowLimit
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
@@ -302,14 +302,15 @@ private fun QuadrantRow(
                 .weight(1f)
                 .padding(top = 0.dp),
         ) {
-            Text(
-                task.title,
-                color = if (task.done) colors.secondaryText else colors.titleText,
+            OrbitStrikethroughText(
+                text = task.title,
+                done = task.done,
+                color = colors.titleText,
+                doneColor = colors.secondaryText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textDecoration = if (task.done) TextDecoration.LineThrough else null,
             )
             if (showMeta) {
                 Row(
