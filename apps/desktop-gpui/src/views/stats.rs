@@ -89,6 +89,13 @@ pub struct StatsPage {
     year_counts: std::cell::RefCell<Option<std::rc::Rc<YearCounts>>>,
     /// 聚合请求代次：旧响应（切年/重试/刷新交叉）不得覆盖新数据。
     fetch_seq: u64,
+    /// 宿主快照代次（缓存键之一；宿主每次 refresh 前注入）。
+    data_rev: u64,
+    /// 缓存对应的快照代次：代次变化时整体清空，避免陈旧趋势被复用。
+    cache_rev: u64,
+    // bounded: 同一快照代次最多保留 8 个年份的聚合（超出整体清空），
+    // 快照代次变化立即清空；单条聚合仅 365 格 + 分布数行。
+    aggregate_cache: HashMap<(u64, i64), StatsAggregate>,
     /// 主内容区滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
     scroll: ScrollHandle,
 }
@@ -108,8 +115,16 @@ impl StatsPage {
             heatmap_layout: std::cell::RefCell::new(None),
             year_counts: std::cell::RefCell::new(None),
             fetch_seq: 0,
+            data_rev: 0,
+            cache_rev: 0,
+            aggregate_cache: HashMap::new(),
             scroll: ScrollHandle::new(),
         }
+    }
+
+    /// 宿主注入当前快照代次（快照变化后缓存自动失效）。
+    pub fn set_data_rev(&mut self, rev: u64) {
+        self.data_rev = rev;
     }
 
     /// 离开统计页时释放聚合结果（下次进入由宿主 `ensure_stats` 重拉）。
@@ -164,12 +179,32 @@ impl StatsPage {
     }
 
     /// 实际发起异步聚合：`cx.spawn` 回 UI 线程，SQL 走 core runtime。
+    ///
+    /// 同一快照代次内按 `(rev, year)` 命中缓存（切年回退/离页重进不重扫全表）；
+    /// 快照代次变化自动清空缓存。
     fn fetch(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         let year = self.year;
+        let key_year = year.unwrap_or_else(|| Local::now().year() as i64);
         self.fetch_seq = self.fetch_seq.wrapping_add(1);
         let seq = self.fetch_seq;
-        self.loading = true;
         self.error = None;
+        if self.cache_rev != self.data_rev {
+            self.aggregate_cache.clear();
+            self.cache_rev = self.data_rev;
+        }
+        if let Some(cached) = self
+            .aggregate_cache
+            .get(&(self.data_rev, key_year))
+            .cloned()
+        {
+            self.loading = false;
+            self.data = Some(cached);
+            *self.heatmap_layout.borrow_mut() = None;
+            *self.year_counts.borrow_mut() = None;
+            cx.notify();
+            return;
+        }
+        self.loading = true;
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
             let loaded = handle
@@ -185,6 +220,15 @@ impl StatsPage {
                 this.loading = false;
                 match loaded {
                     Ok(data) => {
+                        if !this
+                            .aggregate_cache
+                            .contains_key(&(this.data_rev, key_year))
+                            && this.aggregate_cache.len() >= 8
+                        {
+                            this.aggregate_cache.clear();
+                        }
+                        this.aggregate_cache
+                            .insert((this.data_rev, key_year), data.clone());
                         this.data = Some(data);
                         this.error = None;
                         *this.heatmap_layout.borrow_mut() = None;

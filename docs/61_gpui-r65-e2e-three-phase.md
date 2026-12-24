@@ -95,6 +95,25 @@
 - **U3 回收站保留期标签**：由阶段一 F1 落地 Tauri `expiresLabel` 口径（永久「删除于 YYYY-MM-DD」/ 有档位「N 天后自动清除」/ 到期「即将自动清除」，过期/即将清除用 danger 色），行高 44 几何不变。
 - **验证**：check / clippy / fmt 0；`pure_logic` **182 passed**；`workflow` 4 passed；`check-geometry` OK（1280×832 全项）；到屏 e2e 与视觉基线见收口节。
 
+### 阶段三落地（性能优化，2026-12-25）
+
+- **P1 重复任务完成本地增量补丁**：
+  - `service::complete_task` 返回 `CompletedTaskLocal`（完成行 + 可选 `NextInstanceLocal`：派生任务、平移后的提醒投影、克隆子任务存在性；均为按 task_id 的个位数/十行级查询）；
+  - `Snapshot::apply_completed_local` 一次收敛：完成行替换（`replace_task_local` 按旧/新差量维护计数与逾期边界）、旧实例提醒投影清空、下一期本地插入 + 提醒/子任务标记；
+  - `toggle_task`（单条）与 `complete_selected`（批量）成功后不再整快照 reload；失败路径经 `rollback_after_write_error` 回滚真值。
+- **P2 复制任务 / 项目归档与编辑本地补丁**：
+  - `service::duplicate_task` 返回 `(TodoTask, has_open_subtasks)`，`apply_local_task_duplicated` 本地插入并标记克隆子任务；
+  - `service::update_project` / 新增 `service::edit_project` 返回落库后的 `TodoProject`，`Snapshot::update_project_local` 按真值排序规则插回活跃（`sort_order ASC, id ASC`）或归档（`updated_at DESC, id DESC`）列表；
+  - `duplicate_task` / `archive_project` / `save_project_edit` 成功路径零 reload。
+- **P3 统计聚合单遍化 + 结果缓存**：
+  - core `stats_api::aggregate` 新增 `DoneDayInfo` 单遍预计算（日序号/星期/年份一次产出，供 overview/heatmap/streak/weekday/years 五路复用），并用「UTC 日三点偏移一致则整日复用」的本地偏移缓存把每行一次 chrono 本地换算降为每日 3 次（夏令时切换日回落逐行精确换算）；
+  - GPUI `StatsPage` 新增 `(snapshot_rev, year)` 聚合缓存（`bounded: 同代次最多 8 个年份，超出清空；代次变化清空`），离页重进与切年回退命中缓存不再扫全表。
+  - 100k 档无窗口探针复采（debug，同夹具）：拆分前 `rows=25ms / project+priority SQL=550–1359ms / total 969–1466ms` → 原始句柄四列直读 + Rust 同遍分桶后 `rows=164–191ms / conv=23–29ms / impl=39–49ms / project_meta=0.3ms / total 238–268ms`（**约 4.7× 中位提速**；release 复采见收口节）。
+- **P4 列表拖拽重排本地收敛**：
+  - `service::update_task_position` 返回落库后的 `TodoTask`（position + updated_at 同步）；`drop_task_row` 成功后 `replace_task_local` + `after_local_snapshot_change` + `prepare_flip`，不整快照 reload；失败路径回滚。
+- **门禁收紧**：`perf-metrics/gpui-scorecard.mjs` 源码守卫新增 `toggle_task` / `complete_selected` / `duplicate_task` / `archive_project` / `save_project_edit` / `drop_task_row` 六项（成功后禁止 `reload()`）。
+- **验证**：`workflow` 对拍测试扩展 4 步（重复任务完成后逐字段/投影等价、复制任务、项目归档→编辑→恢复、拖拽 position），**4 passed**；`pure_logic` **182 passed**；`orbit-core --lib` 全量见收口节；`gpui-scorecard --gate` / `audit-unbounded --gate` / `gpui-style-audit` 全绿；check / clippy / fmt 0。
+
 ## 4. 验证门禁（每阶段与终验）
 
 ```bash

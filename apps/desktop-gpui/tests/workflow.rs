@@ -582,6 +582,137 @@ fn local_snapshot_patches_match_full_reload() {
             .expect("snapshot after delete middle");
         assert_equivalent(&local, &truth, "after local delete middle");
 
+        // 6) 重复任务完成本地补丁：完成行 + 提醒投影转移 + 派生下一期/克隆子任务。
+        let repeat_due = service::local_today_zero() + 3 * 86_400_000;
+        let repeat_task = service::create_task_full(
+            &pool,
+            "本地补丁-重复".to_string(),
+            None,
+            Some(repeat_due),
+            None,
+            Some(2),
+            Some(30),
+            Some((1, 1, 0)),
+            None,
+            false,
+        )
+        .await
+        .expect("create repeat task");
+        let repeat_id = repeat_task.id;
+        service::create_reminder(&pool, repeat_id, repeat_due)
+            .await
+            .expect("repeat reminder");
+        orbit_core::api::business_api::create_todo_subtask(
+            &pool,
+            &orbit_core::models::business::TodoSubtaskCreateInput {
+                task_id: repeat_id,
+                title: "重复子任务".into(),
+                position: None,
+                parent_uuid: None,
+            },
+        )
+        .await
+        .expect("repeat subtask");
+        // 以 setup 后的真值快照作为本地基线，再走完成补丁。
+        let mut local = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot before repeat complete");
+        let completed = service::complete_task(&pool, repeat_id)
+            .await
+            .expect("complete repeat task");
+        assert!(
+            completed.next_instance.is_some(),
+            "重复任务完成应派生下一期"
+        );
+        let next_id = completed
+            .next_instance
+            .as_ref()
+            .map(|next| next.task.id)
+            .expect("next id");
+        local.apply_completed_local(&completed, now);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after repeat complete");
+        assert_equivalent(&local, &truth, "after local repeat complete");
+        let next_local = local
+            .tasks
+            .iter()
+            .find(|task| task.id == next_id)
+            .expect("local next instance");
+        assert_eq!(next_local.done, 0);
+        assert!(
+            local.task_reminders.contains_key(&next_id),
+            "下一期携带平移后的提醒投影"
+        );
+        assert!(
+            local.open_subtask_task_ids.contains(&next_id),
+            "下一期克隆子任务计入存在性标记"
+        );
+
+        // 7) 复制任务本地插入（含克隆子任务的存在性标记）。
+        let (dup, dup_has_open) = service::duplicate_task(&pool, repeat_id)
+            .await
+            .expect("duplicate task");
+        local.insert_task_local(service::task_list_item(&dup), &[], None, now);
+        if dup_has_open {
+            local.mark_open_subtasks_local(dup.id);
+        }
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after duplicate");
+        assert_equivalent(&local, &truth, "after local duplicate");
+
+        // 8) 项目归档 / 编辑本地替换（排序与原列表一致）。
+        let project_id = truth.projects[0].id;
+        let archived = service::update_project(&pool, project_id, None, None, Some(1))
+            .await
+            .expect("archive project");
+        local.update_project_local(archived);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after archive");
+        assert_equivalent(&local, &truth, "after local archive project");
+        let edited = service::edit_project(
+            &pool,
+            project_id,
+            "本地补丁改名".into(),
+            "#123456".into(),
+            None,
+            7,
+        )
+        .await
+        .expect("edit project");
+        local.update_project_local(edited);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after edit project");
+        assert_equivalent(&local, &truth, "after local edit project");
+        let restored = service::update_project(&pool, project_id, None, None, Some(0))
+            .await
+            .expect("restore project");
+        local.update_project_local(restored);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after unarchive");
+        assert_equivalent(&local, &truth, "after local unarchive project");
+
+        // 9) 拖拽重排本地 position 更新（不整快照 reload）。
+        let dragged_id = truth.tasks[0].id;
+        let new_position = truth
+            .tasks
+            .iter()
+            .map(|task| task.position)
+            .fold(0f64, f64::max)
+            + 100.0;
+        let moved = service::update_task_position(&pool, dragged_id, new_position)
+            .await
+            .expect("update position");
+        local.replace_task_local(service::task_list_item(&moved), now);
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after drag position");
+        assert_equivalent(&local, &truth, "after local drag position");
+
         pool.close().await;
     });
 }

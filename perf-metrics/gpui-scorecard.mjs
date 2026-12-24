@@ -36,6 +36,13 @@ const SOURCE_GUARDS = [
   { file: "app/writes.rs", func: "set_reminder_at" },
   { file: "app/writes.rs", func: "toggle_task_label" },
   { file: "app/writes.rs", func: "create_project" },
+  // R65 阶段三：重复完成派生 / 复制 / 项目归档与编辑 / 列表拖拽重排本地收敛
+  { file: "app/writes.rs", func: "toggle_task" },
+  { file: "app/writes.rs", func: "complete_selected" },
+  { file: "app/writes.rs", func: "duplicate_task" },
+  { file: "app/writes.rs", func: "archive_project" },
+  { file: "app/writes.rs", func: "save_project_edit" },
+  { file: "app/writes.rs", func: "drop_task_row" },
 ];
 
 /** 提取 `fn <name>(...) { ... }` 的平衡花括号函数体（跳过注释与字符串字面量）。 */
