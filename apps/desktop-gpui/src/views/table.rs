@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use chrono::TimeZone as _;
 use gpui_kit::base::{ElementExt as _, VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -98,8 +97,8 @@ impl Column {
         match self {
             Column::Project => 96.,
             Column::Labels => 104.,
-            Column::Start => 78.,
-            Column::Due => 78.,
+            Column::Start => 96.,
+            Column::Due => 96.,
             Column::Duration => 58.,
         }
     }
@@ -192,8 +191,8 @@ struct TableRow {
     project: Option<(SharedString, Hsla)>,
     /// 全部标签（色点 + 名；列内最多展示两枚再省略）。
     labels: Vec<(SharedString, Hsla)>,
-    due_text: Option<SharedString>,
-    start_text: Option<SharedString>,
+    due_ms: Option<i64>,
+    start_ms: Option<i64>,
     /// 预计时长（"45m" / "2h"）。
     duration_text: Option<SharedString>,
     overdue: bool,
@@ -471,6 +470,7 @@ impl TableView {
     fn fit_width(&self, column: Column, window: &Window, cx: &App) -> f32 {
         let measure =
             |text: &str, size: f32| f32::from(crate::theme::text_width(text, px(size), window, cx));
+        let now = chrono::Local::now().timestamp_millis();
         let mut width = column.min_width();
         for row in self.rows.iter().take(200) {
             let content = match column {
@@ -500,16 +500,22 @@ impl TableView {
                     }
                 }
                 Column::Start => {
-                    let text = row.start_text.as_deref().unwrap_or("—");
-                    if row.start_text.is_some() {
+                    let text = row
+                        .start_ms
+                        .map(|ms| crate::date_utils::format_due_label(ms, now));
+                    let text = text.as_deref().unwrap_or("—");
+                    if row.start_ms.is_some() {
                         measure(text, 12.) + 20. + 11. + 4.
                     } else {
                         measure(text, 12.) + 20.
                     }
                 }
                 Column::Due => {
-                    let text = row.due_text.as_deref().unwrap_or("—");
-                    let mut due = if row.due_text.is_some() {
+                    let text = row
+                        .due_ms
+                        .map(|ms| crate::date_utils::format_due_label(ms, now));
+                    let text = text.as_deref().unwrap_or("—");
+                    let mut due = if row.due_ms.is_some() {
                         measure(text, 12.) + 20. + 11. + 4.
                     } else {
                         measure(text, 12.) + 20.
@@ -853,7 +859,13 @@ impl TableView {
 
     /// 单行：完成/多选勾选框 + 标题（弹性列） + 可选列（宿主顺序） + 星标。
     /// 勾选框/星标会 `stop_propagation`，点它们不会触发打开详情。
-    fn render_row(&self, index: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        index: usize,
+        now: i64,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = Palette::current(cx);
         let Some(row) = self.rows.get(index) else {
             return div().into_any_element();
@@ -867,8 +879,12 @@ impl TableView {
         let project = row.project.clone();
         let labels = row.labels.clone();
         let percent = row.percent;
-        let due_text = row.due_text.clone();
-        let start_text = row.start_text.clone();
+        let due_text = row
+            .due_ms
+            .map(|ms| SharedString::from(crate::date_utils::format_due_label(ms, now)));
+        let start_text = row
+            .start_ms
+            .map(|ms| SharedString::from(crate::date_utils::format_due_label(ms, now)));
         let duration_text = row.duration_text.clone();
         let overdue = row.overdue;
         let reminder = row.reminder.clone();
@@ -1151,6 +1167,12 @@ impl TableView {
                     ),
                 Column::Due => {
                     let color = if overdue { p.danger } else { p.muted };
+                    let tip = row.due_ms.map(|ms| {
+                        SharedString::from(format!(
+                            "截止 {}",
+                            crate::date_utils::format_date_time(ms)
+                        ))
+                    });
                     date_cell(
                         "icons/clock.svg",
                         due_text.as_ref(),
@@ -1158,16 +1180,27 @@ impl TableView {
                         color,
                         reminder.as_ref(),
                         p.danger,
+                        ("table-due-tip", task_id as usize),
+                        tip,
+                        cx,
                     )
                 }
-                Column::Start => date_cell(
-                    "icons/calendar-days.svg",
-                    start_text.as_ref(),
-                    width,
-                    p.muted,
-                    None,
-                    p.danger,
-                ),
+                Column::Start => {
+                    let tip = row.start_ms.map(|ms| {
+                        SharedString::from(format!("开始 {}", crate::date_utils::format_ymd(ms)))
+                    });
+                    date_cell(
+                        "icons/calendar-days.svg",
+                        start_text.as_ref(),
+                        width,
+                        p.muted,
+                        None,
+                        p.danger,
+                        ("table-start-tip", task_id as usize),
+                        tip,
+                        cx,
+                    )
+                }
             };
             cells.push(self.shifted_cell(column, cell));
         }
@@ -1420,13 +1453,14 @@ impl Render for TableView {
             empty_state(&p, self.app.clone())
         } else {
             let content_height = self.content_height;
+            let frame_now = chrono::Local::now().timestamp_millis();
             let list = v_virtual_list(
                 cx.entity(),
                 "table-rows",
                 self.sizes.clone(),
                 move |this, range, window, cx| {
                     range
-                        .map(|index| this.render_row(index, window, cx))
+                        .map(|index| this.render_row(index, frame_now, window, cx))
                         .collect::<Vec<_>>()
                 },
             )
@@ -1952,9 +1986,10 @@ impl TableView {
     }
 }
 
-/// 日期列：小图标 + `MM-DD`；无日期显示占位「—」保持列对齐。
-/// 日期列：小图标 + `MM-DD`；无日期显示占位「—」保持列对齐。
+/// 日期列：小图标 + 相对/月日文案（±15 天内相对时间，否则 `MM-DD`，
+/// docs/04 §3.2 `dateTextOf` 同口径）；无日期显示占位「—」保持列对齐。
 /// `reminder = true` 时在日期前补铃铛（Tauri 截止列 ReminderChip 精简档）。
+#[allow(clippy::too_many_arguments)]
 fn date_cell(
     icon: &'static str,
     text: Option<&SharedString>,
@@ -1962,10 +1997,14 @@ fn date_cell(
     color: Hsla,
     reminder: Option<&crate::logic::DisplayReminder>,
     fired_color: Hsla,
+    tip_id: (&'static str, usize),
+    tooltip: Option<SharedString>,
+    cx: &mut Context<TableView>,
 ) -> Div {
     let mut cell = div()
         .w(px(width))
         .flex_shrink_0()
+        .overflow_hidden()
         .px(px(10.))
         .flex()
         .items_center()
@@ -1992,7 +2031,20 @@ fn date_cell(
         );
     }
     if let Some(text) = text {
-        cell = cell.child(widgets::glyph(icon, 11.)).child(text.clone());
+        cell = cell.child(widgets::glyph(icon, 11.));
+        let label = div().min_w_0().truncate().child(text.clone());
+        // 相对日期在窄列会被截断：悬停给完整 `yyyy-MM-dd HH:mm` 便于核对。
+        cell = match tooltip {
+            Some(tip) => cell.child(crate::ui::tooltip::trigger_styled(
+                tip_id,
+                tip,
+                Some(420.),
+                |inner| inner.min_w_0().flex_1(),
+                label,
+                cx,
+            )),
+            None => cell.child(label),
+        };
     } else {
         cell = cell.child("—");
     }
@@ -2098,8 +2150,8 @@ fn build_row(
                     .collect()
             })
             .unwrap_or_default(),
-        due_text: task.due_date.map(format_date),
-        start_text: task.start_date.map(format_date),
+        due_ms: task.due_date,
+        start_ms: task.start_date,
         duration_text: task
             .duration_minutes
             .filter(|minutes| *minutes > 0)
@@ -2150,13 +2202,4 @@ fn hex_color(hex: &str) -> Option<Hsla> {
     u32::from_str_radix(value, 16)
         .ok()
         .map(|value| Hsla::from(rgb(value)))
-}
-
-/// 日期列固定 `MM-DD`；时间戳非法时回落占位符。
-fn format_date(timestamp: i64) -> SharedString {
-    chrono::Local
-        .timestamp_millis_opt(timestamp)
-        .single()
-        .map(|time| SharedString::from(time.format("%m-%d").to_string()))
-        .unwrap_or_else(|| SharedString::from("—"))
 }

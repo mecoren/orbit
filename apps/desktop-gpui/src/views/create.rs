@@ -71,16 +71,6 @@ fn project_color(hex: &str, fallback: Hsla) -> Hsla {
         .unwrap_or(fallback)
 }
 
-/// 本地时间 `MM-DD HH:mm`（截止/开始显示用）。
-fn format_short(ms: i64) -> String {
-    use chrono::TimeZone as _;
-    chrono::Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.format("%m-%d %H:%M").to_string())
-        .unwrap_or_default()
-}
-
 /// 本地某天的整点（单测用；`day_offset` 相对今天）。
 #[cfg(test)]
 fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
@@ -1334,7 +1324,7 @@ impl CreateDrawer {
                     "create-due",
                     Some("icons/calendar.svg"),
                     p.muted,
-                    format_short(due),
+                    crate::date_utils::format_date_time(due),
                     p.ink,
                     due_menu,
                     cx,
@@ -1379,8 +1369,8 @@ impl CreateDrawer {
                     "create-start",
                     Some("icons/calendar.svg"),
                     p.muted,
-                    // 开始日期是日期级字段（本地零点），只显示 MM-DD。
-                    crate::date_utils::format_mm_dd(start),
+                    // 开始日期是日期级字段（本地零点），显示 yyyy-MM-dd（Tauri 同口径）。
+                    crate::date_utils::format_ymd(start),
                     p.ink,
                     start_menu,
                     cx,
@@ -1821,7 +1811,7 @@ impl CreateDrawer {
         timing.push(("不提醒".to_string(), None));
         let text = self
             .reminder_at
-            .map(format_short)
+            .map(crate::date_utils::format_date_time)
             .unwrap_or_else(|| "不提醒".to_string());
         let selected = self.reminder_at;
         let constant_checked = self.reminder_constant;
@@ -2178,13 +2168,17 @@ mod tests {
     }
 
     #[test]
-    fn formats_short_datetime() {
+    fn formats_datetime_with_year() {
         use chrono::TimeZone as _;
         let ms = local_at(0, 18, 0);
-        let text = format_short(ms);
-        assert_eq!(text.len(), 11, "MM-DD HH:mm 应固定 11 字符：{text}");
+        let text = crate::date_utils::format_date_time(ms);
+        assert_eq!(text.len(), 16, "yyyy-MM-dd HH:mm 应固定 16 字符：{text}");
         let dt = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
         assert_eq!(dt.format("%H:%M").to_string(), "18:00");
+        assert_eq!(
+            crate::date_utils::format_ymd(ms),
+            dt.format("%Y-%m-%d").to_string()
+        );
     }
 
     #[test]

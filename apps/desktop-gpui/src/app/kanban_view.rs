@@ -710,7 +710,28 @@ impl OrbitApp {
                             chip = chip
                                 .child(widgets::icon(widgets::icons::CALENDAR, 11., color))
                                 .child(date_utils::format_mm_dd(due));
-                            right = right.child(chip);
+                            // docs/04 §3.4：卡片只放得下 MM-dd，完整截止时刻挂悬浮提示
+                            // （「已逾期 · 截止 M月d日 HH:mm」/「截止 M月d日 HH:mm」）。
+                            let tip = chrono::Local
+                                .timestamp_millis_opt(due)
+                                .single()
+                                .map(|dt| {
+                                    format!(
+                                        "{}截止 {}月{}日 {:02}:{:02}",
+                                        if overdue { "已逾期 · " } else { "" },
+                                        dt.month(),
+                                        dt.day(),
+                                        dt.hour(),
+                                        dt.minute()
+                                    )
+                                })
+                                .unwrap_or_else(|| "截止时间".to_string());
+                            right = right.child(crate::ui::tooltip::trigger(
+                                ("kanban-due-tip", id as usize),
+                                tip,
+                                chip,
+                                cx,
+                            ));
                         }
                         card = card.child(meta.child(right));
                     }

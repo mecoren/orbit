@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### R62（切片 2）：GPUI 日期/时间展示口径对齐 Tauri 规格（2026-12-24）
+
+- **功能/UI 对齐**：表格「开始/截止」改按 `dateTextOf` 口径（±15 天内相对时间，否则 `MM-DD`）并在渲染帧取时；`date_cell` 加溢出裁剪与完整日期悬浮提示（`截止 yyyy-MM-dd HH:mm` / `开始 yyyy-MM-dd`），默认列宽 Start/Due 78→96；详情与新建的开始日期改 `yyyy-MM-dd`、截止/提醒改 `yyyy-MM-dd HH:mm`（统一走 `date_utils::format_date_time/format_ymd`，删除本地重复格式化器）；详情评论相对时间改 `<7 天无空格` + `yyyy-MM-dd` 回落，活动历史时间改绝对 `yyyy-MM-dd HH:mm`；看板卡片截止胶囊补「已逾期 · 截止 M月d日 HH:mm」/「截止 M月d日 HH:mm」悬浮提示（docs/04 §3.4）。
+- **验证**：`pure_logic` **172**（新增 `date_display_formats_match_tauri_spec`）、`workflow` 3、`ui_behavior` 6；check/clippy/fmt 0；debug exe `check-geometry` OK、`visual-baseline` 6/6（maxDistance=6）、`e2e-smoke` 21/21；`gpui-parity` 138/23/14、`gpui-style-audit` 100/100、`parity-report` 14/14、`gpui-gate` 14 项、`audit-unbounded` 0 命中；表格/详情/新建实机截图目检通过。
+- **文档**：新增 `docs/51_gpui-r62-date-display-parity.md`；关闭 R61 遗留「日期紧凑展示格式」项；边界：表格窄窗相对文案截断（省略号+悬浮完整日期兜底）、release/NSIS 未重打。
+
 ### R62（切片 1）：GPUI 首屏快照高速只读通道——池连接原始句柄 + 定长列序解码（2026-12-24）
 
 - **运行时性能**：新增 `orbit-core::db::snapshot_fast`——经 `SqliteConnection::lock_handle()` 借出连接池已认证连接的 `sqlite3*` 句柄，按 `LIST_COLUMNS_TASKS` 固定列序下标解码（`list_tasks_snapshot_default`）与标签投影 `read_task_labels_projection`；任何错误返回 `Err` 由调用方回落原 sqlx 通道。GPUI `service::load_snapshot` 任务主查询走 `business_api::list_todo_tasks_snapshot_fast`（独立 `tokio::spawn`，失败回落 `list_todo_tasks_with_description`）；`todo_api::task_labels_projection` 优先快通道、失败回落原实现。`gpui-parity` 白名单登记 `list_todo_tasks_snapshot_fast`（138/23/14）。

@@ -137,6 +137,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [48_gpui-r60-e2e-2026-12-24.md](48_gpui-r60-e2e-2026-12-24.md) | 2026-12-24 R60 GPUI 端到端交付：F6 功能长尾收口（DatePicker 年月/滚轮/纯日期、提醒日历选择器、重复结束日+下次预览、新建描述 Markdown 双态+5000、筛选器日期选择器、新建提醒结束时预设）→ UI 细节与无障碍 → 性能（Markdown 解析缓存、月历 42 格预计算）；166/3/6 ×2、e2e 21/21 ×2、几何/视觉/全门禁绿；20k 首帧 526–532ms、WS 92.1–92.4MB、render p95 0.35–0.44ms；exe 36.30MiB + NSIS 9.86MiB |
 | [49_gpui-r61-performance-ui-2026-12-24.md](49_gpui-r61-performance-ui-2026-12-24.md) | 2026-12-24 R61 GPUI 综合冲刺（UI 表现力/功能覆盖/运行时性能）：详情描述悬浮预览（同 Tauri `DescriptionPreviewHover`）+ 拖拽落点外残留清理 + 详情头部/复选框/标题无障碍键盘焦点；7 日分桶本地日界预计算消除首帧长帧（release `render max` 22.4/24.0→2.7/9.3ms，约 3.9×）、`contains_ci` 零分配快路径（debug 搜索投影约 2.2×）、`load_snapshot` 查询并发、帧级时钟与描述去每帧克隆；171/3/6 ×2、e2e 21/21 ×2、geometry/visual/全门禁绿色；exe 36.32MiB + NSIS 9.87MiB |
 | [50_gpui-r62-snapshot-fast-path.md](50_gpui-r62-snapshot-fast-path.md) | 2026-12-24 R62（切片 1）GPUI 首屏快照高速只读通道：`lock_handle()` 借池连接原始 `sqlite3*` 句柄 + 固定列序下标解码（任务 19 列 + 标签投影），失败回落通用 sqlx 通道；`boot_dir` 413.8→88.9ms（4.65×）、`load_snapshot` 259.9–287.8→61.7–65.3ms（4.2×）、release 启动 trace 查询 308→52–65ms；999/171/3/6 测试与全门禁绿 |
+| [51_gpui-r62-date-display-parity.md](51_gpui-r62-date-display-parity.md) | 2026-12-24 R62（切片 2）GPUI 日期/时间展示口径对齐 Tauri 规格：表格开始/截止 ±15 天相对文案 + 截断悬浮完整日期、详情/新建 `yyyy-MM-dd` / `yyyy-MM-dd HH:mm`、评论相对时间 <7 天、历史绝对时间、看板截止 tooltip；172 测试与 geometry/visual/e2e/静态门禁全绿 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

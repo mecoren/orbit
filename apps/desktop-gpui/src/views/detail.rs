@@ -101,26 +101,6 @@ fn project_color(hex: &str, fallback: Hsla) -> Hsla {
         .unwrap_or(fallback)
 }
 
-/// 本地时间 `MM-DD HH:mm`（截止/开始显示用）。
-fn format_short(ms: i64) -> String {
-    use chrono::TimeZone as _;
-    chrono::Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.format("%m-%d %H:%M").to_string())
-        .unwrap_or_default()
-}
-
-/// 本地时间 `yyyy-MM-dd HH:mm`（完整时间只读展示用）。
-fn format_full(ms: i64) -> String {
-    use chrono::TimeZone as _;
-    chrono::Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
-}
-
 /// 提醒相对档（Tauri buildReminderDueOptions + reminderEndMs 同口径）：
 /// 结束时刻置组首，其后截止当天 09:00 / 截止前 1h·30m·15m，同刻去重。
 fn reminder_relative_options(
@@ -191,23 +171,14 @@ fn format_constant_interval(ms: i64) -> String {
 /// 持续提醒间隔档位（与 Tauri `reminder-constant-fields.tsx` 同序）。
 const REMINDER_INTERVAL_CHOICES: [i64; 6] = [1, 5, 10, 15, 30, 60];
 
+/// 评论相对时间（Tauri `CommentsSection.relative` 同口径）：<1min 刚刚 /
+/// <1h N分钟前 / <24h N小时前 / <7d N天前 / 其余 `yyyy-MM-dd`。
 fn relative_time(ms: i64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_millis() as i64)
         .unwrap_or(ms);
-    let diff = now.saturating_sub(ms);
-    if diff < 60_000 {
-        "刚刚".to_string()
-    } else if diff < 3_600_000 {
-        format!("{} 分钟前", diff / 60_000)
-    } else if diff < 86_400_000 {
-        format!("{} 小时前", diff / 3_600_000)
-    } else if diff < 86_400_000 * 30 {
-        format!("{} 天前", diff / 86_400_000)
-    } else {
-        format_full(ms)
-    }
+    crate::date_utils::format_relative_time(ms, now)
 }
 
 /// 预计时长展示（React `formatDuration` 同口径）。
@@ -2004,7 +1975,7 @@ impl DetailDrawer {
         let interval_label = format_constant_interval(self.reminder_interval_min * 60_000);
         let time_text = self
             .reminder_edit_ms
-            .map(format_full)
+            .map(crate::date_utils::format_date_time)
             .unwrap_or_else(|| "选择时间".to_string());
         let time_selected = self.reminder_edit_ms;
         let mut quick_items: Vec<OrbitMenuItem> = Vec::new();
@@ -3449,7 +3420,7 @@ impl DetailDrawer {
             "detail-due",
             "icons/calendar.svg",
             p.muted,
-            due.map(format_short)
+            due.map(crate::date_utils::format_date_time)
                 .unwrap_or_else(|| "未设置".to_string()),
             if due.is_some() { p.ink } else { p.muted },
             move |entity, mut menu| {
@@ -3503,8 +3474,8 @@ impl DetailDrawer {
             "icons/clock.svg",
             p.muted,
             start
-                // 开始日期是日期级字段（本地零点），只显示 MM-DD（Tauri 同语义）。
-                .map(crate::date_utils::format_mm_dd)
+                // 开始日期是日期级字段（本地零点），显示 yyyy-MM-dd（Tauri 同口径）。
+                .map(crate::date_utils::format_ymd)
                 .unwrap_or_else(|| "未设置".to_string()),
             if start.is_some() { p.ink } else { p.muted },
             move |entity, mut menu| {
@@ -3594,7 +3565,9 @@ impl DetailDrawer {
         );
 
         let done_at = task.done_at;
-        let done_text = done_at.map(format_full).unwrap_or_else(|| "—".to_string());
+        let done_text = done_at
+            .map(crate::date_utils::format_date_time)
+            .unwrap_or_else(|| "—".to_string());
         let finished_cell = Self::info_cell(
             p,
             "icons/check.svg",
@@ -4275,7 +4248,10 @@ impl DetailDrawer {
                                 .flex_1()
                                 .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.ink)
-                                .child(format!("删除 {} 的提醒？", format_full(remind_at))),
+                                .child(format!(
+                                    "删除 {} 的提醒？",
+                                    crate::date_utils::format_date_time(remind_at)
+                                )),
                         )
                         .child(
                             widgets::button(
@@ -4328,14 +4304,14 @@ impl DetailDrawer {
                         .role(Role::Button)
                         .aria_label(SharedString::from(format!(
                             "编辑提醒 {}",
-                            format_full(remind_at)
+                            crate::date_utils::format_date_time(remind_at)
                         )))
                         .tab_index(0)
                         .flex_1()
                         .min_w_0()
                         .text_size(crate::theme::font(12.))
                         .text_color(if fired { p.danger } else { p.ink })
-                        .child(format_full(remind_at))
+                        .child(crate::date_utils::format_date_time(remind_at))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.begin_reminder_edit(id, remind_at, is_constant, interval_ms, cx)
                         })),
@@ -4711,7 +4687,7 @@ impl DetailDrawer {
                                 .flex_shrink_0()
                                 .text_size(crate::theme::font(11.))
                                 .text_color(p.faint)
-                                .child(relative_time(row.created_at)),
+                                .child(crate::date_utils::format_date_time(row.created_at)),
                         ),
                 );
         }

@@ -4223,3 +4223,48 @@ fn day_bounds_ending_covers_seven_local_days() {
     // 与旧参考：窗口起点 = 6 个日历日前的零点（非简单减 6×24h 的夏令时安全值）。
     assert_eq!(bounds[0], date_utils::start_of_day(bounds[0]));
 }
+
+/// 日期展示口径对齐 Tauri 规格（docs/04 §3.2/§3.4/详情·新建）：
+/// 完整时间 `yyyy-MM-dd HH:mm`、纯日期 `yyyy-MM-dd`、评论相对时间 <7 天、
+/// 截止 ±15 天相对文案、超窗回落 `MM-DD`。
+#[test]
+fn date_display_formats_match_tauri_spec() {
+    use chrono::{Local, TimeZone};
+    let at = |y: i32, m: u32, d: u32, h: u32, mi: u32| {
+        Local
+            .with_ymd_and_hms(y, m, d, h, mi, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis()
+    };
+    let ms = at(2026, 1, 5, 18, 7);
+    assert_eq!(date_utils::format_ymd(ms), "2026-01-05");
+    assert_eq!(date_utils::format_date_time(ms), "2026-01-05 18:07");
+
+    let now = at(2026, 1, 10, 12, 0);
+    assert_eq!(date_utils::format_relative_time(now - 30_000, now), "刚刚");
+    assert_eq!(
+        date_utils::format_relative_time(now - 5 * 60_000, now),
+        "5分钟前"
+    );
+    assert_eq!(
+        date_utils::format_relative_time(now - 2 * 3_600_000, now),
+        "2小时前"
+    );
+    assert_eq!(
+        date_utils::format_relative_time(now - 3 * 86_400_000, now),
+        "3天前"
+    );
+    assert_eq!(
+        date_utils::format_relative_time(now - 8 * 86_400_000, now),
+        "2026-01-02"
+    );
+    assert_eq!(
+        date_utils::format_due_label(now + 2 * 3_600_000, now),
+        "大约 2 小时内"
+    );
+    assert_eq!(
+        date_utils::format_due_label(at(2026, 3, 5, 12, 0), now),
+        "03-05"
+    );
+}
