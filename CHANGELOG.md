@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### R61：GPUI 综合冲刺——UI 表现力、功能覆盖与运行时性能（2026-12-24）
+
+- **功能覆盖**：详情描述悬浮预览对齐 Tauri `DescriptionPreviewHover`——设置开关/延迟热同步、仅描述溢出 256px 限高且非编辑态触发、根级左侧浮层（`desc_preview_layout` 左侧翻转/下缘上移/窄窗收缩）、60vh 封顶可滚动、167ms 淡入 + 4px 滑入、移开/切任务/进入编辑即收起；拖拽落点外松手后 `window.on_next_frame` 兜底清理 `drag_hover`/`project_drag_hover`/`ungrouped_drag_hover`/`timeline_preview`/`timeline_drag_origin` 残留（docs/46 F6 登记项，延后一帧规避与 `on_drop` 顺序冲突）。
+- **UI 表现力/无障碍**：详情头部 5 枚 `icon_action`（收藏/我的一天/复制/删除/关闭）、完成复选框、标题入口补 `Role` + `aria_label` + `tab_index(0)` + `focus_visible`（Enter/Space 键盘激活）；预览浮层动效走 `motion::BASE/ease_out` 与减少动效闸门。
+- **运行时性能**：`DailyActivityCounter` 7 日分桶改由 `date_utils::day_bounds_ending` 预计算 8 个本地日边界（含夏令时 23/25h 日，新增 `next_day_start`），`bucket` 仅边界比较——消除 20k 夹具近 7 日 14,166 条任务的 `start_of_day` 逐条换算（从 1.4 万次降到 8 次）及每次逾期边界 `stats` 重算的同量级开销；debug 首帧 render **35.9–44.2ms→11.65ms（约 3.1–3.8×）**，release 20k `render max` 同窗口 A/B **22.384/23.965ms→2.687/9.270ms（中位 23.17→5.98ms，约 3.9×，最优 8.3×）**。`contains_ci` 零分配快路径（ASCII 关键词字节忽略大小写比对 + 无大小写映射 Unicode 区间校验；拉丁扩展/希腊/西里尔/特殊展开回退原实现）→ debug 基准 `contains_ci` 58.4→28.5ms、中文投影 46.5→21.0ms、英文标记投影 46.4→20.6ms（约 2.1–2.2×）。`load_snapshot` 任务主查询并入 11 路辅助查询 `tokio::join!` 并发，补 8 个 `startup_trace` 分点（新 exe `boot_enter→phase_ready` 211–255ms）。列表/议程/日历右栏/四象限改帧级时钟（每帧 3 次时区换算替代每行 ~100+ 次）；详情描述展示态借用 `&str`、复制文本点击时取（去每帧整段 String clone）。
+- **验证/门禁**：`pure_logic` **166→171 ×2**、`workflow` 3 ×2、`ui_behavior` 6 ×2；`check --bins --examples` / `clippy --lib -D warnings` / `fmt --check` 0；release `e2e-smoke` **21/21 ×2**、`check-geometry` OK ×2、`visual-baseline` **6/6**（maxDistance=6）×2；`gpui-parity` 138/23/13、`gpui-style-audit` 100/100、`parity-report` 14/14、`ui-entry-parity`/`cross-shell-geometry`/`gpui-gate --gate`（14 项）/`audit-unbounded --gate`（0）/`oss-parity --gate`/`VERSION_SYNC_OK 0.1.5`/`release-artifacts-audit --gate`（stale=0 missing=0）各两遍全绿；20k 同窗口 A/B `first_frame` 610→547ms（中位，噪声内偏优）、`render p95` 0.484→0.468ms（噪声内持平）、`render max` 23.17→5.98ms；debug 实机 hover 目检描述悬浮预览通过（截图 `docs/screenshots/gpui-r61-desc-preview.png` 本机留存）。
+- **产物**：release `orbit-gpui.exe` **38,086,656 B（36.32MiB）** sha256 `e8c87ee73569d0c0d9f0a4ac09874a48658119b9f66a54909ef6e3611c6eb569`；NSIS `Orbit-GPUI_0.1.5_x64-setup.exe` **10,344,546 B（9.87MiB）** sha256 `ade25e45a4ef073edf3eb4942100b1b57c8789aeb84ebe93e79784ba240737fb`（`INSTALLER_OK`）。
+- **文档/边界**：新增 `docs/49_gpui-r61-performance-ui-2026-12-24.md`（差距、实现、A/B 与 debug 基准、复跑命令）；遗留：详情/新建日期紧凑格式（`MM-DD` vs Tauri `yyyy-MM-dd`）、新浮层未单列 UIA 脚本、`present` 路径未重采沿用 R58 0.57ms/6.27ms、非 Windows/读屏/多屏与真机拖拽回归等既有边界。
+
 ### R60：GPUI 端到端全流程——F6 功能长尾收口、UI 细节与渲染热路径（2026-12-24）
 
 - **核查**：`git pull --ff-only origin main` 至 `22871aab`；远端仅 `main` 无其它分支；crates.io 与 GitHub release 核对 `gpui = 0.3.0` / `gpui-kit = 1.1.0` 为当前最新（无预发布更新）且已精确锁版。
