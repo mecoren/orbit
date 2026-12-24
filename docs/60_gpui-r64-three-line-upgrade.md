@@ -128,3 +128,31 @@
 
 - Logbook 筛选为会话级状态（不写 settings，重开归「全部」）；`done_at` 缺失的脏行只在「全部」范围出现（与既有「更早」分组一致），不计入活跃天数/最近完成日。
 - 详情关联选择器沿用既有焦点陷阱结构未重构；本轮无障碍收口聚焦禁用开关与项目编辑键盘激活。
+
+## 阶段五：收口——release 复采、整体验证与状态源回填
+
+### 提交链（均在 `main`）
+
+| 阶段 | 功能提交 | 合并提交 |
+| --- | --- | --- |
+| 一 记分板 | `9e55d009` 冻结三线性能记分板与 fail-closed 门禁 | `82be570b` |
+| 二 运行时 | `9da8c05c` 写路径本地增量补丁与启动预取 | `81198866` |
+| 三 表现力 | `74313d57` 减弱动效设置、骨架与动效原语 | `5c506ce4` |
+| 四 功能覆盖 | `6f264d59` Logbook 2.0 与无障碍残项收口 | `f1c5c0f3` |
+| 五 收口 | 本文档提交 | 见终验合并提交 |
+
+### release 产物与复采（Windows 11，2026-12-25）
+
+- **构建**：`build_gpui.bat build --release --offline` 7m15s；`apps/desktop-gpui/target/release/orbit-gpui.exe` **38,313,472 B（36.54 MiB）**，sha256 前缀 `fb73bf4b552193be`。本轮不发版（版本仍 0.1.5），NSIS 安装包未重打。
+- **启动 trace（release，20k `perf-20k-fresh`，`ORBIT_STARTUP_TRACE=1`）**：`prewarm_spawned=2ms` → `db_pool_ready=15ms` → `snapshot_ready=218ms`；`gpui_init_done=512ms` → `window_closure_enter=670ms` → `boot_spawn=672ms` → `phase_ready=701ms`（窗口就绪后 **29ms** 完成数据切换；快照装载完全与 gpui 初始化重叠，旧路径会在窗口后串行再等一轮装载）。
+- **20k `perf-probe`（2 跑）**：`first_frame` **606 / 589ms**（阈值 750）；12s 稳态 `ws_late` **97.5 / 95.7MB**（阈值 128）；`render p95` **0.47 / 0.667ms**（阈值 2）；`render max` 9.294 / 2.842ms；`idle_cpu_s` 0.094 / 0.094s/5s（宿主官方 gpui VSyncProvider 口径，`baselines.json` 空闲基线维持 0% 不改写）。
+- **100k `perf-probe`（2 跑）**：`ws_late` **142.4 / 145.2MB**，中位 **143.8MB**（原基线 157.9MB，**−14.1MB / −8.9%**，首次落入 ≤150MB 档）；`render p95` **0.585 / 0.585ms**；启动单跑 665ms（另一跑受宿主并发负载尖峰 1590ms，噪声不计）。已 `--record-probe --dataset 100k` 回写 `perf-metrics/baselines.json`（`wsMB_100k=143.8`、`renderUs_p95_100k=0.59`），`gpui-gate --gate` 14 项全过。
+- **到屏与静态**：release `e2e-smoke` **21/21 `E2E_SMOKE_OK`**；`check-geometry` OK；`visual-baseline` **6/6 `VISUAL_BASELINE_OK maxDistance=6`**（dHash 0/0/2/1/1/0）；`gpui-scorecard --gate` `GPUI_SCORECARD_OK`（ratioGates 全过 + 源码守卫）；`GPUI_STYLE_AUDIT_OK（100/100）`、`GPUI_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`CROSS_SHELL_GEOMETRY_OK`、`audit-unbounded` 0 命中、`PARITY_REPORT_OK（14/14）`。
+- **测试**：`pure_logic` **178**、`workflow` **4**、`ui_behavior` **6**；`orbit-core --lib` 未改核心业务逻辑（沿用既有基线）。
+
+### 整体结论与边界
+
+- **性能**：写后刷新硬门禁达成——20k/100k 本地创建相对整快照重拉耗时 **16,620× / 52,167×**（按冻结基线；同轮 gate 12,808× / 147,641×）、分配字节 **159,238× / 711,977×**（80B vs 12.7/57.0MB），本地删除分配 0B、耗时 76.9×/236.4×（保序删除含 O(N) 下标/内存移动）；100k 稳态内存 157.9→143.8MB；启动数据就绪隐藏在 gpui 初始化窗内。
+- **UI**：减弱动效三档设置（本机）落地；统计骨架/数值/分布条/揭示、日历切期、详情切换/骨架、列表完成反馈、搜索/命令面板入场全部走统一原语；几何与视觉基线保持。
+- **功能**：Logbook 2.0（摘要/项目+范围筛选/空态/恢复删除快捷动作）与无障碍残项（禁用开关语义、项目编辑键盘激活）落地。
+- **未覆盖/边界**：重复任务派生下一期、导入/同步/外部变更、恢复/彻底删除/复制/项目归档/标签 CRUD/拖拽重排仍走整快照 `reload`（结构性/派生投影真值收敛）；统计 100k 聚合 1.28–1.45s 未改 core SQL；Logbook 筛选为会话级、脏行缺 `done_at` 规则沿用；release 未重打 NSIS 安装包、未做三平台真机与读屏实播验证。

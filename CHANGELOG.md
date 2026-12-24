@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### R64（收口）：GPUI 三线跃升整体验证与 release 复采（2026-12-25）
+
+- **提交链**：记分板 `9e55d009` → 运行时 `9da8c05c` → 表现力 `74313d57` → 功能 `6f264d59` 四阶段均合入 `main`（`82be570b` / `81198866` / `5c506ce4` / `f1c5c0f3`）。
+- **release 复采**：`orbit-gpui.exe` 38,313,472B（sha256 `fb73bf4b…`）；启动 trace 20k `prewarm_spawned=2ms → snapshot_ready=218ms → window_closure=670ms → phase_ready=701ms`（窗口后 29ms 数据就绪）；20k `first_frame` 606/589ms、`ws_late` 97.5/95.7MB、render p95 0.47/0.667ms；100k `ws_late` **142.4/145.2MB（中位 143.8MB，原 157.9MB，−8.9%）**、render p95 0.585ms，`baselines.json` 已回写 100k 读数，`gpui-gate` 14 项全过。
+- **到屏/门禁**：release e2e 21/21、geometry OK、visual 6/6（maxDistance=6）、scorecard ratioGates+源码守卫 OK、style audit 100/100、parity/ui-entry/cross-shell/audit-unbounded/parity-report 全绿；pure_logic 178、workflow 4、ui_behavior 6。
+- **文档**：`docs/60_gpui-r64-three-line-upgrade.md` 终验节、`docs/README.md` 索引、`AGENTS.md` GPUI 状态源已回填；NSIS 未重打（版本仍 0.1.5）。
+
 ### R64（阶段四）：GPUI 功能覆盖——Logbook 2.0 与无障碍残项（2026-12-25）
 
 - **Logbook 2.0**：`logic` 新增 `LogbookRange`/`LogbookProject`/`filter_logbook`/`summarize_logbook`/`logbook_latest_label`；Done 视图新增「累计完成 · 活跃天数 · 最近完成」摘要与时间范围/项目筛选条（并入行缓存 prefilter 与缓存键）、筛选空态区分与清除入口。
