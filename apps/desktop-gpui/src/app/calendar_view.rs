@@ -1149,6 +1149,42 @@ impl OrbitApp {
             cx,
         );
 
+        // 无可排时段任务：显示空态而非 24h 空网格（Tauri timeline-panel 同口径）。
+        if timeline_count == 0 {
+            let title = if day_count == 1 {
+                "当天没有可排时段的任务"
+            } else {
+                "本周没有可排时段的任务"
+            };
+            let empty = div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .child(widgets::empty_state(
+                    &p,
+                    icons::CALENDAR_RANGE,
+                    title,
+                    "给任务设预计时长，并填写带时刻的开始或截止时间后在此显示",
+                ));
+            let card = widgets::card(&p)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(header)
+                .child(empty);
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(card)
+                .into_any_element();
+        }
+
         let now_minutes = Local
             .timestamp_millis_opt(self.now_ms())
             .single()

@@ -8,6 +8,7 @@ impl OrbitApp {
     pub(super) fn list_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let rows = self.visible_rows();
+        let planned = self.selection.quick_view() == Some(QuickView::Planned);
         let logbook = self.selection.quick_view() == Some(QuickView::Done);
         let logbook_filtered_empty = logbook
             && self.logbook_filters_active()
@@ -42,23 +43,23 @@ impl OrbitApp {
                     )
                     .into_any_element()
             } else {
-                let empty = widgets::empty_state(
-                    &p,
-                    icons::INBOX,
-                    if logbook {
-                        "还没有完成记录"
-                    } else {
-                        "没有符合条件的任务"
-                    },
-                    if logbook {
-                        "完成的任务会按完成日归档在这里，形成你的完成历史"
-                    } else if self.keyword.is_empty() {
-                        // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
-                        "在顶部「添加任务」栏输入标题，回车即可创建。"
-                    } else {
-                        "换个关键词，或清空搜索后再看看。"
-                    },
-                );
+                let (title, hint) = if logbook {
+                    (
+                        "还没有完成记录",
+                        "完成的任务会按完成日归档在这里，形成你的完成历史",
+                    )
+                } else if !self.keyword.is_empty() {
+                    ("没有符合条件的任务", "换个关键词，或清空搜索后再看看。")
+                } else if planned {
+                    (
+                        "暂无计划任务",
+                        "给任务加上截止日期后，会按先前 / 今天 / 明天 / 稍后归到这里",
+                    )
+                } else {
+                    // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
+                    ("暂无任务", "在顶部「添加任务」栏输入标题，回车即可创建。")
+                };
+                let empty = widgets::empty_state(&p, icons::INBOX, title, hint);
                 // 空态入口：非搜索/非完成记录时给「新建任务」（Tauri 空态同语义）。
                 if logbook || !self.keyword.is_empty() {
                     empty.into_any_element()

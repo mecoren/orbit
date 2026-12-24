@@ -1634,6 +1634,7 @@ impl CreateDrawer {
                     .text_size(crate::theme::font(13.))
                     .text_color(p.muted.opacity(0.6))
                     .hover(move |style| style.text_color(p.ink))
+                    .focus_visible(move |style| style.text_color(p.ink))
                     .child("+ 添加描述")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.begin_desc_edit(window, cx)
@@ -1659,6 +1660,7 @@ impl CreateDrawer {
                     .max_h(px(256.))
                     .overflow_y_scroll()
                     .hover(move |style| style.bg(p.hover))
+                    .focus_visible(move |style| style.bg(p.hover))
                     .child(crate::views::markdown::render_markdown(&value, p, 13.))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.begin_desc_edit(window, cx)
