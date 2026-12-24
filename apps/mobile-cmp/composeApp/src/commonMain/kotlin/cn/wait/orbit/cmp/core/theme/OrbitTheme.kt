@@ -175,6 +175,15 @@ object OrbitDimens {
     val bottomNavTopGap = 8.dp
     val bottomNavBottomGap = 12.dp
     val bottomNavMaxWidth = 520.dp
+    // 宽屏工作区（第三十九轮）：窗口分级 / 主从分栏几何。
+    val windowMediumMinWidth = 840.dp
+    val windowExpandedMinWidth = 1200.dp
+    val wideMasterMinWidth = 420.dp
+    val wideDetailMinWidth = 360.dp
+    val wideDetailPreferredWidth = 420.dp
+    val wideDetailMaxWidth = 480.dp
+    val widePaneDividerWidth = 1.dp
+    val widePaneShadow = 8.dp
     val taskCheckboxSize = 22.dp
     val subtaskCheckboxSize = 22.dp
     val colorDotSize = 12.dp
