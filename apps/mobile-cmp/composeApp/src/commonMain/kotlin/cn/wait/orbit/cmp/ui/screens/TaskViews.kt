@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,23 +24,39 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
@@ -53,8 +71,14 @@ import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.BOARD_WINDOW_PAGE
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
+import cn.wait.orbit.cmp.data.TableSortColumn
+import cn.wait.orbit.cmp.data.TableSortState
 import cn.wait.orbit.cmp.data.model.Label
+import cn.wait.orbit.cmp.data.model.SortDirection
+import cn.wait.orbit.cmp.data.nextTableSort
 import cn.wait.orbit.cmp.data.nextWindowLimit
+import cn.wait.orbit.cmp.data.parseTableSort
+import cn.wait.orbit.cmp.data.sortTableTasks
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -80,6 +104,90 @@ enum class BoardGroupBy(val label: String) {
 
 private const val BOARD_COLUMN_WIDTH = 264
 private const val BOARD_PAGE_LIMIT = 60
+
+/** 看板跨列拖拽的纯语义结果（不直接依赖 UI/仓库，便于单测五档映射）。 */
+internal sealed interface BoardDropAction {
+    data class SetProject(val projectId: Long?) : BoardDropAction
+    data class SetStatus(val status: TaskStatus) : BoardDropAction
+    data class SetPriority(val priority: Int) : BoardDropAction
+    data class SetLabels(val labelIds: List<Long>) : BoardDropAction
+    data class SetDue(val dueDate: Int?, val dueTime: Int?) : BoardDropAction
+}
+
+/**
+ * 看板跨列落点解析（对齐 Tauri `moveAcross`）：
+ * 项目→projectId；状态→status；优先级→priority；标签→换主标签（保留其余标签）；
+ * 截止→桶代表日 18:00（逾期昨天 / 今天 / 本周今天+3 / 以后今天+14 / 无截止清除）。
+ * 同列或归属无变化返回 null（不写库）。
+ */
+internal fun resolveBoardDrop(
+    groupBy: BoardGroupBy,
+    task: Task,
+    fromKey: String,
+    toKey: String,
+    todayDay: Int,
+): BoardDropAction? {
+    if (fromKey == toKey) return null
+    return when (groupBy) {
+        BoardGroupBy.PROJECT -> {
+            val target = if (toKey == "none") null else toKey.removePrefix("p").toLongOrNull() ?: return null
+            if (target == task.projectId) null else BoardDropAction.SetProject(target)
+        }
+        BoardGroupBy.STATUS -> {
+            val target = TaskStatus.entries.firstOrNull { it.name == toKey } ?: return null
+            if (target == task.status) null else BoardDropAction.SetStatus(target)
+        }
+        BoardGroupBy.PRIORITY -> {
+            val level = toKey.removePrefix("pri:").toIntOrNull()?.coerceIn(0, 5) ?: return null
+            if (level == task.priority) null else BoardDropAction.SetPriority(level)
+        }
+        BoardGroupBy.LABEL -> {
+            val primary = task.labelIds.minOrNull()
+            val target = if (toKey == "lbl:none") null else toKey.removePrefix("lbl:").toLongOrNull() ?: return null
+            if (target == primary) return null
+            val remaining = task.labelIds.filter { it != primary }
+            val next = when {
+                target == null -> remaining
+                target in remaining -> remaining
+                else -> remaining + target
+            }
+            if (next == task.labelIds) null else BoardDropAction.SetLabels(next)
+        }
+        BoardGroupBy.DUE -> {
+            val (day, time) = when (toKey) {
+                "due:overdue" -> (todayDay - 1) to 18 * 60
+                "due:today" -> todayDay to 18 * 60
+                "due:week" -> (todayDay + 3) to 18 * 60
+                "due:later" -> (todayDay + 14) to 18 * 60
+                "due:none" -> null to null
+                else -> return null
+            }
+            if (day == task.dueDate) null else BoardDropAction.SetDue(day, time)
+        }
+    }
+}
+
+/** 应用一次跨列拖拽：整体快照撤销 + 轻提示（与批量/删除同一撤销语义）。 */
+internal fun applyBoardDrop(state: OrbitAppState, taskId: Long, action: BoardDropAction) {
+    val message = when (action) {
+        is BoardDropAction.SetProject -> "已移动到新项目"
+        is BoardDropAction.SetStatus -> "已更新状态"
+        is BoardDropAction.SetPriority -> "已更新优先级"
+        is BoardDropAction.SetLabels -> "已更换主标签"
+        is BoardDropAction.SetDue -> if (action.dueDate == null) "已清除截止日期" else "已更新截止日期"
+    }
+    state.undoable(message) {
+        when (action) {
+            is BoardDropAction.SetProject -> state.repo.setProject(taskId, action.projectId)
+            is BoardDropAction.SetStatus -> state.repo.setStatus(taskId, action.status)
+            is BoardDropAction.SetPriority -> state.repo.setPriority(taskId, action.priority)
+            is BoardDropAction.SetLabels -> state.repo.updateTask(taskId, "更换主标签") {
+                it.copy(labelIds = action.labelIds)
+            }
+            is BoardDropAction.SetDue -> state.repo.setDue(taskId, action.dueDate, action.dueTime)
+        }
+    }
+}
 
 internal data class BoardColumn(
     val key: String,
@@ -229,10 +337,25 @@ fun TaskBoardView(
         boardColumns(tasks, groupBy, state)
     }
     val today = todayLocal()
+    val todayDay = today.epochDay()
     val now = Clock.System.now().toEpochMilliseconds()
     val columnLimits = remember { mutableStateMapOf<String, Int>() }
-    Row(
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var dragTask by remember { mutableStateOf<Task?>(null) }
+    var dragSourceKey by remember { mutableStateOf<String?>(null) }
+    var dragPosition by remember { mutableStateOf(Offset.Zero) }
+    var hoverKey by remember { mutableStateOf<String?>(null) }
+    var boardOrigin by remember { mutableStateOf(Offset.Zero) }
+    val columnBounds = remember { mutableStateMapOf<String, Rect>() }
+    LaunchedEffect(columns.map { it.key }) { columnBounds.clear() }
+    Box(
         modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { boardOrigin = it.positionInRoot() },
+    ) {
+    Row(
+        modifier = Modifier
             .fillMaxSize()
             .horizontalScroll(rememberScrollState())
             .padding(
@@ -250,7 +373,13 @@ fun TaskBoardView(
             Column(
                 modifier = Modifier
                     .width(BOARD_COLUMN_WIDTH.dp)
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .onGloballyPositioned { columnBounds[column.key] = it.boundsInRoot() }
+                    .border(
+                        width = 1.dp,
+                        color = if (hoverKey == column.key) colors.accent else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp),
+                    ),
             ) {
                 Row(
                     modifier = Modifier
@@ -301,6 +430,31 @@ fun TaskBoardView(
                                     if (selectionMode) onToggleSelect(task.id) else state.completeTaskWithUndo(task.id)
                                 },
                                 onLongPress = { onLongPress(task.id) },
+                                onDragStart = { global ->
+                                    dragTask = task
+                                    dragSourceKey = column.key
+                                    dragPosition = global
+                                    hoverKey = column.key
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDragMove = { global ->
+                                    dragPosition = global
+                                    hoverKey = columnBounds.entries.firstOrNull { it.value.contains(global) }?.key
+                                },
+                                onDragEnd = {
+                                    val target = hoverKey
+                                    val source = dragSourceKey
+                                    val dragging = dragTask
+                                    dragTask = null
+                                    dragSourceKey = null
+                                    hoverKey = null
+                                    if (dragging != null && source != null && target != null) {
+                                        resolveBoardDrop(groupBy, dragging, source, target, todayDay)?.let { action ->
+                                            applyBoardDrop(state, dragging.id, action)
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    }
+                                },
                             )
                         }
                         if (total > visible.size) {
@@ -324,6 +478,39 @@ fun TaskBoardView(
             }
         }
     }
+    val dragging = dragTask
+    if (dragging != null) {
+        val widthPx = with(density) { BOARD_COLUMN_WIDTH.dp.toPx() }
+        val x = dragPosition.x - boardOrigin.x - widthPx / 2f
+        val y = dragPosition.y - boardOrigin.y - with(density) { 28.dp.toPx() }
+        Column(
+            modifier = Modifier
+                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                .width(BOARD_COLUMN_WIDTH.dp)
+                .zIndex(12f)
+                .clip(OrbitShapes.medium)
+                .background(colors.surfaceElevated)
+                .border(1.5.dp, colors.accent, OrbitShapes.medium)
+                .padding(12.dp)
+                .semantics { contentDescription = "拖拽中的任务 ${dragging.title}" },
+        ) {
+            Text(
+                dragging.title,
+                color = colors.bodyText,
+                fontSize = 14.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            val targetLabel = columns.firstOrNull { it.key == hoverKey }?.label
+            Text(
+                if (targetLabel != null) "松手移到「$targetLabel」" else "拖到其他列改归属",
+                color = colors.accent,
+                fontSize = 11.sp,
+            )
+        }
+    }
+    }
 }
 
 @Composable
@@ -339,8 +526,12 @@ private fun BoardCard(
     onOpen: () -> Unit,
     onToggleDone: () -> Unit,
     onLongPress: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val todayDay = today.epochDay()
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
     val dueLabel = dueShortText(task, today)
@@ -349,6 +540,7 @@ private fun BoardCard(
     val dots = state.repo.labelsOf(task).take(4)
     val project = state.repo.project(task.projectId)
     val shape = OrbitShapes.medium
+    Box(modifier = Modifier.fillMaxWidth()) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -393,6 +585,10 @@ private fun BoardCard(
             if (task.favorite) {
                 Spacer(Modifier.width(4.dp))
                 OrbitIcon(OrbitIconName.star, OrbitStarYellow, size = 14.dp)
+            }
+            if (!selecting) {
+                // 为右上角拖拽把手留位，避免与收藏星标重叠。
+                Spacer(Modifier.width(28.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -445,6 +641,36 @@ private fun BoardCard(
             )
         }
     }
+    if (!selecting) {
+        // 把手作为卡片兄弟层叠在右上角：独立命中路径，不触发卡片长按菜单。
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 6.dp)
+                .size(28.dp)
+                .onGloballyPositioned { handleCoords = it }
+                .pointerInput(task.id, onDragStart, onDragMove, onDragEnd) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { local ->
+                            val coords = handleCoords
+                            onDragStart(coords?.localToRoot(local) ?: local)
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val coords = handleCoords
+                            if (coords != null) onDragMove(coords.localToRoot(change.position))
+                        },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() },
+                    )
+                }
+                .semantics { contentDescription = "拖拽卡片" },
+            contentAlignment = Alignment.Center,
+        ) {
+            OrbitIcon(OrbitIconName.gripVertical, colors.deactivatedText, size = 14.dp)
+        }
+    }
+    }
 }
 
 /**
@@ -466,7 +692,27 @@ fun TaskTableView(
     val today = todayLocal()
     val now = Clock.System.now().toEpochMilliseconds()
     var limit by remember(tasks.size) { mutableIntStateOf(TASK_WINDOW_PAGE) }
-    val visibleTasks = remember(tasks, limit) { tasks.take(limit) }
+    val sort = parseTableSort(state.repo.settings.tableSortKey, state.repo.settings.tableSortDir)
+    val sortedTasks = remember(
+        tasks,
+        sort,
+        state.repo.projectsRevision,
+        state.repo.labelsRevision,
+    ) {
+        sortTableTasks(
+            tasks = tasks,
+            sort = sort,
+            projectTitle = { state.repo.project(it.projectId)?.title },
+            labelText = { task -> state.repo.labelsOf(task).joinToString(" ") { it.title } },
+        )
+    }
+    val visibleTasks = remember(sortedTasks, limit) { sortedTasks.take(limit) }
+    val updateSort: (TableSortColumn) -> Unit = { column ->
+        val next = nextTableSort(sort, column)
+        state.repo.updateSettings {
+            it.copy(tableSortKey = next.column?.name ?: "", tableSortDir = next.direction.name)
+        }
+    }
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -479,16 +725,28 @@ fun TaskTableView(
             Spacer(Modifier.width(8.dp))
             // 标题列内前 64dp 与行内星标/我的一天开关同宽占位（列宽分配与行一致，
             // 项目/标签/截止/时长四列与数据行逐像素对齐）。
-            HeaderCell("标题", 11.sp, colors, Modifier.weight(4f).padding(start = 64.dp))
-            HeaderCell("项目", 11.sp, colors, Modifier.weight(2f))
+            SortHeaderCell(
+                label = "标题",
+                column = TableSortColumn.TITLE,
+                sort = sort,
+                onSort = updateSort,
+                modifier = Modifier.weight(4f).padding(start = 64.dp),
+            )
+            SortHeaderCell(
+                label = "项目",
+                column = TableSortColumn.PROJECT,
+                sort = sort,
+                onSort = updateSort,
+                modifier = Modifier.weight(2f),
+            )
             Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
-                Text("标签", color = colors.secondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                SortHeaderCell("标签", TableSortColumn.LABELS, sort, updateSort)
             }
             Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
-                Text("截止", color = colors.secondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                SortHeaderCell("截止", TableSortColumn.DUE, sort, updateSort)
             }
             Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterEnd) {
-                Text("时长", color = colors.secondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                SortHeaderCell("时长", TableSortColumn.DURATION, sort, updateSort)
             }
         }
         LazyColumn(
@@ -512,17 +770,17 @@ fun TaskTableView(
                     onLongPress = { onLongPress(task.id) },
                 )
             }
-            if (tasks.size > visibleTasks.size) {
+            if (sortedTasks.size > visibleTasks.size) {
                 item(key = "table-more") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { limit = nextWindowLimit(limit, tasks.size) }
+                            .clickable { limit = nextWindowLimit(limit, sortedTasks.size) }
                             .padding(vertical = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "已显示 ${visibleTasks.size} / ${tasks.size} 条 · 加载更多",
+                            "已显示 ${visibleTasks.size} / ${sortedTasks.size} 条 · 加载更多",
                             color = colors.accent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -530,7 +788,7 @@ fun TaskTableView(
                     }
                 }
             }
-            if (tasks.isEmpty()) {
+            if (sortedTasks.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
                         Text("没有任务", color = colors.deactivatedText, fontSize = 12.sp)
@@ -556,6 +814,42 @@ private fun HeaderCell(
         maxLines = 1,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun SortHeaderCell(
+    label: String,
+    column: TableSortColumn,
+    sort: TableSortState,
+    onSort: (TableSortColumn) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OrbitTheme.colors
+    val active = sort.column == column
+    Row(
+        modifier = modifier
+            .clickable { onSort(column) }
+            .semantics { contentDescription = "按${label}排序" }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = if (active) colors.accent else colors.secondaryText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        if (active) {
+            Spacer(Modifier.width(2.dp))
+            Text(
+                if (sort.direction == SortDirection.ASC) "↑" else "↓",
+                color = colors.accent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
 }
 
 @Composable

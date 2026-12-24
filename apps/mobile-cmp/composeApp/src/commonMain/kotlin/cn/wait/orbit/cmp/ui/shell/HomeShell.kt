@@ -65,6 +65,7 @@ import cn.wait.orbit.cmp.ui.screens.HolidayCacheScreen
 import cn.wait.orbit.cmp.ui.screens.LabelManagerScreen
 import cn.wait.orbit.cmp.ui.screens.LicenseDetailScreen
 import cn.wait.orbit.cmp.ui.screens.LicenseListScreen
+import cn.wait.orbit.cmp.ui.screens.LogbookScreen
 import cn.wait.orbit.cmp.ui.screens.MatrixScreen
 import cn.wait.orbit.cmp.ui.screens.NavModulesScreen
 import cn.wait.orbit.cmp.ui.screens.NotificationHistoryScreen
@@ -289,6 +290,7 @@ private fun ScreenContent(state: OrbitAppState, screen: Screen) {
         Screen.Stats -> StatsScreen(state)
         Screen.Search -> SearchScreen(state)
         Screen.Trash -> TrashScreen(state)
+        Screen.Logbook -> LogbookScreen(state)
         Screen.Settings -> SettingsScreen(state)
         Screen.Appearance -> AppearanceScreen(state)
         Screen.Labels -> LabelManagerScreen(state)
@@ -326,7 +328,7 @@ private fun ScreenContent(state: OrbitAppState, screen: Screen) {
  */
 private fun Screen.showsModuleChrome(): Boolean = when (this) {
     Screen.Today, Screen.Sidebar, Screen.Calendar, Screen.Matrix, Screen.Stats,
-    Screen.Search, Screen.Trash, Screen.Settings, Screen.SavedFilters, Screen.Triage,
+    Screen.Search, Screen.Trash, Screen.Logbook, Screen.Settings, Screen.SavedFilters, Screen.Triage,
     is Screen.TaskList, is Screen.ProjectEdit, is Screen.YearOverview, is Screen.ReviewCenter -> true
     else -> false
 }
@@ -507,7 +509,7 @@ private fun MoreMenuPopup(
                             )
                         },
                     ),
-                    optionSize = modules.size + 1,
+                    optionSize = modules.size + 2,
                     isSelected = false,
                     index = index,
                     isFirst = index == 0,
@@ -518,6 +520,34 @@ private fun MoreMenuPopup(
                     },
                 )
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp),
+                thickness = 0.5.dp,
+                color = colors.dividerLine,
+            )
+            DropdownImpl(
+                item = DropdownItem(
+                    text = "完成历史",
+                    summary = "按本地完成日回看并恢复已完成任务",
+                    icon = { modifier ->
+                        Icon(
+                            imageVector = orbitIconVector(OrbitIconName.trophy),
+                            contentDescription = null,
+                            modifier = modifier.size(22.dp),
+                            tint = colors.onSurfaceVariantActions,
+                        )
+                    },
+                ),
+                optionSize = modules.size + 2,
+                isSelected = false,
+                index = modules.size,
+                isFirst = false,
+                isLast = false,
+                onSelectedIndexChange = {
+                    onDismiss()
+                    state.navigate(Screen.Logbook)
+                },
+            )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp),
                 thickness = 0.5.dp,
@@ -536,9 +566,9 @@ private fun MoreMenuPopup(
                         )
                     },
                 ),
-                optionSize = modules.size + 1,
+                optionSize = modules.size + 2,
                 isSelected = false,
-                index = modules.size,
+                index = modules.size + 1,
                 isFirst = false,
                 isLast = true,
                 onSelectedIndexChange = {

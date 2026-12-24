@@ -14,6 +14,7 @@ sealed interface Screen {
     data object Stats : Screen
     data object Search : Screen
     data object Trash : Screen
+    data object Logbook : Screen
     data object Settings : Screen
     data object Appearance : Screen
     data object Labels : Screen

@@ -412,6 +412,7 @@
 | 增量派生索引 | ✅ | 同序单/少量任务更新增量维护映射与项目计数；`incrementalDerivedIndexesMatchFullRebuildAcrossMutations` 逐步对照全量口径 |
 | 后台视图投影 | ✅ | ≥2000 任务列表筛选与统计移出主线程，变更期间保留上一结果；`Round38ProjectionUiTest` 2100 任务刷新回归 |
 | UI 表现力（阶段三） | ✅ | `orbitTween`/`orbitSpring` + 减弱动态开关（外观页持久化、根装配注入）；按压弹簧、微光骨架、数值滚动、错峰入场原语；接入任务行/详情标题/统计数字与分布条/热力图/日历月网格/搜索骨架/同步阶段/FAB；`Round38MotionUiTest` 2 例 |
+| 功能覆盖（阶段四） | ✅ | Logbook 完成历史（「更多」菜单 + 已完成卡入口、项目/时间筛选、恢复/删除撤销、空态）；看板跨列拖拽（把手长按、五档纯函数落点、列高亮/浮层、撤销）；表格五列表头排序（升降序/空值沉底/设置持久化）；`Round38FeatureTest` 6 例 |
 | 门禁与构建 | ✅ | 全量 `desktopTest`、静态门禁（style/token/parity/ktlint 基线随行号重建）、Android Debug 构建通过 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）

@@ -767,9 +767,7 @@ fun TaskListScreen(
                                         hasMore = hasMore,
                                         total = doneForFooter.size,
                                         onMore = {
-                                            state.openTaskList(
-                                                TaskListSpec(title = "已完成", quickView = QuickView.DONE),
-                                            )
+                                            state.navigate(Screen.Logbook)
                                         },
                                         rowContent = rowContent,
                                     )
