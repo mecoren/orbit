@@ -4753,3 +4753,23 @@ fn density_setting_roundtrips_and_scales_metrics() {
     assert_eq!(theme::Density::Spacious.next(), theme::Density::Compact);
     theme::set_density(theme::Density::Standard);
 }
+
+#[test]
+fn batch_label_toggle_switches_all_or_none() {
+    assert_eq!(
+        logic::batch_label_toggle(3, 0),
+        logic::BatchLabelToggle::AttachAll
+    );
+    assert_eq!(
+        logic::batch_label_toggle(3, 1),
+        logic::BatchLabelToggle::AttachAll,
+        "部分已挂时仍统一挂上"
+    );
+    assert_eq!(
+        logic::batch_label_toggle(3, 3),
+        logic::BatchLabelToggle::DetachAll
+    );
+    assert_eq!(logic::batch_label_indicator(3, 0), (false, false));
+    assert_eq!(logic::batch_label_indicator(3, 1), (false, true));
+    assert_eq!(logic::batch_label_indicator(3, 3), (true, false));
+}

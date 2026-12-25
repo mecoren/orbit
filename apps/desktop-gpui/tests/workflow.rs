@@ -713,6 +713,36 @@ fn local_snapshot_patches_match_full_reload() {
             .expect("snapshot after drag position");
         assert_equivalent(&local, &truth, "after local drag position");
 
+        // 10) 批量标签挂/卸本地投影（多任务一次收口，与全新快照对拍）。
+        let batch_ids: Vec<i64> = truth
+            .tasks
+            .iter()
+            .filter(|task| !local.task_label_index.contains_key(&task.id))
+            .take(2)
+            .map(|task| task.id)
+            .collect();
+        assert_eq!(batch_ids.len(), 2, "至少两条无标签任务用于批量标签对拍");
+        for id in &batch_ids {
+            service::toggle_task_label(&pool, *id, label_id, false)
+                .await
+                .expect("batch attach label");
+            local.attach_label_local(*id, label_id);
+        }
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after batch label attach");
+        assert_equivalent(&local, &truth, "after batch label attach");
+        for id in &batch_ids {
+            service::toggle_task_label(&pool, *id, label_id, true)
+                .await
+                .expect("batch detach label");
+            local.detach_label_local(*id, label_id);
+        }
+        let truth = service::load_snapshot(&pool)
+            .await
+            .expect("snapshot after batch label detach");
+        assert_equivalent(&local, &truth, "after batch label detach");
+
         pool.close().await;
     });
 }

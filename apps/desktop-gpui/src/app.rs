@@ -623,6 +623,12 @@ enum UndoKind {
         prev_done_at: Option<i64>,
         next_instance: Option<i64>,
     },
+    /// 批量标签：撤销 = 恢复每个任务原来的挂载状态（true = 原来已挂）。
+    BatchLabels {
+        label_id: i64,
+        label: String,
+        restores: Vec<(i64, bool)>,
+    },
 }
 
 #[derive(Clone)]
@@ -2804,6 +2810,23 @@ impl OrbitApp {
                         this.sync_views(cx);
                         cx.notify();
                     }
+                    SearchEvent::ToggleTask(id) => {
+                        let done = this
+                            .snapshot
+                            .as_ref()
+                            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == *id))
+                            .is_some_and(|task| task.done != 0);
+                        this.toggle_task(*id, done, cx);
+                        if let Some(view) = this.search_overlay.clone() {
+                            view.update(cx, |overlay, cx| overlay.refresh(cx));
+                        }
+                    }
+                    SearchEvent::DeleteTask(id) => {
+                        this.delete_task(*id, cx);
+                        if let Some(view) = this.search_overlay.clone() {
+                            view.update(cx, |overlay, cx| overlay.refresh(cx));
+                        }
+                    }
                     SearchEvent::Closed => {
                         // 同命令面板：关闭全局搜索后归还根焦点，避免全局快捷键失联。
                         if this.confirm.is_none() && !this.page_overlay_open(cx) {
@@ -4950,6 +4973,11 @@ impl Render for OrbitApp {
                         } else {
                             "已完成任务".to_string()
                         }
+                    }
+                    UndoKind::BatchLabels {
+                        label, restores, ..
+                    } => {
+                        format!("已更新标签「{label}」{} 条", restores.len())
                     }
                 };
                 // 借用而非 clone：批量撤销载荷可能含数千 patch，5s 提示期每帧深拷贝代价高。

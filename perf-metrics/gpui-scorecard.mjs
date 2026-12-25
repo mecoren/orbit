@@ -70,6 +70,9 @@ const SOURCE_GUARDS = [
   { file: "app/writes.rs", func: "archive_project" },
   { file: "app/writes.rs", func: "save_project_edit" },
   { file: "app/writes.rs", func: "drop_task_row" },
+  // R66 步骤四：批量标签/批量复制同样禁止成功后整快照 reload
+  { file: "app/cards.rs", func: "batch_toggle_label" },
+  { file: "app/cards.rs", func: "batch_duplicate" },
 ];
 
 /** 提取 `fn <name>(...) { ... }` 的平衡花括号函数体（跳过注释与字符串字面量）。 */
