@@ -40,8 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.number
@@ -195,6 +198,8 @@ fun TaskListScreen(
     var refreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val dragHaptics = LocalHapticFeedback.current
+    val reduceMotion = LocalOrbitReduceMotion.current
 
     // 聚合视图排除已归档项目任务；主动进入项目视图（含归档项目）时放行其任务（对齐 core）。
     val scopedTasks = if (spec.projectId != null) state.repo.allActiveTasks else state.repo.activeTasks
@@ -509,6 +514,7 @@ fun TaskListScreen(
                                                         onDragStart = {
                                                             draggingId = task.id
                                                             dragOffset = 0f
+                                                            dragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         },
                                                         onDrag = { change, amount ->
                                                             change.consume()
@@ -699,7 +705,17 @@ fun TaskListScreen(
                                             task,
                                             OrbitCardEdge.of(1 + i, cardSegments),
                                             if (draggingId == task.id) {
-                                                Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
+                                                Modifier
+                                                    .offset { IntOffset(0, dragOffset.roundToInt()) }
+                                                    .graphicsLayer {
+                                                        if (!reduceMotion) {
+                                                            scaleX = 1.02f
+                                                            scaleY = 1.02f
+                                                            shadowElevation = 8.dp.toPx()
+                                                            shape = RoundedCornerShape(14.dp)
+                                                        }
+                                                    }
+                                                    .zIndex(1f)
                                             } else {
                                                 Modifier.animateItem()
                                             },
@@ -726,7 +742,17 @@ fun TaskListScreen(
                                         task,
                                         OrbitCardEdge.of(cursor + i, cardSegments),
                                         if (draggingId == task.id) {
-                                            Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
+                                            Modifier
+                                                .offset { IntOffset(0, dragOffset.roundToInt()) }
+                                                .graphicsLayer {
+                                                    if (!reduceMotion) {
+                                                        scaleX = 1.02f
+                                                        scaleY = 1.02f
+                                                        shadowElevation = 8.dp.toPx()
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    }
+                                                }
+                                                .zIndex(1f)
                                         } else {
                                             Modifier.animateItem()
                                         },

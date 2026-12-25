@@ -39,9 +39,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -646,10 +649,13 @@ private val TIMELINE_HOUR_HEIGHT = 48.dp
 private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<TimelineBlock>) {
     val colors = OrbitTheme.colors
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val reduceMotion = cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion.current
     val hourHeightPx = with(density) { TIMELINE_HOUR_HEIGHT.toPx() }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragDy by remember { mutableStateOf(0f) }
     val dragDp = with(density) { dragDy.toDp() }
+    val lastSnapStep = remember { intArrayOf(0) }
     val maxLanes = blocks.maxOfOrNull { it.laneCount }?.coerceAtLeast(1) ?: 1
     var minuteTick by remember(day) { mutableStateOf(0) }
     val isToday = day == todayLocal().epochDay()
@@ -703,7 +709,18 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                             .offset(y = TIMELINE_HOUR_HEIGHT * nowFraction),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(colors.destructive))
+                        Text(
+                            formatMinutes(nowMinutes),
+                            color = colors.onAccent,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.destructive)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(colors.destructive))
                         Box(Modifier.weight(1f).height(1.dp).background(colors.destructive))
                     }
                 }
@@ -720,6 +737,14 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                 x = slotWidth * block.lane.toFloat(),
                                 y = top + if (dragging) dragDp else 0.dp,
                             )
+                            .graphicsLayer {
+                                val lifted = dragging && !reduceMotion
+                                scaleX = if (lifted) 1.02f else 1f
+                                scaleY = if (lifted) 1.02f else 1f
+                                shadowElevation = if (lifted) 8.dp.toPx() else 0f
+                                shape = blockShape
+                                clip = lifted
+                            }
                             .width((slotWidth - 2.dp).coerceAtLeast(12.dp))
                             .height(blockHeight)
                             .clip(blockShape)
@@ -736,10 +761,17 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                     onDragStart = {
                                         draggingId = block.task.id
                                         dragDy = 0f
+                                        lastSnapStep[0] = 0
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
                                         dragDy += amount.y
+                                        val step = (dragDy / hourHeightPx * 4).roundToInt()
+                                        if (step != lastSnapStep[0]) {
+                                            lastSnapStep[0] = step
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
                                     },
                                     onDragEnd = {
                                         val steps = (dragDy / hourHeightPx * 4).roundToInt()

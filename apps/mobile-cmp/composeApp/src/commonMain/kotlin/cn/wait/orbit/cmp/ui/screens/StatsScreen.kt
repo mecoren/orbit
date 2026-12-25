@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,11 +46,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -65,6 +67,7 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.DistributionSlice
+import cn.wait.orbit.cmp.data.HeatmapGeometry
 import cn.wait.orbit.cmp.data.StatsSummary
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
@@ -271,6 +274,15 @@ private fun OrbitHeatmap(
     val gridWidth = (cellDp + gapDp) * weeks - gapDp
     val gridHeight = labelHeight + (cellDp + gapDp) * 7
     val labelStyle = TextStyle(fontSize = 10.sp, color = colors.secondaryText)
+    val stepPx = with(density) { (cellDp + gapDp).toPx() }
+    val labelPx = with(density) { labelHeight.toPx() }
+    fun pickAt(
+        pos: Offset,
+        toggle: Boolean,
+    ) {
+        val day = HeatmapGeometry.dayAt(pos.x, pos.y, stepPx, labelPx, weeks, gridStart, endDay) ?: return
+        picked = if (toggle && picked == day) null else day
+    }
 
     Column {
         Row(verticalAlignment = Alignment.Top) {
@@ -299,18 +311,18 @@ private fun OrbitHeatmap(
                     modifier = Modifier
                         .width(gridWidth)
                         .height(gridHeight)
+                        .semantics { contentDescription = "完成热力图，点按或长按拖动选择日期" }
                         .pointerInput(startDay, endDay) {
-                            val step = with(density) { (cellDp + gapDp).toPx() }
-                            val labelPx = with(density) { labelHeight.toPx() }
-                            detectTapGestures { pos ->
-                                if (pos.y < labelPx) return@detectTapGestures
-                                val col = (pos.x / step).toInt()
-                                val row = ((pos.y - labelPx) / step).toInt()
-                                if (col in 0 until weeks && row in 0..6) {
-                                    val day = gridStart + col * 7 + row
-                                    if (day <= endDay) picked = if (picked == day) null else day
-                                }
-                            }
+                            detectTapGestures { pos -> pickAt(pos, toggle = true) }
+                        }
+                        .pointerInput(startDay, endDay, weeks) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { pos -> pickAt(pos, toggle = false) },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    pickAt(change.position, toggle = false)
+                                },
+                            )
                         },
                 ) {
                     val gap = gapDp.toPx()
@@ -410,16 +422,29 @@ private fun OrbitHeatmap(
             Text("多", color = colors.deactivatedText, fontSize = 11.sp)
             picked?.let { day ->
                 val date = dateFromEpochDay(day)
+                val label =
+                    "${date.year}-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}: " +
+                        "${counts[day] ?: 0} 个完成"
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    "${date.year}-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}: ${counts[day] ?: 0} 个完成",
-                    color = colors.titleText,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f),
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "热力图选中 $label" },
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Text(
+                        label,
+                        color = colors.onAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.accent)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }
