@@ -68,8 +68,11 @@ import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.ThemeMode
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.navigation.SettingsSearch
+import cn.wait.orbit.cmp.navigation.SettingsSearchEntry
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitClickable
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
@@ -120,6 +123,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val trashCount = state.repo.trashTasks.size
     val today = todayLocal()
     val supportsSystemAlerts = cn.wait.orbit.cmp.core.platform.ReminderPlatform.showsSystemNotifications
+    var settingsSearch by remember { mutableStateOf("") }
 
     OrbitGlassHeaderPage(
         header = {
@@ -136,6 +140,42 @@ fun SettingsScreen(state: OrbitAppState) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // 设置搜索（第四十二轮，参考 c001apk SettingsSearchIndex）：标题/关键词命中的入口直达对应子页。
+            item(key = "settings-search") {
+                val trailing: (@Composable () -> Unit)? =
+                    if (settingsSearch.isNotEmpty()) {
+                        {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .orbitClickable(onClick = { settingsSearch = "" })
+                                        .semantics { contentDescription = "清除设置搜索" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                OrbitIcon(OrbitIconName.x, colors.secondaryText, size = 16.dp)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                OrbitTextField(
+                    value = settingsSearch,
+                    onValueChange = { settingsSearch = it },
+                    placeholder = "搜索设置项（同步、纯黑、备份…）",
+                    leading = { OrbitIcon(OrbitIconName.search, colors.secondaryText, size = 18.dp) },
+                    trailing = trailing,
+                )
+            }
+            if (settingsSearch.isNotBlank()) {
+                item(key = "settings-search-results") {
+                    SettingsSearchResultCard(settingsSearch) { entry ->
+                        settingsSearch = ""
+                        state.navigate(entry.screen)
+                    }
+                }
+            }
             // 一、同步卡
             item(key = "sync-group") {
                 Column {
@@ -523,6 +563,32 @@ fun SettingsScreen(state: OrbitAppState) {
                             onClick = { state.navigate(Screen.About) },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** 设置搜索结果卡：标题 + 所属分组，点按直达对应设置子页（无匹配给可操作提示）。 */
+@Composable
+private fun SettingsSearchResultCard(
+    query: String,
+    onOpen: (SettingsSearchEntry) -> Unit,
+) {
+    val matches = remember(query) { SettingsSearch.match(query) }
+    Column {
+        OrbitSettingsTitle("设置搜索", subtitle = if (matches.isEmpty()) null else "${matches.size} 项")
+        OrbitSettingsCard {
+            if (matches.isEmpty()) {
+                OrbitSettingsDesc("没有匹配「${query.trim()}」的设置项；可试试「同步」「外观」「备份」「标签」。")
+            } else {
+                matches.forEachIndexed { index, entry ->
+                    if (index > 0) OrbitSettingsDivider()
+                    OrbitSettingsRow(
+                        title = entry.title,
+                        summary = entry.section,
+                        onClick = { onOpen(entry) },
+                    )
                 }
             }
         }
