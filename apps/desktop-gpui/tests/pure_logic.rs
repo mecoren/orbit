@@ -4571,3 +4571,75 @@ fn logbook_filters_project_range_and_summarizes() {
         .collect();
     assert_eq!(task_ids, vec![1, 2]);
 }
+
+fn local_item(
+    id: i64,
+    done: i32,
+    due: Option<i64>,
+) -> orbit_core::models::business::TodoTaskListItem {
+    orbit_core::models::business::TodoTaskListItem {
+        id,
+        title: format!("local-{id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".to_string(),
+        done,
+        done_at: None,
+        due_date: due,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: id,
+        updated_at: id,
+    }
+}
+
+/// 本地补丁：swap_remove 后下标仍有效，截止索引在插入/替换/删除/时间推进下
+/// 与全表扫描口径一致。
+#[test]
+fn local_patch_due_index_and_swap_remove_stay_exact() {
+    let mut snapshot = orbit_gpui::service::Snapshot::default();
+    snapshot.insert_task_local(local_item(1, 0, Some(1000)), &[], None, 0);
+    snapshot.insert_task_local(local_item(2, 0, Some(500)), &[], None, 0);
+    snapshot.insert_task_local(local_item(3, 0, Some(800)), &[], None, 0);
+    snapshot.insert_task_local(local_item(4, 1, Some(200)), &[], None, 0);
+    assert_eq!(snapshot.next_overdue_ms, Some(500));
+    assert_eq!((snapshot.all, snapshot.undone, snapshot.done), (4, 3, 1));
+
+    snapshot
+        .remove_task_local(2, 0)
+        .expect("remove boundary task");
+    assert_eq!(snapshot.next_overdue_ms, Some(800));
+    for (index, task) in snapshot.tasks.iter().enumerate() {
+        assert_eq!(snapshot.task_by_id.get(&task.id).copied(), Some(index));
+    }
+    assert_eq!((snapshot.all, snapshot.undone, snapshot.done), (3, 2, 1));
+
+    snapshot.replace_task_local(local_item(3, 0, Some(2000)), 0);
+    assert_eq!(snapshot.next_overdue_ms, Some(1000));
+    snapshot.replace_task_local(local_item(4, 0, Some(300)), 0);
+    assert_eq!(snapshot.next_overdue_ms, Some(300));
+    snapshot.replace_task_local(local_item(4, 1, Some(300)), 0);
+    assert_eq!(snapshot.next_overdue_ms, Some(1000));
+
+    snapshot
+        .remove_task_local(1, 0)
+        .expect("remove current boundary");
+    assert_eq!(snapshot.next_overdue_ms, Some(2000));
+
+    snapshot.insert_task_local(local_item(5, 0, Some(2500)), &[], None, 3000);
+    assert_eq!(
+        snapshot.next_overdue_ms, None,
+        "插入时已过期或等于 now 的截止不进未来边界"
+    );
+    snapshot.advance_overdue_boundary(2000);
+    assert_eq!(snapshot.next_overdue_ms, Some(2500));
+    snapshot.advance_overdue_boundary(2500);
+    assert_eq!(snapshot.next_overdue_ms, None);
+}
