@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -35,11 +36,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.SwipePhysics
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.anim.folmeSpring
@@ -72,15 +75,27 @@ fun SwipeTaskRow(
     val anim = remember { Animatable(0f) }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val reduceMotion = LocalOrbitReduceMotion.current
     val thresholdPx = with(density) { 56.dp.toPx() }
     var dragging by remember { mutableStateOf(false) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var rawDragOffset by remember { mutableFloatStateOf(0f) }
     var actionWidthPx by remember { mutableFloatStateOf(with(density) { 96.dp.toPx() }) }
+    // 下标 0=右滑完成、1=左滑删除：每次拖动只触发一次阈值触感（普通数组避免逐帧重组）。
+    val thresholdHapticFired = remember { BooleanArray(2) }
 
     LaunchedEffect(Unit) { anim.snapTo(0f) }
 
     val dragState = rememberDraggableState { delta ->
-        dragOffset = (dragOffset + delta).coerceIn(-actionWidthPx, actionWidthPx)
+        rawDragOffset = (rawDragOffset + delta).coerceIn(-actionWidthPx * 3f, actionWidthPx * 3f)
+        dragOffset = SwipePhysics.resistance(rawDragOffset, actionWidthPx)
+        if (dragOffset >= thresholdPx && !thresholdHapticFired[0]) {
+            thresholdHapticFired[0] = true
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        } else if (dragOffset <= -thresholdPx && !thresholdHapticFired[1]) {
+            thresholdHapticFired[1] = true
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -108,7 +123,17 @@ fun SwipeTaskRow(
                         .background(colors.accent),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.graphicsLayer {
+                            val shown = if (dragging) dragOffset else anim.value
+                            val progress = SwipePhysics.actionProgress(shown, actionWidthPx)
+                            val scale = if (reduceMotion) 1f else 0.82f + 0.18f * progress
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 0.72f + 0.28f * progress
+                        },
+                    ) {
                         OrbitIcon(startIcon, colors.onAccent, size = 18.dp)
                         Text(
                             startLabel,
@@ -127,7 +152,17 @@ fun SwipeTaskRow(
                         .background(colors.destructive),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.graphicsLayer {
+                            val shown = if (dragging) dragOffset else anim.value
+                            val progress = SwipePhysics.actionProgress(shown, actionWidthPx)
+                            val scale = if (reduceMotion) 1f else 0.82f + 0.18f * progress
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 0.72f + 0.28f * progress
+                        },
+                    ) {
                         OrbitIcon(endIcon, colors.onAccent, size = 18.dp)
                         Text(
                             endLabel,
@@ -155,25 +190,32 @@ fun SwipeTaskRow(
                         state = dragState,
                         onDragStarted = {
                             dragging = true
+                            rawDragOffset = anim.value
                             dragOffset = anim.value
+                            thresholdHapticFired[0] = false
+                            thresholdHapticFired[1] = false
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
-                        onDragStopped = {
-                            val value = dragOffset
-                            when {
-                                value >= thresholdPx -> {
+                        onDragStopped = { velocity ->
+                            val direction = SwipePhysics.shouldCommit(dragOffset, thresholdPx, velocity)
+                            when (direction) {
+                                1 -> {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onComplete()
                                 }
-                                value <= -thresholdPx -> {
+                                -1 -> {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onDelete()
                                 }
                             }
                             dragging = false
                             scope.launch {
-                                anim.snapTo(dragOffset)
-                                anim.animateTo(0f, folmeSpring(damping = 0.9f, response = 0.35f))
+                                if (reduceMotion) {
+                                    anim.snapTo(0f)
+                                } else {
+                                    anim.snapTo(dragOffset)
+                                    anim.animateTo(0f, folmeSpring(damping = 0.9f, response = 0.35f))
+                                }
                             }
                         },
                     ),

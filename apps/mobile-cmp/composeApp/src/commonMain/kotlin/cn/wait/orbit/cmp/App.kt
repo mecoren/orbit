@@ -198,7 +198,12 @@ private fun OrbitRoot(repo: OrbitRepository) {
         ThemeMode.DARK -> true
     }
 
-    OrbitTheme(darkTheme = dark, accent = hexColor(settings.accentHex)) {
+    OrbitTheme(
+        darkTheme = dark,
+        accent = hexColor(settings.accentHex),
+        oledBlack = settings.oledBlack,
+        highContrast = settings.highContrast,
+    ) {
         CompositionLocalProvider(
             LocalOverlay provides overlay,
             cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion provides settings.reduceMotion,

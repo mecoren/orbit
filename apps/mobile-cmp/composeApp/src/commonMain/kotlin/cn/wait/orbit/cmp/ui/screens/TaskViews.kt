@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -488,6 +489,13 @@ fun TaskBoardView(
                 .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
                 .width(BOARD_COLUMN_WIDTH.dp)
                 .zIndex(12f)
+                .graphicsLayer {
+                    scaleX = 1.03f
+                    scaleY = 1.03f
+                    shadowElevation = 12.dp.toPx()
+                    shape = OrbitShapes.medium
+                    clip = true
+                }
                 .clip(OrbitShapes.medium)
                 .background(colors.surfaceElevated)
                 .border(1.5.dp, colors.accent, OrbitShapes.medium)

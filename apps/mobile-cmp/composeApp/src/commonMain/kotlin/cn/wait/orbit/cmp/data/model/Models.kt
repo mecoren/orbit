@@ -427,6 +427,10 @@ data class AppSettings(
     val reduceMotion: Boolean = false,
     /** 应用内更新通道（UpdateChannel.name：STABLE 稳定版 / BETA 预览版；本机偏好，不随导入/同步覆盖）。 */
     val updateChannel: String = "STABLE",
+    /** 纯黑模式（仅暗色生效：背景纯黑、卡面近黑层级；本机外观偏好）。 */
+    val oledBlack: Boolean = false,
+    /** 高对比度（加强正文/次要文字与描边对比；本机外观偏好）。 */
+    val highContrast: Boolean = false,
 )
 
 /**

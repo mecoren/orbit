@@ -755,9 +755,29 @@ fun AppearanceScreen(state: OrbitAppState) {
                                 state.showToast(if (reduce) "已开启减弱动态效果" else "已恢复完整动效")
                             },
                         )
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "纯黑模式",
+                            summary = "深色主题下背景纯黑、卡面近黑层级（OLED 省电）",
+                            checked = settings.oledBlack,
+                            onCheckedChange = { pure ->
+                                state.repo.updateSettings { it.copy(oledBlack = pure) }
+                                state.showToast(if (pure) "已开启纯黑模式" else "已关闭纯黑模式")
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "高对比度",
+                            summary = "加强正文、次要文字与描边的对比度",
+                            checked = settings.highContrast,
+                            onCheckedChange = { high ->
+                                state.repo.updateSettings { it.copy(highContrast = high) }
+                                state.showToast(if (high) "已开启高对比度" else "已关闭高对比度")
+                            },
+                        )
                     }
                     Text(
-                        "预览：字号与字重即时作用于全文，主题即时切换亮暗（默认跟随系统）。",
+                        "预览：字号、字重、纯黑与高对比度即时生效；主题随亮暗切换（默认跟随系统）。",
                         color = colors.secondaryText,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(start = 28.dp, top = 8.dp, end = 28.dp),

@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -54,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -77,8 +79,10 @@ import cn.wait.orbit.cmp.core.theme.OrbitColors
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -441,9 +445,25 @@ fun OrbitCheckbox(
 ) {
     val colors = OrbitTheme.colors
     val haptics = LocalHapticFeedback.current
+    val reduceMotion = LocalOrbitReduceMotion.current
     val ring = Priority.ringColor(priority)?.let(::hexColor)
     val targetW = if (compact) 44.dp else if (size < 48.dp) 48.dp else size
     val targetH = if (compact) size else if (size < 48.dp) 48.dp else size
+    // 完成脉冲：仅从未完成→完成时播放一次，减弱动态直接终态；scale 在绘制层读取不触发重组。
+    val pulseSpec = orbitTween(OrbitMotion.normal, OrbitMotion.bounce)
+    val pop = remember { Animatable(1f) }
+    var previousChecked by remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked != previousChecked) {
+            previousChecked = checked
+            if (checked && !reduceMotion) {
+                pop.snapTo(0f)
+                pop.animateTo(1f, pulseSpec)
+            } else {
+                pop.snapTo(1f)
+            }
+        }
+    }
     Box(
         modifier = modifier
             .size(width = targetW, height = targetH)
@@ -460,21 +480,36 @@ fun OrbitCheckbox(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Checkbox(
-            state = if (checked) ToggleableState.On else ToggleableState.Off,
-            onClick = null,
-            enabled = enabled,
+        Box(
             modifier = Modifier
-                .clearAndSetSemantics {}
-                .size(size),
-            colors = CheckboxDefaults.checkboxColors(
-                checkedBackgroundColor = MiuixTheme.colorScheme.primary,
-                uncheckedBackgroundColor = ring ?: MiuixTheme.colorScheme.secondary,
-                disabledCheckedBackgroundColor = MiuixTheme.colorScheme.disabledPrimary,
-                disabledUncheckedBackgroundColor = MiuixTheme.colorScheme.disabledSecondary,
-                checkedForegroundColor = colors.onAccent,
-            ),
-        )
+                .size(size)
+                .graphicsLayer {
+                    val p = pop.value
+                    val scale = when {
+                        reduceMotion -> 1f
+                        p < 0.4f -> 0.88f + 0.24f * (p / 0.4f)
+                        else -> 1.12f - 0.12f * ((p - 0.4f) / 0.6f)
+                    }
+                    scaleX = scale
+                    scaleY = scale
+                },
+        ) {
+            Checkbox(
+                state = if (checked) ToggleableState.On else ToggleableState.Off,
+                onClick = null,
+                enabled = enabled,
+                modifier = Modifier
+                    .clearAndSetSemantics {}
+                    .size(size),
+                colors = CheckboxDefaults.checkboxColors(
+                    checkedBackgroundColor = MiuixTheme.colorScheme.primary,
+                    uncheckedBackgroundColor = ring ?: MiuixTheme.colorScheme.secondary,
+                    disabledCheckedBackgroundColor = MiuixTheme.colorScheme.disabledPrimary,
+                    disabledUncheckedBackgroundColor = MiuixTheme.colorScheme.disabledSecondary,
+                    checkedForegroundColor = colors.onAccent,
+                ),
+            )
+        }
     }
 }
 

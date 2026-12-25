@@ -107,29 +107,37 @@ data class OrbitColors(
     val pressed: Color get() = Color.Black.copy(alpha = 0.045f).compositeOver(surface)
 }
 
-/** 由 Miuix 色板派生 Orbit 语义色。 */
-fun orbitColorsFrom(scheme: MiuixColors, dark: Boolean): OrbitColors = OrbitColors(
-    background = scheme.surface,
-    surface = scheme.surfaceContainer,
-    surfaceSecondary = scheme.surfaceContainerHighest,
-    surfaceElevated = scheme.surfaceContainerHigh,
-    outline = scheme.outline,
-    accent = scheme.primary,
-    titleText = scheme.onSurface,
-    bodyText = scheme.onBackground,
-    secondaryText = scheme.onSurfaceVariantSummary,
-    iconText = scheme.onSurfaceVariantActions,
-    deactivatedText = scheme.disabledOnSurface,
-    divider = scheme.dividerLine,
-    dismissibleBackground = scheme.surfaceContainerHighest,
-    success = OrbitDoneGreen,
-    warning = OrbitMyDayAmber,
-    destructive = scheme.error,
-    calendarWeekend = Color(0xFF4C7DF0),
-    calendarWorkdayBadge = Color(0xFFF97316),
-    navIndicator = if (dark) Color(0x1FFFFFFF) else Color(0x0F000000),
-    onAccentColor = scheme.onPrimary,
-)
+/** 由 Miuix 色板派生 Orbit 语义色；纯黑模式（仅暗色生效）与高对比度增强文字/描边对比。 */
+fun orbitColorsFrom(
+    scheme: MiuixColors,
+    dark: Boolean,
+    oledBlack: Boolean = false,
+    highContrast: Boolean = false,
+): OrbitColors {
+    val pureBlack = dark && oledBlack
+    return OrbitColors(
+        background = if (pureBlack) Color.Black else scheme.surface,
+        surface = if (pureBlack) Color(0xFF0B0B0B) else scheme.surfaceContainer,
+        surfaceSecondary = if (pureBlack) Color(0xFF171717) else scheme.surfaceContainerHighest,
+        surfaceElevated = if (pureBlack) Color(0xFF1D1D1D) else scheme.surfaceContainerHigh,
+        outline = if (highContrast) scheme.onSurface.copy(alpha = 0.46f) else scheme.outline,
+        accent = scheme.primary,
+        titleText = scheme.onSurface,
+        bodyText = scheme.onBackground,
+        secondaryText = if (highContrast) scheme.onSurface.copy(alpha = 0.88f) else scheme.onSurfaceVariantSummary,
+        iconText = if (highContrast) scheme.onSurface else scheme.onSurfaceVariantActions,
+        deactivatedText = if (highContrast) scheme.onSurface.copy(alpha = 0.68f) else scheme.disabledOnSurface,
+        divider = if (highContrast) scheme.onSurface.copy(alpha = 0.28f) else scheme.dividerLine,
+        dismissibleBackground = if (pureBlack) Color(0xFF171717) else scheme.surfaceContainerHighest,
+        success = OrbitDoneGreen,
+        warning = OrbitMyDayAmber,
+        destructive = scheme.error,
+        calendarWeekend = Color(0xFF4C7DF0),
+        calendarWorkdayBadge = Color(0xFFF97316),
+        navIndicator = if (dark) Color(0x1FFFFFFF) else Color(0x0F000000),
+        onAccentColor = scheme.onPrimary,
+    )
+}
 
 val OrbitLightColors = orbitColorsFrom(lightColorScheme(), dark = false)
 val OrbitDarkColors = orbitColorsFrom(darkColorScheme(), dark = true)
@@ -222,6 +230,8 @@ object OrbitShapes {
 fun OrbitTheme(
     darkTheme: Boolean,
     accent: Color = OrbitThemeAccentDefault,
+    oledBlack: Boolean = false,
+    highContrast: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val nativeDefault = accent == OrbitThemeAccentDefault
@@ -255,8 +265,10 @@ fun OrbitTheme(
             scheme.error,
             scheme.onPrimary,
             darkTheme,
+            oledBlack,
+            highContrast,
         ) {
-            orbitColorsFrom(scheme, darkTheme)
+            orbitColorsFrom(scheme, darkTheme, oledBlack = oledBlack, highContrast = highContrast)
         }
         CompositionLocalProvider(LocalOrbitColors provides colors, LocalOrbitDark provides darkTheme) {
             content()
