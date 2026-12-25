@@ -410,7 +410,6 @@ impl OrbitApp {
         let search = (self.keyword.trim().chars().count() >= 2).then(|| snapshot.search_index());
         let projection = logic::build_list_projection_indexed(
             &snapshot.tasks,
-            snapshot.task_by_id.as_ref(),
             search.as_deref(),
             rows_selection,
             &effective_prefs,

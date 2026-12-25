@@ -419,8 +419,8 @@ impl Snapshot {
             return None;
         }
         let removed = self.tasks.swap_remove(index);
-        if let Some(index) = self.search_index.get_mut().as_mut() {
-            std::sync::Arc::make_mut(index).remove_task(&removed);
+        if let Some(search) = self.search_index.get_mut().as_mut() {
+            std::sync::Arc::make_mut(search).remove_task(&removed, index);
         }
         {
             let map = std::sync::Arc::make_mut(&mut self.task_by_id);
@@ -510,8 +510,8 @@ impl Snapshot {
         self.track_due(&old, -1);
         self.track_due(&task, 1);
         self.push_local_change(Some(old.clone()), Some(task.clone()));
-        if let Some(index) = self.search_index.get_mut().as_mut() {
-            std::sync::Arc::make_mut(index).replace_task(&old, &task);
+        if let Some(search) = self.search_index.get_mut().as_mut() {
+            std::sync::Arc::make_mut(search).replace_task(&old, &task, index);
         }
         self.tasks[index] = task;
         self.advance_overdue_boundary(now_ms);

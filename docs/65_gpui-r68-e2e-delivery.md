@@ -106,3 +106,41 @@ node scripts/parity-report.mjs
 - `pure_logic` **192 passed**、`workflow` **4 passed**、`ui_behavior`（`--features ui-test`）**6 passed**。
 - `gpui-parity`、`gpui-style-audit` 108/108、`parity-report` 14/14、`gpui-scorecard --self-test` 全绿。
 - 到屏：`check-geometry.mjs` OK ×2；`visual-baseline.ps1` **6/6**（重录后复验全 0 距离）；`e2e-smoke.ps1` **21/21**。
+
+## 阶段三 · 落地与验证（2026-12-26）
+
+### P1 搜索索引槽位化压缩（已落地）
+
+- `TaskSearchIndex` posting 由 `Vec<i64>`（task id）改 `Vec<u32>` 槽位，索引内部维护 `slot_for_index`（快照下标 → 槽位）/ `index_for_slot`（槽位 → 快照下标）/ `free_slots`（空闲槽复用）/ `NO_INDEX` 占位。
+- 全量维护：`build` 建立线性映射；`insert_task` 复用空闲槽或追加槽位；`remove_task(task, snapshot_index)` 按 `swap_remove` 语义摘除并把末行槽位只改映射不重写 posting；`replace_task(old, new, snapshot_index)` 原地换文本（同文本零开销跳过）；`service.rs` 三处本地写路径传快照下标接线。
+- `matching_indices(tasks, query)` 去掉 `task_by_id` 哈希查找，经 `index_for_slot` 直接映射快照下标并按升序返回（与全量扫描同序）；`build_list_projection_indexed` / `queries.rs` / `scorecard.rs` / `workflow.rs` 调用面同步收口。
+- `approx_bytes` 同步计入 u32 posting + 双向映射 + 空闲槽容量；构建期 `task_grams_into` 复用 `lower` / `grams` 临时缓冲，避免 10 万条任务逐条分配。
+- 测试：`pure_logic` 193（原增量用例改 `swap_remove` 对拍 + 新增 `search_index_slot_compaction_tracks_swap_remove_reuse_and_order` 覆盖搬移/尾删/空槽复用/原地替换/连续增删改全量对拍与升序断言）；`workflow` 4（本地补丁↔整快照索引查询对拍）；`gpui-scorecard.mjs` 源码守卫新增 `HashMap<u64, Vec<u32>>` / `slot_for_index` / `index_for_slot` / `free_slots` / `task_grams_into` 必需项并禁止 `Vec<i64>` 回流。
+
+### P2 性能复采与门禁回写（已落地）
+
+- release `examples/scorecard` 实测 1000 / 20000 / 100000 三档并 `--check --gate` 通过，`--record` 回写 `perf-metrics/gpui-scorecard-baselines.json`（新增 `$r68Phase3` 备注）。
+- 对比基线（R67 记录 → R68 实测）：
+
+| 指标 | 1000 | 20000 | 100000 |
+| --- | --- | --- | --- |
+| `searchIndexBytes` | 201,600 → **114,488**（−43.2%） | 3,828,648 → **2,076,972**（−45.8%） | 19,389,688 → **10,484,692**（−45.9%） |
+| `searchIndexBuildMs` | 1.996 → **1.191** | 36.86 → **17.309** | 196.224 → **101.441** |
+| `searchIndexQueryMs` | 0.00057 → 0.00056 | 0.000569 → 0.000583 | 0.000535 → 0.000718 |
+| `searchIndexSpeedup`（查询 vs 全量扫描） | 161× | **3,053×**（门槛 ≥1000×） | **19,345×**（门槛 ≥1000×） |
+
+- 其余写路径/视图门禁保持通过：`viewBindSpeedup` 20k 723,300× / 100k 6,513,200×、`localCreate` / `localDelete` / `statsAfterToggle` / `summaryAfterWrite` 均 ≥1000×；`searchIndexQueryAllocBytes` 恒 40B。
+- 工具链复查（2026-12-26）：crates.io 稀疏索引 `gpui` 最新发布 `0.3.0`（2026-12-09）、`gpui-kit` 最新发布 `1.1.0`（2026-12-21），无更新预发布版本；`Cargo.toml` 锁定 `=0.3.0` / `=1.1.0` 为当前互联网最新版（Arke 使用的 `gpui-pre 0.3.14` 为独立预发布快照包，与 `gpui-kit 1.1.0` 依赖的官方 `gpui 0.3.0` 不兼容，按 `docs/20` 上游维护策略继续锁定官方最新发布版；Argus 几何/材质/动效基线沿用并保持校验）。
+
+### 阶段三验证读数（终验）
+
+- `cargo fmt --check` 0；`build_gpui.bat check --bins --examples --offline` 0；`clippy --lib --offline -- -D warnings` 0。
+- `pure_logic` **193 passed**、`workflow` **4 passed**、`ui_behavior`（`--features ui-test`）**6 passed**。
+- `gpui-parity`、`gpui-style-audit` **108/108**、`parity-report` **14/14**、`ui-entry-parity`、`gpui-gate --gate`（14 项）、`gpui-scorecard --self-test` / `--gate`、`audit-unbounded --gate`（0 违规）全绿。
+- 到屏（release 重打后）：`check-geometry.mjs` OK；`visual-baseline.ps1` **6/6**（全 0 距离）；`e2e-smoke.ps1` **21/21**。
+
+## 提交与合并记录
+
+- 阶段一：`e82734e1`（`gpui/r68-phase1-parity`）→ `93e2e304` 合并 main。
+- 阶段二：`01e47895`（`gpui/r68-phase2-ui`）→ `b8e16f3e` 合并 main；并入 `origin/main` 并发提交后推送 `87648ea4`。
+- 阶段三：`gpui/r68-phase3-perf`（P1 + P2 实测回写）→ 提交后 `--no-ff` 合并 main 并推送。
