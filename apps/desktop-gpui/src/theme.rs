@@ -493,6 +493,16 @@ pub const DETAILS_MAX_WIDTH: f32 = 560.;
 pub const DETAILS_WINDOW_SHARE: f32 = 0.45;
 /// 内容区外边距（Argus 卡片两侧 12）。
 pub const CONTENT_INSET: f32 = 12.;
+/// 内联详情栏旁保留的最小内容宽度：列表固定列（截止/优先级/项目/动作）+ 标题最小宽。
+/// 低于该值时详情栏改右缘覆盖抽屉（Tauri 窄窗 Sheet 同口径），避免 900 最小窗列重叠。
+pub const CONTENT_MIN_WIDTH_WITH_DETAILS: f32 = 620.;
+
+/// 详情栏是否改为右缘覆盖抽屉：去掉侧栏、页面左右外边距（12×2）与列间距（10）后，
+/// 内容区宽度不足以容纳列表列布局时返回 true。宽窗保持内联 348 栏。
+pub fn details_overlay_mode(viewport_width: f32, nav_width: f32, details_width: f32) -> bool {
+    viewport_width - nav_width - CONTENT_INSET * 2. - 10. - details_width
+        < CONTENT_MIN_WIDTH_WITH_DETAILS
+}
 /// 统计卡行高：Argus `vitalsHeight` = 128。
 pub const VITALS_HEIGHT: f32 = 128.;
 

@@ -2847,6 +2847,20 @@ pub fn capacity_tooltip(load: i64, budget: Option<i64>) -> &'static str {
     }
 }
 
+/// 月历日格圆点/溢出计数方案：`(圆点数, 溢出文案)`。
+///
+/// 高密度日（20k 夹具可达单日 2000 条）若固定 4 点 + `+1996`，整行超出日格宽会
+/// 被裁成 `+19` 并与相邻日叠压；按总条数降级圆点数，保证 `+N` 始终完整可读。
+pub fn calendar_day_dots_plan(total: usize) -> (usize, Option<String>) {
+    match total {
+        0 => (0, None),
+        1..=4 => (total, None),
+        5..=99 => (2, Some(format!("+{}", total - 2))),
+        100..=999 => (1, Some(format!("+{}", total - 1))),
+        _ => (0, Some(format!("+{total}"))),
+    }
+}
+
 /// 表头拖拽重排：把 `dragged` 与相邻的可见项交换槽位。
 ///
 /// `hidden` 中的项保持原槽位（跳过它们找邻居），用于表格列拖拽；

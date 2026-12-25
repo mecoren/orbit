@@ -445,13 +445,15 @@ impl OrbitApp {
             .as_ref()
             .map(|snapshot| snapshot.ungrouped_undone)
             .unwrap_or(0);
+        let selected = self.selection == Selection::Ungrouped;
+        let palette = *p;
         let mut row = shell::nav_row(
             p,
             "nav-ungrouped",
             "icons/inbox.svg",
             "未分组",
-            Some(ungrouped),
-            self.selection == Selection::Ungrouped,
+            None,
+            selected,
             None,
         )
         .group("nav-ungrouped-group")
@@ -481,27 +483,69 @@ impl OrbitApp {
                     .when(!hover.above, |style| style.bottom(px(0.))),
             );
         }
-        row.child(
+        if ungrouped > 0 {
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(if selected {
+                        palette.on_accent.opacity(0.78)
+                    } else {
+                        palette.faint
+                    })
+                    // 悬停时让位给分诊钮（Tauri `SortableUngroupedRow` 同口径：按钮不占常态行宽）。
+                    .group_hover("nav-ungrouped-group", |style| style.opacity(0.))
+                    .child(ungrouped.to_string()),
+            );
+        }
+        row.child(crate::ui::tooltip::trigger_styled(
+            "nav-ungrouped-triage-tip",
+            "分诊未分组（逐条决定归属）",
+            None,
+            |wrap| {
+                wrap.absolute()
+                    .right(px(12.))
+                    .top(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.))
+                    .opacity(0.)
+                    .group_hover("nav-ungrouped-group", |style| style.opacity(1.))
+            },
             div()
                 .id("nav-ungrouped-triage")
-                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(20.))
+                .size_full()
                 .rounded(px(theme::RADIUS))
-                .opacity(0.)
-                .group_hover("nav-ungrouped-group", |style| style.opacity(1.))
                 .role(Role::Button)
                 .aria_label("分诊未分组")
                 .cursor_pointer()
-                .hover(|style| style.bg(p.hover_strong))
+                .when(selected, |button| button.text_color(palette.on_accent))
+                .hover(move |style| {
+                    style.bg(if selected {
+                        palette.on_accent.opacity(0.16)
+                    } else {
+                        palette.hover_strong
+                    })
+                })
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.open_triage(window, cx);
                 }))
-                .child(widgets::icon("icons/inbox.svg", 14., p.muted)),
-        )
+                .child(widgets::icon(
+                    "icons/inbox.svg",
+                    14.,
+                    if selected {
+                        palette.on_accent
+                    } else {
+                        palette.muted
+                    },
+                )),
+            cx,
+        ))
         .into_any_element()
     }
 

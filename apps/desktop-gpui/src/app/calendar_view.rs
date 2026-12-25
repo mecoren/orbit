@@ -3245,12 +3245,14 @@ fn year_legend_item(p: &Palette, color: Hsla, label: &'static str) -> AnyElement
 
 /// 日格任务圆点行（Tauri `DayDotsDropZone` / `DraggableDot` 同口径）：
 /// 最多 4 枚 6px 优先级色圆点 + `+N`，恒定 16px 占位防内容跳动；圆点可拖拽改期。
+/// 圆点数量按日格宽度自适应（见 `logic::calendar_day_dots_plan`），`+N` 不收缩。
 fn calendar_day_dots(
     tasks: &[TodoTaskListItem],
     indices: &[usize],
     is_today: bool,
     p: &Palette,
 ) -> AnyElement {
+    let (dot_count, overflow_label) = logic::calendar_day_dots_plan(indices.len());
     let mut row = div()
         .flex()
         .h(px(16.))
@@ -3259,7 +3261,7 @@ fn calendar_day_dots(
         .items_center()
         .justify_center()
         .gap(px(3.));
-    for index in indices.iter().take(4) {
+    for index in indices.iter().take(dot_count) {
         let Some(task) = tasks.get(*index) else {
             continue;
         };
@@ -3289,16 +3291,18 @@ fn calendar_day_dots(
             },
         ));
     }
-    if indices.len() > 4 {
+    if let Some(label) = overflow_label {
         row = row.child(
             div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_size(crate::theme::font(9.))
                 .text_color(if is_today {
                     p.on_accent.opacity(0.9)
                 } else {
                     p.faint
                 })
-                .child(format!("+{}", indices.len() - 4)),
+                .child(label),
         );
     }
     row.into_any_element()

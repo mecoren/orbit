@@ -77,3 +77,32 @@ node scripts/parity-report.mjs
 | 快速添加/项目 | 创建任务失败、任务已创建但提醒设置失败 | `app.rs::submit_quick_add` 同句 toast、在途锁、标签/提醒独立失败不回滚 | ✅ 已覆盖 |
 
 结论：差集内无整块功能域缺失；唯一实质差异（今日条悬停说明与 aria）已由 F1 补齐。复核同时确认设置 14 分区 / 顶层 5 路由 / 详情 8 区块 / 日历五档 / 看板五档 / 批量条 / 回收站 / 同步备份更新齐备，`ui-entry-parity` 与 `gpui-parity` 全绿。
+
+## 阶段二 · 落地与验证（2026-12-26）
+
+### U1 月历日格圆点/溢出计数自适应（已落地）
+
+- `logic::calendar_day_dots_plan(total)` 纯函数：0 → 0 点；1–4 → 全点；5–99 → 2 点 + `+N`；100–999 → 1 点 + `+N`；≥1000 → 仅 `+N`。
+- `calendar_day_dots` 按方案渲染，`+N` 补 `flex_shrink_0 + whitespace_nowrap`，修复高密度日（20k 夹具单日 2000 条）`+1996` 被日格裁成 `+19` 并与相邻日叠压。
+- 测试：`pure_logic::calendar_day_dots_plan_degrades_dots_so_overflow_label_fits` 覆盖分档边界与「圆点数 + 溢出数 = 总数」不变量。
+
+### U2 侧栏「未分组」行操作钮零占位（已落地）
+
+- 分诊按钮改为绝对定位悬浮（行悬停显形、计数让位淡出、`stop_propagation` 保留），默认态完整显示「未分组」不再被 20px 按钮 + gap 挤成「未…」；补 Tauri 同款提示「分诊未分组（逐条决定归属）」与 `aria_label("分诊未分组")`。
+
+### U3 卡头完成计数与进度线对齐 Tauri（已落地）
+
+- 可见已完成行 = 0 时不再显示「已完成 0」噪声；已完成视图仍显示「共 N 条」。
+- 完成进度线改 `tooltip::trigger_styled` 包裹，悬停提示「已完成 X / Y」并带 `aria_label`（与 Tauri `task-panel.tsx` 逐字同文）；「已完成 N」标签同步挂同文提示。
+
+### U4 窄窗详情栏改右缘覆盖抽屉（已落地）
+
+- `theme::details_overlay_mode(viewport_width, nav_width, details_width)`：内容区可用宽（视口 − 侧栏 − 外边距 12×2 − 列间距 10 − 详情宽）低于 `CONTENT_MIN_WIDTH_WITH_DETAILS = 620` 时返回 true；900 最小窗（侧栏展开/自动收起 rail 两种）下详情栏由内联挤压改为右缘覆盖抽屉，列表保持完整列宽（Tauri 窄窗 Sheet 同口径）；宽窗保持内联 348 栏。
+- 回归：`pure_logic::details_overlay_mode_switches_to_drawer_below_min_content_width` 覆盖宽窗/临界（1186 内联、1185 覆盖）/900 最小窗/详情关闭；视觉基线经 `visual-baseline.ps1 -Record` 按脚本重录（900×600 两场景为预期布局变化，其余 4 场景 dHash 0–1）。
+
+### 阶段二验证读数
+
+- `cargo fmt --check` 0；`build_gpui.bat check --bins --examples --offline` 0；`clippy --lib -- -D warnings` 0。
+- `pure_logic` **192 passed**、`workflow` **4 passed**、`ui_behavior`（`--features ui-test`）**6 passed**。
+- `gpui-parity`、`gpui-style-audit` 108/108、`parity-report` 14/14、`gpui-scorecard --self-test` 全绿。
+- 到屏：`check-geometry.mjs` OK ×2；`visual-baseline.ps1` **6/6**（重录后复验全 0 距离）；`e2e-smoke.ps1` **21/21**。
