@@ -69,6 +69,7 @@ pub mod quick_add;
 pub mod reminder;
 pub mod scheduled_toast;
 pub mod scheduler;
+pub mod search_index;
 pub mod service;
 pub mod settings;
 pub mod single_instance;

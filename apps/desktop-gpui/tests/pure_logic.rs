@@ -4793,3 +4793,137 @@ fn visible_task_refs_match_indexed_clone_order() {
     assert_eq!(refs, cloned);
     assert_eq!(refs, vec![30, 10, 30]);
 }
+
+fn search_item(
+    id: i64,
+    title: &str,
+    description: Option<&str>,
+) -> orbit_core::models::business::TodoTaskListItem {
+    orbit_core::models::business::TodoTaskListItem {
+        id,
+        title: title.to_string(),
+        description: description.map(str::to_string),
+        project_id: None,
+        priority: 0,
+        status: "pending".to_string(),
+        done: 0,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: id,
+        updated_at: id,
+    }
+}
+
+fn search_full_scan(
+    tasks: &[orbit_core::models::business::TodoTaskListItem],
+    query: &str,
+) -> Vec<usize> {
+    let needle = query.to_lowercase();
+    tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| {
+            logic::contains_ci(&task.title, &needle)
+                || task
+                    .description
+                    .as_deref()
+                    .is_some_and(|description| logic::contains_ci(description, &needle))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn search_map(
+    tasks: &[orbit_core::models::business::TodoTaskListItem],
+) -> std::collections::HashMap<i64, usize> {
+    tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| (task.id, index))
+        .collect()
+}
+
+fn assert_search_index_matches_scan(
+    index: &orbit_gpui::search_index::TaskSearchIndex,
+    tasks: &[orbit_core::models::business::TodoTaskListItem],
+    queries: &[&str],
+) {
+    let map = search_map(tasks);
+    for query in queries {
+        let expected = search_full_scan(tasks, query);
+        match index.matching_indices(tasks, &map, query) {
+            Some(mut got) => {
+                got.sort_unstable();
+                assert_eq!(got, expected, "索引结果必须与全量扫描一致: {query}");
+            }
+            None => assert!(
+                query.chars().count() < 2,
+                "≥2 字符查询必须走索引而不是回落全量扫描: {query}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn search_index_matches_full_scan_and_incremental_updates() {
+    let queries = [
+        "整理",
+        "报告",
+        "REPORT",
+        "qp000123",
+        "QP",
+        "春季",
+        "Straße",
+        "STRASSE",
+        "i\u{307}",
+        "不存在",
+        "📌",
+        "a",
+    ];
+    let mut tasks = vec![
+        search_item(1, "整理季度报告", None),
+        search_item(2, "Weekly Report", Some("包含 QP000123 标记")),
+        search_item(3, "春季大扫除", Some("清理 Straße 标签")),
+        search_item(4, "i\u{307}stanbul", None),
+        search_item(5, "发布计划 📌", None),
+    ];
+    let mut index = orbit_gpui::search_index::TaskSearchIndex::build(&tasks);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let removed = tasks.remove(0);
+    index.remove_task(&removed);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let inserted = search_item(6, "整理发布报告", Some("REPORT 第二版"));
+    tasks.push(inserted.clone());
+    index.insert_task(&inserted);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let old = tasks[0].clone();
+    let mut updated = old.clone();
+    updated.title = "季度复盘".to_string();
+    updated.description = Some("整理 REPORT 结论".to_string());
+    index.replace_task(&old, &updated);
+    tasks[0] = updated;
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let mut same_text = tasks[0].clone();
+    same_text.done = 1;
+    let grams_before = index.gram_count();
+    index.replace_task(&tasks[0], &same_text);
+    assert_eq!(index.gram_count(), grams_before, "仅字段变更不应重建索引");
+    tasks[0] = same_text;
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let single = index.matching_indices(&tasks, &search_map(&tasks), "整");
+    assert!(single.is_none(), "单字符查询回落全量扫描");
+    assert!(index.approx_bytes() > 0);
+}

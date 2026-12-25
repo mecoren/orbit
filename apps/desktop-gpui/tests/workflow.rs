@@ -463,6 +463,23 @@ fn local_snapshot_patches_match_full_reload() {
             "{stage}: saved_filters"
         );
         assert_eq!(local.holidays, truth.holidays, "{stage}: holidays");
+        for query in ["QP", "报告", "整理", "本地补丁", "001"] {
+            let matched_ids = |snapshot: &Snapshot| -> Option<Vec<i64>> {
+                let mut ids: Vec<i64> = snapshot
+                    .search_index()
+                    .matching_indices(&snapshot.tasks, snapshot.task_by_id.as_ref(), query)?
+                    .into_iter()
+                    .map(|index| snapshot.tasks[index].id)
+                    .collect();
+                ids.sort_unstable();
+                Some(ids)
+            };
+            assert_eq!(
+                matched_ids(local),
+                matched_ids(truth),
+                "{stage}: search index mismatch for {query}"
+            );
+        }
     }
 
     let dir = TempDir::new("local-patch");

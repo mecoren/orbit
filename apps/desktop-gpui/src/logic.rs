@@ -1239,19 +1239,76 @@ pub fn build_list_projection(
     // 合成同一趟扫描；不再先收集一份再二次过滤。
     prefilter: Option<&dyn Fn(&TodoTaskListItem) -> bool>,
 ) -> ListProjection {
+    build_list_projection_with_candidates(
+        tasks, selection, prefs, keyword, collapsed, prefilter, None,
+    )
+}
+
+/// 带内存倒排索引的列表投影（`app/queries.rs` 热路径）：
+/// 关键词非空且索引可命中时只扫描候选下标，否则回落全量扫描。
+#[allow(clippy::too_many_arguments)]
+pub fn build_list_projection_indexed(
+    tasks: &[TodoTaskListItem],
+    task_by_id: &std::collections::HashMap<i64, usize>,
+    search: Option<&crate::search_index::TaskSearchIndex>,
+    selection: Selection,
+    prefs: &Prefs,
+    keyword: &str,
+    collapsed: &std::collections::HashSet<String>,
+    prefilter: Option<&dyn Fn(&TodoTaskListItem) -> bool>,
+) -> ListProjection {
+    let trimmed = keyword.trim();
+    let candidates = match search {
+        Some(index) if !trimmed.is_empty() => index.matching_indices(tasks, task_by_id, trimmed),
+        _ => None,
+    };
+    build_list_projection_with_candidates(
+        tasks,
+        selection,
+        prefs,
+        keyword,
+        collapsed,
+        prefilter,
+        candidates.as_deref(),
+    )
+}
+
+fn build_list_projection_with_candidates(
+    tasks: &[TodoTaskListItem],
+    selection: Selection,
+    prefs: &Prefs,
+    keyword: &str,
+    collapsed: &std::collections::HashSet<String>,
+    prefilter: Option<&dyn Fn(&TodoTaskListItem) -> bool>,
+    candidates: Option<&[usize]>,
+) -> ListProjection {
     let today_zero = today_zero();
     let bounds = QuickViewBounds::new(today_zero);
     let now = chrono::Local::now().timestamp_millis();
     // P9：批量过滤前只把 needle 转一次小写。
     let keyword = keyword.trim();
     let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
-    let mut visible: Vec<usize> = tasks
-        .iter()
-        .enumerate()
-        .filter(|(_, task)| prefilter.is_none_or(|accept| accept(task)))
-        .filter(|(_, task)| is_visible_prepared(task, selection, prefs, lower.as_deref(), bounds))
-        .map(|(index, _)| index)
-        .collect();
+    let mut visible: Vec<usize> = match candidates {
+        Some(indices) => indices
+            .iter()
+            .copied()
+            .filter(|&index| {
+                tasks.get(index).is_some_and(|task| {
+                    prefilter.is_none_or(|accept| accept(task))
+                        && is_visible_prepared(task, selection, prefs, lower.as_deref(), bounds)
+                })
+            })
+            .collect(),
+        None => tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| prefilter.is_none_or(|accept| accept(task)))
+            .filter(|(_, task)| {
+                is_visible_prepared(task, selection, prefs, lower.as_deref(), bounds)
+            })
+            .map(|(index, _)| index)
+            .collect(),
+    };
     sort_task_indices(
         &mut visible,
         tasks,
