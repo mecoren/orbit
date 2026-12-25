@@ -138,6 +138,10 @@ const GPUI_ONLY = new Map([
     "todo_api::next_repeat_at_ex",
     "GPUI 重复规则「下次」预览直接复用 core 完成引擎（Tauri 由前端 shared/repeat.ts::nextRepeatAt 覆盖）",
   ],
+  [
+    "stats_api::aggregate_with_index",
+    "GPUI 统计页本地写增量缓存入口（同时取聚合与桶索引）；Tauri 走 stats_aggregate 命令的 aggregate 全量重算",
+  ],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);

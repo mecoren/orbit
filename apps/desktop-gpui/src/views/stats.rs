@@ -14,7 +14,9 @@ use chrono::{Datelike, Local, NaiveDate};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use orbit_core::api::stats_api::{self, ProjectDistRow, StatsAggregate, StatsOverview, StreakData};
+use orbit_core::api::stats_api::{
+    self, ProjectDistRow, StatsAggregate, StatsIndex, StatsOverview, StatsTaskChange, StreakData,
+};
 use sqlx::SqlitePool;
 
 use crate::logic;
@@ -65,6 +67,12 @@ pub struct SummaryStats {
     pub daily_done: Vec<(String, i64)>,
 }
 
+#[derive(Clone)]
+struct CachedAggregate {
+    aggregate: StatsAggregate,
+    index: StatsIndex,
+}
+
 /// 「统计」页视图实体。
 pub struct StatsPage {
     /// Argus 基线：true = 深色（实际绘制跟随全局 theme，见 [`StatsPage::render`]）。
@@ -93,9 +101,9 @@ pub struct StatsPage {
     data_rev: u64,
     /// 缓存对应的快照代次：代次变化时整体清空，避免陈旧趋势被复用。
     cache_rev: u64,
-    // bounded: 同一快照代次最多保留 8 个年份的聚合（超出整体清空），
-    // 快照代次变化立即清空；单条聚合仅 365 格 + 分布数行。
-    aggregate_cache: HashMap<(u64, i64), StatsAggregate>,
+    // bounded: 同一快照代次最多保留 8 个年份的聚合 + 增量索引（超出整体清空），
+    // 整快照 reload 代次变化立即清空；本地写走 `apply_local_changes` 原地增量并续期。
+    aggregate_cache: HashMap<i64, CachedAggregate>,
     /// 主内容区滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
     scroll: ScrollHandle,
 }
@@ -122,9 +130,94 @@ impl StatsPage {
         }
     }
 
-    /// 宿主注入当前快照代次（快照变化后缓存自动失效）。
+    /// 宿主注入当前快照代次（整快照变化后缓存自动失效）。
     pub fn set_data_rev(&mut self, rev: u64) {
         self.data_rev = rev;
+    }
+
+    /// 项目元数据/整快照变化时显式失效缓存（下次进入或留在统计页时重拉）。
+    pub fn invalidate_cache(&mut self, cx: &mut Context<Self>) {
+        self.fetch_seq = self.fetch_seq.wrapping_add(1);
+        self.aggregate_cache.clear();
+        self.loading = false;
+        self.data = None;
+        self.error = None;
+        *self.heatmap_layout.borrow_mut() = None;
+        *self.year_counts.borrow_mut() = None;
+        cx.notify();
+    }
+
+    /// 本地任务补丁后原地增量更新全部年份缓存并续期到 `new_rev`。
+    ///
+    /// 返回 true 表示缓存仍自洽（含空变更/无缓存）；返回 false 表示无法精确
+    /// 增量（跨日、缺项目元数据、在途请求等），宿主在统计页可见时应重拉。
+    pub fn apply_local_changes(
+        &mut self,
+        new_rev: u64,
+        changes: &[StatsTaskChange],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if changes.is_empty() {
+            if self.cache_rev != self.data_rev {
+                self.aggregate_cache.clear();
+                self.data = None;
+                *self.heatmap_layout.borrow_mut() = None;
+                *self.year_counts.borrow_mut() = None;
+            }
+            self.data_rev = new_rev;
+            if !self.aggregate_cache.is_empty() {
+                self.cache_rev = new_rev;
+            }
+            return true;
+        }
+        if self.cache_rev != self.data_rev {
+            self.aggregate_cache.clear();
+            self.data = None;
+        }
+        self.fetch_seq = self.fetch_seq.wrapping_add(1);
+        let was_loading = self.loading;
+        self.loading = false;
+        self.error = None;
+        if self.aggregate_cache.is_empty() {
+            self.data_rev = new_rev;
+            self.cache_rev = new_rev;
+            cx.notify();
+            return false;
+        }
+        let mut ok = true;
+        for entry in self.aggregate_cache.values_mut() {
+            for change in changes {
+                if !entry.index.apply_task_change(&mut entry.aggregate, change) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok {
+            self.aggregate_cache.clear();
+            self.data = None;
+            *self.heatmap_layout.borrow_mut() = None;
+            *self.year_counts.borrow_mut() = None;
+            self.cache_rev = new_rev;
+            self.data_rev = new_rev;
+            cx.notify();
+            return false;
+        }
+        self.cache_rev = new_rev;
+        self.data_rev = new_rev;
+        if let Some(year) = self.data.as_ref().map(|data| data.heatmap.year) {
+            self.data = self
+                .aggregate_cache
+                .get(&year)
+                .map(|entry| entry.aggregate.clone());
+        }
+        *self.heatmap_layout.borrow_mut() = None;
+        *self.year_counts.borrow_mut() = None;
+        cx.notify();
+        !was_loading
     }
 
     /// 离开统计页时释放聚合结果（下次进入由宿主 `ensure_stats` 重拉）。
@@ -192,13 +285,9 @@ impl StatsPage {
             self.aggregate_cache.clear();
             self.cache_rev = self.data_rev;
         }
-        if let Some(cached) = self
-            .aggregate_cache
-            .get(&(self.data_rev, key_year))
-            .cloned()
-        {
+        if let Some(cached) = self.aggregate_cache.get(&key_year) {
             self.loading = false;
-            self.data = Some(cached);
+            self.data = Some(cached.aggregate.clone());
             *self.heatmap_layout.borrow_mut() = None;
             *self.year_counts.borrow_mut() = None;
             cx.notify();
@@ -208,7 +297,7 @@ impl StatsPage {
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
             let loaded = handle
-                .spawn(async move { stats_api::aggregate(&pool, year).await })
+                .spawn(async move { stats_api::aggregate_with_index(&pool, year).await })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
@@ -219,16 +308,19 @@ impl StatsPage {
                 }
                 this.loading = false;
                 match loaded {
-                    Ok(data) => {
-                        if !this
-                            .aggregate_cache
-                            .contains_key(&(this.data_rev, key_year))
+                    Ok((data, index)) => {
+                        if !this.aggregate_cache.contains_key(&key_year)
                             && this.aggregate_cache.len() >= 8
                         {
                             this.aggregate_cache.clear();
                         }
-                        this.aggregate_cache
-                            .insert((this.data_rev, key_year), data.clone());
+                        this.aggregate_cache.insert(
+                            key_year,
+                            CachedAggregate {
+                                aggregate: data.clone(),
+                                index,
+                            },
+                        );
                         this.data = Some(data);
                         this.error = None;
                         *this.heatmap_layout.borrow_mut() = None;

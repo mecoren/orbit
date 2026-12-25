@@ -474,10 +474,159 @@ impl OrbitApp {
         if let Some(snapshot) = &self.snapshot {
             self.next_overdue_ms.set(snapshot.next_overdue_ms);
         }
+        self.absorb_local_changes(self.snapshot_rev, cx);
         *self.rows_cache.borrow_mut() = None;
         self.release_task_view_caches();
         self.sync_views(cx);
         cx.notify();
+    }
+
+    /// 消费快照本地变更日志：摘要缓存/快捷计数/统计页聚合按差量续期，
+    /// 不再因一次本地写重扫全表或重新执行 DB 聚合。
+    pub(super) fn absorb_local_changes(&mut self, new_rev: u64, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        let ctx = logic::SummaryDeltaContext::new(now);
+        let today_zero = ctx.today_zero;
+        let (changes, stats_changes, counts, project_rows, next_overdue) = {
+            let Some(snapshot) = self.snapshot.as_mut() else {
+                return;
+            };
+            let changes = snapshot.take_local_changes();
+            let stats_changes = stats_changes_for(snapshot, &changes, now);
+            let project_rows = summary_project_rows(snapshot);
+            let counts = (
+                snapshot.all,
+                snapshot.undone,
+                snapshot.done,
+                snapshot.today,
+                snapshot.week,
+                snapshot.favorite,
+                snapshot.projects.len() as i64,
+            );
+            (
+                changes,
+                stats_changes,
+                counts,
+                project_rows,
+                snapshot.next_overdue_ms,
+            )
+        };
+
+        if self.stats_until.get().is_some_and(|until| now >= until) {
+            *self.stats_cache.borrow_mut() = None;
+        }
+        {
+            let cached = self
+                .stats_cache
+                .borrow()
+                .as_ref()
+                .map(|(_, day, data)| (*day, data.clone()));
+            if let Some((day, data)) = cached {
+                if day != today_zero {
+                    *self.stats_cache.borrow_mut() = None;
+                } else {
+                    let mut next = data.as_ref().clone();
+                    for change in &changes {
+                        if let Some(old) = &change.old {
+                            let delta = logic::summary_task_delta_for(old, &ctx);
+                            apply_summary_delta(&mut next, &delta, -1);
+                        }
+                        if let Some(new) = &change.new {
+                            let delta = logic::summary_task_delta_for(new, &ctx);
+                            apply_summary_delta(&mut next, &delta, 1);
+                        }
+                    }
+                    next.total = counts.0;
+                    next.undone = counts.1;
+                    next.done = counts.2;
+                    next.today = counts.3;
+                    next.week = counts.4;
+                    next.favorite = counts.5;
+                    next.projects = counts.6;
+                    next.project_rows = project_rows;
+                    *self.stats_cache.borrow_mut() =
+                        Some((new_rev, today_zero, std::rc::Rc::new(next)));
+                }
+            }
+        }
+        {
+            let cached = *self.quick_counts_cache.borrow();
+            if let Some((_, day, mut counts_cached)) = cached {
+                if day != today_zero {
+                    *self.quick_counts_cache.borrow_mut() = None;
+                } else {
+                    for change in &changes {
+                        if let Some(old) = &change.old {
+                            let (my_day, planned) = logic::quick_view_task_delta(old, today_zero);
+                            counts_cached[0] -= my_day;
+                            counts_cached[5] -= planned;
+                        }
+                        if let Some(new) = &change.new {
+                            let (my_day, planned) = logic::quick_view_task_delta(new, today_zero);
+                            counts_cached[0] += my_day;
+                            counts_cached[5] += planned;
+                        }
+                    }
+                    for (index, view) in QuickView::ALL.iter().enumerate() {
+                        match view {
+                            QuickView::MyDay | QuickView::Planned => {}
+                            QuickView::All => counts_cached[index] = counts.0,
+                            QuickView::Undone => counts_cached[index] = counts.1,
+                            QuickView::Done => counts_cached[index] = counts.2,
+                            QuickView::Today => counts_cached[index] = counts.3,
+                            QuickView::Week => counts_cached[index] = counts.4,
+                            QuickView::Favorite => counts_cached[index] = counts.5,
+                        }
+                    }
+                    *self.quick_counts_cache.borrow_mut() =
+                        Some((new_rev, today_zero, counts_cached));
+                }
+            }
+        }
+        self.stats_until.set(next_overdue);
+
+        let cache_ok = self.stats_view.update(cx, |page, cx| {
+            page.apply_local_changes(new_rev, &stats_changes, cx)
+        });
+        if self.page == Page::Stats && self.stats_loaded {
+            if !cache_ok && let Some(pool) = self.db.clone() {
+                self.stats_view
+                    .update(cx, |page, cx| page.refresh(pool, cx));
+            }
+            self.push_stats_summary(cx);
+        }
+    }
+
+    /// 项目元数据/列表变化后失效统计派生缓存（项目名/颜色/项目数会改变聚合行）。
+    pub(super) fn invalidate_stats_derived(&mut self, cx: &mut Context<Self>) {
+        *self.stats_cache.borrow_mut() = None;
+        self.stats_view
+            .update(cx, |page, cx| page.invalidate_cache(cx));
+        self.stats_loaded = false;
+    }
+
+    /// 把当前摘要注入统计页（不触发 DB 聚合；聚合由缓存/增量负责）。
+    pub(super) fn push_stats_summary(&mut self, cx: &mut Context<Self>) {
+        let stats = self.stats();
+        let summary = SummaryStats {
+            today: stats.today,
+            done_today: stats
+                .daily_done
+                .last()
+                .map(|(_, count)| *count)
+                .unwrap_or(0),
+            overdue: stats.overdue,
+            total: stats.total,
+            undone: stats.undone,
+            projects: stats.projects,
+            done: stats.done,
+            week: stats.week,
+            favorite: stats.favorite,
+            daily_created: stats.daily_created.clone(),
+            daily_done: stats.daily_done.clone(),
+        };
+        self.stats_view
+            .update(cx, |page, cx| page.set_summary(summary, cx));
     }
 
     /// Logbook 筛选是否激活（项目/时间范围任一非 All）。
@@ -640,7 +789,11 @@ impl OrbitApp {
             return;
         };
         snapshot.update_project_local(project);
+        self.invalidate_stats_derived(cx);
         self.after_local_snapshot_change(cx);
+        if self.page == Page::Stats {
+            self.ensure_stats(cx);
+        }
     }
 
     /// 新增提醒的本地投影更新。
@@ -668,7 +821,11 @@ impl OrbitApp {
             return;
         };
         snapshot.insert_project_local(project);
+        self.invalidate_stats_derived(cx);
         self.after_local_snapshot_change(cx);
+        if self.page == Page::Stats {
+            self.ensure_stats(cx);
+        }
     }
 
     /// 乐观字段写的行缓存原地 patch（N2）。
@@ -1122,4 +1279,101 @@ impl OrbitApp {
             self.project_flip_generation = self.project_flip_generation.wrapping_add(1);
         }
     }
+}
+
+fn apply_summary_delta(stats: &mut StatsData, delta: &logic::SummaryTaskDelta, sign: i64) {
+    stats.overdue += delta.overdue * sign;
+    stats.today_done += delta.today_done * sign;
+    stats.today_planned_minutes += delta.today_planned_minutes * sign;
+    for (target, value) in stats.priority_counts.iter_mut().zip(delta.priority_counts) {
+        *target += value * sign;
+    }
+    for (index, value) in delta.created_buckets.into_iter().enumerate() {
+        if let Some((_, count)) = stats.daily_created.get_mut(index) {
+            *count += value * sign;
+        }
+    }
+    for (index, value) in delta.done_buckets.into_iter().enumerate() {
+        if let Some((_, count)) = stats.daily_done.get_mut(index) {
+            *count += value * sign;
+        }
+    }
+}
+
+fn summary_project_rows(snapshot: &service::Snapshot) -> Vec<(String, Hsla, i64, i64)> {
+    let mut rows: Vec<(String, Hsla, i64, i64)> = Vec::new();
+    for project in &snapshot.projects {
+        let unfinished = snapshot
+            .project_undone
+            .get(&project.id)
+            .copied()
+            .unwrap_or(0);
+        if unfinished == 0 {
+            continue;
+        }
+        rows.push((
+            project.title.clone(),
+            project_color(&project.hex_color),
+            unfinished,
+            0,
+        ));
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.2));
+    rows.truncate(6);
+    rows
+}
+
+fn stats_fact(
+    task: &orbit_core::models::business::TodoTaskListItem,
+) -> orbit_core::api::stats_api::StatsTaskFact {
+    orbit_core::api::stats_api::StatsTaskFact::from_fields(
+        task.done,
+        task.done_at,
+        task.project_id,
+        task.priority,
+    )
+}
+
+fn stats_changes_for(
+    snapshot: &service::Snapshot,
+    changes: &[service::TaskLocalChange],
+    now_ms: i64,
+) -> Vec<orbit_core::api::stats_api::StatsTaskChange> {
+    use orbit_core::api::stats_api::{StatsProjectFact, StatsTaskChange};
+    let mut project_ids: HashSet<i64> = HashSet::new();
+    for change in changes {
+        for task in change.old.iter().chain(change.new.iter()) {
+            if let Some(id) = task.project_id {
+                project_ids.insert(id);
+            }
+        }
+    }
+    let projects: Vec<StatsProjectFact> = snapshot
+        .projects
+        .iter()
+        .chain(snapshot.archived_projects.iter())
+        .filter(|project| project_ids.contains(&project.id))
+        .map(|project| StatsProjectFact {
+            id: project.id,
+            uuid: project.uuid.clone(),
+            title: project.title.clone(),
+            hex_color: project.hex_color.clone(),
+        })
+        .collect();
+    changes
+        .iter()
+        .filter_map(|change| {
+            let old = change.old.as_ref().map(stats_fact);
+            let new = change.new.as_ref().map(stats_fact);
+            if old == new {
+                return None;
+            }
+            Some(StatsTaskChange {
+                old,
+                new,
+                projects: projects.clone(),
+                now_ms,
+            })
+        })
+        .collect()
 }

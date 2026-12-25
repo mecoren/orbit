@@ -1082,6 +1082,107 @@ impl DailyActivityCounter {
     }
 }
 
+/// 单任务对 `OrbitApp::stats()` 摘要缓存的增量贡献（`summary_task_delta` 产出）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SummaryTaskDelta {
+    pub overdue: i64,
+    pub today_done: i64,
+    pub today_planned_minutes: i64,
+    pub priority_counts: [i64; 6],
+    pub created_buckets: [i64; 7],
+    pub done_buckets: [i64; 7],
+}
+
+fn seven_day_bucket(starts: &[i64; 8], ms: i64) -> Option<usize> {
+    if ms < starts[0] || ms >= starts[7] {
+        return None;
+    }
+    let mut index = 0;
+    while index + 1 < 8 && ms >= starts[index + 1] {
+        index += 1;
+    }
+    (index < 7).then_some(index)
+}
+
+/// 摘要增量上下文：本地时钟/今日零点 + 近 7 日 8 个边界（每批写算一次，
+/// 避免逐任务重复本地时区换算；与 `OrbitApp::stats()` 单遍口径一致）。
+pub struct SummaryDeltaContext {
+    pub now: i64,
+    pub today_zero: i64,
+    day_bounds: [i64; 8],
+}
+
+impl SummaryDeltaContext {
+    pub fn new(now: i64) -> Self {
+        let today_zero = crate::date_utils::start_of_day(now);
+        Self {
+            now,
+            today_zero,
+            day_bounds: crate::date_utils::day_bounds_ending(today_zero),
+        }
+    }
+}
+
+/// 单任务对列表摘要的贡献（新增 = +1、删除/替换旧值 = −1）；口径与
+/// `OrbitApp::stats()` 全表扫描逐字段一致（今日窗口 = `today_zero..+24h`）。
+pub fn summary_task_delta_for(
+    task: &TodoTaskListItem,
+    ctx: &SummaryDeltaContext,
+) -> SummaryTaskDelta {
+    let mut delta = SummaryTaskDelta::default();
+    let day_end = ctx.today_zero + DAY_MS;
+    if task.done == 0
+        && let Some(due) = task.due_date
+    {
+        if due < ctx.now {
+            delta.overdue = 1;
+        }
+        if due >= ctx.today_zero && due < day_end {
+            delta.today_planned_minutes = task
+                .duration_minutes
+                .filter(|minutes| *minutes > 0)
+                .unwrap_or(0);
+        }
+    }
+    if task.done != 0
+        && task
+            .done_at
+            .is_some_and(|done_at| done_at >= ctx.today_zero && done_at < day_end)
+    {
+        delta.today_done = 1;
+    }
+    if task.priority >= 0 {
+        delta.priority_counts[task.priority.clamp(0, 5) as usize] = 1;
+    }
+    if let Some(index) = seven_day_bucket(&ctx.day_bounds, task.created_at) {
+        delta.created_buckets[index] = 1;
+    }
+    if task.done != 0
+        && let Some(at) = task.done_at
+        && let Some(index) = seven_day_bucket(&ctx.day_bounds, at)
+    {
+        delta.done_buckets[index] = 1;
+    }
+    delta
+}
+
+/// 单次便捷入口（自带上下文构造；批量循环请复用 [`SummaryDeltaContext`]）。
+pub fn summary_task_delta(task: &TodoTaskListItem, now: i64, today_zero: i64) -> SummaryTaskDelta {
+    let ctx = SummaryDeltaContext {
+        now,
+        today_zero,
+        day_bounds: crate::date_utils::day_bounds_ending(today_zero),
+    };
+    summary_task_delta_for(task, &ctx)
+}
+
+/// 单任务对侧栏「我的一天 / 计划内」计数的贡献（与 `special_quick_view_counts` 同口径）。
+pub fn quick_view_task_delta(task: &TodoTaskListItem, today_zero: i64) -> (i64, i64) {
+    let my_day = i64::from(task.my_day_date == Some(today_zero));
+    let planned = i64::from(task.done == 0 && task.due_date.is_some());
+    (my_day, planned)
+}
+
 /// 近 7 天创建/完成分桶（本地日界；下标 0 = 6 天前，6 = 今天）。
 ///
 /// 单遍扫描（P13）：统计卡不再为每天各扫两趟全量任务。
