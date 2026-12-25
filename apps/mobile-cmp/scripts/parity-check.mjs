@@ -514,6 +514,39 @@ check('第四十轮：预览通道滚动工作流、版本脚本与回滚扩展'
   r40Rollback.includes('betaChannel') && r40Rollback.includes('latest-cmp-beta.json') &&
   read('docs/RELEASE.md').includes('### 4.4'));
 
+// 4.42 第四十一轮：运行时引擎 3.0 / 撤销重做中心 / UI 表现力 2.0 / 快速捕获 2.0
+const r41SearchIndex = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchIndex.kt');
+const r41EditHistory = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/EditHistory.kt');
+const r41State = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitAppState.kt');
+const r41Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r41Swipe = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SwipePhysics.kt');
+const r41Heatmap = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HeatmapGeometry.kt');
+const r41QuickParse = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/QuickParse.kt');
+const r41QuickAdd = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt');
+check('第四十一轮：运行时引擎 3.0（结构变更增量索引）与记分板门禁',
+  r41SearchIndex.includes('structural: Boolean') && r41SearchIndex.includes('buildBuckets(next)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt').includes('withOverlay(') &&
+  readFileSync(join(repo, 'perf-metrics/cmp-scorecard.mjs'), 'utf8').includes('structural') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round41RuntimeTest.kt')));
+check('第四十一轮：多步撤销重做中心与快捷键',
+  r41EditHistory.includes('class EditHistory') && r41State.includes('fun recordUndoable(') &&
+  r41State.includes('fun undo(): Boolean') && r41State.includes('fun redo(): Boolean') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/AppShortcuts.kt').includes('UNDO') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round41UndoHistoryTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round41UndoHistoryUiTest.kt')));
+check('第四十一轮：UI 表现力 2.0（手势物理/热力图擦洗/纯黑高对比）',
+  r41Swipe.includes('object SwipePhysics') && r41Heatmap.includes('object HeatmapGeometry') &&
+  r41Models.includes('val oledBlack: Boolean = false') && r41Models.includes('val highContrast: Boolean = false') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round41ExpressionTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round41ExpressionUiTest.kt')));
+check('第四十一轮：快速捕获 2.0（解析扩展/字段锁定/预览）',
+  r41QuickParse.includes('enum class QuickField') && r41QuickParse.includes('val reminderLeadMinutes') &&
+  r41QuickParse.includes('val repeatMonthMode') && r41QuickParse.includes('val repeatNthWeek') &&
+  r41QuickParse.includes('nextNthWeekdayAnchor(') && r41QuickAdd.includes('清除解析结果') &&
+  r41QuickAdd.includes('dueManual') && r41QuickAdd.includes('previewItems') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round41QuickParseTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round41QuickCaptureUiTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
