@@ -2342,7 +2342,7 @@ export function TaskContextMenuOverlay() {
                 panel.set("main");
                 taskContextMenu.set(null);
               };
-              const run = (fn: () => void | Promise<void>) => {
+              const run = (fn: () => unknown) => {
                 close();
                 void fn();
               };
@@ -2696,7 +2696,7 @@ export function ProjectContextMenuOverlay() {
                 mode.set("main");
                 projectContextMenu.set(null);
               };
-              const run = (fn: () => void | Promise<void>) => {
+              const run = (fn: () => unknown) => {
                 close();
                 void fn();
               };

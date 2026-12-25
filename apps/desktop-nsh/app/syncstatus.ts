@@ -93,3 +93,56 @@ export function syncResultSummary(result: {
   const base = `同步完成：推送 ${pushed} 模块 / 拉取 ${pulled} 模块`;
   return errors > 0 ? `${base}（${errors} 个非致命错误）` : base;
 }
+
+// ── 同步历史展示口径（对齐 Tauri sync-section.tsx） ──────────────────────
+
+export const SYNC_HISTORY_TYPE_LABELS: Record<string, string> = {
+  incremental: "完整同步",
+  push_only: "仅推送",
+  pull_only: "先拉后推",
+};
+
+export function syncHistoryTypeLabel(type: string): string {
+  return SYNC_HISTORY_TYPE_LABELS[type] ?? type;
+}
+
+/** 状态三档：success 成功 / cancelled 已取消（主动取消不是故障）/ 其余失败。 */
+export function syncHistoryStatusKind(status: string): "success" | "cancelled" | "failure" {
+  if (status === "success") return "success";
+  if (status === "cancelled") return "cancelled";
+  return "failure";
+}
+
+export function syncHistoryStatusLabel(status: string): string {
+  const kind = syncHistoryStatusKind(status);
+  return kind === "success" ? "成功" : kind === "cancelled" ? "已取消" : "失败";
+}
+
+/** 耗时文案；缺 finished_at 或起止倒置返回空串（不显示）。 */
+export function syncHistoryDuration(row: {
+  started_at: number;
+  finished_at?: number | null;
+}): string {
+  const finished = row.finished_at ?? 0;
+  if (finished <= row.started_at) return "";
+  return `耗时 ${((finished - row.started_at) / 1000).toFixed(1)}s`;
+}
+
+/** 计数文案：按「项」计（1 项 = 1 个数据模块或 1 个附件），含冲突数。 */
+export function syncHistoryCounts(row: {
+  pulled_count: number;
+  pushed_count: number;
+  conflict_count?: number | null;
+}): string {
+  const conflicts = row.conflict_count ?? 0;
+  const base = `拉取 ${row.pulled_count} 项 / 推送 ${row.pushed_count} 项`;
+  return conflicts > 0 ? `${base} / 冲突 ${conflicts}` : base;
+}
+
+/** 明文 HTTP 端点判定（不拦截保存，只提示凭据可被同网段嗅探）。 */
+export function isPlainHttpEndpoint(endpoint: string): boolean {
+  return endpoint.trim().toLowerCase().startsWith("http://");
+}
+
+export const PLAIN_HTTP_WARNING =
+  "当前使用明文 HTTP：账号与密码会以明文经过网络，同网段可被嗅探。建议改用 https://；自建局域网服务请确认网络可信。";

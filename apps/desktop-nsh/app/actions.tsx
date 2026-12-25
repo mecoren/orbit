@@ -92,6 +92,8 @@ export function TriageDialog() {
   const deleted = signal(0);
   const history = signal<TriageHistoryEntry[]>([]);
   let seeded = false;
+  /** 写请求在途时忽略后续按键，避免连按跳过任务或失败仍推进队列。 */
+  let triageBusy = false;
 
   effect(() => {
     if (!triageOpen()) {
@@ -130,82 +132,117 @@ export function TriageDialog() {
 
   /** 归入项目：归属动作（出队）。数字键 1-9 与鼠标下拉同路。 */
   const move = async (task: Task, projectId: number) => {
-    const project = projects().find((p) => p.id === projectId);
-    const before = { project_id: task.project_id ?? null };
-    await patchTask(task.id, { project_id: projectId });
-    pushHistory({
-      taskId: task.id,
-      queueIndex: index(),
-      kind: "move",
-      before,
-      label: `已归入「${project?.title ?? "项目"}」`,
-    });
-    moved.update((v) => v + 1);
-    advance();
+    if (triageBusy) return;
+    triageBusy = true;
+    try {
+      const project = projects().find((p) => p.id === projectId);
+      const before = { project_id: task.project_id ?? null };
+      if (!(await patchTask(task.id, { project_id: projectId }))) return;
+      pushHistory({
+        taskId: task.id,
+        queueIndex: index(),
+        kind: "move",
+        before,
+        label: `已归入「${project?.title ?? "项目"}」`,
+      });
+      moved.update((v) => v + 1);
+      advance();
+    } finally {
+      triageBusy = false;
+    }
   };
   const schedule = async (task: Task, offset: 0 | 1) => {
-    const before = { due_date: task.due_date ?? null };
-    await patchTask(task.id, { due_date: at18(todayZero() + offset * DAY) });
-    pushHistory({
-      taskId: task.id,
-      queueIndex: index(),
-      kind: "schedule",
-      before,
-      label: offset === 0 ? "已排到今天" : "已排到明天",
-    });
-    scheduled.update((v) => v + 1);
-    advance();
+    if (triageBusy) return;
+    triageBusy = true;
+    try {
+      const before = { due_date: task.due_date ?? null };
+      if (!(await patchTask(task.id, { due_date: at18(todayZero() + offset * DAY) }))) return;
+      pushHistory({
+        taskId: task.id,
+        queueIndex: index(),
+        kind: "schedule",
+        before,
+        label: offset === 0 ? "已排到今天" : "已排到明天",
+      });
+      scheduled.update((v) => v + 1);
+      advance();
+    } finally {
+      triageBusy = false;
+    }
   };
   const clearDate = async (task: Task) => {
-    if (task.due_date == null) return;
-    const before = { due_date: task.due_date };
-    await patchTask(task.id, { due_date: null });
-    pushHistory({
-      taskId: task.id,
-      queueIndex: index(),
-      kind: "edit",
-      before,
-      label: "已清除日期",
-    });
-    drop(task, { due_date: null });
+    if (task.due_date == null || triageBusy) return;
+    triageBusy = true;
+    try {
+      const before = { due_date: task.due_date };
+      if (!(await patchTask(task.id, { due_date: null }))) return;
+      pushHistory({
+        taskId: task.id,
+        queueIndex: index(),
+        kind: "edit",
+        before,
+        label: "已清除日期",
+      });
+      drop(task, { due_date: null });
+    } finally {
+      triageBusy = false;
+    }
   };
   const cyclePriority = async (task: Task) => {
+    if (triageBusy) return;
     const next = nextTriagePriority(task.priority);
     if (next === task.priority) return;
-    const before = { priority: task.priority };
-    await patchTask(task.id, { priority: next });
-    pushHistory({
-      taskId: task.id,
-      queueIndex: index(),
-      kind: "edit",
-      before,
-      label: `优先级 → ${PRIORITY_LABEL[next] ?? "无"}`,
-    });
-    drop(task, { priority: next });
+    triageBusy = true;
+    try {
+      const before = { priority: task.priority };
+      if (!(await patchTask(task.id, { priority: next }))) return;
+      pushHistory({
+        taskId: task.id,
+        queueIndex: index(),
+        kind: "edit",
+        before,
+        label: `优先级 → ${PRIORITY_LABEL[next] ?? "无"}`,
+      });
+      drop(task, { priority: next });
+    } finally {
+      triageBusy = false;
+    }
   };
   const remove = async (task: Task) => {
-    await deleteTask(task);
-    deleted.update((v) => v + 1);
-    advance();
+    if (triageBusy) return;
+    triageBusy = true;
+    try {
+      if (!(await deleteTask(task))) return;
+      deleted.update((v) => v + 1);
+      advance();
+    } finally {
+      triageBusy = false;
+    }
   };
   const skip = () => {
-    if (current() == null) return;
+    if (triageBusy || current() == null) return;
     skipped.update((v) => v + 1);
     advance();
   };
   /** Backspace：回滚最近一次字段动作；归属动作的撤销把卡片拉回队首。 */
   const undoLast = async () => {
+    if (triageBusy) return;
     const list = history();
     const entry = list[list.length - 1];
     if (!entry) return;
-    history.set(list.slice(0, -1));
-    await patchTask(entry.taskId, entry.before as Record<string, unknown>);
-    if (entry.kind === "move") moved.update((v) => Math.max(0, v - 1));
-    if (entry.kind === "schedule") scheduled.update((v) => Math.max(0, v - 1));
-    if (entry.kind !== "edit") index.set(entry.queueIndex);
-    queue.update((rows) =>
-      rows.map((row) => (row.id === entry.taskId ? { ...row, ...entry.before } : row)),
-    );
+    triageBusy = true;
+    try {
+      if (!(await patchTask(entry.taskId, entry.before as Record<string, unknown>))) return;
+      history.set(list.slice(0, -1));
+      if (entry.kind === "move") moved.update((v) => Math.max(0, v - 1));
+      if (entry.kind === "schedule") scheduled.update((v) => Math.max(0, v - 1));
+      if (entry.kind !== "edit") index.set(entry.queueIndex);
+      queue.update((rows) =>
+        rows.map((row) => (row.id === entry.taskId ? { ...row, ...entry.before } : row)),
+      );
+    } finally {
+      triageBusy = false;
+    }
   };
 
   // 键盘流（弹窗打开期间挂载；T 今天 / M 明天 / N 清日期 / P 优先级 /

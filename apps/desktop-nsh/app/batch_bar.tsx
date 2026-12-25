@@ -1,6 +1,6 @@
-// 批量操作条（列表/表格/看板共用的选择态动作栏）：完成/改期/优先级/移动/收藏/我的一天/删除。
-import { Text, View } from "nsh";
-import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./kit";
+// 批量操作条（列表/表格/看板/矩阵共用的选择态动作栏）：完成/状态/改期/优先级/移动/收藏/我的一天/删除。
+import { signal, Text, View } from "nsh";
+import { Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./kit";
 import {
   batchComplete,
   batchDelete,
@@ -10,16 +10,28 @@ import {
   batchSetFavorite,
   batchSetMyDay,
   batchSetPriority,
+  batchSetStatus,
   clearSelection,
   projectTree,
   selectAllVisible,
   selectedIds,
+  selectedTasks,
   todayZero,
 } from "./store";
 import { DAY, PRIORITY_LABEL } from "./format";
 
 export function BatchActionBar() {
+  const confirmDelete = signal(false);
+  const allFavorite = () => {
+    const rows = selectedTasks();
+    return rows.length > 0 && rows.every((task) => task.is_favorite !== 0);
+  };
+  const allMyDay = () => {
+    const rows = selectedTasks();
+    return rows.length > 0 && rows.every((task) => task.my_day_date != null);
+  };
   return (
+    <>
     <If when={batchMode()}>
     <View class="min-h-[40px] w-full shrink-0 flex-row items-center flex-wrap gap-[6px] px-[12px] py-[4px] bg-accent border-b border-border">
       <Text class="text-[13px] font-medium text-primary">已选 {selectedIds().size} 项</Text>
@@ -38,6 +50,22 @@ export function BatchActionBar() {
         onPress={() => void batchComplete(false)}
       >
         取消完成
+      </Button>
+      <Button
+        size="xs"
+        accessibilityLabel="批量设为进行中"
+        disabled={selectedIds().size === 0}
+        onPress={() => void batchSetStatus("doing")}
+      >
+        进行中
+      </Button>
+      <Button
+        size="xs"
+        accessibilityLabel="批量移回待办"
+        disabled={selectedIds().size === 0}
+        onPress={() => void batchSetStatus("pending")}
+      >
+        待办
       </Button>
       <DropdownMenu trigger={<Button size="xs" disabled={selectedIds().size === 0}>改期</Button>}>
         <DropdownMenuItem
@@ -78,11 +106,19 @@ export function BatchActionBar() {
           )}
         </Each>
       </DropdownMenu>
-      <Button size="xs" disabled={selectedIds().size === 0} onPress={() => void batchSetFavorite(true)}>
-        收藏
+      <Button
+        size="xs"
+        disabled={selectedIds().size === 0}
+        onPress={() => void batchSetFavorite(!allFavorite())}
+      >
+        {allFavorite() ? "取消收藏" : "收藏"}
       </Button>
-      <Button size="xs" disabled={selectedIds().size === 0} onPress={() => void batchSetMyDay(true)}>
-        我的一天
+      <Button
+        size="xs"
+        disabled={selectedIds().size === 0}
+        onPress={() => void batchSetMyDay(!allMyDay())}
+      >
+        {allMyDay() ? "移出我的一天" : "我的一天"}
       </Button>
       <View class="flex-1" />
       <Button size="xs" accessibilityLabel="批量全选" onPress={selectAllVisible}>
@@ -92,7 +128,7 @@ export function BatchActionBar() {
         size="xs"
         variant="destructive"
         disabled={selectedIds().size === 0}
-        onPress={() => void batchDelete()}
+        onPress={() => confirmDelete.set(true)}
       >
         删除
       </Button>
@@ -101,5 +137,20 @@ export function BatchActionBar() {
       </Button>
     </View>
     </If>
+    <Dialog
+      open={confirmDelete()}
+      title="批量删除任务"
+      testID="batch-delete-dialog"
+      summary={`确定要删除选中的 ${selectedIds().size} 条任务吗？删除后可在提示条点「撤销」恢复。`}
+      cancelText="取消"
+      confirmText="删除"
+      destructive
+      onOpenChange={(e) => confirmDelete.set(e.open)}
+      onConfirm={() => {
+        confirmDelete.set(false);
+        void batchDelete();
+      }}
+    />
+    </>
   );
 }

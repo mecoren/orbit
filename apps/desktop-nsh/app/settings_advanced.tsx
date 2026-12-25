@@ -42,6 +42,7 @@ import {
   fetchHolidayRange,
   fetchHolidayYear,
   formatBytes,
+  forgetSyncPasswordCache,
   gcCloudOrphanChunks,
   holidayMeta,
   holidayUpdating,
@@ -206,12 +207,11 @@ export function SecuritySection() {
                 onPress={async () => {
                   busy.set(true);
                   try {
-                    await initMasterPassword(password());
-                    password.set("");
-                    passwordConfirm.set("");
-                    await refreshStatus();
-                  } catch {
-                    // store 已弹 toast；这里只解除忙碌
+                    if (await initMasterPassword(password())) {
+                      password.set("");
+                      passwordConfirm.set("");
+                      await refreshStatus();
+                    }
                   } finally {
                     busy.set(false);
                   }
@@ -256,12 +256,11 @@ export function SecuritySection() {
                   onPress={async () => {
                     busy.set(true);
                     try {
-                      await changeMasterPassword(oldPassword(), newPassword());
-                      oldPassword.set("");
-                      newPassword.set("");
-                      newPasswordConfirm.set("");
-                    } catch {
-                      // toast 已在 store
+                      if (await changeMasterPassword(oldPassword(), newPassword())) {
+                        oldPassword.set("");
+                        newPassword.set("");
+                        newPasswordConfirm.set("");
+                      }
                     } finally {
                       busy.set(false);
                     }
@@ -308,10 +307,11 @@ export function SecuritySection() {
               return;
             }
             clearError.set("");
-            clearPassword.set("");
-            confirmClear.set(false);
-            await clearMasterPassword();
-            await refreshStatus();
+            if (await clearMasterPassword()) {
+              clearPassword.set("");
+              confirmClear.set(false);
+              await refreshStatus();
+            }
           }}
         >
           <TextField
@@ -345,6 +345,7 @@ export function SyncRecoverySection() {
   const confirmRekey = signal(false);
   const confirmUpgrade = signal(false);
   const confirmImport = signal(false);
+  const confirmForget = signal(false);
   const canUpgradeV2 = () => syncCrypto().hasPassword && syncCrypto().version !== "v2";
   const doImportBundle = async () => {
     try {
@@ -373,6 +374,18 @@ export function SyncRecoverySection() {
               锁定
             </Button>
           </If>
+        </Row>
+        <Row
+          title="本机密码缓存"
+          summary="系统钥匙串记住的同步密码；清除后下次启动需重新输入（当前会话保持解锁）"
+        >
+          <Button
+            size="sm"
+            disabled={!syncCrypto().hasPassword}
+            onPress={() => confirmForget.set(true)}
+          >
+            忘记本机密码缓存
+          </Button>
         </Row>
         <If when={syncCrypto().hasPassword && !syncCrypto().unlocked}>
           <View class="px-[16px] pb-[12px] flex-col gap-[8px]">
@@ -545,6 +558,20 @@ export function SyncRecoverySection() {
         onConfirm={() => {
           confirmImport.set(false);
           void doImportBundle();
+        }}
+      />
+      <Dialog
+        open={confirmForget()}
+        title="忘记本机密码缓存"
+        testID="forget-sync-cache-dialog"
+        summary="将清除系统钥匙串里的同步密码缓存；当前会话仍保持解锁，下次启动需要重新输入同步密码。"
+        cancelText="取消"
+        confirmText="清除缓存"
+        destructive
+        onOpenChange={(e) => confirmForget.set(e.open)}
+        onConfirm={() => {
+          confirmForget.set(false);
+          void forgetSyncPasswordCache();
         }}
       />
     </View>
@@ -750,7 +777,10 @@ export function ConflictSection() {
 // ══════════════ 云端备份 ══════════════
 
 export function CloudBackupSection() {
-  const confirmCloudRestore = signal<string | null>(null);
+  const confirmCloudRestore = signal<{ entry: CloudBackupEntry; schemaMismatch: boolean } | null>(
+    null,
+  );
+  const cloudRestoreIgnore = signal(false);
   const previewTarget = signal<{ entry: CloudBackupEntry; preview: BackupPreview } | null>(null);
   effect(() => {
     void loadCloudBackups();
@@ -793,7 +823,19 @@ export function CloudBackupSection() {
               <Button
                 size="sm"
                 variant="destructive"
-                onPress={() => confirmCloudRestore.set(entry().cloud_path)}
+                accessibilityLabel={`恢复云端备份 ${entry().name}`}
+                onPress={async () => {
+                  const cached =
+                    previewTarget()?.entry.cloud_path === entry().cloud_path
+                      ? previewTarget()!.preview
+                      : await previewCloudBackup(entry());
+                  if (!cached) return;
+                  cloudRestoreIgnore.set(false);
+                  confirmCloudRestore.set({
+                    entry: entry(),
+                    schemaMismatch: cached.schema_mismatch,
+                  });
+                }}
               >
                 恢复
               </Button>
@@ -865,19 +907,43 @@ export function CloudBackupSection() {
       <Dialog
         open={confirmCloudRestore() != null}
         title="从云端备份恢复"
-        summary="当前数据库内容将被云端备份替换，建议先导出本地备份。"
+        testID="cloud-restore-dialog"
+        summary={
+          confirmCloudRestore()?.schemaMismatch
+            ? "当前数据库内容将被云端备份替换，建议先导出本地备份。此备份 schema 与当前应用不一致，需勾选强制继续。"
+            : "当前数据库内容将被云端备份替换，建议先导出本地备份。"
+        }
         cancelText="取消"
         confirmText="恢复"
         destructive
         onOpenChange={(e) => {
-          if (!e.open) confirmCloudRestore.set(null);
+          if (!e.open) {
+            confirmCloudRestore.set(null);
+            cloudRestoreIgnore.set(false);
+          }
         }}
         onConfirm={() => {
-          const target = cloudBackups().find((entry) => entry.cloud_path === confirmCloudRestore());
+          const target = confirmCloudRestore();
+          if (!target) return;
+          if (target.schemaMismatch && !cloudRestoreIgnore()) {
+            showToast("schema 不一致：请先勾选「忽略 schema 差异」");
+            return;
+          }
           confirmCloudRestore.set(null);
-          if (target) void restoreCloudBackup(target, false);
+          const ignore = target.schemaMismatch && cloudRestoreIgnore();
+          cloudRestoreIgnore.set(false);
+          void restoreCloudBackup(target.entry, ignore);
         }}
-      />
+      >
+        <If when={confirmCloudRestore()?.schemaMismatch}>
+          <Checkbox
+            checked={cloudRestoreIgnore()}
+            onChange={(e) => cloudRestoreIgnore.set(e.checked)}
+          >
+            忽略 schema 差异并继续恢复
+          </Checkbox>
+        </If>
+      </Dialog>
     </View>
   );
 }

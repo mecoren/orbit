@@ -298,10 +298,12 @@ function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Tas
   const now = Date.now();
   if (group === "project") {
     const sorted = sortedProjects();
-    // 单遍分桶：避免 项目数 × 任务数 的重复扫描。
+    const activeIds = new Set(sorted.map((project) => project.id));
+    // 单遍分桶：归档/已删项目的任务回落「未分组」（对齐 Tauri kanban-project 口径）。
     const buckets = new Map<number | null, Task[]>();
     for (const task of list) {
-      const key = task.project_id ?? null;
+      const key =
+        task.project_id != null && activeIds.has(task.project_id) ? task.project_id : null;
       const bucket = buckets.get(key);
       if (bucket) bucket.push(task);
       else buckets.set(key, [task]);

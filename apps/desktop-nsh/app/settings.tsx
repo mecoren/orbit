@@ -1,6 +1,6 @@
 // 设置页：外观 / 通知 / 云同步 / 全量备份 / 数据导入导出 / 模板 / 筛选器 / 标签 / 归档项目 / 关于。
 // 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
-import { appInfo, effect, linkedSignal, signal, Text, View } from "nsh";
+import { appInfo, effect, linkedSignal, signal, Text, token, View } from "nsh";
 import {
   Button,
   Card,
@@ -24,7 +24,15 @@ import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import { buildFilterConditions, parseDateInputMs, projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
 import { syncProgressLabel, syncProgressValue } from "./syncprogress";
+import {
+  syncHistoryCounts,
+  syncHistoryDuration,
+  syncHistoryStatusKind,
+  syncHistoryStatusLabel,
+  syncHistoryTypeLabel,
+} from "./syncstatus";
 import { THEME_PRESETS } from "./themepresets";
+import { BACKUP_TABLE_LABELS, orderedTableCounts, sampleTaskTitles } from "./backuppreview";
 import {
   accentColor,
   activeCustomTheme,
@@ -92,6 +100,7 @@ import {
   quickAddHotkeyRegistered,
   parseFilterConditionsSafe,
   parseTemplate,
+  pickBackupFilePath,
   pickCsvFile,
   previewBackup,
   previewCsv,
@@ -118,6 +127,7 @@ import {
   setConstantReminderDefaultMinutes,
   constantReminderDefaultMinutes,
   setShowDone,
+  setSidebarCollapsed,
   showDone,
   showToast,
   sidebarCollapsed,
@@ -471,7 +481,7 @@ export function TodoSection() {
           title="折叠侧栏"
           summary="只保留 48 宽的图标栏"
           checked={sidebarCollapsed()}
-          onChange={(e) => sidebarCollapsed.set(e.checked)}
+          onChange={(e) => setSidebarCollapsed(e.checked)}
         />
         <PreferenceSwitch
           title="显示已完成任务"
@@ -997,13 +1007,7 @@ function SyncSection() {
                     selected={syncHistoryScope() === scope()}
                     onPress={() => void loadSyncHistory(scope())}
                   >
-                    {scope() === "all"
-                      ? "全部"
-                      : scope() === "incremental"
-                        ? "增量"
-                        : scope() === "push_only"
-                          ? "仅推"
-                          : "仅拉"}
+                    {scope() === "all" ? "全部" : syncHistoryTypeLabel(scope())}
                   </Button>
                 )}
               </Each>
@@ -1013,12 +1017,33 @@ function SyncSection() {
             </If>
             <Each of={syncHistory()} key={(row) => row.id}>
               {(row) => (
-                <View class="flex-row items-center gap-[8px]">
-                  <Text class="flex-1 text-[12px] text-muted-foreground">
-                    {formatDateTime(row().started_at)} · {row().status}
+                <View class="flex-row items-center gap-[6px]">
+                  <View
+                    class="w-[6px] h-[6px] shrink-0 rounded-full"
+                    accessibilityLabel={syncHistoryStatusLabel(row().status)}
+                    style={{
+                      backgroundColor:
+                        syncHistoryStatusKind(row().status) === "success"
+                          ? token("success")
+                          : syncHistoryStatusKind(row().status) === "cancelled"
+                            ? token("muted-foreground")
+                            : token("destructive"),
+                    }}
+                  />
+                  <Text class="w-[64px] shrink-0 text-[12px] text-muted-foreground">
+                    {syncHistoryTypeLabel(row().sync_type)}
                   </Text>
-                  <Text class="text-[12px] text-muted-foreground">
-                    推 {row().pushed_count} / 拉 {row().pulled_count}
+                  <Text
+                    class="flex-1 min-w-0 text-[12px] text-muted-foreground"
+                    accessibilityLabel={`${syncHistoryStatusLabel(row().status)} ${formatDateTime(
+                      row().started_at,
+                    )}`}
+                  >
+                    {formatDateTime(row().started_at)}
+                    {syncHistoryDuration(row()) ? ` · ${syncHistoryDuration(row())}` : ""}
+                  </Text>
+                  <Text class="shrink-0 text-[12px] text-muted-foreground">
+                    {syncHistoryCounts(row())}
                   </Text>
                 </View>
               )}
@@ -1275,6 +1300,22 @@ function BackupSection() {
           <Button size="sm" onPress={() => void loadBackups()}>
             刷新
           </Button>
+          <Button
+            size="sm"
+            accessibilityLabel="导入本地备份文件"
+            onPress={async () => {
+              const path = await pickBackupFilePath();
+              if (!path) return;
+              const result = await previewBackup(path);
+              if (!result) return;
+              preview.set(result);
+              previewPath.set(path);
+              restoreIgnore.set(false);
+              previewOpen.set(true);
+            }}
+          >
+            导入本地文件
+          </Button>
           <View class="flex-1" />
           <Text class="text-[12px] text-muted-foreground">{backups().length} 份</Text>
         </View>
@@ -1326,18 +1367,64 @@ function BackupSection() {
       >
         <View class="flex-col gap-[6px]">
           <If when={preview() != null}>
-            <UiText textType="body2">
-              创建于 {formatDateTime((preview()?.manifest?.created_at_ts ?? 0) * 1000)} · schema{" "}
-              {preview()?.manifest?.schema_version}（当前 {preview()?.current_schema_version}）
-            </UiText>
-            <UiText textType="body2" tone="muted">
-              任务：{preview()?.task_stats?.alive ?? 0} 个（已完成 {preview()?.task_stats?.done ?? 0}）
-            </UiText>
-            <If when={preview()?.schema_mismatch}>
-              <Checkbox checked={restoreIgnore()} onChange={(e) => restoreIgnore.set(e.checked)}>
-                忽略 schema 差异并继续恢复
-              </Checkbox>
-            </If>
+            <ScrollArea class="max-h-[380px] w-full">
+              <View class="flex-col gap-[6px]">
+                <UiText textType="body2">
+                  备份时间：{formatDateTime((preview()?.manifest?.created_at_ts ?? 0) * 1000)}
+                  {preview()?.manifest?.device_name
+                    ? ` · 来自 ${preview()!.manifest.device_name}`
+                    : ""}
+                  {preview()?.manifest?.app_version
+                    ? ` · v${preview()!.manifest.app_version}`
+                    : ""}
+                </UiText>
+                <UiText textType="body2" tone="muted">
+                  schema {preview()?.manifest?.schema_version}（当前 {preview()?.current_schema_version}）
+                </UiText>
+                <If when={preview()?.schema_mismatch}>
+                  <Text class="text-[12px] text-destructive">
+                    schema 与当前应用不一致，恢复时需二次确认强制继续
+                  </Text>
+                </If>
+                <Text class="text-[13px] text-foreground">
+                  任务 {preview()?.task_stats?.total ?? 0}（存活 {preview()?.task_stats?.alive ?? 0} ·
+                  已完成 {preview()?.task_stats?.done ?? 0} · 已删{" "}
+                  {preview()?.task_stats?.deleted ?? 0}）
+                </Text>
+                <Each
+                  of={orderedTableCounts(preview()?.manifest?.table_counts ?? {})}
+                  key={(row) => row[0]}
+                >
+                  {(row) => (
+                    <Text class="text-[12px] text-muted-foreground">
+                      {BACKUP_TABLE_LABELS[row()[0]] ?? row()[0]}：{row()[1]}
+                    </Text>
+                  )}
+                </Each>
+                <If
+                  when={
+                    sampleTaskTitles(preview()?.sample_tasks ?? []).length > 0
+                  }
+                >
+                  <Text class="text-[12px] font-medium text-foreground">样例任务</Text>
+                  <Each of={sampleTaskTitles(preview()?.sample_tasks ?? [])} key={(title) => title}>
+                    {(title) => (
+                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
+                        · {title()}
+                      </Text>
+                    )}
+                  </Each>
+                </If>
+                <If when={preview()?.schema_mismatch}>
+                  <Checkbox
+                    checked={restoreIgnore()}
+                    onChange={(e) => restoreIgnore.set(e.checked)}
+                  >
+                    忽略 schema 差异并继续恢复
+                  </Checkbox>
+                </If>
+              </View>
+            </ScrollArea>
           </If>
         </View>
       </Dialog>
@@ -1418,6 +1505,8 @@ function DataSection() {
   const importPreset = signal("orbit");
   const importFileName = signal("");
   const importContent = signal("");
+  const exportTarget = signal<"json" | "csv" | null>(null);
+  const exportIncludeDeleted = signal(false);
   const importPreview = signal<{
     success: number;
     skipped: number;
@@ -1459,10 +1548,24 @@ function DataSection() {
           <Button size="sm" onPress={() => void exportIcs()}>
             导出 ICS
           </Button>
-          <Button size="sm" onPress={() => void exportPlaintext("json")}>
+          <Button
+            size="sm"
+            accessibilityLabel="导出明文 JSON"
+            onPress={() => {
+              exportIncludeDeleted.set(false);
+              exportTarget.set("json");
+            }}
+          >
             导出明文 JSON
           </Button>
-          <Button size="sm" onPress={() => void exportPlaintext("csv")}>
+          <Button
+            size="sm"
+            accessibilityLabel="导出明文 CSV"
+            onPress={() => {
+              exportIncludeDeleted.set(false);
+              exportTarget.set("csv");
+            }}
+          >
             导出明文 CSV
           </Button>
         </View>
@@ -1549,6 +1652,29 @@ function DataSection() {
             )}
           </Each>
         </View>
+      </Dialog>
+      <Dialog
+        open={exportTarget() != null}
+        title={`导出明文 ${exportTarget()?.toUpperCase() ?? ""}`}
+        summary="明文导出不加密，任何拿到文件的人都能读取全部任务、项目、评论与附件元信息。请妥善保管导出文件。"
+        cancelText="取消"
+        confirmText="继续导出"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) exportTarget.set(null);
+        }}
+        onConfirm={() => {
+          const format = exportTarget();
+          exportTarget.set(null);
+          if (format) void exportPlaintext(format, exportIncludeDeleted());
+        }}
+      >
+        <Checkbox
+          checked={exportIncludeDeleted()}
+          onChange={(e) => exportIncludeDeleted.set(e.checked)}
+        >
+          包含已删除（回收站墓碑）任务
+        </Checkbox>
       </Dialog>
     </View>
   );

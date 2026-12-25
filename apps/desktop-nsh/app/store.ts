@@ -10,6 +10,7 @@ import {
   platform,
   setColorScheme,
   Storage,
+  windowSize,
 } from "nsh";
 import type { Signal } from "nsh";
 import {
@@ -106,11 +107,14 @@ import {
   type SyncProgressFrame,
 } from "./syncprogress";
 import {
+  isPlainHttpEndpoint,
   syncErrorAction,
   syncResultSummary,
   type SyncRunPhase,
 } from "./syncstatus";
 import { createDelayedRun, UNDO_DELETE_MS, type DelayedRun } from "./undo";
+import { purgeExpiredToast, sortTrashRows } from "./trash";
+import { appendReminderQueue } from "./reminder_queue";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -591,6 +595,11 @@ export function dismissToast() {
     toastTimer = null;
   }
   toast.set(null);
+  if (pendingReminderToasts.length > 0) {
+    const [next, ...rest] = pendingReminderToasts;
+    pendingReminderToasts = rest;
+    showReminderToast(next);
+  }
 }
 
 function errText(err: unknown): string {
@@ -760,8 +769,22 @@ export function selectView(
   searchQuery.set("");
   searchOpen.set(false);
   selectedIds.set(new Set());
+  selectionAnchorId.set(null);
   batchMode.set(false);
-  if (next === "settings" || next === "stats" || next === "trash" || next === "review") {
+  // 窄窗（<760，详情面板独占内容区）切视图必须收起详情，否则底部导航看似无响应。
+  let narrow = false;
+  try {
+    narrow = windowSize().width < 760;
+  } catch {
+    narrow = false;
+  }
+  if (
+    narrow ||
+    next === "settings" ||
+    next === "stats" ||
+    next === "trash" ||
+    next === "review"
+  ) {
     selectedTaskId.set(null);
     detailPaneOpen.set(false);
     detail.set(null);
@@ -850,7 +873,8 @@ export function setConstantReminderDefaultMinutes(minutes: number) {
 export async function loadTrash() {
   try {
     const result = await request<TrashList>("trash.list");
-    trash.set(result.items);
+    const hidden = pendingTrashHiddenIds();
+    trash.set(hidden.size === 0 ? result.items : result.items.filter((row) => !hidden.has(row.id)));
     trashRetentionDays.set(result.retentionDays);
     if (typeof result.lastPurgeMs === "number") trashLastPurgeMs.set(result.lastPurgeMs);
   } catch (err) {
@@ -1523,13 +1547,37 @@ async function runBatch(
 
 export async function batchComplete(complete = true): Promise<void> {
   const items = selectedTasks().filter((task) => (complete ? task.done === 0 : task.done !== 0));
+  const doneAtBefore = items.map((task) => ({ id: task.id, done_at: task.done_at ?? Date.now() }));
+  const nextInstanceIds: number[] = [];
   await runBatch(
     complete ? "完成" : "取消完成",
     items,
-    (task) => request(complete ? "task.complete" : "task.uncomplete", { id: task.id }),
+    async (task) => {
+      if (complete) {
+        const result = await request<CompleteTaskResponse>("task.complete", { id: task.id });
+        const nextId = result?.next_instance?.id ?? null;
+        if (nextId != null && !nextInstanceIds.includes(nextId)) nextInstanceIds.push(nextId);
+      } else {
+        await request("task.uncomplete", { id: task.id });
+      }
+    },
     async () => {
-      for (const task of items) {
-        await request(complete ? "task.uncomplete" : "task.complete", { id: task.id });
+      if (complete) {
+        // 撤销完成：恢复未完成态并清理重复任务引擎派生出的下一期，避免孤儿实例。
+        for (const task of items) {
+          await request("task.uncomplete", { id: task.id });
+        }
+        for (const nextId of nextInstanceIds) {
+          await request("task.delete", { id: nextId });
+        }
+      } else {
+        // 撤销「取消完成」：直接写回完成态，不走完成引擎（不再克隆下一期）。
+        for (const row of doneAtBefore) {
+          await request("task.update", {
+            id: row.id,
+            input: { done: 1, done_at: row.done_at, status: "done" },
+          });
+        }
       }
     },
   );
@@ -1632,23 +1680,46 @@ export async function batchSetMyDay(join: boolean): Promise<void> {
 export async function batchSetStatus(status: "pending" | "doing" | "done"): Promise<void> {
   const items = selectedTasks();
   const label = status === "done" ? "完成" : status === "doing" ? "设为进行中" : "设为待办";
-  const before = items.map((task) => ({ id: task.id, done: task.done, status: task.status }));
+  const before = items.map((task) => ({
+    id: task.id,
+    done: task.done,
+    status: task.status,
+    done_at: task.done_at ?? Date.now(),
+  }));
+  const nextInstanceIds: number[] = [];
   await runBatch(
     label,
     items,
     async (task) => {
       if (status === "done") {
-        if (task.done === 0) await request("task.complete", { id: task.id });
+        if (task.done === 0) {
+          const result = await request<CompleteTaskResponse>("task.complete", { id: task.id });
+          const nextId = result?.next_instance?.id ?? null;
+          if (nextId != null && !nextInstanceIds.includes(nextId)) nextInstanceIds.push(nextId);
+        }
       } else {
         if (task.done !== 0) await request("task.uncomplete", { id: task.id });
         await request("task.update", { id: task.id, input: { status } });
       }
     },
     async () => {
+      if (status === "done") {
+        for (const row of before) {
+          if (row.done === 0) await request("task.uncomplete", { id: row.id });
+        }
+        for (const nextId of nextInstanceIds) {
+          await request("task.delete", { id: nextId });
+        }
+        return;
+      }
       for (const row of before) {
-        if (row.done !== 0) await request("task.complete", { id: row.id });
-        else await request("task.uncomplete", { id: row.id });
-        if (row.status !== "done") {
+        if (row.done !== 0) {
+          // 原先已完成：直接写回完成态，避免再次触发重复引擎克隆下一期。
+          await request("task.update", {
+            id: row.id,
+            input: { done: 1, done_at: row.done_at, status: row.status },
+          });
+        } else {
           await request("task.update", { id: row.id, input: { status: row.status } });
         }
       }
@@ -1968,7 +2039,7 @@ function undoSnapshotFor(id: number, input: Record<string, unknown>): Record<str
   return before;
 }
 
-export async function patchTask(id: number, input: Record<string, unknown>) {
+export async function patchTask(id: number, input: Record<string, unknown>): Promise<boolean> {
   const before = undoSnapshotFor(id, input);
   try {
     await request("task.update", { id, input });
@@ -1978,12 +2049,14 @@ export async function patchTask(id: number, input: Record<string, unknown>) {
         await request("task.update", { id, input: before });
       });
     }
+    return true;
   } catch (err) {
     showToast(`保存失败：${errText(err)}`);
+    return false;
   }
 }
 
-export async function deleteTask(task: Task) {
+export async function deleteTask(task: Task): Promise<boolean> {
   try {
     await request("task.delete", { id: task.id });
     if (selectedTaskId() === task.id) {
@@ -1996,8 +2069,10 @@ export async function deleteTask(task: Task) {
       await request("trash.restore", { id: task.id });
     });
     showToast(`已删除「${task.title}」`, "撤销", () => void runUndoEntry(entry));
+    return true;
   } catch (err) {
     showToast(`删除失败：${errText(err)}`);
+    return false;
   }
 }
 
@@ -2056,6 +2131,11 @@ export async function loadDetail(id: number) {
   }
 }
 
+/** 仅当该任务正开着详情时才重拉，避免右键/提醒动作把详情面板串到别的任务。 */
+async function reloadDetailIfSelected(taskId: number) {
+  if (selectedTaskId() === taskId) await loadDetail(taskId);
+}
+
 export async function toggleLabel(task: TaskDetail, label: Label) {
   const attached = task.labels.find((row) => row.id === label.id);
   try {
@@ -2088,13 +2168,24 @@ export async function toggleTaskLabelById(taskId: number, label: Label) {
   }
 }
 
-export async function addSubtask(taskId: number, title: string, parentUuid?: string | null) {
+export async function addSubtask(
+  taskId: number,
+  title: string,
+  parentUuid?: string | null,
+): Promise<boolean> {
   const text = title.trim();
-  if (!text) return;
+  if (!text) return false;
   const body: Record<string, unknown> = { task_id: taskId, title: text };
   if (parentUuid != null && parentUuid !== "") body.parent_uuid = parentUuid;
-  await request("subtask.create", body);
-  await loadDetail(taskId);
+  try {
+    await request("subtask.create", body);
+    await loadDetail(taskId);
+    await refresh({ detail: false });
+    return true;
+  } catch (err) {
+    showToast(`添加子任务失败：${errText(err)}`);
+    return false;
+  }
 }
 
 /** 子任务改挂父级：parentUuid null = 提到顶层（core JSON 侧空串归一为顶层，见 normalize_parent_uuid）。 */
@@ -2110,16 +2201,29 @@ export async function updateSubtaskParent(subtask: Subtask, parentUuid: string |
   }
 }
 
-export async function toggleSubtask(subtask: Subtask) {
-  await request("subtask.toggle", { id: subtask.id, done: subtask.done === 0 });
-  await loadDetail(subtask.task_id);
-  await refresh({ detail: false });
+export async function toggleSubtask(subtask: Subtask): Promise<boolean> {
+  try {
+    await request("subtask.toggle", { id: subtask.id, done: subtask.done === 0 });
+    await loadDetail(subtask.task_id);
+    await refresh({ detail: false });
+    return true;
+  } catch (err) {
+    showToast(`更新子任务失败：${errText(err)}`);
+    return false;
+  }
 }
 
-export async function deleteSubtask(subtask: Subtask) {
-  await request("subtask.delete", { id: subtask.id });
-  await loadDetail(subtask.task_id);
-  await refresh({ detail: false });
+export async function deleteSubtask(subtask: Subtask): Promise<boolean> {
+  try {
+    await request("subtask.delete", { id: subtask.id });
+    await loadDetail(subtask.task_id);
+    await refresh({ detail: false });
+    showToast("已删除子任务");
+    return true;
+  } catch (err) {
+    showToast(`删除子任务失败：${errText(err)}`);
+    return false;
+  }
 }
 
 export async function renameSubtask(subtask: Subtask, title: string) {
@@ -2145,30 +2249,79 @@ export async function promoteSubtask(subtask: Subtask) {
   }
 }
 
-export async function addComment(taskId: number, content: string) {
+export async function addComment(taskId: number, content: string): Promise<boolean> {
   const text = content.trim();
-  if (!text) return;
-  await request("comment.create", { task_id: taskId, content: text });
-  await loadDetail(taskId);
+  if (!text) return false;
+  try {
+    await request("comment.create", { task_id: taskId, content: text });
+    await reloadDetailIfSelected(taskId);
+    return true;
+  } catch (err) {
+    showToast(`添加评论失败：${errText(err)}`);
+    return false;
+  }
 }
 
-export async function deleteComment(comment: Comment) {
-  await request("comment.delete", { id: comment.id });
-  await loadDetail(comment.task_id);
+export async function deleteComment(comment: Comment): Promise<boolean> {
+  try {
+    await request("comment.delete", { id: comment.id });
+    await reloadDetailIfSelected(comment.task_id);
+    showToast("已删除评论");
+    return true;
+  } catch (err) {
+    showToast(`删除评论失败：${errText(err)}`);
+    return false;
+  }
 }
 
-export async function createProject(title: string, color: string) {
+export async function createProject(title: string, color: string): Promise<boolean> {
   const text = title.trim();
-  if (!text) return;
-  await request("project.create", { title: text, hex_color: color });
-  await refresh();
+  if (!text) return false;
+  try {
+    await request("project.create", { title: text, hex_color: color });
+    await refresh();
+    showToast(`已创建项目「${text}」`);
+    return true;
+  } catch (err) {
+    showToast(`新建项目失败：${errText(err)}`);
+    return false;
+  }
 }
 
-export async function createLabel(title: string, color: string) {
+export async function createLabel(title: string, color: string): Promise<Label | null> {
   const text = title.trim();
-  if (!text) return;
-  await request("label.create", { title: text, hex_color: color });
-  await refresh();
+  if (!text) return null;
+  try {
+    const created = await request<Label>("label.create", { title: text, hex_color: color });
+    await refresh();
+    showToast(`已创建标签「${text}」`);
+    return created ?? null;
+  } catch (err) {
+    showToast(`新建标签失败：${errText(err)}`);
+    return null;
+  }
+}
+
+/** 详情/新建表单内就地新建标签并挂载到任务（对齐 Tauri：Enter 创建即选中）。 */
+export async function createLabelForTask(
+  taskId: number,
+  title: string,
+  color = "#3b82f6",
+): Promise<boolean> {
+  const text = title.trim();
+  if (!text) return false;
+  try {
+    const created = await request<Label>("label.create", { title: text, hex_color: color });
+    if (created == null) return false;
+    await request("task.label.add", { task_id: taskId, label_id: created.id });
+    await refresh({ detail: false });
+    await reloadDetailIfSelected(taskId);
+    showToast(`已创建并添加标签「${text}」`);
+    return true;
+  } catch (err) {
+    showToast(`新建标签失败：${errText(err)}`);
+    return false;
+  }
 }
 
 export async function archiveProject(project: Project) {
@@ -2457,31 +2610,107 @@ export async function dropTaskOnCalendar(
   }
 }
 
+/** 回收站删除撤销窗口（对齐 Tauri：5s 后真删，窗口内点撤销取消提交）。 */
+const pendingTrashPurges = new Map<number, { run: DelayedRun; task: Task }>();
+let pendingTrashEmpty: { run: DelayedRun; tasks: Task[] } | null = null;
+
+function pendingTrashHiddenIds(): Set<number> {
+  const ids = new Set<number>();
+  for (const id of pendingTrashPurges.keys()) ids.add(id);
+  if (pendingTrashEmpty != null) {
+    for (const task of pendingTrashEmpty.tasks) ids.add(task.id);
+  }
+  return ids;
+}
+
 export async function restoreTask(task: Task) {
-  await request("trash.restore", { id: task.id });
-  await loadTrash();
-  await refresh();
+  try {
+    await request("trash.restore", { id: task.id });
+    await loadTrash();
+    await refresh();
+    showToast(`已恢复「${task.title}」`);
+  } catch (err) {
+    showToast(`恢复任务失败：${errText(err)}`);
+  }
 }
 
+/** 彻底删除单条（5s 撤销窗口：先乐观隐藏，窗口内撤销则取消提交）。 */
 export async function purgeTask(task: Task) {
-  await request("trash.purge", { id: task.id });
-  await loadTrash();
+  trash.update((rows) => rows.filter((row) => row.id !== task.id));
+  const run = createDelayedRun(async () => {
+    pendingTrashPurges.delete(task.id);
+    try {
+      await request("trash.purge", { id: task.id });
+      await loadTrash();
+    } catch (err) {
+      await loadTrash();
+      showToast(`彻底删除失败：${errText(err)}`);
+    }
+  }, UNDO_DELETE_MS);
+  pendingTrashPurges.set(task.id, { run, task });
+  showToast(
+    `已彻底删除「${task.title}」`,
+    "撤销",
+    () => {
+      const entry = pendingTrashPurges.get(task.id);
+      if (entry == null || !entry.run.cancel()) {
+        showToast("已过撤销窗口，删除已提交");
+        return;
+      }
+      pendingTrashPurges.delete(task.id);
+      trash.set(sortTrashRows([...trash(), task]));
+      showToast(`已撤销删除「${task.title}」`);
+    },
+    undefined,
+    UNDO_DELETE_MS,
+  );
 }
 
+/** 清空回收站（整批单笔 5s 撤销窗口，撤销一键整批恢复）。 */
 export async function emptyTrash() {
-  await request("trash.empty");
-  await loadTrash();
-  await refresh();
+  const snapshot = trash();
+  if (snapshot.length === 0) return;
+  trash.set([]);
+  const run = createDelayedRun(async () => {
+    pendingTrashEmpty = null;
+    try {
+      await request("trash.empty");
+      await loadTrash();
+      await refresh();
+    } catch (err) {
+      await loadTrash();
+      showToast(`清空回收站失败：${errText(err)}`);
+    }
+  }, UNDO_DELETE_MS);
+  pendingTrashEmpty = { run, tasks: snapshot };
+  showToast(
+    `已清空回收站（${snapshot.length} 项）`,
+    "撤销",
+    () => {
+      const entry = pendingTrashEmpty;
+      if (entry == null || !entry.run.cancel()) {
+        showToast("已过撤销窗口，清空已提交");
+        return;
+      }
+      pendingTrashEmpty = null;
+      trash.set(sortTrashRows([...trash(), ...entry.tasks]));
+      showToast(`已撤销清空（恢复 ${entry.tasks.length} 项）`);
+    },
+    undefined,
+    UNDO_DELETE_MS,
+  );
 }
 
-/** 清理过期回收站任务（按保留档位到期）；返回清理数量并刷新。 */
+/** 清理过期回收站任务（按保留档位到期）；如实回报未同步而保留的 guarded 条数。 */
 export async function purgeExpiredTrash(): Promise<number> {
   try {
-    const result = await request<{ purged?: number; count?: number }>("trash.purge_expired");
+    const result = await request<{ purged?: number; count?: number; guarded?: number }>(
+      "trash.purge_expired",
+    );
     const purged = result.purged ?? result.count ?? 0;
     await loadTrash();
     await refresh();
-    showToast(purged > 0 ? `已清理 ${purged} 项过期任务` : "没有过期的回收站任务");
+    showToast(purgeExpiredToast(result));
     return purged;
   } catch (err) {
     showToast(`清理过期任务失败：${errText(err)}`);
@@ -2521,8 +2750,9 @@ export async function addReminder(
       is_constant: isConstant ? 1 : 0,
       constant_interval_ms: intervalMs,
     });
-    await loadDetail(taskId);
+    await reloadDetailIfSelected(taskId);
     await refresh({ detail: false });
+    showToast("提醒已创建");
   } catch (err) {
     showToast(`添加提醒失败：${errText(err)}`);
   }
@@ -2531,8 +2761,9 @@ export async function addReminder(
 export async function removeReminder(taskId: number, reminderId: number) {
   try {
     await request("reminder.delete", { id: reminderId });
-    await loadDetail(taskId);
+    await reloadDetailIfSelected(taskId);
     await refresh({ detail: false });
+    showToast("已删除提醒");
   } catch (err) {
     showToast(`删除提醒失败：${errText(err)}`);
   }
@@ -2551,7 +2782,7 @@ export async function snoozeReminder(taskId: number, reminder: Reminder, minutes
         constant_interval_ms: reminder.constant_interval_ms ?? 300_000,
       },
     });
-    await loadDetail(taskId);
+    await reloadDetailIfSelected(taskId);
     await refresh({ detail: false });
     showToast(`提醒已推迟 ${minutes} 分钟`);
   } catch (err) {
@@ -2559,27 +2790,36 @@ export async function snoozeReminder(taskId: number, reminder: Reminder, minutes
   }
 }
 
-/** 提醒编辑：core 无 update 路径，删旧铃+按新时刻/持续设置重建（同 GPUI/Tauri 口径）。 */
+/** 提醒编辑：先建新铃再删旧铃（失败保留旧铃，避免半途丢提醒）；返回成功与否。 */
 export async function updateReminder(
   taskId: number,
   reminderId: number,
   remindAt: number,
   isConstant: boolean,
   intervalMs: number,
-) {
+): Promise<boolean> {
   try {
-    await request("reminder.delete", { id: reminderId });
-    await request("reminder.create", {
+    const created = await request<{ id?: number } | null>("reminder.create", {
       task_id: taskId,
       remind_at: remindAt,
       is_constant: isConstant ? 1 : 0,
       constant_interval_ms: Math.max(60_000, Math.min(86_400_000, intervalMs)),
     });
-    await loadDetail(taskId);
+    try {
+      await request("reminder.delete", { id: reminderId });
+    } catch (deleteErr) {
+      if (created?.id != null) {
+        await request("reminder.delete", { id: created.id }).catch(() => {});
+      }
+      throw deleteErr;
+    }
+    await reloadDetailIfSelected(taskId);
     await refresh({ detail: false });
     showToast("提醒已更新");
+    return true;
   } catch (err) {
     showToast(`更新提醒失败：${errText(err)}`);
+    return false;
   }
 }
 
@@ -2938,7 +3178,17 @@ export async function saveSync(input: SyncConfigInput) {
   try {
     const config = await request<SyncConfigView>("sync.config.save", input);
     syncConfig.set(config);
-    showToast("同步配置已保存");
+    if (isPlainHttpEndpoint(input.endpoint)) {
+      showToast(
+        "同步配置已保存：当前使用明文 HTTP，账号与密码可能被同网段嗅探，建议改用 https://",
+        undefined,
+        undefined,
+        undefined,
+        10_000,
+      );
+    } else {
+      showToast("同步配置已保存");
+    }
   } catch (err) {
     showToast(`保存同步配置失败：${errText(err)}`);
   } finally {
@@ -2997,6 +3247,16 @@ export function lockSyncCrypto() {
   void request("sync.crypto.lock")
     .then(() => loadSyncState())
     .then(() => showToast("同步加密已锁定"));
+}
+
+/** 忘记本机系统钥匙串里的同步密码缓存（当前会话解锁态保留，下次启动需重新输入）。 */
+export async function forgetSyncPasswordCache() {
+  try {
+    await request("sync.crypto.forget");
+    showToast("已清除本机密码缓存（当前会话仍保持解锁）");
+  } catch (err) {
+    showToast(`清除本机密码缓存失败：${errText(err)}`);
+  }
 }
 
 export async function exportSyncBundle(): Promise<unknown | null> {
@@ -3317,6 +3577,22 @@ export async function previewBackup(path: string): Promise<BackupPreview | null>
   }
 }
 
+/** 选任意本地全量备份文件（跨设备拷贝/下载的 .orfullsync 等）；取消返回 null。 */
+export async function pickBackupFilePath(): Promise<string | null> {
+  try {
+    const path = await FileDialog.openFile({
+      title: "选择 Orbit 全量备份",
+      filters: [
+        { name: "Orbit 全量备份", extensions: ["orfullsync", "waitfullsync", "orsync"] },
+      ],
+    });
+    return path ?? null;
+  } catch (err) {
+    showToast(`选择备份文件失败：${errText(err)}`);
+    return null;
+  }
+}
+
 export async function restoreBackup(path: string, ignoreSchemaMismatch: boolean) {
   try {
     await request("backup.restore", {
@@ -3411,7 +3687,7 @@ export async function exportIcs() {
   }
 }
 
-export async function exportPlaintext(format: "json" | "csv") {
+export async function exportPlaintext(format: "json" | "csv", includeDeleted = false) {
   try {
     const stamp = new Date().toISOString().slice(0, 10);
     const target = platform.desktop
@@ -3420,7 +3696,7 @@ export async function exportPlaintext(format: "json" | "csv") {
     if (platform.desktop && target == null) return null;
     const result = await request<{ path: string; bytes: number }>("export.plaintext", {
       format,
-      exclude_deleted: true,
+      exclude_deleted: !includeDeleted,
       ...(target ? { target } : {}),
     });
     showToast(`明文 ${format.toUpperCase()} 已导出：${result.path}（${formatBytes(result.bytes)}）`);
@@ -3829,11 +4105,48 @@ export async function clearNotifications() {
   }
 }
 
+/** 到期提醒应用内 toast 队列（有界；当前 toast 关闭后依次弹出，避免多提醒被吞）。 */
+let pendingReminderToasts: DueReminderRow[] = [];
+
+function windowHidden(): boolean {
+  try {
+    const doc = (globalThis as { document?: { visibilityState?: string } }).document;
+    return doc?.visibilityState === "hidden";
+  } catch {
+    return false;
+  }
+}
+
+function showReminderToast(row: DueReminderRow) {
+  const isConstant = (row.is_constant ?? 0) !== 0;
+  const reminder: Reminder = {
+    id: row.id,
+    task_id: row.task_id,
+    remind_at: row.remind_at,
+    is_constant: row.is_constant,
+    constant_interval_ms: row.constant_interval_ms,
+  };
+  const snoozeActions: ToastAction[] = SNOOZE_PRESETS.map((minutes) => ({
+    label: `推迟 ${snoozeLabel(minutes)}`,
+    onPress: () => {
+      void snoozeReminder(row.task_id, reminder, minutes);
+    },
+  }));
+  showToast(
+    `${isConstant ? "持续提醒" : "提醒"}：${row.title || "任务"}`,
+    "查看任务",
+    () => void selectTask(row.task_id),
+    snoozeActions,
+    12000,
+  );
+}
+
 /** 轮询到期提醒并弹系统通知（20s 周期，与 GPUI 壳同窗口）。 */
 export async function pollReminders() {
   if (phase() !== "ready") return;
   try {
     const result = await request<{ reminders: DueReminderRow[] }>("reminder.poll");
+    const hidden = windowHidden();
     for (const row of result.reminders) {
       if (notifyEnabled()) {
         try {
@@ -3848,28 +4161,12 @@ export async function pollReminders() {
           console.warn("显示通知失败", err);
         }
       }
+      // 窗口隐藏时不积压应用内 toast（恢复窗口后不会冒出陈旧提醒）；系统通知仍逐条发。
+      if (hidden) continue;
       if (toast() == null) {
-        const isConstant = (row.is_constant ?? 0) !== 0;
-        const reminder: Reminder = {
-          id: row.id,
-          task_id: row.task_id,
-          remind_at: row.remind_at,
-          is_constant: row.is_constant,
-          constant_interval_ms: row.constant_interval_ms,
-        };
-        const snoozeActions: ToastAction[] = SNOOZE_PRESETS.map((minutes) => ({
-          label: `推迟 ${snoozeLabel(minutes)}`,
-          onPress: () => {
-            void snoozeReminder(row.task_id, reminder, minutes);
-          },
-        }));
-        showToast(
-          `${isConstant ? "持续提醒" : "提醒"}：${row.title || "任务"}`,
-          "查看任务",
-          () => void selectTask(row.task_id),
-          snoozeActions,
-          12000,
-        );
+        showReminderToast(row);
+      } else {
+        pendingReminderToasts = appendReminderQueue(pendingReminderToasts, row);
       }
     }
     if (result.reminders.length > 0) await refresh();
@@ -4273,26 +4570,47 @@ export async function readAttachment(hash: string): Promise<string | null> {
 
 // ══════════════ 主密码（数据库加密启停）══════════════
 
-export async function initMasterPassword(password: string) {
-  const snapshot = await request<Snapshot>("master.init", { password });
-  applySnapshot(snapshot);
-  masterPasswordEnabled.set(true);
-  showToast("主密码已设置，数据库已加密");
+export async function initMasterPassword(password: string): Promise<boolean> {
+  try {
+    const snapshot = await request<Snapshot>("master.init", { password });
+    applySnapshot(snapshot);
+    masterPasswordEnabled.set(true);
+    showToast("主密码已设置，数据库已加密");
+    return true;
+  } catch (err) {
+    showToast(`启用主密码失败：${errText(err)}`);
+    return false;
+  }
 }
 
-export async function changeMasterPassword(oldPassword: string, newPassword: string) {
-  await request("master.change", {
-    old_password: oldPassword,
-    new_password: newPassword,
-  });
-  showToast("主密码已修改");
+export async function changeMasterPassword(
+  oldPassword: string,
+  newPassword: string,
+): Promise<boolean> {
+  try {
+    await request("master.change", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    });
+    showToast("主密码已修改");
+    return true;
+  } catch (err) {
+    showToast(`修改主密码失败：${errText(err)}`);
+    return false;
+  }
 }
 
-export async function clearMasterPassword() {
-  const snapshot = await request<Snapshot>("master.clear");
-  applySnapshot(snapshot);
-  masterPasswordEnabled.set(false);
-  showToast("主密码已清除，数据库恢复明文");
+export async function clearMasterPassword(): Promise<boolean> {
+  try {
+    const snapshot = await request<Snapshot>("master.clear");
+    applySnapshot(snapshot);
+    masterPasswordEnabled.set(false);
+    showToast("主密码已清除，数据库恢复明文");
+    return true;
+  } catch (err) {
+    showToast(`清除主密码失败：${errText(err)}`);
+    return false;
+  }
 }
 
 // ══════════════ 关联任务 / 活动流 ══════════════

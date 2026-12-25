@@ -1,5 +1,5 @@
 // 右侧详情面板：字段编辑、子任务、评论、标签与删除确认。
-import { computed, effect, Image, linkedSignal, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, Image, keymap, linkedSignal, signal, Text, untracked, View, windowSize } from "nsh";
 import {
   Button,
   Checkbox,
@@ -28,6 +28,7 @@ import {
   addDroppedFiles,
   openAttachment,
   constantReminderDefaultMinutes,
+  createLabelForTask,
   setTaskStatus,
   detail,
   detailLoading,
@@ -95,9 +96,12 @@ import {
   weekdayBitForMs,
 } from "./repeat";
 
-function FieldTrigger(props: { label: string; value: string }) {
+function FieldTrigger(props: { label: string; value: string; testID?: string }) {
   return (
-    <View class="h-[32px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent">
+    <View
+      testID={props.testID}
+      class="h-[32px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
+    >
       <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-[14px] text-foreground">{props.value}</Text>
       <Icon name="ChevronRight" size="xs" />
@@ -114,7 +118,7 @@ function Meta(props: { label: string; value: string }) {
   );
 }
 
-function CommentRow(props: { comment: Comment }) {
+function CommentRow(props: { comment: Comment; onDelete: (comment: Comment) => void }) {
   return (
     <View class="flex-row items-start gap-[8px] px-[4px] py-[4px]">
       <View class="flex-1 flex-col gap-[2px]">
@@ -127,7 +131,7 @@ function CommentRow(props: { comment: Comment }) {
         icon="Delete"
         size="xs"
         accessibilityLabel="删除评论"
-        onPress={() => deleteComment(props.comment)}
+        onPress={() => props.onDelete(props.comment)}
       />
     </View>
   );
@@ -248,10 +252,13 @@ export function DetailPanel() {
   const commentDraft = signal("");
   const descriptionDraft = createTaskDraft("", (row) => row.description ?? "");
   const labelsOpen = signal(false);
+  const newLabelTitle = signal("");
   const descriptionOpen = signal(false);
   const duePickerOpen = signal(false);
   const startPickerOpen = signal(false);
   const confirmDelete = signal(false);
+  const pendingDeleteComment = signal<Comment | null>(null);
+  const pendingDeleteSubtask = signal<Subtask | null>(null);
   const removeTarget = signal<{ taskId: number; linkId: number; name: string } | null>(null);
   const syncingAttachment = signal<number | null>(null);
   /** 附件预览：图片走 `attachment.read` → data URL；其它类型只提示不支持。 */
@@ -336,14 +343,47 @@ export function DetailPanel() {
       return;
     }
     reminderError.set("");
-    editingReminderId.set(null);
     void updateReminder(
       current.id,
       reminderId,
       parsed,
       reminderConstantDraft() === 1,
       reminderIntervalDraft() * 60_000,
-    );
+    ).then((ok) => {
+      if (ok) editingReminderId.set(null);
+    });
+  };
+
+  /** 描述保存（弹层按钮与 Ctrl+Enter 共用；5000 上限由 TextField maxLength + 计数兜底）。 */
+  const saveDescription = () => {
+    const current = detail();
+    if (current) {
+      void patchTask(current.id, { description: descriptionDraft().slice(0, 5000) || null });
+    }
+    descriptionOpen.set(false);
+  };
+
+  effect(() => {
+    if (!descriptionOpen()) return;
+    const off = keymap.bind("mod+enter", () => saveDescription(), { when: "always" });
+    return () => off();
+  });
+
+  /** 子任务下的后代数量（删除确认文案用）。 */
+  const subtaskDescendantCount = (subtask: Subtask): number => {
+    const rows = detail()?.subtasks ?? [];
+    let count = 0;
+    const queue = [subtask.uuid];
+    while (queue.length > 0) {
+      const parent = queue.shift();
+      for (const row of rows) {
+        if (row.uuid !== subtask.uuid && row.parent_uuid === parent) {
+          count += 1;
+          queue.push(row.uuid);
+        }
+      }
+    }
+    return count;
   };
 
   const saveSubtaskEdit = (subtask: Subtask) => {
@@ -411,7 +451,7 @@ export function DetailPanel() {
 
       <If when={detail()}>
         {(current) => (
-          <ScrollArea class="flex-1 min-h-0">
+          <ScrollArea class="flex-1 min-h-0" testID="detail-scroll">
             <View class="p-[16px] flex-col gap-[12px]">
               <View class="flex-row items-start gap-[8px]">
                 <View class="pt-[10px]">
@@ -914,6 +954,7 @@ export function DetailPanel() {
                 <DropdownMenu
                   trigger={
                     <FieldTrigger
+                      testID="detail-labels-trigger"
                       label="标签"
                       value={current().labels.length ? `${current().labels.length} 个` : "未设置"}
                     />
@@ -1177,7 +1218,7 @@ export function DetailPanel() {
                         icon="Delete"
                         size="xs"
                         accessibilityLabel="删除子任务"
-                        onPress={() => void deleteSubtask(row().subtask)}
+                        onPress={() => pendingDeleteSubtask.set(row().subtask)}
                       />
                     </View>
                     <If when={editingSubtaskId() === row().subtask.id}>
@@ -1254,30 +1295,34 @@ export function DetailPanel() {
 
               <SmallTitle text="评论" />
               <Each of={current().comments} key={(comment) => comment.id}>
-                {(comment) => <CommentRow comment={comment()} />}
+                {(comment) => (
+                  <CommentRow
+                    comment={comment()}
+                    onDelete={(target) => pendingDeleteComment.set(target)}
+                  />
+                )}
               </Each>
-              <View class="flex-row items-center gap-[6px]">
+              <View class="flex-row items-end gap-[6px]">
                 <View class="flex-1">
                   <TextField
-                    placeholder="添加评论"
+                    placeholder="添加评论（支持多行）"
+                    accessibilityLabel="添加评论"
+                    multiline
+                    maxLength={2000}
                     value={commentDraft()}
                     onChange={(e) => commentDraft.set(e.value)}
-                    onSubmit={(e) => {
-                      if (e.value.trim()) {
-                        void addComment(current().id, e.value);
-                        commentDraft.set("");
-                      }
-                    }}
                   />
                 </View>
                 <IconButton
                   icon="Add"
-                  accessibilityLabel="添加评论"
+                  accessibilityLabel="发送评论"
                   onPress={() => {
-                    if (commentDraft().trim()) {
-                      void addComment(current().id, commentDraft());
-                      commentDraft.set("");
-                    }
+                    const text = commentDraft();
+                    if (!text.trim()) return;
+                    commentDraft.set("");
+                    void addComment(current().id, text).then((ok) => {
+                      if (!ok) commentDraft.set(text);
+                    });
                   }}
                 />
               </View>
@@ -1461,13 +1506,49 @@ export function DetailPanel() {
       <Dialog
         open={labelsOpen()}
         title="标签"
+        testID="detail-labels-dialog"
         cancelText="关闭"
-        onOpenChange={(e) => labelsOpen.set(e.open)}
+        onOpenChange={(e) => {
+          labelsOpen.set(e.open);
+          if (!e.open) newLabelTitle.set("");
+        }}
       >
         <View class="flex-col gap-[2px]">
+          <View class="flex-row items-center gap-[6px] pb-[6px]">
+            <View class="flex-1">
+              <TextField
+                size="sm"
+                placeholder="新建标签，回车添加"
+                accessibilityLabel="新建并挂载标签"
+                value={newLabelTitle()}
+                onChange={(e) => newLabelTitle.set(e.value)}
+                onSubmit={(e) => {
+                  const current = detail();
+                  const text = e.value.trim();
+                  if (!current || !text) return;
+                  newLabelTitle.set("");
+                  void createLabelForTask(current.id, text);
+                }}
+              />
+            </View>
+            <Button
+              size="xs"
+              variant="primary"
+              accessibilityLabel="新建并添加标签"
+              onPress={() => {
+                const current = detail();
+                const text = newLabelTitle().trim();
+                if (!current || !text) return;
+                newLabelTitle.set("");
+                void createLabelForTask(current.id, text);
+              }}
+            >
+              新建并添加
+            </Button>
+          </View>
           <If when={labels().length === 0}>
             <UiText textType="body2" tone="muted">
-              还没有标签，可在设置中新建
+              还没有标签，可在上方直接新建
             </UiText>
           </If>
           <Each of={labels()} key={(label) => label.id}>
@@ -1485,24 +1566,23 @@ export function DetailPanel() {
       <Dialog
         open={descriptionOpen()}
         title="描述"
+        testID="detail-description-dialog"
         cancelText="取消"
         confirmText="保存"
         onOpenChange={(e) => descriptionOpen.set(e.open)}
-        onConfirm={() => {
-          const current = detail();
-          if (current) {
-            void patchTask(current.id, { description: descriptionDraft() || null });
-          }
-          descriptionOpen.set(false);
-        }}
+        onConfirm={saveDescription}
       >
         <TextField
-          placeholder="写下描述（支持多行）"
+          placeholder="写下描述（支持多行，Ctrl+Enter 保存）"
           accessibilityLabel="详情描述"
           multiline
+          maxLength={5000}
           value={descriptionDraft()}
           onChange={(e) => descriptionDraft.set(e.value)}
         />
+        <Text class="self-end text-[12px] text-muted-foreground">
+          {descriptionDraft().length}/5000
+        </Text>
       </Dialog>
 
       <DatePickerDialog
@@ -1623,6 +1703,46 @@ export function DetailPanel() {
           const current = detail();
           confirmDelete.set(false);
           if (current) void deleteTask(current);
+        }}
+      />
+      <Dialog
+        open={pendingDeleteSubtask() != null}
+        title="删除子任务"
+        testID="detail-delete-subtask-dialog"
+        summary={
+          pendingDeleteSubtask() == null
+            ? ""
+            : subtaskDescendantCount(pendingDeleteSubtask()!) > 0
+              ? `确定要删除「${pendingDeleteSubtask()!.title}」吗？其下 ${subtaskDescendantCount(pendingDeleteSubtask()!)} 个子任务将一并删除，且无法恢复。`
+              : `确定要删除「${pendingDeleteSubtask()!.title}」吗？删除后无法恢复。`
+        }
+        cancelText="取消"
+        confirmText="删除"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) pendingDeleteSubtask.set(null);
+        }}
+        onConfirm={() => {
+          const target = pendingDeleteSubtask();
+          pendingDeleteSubtask.set(null);
+          if (target) void deleteSubtask(target);
+        }}
+      />
+      <Dialog
+        open={pendingDeleteComment() != null}
+        title="删除评论"
+        testID="detail-delete-comment-dialog"
+        summary={`确定要删除这条评论吗？删除后无法恢复。`}
+        cancelText="取消"
+        confirmText="删除"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) pendingDeleteComment.set(null);
+        }}
+        onConfirm={() => {
+          const target = pendingDeleteComment();
+          pendingDeleteComment.set(null);
+          if (target) void deleteComment(target);
         }}
       />
       <Dialog

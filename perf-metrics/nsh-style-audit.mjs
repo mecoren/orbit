@@ -535,6 +535,63 @@ ok(
     /ATTACHMENT_THUMB_CACHE_LIMIT = 40/.test(detail) &&
     moreViews.includes("const buckets: Record<DueBucket, Task[]>"),
 );
+const trashHelpers = read("app/trash.ts");
+const planDayHelpers = read("app/plan_day.ts");
+const reminderQueue = read("app/reminder_queue.ts");
+ok(
+  "第 79 轮 F1 回收站安全对齐（保留期文案/guarded 汇报/5s 撤销/两段确认）",
+  trashHelpers.includes("trashExpiresLabel") &&
+    trashHelpers.includes("purgeExpiredToast") &&
+    store.includes("pendingTrashPurges") &&
+    store.includes("已彻底删除") &&
+    store.includes("已清空回收站") &&
+    store.includes("trash.purge_expired") &&
+    views.includes("trash-empty-read-dialog") &&
+    views.includes("trash-empty-final-dialog") &&
+    views.includes("trash-purge-dialog") &&
+    views.includes("trash-restore-dialog") &&
+    store.includes("guarded"),
+);
+ok(
+  "第 79 轮 F2/F3 备份恢复闭环与同步安全细节（本地导入/云端强制确认/忘记缓存/HTTP 警告/导出确认）",
+  store.includes("pickBackupFilePath") &&
+    store.includes("FileDialog.openFile") &&
+    store.includes("exclude_deleted: !includeDeleted") &&
+    store.includes("forgetSyncPasswordCache") &&
+    store.includes("sync.crypto.forget") &&
+    store.includes("isPlainHttpEndpoint") &&
+    settingsAdvanced.includes("cloud-restore-dialog") &&
+    settingsAdvanced.includes("忽略 schema 差异并继续恢复") &&
+    settingsAdvanced.includes("forget-sync-cache-dialog") &&
+    settings.includes("导入本地文件") &&
+    settings.includes("包含已删除（回收站墓碑）任务") &&
+    syncStatus.includes("isPlainHttpEndpoint") &&
+    syncStatus.includes("syncHistoryDuration"),
+);
+ok(
+  "第 79 轮 F4-F8 批量/详情/提醒队列/写入可靠性/规划今天",
+  read("app/batch_bar.tsx").includes("batch-delete-dialog") &&
+    read("app/batch_bar.tsx").includes("batchSetStatus") &&
+    read("app/batch_bar.tsx").includes("取消收藏") &&
+    detail.includes("createLabelForTask") &&
+    detail.includes("detail-labels-dialog") &&
+    detail.includes("detail-delete-comment-dialog") &&
+    detail.includes("detail-delete-subtask-dialog") &&
+    detail.includes("maxLength={5000}") &&
+    reminderQueue.includes("appendReminderQueue") &&
+    store.includes("pendingReminderToasts") &&
+    store.includes("reloadDetailIfSelected") &&
+    store.includes("updateReminder") &&
+    store.includes("nextInstanceIds") &&
+    actions.includes("triageBusy") &&
+    moreViews.includes("activeIds.has(task.project_id)") &&
+    store.includes("narrow = windowSize().width < 760") &&
+    planDayHelpers.includes("DAY_PLAN_TIME_OPTIONS") &&
+    planDayHelpers.includes("planDayOverloadWarning") &&
+    dialogs.includes("planDayOverloadWarning") &&
+    dialogs.includes("formatPlanSlotRange") &&
+    dialogs.includes("DAY_PLAN_GRANULARITY_OPTIONS"),
+);
 
 const failed = checks.filter((check) => !check.ok);
 console.log(

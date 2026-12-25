@@ -59,6 +59,16 @@ import { parseQuickInput } from "./nlp";
 import { MarkdownView } from "./markdown";
 import { buildReminderOptionGroups, reminderEndMs } from "./quickdates";
 import {
+  DAY_PLAN_DEFAULT_MINUTES_OPTIONS,
+  DAY_PLAN_GRANULARITY_OPTIONS,
+  DAY_PLAN_TIME_OPTIONS,
+  formatPlanMinutes,
+  formatPlanSlotRange,
+  planDayCapacityLabel,
+  planDayEmptyHint,
+  planDayOverloadWarning,
+} from "./plan_day";
+import {
   nthWeekLabel,
   repeatLabel,
   REPEAT_MODE,
@@ -1253,16 +1263,15 @@ export function PlanDayDialog() {
       <View class="flex-col gap-[8px]">
         <View class="flex-row items-center gap-[8px]">
           <UiText textType="body2" tone="secondary" class="flex-1">
-            {dayPlan()
-              ? `可用 ${dayPlan()!.capacity_minutes} 分钟 · 负载 ${dayPlan()!.load_minutes} 分钟${
-                  dayPlan()!.overloaded ? " · 已超载" : ""
-                }`
-              : "正在计算…"}
+            {planDayCapacityLabel(dayPlan())}
           </UiText>
           <Button size="xs" onPress={() => showPrefs.update((v) => !v)}>
             {showPrefs() ? "收起作息" : "排程作息"}
           </Button>
         </View>
+        <UiText textType="footnote2" tone="muted">
+          勾选要排入的建议——应用后写入「开始时间 + 我的一天」，不改变截止日期（Ctrl+Z 可撤销）。
+        </UiText>
         <If when={showPrefs() && dayPlanPrefs() != null}>
           <View class="flex-col gap-[4px] rounded-[14px] border border-border p-[8px]">
             <DropdownMenu
@@ -1273,13 +1282,13 @@ export function PlanDayDialog() {
                 />
               }
             >
-              <Each of={[7 * 60, 8 * 60, 9 * 60, 10 * 60]} key={(minute) => minute}>
+              <Each of={DAY_PLAN_TIME_OPTIONS} key={(minute) => minute}>
                 {(minute) => (
                   <DropdownMenuItem
                     checked={dayPlanPrefs()!.work_start_minute === minute()}
                     onSelect={() => void patchPrefs({ work_start_minute: minute() })}
                   >
-                    {hm(minute())}
+                    {formatPlanMinutes(minute())}
                   </DropdownMenuItem>
                 )}
               </Each>
@@ -1289,13 +1298,13 @@ export function PlanDayDialog() {
                 <FieldTrigger label="结束" value={hm(dayPlanPrefs()!.work_end_minute)} />
               }
             >
-              <Each of={[17 * 60, 18 * 60, 19 * 60, 20 * 60, 21 * 60]} key={(minute) => minute}>
+              <Each of={DAY_PLAN_TIME_OPTIONS} key={(minute) => minute}>
                 {(minute) => (
                   <DropdownMenuItem
                     checked={dayPlanPrefs()!.work_end_minute === minute()}
                     onSelect={() => void patchPrefs({ work_end_minute: minute() })}
                   >
-                    {hm(minute())}
+                    {formatPlanMinutes(minute())}
                   </DropdownMenuItem>
                 )}
               </Each>
@@ -1305,13 +1314,13 @@ export function PlanDayDialog() {
                 <FieldTrigger label="午休始" value={hm(dayPlanPrefs()!.lunch_start_minute)} />
               }
             >
-              <Each of={[11 * 60, 11 * 60 + 30, 12 * 60]} key={(minute) => minute}>
+              <Each of={DAY_PLAN_TIME_OPTIONS} key={(minute) => minute}>
                 {(minute) => (
                   <DropdownMenuItem
                     checked={dayPlanPrefs()!.lunch_start_minute === minute()}
                     onSelect={() => void patchPrefs({ lunch_start_minute: minute() })}
                   >
-                    {hm(minute())}
+                    {formatPlanMinutes(minute())}
                   </DropdownMenuItem>
                 )}
               </Each>
@@ -1321,13 +1330,13 @@ export function PlanDayDialog() {
                 <FieldTrigger label="午休止" value={hm(dayPlanPrefs()!.lunch_end_minute)} />
               }
             >
-              <Each of={[12 * 60 + 30, 13 * 60, 13 * 60 + 30, 14 * 60]} key={(minute) => minute}>
+              <Each of={DAY_PLAN_TIME_OPTIONS} key={(minute) => minute}>
                 {(minute) => (
                   <DropdownMenuItem
                     checked={dayPlanPrefs()!.lunch_end_minute === minute()}
                     onSelect={() => void patchPrefs({ lunch_end_minute: minute() })}
                   >
-                    {hm(minute())}
+                    {formatPlanMinutes(minute())}
                   </DropdownMenuItem>
                 )}
               </Each>
@@ -1340,7 +1349,7 @@ export function PlanDayDialog() {
                 />
               }
             >
-              <Each of={[15, 30, 60]} key={(minute) => minute}>
+              <Each of={DAY_PLAN_GRANULARITY_OPTIONS} key={(minute) => minute}>
                 {(minute) => (
                   <DropdownMenuItem
                     checked={dayPlanPrefs()!.granularity_minutes === minute()}
@@ -1359,7 +1368,7 @@ export function PlanDayDialog() {
                 />
               }
             >
-              <Each of={[15, 30, 45, 60, 90]} key={(minute) => minute}>
+              <Each of={DAY_PLAN_DEFAULT_MINUTES_OPTIONS} key={(minute) => minute}>
                 {(minute) => (
                   <DropdownMenuItem
                     checked={dayPlanPrefs()!.default_task_minutes === minute()}
@@ -1378,9 +1387,14 @@ export function PlanDayDialog() {
             </Checkbox>
           </View>
         </If>
-        <If when={dayPlan()?.slots.length === 0}>
+        <If when={planDayOverloadWarning(dayPlan()) != null}>
+          <View class="rounded-[12px] border border-destructive/40 bg-destructive/5 px-[10px] py-[6px]">
+            <Text class="text-[12px] text-destructive">{planDayOverloadWarning(dayPlan())}</Text>
+          </View>
+        </If>
+        <If when={(dayPlan()?.slots.length ?? 0) === 0}>
           <UiText textType="body2" tone="muted">
-            今天没有可排的任务
+            {planDayEmptyHint(dayPlan())}
           </UiText>
         </If>
         <ScrollArea class="max-h-[340px]">
@@ -1408,7 +1422,7 @@ export function PlanDayDialog() {
                   </If>
                 </View>
                 <Text class="shrink-0 text-[12px] text-muted-foreground">
-                  {formatDueTime(slot().start_ms)}
+                  {formatPlanSlotRange(slot().start_ms, slot().end_ms)}
                 </Text>
               </View>
             )}
@@ -1461,8 +1475,7 @@ export function NewProjectDialog() {
       onOpenChange={(e) => newProjectOpen.set(e.open)}
       onConfirm={async () => {
         if (!title().trim()) return;
-        await createProject(title(), color());
-        newProjectOpen.set(false);
+        if (await createProject(title(), color())) newProjectOpen.set(false);
       }}
     >
       <View class="flex-col gap-[10px]">
@@ -1511,8 +1524,7 @@ export function NewLabelDialog() {
       onOpenChange={(e) => newLabelOpen.set(e.open)}
       onConfirm={async () => {
         if (!title().trim()) return;
-        await createLabel(title(), color());
-        newLabelOpen.set(false);
+        if (await createLabel(title(), color())) newLabelOpen.set(false);
       }}
     >
       <View class="flex-col gap-[10px]">

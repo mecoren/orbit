@@ -52,7 +52,13 @@ import {
   deriveSyncStatus,
   estimateNextSyncAt,
   formatNextSync,
+  isPlainHttpEndpoint,
   syncErrorAction,
+  syncHistoryCounts,
+  syncHistoryDuration,
+  syncHistoryStatusKind,
+  syncHistoryStatusLabel,
+  syncHistoryTypeLabel,
   syncStatusLabel,
 } from "./app/syncstatus";
 import {
@@ -61,6 +67,23 @@ import {
   tableWide,
   workspaceWidth,
 } from "./app/layout";
+import {
+  purgeExpiredToast,
+  sortTrashRows,
+  trashExpiresLabel,
+  trashRetentionLabel,
+} from "./app/trash";
+import { appendReminderQueue, REMINDER_QUEUE_LIMIT, reminderQueueKey } from "./app/reminder_queue";
+import {
+  DAY_PLAN_DEFAULT_MINUTES_OPTIONS,
+  DAY_PLAN_GRANULARITY_OPTIONS,
+  DAY_PLAN_TIME_OPTIONS,
+  formatPlanMinutes,
+  formatPlanSlotRange,
+  planDayCapacityLabel,
+  planDayEmptyHint,
+  planDayOverloadWarning,
+} from "./app/plan_day";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -969,9 +992,9 @@ test("opens the plan-today preview", async () => {
   await app.waitFor("text:规划今天");
   await app.press("text:规划今天");
   await app.waitFor("text:应用", { timeout: 15000 });
-  expect(app.texts().some((text) => text.includes("可用") || text.includes("正在计算"))).toBe(
-    true,
-  );
+  expect(
+    app.texts().some((text) => text.includes("剩余可排") || text.includes("正在计算")),
+  ).toBe(true);
 });
 
 test("shows system integration settings and the shortcut reference", async () => {
@@ -2369,7 +2392,14 @@ test("normalizes sync progress frames and schedules delayed deletes", async () =
   // 新路由可用：空闲时返回空帧（不依赖数据库）。
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("text:全部任务");
-  const raw = await OrbitCore.request("sync.progress", "{}");
+  // 前序用例可能留下后台同步帧：先取消并等它收敛回空闲再断言。
+  await OrbitCore.request("sync.cancel", "{}").catch(() => {});
+  let raw = "";
+  for (let i = 0; i < 60; i += 1) {
+    raw = await OrbitCore.request("sync.progress", "{}");
+    if (!JSON.parse(raw).running) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   expect(normalizeSyncProgress(JSON.parse(raw))).toEqual(IDLE_SYNC_PROGRESS);
 });
 
@@ -3821,3 +3851,465 @@ test("offers immediate sync for uncached attachments", async () => {
   });
   await app.waitFor("text:已触发同步，附件清单已刷新", { timeout: 15000 });
 });
+
+/** 详情面板滚动：目标不在视口内时逐屏下滚，再执行动作。 */
+async function pressInDetail(app: Awaited<ReturnType<typeof open>>, selector: string) {
+  for (let i = 0; i < 14; i += 1) {
+    try {
+      await app.press(selector);
+      return;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? error);
+      if (!code.includes("ERR_NSH_TEST_COVERED") && !code.includes("ERR_NSH_TEST_NOT_FOUND")) {
+        throw error;
+      }
+      await app.scroll("id:detail-scroll", 300);
+    }
+  }
+  throw new Error(`press ${selector}: detail 14 屏内未进入视口`);
+}
+
+async function typeInDetail(
+  app: Awaited<ReturnType<typeof open>>,
+  selector: string,
+  text: string,
+) {
+  for (let i = 0; i < 14; i += 1) {
+    try {
+      await app.type(selector, text);
+      return;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? error);
+      if (!code.includes("ERR_NSH_TEST_COVERED") && !code.includes("ERR_NSH_TEST_NOT_FOUND")) {
+        throw error;
+      }
+      await app.scroll("id:detail-scroll", 300);
+    }
+  }
+  throw new Error(`type ${selector}: detail 14 屏内未进入视口`);
+}
+
+test("trash, sync history, plan-day and reminder queue helpers match Tauri semantics", () => {
+  const now = new Date(2026, 11, 26, 10, 0, 0).getTime();
+  expect(trashRetentionLabel(0)).toBe("永久保留");
+  expect(trashRetentionLabel(30)).toBe("30 天");
+  expect(trashExpiresLabel({ deleted_at: now } as Task, 7, now)).toBe("7 天后自动清除");
+  expect(trashExpiresLabel({ deleted_at: now - 8 * 86_400_000 } as Task, 7, now)).toBe(
+    "即将自动清除",
+  );
+  expect(trashExpiresLabel({ deleted_at: now } as Task, 0, now)).toMatch(/^删除于 \d{4}-\d{2}-\d{2}$/);
+  expect(trashExpiresLabel({ deleted_at: null } as Task, 7, now)).toBe("删除时间未知");
+  expect(purgeExpiredToast({ purged: 2, guarded: 3 })).toContain("已清理 2 条过期任务");
+  expect(purgeExpiredToast({ purged: 2, guarded: 3 })).toContain(
+    "3 条因删除尚未同步到云端而保留",
+  );
+  expect(purgeExpiredToast({ purged: 0, guarded: 1 })).toContain("没有可清理的过期任务");
+  expect(purgeExpiredToast({ purged: 0, guarded: 0 })).toContain(
+    "保留期内的任务不会被提前清除",
+  );
+  expect(
+    sortTrashRows([
+      { id: 1, deleted_at: 10 } as Task,
+      { id: 2, deleted_at: 30 } as Task,
+      { id: 3, deleted_at: 20 } as Task,
+    ]).map((row) => row.id),
+  ).toEqual([2, 3, 1]);
+
+  expect(syncHistoryTypeLabel("incremental")).toBe("完整同步");
+  expect(syncHistoryTypeLabel("push_only")).toBe("仅推送");
+  expect(syncHistoryTypeLabel("pull_only")).toBe("先拉后推");
+  expect(syncHistoryTypeLabel("custom")).toBe("custom");
+  expect(syncHistoryStatusKind("success")).toBe("success");
+  expect(syncHistoryStatusKind("cancelled")).toBe("cancelled");
+  expect(syncHistoryStatusKind("failed")).toBe("failure");
+  expect(syncHistoryStatusLabel("cancelled")).toBe("已取消");
+  expect(syncHistoryDuration({ started_at: 1000, finished_at: 3500 })).toBe("耗时 2.5s");
+  expect(syncHistoryDuration({ started_at: 1000, finished_at: 900 })).toBe("");
+  expect(syncHistoryCounts({ pulled_count: 2, pushed_count: 3, conflict_count: 1 })).toBe(
+    "拉取 2 项 / 推送 3 项 / 冲突 1",
+  );
+  expect(isPlainHttpEndpoint(" http://lan:8080/dav ")).toBe(true);
+  expect(isPlainHttpEndpoint("https://example.com")).toBe(false);
+
+  expect(DAY_PLAN_TIME_OPTIONS.length).toBe(48);
+  expect(DAY_PLAN_TIME_OPTIONS[0]).toBe(0);
+  expect(DAY_PLAN_TIME_OPTIONS[47]).toBe(1410);
+  expect(DAY_PLAN_GRANULARITY_OPTIONS).toEqual([5, 10, 15, 30, 60]);
+  expect(DAY_PLAN_DEFAULT_MINUTES_OPTIONS).toContain(120);
+  expect(formatPlanMinutes(9 * 60 + 30)).toBe("09:30");
+  expect(
+    formatPlanSlotRange(
+      new Date(2026, 11, 26, 9, 0).getTime(),
+      new Date(2026, 11, 26, 10, 30).getTime(),
+    ),
+  ).toBe("09:00 – 10:30");
+  expect(planDayCapacityLabel({ capacity_minutes: 120, load_minutes: 90 })).toBe(
+    "剩余可排 120 分钟 · 候选 90 分钟",
+  );
+  expect(
+    planDayOverloadWarning({ capacity_minutes: 120, load_minutes: 150, overloaded: true, slots: [] }),
+  ).toContain("超出今日剩余容量 30 分钟");
+  expect(
+    planDayOverloadWarning({ capacity_minutes: 120, load_minutes: 150, overloaded: false, slots: [] }),
+  ).toBeNull();
+  expect(planDayEmptyHint({ slots: [], unscheduled: [] })).toContain("没有可规划的任务");
+
+  let queue = appendReminderQueue([], { id: 1, remind_at: 10 });
+  queue = appendReminderQueue(queue, { id: 1, remind_at: 10 });
+  expect(queue.length).toBe(1);
+  expect(reminderQueueKey(queue[0])).toBe("1:10");
+  for (let i = 2; i < REMINDER_QUEUE_LIMIT + 5; i += 1) {
+    queue = appendReminderQueue(queue, { id: i, remind_at: i });
+  }
+  expect(queue.length).toBe(REMINDER_QUEUE_LIMIT);
+  expect(queue[queue.length - 1].id).toBe(REMINDER_QUEUE_LIMIT + 4);
+});
+
+test("trash UI confirms restore/purge, supports undo and two-stage clear", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `回收站流 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  const created = await waitForTaskByTitle(title);
+  await OrbitCore.request("task.delete", JSON.stringify({ id: created.id }));
+  await app.press("text:回收站");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.waitFor(`label:彻底删除 ${title}`, { timeout: 15000 });
+
+  await app.press(`label:恢复到任务列表 ${title}`);
+  await app.waitFor("id:trash-restore-dialog", { timeout: 15000 });
+  await app.press("id:trash-restore-dialog >> text:取消");
+  await app.waitFor("id:trash-restore-dialog", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:彻底删除 ${title}`, { timeout: 15000 });
+
+  await app.press(`label:彻底删除 ${title}`);
+  await app.waitFor("id:trash-purge-dialog", { timeout: 15000 });
+  await app.press("id:trash-purge-dialog >> text:彻底删除");
+  await app.waitFor(`已彻底删除「${title}」`, { timeout: 15000 });
+  await app.press("label:撤销");
+  await app.waitFor(`label:彻底删除 ${title}`, { timeout: 15000 });
+
+  await app.press("text:清空回收站");
+  await app.waitFor("id:trash-empty-read-dialog", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("确认后还需再确认一次"))).toBe(true);
+  await app.press("id:trash-empty-read-dialog >> text:继续");
+  await app.waitFor("id:trash-empty-final-dialog", { timeout: 15000 });
+  await app.press("id:trash-empty-final-dialog >> text:取消");
+  await app.waitFor("id:trash-empty-final-dialog", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:彻底删除 ${title}`, { timeout: 15000 });
+});
+
+test("cloud restore enforces schema confirmation; sync history and forget cache work", async () => {
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  let restoreBody = "";
+  let forgetCalls = 0;
+  let historyCalls = 0;
+  const now = Date.now();
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "backup.cloud.list") {
+            return JSON.stringify([
+              {
+                name: "cloud.orfullsync",
+                cloud_path: "/cloud/cloud.orfullsync",
+                size_bytes: 2048,
+                modified_at: now,
+              },
+            ]);
+          }
+          if (route === "backup.cloud.preview") {
+            return JSON.stringify({
+              manifest: {
+                format_version: 1,
+                created_at: "",
+                created_at_ts: Math.floor(now / 1000),
+                app_version: "0.1.5",
+                device_id: "dev-test",
+                device_name: "Test Device",
+                schema_version: 99,
+                table_counts: { todo_tasks: 2 },
+              },
+              sample_tasks: [{ title: "云端样例" }],
+              task_stats: { total: 2, alive: 2, done: 0, deleted: 0 },
+              schema_mismatch: true,
+              current_schema_version: 3,
+            });
+          }
+          if (route === "backup.cloud.restore") {
+            restoreBody = body;
+            return JSON.stringify({ ok: true });
+          }
+          if (route === "sync.crypto.status") {
+            return JSON.stringify({ hasPassword: true, unlocked: true, version: "v2" });
+          }
+          if (route === "sync.config.get") {
+            return JSON.stringify({
+              id: 1,
+              engine: "webdav",
+              endpoint: "https://dav.example.com",
+              bucket: "",
+              region: "",
+              username: "tester",
+              password_set: true,
+              base_path: "orbit",
+              interval_minutes: 0,
+              auto_sync_enabled: true,
+              sync_on_change: false,
+              skip_tls_verify: false,
+              timeout_seconds: 30,
+              session_token_set: false,
+              last_synced_at: now,
+            });
+          }
+          if (route === "sync.history") {
+            historyCalls += 1;
+            return JSON.stringify([
+              {
+                id: 1,
+                sync_type: "push_only",
+                status: "success",
+                started_at: now - 5000,
+                finished_at: now,
+                pulled_count: 2,
+                pushed_count: 3,
+                conflict_count: 1,
+              },
+              {
+                id: 2,
+                sync_type: "pull_only",
+                status: "cancelled",
+                started_at: now - 1000,
+                finished_at: null,
+                pulled_count: 0,
+                pushed_count: 0,
+              },
+            ]);
+          }
+          if (route === "sync.crypto.forget") {
+            forgetCalls += 1;
+            return JSON.stringify({ ok: true });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.press("id:settings-nav-backup");
+  await app.waitFor("text:cloud.orfullsync", { timeout: 15000 });
+  await app.press("label:恢复云端备份 cloud.orfullsync");
+  await app.waitFor("id:cloud-restore-dialog", { timeout: 15000 });
+  await app.press("id:cloud-restore-dialog >> text:恢复");
+  await app.waitFor("text:schema 不一致：请先勾选「忽略 schema 差异」", { timeout: 15000 });
+  expect(restoreBody).toBe("");
+  await app.press("text:忽略 schema 差异并继续恢复");
+  await app.press("id:cloud-restore-dialog >> text:恢复");
+  await app.waitUntil(() => restoreBody.includes('"ignore_schema_mismatch":true'), {
+    timeout: 15000,
+  });
+
+  await app.press("id:settings-nav-sync");
+  await app.waitFor("text:同步密钥", { timeout: 15000 });
+  await app.press("text:全部");
+  await app.waitUntil(
+    () => historyCalls > 0 && app.texts().includes("拉取 2 项 / 推送 3 项 / 冲突 1"),
+    { timeout: 15000 },
+  );
+  await app.waitFor("label:已取消", { timeout: 15000 });
+  await app.press("text:忘记本机密码缓存");
+  await app.waitFor("id:forget-sync-cache-dialog", { timeout: 15000 });
+  await app.press("id:forget-sync-cache-dialog >> text:清除缓存");
+  await app.waitUntil(() => forgetCalls > 0, { timeout: 15000 });
+});
+
+test("batch bar confirms delete and exposes status transitions", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `批量新操作 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  const created = await waitForTaskByTitle(title);
+  await searchTasks(app, title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press("text:批量");
+  await app.waitFor("text:已选 0 项", { timeout: 15000 });
+  await app.press("label:批量全选");
+  await app.waitFor("text:已选 1 项", { timeout: 15000 });
+
+  await app.press("text:删除");
+  await app.waitFor("id:batch-delete-dialog", { timeout: 15000 });
+  await app.press("id:batch-delete-dialog >> text:取消");
+  await app.waitFor("id:batch-delete-dialog", { state: "gone", timeout: 15000 });
+  const stillThere = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  expect(stillThere.tasks.some((task: { id: number }) => task.id === created.id)).toBe(true);
+
+  await app.press("label:批量设为进行中");
+  await app.waitFor("text:已设为进行中 1 项", { timeout: 15000 });
+  let status = "";
+  for (let i = 0; i < 40 && status !== "doing"; i += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    status = snap.tasks.find((task: { id: number }) => task.id === created.id)?.status ?? "";
+    if (status !== "doing") await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(status).toBe("doing");
+});
+
+test("detail supports inline label creation, delete confirmations and description counter", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `详情新能力 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  const created = await waitForTaskByTitle(title);
+  await searchTasks(app, title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  const labelName = `详情标签 ${Date.now()}`;
+  await app.press("id:detail-labels-trigger");
+  await app.waitFor("text:管理标签…", { timeout: 15000 });
+  await app.press("text:管理标签…");
+  await app.waitFor("id:detail-labels-dialog", { timeout: 15000 });
+  await app.type("label:新建并挂载标签", labelName);
+  await app.press("label:新建并添加标签");
+  let linked = false;
+  for (let i = 0; i < 50 && !linked; i += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    const row = snap.taskLabels.find((entry: { task_id: number }) => entry.task_id === created.id);
+    linked = (row?.labels ?? []).some((label: { title: string }) => label.title === labelName);
+    if (!linked) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(linked).toBe(true);
+  await app.press("id:detail-labels-dialog >> text:关闭");
+  await app.waitFor("id:detail-labels-dialog", { state: "gone", timeout: 15000 });
+
+  await app.press("text:描述");
+  await app.waitFor("text:编辑描述…", { timeout: 15000 });
+  await app.press("text:编辑描述…");
+  await app.waitFor("id:detail-description-dialog", { timeout: 15000 });
+  expect(app.texts()).toContain("0/5000");
+  await app.type("label:详情描述", "细节描述");
+  await app.waitUntil(() => app.texts().includes("4/5000"), { timeout: 15000 });
+  await app.press("id:detail-description-dialog >> text:保存");
+  await app.waitFor("id:detail-description-dialog", { state: "gone", timeout: 15000 });
+
+  await typeInDetail(app, "label:添加评论", "详情评论");
+  await app.press("label:发送评论");
+  let hasComment = false;
+  for (let i = 0; i < 50 && !hasComment; i += 1) {
+    const detailData = JSON.parse(
+      await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+    );
+    hasComment = (detailData.comments ?? []).some(
+      (row: { content: string }) => row.content === "详情评论",
+    );
+    if (!hasComment) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(hasComment).toBe(true);
+  await pressInDetail(app, "label:删除评论");
+  await app.waitFor("id:detail-delete-comment-dialog", { timeout: 15000 });
+  await app.press("id:detail-delete-comment-dialog >> text:取消");
+  await app.waitFor("id:detail-delete-comment-dialog", { state: "gone", timeout: 15000 });
+  await pressInDetail(app, "label:删除评论");
+  await app.waitFor("id:detail-delete-comment-dialog", { timeout: 15000 });
+  await app.press("id:detail-delete-comment-dialog >> text:删除");
+  let commentGone = false;
+  for (let i = 0; i < 50 && !commentGone; i += 1) {
+    const detailData = JSON.parse(
+      await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+    );
+    commentGone = !(detailData.comments ?? []).some(
+      (row: { content: string }) => row.content === "详情评论",
+    );
+    if (!commentGone) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(commentGone).toBe(true);
+
+  await typeInDetail(app, "label:新子任务", "子项甲");
+  await pressInDetail(app, "label:添加子任务");
+  let hasSubtask = false;
+  for (let i = 0; i < 50 && !hasSubtask; i += 1) {
+    const detailData = JSON.parse(
+      await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+    );
+    hasSubtask = (detailData.subtasks ?? []).some(
+      (row: { title: string }) => row.title === "子项甲",
+    );
+    if (!hasSubtask) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(hasSubtask).toBe(true);
+  await pressInDetail(app, "label:删除子任务");
+  await app.waitFor("id:detail-delete-subtask-dialog", { timeout: 15000 });
+  await app.press("id:detail-delete-subtask-dialog >> text:取消");
+  await app.waitFor("id:detail-delete-subtask-dialog", { state: "gone", timeout: 15000 });
+  await pressInDetail(app, "label:删除子任务");
+  await app.waitFor("id:detail-delete-subtask-dialog", { timeout: 15000 });
+  await app.press("id:detail-delete-subtask-dialog >> text:删除");
+  let subtaskGone = false;
+  for (let i = 0; i < 50 && !subtaskGone; i += 1) {
+    const detailData = JSON.parse(
+      await OrbitCore.request("task.detail", JSON.stringify({ id: created.id })),
+    );
+    subtaskGone = !(detailData.subtasks ?? []).some(
+      (row: { title: string }) => row.title === "子项甲",
+    );
+    if (!subtaskGone) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(subtaskGone).toBe(true);
+});
+
+test("queues multiple due reminder toasts and shows the next after dismissal", async () => {
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  let polls = 0;
+  const now = Date.now();
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    platform: "windows",
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "reminder.poll") {
+            polls += 1;
+            if (polls === 1) {
+              return JSON.stringify({
+                reminders: [
+                  {
+                    id: 9101,
+                    task_id: 9101,
+                    title: "轮询甲",
+                    remind_at: now,
+                    is_constant: 0,
+                    constant_interval_ms: 0,
+                  },
+                  {
+                    id: 9102,
+                    task_id: 9102,
+                    title: "轮询乙",
+                    remind_at: now,
+                    is_constant: 0,
+                    constant_interval_ms: 0,
+                  },
+                ],
+              });
+            }
+            return JSON.stringify({ reminders: [] });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  await app.waitFor("text:提醒：轮询甲", { timeout: 15000 });
+  await app.press("label:关闭提示");
+  await app.waitFor("text:提醒：轮询乙", { timeout: 15000 });
+});
+
