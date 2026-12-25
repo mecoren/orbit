@@ -1660,25 +1660,20 @@ impl OrbitApp {
         // N2：只有命中当前排序键/搜索维度的字段才需要整表重投影；其余按 id patch。
         let order_dirty =
             logic::optimistic_patch_touches_order(input, &self.keyword, self.prefs.sort_key);
-        // P7：只有改变聚合口径的字段才重算计数/逾期边界；标题、描述、优先级、
-        // 状态、位置等纯字段写在 50k 库上不再各自触发两趟全表扫描。
-        let counts_dirty = input.done.is_some()
-            || input.due_date.is_some()
-            || input.project_id.is_some()
-            || input.is_favorite.is_some();
-        let boundary_dirty = input.done.is_some() || input.due_date.is_some();
         {
             let Some(snapshot) = self.snapshot.as_mut() else {
                 return;
             };
             let mut changed = false;
+            let mut updated: Vec<orbit_core::models::business::TodoTaskListItem> = Vec::new();
             for id in ids {
                 let Some(index) = snapshot.task_by_id.get(id).copied() else {
                     continue;
                 };
-                let Some(task) = snapshot.tasks.get_mut(index) else {
+                let Some(task) = snapshot.tasks.get(index) else {
                     continue;
                 };
+                let mut task = task.clone();
                 if let Some(title) = &input.title {
                     task.title = title.clone();
                 }
@@ -1725,18 +1720,17 @@ impl OrbitApp {
                     task.duration_minutes = duration_minutes;
                 }
                 task.updated_at = now;
+                updated.push(task);
                 changed = true;
             }
             if !changed {
                 return;
             }
-            if counts_dirty {
-                snapshot.recompute_counts();
+            // 逐行差量替换：计数/截止索引/逾期边界 O(log N) 收敛，不再整表重扫。
+            for task in updated {
+                snapshot.replace_task_local(task, now);
             }
-            if boundary_dirty {
-                self.next_overdue_ms
-                    .set(logic::next_overdue_boundary(&snapshot.tasks, now));
-            }
+            self.next_overdue_ms.set(snapshot.next_overdue_ms);
         }
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
         if !order_dirty {

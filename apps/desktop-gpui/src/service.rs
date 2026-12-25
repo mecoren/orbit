@@ -188,6 +188,9 @@ pub struct Snapshot {
     pub task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
     /// 下一条未完成任务的截止时刻（逾期强制重算边界，后台一并算出）。
     pub next_overdue_ms: Option<i64>,
+    /// 未完成任务截止时刻计数（装载时构建，本地补丁同步维护；用于 O(log N)
+    /// 推进 `next_overdue_ms`，避免每次写后扫描全表）。
+    due_counts: std::collections::BTreeMap<i64, usize>,
     /// 任务数超过 [`SNAPSHOT_TASK_LIMIT`]（列表/统计只覆盖前 N 条，UI 出提示条）。
     pub tasks_truncated: bool,
     /// 任务 id → 主标签 id（多标签取最小 id，与 React `kanban-group.ts`
@@ -293,20 +296,45 @@ impl Snapshot {
         }
     }
 
-    /// 本地批量字段变更后重算计数与逾期边界（单次 O(N)，与 load_snapshot 同口径）。
+    /// 本地批量字段变更后重算计数与逾期边界（单次 O(N)，只用于无差量信息的
+    /// 恢复/兜底路径；常规本地补丁走逐任务差量维护）。
     pub fn refresh_counts_and_boundary(&mut self, now_ms: i64) {
         self.recompute_counts();
-        self.recompute_overdue_boundary(now_ms);
+        self.due_counts.clear();
+        for task in &self.tasks {
+            if task.done == 0
+                && let Some(due) = task.due_date
+            {
+                *self.due_counts.entry(due).or_insert(0) += 1;
+            }
+        }
+        self.advance_overdue_boundary(now_ms);
     }
 
-    fn recompute_overdue_boundary(&mut self, now_ms: i64) {
+    /// 维护未完成任务的截止时刻计数（`delta` = ±1）。
+    fn track_due(&mut self, task: &TodoTaskListItem, delta: i64) {
+        let Some(due) = task.due_date.filter(|_| task.done == 0) else {
+            return;
+        };
+        if delta > 0 {
+            *self.due_counts.entry(due).or_insert(0) += 1;
+        } else if let Some(count) = self.due_counts.get_mut(&due) {
+            if *count <= 1 {
+                self.due_counts.remove(&due);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
+    /// 从截止时刻索引推进下一条逾期边界（跳过 ≤ now 的历史键，O(log N)）。
+    pub fn advance_overdue_boundary(&mut self, now_ms: i64) {
+        use std::ops::Bound;
         self.next_overdue_ms = self
-            .tasks
-            .iter()
-            .filter(|task| task.done == 0)
-            .filter_map(|task| task.due_date)
-            .filter(|due| *due > now_ms)
-            .min();
+            .due_counts
+            .range((Bound::Excluded(now_ms), Bound::Unbounded))
+            .next()
+            .map(|(due, _)| *due);
     }
 
     /// 写路径本地插入一条新建任务（快速添加/复制等价路径）：
@@ -319,16 +347,12 @@ impl Snapshot {
         now_ms: i64,
     ) {
         self.adjust_counts_for_task(&task, 1);
-        if task.done == 0
-            && let Some(due) = task.due_date
-            && due > now_ms
-        {
-            self.next_overdue_ms = Some(self.next_overdue_ms.map_or(due, |min| min.min(due)));
-        }
+        self.track_due(&task, 1);
         let id = task.id;
         let index = self.tasks.len();
         self.tasks.push(task);
         std::sync::Arc::make_mut(&mut self.task_by_id).insert(id, index);
+        self.advance_overdue_boundary(now_ms);
         let mut labels: Vec<i64> = label_ids.to_vec();
         labels.sort_unstable();
         labels.dedup();
@@ -347,21 +371,25 @@ impl Snapshot {
         }
     }
 
-    /// 写路径本地删除一条任务（软删/批量删除）：清理投影并保持其余下标不漂移。
+    /// 写路径本地删除一条任务（软删/批量删除）：O(1) `swap_remove` 摘除，
+    /// 只修正被搬到删除位的最后一行下标，不再重排后缀全部下标。
+    ///
+    /// 本地补丁后 `tasks` 顺序不再等同 DB 装载顺序；展示顺序一律由投影排序决定。
     pub fn remove_task_local(&mut self, id: i64, now_ms: i64) -> Option<TodoTaskListItem> {
         let index = self.task_by_id.get(&id).copied()?;
         if index >= self.tasks.len() {
             return None;
         }
-        let removed = self.tasks.remove(index);
+        let removed = self.tasks.swap_remove(index);
         {
             let map = std::sync::Arc::make_mut(&mut self.task_by_id);
             map.remove(&id);
-            for (offset, task) in self.tasks[index..].iter().enumerate() {
-                map.insert(task.id, index + offset);
+            if let Some(moved) = self.tasks.get(index) {
+                map.insert(moved.id, index);
             }
         }
         self.adjust_counts_for_task(&removed, -1);
+        self.track_due(&removed, -1);
         self.task_primary_label.remove(&id);
         self.task_label_index.remove(&id);
         if self.task_reminders.remove(&id).is_some() {
@@ -370,7 +398,7 @@ impl Snapshot {
         self.attachment_task_ids.remove(&id);
         self.open_subtask_task_ids.remove(&id);
         self.relation_task_ids.remove(&id);
-        self.recompute_overdue_boundary(now_ms);
+        self.advance_overdue_boundary(now_ms);
         Some(removed)
     }
 
@@ -437,15 +465,10 @@ impl Snapshot {
         };
         self.adjust_counts_for_task(&old, -1);
         self.adjust_counts_for_task(&task, 1);
-        let boundary_touched = old.due_date.is_some() && old.due_date == self.next_overdue_ms
-            || task.done == 0
-                && task.due_date.is_some_and(|due| {
-                    due > now_ms && due < self.next_overdue_ms.unwrap_or(i64::MAX)
-                });
+        self.track_due(&old, -1);
+        self.track_due(&task, 1);
         self.tasks[index] = task;
-        if boundary_touched {
-            self.recompute_overdue_boundary(now_ms);
-        }
+        self.advance_overdue_boundary(now_ms);
     }
 
     /// 写路径本地清空某任务的全部提醒投影（任务完成时旧实例提醒被软删）。
@@ -742,7 +765,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let now_ms = chrono::Local::now().timestamp_millis();
     // 单遍同时产出计数、id 索引与逾期边界，避免启动/重载各再扫一遍 100k 任务。
     let mut task_by_id = std::collections::HashMap::with_capacity(tasks.len());
-    let mut next_overdue_ms: Option<i64> = None;
+    let mut due_counts: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
     for (index, task) in tasks.iter().enumerate() {
         task_by_id.insert(task.id, index);
         if task.done != 0 {
@@ -750,10 +773,8 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
             continue;
         }
         undone += 1;
-        if let Some(due) = task.due_date
-            && due > now_ms
-        {
-            next_overdue_ms = Some(next_overdue_ms.map_or(due, |min| min.min(due)));
+        if let Some(due) = task.due_date {
+            *due_counts.entry(due).or_insert(0) += 1;
         }
         if task.due_date.is_some_and(|due| due < today_end) {
             today += 1;
@@ -842,6 +863,11 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         })
         .unwrap_or_default();
 
+    use std::ops::Bound;
+    let next_overdue_ms = due_counts
+        .range((Bound::Excluded(now_ms), Bound::Unbounded))
+        .next()
+        .map(|(due, _)| *due);
     let task_by_id = std::sync::Arc::new(task_by_id);
     crate::startup_trace("snapshot_post_done");
     Ok(Snapshot {
@@ -861,6 +887,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         tasks,
         task_by_id,
         next_overdue_ms,
+        due_counts,
         tasks_truncated,
         task_primary_label,
         holidays,

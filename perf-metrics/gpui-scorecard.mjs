@@ -28,6 +28,22 @@ const BASELINES = path.join(ROOT, "perf-metrics", "gpui-scorecard-baselines.json
 const SHELL_SRC = path.join(ROOT, "apps", "desktop-gpui", "src");
 
 /** 覆盖写路径的静态守卫：这些处理函数成功后不得再走整快照 reload。 */
+const DIRECT_SOURCE_GUARDS = [
+  {
+    file: "service.rs",
+    func: "remove_task_local",
+    require: [/swap_remove/],
+    forbid: [/\bfor\s+/, /recompute_counts/, /recompute_overdue_boundary/, /tasks\.remove\(/],
+    reason: "本地删除必须 O(1) swap_remove + 单行下标修正，不得全表扫描/保序搬移",
+  },
+  {
+    file: "app/writes.rs",
+    func: "apply_task_updates_optimistic",
+    forbid: [/recompute_counts/, /next_overdue_boundary/, /recompute_overdue_boundary/],
+    reason: "乐观批量字段写必须逐行 replace_task_local 维护计数/截止索引，不得整表重扫",
+  },
+];
+
 const SOURCE_GUARDS = [
   { file: "app.rs", func: "submit_quick_add" },
   { file: "app/writes.rs", func: "delete_task" },
@@ -98,6 +114,27 @@ function checkSourceGuards() {
       errors.push(`源码守卫找不到函数 ${guard.file}::${guard.func}`);
     } else if (/\breload\s*\(/.test(body)) {
       errors.push(`${guard.file}::${guard.func} 仍在写后调用 reload（应走本地增量补丁）`);
+    }
+  }
+  for (const guard of DIRECT_SOURCE_GUARDS) {
+    const file = path.join(SHELL_SRC, guard.file);
+    let source;
+    try {
+      source = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      errors.push(`源码守卫读不到 ${guard.file}: ${error.message}`);
+      continue;
+    }
+    const body = extractFunctionBody(source, guard.func);
+    if (!body) {
+      errors.push(`源码守卫找不到函数 ${guard.file}::${guard.func}`);
+      continue;
+    }
+    if (guard.forbid?.some((pattern) => pattern.test(body))) {
+      errors.push(`${guard.file}::${guard.func} ${guard.reason}`);
+    }
+    if (guard.require?.some((pattern) => !pattern.test(body))) {
+      errors.push(`${guard.file}::${guard.func} 缺少必需实现（${guard.require.join(" / ")}）`);
     }
   }
   return errors;
