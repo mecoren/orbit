@@ -202,9 +202,15 @@ impl OrbitApp {
                             checkbox
                                 .with_animation(
                                     ("task-check-pop", id as u64),
-                                    Animation::new(std::time::Duration::from_millis(180))
-                                        .with_easing(motion::ease_out()),
-                                    |el, delta| el.opacity(0.55 + 0.45 * delta),
+                                    Animation::new(std::time::Duration::from_millis(
+                                        motion::POP_MS,
+                                    ))
+                                    .with_easing(motion::spring_ease()),
+                                    |el, delta| {
+                                        let progress = motion::spring_progress(delta);
+                                        let bounce = (motion::pop_scale(progress) - 1.) * 14.;
+                                        el.opacity(0.65 + 0.35 * progress).top(px(-bounce))
+                                    },
                                 )
                                 .into_any_element()
                         } else {
@@ -587,6 +593,34 @@ impl OrbitApp {
         } else {
             row
         };
+        // R67 完成反馈：刚完成的行播一次强调浅底淡出（减弱动效时跳过）。
+        let completion_key = self.recent_completion.and_then(|(cid, at, seq)| {
+            (cid == id
+                && !done
+                && !crate::theme::reduced_motion()
+                && at.elapsed() < std::time::Duration::from_millis(motion::POP_MS))
+            .then_some(seq)
+        });
+        if let Some(seq) = completion_key {
+            let selected_bg =
+                (selected || self.selected_ids.contains(&id)).then(|| p.accent_soft());
+            return row
+                .with_animation(
+                    ("completion-flash", seq),
+                    Animation::new(motion::duration(std::time::Duration::from_millis(
+                        motion::POP_MS,
+                    )))
+                    .with_easing(motion::spring_ease()),
+                    move |row, delta| {
+                        let progress = motion::spring_progress(delta);
+                        let base = selected_bg.unwrap_or_else(|| {
+                            p.accent.opacity(0.20 * motion::flash_opacity(progress))
+                        });
+                        row.bg(base)
+                    },
+                )
+                .into_any_element();
+        }
         // R4 FLIP：落位后的行从旧位置滑回（220ms 收敛到 0）。官方 GPUI 0.3.0
         // 无任意子树绘制期变换（vendor paint_transform 已退出），用相对 top
         // 偏移近似：兄弟布局位置不变，但动画期命中区随绘制位置移动（已登记边界）。

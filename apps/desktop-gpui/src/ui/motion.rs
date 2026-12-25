@@ -232,3 +232,90 @@ pub fn skeleton_opacity(progress: f32) -> f32 {
     let phase = progress.clamp(0., 1.) * std::f32::consts::TAU;
     0.55 + 0.45 * (0.5 + 0.5 * phase.cos())
 }
+
+// ───────────────────────── 弹簧 / 方向转场 / 完成反馈（R67） ─────────────────────────
+
+/// 弹簧转场时长（毫秒）：视图切换、面板揭示、批量条入场共用。
+pub const SPRING_MS: u64 = 280;
+/// 日历期间切换时长（毫秒）。
+pub const CALENDAR_PERIOD_MS: u64 = 180;
+/// 视图切换横向滑入距离（px）。
+pub const VIEW_SLIDE_PX: f32 = 12.;
+/// 完成反馈时长（毫秒）。
+pub const POP_MS: u64 = 220;
+
+/// 方向语言：Forward = 从右侧/下方进入，Backward = 从左侧进入。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MotionDirection {
+    #[default]
+    Forward,
+    Backward,
+}
+
+impl MotionDirection {
+    pub fn sign(self) -> f32 {
+        match self {
+            MotionDirection::Forward => 1.,
+            MotionDirection::Backward => -1.,
+        }
+    }
+
+    /// 按两个序号的大小关系决定方向（目标序号更大 = Forward）。
+    pub fn from_ranks(from: usize, to: usize) -> Self {
+        if to >= from {
+            MotionDirection::Forward
+        } else {
+            MotionDirection::Backward
+        }
+    }
+}
+
+/// 阻尼弹簧阶跃响应：进度 0..1 → 过冲有界的位移进度（0→1，终态精确 1）。
+///
+/// 参数 ζ=0.72、ω=8：峰值过冲约 3.7%，约 60% 进度已收敛到 1 附近；不循环、
+/// 端点显式钳制，保证静态终态与既有像素基线一致。
+pub fn spring_progress(progress: f32) -> f32 {
+    let p = progress.clamp(0., 1.);
+    if p <= 0. {
+        return 0.;
+    }
+    if p >= 1. {
+        return 1.;
+    }
+    const ZETA: f32 = 0.72;
+    const OMEGA: f32 = 8.0;
+    let root = (1. - ZETA * ZETA).sqrt();
+    let damped = OMEGA * root;
+    let envelope = (-ZETA * OMEGA * p).exp();
+    1. - envelope * ((damped * p).cos() + (ZETA / root) * (damped * p).sin())
+}
+
+/// 弹簧缓动函数（供 `Animation::with_easing` / `Transition::ease` 使用）。
+pub fn spring_ease() -> impl Fn(f32) -> f32 + 'static {
+    |progress| spring_progress(progress)
+}
+
+/// 弹簧时长过渡（减弱动效下时长归零）。
+pub fn spring_transition_ms(ms: u64) -> Transition {
+    Transition::new(duration(Duration::from_millis(ms))).ease(spring_ease())
+}
+
+/// 方向滑入偏移：进度 0 时位于 `direction * distance`，终态 0。
+pub fn spring_slide_offset(progress: f32, distance: f32, direction: MotionDirection) -> Pixels {
+    let p = spring_progress(progress);
+    px(direction.sign() * distance * (1. - p))
+}
+
+/// 完成打勾的弹跳缩放：1→约 1.13→1（端点精确 1）。
+pub fn pop_scale(progress: f32) -> f32 {
+    let p = progress.clamp(0., 1.);
+    if p <= 0. || p >= 1. {
+        return 1.;
+    }
+    1. + 0.16 * (std::f32::consts::PI * p).sin() * (1. - 0.35 * p)
+}
+
+/// 完成行浅底淡出透明度（进度 0 最强，终态 0）。
+pub fn flash_opacity(progress: f32) -> f32 {
+    (1. - progress.clamp(0., 1.)).powi(2)
+}

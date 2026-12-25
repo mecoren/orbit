@@ -78,6 +78,7 @@ impl OrbitApp {
         target: CalendarWheelTarget,
         cx: &mut Context<Self>,
     ) {
+        self.calendar_reveal_dir = if steps >= 0 { 1. } else { -1. };
         match target {
             CalendarWheelTarget::Month => {
                 self.calendar_month = shift_month(self.calendar_month, steps);
@@ -133,19 +134,33 @@ impl OrbitApp {
             CalendarSubMode::Year => ("year", self.calendar_month),
             CalendarSubMode::Agenda => ("agenda", self.calendar_month),
         };
+        let dir = self.calendar_reveal_dir;
+        let duration_ms = if dir == 0. {
+            motion::REVEAL_TOTAL_MS
+        } else {
+            motion::CALENDAR_PERIOD_MS
+        };
         let reveal_key = format!("cal-reveal-{mode}-{anchor}");
         container
             .with_animation(
                 ElementId::Name(reveal_key.into()),
                 Animation::new(motion::duration(std::time::Duration::from_millis(
-                    motion::REVEAL_TOTAL_MS,
+                    duration_ms,
                 )))
-                .with_easing(motion::ease_out()),
+                .with_easing(motion::spring_ease()),
                 move |element, delta| {
-                    let local = motion::reveal_progress_or(delta, 0, false);
-                    element
-                        .opacity(motion::reveal_opacity(local))
-                        .top(px(motion::reveal_offset(local)))
+                    if dir == 0. {
+                        let local = motion::reveal_progress_or(delta, 0, false);
+                        element
+                            .opacity(motion::reveal_opacity(local))
+                            .top(px(motion::reveal_offset(local)))
+                    } else {
+                        let progress = motion::spring_progress(delta);
+                        element
+                            .relative()
+                            .opacity(0.25 + 0.75 * progress)
+                            .left(px(dir * motion::VIEW_SLIDE_PX * (1. - progress)))
+                    }
                 },
             )
             .into_any_element()
@@ -253,6 +268,7 @@ impl OrbitApp {
     /// 回到今天（Tauri `goToday(keepMode)`）：月/议程档切回月档，周/时间档保留当前档。
     pub(super) fn calendar_go_today(&mut self, keep_mode: bool, cx: &mut Context<Self>) {
         let today = date_utils::start_of_day(self.now_ms());
+        self.calendar_reveal_dir = 0.;
         self.calendar_month = month_start(today);
         self.calendar_day = Some(today);
         self.calendar_panel_scrolled_day.set(None);
@@ -720,10 +736,12 @@ impl OrbitApp {
         }
 
         let prev = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.calendar_reveal_dir = -1.;
             this.calendar_month = shift_month(this.calendar_month, -1);
             cx.notify();
         });
         let next = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.calendar_reveal_dir = 1.;
             this.calendar_month = shift_month(this.calendar_month, 1);
             cx.notify();
         });
@@ -875,12 +893,14 @@ impl OrbitApp {
         let relative = date_utils::relative_label(selected_day, now_ms);
         let prev = cx.listener(|this, _: &ClickEvent, _window, cx| {
             let today = date_utils::start_of_day(this.now_ms());
+            this.calendar_reveal_dir = -1.;
             this.calendar_day = Some(this.calendar_day.unwrap_or(today) - 7 * DAY_MS);
             this.calendar_panel_scrolled_day.set(None);
             cx.notify();
         });
         let next = cx.listener(|this, _: &ClickEvent, _window, cx| {
             let today = date_utils::start_of_day(this.now_ms());
+            this.calendar_reveal_dir = 1.;
             this.calendar_day = Some(this.calendar_day.unwrap_or(today) + 7 * DAY_MS);
             this.calendar_panel_scrolled_day.set(None);
             cx.notify();
@@ -1146,6 +1166,7 @@ impl OrbitApp {
             }),
             cx.listener(|this, _: &ClickEvent, _window, cx| {
                 let today = date_utils::start_of_day(this.now_ms());
+                this.calendar_reveal_dir = 0.;
                 this.calendar_day = Some(today);
                 this.calendar_month = month_start(today);
                 this.timeline_preview = None;
@@ -1552,6 +1573,7 @@ impl OrbitApp {
     /// 前/后翻时间轴范围（7 天步进，与页头左右箭头一致）。
     pub(super) fn shift_calendar_range(&mut self, days: i64, cx: &mut Context<Self>) {
         let fallback = date_utils::start_of_day(self.now_ms());
+        self.calendar_reveal_dir = if days >= 0 { 1. } else { -1. };
         self.calendar_day = Some(self.calendar_day.unwrap_or(fallback) + days * DAY_MS);
         self.timeline_preview = None;
         self.timeline_drag_origin = None;
@@ -1895,6 +1917,7 @@ impl OrbitApp {
                 .hover(move |style| style.text_color(p.accent))
                 .child(format!("{month_num}月"))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.calendar_reveal_dir = 0.;
                     this.calendar_month = month_ms;
                     this.calendar_day = Some(month_ms);
                     this.calendar_sub_mode = CalendarSubMode::Month;
@@ -1950,6 +1973,7 @@ impl OrbitApp {
                         .cursor_pointer()
                         .hover(move |style| style.bg(p.accent_soft()))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.calendar_reveal_dir = 0.;
                             this.calendar_month = month_anchor;
                             this.calendar_day = Some(day_ms);
                             this.calendar_sub_mode = CalendarSubMode::Month;
@@ -2020,6 +2044,7 @@ impl OrbitApp {
                 .map(|dt| dt.date_naive().year())
                 .unwrap_or(2024);
             if current > 1901 {
+                this.calendar_reveal_dir = -1.;
                 this.calendar_month = year_start_ms(current - 1);
                 cx.notify();
             }
@@ -2031,6 +2056,7 @@ impl OrbitApp {
                 .map(|dt| dt.date_naive().year())
                 .unwrap_or(2024);
             if current < 2100 {
+                this.calendar_reveal_dir = 1.;
                 this.calendar_month = year_start_ms(current + 1);
                 cx.notify();
             }
@@ -2261,16 +2287,19 @@ impl OrbitApp {
             format!("{}年{}月", first.year(), first.month()),
             total,
             cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_reveal_dir = -1.;
                 this.calendar_month = shift_month(this.calendar_month, -1);
                 cx.notify();
             }),
             cx.listener(|this, _: &ClickEvent, _window, cx| {
                 let today = date_utils::start_of_day(this.now_ms());
+                this.calendar_reveal_dir = 0.;
                 this.calendar_month = month_start(today);
                 this.calendar_day = Some(today);
                 cx.notify();
             }),
             cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_reveal_dir = 1.;
                 this.calendar_month = shift_month(this.calendar_month, 1);
                 cx.notify();
             }),

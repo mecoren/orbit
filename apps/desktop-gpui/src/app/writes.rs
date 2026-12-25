@@ -20,6 +20,15 @@ impl OrbitApp {
             .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
             .and_then(|task| task.done_at);
         let prev_done = if done { 1 } else { 0 };
+        if done {
+            // 取消完成不播完成反馈。
+            if self.recent_completion.is_some_and(|(cid, _, _)| cid == id) {
+                self.recent_completion = None;
+            }
+        } else {
+            self.completion_seq = self.completion_seq.wrapping_add(1);
+            self.recent_completion = Some((id, std::time::Instant::now(), self.completion_seq));
+        }
         // P4：先乐观翻转本行；重复任务下一期在写成功回调里本地插入。
         let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
             done: Some(if done { 0 } else { 1 }),

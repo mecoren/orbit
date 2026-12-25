@@ -1028,6 +1028,18 @@ impl OrbitApp {
                     }),
                 ),
             ));
+        let bar = bar.with_animation(
+            "batch-bar-enter",
+            Animation::new(motion::duration(std::time::Duration::from_millis(
+                motion::SPRING_MS,
+            )))
+            .with_easing(motion::spring_ease()),
+            |bar, delta| {
+                let progress = motion::spring_progress(delta);
+                bar.opacity(0.3 + 0.7 * progress)
+                    .top(px((1. - progress) * 8.))
+            },
+        );
         Some(
             div()
                 .absolute()
