@@ -561,6 +561,31 @@ pub fn highlighted_text(
     strikethrough: bool,
 ) -> AnyElement {
     let ranges = crate::logic::highlight_ranges(text, keyword);
+    highlighted_ranges(text, &ranges, color, accent, size, strikethrough)
+}
+
+/// 高亮原语：按给定字节区间（升序、落在字符边界）渲染强调片段。
+///
+/// 命令面板模糊匹配等非连续命中区间可直接复用；空区间或越界/非边界区间被忽略。
+#[allow(clippy::too_many_arguments)]
+pub fn highlighted_ranges(
+    text: &str,
+    ranges: &[std::ops::Range<usize>],
+    color: Hsla,
+    accent: Hsla,
+    size: f32,
+    strikethrough: bool,
+) -> AnyElement {
+    let ranges: Vec<std::ops::Range<usize>> = ranges
+        .iter()
+        .filter(|range| {
+            range.start < range.end
+                && range.end <= text.len()
+                && text.is_char_boundary(range.start)
+                && text.is_char_boundary(range.end)
+        })
+        .cloned()
+        .collect();
     if ranges.is_empty() {
         return SharedString::from(text.to_string()).into_any_element();
     }

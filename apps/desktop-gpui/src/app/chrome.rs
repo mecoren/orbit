@@ -290,6 +290,14 @@ impl OrbitApp {
             )
     }
 
+    /// 窗口置顶切换单点（标题栏按钮与命令面板共用）。
+    pub(super) fn toggle_on_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_top = !self.on_top;
+        crate::window_pin::apply(window, self.on_top);
+        crate::settings::save_always_on_top(self.on_top);
+        cx.notify();
+    }
+
     /// 标题栏第 4 钮：窗口置顶（Argus `caption.rs`）。
     ///
     /// 非 Windows 宿主不画（GPUI 无跨平台置顶 API，`window_pin::supported`
@@ -305,10 +313,7 @@ impl OrbitApp {
         };
         let button = shell::caption_pin(p, self.on_top).on_click(cx.listener(
             |this, _: &ClickEvent, window, cx| {
-                this.on_top = !this.on_top;
-                crate::window_pin::apply(window, this.on_top);
-                crate::settings::save_always_on_top(this.on_top);
-                cx.notify();
+                this.toggle_on_top(window, cx);
             },
         ));
         Some(crate::ui::tooltip::trigger("tip-caption-pin", tip, button, cx).into_any_element())

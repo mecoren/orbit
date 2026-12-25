@@ -4971,3 +4971,88 @@ fn spring_direction_and_pop_motion_primitives() {
     assert_eq!(flash_opacity(1.), 0.);
     assert!(flash_opacity(0.5) < flash_opacity(0.2));
 }
+
+#[test]
+fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
+    use orbit_gpui::views::command_palette::{
+        Command, RecentTask, filter_commands, filter_recent_tasks_scored, fuzzy_match,
+        sanitize_recent_commands,
+    };
+    assert_eq!(Command::ALL.len(), 35, "命令面板扩容到 35 条");
+    let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), Command::ALL.len(), "命令 id 必须唯一");
+    for command in Command::ALL {
+        assert!(!command.label().is_empty());
+        assert!(!command.keywords().is_empty());
+        assert!(!command.group().is_empty());
+        assert_eq!(Command::from_id(command.id()), Some(command));
+    }
+
+    let label_hit = fuzzy_match("切视", "切换到列表视图", "").expect("标签子序列命中");
+    assert_eq!(label_hit.label_ranges.len(), 2);
+    assert_eq!(&"切换到列表视图"[label_hit.label_ranges[0].clone()], "切");
+    assert_eq!(&"切换到列表视图"[label_hit.label_ranges[1].clone()], "视");
+    let keyword_hit =
+        fuzzy_match("kbn", "切换到看板视图", "view kanban board").expect("英文关键词子序列命中");
+    assert!(keyword_hit.label_ranges.is_empty());
+    assert!(fuzzy_match("zzzz", "切换到看板视图", "view kanban board").is_none());
+    let prefix = filter_commands("设置", &[]);
+    assert!(!prefix.is_empty());
+    assert_eq!(
+        filter_commands("new task", &[])[0].command,
+        Command::NewTask
+    );
+    assert_eq!(
+        filter_commands("theme", &[])[0].command,
+        Command::ToggleTheme
+    );
+    assert_eq!(
+        filter_commands("", &["settings_sync"])[0].command,
+        Command::SettingsSync
+    );
+
+    let raw = vec![
+        "unknown".to_string(),
+        "settings_sync".to_string(),
+        "settings_sync".to_string(),
+        "settings_backup".to_string(),
+    ];
+    assert_eq!(
+        sanitize_recent_commands(&raw),
+        vec!["settings_sync".to_string(), "settings_backup".to_string()]
+    );
+    let exhausted: Vec<String> = (0..8).map(|index| format!("bad-{index}")).collect();
+    assert!(sanitize_recent_commands(&exhausted).is_empty());
+
+    let defaults = gpui_settings::Settings::default();
+    assert!(defaults.recent_commands.is_empty());
+    let missing: gpui_settings::Settings =
+        serde_json::from_str("{}").expect("old settings json without recent_commands");
+    assert!(missing.recent_commands.is_empty());
+    let mut settings = defaults;
+    settings.recent_commands = vec!["settings_sync".into(), "settings_backup".into()];
+    let encoded = serde_json::to_string(&settings).expect("serialize settings");
+    let decoded: gpui_settings::Settings =
+        serde_json::from_str(&encoded).expect("deserialize settings");
+    assert_eq!(decoded.recent_commands, settings.recent_commands);
+
+    let tasks = vec![
+        RecentTask {
+            id: 1,
+            title: "季度报告".into(),
+        },
+        RecentTask {
+            id: 2,
+            title: "准备周会材料".into(),
+        },
+    ];
+    let hits = filter_recent_tasks_scored("报告", &tasks);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].task.id, 1);
+    assert!(!hits[0].label_ranges.is_empty());
+    let fuzzy_hits = filter_recent_tasks_scored("周料", &tasks);
+    assert_eq!(fuzzy_hits.len(), 1);
+    assert_eq!(fuzzy_hits[0].task.id, 2);
+}

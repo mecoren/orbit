@@ -2851,9 +2851,29 @@ impl OrbitApp {
     }
 
     /// 执行命令面板选中项：全部转调壳层既有方法。
+    /// 切换到设置页并直达指定分区（命令面板「设置分区」命令共用）。
+    fn open_settings_section(
+        &mut self,
+        section: crate::views::settings::SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page != Page::Settings {
+            self.switch_page(Page::Settings, cx);
+        }
+        self.settings_view
+            .update(cx, |page, cx| page.open_section(section, cx));
+        cx.notify();
+    }
+
     fn execute_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::NewTask => self.open_create(window, cx),
+            Command::NewProject => {
+                self.switch_page(Page::Todo, cx);
+                self.show_new_project = true;
+                let handle = self.new_project.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
             Command::PlanDay => {
                 let now = self.now_ms();
                 self.open_plan_day(now, window, cx)
@@ -2862,6 +2882,7 @@ impl OrbitApp {
             Command::SavedFilter => self.open_saved_filter(window, cx),
             Command::WeeklyReview => self.open_weekly_review(window, cx),
             Command::Triage => self.open_triage(window, cx),
+            Command::SyncNow => self.sync_now(cx),
             Command::ViewList => self.set_view_mode(ViewMode::List, cx),
             Command::ViewTable => self.set_view_mode(ViewMode::Table, cx),
             Command::ViewKanban => self.set_view_mode(ViewMode::Kanban, cx),
@@ -2873,6 +2894,7 @@ impl OrbitApp {
             Command::PageSettings => self.switch_page(Page::Settings, cx),
             Command::PageAbout => self.switch_page(Page::About, cx),
             Command::ToggleTheme => self.toggle_theme(window, cx),
+            Command::ToggleOnTop => self.toggle_on_top(window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
             Command::ToggleDetails => {
                 self.details_open = !self.details_open;
@@ -2884,6 +2906,36 @@ impl OrbitApp {
                 window.focus(&handle, cx);
             }
             Command::Reload => self.reload(cx),
+            Command::SettingsAppearance => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Appearance, cx);
+            }
+            Command::SettingsTodo => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Todo, cx);
+            }
+            Command::SettingsCalendar => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Calendar, cx);
+            }
+            Command::SettingsSecurity => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Security, cx);
+            }
+            Command::SettingsSync => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Sync, cx);
+            }
+            Command::SettingsBackup => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Backup, cx);
+            }
+            Command::SettingsShortcuts => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Shortcuts, cx);
+            }
+            Command::SettingsDiagnostics => {
+                self.open_settings_section(
+                    crate::views::settings::SettingsSection::Diagnostics,
+                    cx,
+                );
+            }
+            Command::SettingsAbout => {
+                self.open_settings_section(crate::views::settings::SettingsSection::About, cx);
+            }
         }
         cx.notify();
     }
@@ -2892,8 +2944,10 @@ impl OrbitApp {
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.ensure_command_view(window, cx);
         let tasks = self.recent_tasks();
+        let recent_commands = crate::settings::load().recent_commands;
         view.update(cx, |palette, cx| {
             palette.set_recent_tasks(tasks, cx);
+            palette.set_recent_commands(&recent_commands, cx);
             palette.open(window, cx);
         });
         cx.notify();
