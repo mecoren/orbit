@@ -7,11 +7,11 @@
 
 | 步骤 | 分支 | 功能提交 | 合并提交 |
 | --- | --- | --- | --- |
-| 一 运行时 A：视图零拷贝派生 | `gpui/r67-zero-copy-views` | 待回填 | 待回填 |
-| 二 运行时 B：内存关键词倒排索引 | `gpui/r67-search-index` | 待回填 | 待回填 |
-| 三 UI 表现力：弹簧/方向转场与完成反馈 | `gpui/r67-motion-direction` | 待回填 | 待回填 |
-| 四 功能覆盖：命令面板 2.0 | `gpui/r67-command-palette` | 待回填 | 待回填 |
-| 五 收口 | `gpui/r67-closeout` | 待回填 | 待回填 |
+| 一 运行时 A：视图零拷贝派生 | `gpui/r67-zero-copy-views` | `6b360142` | `77bc1d6b` |
+| 二 运行时 B：内存关键词倒排索引 | `gpui/r67-search-index` | `c692a9d8` | `c7145484` |
+| 三 UI 表现力：弹簧/方向转场与完成反馈 | `gpui/r67-motion-direction` | `18e2be1a` | `b7740dfa` |
+| 四 功能覆盖：命令面板 2.0 | `gpui/r67-command-palette` | `9d989a71` | `756ef46b` |
+| 五 收口 | `gpui/r67-closeout` | 见收口提交 | 见 `git log` |
 
 ## 2. 运行时性能
 
@@ -26,8 +26,8 @@
 
 | 指标 | 20k | 100k | 对整表 clone 基线倍率（20k / 100k） |
 | --- | ---: | ---: | ---: |
-| 旧 clone 基线 `visibleCloneMs` | 2.9662ms | 21.2345ms | — |
-| 视图绑定 `viewBindMs` | 0.0001ms | 0.0001ms | 29,662× / 212,345×（耗时） |
+| 旧 clone 基线 `visibleCloneMs` | 2.9187ms | 24.0265ms | — |
+| 视图绑定 `viewBindMs` | 0.000003ms | 0.000003ms | 972,900× / 8,008,833×（耗时） |
 | 旧 clone 分配 `visibleCloneAllocBytes` | 4,828,930B | 35,596,578B | — |
 | 视图绑定分配 `viewBindAllocBytes` | 0B | 0B | 4,828,930× / 35,596,578×（分配） |
 
@@ -45,9 +45,9 @@
 
 | 指标 | 20k | 100k | 对全量扫描基线倍率（20k / 100k） |
 | --- | ---: | ---: | ---: |
-| 全量扫描 `searchScanMs`（title+description） | 2.52ms | 14.52ms | — |
-| 索引查询 `searchIndexQueryMs` | 0.000605ms | 0.000655ms | 4,165× / 22,168×（耗时） |
-| 索引构建 `searchIndexBuildMs`（一次性） | 46.618ms | 240.402ms | 上限阈值 100ms / 500ms |
+| 全量扫描 `searchScanMs`（title+description） | 1.89ms | 12.98ms | — |
+| 索引查询 `searchIndexQueryMs` | 0.000569ms | 0.000535ms | 3,322× / 24,262×（耗时） |
+| 索引构建 `searchIndexBuildMs`（一次性） | 36.86ms | 196.224ms | 上限阈值 100ms / 500ms |
 | 索引常驻 `searchIndexBytes` | 3,828,648B | 19,389,688B | 上限阈值 16MiB / 64MiB |
 | 查询分配 `searchIndexQueryAllocBytes` | 40B | 40B | 上限阈值 64KiB |
 
@@ -77,3 +77,40 @@
 - **命令扩容 23→35**：新增 `NewProject`（切待办并展开+聚焦新项目输入）、`ToggleOnTop`（抽出 `OrbitApp::toggle_on_top` 供标题栏与面板共用）、`SyncNow`（复用 `sync_now`），以及 9 条设置分区直达命令（外观/待办/日历/安全/同步/备份/快捷键/诊断/关于）；`SettingsPage::open_section` 公开直达入口，宿主 `open_settings_section` 统一切页+定位分区。
 - **测试与审计**：pure_logic **190 passed**（新增 `command_palette_fuzzy_recents_and_persistence_roundtrip`：35 命令唯一 id/回查、中文标签与英文关键词子序列命中区间、前缀排序、最近命令清洗、Settings serde 回环与缺省兼容、最近任务模糊命中）；workflow 4、ui_behavior 6；`gpui-style-audit` 107→**108/108**；check/clippy/fmt 0。
 - 边界：最近命令为本机设置，跨壳不共享；设置直达只切分区并触发既有分区加载，不新增 core API。
+
+## 5. 终验与门禁
+
+### 5.1 构建与测试
+
+- **release 构建**：`build_gpui.bat build --release --offline` 6m43s；`apps/desktop-gpui/target/release/orbit-gpui.exe` **38,467,072 B**（sha256 前缀 `97ec01e4f54c478c`；版本仍 0.1.5，未重打 NSIS）。
+- **测试**：`pure_logic` **190 passed**；`workflow` **4 passed**；`ui_behavior` **6 passed**；`check --bins --examples --offline` / `clippy --lib --offline -- -D warnings` / GPUI `cargo fmt --check` 0。
+
+### 5.2 最终 release 记分板（`--check --gate`，1000/20k/100k）
+
+| 指标 | 20k | 100k | 门禁 |
+| --- | ---: | ---: | --- |
+| `viewBindSpeedup` | 972,900× | 8,008,833× | ≥1000× |
+| `viewBindAllocRatio` | 4,828,930× | 35,596,578× | ≥1000× |
+| `searchIndexSpeedup` | 3,322× | 24,262× | ≥1000× |
+| `searchIndexBuildMs` / `searchIndexBytes` | 36.86ms / 3.83MB | 196.224ms / 19.39MB | ≤100/500ms、≤16/64MiB |
+| `localCreateSpeedup` / `localCreateAllocRatio` | 12,433× / 9,888× | 216,215× / 44,158× | ≥1000× |
+| `localDeleteSpeedup` / `localDeleteAllocRatio` | 14,920× / 237,327× | 187,387× / 1,040,538× | ≥1000× |
+| `statsAfterToggleSpeedup` / 分配比 | 1,229× / 2,083,858× | 14,709× / 7,990,010× | ≥1000× |
+| `summaryAfterWriteSpeedup` | 11,838× | 298,355× | ≥1000× |
+
+- `--check apps/desktop-gpui/target/tmp/gpui-scorecard.json --datasets 1000,20000,100000 --gate` → `GPUI_SCORECARD_OK`；`--gate` 与 `--self-test` 全过；最终 measured 已 `--record` 回写 `gpui-scorecard-baselines.json`。
+- 观测：`snapshotLoadMs` 100k 本跑 562.16ms（宿主抖动；`snapshotRetainedBytes` 44,098,736B 与步骤一 44.1MB 持平，阈值 1200ms 内）；`localCreateMs/localDeleteMs` 100k 0.0026/0.003ms，未受懒搜索索引拖累。
+- 说明：`viewBindMs` 单次绑定低于计时器分辨率，记分板改为 2000 次循环均摊（`viewBindSpeedup` 稳定非零分母）；`examples/scorecard.rs` 仅记分板测量变化，不影响生产壳代码。
+
+### 5.3 到屏与静态门禁（Windows 11 release）
+
+- **几何**：`check-geometry.mjs` OK（1280×832：titlebar=48 / tabs=32 / status=31 / nav=184 / details=348 / row=30 / group_header=30 / table_header=34）。
+- **视觉基线**：`visual-baseline.ps1` **6/6 `VISUAL_BASELINE_OK maxDistance=6`**（dHash 0/0/2/3/1/0；默认首帧/终态未被弹簧动效影响）。
+- **到屏 E2E**：`e2e-smoke.ps1` **21/21 `E2E_SMOKE_OK`**（release exe + 临时数据目录）。
+- **静态门禁**：`gpui-style-audit` **108/108**；`gpui-parity` 138 shared / 23 / 15 白名单；`ui-entry-parity` OK；`cross-shell-geometry` OK（10 项几何 × GPUI/Rune + 10/10 NSH）；`audit-unbounded --gate` 0 命中；`parity-report` **14/14**。
+
+### 5.4 边界
+
+- 「1000×」仅指可复算的运行时路径（视图绑定、索引查询与既有写后刷新门禁）；UI 表现力与功能覆盖以原语/审计项（108/108）、命令数（35）与测试用例验收，不把不可测标量包装成倍数。
+- 搜索索引懒构建：未搜索会话零额外启动/内存；首次 ≥2 字符关键词搜索在 100k 下付约 196ms 一次性构建成本，后续查询命中索引；本地写仅在索引已存在时按 id 增量维护。
+- 官方 GPUI 0.3.0 `Div` 无绘制期 `transform`，弹层/勾选「轻缩放」以弹簧纵向落位 + 弹跳近似；未做读屏/NVDA 实播、非 Windows 真机与 NSIS 重打（版本仍 0.1.5）。
