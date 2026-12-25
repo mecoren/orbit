@@ -1078,12 +1078,13 @@ impl OrbitApp {
     }
     pub(super) fn table_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let tasks = self.visible_tasks_shared();
+        let indices = self.visible_indices_shared();
+        let tasks = self.snapshot_tasks();
         let frame_now = self.now_ms();
         let today_zero = date_utils::start_of_day(frame_now);
         let today_end = date_utils::next_day_start(today_zero);
         let mut body: Vec<AnyElement> = Vec::new();
-        if tasks.is_empty() {
+        if indices.is_empty() {
             body.push(
                 div()
                     .flex()
@@ -1105,7 +1106,7 @@ impl OrbitApp {
                     .into_any_element(),
             );
         } else {
-            for task in tasks.iter() {
+            for task in logic::visible_task_refs(tasks, &indices) {
                 body.push(self.task_row(
                     &p,
                     TableLayout::Table,

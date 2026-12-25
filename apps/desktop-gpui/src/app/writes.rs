@@ -1813,10 +1813,12 @@ impl OrbitApp {
         if self.prefs.sort_key != SortKey::Manual {
             return;
         }
-        let tasks = self.visible_tasks_shared();
-        let Some(last) = tasks
+        let indices = self.visible_indices_shared();
+        let tasks = self.snapshot_tasks();
+        let Some(last) = indices
             .iter()
             .rev()
+            .filter_map(|index| tasks.get(*index))
             .find(|task| task.id != dragged_id)
             .map(|task| task.id)
         else {
@@ -1838,17 +1840,20 @@ impl OrbitApp {
             return;
         };
         let handle = self.service.handle();
-        let tasks = self.visible_tasks_shared();
-        let Some(dragged_position) = tasks
+        let indices = self.visible_indices_shared();
+        let tasks = self.snapshot_tasks();
+        let Some(dragged_position) = indices
             .iter()
+            .filter_map(|index| tasks.get(*index))
             .find(|task| task.id == dragged_id)
             .map(|task| task.position)
         else {
             return;
         };
         // 目标行从「已移除被拖行者」的序列里定位；prev/next 取该序列的邻居。
-        let order: Vec<(i64, f64)> = tasks
+        let order: Vec<(i64, f64)> = indices
             .iter()
+            .filter_map(|index| tasks.get(*index))
             .filter(|task| task.id != dragged_id)
             .map(|task| (task.id, task.position))
             .collect();

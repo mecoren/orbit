@@ -25,6 +25,10 @@
 
 ## [Unreleased]
 
+### R67：GPUI UI 表现力 / 功能覆盖 / 运行时性能再升级（2026-12-25）
+
+- **运行时 A · 视图零拷贝**：移除可见任务整表 clone（`visible_tasks_shared` / `tasks_owned`），矩阵/看板/日历五档/议程/右栏/表格/拖拽统一只共享 `Rc<Vec<usize>>` 下标并按快照借任务；`views/table.rs` 新增 `set_data_from_indices`；`gpui-scorecard` 新增 `viewBindSpeedup` / `viewBindAllocRatio` ≥1000× 硬门禁（20k/100k：29,662×/212,345× 与 4,828,930×/35,596,578×）与源码守卫；pure_logic 187、workflow 4、ui_behavior 6。
+
 ### R66：GPUI UI 表现力 / 功能覆盖 / 运行时性能三线升级（2026-12-25）
 
 - **运行时性能**：`Snapshot` 增加截止时刻计数索引并将本地删除改 `swap_remove`（100k `localDeleteMs` 3.1851ms → 0.0032ms，69,178× 整快照基线；批量字段写逐行差量不再全表重扫）；`orbit-core` `stats_api` 新增 `StatsIndex`/`aggregate_with_index` 增量聚合，GPUI 摘要/快捷计数/统计页缓存按本地变更差量续期（20k/100k 统计写后刷新 1,524×/31,737×、摘要 15,970×/292,052×，增量聚合分配 0B）；`gpui-scorecard` 新增对应 ≥1000× 硬门禁与源码守卫。

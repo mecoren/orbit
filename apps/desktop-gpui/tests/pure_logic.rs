@@ -4773,3 +4773,23 @@ fn batch_label_toggle_switches_all_or_none() {
     assert_eq!(logic::batch_label_indicator(3, 1), (false, true));
     assert_eq!(logic::batch_label_indicator(3, 3), (true, false));
 }
+
+#[test]
+fn visible_task_refs_match_indexed_clone_order() {
+    let tasks = vec![
+        local_item(10, 0, None),
+        local_item(20, 1, None),
+        local_item(30, 0, None),
+    ];
+    let indices = vec![2usize, 0, 2, 99];
+    let refs: Vec<i64> = logic::visible_task_refs(&tasks, &indices)
+        .map(|task| task.id)
+        .collect();
+    let cloned: Vec<i64> = indices
+        .iter()
+        .filter_map(|index| tasks.get(*index).cloned())
+        .map(|task| task.id)
+        .collect();
+    assert_eq!(refs, cloned);
+    assert_eq!(refs, vec![30, 10, 30]);
+}
