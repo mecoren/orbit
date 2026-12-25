@@ -245,7 +245,7 @@ impl OrbitApp {
     }
     /// 今日条（Tauri `today-strip.tsx`）：今日已达成 / 今日已排（含容量预算编辑）；
     /// 三项都空时隐藏。
-    pub(super) fn today_strip(&self, p: &Palette) -> AnyElement {
+    pub(super) fn today_strip(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         if self.snapshot.is_none() {
             return div().into_any_element();
         }
@@ -262,6 +262,26 @@ impl OrbitApp {
             logic::CapacityLevel::Tight => p.warn,
             _ => p.muted,
         };
+        let done_text = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(widgets::icon(icons::CIRCLE_CHECK, 14., p.ok))
+            .child("今日已达成")
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(done > 0, |style| style.text_color(p.ok))
+                    .child(done.to_string()),
+            )
+            .child("项");
+        let capacity_text = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_color(capacity_color)
+            .child(widgets::icon(icons::CLOCK, 14., capacity_color))
+            .child(logic::capacity_hint(planned, budget));
         div()
             .h(px(30.))
             .px(px(12.))
@@ -272,15 +292,19 @@ impl OrbitApp {
             .border_color(p.stroke)
             .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.muted)
-            .child(widgets::icon(icons::CIRCLE_CHECK, 14., p.ok))
-            .child(format!("今日已达成 {done} 项"))
+            .child(crate::ui::tooltip::trigger(
+                "tip-today-done",
+                "今天完成的任务数（本地日界）",
+                done_text,
+                cx,
+            ))
             .child(div().h(px(12.)).w(px(1.)).bg(p.stroke))
-            .child(widgets::icon(icons::CLOCK, 14., capacity_color))
-            .child(
-                div()
-                    .text_color(capacity_color)
-                    .child(logic::capacity_hint(planned, budget)),
-            )
+            .child(crate::ui::tooltip::trigger(
+                "tip-today-capacity",
+                logic::capacity_tooltip(planned, budget),
+                capacity_text,
+                cx,
+            ))
             .child(div().flex_1())
             .child("每日容量")
             .child(
@@ -294,6 +318,8 @@ impl OrbitApp {
                         crate::ui::field::input(&self.capacity_input)
                             .appearance(false)
                             .bordered(false)
+                            .accessibility_id("capacity-input")
+                            .aria_label("每日容量预算（分钟）")
                             .text_size(crate::theme::font(FONT_XS))
                             .h(px(22.)),
                     ),
@@ -428,7 +454,7 @@ impl OrbitApp {
             .when_some(chips, |column, chips| column.child(chips))
             // A6：今日上下文条在列表/表格/看板/矩阵四视图共用（Tauri 放在
             // 视图分支之前；GPUI 各视图共用 card_header，挂这里一次覆盖）。
-            .child(self.today_strip(&p))
+            .child(self.today_strip(&p, cx))
     }
     /// 快速添加输入条：卡头与日历页共用（Argus 搜索框同款 32 高/圆角 4/1px 描边）。
     pub(super) fn quick_add_input(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
