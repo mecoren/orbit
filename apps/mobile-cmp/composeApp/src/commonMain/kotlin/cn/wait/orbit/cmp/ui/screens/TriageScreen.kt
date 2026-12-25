@@ -90,6 +90,7 @@ fun TriageScreen(state: OrbitAppState) {
         val last = history.lastOrNull() ?: return
         history = history.dropLast(1)
         state.repo.restore(last.data)
+        state.clearEditHistory()
         moved = last.moved
         scheduled = last.scheduled
         skippedCount = last.skipped

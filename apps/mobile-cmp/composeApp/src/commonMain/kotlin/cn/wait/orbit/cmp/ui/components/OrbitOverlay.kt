@@ -168,8 +168,10 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
                     TextButton(
                         text = current.actionLabel,
                         onClick = {
-                            current.onAction?.invoke()
+                            // 先收起当前提示，再执行动作：撤销/重做动作会立刻发布新提示，
+                            // 后置 dismiss 会把新提示一起清掉（撤销后「重做」消失）。
                             onDismiss()
+                            current.onAction?.invoke()
                         },
                         colors = ButtonDefaults.textButtonColors(textColor = colors.accent),
                         minHeight = 32.dp,

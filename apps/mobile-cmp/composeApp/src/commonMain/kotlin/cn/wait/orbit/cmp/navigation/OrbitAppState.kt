@@ -95,6 +95,25 @@ class OrbitAppState(val repo: OrbitRepository) {
     var navForward by mutableStateOf(true)
         private set
 
+    /** 多步编辑历史（会话内有界 20 步）：UI 只订阅下面四个镜像状态。 */
+    private val editHistory = cn.wait.orbit.cmp.data.EditHistory()
+
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    var undoLabel by mutableStateOf<String?>(null)
+        private set
+    var redoLabel by mutableStateOf<String?>(null)
+        private set
+
+    private fun syncHistoryState() {
+        canUndo = editHistory.canUndo
+        canRedo = editHistory.canRedo
+        undoLabel = editHistory.undoLabel
+        redoLabel = editHistory.redoLabel
+    }
+
     /** 宽屏 Expanded 布局（主从分栏由 HomeShell 按窗口宽度维护）。 */
     var expandedLayout by mutableStateOf(false)
         private set
@@ -269,19 +288,27 @@ class OrbitAppState(val repo: OrbitRepository) {
     }
 
     /**
-     * 执行一次写操作并提供 3.5s 撤销：整体快照回滚，对派生实例（重复任务
-     * 完成时生成的下一实例）同样安全。
+     * 执行一次写操作并记入多步编辑历史：toast 提供「撤销」，撤销后 toast 提供
+     * 「重做」；历史优先记录增量差分，不捕获整份快照。
      */
     fun <T> undoable(text: String, action: () -> T): T {
         val before = repo.data
         val result = action()
-        showToast(text, "撤销") { repo.restore(before) }
+        recordUndoable(text, before)
         return result
     }
 
-    /**
-     * 完成任务（携带完整快照的撤销入口，供 TaskRow 使用）。
-     */
+    /** 直接写操作（批量完成等）在 mutation 后登记历史并弹撤销轻提示。 */
+    fun recordUndoable(text: String, before: cn.wait.orbit.cmp.data.model.OrbitData) {
+        if (editHistory.record(text, before, repo.data)) {
+            syncHistoryState()
+            showToast(text, "撤销") { undo() }
+        } else {
+            showToast(text)
+        }
+    }
+
+    /** 完成任务（携带多步历史撤销入口，供 TaskRow 使用）。 */
     fun completeTaskWithUndo(taskId: Long) {
         val before = repo.data
         val result = repo.toggleDone(taskId) ?: return
@@ -290,19 +317,52 @@ class OrbitAppState(val repo: OrbitRepository) {
             result.spawned != null -> "已完成 · 下一实例已排期"
             else -> "已完成"
         }
-        showToast(text, "撤销") { repo.restore(before) }
+        recordUndoable(text, before)
     }
 
     fun deleteTaskWithUndo(taskId: Long) {
         val before = repo.data
         repo.softDelete(taskId)
-        showToast("已移入回收站", "撤销") { repo.restore(before) }
+        recordUndoable("已移入回收站", before)
     }
 
     fun setStatus(taskId: Long, status: TaskStatus) {
         val before = repo.data
         repo.setStatus(taskId, status)
-        showToast(if (status == TaskStatus.DONE) "已完成" else "状态已更新", "撤销") { repo.restore(before) }
+        recordUndoable(if (status == TaskStatus.DONE) "已完成" else "状态已更新", before)
+    }
+
+    /** 撤销上一步；成功后 toast 提供「重做」。 */
+    fun undo(): Boolean {
+        val step = editHistory.undo() ?: return false
+        applyEditStep(step)
+        syncHistoryState()
+        showToast("已撤销：${step.label}", "重做") { redo() }
+        return true
+    }
+
+    /** 重做刚撤销的一步；成功后 toast 提供「撤销」。 */
+    fun redo(): Boolean {
+        val step = editHistory.redo() ?: return false
+        applyEditStep(step)
+        syncHistoryState()
+        showToast("已重做：${step.label}", "撤销") { undo() }
+        return true
+    }
+
+    private fun applyEditStep(step: cn.wait.orbit.cmp.data.EditStep) {
+        val delta = step.delta
+        if (delta != null) {
+            repo.applyHistoryDelta(delta)
+        } else {
+            step.snapshot?.let(repo::restore)
+        }
+    }
+
+    /** 清空编辑历史（分诊页等独立撤销流程接管时调用，避免历史栈错位）。 */
+    fun clearEditHistory() {
+        editHistory.clear()
+        syncHistoryState()
     }
 
     fun updateEnabledModules(modules: List<NavModule>, disabled: List<NavModule>? = null) {

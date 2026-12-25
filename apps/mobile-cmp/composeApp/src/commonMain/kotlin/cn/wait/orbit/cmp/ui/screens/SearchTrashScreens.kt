@@ -434,7 +434,7 @@ fun TrashScreen(state: OrbitAppState) {
             ) {
                 val before = state.repo.data
                 val purged = state.repo.emptyTrash()
-                state.showToast("已清空回收站 $purged 项", "撤销") { state.repo.restore(before) }
+                state.recordUndoable("已清空回收站 $purged 项", before)
             }
         }
     }

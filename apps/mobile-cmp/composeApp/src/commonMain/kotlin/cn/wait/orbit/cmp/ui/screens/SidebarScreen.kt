@@ -763,7 +763,7 @@ private fun showProjectActions(
                             val before = state.repo.data
                             if (state.repo.deleteProject(project.id)) {
                                 overlay.dismiss()
-                                state.showToast("已删除项目", "撤销") { state.repo.restore(before) }
+                                state.recordUndoable("已删除项目", before)
                             }
                         }
                     }

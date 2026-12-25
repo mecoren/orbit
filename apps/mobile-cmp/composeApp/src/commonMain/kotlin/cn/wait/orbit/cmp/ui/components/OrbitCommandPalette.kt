@@ -156,6 +156,12 @@ private fun executeCommand(
             state.selectModule(NavModule.SIDEBAR)
             state.navigate(Screen.ProjectEdit(projectId = null))
         }
+        CommandId.UNDO -> {
+            state.undo()
+        }
+        CommandId.REDO -> {
+            state.redo()
+        }
         CommandId.GO_TODAY -> state.selectModule(NavModule.TODAY)
         CommandId.GO_SIDEBAR -> state.selectModule(NavModule.SIDEBAR)
         CommandId.GO_CALENDAR -> state.selectModule(NavModule.CALENDAR)
@@ -370,7 +376,7 @@ private fun buildPaletteSections(
                     PaletteItem(
                         key = "recent-${command.id.name}",
                         title = command.title,
-                        subtitle = command.subtitle,
+                        subtitle = paletteCommandSubtitle(state, command),
                         icon = command.icon,
                         action = PaletteAction.RunCommand(command),
                     )
@@ -392,7 +398,7 @@ private fun buildPaletteSections(
                     PaletteItem(
                         key = "cmd-${command.id.name}",
                         title = command.title,
-                        subtitle = command.subtitle,
+                        subtitle = paletteCommandSubtitle(state, command),
                         icon = command.icon,
                         action = PaletteAction.RunCommand(command),
                         match = match,
@@ -454,6 +460,16 @@ private fun buildPaletteSections(
     }
     return sections
 }
+
+private fun paletteCommandSubtitle(
+    state: OrbitAppState,
+    command: PaletteCommand,
+): String =
+    when (command.id) {
+        CommandId.UNDO -> state.undoLabel?.let { "撤销：$it" } ?: "暂无可撤销操作"
+        CommandId.REDO -> state.redoLabel?.let { "重做：$it" } ?: "暂无可重做操作"
+        else -> command.subtitle
+    }
 
 @Composable
 private fun paletteRowView(
@@ -540,6 +556,8 @@ private fun paletteHighlightedText(
 private val shortcuthelpRows =
     listOf(
         "Ctrl/Cmd + N" to "新建任务",
+        "Ctrl/Cmd + Z" to "撤销上一步",
+        "Ctrl/Cmd + Shift + Z / Ctrl + Y" to "重做",
         "Ctrl/Cmd + F / K" to "全局搜索",
         "Ctrl/Cmd + Shift + P" to "打开命令面板",
         "Ctrl/Cmd + ," to "设置",
