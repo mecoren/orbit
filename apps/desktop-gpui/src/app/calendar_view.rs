@@ -532,24 +532,30 @@ impl OrbitApp {
         settings::save_debounced(&settings);
         cx.notify();
     }
-    /// 建立/复用日历按日索引（P2）：视图任务 Rc 或日期口径变化才重扫。
-    pub(super) fn ensure_calendar_index(&self, tasks: &std::rc::Rc<Vec<TodoTaskListItem>>) {
+    /// 建立/复用日历按日索引（P2）：可见下标 Rc 或日期口径变化才重扫。
+    /// 索引值存快照任务下标，渲染按快照借任务（零整表 clone）。
+    pub(super) fn ensure_calendar_index(&self, indices: &std::rc::Rc<Vec<usize>>) {
         let mut cache = self.calendar_index.borrow_mut();
         let stale = !cache.as_ref().is_some_and(|cached| {
-            std::rc::Rc::ptr_eq(&cached.tasks, tasks) && cached.field == self.calendar_date_field
+            std::rc::Rc::ptr_eq(&cached.indices, indices)
+                && cached.field == self.calendar_date_field
         });
         if stale {
+            let tasks = self.snapshot_tasks();
             let mut by_day: HashMap<String, Vec<usize>> = HashMap::new();
-            for (index, task) in tasks.iter().enumerate() {
+            for &task_index in indices.iter() {
+                let Some(task) = tasks.get(task_index) else {
+                    continue;
+                };
                 if let Some(date) = calendar_task_date(task, self.calendar_date_field) {
                     by_day
                         .entry(date_utils::day_key(date))
                         .or_default()
-                        .push(index);
+                        .push(task_index);
                 }
             }
             *cache = Some(CalendarIndex {
-                tasks: tasks.clone(),
+                indices: indices.clone(),
                 field: self.calendar_date_field,
                 by_day,
             });
@@ -560,8 +566,9 @@ impl OrbitApp {
         let month = self.calendar_month;
         let now_ms = self.now_ms();
         let today = date_utils::start_of_day(now_ms);
-        let tasks = self.visible_tasks_shared();
-        self.ensure_calendar_index(&tasks);
+        let indices = self.visible_indices_shared();
+        self.ensure_calendar_index(&indices);
+        let tasks = self.snapshot_tasks();
         let calendar_index = self.calendar_index.borrow();
         let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
         let by_day = &calendar_index.by_day;
@@ -680,7 +687,7 @@ impl OrbitApp {
                         .when(!in_month, |style| style.opacity(0.4))
                         .child(lunar_label),
                 )
-                .child(calendar_day_dots(&tasks, day_tasks, is_today, &p));
+                .child(calendar_day_dots(tasks, day_tasks, is_today, &p));
             cells.push(
                 div()
                     .id(("cal-day", index as usize))
@@ -857,8 +864,9 @@ impl OrbitApp {
         let selected_day = self.calendar_day.unwrap_or(today);
         let week_start = date_utils::start_of_week(selected_day);
         let week_end = week_start + 6 * DAY_MS;
-        let tasks = self.visible_tasks_shared();
-        self.ensure_calendar_index(&tasks);
+        let indices = self.visible_indices_shared();
+        self.ensure_calendar_index(&indices);
+        let tasks = self.snapshot_tasks();
         let calendar_index = self.calendar_index.borrow();
         let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
         let by_day = &calendar_index.by_day;
@@ -1033,7 +1041,7 @@ impl OrbitApp {
                         })
                         .child(lunar_label),
                 )
-                .child(calendar_day_dots(&tasks, day_tasks, is_today, &p));
+                .child(calendar_day_dots(tasks, day_tasks, is_today, &p));
             columns = columns.child(
                 div()
                     .id(("cal-week-day", index as usize))
@@ -1123,10 +1131,11 @@ impl OrbitApp {
         let range_anchor = date_utils::start_of_week(selected_day);
         let range_end = range_anchor + (day_count - 1) * DAY_MS;
 
-        let tasks = self.visible_tasks_shared();
-        let by_day = self.timeline_by_day(&tasks, range_anchor, day_count);
+        let indices = self.visible_indices_shared();
+        let by_day = self.timeline_by_day(&indices, range_anchor, day_count);
         let timeline_count: usize = by_day.values().map(Vec::len).sum();
         let project_map = self.project_map_shared();
+        let tasks = self.snapshot_tasks();
 
         let header = self.calendar_nav_header(
             &p,
@@ -1273,7 +1282,7 @@ impl OrbitApp {
                     .child(format!("{} {}日", weekday, dt.day())),
             );
 
-            let day_blocks: &[(TodoTaskListItem, logic::TaskTimeBlock)] =
+            let day_blocks: &[(usize, logic::TaskTimeBlock)] =
                 by_day.get(&day).map(Vec::as_slice).unwrap_or_default();
             let layouts: Vec<(f64, f64)> = day_blocks
                 .iter()
@@ -1319,7 +1328,12 @@ impl OrbitApp {
                     );
                 }
             }
-            for (index, ((task, block), lane)) in day_blocks.iter().zip(lanes.iter()).enumerate() {
+            for (index, ((task_index, block), lane)) in
+                day_blocks.iter().zip(lanes.iter()).enumerate()
+            {
+                let Some(task) = tasks.get(*task_index) else {
+                    continue;
+                };
                 let (top_ratio, height_ratio) = layouts[index];
                 if !logic::time_block_intersects(
                     top_ratio as f32 * grid_height,
@@ -2145,18 +2159,19 @@ impl OrbitApp {
             .single()
             .unwrap_or_else(Local::now)
             .date_naive();
-        let tasks = self.visible_tasks_shared();
+        let indices = self.visible_indices_shared();
         let field = self.calendar_date_field;
-        // P1 审计：议程行模型/行高按（任务 Rc, 月份, 日期口径）缓存，不再逐帧重建。
+        // P1 审计：议程行模型/行高按（可见下标 Rc, 月份, 日期口径）缓存，不再逐帧重建。
         let stale = !self.agenda_cache.borrow().as_ref().is_some_and(|cached| {
-            std::rc::Rc::ptr_eq(&cached.tasks, &tasks)
+            std::rc::Rc::ptr_eq(&cached.indices, &indices)
                 && cached.month == month
                 && cached.field == field
         });
         if stale {
-            self.ensure_calendar_index(&tasks);
+            self.ensure_calendar_index(&indices);
             let calendar_index = self.calendar_index.borrow();
             let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
+            let tasks = self.snapshot_tasks();
             let month_prefix = format!("{}-{:02}-", first.year(), first.month());
             let mut day_keys: Vec<(&str, &Vec<usize>)> = calendar_index
                 .by_day
@@ -2169,11 +2184,16 @@ impl OrbitApp {
             let mut rows: Vec<AgendaRow> = Vec::new();
             for (_, indices) in day_keys {
                 let mut day_indices: Vec<usize> = indices.clone();
-                day_indices
-                    .sort_by_key(|index| calendar_task_date(&tasks[*index], field).unwrap_or(0));
+                day_indices.sort_by_key(|index| {
+                    tasks
+                        .get(*index)
+                        .and_then(|task| calendar_task_date(task, field))
+                        .unwrap_or(0)
+                });
                 let day = day_indices
                     .first()
-                    .and_then(|index| calendar_task_date(&tasks[*index], field))
+                    .and_then(|index| tasks.get(*index))
+                    .and_then(|task| calendar_task_date(task, field))
                     .map(date_utils::start_of_day)
                     .unwrap_or(month);
                 rows.push(AgendaRow::Header {
@@ -2181,7 +2201,9 @@ impl OrbitApp {
                     count: day_indices.len(),
                 });
                 for task_index in day_indices {
-                    let task = &tasks[task_index];
+                    let Some(task) = tasks.get(task_index) else {
+                        continue;
+                    };
                     let time = calendar_task_date(task, field)
                         .and_then(|due| Local.timestamp_millis_opt(due).single())
                         .map(|dt| dt.format("%H:%M").to_string())
@@ -2203,7 +2225,7 @@ impl OrbitApp {
             );
             let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             *self.agenda_cache.borrow_mut() = Some(AgendaCache {
-                tasks: tasks.clone(),
+                indices: indices.clone(),
                 month,
                 field,
                 rows,
@@ -2260,7 +2282,6 @@ impl OrbitApp {
             self.calendar_range_empty(&p, CalendarSubMode::Agenda, cx)
         } else {
             let rows_for_render = agenda_cache.rows.clone();
-            let tasks_for_render = agenda_cache.tasks.clone();
             let sizes = agenda_cache.sizes.clone();
             let content_height = agenda_cache.content_height;
             // 帧级时钟：可见行共用一次本地时区换算（旧实现每行各做 2~4 次）。
@@ -2275,7 +2296,6 @@ impl OrbitApp {
                         .map(|index| {
                             this.render_agenda_row(
                                 &rows_for_render,
-                                &tasks_for_render,
                                 index,
                                 frame_now,
                                 frame_today,
@@ -2337,7 +2357,6 @@ impl OrbitApp {
     pub(super) fn render_agenda_row(
         &self,
         rows: &[AgendaRow],
-        tasks: &[TodoTaskListItem],
         index: usize,
         now: i64,
         today: i64,
@@ -2349,7 +2368,9 @@ impl OrbitApp {
                 self.calendar_day_header(&p, *day, *count, today, false, true)
             }
             Some(AgendaRow::Task { task_index, time }) => {
-                let task = &tasks[*task_index];
+                let Some(task) = self.snapshot_tasks().get(*task_index) else {
+                    return div().into_any_element();
+                };
                 let time = (!time.is_empty()).then(|| SharedString::from(time.clone()));
                 self.calendar_task_row(&p, task, time, "agenda-task", now, today, cx)
             }
@@ -2851,7 +2872,7 @@ impl OrbitApp {
 
     /// 日历右栏：选中日（未选中则今天）的任务清单。
     ///
-    /// 与月历同一份 `visible_tasks()` 派生，按 due_date 落日；点击行直接打开
+    /// 与月历同一份可见下标派生，按 due_date 落日；点击行直接打开
     /// 右侧详情面板（与列表行同一入口，不另开浮层）。
     /// 日历右栏：当前范围任务的分组清单（A1，Tauri VirtualGroupedList 同口径）。
     ///
@@ -2862,7 +2883,8 @@ impl OrbitApp {
         let today = date_utils::start_of_day(now);
         let selected = self.calendar_day.unwrap_or(today);
         let field = self.calendar_date_field;
-        let tasks = self.visible_tasks_shared();
+        let visible = self.visible_indices_shared();
+        let tasks = self.snapshot_tasks();
         let month_anchor = month_start(self.calendar_month);
         let anchor_date = Local
             .timestamp_millis_opt(month_anchor)
@@ -2906,7 +2928,7 @@ impl OrbitApp {
             .borrow()
             .as_ref()
             .and_then(|cache| {
-                (std::rc::Rc::ptr_eq(&cache.tasks, &tasks)
+                (std::rc::Rc::ptr_eq(&cache.indices, &visible)
                     && cache.sub_mode == self.calendar_sub_mode
                     && cache.range_start == range_start
                     && cache.field == field
@@ -2929,7 +2951,10 @@ impl OrbitApp {
             // day start → 任务下标（BTreeMap 保证日序）。
             let mut groups: std::collections::BTreeMap<i64, Vec<usize>> =
                 std::collections::BTreeMap::new();
-            for (index, task) in tasks.iter().enumerate() {
+            for &task_index in visible.iter() {
+                let Some(task) = tasks.get(task_index) else {
+                    continue;
+                };
                 let Some(ms) = calendar_task_date(task, field) else {
                     continue;
                 };
@@ -2939,7 +2964,7 @@ impl OrbitApp {
                 groups
                     .entry(date_utils::start_of_day(ms))
                     .or_default()
-                    .push(index);
+                    .push(task_index);
             }
             let total: usize = groups.values().map(Vec::len).sum();
 
@@ -2962,10 +2987,13 @@ impl OrbitApp {
                     count: indices.len(),
                 });
                 for index in indices {
-                    let time = calendar_task_date(&tasks[index], field).and_then(|ms| {
-                        let dt = Local.timestamp_millis_opt(ms).single()?;
-                        Some(SharedString::from(dt.format("%H:%M").to_string()))
-                    });
+                    let time = tasks
+                        .get(index)
+                        .and_then(|task| calendar_task_date(task, field))
+                        .and_then(|ms| {
+                            let dt = Local.timestamp_millis_opt(ms).single()?;
+                            Some(SharedString::from(dt.format("%H:%M").to_string()))
+                        });
                     rows.push(CalendarPanelRow::Task { index, time });
                 }
             }
@@ -2985,7 +3013,7 @@ impl OrbitApp {
             );
             let content_height: f32 = sizes.iter().map(|row| f32::from(row.height)).sum();
             *self.calendar_panel_cache.borrow_mut() = Some(CalendarPanelCache {
-                tasks: tasks.clone(),
+                indices: visible.clone(),
                 sub_mode: self.calendar_sub_mode,
                 range_start,
                 field,
@@ -3051,7 +3079,6 @@ impl OrbitApp {
                 .into_any_element();
         }
 
-        let tasks_for_render = tasks.clone();
         let rows_for_render = rows.clone();
         let palette = *p;
         let panel_key = crate::ui::smooth_scroll::glide_key("calendar-panel");
@@ -3064,7 +3091,6 @@ impl OrbitApp {
                     .map(|index| {
                         this.calendar_range_row(
                             &palette,
-                            &tasks_for_render,
                             &rows_for_render,
                             index,
                             now,
@@ -3113,7 +3139,6 @@ impl OrbitApp {
     pub(super) fn calendar_range_row(
         &self,
         p: &Palette,
-        tasks: &[TodoTaskListItem],
         rows: &[CalendarPanelRow],
         index: usize,
         now: i64,
@@ -3150,7 +3175,9 @@ impl OrbitApp {
                 self.calendar_day_header(p, *day_ms, *count, today, *day_ms == selected, false)
             }
             CalendarPanelRow::Task { index, time } => {
-                let task = &tasks[*index];
+                let Some(task) = self.snapshot_tasks().get(*index) else {
+                    return div().into_any_element();
+                };
                 self.calendar_task_row(p, task, time.clone(), "cal-task", now, today, cx)
             }
         }

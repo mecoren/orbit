@@ -262,9 +262,11 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         search_alloc.push(allocated);
     }
 
-    // 4) 视图物化（与 `visible_tasks_shared` 同口径：按可见下标 clone 整表任务）。
-    let mut materialize_ms = Vec::new();
-    let mut materialize_alloc = Vec::new();
+    // 4) 视图物化对比：
+    //    a. 旧路径冻结基线（整表 clone 可见任务，生产已不再使用）；
+    //    b. 新路径零拷贝绑定（只共享可见下标 Rc + 借用快照任务切片）。
+    let mut clone_ms = Vec::new();
+    let mut clone_alloc = Vec::new();
     for _ in 0..3 {
         reset_total();
         let started = Instant::now();
@@ -277,8 +279,29 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         let allocated = total_alloc();
         black_box(owned.len());
         drop(owned);
-        materialize_ms.push(elapsed);
-        materialize_alloc.push(allocated);
+        clone_ms.push(elapsed);
+        clone_alloc.push(allocated);
+    }
+    let indices = std::rc::Rc::new(projection.indices);
+    let mut view_bind_ms = Vec::new();
+    let mut view_bind_alloc = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        let bound_indices = std::rc::Rc::clone(&indices);
+        let bound_tasks = snapshot.tasks.as_slice();
+        let bound_first = bound_indices
+            .first()
+            .and_then(|index| bound_tasks.get(*index));
+        black_box((
+            bound_indices.len(),
+            bound_tasks.len(),
+            bound_first.is_some(),
+        ));
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        view_bind_ms.push(elapsed);
+        view_bind_alloc.push(allocated);
     }
 
     // 5) 摘要/快捷计数增量（写后只算 old/new 两条差量，对照全表单遍扫描）。
@@ -559,12 +582,20 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         json!(median_u64(&mut search_alloc)),
     );
     out.insert(
-        "visibleMaterializeMs".into(),
-        json!(round_ms(median(&mut materialize_ms))),
+        "visibleCloneMs".into(),
+        json!(round_precise(median(&mut clone_ms), 4)),
     );
     out.insert(
-        "visibleMaterializeAllocBytes".into(),
-        json!(median_u64(&mut materialize_alloc)),
+        "visibleCloneAllocBytes".into(),
+        json!(median_u64(&mut clone_alloc)),
+    );
+    out.insert(
+        "viewBindMs".into(),
+        json!(round_precise(median(&mut view_bind_ms), 6)),
+    );
+    out.insert(
+        "viewBindAllocBytes".into(),
+        json!(median_u64(&mut view_bind_alloc)),
     );
     out.insert(
         "statsAggregateMs".into(),

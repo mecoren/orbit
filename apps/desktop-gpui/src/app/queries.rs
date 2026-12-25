@@ -220,20 +220,26 @@ impl OrbitApp {
     /// 分组内已按 `block.start_ms` 排序，渲染期逐日直接借用，不再 clone 整表。
     pub(super) fn timeline_by_day(
         &self,
-        tasks: &std::rc::Rc<Vec<TodoTaskListItem>>,
+        indices: &std::rc::Rc<Vec<usize>>,
         range_anchor: i64,
         day_count: i64,
-    ) -> std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>> {
-        if let Some((cached_tasks, cached_anchor, cached_days, map)) =
+    ) -> std::rc::Rc<HashMap<i64, Vec<(usize, logic::TaskTimeBlock)>>> {
+        if let Some((cached_indices, cached_anchor, cached_days, map)) =
             self.timeline_cache.borrow().as_ref()
-            && std::rc::Rc::ptr_eq(cached_tasks, tasks)
+            && std::rc::Rc::ptr_eq(cached_indices, indices)
             && *cached_anchor == range_anchor
             && *cached_days == day_count
         {
             return map.clone();
         }
-        let mut map: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> = HashMap::new();
-        for task in tasks.iter() {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return std::rc::Rc::new(HashMap::new());
+        };
+        let mut map: HashMap<i64, Vec<(usize, logic::TaskTimeBlock)>> = HashMap::new();
+        for &task_index in indices.iter() {
+            let Some(task) = snapshot.tasks.get(task_index) else {
+                continue;
+            };
             let Some(block) = logic::task_time_block(task) else {
                 continue;
             };
@@ -242,14 +248,14 @@ impl OrbitApp {
             };
             map.entry(range_anchor + index * DAY_MS)
                 .or_default()
-                .push((task.clone(), block));
+                .push((task_index, block));
         }
         for blocks in map.values_mut() {
             blocks.sort_by_key(|(_, block)| block.start_ms);
         }
         let map = std::rc::Rc::new(map);
         *self.timeline_cache.borrow_mut() =
-            Some((tasks.clone(), range_anchor, day_count, map.clone()));
+            Some((indices.clone(), range_anchor, day_count, map.clone()));
         map
     }
     /// 行缓存相关偏好子集（见 [`RowsCache::rows_key`]）。
@@ -411,8 +417,8 @@ impl OrbitApp {
                 .map(|accept| accept as &dyn Fn(&TodoTaskListItem) -> bool),
         );
         let rows = std::rc::Rc::new(projection.rows);
-        // P5：行只存快照下标，任务数据只在快照里存一份；`visible_tasks_shared()`
-        // 的消费者（日历/看板/矩阵/表格）按需物化，默认列表视图零整表 clone。
+        // P5：行只存快照下标，任务数据只在快照里存一份；全部视图按需借用同一份
+        // 可见下标与快照任务切片，不再 clone 整表。
         let indices = std::rc::Rc::new(projection.indices);
         let task_count = rows
             .iter()
@@ -485,7 +491,6 @@ impl OrbitApp {
             sizes,
             content_height,
             indices,
-            tasks_owned: std::cell::RefCell::new(None),
             task_count,
             done_count,
             nav: std::cell::RefCell::new(None),
@@ -912,21 +917,11 @@ impl OrbitApp {
     }
 
     /// 乐观字段写的行缓存原地 patch（N2）。
-    ///
-    /// 调用方已确认本次写不触及行集合/顺序（`logic::optimistic_patch_touches_order`）；
-    /// 这里只把命中的任务副本与快照对齐，并把缓存代次推进到当前 `snapshot_rev`，
-    /// 下一次 `visible_rows` 直接命中，不再整表过滤+排序。日历/表格的派生模型按
-    /// Rc 身份缓存，patch 前先释放旧引用（惰性重建，避免拿到过期任务副本）。
     pub(super) fn patch_rows_content(&mut self, ids: &[i64], cx: &mut Context<Self>) {
-        // 字段 patch 不换可见下标：保留 table_indices 身份，表格走行内 patch
-        // 后 sync_views 只同步选中态，不再整表重建 `visible_tasks_shared()`。
-        let preserved_indices = self.table_indices.clone();
-        // 释放共享 Rc；行缓存只存快照下标，快照任务本体已在写路径 patch。
-        self.release_task_view_caches();
-        self.table_indices = preserved_indices;
+        // 字段 patch 不换可见下标：表格行内 patch 后 sync_views 只同步选中态。
+        // 视图缓存只存下标、渲染直接读快照，内容变化无需清空分桶/日历缓存。
         if let Some(cached) = self.rows_cache.borrow_mut().as_mut() {
             cached.snapshot_rev = self.snapshot_rev;
-            *cached.tasks_owned.borrow_mut() = None;
         }
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
@@ -1032,7 +1027,7 @@ impl OrbitApp {
         *cache.nav.borrow_mut() = Some(nav.clone());
         nav
     }
-    /// 可见任务的快照下标（有序；视图消费者按需物化，列表视图零 clone）。
+    /// 可见任务的快照下标（有序；全部视图共享同一份下标，任务本体零 clone）。
     pub(super) fn visible_indices_shared(&self) -> std::rc::Rc<Vec<usize>> {
         if self.rows_cache.borrow().is_none() {
             self.visible_rows();
@@ -1043,32 +1038,12 @@ impl OrbitApp {
             .map(|cache| cache.indices.clone())
             .unwrap_or_else(|| std::rc::Rc::new(Vec::new()))
     }
-    pub(super) fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
-        if self.rows_cache.borrow().is_none() {
-            self.visible_rows();
-        }
-        let cache = self.rows_cache.borrow();
-        let Some(cache) = cache.as_ref() else {
-            return std::rc::Rc::new(Vec::new());
-        };
-        if let Some(tasks) = cache.tasks_owned.borrow().as_ref() {
-            return tasks.clone();
-        }
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return std::rc::Rc::new(Vec::new());
-        };
-        let tasks: Vec<TodoTaskListItem> = cache
-            .indices
-            .iter()
-            .filter_map(|index| snapshot.tasks.get(*index).cloned())
-            .collect();
-        let tasks = std::rc::Rc::new(tasks);
-        *cache.tasks_owned.borrow_mut() = Some(tasks.clone());
-        tasks
-    }
-    /// 兼容旧调用点（需要独有 Vec 时用；热路径改用 [`Self::visible_tasks_shared`]）。
-    pub(super) fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
-        self.visible_tasks_shared().as_ref().clone()
+    /// 快照任务切片（空快照定长回落，供视图按可见下标借用）。
+    pub(super) fn snapshot_tasks(&self) -> &[TodoTaskListItem] {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.tasks.as_slice())
+            .unwrap_or(&[])
     }
     pub(super) fn stats(&self) -> std::rc::Rc<StatsData> {
         let Some(snapshot) = &self.snapshot else {

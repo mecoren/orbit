@@ -371,7 +371,7 @@ struct ProjectDragHover {
 /// 看板卡片拖拽载荷（跨列 = 按分组维度改写字段）。
 /// 看板分桶缓存（P7）：键 = 视图任务 Rc（持有引用防地址复用）+ 分组档 + 今天日界。
 struct KanbanCache {
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    indices: std::rc::Rc<Vec<usize>>,
     group_by: kanban_group::GroupBy,
     today_zero: i64,
     buckets: HashMap<String, Vec<usize>>,
@@ -383,7 +383,7 @@ struct KanbanCache {
 
 /// 矩阵四象限缓存（P7）：键 = 视图任务 Rc + 今天日界；含格内行高。
 struct MatrixCache {
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    indices: std::rc::Rc<Vec<usize>>,
     today_end: i64,
     /// 四象限下标（Rc：render 每帧只克隆指针，不复制下标数组）。
     quadrants: [std::rc::Rc<Vec<usize>>; 4],
@@ -394,14 +394,14 @@ struct MatrixCache {
 
 /// 日历按日索引缓存（P2）：键 = 视图任务 Rc + 日期口径；月/周/年/议程共用。
 struct CalendarIndex {
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    indices: std::rc::Rc<Vec<usize>>,
     field: CalendarDateField,
     by_day: HashMap<String, Vec<usize>>,
 }
 
 /// 日历右栏派生缓存：键 = 任务 Rc（持有引用防地址复用）+ 档位 + 范围首日 + 口径 + 今天。
 struct CalendarPanelCache {
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    indices: std::rc::Rc<Vec<usize>>,
     sub_mode: CalendarSubMode,
     range_start: i64,
     field: CalendarDateField,
@@ -1097,7 +1097,7 @@ enum AgendaRow {
 
 /// 议程档派生缓存：键 = 任务 Rc + 月份 + 日期口径（含行高与总数）。
 struct AgendaCache {
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    indices: std::rc::Rc<Vec<usize>>,
     month: i64,
     field: CalendarDateField,
     rows: std::rc::Rc<Vec<AgendaRow>>,
@@ -1109,17 +1109,16 @@ struct AgendaCache {
 
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
 type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
-/// 时间轴按天分组缓存：键 =（可见任务 Rc 身份, 范围首日, 天数）。
+/// 时间轴按天分组缓存：键 =（可见任务下标 Rc 身份, 范围首日, 天数）。
 ///
-/// 时间轴档每帧都会重绘；先前实现每帧遍历全部可见任务并 `task.clone()` 入
-/// by_day，再逐日整表 clone（50k 库滚动时 p95 被这条路径抬高）。按引用身份
-/// 缓存后，仅在行模型或范围变化时重建一次。
+/// 时间轴档每帧都会重绘；分组只存快照下标 + 时段块，渲染时按快照借任务，
+/// 不再克隆任务本体。
 type TimelineCache = std::cell::RefCell<
     Option<(
-        std::rc::Rc<Vec<TodoTaskListItem>>,
+        std::rc::Rc<Vec<usize>>,
         i64,
         i64,
-        std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>>,
+        std::rc::Rc<HashMap<i64, Vec<(usize, logic::TaskTimeBlock)>>>,
     )>,
 >;
 
@@ -1203,10 +1202,8 @@ struct RowsCache {
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
-    /// 可见任务在快照 `tasks` 里的有序下标（行模型共用；任务本体不复制）。
+    /// 可见任务在快照 `tasks` 里的有序下标（行模型与全部视图共用；任务本体不复制）。
     indices: std::rc::Rc<Vec<usize>>,
-    /// 视图消费者按需物化的可见任务副本（默认列表视图不触发；随缓存换代回收）。
-    tasks_owned: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
     /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
     sizes: std::rc::Rc<Vec<Size<Pixels>>>,
     /// 列表内容总高（滚动条 content 与虚拟列表共用；不再每帧求和）。
@@ -2387,10 +2384,10 @@ impl OrbitApp {
                 .as_ref()
                 .is_some_and(|cached| std::rc::Rc::ptr_eq(cached, &indices))
                 || self.table_synced.get() != time_synced;
-            let tasks = if refresh_data {
-                self.table_indices = Some(indices);
+            let synced_indices = if refresh_data {
+                self.table_indices = Some(indices.clone());
                 self.table_synced.set(time_synced);
-                Some(self.visible_tasks_shared())
+                Some(indices)
             } else {
                 None
             };
@@ -2402,9 +2399,10 @@ impl OrbitApp {
                 };
                 view.update(cx, |view, cx| {
                     view.set_sort(sort_key, sort_dir, cx);
-                    if let Some(tasks) = &tasks {
-                        view.set_data(
-                            tasks.as_slice(),
+                    if let Some(indices) = &synced_indices {
+                        view.set_data_from_indices(
+                            &snapshot.tasks,
+                            indices,
                             projects,
                             &snapshot.labels,
                             &snapshot.task_label_index,
@@ -4282,9 +4280,11 @@ impl OrbitApp {
         };
         let now = self.now_ms();
         let today_zero = date_utils::start_of_day(now);
-        let ids: Vec<(i64, i64)> = self
-            .visible_tasks()
+        let visible = self.visible_indices_shared();
+        let snapshot_tasks = self.snapshot_tasks();
+        let ids: Vec<(i64, i64)> = visible
             .iter()
+            .filter_map(|index| snapshot_tasks.get(*index))
             .filter(|task| task.done == 0 && task.due_date.is_some_and(|due| due < now))
             .filter_map(|task| task.due_date.map(|due| (task.id, due)))
             .collect();
@@ -4617,9 +4617,10 @@ impl Render for OrbitApp {
             // 验收探针：批量工具条（选中前 3 条）与 Argus 确认弹层各采一张。
             if !self.batch_probed && probes.batch {
                 self.batch_probed = true;
-                self.selected_ids = self
-                    .visible_tasks()
+                let visible = self.visible_indices_shared();
+                self.selected_ids = visible
                     .iter()
+                    .filter_map(|index| self.snapshot_tasks().get(*index))
                     .take(3)
                     .map(|task| task.id)
                     .collect();
@@ -4637,15 +4638,20 @@ impl Render for OrbitApp {
             }
             if !self.confirm_probed && probes.confirm {
                 self.confirm_probed = true;
-                if let Some(task) = self.visible_tasks().first().cloned() {
+                let first = self
+                    .visible_indices_shared()
+                    .first()
+                    .copied()
+                    .and_then(|index| self.snapshot_tasks().get(index))
+                    .map(|task| (task.id, task.title.clone()));
+                if let Some((task_id, task_title)) = first {
                     self.confirm = Some(Confirm {
                         title: "删除任务",
                         message: format!(
-                            "「{}」会移入回收站，可在回收站恢复。确定删除？",
-                            task.title
+                            "「{task_title}」会移入回收站，可在回收站恢复。确定删除？"
                         ),
                         label: "删除",
-                        kind: ConfirmKind::DeleteTask(task.id),
+                        kind: ConfirmKind::DeleteTask(task_id),
                         hold_seconds: 0,
                         danger: true,
                     });
@@ -4655,8 +4661,13 @@ impl Render for OrbitApp {
         }
         if !self.task_menu_probed && self.phase == Phase::Ready && probes.task_menu {
             self.task_menu_probed = true;
-            if let Some(task) = self.visible_tasks().first().cloned() {
-                let task_id = task.id;
+            let first_id = self
+                .visible_indices_shared()
+                .first()
+                .copied()
+                .and_then(|index| self.snapshot_tasks().get(index))
+                .map(|task| task.id);
+            if let Some(task_id) = first_id {
                 self.open_task_menu(task_id, point(px(420.), px(220.)), window, cx);
             }
         }

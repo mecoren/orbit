@@ -114,6 +114,27 @@ function extractFunctionBody(source, name) {
 
 function checkSourceGuards() {
   const errors = [];
+  // 视图零拷贝守卫：可见任务下标由全部视图共享，禁止恢复整表任务 clone 缓存。
+  const queriesPath = path.join(SHELL_SRC, "app", "queries.rs");
+  try {
+    const queries = fs.readFileSync(queriesPath, "utf8");
+    for (const forbidden of ["visible_tasks_shared", "tasks_owned"]) {
+      if (queries.includes(forbidden)) {
+        errors.push(`app/queries.rs 残留整表任务 clone 路径 ${forbidden}（视图必须按下标借用快照）`);
+      }
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 app/queries.rs: ${error.message}`);
+  }
+  const tablePath = path.join(SHELL_SRC, "views", "table.rs");
+  try {
+    const table = fs.readFileSync(tablePath, "utf8");
+    if (!table.includes("set_data_from_indices")) {
+      errors.push("views/table.rs 缺少 set_data_from_indices（表格必须按下标建行，不得 clone 可见任务）");
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 views/table.rs: ${error.message}`);
+  }
   for (const guard of SOURCE_GUARDS) {
     const file = path.join(SHELL_SRC, guard.file);
     let source;

@@ -379,9 +379,12 @@ impl TableView {
         }
     }
 
-    pub fn set_data(
+    /// 按快照任务下标构建表格行模型（不 clone 整表任务，直接借快照切片）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_data_from_indices(
         &mut self,
         tasks: &[TodoTaskListItem],
+        indices: &[usize],
         projects: Vec<TodoProject>,
         labels: &[TodoLabel],
         task_label_index: &HashMap<i64, Vec<i64>>,
@@ -391,6 +394,7 @@ impl TableView {
         let today_zero = crate::logic::today_zero();
         self.rows = Rc::new(build_rows(
             tasks,
+            indices,
             &projects,
             labels,
             task_label_index,
@@ -2127,6 +2131,7 @@ fn empty_state(p: &Palette, app: WeakEntity<OrbitApp>) -> AnyElement {
 /// 任务 + 项目快照 → 渲染行模型（含日期文案与逾期判定，渲染期不再查询）。
 fn build_rows(
     tasks: &[TodoTaskListItem],
+    indices: &[usize],
     projects: &[TodoProject],
     labels: &[TodoLabel],
     task_label_index: &HashMap<i64, Vec<i64>>,
@@ -2136,8 +2141,7 @@ fn build_rows(
     let now = chrono::Local::now().timestamp_millis();
     let projects = project_map(projects);
     let labels = label_map(labels);
-    tasks
-        .iter()
+    crate::logic::visible_task_refs(tasks, indices)
         .map(|task| {
             build_row(
                 task,

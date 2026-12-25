@@ -914,6 +914,14 @@ pub struct ListProjection {
     pub indices: Vec<usize>,
 }
 
+/// 按可见下标借用任务切片（视图零拷贝口径：不 clone 任务本体）。
+pub fn visible_task_refs<'a>(
+    tasks: &'a [TodoTaskListItem],
+    indices: &'a [usize],
+) -> impl Iterator<Item = &'a TodoTaskListItem> + 'a {
+    indices.iter().filter_map(move |index| tasks.get(*index))
+}
+
 /// 构建当前视图的有序行：先过滤/排序，再按 React 规则分段。
 ///
 /// `collapsed` 保存已折叠段头 key；折叠段的成员行跳过但段头仍显示。

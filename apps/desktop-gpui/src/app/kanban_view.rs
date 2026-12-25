@@ -269,9 +269,9 @@ impl OrbitApp {
     }
     pub(super) fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let tasks = self.visible_tasks_shared();
+        let indices = self.visible_indices_shared();
         // 视图级空态：无任务时不再铺空列（Tauri 看板同口径）。
-        if tasks.is_empty() {
+        if indices.is_empty() {
             return widgets::card(&p)
                 .flex()
                 .flex_col()
@@ -312,12 +312,12 @@ impl OrbitApp {
             .map(|snapshot| &snapshot.task_primary_label)
             .unwrap_or(&empty_task_label);
 
-        // P7：分桶与列定义只在视图任务换代 / 分组档 / 日界变化时重算（持有 Rc
-        // 防地址复用）；标签/项目映射也只在换代时构建，不再每帧克隆。
+        // P7：分桶与列定义只在可见下标换代 / 分组档 / 日界变化时重算（持有 Rc
+        // 防地址复用）；分桶存快照下标，渲染直接按快照借任务，不 clone 整表。
         {
             let mut cache = self.kanban_cache.borrow_mut();
             let stale = !cache.as_ref().is_some_and(|cached| {
-                std::rc::Rc::ptr_eq(&cached.tasks, &tasks)
+                std::rc::Rc::ptr_eq(&cached.indices, &indices)
                     && cached.group_by == group_by
                     && cached.today_zero == today_zero
             });
@@ -364,13 +364,17 @@ impl OrbitApp {
                             .collect()
                     })
                     .unwrap_or_default();
+                let tasks = self.snapshot_tasks();
                 let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
-                for (index, task) in tasks.iter().enumerate() {
+                for &task_index in indices.iter() {
+                    let Some(task) = tasks.get(task_index) else {
+                        continue;
+                    };
                     let key = kanban_group::task_column_key(task, group_by, &context);
-                    buckets.entry(key).or_default().push(index);
+                    buckets.entry(key).or_default().push(task_index);
                 }
                 *cache = Some(KanbanCache {
-                    tasks: tasks.clone(),
+                    indices: indices.clone(),
                     group_by,
                     today_zero,
                     buckets,
@@ -382,6 +386,7 @@ impl OrbitApp {
         let kanban_cache = self.kanban_cache.borrow();
         let kanban_cache = kanban_cache.as_ref().expect("看板分桶缓存已建立");
         let defs = kanban_cache.columns.clone();
+        let tasks = self.snapshot_tasks();
         {
             let mut scrolls = self.kanban_column_scrolls.borrow_mut();
             scrolls.retain(|key, _| defs.iter().any(|def| &def.key == key));
@@ -405,7 +410,9 @@ impl OrbitApp {
                 .take(shown)
                 .enumerate()
                 .map(|(card_index, item_index)| {
-                    let task = &tasks[*item_index];
+                    let Some(task) = tasks.get(*item_index) else {
+                        return div().into_any_element();
+                    };
                     let id = task.id;
                     let done = task.done != 0;
                     // A8：多选态（与列表/表格同口径）：卡片换多选框、选中底色、左缘优先级条。

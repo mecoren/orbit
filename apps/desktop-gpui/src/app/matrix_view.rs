@@ -7,8 +7,8 @@ use super::*;
 impl OrbitApp {
     pub(super) fn matrix_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let tasks = self.visible_tasks_shared();
-        if tasks.is_empty() {
+        let indices = self.visible_indices_shared();
+        if indices.is_empty() {
             return widgets::card(&p)
                 .flex()
                 .flex_col()
@@ -24,15 +24,20 @@ impl OrbitApp {
                 .into_any_element();
         }
         let today_end = date_utils::start_of_day(self.now_ms()) + DAY_MS;
-        // P7：四象限分桶与行高只在视图任务换代 / 跨日时重算，不逐帧全量扫。
+        // P7：四象限分桶与行高只在可见下标换代 / 跨日时重算；存快照下标，
+        // 渲染时按当前快照借任务（内容 patch 无需重建分桶）。
         {
             let mut cache = self.matrix_cache.borrow_mut();
             let stale = !cache.as_ref().is_some_and(|cached| {
-                std::rc::Rc::ptr_eq(&cached.tasks, &tasks) && cached.today_end == today_end
+                std::rc::Rc::ptr_eq(&cached.indices, &indices) && cached.today_end == today_end
             });
             if stale {
+                let tasks = self.snapshot_tasks();
                 let mut quadrants: [Vec<usize>; 4] = Default::default();
-                for (task_index, task) in tasks.iter().enumerate() {
+                for &task_index in indices.iter() {
+                    let Some(task) = tasks.get(task_index) else {
+                        continue;
+                    };
                     let Some(index) = logic::matrix_quadrant(task, today_end) else {
                         continue;
                     };
@@ -50,7 +55,7 @@ impl OrbitApp {
                     .each_ref()
                     .map(|rows| rows.iter().map(|row| f32::from(row.height)).sum::<f32>());
                 *cache = Some(MatrixCache {
-                    tasks: tasks.clone(),
+                    indices: indices.clone(),
                     today_end,
                     quadrants,
                     sizes,
@@ -79,17 +84,13 @@ impl OrbitApp {
         for (index, (label, quadrant_color, roman)) in labels.into_iter().enumerate() {
             let indices = matrix_cache.quadrants[index].clone();
             let sizes = matrix_cache.sizes[index].clone();
-            let tasks_for_list = tasks.clone();
             let list = v_virtual_list(
                 cx.entity(),
                 ("matrix-list", index),
                 sizes,
                 move |this, range, _window, cx| {
                     range
-                        .map(|row| {
-                            let task = &tasks_for_list[indices[row]];
-                            this.matrix_task_row(&p, task, frame_now, cx)
-                        })
+                        .map(|row| this.matrix_task_row(&p, indices[row], frame_now, cx))
                         .collect::<Vec<_>>()
                 },
             )
@@ -224,10 +225,13 @@ impl OrbitApp {
     pub(super) fn matrix_task_row(
         &self,
         p: &Palette,
-        task: &TodoTaskListItem,
+        task_index: usize,
         now: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Some(task) = self.snapshot_tasks().get(task_index) else {
+            return div().into_any_element();
+        };
         let p = *p;
         let id = task.id;
         let done = task.done != 0;
