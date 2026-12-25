@@ -2838,6 +2838,15 @@ pub fn capacity_hint(load: i64, budget: Option<i64>) -> String {
     }
 }
 
+/// 容量提示的悬停说明（Tauri `today-strip.tsx` 三段 TooltipContent 同文）。
+pub fn capacity_tooltip(load: i64, budget: Option<i64>) -> &'static str {
+    match capacity_status(load, budget).0 {
+        CapacityLevel::Over => "已超出每日容量，考虑顺延部分任务或延长预算",
+        CapacityLevel::Tight => "接近每日容量上限",
+        _ => "今日排程量按未完成任务的预计时长合计（未设时长不计）",
+    }
+}
+
 /// 表头拖拽重排：把 `dragged` 与相邻的可见项交换槽位。
 ///
 /// `hidden` 中的项保持原槽位（跳过它们找邻居），用于表格列拖拽；

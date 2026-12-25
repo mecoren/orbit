@@ -51,3 +51,29 @@ node scripts/parity-report.mjs
 - 阶段二分支 `gpui/r68-phase2-ui` → 校验后合并 `main` → 推送。
 - 阶段三分支 `gpui/r68-phase3-perf` → 校验后合并 `main` → 推送。
 - 收口文档、CHANGELOG、docs 索引与终验读数单独提交并推送。
+
+## 阶段一 · 落地与审计（2026-12-25）
+
+### F1 今日条提示与容量语义（已落地）
+
+- `logic::capacity_tooltip(load, budget)` 纯函数：over →「已超出每日容量，考虑顺延部分任务或延长预算」、tight →「接近每日容量上限」、其余（unknown/ok）→「今日排程量按未完成任务的预计时长合计（未设时长不计）」，与 Tauri `today-strip.tsx` 三段 TooltipContent 逐字同文。
+- `app/todo_page.rs::today_strip`：「今日已达成」整段挂 `ui::tooltip::trigger`（「今天完成的任务数（本地日界）」），数字在 `done > 0` 时取 `p.ok` 成功色并加粗（Tauri 同行口径）；容量提示挂三段动态 tooltip；预算输入补 `accessibility_id("capacity-input")` + `aria_label("每日容量预算（分钟）")`（placeholder `480` 既有）。
+- 调用点 `card_header` 与 `calendar_card` 同步传入 `cx`；日期/清单/看板/矩阵/日历五档共用同一今日条。
+- 验证：`pure_logic` **190 passed**（`capacity_hint_matches_tauri_wording` 扩展 5 条 tooltip 断言）；check / clippy / fmt 0；`gpui-style-audit` 108/108、`gpui-parity` 138/23/15、`ui-entry-parity`、`parity-report` 14/14。
+
+### F2 Tauri↔GPUI 功能面深度复核
+
+方法：提取 `apps/desktop-tauri/src/features/todo/desktop/*.tsx` 中全部含中文的用户可见字符串，与 `apps/desktop-gpui/src/**/*.rs` 做差集（88 条），逐条在 GPUI 源码定位等价实现并归因：
+
+| 域 | Tauri 差异条目（代表） | GPUI 现状 | 结论 |
+| --- | --- | --- | --- |
+| 今日条 | 「接近每日容量上限」「每日容量预算（分钟）」 | 本阶段 F1 补 tooltip 三段 + aria_label | ✅ 本轮补齐 |
+| 日历/年视图 | 拖改期 toast 描述（原时刻已保留/开始时刻与时长已更新/原为截止倒推块）、节假日已更新、`M月d日 EEEE` 格式串、休/班 aria 后缀 | `calendar_view.rs` 拖拽提交同时写 start/due/duration 并提示；节假日徽标与 2026 年视图在位；`format` 串为 date-fns 语法 | ✅ 等价 |
+| 看板/表格/列表 | 「Ctrl+Z 可撤销」、批量失败前缀、表格批量条「设为高优先级/改期…/移入未分组」、顺延逾期失败/无可顺延 | `app/cards.rs` 共享批量条含优先级/改期（今天/明天/下周一/清除）/移动项目/标签/复制；`app.rs::rollover_overdue` 同句「没有逾期任务可顺延」与逐条容错 | ✅ 等价 |
+| 任务面板 | 「正在加载更多…」「向下滚动加载更多/更早」 | GPUI 全量快照 + 虚拟窗，无分页加载条（架构等价） | ✅ 等价 |
+| 详情/新建/子任务 | 描述占位「补充背景、验收标准或参考链接…」、重复间隔天数/末个、提到顶层/转独立任务/删除子任务、持续提醒开关、评论/附件/同步提示、新建标签占位 | `views/detail.rs` 全 8 区块 + 活动/附件/持续提醒/子任务 lift·promote·delete；`views/repeat_editor.rs` 日间隔与月第 N 个/末个；`views/create.rs` 描述双态 5000 上限与标签回车创建 | ✅ 等价（文案变体） |
+| 分诊/周回顾/规划/回顾/筛选/标签 | 排期与清除、归入其他项目、本轮汇总、周回顾三组处置、作息字段、暂缓一周/周期、筛选占位/提示、标签占位 | `views/triage.rs`（1-9 项目 / T/M/N/P/D / Backspace 撤销 / 汇总）、`weekly_review.rs`（顺延/排期/动一动）、`plan_day.rs`（作息/粒度/兜底）、`review.rs`（暂缓 7 天/周期）、`saved_filter.rs`、`label_manager.rs` | ✅ 等价（文案变体） |
+| 统计/侧栏/外壳/回收站/工具栏 | 近 7 天完成、只有空格、侧栏导航、顶层（不分组）、全部状态/全部优先级/排序与筛选、保留期说明、5 秒撤销 | `views/stats.rs` 含近 7 天与今日状态；`sidebar.rs` 顶层项目树；`chrome.rs` 状态/优先级筛选菜单；`trash_view.rs`/`writes.rs` 保留期与 5 秒撤销 | ✅ 等价 |
+| 快速添加/项目 | 创建任务失败、任务已创建但提醒设置失败 | `app.rs::submit_quick_add` 同句 toast、在途锁、标签/提醒独立失败不回滚 | ✅ 已覆盖 |
+
+结论：差集内无整块功能域缺失；唯一实质差异（今日条悬停说明与 aria）已由 F1 补齐。复核同时确认设置 14 分区 / 顶层 5 路由 / 详情 8 区块 / 日历五档 / 看板五档 / 批量条 / 回收站 / 同步备份更新齐备，`ui-entry-parity` 与 `gpui-parity` 全绿。

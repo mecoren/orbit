@@ -1780,7 +1780,9 @@ fn reminder_presets_cover_end_day9_and_offsets() {
 
 #[test]
 fn capacity_hint_matches_tauri_wording() {
-    use orbit_gpui::logic::{CapacityLevel, capacity_hint, capacity_status, format_minutes_short};
+    use orbit_gpui::logic::{
+        CapacityLevel, capacity_hint, capacity_status, capacity_tooltip, format_minutes_short,
+    };
     assert_eq!(format_minutes_short(480), "8h");
     assert_eq!(format_minutes_short(510), "8h30m");
     assert_eq!(format_minutes_short(45), "45m");
@@ -1796,6 +1798,23 @@ fn capacity_hint_matches_tauri_wording() {
     assert_eq!(capacity_hint(230, Some(200)), "今日已排 3h50m · 超出 30m");
     assert_eq!(capacity_hint(200, Some(200)), "今日已排 3h20m · 已排满");
     assert_eq!(capacity_hint(90, Some(480)), "今日已排 1h30m / 预算 8h");
+    assert_eq!(
+        capacity_tooltip(230, Some(200)),
+        "已超出每日容量，考虑顺延部分任务或延长预算"
+    );
+    assert_eq!(
+        capacity_tooltip(200, Some(200)),
+        "已超出每日容量，考虑顺延部分任务或延长预算"
+    );
+    assert_eq!(capacity_tooltip(170, Some(200)), "接近每日容量上限");
+    assert_eq!(
+        capacity_tooltip(90, Some(480)),
+        "今日排程量按未完成任务的预计时长合计（未设时长不计）"
+    );
+    assert_eq!(
+        capacity_tooltip(90, None),
+        "今日排程量按未完成任务的预计时长合计（未设时长不计）"
+    );
 }
 
 #[test]
