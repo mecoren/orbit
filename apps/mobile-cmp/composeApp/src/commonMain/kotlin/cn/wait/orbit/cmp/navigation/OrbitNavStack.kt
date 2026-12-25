@@ -29,6 +29,13 @@ fun orbitNavKeyOf(
     depth: Int,
 ): OrbitNavKey = OrbitNavKey(screen, depth)
 
+/**
+ * 共享元素展开来源键（第四十二轮，对齐 c001apk `FeedExpansion` 做法）：
+ * 任务行的 `navTransitionSource` 在转场期间若被重组/重新放置，可凭此键接回已捕获的
+ * 来源锚点；要求同一目标（详情）在同一来源页的多个来源之间稳定且唯一，按任务 id 派生。
+ */
+fun orbitExpansionSourceKey(taskId: Long): String = "task-row-$taskId"
+
 /** 初始化空栈种子：模块栈始终至少含根页，NavDisplay 要求 backStack 非空。 */
 fun orbitNavBackStackOf(screens: List<Screen>): NavBackStack =
     navBackStackOf(*screens.mapIndexed { index, screen -> OrbitNavKey(screen, index) }.toTypedArray())

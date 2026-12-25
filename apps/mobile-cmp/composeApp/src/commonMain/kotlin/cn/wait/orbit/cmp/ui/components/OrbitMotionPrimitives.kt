@@ -6,12 +6,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -23,16 +26,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +54,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.theme.orbitSpring
 import cn.wait.orbit.cmp.core.theme.orbitTween
+import cn.wait.orbit.cmp.data.PressHighlight
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -89,8 +99,59 @@ fun OrbitPressable(
 }
 
 /**
- * 骨架屏微光块：减弱动态时退化为静态占位（不启动无限动画）。
+ * 按压高光（第四十二轮，参考 Melox `InteractiveHighlight`）：按下时在指针落点扩散柔和高光，
+ * 抬起 / 取消弹簧收回；径向渐变近似（不依赖 runtime shader），减弱动态直接落终态。
+ *
+ * 必须与 clickable 共用同一个 [interactionSource]（否则收不到按压态）；只在 Initial 通道
+ * 观察落点，不消费手势、不改布局/语义。
  */
+@Composable
+fun Modifier.orbitPressHighlight(
+    interactionSource: MutableInteractionSource,
+    shape: Shape = RectangleShape,
+    color: Color = OrbitTheme.colors.accent,
+    alpha: Float = PressHighlight.MAX_ALPHA,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val progress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = orbitSpring(dampingRatio = 0.5f, stiffness = 300f),
+        label = "orbitPressHighlight",
+    )
+    var pressPoint by remember { mutableStateOf<Offset?>(null) }
+    return this
+        .clip(shape)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                pressPoint = down.position
+                var event: androidx.compose.ui.input.pointer.PointerEvent
+                do {
+                    event = awaitPointerEvent(PointerEventPass.Initial)
+                } while (event.changes.any { it.pressed })
+            }
+        }.drawWithContent {
+            drawContent()
+            val p = progress
+            if (p <= 0f) return@drawWithContent
+            val area = Size(size.width, size.height)
+            val center = PressHighlight.center(area, pressPoint)
+            val colors =
+                listOf(
+                    color.copy(alpha = PressHighlight.alpha(alpha, p)),
+                    color.copy(alpha = 0f),
+                )
+            val brush =
+                Brush.radialGradient(
+                    colors = colors,
+                    center = center,
+                    radius = PressHighlight.radius(area, p).coerceAtLeast(1f),
+                )
+            drawRect(brush = brush, size = area)
+        }
+}
+
+/** 骨架屏微光块：减弱动态时退化为静态占位（不启动无限动画）。 */
 @Composable
 fun OrbitSkeleton(
     modifier: Modifier = Modifier,

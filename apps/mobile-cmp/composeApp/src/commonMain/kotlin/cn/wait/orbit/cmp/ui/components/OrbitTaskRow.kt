@@ -57,6 +57,7 @@ import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.LocalOrbitNavDepth
 import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.navigation.orbitExpansionSourceKey
 import cn.wait.orbit.cmp.navigation.orbitNavKeyOf
 import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
@@ -122,8 +123,9 @@ fun TaskRow(
         )
     val togglesAvailable = !selectionMode && (onToggleFavorite != null || onToggleMyDay != null)
     val rowInteraction = remember { MutableInteractionSource() }
-    // 卡片→详情展开转场（第四十轮）：仅在 NavDisplay 条目内且平台支持展开时绑定来源；
-    // 目标键与 state.openTask 推入的栈深（当前深度 + 1）同口径，按值相等命中。
+    // 卡片→详情展开转场（第四十轮；第四十二轮对齐 c001apk FeedExpansion）：仅在 NavDisplay 条目内
+    // 且平台支持展开时绑定来源；目标键与 state.openTask 推入的栈深（当前深度 + 1）同口径，按值相等命中；
+    // 补 sourceKey 让来源行被重组/重新放置时能接回已捕获锚点，容器色取行实际底色（卡片面或页底）。
     val navDepth = LocalOrbitNavDepth.current
     val expansionSupported = remember { orbitNavExpansionSupported() }
     val expandRoute = if (navDepth != null && expansionSupported) {
@@ -131,6 +133,7 @@ fun TaskRow(
     } else {
         null
     }
+    val rowSurfaceColor = if (edge == OrbitCardEdge.NONE) colors.background else colors.surface
     val baseModifier = modifier
         .fillMaxWidth()
         .then(
@@ -138,7 +141,8 @@ fun TaskRow(
                 Modifier.navTransitionSource(
                     route = expandRoute,
                     cornerRadius = OrbitShapes.radiusMedium.dp,
-                    containerColor = colors.background,
+                    containerColor = rowSurfaceColor,
+                    sourceKey = orbitExpansionSourceKey(task.id),
                 )
             } else {
                 Modifier

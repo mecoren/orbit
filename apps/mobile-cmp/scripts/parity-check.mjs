@@ -547,6 +547,22 @@ check('第四十一轮：快速捕获 2.0（解析扩展/字段锁定/预览）'
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round41QuickParseTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round41QuickCaptureUiTest.kt')));
 
+// 4.43 第四十二轮：参考 c001apk / Melox 的交互升级（转场来源键 / 按压高光 / 设置搜索）
+check('第四十二轮：共享元素展开来源键与行底色容器',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitNavStack.kt').includes('fun orbitExpansionSourceKey(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt').includes('sourceKey = orbitExpansionSourceKey(task.id)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt').includes('containerColor = rowSurfaceColor'));
+check('第四十二轮：按压高光（Melox InteractiveHighlight 思路）',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/PressHighlight.kt').includes('object PressHighlight') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt').includes('fun Modifier.orbitPressHighlight(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt').includes('orbitPressHighlight(interaction, shape)'));
+check('第四十二轮：设置项搜索索引与设置页搜索框',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/SettingsSearch.kt').includes('object SettingsSearch') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('SettingsSearch.match(query)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('settings-search-results') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round42InteractionTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round42InteractionUiTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

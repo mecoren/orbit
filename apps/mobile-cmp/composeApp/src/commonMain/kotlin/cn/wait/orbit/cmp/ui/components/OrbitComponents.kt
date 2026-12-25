@@ -144,10 +144,11 @@ fun Modifier.orbitClickable(
     onClick: () -> Unit,
     enabled: Boolean = true,
     role: Role? = null,
+    interactionSource: MutableInteractionSource? = null,
 ): Modifier {
-    val interactionSource = remember { MutableInteractionSource() }
+    val source = remember(interactionSource) { interactionSource ?: MutableInteractionSource() }
     return clickable(
-        interactionSource = interactionSource,
+        interactionSource = source,
         indication = LocalIndication.current,
         enabled = enabled,
         role = role,
@@ -327,6 +328,7 @@ fun OrbitIconButton(
             modifier
                 .sizeIn(minWidth = minTarget, minHeight = minTarget)
                 .clip(CircleShape)
+                .orbitPressHighlight(interaction, CircleShape)
                 .orbitHoverFocusRing(interaction, cornerRadius = minTarget / 2)
                 .clickable(
                     interactionSource = interaction,
@@ -400,12 +402,14 @@ fun OrbitChip(
         animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
         label = "chip-text",
     )
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .clip(shape)
             .background(background)
             .border(1.dp, borderColor, shape)
-            .orbitClickable(onClick = onClick)
+            .orbitPressHighlight(interaction, shape)
+            .orbitClickable(onClick = onClick, interactionSource = interaction)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
