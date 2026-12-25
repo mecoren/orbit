@@ -113,11 +113,19 @@ function selfTest() {
   const failGate = evaluateScorecard({ result: ok, baseline: { ...base, gates: { ...base.gates, '20000.a': { op: '<=', limit: 4 } } } });
   const failMetric = evaluateScorecard({ result: { workloads: { ...ok.workloads, 20000: { b: 10 } } }, baseline: base });
   const failThreshold = evaluateScorecard({ result: ok, baseline: { ...base, gates: { '20000.a': { op: '<=', limit: Number.NaN } } } });
+  const lowWriteAmp = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], createWriteAmplificationRatio: 999 } } },
+    baseline: {
+      ...base,
+      gates: { '20000.createWriteAmplificationRatio': { op: '>=', limit: 1000 } },
+    },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
     ['missing required metric fails', failMetric.failures.length > 0],
     ['invalid threshold fails', failThreshold.failures.length > 0],
+    ['structural write amplification below 1000x fails', lowWriteAmp.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);

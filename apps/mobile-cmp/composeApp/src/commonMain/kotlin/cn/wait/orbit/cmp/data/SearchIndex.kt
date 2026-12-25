@@ -5,7 +5,8 @@ import cn.wait.orbit.cmp.data.model.Task
 /**
  * 任务搜索文档：缓存小写投影，查询时避免逐字符 ignoreCase 扫描与额外分配。
  *
- * 只挂在内存派生索引上，与 activeTasks 同序对齐；任务更新时仅重建变更项。
+ * 只挂在内存派生索引上；文档按任务 id 存储，与 activeTasks 顺序解耦，因此首尾
+ * 增删或回收站移入移出时无需重建全量文档。
  */
 internal class SearchDoc(
     private val titleLower: String,
@@ -31,27 +32,30 @@ internal class SearchDoc(
 }
 
 /**
- * 增量搜索索引：与 activeTasks 同序的基础搜索文档 + updatedAt 降序桶。
+ * 增量搜索索引：按任务 id 持有基础搜索文档 + 变更 overlay，日期桶保存当前
+ * activeTasks 顺序下的索引，查询时按 updatedAt 降序、同桶按 active 顺序稳定遍历。
  *
- * 同序任务更新只把新文档叠加到 id→SearchDoc overlay（不复制 100k 文档数组），
- * 叠加层超过阈值才折叠重建；`updatedAt` 真正变化时重建日期桶。日期桶内索引
- * 天然按 active 顺序递增，命中上限后可直接提前结束，与全表稳定排序结果一致。
- * 增删/重排返回 null，由仓库下次查询重建。
+ * 同序字段更新只叠加变更文档；新建/软删/恢复/跨日更新等结构或日期变化只需
+ * 扫描原始 int 重建日期桶，不重建 10 万条小写文档。只有增删、重排等无法用
+ * 增量表达的操作才整体重建（[build]）。
  */
 internal class SearchIndex private constructor(
     val source: List<Task>,
-    private val docs: List<SearchDoc>,
+    private val docs: Map<Long, SearchDoc>,
     private val overlays: Map<Long, SearchDoc>?,
     private val buckets: List<DayBucket>,
 ) {
     private class DayBucket(
+        val day: Int,
         val indices: IntArray,
     )
+
+    private fun docOf(task: Task): SearchDoc = overlays?.get(task.id) ?: docs[task.id] ?: SearchDoc.from(task)
 
     fun docAt(
         index: Int,
         task: Task,
-    ): SearchDoc = overlays?.get(task.id) ?: docs[index]
+    ): SearchDoc = docOf(task)
 
     fun forEachTaskInOrder(
         tasks: List<Task>,
@@ -65,7 +69,7 @@ internal class SearchIndex private constructor(
         }
     }
 
-    /** 通用同序更新（不看旧值）：供纯逻辑测试/调用方逐项对齐。 */
+    /** 通用同序更新（不看旧值）：供纯逻辑测试/调用方逐项对齐；结构变化返回 null。 */
     fun updated(
         previous: List<Task>,
         next: List<Task>,
@@ -73,22 +77,22 @@ internal class SearchIndex private constructor(
         if (source !== previous) return null
         if (next === previous) return this
         if (next.size != previous.size) return null
-        val nextDocs = ArrayList<SearchDoc>(next.size)
+        val updates = LinkedHashMap<Long, Task>()
         var dayChanged = false
         for (i in next.indices) {
             val before = previous[i]
             val after = next[i]
             when {
-                after === before -> nextDocs += docs[i]
+                after === before -> Unit
                 after.id != before.id -> return null
                 else -> {
-                    nextDocs += SearchDoc.from(after)
+                    updates[after.id] = after
                     if (after.updatedAt != before.updatedAt) dayChanged = true
                 }
             }
         }
-        val nextBuckets = if (dayChanged) buildBuckets(next) else buckets
-        return SearchIndex(next, nextDocs, null, nextBuckets)
+        if (updates.isEmpty()) return null
+        return withUpdates(previous, next, updates, dayChanged)
     }
 
     /**
@@ -104,27 +108,49 @@ internal class SearchIndex private constructor(
         if (source !== previous) return null
         if (updates.isEmpty()) return if (next === previous) this else null
         if (next.size != previous.size) return null
-        val merged = HashMap<Long, SearchDoc>((overlays?.size ?: 0) + updates.size)
+        return withChanges(previous, next, updates, structural = false, updatedAtChanged = updatedAtChanged)
+    }
+
+    /**
+     * 结构变更（首尾增删、回收站移入移出）与字段更新共用入口：[updates] 包含
+     * 所有新增/更新的 active 任务；[structural] 为真或 updatedAt 变化时只重建
+     * 日期桶索引，文档仍复用基础表与 overlay。
+     */
+    fun withChanges(
+        previous: List<Task>,
+        next: List<Task>,
+        updates: Map<Long, Task>,
+        structural: Boolean,
+        updatedAtChanged: Boolean,
+    ): SearchIndex? {
+        if (source !== previous) return null
+        val merged = HashMap<Long, SearchDoc>((overlays?.size ?: 0) + updates.size + 1)
         overlays?.let(merged::putAll)
         for ((id, task) in updates) merged[id] = SearchDoc.from(task)
-        // 跨日编辑会改变 updatedAt：只重建日期桶顺序，基础文档仍复用 overlay，
-        // 避免为少量变更重建 10 万条小写搜索文档。
-        val nextBuckets = if (updatedAtChanged) buildBuckets(next) else buckets
-        if (merged.size >= OVERLAY_LIMIT) {
-            val nextDocs = ArrayList<SearchDoc>(next.size)
-            for (i in next.indices) {
-                val task = next[i]
-                nextDocs += merged[task.id] ?: docs[i]
+        val nextBuckets =
+            when {
+                structural -> buildBuckets(next)
+                updatedAtChanged -> updateBuckets(buckets, previous, next) ?: buildBuckets(next)
+                else -> buckets
             }
-            return SearchIndex(next, nextDocs, null, nextBuckets)
+        if (merged.size >= OVERLAY_LIMIT) {
+            val folded = HashMap<Long, SearchDoc>(next.size * 2)
+            for (task in next) {
+                folded[task.id] = merged[task.id] ?: docs[task.id] ?: SearchDoc.from(task)
+            }
+            return SearchIndex(next, folded, null, nextBuckets)
         }
-        return SearchIndex(next, docs, merged, nextBuckets)
+        return SearchIndex(next, docs, merged.ifEmpty { null }, nextBuckets)
     }
 
     companion object {
         private const val OVERLAY_LIMIT = 128
 
-        fun build(tasks: List<Task>): SearchIndex = SearchIndex(tasks, tasks.map(SearchDoc::from), null, buildBuckets(tasks))
+        fun build(tasks: List<Task>): SearchIndex {
+            val docs = HashMap<Long, SearchDoc>(tasks.size * 2)
+            for (task in tasks) docs[task.id] = SearchDoc.from(task)
+            return SearchIndex(tasks, docs, null, buildBuckets(tasks))
+        }
 
         private fun buildBuckets(tasks: List<Task>): List<DayBucket> {
             if (tasks.isEmpty()) return emptyList()
@@ -140,7 +166,64 @@ internal class SearchIndex private constructor(
                 val pos = indexDescending(distinct, tasks[i].updatedAt)
                 if (pos >= 0) arrays[pos][fill[pos]++] = i
             }
-            return distinct.indices.map { DayBucket(arrays[it]) }.filter { it.indices.isNotEmpty() }
+            return distinct.indices.map { DayBucket(distinct[it], arrays[it]) }.filter { it.indices.isNotEmpty() }
+        }
+
+        /**
+         * 同序更新且只有少量任务跨日（updatedAt 变化）时，仅把变化索引从旧桶搬到
+         * 新桶，不重建 10 万任务的日期桶表。索引位置保持不变，桶内仍按 active 顺序。
+         */
+        private fun updateBuckets(
+            existing: List<DayBucket>,
+            previous: List<Task>,
+            next: List<Task>,
+        ): List<DayBucket>? {
+            if (previous.size != next.size) return null
+            val byDay = HashMap<Int, IntArray>(existing.size * 2)
+            for (bucket in existing) byDay[bucket.day] = bucket.indices
+            var changed = false
+            for (i in next.indices) {
+                val before = previous[i]
+                val after = next[i]
+                if (before.updatedAt == after.updatedAt) continue
+                if (before.id != after.id) return null
+                changed = true
+                val oldArr = byDay[before.updatedAt] ?: return null
+                val oldPos = binarySearch(oldArr, i)
+                if (oldPos < 0) return null
+                if (oldArr.size == 1) {
+                    byDay.remove(before.updatedAt)
+                } else {
+                    val remaining = IntArray(oldArr.size - 1)
+                    for (j in 0 until oldPos) remaining[j] = oldArr[j]
+                    for (j in oldPos until remaining.size) remaining[j] = oldArr[j + 1]
+                    byDay[before.updatedAt] = remaining
+                }
+                val newArr = byDay[after.updatedAt] ?: IntArray(0)
+                val insertAt = -(binarySearch(newArr, i) + 1)
+                val grown = IntArray(newArr.size + 1)
+                for (j in 0 until insertAt) grown[j] = newArr[j]
+                grown[insertAt] = i
+                for (j in insertAt until newArr.size) grown[j + 1] = newArr[j]
+                byDay[after.updatedAt] = grown
+            }
+            if (!changed) return existing
+            return byDay.keys.sortedDescending().map { DayBucket(it, byDay.getValue(it)) }
+        }
+
+        private fun binarySearch(
+            array: IntArray,
+            target: Int,
+        ): Int {
+            var low = 0
+            var high = array.size - 1
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                val value = array[mid]
+                if (value == target) return mid
+                if (value < target) low = mid + 1 else high = mid - 1
+            }
+            return -(low + 1)
         }
 
         private fun indexDescending(

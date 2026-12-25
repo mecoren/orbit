@@ -1,5 +1,5 @@
 {
-  "$comment": "CMP 桌面性能记分板（第三十九轮更新，2026-12-24）。gates 为 fail-closed 拦截阈值，measured 为最近一次实测；--record 只回写 measured，不改 gates。写放大 = 单任务编辑持久化总字节 / 完整快照字节的倒数；单条与 2k 批量均要求 >=1000x。",
+  "$comment": "CMP 桌面性能记分板（第四十一轮更新，2026-12-25）。gates 为 fail-closed 拦截阈值，measured 为最近一次实测；--record 只回写 measured，不改 gates。写放大 = 完整快照字节 / 单次操作落盘字节；单任务编辑、2k 批量与结构变更（新建/软删/恢复）均要求 >=1000x。",
   "$measurement": "CmpScorecardTest：1k/20k/100k 任务；过滤+排序/搜索/统计/单条勾选 200 次/批量完成 2k/JSON 编解码/冷加载/堆；新增搜索与统计的编辑后+缓存命中延迟、列表投影缓存命中、2k 批量落盘字节与写放大。",
   "requiredMetrics": [
     "heapMb",
@@ -29,7 +29,27 @@
     "batchPersistBytes",
     "batchSnapshotWrites",
     "batchJournalAppends",
-    "batchWriteAmplificationRatio"
+    "batchWriteAmplificationRatio",
+    "createTaskMs",
+    "createSearchMs",
+    "deleteTaskMs",
+    "deleteSearchMs",
+    "restoreTaskMs",
+    "createPersistBytes",
+    "createWriteCalls",
+    "createSnapshotWrites",
+    "createJournalAppends",
+    "createWriteAmplificationRatio",
+    "deletePersistBytes",
+    "deleteWriteCalls",
+    "deleteSnapshotWrites",
+    "deleteJournalAppends",
+    "deleteWriteAmplificationRatio",
+    "restorePersistBytes",
+    "restoreWriteCalls",
+    "restoreSnapshotWrites",
+    "restoreJournalAppends",
+    "restoreWriteAmplificationRatio"
   ],
   "gates": {
     "1000.heapMb": {
@@ -281,106 +301,391 @@
       "op": "==",
       "limit": 1,
       "rationale": "2k 批量完成合并为 1 帧日志追加。"
+    },
+    "1000.createTaskMs": {
+      "op": "<=",
+      "limit": 5,
+      "rationale": "实测 <1ms，留抖动余量。"
+    },
+    "1000.createSearchMs": {
+      "op": "<=",
+      "limit": 5,
+      "rationale": "实测 <1ms，留抖动余量。"
+    },
+    "1000.deleteTaskMs": {
+      "op": "<=",
+      "limit": 5,
+      "rationale": "实测 <1ms，留抖动余量。"
+    },
+    "1000.deleteSearchMs": {
+      "op": "<=",
+      "limit": 5,
+      "rationale": "实测 <1ms，留抖动余量。"
+    },
+    "1000.restoreTaskMs": {
+      "op": "<=",
+      "limit": 5,
+      "rationale": "实测 <1ms，留抖动余量。"
+    },
+    "20000.createTaskMs": {
+      "op": "<=",
+      "limit": 20,
+      "rationale": "结构变更增量派生实测数毫秒，留 3-4x 抖动余量。"
+    },
+    "20000.createSearchMs": {
+      "op": "<=",
+      "limit": 25,
+      "rationale": "结构变更增量派生实测数毫秒，留 3-4x 抖动余量。"
+    },
+    "20000.deleteTaskMs": {
+      "op": "<=",
+      "limit": 20,
+      "rationale": "结构变更增量派生实测数毫秒，留 3-4x 抖动余量。"
+    },
+    "20000.deleteSearchMs": {
+      "op": "<=",
+      "limit": 8,
+      "rationale": "结构变更增量派生实测数毫秒，留 3-4x 抖动余量。"
+    },
+    "20000.restoreTaskMs": {
+      "op": "<=",
+      "limit": 20,
+      "rationale": "结构变更增量派生实测数毫秒，留 3-4x 抖动余量。"
+    },
+    "100000.createTaskMs": {
+      "op": "<=",
+      "limit": 40,
+      "rationale": "10 万任务结构变更实测 12-21ms，留约 3x 抖动余量；相对全量重建仍是数量级下降。"
+    },
+    "100000.createSearchMs": {
+      "op": "<=",
+      "limit": 60,
+      "rationale": "10 万任务结构变更实测 12-21ms，留约 3x 抖动余量；相对全量重建仍是数量级下降。"
+    },
+    "100000.deleteTaskMs": {
+      "op": "<=",
+      "limit": 60,
+      "rationale": "10 万任务结构变更实测 12-21ms，留约 3x 抖动余量；相对全量重建仍是数量级下降。"
+    },
+    "100000.deleteSearchMs": {
+      "op": "<=",
+      "limit": 12,
+      "rationale": "10 万任务结构变更实测 12-21ms，留约 3x 抖动余量；相对全量重建仍是数量级下降。"
+    },
+    "100000.restoreTaskMs": {
+      "op": "<=",
+      "limit": 60,
+      "rationale": "10 万任务结构变更实测 12-21ms，留约 3x 抖动余量；相对全量重建仍是数量级下降。"
+    },
+    "20000.createPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "新建只追加 1 帧增量日志，实测 277-410B（完整快照 12-62MB）。"
+    },
+    "20000.createWriteCalls": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "新建合并为 1 次日志追加。"
+    },
+    "20000.createSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "新建不得触发完整快照重写。"
+    },
+    "20000.createJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "新建合并为 1 帧日志追加。"
+    },
+    "20000.createWriteAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：新建写放大 = 完整快照字节 / 增量帧字节；20k 实测 >30,000x、100k 实测 >150,000x。"
+    },
+    "20000.deletePersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "软删只追加 1 帧增量日志，实测 277-410B（完整快照 12-62MB）。"
+    },
+    "20000.deleteWriteCalls": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "软删合并为 1 次日志追加。"
+    },
+    "20000.deleteSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "软删不得触发完整快照重写。"
+    },
+    "20000.deleteJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "软删合并为 1 帧日志追加。"
+    },
+    "20000.deleteWriteAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：软删写放大 = 完整快照字节 / 增量帧字节；20k 实测 >30,000x、100k 实测 >150,000x。"
+    },
+    "20000.restorePersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "恢复只追加 1 帧增量日志，实测 277-410B（完整快照 12-62MB）。"
+    },
+    "20000.restoreWriteCalls": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "恢复合并为 1 次日志追加。"
+    },
+    "20000.restoreSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "恢复不得触发完整快照重写。"
+    },
+    "20000.restoreJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "恢复合并为 1 帧日志追加。"
+    },
+    "20000.restoreWriteAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：恢复写放大 = 完整快照字节 / 增量帧字节；20k 实测 >30,000x、100k 实测 >150,000x。"
+    },
+    "100000.createPersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "新建只追加 1 帧增量日志，实测 277-410B（完整快照 12-62MB）。"
+    },
+    "100000.createWriteCalls": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "新建合并为 1 次日志追加。"
+    },
+    "100000.createSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "新建不得触发完整快照重写。"
+    },
+    "100000.createJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "新建合并为 1 帧日志追加。"
+    },
+    "100000.createWriteAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：新建写放大 = 完整快照字节 / 增量帧字节；20k 实测 >30,000x、100k 实测 >150,000x。"
+    },
+    "100000.deletePersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "软删只追加 1 帧增量日志，实测 277-410B（完整快照 12-62MB）。"
+    },
+    "100000.deleteWriteCalls": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "软删合并为 1 次日志追加。"
+    },
+    "100000.deleteSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "软删不得触发完整快照重写。"
+    },
+    "100000.deleteJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "软删合并为 1 帧日志追加。"
+    },
+    "100000.deleteWriteAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：软删写放大 = 完整快照字节 / 增量帧字节；20k 实测 >30,000x、100k 实测 >150,000x。"
+    },
+    "100000.restorePersistBytes": {
+      "op": "<=",
+      "limit": 2000,
+      "rationale": "恢复只追加 1 帧增量日志，实测 277-410B（完整快照 12-62MB）。"
+    },
+    "100000.restoreWriteCalls": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "恢复合并为 1 次日志追加。"
+    },
+    "100000.restoreSnapshotWrites": {
+      "op": "==",
+      "limit": 0,
+      "rationale": "恢复不得触发完整快照重写。"
+    },
+    "100000.restoreJournalAppends": {
+      "op": "==",
+      "limit": 1,
+      "rationale": "恢复合并为 1 帧日志追加。"
+    },
+    "100000.restoreWriteAmplificationRatio": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "硬指标：恢复写放大 = 完整快照字节 / 增量帧字节；20k 实测 >30,000x、100k 实测 >150,000x。"
     }
   },
   "measured": {
     "schema": 1,
-    "generatedAt": 1798131952650,
-    "jvm": "25.0.5.1",
+    "generatedAt": 1798207546790,
+    "jvm": "21.0.11",
     "os": "Windows 11 amd64",
     "workloads": {
       "1000": {
-        "heapMb": 14,
-        "filterSortMs": 0.438,
-        "filterSortP95Ms": 0.47,
-        "statsMs": 1.12,
-        "statsP95Ms": 1.126,
-        "fullSnapshotBytes": 616362,
-        "encodeMs": 7.297,
-        "decodeMs": 10.156,
-        "coldLoadMs": 9.366,
-        "searchMs": 0.232,
-        "searchP95Ms": 0.348,
-        "searchWarmMs": 0.232,
-        "searchAfterEditMs": 1.051,
-        "statsWarmMs": 0.002,
-        "statsAfterEditMs": 0.491,
-        "filterWarmMs": 0.004,
-        "singleToggleAvgMs": 0.248,
-        "singleToggleP95Ms": 0.518,
+        "heapMb": 7,
+        "filterSortMs": 0.341,
+        "filterSortP95Ms": 0.352,
+        "statsMs": 0.718,
+        "statsP95Ms": 0.829,
+        "fullSnapshotBytes": 616387,
+        "encodeMs": 7.296,
+        "decodeMs": 11.93,
+        "coldLoadMs": 7.36,
+        "searchMs": 0.246,
+        "searchP95Ms": 0.594,
+        "searchWarmMs": 0.246,
+        "searchAfterEditMs": 0.993,
+        "statsWarmMs": 0.003,
+        "statsAfterEditMs": 0.494,
+        "filterWarmMs": 0.002,
+        "singleToggleAvgMs": 0.279,
+        "singleToggleP95Ms": 0.573,
         "singleEditPersistBytes": 361,
         "singleEditWriteCalls": 1,
         "singleEditSnapshotWrites": 0,
         "singleEditJournalAppends": 1,
-        "writeAmplificationRatio": 1707.374,
-        "batchDoneMs": 2.53,
+        "writeAmplificationRatio": 1707.443,
+        "batchDoneMs": 4.2,
         "batchPersistBytes": 1105,
         "batchSnapshotWrites": 0,
         "batchJournalAppends": 1,
-        "batchWriteAmplificationRatio": 557.794
+        "batchWriteAmplificationRatio": 557.816,
+        "createTaskMs": 0.932,
+        "createSearchMs": 0.744,
+        "deleteTaskMs": 0.629,
+        "deleteSearchMs": 0.268,
+        "restoreTaskMs": 0.601,
+        "createPersistBytes": 277,
+        "createWriteCalls": 1,
+        "createSnapshotWrites": 0,
+        "createJournalAppends": 1,
+        "createWriteAmplificationRatio": 2225.224,
+        "deletePersistBytes": 333,
+        "deleteWriteCalls": 1,
+        "deleteSnapshotWrites": 0,
+        "deleteJournalAppends": 1,
+        "deleteWriteAmplificationRatio": 1851.012,
+        "restorePersistBytes": 402,
+        "restoreWriteCalls": 1,
+        "restoreSnapshotWrites": 0,
+        "restoreJournalAppends": 1,
+        "restoreWriteAmplificationRatio": 1533.301
       },
       "20000": {
-        "heapMb": 31,
-        "filterSortMs": 2.029,
-        "filterSortP95Ms": 6.306,
-        "statsMs": 3.588,
-        "statsP95Ms": 12.718,
-        "fullSnapshotBytes": 12385156,
-        "encodeMs": 61.191,
-        "decodeMs": 73.228,
-        "coldLoadMs": 84.951,
-        "searchMs": 2.882,
-        "searchP95Ms": 5.114,
-        "searchWarmMs": 2.882,
-        "searchAfterEditMs": 2.414,
+        "heapMb": 25,
+        "filterSortMs": 1.758,
+        "filterSortP95Ms": 5.274,
+        "statsMs": 3.279,
+        "statsP95Ms": 5.214,
+        "fullSnapshotBytes": 12385181,
+        "encodeMs": 45.018,
+        "decodeMs": 104.681,
+        "coldLoadMs": 72.094,
+        "searchMs": 3.057,
+        "searchP95Ms": 4.064,
+        "searchWarmMs": 3.057,
+        "searchAfterEditMs": 2.737,
         "statsWarmMs": 0.002,
-        "statsAfterEditMs": 0.451,
+        "statsAfterEditMs": 0.601,
         "filterWarmMs": 0.002,
-        "singleToggleAvgMs": 0.859,
-        "singleToggleP95Ms": 1.342,
+        "singleToggleAvgMs": 0.911,
+        "singleToggleP95Ms": 2.136,
         "singleEditPersistBytes": 361,
         "singleEditWriteCalls": 1,
         "singleEditSnapshotWrites": 0,
         "singleEditJournalAppends": 1,
-        "writeAmplificationRatio": 34307.911,
-        "batchDoneMs": 11.457,
+        "writeAmplificationRatio": 34307.981,
+        "batchDoneMs": 16.572,
         "batchPersistBytes": 2881,
         "batchSnapshotWrites": 0,
         "batchJournalAppends": 1,
-        "batchWriteAmplificationRatio": 4298.909
+        "batchWriteAmplificationRatio": 4298.917,
+        "createTaskMs": 5.345,
+        "createSearchMs": 5.26,
+        "deleteTaskMs": 8.396,
+        "deleteSearchMs": 0.723,
+        "restoreTaskMs": 8.433,
+        "createPersistBytes": 277,
+        "createWriteCalls": 1,
+        "createSnapshotWrites": 0,
+        "createJournalAppends": 1,
+        "createWriteAmplificationRatio": 44711.845,
+        "deletePersistBytes": 337,
+        "deleteWriteCalls": 1,
+        "deleteSnapshotWrites": 0,
+        "deleteJournalAppends": 1,
+        "deleteWriteAmplificationRatio": 36751.279,
+        "restorePersistBytes": 406,
+        "restoreWriteCalls": 1,
+        "restoreSnapshotWrites": 0,
+        "restoreJournalAppends": 1,
+        "restoreWriteAmplificationRatio": 30505.372
       },
       "100000": {
-        "heapMb": 111,
-        "filterSortMs": 3.951,
-        "filterSortP95Ms": 4.06,
-        "statsMs": 15.527,
-        "statsP95Ms": 20.194,
-        "fullSnapshotBytes": 62097054,
-        "encodeMs": 235.463,
-        "decodeMs": 370.814,
-        "coldLoadMs": 324.744,
-        "searchMs": 1.946,
-        "searchP95Ms": 2.305,
-        "searchWarmMs": 1.946,
-        "searchAfterEditMs": 10.612,
+        "heapMb": 89,
+        "filterSortMs": 2.945,
+        "filterSortP95Ms": 3.551,
+        "statsMs": 9.511,
+        "statsP95Ms": 13.556,
+        "fullSnapshotBytes": 62097079,
+        "encodeMs": 246.21,
+        "decodeMs": 357.218,
+        "coldLoadMs": 360.673,
+        "searchMs": 2.63,
+        "searchP95Ms": 2.906,
+        "searchWarmMs": 2.63,
+        "searchAfterEditMs": 5.62,
         "statsWarmMs": 0.001,
-        "statsAfterEditMs": 0.844,
-        "filterWarmMs": 0.002,
-        "singleToggleAvgMs": 4.498,
-        "singleToggleP95Ms": 6.396,
+        "statsAfterEditMs": 0.762,
+        "filterWarmMs": 0.001,
+        "singleToggleAvgMs": 4.32,
+        "singleToggleP95Ms": 6.428,
         "singleEditPersistBytes": 361,
         "singleEditWriteCalls": 1,
         "singleEditSnapshotWrites": 0,
         "singleEditJournalAppends": 1,
-        "writeAmplificationRatio": 172014,
-        "batchDoneMs": 10.988,
+        "writeAmplificationRatio": 172014.069,
+        "batchDoneMs": 38.546,
         "batchPersistBytes": 2881,
         "batchSnapshotWrites": 0,
         "batchJournalAppends": 1,
-        "batchWriteAmplificationRatio": 21553.993
+        "batchWriteAmplificationRatio": 21554.002,
+        "createTaskMs": 12.503,
+        "createSearchMs": 15.982,
+        "deleteTaskMs": 26.205,
+        "deleteSearchMs": 4.054,
+        "restoreTaskMs": 28.752,
+        "createPersistBytes": 277,
+        "createWriteCalls": 1,
+        "createSnapshotWrites": 0,
+        "createJournalAppends": 1,
+        "createWriteAmplificationRatio": 224177.181,
+        "deletePersistBytes": 341,
+        "deleteWriteCalls": 1,
+        "deleteSnapshotWrites": 0,
+        "deleteJournalAppends": 1,
+        "deleteWriteAmplificationRatio": 182102.871,
+        "restorePersistBytes": 410,
+        "restoreWriteCalls": 1,
+        "restoreSnapshotWrites": 0,
+        "restoreJournalAppends": 1,
+        "restoreWriteAmplificationRatio": 151456.29
       }
     },
-    "recordedAt": "2026-12-24T17:17:24.309Z",
+    "recordedAt": "2026-12-25T14:06:47.067Z",
     "host": "win32-x64"
   }
 }
