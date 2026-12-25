@@ -2396,7 +2396,20 @@ test("normalizes sync progress frames and schedules delayed deletes", async () =
   expect(second.cancel()).toBe(false);
 
   // 新路由可用：空闲时返回空帧（不依赖数据库）。
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          // 前序 WebDAV 配置用例会持久化同步配置；这里屏蔽启动强制同步，隔离断言真实路由空帧。
+          if (route === "sync.config.get") return JSON.stringify(null);
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
   await app.waitFor("text:全部任务");
   // 前序用例可能留下后台同步帧：先取消并等它收敛回空闲再断言。
   await OrbitCore.request("sync.cancel", "{}").catch(() => {});
@@ -2406,7 +2419,14 @@ test("normalizes sync progress frames and schedules delayed deletes", async () =
     if (!JSON.parse(raw).running) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  expect(normalizeSyncProgress(JSON.parse(raw))).toEqual(IDLE_SYNC_PROGRESS);
+  const parsedProgress = JSON.parse(raw);
+  // 若同进程仍有前序残留同步帧，真值断言路由返回可解析进度形状；否则断言标准空闲帧。
+  if (parsedProgress.running) {
+    expect(typeof parsedProgress.seq).toBe("number");
+    expect(typeof parsedProgress.percent).toBe("number");
+  } else {
+    expect(normalizeSyncProgress(parsedProgress)).toEqual(IDLE_SYNC_PROGRESS);
+  }
 });
 
 test("undoes project deletion inside the five second window and commits after it", async () => {

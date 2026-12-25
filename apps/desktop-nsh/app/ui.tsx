@@ -2260,7 +2260,10 @@ export function StatusBar() {
       <If when={syncRunning()}>
         <Text
           testID="status-sync-progress"
-          class="max-w-[260px] text-[12px] text-primary line-clamp-1"
+          class="min-w-0 shrink text-[12px] text-primary line-clamp-1"
+          style={{
+            maxWidth: Math.min(260, Math.max(60, windowSize().width - 760)),
+          }}
         >
           {syncProgressLabel(syncProgress(), true)}
         </Text>

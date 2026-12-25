@@ -628,20 +628,21 @@ export function BoardView() {
         <View class="flex-1" />
         <Text class="text-[12px] text-muted-foreground">{visibleTasks().length} 项</Text>
       </View>
-      <ScrollArea orientation="horizontal" class="flex-1 min-h-0" testID="board-scroll">
-        <If when={visibleTasks().length === 0}>
-          <View class="w-[420px] flex-col items-center justify-center gap-[8px] px-[16px] py-[36px]">
-            <Icon name="Tasks" size="lg" />
-            <Text class="text-[15px] font-semibold text-foreground">没有可展示的任务</Text>
-            <Text class="text-[12px] text-muted-foreground">
+      <If when={visibleTasks().length === 0}>
+        <View class="mx-[16px] mb-[8px] flex-row items-center gap-[8px] rounded-[16px] border border-border bg-card px-[12px] py-[8px]">
+          <Icon name="Tasks" size="sm" />
+          <View class="flex-1 min-w-0 flex-col">
+            <Text class="text-[13px] font-medium text-foreground">没有可展示的任务</Text>
+            <Text class="text-[12px] text-muted-foreground line-clamp-1">
               新建第一条任务后，可按状态、优先级、项目、标签或截止日期分列查看
             </Text>
-            <Button size="sm" variant="primary" onPress={() => newTaskOpen.set(true)}>
-              新建任务
-            </Button>
           </View>
-        </If>
-        <If when={visibleTasks().length > 0}>
+          <Button size="sm" variant="primary" onPress={() => newTaskOpen.set(true)}>
+            新建任务
+          </Button>
+        </View>
+      </If>
+      <ScrollArea orientation="horizontal" class="flex-1 min-h-0" testID="board-scroll">
         <View class="flex-row items-start gap-[10px] px-[16px] pb-[12px]">
           <Each of={columns()} key={(column) => column.key}>
             {(column) => (
@@ -688,7 +689,6 @@ export function BoardView() {
             )}
           </Each>
         </View>
-        </If>
       </ScrollArea>
     </View>
   );
