@@ -314,21 +314,26 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     let indices = std::rc::Rc::new(projection.indices);
     let mut view_bind_ms = Vec::new();
     let mut view_bind_alloc = Vec::new();
+    // 单次绑定仅一次 Rc 指针克隆，低于 Windows 计时器分辨率；循环 2000 次取均摊。
+    let bind_iterations = 2000usize;
     for _ in 0..5 {
         reset_total();
         let started = Instant::now();
-        let bound_indices = std::rc::Rc::clone(&indices);
-        let bound_tasks = snapshot.tasks.as_slice();
-        let bound_first = bound_indices
-            .first()
-            .and_then(|index| bound_tasks.get(*index));
-        black_box((
-            bound_indices.len(),
-            bound_tasks.len(),
-            bound_first.is_some(),
-        ));
-        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-        let allocated = total_alloc();
+        let mut sink = 0usize;
+        for _ in 0..bind_iterations {
+            let bound_indices = std::rc::Rc::clone(&indices);
+            let bound_tasks = snapshot.tasks.as_slice();
+            let bound_first = bound_indices
+                .first()
+                .and_then(|index| bound_tasks.get(*index));
+            sink = sink.wrapping_add(
+                bound_indices.len() + bound_tasks.len() + usize::from(bound_first.is_some()),
+            );
+            black_box(sink);
+            drop(bound_indices);
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0 / bind_iterations as f64;
+        let allocated = total_alloc() / bind_iterations as u64;
         view_bind_ms.push(elapsed);
         view_bind_alloc.push(allocated);
     }
