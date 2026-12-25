@@ -1119,6 +1119,11 @@ impl SettingsPage {
         self.select_section(SettingsSection::Sync, cx);
     }
 
+    /// 宿主直达任意设置分区（命令面板「设置分区」命令）。
+    pub fn open_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.select_section(section, cx);
+    }
+
     /// 当前分区。
     pub fn section(&self) -> SettingsSection {
         self.section

@@ -258,6 +258,21 @@ ok(
     /completion-flash/.test(read("app/task_row.rs")) &&
     /reduced_motion\(\)/.test(read("app/task_row.rs")),
 );
+ok(
+  "命令面板 2.0（模糊匹配/跨会话记忆/35 命令/设置分区直达）",
+  /pub const ALL: \[Command; 35\]/.test(read("views/command_palette.rs")) &&
+    /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
+    /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
+    /set_recent_commands/.test(read("views/command_palette.rs")) &&
+    /recent_commands/.test(read("settings.rs")) &&
+    /pub fn highlighted_ranges/.test(read("ui/widgets.rs")) &&
+    /open_settings_section/.test(app) &&
+    /Command::SettingsSync/.test(app) &&
+    /Command::NewProject/.test(app) &&
+    /Command::ToggleOnTop/.test(app) &&
+    /Command::SyncNow/.test(app) &&
+    /command_palette_fuzzy_recents_and_persistence_roundtrip/.test(pureLogic),
+);
 
 // ── 7. 无障碍 / IME 锚点 ─────────────────────────────────────────────────
 const dialogRoles = (read("app.rs").match(/Role::Dialog/g) ?? []).length +

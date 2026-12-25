@@ -1,12 +1,13 @@
-//! 命令面板（Ctrl+P）：分组命令 + 模糊过滤 + 最近使用记忆。
+//! 命令面板（Ctrl+P）：分组命令 + 模糊过滤 + 跨会话最近使用记忆。
 //!
-//! 口径（与 React 版 cmdk 等价）：
-//! 1. **命令是壳层动作**：切视图 / 切页签 / 新建任务 / 打开各弹层 / 切主题，
-//!    不在面板里复刻业务规则——选中一条就调用壳层已有的方法。
-//! 2. **过滤是纯函数**：命令名与关键词做大小写不敏感的子串匹配，命中位置用于
-//!    前缀排序（先按「以关键词开头」，再按原顺序），不引入模糊匹配库。
-//! 3. **最近使用**只记最近 5 条命令 id，存在面板内存里（会话级）；跨会话记忆
-//!    要写 settings.json，属独立改动，先不做。
+//! 口径：
+//! 1. **命令是壳层动作**：切视图 / 切页签 / 新建任务或项目 / 打开各弹层 /
+//!    切主题 / 直达设置分区，不在面板里复刻业务规则——选中一条就调用壳层
+//!    已有方法。
+//! 2. **过滤是纯函数**：命令名与关键词做大小写不敏感的子序列模糊匹配
+//!    （前缀/词边界/连续命中加分，返回标签命中区间用于高亮）。
+//! 3. **最近使用**记最近 5 条命令 id，执行即落盘 `settings.json`（跨会话）；
+//!    载入时清洗未知/重复 id，最多保留 5 条。
 //!
 //! 快捷键分工与 Tauri 一致：Ctrl+P 开本面板，Ctrl+K 开全局搜索。
 
@@ -58,17 +59,31 @@ pub enum Command {
     CycleDensity,
     FocusSearch,
     Reload,
+    NewProject,
+    ToggleOnTop,
+    SyncNow,
+    SettingsAppearance,
+    SettingsTodo,
+    SettingsCalendar,
+    SettingsSecurity,
+    SettingsSync,
+    SettingsBackup,
+    SettingsShortcuts,
+    SettingsDiagnostics,
+    SettingsAbout,
 }
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 23] = [
+    pub const ALL: [Command; 35] = [
         Command::NewTask,
+        Command::NewProject,
         Command::PlanDay,
         Command::LabelManager,
         Command::SavedFilter,
         Command::WeeklyReview,
         Command::Triage,
+        Command::SyncNow,
         Command::ViewList,
         Command::ViewTable,
         Command::ViewKanban,
@@ -80,12 +95,22 @@ impl Command {
         Command::PageSettings,
         Command::PageAbout,
         Command::ToggleTheme,
+        Command::ToggleOnTop,
         Command::ToggleSidebar,
         Command::ToggleDetails,
         Command::ToggleHideDone,
         Command::CycleDensity,
         Command::FocusSearch,
         Command::Reload,
+        Command::SettingsAppearance,
+        Command::SettingsTodo,
+        Command::SettingsCalendar,
+        Command::SettingsSecurity,
+        Command::SettingsSync,
+        Command::SettingsBackup,
+        Command::SettingsShortcuts,
+        Command::SettingsDiagnostics,
+        Command::SettingsAbout,
     ];
 
     /// 稳定 id（最近使用记忆用）。
@@ -114,18 +139,37 @@ impl Command {
             Self::CycleDensity => "cycle_density",
             Self::FocusSearch => "focus_search",
             Self::Reload => "reload",
+            Self::NewProject => "new_project",
+            Self::ToggleOnTop => "toggle_on_top",
+            Self::SyncNow => "sync_now",
+            Self::SettingsAppearance => "settings_appearance",
+            Self::SettingsTodo => "settings_todo",
+            Self::SettingsCalendar => "settings_calendar",
+            Self::SettingsSecurity => "settings_security",
+            Self::SettingsSync => "settings_sync",
+            Self::SettingsBackup => "settings_backup",
+            Self::SettingsShortcuts => "settings_shortcuts",
+            Self::SettingsDiagnostics => "settings_diagnostics",
+            Self::SettingsAbout => "settings_about",
         }
+    }
+
+    /// 由稳定 id 反查命令（最近使用记忆回载/清洗用）。
+    pub fn from_id(id: &str) -> Option<Command> {
+        Command::ALL.into_iter().find(|command| command.id() == id)
     }
 
     /// 分组标签。
     pub fn group(self) -> &'static str {
         match self {
             Self::NewTask
+            | Self::NewProject
             | Self::PlanDay
             | Self::LabelManager
             | Self::SavedFilter
             | Self::WeeklyReview
-            | Self::Triage => "动作",
+            | Self::Triage
+            | Self::SyncNow => "动作",
             Self::ViewList
             | Self::ViewTable
             | Self::ViewKanban
@@ -137,12 +181,22 @@ impl Command {
             | Self::PageSettings
             | Self::PageAbout => "页面",
             Self::ToggleTheme
+            | Self::ToggleOnTop
             | Self::ToggleSidebar
             | Self::ToggleDetails
             | Self::ToggleHideDone
             | Self::CycleDensity
             | Self::FocusSearch
             | Self::Reload => "设置与导航",
+            Self::SettingsAppearance
+            | Self::SettingsTodo
+            | Self::SettingsCalendar
+            | Self::SettingsSecurity
+            | Self::SettingsSync
+            | Self::SettingsBackup
+            | Self::SettingsShortcuts
+            | Self::SettingsDiagnostics
+            | Self::SettingsAbout => "设置分区",
         }
     }
 
@@ -172,6 +226,18 @@ impl Command {
             Self::CycleDensity => "切换界面密度",
             Self::FocusSearch => "聚焦搜索框",
             Self::Reload => "重新载入数据",
+            Self::NewProject => "新建项目",
+            Self::ToggleOnTop => "切换窗口置顶",
+            Self::SyncNow => "立即云同步",
+            Self::SettingsAppearance => "外观与主题设置",
+            Self::SettingsTodo => "待办偏好设置",
+            Self::SettingsCalendar => "日历设置",
+            Self::SettingsSecurity => "安全与主密码",
+            Self::SettingsSync => "云同步设置",
+            Self::SettingsBackup => "备份与恢复",
+            Self::SettingsShortcuts => "快捷键帮助",
+            Self::SettingsDiagnostics => "诊断工具",
+            Self::SettingsAbout => "关于与更新",
         }
     }
 
@@ -201,6 +267,18 @@ impl Command {
             Self::CycleDensity => "density compact standard spacious 密度 紧凑 标准 宽松",
             Self::FocusSearch => "search focus",
             Self::Reload => "reload refresh",
+            Self::NewProject => "new project create project 项目",
+            Self::ToggleOnTop => "pin always on top window 置顶",
+            Self::SyncNow => "sync now cloud 同步",
+            Self::SettingsAppearance => "settings appearance theme font 外观 主题 字体",
+            Self::SettingsTodo => "settings todo preferences 待办 偏好",
+            Self::SettingsCalendar => "settings calendar holiday 日历 节假日",
+            Self::SettingsSecurity => "settings security master password 安全 主密码",
+            Self::SettingsSync => "settings sync webdav s3 oss 同步 云端",
+            Self::SettingsBackup => "settings backup restore 备份 恢复",
+            Self::SettingsShortcuts => "settings shortcuts keys 快捷键",
+            Self::SettingsDiagnostics => "settings diagnostics logs 诊断 日志",
+            Self::SettingsAbout => "settings about update version 关于 更新 版本",
         }
     }
 
@@ -216,12 +294,107 @@ impl Command {
     }
 }
 
-/// 过滤后的命令（含是否命中最近使用）。
-#[derive(Debug, Clone, Copy)]
+/// 模糊匹配结果：命中评分 + 标签上的命中字节区间（用于高亮）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FuzzyMatch {
+    pub score: i32,
+    pub label_ranges: Vec<std::ops::Range<usize>>,
+}
+
+/// 大小写不敏感子序列匹配（字符级；返回评分与原文命中字节区间）。
+fn match_subsequence(needle: &[char], text: &str) -> Option<(i32, Vec<std::ops::Range<usize>>)> {
+    if needle.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let mut chars: Vec<(usize, usize, char)> = Vec::new();
+    let mut iter = text.char_indices().peekable();
+    while let Some((start, ch)) = iter.next() {
+        let end = iter.peek().map(|(next, _)| *next).unwrap_or(text.len());
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        chars.push((start, end, lower));
+    }
+    let mut matched = 0usize;
+    let mut score = 0i32;
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut previous: Option<usize> = None;
+    let mut first: Option<usize> = None;
+    for (index, (start, end, ch)) in chars.iter().enumerate() {
+        if needle.get(matched) != Some(ch) {
+            continue;
+        }
+        if matched == 0 {
+            first = Some(index);
+        }
+        let mut gain = 10;
+        let boundary = index == 0
+            || chars.get(index - 1).is_some_and(|(_, _, prev)| {
+                prev.is_whitespace() || matches!(prev, '_' | '-' | '/')
+            });
+        if boundary {
+            gain += 22;
+        }
+        if previous == Some(index.wrapping_sub(1)) && index > 0 {
+            gain += 18;
+        }
+        score += gain;
+        if let Some(last) = ranges.last_mut()
+            && last.end == *start
+        {
+            last.end = *end;
+        } else {
+            ranges.push(*start..*end);
+        }
+        matched += 1;
+        previous = Some(index);
+        if matched == needle.len() {
+            break;
+        }
+    }
+    if matched != needle.len() {
+        return None;
+    }
+    if first == Some(0) {
+        score += 40;
+    }
+    if matched == chars.len() {
+        score += 30;
+    }
+    if let (Some(first), Some(last)) = (first, previous) {
+        let span = last - first + 1;
+        score -= ((span.saturating_sub(matched)) as i32).min(20) * 2;
+    }
+    Some((score, ranges))
+}
+
+/// 纯函数：对命令名 + 关键词做子序列模糊匹配；标签命中优先于仅关键词命中。
+pub fn fuzzy_match(needle: &str, label: &str, keywords: &str) -> Option<FuzzyMatch> {
+    let needle: Vec<char> = needle.trim().chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Some(FuzzyMatch {
+            score: 0,
+            label_ranges: Vec::new(),
+        });
+    }
+    if let Some((score, label_ranges)) = match_subsequence(&needle, label) {
+        return Some(FuzzyMatch {
+            score: 1000 + score,
+            label_ranges,
+        });
+    }
+    match_subsequence(&needle, keywords).map(|(score, _)| FuzzyMatch {
+        score: 400 + score,
+        label_ranges: Vec::new(),
+    })
+}
+
+/// 过滤后的命令（含评分与标签命中区间）。
+#[derive(Debug, Clone)]
 pub struct FilteredCommand {
     pub command: Command,
-    /// 命中前缀（关键词是命令名前缀时为 true，排序更靠前）。
+    /// 命中前缀（命令名或关键词以关键词开头；仅排序/诊断用）。
     pub prefix_hit: bool,
+    pub score: i32,
+    pub label_ranges: Vec<std::ops::Range<usize>>,
 }
 
 /// 最近打开过的任务（命令面板「最近任务」组；会话级，最多 5 条）。
@@ -231,10 +404,18 @@ pub struct RecentTask {
     pub title: String,
 }
 
+/// 模糊匹配后的最近任务行（含标题命中区间）。
+#[derive(Debug, Clone)]
+pub struct RecentTaskMatch {
+    pub task: RecentTask,
+    pub score: i32,
+    pub label_ranges: Vec<std::ops::Range<usize>>,
+}
+
 /// 面板结果行：最近任务在前，命令在后。
 #[derive(Debug, Clone)]
 pub enum PaletteRow {
-    RecentTask(RecentTask),
+    RecentTask(RecentTaskMatch),
     Command(FilteredCommand),
 }
 
@@ -246,33 +427,86 @@ impl PaletteRow {
             Self::Command(item) => item.command.group(),
         }
     }
+
+    fn label_ranges(&self) -> &[std::ops::Range<usize>] {
+        match self {
+            Self::RecentTask(item) => &item.label_ranges,
+            Self::Command(item) => &item.label_ranges,
+        }
+    }
 }
 
-/// 纯函数：过滤最近任务（空关键词全部保留；否则标题子串命中）。
-pub fn filter_recent_tasks(keyword: &str, tasks: &[RecentTask]) -> Vec<RecentTask> {
-    let needle = keyword.trim().to_lowercase();
-    tasks
+/// 跨会话最近命令清洗：未知 id 丢弃、去重、最多 5 条、统一写规范 id。
+pub fn sanitize_recent_commands(ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let Some(command) = Command::from_id(id.trim()) else {
+            continue;
+        };
+        let canonical = command.id().to_string();
+        if !out.contains(&canonical) {
+            out.push(canonical);
+            if out.len() == 5 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 纯函数：模糊过滤最近任务（空关键词保留原顺序；否则按评分降序，最多 5 条）。
+pub fn filter_recent_tasks_scored(keyword: &str, tasks: &[RecentTask]) -> Vec<RecentTaskMatch> {
+    let trimmed = keyword.trim();
+    if trimmed.is_empty() {
+        return tasks
+            .iter()
+            .take(5)
+            .map(|task| RecentTaskMatch {
+                task: task.clone(),
+                score: 0,
+                label_ranges: Vec::new(),
+            })
+            .collect();
+    }
+    let mut result: Vec<RecentTaskMatch> = tasks
         .iter()
-        .filter(|task| needle.is_empty() || task.title.to_lowercase().contains(&needle))
-        .take(5)
-        .cloned()
+        .filter_map(|task| {
+            fuzzy_match(trimmed, &task.title, "").map(|matched| RecentTaskMatch {
+                task: task.clone(),
+                score: matched.score,
+                label_ranges: matched.label_ranges,
+            })
+        })
+        .collect();
+    result.sort_by_key(|item| std::cmp::Reverse(item.score));
+    result.truncate(5);
+    result
+}
+
+/// 兼容入口：只返回任务本体（旧调用点/测试）。
+pub fn filter_recent_tasks(keyword: &str, tasks: &[RecentTask]) -> Vec<RecentTask> {
+    filter_recent_tasks_scored(keyword, tasks)
+        .into_iter()
+        .map(|item| item.task)
         .collect()
 }
 
-/// 纯函数：按关键词过滤命令，并让「最近使用」优先。
+/// 纯函数：模糊过滤命令，并让「最近使用」在空关键词时优先。
 ///
 /// 排序口径：关键词为空 → 最近使用的命令按 recency 排前，其余按原顺序；
-/// 有关键词 → 先按前缀命中，再按原顺序。最近使用只在空关键词时参与排序，
-/// 避免用户搜索时被历史顺序干扰。
+/// 有关键词 → 按模糊评分降序（同分保持原顺序）。最近使用只在空关键词时
+/// 参与排序，避免用户搜索时被历史顺序干扰。
 pub fn filter_commands(keyword: &str, recent: &[&str]) -> Vec<FilteredCommand> {
-    let needle = keyword.trim().to_lowercase();
-    if needle.is_empty() {
+    let trimmed = keyword.trim();
+    if trimmed.is_empty() {
         let mut result: Vec<FilteredCommand> = Vec::new();
         for id in recent {
             if let Some(command) = Command::ALL.iter().find(|command| command.id() == *id) {
                 result.push(FilteredCommand {
                     command: *command,
                     prefix_hit: true,
+                    score: 0,
+                    label_ranges: Vec::new(),
                 });
             }
         }
@@ -281,28 +515,30 @@ pub fn filter_commands(keyword: &str, recent: &[&str]) -> Vec<FilteredCommand> {
                 result.push(FilteredCommand {
                     command,
                     prefix_hit: false,
+                    score: 0,
+                    label_ranges: Vec::new(),
                 });
             }
         }
         return result;
     }
 
+    let needle = trimmed.to_lowercase();
     let mut result: Vec<FilteredCommand> = Vec::new();
     for command in Command::ALL {
-        let label = command.label().to_lowercase();
-        let keywords = command.keywords().to_lowercase();
-        let label_hit = label.find(&needle);
-        let keyword_hit = keywords.find(&needle);
-        if label_hit.is_some() || keyword_hit.is_some() {
-            let prefix_hit = label_hit == Some(0) || keyword_hit == Some(0);
-            result.push(FilteredCommand {
-                command,
-                prefix_hit,
-            });
-        }
+        let Some(matched) = fuzzy_match(trimmed, command.label(), command.keywords()) else {
+            continue;
+        };
+        let prefix_hit = command.label().to_lowercase().starts_with(&needle)
+            || command.keywords().to_lowercase().starts_with(&needle);
+        result.push(FilteredCommand {
+            command,
+            prefix_hit,
+            score: matched.score,
+            label_ranges: matched.label_ranges,
+        });
     }
-    // 稳定排序：前缀命中优先，其余保持原顺序。
-    result.sort_by_key(|item| !item.prefix_hit);
+    result.sort_by_key(|item| std::cmp::Reverse(item.score));
     result
 }
 
@@ -322,7 +558,7 @@ pub struct CommandPalette {
     open: bool,
     focus: FocusHandle,
     input: Entity<InputState>,
-    /// 最近使用（会话级，最多 5 条）。
+    /// 最近使用（最多 5 条；跨会话持久化到 settings.json，载入时清洗）。
     recent: Vec<&'static str>,
     /// 最近打开的任务（会话级，最多 5 条；宿主在打开面板前注入）。
     recent_tasks: Vec<RecentTask>,
@@ -354,6 +590,16 @@ impl CommandPalette {
     /// 注入本会话最近打开的任务（宿主维护；打开面板时刷新）。
     pub fn set_recent_tasks(&mut self, tasks: Vec<RecentTask>, cx: &mut Context<Self>) {
         self.recent_tasks = tasks;
+        cx.notify();
+    }
+
+    /// 从 settings.json 注入跨会话最近命令（清洗未知/重复 id，最多 5 条）。
+    pub fn set_recent_commands(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        self.recent = sanitize_recent_commands(ids)
+            .iter()
+            .filter_map(|id| Command::from_id(id))
+            .map(|command| command.id())
+            .collect();
         cx.notify();
     }
 
@@ -413,7 +659,7 @@ impl CommandPalette {
     /// 当前过滤结果：最近任务（最多 5 条）在前，命令在后。
     fn results(&self, cx: &Context<Self>) -> Vec<PaletteRow> {
         let keyword = self.input.read(cx).value().to_string();
-        let mut rows: Vec<PaletteRow> = filter_recent_tasks(&keyword, &self.recent_tasks)
+        let mut rows: Vec<PaletteRow> = filter_recent_tasks_scored(&keyword, &self.recent_tasks)
             .into_iter()
             .map(PaletteRow::RecentTask)
             .collect();
@@ -425,11 +671,18 @@ impl CommandPalette {
         rows
     }
 
-    /// 执行命令并记忆最近使用。
+    /// 执行命令并记忆最近使用（跨会话落盘 settings.json）。
     fn execute(&mut self, command: Command, cx: &mut Context<Self>) {
         self.recent.retain(|id| *id != command.id());
         self.recent.insert(0, command.id());
         self.recent.truncate(5);
+        let ids: Vec<String> = self.recent.iter().map(|id| (*id).to_string()).collect();
+        let sanitized = sanitize_recent_commands(&ids);
+        let mut settings = crate::settings::load();
+        if settings.recent_commands != sanitized {
+            settings.recent_commands = sanitized;
+            crate::settings::save_debounced(&settings);
+        }
         // 走统一关闭路径（发 Closed），宿主据此把焦点还给根节点；否则执行
         // 不接管焦点的命令后根级快捷键全部失联。
         self.close(cx);
@@ -491,7 +744,7 @@ impl CommandPalette {
                 if let Some(item) = results.get(self.cursor) {
                     match item {
                         PaletteRow::Command(item) => self.execute(item.command, cx),
-                        PaletteRow::RecentTask(task) => self.execute_task(task.id, cx),
+                        PaletteRow::RecentTask(task) => self.execute_task(task.task.id, cx),
                     }
                 }
                 true
@@ -513,7 +766,6 @@ impl Render for CommandPalette {
             return div().into_any_element();
         }
         let p = Palette::current(cx);
-        let keyword = self.input.read(cx).value().trim().to_string();
         let results = self.results(cx);
         if self.cursor >= results.len() {
             self.cursor = results.len().saturating_sub(1);
@@ -528,11 +780,14 @@ impl Render for CommandPalette {
         for (index, item) in results.iter().enumerate() {
             // 行标题/副标题/点击动作按行类型分派；分组头只在组名变化时插入。
             let (group, label, task_id) = match item {
-                PaletteRow::RecentTask(task) => ("最近任务", task.title.clone(), Some(task.id)),
+                PaletteRow::RecentTask(task) => {
+                    ("最近任务", task.task.title.clone(), Some(task.task.id))
+                }
                 PaletteRow::Command(item) => {
                     (item.command.group(), item.command.label().to_string(), None)
                 }
             };
+            let ranges = item.label_ranges();
             if group != current_group {
                 current_group = group;
                 list = list.child(
@@ -579,9 +834,9 @@ impl Render for CommandPalette {
                         .truncate()
                         .text_size(crate::theme::font(FONT_SM))
                         .text_color(if highlighted { p.accent } else { p.ink })
-                        .child(widgets::highlighted_text(
+                        .child(widgets::highlighted_ranges(
                             &label,
-                            &keyword,
+                            ranges,
                             if highlighted { p.accent } else { p.ink },
                             p.accent,
                             FONT_SM,

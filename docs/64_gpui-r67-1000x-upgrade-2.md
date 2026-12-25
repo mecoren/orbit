@@ -67,3 +67,13 @@
 - **完成反馈**：单条任务标完成时记录 `recent_completion`（id + 时刻 + 递增序号）；任务行在 220ms 内播强调浅底淡出（`flash_opacity`，选中行保持选中底），复选框在既有入场动画上叠加 `pop_scale` 计算的约 2px 纵向弹跳 + 淡入；取消完成/减弱动效不播，不新增常驻 ticker。
 - 边界：官方 GPUI 0.3.0 `Div` 无绘制期 `transform`（仅 SVG 图标支持），弹层/勾选的「轻缩放」以纵向落位 + 弹簧缓动近似，纯函数 `pop_scale` 保留供后续引擎版本或 SVG 图标复用。
 - **审计与测试**：`gpui-style-audit` 102→**107/107**（新增弹簧原语、视图方向、日历方向、弹层/批量条弹簧、完成反馈 5 项锚点）；pure_logic **189 passed**（新增 `spring_direction_and_pop_motion_primitives`）；workflow 4、ui_behavior 6；check/clippy/fmt 0。到屏几何/视觉/e2e 与 release 构建在收口步骤统一复验。
+
+## 4. 功能覆盖
+
+### 4.1 步骤四：命令面板 2.0
+
+- **模糊匹配 + 高亮**：新增纯函数 `fuzzy_match`（大小写不敏感子序列；前缀加分、词边界加分、连续命中加分、跨度缺口扣分；标签命中 1000 基分优先于仅关键词命中 400 基分），返回标签命中字节区间；`filter_commands` 按评分降序稳定排序，`filter_recent_tasks_scored` 对最近任务同样模糊匹配并截断 5 条（旧 `filter_recent_tasks` 保留为兼容包装）。抽 `ui/widgets.rs::highlighted_ranges` 原语（`highlighted_text` 改为其包装），命令面板行按区间高亮命中字符。
+- **跨会话记忆**：`Settings` 新增 `recent_commands: Vec<String>`（serde default 兼容旧文件、不进共享 20 键）；`sanitize_recent_commands` 清洗未知/重复 id、上限 5 条；打开命令面板时宿主注入、执行命令即 `save_debounced` 回写 `settings.json`。
+- **命令扩容 23→35**：新增 `NewProject`（切待办并展开+聚焦新项目输入）、`ToggleOnTop`（抽出 `OrbitApp::toggle_on_top` 供标题栏与面板共用）、`SyncNow`（复用 `sync_now`），以及 9 条设置分区直达命令（外观/待办/日历/安全/同步/备份/快捷键/诊断/关于）；`SettingsPage::open_section` 公开直达入口，宿主 `open_settings_section` 统一切页+定位分区。
+- **测试与审计**：pure_logic **190 passed**（新增 `command_palette_fuzzy_recents_and_persistence_roundtrip`：35 命令唯一 id/回查、中文标签与英文关键词子序列命中区间、前缀排序、最近命令清洗、Settings serde 回环与缺省兼容、最近任务模糊命中）；workflow 4、ui_behavior 6；`gpui-style-audit` 107→**108/108**；check/clippy/fmt 0。
+- 边界：最近命令为本机设置，跨壳不共享；设置直达只切分区并触发既有分区加载，不新增 core API。

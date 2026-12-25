@@ -96,6 +96,8 @@ pub struct Settings {
     pub reduce_motion: Option<bool>,
     /// 界面密度（本机设置，不进共享 20 键；默认标准 = 既有几何常量）。
     pub density: crate::theme::Density,
+    /// 命令面板跨会话最近命令 id（本机设置，最多 5 条；载入/执行时清洗）。
+    pub recent_commands: Vec<String>,
 }
 
 /// 自定义主题：单强调色 + 明暗基底（对齐 Tauri `color-theme.ts::CustomTheme`）。
@@ -146,6 +148,7 @@ impl Default for Settings {
             table_hidden_columns: None,
             reduce_motion: None,
             density: crate::theme::Density::Standard,
+            recent_commands: Vec::new(),
         }
     }
 }
