@@ -42,6 +42,17 @@ const DIRECT_SOURCE_GUARDS = [
     forbid: [/recompute_counts/, /next_overdue_boundary/, /recompute_overdue_boundary/],
     reason: "乐观批量字段写必须逐行 replace_task_local 维护计数/截止索引，不得整表重扫",
   },
+  {
+    file: "app/queries.rs",
+    func: "absorb_local_changes",
+    forbid: [
+      /stats_api::aggregate\(/,
+      /DailyActivityCounter/,
+      /recompute_counts/,
+      /next_overdue_boundary/,
+    ],
+    reason: "写后派生统计必须按本地变更差量增量更新，不得重扫全表或重新 DB 聚合",
+  },
 ];
 
 const SOURCE_GUARDS = [

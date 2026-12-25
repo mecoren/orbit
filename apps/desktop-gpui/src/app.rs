@@ -3266,6 +3266,8 @@ impl OrbitApp {
                             cx.notify();
                         });
                     }
+                    this.stats_view
+                        .update(cx, |view, cx| view.invalidate_cache(cx));
                     // R4 FLIP：拖拽落位后的新排序已落地，按新旧 Y 差启动归位动画。
                     this.prepare_flip();
                     this.prepare_project_flip();

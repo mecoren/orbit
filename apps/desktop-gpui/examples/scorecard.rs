@@ -281,7 +281,73 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         materialize_alloc.push(allocated);
     }
 
-    // 5) 本地增量补丁（写路径新实现）：插入/删除只改快照与索引，不重拉整快照。
+    // 5) 摘要/快捷计数增量（写后只算 old/new 两条差量，对照全表单遍扫描）。
+    let summary_ctx = logic::SummaryDeltaContext::new(Local::now().timestamp_millis());
+    let summary_full_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let mut total = logic::SummaryTaskDelta::default();
+            for task in &snapshot.tasks {
+                let delta = logic::summary_task_delta_for(task, &summary_ctx);
+                total.overdue += delta.overdue;
+                total.today_done += delta.today_done;
+                total.today_planned_minutes += delta.today_planned_minutes;
+                for (slot, value) in total.priority_counts.iter_mut().zip(delta.priority_counts) {
+                    *slot += value;
+                }
+                for (slot, value) in total.created_buckets.iter_mut().zip(delta.created_buckets) {
+                    *slot += value;
+                }
+                for (slot, value) in total.done_buckets.iter_mut().zip(delta.done_buckets) {
+                    *slot += value;
+                }
+            }
+            let (my_day, planned) =
+                logic::special_quick_view_counts(&snapshot.tasks, summary_ctx.today_zero);
+            black_box((
+                total.overdue,
+                total.today_done,
+                total.today_planned_minutes,
+                my_day,
+                planned,
+            ));
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        median(&mut runs)
+    };
+    let summary_after_write_ms = {
+        let base = snapshot
+            .tasks
+            .iter()
+            .find(|task| task.done == 0)
+            .or_else(|| snapshot.tasks.first())
+            .cloned()
+            .expect("snapshot task");
+        let mut toggled = base.clone();
+        toggled.done = if base.done == 0 { 1 } else { 0 };
+        toggled.done_at = (toggled.done != 0).then_some(summary_ctx.now);
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let mut acc = 0i64;
+            for _ in 0..1000 {
+                let old_delta = logic::summary_task_delta_for(&base, &summary_ctx);
+                let new_delta = logic::summary_task_delta_for(&toggled, &summary_ctx);
+                acc += old_delta.overdue
+                    + new_delta.overdue
+                    + old_delta.today_done
+                    + new_delta.today_done
+                    + old_delta.priority_counts[0]
+                    + new_delta.priority_counts[0];
+            }
+            black_box(acc);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0 / 1000.0);
+        }
+        median(&mut runs)
+    };
+
+    // 6) 本地增量补丁（写路径新实现）：插入/删除只改快照与索引，不重拉整快照。
     let mut local_snapshot = snapshot;
     let now_ms = Local::now().timestamp_millis();
     let base_id = 900_000_000_i64 + tasks;
@@ -319,17 +385,90 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     }
     drop(local_snapshot);
 
-    // 6) 统计聚合（core 只读 API）。
+    // 6) 统计聚合（core 只读 API）与本地写后增量刷新。
     let year = Local::now().year() as i64;
     let mut stats_ms = Vec::new();
+    let mut stats_alloc = Vec::new();
     for _ in 0..3 {
+        reset_total();
         let started = Instant::now();
         let aggregate = rt
             .block_on(stats_api::aggregate(&pool, Some(year)))
             .expect("stats aggregate");
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
         black_box(aggregate.by_project.len());
         stats_ms.push(elapsed);
+        stats_alloc.push(allocated);
+    }
+    let (mut incremental_agg, mut incremental_index) = rt
+        .block_on(stats_api::aggregate_with_index(&pool, Some(year)))
+        .expect("stats aggregate with index");
+    let done_row: Option<(i64, Option<i64>, Option<i64>, i64)> = rt
+        .block_on(
+            sqlx::query_as(
+                "SELECT done, done_at, project_id, priority FROM todo_tasks \
+                 WHERE is_deleted = 0 AND done = 1 AND done_at IS NOT NULL LIMIT 1",
+            )
+            .fetch_optional(&pool),
+        )
+        .expect("query done row");
+    let (old_fact, new_fact) = match done_row {
+        Some((_, done_at, project_id, priority)) => (
+            stats_api::StatsTaskFact {
+                done: 1,
+                done_at,
+                project_id,
+                priority,
+            },
+            stats_api::StatsTaskFact {
+                done: 0,
+                done_at: None,
+                project_id,
+                priority,
+            },
+        ),
+        None => (
+            stats_api::StatsTaskFact {
+                done: 1,
+                done_at: Some(Local::now().timestamp_millis()),
+                project_id: None,
+                priority: 0,
+            },
+            stats_api::StatsTaskFact {
+                done: 0,
+                done_at: None,
+                project_id: None,
+                priority: 0,
+            },
+        ),
+    };
+    let mut stats_after_toggle_ms = Vec::new();
+    let mut stats_after_toggle_alloc = Vec::new();
+    for _ in 0..5 {
+        let now = Local::now().timestamp_millis();
+        let change = stats_api::StatsTaskChange {
+            old: Some(old_fact),
+            new: Some(new_fact),
+            projects: Vec::new(),
+            now_ms: now,
+        };
+        reset_total();
+        let started = Instant::now();
+        let applied = incremental_index.apply_task_change(&mut incremental_agg, &change);
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        assert!(applied, "统计增量应可精确应用");
+        black_box(incremental_agg.overview.total);
+        let revert = stats_api::StatsTaskChange {
+            old: Some(new_fact),
+            new: Some(old_fact),
+            projects: Vec::new(),
+            now_ms: now,
+        };
+        assert!(incremental_index.apply_task_change(&mut incremental_agg, &revert));
+        stats_after_toggle_ms.push(elapsed);
+        stats_after_toggle_alloc.push(allocated);
     }
 
     // 6) 写路径基线：创建任务（DB 写）与「创建 + 整快照刷新」。
@@ -430,6 +569,26 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "statsAggregateMs".into(),
         json!(round_ms(median(&mut stats_ms))),
+    );
+    out.insert(
+        "statsAggregateAllocBytes".into(),
+        json!(median_u64(&mut stats_alloc)),
+    );
+    out.insert(
+        "statsAfterToggleMs".into(),
+        json!(round_precise(median(&mut stats_after_toggle_ms), 4)),
+    );
+    out.insert(
+        "statsAfterToggleAllocBytes".into(),
+        json!(median_u64(&mut stats_after_toggle_alloc)),
+    );
+    out.insert(
+        "summaryFullScanMs".into(),
+        json!(round_precise(summary_full_ms, 4)),
+    );
+    out.insert(
+        "summaryAfterWriteMs".into(),
+        json!(round_precise(summary_after_write_ms, 7)),
     );
     out.insert(
         "taskCreateMs".into(),

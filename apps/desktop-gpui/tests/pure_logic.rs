@@ -4643,3 +4643,77 @@ fn local_patch_due_index_and_swap_remove_stay_exact() {
     snapshot.advance_overdue_boundary(2500);
     assert_eq!(snapshot.next_overdue_ms, None);
 }
+
+#[test]
+fn summary_task_delta_matches_full_scan_aggregation() {
+    let now = 1_767_000_000_000_i64;
+    let today_zero = date_utils::start_of_day(now);
+    let ctx = logic::SummaryDeltaContext::new(now);
+    let make = |id: i64, done: i32, due: Option<i64>, my_day: Option<i64>| {
+        orbit_core::models::business::TodoTaskListItem {
+            id,
+            title: format!("task-{id}"),
+            description: None,
+            project_id: None,
+            priority: (id % 6) as i32,
+            status: "pending".into(),
+            done,
+            done_at: (done != 0).then_some(today_zero + 3_600_000),
+            due_date: due,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: my_day,
+            duration_minutes: Some(30),
+            is_deleted: 0,
+            created_at: today_zero - (id % 9) * 86_400_000,
+            updated_at: now,
+        }
+    };
+    let tasks = vec![
+        make(1, 0, Some(now - 1_000), Some(today_zero)),
+        make(2, 0, Some(now + 3_600_000), Some(today_zero)),
+        make(3, 1, Some(now + 86_400_000), None),
+        make(4, 0, Some(now + 3 * 86_400_000), None),
+        make(5, 1, None, Some(today_zero - 86_400_000)),
+    ];
+
+    let mut total = logic::SummaryTaskDelta::default();
+    for task in &tasks {
+        let delta = logic::summary_task_delta_for(task, &ctx);
+        total.overdue += delta.overdue;
+        total.today_done += delta.today_done;
+        total.today_planned_minutes += delta.today_planned_minutes;
+        for (slot, value) in total.priority_counts.iter_mut().zip(delta.priority_counts) {
+            *slot += value;
+        }
+        for (slot, value) in total.created_buckets.iter_mut().zip(delta.created_buckets) {
+            *slot += value;
+        }
+        for (slot, value) in total.done_buckets.iter_mut().zip(delta.done_buckets) {
+            *slot += value;
+        }
+    }
+    assert_eq!(total.overdue, 1);
+    assert_eq!(total.today_done, 2);
+    assert_eq!(total.today_planned_minutes, 60);
+    assert_eq!(total.priority_counts, [0, 1, 1, 1, 1, 1]);
+    let mut counter = logic::DailyActivityCounter::new(today_zero);
+    for task in &tasks {
+        counter.observe(task);
+    }
+    let (created, done) = counter.finish();
+    assert_eq!(total.created_buckets, created);
+    assert_eq!(total.done_buckets, done);
+
+    let expected = logic::special_quick_view_counts(&tasks, today_zero);
+    let mut quick = (0, 0);
+    for task in &tasks {
+        let delta = logic::quick_view_task_delta(task, today_zero);
+        quick.0 += delta.0;
+        quick.1 += delta.1;
+    }
+    assert_eq!(quick, expected);
+}

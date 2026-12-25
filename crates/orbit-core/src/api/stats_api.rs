@@ -148,7 +148,7 @@ pub(crate) fn local_day_index(ts_ms: i64) -> i64 {
 
 /// 完成行的本地日期预计算（单遍 chrono 本地时区换算，供总览/热力图/streak/
 /// 星期/年份五路复用；此前每路各自再转一次，100k 档约 5× 本地换算）。
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct DoneDayInfo {
     day_idx: i64,
     weekday: i64,
@@ -545,6 +545,462 @@ pub struct StatsAggregate {
     pub available_years: Vec<i64>,
 }
 
+/// 单任务统计事实（旧/新值）：来自快照行，字段口径与 [`TaskStatRow`] 一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatsTaskFact {
+    pub done: i64,
+    pub done_at: Option<i64>,
+    pub project_id: Option<i64>,
+    pub priority: i64,
+}
+
+impl StatsTaskFact {
+    pub fn from_fields(
+        done: i32,
+        done_at: Option<i64>,
+        project_id: Option<i64>,
+        priority: i32,
+    ) -> Self {
+        Self {
+            done: i64::from(done),
+            done_at,
+            project_id,
+            priority: i64::from(priority),
+        }
+    }
+}
+
+/// 项目元数据（增量新增项目归属行时补齐 uuid/标题/颜色）。
+#[derive(Debug, Clone)]
+pub struct StatsProjectFact {
+    pub id: i64,
+    pub uuid: String,
+    pub title: String,
+    pub hex_color: String,
+}
+
+/// 一次本地任务变更（None = 不存在）：`old` 扣减、`new` 累加。
+#[derive(Debug, Clone)]
+pub struct StatsTaskChange {
+    pub old: Option<StatsTaskFact>,
+    pub new: Option<StatsTaskFact>,
+    pub projects: Vec<StatsProjectFact>,
+    pub now_ms: i64,
+}
+
+/// 与 `StatsAggregate` 同步维护的内存索引：只存桶计数，不存任务行。
+///
+/// `apply_task_change` 用旧/新任务事实做 O(log N + P log P) 更新；本地日期跨日、
+/// 年份窗口不匹配或缺少项目元数据时返回 false，由调用方回源完整聚合。
+#[derive(Debug, Clone)]
+pub struct StatsIndex {
+    year: i64,
+    built_today_idx: i64,
+    built_current_year: i64,
+    /// 构建时的本地日毫秒窗口 `[start, end)` 与今日完成日信息（避免每次增量
+    /// 重做 chrono 本地时区换算；跨日窗口外直接回退全量聚合）。
+    day_start_ms: i64,
+    day_end_ms: i64,
+    today_info: DoneDayInfo,
+    heatmap_start_idx: i64,
+    heatmap_end_idx: i64,
+    total: i64,
+    done: i64,
+    day_counts: std::collections::BTreeMap<i64, i64>,
+    year_counts: std::collections::BTreeMap<i64, i64>,
+    weekday_counts: [i64; 7],
+    project_counts: std::collections::BTreeMap<Option<i64>, (i64, i64)>,
+    priority_counts: std::collections::BTreeMap<i64, (i64, i64)>,
+    projects: std::collections::HashMap<i64, (String, String, String)>,
+}
+
+fn done_day_info(ts: i64) -> DoneDayInfo {
+    let local = Utc
+        .timestamp_millis_opt(ts)
+        .single()
+        .unwrap_or_else(|| Utc.timestamp_millis_opt(0).single().unwrap())
+        .with_timezone(&chrono::Local);
+    DoneDayInfo {
+        day_idx: local.num_days_from_ce() as i64 - 719_163,
+        weekday: local.weekday().num_days_from_monday() as i64,
+        year: local.year() as i64,
+    }
+}
+
+fn local_day_bounds(now: i64) -> (i64, i64) {
+    let local = Utc
+        .timestamp_millis_opt(now)
+        .single()
+        .unwrap_or_else(|| Utc.timestamp_millis_opt(0).single().unwrap())
+        .with_timezone(&chrono::Local);
+    let date = local.date_naive();
+    let start = date
+        .and_hms_opt(0, 0, 0)
+        .and_then(|naive| chrono::Local.from_local_datetime(&naive).earliest())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(now);
+    let end = date
+        .succ_opt()
+        .and_then(|next| next.and_hms_opt(0, 0, 0))
+        .and_then(|naive| chrono::Local.from_local_datetime(&naive).earliest())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(start + 86_400_000);
+    (start, end)
+}
+
+fn heatmap_year_range_for_day(year: i64, today_idx: i64) -> (i64, i64) {
+    let today = day_index_to_date(today_idx);
+    if year == today.year() as i64 {
+        (today_idx - 364, today_idx)
+    } else {
+        let from = chrono::NaiveDate::from_ymd_opt(year as i32, 1, 1).unwrap();
+        let to = chrono::NaiveDate::from_ymd_opt(year as i32, 12, 31).unwrap();
+        (
+            from.num_days_from_ce() as i64 - 719_163,
+            to.num_days_from_ce() as i64 - 719_163,
+        )
+    }
+}
+
+fn project_sort_key(
+    row: &ProjectDistRow,
+    projects: &std::collections::HashMap<i64, (String, String, String)>,
+) -> (std::cmp::Reverse<i64>, Option<i64>) {
+    let key = match &row.project_uuid {
+        None => None,
+        Some(uuid) => projects
+            .iter()
+            .find(|(_, value)| value.0 == *uuid)
+            .map(|(id, _)| *id),
+    };
+    (std::cmp::Reverse(row.done_count), key)
+}
+
+impl StatsIndex {
+    fn build(
+        rows: &[TaskStatRow],
+        projects: &std::collections::HashMap<i64, (String, String, String)>,
+        year: i64,
+        now: i64,
+    ) -> Self {
+        let today_idx = local_day_index(now);
+        let current_year = day_index_to_date(today_idx).year() as i64;
+        let (day_start_ms, day_end_ms) = local_day_bounds(now);
+        let today_date = day_index_to_date(today_idx);
+        let today_info = DoneDayInfo {
+            day_idx: today_idx,
+            weekday: today_date.weekday().num_days_from_monday() as i64,
+            year: current_year,
+        };
+        let (heatmap_start_idx, heatmap_end_idx) = heatmap_year_range_for_day(year, today_idx);
+        let mut index = Self {
+            year,
+            built_today_idx: today_idx,
+            built_current_year: current_year,
+            day_start_ms,
+            day_end_ms,
+            today_info,
+            heatmap_start_idx,
+            heatmap_end_idx,
+            total: 0,
+            done: 0,
+            day_counts: std::collections::BTreeMap::new(),
+            year_counts: std::collections::BTreeMap::new(),
+            weekday_counts: [0; 7],
+            project_counts: std::collections::BTreeMap::new(),
+            priority_counts: std::collections::BTreeMap::new(),
+            projects: projects.clone(),
+        };
+        for row in rows {
+            let fact = StatsTaskFact {
+                done: row.done,
+                done_at: row.done_at,
+                project_id: row.project_id,
+                priority: row.priority,
+            };
+            index.add_fact(&fact, 1);
+        }
+        index
+    }
+
+    fn add_fact(&mut self, fact: &StatsTaskFact, sign: i64) {
+        self.total += sign;
+        let project = self.project_counts.entry(fact.project_id).or_default();
+        let priority = self.priority_counts.entry(fact.priority).or_default();
+        if fact.done == 1 {
+            self.done += sign;
+            project.0 += sign;
+            priority.0 += sign;
+            if let Some(done_at) = fact.done_at {
+                let info = done_day_info(done_at);
+                *self.day_counts.entry(info.day_idx).or_insert(0) += sign;
+                *self.year_counts.entry(info.year).or_insert(0) += sign;
+                self.weekday_counts[info.weekday as usize] += sign;
+            }
+        } else {
+            project.1 += sign;
+            priority.1 += sign;
+        }
+        if project.0 == 0 && project.1 == 0 {
+            self.project_counts.remove(&fact.project_id);
+        }
+        if priority.0 == 0 && priority.1 == 0 {
+            self.priority_counts.remove(&fact.priority);
+        }
+    }
+
+    fn rebuild(&self, aggregate: &mut StatsAggregate, today_idx: i64) -> bool {
+        if aggregate.heatmap.year != self.year {
+            return false;
+        }
+        let expected_cells = (self.heatmap_end_idx - self.heatmap_start_idx + 1) as usize;
+        if aggregate.heatmap.cells.len() != expected_cells {
+            return false;
+        }
+        let in_range = |from: i64, to: i64| -> i64 {
+            self.day_counts
+                .range(from..=to)
+                .map(|(_, count)| *count)
+                .sum()
+        };
+        aggregate.overview = StatsOverview {
+            total: self.total,
+            pending: self.total - self.done,
+            done: self.done,
+            done_last_7d: in_range(today_idx - 6, today_idx),
+            done_last_30d: in_range(today_idx - 29, today_idx),
+        };
+        let done_today = self.day_counts.get(&today_idx).copied().unwrap_or(0) > 0;
+        let anchor = if done_today { today_idx } else { today_idx - 1 };
+        let mut current = 0i64;
+        let mut cursor = anchor;
+        while self.day_counts.get(&cursor).copied().unwrap_or(0) > 0 {
+            current += 1;
+            cursor -= 1;
+        }
+        let mut best = 0i64;
+        let mut run = 0i64;
+        let mut previous: Option<i64> = None;
+        for (&day, &count) in &self.day_counts {
+            if count <= 0 {
+                continue;
+            }
+            run = if previous == Some(day - 1) {
+                run + 1
+            } else {
+                1
+            };
+            best = best.max(run);
+            previous = Some(day);
+        }
+        aggregate.streak = StreakData {
+            current,
+            best,
+            done_today,
+        };
+        if aggregate.by_weekday.len() != 7 {
+            aggregate.by_weekday = (0..7)
+                .map(|weekday| WeekdayDistRow {
+                    weekday,
+                    done_count: self.weekday_counts[weekday as usize],
+                })
+                .collect();
+        } else {
+            for (weekday, row) in aggregate.by_weekday.iter_mut().enumerate() {
+                row.weekday = weekday as i64;
+                row.done_count = self.weekday_counts[weekday];
+            }
+        }
+        for (&priority, &(done, pending)) in &self.priority_counts {
+            if let Some(row) = aggregate
+                .by_priority
+                .iter_mut()
+                .find(|row| row.priority == priority)
+            {
+                row.done_count = done;
+                row.pending_count = pending;
+            } else {
+                let pos = aggregate
+                    .by_priority
+                    .partition_point(|row| row.priority < priority);
+                aggregate.by_priority.insert(
+                    pos,
+                    PriorityDistRow {
+                        priority,
+                        done_count: done,
+                        pending_count: pending,
+                    },
+                );
+            }
+        }
+        aggregate
+            .by_priority
+            .retain(|row| self.priority_counts.contains_key(&row.priority));
+
+        for (&project_id, &(done, pending)) in &self.project_counts {
+            let meta = project_id.and_then(|id| self.projects.get(&id));
+            if project_id.is_some() && meta.is_none() {
+                return false;
+            }
+            if let Some(row) = aggregate
+                .by_project
+                .iter_mut()
+                .find(|row| match project_id {
+                    None => row.project_uuid.is_none(),
+                    Some(_) => meta
+                        .is_some_and(|value| row.project_uuid.as_deref() == Some(value.0.as_str())),
+                })
+            {
+                row.done_count = done;
+                row.pending_count = pending;
+            } else {
+                aggregate.by_project.push(ProjectDistRow {
+                    project_uuid: meta.map(|value| value.0.clone()),
+                    project_title: meta.map(|value| value.1.clone()),
+                    project_hex_color: meta.map(|value| value.2.clone()),
+                    done_count: done,
+                    pending_count: pending,
+                });
+            }
+        }
+        aggregate.by_project.retain(|row| {
+            if row.project_uuid.is_none() {
+                self.project_counts.contains_key(&None)
+            } else {
+                let uuid = row.project_uuid.as_deref().unwrap_or_default();
+                self.projects.iter().any(|(id, value)| {
+                    value.0 == uuid && self.project_counts.contains_key(&Some(*id))
+                })
+            }
+        });
+        for index in 1..aggregate.by_project.len() {
+            let mut cursor = index;
+            while cursor > 0
+                && project_sort_key(&aggregate.by_project[cursor], &self.projects)
+                    < project_sort_key(&aggregate.by_project[cursor - 1], &self.projects)
+            {
+                aggregate.by_project.swap(cursor - 1, cursor);
+                cursor -= 1;
+            }
+        }
+
+        let current_year = self.built_current_year;
+        aggregate.available_years.retain(|year| {
+            *year >= 1900
+                && *year <= current_year
+                && self.year_counts.get(year).copied().unwrap_or(0) > 0
+        });
+        for (&year, &count) in &self.year_counts {
+            if count > 0
+                && (1900..=current_year).contains(&year)
+                && let Err(pos) = aggregate.available_years.binary_search(&year)
+            {
+                aggregate.available_years.insert(pos, year);
+            }
+        }
+        if aggregate.available_years.is_empty() {
+            aggregate.available_years.push(current_year);
+        }
+        true
+    }
+
+    /// 应用一次本地任务变更；返回 false 表示无法精确增量（调用方须回源完整聚合）。
+    pub fn apply_task_change(
+        &mut self,
+        aggregate: &mut StatsAggregate,
+        change: &StatsTaskChange,
+    ) -> bool {
+        if change.now_ms < self.day_start_ms || change.now_ms >= self.day_end_ms {
+            return false;
+        }
+        if aggregate.heatmap.year != self.year {
+            return false;
+        }
+        for fact in change.old.iter().chain(change.new.iter()) {
+            if let Some(project_id) = fact.project_id
+                && !self.projects.contains_key(&project_id)
+            {
+                let Some(meta) = change.projects.iter().find(|item| item.id == project_id) else {
+                    return false;
+                };
+                self.projects.insert(
+                    project_id,
+                    (
+                        meta.uuid.clone(),
+                        meta.title.clone(),
+                        meta.hex_color.clone(),
+                    ),
+                );
+            }
+        }
+        let (day_start_ms, day_end_ms, today_info) =
+            (self.day_start_ms, self.day_end_ms, self.today_info);
+        let day_info = |ts: i64| {
+            if ts >= day_start_ms && ts < day_end_ms {
+                today_info
+            } else {
+                done_day_info(ts)
+            }
+        };
+        let old_day = change
+            .old
+            .filter(|fact| fact.done == 1)
+            .and_then(|fact| fact.done_at.map(day_info));
+        let new_day = change
+            .new
+            .filter(|fact| fact.done == 1)
+            .and_then(|fact| fact.done_at.map(day_info));
+        let heatmap_start_idx = self.heatmap_start_idx;
+        let heatmap_end_idx = self.heatmap_end_idx;
+        let adjust_cell = |aggregate: &mut StatsAggregate, day: DoneDayInfo, delta: i64| {
+            if day.day_idx >= heatmap_start_idx && day.day_idx <= heatmap_end_idx {
+                let offset = (day.day_idx - heatmap_start_idx) as usize;
+                if let Some(cell) = aggregate.heatmap.cells.get_mut(offset) {
+                    cell.count += delta;
+                }
+            }
+        };
+        if let Some(fact) = &change.old {
+            self.add_fact(fact, -1);
+            if let Some(day) = old_day {
+                adjust_cell(aggregate, day, -1);
+            }
+        }
+        if let Some(fact) = &change.new {
+            self.add_fact(fact, 1);
+            if let Some(day) = new_day {
+                adjust_cell(aggregate, day, 1);
+            }
+        }
+        self.rebuild(aggregate, self.built_today_idx)
+    }
+}
+
+/// 一次性聚合 + 增量索引（GPUI 统计页缓存/本地写增量共用；其余壳继续走 [`aggregate`]）。
+pub async fn aggregate_with_index(
+    pool: &SqlitePool,
+    year: Option<i64>,
+) -> CoreResult<(StatsAggregate, StatsIndex)> {
+    let now = now_ms();
+    let today_idx = local_day_index(now);
+    let current_year = day_index_to_date(today_idx).year() as i64;
+    let year = year.unwrap_or(current_year).clamp(1900, 9999);
+    let rows = fetch_stat_rows(pool).await?;
+    let projects = fetch_project_meta(pool).await?;
+    let done_days = collect_done_days(&rows);
+    let aggregate = StatsAggregate {
+        overview: stats_overview_from_info(&rows, &done_days),
+        heatmap: stats_heatmap_from_info(&done_days, year),
+        streak: stats_streak_from_info(&done_days),
+        by_project: stats_by_project_from_rows(&rows, &projects),
+        by_priority: stats_by_priority_from_rows(&rows),
+        by_weekday: stats_by_weekday_from_info(&done_days),
+        available_years: stats_available_years_from_info(&done_days),
+    };
+    let index = StatsIndex::build(&rows, &projects, year, now);
+    Ok((aggregate, index))
+}
+
 // ============================================================================
 // 测试
 // ============================================================================
@@ -806,6 +1262,235 @@ mod tests {
         assert!(!agg.by_priority.is_empty());
         assert_eq!(agg.by_weekday.len(), 7);
         assert!(!agg.available_years.is_empty());
+    }
+
+    fn task_fact(task: &crate::models::business::TodoTask) -> StatsTaskFact {
+        StatsTaskFact::from_fields(task.done, task.done_at, task.project_id, task.priority)
+    }
+
+    fn assert_aggregate_eq(incremental: &StatsAggregate, fresh: &StatsAggregate, stage: &str) {
+        assert_eq!(
+            serde_json::to_value(incremental).unwrap(),
+            serde_json::to_value(fresh).unwrap(),
+            "{stage}: 增量聚合必须与全新 SQL 聚合逐字段一致"
+        );
+    }
+
+    #[tokio::test]
+    async fn incremental_index_matches_full_aggregate_across_lifecycle() {
+        let pool = setup_db().await;
+        let project = business_api::create_todo_project(
+            &pool,
+            &crate::models::business::TodoProjectCreateInput {
+                title: "增量项目".into(),
+                description: None,
+                hex_color: Some("#2DB87A".into()),
+                sort_order: None,
+                parent_uuid: None,
+            },
+        )
+        .await
+        .unwrap();
+        let project_fact = StatsProjectFact {
+            id: project.id,
+            uuid: project.uuid.clone(),
+            title: project.title.clone(),
+            hex_color: project.hex_color.clone(),
+        };
+        let now = now_ms();
+
+        let mut pending = input("增量-待办");
+        pending.priority = Some(2);
+        let pending_task = create_todo_task(&pool, &pending).await.unwrap();
+
+        let mut done = input("增量-完成");
+        done.done = Some(1);
+        done.done_at = Some(now - DAY_MS);
+        done.priority = Some(4);
+        done.project_id = Some(project.id);
+        let done_task = create_todo_task(&pool, &done).await.unwrap();
+
+        let mut history = input("增量-去年");
+        history.done = Some(1);
+        history.done_at = Some(now - 400 * DAY_MS);
+        history.priority = Some(1);
+        history.project_id = Some(project.id);
+        let history_task = create_todo_task(&pool, &history).await.unwrap();
+
+        let (mut agg, mut index) = aggregate_with_index(&pool, None).await.unwrap();
+        let fresh = aggregate(&pool, None).await.unwrap();
+        assert_aggregate_eq(&agg, &fresh, "initial");
+
+        let apply = |agg: &mut StatsAggregate,
+                     index: &mut StatsIndex,
+                     old: Option<StatsTaskFact>,
+                     new: Option<StatsTaskFact>,
+                     projects: Vec<StatsProjectFact>| {
+            assert!(
+                index.apply_task_change(
+                    agg,
+                    &StatsTaskChange {
+                        old,
+                        new,
+                        projects,
+                        now_ms: now,
+                    }
+                ),
+                "变更应可精确增量"
+            );
+        };
+
+        // 1) 新建待办
+        let mut created = input("增量-新建");
+        created.due_date = Some(now + DAY_MS);
+        let created_task = create_todo_task(&pool, &created).await.unwrap();
+        apply(
+            &mut agg,
+            &mut index,
+            None,
+            Some(task_fact(&created_task)),
+            vec![project_fact.clone()],
+        );
+        assert_aggregate_eq(
+            &agg,
+            &aggregate(&pool, None).await.unwrap(),
+            "after create pending",
+        );
+
+        // 2) 待办 → 完成（今天）+ 优先级/项目变更
+        let update: crate::models::business::TodoTaskUpdateInput =
+            serde_json::from_value(serde_json::json!({
+                "done": 1,
+                "done_at": now,
+                "priority": 5,
+                "project_id": project.id,
+            }))
+            .unwrap();
+        let updated = business_api::update_todo_task(&pool, pending_task.id, &update)
+            .await
+            .unwrap();
+        apply(
+            &mut agg,
+            &mut index,
+            Some(task_fact(&pending_task)),
+            Some(task_fact(&updated)),
+            vec![project_fact.clone()],
+        );
+        assert_aggregate_eq(
+            &agg,
+            &aggregate(&pool, None).await.unwrap(),
+            "after complete",
+        );
+
+        // 3) 完成时刻改到去年（跨年 + 热力图移出 + available_years）
+        let update: crate::models::business::TodoTaskUpdateInput =
+            serde_json::from_value(serde_json::json!({
+                "done_at": now - 400 * DAY_MS,
+            }))
+            .unwrap();
+        let moved = business_api::update_todo_task(&pool, pending_task.id, &update)
+            .await
+            .unwrap();
+        apply(
+            &mut agg,
+            &mut index,
+            Some(task_fact(&updated)),
+            Some(task_fact(&moved)),
+            vec![project_fact.clone()],
+        );
+        assert_aggregate_eq(
+            &agg,
+            &aggregate(&pool, None).await.unwrap(),
+            "after move done_at to history",
+        );
+
+        // 4) 取消完成并清空项目/优先级
+        let update: crate::models::business::TodoTaskUpdateInput =
+            serde_json::from_value(serde_json::json!({
+                "done": 0,
+                "done_at": null,
+                "priority": 0,
+                "project_id": null,
+            }))
+            .unwrap();
+        let uncompleted = business_api::update_todo_task(&pool, pending_task.id, &update)
+            .await
+            .unwrap();
+        apply(
+            &mut agg,
+            &mut index,
+            Some(task_fact(&moved)),
+            Some(task_fact(&uncompleted)),
+            vec![project_fact.clone()],
+        );
+        assert_aggregate_eq(
+            &agg,
+            &aggregate(&pool, None).await.unwrap(),
+            "after uncomplete",
+        );
+
+        // 5) 删除三条：完成今天、历史年份、待办
+        for task in [&done_task, &history_task, &uncompleted] {
+            let before = business_api::get_todo_task(&pool, task.id).await.unwrap();
+            business_api::delete_todo_task(&pool, task.id)
+                .await
+                .unwrap();
+            apply(
+                &mut agg,
+                &mut index,
+                Some(task_fact(&before)),
+                None,
+                vec![project_fact.clone()],
+            );
+            assert_aggregate_eq(
+                &agg,
+                &aggregate(&pool, None).await.unwrap(),
+                "after delete task",
+            );
+        }
+
+        // 6) 缺项目元数据 / 跨日必须回退（返回 false，不静默算错）
+        let mut missing_meta = StatsTaskChange {
+            old: None,
+            new: Some(StatsTaskFact::from_fields(1, Some(now), Some(999_999), 0)),
+            projects: Vec::new(),
+            now_ms: now,
+        };
+        assert!(!index.apply_task_change(&mut agg, &missing_meta));
+        missing_meta.new = Some(StatsTaskFact::from_fields(0, None, None, 0));
+        missing_meta.now_ms = now + 2 * DAY_MS;
+        assert!(!index.apply_task_change(&mut agg, &missing_meta));
+    }
+
+    #[tokio::test]
+    async fn incremental_index_matches_historical_year_aggregate() {
+        let pool = setup_db().await;
+        let now = now_ms();
+        let year = chrono::Local::now().year() as i64 - 1;
+        let (mut agg, mut index) = aggregate_with_index(&pool, Some(year)).await.unwrap();
+        assert_aggregate_eq(
+            &agg,
+            &aggregate(&pool, Some(year)).await.unwrap(),
+            "empty historical year",
+        );
+        let mut inp = input("历史年补录");
+        inp.done = Some(1);
+        inp.done_at = Some(now - 400 * DAY_MS);
+        let task = create_todo_task(&pool, &inp).await.unwrap();
+        assert!(index.apply_task_change(
+            &mut agg,
+            &StatsTaskChange {
+                old: None,
+                new: Some(task_fact(&task)),
+                projects: Vec::new(),
+                now_ms: now,
+            }
+        ));
+        assert_aggregate_eq(
+            &agg,
+            &aggregate(&pool, Some(year)).await.unwrap(),
+            "historical year after create",
+        );
     }
 }
 

@@ -163,6 +163,13 @@ pub enum BootOutcome {
 /// （列表虚拟化只画视口行，全量数据用于搜索/筛选/统计的 O(n) 单遍计算）。
 pub const SNAPSHOT_TASK_LIMIT: usize = 100_000;
 
+/// 单次本地补丁触碰的任务（old/new 为 None 表示新建/删除）。
+#[derive(Clone)]
+pub struct TaskLocalChange {
+    pub old: Option<TodoTaskListItem>,
+    pub new: Option<TodoTaskListItem>,
+}
+
 /// 首屏快照：侧栏角标 + 当前快捷视图的任务行。
 #[derive(Default, Clone)]
 pub struct Snapshot {
@@ -221,9 +228,21 @@ pub struct Snapshot {
     pub open_subtask_task_ids: std::collections::HashSet<i64>,
     /// 有关联（出边）的任务 id 集：列表/表格行内关联徽标。
     pub relation_task_ids: std::collections::HashSet<i64>,
+    // bounded-by-lifecycle: 本地写后由 `after_local_snapshot_change` 立即 drain；
+    // 单次写批只含本次触碰的行。
+    local_changes: Vec<TaskLocalChange>,
 }
 
 impl Snapshot {
+    fn push_local_change(&mut self, old: Option<TodoTaskListItem>, new: Option<TodoTaskListItem>) {
+        self.local_changes.push(TaskLocalChange { old, new });
+    }
+
+    /// 取出并清空自上次收口以来的本地任务变更（供统计摘要/统计页增量消费）。
+    pub fn take_local_changes(&mut self) -> Vec<TaskLocalChange> {
+        std::mem::take(&mut self.local_changes)
+    }
+
     /// 写路径乐观 patch 后重算侧栏/摘要计数。
     ///
     /// 口径与 [`load_snapshot`] 的单遍聚合一致（今天/近 7 天只算未完成且
@@ -348,6 +367,7 @@ impl Snapshot {
     ) {
         self.adjust_counts_for_task(&task, 1);
         self.track_due(&task, 1);
+        self.push_local_change(None, Some(task.clone()));
         let id = task.id;
         let index = self.tasks.len();
         self.tasks.push(task);
@@ -390,6 +410,7 @@ impl Snapshot {
         }
         self.adjust_counts_for_task(&removed, -1);
         self.track_due(&removed, -1);
+        self.push_local_change(Some(removed.clone()), None);
         self.task_primary_label.remove(&id);
         self.task_label_index.remove(&id);
         if self.task_reminders.remove(&id).is_some() {
@@ -467,6 +488,7 @@ impl Snapshot {
         self.adjust_counts_for_task(&task, 1);
         self.track_due(&old, -1);
         self.track_due(&task, 1);
+        self.push_local_change(Some(old), Some(task.clone()));
         self.tasks[index] = task;
         self.advance_overdue_boundary(now_ms);
     }
@@ -899,6 +921,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         attachment_task_ids,
         open_subtask_task_ids,
         relation_task_ids,
+        local_changes: Vec::new(),
     })
 }
 

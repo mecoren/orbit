@@ -1733,6 +1733,7 @@ impl OrbitApp {
             self.next_overdue_ms.set(snapshot.next_overdue_ms);
         }
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        self.absorb_local_changes(self.snapshot_rev, cx);
         if !order_dirty {
             self.patch_rows_content(ids, cx);
         }
