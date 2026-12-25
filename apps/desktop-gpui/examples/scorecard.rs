@@ -279,11 +279,7 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     reset_total();
     let query_started = Instant::now();
     for _ in 0..query_iterations {
-        let matched = search_index.matching_indices(
-            &snapshot.tasks,
-            snapshot.task_by_id.as_ref(),
-            search_query,
-        );
+        let matched = search_index.matching_indices(&snapshot.tasks, search_query);
         black_box(matched.map(|rows| rows.len()));
     }
     let search_index_query_ms =

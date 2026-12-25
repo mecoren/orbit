@@ -1246,10 +1246,8 @@ pub fn build_list_projection(
 
 /// 带内存倒排索引的列表投影（`app/queries.rs` 热路径）：
 /// 关键词非空且索引可命中时只扫描候选下标，否则回落全量扫描。
-#[allow(clippy::too_many_arguments)]
 pub fn build_list_projection_indexed(
     tasks: &[TodoTaskListItem],
-    task_by_id: &std::collections::HashMap<i64, usize>,
     search: Option<&crate::search_index::TaskSearchIndex>,
     selection: Selection,
     prefs: &Prefs,
@@ -1259,7 +1257,7 @@ pub fn build_list_projection_indexed(
 ) -> ListProjection {
     let trimmed = keyword.trim();
     let candidates = match search {
-        Some(index) if !trimmed.is_empty() => index.matching_indices(tasks, task_by_id, trimmed),
+        Some(index) if !trimmed.is_empty() => index.matching_indices(tasks, trimmed),
         _ => None,
     };
     build_list_projection_with_candidates(
