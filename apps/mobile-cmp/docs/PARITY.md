@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-25（第四十轮可发布终验）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-26（第四十一轮四阶段收尾）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -470,6 +470,15 @@
 | 运行时记分板 | ✅ | `cmp-scorecard --run --gate` `SCORECARD_OK`：20k 单编辑 361B / **34,307.98×**、100k **172,014.07×**；2k 批量完成 2,881B 单帧 / **4,298.92×（20k）**、**21,554.00×（100k）**；20k 搜索编辑后 4.777ms、统计编辑后 0.684ms、100k 堆 72MB。 |
 | 构建产物 | ✅ | Debug APK **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**；`aapt2 dump badging` 校验包名/版本/versionCode/targetSdk/compileSdk；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）。 |
 | 发布彩排 | ✅ | 静态/发版门禁全绿：sync-version 0.1.5 (11)、version-monotonic 11、parity-check、token-parity 85/85、style-check、ktlint、release-log、release-readiness 10 项、release-rollback 18 项、beta-version 14 项、cmp-mobile 14 项；`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-25.md`；beta 回滚清单演练通过。 |
+
+## 一之三十二、第四十一轮：运行时引擎 3.0 / 撤销重做中心 / UI 表现力 2.0 / 快速捕获 2.0（2026-12-25～26）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 运行时引擎 3.0 | ✅ | `7c50c66`：结构变更（新建/重复派生/软删/恢复/物理删除）走增量派生（`SearchIndex.withChanges(structural = …)`），搜索文档按 id 存储、跨日仅搬移桶内索引；创建/派生位置取派生索引缓存（移除整表 `minOfOrNull` 扫描）；记分板新增结构变更组与写放大 ≥1000× 硬门禁；`Round41RuntimeTest` 对拍全量重建。 |
+| 多步撤销重做中心 | ✅ | `99a8b7e`：`data/EditHistory.kt` 会话内 20 步（`OrbitDelta` 优先、快照回退）；`OrbitAppState.undoable/recordUndoable` 统一入口，轻提示重做、列表菜单、命令面板与 `Ctrl/Cmd+Z`/`Ctrl/Cmd+Shift+Z`/`Ctrl+Y` 串联；修复轻提示动作后置 `dismiss` 吞新提示；`Round41UndoHistoryTest` 3 例 + `Round41UndoHistoryUiTest`。 |
+| UI 表现力 2.0 | ✅ | `e966a03`：`data/SwipePhysics.kt` 横滑越界阻尼/阈值速度提交 + 任务行阈值触感/图标缩放/减弱动态回弹；勾选脉冲、拖拽抬升阴影与触感、日历时刻浮标与 15 分钟吸附；热力图长按擦洗 + `HeatmapGeometry`；`AppSettings.oledBlack`/`highContrast` 与 OLED 近黑/高对比派生；`Round41ExpressionTest` 3 例 + `Round41ExpressionUiTest`。 |
+| 快速捕获 2.0 | ✅ | 2026-12-26 收尾：`data/QuickParse.kt` 增 `QuickField` 字段锁定、时间段→起始+时长、提前提醒（需同时有日期与时刻）、重复增强（每 N 天/周/月、每周一三五、每月最后一个/第 N 个周 X、每月 N 号）、相对日期（N 天后/下月 N 号/月末）、12 小时制（3pm/11am/时段前缀）；`QuickAddSheet` 实时解析预览 chips + 清除解析、工具栏手动选择优先、预览/提交共用生效值、完整表单预览同步；`Round41QuickParseTest` 5 例 + `Round41QuickCaptureUiTest` 2 例（7/7 复验通过）。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

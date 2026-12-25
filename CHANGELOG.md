@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### CMP 第四十一轮：运行时引擎 3.0 / 撤销重做中心 / UI 表现力 2.0 / 快速捕获 2.0（2026-12-25～26）
+
+- **运行时引擎 3.0**：新建/重复派生/软删/恢复/物理删除走增量派生（`SearchIndex.withChanges(structural = …)`），搜索文档按 id 存储、跨日仅搬移桶内索引，创建/派生位置取派生索引缓存（移除整表扫描）；记分板新增结构变更组与写放大 ≥1000× 硬门禁；`Round41RuntimeTest` 对拍全量重建。
+- **多步撤销重做中心**：会话内 20 步 `EditHistory`（`OrbitDelta` 优先、快照回退）；`OrbitAppState.undoable/recordUndoable` 统一入口，轻提示重做、列表菜单、命令面板与 `Ctrl/Cmd+Z`/`Ctrl/Cmd+Shift+Z`/`Ctrl+Y` 串联；修复轻提示动作后置 dismiss 吞新提示；`Round41UndoHistoryTest` 3 例 + `Round41UndoHistoryUiTest`。
+- **UI 表现力 2.0**：`SwipePhysics` 横滑越界阻尼/阈值速度提交 + 任务行触感/图标缩放/减弱动态回弹；勾选脉冲、拖拽抬升阴影与触感、日历时刻浮标与 15 分钟吸附；热力图长按擦洗 + `HeatmapGeometry`；`AppSettings.oledBlack`/`highContrast` 与 OLED 近黑/高对比派生；`Round41ExpressionTest` 3 例 + `Round41ExpressionUiTest`。
+- **快速捕获 2.0**：`QuickParse` 增 `QuickField` 字段锁定、时间段→起始+时长、提前提醒（需同时有日期与时刻）、重复增强（每 N 天/周/月、每周一三五、每月最后一个/第 N 个周 X、每月 N 号）、相对日期（N 天后/下月 N 号/月末）、12 小时制（3pm/11am/时段前缀）；`QuickAddSheet` 实时解析预览 chips + 清除解析、工具栏手动选择优先、预览/提交共用生效值、完整表单预览同步；`Round41QuickParseTest` 5 例 + `Round41QuickCaptureUiTest` 2 例（7/7 复验通过）。
+
 ### R67：GPUI UI 表现力 / 功能覆盖 / 运行时性能再升级（2026-12-25）
 
 - **运行时 A · 视图零拷贝**：移除可见任务整表 clone（`visible_tasks_shared` / `tasks_owned`），矩阵/看板/日历五档/议程/右栏/表格/拖拽统一只共享 `Rc<Vec<usize>>` 下标并按快照借任务；`views/table.rs` 新增 `set_data_from_indices`；`gpui-scorecard` 新增 `viewBindSpeedup` / `viewBindAllocRatio` ≥1000× 硬门禁（20k/100k：972,900×/8,008,833× 与 4,828,930×/35,596,578×）与源码守卫；pure_logic 187、workflow 4、ui_behavior 6。
