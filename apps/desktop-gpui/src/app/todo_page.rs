@@ -191,10 +191,12 @@ impl OrbitApp {
             ViewMode::Matrix => self.matrix_card(p, cx),
         };
         let seq = self.view_switch_seq;
+        let direction = self.view_switch_dir;
         if seq == 0 || theme::reduced_motion() {
             return card;
         }
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -204,11 +206,18 @@ impl OrbitApp {
             .child(card)
             .with_animation(
                 ("view-switch", seq),
-                Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
-                |panel, delta| {
+                Animation::new(motion::duration(std::time::Duration::from_millis(
+                    motion::SPRING_MS,
+                )))
+                .with_easing(motion::spring_ease()),
+                move |panel, delta| {
+                    let progress = motion::spring_progress(delta);
                     panel
-                        .opacity(0.35 + 0.65 * delta)
-                        .top(px((1. - delta) * 6.))
+                        .opacity(0.25 + 0.75 * progress)
+                        .left(px(direction.sign()
+                            * motion::VIEW_SLIDE_PX
+                            * (1. - progress)))
+                        .top(px((1. - progress) * 4.))
                 },
             )
             .into_any_element()

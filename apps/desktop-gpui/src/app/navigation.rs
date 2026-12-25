@@ -592,6 +592,15 @@ impl OrbitApp {
     }
     pub(super) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         if self.prefs.view_mode != mode {
+            let from = ViewMode::ALL
+                .iter()
+                .position(|item| *item == self.prefs.view_mode)
+                .unwrap_or(0);
+            let to = ViewMode::ALL
+                .iter()
+                .position(|item| *item == mode)
+                .unwrap_or(0);
+            self.view_switch_dir = motion::MotionDirection::from_ranks(from, to);
             self.view_switch_seq = self.view_switch_seq.wrapping_add(1);
         }
         self.prefs.view_mode = mode;

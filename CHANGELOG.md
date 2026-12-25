@@ -29,6 +29,7 @@
 
 - **运行时 A · 视图零拷贝**：移除可见任务整表 clone（`visible_tasks_shared` / `tasks_owned`），矩阵/看板/日历五档/议程/右栏/表格/拖拽统一只共享 `Rc<Vec<usize>>` 下标并按快照借任务；`views/table.rs` 新增 `set_data_from_indices`；`gpui-scorecard` 新增 `viewBindSpeedup` / `viewBindAllocRatio` ≥1000× 硬门禁（20k/100k：29,662×/212,345× 与 4,828,930×/35,596,578×）与源码守卫；pure_logic 187、workflow 4、ui_behavior 6。
 - **运行时 B · 关键词倒排索引**：新增懒构建 `TaskSearchIndex`（title+description 字符二元组 posting，最稀有候选 + `contains_ci` 精确校验）；`build_list_projection_indexed` 接入列表关键词过滤，本地增删改增量维护；scorecard 新增 `searchIndexSpeedup` ≥1000× 硬门禁（20k 4,165× / 100k 22,168×）、构建 46.6/240ms 与内存 3.8/19.4MB 上限；pure_logic 188、workflow 4。
+- **UI 表现力 · 弹簧/方向转场与完成反馈**：`ui/motion.rs` 新增阻尼弹簧 `spring_progress`（过冲有界 3.7%）、`MotionDirection`、`spring_slide_offset`、`pop_scale`、`flash_opacity`；视图切换按 ViewMode 序号方向滑入、日历五档前后期间方向滑入、命令面板/全局搜索/批量条弹簧入场；单条完成行 220ms 闪底 + 勾选弹跳；`gpui-style-audit` 102→107/107，pure_logic 189、workflow 4、ui_behavior 6。
 
 ### R66：GPUI UI 表现力 / 功能覆盖 / 运行时性能三线升级（2026-12-25）
 

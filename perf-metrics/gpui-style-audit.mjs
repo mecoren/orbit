@@ -218,6 +218,46 @@ ok(
 ok("菜单键盘导航（Down/Right/Enter/Esc 用例）", /menu_keyboard_navigation_activates_enabled_item/.test(uiBehavior) && /menu_keyboard_opens_submenu_and_activates_child/.test(uiBehavior) && /menu_escape_closes_without_action/.test(uiBehavior));
 ok("对话框入场/退场续播用例", /dialog_presence_closing_during_entrance_continues_from_current_pose/.test(pureLogic) && /dialog_presence_exit_recedes_and_fades_out/.test(pureLogic));
 ok("遮罩反向续播用例", /scrim_reversal_resumes_from_the_visible_level/.test(pureLogic) && /scrim_fade_finishes_after_the_panel_is_gone/.test(pureLogic));
+ok(
+  "弹簧动效原语（阻尼弹簧/方向语言/弹跳缩放，减弱动效归零）",
+  /pub fn spring_progress\(progress: f32\) -> f32/.test(read("ui/motion.rs")) &&
+    /pub enum MotionDirection/.test(read("ui/motion.rs")) &&
+    /pub fn spring_slide_offset/.test(read("ui/motion.rs")) &&
+    /pub fn pop_scale/.test(read("ui/motion.rs")) &&
+    /pub fn spring_transition_ms\(ms: u64\) -> Transition \{[\s\S]{0,160}motion::duration|pub fn spring_transition_ms\(ms: u64\) -> Transition \{[\s\S]{0,160}duration\(Duration::from_millis\(ms\)\)/.test(read("ui/motion.rs")) &&
+    /spring_direction_and_pop_motion_primitives/.test(pureLogic),
+);
+ok(
+  "视图切换方向感知（目标视图序号决定 Forward/Backward）",
+  /view_switch_dir/.test(app) &&
+    /MotionDirection::from_ranks/.test(read("app/navigation.rs")) &&
+    /view_switch_dir/.test(read("app/todo_page.rs")) &&
+    /motion::spring_ease\(\)/.test(read("app/todo_page.rs")),
+);
+ok(
+  "日历期间方向转场（前后期间左右滑入 + 初始/今天淡入）",
+  /calendar_reveal_dir/.test(app) &&
+    /calendar_reveal_dir = -1\./.test(read("app/calendar_view.rs")) &&
+    /calendar_reveal_dir = 1\./.test(read("app/calendar_view.rs")) &&
+    /CALENDAR_PERIOD_MS/.test(read("app/calendar_view.rs")) &&
+    /motion::spring_ease\(\)/.test(read("app/calendar_view.rs")),
+);
+ok(
+  "弹层/搜索/批量条弹簧入场",
+  /motion::SPRING_MS/.test(read("views/command_palette.rs")) &&
+    /motion::spring_ease\(\)/.test(read("views/command_palette.rs")) &&
+    /motion::SPRING_MS/.test(read("views/search.rs")) &&
+    /motion::spring_ease\(\)/.test(read("views/search.rs")) &&
+    /batch-bar-enter/.test(read("app/cards.rs")),
+);
+ok(
+  "完成反馈（勾选弹跳 + 行闪底，仅单条完成且受减弱动效闸门约束）",
+  /recent_completion/.test(read("app/writes.rs")) &&
+    /pop_scale/.test(read("app/task_row.rs")) &&
+    /flash_opacity/.test(read("app/task_row.rs")) &&
+    /completion-flash/.test(read("app/task_row.rs")) &&
+    /reduced_motion\(\)/.test(read("app/task_row.rs")),
+);
 
 // ── 7. 无障碍 / IME 锚点 ─────────────────────────────────────────────────
 const dialogRoles = (read("app.rs").match(/Role::Dialog/g) ?? []).length +

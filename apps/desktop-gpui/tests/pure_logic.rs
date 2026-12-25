@@ -4927,3 +4927,47 @@ fn search_index_matches_full_scan_and_incremental_updates() {
     assert!(single.is_none(), "单字符查询回落全量扫描");
     assert!(index.approx_bytes() > 0);
 }
+
+#[test]
+fn spring_direction_and_pop_motion_primitives() {
+    use orbit_gpui::ui::motion::{
+        MotionDirection, flash_opacity, pop_scale, spring_progress, spring_slide_offset,
+    };
+    assert_eq!(spring_progress(0.), 0.);
+    assert_eq!(spring_progress(1.), 1.);
+    assert_eq!(spring_progress(-1.), 0.);
+    assert_eq!(spring_progress(2.), 1.);
+    let peak = (0..=100)
+        .map(|step| spring_progress(step as f32 / 100.))
+        .fold(f32::MIN, f32::max);
+    assert!(peak > 1.0, "弹簧应有过冲表现力");
+    assert!(peak < 1.10, "过冲必须有界，避免版面抖动");
+    assert!(
+        spring_progress(0.6) > 0.95,
+        "60% 进度应已基本收敛，避免拖尾"
+    );
+    assert!(spring_progress(0.2) > 0.0 && spring_progress(0.2) < spring_progress(0.6));
+
+    assert_eq!(MotionDirection::from_ranks(0, 2), MotionDirection::Forward);
+    assert_eq!(MotionDirection::from_ranks(2, 0), MotionDirection::Backward);
+    assert_eq!(MotionDirection::Forward.sign(), 1.);
+    assert_eq!(MotionDirection::Backward.sign(), -1.);
+    let forward_start = spring_slide_offset(0., 12., MotionDirection::Forward);
+    let backward_start = spring_slide_offset(0., 12., MotionDirection::Backward);
+    assert_eq!(f32::from(forward_start), 12.);
+    assert_eq!(f32::from(backward_start), -12.);
+    assert_eq!(
+        f32::from(spring_slide_offset(1., 12., MotionDirection::Forward)),
+        0.
+    );
+
+    assert_eq!(pop_scale(0.), 1.);
+    assert_eq!(pop_scale(1.), 1.);
+    let pop_peak = (0..=100)
+        .map(|step| pop_scale(step as f32 / 100.))
+        .fold(f32::MIN, f32::max);
+    assert!(pop_peak > 1.05 && pop_peak < 1.20);
+    assert_eq!(flash_opacity(0.), 1.);
+    assert_eq!(flash_opacity(1.), 0.);
+    assert!(flash_opacity(0.5) < flash_opacity(0.2));
+}

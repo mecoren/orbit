@@ -703,9 +703,16 @@ impl Render for CommandPalette {
                     )
                     .with_animation(
                         "command-panel-enter",
-                        Animation::new(motion::duration(motion::BASE))
-                            .with_easing(motion::ease_out()),
-                        |panel, delta| panel.opacity(delta).top(px((1. - delta) * 6.)),
+                        Animation::new(motion::duration(std::time::Duration::from_millis(
+                            motion::SPRING_MS,
+                        )))
+                        .with_easing(motion::spring_ease()),
+                        |panel, delta| {
+                            let progress = motion::spring_progress(delta);
+                            panel
+                                .opacity(0.35 + 0.65 * progress)
+                                .top(px((1. - progress) * 8.))
+                        },
                     ),
             )
             .into_any_element()

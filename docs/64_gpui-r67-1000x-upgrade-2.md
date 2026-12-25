@@ -54,3 +54,16 @@
 - `gpui-scorecard --gate`：`GPUI_SCORECARD_OK`；`--self-test` 全过；新增 `searchIndexSpeedup` ≥1000× 硬门禁（20k/100k）与源码守卫（关键词投影必须走 `build_list_projection_indexed`，禁止 `logic::build_list_projection(` 直调；service 必须接线索引增量维护）。
 - 边界：单字符关键词回落全量扫描；索引懒构建，首次 ≥2 字符搜索付一次性构建耗时（100k 实测约 240ms），未搜索会话不增加启动耗时与常驻内存；已构建后删除常见二元组任务需回摘 posting（单次约 0.3ms，属交互级；scorecard 写路径基线在建索引前测量，R66 的 localCreate/localDelete 门禁不变）。`snapshotLoadMs` 100k 复测 285.9ms、`snapshotRetainedBytes` 44.1MB 与步骤一持平。
 - 测试：pure_logic **188 passed**（新增搜索索引全量语义/增量维护/Unicode/单字符回落用例）；workflow **4 passed**（本地补丁↔整快照对拍追加 5 组查询的索引命中一致）；check/clippy/fmt 0。
+
+## 3. UI 表现力
+
+### 3.1 步骤三：弹簧动效原语 + 方向感转场 + 完成反馈
+
+- **弹簧/方向原语**（`ui/motion.rs`）：新增 `spring_progress`（ζ=0.72、ω=8 的阻尼弹簧阶跃响应，峰值过冲约 3.7% 且有界、端点精确 0/1）、`MotionDirection`（`Forward`/`Backward` + `from_ranks`）、`spring_slide_offset`、`spring_ease`/`spring_transition_ms`、`pop_scale`、`flash_opacity`；全部与 `motion::duration` 的减弱动效闸门联动。
+- **方向感知转场**：
+  - 视图切换按 `ViewMode::ALL` 序号计算 `view_switch_dir`，内容区改为方向侧 12px 弹簧滑入 + 淡入 + 4px 落位（250→280ms 弹簧曲线；初始首帧/减弱动效不播）。
+  - 日历月/周/时间轴/年/议程的前后翻页按方向设置 `calendar_reveal_dir`（下一期从右 +12px、上一期从左 -12px，180ms 弹簧），「今天」与年月日跳转保持 0 方向淡入落位；滚轮翻页按步数符号定方向。
+  - 命令面板、全局搜索入场改为 280ms 弹簧上升 8px + 淡入；批量操作条出现改为 280ms 弹簧底部上滑 + 淡入。
+- **完成反馈**：单条任务标完成时记录 `recent_completion`（id + 时刻 + 递增序号）；任务行在 220ms 内播强调浅底淡出（`flash_opacity`，选中行保持选中底），复选框在既有入场动画上叠加 `pop_scale` 计算的约 2px 纵向弹跳 + 淡入；取消完成/减弱动效不播，不新增常驻 ticker。
+- 边界：官方 GPUI 0.3.0 `Div` 无绘制期 `transform`（仅 SVG 图标支持），弹层/勾选的「轻缩放」以纵向落位 + 弹簧缓动近似，纯函数 `pop_scale` 保留供后续引擎版本或 SVG 图标复用。
+- **审计与测试**：`gpui-style-audit` 102→**107/107**（新增弹簧原语、视图方向、日历方向、弹层/批量条弹簧、完成反馈 5 项锚点）；pure_logic **189 passed**（新增 `spring_direction_and_pop_motion_primitives`）；workflow 4、ui_behavior 6；check/clippy/fmt 0。到屏几何/视觉/e2e 与 release 构建在收口步骤统一复验。
