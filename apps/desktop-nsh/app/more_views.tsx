@@ -15,6 +15,7 @@ import {
   detailPaneOpen,
   dropTaskOnBoard,
   labelsByTask,
+  newTaskOpen,
   projects,
   selectTask,
   selectedIds,
@@ -32,10 +33,10 @@ import {
   toggleTask,
   visibleTasks,
 } from "./store";
-import { tableWide, workspaceWidth } from "./layout";
+import { shortLayout, tableWide, workspaceWidth } from "./layout";
 import type { SortKey } from "./store";
 import type { Task } from "./types";
-import { formatDue, formatDueTime, isOverdue, localDayZero, priorityColor, PRIORITY_LABEL } from "./format";
+import { formatDateTime, formatDue, formatDueTime, isOverdue, localDayZero, priorityColor, PRIORITY_LABEL } from "./format";
 import { formatMinutesShort } from "./capacity";
 import {
   BOARD_GROUP_LABEL,
@@ -78,22 +79,26 @@ function statusLabel(task: Task): string {
 }
 
 function DueText(props: { task: Task }) {
+  const full = () =>
+    props.task.due_date == null ? "未设置截止日期" : formatDateTime(props.task.due_date);
   return (
-    <Text
-      class={
-        isOverdue(props.task.due_date, todayZero())
-          ? "text-[12px] text-destructive"
-          : "text-[12px] text-muted-foreground"
-      }
-    >
-      {props.task.due_date == null
-        ? "—"
-        : `${formatDue(props.task.due_date, todayZero())}${
-            formatDueTime(props.task.due_date) === "00:00"
-              ? ""
-              : ` ${formatDueTime(props.task.due_date)}`
-          }`}
-    </Text>
+    <View tooltip={<Text class="text-[12px] text-foreground">{full()}</Text>} class="min-w-0">
+      <Text
+        class={
+          isOverdue(props.task.due_date, todayZero())
+            ? "text-[12px] text-destructive line-clamp-1"
+            : "text-[12px] text-muted-foreground line-clamp-1"
+        }
+      >
+        {props.task.due_date == null
+          ? "—"
+          : `${formatDue(props.task.due_date, todayZero())}${
+              formatDueTime(props.task.due_date) === "00:00"
+                ? ""
+                : ` ${formatDueTime(props.task.due_date)}`
+            }`}
+      </Text>
+    </View>
   );
 }
 
@@ -135,7 +140,7 @@ export function TableView() {
               状态
             </Text>
             <View
-              class="w-[78px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
+              class="w-[88px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
               role="button"
               accessibilityLabel="按开始日期排序"
               onPress={() => toggleSort("start")}
@@ -146,7 +151,7 @@ export function TableView() {
             </View>
           </If>
           <View
-            class="w-[92px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
+            class="w-[116px] shrink-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
             role="button"
             accessibilityLabel="按截止日期排序"
             onPress={() => toggleSort("due")}
@@ -239,11 +244,11 @@ export function TableView() {
                 <Text class="w-[56px] shrink-0 text-[12px] text-muted-foreground">
                   {statusLabel(task())}
                 </Text>
-                <Text class="w-[78px] shrink-0 text-[12px] text-muted-foreground">
+                <Text class="w-[88px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
                   {task().start_date != null ? formatDue(task().start_date, todayZero()) : "—"}
                 </Text>
               </If>
-              <View class="w-[92px] shrink-0">
+              <View class="w-[116px] shrink-0">
                 <DueText task={task()} />
               </View>
               <If when={wide()}>
@@ -400,6 +405,7 @@ function boardTasks(group: BoardGroup): { key: string; label: string; tasks: Tas
 
 function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
   const dragGroup = props.boardGroup;
+  const draggable = () => dragGroup != null && !batchMode();
   const dropPlacement = () => {
     const hint = boardDropHint();
     return hint != null && hint.taskId === props.task.id ? hint.placement : null;
@@ -416,25 +422,25 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
   };
   const acceptsTask = (value: unknown) => {
     const payload = parseTaskDrag(value);
-    return dragGroup != null && payload != null && payload.id !== props.task.id;
+    return draggable() && payload != null && payload.id !== props.task.id;
   };
   const taskLabels = () => labelsByTask()[props.task.id] ?? [];
   const reminders = () => taskReminders(props.task.id);
   return (
     <View
       testID={`board-card-${props.task.id}`}
-      dragValue={dragGroup != null ? { kind: "task", id: props.task.id, from: "board" } : undefined}
+      dragValue={draggable() ? { kind: "task", id: props.task.id, from: "board" } : undefined}
       dragPreview={
-        dragGroup != null ? (
+        draggable() ? (
           <View class="max-w-[240px] flex-col gap-[2px] p-[10px] rounded-[18px] bg-card border border-border shadow-[0_12px_28px_rgba(17,17,20,0.18)]">
             <Text class="text-[13px] text-foreground line-clamp-2">{props.task.title}</Text>
             <Text class="text-[12px] text-muted-foreground">{projectNameFast(props.task)}</Text>
           </View>
         ) : undefined
       }
-      canDrop={dragGroup != null ? acceptsTask : undefined}
+      canDrop={draggable() ? acceptsTask : undefined}
       onDragOver={
-        dragGroup != null
+        draggable()
           ? (event) => {
               const placement = placementForY(event.y, event.height);
               const previous = boardDropHint();
@@ -445,22 +451,22 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
           : undefined
       }
       onDragLeave={
-        dragGroup != null
+        draggable()
           ? () => {
               if (boardDropHint()?.taskId === props.task.id) boardDropHint.set(null);
             }
           : undefined
       }
       onDrop={
-        dragGroup != null
+        draggable()
           ? (event) => {
               const payload = parseTaskDrag(event.value);
               boardDropHint.set(null);
               if (payload == null || payload.id === props.task.id) return;
               void dropTaskOnBoard(
-                dragGroup,
+                dragGroup!,
                 payload.id,
-                boardColumnKey(dragGroup, props.task, labelsByTask()[props.task.id]),
+                boardColumnKey(dragGroup!, props.task, labelsByTask()[props.task.id]),
                 {
                   taskId: props.task.id,
                   placement: placementForY(event.y, event.height),
@@ -491,12 +497,24 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
       }
     >
       <View class="flex-row items-start gap-[6px]">
-        <Checkbox
-          checked={props.task.done !== 0}
-          testID={`board-complete-${props.task.id}`}
-          accessibilityLabel={props.task.done !== 0 ? "标记未完成" : "标记完成"}
-          onChange={() => void toggleTask(props.task)}
-        />
+        <If
+          when={batchMode()}
+          else={
+            <Checkbox
+              checked={props.task.done !== 0}
+              testID={`board-complete-${props.task.id}`}
+              accessibilityLabel={props.task.done !== 0 ? "标记未完成" : "标记完成"}
+              onChange={() => void toggleTask(props.task)}
+            />
+          }
+        >
+          <Checkbox
+            checked={selectedIds().has(props.task.id)}
+            testID={`board-select-${props.task.id}`}
+            accessibilityLabel={`选择 ${props.task.title}`}
+            onChange={() => toggleSelectTask(props.task.id)}
+          />
+        </If>
         <Text
           class={
             props.task.done !== 0
@@ -528,6 +546,16 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
               {formatDueTime(reminders()[0].remind_at)}
             </Text>
           </View>
+        </If>
+        <If when={(props.task.percent_done ?? 0) > 0 && (props.task.percent_done ?? 0) < 100}>
+          <Text class="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+            {Math.round(props.task.percent_done ?? 0)}%
+          </Text>
+        </If>
+        <If when={(props.task.duration_minutes ?? 0) > 0}>
+          <Text class="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+            {formatMinutesShort(props.task.duration_minutes!)}
+          </Text>
         </If>
       </View>
       <If when={taskLabels().length > 0}>
@@ -592,10 +620,28 @@ export function BoardView() {
         >
           显示已完成
         </Button>
+        <If when={!batchMode()}>
+          <Button size="xs" accessibilityLabel="批量选择卡片" onPress={() => batchMode.set(true)}>
+            批量
+          </Button>
+        </If>
         <View class="flex-1" />
         <Text class="text-[12px] text-muted-foreground">{visibleTasks().length} 项</Text>
       </View>
-      <ScrollArea orientation="horizontal" class="flex-1 min-h-0">
+      <ScrollArea orientation="horizontal" class="flex-1 min-h-0" testID="board-scroll">
+        <If when={visibleTasks().length === 0}>
+          <View class="w-[420px] flex-col items-center justify-center gap-[8px] px-[16px] py-[36px]">
+            <Icon name="Tasks" size="lg" />
+            <Text class="text-[15px] font-semibold text-foreground">没有可展示的任务</Text>
+            <Text class="text-[12px] text-muted-foreground">
+              新建第一条任务后，可按状态、优先级、项目、标签或截止日期分列查看
+            </Text>
+            <Button size="sm" variant="primary" onPress={() => newTaskOpen.set(true)}>
+              新建任务
+            </Button>
+          </View>
+        </If>
+        <If when={visibleTasks().length > 0}>
         <View class="flex-row items-start gap-[10px] px-[16px] pb-[12px]">
           <Each of={columns()} key={(column) => column.key}>
             {(column) => (
@@ -610,7 +656,11 @@ export function BoardView() {
                   void dropTaskOnBoard(group(), payload.id, column().key, null);
                 }}
                 class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted border border-transparent data-drag-over:border-primary data-drag-over:bg-accent/60 transition-colors duration-150 motion-reduce:transition-none"
-                style={{ height: Math.max(260, windowSize().height - 250) }}
+                style={{
+                  height: shortLayout(windowSize().height)
+                    ? Math.max(72, windowSize().height - 300)
+                    : Math.max(260, windowSize().height - 250),
+                }}
               >
                 <View class="shrink-0 flex-row items-center justify-between px-[4px]">
                   <Text class="text-[13px] font-semibold text-foreground">{column().label}</Text>
@@ -638,6 +688,7 @@ export function BoardView() {
             )}
           </Each>
         </View>
+        </If>
       </ScrollArea>
     </View>
   );

@@ -27,6 +27,10 @@ import {
   addComment,
   addReminder,
   appearanceMode,
+  clearThemePreset,
+  customThemeId,
+  setAppearance,
+  themePresetId,
   archivedProjects,
   applySavedFilter,
   batchMode,
@@ -152,6 +156,7 @@ import {
   capacityHint,
   capacityStatus,
   doneTodayCount,
+  formatMinutesShort,
   parseCapacityBudget,
   todayLoadMinutes,
 } from "./capacity";
@@ -172,6 +177,11 @@ const projectContextMenu = signal<{
   projectId: number;
   archived?: boolean;
 } | null>(null);
+
+/** 关闭项目右键菜单（根级 Esc 与外部动作复用）。 */
+export function closeProjectContextMenu() {
+  projectContextMenu.set(null);
+}
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
@@ -352,6 +362,24 @@ export function Titlebar() {
         <Text class="text-[12px] text-muted-foreground">{info.version ?? ""}</Text>
       </View>
       <SyncStatusButton />
+      <IconButton
+        icon="Palette"
+        size="sm"
+        glass={false}
+        accessibilityLabel={`切换主题（当前${
+          appearanceMode() === "system" ? "跟随系统" : appearanceMode() === "light" ? "浅色" : "深色"
+        }）`}
+        onPress={() => {
+          const next =
+            appearanceMode() === "system"
+              ? "light"
+              : appearanceMode() === "light"
+                ? "dark"
+                : "system";
+          setAppearance(next);
+          if (customThemeId() != null || themePresetId() !== "default") clearThemePreset();
+        }}
+      />
       <View class="flex-1" />
       <If when={windowSize().width >= 840}>
         <View
@@ -1325,6 +1353,11 @@ function TaskRow(props: { task: Task }) {
         >
           {props.task.title}
         </Text>
+        <If when={overdue() && props.task.done === 0}>
+          <Text class="shrink-0 rounded bg-destructive/10 px-[4px] py-[1px] text-[11px] leading-none font-medium text-destructive">
+            已逾期
+          </Text>
+        </If>
         <If when={props.task.my_day_date != null}>
           <Text class="text-[12px] text-primary shrink-0">我的一天</Text>
         </If>
@@ -1355,6 +1388,16 @@ function TaskRow(props: { task: Task }) {
         <If when={taskHasFlag("openSubtasks", props.task.id)}>
           <Icon name="Tasks" size="xs" />
         </If>
+        <If when={(props.task.percent_done ?? 0) > 0 && (props.task.percent_done ?? 0) < 100}>
+          <Text class="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+            {Math.round(props.task.percent_done ?? 0)}%
+          </Text>
+        </If>
+        <If when={(props.task.duration_minutes ?? 0) > 0}>
+          <Text class="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+            {formatMinutesShort(props.task.duration_minutes!)}
+          </Text>
+        </If>
         <If when={taskHasFlag("dependencies", props.task.id)}>
           <Icon name="Link" size="xs" />
         </If>
@@ -1368,15 +1411,18 @@ function TaskRow(props: { task: Task }) {
           <Text
             class={
               overdue()
-                ? "w-[92px] shrink-0 text-[12px] text-destructive"
-                : "w-[92px] shrink-0 text-[12px] text-muted-foreground"
+                ? "w-[104px] shrink-0 text-[12px] text-destructive line-clamp-1"
+                : "w-[104px] shrink-0 text-[12px] text-muted-foreground line-clamp-1"
             }
           >
             {formatDue(props.task.due_date, todayZero())}
+            {formatDueTime(props.task.due_date) === "00:00"
+              ? ""
+              : ` ${formatDueTime(props.task.due_date)}`}
           </Text>
         </If>
         <If when={props.task.due_date == null}>
-          <Text class="w-[92px] shrink-0 text-[12px] text-muted-foreground">—</Text>
+          <Text class="w-[104px] shrink-0 text-[12px] text-muted-foreground">—</Text>
         </If>
       </If>
       <View class="w-[52px] shrink-0 flex-row items-center gap-[4px]">
@@ -2054,7 +2100,7 @@ export function TaskList() {
             <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
             <If when={listWide()}>
               <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
-              <Text class="w-[92px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
+              <Text class="w-[104px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
             </If>
             <Text class="w-[52px] shrink-0 text-[12px] font-semibold text-muted-foreground">优先级</Text>
           </View>

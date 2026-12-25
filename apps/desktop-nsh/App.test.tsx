@@ -22,7 +22,7 @@ import type { Task } from "./app/types";
 import { orderedTableCounts, sampleTaskTitles } from "./app/backuppreview";
 import { formatClockMs, syncLedgerModules } from "./app/syncledger";
 import { repeatLabel, weekdayMaskLabel } from "./app/repeat";
-import { contrastText, customThemeTokens, presetTokens, THEME_PRESETS } from "./app/themepresets";
+import { contrastRatio, contrastText, customThemeTokens, presetTokens, THEME_PRESETS } from "./app/themepresets";
 import { snoozeTargetMs } from "./app/reminder";
 import { taskTimeBlock, taskTimeBlockDayIndices, timeslotDropPatch } from "./app/timeblock";
 import {
@@ -4312,4 +4312,88 @@ test("queues multiple due reminder toasts and shows the next after dismissal", a
   await app.press("label:关闭提示");
   await app.waitFor("text:提醒：轮询乙", { timeout: 15000 });
 });
+
+test("Phase 2 UI helpers: contrast tokens, board batch selection, short board column, calendar overflow and titlebar theme cycle", () => {
+  expect(contrastRatio("#64646c", "#f3f4f6")).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio("#a1a1aa", "#24252b")).toBeGreaterThanOrEqual(4.5);
+});
+
+test("board cards switch to selection in batch mode and short windows keep columns usable", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const title = `看板批量 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  const created = await waitForTaskByTitle(title);
+  await searchTasks(app, title);
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press("label:更多操作");
+  await app.waitFor("text:看板", { timeout: 15000 });
+  await app.press("text:看板");
+  await app.waitFor(`id:board-card-${created.id}`, { timeout: 15000 });
+  await app.press("label:批量选择卡片");
+  await app.waitFor("text:已选 0 项", { timeout: 15000 });
+  await app.press(`id:board-select-${created.id}`);
+  await app.waitFor("text:已选 1 项", { timeout: 15000 });
+  const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  expect(snap.tasks.find((t: { id: number }) => t.id === created.id)?.done).toBe(0);
+
+  const short = await open("./App.tsx", {
+    width: 900,
+    height: 600,
+    platform: "windows",
+    uiScale: 1.75,
+    colorScheme: "dark",
+    storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
+  });
+  await short.waitFor("text:今天", { timeout: 15000 });
+  await short.press("text:全部任务");
+  await short.waitFor("label:更多操作", { timeout: 15000 });
+  await short.press("label:更多操作");
+  await short.waitFor("text:看板", { timeout: 15000 });
+  await short.press("text:看板");
+  await short.waitFor("label:看板列 未开始", { timeout: 15000 });
+  const col = short.layout("id:board-col-pending");
+  expect(col).not.toBeNull();
+  expect(col!.height).toBeLessThanOrEqual(130);
+  const scroll = short.layout("id:board-scroll");
+  expect(scroll).not.toBeNull();
+  expect(col!.y + col!.height).toBeLessThanOrEqual(scroll!.y + scroll!.height + 1);
+});
+
+test("month calendar +N opens the full day task list and titlebar cycles theme", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  const target = new Date();
+  target.setDate(target.getDate() + 3);
+  target.setHours(12, 0, 0, 0);
+  const dateText = `${target.getMonth() + 1}月${target.getDate()}日`;
+  const stamp = Date.now();
+  const titles = [`日历溢出甲 ${stamp}`, `日历溢出乙 ${stamp}`, `日历溢出丙 ${stamp}`];
+  for (const title of titles) {
+    await app.type("label:快速添加", `${title} ${dateText}`);
+    await app.submit("label:快速添加");
+  }
+  for (const title of titles) await waitForTaskByTitle(title);
+  await app.press("text:全部任务");
+  await app.press("label:更多操作");
+  await app.waitFor("text:日历", { timeout: 15000 });
+  await app.press("text:日历");
+  await app.waitFor("id:calendar-month-scroll", { timeout: 15000 });
+  const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const dayLabel = `${target.getMonth() + 1}月${target.getDate()}日 ${weekdays[target.getDay()]}`;
+  await app.press(`label:查看 ${dayLabel} 全部 3 项任务`);
+  await app.waitFor("id:calendar-day-overflow-dialog", { timeout: 15000 });
+  for (const title of titles) {
+    expect(app.texts()).toContain(title);
+  }
+  await app.press("id:calendar-day-overflow-dialog >> text:关闭");
+  await app.waitFor("id:calendar-day-overflow-dialog", { state: "gone", timeout: 15000 });
+
+  await app.press("label:切换主题（当前跟随系统）");
+  await app.waitUntil(() => app.storage().orbit_appearance === "light", { timeout: 15000 });
+  await app.press("label:切换主题（当前浅色）");
+  await app.waitUntil(() => app.storage().orbit_appearance === "dark", { timeout: 15000 });
+});
+
 

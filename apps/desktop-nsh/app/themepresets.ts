@@ -95,6 +95,21 @@ export function contrastText(hex: string): string {
   return luminance > 0.45 ? "#111114" : "#ffffff";
 }
 
+/** WCAG 相对亮度对比度（1–21）；用于文字 token 小字可读性回归（≥4.5:1）。 */
+export function contrastRatio(foreground: string, background: string): number {
+  const channel = (start: number) => {
+    const value = parseInt(foreground.slice(start, start + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const bgChannel = (start: number) => {
+    const value = parseInt(background.slice(start, start + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const lf = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  const lb = 0.2126 * bgChannel(1) + 0.7152 * bgChannel(3) + 0.0722 * bgChannel(5);
+  return (Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05);
+}
+
 export function accentTokens(accent: string): Record<string, string> {
   return { primary: accent, "on-primary": contrastText(accent) };
 }

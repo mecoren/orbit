@@ -592,6 +592,39 @@ ok(
     dialogs.includes("formatPlanSlotRange") &&
     dialogs.includes("DAY_PLAN_GRANULARITY_OPTIONS"),
 );
+ok(
+  "第 79 轮 U1 看板/矩阵收口（批量选择换框+禁拖拽/短窗列高/空态新建/进度时长徽标）",
+  moreViews.includes("const draggable = () => dragGroup != null && !batchMode()") &&
+    moreViews.includes("board-select-") &&
+    moreViews.includes("shortLayout(windowSize().height)") &&
+    moreViews.includes("没有可展示的任务") &&
+    moreViews.includes("newTaskOpen.set(true)") &&
+    moreViews.includes("批量选择卡片") &&
+    moreViews.includes("percent_done"),
+);
+ok(
+  "第 79 轮 U2 月历可达性（+N 全量弹层/日格角色焦点/迷你月历 28 热区）",
+  calendar.includes("onShowAll") &&
+    calendar.includes("overflowDay") &&
+    calendar.includes("calendar-day-overflow-dialog") &&
+    calendar.includes("查看 ${dateLabel(dayMs())} 全部") &&
+    calendar.includes("accessibilityLabel={`${dateLabel(dayMs())}，${props.tasks.length} 项任务`}") &&
+    calendar.includes("h-[28px] items-center justify-center"),
+);
+ok(
+  "第 79 轮 U3/U4 列表信息密度与对比度/键盘焦点（逾期徽标/日期列宽/主题循环/Esc 项目菜单/持久化侧栏）",
+  ui.includes("已逾期") &&
+    ui.includes("w-[104px]") &&
+    ui.includes("formatMinutesShort") &&
+    ui.includes("切换主题（当前") &&
+    ui.includes("closeProjectContextMenu") &&
+    appEntry.includes("const modalOpen = () =>") &&
+    settings.includes("setSidebarCollapsed(e.checked)") &&
+    theme.cssVars?.light?.["muted-foreground"] === "#64646c" &&
+    theme.cssVars?.dark?.["muted-foreground"] === "#a1a1aa" &&
+    moreViews.includes("w-[116px]") &&
+    moreViews.includes("tooltip={<Text"),
+);
 
 const failed = checks.filter((check) => !check.ok);
 console.log(

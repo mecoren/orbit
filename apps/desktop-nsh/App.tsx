@@ -58,6 +58,7 @@ import {
 } from "./app/store";
 import {
   BottomNav,
+  closeProjectContextMenu,
   focusTitlebarSearch,
   railVisible,
   ProjectContextMenuOverlay,
@@ -243,34 +244,48 @@ function App() {
     }
   });
   effect(() => {
+    /** 任一应用级模态已打开时不再叠加第二个模态；Esc 交给原生弹层逐层收起。 */
+    const modalOpen = () =>
+      newTaskOpen() ||
+      newProjectOpen() ||
+      newLabelOpen() ||
+      shortcutHelpOpen() ||
+      triageOpen() ||
+      weeklyReviewOpen() ||
+      globalSearchOpen() ||
+      commandPaletteOpen();
     const offs = [
       keymap.bind("mod+f", () => focusTitlebarSearch()),
-      keymap.bind("mod+n", () => newTaskOpen.set(true), { when: "notEditing" }),
-      keymap.bind("mod+k", () => globalSearchOpen.set(true)),
-      keymap.bind("mod+p", () => commandPaletteOpen.set(true)),
+      keymap.bind("mod+n", () => {
+        if (!modalOpen()) newTaskOpen.set(true);
+      }, { when: "notEditing" }),
+      keymap.bind("mod+k", () => {
+        if (!modalOpen()) globalSearchOpen.set(true);
+      }),
+      keymap.bind("mod+p", () => {
+        if (!modalOpen()) commandPaletteOpen.set(true);
+      }),
       keymap.bind(
         "mod+v",
         () => {
           const taskId = selectedTaskId();
           if (taskId == null || !detailPaneOpen()) return;
-          const modalOpen =
-            newTaskOpen() ||
-            newProjectOpen() ||
-            newLabelOpen() ||
-            shortcutHelpOpen() ||
-            triageOpen() ||
-            weeklyReviewOpen() ||
-            globalSearchOpen() ||
-            commandPaletteOpen();
-          if (modalOpen) return;
+          if (modalOpen()) return;
           void pasteAttachment(taskId);
         },
         { when: "notEditing" },
       ),
-      keymap.bind("shift+/", () => shortcutHelpOpen.set(true), { when: "notEditing" }),
+      keymap.bind(
+        "shift+/",
+        () => {
+          if (!modalOpen()) shortcutHelpOpen.set(true);
+        },
+        { when: "notEditing" },
+      ),
       keymap.bind(
         "mod+z",
         () => {
+          if (modalOpen()) return;
           if (canUndo()) {
             void undoLast();
             return;
@@ -286,20 +301,12 @@ function App() {
       keymap.bind(
         "escape",
         () => {
-          const modalOpen =
-            newTaskOpen() ||
-            newProjectOpen() ||
-            newLabelOpen() ||
-            shortcutHelpOpen() ||
-            triageOpen() ||
-            weeklyReviewOpen() ||
-            globalSearchOpen() ||
-            commandPaletteOpen();
-          if (modalOpen) return;
+          if (modalOpen()) return;
           if (taskContextMenu() != null) {
             taskContextMenu.set(null);
             return;
           }
+          closeProjectContextMenu();
           if (batchMode()) {
             clearSelection();
             return;

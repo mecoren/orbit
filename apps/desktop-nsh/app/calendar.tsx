@@ -1,8 +1,9 @@
 // 日历视图：月 / 周 / 年 / 议程 / 时间轴 五档（对齐 Tauri calendar-view 语义，Apple 视觉语言）。
-import { computed, effect, List, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, List, Scroll, signal, Text, token, untracked, View, windowSize } from "nsh";
 import type { ScrollRef } from "nsh";
 import {
   Button,
+  Dialog,
   Icon,
   ScrollArea,
   TextField,
@@ -155,6 +156,7 @@ function DayCell(props: {
   projectColor: (task: Task) => string;
   onSelect: () => void;
   onOpenTask: (task: Task) => void;
+  onShowAll: () => void;
   onCreate: () => void;
   onDropTask: (taskId: number, dayMs: number) => void;
 }) {
@@ -164,6 +166,8 @@ function DayCell(props: {
   return (
     <View
       testID={`calendar-day-${ymd(props.date)}`}
+      role="button"
+      accessibilityLabel={`${dateLabel(dayMs())}，${props.tasks.length} 项任务`}
       canDrop={(value) => parseTaskDrag(value)?.from === "calendar"}
       onDrop={(event) => {
         const payload = parseTaskDrag(event.value);
@@ -172,8 +176,8 @@ function DayCell(props: {
       }}
       class={
         props.selected
-          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
-          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+          ? "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-primary bg-accent/60 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "flex-1 min-w-0 min-h-[86px] flex-col gap-[2px] p-[4px] rounded-[16px] border border-border bg-card hover:bg-muted/50 data-drag-over:border-primary data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       onPress={props.onSelect}
       onContextMenu={() => {
@@ -225,7 +229,17 @@ function DayCell(props: {
         )}
       </Each>
       <If when={props.tasks.length > 2}>
-        <Text class="text-[12px] text-muted-foreground">+{props.tasks.length - 2}</Text>
+        <View
+          role="button"
+          accessibilityLabel={`查看 ${dateLabel(dayMs())} 全部 ${props.tasks.length} 项任务`}
+          class="self-start rounded-[6px] px-[4px] hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-primary/50"
+          onPress={() => {
+            props.onSelect();
+            props.onShowAll();
+          }}
+        >
+          <Text class="text-[12px] text-muted-foreground">+{props.tasks.length - 2}</Text>
+        </View>
       </If>
     </View>
   );
@@ -240,6 +254,7 @@ export function CalendarView() {
   const yearPaneYear = signal(new Date().getFullYear());
   const timelineSpan = signal<TimelineSpan>(7);
   const quickText = signal("");
+  const overflowDay = signal<{ dayMs: number; tasks: Task[] } | null>(null);
 
   effect(() => {
     untracked(() => void loadHolidays());
@@ -258,8 +273,8 @@ export function CalendarView() {
   });
 
   const projectColor = (task: Task): string => {
-    if (task.project_id == null) return "#63636a";
-    return projectColorMap().get(task.project_id) ?? "#63636a";
+    if (task.project_id == null) return token("muted-foreground");
+    return projectColorMap().get(task.project_id) ?? token("muted-foreground");
   };
 
   const monthCellList = computed(() => monthCells(paneYear(), paneMonth()));
@@ -475,6 +490,9 @@ export function CalendarView() {
                               projectColor={projectColor}
                               onSelect={() => selectDate(date()!)}
                               onOpenTask={(task) => void selectTask(task.id)}
+                              onShowAll={() =>
+                                overflowDay.set({ dayMs, tasks: tasksOnDay(dayMs) })
+                              }
                               onDropTask={(taskId, targetDay) =>
                                 void dropTaskOnCalendar(taskId, targetDay, calendarBasis())
                               }
@@ -522,6 +540,9 @@ export function CalendarView() {
                       projectColor={projectColor}
                       onSelect={() => selectedDay.set(day())}
                       onOpenTask={(task) => void selectTask(task.id)}
+                      onShowAll={() =>
+                        overflowDay.set({ dayMs: day(), tasks: tasksOnDay(day()) })
+                      }
                       onDropTask={(taskId, targetDay) =>
                         void dropTaskOnCalendar(taskId, targetDay, calendarBasis())
                       }
@@ -699,6 +720,65 @@ export function CalendarView() {
           />
         </View>
       </If>
+      <Dialog
+        open={overflowDay() != null}
+        title={
+          overflowDay() != null
+            ? `${dateLabel(overflowDay()!.dayMs)} · ${overflowDay()!.tasks.length} 项`
+            : ""
+        }
+        testID="calendar-day-overflow-dialog"
+        cancelText="关闭"
+        onOpenChange={(e) => {
+          if (!e.open) overflowDay.set(null);
+        }}
+      >
+        <If when={overflowDay() != null}>
+          <ScrollArea class="max-h-[420px] w-full" testID="calendar-day-overflow-list">
+            <View class="flex-col gap-[2px]">
+              <Each of={overflowDay()!.tasks} key={(task) => task.id}>
+                {(task) => (
+                  <View
+                    class="min-h-[32px] flex-row items-center gap-[6px] px-[6px] rounded-[10px] hover:bg-muted active:bg-accent"
+                    role="button"
+                    accessibilityLabel={task().title}
+                    onPress={() => {
+                      overflowDay.set(null);
+                      void selectTask(task().id);
+                    }}
+                    onContextMenu={(event) =>
+                      taskContextMenu.set({
+                        x: event.pagePosition.x,
+                        y: event.pagePosition.y,
+                        taskId: task().id,
+                      })
+                    }
+                  >
+                    <View
+                      class="w-[6px] h-[6px] rounded-full shrink-0"
+                      style={{ backgroundColor: projectColor(task()) }}
+                    />
+                    <Text
+                      class={
+                        task().done !== 0
+                          ? "flex-1 min-w-0 text-[13px] text-muted-foreground line-through line-clamp-1"
+                          : "flex-1 min-w-0 text-[13px] text-foreground line-clamp-1"
+                      }
+                    >
+                      {task().title}
+                    </Text>
+                    <If when={task().priority > 0}>
+                      <Text class="text-[12px] text-muted-foreground">
+                        {PRIORITY_LABEL[task().priority]}
+                      </Text>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </ScrollArea>
+        </If>
+      </Dialog>
     </View>
   );
 }
@@ -823,11 +903,12 @@ function MiniMonth(props: {
           <View class="flex-row">
             <Each of={cells().slice(row() * 7, row() * 7 + 7)} key={(date, index) => (date ? ymd(date) : `mp-${row()}-${index}`)}>
               {(date) => (
-                <View class="flex-1 h-[20px] items-center justify-center">
+                <View class="flex-1 h-[28px] items-center justify-center">
                   <If when={date() != null}>
                     <View
                       role="button"
                       accessibilityLabel={`${props.year}-${pad2(props.month + 1)}-${pad2(date()?.getDate() ?? 0)}`}
+                      class="w-full h-[28px] items-center justify-center rounded-[8px] hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-primary/50"
                       onPress={() => {
                         if (date() != null) props.onPickDay(date()!);
                       }}
@@ -1233,7 +1314,7 @@ function TimelineGrid(props: {
                   >
                     {(item) => {
                       const task = () => taskById(item().block.taskId);
-                      const color = () => (task() != null ? props.projectColor(task()!) : "#63636a");
+                      const color = () => (task() != null ? props.projectColor(task()!) : token("muted-foreground"));
                       const topPx = () => item().layout.topRatio * gridHeight;
                       const heightPx = () => Math.max(18, item().layout.heightRatio * gridHeight);
                       const laneWidth = () => 100 / item().laneCount;
