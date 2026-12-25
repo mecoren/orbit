@@ -601,6 +601,41 @@ internal object IncrementalJournal {
                 return if (updates == null) ListDiff.Unchanged else ListDiff.Change(IdListDelta(update = updates))
             }
         }
+        if (new.size > old.size) {
+            // 首尾新增（新建任务 prepend / 重复派生 append）：先直接按 id 对齐检查，
+            // 不为 10 万任务构建两份装箱 id 列表，只收集引用变化的更新项。
+            val prefix = new.size - old.size
+            var tailAligned = true
+            for (i in old.indices) {
+                if (id(old[i]) != id(new[prefix + i])) {
+                    tailAligned = false
+                    break
+                }
+            }
+            if (tailAligned) {
+                return ListDiff.Change(
+                    IdListDelta(
+                        update = changedTail(old, new, prefix),
+                        prepend = new.subList(0, prefix).toList(),
+                    ),
+                )
+            }
+            var headAligned = true
+            for (i in old.indices) {
+                if (id(old[i]) != id(new[i])) {
+                    headAligned = false
+                    break
+                }
+            }
+            if (headAligned) {
+                return ListDiff.Change(
+                    IdListDelta(
+                        update = changedHead(old, new),
+                        append = new.subList(old.size, new.size).toList(),
+                    ),
+                )
+            }
+        }
         val oldIds = old.map(id)
         val newIds = new.map(id)
         if (oldIds == newIds) {
@@ -609,25 +644,6 @@ internal object IncrementalJournal {
                 if (old[i] !== new[i]) updates += new[i]
             }
             return if (updates.isEmpty()) ListDiff.Unchanged else ListDiff.Change(IdListDelta(update = updates))
-        }
-        if (newIds.size >= oldIds.size) {
-            val prefix = newIds.size - oldIds.size
-            if (newIds.subList(prefix, newIds.size) == oldIds) {
-                return ListDiff.Change(
-                    IdListDelta(
-                        update = changedTail(old, new, prefix),
-                        prepend = new.subList(0, prefix).toList(),
-                    ),
-                )
-            }
-            if (newIds.subList(0, oldIds.size) == oldIds) {
-                return ListDiff.Change(
-                    IdListDelta(
-                        update = changedHead(old, new),
-                        append = new.subList(oldIds.size, newIds.size).toList(),
-                    ),
-                )
-            }
         }
         if (newIds.size < oldIds.size) {
             val newSet = newIds.toHashSet()

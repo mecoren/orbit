@@ -8,6 +8,7 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -308,6 +309,115 @@ class CmpScorecardTest {
         metrics["batchWriteAmplificationRatio"] =
             if (batchPersistBytes > 0) round3(fullBytes.toDouble() / batchPersistBytes) else 0.0
         assertTrue(batchResult.changed > 0)
+
+        // 结构变更组：新建/软删/恢复在派生索引已热时不再走全量重建，且仍只追加增量帧。
+        val structuralSpec = TaskListSpec(title = "全部", quickView = QuickView.OPEN)
+        fun warmStructural(repo: OrbitRepository) {
+            repo.activeTasks
+            repo.taskList(structuralSpec, options, emptySet())
+            repo.search("性能任务 1")
+            repo.stats(2026, LocalDate(2026, 12, 24))
+        }
+        val structuralRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        warmStructural(structuralRepo)
+        runBlocking { structuralRepo.flush() }
+        val createSamples = ArrayList<Double>()
+        val createSearchSamples = ArrayList<Double>()
+        repeat(6) { round ->
+            val token = "结构新建-$count-$round"
+            val start = System.nanoTime()
+            structuralRepo.createTask(TaskDraft(title = token, projectId = 1L))
+            val createdActive = structuralRepo.activeTasks
+            val createMs = (System.nanoTime() - start) / 1_000_000.0
+            assertTrue(createdActive.firstOrNull()?.title == token)
+            val searchStart = System.nanoTime()
+            val hit = structuralRepo.search(token)
+            val createSearchMs = (System.nanoTime() - searchStart) / 1_000_000.0
+            assertTrue(hit.tasks.isNotEmpty())
+            if (round > 0) {
+                createSamples += createMs
+                createSearchSamples += createSearchMs
+            }
+        }
+        metrics["createTaskMs"] = round3(median(createSamples))
+        metrics["createSearchMs"] = round3(median(createSearchSamples))
+
+        val structuralDeleteRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        warmStructural(structuralDeleteRepo)
+        runBlocking { structuralDeleteRepo.flush() }
+        val deleteSamples = ArrayList<Double>()
+        val deleteSearchSamples = ArrayList<Double>()
+        val restoreSamples = ArrayList<Double>()
+        val deleteCandidates = tasks.filter { !it.done && it.id > count / 4 }.take(7).map { it.id }
+        for ((index, id) in deleteCandidates.withIndex()) {
+            val start = System.nanoTime()
+            structuralDeleteRepo.softDelete(id)
+            val activeAfterDelete = structuralDeleteRepo.activeTasks
+            val deleteMs = (System.nanoTime() - start) / 1_000_000.0
+            assertTrue(activeAfterDelete.none { it.id == id })
+            val searchStart = System.nanoTime()
+            structuralDeleteRepo.search("性能任务 1")
+            val deleteSearchMs = (System.nanoTime() - searchStart) / 1_000_000.0
+            val restoreStart = System.nanoTime()
+            structuralDeleteRepo.restoreTask(id)
+            val activeAfterRestore = structuralDeleteRepo.activeTasks
+            val restoreMs = (System.nanoTime() - restoreStart) / 1_000_000.0
+            assertTrue(activeAfterRestore.any { it.id == id })
+            if (index > 0) {
+                deleteSamples += deleteMs
+                deleteSearchSamples += deleteSearchMs
+                restoreSamples += restoreMs
+            }
+        }
+        metrics["deleteTaskMs"] = round3(median(deleteSamples))
+        metrics["deleteSearchMs"] = round3(median(deleteSearchSamples))
+        metrics["restoreTaskMs"] = round3(median(restoreSamples))
+
+        val structuralPersistStorage = CountingStorage(encoded)
+        val structuralPersistRepo = OrbitRepository(structuralPersistStorage, asyncPersist = true)
+        warmStructural(structuralPersistRepo)
+        runBlocking { structuralPersistRepo.flush() }
+        structuralPersistStorage.resetCounters()
+        structuralPersistRepo.createTask(TaskDraft(title = "结构新建落盘", projectId = 1L))
+        warmStructural(structuralPersistRepo)
+        runBlocking { structuralPersistRepo.flush() }
+        val createPersistBytes = structuralPersistStorage.writtenBytes.coerceAtLeast(0L)
+        metrics["createPersistBytes"] = createPersistBytes.toDouble()
+        metrics["createWriteCalls"] = structuralPersistStorage.writeCalls.toDouble()
+        metrics["createSnapshotWrites"] = structuralPersistStorage.snapshotWrites.toDouble()
+        metrics["createJournalAppends"] = structuralPersistStorage.journalAppends.toDouble()
+        metrics["createWriteAmplificationRatio"] =
+            if (createPersistBytes > 0) round3(fullBytes.toDouble() / createPersistBytes) else 0.0
+
+        structuralPersistStorage.resetCounters()
+        val persistDeleteId = tasks.first { !it.done && it.id > count / 4 }.id
+        structuralPersistRepo.softDelete(persistDeleteId)
+        warmStructural(structuralPersistRepo)
+        runBlocking { structuralPersistRepo.flush() }
+        val deletePersistBytes = structuralPersistStorage.writtenBytes.coerceAtLeast(0L)
+        metrics["deletePersistBytes"] = deletePersistBytes.toDouble()
+        metrics["deleteWriteCalls"] = structuralPersistStorage.writeCalls.toDouble()
+        metrics["deleteSnapshotWrites"] = structuralPersistStorage.snapshotWrites.toDouble()
+        metrics["deleteJournalAppends"] = structuralPersistStorage.journalAppends.toDouble()
+        metrics["deleteWriteAmplificationRatio"] =
+            if (deletePersistBytes > 0) round3(fullBytes.toDouble() / deletePersistBytes) else 0.0
+
+        structuralPersistStorage.resetCounters()
+        structuralPersistRepo.restoreTask(persistDeleteId)
+        warmStructural(structuralPersistRepo)
+        runBlocking { structuralPersistRepo.flush() }
+        val restorePersistBytes = structuralPersistStorage.writtenBytes.coerceAtLeast(0L)
+        metrics["restorePersistBytes"] = restorePersistBytes.toDouble()
+        metrics["restoreWriteCalls"] = structuralPersistStorage.writeCalls.toDouble()
+        metrics["restoreSnapshotWrites"] = structuralPersistStorage.snapshotWrites.toDouble()
+        metrics["restoreJournalAppends"] = structuralPersistStorage.journalAppends.toDouble()
+        metrics["restoreWriteAmplificationRatio"] =
+            if (restorePersistBytes > 0) round3(fullBytes.toDouble() / restorePersistBytes) else 0.0
+
+        runBlocking {
+            structuralRepo.flush()
+            structuralDeleteRepo.flush()
+        }
 
         return metrics
     }
