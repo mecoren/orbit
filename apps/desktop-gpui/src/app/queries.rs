@@ -778,6 +778,28 @@ impl OrbitApp {
         self.after_local_snapshot_change(cx);
     }
 
+    /// 批量标签挂/卸的本地投影更新（一次收口，不逐任务清缓存）。
+    pub(super) fn apply_local_batch_labels(
+        &mut self,
+        changes: &[(i64, i64, bool)],
+        cx: &mut Context<Self>,
+    ) {
+        if changes.is_empty() {
+            return;
+        }
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        for (task_id, label_id, linked) in changes {
+            if *linked {
+                snapshot.attach_label_local(*task_id, *label_id);
+            } else {
+                snapshot.detach_label_local(*task_id, *label_id);
+            }
+        }
+        self.after_local_snapshot_change(cx);
+    }
+
     /// 完成/批量完成（含重复任务派生下一期）的本地补丁：完成行、旧提醒、
     /// 新实例及其提醒/子任务标记一次收敛，不整快照 reload。
     pub(super) fn apply_local_completed_tasks(
@@ -813,6 +835,29 @@ impl OrbitApp {
         snapshot.insert_task_local(service::task_list_item(&task), &[], None, now);
         if has_open_subtasks {
             snapshot.mark_open_subtasks_local(task_id);
+        }
+        self.after_local_snapshot_change(cx);
+    }
+
+    /// 批量复制的本地插入（一次收口）。
+    pub(super) fn apply_local_tasks_duplicated(
+        &mut self,
+        copies: Vec<(orbit_core::models::business::TodoTask, bool)>,
+        cx: &mut Context<Self>,
+    ) {
+        if copies.is_empty() {
+            return;
+        }
+        let now = self.now_ms();
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        for (task, has_open_subtasks) in copies {
+            let task_id = task.id;
+            snapshot.insert_task_local(service::task_list_item(&task), &[], None, now);
+            if has_open_subtasks {
+                snapshot.mark_open_subtasks_local(task_id);
+            }
         }
         self.after_local_snapshot_change(cx);
     }

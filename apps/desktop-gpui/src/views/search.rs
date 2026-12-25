@@ -35,7 +35,7 @@ use orbit_core::models::business::ListFilter;
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
-use crate::theme::{self, Palette, PaletteId, RADIUS_CARD, RADIUS_PILL};
+use crate::theme::{self, Palette, PaletteId, RADIUS, RADIUS_CARD, RADIUS_PILL};
 use crate::ui::motion;
 use crate::ui::tokens::{FONT_MD, FONT_SM, FONT_TINY, ICON_MD, SPACE_MD, SPACE_XL, SPACE_XXS};
 use crate::ui::widgets;
@@ -107,6 +107,8 @@ pub struct SearchHit {
     pub title: String,
     pub subtitle: Option<String>,
     pub color: Option<Hsla>,
+    /// 任务结果当前是否已完成（行内完成/取消完成动作与按钮文案用）。
+    pub task_done: bool,
 }
 
 /// 搜索浮层对壳层的事件。
@@ -118,6 +120,10 @@ pub enum SearchEvent {
     OpenProject(i64),
     /// 用户选中一个标签：壳层以该标签过滤任务列表。
     OpenLabel(i64),
+    /// 结果行内切换任务完成态（浮层保持打开，壳层刷新命中）。
+    ToggleTask(i64),
+    /// 结果行内删除任务（软删 + 撤销条；浮层保持打开）。
+    DeleteTask(i64),
     /// 浮层已关闭（Esc / 点遮罩）。
     Closed,
 }
@@ -268,6 +274,14 @@ impl SearchOverlay {
                 cx.stop_propagation();
             }
         }));
+    }
+
+    /// 壳层完成行内动作后重跑当前查询（保留输入与浮层焦点）。
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.open || self.input.read(cx).value().trim().is_empty() {
+            return;
+        }
+        self.schedule_search(cx);
     }
 
     /// 输入变更：递增代际、复位结果，300ms 后若是代际最新者才真正查询。
@@ -533,6 +547,81 @@ impl SearchOverlay {
                     .text_color(p.ink)
                     .child(title),
             );
+        let task_done = hit.task_done;
+        let toggle_id = hit.id;
+        let delete_id = hit.id;
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                div()
+                    .id(("search-toggle", index))
+                    .role(Role::Button)
+                    .aria_label(if task_done {
+                        "取消完成"
+                    } else {
+                        "标记完成"
+                    })
+                    .tab_index(0)
+                    .size(px(24.))
+                    .rounded(px(RADIUS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.hover_strong))
+                    .focus_visible(move |style| style.bg(p.hover_strong))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.selected = index;
+                        cx.emit(SearchEvent::ToggleTask(toggle_id));
+                        cx.notify();
+                    }))
+                    .on_key_down(
+                        cx.listener(move |_this, event: &KeyDownEvent, _window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                cx.emit(SearchEvent::ToggleTask(toggle_id));
+                            }
+                        }),
+                    )
+                    .child(widgets::icon(
+                        widgets::icons::CIRCLE_CHECK,
+                        ICON_MD,
+                        if task_done { p.ok } else { p.muted },
+                    )),
+            )
+            .child(
+                div()
+                    .id(("search-delete", index))
+                    .role(Role::Button)
+                    .aria_label("删除任务")
+                    .tab_index(0)
+                    .size(px(24.))
+                    .rounded(px(RADIUS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.danger.opacity(0.12)))
+                    .focus_visible(move |style| style.bg(p.danger.opacity(0.12)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.selected = index;
+                        cx.emit(SearchEvent::DeleteTask(delete_id));
+                        cx.notify();
+                    }))
+                    .on_key_down(
+                        cx.listener(move |_this, event: &KeyDownEvent, _window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                cx.stop_propagation();
+                                cx.emit(SearchEvent::DeleteTask(delete_id));
+                            }
+                        }),
+                    )
+                    .child(widgets::icon(widgets::icons::TRASH, ICON_MD, p.muted)),
+            );
         row.when_some(subtitle, |row, subtitle| {
             row.child(
                 div()
@@ -545,6 +634,7 @@ impl SearchOverlay {
                     )),
             )
         })
+        .when(kind == SearchKind::Task, |row| row.child(actions))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
             this.selected = index;
             this.activate_selected(cx);
@@ -715,6 +805,7 @@ async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, Strin
             title: task.title,
             subtitle,
             color: None,
+            task_done: task.done != 0,
         });
     }
 
@@ -725,6 +816,7 @@ async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, Strin
             title: project.title,
             subtitle: None,
             color: hex_color(&project.hex_color),
+            task_done: false,
         });
     }
 
@@ -735,6 +827,7 @@ async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, Strin
             title: comment.content,
             subtitle: Some(comment.task_title),
             color: None,
+            task_done: false,
         });
     }
 
@@ -758,6 +851,7 @@ async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, Strin
             title: label.title,
             subtitle: None,
             color: hex_color(&label.hex_color),
+            task_done: false,
         });
     }
 

@@ -6,7 +6,7 @@ use super::*;
 
 impl OrbitApp {
     /// 写路径失败回滚：仅失败分支整快照 reload 收敛真值（成功路径禁止 reload）。
-    fn rollback_after_write_error(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn rollback_after_write_error(&mut self, cx: &mut Context<Self>) {
         self.reload(cx);
     }
     pub(super) fn toggle_task(&mut self, id: i64, done: bool, cx: &mut Context<Self>) {
@@ -965,6 +965,39 @@ impl OrbitApp {
                 .detach();
                 cx.notify();
             }
+            UndoKind::BatchLabels {
+                label_id,
+                label,
+                restores,
+            } => {
+                let Some(pool) = self.db.clone() else {
+                    return;
+                };
+                let handle = self.service.handle();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move {
+                            for (task_id, was_linked) in restores {
+                                service::toggle_task_label(&pool, task_id, label_id, !was_linked)
+                                    .await?;
+                            }
+                            Ok::<(), String>(())
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    this.update(cx, |this, cx| {
+                        match result {
+                            Ok(()) => this.notice = Some(format!("已撤销标签「{label}」").into()),
+                            Err(error) => this.notice = Some(format!("撤销失败：{error}").into()),
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.notify();
+            }
             UndoKind::ToggleDone {
                 id,
                 prev_done,
@@ -1029,7 +1062,9 @@ impl OrbitApp {
         // 因此这两类只保留 5s 窗口；软删恢复类留在栈里。
         let expires = matches!(
             kind,
-            UndoKind::ToggleDone { .. } | UndoKind::BatchRestoreFields { .. }
+            UndoKind::ToggleDone { .. }
+                | UndoKind::BatchRestoreFields { .. }
+                | UndoKind::BatchLabels { .. }
         );
         let entry = UndoEntry { kind, token };
         self.push_undo_stack(entry.clone());

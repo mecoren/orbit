@@ -423,6 +423,29 @@ pub fn plan_batch_due(
     plans
 }
 
+/// 批量标签三态判定：全选/部分/未选。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchLabelToggle {
+    AttachAll,
+    DetachAll,
+}
+
+/// 批量标签动作：已全挂上 → 全部卸下；否则全部挂上。
+pub fn batch_label_toggle(selected: usize, linked: usize) -> BatchLabelToggle {
+    if selected > 0 && linked >= selected {
+        BatchLabelToggle::DetachAll
+    } else {
+        BatchLabelToggle::AttachAll
+    }
+}
+
+/// 菜单勾选态（全选, 部分）。
+pub fn batch_label_indicator(selected: usize, linked: usize) -> (bool, bool) {
+    let all = selected > 0 && linked >= selected;
+    let partial = linked > 0 && linked < selected;
+    (all, partial)
+}
+
 fn local_day_index(ms: i64) -> Option<i64> {
     Local
         .timestamp_millis_opt(ms)

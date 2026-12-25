@@ -551,6 +551,160 @@ impl OrbitApp {
         })
         .detach();
     }
+    /// 批量标签：全部已挂则全部卸下，否则全部挂上；成功本地投影更新 + 5s 撤销。
+    pub(super) fn batch_toggle_label(
+        &mut self,
+        label_id: i64,
+        label_title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let previous: Vec<(i64, bool)> = {
+            let Some(snapshot) = self.snapshot.as_ref() else {
+                return;
+            };
+            let mut ids: Vec<i64> = self
+                .selected_ids
+                .iter()
+                .copied()
+                .filter(|id| snapshot.task_by_id.contains_key(id))
+                .collect();
+            ids.sort_unstable();
+            ids.into_iter()
+                .map(|id| {
+                    let linked = snapshot
+                        .task_label_index
+                        .get(&id)
+                        .is_some_and(|labels| labels.contains(&label_id));
+                    (id, linked)
+                })
+                .collect()
+        };
+        if previous.is_empty() {
+            return;
+        }
+        let linked_count = previous.iter().filter(|(_, linked)| *linked).count();
+        let should_link = matches!(
+            logic::batch_label_toggle(previous.len(), linked_count),
+            logic::BatchLabelToggle::AttachAll
+        );
+        let changed: Vec<(i64, bool)> = previous
+            .iter()
+            .copied()
+            .filter(|(_, linked)| *linked != should_link)
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let local_changes: Vec<(i64, i64, bool)> = changed
+            .iter()
+            .map(|(task_id, _)| (*task_id, label_id, should_link))
+            .collect();
+        self.apply_local_batch_labels(&local_changes, cx);
+        let handle = self.service.handle();
+        let undo_restores = changed.clone();
+        let undo_label = label_title.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    for (task_id, was_linked) in changed {
+                        service::toggle_task_label(&pool, task_id, label_id, was_linked).await?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.selected_ids.clear();
+                        let changed_count = undo_restores.len();
+                        this.arm_undo_entry(
+                            UndoKind::BatchLabels {
+                                label_id,
+                                label: undo_label.clone(),
+                                restores: undo_restores,
+                            },
+                            cx,
+                        );
+                        this.push_toast(
+                            format!(
+                                "已{}标签「{}」{} 条",
+                                if should_link { "添加" } else { "移除" },
+                                undo_label,
+                                changed_count
+                            ),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.rollback_after_write_error(cx);
+                        this.push_toast(
+                            format!("批量标签失败：{error}"),
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 批量复制：逐条复用 core `duplicate_task`，成功后本地插入全部副本并清空多选。
+    pub(super) fn batch_duplicate(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let mut ids: Vec<i64> = self.selected_ids.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        ids.sort_unstable();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let mut copies = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        copies.push(service::duplicate_task(&pool, id).await?);
+                    }
+                    Ok::<_, String>(copies)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(copies) => {
+                        let count = copies.len();
+                        this.selected_ids.clear();
+                        this.apply_local_tasks_duplicated(copies, cx);
+                        this.push_toast(
+                            format!("已复制 {count} 条任务"),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.rollback_after_write_error(cx);
+                        this.push_toast(
+                            format!("批量复制失败：{error}"),
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
     /// 多选工具条（Tauri `task-list-view.tsx` 同款）：底部居中浮动，
     /// 计数 + 图标动作 + 优先级/改期/项目三档菜单 + 删除 + 退出。
     pub(super) fn batch_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -680,6 +834,78 @@ impl OrbitApp {
                     );
                 }),),
         ));
+        // 批量标签：全选（打勾）/部分（标“部分”）/未选；点击统一挂上或统一卸下。
+        let selected_for_labels: Vec<i64> = self.selected_ids.iter().copied().collect();
+        let labels: Vec<(i64, String, String, usize)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .labels
+                    .iter()
+                    .map(|label| {
+                        let linked = selected_for_labels
+                            .iter()
+                            .filter(|id| {
+                                snapshot
+                                    .task_label_index
+                                    .get(id)
+                                    .is_some_and(|ids| ids.contains(&label.id))
+                            })
+                            .count();
+                        (
+                            label.id,
+                            label.title.clone(),
+                            label.hex_color.clone(),
+                            linked,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut label_items: Vec<OrbitMenuItem> = Vec::new();
+        for (label_id, title, hex, linked) in labels {
+            let (all, partial) = logic::batch_label_indicator(count, linked);
+            let text = if partial {
+                format!("{title}（部分）")
+            } else {
+                title.clone()
+            };
+            let owner = entity.clone();
+            label_items.push(
+                OrbitMenuItem::new(text)
+                    .icon(icons::TAG, project_color(&hex))
+                    .checked(all)
+                    .on_click(move |_window, cx| {
+                        owner
+                            .update(cx, |this, cx| {
+                                this.batch_toggle_label(label_id, title.clone(), cx)
+                            })
+                            .ok();
+                    }),
+            );
+        }
+        if label_items.is_empty() {
+            label_items.push(OrbitMenuItem::new("暂无标签").disabled(true));
+        }
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        bar = bar.child(tip_button!(
+            "batch-tip-label",
+            "批量标签",
+            widgets::icon_button(&p, "batch-label", icons::TAG, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        label_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),),
+        ));
         // 改期：今天 / 明天 / 下周一 / 清除。按各任务原截止保留时分秒，
         // 零点/无截止归 18:00（React `rescheduleDue` 同口径）。
         let today_zero = date_utils::start_of_day(self.now_ms());
@@ -777,6 +1003,13 @@ impl OrbitApp {
                 }),),
         ));
         bar = bar
+            .child(tip_button!(
+                "batch-tip-duplicate",
+                "复制所选",
+                widgets::icon_button(&p, "batch-duplicate", icons::COPY, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.batch_duplicate(cx)),
+                ),
+            ))
             .child(tip_button!(
                 "batch-tip-delete",
                 "删除",
