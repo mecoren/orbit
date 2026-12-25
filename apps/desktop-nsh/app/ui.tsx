@@ -1262,12 +1262,19 @@ function listWide(): boolean {
   );
 }
 
+/** 项目 id → 标题映射：任务行/详情渲染期 O(1) 取项目名，不再逐行线性扫 projects()。 */
+const projectTitleById = computed(() => {
+  const map = new Map<number, string>();
+  for (const project of projects()) map.set(project.id, project.title);
+  return map;
+});
+
 function TaskRow(props: { task: Task }) {
   const overdue = () => isOverdue(props.task.due_date, todayZero());
   const project = () =>
     props.task.project_id == null
       ? "收件箱"
-      : (projects().find((row) => row.id === props.task.project_id)?.title ?? "收件箱");
+      : (projectTitleById().get(props.task.project_id) ?? "收件箱");
   const selected = () => selectedIds().has(props.task.id);
   const keyboardActive = () => listActiveTaskId() === props.task.id;
   const dropPlacement = () => {

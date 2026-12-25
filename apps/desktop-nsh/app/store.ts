@@ -115,6 +115,7 @@ import {
 import { createDelayedRun, UNDO_DELETE_MS, type DelayedRun } from "./undo";
 import { purgeExpiredToast, sortTrashRows } from "./trash";
 import { appendReminderQueue } from "./reminder_queue";
+import { createRefreshCoalescer } from "./refresh_coalesce";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -743,18 +744,25 @@ function applySnapshot(wire: WireSnapshot) {
   void loadTaskFlags();
 }
 
-export async function refresh(options?: { detail?: boolean }) {
+async function runRefresh(detail: boolean) {
   try {
     // 刷新也走紧凑列式快照（20k 行 2.65MB vs 对象数组 7.7MB），applySnapshot 同一解码路径。
     const snap = await request<WireSnapshot>("snapshot", { compact: true });
     applySnapshot(snap);
-    if (options?.detail !== false && selectedTaskId() != null) {
+    if (detail && selectedTaskId() != null) {
       await loadDetail(selectedTaskId()!);
     }
     if (phase() === "ready") scheduleOnChangeSync();
   } catch (err) {
     showToast(`刷新失败：${errText(err)}`);
   }
+}
+
+const coalescedRefresh = createRefreshCoalescer(runRefresh);
+
+/** 快照刷新（单飞 + 尾随合并：并发写只多发一轮快照；详情仅按需重拉）。 */
+export function refresh(options?: { detail?: boolean }): Promise<void> {
+  return coalescedRefresh(options?.detail !== false);
 }
 
 export function selectView(
@@ -790,7 +798,6 @@ export function selectView(
     detail.set(null);
   }
   if (next === "trash") void loadTrash();
-  if (next === "review") void loadReviewDue();
 }
 
 /** 打开设置页并切到指定分区（状态栏版本徽标等入口复用）。 */
@@ -2412,12 +2419,31 @@ export async function quickDue(task: Task, offsetDays: number | null) {
   await patchTask(task.id, { due_date: offsetDays == null ? null : nextDue(offsetDays) });
 }
 
-/** 每日容量预算落盘（空/非法 → 清除，与 Tauri todo_capacity_budget_minutes 同口径）。 */
+let capacityPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let capacityPersistValue: number | null = null;
+
+function flushCapacityPersist() {
+  if (capacityPersistTimer != null) {
+    clearTimeout(capacityPersistTimer);
+    capacityPersistTimer = null;
+  }
+  const value = capacityPersistValue;
+  capacityPersistValue = null;
+  void Storage.setItem(
+    "orbit_capacity_budget_minutes",
+    value == null ? "" : String(value),
+  );
+  void mirrorShared("todo_capacity_budget_minutes", value == null ? null : String(value));
+}
+
+/** 每日容量预算落盘（空/非法 → 清除，与 Tauri todo_capacity_budget_minutes 同口径）。
+ *  输入框逐键触发时只更新内存值，落盘防抖 300ms 避免每字符写 Storage/prefs。 */
 export function setCapacityBudget(minutes: number | null) {
   const next = parseCapacityBudget(minutes == null ? null : String(minutes));
   capacityBudget.set(next);
-  void Storage.setItem("orbit_capacity_budget_minutes", next == null ? "" : String(next));
-  void mirrorShared("todo_capacity_budget_minutes", next == null ? null : String(next));
+  capacityPersistValue = next;
+  if (capacityPersistTimer != null) clearTimeout(capacityPersistTimer);
+  capacityPersistTimer = setTimeout(flushCapacityPersist, 300);
 }
 
 /** 写入任务手工排序位置并刷新（拖拽落位共用）。 */
@@ -4368,15 +4394,19 @@ export function formatBytes(bytes: number): string {
 
 // ══════════════ 附件（内容寻址）══════════════
 
+let attachmentsRequestSeq = 0;
+
 export async function loadAttachments(taskId: number) {
+  const seq = ++attachmentsRequestSeq;
   untracked(() => attachmentsLoading.set(true));
   try {
     const rows = await request<Attachment[]>("task.attachments", { id: taskId });
+    if (seq !== attachmentsRequestSeq) return;
     untracked(() => attachments.set(rows));
   } catch (err) {
-    showToast(`附件加载失败：${errText(err)}`);
+    if (seq === attachmentsRequestSeq) showToast(`附件加载失败：${errText(err)}`);
   } finally {
-    untracked(() => attachmentsLoading.set(false));
+    if (seq === attachmentsRequestSeq) untracked(() => attachmentsLoading.set(false));
   }
 }
 

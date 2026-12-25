@@ -519,7 +519,8 @@ ok(
 ok(
   "附件立即同步/缩略图有界缓存/Ctrl+V/移除确认/未缓存预览守卫",
   detail.includes("AttachmentThumb") &&
-    detail.includes("ATTACHMENT_THUMB_CACHE_LIMIT") &&
+    detail.includes("cacheThumb(attachmentThumbCache") &&
+    read("app/thumb_cache.ts").includes("THUMB_CACHE_MAX_ENTRIES") &&
     detail.includes("立即同步") &&
     detail.includes("移除附件") &&
     detail.includes("附件尚未从云端同步到本机") &&
@@ -532,7 +533,7 @@ ok(
   "热路径单遍过滤与有界缩略图缓存（20k 库少分配/少重算）",
   store.includes("单遍过滤") &&
     store.includes("const out: Task[] = []") &&
-    /ATTACHMENT_THUMB_CACHE_LIMIT = 40/.test(detail) &&
+    read("app/thumb_cache.ts").includes("THUMB_CACHE_MAX_ENTRIES = 24") &&
     moreViews.includes("const buckets: Record<DueBucket, Task[]>"),
 );
 const trashHelpers = read("app/trash.ts");
@@ -624,6 +625,24 @@ ok(
     theme.cssVars?.dark?.["muted-foreground"] === "#a1a1aa" &&
     moreViews.includes("w-[116px]") &&
     moreViews.includes("tooltip={<Text"),
+);
+ok(
+  "第 79 轮 P1-P3 性能热路径（刷新单飞合并/附件序号与有界缩略图/渲染 computed/设置去重/容量防抖）",
+  fs.existsSync(path.join(APP, "app/refresh_coalesce.ts")) &&
+    fs.existsSync(path.join(APP, "app/thumb_cache.ts")) &&
+    store.includes("createRefreshCoalescer") &&
+    store.includes("attachmentsRequestSeq") &&
+    store.includes("capacityPersistTimer") &&
+    detail.includes("attachmentsTaskId") &&
+    detail.includes("cacheThumb(attachmentThumbCache") &&
+    detail.includes("const relationSearchResults = computed") &&
+    ui.includes("const projectTitleById = computed") &&
+    settings.includes('section === "backup"') &&
+    !settings.includes('section === "conflicts"') &&
+    !settings.includes('section === "calendar"') &&
+    !settings.includes('section === "diagnostics"') &&
+    !settings.includes('section === "about"') &&
+    read("app/thumb_cache.ts").includes("THUMB_CACHE_MAX_TOTAL_CHARS"),
 );
 
 const failed = checks.filter((check) => !check.ok);

@@ -95,6 +95,7 @@ import {
   WEEKDAY_CHIPS,
   weekdayBitForMs,
 } from "./repeat";
+import { cacheThumb } from "./thumb_cache";
 
 function FieldTrigger(props: { label: string; value: string; testID?: string }) {
   return (
@@ -186,26 +187,25 @@ function createTaskDraft<T>(fallback: T, read: (row: TaskDetail) => T) {
 }
 
 const attachmentThumbCache = new Map<string, string>();
-const ATTACHMENT_THUMB_CACHE_LIMIT = 40;
 const ATTACHMENT_THUMB_MAX_BYTES = 2 * 1024 * 1024;
-
-function cacheAttachmentThumb(hash: string, encoded: string) {
-  if (attachmentThumbCache.has(hash)) attachmentThumbCache.delete(hash);
-  attachmentThumbCache.set(hash, encoded);
-  while (attachmentThumbCache.size > ATTACHMENT_THUMB_CACHE_LIMIT) {
-    const oldest = attachmentThumbCache.keys().next().value;
-    if (oldest == null) break;
-    attachmentThumbCache.delete(oldest);
-  }
-}
 
 /** 附件行缩略图：已缓存图片 ≤2MB 读 base64 展示 32×32 缩略图；失败/未缓存/大图回落文件图标。 */
 function AttachmentThumb(props: { row: () => Attachment }) {
   const encoded = signal<string | null>(null);
   const failed = signal(false);
-  let started = false;
+  let loadedHash: string | null = null;
+  let requestedHash: string | null = null;
   effect(() => {
     const row = props.row();
+    // 虚拟列表复用单元格：换行/换任务时重置状态，避免上一张图的失败态或旧图残留。
+    if (row.hash !== loadedHash) {
+      loadedHash = row.hash;
+      requestedHash = null;
+      untracked(() => {
+        encoded.set(null);
+        failed.set(false);
+      });
+    }
     if (
       row.is_local_cached !== 1 ||
       !row.mime_type.startsWith("image/") ||
@@ -215,21 +215,26 @@ function AttachmentThumb(props: { row: () => Attachment }) {
     }
     const cached = attachmentThumbCache.get(row.hash);
     if (cached != null) {
-      untracked(() => encoded.set(cached));
+      untracked(() => {
+        if (attachmentThumbCache.has(row.hash)) encoded.set(cached);
+      });
       return;
     }
-    if (started || failed()) return;
-    started = true;
+    if (requestedHash === row.hash || failed()) return;
+    requestedHash = row.hash;
     void readAttachment(row.hash)
       .then((value) => {
+        if (props.row().hash !== row.hash) return;
         if (value == null) {
           failed.set(true);
           return;
         }
-        cacheAttachmentThumb(row.hash, value);
-        encoded.set(value);
+        cacheThumb(attachmentThumbCache, row.hash, value);
+        untracked(() => encoded.set(value));
       })
-      .catch(() => failed.set(true));
+      .catch(() => {
+        if (props.row().hash === row.hash) failed.set(true);
+      });
   });
   return (
     <View class="w-[32px] h-[32px] shrink-0 items-center justify-center rounded-[8px] bg-muted overflow-hidden">
@@ -291,7 +296,7 @@ export function DetailPanel() {
     repeat_from_done: detail()?.repeat_from_done ?? 0,
   });
 
-  const relationSearchResults = () => {
+  const relationSearchResults = computed(() => {
     const current = detail();
     if (current == null) return [];
     const q = relationQuery().trim().toLowerCase();
@@ -304,7 +309,7 @@ export function DetailPanel() {
           (q === "" || task.title.toLowerCase().includes(q)),
       )
       .slice(0, 60);
-  };
+  });
 
   const submitCustomReminder = () => {
     const current = detail();
@@ -393,9 +398,15 @@ export function DetailPanel() {
     void renameSubtask(subtask, text);
   };
 
+  let attachmentsTaskId: number | null = null;
   effect(() => {
-    const current = detail();
-    if (current) untracked(() => void loadAttachments(current.id));
+    const id = detail()?.id ?? null;
+    if (id != null && id !== attachmentsTaskId) {
+      attachmentsTaskId = id;
+      untracked(() => void loadAttachments(id));
+    } else if (id == null) {
+      attachmentsTaskId = null;
+    }
   });
 
   const syncAttachmentNow = async (taskId: number, linkId: number) => {

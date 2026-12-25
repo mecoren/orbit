@@ -2818,26 +2818,16 @@ const SETTINGS_SECTIONS: {
   { key: "about", label: "关于", icon: "Info" },
 ];
 
-// 设置页数据按分区进入时刷新（通知历史/备份列表/冲突/同步状态等）。
+// 设置页数据按分区进入时刷新：各分区组件自己负责装载，这里只留无子级 owner 的分区，避免重复请求。
 export function SettingsView() {
   effect(() => {
     const section = settingsSection();
     if (section === "backup") {
       void loadBackups();
-      void loadCloudBackups();
-    } else if (section === "conflicts") {
-      void loadConflicts();
     } else if (section === "notifications") {
       void loadNotifications();
-      void loadDigestPrefs();
     } else if (section === "sync") {
       void loadSyncState();
-    } else if (section === "calendar") {
-      void loadHolidays();
-    } else if (section === "diagnostics") {
-      void loadDiagnostics();
-    } else if (section === "about") {
-      void loadChangelog();
     }
   });
   return (

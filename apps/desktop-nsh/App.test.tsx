@@ -84,6 +84,12 @@ import {
   planDayEmptyHint,
   planDayOverloadWarning,
 } from "./app/plan_day";
+import { createRefreshCoalescer } from "./app/refresh_coalesce";
+import {
+  cacheThumb,
+  THUMB_CACHE_MAX_ENTRIES,
+  THUMB_CACHE_MAX_TOTAL_CHARS,
+} from "./app/thumb_cache";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -4394,6 +4400,54 @@ test("month calendar +N opens the full day task list and titlebar cycles theme",
   await app.waitUntil(() => app.storage().orbit_appearance === "light", { timeout: 15000 });
   await app.press("label:切换主题（当前浅色）");
   await app.waitUntil(() => app.storage().orbit_appearance === "dark", { timeout: 15000 });
+});
+
+test("refresh coalescer batches concurrent refreshes and thumb cache stays bounded", async () => {
+  const calls: boolean[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const refresh = createRefreshCoalescer(async (detail) => {
+    calls.push(detail);
+    if (calls.length === 1) await gate;
+  });
+  const p1 = refresh(true);
+  const p2 = refresh(false);
+  const p3 = refresh(false);
+  release();
+  await Promise.all([p1, p2, p3]);
+  expect(calls).toEqual([true, false]);
+
+  const calls2: boolean[] = [];
+  let release2!: () => void;
+  const gate2 = new Promise<void>((resolve) => {
+    release2 = resolve;
+  });
+  const refresh2 = createRefreshCoalescer(async (detail) => {
+    calls2.push(detail);
+    if (calls2.length === 1) await gate2;
+  });
+  const q1 = refresh2(false);
+  const q2 = refresh2(true);
+  release2();
+  await Promise.all([q1, q2]);
+  expect(calls2).toEqual([false, true]);
+
+  const cache = new Map<string, string>();
+  cacheThumb(cache, "a", "1234", 2, 100);
+  cacheThumb(cache, "b", "5678", 2, 100);
+  cacheThumb(cache, "a", "9999", 2, 100);
+  cacheThumb(cache, "c", "0000", 2, 100);
+  expect([...cache.keys()]).toEqual(["a", "c"]);
+  cacheThumb(cache, "huge", "x".repeat(101), 2, 100);
+  expect(cache.has("huge")).toBe(false);
+  const bytes = new Map<string, string>();
+  cacheThumb(bytes, "a", "x".repeat(60), 10, 100);
+  cacheThumb(bytes, "b", "y".repeat(60), 10, 100);
+  expect([...bytes.keys()]).toEqual(["b"]);
+  expect(THUMB_CACHE_MAX_ENTRIES).toBeLessThan(40);
+  expect(THUMB_CACHE_MAX_TOTAL_CHARS).toBeLessThanOrEqual(4 * 1024 * 1024);
 });
 
 
