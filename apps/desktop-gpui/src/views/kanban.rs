@@ -28,8 +28,6 @@ const BOARD_PADDING: f32 = 16.;
 const COLUMN_HEADER_HEIGHT: f32 = 36.;
 /// 列内边距。
 const COLUMN_PADDING: f32 = 8.;
-/// 卡片内边距。
-const CARD_PADDING: f32 = 10.;
 /// 卡片之间/卡片与列头之间的间距。
 const CARD_GAP: f32 = 8.;
 
@@ -265,7 +263,7 @@ fn task_card(
         .border_1()
         .border_color(p.stroke.opacity(0.5))
         .bg(p.card())
-        .p(px(CARD_PADDING))
+        .p(px(theme::kanban_card_padding()))
         .when(done, |style| style.opacity(0.55))
         .hover(move |style| style.bg(p.hover.opacity(0.35)))
         .child(

@@ -11,6 +11,7 @@
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 
 use crate::ui::tokens::FONT_XS;
 
@@ -47,6 +48,110 @@ pub fn set_font_weight_level(level: u32) {
 
 pub fn font_weight_level() -> u32 {
     FONT_WEIGHT_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 界面密度三档（本机设置，默认标准 = 既有几何常量不变）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Compact,
+    #[default]
+    Standard,
+    Spacious,
+}
+
+impl Density {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Standard => "standard",
+            Self::Spacious => "spacious",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "紧凑",
+            Self::Standard => "标准",
+            Self::Spacious => "宽松",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Compact => Self::Standard,
+            Self::Standard => Self::Spacious,
+            Self::Spacious => Self::Compact,
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Compact => 0,
+            Self::Standard => 1,
+            Self::Spacious => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            0 => Self::Compact,
+            2 => Self::Spacious,
+            _ => Self::Standard,
+        }
+    }
+}
+
+static DENSITY: AtomicU8 = AtomicU8::new(1);
+
+pub fn set_density(density: Density) {
+    DENSITY.store(density.code(), Ordering::Relaxed);
+}
+
+pub fn density() -> Density {
+    Density::from_code(DENSITY.load(Ordering::Relaxed))
+}
+
+/// 列表任务行高：紧凑 26 / 标准 30 / 宽松 36。
+pub fn row_height() -> f32 {
+    match density() {
+        Density::Compact => 26.,
+        Density::Standard => crate::ui::tokens::ROW_HEIGHT,
+        Density::Spacious => 36.,
+    }
+}
+
+/// 分组标题/Logbook 日头等行高随密度缩放；标准档等于既有几何常量。
+pub fn group_header_height() -> f32 {
+    match density() {
+        Density::Compact => 26.,
+        Density::Standard => crate::ui::tokens::GROUP_HEADER_HEIGHT,
+        Density::Spacious => 34.,
+    }
+}
+
+pub fn logbook_day_height() -> f32 {
+    match density() {
+        Density::Compact => 30.,
+        Density::Standard => crate::ui::tokens::LOGBOOK_DAY_HEIGHT,
+        Density::Spacious => 40.,
+    }
+}
+
+pub fn settings_row_height() -> f32 {
+    match density() {
+        Density::Compact => 60.,
+        Density::Standard => crate::ui::tokens::SETTINGS_ROW_HEIGHT,
+        Density::Spacious => 76.,
+    }
+}
+
+pub fn kanban_card_padding() -> f32 {
+    match density() {
+        Density::Compact => 8.,
+        Density::Standard => 10.,
+        Density::Spacious => 14.,
+    }
 }
 
 /// 用户自选字体家族（None = 系统默认 sans）。

@@ -37,9 +37,7 @@ use tokio::runtime::Handle;
 
 use crate::theme::{self, Palette, PaletteId, RADIUS_CARD, RADIUS_PILL};
 use crate::ui::motion;
-use crate::ui::tokens::{
-    FONT_MD, FONT_SM, FONT_TINY, GROUP_HEADER_HEIGHT, ICON_MD, SPACE_MD, SPACE_XL, SPACE_XXS,
-};
+use crate::ui::tokens::{FONT_MD, FONT_SM, FONT_TINY, ICON_MD, SPACE_MD, SPACE_XL, SPACE_XXS};
 use crate::ui::widgets;
 
 /// 卡片宽度（规格 560px）。
@@ -473,7 +471,7 @@ impl SearchOverlay {
     /// 分组头（30px，小号弱化字）。
     fn render_group_header(&self, kind: SearchKind, palette: &Palette) -> Div {
         div()
-            .h(px(GROUP_HEADER_HEIGHT))
+            .h(px(crate::theme::group_header_height()))
             .flex()
             .items_center()
             .px(px(SPACE_XL))

@@ -964,7 +964,7 @@ impl OrbitApp {
             .items_center()
             .w_full()
             .gap(px(8.))
-            .h(px(GROUP_HEADER_HEIGHT))
+            .h(px(theme::group_header_height()))
             .px(px(10.))
             .bg(if overdue {
                 p.danger.opacity(0.08)
@@ -1224,7 +1224,7 @@ impl OrbitApp {
             .items_center()
             .w_full()
             .gap(px(SPACE_MD))
-            .h(px(LOGBOOK_DAY_HEIGHT))
+            .h(px(theme::logbook_day_height()))
             .px(px(SPACE_LG))
             .child(widgets::icon(icons::CIRCLE_CHECK, ICON_SM, p.ok))
             .child(tag.child(label.to_string()))

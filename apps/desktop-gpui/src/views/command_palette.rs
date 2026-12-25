@@ -55,13 +55,14 @@ pub enum Command {
     ToggleSidebar,
     ToggleDetails,
     ToggleHideDone,
+    CycleDensity,
     FocusSearch,
     Reload,
 }
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 22] = [
+    pub const ALL: [Command; 23] = [
         Command::NewTask,
         Command::PlanDay,
         Command::LabelManager,
@@ -82,6 +83,7 @@ impl Command {
         Command::ToggleSidebar,
         Command::ToggleDetails,
         Command::ToggleHideDone,
+        Command::CycleDensity,
         Command::FocusSearch,
         Command::Reload,
     ];
@@ -109,6 +111,7 @@ impl Command {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::ToggleDetails => "toggle_details",
             Self::ToggleHideDone => "toggle_hide_done",
+            Self::CycleDensity => "cycle_density",
             Self::FocusSearch => "focus_search",
             Self::Reload => "reload",
         }
@@ -137,6 +140,7 @@ impl Command {
             | Self::ToggleSidebar
             | Self::ToggleDetails
             | Self::ToggleHideDone
+            | Self::CycleDensity
             | Self::FocusSearch
             | Self::Reload => "设置与导航",
         }
@@ -165,6 +169,7 @@ impl Command {
             Self::ToggleSidebar => "折叠 / 展开侧栏",
             Self::ToggleDetails => "显示 / 隐藏详情面板",
             Self::ToggleHideDone => "隐藏 / 显示已完成",
+            Self::CycleDensity => "切换界面密度",
             Self::FocusSearch => "聚焦搜索框",
             Self::Reload => "重新载入数据",
         }
@@ -193,6 +198,7 @@ impl Command {
             Self::ToggleSidebar => "sidebar toggle",
             Self::ToggleDetails => "details toggle panel",
             Self::ToggleHideDone => "hide done completed",
+            Self::CycleDensity => "density compact standard spacious 密度 紧凑 标准 宽松",
             Self::FocusSearch => "search focus",
             Self::Reload => "reload refresh",
         }

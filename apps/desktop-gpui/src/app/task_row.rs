@@ -114,7 +114,7 @@ impl OrbitApp {
                     _ => {}
                 }
             }))
-            .h(px(ROW_HEIGHT))
+            .h(px(crate::theme::row_height()))
             .px(px(10.))
             .bg(if selected || self.selected_ids.contains(&id) {
                 p.accent_soft()
@@ -596,6 +596,7 @@ impl OrbitApp {
             if offset.abs() > 0.01 {
                 let key = self
                     .flip_generation
+                    .get()
                     .wrapping_mul(1_000_003)
                     .wrapping_add(id as u64);
                 return row
