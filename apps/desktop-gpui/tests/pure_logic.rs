@@ -4908,27 +4908,19 @@ fn search_full_scan(
         .collect()
 }
 
-fn search_map(
-    tasks: &[orbit_core::models::business::TodoTaskListItem],
-) -> std::collections::HashMap<i64, usize> {
-    tasks
-        .iter()
-        .enumerate()
-        .map(|(index, task)| (task.id, index))
-        .collect()
-}
-
 fn assert_search_index_matches_scan(
     index: &orbit_gpui::search_index::TaskSearchIndex,
     tasks: &[orbit_core::models::business::TodoTaskListItem],
     queries: &[&str],
 ) {
-    let map = search_map(tasks);
     for query in queries {
         let expected = search_full_scan(tasks, query);
-        match index.matching_indices(tasks, &map, query) {
-            Some(mut got) => {
-                got.sort_unstable();
+        match index.matching_indices(tasks, query) {
+            Some(got) => {
+                assert!(
+                    got.windows(2).all(|pair| pair[0] < pair[1]),
+                    "索引结果必须按快照下标升序、与全量扫描同序: {query}"
+                );
                 assert_eq!(got, expected, "索引结果必须与全量扫描一致: {query}");
             }
             None => assert!(
@@ -4965,8 +4957,9 @@ fn search_index_matches_full_scan_and_incremental_updates() {
     let mut index = orbit_gpui::search_index::TaskSearchIndex::build(&tasks);
     assert_search_index_matches_scan(&index, &tasks, &queries);
 
-    let removed = tasks.remove(0);
-    index.remove_task(&removed);
+    // 与生产 remove_task_local 同口径：swap_remove 把末行搬到被删下标，索引只改映射。
+    let removed = tasks.swap_remove(0);
+    index.remove_task(&removed, 0);
     assert_search_index_matches_scan(&index, &tasks, &queries);
 
     let inserted = search_item(6, "整理发布报告", Some("REPORT 第二版"));
@@ -4978,21 +4971,102 @@ fn search_index_matches_full_scan_and_incremental_updates() {
     let mut updated = old.clone();
     updated.title = "季度复盘".to_string();
     updated.description = Some("整理 REPORT 结论".to_string());
-    index.replace_task(&old, &updated);
+    index.replace_task(&old, &updated, 0);
     tasks[0] = updated;
     assert_search_index_matches_scan(&index, &tasks, &queries);
 
     let mut same_text = tasks[0].clone();
     same_text.done = 1;
     let grams_before = index.gram_count();
-    index.replace_task(&tasks[0], &same_text);
+    index.replace_task(&tasks[0], &same_text, 0);
     assert_eq!(index.gram_count(), grams_before, "仅字段变更不应重建索引");
     tasks[0] = same_text;
     assert_search_index_matches_scan(&index, &tasks, &queries);
 
-    let single = index.matching_indices(&tasks, &search_map(&tasks), "整");
+    let single = index.matching_indices(&tasks, "整");
     assert!(single.is_none(), "单字符查询回落全量扫描");
     assert!(index.approx_bytes() > 0);
+}
+
+#[test]
+fn search_index_slot_compaction_tracks_swap_remove_reuse_and_order() {
+    use orbit_gpui::search_index::TaskSearchIndex;
+
+    let queries = ["共同", "标记", "末尾", "复用槽", "改写", "幽灵"];
+    let mut tasks: Vec<_> = (0..8)
+        .map(|id| {
+            search_item(
+                id + 1,
+                &format!("共同任务 {id} 标记"),
+                Some(&format!("补充说明 {id}")),
+            )
+        })
+        .collect();
+    tasks[7] = search_item(8, "共同末尾 标记", Some("独一无二的尾行"));
+    let mut index = TaskSearchIndex::build(&tasks);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    // 删中间行（swap_remove 把原末行搬到下标 2）：双向映射必须指向搬移后的下标。
+    let removed = tasks.swap_remove(2);
+    index.remove_task(&removed, 2);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+    let tail_hits = index
+        .matching_indices(&tasks, "末尾")
+        .expect("≥2 字符查询走索引");
+    assert_eq!(tail_hits, vec![2], "原末行搬到下标 2 后必须命中新下标");
+    assert_eq!(index.matching_indices(&tasks, "幽灵"), Some(vec![]));
+    assert!(
+        index
+            .matching_indices(&tasks, "补充说明 2")
+            .is_some_and(|hits| hits.is_empty()),
+        "被删行的旧文本必须彻底摘净"
+    );
+
+    // 删尾行（下标 == 末位）：不触发搬移；随后新增复用空闲槽。
+    let last = tasks.pop().expect("末尾任务");
+    index.remove_task(&last, tasks.len());
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+    let reused = search_item(99, "复用槽 新任务", Some("改写后的说明"));
+    tasks.push(reused.clone());
+    index.insert_task(&reused);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+    assert_eq!(
+        index.matching_indices(&tasks, "复用槽"),
+        Some(vec![tasks.len() - 1])
+    );
+
+    // 原地替换（同下标换文本）：旧二元组摘净、新二元组命中。
+    let replace_at = 1;
+    let old = tasks[replace_at].clone();
+    let mut replacement = old.clone();
+    replacement.title = "改写后的标题".to_string();
+    replacement.description = None;
+    index.replace_task(&old, &replacement, replace_at);
+    tasks[replace_at] = replacement;
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+    assert_eq!(
+        index.matching_indices(&tasks, "改写后的标题"),
+        Some(vec![replace_at])
+    );
+    assert!(
+        index
+            .matching_indices(&tasks, "共同任务 1")
+            .is_some_and(|hits| hits.is_empty()),
+        "替换后旧标题不得残留命中"
+    );
+
+    // 连续多次 swap_remove/insert 后全量对拍，验证槽位复用与映射无漂移。
+    for step in 0..5 {
+        let at = step % tasks.len();
+        let removed = tasks.swap_remove(at);
+        index.remove_task(&removed, at);
+        let fresh = search_item(200 + step as i64, &format!("复用槽 第{step}步"), None);
+        tasks.push(fresh.clone());
+        index.insert_task(&fresh);
+        assert_search_index_matches_scan(&index, &tasks, &queries);
+    }
+    assert!(index.approx_bytes() > 0);
+    assert!(index.gram_count() > 0);
 }
 
 #[test]

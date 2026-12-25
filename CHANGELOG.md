@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### R68：GPUI 端到端三阶段——功能对齐 / UI 优化 / 性能优化（2026-12-26）
+
+- **功能对齐**：今日条容量提示 `logic::capacity_tooltip` 三段文案与 Tauri `today-strip.tsx` 逐字同文，今日已达成挂提示与成功色、预算输入补 `aria_label`；Tauri↔GPUI 待办用户可见中文文案差集 88 条逐条归因（无整块功能域缺失，设置 14 分区/详情 8 区块/日历五档/看板五档/批量条/回收站/同步备份更新复核齐备）。
+- **UI 优化**：月历日格圆点/溢出自适应（`calendar_day_dots_plan`：≤4 全点、5–99 两点、100–999 一点、≥1000 仅 `+N`，修复高密度日裁切叠压）；侧栏未分组行分诊钮改绝对定位悬停显形 + Tauri 同款提示，计数不再挤压标题；卡头隐藏「已完成 0」噪声、完成进度线悬停提示「已完成 X / Y」并带 aria；窄窗（内容区 <620）详情栏改右缘覆盖抽屉（900 最小窗不再列重叠），视觉基线按脚本重录。
+- **性能优化**：`TaskSearchIndex` posting `Vec<i64>` → `Vec<u32>` 槽位（`slot_for_index` / `index_for_slot` / `free_slots` 双向映射，`swap_remove` 只改映射不重写 posting，`matching_indices` 直接映射快照下标并升序返回，`approx_bytes` 同步口径，构建期复用 grams 缓冲）；100k `searchIndexBytes` 19,389,688 → **10,484,692**（−45.9%）、`searchIndexBuildMs` 196.2 → **101.4ms**（−48.3%），`searchIndexSpeedup` 20k **3,053×** / 100k **19,345×**；记分板 `--record` 回写并新增槽位化源码守卫。
+- **验证**：`pure_logic` 193、`workflow` 4、`ui_behavior` 6；`gpui-scorecard --self-test/--gate`、`gpui-gate --gate`（14 项）、`gpui-style-audit` 108/108、`gpui-parity` 138·23·15、`ui-entry-parity`、`parity-report` 14/14、`audit-unbounded` 0 违规；release 重打后 `check-geometry` OK、`visual-baseline` 6/6、`e2e-smoke` 21/21。依赖复查 crates.io 最新为 `gpui 0.3.0` / `gpui-kit 1.1.0`（无更新预发布）。
+- **文档**：`docs/65_gpui-r68-e2e-delivery.md`。
+
 ### CMP 第四十一轮：运行时引擎 3.0 / 撤销重做中心 / UI 表现力 2.0 / 快速捕获 2.0（2026-12-25～26）
 
 - **运行时引擎 3.0**：新建/重复派生/软删/恢复/物理删除走增量派生（`SearchIndex.withChanges(structural = …)`），搜索文档按 id 存储、跨日仅搬移桶内索引，创建/派生位置取派生索引缓存（移除整表扫描）；记分板新增结构变更组与写放大 ≥1000× 硬门禁；`Round41RuntimeTest` 对拍全量重建。

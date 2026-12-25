@@ -1,12 +1,16 @@
-//! 内存关键词倒排索引（R67 运行时 B）。
+//! 内存关键词倒排索引（R67 运行时 B；R68 槽位化压缩）。
 //!
 //! 口径：
 //! - 对每条任务的 title + description 做小写化后建**字符二元组**倒排
-//!   （`u64` 二元组键 → task id 列表），两个字段各自成对，不跨字段拼接；
+//!   （`u64` 二元组键 → 槽位 `u32` 列表），两个字段各自成对，不跨字段拼接；
+//! - 槽位是索引内部的稳定稠密编号：`slot_for_index`（快照下标 → 槽位）与
+//!   `index_for_slot`（槽位 → 快照下标）双向映射；删除释放的槽位进入
+//!   `free_slots` 复用。快照 `swap_remove` 搬移末行时只改映射，不重写 posting；
 //! - 查询长度 ≥2 字符时取所有查询二元组里 posting 最短的一路作为候选集，
-//!   再逐个用既有 [`crate::logic::contains_ci`] 精确校验，结果与全量扫描逐字等价；
+//!   再逐个用既有 [`crate::logic::contains_ci`] 精确校验，结果按快照下标升序
+//!   返回，与全量扫描逐字等价；
 //! - 查询只有 1 个字符时返回 `None`，由调用方回落全量扫描；
-//! - 本地写路径按 task id 增量维护（标题/描述未变时 `replace_task` 直接跳过）；
+//! - 本地写路径按快照下标增量维护（标题/描述未变时 `replace_task` 直接跳过）；
 //!   索引是派生结构，不持久化、不进同步。
 
 use std::collections::HashMap;
@@ -15,36 +19,60 @@ use orbit_core::models::business::TodoTaskListItem;
 
 use crate::logic::contains_ci;
 
+/// 已释放槽位在 `index_for_slot` 中的占位值（posting 永不引用）。
+const NO_INDEX: u32 = u32::MAX;
+
 #[derive(Debug, Default, Clone)]
 pub struct TaskSearchIndex {
-    postings: HashMap<u64, Vec<i64>>,
+    /// 二元组键 → 槽位列表（槽位宽度 4B，较 task id 的 8B 减半）。
+    postings: HashMap<u64, Vec<u32>>,
+    /// 快照下标 → 槽位（长度与快照任务数一致）。
+    slot_for_index: Vec<u32>,
+    /// 槽位 → 快照下标（已释放槽位为 [`NO_INDEX`]）。
+    index_for_slot: Vec<u32>,
+    /// 已释放可复用的槽位。
+    free_slots: Vec<u32>,
 }
 
-fn char_bigrams(text: &str, out: &mut Vec<u64>) {
-    let lower: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+fn char_bigrams_into(text: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
+    lower.clear();
+    lower.extend(text.chars().flat_map(char::to_lowercase));
     for pair in lower.windows(2) {
         out.push((u64::from(pair[0]) << 32) | u64::from(pair[1]));
     }
 }
 
 /// 单条任务的全部去重二元组（标题与描述分别成对，不跨字段）。
-fn task_grams(task: &TodoTaskListItem) -> Vec<u64> {
-    let mut grams = Vec::new();
-    char_bigrams(&task.title, &mut grams);
+/// 临时缓冲由调用方复用，构建 10 万条任务时不再逐条分配。
+fn task_grams_into(task: &TodoTaskListItem, lower: &mut Vec<char>, grams: &mut Vec<u64>) {
+    grams.clear();
+    char_bigrams_into(&task.title, lower, grams);
     if let Some(description) = task.description.as_deref() {
-        char_bigrams(description, &mut grams);
+        char_bigrams_into(description, lower, grams);
     }
     grams.sort_unstable();
     grams.dedup();
-    grams
 }
 
 impl TaskSearchIndex {
     /// 由任务切片全量构建索引（装载快照时在后台预热阶段调用）。
     pub fn build(tasks: &[TodoTaskListItem]) -> Self {
-        let mut index = Self::default();
-        for task in tasks {
-            index.add(task);
+        let mut index = Self {
+            postings: HashMap::new(),
+            slot_for_index: Vec::with_capacity(tasks.len()),
+            index_for_slot: Vec::with_capacity(tasks.len()),
+            free_slots: Vec::new(),
+        };
+        let mut lower = Vec::new();
+        let mut grams = Vec::new();
+        for (snapshot_index, task) in tasks.iter().enumerate() {
+            let slot = snapshot_index as u32;
+            index.slot_for_index.push(slot);
+            index.index_for_slot.push(slot);
+            task_grams_into(task, &mut lower, &mut grams);
+            for &gram in &grams {
+                index.postings.entry(gram).or_default().push(slot);
+            }
         }
         for posting in index.postings.values_mut() {
             posting.shrink_to_fit();
@@ -52,22 +80,22 @@ impl TaskSearchIndex {
         index
     }
 
-    fn add(&mut self, task: &TodoTaskListItem) {
-        for gram in task_grams(task) {
-            self.postings.entry(gram).or_default().push(task.id);
+    fn add(&mut self, task: &TodoTaskListItem, slot: u32) {
+        let mut lower = Vec::new();
+        let mut grams = Vec::new();
+        task_grams_into(task, &mut lower, &mut grams);
+        for gram in grams {
+            self.postings.entry(gram).or_default().push(slot);
         }
     }
 
-    /// 本地新增一条任务。
-    pub fn insert_task(&mut self, task: &TodoTaskListItem) {
-        self.add(task);
-    }
-
-    /// 本地删除一条任务（按旧任务文本回摘 posting）。
-    pub fn remove_task(&mut self, task: &TodoTaskListItem) {
-        for gram in task_grams(task) {
+    fn strip(&mut self, task: &TodoTaskListItem, slot: u32) {
+        let mut lower = Vec::new();
+        let mut grams = Vec::new();
+        task_grams_into(task, &mut lower, &mut grams);
+        for gram in grams {
             if let Some(posting) = self.postings.get_mut(&gram) {
-                posting.retain(|id| *id != task.id);
+                posting.retain(|candidate| *candidate != slot);
                 if posting.is_empty() {
                     self.postings.remove(&gram);
                 }
@@ -75,23 +103,66 @@ impl TaskSearchIndex {
         }
     }
 
-    /// 本地替换一条任务；标题与描述都没变时零开销跳过。
-    pub fn replace_task(&mut self, old: &TodoTaskListItem, new: &TodoTaskListItem) {
+    /// 本地新增一条任务（快照尾部追加，快照下标 = 当前任务数）。
+    pub fn insert_task(&mut self, task: &TodoTaskListItem) {
+        let snapshot_index = self.slot_for_index.len() as u32;
+        let slot = if let Some(slot) = self.free_slots.pop() {
+            self.index_for_slot[slot as usize] = snapshot_index;
+            slot
+        } else {
+            let slot = self.index_for_slot.len() as u32;
+            self.index_for_slot.push(snapshot_index);
+            slot
+        };
+        self.slot_for_index.push(slot);
+        self.add(task, slot);
+    }
+
+    /// 本地删除一条任务（按旧任务文本回摘 posting）。
+    ///
+    /// `snapshot_index` 处被摘除，原末行按 `swap_remove` 语义搬到该下标：
+    /// 末行槽位保持不变，只更新双向映射；被删槽位入空闲表复用。
+    pub fn remove_task(&mut self, task: &TodoTaskListItem, snapshot_index: usize) {
+        let Some(&slot) = self.slot_for_index.get(snapshot_index) else {
+            return;
+        };
+        let last_index = self.slot_for_index.len() - 1;
+        self.strip(task, slot);
+        self.index_for_slot[slot as usize] = NO_INDEX;
+        self.free_slots.push(slot);
+        if snapshot_index != last_index {
+            let moved_slot = self.slot_for_index[last_index];
+            self.slot_for_index[snapshot_index] = moved_slot;
+            self.index_for_slot[moved_slot as usize] = snapshot_index as u32;
+        }
+        self.slot_for_index.pop();
+    }
+
+    /// 本地替换一条任务（快照下标不搬移）；标题与描述都没变时零开销跳过。
+    pub fn replace_task(
+        &mut self,
+        old: &TodoTaskListItem,
+        new: &TodoTaskListItem,
+        snapshot_index: usize,
+    ) {
         if old.title == new.title && old.description == new.description {
             return;
         }
-        self.remove_task(old);
-        self.add(new);
+        let Some(&slot) = self.slot_for_index.get(snapshot_index) else {
+            return;
+        };
+        self.strip(old, slot);
+        self.add(new, slot);
     }
 
-    /// 候选 task id 切片：查询 ≥2 字符时返回最稀有二元组的 posting；
+    /// 候选槽位切片：查询 ≥2 字符时返回最稀有二元组的 posting；
     /// 任一查询二元组不存在时返回空切片；1 字符查询返回 `None`（回落全量扫描）。
-    pub fn candidates(&self, query: &str) -> Option<&[i64]> {
+    pub fn candidates(&self, query: &str) -> Option<&[u32]> {
         let chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
         if chars.len() < 2 {
             return None;
         }
-        let mut rarest: Option<&Vec<i64>> = None;
+        let mut rarest: Option<&Vec<u32>> = None;
         for pair in chars.windows(2) {
             let key = (u64::from(pair[0]) << 32) | u64::from(pair[1]);
             let Some(posting) = self.postings.get(&key) else {
@@ -104,23 +175,23 @@ impl TaskSearchIndex {
         rarest.map(Vec::as_slice)
     }
 
-    /// 按查询返回精确命中的快照任务下标（`None` = 交由调用方全量扫描）。
+    /// 按查询返回精确命中的快照任务下标（升序；`None` = 交由调用方全量扫描）。
     ///
-    /// candidates 只做候选裁剪，最终用 `contains_ci` 在原文上逐条校验，
-    /// 保证 Unicode 大小写/多字符映射/中文边界语义与全量扫描完全一致。
-    pub fn matching_indices(
-        &self,
-        tasks: &[TodoTaskListItem],
-        task_by_id: &HashMap<i64, usize>,
-        query: &str,
-    ) -> Option<Vec<usize>> {
+    /// candidates 只做候选裁剪（槽位），经 `index_for_slot` 直接映射到快照下标，
+    /// 最终用 `contains_ci` 在原文上逐条校验，保证 Unicode 大小写/多字符映射/
+    /// 中文边界语义与全量扫描完全一致。
+    pub fn matching_indices(&self, tasks: &[TodoTaskListItem], query: &str) -> Option<Vec<usize>> {
         let candidates = self.candidates(query)?;
         let needle = query.to_lowercase();
         let mut matches = Vec::new();
-        for id in candidates {
-            let Some(&index) = task_by_id.get(id) else {
+        for &slot in candidates {
+            let Some(&snapshot_index) = self.index_for_slot.get(slot as usize) else {
                 continue;
             };
+            if snapshot_index == NO_INDEX {
+                continue;
+            }
+            let index = snapshot_index as usize;
             let Some(task) = tasks.get(index) else {
                 continue;
             };
@@ -133,20 +204,24 @@ impl TaskSearchIndex {
                 matches.push(index);
             }
         }
+        matches.sort_unstable();
         Some(matches)
     }
 
     /// 索引常驻内存的近似字节数（记分板上限观测用）。
     pub fn approx_bytes(&self) -> usize {
         let map_entry = std::mem::size_of::<u64>()
-            + std::mem::size_of::<Vec<i64>>()
+            + std::mem::size_of::<Vec<u32>>()
             + std::mem::size_of::<usize>();
         self.postings.len() * map_entry
             + self
                 .postings
                 .values()
-                .map(|posting| posting.capacity() * std::mem::size_of::<i64>())
+                .map(|posting| posting.capacity() * std::mem::size_of::<u32>())
                 .sum::<usize>()
+            + self.slot_for_index.capacity() * std::mem::size_of::<u32>()
+            + self.index_for_slot.capacity() * std::mem::size_of::<u32>()
+            + self.free_slots.capacity() * std::mem::size_of::<u32>()
     }
 
     pub fn gram_count(&self) -> usize {

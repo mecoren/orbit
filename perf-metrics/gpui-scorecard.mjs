@@ -152,6 +152,26 @@ function checkSourceGuards() {
   } catch (error) {
     errors.push(`源码守卫读不到 service.rs: ${error.message}`);
   }
+  const searchIndexPath = path.join(SHELL_SRC, "search_index.rs");
+  try {
+    const searchIndex = fs.readFileSync(searchIndexPath, "utf8");
+    for (const required of [
+      "HashMap<u64, Vec<u32>>",
+      "slot_for_index",
+      "index_for_slot",
+      "free_slots",
+      "task_grams_into",
+    ]) {
+      if (!searchIndex.includes(required)) {
+        errors.push(`search_index.rs 缺少槽位化压缩实现 ${required}（posting 必须存 u32 槽位并复用 grams 缓冲）`);
+      }
+    }
+    if (/\bVec<i64>/.test(searchIndex)) {
+      errors.push("search_index.rs 残留 Vec<i64> posting（必须用 u32 槽位压缩内存）");
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 search_index.rs: ${error.message}`);
+  }
   const tablePath = path.join(SHELL_SRC, "views", "table.rs");
   try {
     const table = fs.readFileSync(tablePath, "utf8");

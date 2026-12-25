@@ -467,7 +467,7 @@ fn local_snapshot_patches_match_full_reload() {
             let matched_ids = |snapshot: &Snapshot| -> Option<Vec<i64>> {
                 let mut ids: Vec<i64> = snapshot
                     .search_index()
-                    .matching_indices(&snapshot.tasks, snapshot.task_by_id.as_ref(), query)?
+                    .matching_indices(&snapshot.tasks, query)?
                     .into_iter()
                     .map(|index| snapshot.tasks[index].id)
                     .collect();
