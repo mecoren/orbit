@@ -28,6 +28,9 @@ private fun shortcutFor(event: KeyEvent): AppShortcut? {
     val accel = event.isCtrlPressed || event.isMetaPressed
     return when {
         accel && event.isShiftPressed && event.key == Key.P -> AppShortcut.PALETTE
+        accel && event.isShiftPressed && event.key == Key.Z -> AppShortcut.REDO
+        accel && event.key == Key.Z -> AppShortcut.UNDO
+        accel && event.key == Key.Y -> AppShortcut.REDO
         accel && event.key == Key.N -> AppShortcut.NEW_TASK
         accel && (event.key == Key.F || event.key == Key.K) -> AppShortcut.SEARCH
         accel && event.key == Key.Comma -> AppShortcut.SETTINGS

@@ -243,6 +243,8 @@ private fun OrbitRoot(repo: OrbitRepository) {
             AppShortcut.PALETTE -> showCommandPalette(state, overlay)
             AppShortcut.SETTINGS -> state.selectModule(NavModule.SETTINGS)
             AppShortcut.TODAY -> state.selectModule(NavModule.TODAY)
+            AppShortcut.UNDO -> state.undo()
+            AppShortcut.REDO -> state.redo()
             AppShortcut.BACK -> when {
                 overlay.content != null -> overlay.dismiss()
                 state.canGoBack || state.hasModuleHistory -> state.back()
@@ -323,7 +325,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
             is NavIntent.ShareText -> {
                 val before = repo.data
                 if (cn.wait.orbit.cmp.data.ShareIntake.createTaskFromText(repo, intent.text) != null) {
-                    state.showToast("已从分享创建任务", "撤销") { repo.restore(before) }
+                    state.recordUndoable("已从分享创建任务", before)
                 } else {
                     state.showToast("分享创建任务失败")
                 }

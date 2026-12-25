@@ -6,6 +6,8 @@ import cn.wait.orbit.cmp.core.ui.OrbitIconName
 enum class CommandId {
     NEW_TASK,
     NEW_PROJECT,
+    UNDO,
+    REDO,
     GO_TODAY,
     GO_SIDEBAR,
     GO_CALENDAR,
@@ -42,6 +44,8 @@ object CommandCatalog {
         listOf(
             PaletteCommand(CommandId.NEW_TASK, "新建任务", "快速添加任务", OrbitIconName.plus, "new task add 创建 添加", "新建"),
             PaletteCommand(CommandId.NEW_PROJECT, "新建项目", "创建新的项目 / 清单", OrbitIconName.folderOpen, "new project 创建 清单", "新建"),
+            PaletteCommand(CommandId.UNDO, "撤销上一步", "回退最近一次编辑", OrbitIconName.undo, "undo 撤销 回退 历史", "动作"),
+            PaletteCommand(CommandId.REDO, "重做", "恢复刚撤销的编辑", OrbitIconName.repeat, "redo 重做 恢复 历史", "动作"),
             PaletteCommand(CommandId.GO_TODAY, "前往视图", "我的一天 / 今天 / 计划内", OrbitIconName.layers, "today view 今天 视图", "导航"),
             PaletteCommand(CommandId.GO_SIDEBAR, "前往清单", "项目与所有待办清单", OrbitIconName.listTodo, "sidebar projects 清单 项目", "导航"),
             PaletteCommand(CommandId.GO_CALENDAR, "前往日历", "月历 / 周 / 议程 / 时间轴", OrbitIconName.calendarDays, "calendar 日历 周 议程", "导航"),

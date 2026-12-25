@@ -688,6 +688,19 @@ class OrbitRepository(
         }
     }
 
+    /** 撤销/重做用：按增量差分应用变更（派生索引与日志落盘走同一条增量路径）。 */
+    internal fun applyHistoryDelta(delta: OrbitDelta) {
+        val previous = data
+        val next = IncrementalJournal.apply(previous, delta)
+        if (next === previous) return
+        data = next
+        bumpRevisions(previous)
+        bumpBusinessWrite(previous, next)
+        localWriteSeq += 1
+        schedulePersist()
+        scheduleReminderSync()
+    }
+
     /** 撤销用：恢复变更前快照（列表结构共享；派生索引与搜索索引走同一条增量/回退路径）。 */
     fun restore(snapshot: OrbitData) {
         val previous = data

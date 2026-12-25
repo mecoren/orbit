@@ -829,7 +829,7 @@ fun TaskListScreen(
                                     } else {
                                         "已更新 ${ids.size} 个任务的完成状态"
                                     }
-                                    state.showToast(text, "撤销") { state.repo.restore(before) }
+                                    state.recordUndoable(text, before)
                                 } else {
                                     state.undoable("已将 ${ids.size} 个任务移回待办") {
                                         state.repo.batchSetDone(ids)
@@ -1208,6 +1208,33 @@ private fun showListMenu(
     overlay.show {
         OrbitSheet(title = "列表选项", onDismiss = overlay::dismiss) {
             val colors = OrbitTheme.colors
+            if (state.canUndo || state.canRedo) {
+                state.undoLabel?.takeIf { state.canUndo }?.let { label ->
+                    OrbitActionRow(
+                        icon = OrbitIconName.undo,
+                        title = "撤销上一步",
+                        subtitle = label,
+                        onClick = {
+                            overlay.dismiss()
+                            state.undo()
+                        },
+                        trailing = null,
+                    )
+                }
+                state.redoLabel?.takeIf { state.canRedo }?.let { label ->
+                    OrbitActionRow(
+                        icon = OrbitIconName.repeat,
+                        title = "重做",
+                        subtitle = label,
+                        onClick = {
+                            overlay.dismiss()
+                            state.redo()
+                        },
+                        trailing = null,
+                    )
+                }
+                OrbitDivider()
+            }
             Text("视图", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TaskViewMode.entries.forEach { mode ->
