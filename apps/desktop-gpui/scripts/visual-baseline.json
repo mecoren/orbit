@@ -1,49 +1,49 @@
 {
     "version":  1,
     "maxDistance":  6,
-    "generatedAt":  "2026-12-23",
+    "generatedAt":  "2026-12-26",
     "exe":  "orbit-gpui.exe",
     "scenarios":  {
                       "list-light-1280":  {
                                               "width":  2264,
                                               "height":  1468,
-                                              "bytes":  434492,
+                                              "bytes":  432208,
                                               "dhash":  "8bc3b2b3b3b3b3a0",
                                               "window":  "1280x832"
                                           },
                       "list-dark-1280":  {
                                              "width":  2264,
                                              "height":  1468,
-                                             "bytes":  426519,
-                                             "dhash":  "369c894dcdcdcdcd",
+                                             "bytes":  424147,
+                                             "dhash":  "369c89cdcdcdcdcd",
                                              "window":  "1280x832"
                                          },
                       "list-light-900":  {
                                              "width":  1599,
                                              "height":  1062,
-                                             "bytes":  198963,
-                                             "dhash":  "8587e596adad8c80",
+                                             "bytes":  232277,
+                                             "dhash":  "85c7f59e9d9d9c98",
                                              "window":  "900x600"
                                          },
                       "list-dark-900":  {
                                             "width":  1599,
                                             "height":  1062,
-                                            "bytes":  196075,
-                                            "dhash":  "3cb8339192d29393",
+                                            "bytes":  228673,
+                                            "dhash":  "38988ba1a2a3a1a3",
                                             "window":  "900x600"
                                         },
                       "kanban-light-1280":  {
                                                 "width":  2264,
                                                 "height":  1468,
-                                                "bytes":  418078,
-                                                "dhash":  "8bc2a6bbababab80",
+                                                "bytes":  444041,
+                                                "dhash":  "8bc2b6bbababab80",
                                                 "window":  "1280x832"
                                             },
                       "detail-dark-1280":  {
                                                "width":  2264,
                                                "height":  1468,
-                                               "bytes":  485646,
-                                               "dhash":  "369c8b4fcfcfcfcf",
+                                               "bytes":  493828,
+                                               "dhash":  "369c8bcfcfcfcfcf",
                                                "window":  "1280x832"
                                            }
                   }

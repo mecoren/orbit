@@ -1818,6 +1818,54 @@ fn capacity_hint_matches_tauri_wording() {
 }
 
 #[test]
+fn calendar_day_dots_plan_degrades_dots_so_overflow_label_fits() {
+    use orbit_gpui::logic::calendar_day_dots_plan;
+
+    assert_eq!(calendar_day_dots_plan(0), (0, None));
+    assert_eq!(calendar_day_dots_plan(1), (1, None));
+    assert_eq!(calendar_day_dots_plan(4), (4, None));
+    assert_eq!(calendar_day_dots_plan(5), (2, Some("+3".to_string())));
+    assert_eq!(calendar_day_dots_plan(99), (2, Some("+97".to_string())));
+    assert_eq!(calendar_day_dots_plan(100), (1, Some("+99".to_string())));
+    assert_eq!(calendar_day_dots_plan(999), (1, Some("+998".to_string())));
+    assert_eq!(calendar_day_dots_plan(1000), (0, Some("+1000".to_string())));
+    assert_eq!(calendar_day_dots_plan(2000), (0, Some("+2000".to_string())));
+    assert_eq!(
+        calendar_day_dots_plan(12345),
+        (0, Some("+12345".to_string()))
+    );
+    // 不变量：圆点数 ≤ 4 且不超过总数；溢出文案 == 未显示条数（不虚报、不截断）。
+    for total in [0usize, 1, 4, 5, 42, 99, 100, 500, 999, 1000, 9999, 100_000] {
+        let (dots, label) = calendar_day_dots_plan(total);
+        assert!(dots <= total.min(4));
+        match label {
+            Some(text) => {
+                assert!(text.starts_with('+'));
+                let shown: usize = text[1..].parse().expect("溢出计数必须是纯数字");
+                assert_eq!(dots + shown, total);
+            }
+            None => assert_eq!(dots, total),
+        }
+    }
+}
+
+#[test]
+fn details_overlay_mode_switches_to_drawer_below_min_content_width() {
+    use orbit_gpui::theme::{NAV_RAIL, NAV_WIDTH, details_overlay_mode};
+
+    // 宽窗内联：1280 - 184 - 24 - 10 - 348 = 714 ≥ 620。
+    assert!(!details_overlay_mode(1280., NAV_WIDTH, 348.));
+    // 临界：1186 - 184 - 34 - 348 = 620 → 内联；再窄 1px 即覆盖。
+    assert!(!details_overlay_mode(1186., NAV_WIDTH, 348.));
+    assert!(details_overlay_mode(1185., NAV_WIDTH, 348.));
+    // 900 最小窗：侧栏手动展开（184）与自动折叠（rail 48）都改覆盖抽屉。
+    assert!(details_overlay_mode(900., NAV_WIDTH, 348.));
+    assert!(details_overlay_mode(900., NAV_RAIL, 348.));
+    // 详情关闭（宽度 0）不触发覆盖判定。
+    assert!(!details_overlay_mode(900., NAV_WIDTH, 0.));
+}
+
+#[test]
 fn trash_retention_label_and_streak_today_hint_match_tauri() {
     use orbit_gpui::date_utils::format_ymd;
     use orbit_gpui::logic::{DAY_MS, streak_today_hint, trash_expires_label};

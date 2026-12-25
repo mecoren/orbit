@@ -20,6 +20,7 @@ impl OrbitApp {
         }
         let p = Palette::current(cx);
         let body = div()
+            .relative()
             .flex()
             .gap(px(10.))
             .flex_1()
@@ -29,13 +30,27 @@ impl OrbitApp {
         let mut body = body;
         // 详情宽度过渡始终采样（关闭时目标 0），打开才能从 0 长到 348；
         // 拖动期零缓动，跟手。日历档同样渲染详情（Tauri 右栏/议程行直接开壳层抽屉）。
+        let viewport_width = f32::from(window.viewport_size().width);
         let details_target = if self.details_open {
             // 视口变窄时详情栏按 Argus 的 45% 上限收缩，拖拽值本身不丢。
             self.details_width
-                .min(f32::from(window.viewport_size().width) * theme::DETAILS_WINDOW_SHARE)
+                .min(viewport_width * theme::DETAILS_WINDOW_SHARE)
         } else {
             0.
         };
+        // 窄窗（如 900 最小窗且侧栏手动展开）内联详情栏会把列表内容区挤到列重叠；
+        // 此时详情栏改右缘覆盖抽屉（Tauri Sheet 同口径），内容区不再让宽。
+        let nav_collapsed = self
+            .prefs
+            .sidebar_collapsed
+            .unwrap_or(window.viewport_size().width < px(1024.));
+        let nav_width = if nav_collapsed {
+            theme::NAV_RAIL
+        } else {
+            self.sidebar_width
+        };
+        let details_overlay =
+            theme::details_overlay_mode(viewport_width, nav_width, self.details_width);
         let details_width = gpui_kit::base::motion::transition(
             "details-panel-width",
             details_target,
@@ -57,7 +72,12 @@ impl OrbitApp {
             } else {
                 0.
             };
-            body = body.child(self.details_pane(&p, px(details_width), progress, window, cx));
+            let pane = self.details_pane(&p, px(details_width), progress, window, cx);
+            if details_overlay {
+                body = body.child(div().absolute().top_0().bottom_0().right_0().child(pane));
+            } else {
+                body = body.child(pane);
+            }
         }
 
         let mut page = div()
@@ -362,16 +382,31 @@ impl OrbitApp {
                     .child(self.selection_label()),
             )
             .child(widgets::count_pill(&p, count.to_string()))
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.faint)
-                    // 已完成视图的 count 本身就是完成数，再写「已完成 N」会重复。
-                    .child(if self.selection.quick_view() == Some(QuickView::Done) {
+            .when(
+                self.selection.quick_view() == Some(QuickView::Done) || done > 0,
+                |header| {
+                    // 已完成视图的 count 本身就是完成数，再写「已完成 N」会重复；
+                    // 其余视图可见已完成行 = 0 时不显示「已完成 0」（与 Tauri 进度线同口径）。
+                    let text = if self.selection.quick_view() == Some(QuickView::Done) {
                         format!("共 {count} 条")
                     } else {
                         format!("已完成 {done}")
-                    }),
+                    };
+                    let label = div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(text);
+                    if self.selection.quick_view() == Some(QuickView::Done) {
+                        header.child(label)
+                    } else {
+                        header.child(crate::ui::tooltip::trigger(
+                            "tip-card-done",
+                            format!("已完成 {done} / {count}"),
+                            label,
+                            cx,
+                        ))
+                    }
+                },
             );
 
         if !self.keyword.is_empty() {
@@ -433,16 +468,25 @@ impl OrbitApp {
         header = header.child(self.quick_add_input(&p, cx));
         // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，
         // 2px 主题色贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
+        // 悬停提示「已完成 X / Y」与 Tauri `TooltipContent` 逐字同文。
         if done > 0 && done < count {
-            header = header.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .bottom_0()
-                    .h(px(2.))
-                    .w(relative(done as f32 / count as f32))
-                    .bg(p.accent),
-            );
+            let label = format!("已完成 {done} / {count}");
+            let fraction = done as f32 / count as f32;
+            header = header.child(crate::ui::tooltip::trigger_styled(
+                "card-progress-line",
+                label.clone(),
+                None,
+                move |wrap| {
+                    wrap.absolute()
+                        .left_0()
+                        .bottom_0()
+                        .h(px(2.))
+                        .w(relative(fraction))
+                        .aria_label(label)
+                },
+                div().size_full().bg(p.accent),
+                cx,
+            ));
         }
         let header = header.children(extra);
         let chips = self.quick_add_chips(&p, cx);
