@@ -38,5 +38,19 @@
 ### 2.2 步骤二：内存关键词倒排索引
 
 - 新增 `search_index::TaskSearchIndex`：对 title + description 小写字符建二元组倒排（`u64` 键 → task id posting）；查询 ≥2 字符取最稀有二元组 posting 作为候选，再逐条用 `contains_ci` 精确校验（语义与全量扫描等价）；1 字符查询回落全量扫描。
-- 索引随 `Snapshot` 持有（`Arc` 共享，装载时在后台预热阶段构建），本地增删改按 id 增量维护；`build_list_projection_indexed` 在有关键词时走候选下标，不再扫全表任务。
+- 索引随 `Snapshot` 懒构建（首次 ≥2 字符关键词查询才构建，未搜索会话零启动/内存成本）；已构建后本地增删改按 id 增量维护；`build_list_projection_indexed` 在有关键词时走候选下标，不再扫全表任务。
 - 记分板新增 `searchIndexBuildMs` / `searchIndexQueryMs` / `searchIndexBytes`，同一查询的全量扫描为冻结基线，比值门禁 ≥1000×；构建耗时与索引内存设上限观测。
+
+### 2.2.1 Release 记分板读数（Windows 11，release，1000/20k/100k）
+
+| 指标 | 20k | 100k | 对全量扫描基线倍率（20k / 100k） |
+| --- | ---: | ---: | ---: |
+| 全量扫描 `searchScanMs`（title+description） | 2.52ms | 14.52ms | — |
+| 索引查询 `searchIndexQueryMs` | 0.000605ms | 0.000655ms | 4,165× / 22,168×（耗时） |
+| 索引构建 `searchIndexBuildMs`（一次性） | 46.618ms | 240.402ms | 上限阈值 100ms / 500ms |
+| 索引常驻 `searchIndexBytes` | 3,828,648B | 19,389,688B | 上限阈值 16MiB / 64MiB |
+| 查询分配 `searchIndexQueryAllocBytes` | 40B | 40B | 上限阈值 64KiB |
+
+- `gpui-scorecard --gate`：`GPUI_SCORECARD_OK`；`--self-test` 全过；新增 `searchIndexSpeedup` ≥1000× 硬门禁（20k/100k）与源码守卫（关键词投影必须走 `build_list_projection_indexed`，禁止 `logic::build_list_projection(` 直调；service 必须接线索引增量维护）。
+- 边界：单字符关键词回落全量扫描；索引懒构建，首次 ≥2 字符搜索付一次性构建耗时（100k 实测约 240ms），未搜索会话不增加启动耗时与常驻内存；已构建后删除常见二元组任务需回摘 posting（单次约 0.3ms，属交互级；scorecard 写路径基线在建索引前测量，R66 的 localCreate/localDelete 门禁不变）。`snapshotLoadMs` 100k 复测 285.9ms、`snapshotRetainedBytes` 44.1MB 与步骤一持平。
+- 测试：pure_logic **188 passed**（新增搜索索引全量语义/增量维护/Unicode/单字符回落用例）；workflow **4 passed**（本地补丁↔整快照对拍追加 5 组查询的索引命中一致）；check/clippy/fmt 0。

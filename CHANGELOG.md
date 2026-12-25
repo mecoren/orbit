@@ -28,6 +28,7 @@
 ### R67：GPUI UI 表现力 / 功能覆盖 / 运行时性能再升级（2026-12-25）
 
 - **运行时 A · 视图零拷贝**：移除可见任务整表 clone（`visible_tasks_shared` / `tasks_owned`），矩阵/看板/日历五档/议程/右栏/表格/拖拽统一只共享 `Rc<Vec<usize>>` 下标并按快照借任务；`views/table.rs` 新增 `set_data_from_indices`；`gpui-scorecard` 新增 `viewBindSpeedup` / `viewBindAllocRatio` ≥1000× 硬门禁（20k/100k：29,662×/212,345× 与 4,828,930×/35,596,578×）与源码守卫；pure_logic 187、workflow 4、ui_behavior 6。
+- **运行时 B · 关键词倒排索引**：新增懒构建 `TaskSearchIndex`（title+description 字符二元组 posting，最稀有候选 + `contains_ci` 精确校验）；`build_list_projection_indexed` 接入列表关键词过滤，本地增删改增量维护；scorecard 新增 `searchIndexSpeedup` ≥1000× 硬门禁（20k 4,165× / 100k 22,168×）、构建 46.6/240ms 与内存 3.8/19.4MB 上限；pure_logic 188、workflow 4。
 
 ### R66：GPUI UI 表现力 / 功能覆盖 / 运行时性能三线升级（2026-12-25）
 

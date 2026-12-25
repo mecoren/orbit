@@ -243,7 +243,10 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     let projection =
         logic::build_list_projection(&snapshot.tasks, selection, &prefs, "", &collapsed, None);
 
-    // 3) 关键词扫描（ASCII 小写 needle，走零分配快路径）。
+    // 3) 关键词扫描基线（全量 title+description，ASCII 小写 needle 零分配快路径）
+    //    与内存倒排索引查询（同一真实稀有查询 `QP000123` 只在描述里命中一条）。
+    let search_query = "QP000123";
+    let search_needle = "qp000123";
     let mut search_ms = Vec::new();
     let mut search_alloc = Vec::new();
     for _ in 0..5 {
@@ -251,7 +254,12 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         let started = Instant::now();
         let mut hits = 0usize;
         for task in &snapshot.tasks {
-            if logic::contains_ci(&task.title, "qp") {
+            if logic::contains_ci(&task.title, search_needle)
+                || task
+                    .description
+                    .as_deref()
+                    .is_some_and(|description| logic::contains_ci(description, search_needle))
+            {
                 hits += 1;
             }
         }
@@ -261,6 +269,27 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         search_ms.push(elapsed);
         search_alloc.push(allocated);
     }
+    reset_total();
+    let build_started = Instant::now();
+    let search_index = orbit_gpui::search_index::TaskSearchIndex::build(&snapshot.tasks);
+    let search_index_build_ms = build_started.elapsed().as_secs_f64() * 1000.0;
+    let search_index_build_alloc = total_alloc();
+    let search_index_bytes = search_index.approx_bytes() as u64;
+    let query_iterations = 2000usize;
+    reset_total();
+    let query_started = Instant::now();
+    for _ in 0..query_iterations {
+        let matched = search_index.matching_indices(
+            &snapshot.tasks,
+            snapshot.task_by_id.as_ref(),
+            search_query,
+        );
+        black_box(matched.map(|rows| rows.len()));
+    }
+    let search_index_query_ms =
+        query_started.elapsed().as_secs_f64() * 1000.0 / query_iterations as f64;
+    let search_index_query_alloc = total_alloc() / query_iterations as u64;
+    black_box(search_index_build_alloc);
 
     // 4) 视图物化对比：
     //    a. 旧路径冻结基线（整表 clone 可见任务，生产已不再使用）；
@@ -580,6 +609,19 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "searchScanAllocBytes".into(),
         json!(median_u64(&mut search_alloc)),
+    );
+    out.insert(
+        "searchIndexBuildMs".into(),
+        json!(round_precise(search_index_build_ms, 3)),
+    );
+    out.insert(
+        "searchIndexQueryMs".into(),
+        json!(round_precise(search_index_query_ms, 6)),
+    );
+    out.insert("searchIndexBytes".into(), json!(search_index_bytes));
+    out.insert(
+        "searchIndexQueryAllocBytes".into(),
+        json!(search_index_query_alloc),
     );
     out.insert(
         "visibleCloneMs".into(),

@@ -193,6 +193,10 @@ pub struct Snapshot {
     pub tasks: Vec<TodoTaskListItem>,
     /// 任务 id → 快照下标（后台装载时建好，UI 线程不再扫全量）。
     pub task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
+    /// 关键词倒排索引（title + description 二元组；派生结构，不持久化/不进同步）。
+    /// 懒构建：首次 ≥2 字符关键词查询时才构建，未使用搜索的会话零额外内存/启动成本；
+    /// 已构建后本地增删改按 id 增量维护。
+    search_index: std::cell::RefCell<Option<std::sync::Arc<crate::search_index::TaskSearchIndex>>>,
     /// 下一条未完成任务的截止时刻（逾期强制重算边界，后台一并算出）。
     pub next_overdue_ms: Option<i64>,
     /// 未完成任务截止时刻计数（装载时构建，本地补丁同步维护；用于 O(log N)
@@ -241,6 +245,17 @@ impl Snapshot {
     /// 取出并清空自上次收口以来的本地任务变更（供统计摘要/统计页增量消费）。
     pub fn take_local_changes(&mut self) -> Vec<TaskLocalChange> {
         std::mem::take(&mut self.local_changes)
+    }
+
+    /// 关键词倒排索引（只读借出；首次调用时懒构建并缓存）。
+    pub fn search_index(&self) -> std::sync::Arc<crate::search_index::TaskSearchIndex> {
+        let mut slot = self.search_index.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(std::sync::Arc::new(
+                crate::search_index::TaskSearchIndex::build(&self.tasks),
+            ));
+        }
+        slot.clone().expect("搜索索引刚完成初始化")
     }
 
     /// 写路径乐观 patch 后重算侧栏/摘要计数。
@@ -368,6 +383,9 @@ impl Snapshot {
         self.adjust_counts_for_task(&task, 1);
         self.track_due(&task, 1);
         self.push_local_change(None, Some(task.clone()));
+        if let Some(index) = self.search_index.get_mut().as_mut() {
+            std::sync::Arc::make_mut(index).insert_task(&task);
+        }
         let id = task.id;
         let index = self.tasks.len();
         self.tasks.push(task);
@@ -401,6 +419,9 @@ impl Snapshot {
             return None;
         }
         let removed = self.tasks.swap_remove(index);
+        if let Some(index) = self.search_index.get_mut().as_mut() {
+            std::sync::Arc::make_mut(index).remove_task(&removed);
+        }
         {
             let map = std::sync::Arc::make_mut(&mut self.task_by_id);
             map.remove(&id);
@@ -488,7 +509,10 @@ impl Snapshot {
         self.adjust_counts_for_task(&task, 1);
         self.track_due(&old, -1);
         self.track_due(&task, 1);
-        self.push_local_change(Some(old), Some(task.clone()));
+        self.push_local_change(Some(old.clone()), Some(task.clone()));
+        if let Some(index) = self.search_index.get_mut().as_mut() {
+            std::sync::Arc::make_mut(index).replace_task(&old, &task);
+        }
         self.tasks[index] = task;
         self.advance_overdue_boundary(now_ms);
     }
@@ -908,6 +932,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         ungrouped_undone,
         tasks,
         task_by_id,
+        search_index: std::cell::RefCell::new(None),
         next_overdue_ms,
         due_counts,
         tasks_truncated,

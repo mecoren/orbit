@@ -123,8 +123,34 @@ function checkSourceGuards() {
         errors.push(`app/queries.rs 残留整表任务 clone 路径 ${forbidden}（视图必须按下标借用快照）`);
       }
     }
+    for (const required of ["build_list_projection_indexed", "snapshot.search_index()"]) {
+      if (!queries.includes(required)) {
+        errors.push(`app/queries.rs 缺少关键词索引投影路径 ${required}（关键词过滤必须走倒排索引）`);
+      }
+    }
+    if (/\blogic::build_list_projection\(/.test(queries)) {
+      errors.push("app/queries.rs 仍在调用无索引 build_list_projection（必须走 indexed 版本）");
+    }
   } catch (error) {
     errors.push(`源码守卫读不到 app/queries.rs: ${error.message}`);
+  }
+  const servicePath = path.join(SHELL_SRC, "service.rs");
+  try {
+    const service = fs.readFileSync(servicePath, "utf8");
+    for (const required of [
+      "search_index",
+      "TaskSearchIndex::build",
+      "search_index.get_mut()",
+      "insert_task",
+      "remove_task",
+      "replace_task",
+    ]) {
+      if (!service.includes(required)) {
+        errors.push(`service.rs 缺少搜索索引接线 ${required}`);
+      }
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 service.rs: ${error.message}`);
   }
   const tablePath = path.join(SHELL_SRC, "views", "table.rs");
   try {

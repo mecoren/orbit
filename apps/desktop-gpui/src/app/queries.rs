@@ -406,8 +406,12 @@ impl OrbitApp {
         if self.status_filter == status_bit(2) {
             effective_prefs.hide_done = false;
         }
-        let projection = logic::build_list_projection(
+        // 关键词 ≥2 字符才懒构建/使用倒排索引；单字符或空关键词走全量扫描，不付索引构建/内存成本。
+        let search = (self.keyword.trim().chars().count() >= 2).then(|| snapshot.search_index());
+        let projection = logic::build_list_projection_indexed(
             &snapshot.tasks,
+            snapshot.task_by_id.as_ref(),
+            search.as_deref(),
             rows_selection,
             &effective_prefs,
             &self.keyword,
