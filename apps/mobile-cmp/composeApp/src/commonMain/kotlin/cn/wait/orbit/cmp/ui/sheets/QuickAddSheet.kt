@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,17 +17,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,24 +43,22 @@ import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.nextMonday
-import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.ParsedQuickInput
 import cn.wait.orbit.cmp.data.QuickActionId
 import cn.wait.orbit.cmp.data.QuickParse
-import cn.wait.orbit.cmp.data.currentParseMinutes
 import cn.wait.orbit.cmp.data.ReminderPresets
+import cn.wait.orbit.cmp.data.currentParseMinutes
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.QuickAddDefaults
-import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
-import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
@@ -70,15 +66,18 @@ import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
-import cn.wait.orbit.cmp.ui.components.TimePresetRow
 import cn.wait.orbit.cmp.ui.components.hexColor
-import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.time.Clock
 
 /** 待挂附件（内存态；任务落库后转 base64 附件）。 */
-class PendingImage(val fileName: String, val mimeType: String, val base64: String, val size: Long)
+class PendingImage(
+    val fileName: String,
+    val mimeType: String,
+    val base64: String,
+    val size: Long,
+)
 
 /**
  * 快速添加草稿：跨「选择器替换 Overlay」保留全部输入。
@@ -86,7 +85,9 @@ class PendingImage(val fileName: String, val mimeType: String, val base64: Strin
  * Overlay 只有单槽内容，日期/提醒/项目等选择器打开时会替换掉面板；
  * 草稿用 Compose State 字段持有，选择完成后由 [showQuickAdd] 重开面板。
  */
-class QuickAddDraft(defaults: QuickAddDefaults) {
+class QuickAddDraft(
+    defaults: QuickAddDefaults,
+) {
     var title by mutableStateOf("")
     var description by mutableStateOf("")
     var dueDate by mutableStateOf(defaults.dueDate)
@@ -99,6 +100,12 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var projectId by mutableStateOf(defaults.projectId)
     var labelIds by mutableStateOf(emptyList<Long>())
     var reminderAt by mutableStateOf<Long?>(null)
+
+    /** 工具栏手动选择标记：锁定后文本解析只补未手动设置的字段，对应 token 保留在标题中。 */
+    var dueManual by mutableStateOf(false)
+    var reminderManual by mutableStateOf(false)
+    var priorityManual by mutableStateOf(false)
+    var projectManual by mutableStateOf(false)
     var reminderConstant by mutableStateOf(false)
     var reminderIntervalMs by mutableStateOf<Long?>(null)
     var repeatDays by mutableStateOf(0)
@@ -115,9 +122,37 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var myDay: Boolean = defaults.myDay
     val favorite: Boolean = defaults.favorite
     val applyViewDueHour: Boolean = defaults.applyViewDueHour
+
     /** 非空 = 完整表单处于编辑态（保存走 updateTaskFromForm 而非创建）。 */
     var editingTaskId: Long? = null
     var focusPending by mutableStateOf(true)
+}
+
+private fun quickLeadText(minutes: Int): String = if (minutes % 60 == 0) "${minutes / 60}小时" else "${minutes}分钟"
+
+private fun quickRepeatPreview(parsed: ParsedQuickInput): String {
+    val prefix =
+        when (parsed.repeatMode) {
+            1 -> if (parsed.repeatAfter > 1) "每${parsed.repeatAfter}天" else "每天"
+            2 -> if (parsed.repeatAfter > 1) "每${parsed.repeatAfter}周" else "每周"
+            3 -> if (parsed.repeatAfter > 1) "每${parsed.repeatAfter}个月" else "每月"
+            else -> return ""
+        }
+    if (parsed.repeatMode == 2 && parsed.repeatWeekdays != 0) {
+        val names = listOf("一", "二", "三", "四", "五", "六", "日")
+        return prefix + names.filterIndexed { index, _ -> parsed.repeatWeekdays and (1 shl index) != 0 }.joinToString("")
+    }
+    if (parsed.repeatMode == 3 &&
+        parsed.repeatMonthMode == 1 &&
+        parsed.repeatNthWeek in 1..6 &&
+        parsed.repeatWeekdays.countOneBits() == 1
+    ) {
+        val names = listOf("一", "二", "三", "四", "五", "六", "日")
+        val weekday = names[parsed.repeatWeekdays.countTrailingZeroBits()]
+        val nth = if (parsed.repeatNthWeek == 6) "最后一个" else "第${parsed.repeatNthWeek}个"
+        return "$prefix${nth}周$weekday"
+    }
+    return prefix
 }
 
 /**
@@ -137,7 +172,11 @@ fun showQuickAdd(
 }
 
 /** 用同一草稿重开面板（保留给关卡/模板等入口复用草稿状态）。 */
-fun openQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState, draft: QuickAddDraft) {
+fun openQuickAdd(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    draft: QuickAddDraft,
+) {
     // 每次重开都重新请求焦点（备用入口直达时首帧尚未放置输入框）。
     draft.focusPending = true
     overlay.show {
@@ -186,17 +225,75 @@ fun QuickAddSheet(
         }
     }
     val today = todayLocal()
-    val parsed = QuickParse.parse(
-        draft.title,
-        today,
-        state.repo.projects,
-        state.repo.labels,
-        nowMinutes = currentParseMinutes(),
-    )
+    val lockedFields =
+        buildSet {
+            if (draft.dueManual) {
+                add(cn.wait.orbit.cmp.data.QuickField.DUE)
+                add(cn.wait.orbit.cmp.data.QuickField.REMINDER)
+            }
+            if (draft.reminderManual) add(cn.wait.orbit.cmp.data.QuickField.REMINDER)
+            if (draft.priorityManual) add(cn.wait.orbit.cmp.data.QuickField.PRIORITY)
+            if (draft.projectManual) add(cn.wait.orbit.cmp.data.QuickField.PROJECT)
+        }
+    val parsed =
+        QuickParse.parse(
+            draft.title,
+            today,
+            state.repo.projects,
+            state.repo.labels,
+            nowMinutes = currentParseMinutes(),
+            locked = lockedFields,
+        )
+    // 预览与提交共用同一份生效值：解析补空、手动选择优先、视图默认时刻最后兜底。
+    val parsedDueDate = parsed.dueDate
+    val resolvedDueDate = parsedDueDate ?: draft.dueDate
+    var resolvedDueTime = if (parsedDueDate != null) parsed.dueTime else draft.dueTime
+    if (draft.applyViewDueHour && resolvedDueDate != null && resolvedDueTime == null) {
+        resolvedDueTime = 18 * 60
+    }
+    val resolvedPriority = parsed.priority?.takeIf { it > 0 } ?: draft.priority
+    val resolvedProjectId = parsed.projectId ?: draft.projectId
+    val resolvedLabels = (parsed.labelIds + draft.labelIds).distinct()
+    val resolvedDuration = parsed.durationMinutes ?: draft.durationMinutes
+    val parsedRepeat = parsed.repeatMode != 0
+    val resolvedRepeatMode = if (parsedRepeat) parsed.repeatMode else draft.repeatMode
+    val resolvedRepeatDays = if (parsedRepeat) parsed.repeatDays else draft.repeatDays
+    val resolvedRepeatWeekdays = if (parsedRepeat) parsed.repeatWeekdays else draft.repeatWeekdays
+    val resolvedRepeatAfter = if (parsedRepeat) parsed.repeatAfter else draft.repeatAfter
+    val resolvedRepeatMonthMode = if (parsedRepeat) parsed.repeatMonthMode else draft.repeatMonthMode
+    val resolvedRepeatNthWeek = if (parsedRepeat) parsed.repeatNthWeek else draft.repeatNthWeek
+    val parsedLeadReminderAt =
+        parsed.reminderLeadMinutes?.let { lead ->
+            if (resolvedDueDate != null && resolvedDueTime != null) {
+                cn.wait.orbit.cmp.core.time
+                    .dayAndMinutesToMillis(resolvedDueDate, resolvedDueTime) - lead * 60_000L
+            } else {
+                null
+            }
+        }
+    val resolvedReminderAt = draft.reminderAt ?: parsedLeadReminderAt
+    val previewItems =
+        buildList {
+            if (parsed.dueDate != null || parsed.dueTime != null) {
+                cn.wait.orbit.cmp.core.time
+                    .dueDateText(parsed.dueDate ?: resolvedDueDate, parsed.dueTime, today)
+                    ?.let(::add)
+            }
+            parsed.durationMinutes?.let { add("$it 分钟") }
+            parsed.reminderLeadMinutes?.let { add("提前${quickLeadText(it)}提醒") }
+            if (parsed.repeatMode != 0) add(quickRepeatPreview(parsed))
+            parsed.priority?.let { add("P$it") }
+            parsed.projectId?.let { state.repo.project(it)?.let { project -> add("#${project.title}") } }
+            val parsedLabelTitles = parsed.labelIds.mapNotNull { state.repo.label(it)?.title }
+            if (parsedLabelTitles.isNotEmpty()) add(parsedLabelTitles.joinToString(" ") { "@$it" })
+        }
     val (enabled, hidden) = state.repo.quickActions()
     val fileIO = remember { createPlatformFileIO() }
 
-    fun addImage(bytes: ByteArray?, name: String?) {
+    fun addImage(
+        bytes: ByteArray?,
+        name: String?,
+    ) {
         if (bytes == null) return
         if (bytes.size > cn.wait.orbit.cmp.data.AttachmentLimits.MAX_SINGLE_BYTES) {
             state.showToast("图片超过 50MB，暂不支持")
@@ -256,41 +353,50 @@ fun QuickAddSheet(
 
     fun handleAction(id: QuickActionId) {
         when (id) {
-            QuickActionId.DUE -> showDatePicker(
-                overlay,
-                draft.dueDate,
-                draft.dueTime,
-                holidays = state.repo.data.holidays,
-            ) { day, time ->
-                draft.dueDate = day
-                draft.dueTime = time
-            }
-            QuickActionId.REMINDER -> showReminderPickerAdvanced(
-                overlay,
-                draft.dueDate,
-                draft.dueTime,
-                draft.startDate,
-                null,
-                draft.durationMinutes,
-                holidays = state.repo.data.holidays,
-            ) { at ->
-                draft.reminderAt = at
-            }
-            QuickActionId.PRIORITY -> showPriorityPicker(overlay, draft.priority) { level ->
-                draft.priority = level
-            }
+            QuickActionId.DUE ->
+                showDatePicker(
+                    overlay,
+                    draft.dueDate,
+                    draft.dueTime,
+                    holidays = state.repo.data.holidays,
+                ) { day, time ->
+                    draft.dueDate = day
+                    draft.dueTime = time
+                    draft.dueManual = true
+                }
+            QuickActionId.REMINDER ->
+                showReminderPickerAdvanced(
+                    overlay,
+                    draft.dueDate,
+                    draft.dueTime,
+                    draft.startDate,
+                    null,
+                    draft.durationMinutes,
+                    holidays = state.repo.data.holidays,
+                ) { at ->
+                    draft.reminderAt = at
+                    draft.reminderManual = true
+                }
+            QuickActionId.PRIORITY ->
+                showPriorityPicker(overlay, draft.priority) { level ->
+                    draft.priority = level
+                    draft.priorityManual = true
+                }
             QuickActionId.LABEL -> showDraftLabelPicker(state, overlay, draft)
-            QuickActionId.PROJECT -> showProjectPicker(state, overlay, draft.projectId) { pid ->
-                draft.projectId = pid
-            }
+            QuickActionId.PROJECT ->
+                showProjectPicker(state, overlay, draft.projectId) { pid ->
+                    draft.projectId = pid
+                    draft.projectManual = true
+                }
             QuickActionId.IMAGE -> showImageActions()
-            QuickActionId.TEMPLATE -> showTemplatePicker(state, overlay) { template ->
-                // 对齐 Flutter：选模板后进入完整表单（备注/子任务/标签/截止预填可见可改），
-                // 而不是把备注与子任务悄悄塞进快加面板的隐藏草稿。
-                val form = templateDraft(state, template)
-                overlay.dismiss()
-                showFullTaskForm(state, overlay, form)
-            }
+            QuickActionId.TEMPLATE ->
+                showTemplatePicker(state, overlay) { template ->
+                    // 对齐 Flutter：选模板后进入完整表单（备注/子任务/标签/截止预填可见可改），
+                    // 而不是把备注与子任务悄悄塞进快加面板的隐藏草稿。
+                    val form = templateDraft(state, template)
+                    overlay.dismiss()
+                    showFullTaskForm(state, overlay, form)
+                }
             QuickActionId.FULLSCREEN -> {
                 overlay.dismiss()
                 showFullTaskForm(state, overlay, draft)
@@ -304,36 +410,34 @@ fun QuickAddSheet(
             state.showToast("请输入任务标题")
             return
         }
-        // 注入优先级对齐 Flutter：NLP 显式值 > 手动选择 > 本视图默认。
-        val parsedDueDate = parsed.dueDate
-        val dueDate = parsedDueDate ?: draft.dueDate
-        var dueTime = if (parsedDueDate != null) parsed.dueTime else draft.dueTime
-        if (draft.applyViewDueHour && dueDate != null && dueTime == null) dueTime = 18 * 60
-        val parsedRepeat = parsed.repeatMode != 0
+        // 生效值已在组合期统一解析：解析补空、工具栏手动选择优先、视图默认时刻最后兜底。
         state.undoable("已创建任务") {
-            val id = state.repo.createTask(
-                TaskDraft(
-                    title = title,
-                    description = draft.description.ifBlank { null },
-                    projectId = parsed.projectId ?: draft.projectId,
-                    priority = if ((parsed.priority ?: 0) > 0) parsed.priority!! else draft.priority,
-                    dueDate = dueDate,
-                    dueTime = dueTime,
-                    startDate = draft.startDate ?: today.epochDay(),
-                    durationMinutes = parsed.durationMinutes ?: draft.durationMinutes,
-                    percentDone = draft.percentDone,
-                    repeatDays = if (parsedRepeat) parsed.repeatDays else draft.repeatDays,
-                    repeatWeekdays = if (parsedRepeat) parsed.repeatWeekdays else draft.repeatWeekdays,
-                    repeatMode = if (parsedRepeat) parsed.repeatMode else 0,
-                    repeatAfter = if (parsedRepeat) parsed.repeatAfter else 1,
-                    repeatFromDone = draft.repeatFromDone,
-                    myDay = draft.myDay,
-                    favorite = draft.favorite,
-                    labelIds = (parsed.labelIds + draft.labelIds).distinct(),
-                    subtaskTitles = draft.subtasks.lines().filter { it.isNotBlank() },
-                    reminderAt = draft.reminderAt,
-                ),
-            )
+            val id =
+                state.repo.createTask(
+                    TaskDraft(
+                        title = title,
+                        description = draft.description.ifBlank { null },
+                        projectId = resolvedProjectId,
+                        priority = resolvedPriority,
+                        dueDate = resolvedDueDate,
+                        dueTime = resolvedDueTime,
+                        startDate = draft.startDate ?: today.epochDay(),
+                        durationMinutes = resolvedDuration,
+                        percentDone = draft.percentDone,
+                        repeatDays = resolvedRepeatDays,
+                        repeatWeekdays = resolvedRepeatWeekdays,
+                        repeatMode = resolvedRepeatMode,
+                        repeatAfter = resolvedRepeatAfter,
+                        repeatMonthMode = resolvedRepeatMonthMode,
+                        repeatNthWeek = resolvedRepeatNthWeek,
+                        repeatFromDone = draft.repeatFromDone,
+                        myDay = draft.myDay,
+                        favorite = draft.favorite,
+                        labelIds = resolvedLabels,
+                        subtaskTitles = draft.subtasks.lines().filter { it.isNotBlank() },
+                        reminderAt = resolvedReminderAt,
+                    ),
+                )
             draft.images.forEach { state.repo.addAttachment(id, it.fileName, it.mimeType, it.base64) }
             id
         }
@@ -357,6 +461,41 @@ fun QuickAddSheet(
             minLines = 1,
             maxLines = 4,
         )
+        if (previewItems.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("解析", color = colors.secondaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                previewItems.forEach { item ->
+                    Box(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.accent.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            item,
+                            color = colors.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (parsed.title.isNotBlank()) {
+                    OrbitChip(
+                        text = "清除解析",
+                        selected = false,
+                        onClick = { draft.title = parsed.title },
+                        modifier = Modifier.semantics { contentDescription = "清除解析结果" },
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -372,28 +511,29 @@ fun QuickAddSheet(
                 }
             }
             Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        showHiddenActions(overlay, hidden, onSettings = {
-                            overlay.dismiss()
-                            state.navigate(cn.wait.orbit.cmp.navigation.Screen.QuickActions)
-                        }) { picked -> handleAction(picked) }
-                    }
-                    .semantics { contentDescription = "更多操作" },
+                modifier =
+                    Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            showHiddenActions(overlay, hidden, onSettings = {
+                                overlay.dismiss()
+                                state.navigate(cn.wait.orbit.cmp.navigation.Screen.QuickActions)
+                            }) { picked -> handleAction(picked) }
+                        }.semantics { contentDescription = "更多操作" },
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(OrbitIconName.ellipsis, colors.iconText, size = 20.dp)
             }
             Spacer(Modifier.width(8.dp))
             Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (draft.title.isNotBlank()) colors.accent else colors.surfaceSecondary)
-                    .semantics { contentDescription = "创建任务" }
-                    .clickable(enabled = draft.title.isNotBlank()) { submit() },
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (draft.title.isNotBlank()) colors.accent else colors.surfaceSecondary)
+                        .semantics { contentDescription = "创建任务" }
+                        .clickable(enabled = draft.title.isNotBlank()) { submit() },
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(
@@ -430,44 +570,57 @@ private fun QuickToolbarButton(
     onClick: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
-    val value = when (id) {
-        QuickActionId.DUE -> draft.dueDate?.let { cn.wait.orbit.cmp.core.time.dueDateText(it, draft.dueTime) }
-        QuickActionId.REMINDER -> draft.reminderAt?.let { formatReminderAt(it) }
-        QuickActionId.PRIORITY -> if (draft.priority > 0) "P${draft.priority}" else null
-        QuickActionId.LABEL -> when {
-            draft.labelIds.isEmpty() -> null
-            draft.labelIds.size == 1 -> state.repo.label(draft.labelIds.first())?.title
-            else -> "${draft.labelIds.size}个"
+    val value =
+        when (id) {
+            QuickActionId.DUE ->
+                draft.dueDate?.let {
+                    cn.wait.orbit.cmp.core.time
+                        .dueDateText(it, draft.dueTime)
+                }
+            QuickActionId.REMINDER -> draft.reminderAt?.let { formatReminderAt(it) }
+            QuickActionId.PRIORITY -> if (draft.priority > 0) "P${draft.priority}" else null
+            QuickActionId.LABEL ->
+                when {
+                    draft.labelIds.isEmpty() -> null
+                    draft.labelIds.size == 1 -> state.repo.label(draft.labelIds.first())?.title
+                    else -> "${draft.labelIds.size}个"
+                }
+            QuickActionId.PROJECT -> state.repo.project(draft.projectId)?.title
+            QuickActionId.IMAGE -> if (draft.images.isEmpty()) null else "${draft.images.size}张"
+            QuickActionId.TEMPLATE, QuickActionId.FULLSCREEN -> null
         }
-        QuickActionId.PROJECT -> state.repo.project(draft.projectId)?.title
-        QuickActionId.IMAGE -> if (draft.images.isEmpty()) null else "${draft.images.size}张"
-        QuickActionId.TEMPLATE, QuickActionId.FULLSCREEN -> null
-    }
     val active = value != null || (id == QuickActionId.PRIORITY && draft.priority > 0)
-    val tone = when {
-        id == QuickActionId.PRIORITY && draft.priority > 0 -> hexColor(cn.wait.orbit.cmp.data.Priority.color(draft.priority))
-        active -> colors.accent
-        else -> colors.iconText
-    }
+    val tone =
+        when {
+            id == QuickActionId.PRIORITY && draft.priority > 0 ->
+                hexColor(
+                    cn.wait.orbit.cmp.data.Priority
+                        .color(draft.priority),
+                )
+            active -> colors.accent
+            else -> colors.iconText
+        }
     if (value == null) {
         Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onClick)
-                .semantics { contentDescription = id.label },
+            modifier =
+                Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClick)
+                    .semantics { contentDescription = id.label },
             contentAlignment = Alignment.Center,
         ) {
             OrbitIcon(id.icon, tone, size = 20.dp)
         }
     } else {
         Row(
-            modifier = Modifier
-                .height(42.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(tone.copy(alpha = 0.12f))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 8.dp),
+            modifier =
+                Modifier
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tone.copy(alpha = 0.12f))
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OrbitIcon(id.icon, tone, size = 20.dp)
@@ -565,14 +718,16 @@ fun showReminderPickerAdvanced(
     overlay.show {
         val now = Clock.System.now().toEpochMilliseconds()
         OrbitSheet(title = "提醒", onDismiss = overlay::dismiss) {
-            val rows = ReminderPresets.presets(
-                dueDate = dueDate,
-                dueTime = dueTime,
-                startDate = startDate,
-                startTime = startTime,
-                durationMinutes = durationMinutes,
-                nowMs = now,
-            ).map { it.label to it.remindAt }
+            val rows =
+                ReminderPresets
+                    .presets(
+                        dueDate = dueDate,
+                        dueTime = dueTime,
+                        startDate = startDate,
+                        startTime = startTime,
+                        durationMinutes = durationMinutes,
+                        nowMs = now,
+                    ).map { it.label to it.remindAt }
             rows.forEach { (label, at) ->
                 OrbitActionRow(icon = OrbitIconName.bell, title = label, onClick = {
                     overlay.dismiss()
@@ -645,74 +800,89 @@ private fun showTemplatePicker(
  * 完整表单（快速添加「全屏」档）：标题/描述/项目/优先级/开始/截止/时长/
  * 进度/重复/提醒/标签/子任务。保存即创建并返回。
  */
-fun showFullTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, seed: QuickAddDraft) {
-    val form = QuickAddDraft(QuickAddDefaults(seed.dueDate, seed.projectId, seed.myDay)).also {
-        it.title = seed.title
-        it.description = seed.description
-        it.dueDate = seed.dueDate
-        it.dueTime = seed.dueTime
-        it.startDate = seed.startDate ?: todayLocal().epochDay()
-        it.durationMinutes = seed.durationMinutes
-        it.percentDone = seed.percentDone
-        it.priority = seed.priority
-        it.projectId = seed.projectId
-        it.labelIds = seed.labelIds
-        it.reminderAt = seed.reminderAt
-        it.reminderConstant = seed.reminderConstant
-        it.reminderIntervalMs = seed.reminderIntervalMs
-        it.repeatDays = seed.repeatDays
-        it.repeatWeekdays = seed.repeatWeekdays
-        it.repeatFromDone = seed.repeatFromDone
-        it.subtasks = seed.subtasks
-        it.images = seed.images
-    }
+fun showFullTaskForm(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    seed: QuickAddDraft,
+) {
+    val form =
+        QuickAddDraft(QuickAddDefaults(seed.dueDate, seed.projectId, seed.myDay)).also {
+            it.title = seed.title
+            it.description = seed.description
+            it.dueDate = seed.dueDate
+            it.dueTime = seed.dueTime
+            it.startDate = seed.startDate ?: todayLocal().epochDay()
+            it.durationMinutes = seed.durationMinutes
+            it.percentDone = seed.percentDone
+            it.priority = seed.priority
+            it.projectId = seed.projectId
+            it.labelIds = seed.labelIds
+            it.reminderAt = seed.reminderAt
+            it.reminderConstant = seed.reminderConstant
+            it.reminderIntervalMs = seed.reminderIntervalMs
+            it.repeatDays = seed.repeatDays
+            it.repeatWeekdays = seed.repeatWeekdays
+            it.repeatFromDone = seed.repeatFromDone
+            it.subtasks = seed.subtasks
+            it.images = seed.images
+        }
     openFullForm(state, overlay, form)
 }
 
 /** 长按菜单「编辑」：完整表单预填任务现有字段并保存回原任务。 */
-fun showEditTaskForm(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Long) {
+fun showEditTaskForm(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    taskId: Long,
+) {
     val task = state.repo.task(taskId) ?: return
-    val form = QuickAddDraft(
-        QuickAddDefaults(
-            dueDate = task.dueDate,
-            projectId = task.projectId,
-            myDay = task.myDayDate != null,
-            dueTime = task.dueTime,
-            favorite = task.favorite,
-        ),
-    ).also {
-        it.editingTaskId = taskId
-        it.title = task.title
-        it.description = task.description.orEmpty()
-        it.startDate = task.startDate
-        it.durationMinutes = task.durationMinutes
-        it.percentDone = task.percentDone
-        it.priority = task.priority
-        it.status = task.status
-        it.labelIds = task.labelIds
-        it.reminderAt = task.reminders.firstOrNull()?.remindAt
-        it.reminderConstant = task.reminders.firstOrNull()?.isConstant ?: false
-        it.reminderIntervalMs = task.reminders.firstOrNull()?.intervalMs
-        it.repeatDays = when (task.repeatMode) {
-            1 -> 1
-            2 -> 7
-            3 -> 30
-            else -> task.repeatDays
+    val form =
+        QuickAddDraft(
+            QuickAddDefaults(
+                dueDate = task.dueDate,
+                projectId = task.projectId,
+                myDay = task.myDayDate != null,
+                dueTime = task.dueTime,
+                favorite = task.favorite,
+            ),
+        ).also {
+            it.editingTaskId = taskId
+            it.title = task.title
+            it.description = task.description.orEmpty()
+            it.startDate = task.startDate
+            it.durationMinutes = task.durationMinutes
+            it.percentDone = task.percentDone
+            it.priority = task.priority
+            it.status = task.status
+            it.labelIds = task.labelIds
+            it.reminderAt = task.reminders.firstOrNull()?.remindAt
+            it.reminderConstant = task.reminders.firstOrNull()?.isConstant ?: false
+            it.reminderIntervalMs = task.reminders.firstOrNull()?.intervalMs
+            it.repeatDays =
+                when (task.repeatMode) {
+                    1 -> 1
+                    2 -> 7
+                    3 -> 30
+                    else -> task.repeatDays
+                }
+            it.repeatWeekdays = task.repeatWeekdays
+            it.repeatFromDone = task.repeatFromDone
+            it.repeatMode = task.repeatMode
+            it.repeatAfter = task.repeatAfter
+            it.repeatEndType = task.repeatEndType
+            it.repeatEndParam = task.repeatEndParam
+            it.repeatMonthMode = task.repeatMonthMode
+            it.repeatNthWeek = task.repeatNthWeek
+            it.subtasks = task.subtasks.joinToString("\n") { s -> s.title }
         }
-        it.repeatWeekdays = task.repeatWeekdays
-        it.repeatFromDone = task.repeatFromDone
-        it.repeatMode = task.repeatMode
-        it.repeatAfter = task.repeatAfter
-        it.repeatEndType = task.repeatEndType
-        it.repeatEndParam = task.repeatEndParam
-        it.repeatMonthMode = task.repeatMonthMode
-        it.repeatNthWeek = task.repeatNthWeek
-        it.subtasks = task.subtasks.joinToString("\n") { s -> s.title }
-    }
     openFullForm(state, overlay, form)
 }
 
-private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form: QuickAddDraft) {
+private fun openFullForm(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    form: QuickAddDraft,
+) {
     overlay.show {
         val colors = OrbitTheme.colors
         var saving by remember { mutableStateOf(false) }
@@ -724,22 +894,30 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
         ) {
             OrbitTextField(form.title, { form.title = it }, "任务标题")
             // 标题 NLP 实时解析预览（对齐 Flutter 表单：新建态生效，编辑态不覆盖回填字段）。
-            val preview = if (!editing && form.title.isNotBlank()) {
-                QuickParse.parse(
-                    input = form.title,
-                    today = todayLocal(),
-                    projects = state.repo.projects,
-                    labels = state.repo.labels,
-                    nowMinutes = currentParseMinutes(),
-                )
-            } else {
-                null
-            }
-            val previewHits = preview != null && (
-                preview.dueDate != null || preview.priority != null || preview.projectId != null ||
-                    preview.labelIds.isNotEmpty() || preview.durationMinutes != null || preview.repeatMode > 0
-                )
-            if (previewHits && preview != null) {
+            val preview =
+                if (!editing && form.title.isNotBlank()) {
+                    QuickParse.parse(
+                        input = form.title,
+                        today = todayLocal(),
+                        projects = state.repo.projects,
+                        labels = state.repo.labels,
+                        nowMinutes = currentParseMinutes(),
+                    )
+                } else {
+                    null
+                }
+            val previewHits =
+                preview != null &&
+                    (
+                        preview.dueDate != null ||
+                            preview.priority != null ||
+                            preview.projectId != null ||
+                            preview.labelIds.isNotEmpty() ||
+                            preview.durationMinutes != null ||
+                            preview.repeatMode > 0 ||
+                            preview.reminderLeadMinutes != null
+                    )
+            if (preview != null && previewHits) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -748,8 +926,14 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 ) {
                     Text("已识别", color = colors.secondaryText, fontSize = 11.sp)
                     preview.dueDate?.let { d ->
-                        val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(d)
-                        val clock = preview.dueTime?.let { cn.wait.orbit.cmp.core.time.formatMinutes(it) }
+                        val date =
+                            cn.wait.orbit.cmp.core.time
+                                .dateFromEpochDay(d)
+                        val clock =
+                            preview.dueTime?.let {
+                                cn.wait.orbit.cmp.core.time
+                                    .formatMinutes(it)
+                            }
                         OrbitChip("${date.month.number}月${date.day}日" + (clock?.let { " $it" } ?: ""), true, onClick = {})
                     }
                     preview.priority?.let { p ->
@@ -762,7 +946,8 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                         state.repo.label(lid)?.let { label -> OrbitChip("@${label.title}", true, onClick = {}) }
                     }
                     preview.durationMinutes?.let { m -> OrbitChip("$m 分钟", true, onClick = {}) }
-                    if (preview.repeatMode > 0) OrbitChip("重复", true, onClick = {})
+                    preview.reminderLeadMinutes?.let { lead -> OrbitChip("提前${quickLeadText(lead)}提醒", true, onClick = {}) }
+                    if (preview.repeatMode > 0) OrbitChip(quickRepeatPreview(preview), true, onClick = {})
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -779,50 +964,83 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             OrbitInfoRow(OrbitIconName.folder, "项目", state.repo.project(form.projectId)?.title, onClick = {
                 showProjectPicker(state, overlay, form.projectId) { form.projectId = it }
             })
-            OrbitInfoRow(OrbitIconName.flag, "优先级", if (form.priority == 0) "无" else "P${form.priority} ${cn.wait.orbit.cmp.data.Priority.label(form.priority)}", onClick = {
-                showPriorityPicker(overlay, form.priority) { form.priority = it }
-            })
+            OrbitInfoRow(
+                OrbitIconName.flag,
+                "优先级",
+                if (form.priority ==
+                    0
+                ) {
+                    "无"
+                } else {
+                    "P${form.priority} ${cn.wait.orbit.cmp.data.Priority.label(form.priority)}"
+                },
+                onClick = {
+                    showPriorityPicker(overlay, form.priority) { form.priority = it }
+                },
+            )
             OrbitInfoRow(
                 OrbitIconName.checkCircle2,
                 "状态",
-                cn.wait.orbit.cmp.data.model.statusLabel(form.status),
+                cn.wait.orbit.cmp.data.model
+                    .statusLabel(form.status),
                 onClick = {
-                    val statuses = listOf(
-                        cn.wait.orbit.cmp.data.model.TaskStatus.PENDING,
-                        cn.wait.orbit.cmp.data.model.TaskStatus.DOING,
-                        cn.wait.orbit.cmp.data.model.TaskStatus.DONE,
-                    )
+                    val statuses =
+                        listOf(
+                            cn.wait.orbit.cmp.data.model.TaskStatus.PENDING,
+                            cn.wait.orbit.cmp.data.model.TaskStatus.DOING,
+                            cn.wait.orbit.cmp.data.model.TaskStatus.DONE,
+                        )
                     showSelectSheet(
                         overlay,
                         "状态",
-                        statuses.map { cn.wait.orbit.cmp.data.model.statusLabel(it) },
+                        statuses.map {
+                            cn.wait.orbit.cmp.data.model
+                                .statusLabel(it)
+                        },
                         statuses.indexOf(form.status).coerceAtLeast(0),
                     ) { index ->
                         form.status = statuses[index]
                     }
                 },
             )
-            OrbitInfoRow(OrbitIconName.calendar, "开始日期", form.startDate?.let { cn.wait.orbit.cmp.core.time.dateFromEpochDay(it).monthDayText() }, onClick = {
-                showDatePicker(
-                    overlay,
-                    form.startDate,
-                    null,
-                    holidays = state.repo.data.holidays,
-                ) { day, _ ->
-                    form.startDate = day
-                }
-            })
-            OrbitInfoRow(OrbitIconName.calendarCheck, "截止日期", cn.wait.orbit.cmp.core.time.dueDateText(form.dueDate, form.dueTime), onClick = {
-                showDatePicker(
-                    overlay,
+            OrbitInfoRow(
+                OrbitIconName.calendar,
+                "开始日期",
+                form.startDate?.let {
+                    cn.wait.orbit.cmp.core.time
+                        .dateFromEpochDay(it)
+                        .monthDayText()
+                },
+                onClick = {
+                    showDatePicker(
+                        overlay,
+                        form.startDate,
+                        null,
+                        holidays = state.repo.data.holidays,
+                    ) { day, _ ->
+                        form.startDate = day
+                    }
+                },
+            )
+            OrbitInfoRow(
+                OrbitIconName.calendarCheck,
+                "截止日期",
+                cn.wait.orbit.cmp.core.time.dueDateText(
                     form.dueDate,
                     form.dueTime,
-                    holidays = state.repo.data.holidays,
-                ) { day, time ->
-                    form.dueDate = day
-                    form.dueTime = time
-                }
-            })
+                ),
+                onClick = {
+                    showDatePicker(
+                        overlay,
+                        form.dueDate,
+                        form.dueTime,
+                        holidays = state.repo.data.holidays,
+                    ) { day, time ->
+                        form.dueDate = day
+                        form.dueTime = time
+                    }
+                },
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val todayDay = todayLocal().epochDay()
                 val nextMondayDay = todayLocal().nextMonday().epochDay()
@@ -889,7 +1107,10 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             Spacer(Modifier.height(8.dp))
             Text("预计时长", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
                 listOf(null to "无", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h", 90 to "1.5h", 120 to "2h", 180 to "3h").forEach { (minutes, label) ->
                     OrbitChip(label, form.durationMinutes == minutes, onClick = { form.durationMinutes = minutes })
                 }
@@ -900,24 +1121,25 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 })
             }
             Spacer(Modifier.height(8.dp))
-            val repeatSummary = cn.wait.orbit.cmp.data.repeatLabel(
-                cn.wait.orbit.cmp.data.model.Task(
-                    id = 0,
-                    uuid = "",
-                    title = "",
-                    repeatDays = form.repeatDays,
-                    repeatWeekdays = form.repeatWeekdays,
-                    repeatFromDone = form.repeatFromDone,
-                    repeatMode = form.repeatMode,
-                    repeatAfter = form.repeatAfter,
-                    repeatEndType = form.repeatEndType,
-                    repeatEndParam = form.repeatEndParam,
-                    repeatMonthMode = form.repeatMonthMode,
-                    repeatNthWeek = form.repeatNthWeek,
-                    createdAt = 0,
-                    updatedAt = 0,
-                ),
-            )
+            val repeatSummary =
+                cn.wait.orbit.cmp.data.repeatLabel(
+                    cn.wait.orbit.cmp.data.model.Task(
+                        id = 0,
+                        uuid = "",
+                        title = "",
+                        repeatDays = form.repeatDays,
+                        repeatWeekdays = form.repeatWeekdays,
+                        repeatFromDone = form.repeatFromDone,
+                        repeatMode = form.repeatMode,
+                        repeatAfter = form.repeatAfter,
+                        repeatEndType = form.repeatEndType,
+                        repeatEndParam = form.repeatEndParam,
+                        repeatMonthMode = form.repeatMonthMode,
+                        repeatNthWeek = form.repeatNthWeek,
+                        createdAt = 0,
+                        updatedAt = 0,
+                    ),
+                )
             OrbitInfoRow(OrbitIconName.repeat, "重复", repeatSummary, onClick = {
                 showRepeatEditor(
                     overlay,
@@ -941,12 +1163,13 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                     form.repeatEndType = d.endType
                     form.repeatEndParam = d.endParam
                     form.repeatFromDone = d.fromDone
-                    form.repeatDays = when (d.mode) {
-                        1 -> 1
-                        2 -> 7
-                        3 -> 30
-                        else -> 0
-                    }
+                    form.repeatDays =
+                        when (d.mode) {
+                            1 -> 1
+                            2 -> 7
+                            3 -> 30
+                            else -> 0
+                        }
                 }
             })
             if (!editing) {
@@ -981,11 +1204,23 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                             form.repeatMode = preview.repeatMode
                             form.repeatAfter = preview.repeatAfter
                             form.repeatWeekdays = preview.repeatWeekdays
-                            form.repeatDays = when (preview.repeatMode) {
-                                1 -> 1
-                                2 -> 7
-                                3 -> 30
-                                else -> 0
+                            form.repeatMonthMode = preview.repeatMonthMode
+                            form.repeatNthWeek = preview.repeatNthWeek
+                            form.repeatDays =
+                                when (preview.repeatMode) {
+                                    1 -> 1
+                                    2 -> 7
+                                    3 -> 30
+                                    else -> 0
+                                }
+                        }
+                        preview.reminderLeadMinutes?.let { lead ->
+                            val dueDay = form.dueDate
+                            val dueClock = form.dueTime
+                            if (dueDay != null && dueClock != null) {
+                                form.reminderAt =
+                                    cn.wait.orbit.cmp.core.time
+                                        .dayAndMinutesToMillis(dueDay, dueClock) - lead * 60_000L
                             }
                         }
                         if (preview.labelIds.isNotEmpty()) {
@@ -993,38 +1228,41 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                         }
                         if (preview.title.isNotBlank()) form.title = preview.title
                     }
-                    val body = TaskDraft(
-                        title = form.title.trim(),
-                        description = form.description.ifBlank { null },
-                        projectId = form.projectId,
-                        priority = form.priority,
-                        status = form.status,
-                        dueDate = form.dueDate,
-                        dueTime = form.dueTime,
-                        startDate = form.startDate,
-                        durationMinutes = form.durationMinutes,
-                        percentDone = form.percentDone,
-                        repeatDays = form.repeatDays,
-                        repeatWeekdays = form.repeatWeekdays,
-                        repeatMode = form.repeatMode,
-                        repeatAfter = form.repeatAfter,
-                        repeatEndType = form.repeatEndType,
-                        repeatEndParam = form.repeatEndParam,
-                        repeatMonthMode = form.repeatMonthMode,
-                        repeatNthWeek = form.repeatNthWeek,
-                        repeatFromDone = form.repeatFromDone,
-                        myDay = form.myDay,
-                        favorite = form.favorite,
-                        labelIds = form.labelIds,
-                        subtaskTitles = form.subtasks.lines().filter { it.isNotBlank() },
-                        reminderAt = form.reminderAt,
-                        reminderConstant = form.reminderConstant,
-                        reminderIntervalMs = if (form.reminderConstant) {
-                            cn.wait.orbit.cmp.data.ConstantInterval.normalize(form.reminderIntervalMs)
-                        } else {
-                            form.reminderIntervalMs
-                        },
-                    )
+                    val body =
+                        TaskDraft(
+                            title = form.title.trim(),
+                            description = form.description.ifBlank { null },
+                            projectId = form.projectId,
+                            priority = form.priority,
+                            status = form.status,
+                            dueDate = form.dueDate,
+                            dueTime = form.dueTime,
+                            startDate = form.startDate,
+                            durationMinutes = form.durationMinutes,
+                            percentDone = form.percentDone,
+                            repeatDays = form.repeatDays,
+                            repeatWeekdays = form.repeatWeekdays,
+                            repeatMode = form.repeatMode,
+                            repeatAfter = form.repeatAfter,
+                            repeatEndType = form.repeatEndType,
+                            repeatEndParam = form.repeatEndParam,
+                            repeatMonthMode = form.repeatMonthMode,
+                            repeatNthWeek = form.repeatNthWeek,
+                            repeatFromDone = form.repeatFromDone,
+                            myDay = form.myDay,
+                            favorite = form.favorite,
+                            labelIds = form.labelIds,
+                            subtaskTitles = form.subtasks.lines().filter { it.isNotBlank() },
+                            reminderAt = form.reminderAt,
+                            reminderConstant = form.reminderConstant,
+                            reminderIntervalMs =
+                                if (form.reminderConstant) {
+                                    cn.wait.orbit.cmp.data.ConstantInterval
+                                        .normalize(form.reminderIntervalMs)
+                                } else {
+                                    form.reminderIntervalMs
+                                },
+                        )
                     val editId = form.editingTaskId
                     if (editId != null) {
                         state.undoable("已更新任务") { state.repo.updateTaskFromForm(editId, body) }
@@ -1056,7 +1294,9 @@ private fun templateDraft(
     draft.labelIds = template.labelIds
     draft.subtasks = template.subtaskTitles.joinToString("\n")
     template.dueOffsetDays?.let {
-        draft.dueDate = cn.wait.orbit.cmp.core.time.todayLocal().epochDay() + it
+        draft.dueDate = cn.wait.orbit.cmp.core.time
+            .todayLocal()
+            .epochDay() + it
     }
     return draft
 }
@@ -1071,7 +1311,10 @@ fun showQuickAddFromTemplate(
 }
 
 /** 模板快捷条目：选模板后预填快速添加表单。 */
-fun showTemplatesForQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
+fun showTemplatesForQuickAdd(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+) {
     showTemplatePicker(state, overlay) { template ->
         showQuickAddFromTemplate(state, overlay, template)
     }
