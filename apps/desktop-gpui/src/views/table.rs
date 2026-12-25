@@ -28,8 +28,6 @@ use crate::ui::widgets;
 
 /// 表头高度（Argus 表格表头 30）。
 const HEADER_HEIGHT: f32 = 34.;
-/// 数据行高度：虚拟列表按此值写 `Size`，渲染行必须严格同高（Argus 行 36）。
-const ROW_HEIGHT: f32 = 30.;
 /// 勾选框边长（与列表/看板同款方角框；Argus 通用 18）。
 const CHECKBOX_SIZE: f32 = 18.;
 
@@ -401,10 +399,10 @@ impl TableView {
         ));
         self.sizes = Rc::new(
             (0..self.rows.len())
-                .map(|_| size(px(1280.), px(ROW_HEIGHT)))
+                .map(|_| size(px(1280.), px(theme::row_height())))
                 .collect(),
         );
-        self.content_height = self.rows.len() as f32 * ROW_HEIGHT;
+        self.content_height = self.rows.len() as f32 * theme::row_height();
         self.row_index = self
             .rows
             .iter()
@@ -1292,7 +1290,7 @@ impl TableView {
             .flex()
             .items_center()
             .gap(px(0.))
-            .h(px(ROW_HEIGHT))
+            .h(px(theme::row_height()))
             .w_full()
             .px(px(4.))
             .cursor_pointer()

@@ -4717,3 +4717,39 @@ fn summary_task_delta_matches_full_scan_aggregation() {
     }
     assert_eq!(quick, expected);
 }
+
+#[test]
+fn density_setting_roundtrips_and_scales_metrics() {
+    let defaults = gpui_settings::Settings::default();
+    assert_eq!(defaults.density, theme::Density::Standard);
+    let missing: gpui_settings::Settings = serde_json::from_str("{}").expect("empty settings json");
+    assert_eq!(missing.density, theme::Density::Standard);
+    let mut settings = defaults.clone();
+    settings.density = theme::Density::Spacious;
+    let encoded = serde_json::to_string(&settings).expect("serialize settings");
+    let decoded: gpui_settings::Settings =
+        serde_json::from_str(&encoded).expect("deserialize settings");
+    assert_eq!(decoded.density, theme::Density::Spacious);
+
+    let expected = [
+        (theme::Density::Compact, 26., 26., 30., 60., 8.),
+        (theme::Density::Standard, 30., 30., 34., 68., 10.),
+        (theme::Density::Spacious, 36., 34., 40., 76., 14.),
+    ];
+    for (density, row, header, logbook, settings_row, card_padding) in expected {
+        theme::set_density(density);
+        assert_eq!(theme::density(), density);
+        assert_eq!(theme::row_height(), row);
+        assert_eq!(theme::group_header_height(), header);
+        assert_eq!(theme::logbook_day_height(), logbook);
+        assert_eq!(theme::settings_row_height(), settings_row);
+        assert_eq!(theme::kanban_card_padding(), card_padding);
+    }
+    assert_eq!(
+        theme::Density::Standard.next(),
+        theme::Density::Spacious,
+        "命令面板密度循环顺序"
+    );
+    assert_eq!(theme::Density::Spacious.next(), theme::Density::Compact);
+    theme::set_density(theme::Density::Standard);
+}

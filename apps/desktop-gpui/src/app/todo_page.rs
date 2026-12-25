@@ -170,7 +170,7 @@ impl OrbitApp {
         page.into_any_element()
     }
     pub(super) fn todo_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        match self.prefs.view_mode {
+        let card = match self.prefs.view_mode {
             ViewMode::List => self.list_card(p, cx),
             ViewMode::Table => {
                 if let Some(view) = self.table_view.clone() {
@@ -189,7 +189,29 @@ impl OrbitApp {
             ViewMode::Kanban => self.kanban_card(p, cx),
             ViewMode::Calendar => self.calendar_card(p, cx),
             ViewMode::Matrix => self.matrix_card(p, cx),
+        };
+        let seq = self.view_switch_seq;
+        if seq == 0 || theme::reduced_motion() {
+            return card;
         }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .w_full()
+            .child(card)
+            .with_animation(
+                ("view-switch", seq),
+                Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
+                |panel, delta| {
+                    panel
+                        .opacity(0.35 + 0.65 * delta)
+                        .top(px((1. - delta) * 6.))
+                },
+            )
+            .into_any_element()
     }
     /// 今日容量预算：回车/失焦解析（空 = 清除）并落盘 settings.json。
     pub(super) fn commit_capacity(&mut self, window: &mut Window, cx: &mut Context<Self>) {

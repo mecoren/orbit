@@ -305,6 +305,21 @@ impl OrbitApp {
         {
             return cached.rows.clone();
         }
+        // 自动 FLIP：排序/筛选/关键词变化导致行集合重排时，用旧行位置与新位置
+        // 差启动 220ms 归位（超 2000 行的列表跳过，避免为动画付出 O(N) 快照成本）。
+        let flip_before = if self.prefs.view_mode == ViewMode::List
+            && self.pending_flip.is_none()
+            && !theme::reduced_motion()
+        {
+            cache.as_ref().and_then(|cached| {
+                (cached.snapshot_rev == self.snapshot_rev
+                    && cached.selection == self.selection
+                    && cached.rows.len() <= 2000)
+                    .then(|| (cached.rows.clone(), cached.sizes.clone()))
+            })
+        } else {
+            None
+        };
         // P13：保存筛选器 → 工具栏筛选 → 项目作用域合成单次过滤，
         // 最坏情况只克隆一份任务表（旧实现每级各克隆一次，50k 下 4 份）。
         // 工具栏状态/优先级/标签筛选只在快捷视图（含保存筛选器视图）生效；
@@ -421,15 +436,38 @@ impl OrbitApp {
             rows.iter()
                 .map(|row| {
                     let height = match row {
-                        ListRow::Header { .. } => GROUP_HEADER_HEIGHT,
-                        ListRow::DoneDay { .. } => LOGBOOK_DAY_HEIGHT,
-                        ListRow::Task(_) => ROW_HEIGHT,
+                        ListRow::Header { .. } => theme::group_header_height(),
+                        ListRow::DoneDay { .. } => theme::logbook_day_height(),
+                        ListRow::Task(_) => theme::row_height(),
                     };
                     size(px(1280.), px(height))
                 })
                 .collect(),
         );
         let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
+        if let Some((old_rows, old_sizes)) = flip_before
+            && rows.len() <= 2000
+            && let Some(snapshot) = self.snapshot.as_ref()
+        {
+            let old_positions = row_positions(&old_rows, old_sizes.as_slice(), &snapshot.tasks);
+            let new_positions = row_positions(&rows, sizes.as_slice(), &snapshot.tasks);
+            let now = std::time::Instant::now();
+            let mut moved = false;
+            for (id, old_y) in old_positions {
+                let Some(new_y) = new_positions.get(&id) else {
+                    continue;
+                };
+                let delta = new_y - old_y;
+                if delta.abs() > 0.5 {
+                    self.flip.moved(&id.to_string(), delta, now);
+                    moved = true;
+                }
+            }
+            if moved {
+                self.flip_generation
+                    .set(self.flip_generation.get().wrapping_add(1));
+            }
+        }
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
@@ -1134,7 +1172,8 @@ impl OrbitApp {
             }
         }
         if started {
-            self.flip_generation = self.flip_generation.wrapping_add(1);
+            self.flip_generation
+                .set(self.flip_generation.get().wrapping_add(1));
         }
     }
     /// 保存筛选器条件（snapshot_rev 键一次解析；侧栏与 rail 共用）。
@@ -1279,6 +1318,27 @@ impl OrbitApp {
             self.project_flip_generation = self.project_flip_generation.wrapping_add(1);
         }
     }
+}
+
+fn row_positions(
+    rows: &[logic::ListRow],
+    sizes: &[Size<Pixels>],
+    tasks: &[orbit_core::models::business::TodoTaskListItem],
+) -> HashMap<i64, f32> {
+    let mut positions = HashMap::new();
+    let mut y = 0f32;
+    for (index, row) in rows.iter().enumerate() {
+        if let logic::ListRow::Task(task_index) = row
+            && let Some(task) = tasks.get(*task_index)
+        {
+            positions.insert(task.id, y);
+        }
+        y += sizes
+            .get(index)
+            .map(|size| f32::from(size.height))
+            .unwrap_or(0.);
+    }
+    positions
 }
 
 fn apply_summary_delta(stats: &mut StatsData, delta: &logic::SummaryTaskDelta, sign: i64) {

@@ -249,6 +249,21 @@ ok("高 DPI × 主题 × 字号几何矩阵用例", /dpi_theme_font_layout_matri
 ok("分数 DPI 原语绘制用例", /fractional_scale_factors_keep_primitives_drawable/.test(uiBehavior));
 ok("DPI 矩阵真实进程探针脚本", exists("scripts/dpi-matrix-probe.mjs") && readShell("scripts/dpi-matrix-probe.mjs").includes("DPI_MATRIX_OK"));
 ok("几何探针脚本与首帧探针", exists("scripts/check-geometry.mjs") && /ORBIT_GEOMETRY_PROBE/.test(app) && /first_frame_ms=/.test(app));
+ok(
+  "界面密度三档与集中度量",
+  /pub enum Density[\s\S]*?Compact[\s\S]*?Standard[\s\S]*?Spacious/.test(theme) &&
+    /pub fn row_height\(\)/.test(theme) &&
+    /pub fn settings_row_height\(\)/.test(theme) &&
+    /density_setting_roundtrips_and_scales_metrics/.test(pureLogic),
+);
+ok(
+  "列表自动 FLIP 与视图切换揭示（减弱动效闸门）",
+  /自动 FLIP/.test(read("app/queries.rs")) &&
+    /self\.flip\.moved/.test(read("app/queries.rs")) &&
+    /view-switch/.test(read("app/todo_page.rs")) &&
+    /view_switch_seq/.test(read("app/navigation.rs")) &&
+    /pub\(super\) fn cycle_density/.test(read("app/navigation.rs")),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

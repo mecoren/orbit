@@ -94,6 +94,8 @@ pub struct Settings {
     /// 减弱动态效果：None = 跟随系统（默认）；Some(true/false) = 应用内显式覆盖
     /// （本机设置，不进共享 20 键；对齐 R64 动效可访问性）。
     pub reduce_motion: Option<bool>,
+    /// 界面密度（本机设置，不进共享 20 键；默认标准 = 既有几何常量）。
+    pub density: crate::theme::Density,
 }
 
 /// 自定义主题：单强调色 + 明暗基底（对齐 Tauri `color-theme.ts::CustomTheme`）。
@@ -143,6 +145,7 @@ impl Default for Settings {
             table_column_order: None,
             table_hidden_columns: None,
             reduce_motion: None,
+            density: crate::theme::Density::Standard,
         }
     }
 }

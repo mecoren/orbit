@@ -999,7 +999,9 @@ pub struct OrbitApp {
     /// R4 FLIP：拖拽落位后各任务行的滑行状态（Argus `Flips`，中断可续播）。
     flip: crate::ui::flip::Flips,
     /// FLIP 动画代次（作为 with_animation 的 key 一部分，重启同一行的动画）。
-    flip_generation: u64,
+    flip_generation: std::cell::Cell<u64>,
+    /// 视图模式切换代次（列表/表格/看板/日历/矩阵内容区揭示动画 key）。
+    view_switch_seq: u64,
     /// drop 时的行 Y 快照；下一次 reload 落地后据此计算 FLIP 偏移。
     pending_flip: Option<HashMap<i64, f32>>,
     /// 项目行 FLIP：与任务行同原语、独立坐标系（侧栏树每行 30）。
@@ -1252,6 +1254,13 @@ impl OrbitApp {
     ) -> Self {
         let settings = settings::load();
         theme::set_reduced_motion_override(settings.reduce_motion);
+        let density = match std::env::var("ORBIT_START_DENSITY").ok().as_deref() {
+            Some("compact") => theme::Density::Compact,
+            Some("spacious") => theme::Density::Spacious,
+            Some("standard") => theme::Density::Standard,
+            _ => settings.density,
+        };
+        theme::set_density(density);
         let dark = settings::initial_dark_for(&settings).unwrap_or_else(|| {
             matches!(
                 window.appearance(),
@@ -1597,7 +1606,8 @@ impl OrbitApp {
             filter_delete_confirm: None,
             drag_hover: None,
             flip: crate::ui::flip::Flips::default(),
-            flip_generation: 0,
+            flip_generation: std::cell::Cell::new(0),
+            view_switch_seq: 0,
             pending_flip: None,
             project_flip: crate::ui::flip::Flips::default(),
             project_flip_generation: 0,
@@ -1945,6 +1955,13 @@ impl OrbitApp {
                 SettingsEvent::ReduceMotionChanged(value) => {
                     theme::set_reduced_motion_override(*value);
                     cx.set_reduce_motion(theme::reduced_motion());
+                    cx.notify();
+                }
+                SettingsEvent::DensityChanged(density) => {
+                    theme::set_density(*density);
+                    *this.rows_cache.borrow_mut() = None;
+                    this.release_task_view_caches();
+                    this.sync_views(cx);
                     cx.notify();
                 }
                 SettingsEvent::DataChanged => {
@@ -2829,6 +2846,7 @@ impl OrbitApp {
                 self.details_open = !self.details_open;
             }
             Command::ToggleHideDone => self.toggle_hide_done(cx),
+            Command::CycleDensity => self.cycle_density(cx),
             Command::FocusSearch => {
                 let handle = self.search.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
@@ -4470,8 +4488,8 @@ impl Render for OrbitApp {
                 f32::from(theme::status_height()),
                 theme::NAV_WIDTH,
                 theme::DETAILS_WIDTH,
-                ROW_HEIGHT,
-                GROUP_HEADER_HEIGHT,
+                theme::row_height(),
+                theme::group_header_height(),
                 TABLE_HEADER_HEIGHT,
                 window.scale_factor(),
             );

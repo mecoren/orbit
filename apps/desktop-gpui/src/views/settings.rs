@@ -103,6 +103,12 @@ const REDUCE_MOTION_MODES: [(Option<bool>, &str); 3] = [
     (Some(true), "开启"),
     (Some(false), "关闭"),
 ];
+/// 界面密度三档（默认标准 = 既有几何常量）。
+const DENSITY_MODES: [(crate::theme::Density, &str); 3] = [
+    (crate::theme::Density::Compact, "紧凑"),
+    (crate::theme::Density::Standard, "标准"),
+    (crate::theme::Density::Spacious, "宽松"),
+];
 /// 字号五档（settings.font_size_level 0..=4）。
 const FONT_SIZES: [(u8, &str); 5] = [(0, "很小"), (1, "小"), (2, "标准"), (3, "大"), (4, "很大")];
 /// 字重五档：0=细(300)、1=常规(400)、2=中等(500)、3=半粗(600)、4=粗体(700)。
@@ -351,6 +357,8 @@ pub enum SettingsEvent {
     FollowSystemAccentChanged(bool),
     /// 减弱动态效果覆盖（None = 跟随系统；Some(true/false) = 开/关）。
     ReduceMotionChanged(Option<bool>),
+    /// 界面密度切换（紧凑/标准/宽松；本机设置）。
+    DensityChanged(crate::theme::Density),
     /// 请求关闭设置页（宿主据此回退页面/关闭窗口）。
     Closed,
     /// 数据被整体替换（备份恢复）——宿主必须重载快照。
@@ -4289,6 +4297,16 @@ impl SettingsPage {
         }
     }
 
+    /// 切换「界面密度」：写本机设置并即时通知宿主刷新几何。
+    fn choose_density(&mut self, value: crate::theme::Density, cx: &mut Context<Self>) {
+        if self.settings.density != value {
+            self.settings.density = value;
+            self.persist(cx);
+            cx.emit(SettingsEvent::DensityChanged(value));
+            cx.notify();
+        }
+    }
+
     /// 打开自定义主题编辑器（`editing_id = None` 为新增）。
     fn open_theme_editor(
         &mut self,
@@ -7386,6 +7404,21 @@ impl SettingsPage {
                 |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.choose_font_weight(value, cx)
+                    }))
+                },
+                false,
+                window,
+                cx,
+            ))
+            .child(segmented_row(
+                p,
+                "界面密度",
+                "settings-density",
+                &DENSITY_MODES,
+                self.settings.density,
+                |value, _, cx| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.choose_density(value, cx)
                     }))
                 },
                 false,

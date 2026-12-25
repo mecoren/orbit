@@ -400,7 +400,7 @@ pub fn row_frame(p: &Palette, last: bool) -> Div {
         .flex()
         .items_center()
         .gap(px(SPACE_XL))
-        .h(px(ROW_HEIGHT))
+        .h(px(crate::theme::settings_row_height()))
         .px(px(SPACE_XL));
     if !last {
         row = row.border_b_1().border_color(p.stroke);

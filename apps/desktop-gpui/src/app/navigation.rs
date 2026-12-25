@@ -591,9 +591,29 @@ impl OrbitApp {
         cx.notify();
     }
     pub(super) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        if self.prefs.view_mode != mode {
+            self.view_switch_seq = self.view_switch_seq.wrapping_add(1);
+        }
         self.prefs.view_mode = mode;
         self.prefs.save();
         self.sync_views(cx);
+        cx.notify();
+    }
+    /// 命令面板循环切换界面密度（紧凑 → 标准 → 宽松 → 紧凑），即时落盘并重排几何。
+    pub(super) fn cycle_density(&mut self, cx: &mut Context<Self>) {
+        let next = theme::density().next();
+        theme::set_density(next);
+        let mut settings = settings::load();
+        settings.density = next;
+        settings::save_debounced(&settings);
+        *self.rows_cache.borrow_mut() = None;
+        self.release_task_view_caches();
+        self.sync_views(cx);
+        self.push_toast(
+            format!("界面密度：{}", next.label()),
+            crate::ui::toast::ToastKind::Info,
+            cx,
+        );
         cx.notify();
     }
     /// 指定排序键（页签栏「⋯」菜单里的六档单选；与 React SortMenu 同语义）。
