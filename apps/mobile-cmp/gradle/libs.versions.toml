@@ -2,12 +2,15 @@
 kotlin = "2.5.0"
 composeMultiplatform = "1.13.0"
 agp = "9.5.3"
-# 2026-12-21 复核 Maven Central metadata：最新 release 仍为 0.9.5-rc06（无 0.9.5 正式版），
+# 2026-12-26 复核 Maven Central / Google Maven / Gradle current：Miuix 0.9.5-rc06、CMP 1.13.0（1.14.0-alpha01 为 alpha）、
+# Kotlin 2.5.0（2.5.20-Beta1 为 beta）、Ktor 3.6.3、AGP 9.5.3（9.6.0 仅 rc）、Gradle 9.9.4、coroutines 1.11.0 均为最新稳定线。
+# kotlinx-datetime 由 0.9.0 升到最新稳定 0.9.1（patch）。
+# 2026-12-26 复核 Maven Central metadata：最新 release 仍为 0.9.5-rc06（无 0.9.5 正式版），
 # 继续保持精确锁版；升正式版须过 token-parity/parity-check 与全量回归。
 miuix = "0.9.5-rc06"
 coroutines = "1.11.0"
 serialization = "1.13.0"
-datetime = "0.9.0"
+datetime = "0.9.1"
 ktor = "3.6.3"
 cryptography = "0.6.0"
 activityCompose = "1.13.1"
