@@ -1565,6 +1565,11 @@ pub fn resolve_details_width(saved: f32, viewport_width: f32, nav_width: f32) ->
     clamp_details_width(base, viewport_width)
 }
 
+/// 视图切换分段在窄窗收起为「当前视图 + 下箭头」单按钮（Arke 响应式阈值 1000）。
+pub fn view_switcher_compact(viewport_width: f32) -> bool {
+    viewport_width.is_finite() && viewport_width < 1000.
+}
+
 /// 详情面板宽度吸附：280–640，且不超过视口 45%；非有限值回落 348。
 pub fn clamp_details_width(width: f32, viewport_width: f32) -> f32 {
     let cap = (viewport_width * DETAILS_WINDOW_SHARE).max(0.);

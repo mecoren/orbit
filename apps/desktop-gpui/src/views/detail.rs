@@ -2891,7 +2891,6 @@ impl DetailDrawer {
     where
         F: Fn(&mut Self, &mut Context<Self>) + 'static,
     {
-        let accent = p.control_hover;
         let foreground = p.ink;
         let accessible: SharedString = match id {
             "detail-star" => "收藏".into(),
@@ -2901,21 +2900,20 @@ impl DetailDrawer {
             "detail-close" => "关闭详情".into(),
             _ => id.into(),
         };
+        // Arke：头部安静图标动作 26×26、无边框，hover 才出浅底。
         let base = div()
             .id(id)
             .flex()
             .items_center()
             .justify_center()
-            .size(px(28.))
-            .rounded(px(crate::theme::radius_pill()))
-            .border_1()
-            .border_color(p.stroke)
-            .bg(p.control)
+            .size(px(26.))
+            .rounded(px(crate::theme::radius_control()))
+            .bg(p.hover.opacity(0.))
             .cursor_pointer()
             .text_color(color)
             .role(Role::Button)
             .aria_label(accessible)
-            .hover(move |style| style.bg(accent).text_color(foreground));
+            .hover(move |style| style.bg(p.hover).text_color(foreground));
         let mut button = widgets::keyboard_focus(base, p.accent);
         if let Some(background) = active_background {
             button = button.bg(background);

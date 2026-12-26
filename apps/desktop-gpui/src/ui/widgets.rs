@@ -42,21 +42,16 @@ pub enum ButtonKind {
     DangerGhost,
 }
 
-/// 键盘焦点视觉（与 `gpui-base 0.12` 控件同口径：`focus_visible` 时整体
-/// `opacity 0.7`；见 `button.rs:627` / `switch.rs:648` / `checkbox.rs:582`）。
-///
-/// Argus 的手绘字段（输入框/搜索框）另有 2px 强调环（`widgets.rs:875-879`、
-/// `layout.rs:1013-1019`），本仓由 `ui/field.rs` 单独承担；按钮/开关/选择钮/
-/// 分段项/导航行只做整体降透明，不再画 3px 外扩光晕（A29-20）。
-///
-/// `focus_visible` 只在键盘导航后显示，鼠标点击不画（GPUI 按输入模态判定）。
-/// Enter/Space 激活不需要另挂键位：官方 GPUI 已对聚焦元素把两键转成
-/// `ClickEvent::Keyboard` 再派发同一批 click 监听，与 Argus 用
-/// `base::Button` 的键盘语义等价；`tab_index(0)` 即进入焦点链。
-pub fn keyboard_focus(mut element: Stateful<Div>, _accent: Hsla) -> Stateful<Div> {
-    element = element
-        .tab_index(0)
-        .focus_visible(|style| style.opacity(0.7));
+/// 键盘焦点视觉：2px 内描边焦点环 + 轻微降不透明（Arke/Argus 口径，
+/// 不参与布局、不盖住填充与文字）。`focus_visible` 只在键盘导航后显示（鼠标
+/// 点击不画）；Enter/Space 激活由官方 GPUI 转成同一 click 监听，`tab_index(0)`
+/// 进入焦点链。
+pub fn keyboard_focus(mut element: Stateful<Div>, accent: Hsla) -> Stateful<Div> {
+    element = element.tab_index(0).focus_visible(move |style| {
+        style
+            .opacity(0.86)
+            .shadow(super::motion::focus_ring(accent))
+    });
     element
 }
 
@@ -641,7 +636,7 @@ pub fn section_label(palette: &Palette, label: impl Into<SharedString>) -> Div {
         .child(label)
 }
 
-/// 空态：图标 36 + 标题 14 + 说明 12 居中。
+/// 空态（Arke 口径）：32px subtle 图标 + 15 muted 标题 + 12 subtle 说明居中。
 pub fn empty_state(
     palette: &Palette,
     icon_path: &'static str,
@@ -658,19 +653,19 @@ pub fn empty_state(
         .gap(px(SPACE_MD))
         .py(px(48.))
         .text_center()
-        .child(icon(icon_path, 56., palette.faint.opacity(0.5)))
+        .child(icon(icon_path, 32., palette.faint))
         .child(
             div()
                 .text_size(crate::theme::font(palette.empty_title_size()))
-                .font_weight(palette.empty_title_weight())
-                .text_color(palette.ink)
+                .font_weight(FontWeight(WEIGHT_MEDIUM))
+                .text_color(palette.muted)
                 .child(title),
         )
         .child(
             div()
                 .max_w(px(320.))
                 .text_size(crate::theme::font(FONT_XS))
-                .text_color(palette.muted)
+                .text_color(palette.faint)
                 .child(hint),
         )
 }

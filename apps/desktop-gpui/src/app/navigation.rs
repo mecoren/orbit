@@ -596,17 +596,37 @@ impl OrbitApp {
             .position(|mode| *mode == self.prefs.view_mode)
             .unwrap_or(0);
         self.view_options_open = true;
+        self.view_options_leaving = false;
         self.view_options_keyboard = false;
         self.view_options_seq = self.view_options_seq.wrapping_add(1);
         window.focus(&self.view_options_focus, cx);
         cx.notify();
     }
     /// 收起视图选项浮层并把键盘焦点归还根节点（恢复全局快捷键）。
+    ///
+    /// Arke `EXIT` 档：非减弱动效时保留 120ms 退场淡出（`view_options_leaving`），
+    /// 期间真实状态已关闭（键位/focus 立即归还），仅绘制残影。
     pub(super) fn close_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.view_options_open {
             return;
         }
         self.view_options_open = false;
+        if !crate::theme::reduced_motion() {
+            self.view_options_leaving = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(120))
+                    .await;
+                this.update(cx, |this, cx| {
+                    if this.view_options_leaving {
+                        this.view_options_leaving = false;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }

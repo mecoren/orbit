@@ -258,9 +258,21 @@ ok(
   /paper_shadow\(p\.dark\)/.test(app) &&
     /view_options_overlay/.test(read("app/chrome.rs")) &&
     /view-options-toggle/.test(read("app/chrome.rs")) &&
+    /view_options_focus_step/.test(pureLogic) &&
+    /view_options_leaving/.test(app) &&
     /details-splitter/.test(read("app/detail_pane.rs")) &&
     /details_overlay_mode/.test(theme) &&
     /ORBIT_START_VIEW_OPTIONS/.test(app),
+);
+ok(
+  "Arke 交互细节：2px 内描边焦点环 / 窄窗视图切换收起 / 轻提示浮起阴影 / 空态 32·15·12",
+  /pub fn focus_ring\(color: Hsla\) -> Vec<BoxShadow>/.test(read("ui/motion.rs")) &&
+    /motion::focus_ring\(accent\)/.test(read("ui/widgets.rs")) &&
+    /pub fn view_switcher_compact/.test(theme) &&
+    /view_switcher_compact/.test(read("app/chrome.rs")) &&
+    /float_shadow_for\(p\.dark\)/.test(read("ui/toast.rs")) &&
+    /icon\(icon_path, 32\., palette\.faint\)/.test(read("ui/widgets.rs")) &&
+    /view_switcher_collapses_to_compact_below_1000px/.test(pureLogic),
 );
 ok("减少动效闸门（系统开关 + reduce 归零）", /pub fn reduced_motion\(\) -> bool/.test(theme) && /if reduced_motion\(\) \{[\s\S]{0,80}0/.test(theme) && /cx\.set_reduce_motion\(theme::reduced_motion\(\)\)/.test(app));
 ok("对话框存在态退出 167ms", /EXIT_SCALE_MS: u64 = 167/.test(read("ui/presence.rs")));
