@@ -142,21 +142,16 @@ impl OrbitApp {
                 .into_any_element()
         };
 
-        let mut card = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(self.card_header(
-                &p,
-                cx,
-                vec![widgets::icon_button(&p, "todo-details", icons::PANEL, 28., self.details_open)
+        let mut card = widgets::sheet().min_w_0().child(self.card_header(
+            &p,
+            cx,
+            vec![widgets::icon_button(&p, "todo-details", icons::PANEL, 28., self.details_open)
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.details_open = !this.details_open;
                             cx.notify();
                         }))
                         .into_any_element()],
-            ));
+        ));
         if logbook {
             card = card.child(self.logbook_filter_bar(&p, cx));
         }
@@ -720,7 +715,7 @@ impl OrbitApp {
             .gap(px(2.))
             .px(px(8.))
             .py(px(6.))
-            .rounded(px(RADIUS_CARD))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.flyout)
@@ -1131,7 +1126,7 @@ impl OrbitApp {
             }
         }
 
-        widgets::card(&p)
+        widgets::sheet()
             .flex()
             .flex_col()
             .flex_1()
@@ -1164,10 +1159,10 @@ impl OrbitApp {
             .flex()
             .items_center()
             .h(px(TABLE_HEADER_HEIGHT))
-            .px(px(10.))
+            .px(px(theme::list_inset()))
             .border_b_1()
             .border_color(p.stroke)
-            .bg(p.background)
+            .bg(p.layer)
             .flex_shrink_0()
             .child(div().w(px(26.)).flex_shrink_0())
             .child(
@@ -1248,7 +1243,12 @@ impl OrbitApp {
                 ));
         }
         head = head
-            .child(div().size(px(7.)).rounded(px(RADIUS_PILL)).bg(color))
+            .child(
+                div()
+                    .size(px(7.))
+                    .rounded(px(crate::theme::radius_pill()))
+                    .bg(color),
+            )
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))
@@ -1289,7 +1289,7 @@ impl OrbitApp {
                     .gap(px(4.))
                     .h(px(24.))
                     .px(px(8.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .cursor_pointer()
@@ -1457,11 +1457,11 @@ impl OrbitApp {
         let mut tag = div()
             .px(px(6.))
             .py(px(2.))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_chip()))
             .text_size(crate::theme::font(FONT_XS))
             .font_weight(FontWeight::MEDIUM);
         tag = if is_today {
-            tag.bg(p.accent).text_color(p.on_accent)
+            tag.bg(p.accent_soft()).text_color(p.accent)
         } else {
             tag.text_color(p.muted)
         };

@@ -73,6 +73,7 @@ pub mod search_index;
 pub mod service;
 pub mod settings;
 pub mod single_instance;
+pub mod skin;
 pub mod state;
 pub mod stats_data;
 pub mod theme;

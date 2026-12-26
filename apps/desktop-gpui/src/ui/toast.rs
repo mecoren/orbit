@@ -13,7 +13,7 @@ use gpui_kit::*;
 use crate::theme::Palette;
 
 use super::motion;
-use super::tokens::{FONT_SM, RADIUS_CARD, SPACE_TEN};
+use super::tokens::{FONT_SM, SPACE_TEN};
 use super::widgets;
 
 /// 反馈类型（决定图标与颜色）。
@@ -336,7 +336,7 @@ pub fn card(
         .py(px(SPACE_TEN))
         .border_1()
         .border_color(p.stroke_strong)
-        .rounded(px(RADIUS_CARD))
+        .rounded(px(crate::theme::radius_toast()))
         // Argus 浮层一律不透明、无投影。
         .bg(p.flyout.opacity(1.))
         .text_size(crate::theme::font(FONT_SM))
@@ -410,7 +410,7 @@ pub fn card(
                 .items_center()
                 .justify_center()
                 .size(px(24.))
-                .rounded(px(crate::theme::RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .role(Role::Button)
                 .aria_label("关闭提示")
                 .cursor_pointer()

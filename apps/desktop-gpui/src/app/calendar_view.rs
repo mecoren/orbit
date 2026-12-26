@@ -329,7 +329,7 @@ impl OrbitApp {
             .flex()
             .items_center()
             .h(px(32.))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(p.stroke)
             .overflow_hidden();
@@ -422,7 +422,7 @@ impl OrbitApp {
             .flex()
             .items_center()
             .h(px(32.))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(p.stroke)
             .overflow_hidden();
@@ -600,12 +600,8 @@ impl OrbitApp {
         let grid_start = month - offset * DAY_MS;
         let selected_day = self.calendar_day.unwrap_or(today);
         let relative = date_utils::relative_label(selected_day, now_ms);
-        let weekend_color = if p.dark {
-            Hsla::from(gpui_kit::rgb(0x38bdf8))
-        } else {
-            Hsla::from(gpui_kit::rgb(0x0284c7))
-        };
-        let off_day_bg = Hsla::from(gpui_kit::rgb(0x4c7df0)).opacity(0.10);
+        let weekend_color = p.calendar_weekend();
+        let off_day_bg = p.calendar_off_day_bg();
         let mut cells: Vec<AnyElement> = Vec::with_capacity(42);
         for index in 0..42 {
             let day = grid_start + index as i64 * DAY_MS;
@@ -644,7 +640,7 @@ impl OrbitApp {
                 .items_center()
                 .justify_center()
                 .gap(px(4.))
-                .rounded(px(8.));
+                .rounded(px(crate::theme::radius_control()));
             if is_today {
                 inner = inner.bg(p.accent);
             } else {
@@ -669,15 +665,15 @@ impl OrbitApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .bg(if *is_holiday {
-                            Hsla::from(gpui_kit::rgb(0x4c7df0))
+                            p.holiday_bg()
                         } else {
-                            Hsla::from(gpui_kit::rgb(0xff7043))
+                            p.workday_bg()
                         })
                         .text_size(crate::theme::font(9.))
                         .font_weight(FontWeight(800.))
-                        .text_color(Hsla::from(gpui_kit::rgb(0xffffff)))
+                        .text_color(p.calendar_badge_fg())
                         .child(if *is_holiday { "休" } else { "班" }),
                 );
             }
@@ -765,7 +761,7 @@ impl OrbitApp {
                     .flex()
                     .items_baseline()
                     .gap(px(8.))
-                    .rounded(px(8.))
+                    .rounded(px(crate::theme::radius_control()))
                     .px(px(4.))
                     .py(px(2.))
                     .cursor_pointer()
@@ -947,12 +943,8 @@ impl OrbitApp {
             )
             .child(actions);
 
-        let weekend_color = if p.dark {
-            Hsla::from(gpui_kit::rgb(0x38bdf8))
-        } else {
-            Hsla::from(gpui_kit::rgb(0x0284c7))
-        };
-        let off_day_bg = Hsla::from(gpui_kit::rgb(0x4c7df0)).opacity(0.10);
+        let weekend_color = p.calendar_weekend();
+        let off_day_bg = p.calendar_off_day_bg();
         let mut weekdays = div().flex().items_center().h(px(28.)).gap(px(8.));
         for label in ["一", "二", "三", "四", "五", "六", "日"] {
             weekdays = weekdays.child(
@@ -1004,7 +996,7 @@ impl OrbitApp {
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
-                .rounded(px(8.));
+                .rounded(px(crate::theme::radius_control()));
             if is_today {
                 inner = inner.bg(p.accent);
             } else {
@@ -1029,15 +1021,15 @@ impl OrbitApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .bg(if *is_holiday {
-                            Hsla::from(gpui_kit::rgb(0x4c7df0))
+                            p.holiday_bg()
                         } else {
-                            Hsla::from(gpui_kit::rgb(0xff7043))
+                            p.workday_bg()
                         })
                         .text_size(crate::theme::font(9.))
                         .font_weight(FontWeight(800.))
-                        .text_color(Hsla::from(gpui_kit::rgb(0xffffff)))
+                        .text_color(p.calendar_badge_fg())
                         .child(if *is_holiday { "休" } else { "班" }),
                 );
             }
@@ -1624,7 +1616,7 @@ impl OrbitApp {
             .left(relative(lane as f32 / lane_count as f32))
             .w(relative(1.0 / lane_count as f32))
             .h(px(height_px))
-            .rounded(px(4.))
+            .rounded(px(crate::theme::radius_chip()))
             .border_l_3()
             .border_color(color)
             // Tauri `timeline-panel.tsx:361-378`：块底 = 项目色 16% 淡染，左侧
@@ -1700,7 +1692,7 @@ impl OrbitApp {
             .left(px(0.))
             .right(px(0.))
             .h(px(height_px))
-            .rounded(px(4.))
+            .rounded(px(crate::theme::radius_chip()))
             .border_1()
             .border_color(preview.color)
             .bg(preview.color.opacity(0.24))
@@ -1883,13 +1875,9 @@ impl OrbitApp {
                 }
             }
         };
-        let weekend_color = if p.dark {
-            Hsla::from(gpui_kit::rgb(0x38bdf8))
-        } else {
-            Hsla::from(gpui_kit::rgb(0x0284c7))
-        };
-        let spring_color = Hsla::from(gpui_kit::rgb(0xf43f5e));
-        let newmoon_color = Hsla::from(gpui_kit::rgb(0x0ea5e9));
+        let weekend_color = p.calendar_weekend();
+        let spring_color = p.calendar_spring();
+        let newmoon_color = p.calendar_newmoon();
         let mut months: Vec<AnyElement> = Vec::with_capacity(12);
         for month_index in 0..12u32 {
             let month_num = month_index + 1;
@@ -2078,7 +2066,7 @@ impl OrbitApp {
                     .id("cal-year-back")
                     .flex()
                     .items_center()
-                    .rounded(px(8.))
+                    .rounded(px(crate::theme::radius_control()))
                     .px(px(4.))
                     .py(px(2.))
                     .cursor_pointer()
@@ -2496,7 +2484,7 @@ impl OrbitApp {
                             div()
                                 .size(px(6.))
                                 .flex_shrink_0()
-                                .rounded(px(RADIUS_PILL))
+                                .rounded(px(crate::theme::radius_pill()))
                                 .bg(color),
                         )
                         .child(
@@ -2591,7 +2579,7 @@ impl OrbitApp {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .bg(p.danger.opacity(0.1))
                 .px(px(6.))
                 .py(px(2.))
@@ -2722,7 +2710,7 @@ impl OrbitApp {
             .child(
                 div()
                     .size(px(48.))
-                    .rounded(px(RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .bg(p.hover)
                     .flex()
                     .items_center()
@@ -2795,7 +2783,7 @@ impl OrbitApp {
                     div()
                         .flex()
                         .items_center()
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .px(px(6.))
                         .py(px(2.))
                         .text_size(crate::theme::font(12.))
@@ -2812,7 +2800,7 @@ impl OrbitApp {
                 };
                 row = row.child(
                     div()
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .px(px(4.))
                         .h(px(16.))
                         .flex()
@@ -2851,7 +2839,7 @@ impl OrbitApp {
                     .top(px(6.))
                     .bottom(px(6.))
                     .w(px(3.))
-                    .rounded(px(RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .bg(p.accent),
             );
         }
@@ -2881,7 +2869,7 @@ impl OrbitApp {
                 div()
                     .h(px(20.))
                     .px(px(6.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.accent)
                     .flex()
@@ -3272,13 +3260,11 @@ fn calendar_day_dots(
             .id(("cal-dot", task_id as usize))
             .size(px(6.))
             .flex_shrink_0()
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(crate::theme::radius_pill()))
             .bg(color)
             .cursor_pointer();
         if is_today {
-            dot = dot
-                .border_1()
-                .border_color(Hsla::from(gpui_kit::rgb(0xffffff)).opacity(0.45));
+            dot = dot.border_1().border_color(p.calendar_today_border());
         }
         row = row.child(dot.on_drag(
             CalendarDrag {

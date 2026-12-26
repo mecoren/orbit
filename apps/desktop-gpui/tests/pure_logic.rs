@@ -183,8 +183,8 @@ fn priority_labels_match_react_constants() {
     );
     assert_eq!(state::PRIORITY_COLOR.len(), 6);
     assert_eq!(state::STATUS_COLOR.len(), 3);
-    // Apple-inspired 基线：待办强调色收口为墨色 ink #111114（不再用饱和蓝）。
-    assert_eq!(state::TODO_ACCENT, 0x111114);
+    // 飞书-inspired 基线：待办强调色取主蓝 #3370FF（可点控件与数据的统一主蓝）。
+    assert_eq!(state::TODO_ACCENT, 0x3370FF);
 }
 
 #[test]
@@ -1122,6 +1122,37 @@ fn details_width_clamps_to_argus_range() {
     assert_eq!(theme::clamp_details_width(400.4, 2000.), 400.);
     // 视口 45% 上限：1000 宽时最多 450。
     assert_eq!(theme::clamp_details_width(9999., 1000.), 450.);
+    assert_eq!(theme::DETAILS_MIN_WIDTH, 280.);
+    assert_eq!(theme::DETAILS_MAX_WIDTH, 640.);
+}
+
+#[test]
+fn details_default_width_uses_arke_22_percent_with_clamp() {
+    assert_eq!(theme::default_details_width(f32::NAN), theme::DETAILS_WIDTH);
+    assert_eq!(theme::default_details_width(0.), theme::DETAILS_WIDTH);
+    // 1280 窗：内容 1028 → 22% = 226 → 夹到最小 280。
+    assert_eq!(theme::default_details_width(1028.), 280.);
+    // 1600 窗：内容 1348 → 296.56 → 297。
+    assert_eq!(theme::default_details_width(1348.), 297.);
+    // 2000 窗：22% 超过 380 上限。
+    assert_eq!(theme::default_details_width(1748.), 380.);
+    // 未持久化（0）走默认值；已持久化的超大值走 280–640 与 45% 上限。
+    assert_eq!(theme::resolve_details_width(0., 1280., 248.), 280.);
+    assert_eq!(theme::resolve_details_width(0., 900., 52.), 280.);
+    assert_eq!(theme::resolve_details_width(9999., 1000., 248.), 450.);
+    assert_eq!(theme::resolve_details_width(420., 1600., 248.), 420.);
+    assert_eq!(theme::resolve_details_width(f32::NAN, 1600., 248.), 297.);
+}
+
+#[test]
+fn view_options_focus_step_wraps_across_all_ten_slots() {
+    assert_eq!(logic::VIEW_OPTIONS_FOCUS_COUNT, 10);
+    assert_eq!(logic::view_options_focus_step(0, -1), 9);
+    assert_eq!(logic::view_options_focus_step(9, 1), 0);
+    assert_eq!(logic::view_options_focus_step(4, 1), 5);
+    assert_eq!(logic::view_options_focus_step(7, 2), 9);
+    assert_eq!(logic::view_options_focus_step(2, 10), 2);
+    assert_eq!(logic::view_options_focus_step(99, 0), 9);
 }
 
 #[test]
@@ -1152,19 +1183,22 @@ fn high_contrast_palette_meets_wcag_aaa_for_text() {
 
 #[test]
 fn argus_source_geometry_constants() {
-    // 18j 口径：共享组件几何取 Argus 源码逻辑值。
-    assert_eq!(theme::STATUS_HEIGHT, 31.);
-    assert_eq!(theme::status_height_for(1.0), 31., "默认字号档不漂移");
+    // Arke 口径：侧栏 248 / 纸面外距 4 / 状态行 24 / 工具行 44。
+    assert_eq!(theme::STATUS_HEIGHT, 24.);
+    assert_eq!(theme::status_height_for(1.0), 24., "默认字号档不漂移");
     assert_eq!(
         theme::status_height_for(1.25),
-        35.2,
+        28.2,
         "放大档按 12px×1.4 行高增长"
     );
-    assert_eq!(tokens::ROW_HEIGHT, 30.);
-    assert_eq!(tokens::TABLE_HEADER_HEIGHT, 34.);
+    assert_eq!(tokens::ROW_HEIGHT, 32.);
+    assert_eq!(tokens::TABLE_HEADER_HEIGHT, 30.);
     assert_eq!(tokens::GROUP_HEADER_HEIGHT, 30.);
-    assert_eq!(theme::TAB_BAR_HEIGHT, 32.);
+    assert_eq!(theme::TAB_BAR_HEIGHT, 44.);
+    assert_eq!(theme::NAV_WIDTH, 248.);
+    assert_eq!(theme::NAV_RAIL, 52.);
     assert_eq!(theme::DETAILS_WIDTH, 348.);
+    assert_eq!(f32::from(theme::paper_gap()), 4.);
 }
 
 #[test]
@@ -1646,15 +1680,29 @@ fn markdown_inline_styles_are_span_level() {
 }
 
 #[test]
-fn accent_override_changes_palette_accent_and_resets() {
-    let default_light = theme::Palette::of(false).accent;
+fn legacy_appearance_overrides_are_ignored_by_palette() {
+    let light = theme::Palette::of(false);
+    let dark = theme::Palette::of(true);
+    theme::set_palette_preset("obsidian");
     theme::set_accent_override(Some(0x7C4DFF));
-    let custom = theme::Palette::of(false).accent;
-    assert_ne!(format!("{custom:?}"), format!("{default_light:?}"));
-    // 深色字/白字选择不影响主色值本身；还原后回到默认。
+    theme::set_follow_system_accent(true);
+    let light_overridden = theme::Palette::of(false);
+    let dark_overridden = theme::Palette::of(true);
+    assert_eq!(
+        format!("{:?}", light_overridden.accent),
+        format!("{:?}", light.accent)
+    );
+    assert_eq!(
+        format!("{:?}", dark_overridden.accent),
+        format!("{:?}", dark.accent)
+    );
+    assert_eq!(
+        format!("{:?}", light_overridden.background),
+        format!("{:?}", light.background)
+    );
+    theme::set_palette_preset("system");
     theme::set_accent_override(None);
-    let restored = theme::Palette::of(false).accent;
-    assert_eq!(format!("{restored:?}"), format!("{default_light:?}"));
+    theme::set_follow_system_accent(false);
 }
 
 #[test]
@@ -1853,12 +1901,12 @@ fn calendar_day_dots_plan_degrades_dots_so_overflow_label_fits() {
 fn details_overlay_mode_switches_to_drawer_below_min_content_width() {
     use orbit_gpui::theme::{NAV_RAIL, NAV_WIDTH, details_overlay_mode};
 
-    // 宽窗内联：1280 - 184 - 24 - 10 - 348 = 714 ≥ 620。
+    // 宽窗内联：1280 - 248 - 4 - 10 - 348 = 670 ≥ 620。
     assert!(!details_overlay_mode(1280., NAV_WIDTH, 348.));
-    // 临界：1186 - 184 - 34 - 348 = 620 → 内联；再窄 1px 即覆盖。
-    assert!(!details_overlay_mode(1186., NAV_WIDTH, 348.));
-    assert!(details_overlay_mode(1185., NAV_WIDTH, 348.));
-    // 900 最小窗：侧栏手动展开（184）与自动折叠（rail 48）都改覆盖抽屉。
+    // 临界：1230 - 248 - 4 - 10 - 348 = 620 → 内联；再窄 1px 即覆盖。
+    assert!(!details_overlay_mode(1230., NAV_WIDTH, 348.));
+    assert!(details_overlay_mode(1229., NAV_WIDTH, 348.));
+    // 900 最小窗：侧栏手动展开（248）与自动折叠（rail 52）都改覆盖抽屉。
     assert!(details_overlay_mode(900., NAV_WIDTH, 348.));
     assert!(details_overlay_mode(900., NAV_RAIL, 348.));
     // 详情关闭（宽度 0）不触发覆盖判定。
@@ -2239,10 +2287,10 @@ fn next_overdue_boundary_is_nearest_future_due() {
 #[test]
 fn menu_row_width_accounts_for_detail_column() {
     use orbit_gpui::ui::menu::menu_row_width;
-    assert_eq!(menu_row_width(100., None, None, false), 146.);
-    assert_eq!(menu_row_width(100., Some(40.), None, false), 196.);
-    assert_eq!(menu_row_width(100., None, Some(20.), false), 176.);
-    assert_eq!(menu_row_width(100., Some(40.), Some(20.), true), 248.);
+    assert_eq!(menu_row_width(100., None, None, false), 140.);
+    assert_eq!(menu_row_width(100., Some(40.), None, false), 188.);
+    assert_eq!(menu_row_width(100., None, Some(20.), false), 168.);
+    assert_eq!(menu_row_width(100., Some(40.), Some(20.), true), 240.);
 }
 
 /// B7：菜单翻转按 Argus `opening_size(0.96)` 落位：宽度未被视口钳制时两边同缩，
@@ -2909,9 +2957,9 @@ fn submenu_placement_follows_the_parent_scroll_offset() {
     use orbit_gpui::ui::menu::submenu_placement;
 
     let base = submenu_placement(100., 50., 220., 100., 100., 120., 160., 1280., 800.);
-    assert_eq!(base, (311., 145.));
+    assert_eq!(base, (318., 145.));
     let scrolled = submenu_placement(100., 50., 220., 60., 100., 120., 160., 1280., 800.);
-    assert_eq!(scrolled, (311., 105.));
+    assert_eq!(scrolled, (318., 105.));
 }
 
 /// A29-10：右侧无位翻到左侧；行顶超出视口时钳到边距。
@@ -2919,20 +2967,20 @@ fn submenu_placement_follows_the_parent_scroll_offset() {
 fn submenu_placement_flips_and_clamps_to_the_viewport() {
     use orbit_gpui::ui::menu::submenu_placement;
 
-    // 右侧放不下：贴父卡左缘 +4。
+    // 右侧放不下：贴父卡左缘重叠 2px。
     assert_eq!(
         submenu_placement(1150., 50., 220., 100., 100., 120., 160., 1280., 800.),
-        (1059., 145.)
+        (1052., 145.)
     );
     // 行被滚到底：底边 − 边距。
     assert_eq!(
         submenu_placement(100., 50., 220., 800., 100., 120., 160., 1280., 800.),
-        (311., 632.)
+        (318., 632.)
     );
     // 行被滚出顶端：上边距。
     assert_eq!(
         submenu_placement(100., 50., 220., -100., 100., 120., 160., 1280., 800.),
-        (311., 8.)
+        (318., 8.)
     );
 }
 
@@ -3372,6 +3420,20 @@ fn settings_search_catalog_is_well_formed() {
     let before = seen.len();
     seen.dedup();
     assert_eq!(before, seen.len(), "设置目录存在重复 (分区, 标题)");
+    assert!(
+        !orbit_gpui::ui::settings::SETTINGS_CATALOG
+            .iter()
+            .any(|(_, title)| title.contains("皮肤")
+                || title.contains("强调色")
+                || title.contains("自定义主题")),
+        "皮肤/外观覆盖项不得出现在设置搜索目录"
+    );
+    assert!(
+        !orbit_gpui::ui::settings::SETTINGS_CATALOG
+            .iter()
+            .any(|(_, title)| *title == "框架" || *title == "Framework"),
+        "Framework 须完全去除"
+    );
 }
 
 #[test]
@@ -3696,7 +3758,7 @@ fn reschedule_start_date_preserves_time_and_defaults_to_midnight() {
 }
 
 #[test]
-fn theme_presets_cover_tauri_five_palettes_and_build_readable_variants() {
+fn theme_presets_are_kept_for_legacy_data_but_do_not_override_palette() {
     let ids: Vec<&str> = theme::PALETTE_PRESETS.iter().map(|p| p.id).collect();
     assert_eq!(
         ids,
@@ -3708,35 +3770,24 @@ fn theme_presets_cover_tauri_five_palettes_and_build_readable_variants() {
             "daylight"
         ]
     );
-    let labels: Vec<&str> = theme::PALETTE_PRESETS.iter().map(|p| p.label).collect();
-    assert_eq!(labels, vec!["黑曜石", "深海", "暮光", "翡翠夜", "日光"]);
-
-    theme::set_palette_preset("system");
+    let base_light = theme::Palette::of(false);
     let base_dark = theme::Palette::of(true);
     for preset in &theme::PALETTE_PRESETS {
-        assert_eq!(theme::preset_info(preset.id).map(|p| p.id), Some(preset.id));
         theme::set_palette_preset(preset.id);
-        let palette = theme::Palette::of(preset.dark);
-        assert_eq!(palette.dark, preset.dark, "{} 亮暗基底", preset.id);
-        assert!(
-            theme::contrast_ratio(palette.ink, palette.background) >= 7.0,
-            "{} 正文对比度不足",
+        let light = theme::Palette::of(false);
+        let dark = theme::Palette::of(true);
+        assert_eq!(
+            light.background, base_light.background,
+            "{} 不得覆盖浅色",
             preset.id
         );
-        assert!(
-            theme::contrast_ratio(palette.accent, palette.background) >= 3.0,
-            "{} 强调色对比度不足",
-            preset.id
-        );
-        assert_ne!(
-            palette.background, base_dark.background,
-            "{} 应覆盖默认 Apple 基底",
+        assert_eq!(
+            dark.background, base_dark.background,
+            "{} 不得覆盖深色",
             preset.id
         );
     }
     theme::set_palette_preset("system");
-    assert!(theme::palette_preset().is_none());
-    assert_eq!(theme::Palette::of(true).background, base_dark.background);
 }
 
 #[test]
@@ -3820,9 +3871,9 @@ fn font_scale_levels_are_monotonic_and_default_is_one() {
     assert!((scales[4] - 16. / 13.).abs() < 1e-6);
 }
 
-/// 高 DPI × 主题 × 字号几何矩阵（U1/U4）：窗口逻辑尺寸 × 5 档 DPI 倍率 ×
-/// 6 套主题预设/系统基底 × 5 档字号 × 侧栏/详情宽度边界，所有派生尺寸
-/// 有限且不出现负内容宽/溢出逃逸；预设对比度保持可读。
+/// 高 DPI × 亮暗 × 字号几何矩阵：窗口逻辑尺寸 × 5 档 DPI 倍率 ×
+/// 2 套内部色板（飞书浅色/Linear 深色）× 5 档字号 × 侧栏/详情宽度边界，
+/// 所有派生尺寸有限且不出现负内容宽/溢出逃逸；两套色板对比度可读。
 #[test]
 fn dpi_theme_font_layout_matrix_has_no_escape() {
     let viewports = [
@@ -3830,105 +3881,83 @@ fn dpi_theme_font_layout_matrix_has_no_escape() {
         (theme::WINDOW_MIN_WIDTH, theme::WINDOW_MIN_HEIGHT),
     ];
     let dpi_scales = [1.0_f32, 1.25, 1.5, 1.75, 2.0];
-    let details_inputs = [f32::NAN, 0., 120., 300., 348., 560., 9999.];
-    let nav_inputs = [f32::NAN, 0., 100., 150., 184., 320., 9999.];
-    let themes = [
-        "system",
-        "obsidian",
-        "deep-sea",
-        "twilight",
-        "emerald-night",
-        "daylight",
-    ];
+    let details_inputs = [f32::NAN, 0., 120., 280., 348., 640., 9999.];
+    let nav_inputs = [f32::NAN, 0., 100., 180., 248., 420., 9999.];
 
     theme::set_high_contrast(false);
-    theme::set_accent_override(None);
-    theme::set_follow_system_accent(false);
     let mut scenarios = 0usize;
 
-    for id in themes {
-        theme::set_palette_preset(id);
-        for dark in [false, true] {
-            let palette = theme::Palette::of(dark);
-            let expected_dark = theme::preset_info(id).map_or(dark, |preset| preset.dark);
-            assert_eq!(palette.dark, expected_dark, "{id}/{dark} 亮暗基底");
-            assert!(
-                theme::contrast_ratio(palette.ink, palette.background) >= 7.0,
-                "{id}/{dark} 正文对比度不足"
-            );
-            assert!(
-                theme::contrast_ratio(palette.accent, palette.background) >= 3.0,
-                "{id}/{dark} 强调色对比度不足"
-            );
-            assert!(
-                theme::contrast_ratio(palette.on_accent, palette.accent) >= 3.0,
-                "{id}/{dark} 强调色前景对比度不足"
-            );
-            for (width, height) in viewports {
-                for scale in dpi_scales {
-                    // 物理像素尺寸随 DPI 等比放大，不得出现非有限/坍缩值。
-                    let device_w = (width * scale).round();
-                    let device_h = (height * scale).round();
-                    assert!(device_w.is_finite() && device_h.is_finite());
-                    assert!(device_w >= theme::WINDOW_MIN_WIDTH);
-                    assert!(device_h >= theme::WINDOW_MIN_HEIGHT);
-                    for level in 0..=4u32 {
-                        let font_scale = gpui_settings::Settings::font_scale_for_level(level);
-                        let status_h = theme::status_height_for(font_scale);
-                        assert!(status_h.is_finite());
-                        assert!(status_h >= theme::STATUS_HEIGHT - 2.0);
+    for dark in [false, true] {
+        let palette = theme::Palette::of(dark);
+        assert_eq!(palette.dark, dark, "{dark} 亮暗基底");
+        assert!(
+            theme::contrast_ratio(palette.ink, palette.background) >= 7.0,
+            "{dark} 正文对比度不足"
+        );
+        assert!(
+            theme::contrast_ratio(palette.accent, palette.background) >= 3.0,
+            "{dark} 强调色对比度不足"
+        );
+        assert!(
+            theme::contrast_ratio(palette.on_accent, palette.accent) >= 3.0,
+            "{dark} 强调色前景对比度不足"
+        );
+        for (width, height) in viewports {
+            for scale in dpi_scales {
+                let device_w = (width * scale).round();
+                let device_h = (height * scale).round();
+                assert!(device_w.is_finite() && device_h.is_finite());
+                assert!(device_w >= theme::WINDOW_MIN_WIDTH);
+                assert!(device_h >= theme::WINDOW_MIN_HEIGHT);
+                for level in 0..=4u32 {
+                    let font_scale = gpui_settings::Settings::font_scale_for_level(level);
+                    let status_h = theme::status_height_for(font_scale);
+                    assert!(status_h.is_finite());
+                    assert!(status_h >= theme::STATUS_HEIGHT - 2.0);
+                    assert!(
+                        status_h <= theme::STATUS_HEIGHT + 5.0,
+                        "字号档 {level} 状态栏高度失控：{status_h}"
+                    );
+                    for nav_input in nav_inputs {
+                        let nav = if width < 1024. {
+                            theme::NAV_RAIL
+                        } else {
+                            theme::clamp_nav_width(nav_input)
+                        };
                         assert!(
-                            status_h <= theme::STATUS_HEIGHT + 5.0,
-                            "字号档 {level} 状态栏高度失控：{status_h}"
+                            (theme::NAV_RAIL..=theme::NAV_MAX_WIDTH).contains(&nav),
+                            "导航宽度逃逸：{nav}"
                         );
-                        for nav_input in nav_inputs {
-                            let nav = if width < 1024. {
-                                theme::NAV_RAIL
-                            } else {
-                                theme::clamp_nav_width(nav_input)
-                            };
+                        for details_input in details_inputs {
+                            let details = theme::clamp_details_width(details_input, width);
+                            assert!(details.is_finite());
+                            assert!(details <= theme::DETAILS_MAX_WIDTH + 0.001);
+                            assert!(details <= width * theme::DETAILS_WINDOW_SHARE + 0.001);
                             assert!(
-                                (theme::NAV_RAIL..=theme::NAV_MAX_WIDTH).contains(&nav),
-                                "导航宽度逃逸：{nav}"
+                                details
+                                    >= theme::DETAILS_MIN_WIDTH
+                                        .min(width * theme::DETAILS_WINDOW_SHARE)
+                                        - 0.001
                             );
-                            for details_input in details_inputs {
-                                let details = theme::clamp_details_width(details_input, width);
-                                assert!(details.is_finite());
-                                assert!(details <= theme::DETAILS_MAX_WIDTH + 0.001);
-                                assert!(details <= width * theme::DETAILS_WINDOW_SHARE + 0.001);
-                                assert!(
-                                    details
-                                        >= theme::DETAILS_MIN_WIDTH
-                                            .min(width * theme::DETAILS_WINDOW_SHARE)
-                                            - 0.001
-                                );
-                                let content = width - nav - details;
-                                assert!(
-                                    content >= 150.,
-                                    "窗口 {width}×{height}、{id}/{dark}、DPI {scale}、字号 {level}、\
-                                     nav {nav}、details {details} 内容区被挤到 {content}"
-                                );
-                                assert!(
-                                    height
-                                        - theme::TOOLBAR_HEIGHT
-                                        - theme::TAB_BAR_HEIGHT
-                                        - status_h
-                                        > 450.
-                                );
-                                scenarios += 1;
-                            }
+                            let content = width - nav - details;
+                            assert!(
+                                content >= 150.,
+                                "窗口 {width}×{height}、{dark}、DPI {scale}、字号 {level}、                                 nav {nav}、details {details} 内容区被挤到 {content}"
+                            );
+                            assert!(
+                                height - theme::TOOLBAR_HEIGHT - theme::TAB_BAR_HEIGHT - status_h
+                                    > 450.
+                            );
+                            scenarios += 1;
                         }
                     }
                 }
             }
         }
     }
-    assert!(scenarios >= 6 * 2 * 2 * 5 * 5 * 7 * 7);
-    theme::set_palette_preset("system");
+    assert!(scenarios >= 2 * 2 * 5 * 5 * 7 * 7);
     theme::set_font_scale(1.0);
     theme::set_high_contrast(false);
-    theme::set_accent_override(None);
-    theme::set_follow_system_accent(false);
 }
 
 /// Ctrl+1..9 页签快捷档：`0`/空串/多字符不得触发（历史上 Ctrl+0 的 u8 下溢会 panic）。
@@ -4799,11 +4828,32 @@ fn density_setting_roundtrips_and_scales_metrics() {
     assert_eq!(decoded.density, theme::Density::Spacious);
 
     let expected = [
-        (theme::Density::Compact, 26., 26., 30., 60., 8.),
-        (theme::Density::Standard, 30., 30., 34., 68., 10.),
-        (theme::Density::Spacious, 36., 34., 40., 76., 14.),
+        (theme::Density::Compact, 24., 24., 28., 60., 8., 2., 6., 12.),
+        (
+            theme::Density::Standard,
+            32.,
+            30.,
+            34.,
+            68.,
+            10.,
+            4.,
+            8.,
+            16.,
+        ),
+        (
+            theme::Density::Spacious,
+            40.,
+            38.,
+            40.,
+            76.,
+            14.,
+            8.,
+            12.,
+            20.,
+        ),
     ];
-    for (density, row, header, logbook, settings_row, card_padding) in expected {
+    for (density, row, header, logbook, settings_row, card_padding, gap, radius, inset) in expected
+    {
         theme::set_density(density);
         assert_eq!(theme::density(), density);
         assert_eq!(theme::row_height(), row);
@@ -4811,6 +4861,9 @@ fn density_setting_roundtrips_and_scales_metrics() {
         assert_eq!(theme::logbook_day_height(), logbook);
         assert_eq!(theme::settings_row_height(), settings_row);
         assert_eq!(theme::kanban_card_padding(), card_padding);
+        assert_eq!(f32::from(theme::paper_gap()), gap);
+        assert_eq!(theme::paper_radius(), radius);
+        assert_eq!(theme::list_inset(), inset);
     }
     assert_eq!(
         theme::Density::Standard.next(),
@@ -5196,4 +5249,76 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     let fuzzy_hits = filter_recent_tasks_scored("周料", &tasks);
     assert_eq!(fuzzy_hits.len(), 1);
     assert_eq!(fuzzy_hits[0].task.id, 2);
+}
+
+#[test]
+fn palette_light_is_feishu_dark_is_linear_with_fixed_arke_geometry() {
+    use gpui_kit::rgb;
+
+    let light = theme::Palette::of(false);
+    assert!(!light.dark);
+    assert_eq!(light.background, rgb(0xF5F6F7).into());
+    assert_eq!(light.layer, rgb(0xFFFFFF).into());
+    assert_eq!(light.stroke, rgb(0xDEE0E3).into());
+    assert_eq!(light.ink, rgb(0x1F2329).into());
+    assert_eq!(light.accent, rgb(0x3370FF).into());
+    assert_eq!(light.danger, rgb(0xD93025).into());
+    assert!(!light.has_aura());
+
+    let dark = theme::Palette::of(true);
+    assert!(dark.dark);
+    assert_eq!(dark.background, rgb(0x0E0E10).into());
+    assert_eq!(dark.layer, rgb(0x161618).into());
+    assert_eq!(dark.layer_strong, rgb(0x1D1D20).into());
+    assert_eq!(dark.ink, rgb(0xEDEDEF).into());
+    assert_eq!(dark.muted, rgb(0xA0A0A8).into());
+    assert_eq!(dark.faint, rgb(0x75757D).into());
+    assert_eq!(dark.accent, rgb(0x5E6AD2).into());
+    assert_eq!(dark.accent_ink, rgb(0x8F98F5).into());
+    assert_eq!(dark.danger, rgb(0xF2784B).into());
+    assert_eq!(dark.warn, rgb(0xF0BF4C).into());
+    assert_eq!(dark.ok, rgb(0x4CB782).into());
+    assert!(!dark.has_aura());
+
+    for p in [light, dark] {
+        // Arke 固定几何：切换明暗不改变圆角/字阶。
+        assert_eq!(p.shape.control, 8.);
+        assert_eq!(p.shape.card, 8.);
+        assert_eq!(p.shape.menu, 12.);
+        assert_eq!(p.shape.menu_item, 8.);
+        assert_eq!(p.shape.chip, 4.);
+        assert_eq!(p.shape.segment_track, 8.);
+        assert_eq!(p.shape.segment_pill, 6.);
+        assert_eq!(p.typography.page_title, 24.);
+        assert_eq!(p.typography.page_title_weight, 600.);
+        assert_eq!(
+            (p.typography.detail_title, p.typography.detail_title_weight),
+            (15., 600.)
+        );
+        assert_eq!(p.typography.mono, 12.);
+        assert_eq!(p.typography.line_height, 1.6);
+        assert!(theme::contrast_ratio(p.ink, p.background) >= 7.0);
+        assert!(theme::contrast_ratio(p.accent, p.background) >= 3.0);
+        assert!(theme::contrast_ratio(p.on_accent, p.accent) >= 3.0);
+    }
+}
+
+#[test]
+fn settings_theme_mode_drives_darkness_without_skin() {
+    let mut settings = gpui_settings::Settings::default();
+    assert_eq!(settings.theme_mode, "system");
+    let encoded = serde_json::to_string(&settings).expect("serialize settings");
+    assert!(!encoded.contains("\"skin\""));
+    let old: gpui_settings::Settings =
+        serde_json::from_str(r#"{"skin":"framework","theme_mode":"light"}"#).unwrap();
+    assert_eq!(old.theme_mode, "light");
+    assert_eq!(old.dark_mode(), Some(false));
+    settings.theme_mode = "dark".into();
+    assert_eq!(settings.dark_mode(), Some(true));
+    settings.theme_mode = "light".into();
+    // 旧主题预设字段保留读写，但不再改变明暗判定。
+    settings.color_palette = "obsidian".into();
+    assert_eq!(settings.dark_mode(), Some(false));
+    let values = gpui_settings::shared_values(&settings);
+    assert!(!values.contains_key("skin"));
 }

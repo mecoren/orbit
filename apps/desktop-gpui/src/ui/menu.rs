@@ -16,25 +16,26 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{self, Palette, RADIUS_CARD};
+use crate::theme::{self, Palette};
 use crate::ui::tokens::FONT_XS;
 
 use super::motion;
 use super::widgets::{self, icons};
 
 const ROW: f32 = 30.;
-const GAP: f32 = 10.;
+const GAP: f32 = 8.;
 const ICON: f32 = 16.;
-const CHEVRON: f32 = 12.;
+const CHEVRON: f32 = 16.;
 const INSET: f32 = 4.;
-const MIN_WIDTH: f32 = 220.;
+const MIN_WIDTH: f32 = 240.;
+const MAX_WIDTH: f32 = 420.;
 const SEPARATOR: f32 = 9.;
-const ICON_ROW: f32 = 36.;
+const ICON_ROW: f32 = 54.;
 const MARGIN: f32 = 8.;
-const ENTER_MS: u64 = 167;
-/// 打开落位尺寸比例（Argus `ENTER_SCALE`）：只参与翻转/落位计算，不改卡面尺寸。
-const ENTER_SCALE: f32 = 0.96;
-const SUBMENU_DELAY_MS: u64 = 250;
+const ENTER_MS: u64 = 80;
+/// 打开落位尺寸比例：Arke 菜单只淡入不缩放。
+const ENTER_SCALE: f32 = 1.;
+const SUBMENU_DELAY_MS: u64 = 180;
 
 /// 菜单项回调：拿窗口与 App（通常是 `WeakEntity<OrbitApp>` 包一层）。
 pub type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -347,7 +348,7 @@ pub fn menu_row_width(
 }
 
 fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
-    let text = crate::theme::font(13.);
+    let text = crate::theme::font(14.);
     let hint = crate::theme::font(12.);
     let width = |value: &str, size: Pixels| f32::from(theme::text_width(value, size, window, cx));
     let mut widest = MIN_WIDTH;
@@ -360,7 +361,7 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
             continue;
         }
         if item.is_icon_row() {
-            let row = 2. * GAP + item.icon_row.len() as f32 * 34.;
+            let row = 2. * GAP + item.icon_row.len() as f32 * 52.;
             widest = widest.max(row + 2. * (INSET + 1.));
             y += ICON_ROW;
             continue;
@@ -375,7 +376,7 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
         y += ROW;
     }
     MenuLayout {
-        width: px(widest),
+        width: px(widest.min(MAX_WIDTH)),
         height: px(y + INSET + 1.),
         tops,
         limited_width: false,
@@ -428,14 +429,14 @@ pub fn submenu_placement(
     viewport_width: f32,
     viewport_height: f32,
 ) -> (f32, f32) {
-    let left = menu_x + 1. + INSET;
-    let right = menu_x + menu_width - (1. + INSET);
+    let left = menu_x + 2.;
+    let right = menu_x + menu_width - 2.;
     let top = menu_y + owner_top;
     let fits_right = submenu_fits_right(menu_x, menu_width, open_width, viewport_width);
     let x = if fits_right {
-        right - 4.
+        right
     } else {
-        (left - open_width + 4.).max(MARGIN)
+        (left - open_width).max(MARGIN)
     };
     let y = (top - 5.)
         .min(viewport_height - MARGIN - full_height)
@@ -446,7 +447,7 @@ pub fn submenu_placement(
 /// 子菜单是否在父菜单右侧展开（打开比例宽度参与判定，与 `submenu_placement`
 /// 同一公式；落位与键盘镜像左右键共用）。
 fn submenu_fits_right(menu_x: f32, menu_width: f32, open_width: f32, viewport_width: f32) -> bool {
-    let right = menu_x + menu_width - (1. + INSET);
+    let right = menu_x + menu_width - 2.;
     right + open_width <= viewport_width - MARGIN
 }
 
@@ -1135,8 +1136,8 @@ impl MenuHost {
                     div()
                         .flex_shrink_0()
                         .h(px(1.))
-                        .mx(px(-INSET))
-                        .my(px(INSET))
+                        .mx(px(4.))
+                        .my(px(4.))
                         .bg(p.stroke)
                         .into_any_element(),
                 );
@@ -1149,7 +1150,7 @@ impl MenuHost {
                     .items_center()
                     .gap(px(2.))
                     .h(px(ICON_ROW))
-                    .px(px(GAP))
+                    .px(px(4.))
                     .w_full();
                 for button in &item.icon_row {
                     let icon = button.icon.clone();
@@ -1164,13 +1165,18 @@ impl MenuHost {
                         div()
                             .id(SharedString::from(format!("menu-icon-{}", button.label)))
                             .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(44.))
+                            .flex()
+                            .flex_col()
                             .items_center()
                             .justify_center()
-                            .size(px(32.))
-                            .rounded(px(theme::RADIUS))
+                            .gap(px(4.))
+                            .rounded(px(crate::theme::radius_control()))
                             .role(Role::Button)
-                            .aria_label(label)
-                            .when(button.checked, |style| style.bg(p.accent_soft()))
+                            .aria_label(label.clone())
+                            .when(button.checked, |style| style.bg(p.hover))
                             .when(!disabled, |style| {
                                 style
                                     .cursor_pointer()
@@ -1186,15 +1192,23 @@ impl MenuHost {
                                     ))
                             })
                             .when(disabled, |style| style.opacity(0.4))
-                            .child(widgets::icon(icon, ICON, color)),
+                            .child(widgets::icon(icon, ICON, color))
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(if button.checked { p.ink } else { p.muted })
+                                    .child(label),
+                            ),
                     );
                 }
                 rows.push(row.into_any_element());
                 continue;
             }
-            let lit = !item.disabled
-                && (hovered == Some(index)
-                    || (lit_active && active == Some(index))
+            let hover_lit = !item.disabled && hovered == Some(index);
+            let strong_lit = !item.disabled
+                && ((lit_active && active == Some(index))
                     || (!submenu && sub_owner == Some(index)));
             let color = if item.disabled {
                 p.faint
@@ -1210,6 +1224,9 @@ impl MenuHost {
             };
             let icon_color = if item.disabled {
                 p.faint
+            } else if item.checked {
+                // Arke：命令菜单的勾选是 muted，不用强调色抢眼。
+                p.muted
             } else {
                 item.icon
                     .as_ref()
@@ -1224,7 +1241,7 @@ impl MenuHost {
                 .h(px(ROW))
                 .px(px(GAP))
                 .gap(px(GAP))
-                .rounded(px(theme::RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .text_color(color)
                 .whitespace_nowrap()
                 // 无障碍：行是菜单项，选中/勾选态进 aria（Argus 行语义）。
@@ -1236,7 +1253,8 @@ impl MenuHost {
                     row.aria_expanded(sub_owner == Some(index))
                 })
                 .when(item.checked, |row| row.aria_selected(true))
-                .when(lit, |row| row.bg(p.hover))
+                .when(hover_lit, |row| row.bg(p.hover))
+                .when(strong_lit, |row| row.bg(p.hover_strong))
                 .when(!item.disabled, |row| row.cursor_pointer())
                 .child(
                     div()
@@ -1264,7 +1282,7 @@ impl MenuHost {
                             .ml_auto()
                             .flex_shrink_0()
                             .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.faint)
+                            .text_color(p.muted)
                             .child(detail),
                     )
                 })
@@ -1383,10 +1401,9 @@ impl MenuHost {
             .pl(px(INSET))
             // 滚动时右侧让出 10px 滚动条槽（Argus 同口径）。
             .pr(px(if scrollable { INSET + 10. } else { INSET }))
-            .border_1()
-            .border_color(palette.stroke_strong)
-            .rounded(px(RADIUS_CARD))
+            .rounded(px(crate::theme::radius_menu()))
             .bg(palette.flyout.opacity(1.))
+            .shadow(crate::ui::motion::menu_shadow_for(palette.dark))
             .text_size(crate::theme::font(theme::FONT_BASE))
             .text_color(palette.ink)
             .occlude()

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// `theme_mode`：system / dark / light。
+    /// `theme_mode`：system / dark / light（浅色飞书色板，深色 Linear 色板）。
     pub theme_mode: String,
     /// 主题预设：`system`（默认 Apple 基底）/ obsidian / deep-sea / twilight /
     /// emerald-night / daylight；`custom` 仅作共享值写出口径（由 accent/custom 主题派生）。
@@ -60,7 +60,7 @@ pub struct Settings {
     /// 本机设备标识（对齐 React 的 `orbit_device_id`；云端清单/备份命名使用）。
     /// None = 首次启动时生成并落盘。
     pub device_id: Option<String>,
-    /// 详情面板宽度（Argus 可拖 248–520；默认 348）。
+    /// 详情面板宽度（0 = 未自定义，按窗口内容宽 22% clamp 280–380 自动计算；可拖 280–640）。
     pub details_width: f32,
     /// 日历日期口径：`due`（默认）/ `start`（对齐 Tauri `todo_calendar_date_field`）。
     pub calendar_date_field: String,
@@ -131,7 +131,7 @@ impl Default for Settings {
             desc_preview_delay_ms: 800,
             constant_interval_ms: 5 * 60_000,
             device_id: None,
-            details_width: crate::theme::DETAILS_WIDTH,
+            details_width: 0.,
             calendar_date_field: "due".into(),
             accent_color: None,
             follow_system_accent: true,
@@ -155,12 +155,7 @@ impl Default for Settings {
 
 impl Settings {
     /// 用户明确指定的暗色；`system` 返回 None 交给窗口外观判定。
-    ///
-    /// 预设自带固定亮暗基底（对齐 Tauri 预设 `.dark` 语义），优先于 theme_mode。
     pub fn dark_mode(&self) -> Option<bool> {
-        if let Some(preset) = crate::theme::preset_info(&self.color_palette) {
-            return Some(preset.dark);
-        }
         match self.theme_mode.as_str() {
             "dark" => Some(true),
             "light" => Some(false),

@@ -1,29 +1,25 @@
-//! 分段控件（Argus `.segmented` 口径）。
+//! 分段控件（Arke 规格）。
 //!
-//! 规格逐字取自 Argus `widgets.rs:569-775`：
-//! - 轨道：`layer` 底 + 1px `stroke`、6 圆角、2 内边距、2 间距；
-//! - 选项：高 26、纯图标 px8（图标 16）/ 带文字 px10、4 圆角、13px；
-//! - 选中是 `control_checked` 浮起胶囊（1px `stroke` + 0 1 2 8% 阴影），
-//!   图标/文字 `ink`；未选中 `muted`，hover `hover` + ink；
-//! - 切换只动胶囊位置与宽度（transform），250ms `ease_move`；减少动效直接落位。
-//!
-//! 宽度不跑 DirectWrite 量文本：纯图标固定 32；带文字按 13px 全角步进估算
-//! （与页签栏同口径），避免首帧为每项排一次字。
+//! - 轨道：凹槽底（浅色 ink 6%，深色画布色）、8 圆角、2 内边距、2 间距、无边框；
+//! - 选项：高 28、纯图标 px8 / 带文字 px10、6 圆角、14px；
+//! - 选中块抬起：白/浮层面 + `elev_thumb` 轻阴影 + 正文色、Regular 字重；
+//!   未选中 `muted`，hover `hover` + ink；
+//! - 切换只动选中片位置与宽度（transition），减少动效直接落位。
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::theme::Palette;
 
-use super::tokens::{FONT_SM, ICON_MD, RADIUS_PILL, SPACE_SM, SPACE_XXL};
+use super::tokens::{FONT_SM, ICON_MD, SPACE_SM, SPACE_XXL};
 use super::widgets;
 use crate::ui::motion;
 
 /// 轨道内边距 / 选项间距（Argus p2/gap2）。
 const TRACK_PAD: f32 = 2.;
 const GAP: f32 = 2.;
-/// 选项高（Argus 26）。
-const OPTION_HEIGHT: f32 = 26.;
+/// 选项高（Arke 28 档）。
+const OPTION_HEIGHT: f32 = 28.;
 /// 纯图标选项宽：16 图标 + 左右各 8。
 const ICON_OPTION_WIDTH: f32 = ICON_MD + 16.;
 
@@ -138,29 +134,25 @@ pub fn segments_at_epoch<T: 'static>(
         cx,
     );
 
+    let track_bg = if palette.dark {
+        palette.background
+    } else {
+        palette.on_card(palette.ink.opacity(0.06))
+    };
+    let thumb_bg = if palette.dark {
+        crate::theme::mix(palette.layer, palette.ink, 0.08)
+    } else {
+        palette.card()
+    };
     let pill = div()
         .absolute()
-        .top(px(1.))
-        .bottom(px(1.))
-        .left(px(x - 1.))
-        .w(px(pill_width + 2.))
-        .rounded(px(RADIUS_PILL))
-        .child(
-            div()
-                .size_full()
-                .rounded(px(RADIUS_PILL))
-                .bg(palette.accent),
-        )
-        // 亮色 `control_checked` 不透明时才给浮起阴影（暗色 0.12 叠层不需要）。
-        .when(palette.control_checked.a >= 1., |pill| {
-            pill.shadow(vec![gpui_kit::BoxShadow {
-                color: hsla(0., 0., 0., 0.08),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(2.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-        });
+        .top(px(TRACK_PAD))
+        .bottom(px(TRACK_PAD))
+        .left(px(x))
+        .w(px(pill_width))
+        .rounded(px(palette.radius_segment_pill()))
+        .bg(thumb_bg)
+        .shadow(motion::thumb_shadow(palette.dark));
 
     let mut track = div()
         .id(id)
@@ -170,19 +162,13 @@ pub fn segments_at_epoch<T: 'static>(
         .gap(px(GAP))
         .p(px(TRACK_PAD))
         .flex_shrink_0()
-        .border_1()
-        .border_color(palette.stroke)
-        .rounded(px(RADIUS_PILL))
-        .bg(palette.control)
+        .rounded(px(palette.radius_segment_track()))
+        .bg(track_bg)
         .child(pill);
 
     for (index, item) in items.iter().enumerate() {
         let chosen = index == selected;
-        let color = if chosen {
-            palette.on_accent
-        } else {
-            palette.muted
-        };
+        let color = if chosen { palette.ink } else { palette.muted };
         let hover = palette.hover;
         let ink = palette.ink;
         let handler = on_click.clone();
@@ -195,7 +181,7 @@ pub fn segments_at_epoch<T: 'static>(
             .gap(px(SPACE_SM))
             .h(px(OPTION_HEIGHT))
             .w(px(widths[index]))
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(palette.radius_segment_pill()))
             .text_size(crate::theme::font(FONT_SM))
             .text_color(color)
             .when_some(item.weight, |option, weight| {

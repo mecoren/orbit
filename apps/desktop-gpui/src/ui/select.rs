@@ -20,7 +20,7 @@ use gpui_kit::*;
 
 use crate::theme::{self, Palette};
 
-use super::tokens::{FONT_SM, RADIUS};
+use super::tokens::FONT_SM;
 use super::widgets;
 
 /// 选项行高（Argus `ITEM`）。
@@ -116,7 +116,7 @@ pub fn select_button(
         .h(px(32.))
         .pl(px(11.))
         .pr(px(10.))
-        .rounded(px(RADIUS))
+        .rounded(px(crate::theme::radius_control()))
         // Argus 非 compact select：1px stroke + 控件面，13px/ChevronDown 12。
         .border_1()
         .border_color(p.stroke)
@@ -529,7 +529,7 @@ impl Render for SelectHost {
                     .px(px(12.))
                     .flex()
                     .items_center()
-                    .rounded(px(4.))
+                    .rounded(px(crate::theme::radius_chip()))
                     .whitespace_nowrap()
                     .when(index == active, |row| row.bg(p.hover))
                     .active(move |style| style.bg(p.press))
@@ -582,7 +582,7 @@ impl Render for SelectHost {
             .top(card_top)
             .w(size.width)
             .h(px(card_height.max(1.)))
-            .rounded(px(theme::RADIUS_CARD))
+            .rounded(px(crate::theme::radius_menu()))
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)

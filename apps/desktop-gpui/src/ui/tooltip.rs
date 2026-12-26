@@ -36,12 +36,11 @@ pub fn tooltip(palette: &Palette, text: impl Into<SharedString>) -> Tooltip {
         .font(theme::fonts::tooltip_font())
         .text_size(crate::theme::font(12.))
         .line_height(relative(4. / 3.))
-        // Argus 组件默认 tooltip 取 popover 面（`theme.colors.popover = p.flyout`），
-        // 不是 `tip`；px8/py2、r6 同源。
+        // Arke tooltip：overlay 面、圆角 8、内边距 8×4、12px。
         .bg(palette.flyout)
-        .border_color(palette.stroke)
-        .rounded(px(theme::RADIUS_MENU))
-        .py(px(2.))
+        .border_color(palette.flyout)
+        .rounded(px(8.))
+        .py(px(4.))
         .px(px(8.))
 }
 
@@ -223,14 +222,12 @@ impl Render for TooltipHost {
             .left(x)
             .top(y)
             .w(px(width))
-            // Argus 组件默认 tooltip：popover 底、px8/py2、r6（widgets.rs 只覆字体，
-            // 不覆内距/圆角；此前按 tips.rs 取到的 6/4/r4 系误读）。
+            // Arke tooltip：overlay 面、px8/py4、r8、elev_tooltip。
             .px(px(8.))
-            .py(px(2.))
-            .rounded(px(theme::RADIUS_MENU))
-            .border_1()
-            .border_color(p.stroke)
+            .py(px(4.))
+            .rounded(px(8.))
             .bg(p.flyout)
+            .shadow(super::motion::tooltip_shadow(p.dark))
             .font(theme::fonts::tooltip_font())
             .text_size(crate::theme::font(12.))
             .line_height(relative(4. / 3.))

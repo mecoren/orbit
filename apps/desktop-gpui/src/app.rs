@@ -36,7 +36,7 @@ use crate::quick_add::{self, QuickInputContext};
 use crate::service::{self, BootOutcome, CoreService, Snapshot};
 use crate::settings;
 use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode};
-use crate::theme::{self, Palette, mix};
+use crate::theme::{self, Palette};
 use crate::ui::menu::{MenuAnchor, MenuHost, MenuIconButton, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::motion;
 use crate::ui::select::SelectHost;
@@ -169,8 +169,6 @@ fn status_label(status: u8) -> &'static str {
         _ => "已完成",
     }
 }
-const FAVORITE_COLOR: u32 = 0xFACC15;
-const DONE_COLOR: u32 = 0x22C55E;
 const DAY_MS: i64 = 86_400_000;
 
 /// 快照装载覆盖的表（`service::load_snapshot` 的查询面）。
@@ -480,7 +478,7 @@ impl Render for CalendarDragPreview {
         div()
             .px(px(SPACE_SM))
             .py(px(2.))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .bg(p.accent)
             .text_color(p.on_accent)
             .text_size(crate::theme::font(FONT_XS))
@@ -851,6 +849,14 @@ pub struct OrbitApp {
     /// （X32-1；`on_prepaint` 每帧写入，下一帧生效）。
     toolbar_brand_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     toolbar_actions_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// Arke 视图选项浮层：是否展开、触发钮上一帧 bounds、入场动画序号、键盘焦点槽位。
+    view_options_open: bool,
+    view_options_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    view_options_seq: u64,
+    view_options_focus: FocusHandle,
+    view_options_focus_idx: usize,
+    /// 浮层焦点环仅在键盘导航后显示（鼠标打开不抢焦点视觉，Arke 同口径）。
+    view_options_keyboard: bool,
     /// 右下角操作反馈（Argus Toast 栈；独立宿主，ticker 只重绘自身，P14）。
     toast_host: Entity<crate::ui::toast::ToastHost>,
     /// 验收探针：Toast 场景只推一次。
@@ -1271,6 +1277,7 @@ impl OrbitApp {
             _ => settings.density,
         };
         theme::set_density(density);
+        // 主题只由主题模式决定：浅色用飞书色板，深色用 Linear 色板。
         let dark = settings::initial_dark_for(&settings).unwrap_or_else(|| {
             matches!(
                 window.appearance(),
@@ -1290,18 +1297,7 @@ impl OrbitApp {
             .and_then(|value| value.parse().ok())
             .unwrap_or(settings.font_weight_level);
         theme::set_font_weight_level(weight_level);
-        // 截图/验收辅助：ORBIT_START_PALETTE_PRESET 直接指定主题预设（高 DPI 矩阵）。
-        let palette_preset = std::env::var("ORBIT_START_PALETTE_PRESET")
-            .unwrap_or_else(|_| settings.color_palette.clone());
-        theme::set_palette_preset(&palette_preset);
         theme::set_font_family(settings.font_family.as_deref());
-        theme::set_follow_system_accent(settings.follow_system_accent);
-        theme::set_accent_override(
-            settings
-                .accent_color
-                .as_deref()
-                .and_then(settings::parse_hex_color),
-        );
         theme::apply(dark, Some(window), cx);
 
         let mut prefs = Prefs::from_settings(&settings);
@@ -1346,12 +1342,22 @@ impl OrbitApp {
         let focus = cx.focus_handle();
         let confirm_focus = cx.focus_handle();
         let overlay_focus = cx.focus_handle();
+        let view_options_focus = cx.focus_handle();
         let details_resize_focus = cx.focus_handle();
         let sidebar_resize_focus = cx.focus_handle();
         let sidebar_width = prefs
             .sidebar_width
             .map(theme::clamp_nav_width)
             .unwrap_or(theme::NAV_WIDTH);
+        let details_width_initial = {
+            let viewport_width = f32::from(window.viewport_size().width);
+            let nav_effective = if prefs.sidebar_collapsed.unwrap_or(viewport_width < 1024.) {
+                theme::NAV_RAIL
+            } else {
+                sidebar_width
+            };
+            theme::resolve_details_width(settings.details_width, viewport_width, nav_effective)
+        };
 
         let password = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1486,10 +1492,7 @@ impl OrbitApp {
             selected_task: None,
             context_row: None,
             details_open: true,
-            details_width: theme::clamp_details_width(
-                settings.details_width,
-                f32::from(window.viewport_size().width),
-            ),
+            details_width: details_width_initial,
             details_drag: None,
             details_resize_focus,
             sidebar_width,
@@ -1536,6 +1539,12 @@ impl OrbitApp {
             search_seq: 0,
             toolbar_brand_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             toolbar_actions_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            view_options_open: std::env::var_os("ORBIT_START_VIEW_OPTIONS").is_some(),
+            view_options_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            view_options_seq: 1,
+            view_options_focus,
+            view_options_focus_idx: 0,
+            view_options_keyboard: false,
             toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
             toast_probed: false,
             focus_probe: 0,
@@ -1892,39 +1901,6 @@ impl OrbitApp {
                     };
                     this.set_theme_mode(mode, window, cx);
                 }
-                SettingsEvent::PaletteChanged(id) => {
-                    theme::set_palette_preset(id);
-                    let settings = crate::settings::load();
-                    let dark = settings.dark_mode().unwrap_or_else(|| {
-                        matches!(
-                            window.appearance(),
-                            WindowAppearance::Dark | WindowAppearance::VibrantDark
-                        )
-                    });
-                    this.dark = dark;
-                    this.theme_mode = settings.theme_mode.clone();
-                    theme::set_accent_override(
-                        settings
-                            .accent_color
-                            .as_deref()
-                            .and_then(settings::parse_hex_color),
-                    );
-                    theme::set_follow_system_accent(settings.follow_system_accent);
-                    theme::apply(dark, Some(window), cx);
-                    if !theme::high_contrast() && std::env::var_os("ORBIT_OPAQUE_WINDOW").is_none()
-                    {
-                        window.set_background_appearance(if dark {
-                            WindowBackgroundAppearance::Opaque
-                        } else {
-                            WindowBackgroundAppearance::MicaBackdrop
-                        });
-                    }
-                    this.stats_view.update(cx, |page, cx| {
-                        page.set_palette(dark);
-                        cx.notify();
-                    });
-                    cx.notify();
-                }
                 SettingsEvent::FontSizeChanged(level) => {
                     // 设置页走 300ms 去抖写盘，这里按事件携带的档位直接换算，
                     // 不能读文件（可能尚未落盘）。
@@ -1951,19 +1927,6 @@ impl OrbitApp {
                     theme::set_font_family(family.as_deref());
                     theme::apply(this.dark, Some(window), cx);
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
-                    cx.notify();
-                }
-                SettingsEvent::AccentChanged(value) => {
-                    theme::set_palette_preset("system");
-                    theme::set_accent_override(
-                        value.as_deref().and_then(settings::parse_hex_color),
-                    );
-                    theme::apply(this.dark, Some(window), cx);
-                    cx.notify();
-                }
-                SettingsEvent::FollowSystemAccentChanged(follow) => {
-                    theme::set_follow_system_accent(*follow);
-                    theme::apply(this.dark, Some(window), cx);
                     cx.notify();
                 }
                 SettingsEvent::ReduceMotionChanged(value) => {
@@ -3730,7 +3693,7 @@ impl OrbitApp {
                     .gap(px(3.))
                     .h(px(20.))
                     .px(px(6.))
-                    .rounded(px(4.))
+                    .rounded(px(crate::theme::radius_chip()))
                     .bg(p.accent_soft())
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.accent)
@@ -4937,28 +4900,39 @@ impl Render for OrbitApp {
                     // 布局位置不变（vendor paint_transform 退出构建链）。
                     wrapper.top(px(shift)).into_any_element()
                 };
-                let mut right = div().flex().flex_col().flex_1().min_w_0();
-                // 顶部页签已撤：只有待办页保留动作工具行，其他页面直接接内容。
-                if self.page == Page::Todo {
-                    right = right.child(self.page_bar(window, cx));
-                }
-                let right = right.child(content);
-                div()
+                let mut paper = div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
+                    .mr(theme::paper_gap())
+                    .mb(theme::paper_gap())
+                    .rounded(px(theme::paper_radius()))
+                    .bg(p.layer)
+                    .shadow(motion::paper_shadow(p.dark))
+                    .overflow_hidden();
+                // 待办页保留 44px 面板工具行；其他页面直接接内容（各自维护页头）。
+                if self.page == Page::Todo {
+                    paper = paper.child(self.page_bar(window, cx));
+                }
+                paper = paper.child(content).child(self.status_bar(cx));
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
+                    .child(sidebar)
                     .child(
                         div()
                             .flex()
+                            .flex_col()
                             .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .child(sidebar)
-                            .child(right),
+                            .min_w_0()
+                            .h_full()
+                            .child(paper),
                     )
-                    .child(self.status_bar(cx))
                     .into_any_element()
             }
         };
@@ -4993,6 +4967,11 @@ impl Render for OrbitApp {
             root_children.push(self.toolbar(window, cx).into_any_element());
         }
         root_children.push(shell_body);
+        if self.phase == Phase::Ready
+            && let Some(options) = self.view_options_overlay(&p, window, cx)
+        {
+            root_children.push(options);
+        }
         // 遮罩位于页面之上、全部对话框之下（Argus 单一共享 Scrim 层同口径）。
         root_children.push(crate::ui::scrim::scrim_layer(&self.scrim, &p, window));
         root_children.push(confirm);
@@ -5073,7 +5052,7 @@ impl Render for OrbitApp {
                         .pl(px(12.))
                         .pr(px(8.))
                         .py(px(10.))
-                        .rounded(px(RADIUS_CARD))
+                        .rounded(px(crate::theme::radius_card()))
                         .border_1()
                         .border_color(p.stroke_strong)
                         .bg(p.flyout.opacity(1.))
@@ -5150,7 +5129,7 @@ impl Render for OrbitApp {
                                 .flex_col()
                                 .items_center()
                                 .gap(px(SPACE_MD))
-                                .rounded(px(RADIUS_CARD))
+                                .rounded(px(crate::theme::radius_card()))
                                 .border_1()
                                 .border_color(p.stroke_strong)
                                 .bg(p.flyout)
@@ -5184,8 +5163,8 @@ impl Render for OrbitApp {
             .text_color(p.ink)
             .font(theme::fonts::ui_font())
             .text_size(crate::theme::font(FONT_SM))
-            // Argus 基线行高 1.4（GPUI 默认 1.618 会让多行正文高 23%）。
-            .line_height(relative(theme::LINE_HEIGHT))
+            // 飞书规范正文行高 15/24 = 1.6。
+            .line_height(relative(theme::line_height()))
             .track_focus(&self.focus)
             .on_mouse_up(
                 MouseButton::Left,
@@ -5231,6 +5210,57 @@ impl Render for OrbitApp {
                 let modifiers = &event.keystroke.modifiers;
                 // 退出前同步期间整窗阻塞：不再执行全局快捷键或列表导航。
                 if this.quitting {
+                    return;
+                }
+                // 视图选项浮层打开时独占键盘：Esc 先收起，Tab/方向键在 10 个
+                // 控件间循环，Enter/Space 激活当前槽位；其余快捷键不穿透。
+                if this.view_options_open {
+                    match key {
+                        "escape" => {
+                            this.close_view_options(window, cx);
+                            cx.stop_propagation();
+                        }
+                        "tab" => {
+                            let delta = if modifiers.shift { -1 } else { 1 };
+                            this.view_options_focus_idx =
+                                logic::view_options_focus_step(this.view_options_focus_idx, delta);
+                            this.view_options_keyboard = true;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                        "down" | "right" => {
+                            this.view_options_focus_idx =
+                                logic::view_options_focus_step(this.view_options_focus_idx, 1);
+                            this.view_options_keyboard = true;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                        "up" | "left" => {
+                            this.view_options_focus_idx =
+                                logic::view_options_focus_step(this.view_options_focus_idx, -1);
+                            this.view_options_keyboard = true;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                        "home" => {
+                            this.view_options_focus_idx = 0;
+                            this.view_options_keyboard = true;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                        "end" => {
+                            this.view_options_focus_idx = logic::VIEW_OPTIONS_FOCUS_COUNT - 1;
+                            this.view_options_keyboard = true;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                        "enter" | "space" => {
+                            let index = this.view_options_focus_idx;
+                            this.activate_view_option(index, window, cx);
+                            cx.stop_propagation();
+                        }
+                        _ => {}
+                    }
                     return;
                 }
                 // 设置页全窗模态（同步恢复 / CSV 导入）独占键盘：只响应 Esc 关闭，
@@ -5415,11 +5445,11 @@ impl Render for OrbitApp {
 fn project_color(hex: &str) -> Hsla {
     let value = hex.trim().trim_start_matches('#');
     if value.len() != 6 {
-        return Hsla::from(rgb(state::TODO_ACCENT));
+        return Hsla::from(rgb(crate::theme::todo_accent_hex()));
     }
     u32::from_str_radix(value, 16)
         .map(|value| Hsla::from(rgb(value)))
-        .unwrap_or_else(|_| Hsla::from(rgb(state::TODO_ACCENT)))
+        .unwrap_or_else(|_| Hsla::from(rgb(crate::theme::todo_accent_hex())))
 }
 
 fn priority_label(level: i32) -> &'static str {
@@ -5540,7 +5570,7 @@ mod tests {
         let color = project_color("#3B82F6");
         let _ = color;
         let fallback = project_color("bogus");
-        let accent = Hsla::from(rgb(state::TODO_ACCENT));
+        let accent = Hsla::from(rgb(crate::theme::todo_accent_hex()));
         assert_eq!(fallback, accent);
     }
 }

@@ -26,21 +26,30 @@ impl OrbitApp {
                 div()
                     .size_full()
                     .flex()
+                    .flex_col()
                     .items_center()
                     .justify_center()
+                    .gap(px(SPACE_MD))
+                    .child(widgets::icon(icons::PANEL, 32., p.faint))
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_MD))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted)
+                            .child("任务预览"),
+                    )
                     .child(
                         div()
                             .px(px(SPACE_XL))
                             .text_center()
                             .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
+                            .text_color(p.faint)
                             .child("选中左侧任务查看详情"),
                     )
                     .into_any_element()
             };
-        // R2：内容从右侧 24px 滑入并淡入；关闭时随宽度收缩同步退场。
-        // Argus widgets.rs 1812-1828：位移按设备像素取整，避免动画期间正文发虚。
-        let slide = window.pixel_snap_point(point(px(24. * (1. - progress)), px(0.)));
+        // Arke 预览栏：从右侧 12px 滑入并淡入；关闭时随宽度收缩同步退场。
+        let slide = window.pixel_snap_point(point(px(12. * (1. - progress)), px(0.)));
         let inner = div()
             .relative()
             .left(slide.x)
@@ -48,30 +57,53 @@ impl OrbitApp {
             .w_full()
             .child(inner);
         let focused = self.details_resize_focus.is_focused(window);
-        // Apple 风格浮起详情卡：air 底内嵌 26pt 圆角白卡（hairline + 轻阴影），
-        // 与左侧菜单浮卡同一层次；左缘 6px 拖拽热区贴卡片左缘外侧。
+        // 纸面内嵌预览列：左侧 1px hairline，无独立卡片/外边距；拖拽热区跨在分隔线上。
+        let resizing = self.details_drag.is_some();
+        let grip = div()
+            .absolute()
+            .top(relative(0.5))
+            .mt(px(-20.))
+            .left(px(-1.5))
+            .w(px(3.))
+            .h(px(40.))
+            .rounded(px(crate::theme::radius_pill()))
+            .bg(if resizing || focused {
+                p.accent
+            } else {
+                p.stroke_strong
+            })
+            .when(!resizing && !focused, |g| {
+                g.opacity(0.)
+                    .group_hover("details-splitter", |style| style.opacity(1.))
+            });
         div()
+            .id("details-pane")
+            .group("details-splitter")
             .relative()
             .flex_shrink_0()
             .h_full()
             .w(width)
-            .py(px(SPACE_MD))
-            .pr(px(SPACE_MD))
+            .border_l_1()
+            .border_color(p.stroke)
+            .bg(p.layer)
             .opacity(progress)
-            .child(widgets::card(&p).relative().w_full().h_full().child(inner))
+            .child(inner)
             .child(
-                // 左缘 6px 拖拽热区（Argus 详情面板 248–520，双击复位）。
-                // R3：可聚焦，←/→ 步进 16、Home/End 到上下限。
+                // 12px 热区 + 3px 圆角握把（Arke 分隔条口径）。
                 div()
                     .id("details-resize-handle")
                     .absolute()
-                    .left(px(-3.))
-                    .top(px(SPACE_MD))
-                    .bottom(px(SPACE_MD))
-                    .w(px(6.))
+                    .left(px(-6.))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .track_focus(&self.details_resize_focus)
-                    .when(focused, |style| style.bg(p.accent.opacity(0.45)))
+                    .when(focused, |style| style.bg(p.accent.opacity(0.12)))
                     .cursor(CursorStyle::ResizeLeftRight)
+                    .child(grip)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -98,9 +130,9 @@ impl OrbitApp {
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_details_drag(cx)),
                     )
-                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         if event.click_count() == 2 {
-                            this.details_width = theme::DETAILS_WIDTH;
+                            this.details_width = this.default_details_width_for(window);
                             this.end_details_drag(cx);
                         }
                     }))
@@ -125,6 +157,17 @@ impl OrbitApp {
                     })),
             )
             .into_any_element()
+    }
+    /// 双击分离条复位：按当前窗口内容宽 22% 重算默认宽度（Arke 口径）。
+    fn default_details_width_for(&self, window: &Window) -> f32 {
+        let viewport = f32::from(window.viewport_size().width);
+        let nav = if self.prefs.sidebar_collapsed.unwrap_or(viewport < 1024.) {
+            theme::NAV_RAIL
+        } else {
+            self.sidebar_width
+        };
+        let content = (viewport - nav - f32::from(theme::paper_gap())).max(0.);
+        theme::clamp_details_width(theme::default_details_width(content), viewport)
     }
     /// 结束详情拖拽并落盘宽度；无拖拽时是空操作。
     pub(super) fn end_details_drag(&mut self, cx: &mut Context<Self>) {

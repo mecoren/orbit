@@ -24,7 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::date_utils;
-use crate::theme::{self, Palette};
+use crate::theme::Palette;
 use crate::ui::tokens::{FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -424,7 +424,7 @@ impl DatePicker {
             .gap(px(1.))
             .w(px(CELL))
             .h(px(CELL_HEIGHT))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .cursor_pointer()
             .text_color(if is_selected {
                 p.on_accent
@@ -465,15 +465,15 @@ impl DatePicker {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(theme::RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .bg(if *is_holiday {
-                        Hsla::from(gpui_kit::rgb(0x4c7df0))
+                        p.holiday_bg()
                     } else {
-                        Hsla::from(gpui_kit::rgb(0xff7043))
+                        p.workday_bg()
                     })
                     .text_size(crate::theme::font(10.))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(Hsla::from(gpui_kit::rgb(0xffffff)))
+                    .text_color(p.calendar_badge_fg())
                     .child(if *is_holiday { "休" } else { "班" }),
             );
         }
@@ -528,7 +528,7 @@ impl DatePicker {
             .gap(px(SPACE_XS))
             .h(px(28.))
             .px(px(SPACE_MD))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(if active { p.accent } else { p.stroke })
             .focus_visible(move |style| {
@@ -583,7 +583,7 @@ impl DatePicker {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(if active { p.accent } else { p.stroke })
                         .focus_visible(move |style| {
@@ -683,7 +683,7 @@ impl DatePicker {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(if active { p.accent } else { p.stroke })
                         .focus_visible(move |style| {
@@ -798,7 +798,7 @@ impl DatePicker {
                     .w(px(44.))
                     .h(px(30.))
                     .px(px(6.))
-                    .rounded(px(theme::RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -828,7 +828,7 @@ impl DatePicker {
                     .w(px(44.))
                     .h(px(30.))
                     .px(px(6.))
-                    .rounded(px(theme::RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -997,7 +997,7 @@ impl DatePicker {
             .flex()
             .items_center()
             .justify_center()
-            .bg(Hsla::from(rgb(0x000000)).opacity(0.32))
+            .bg(crate::theme::modal_scrim())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _window, cx| this.close(cx)),

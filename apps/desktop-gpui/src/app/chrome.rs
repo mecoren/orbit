@@ -18,28 +18,22 @@ impl OrbitApp {
     pub(super) fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
         let filled = !self.keyword.is_empty();
-        let border = if filled {
-            p.accent.opacity(0.55)
+        let border = if self.search_focused || filled {
+            p.accent
         } else {
             p.stroke
         };
-        let bg = if filled {
-            mix(p.control, p.accent, 0.09)
-        } else if self.search_focused {
-            p.layer_strong
-        } else {
-            p.control
-        };
-        // Argus 搜索框：30% 视口宽、上限 480；图标 10 内缩，文字 34 起。
+        let bg = if filled { p.accent_soft() } else { p.control };
+        // 飞书文档式搜索框：30% 视口宽、上限 480；白底 8 圆角 + 1px 细线。
         let width = (f32::from(window.viewport_size().width) * 0.3).clamp(280., 480.);
 
-        let mut field = div()
+        let field = div()
             .relative()
             .flex()
             .items_center()
             .w(px(width))
             .h(px(32.))
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(border)
             .bg(bg)
@@ -64,33 +58,12 @@ impl OrbitApp {
                         .accessibility_id("search-input")
                         .aria_label("搜索任务"),
                 ),
-            );
-        if !filled && !self.search_focused {
-            // Argus layout.rs 986-997：搜索框提示是单个 11px 键帽，不按 `+` 拆分。
-            field = field.child(crate::ui::field::search_hint(&p, "Ctrl+F"));
-        }
-        // 聚焦 2px / 过滤 1px 强调底线；空闲画 1px control_edge（Argus 搜索框口径）。
-        // 底线画在「无 border 的外层」上（Argus layout.rs 1013-1019）：框自己的
-        // border 会盖住内部 bottom_0 的线，聚焦底线只剩 1px 可见。空闲态
-        // control_edge 仍贴框内下缘（bottom -1）盖住 1px 描边。
-        if !self.search_focused && !filled {
-            field = field.child(crate::ui::field::control_edge(&p));
-        }
-        let mut outer = div().relative().h(px(32.)).w(px(width)).child(field);
-        if self.search_focused {
-            outer = outer.child(crate::ui::field::accent_edge(&p));
-        } else if filled {
-            outer = outer.child(
-                div()
-                    .absolute()
-                    .left(px(1.))
-                    .right(px(1.))
-                    .bottom_0()
-                    .h(px(1.))
-                    .bg(p.accent),
-            );
-        }
-        let field = outer;
+            )
+            .when(!filled && !self.search_focused, |field| {
+                // Argus layout.rs 986-997：搜索框提示是单个 11px 键帽，不按 `+` 拆分。
+                field.child(crate::ui::field::search_hint(&p, "Ctrl+F"))
+            });
+        let field = field;
 
         let mut actions = div()
             .id("toolbar-actions")
@@ -241,8 +214,7 @@ impl OrbitApp {
             .items_center()
             .h(px(theme::TOOLBAR_HEIGHT))
             .w_full()
-            // Argus layout.rs：标题栏无底部分隔线（内容自身留白分层）。
-            .bg(p.background)
+            // 标题栏透明让出顶部晨雾光带；无底部分隔线（内容自身留白分层）。
             // 品牌块与中部空白都可拖动窗口（Argus caption.rs 46-90：标题行除
             // 控件外整条为 Drag 区）。caption 三键自己注册命中的区域。
             .child(
@@ -319,6 +291,278 @@ impl OrbitApp {
         Some(crate::ui::tooltip::trigger("tip-caption-pin", tip, button, cx).into_any_element())
     }
 
+    /// Arke 视图选项浮层：320 宽、p8、圆角 12、`elev_3`，展开布局 / 列表密度 / 开关。
+    pub(super) fn view_options_overlay(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.view_options_open {
+            return None;
+        }
+        let viewport = window.viewport_size();
+        let anchor = self.view_options_bounds.get().unwrap_or_else(|| {
+            Bounds::new(
+                point(
+                    px(f32::from(viewport.width) - 92.),
+                    px(theme::TOOLBAR_HEIGHT + 10.),
+                ),
+                size(px(22.), px(28.)),
+            )
+        });
+        let width = 320.;
+        let height = 242.;
+        let margin = 8.;
+        let left = (f32::from(anchor.origin.x) + f32::from(anchor.size.width) - width).clamp(
+            margin,
+            (f32::from(viewport.width) - width - margin).max(margin),
+        );
+        let below = f32::from(anchor.origin.y) + f32::from(anchor.size.height) + 6.;
+        let top = if below + height > f32::from(viewport.height) - margin {
+            (f32::from(anchor.origin.y) - 6. - height).max(margin)
+        } else {
+            below
+        };
+        let p = *p;
+        let focus_idx = self.view_options_focus_idx;
+        let show_focus = self.view_options_keyboard;
+        let scrim = div()
+            .id("view-options-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.close_view_options(window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        let track_bg = if p.dark {
+            p.background
+        } else {
+            p.on_card(p.ink.opacity(0.06))
+        };
+        let thumb_bg = if p.dark {
+            crate::theme::mix(p.layer, p.ink, 0.08)
+        } else {
+            p.card()
+        };
+        let mut layouts = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(track_bg);
+        for (index, mode) in ViewMode::ALL.into_iter().enumerate() {
+            let selected = self.prefs.view_mode == mode;
+            let focused = show_focus && focus_idx == index;
+            layouts = layouts.child(
+                div()
+                    .id(("view-option-layout", index))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(52.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if focused {
+                        p.accent
+                    } else {
+                        p.accent.opacity(0.)
+                    })
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(if selected { p.ink } else { p.muted })
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(mode.label().to_string())
+                    .aria_selected(selected)
+                    .when(selected, |tile| {
+                        tile.bg(thumb_bg)
+                            .shadow(crate::ui::motion::thumb_shadow(p.dark))
+                    })
+                    .when(!selected, move |tile| tile.hover(move |s| s.bg(p.hover)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.activate_view_option(index, window, cx);
+                    }))
+                    .child(widgets::icon(
+                        mode.icon(),
+                        16.,
+                        if selected { p.ink } else { p.muted },
+                    ))
+                    .child(div().max_w_full().truncate().child(mode.label())),
+            );
+        }
+        let mut density = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(track_bg);
+        for (index, value) in [
+            crate::theme::Density::Compact,
+            crate::theme::Density::Standard,
+            crate::theme::Density::Spacious,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selected = crate::theme::density() == value;
+            let focused = show_focus && focus_idx == 5 + index;
+            density = density.child(
+                div()
+                    .id(("view-option-density", index))
+                    .flex_1()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if focused {
+                        p.accent
+                    } else {
+                        p.accent.opacity(0.)
+                    })
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(if selected { p.ink } else { p.muted })
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(format!("界面密度：{}", value.label()))
+                    .aria_selected(selected)
+                    .when(selected, |seg| {
+                        seg.bg(thumb_bg)
+                            .shadow(crate::ui::motion::thumb_shadow(p.dark))
+                    })
+                    .when(!selected, move |seg| seg.hover(move |s| s.bg(p.hover)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.activate_view_option(5 + index, window, cx);
+                    }))
+                    .child(value.label()),
+            );
+        }
+        let toggle = |label: &'static str, on: bool, focused: bool, p: &Palette| {
+            let track = if on { p.accent } else { p.hover_strong };
+            let thumb = if on { p.on_accent } else { p.muted };
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(32.))
+                .px(px(8.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if focused {
+                    p.accent
+                } else {
+                    p.accent.opacity(0.)
+                })
+                .child(label)
+                .child(
+                    div()
+                        .w(px(40.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .when(on, |sw| sw.justify_end())
+                        .when(!on, |sw| sw.justify_start())
+                        .px(px(3.))
+                        .rounded(px(999.))
+                        .bg(track)
+                        .border_1()
+                        .border_color(if on { p.accent } else { p.stroke_strong })
+                        .child(div().size(px(14.)).rounded(px(999.)).bg(thumb)),
+                )
+        };
+        let hide_done = self.prefs.hide_done;
+        let details_on = self.details_open;
+        let panel = div()
+            .id("view-options-panel")
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .w(px(width))
+            .p(px(8.))
+            .rounded(px(crate::theme::radius_menu()))
+            .bg(p.flyout)
+            .shadow(crate::ui::motion::popover_shadow(p.dark))
+            .text_size(crate::theme::font(FONT_SM))
+            .text_color(p.ink)
+            .track_focus(&self.view_options_focus)
+            .role(Role::Dialog)
+            .aria_label("布局选项")
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(4.))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("布局"),
+            )
+            .child(layouts)
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(8.))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("列表密度"),
+            )
+            .child(div().mx(px(8.)).child(density))
+            .child(div().my(px(4.)).h(px(1.)).bg(p.stroke))
+            .child(
+                toggle("隐藏已完成", hide_done, show_focus && focus_idx == 8, &p)
+                    .id("view-option-hide-done")
+                    .role(Role::Switch)
+                    .aria_label("隐藏已完成")
+                    .aria_toggled(hide_done.into())
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.activate_view_option(8, window, cx);
+                    })),
+            )
+            .child(
+                toggle("显示详情面板", details_on, show_focus && focus_idx == 9, &p)
+                    .id("view-option-details")
+                    .role(Role::Switch)
+                    .aria_label("显示详情面板")
+                    .aria_toggled(details_on.into())
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.activate_view_option(9, window, cx);
+                    })),
+            );
+        let seq = self.view_options_seq;
+        let animated = panel.relative().with_animation(
+            ("view-options-enter", seq),
+            Animation::new(crate::ui::motion::duration(crate::ui::motion::BASE))
+                .with_easing(crate::ui::motion::ease_out()),
+            |el, delta| {
+                el.opacity(delta)
+                    .top(px((1. - delta) * crate::ui::motion::NUDGE))
+            },
+        );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(scrim)
+                .child(div().absolute().left(px(left)).top(px(top)).child(animated))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn page_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = Palette::current(cx);
         // 顶部页签已撤：统计/回收站移入左下角（与设置/关于同组），
@@ -379,7 +623,7 @@ impl OrbitApp {
                 }))
                 .into_any_element()
             });
-            // Argus 分段控件：五个视图是同一轨道里的选项，选中胶囊 250ms 滑动。
+            // Arke 分段控件 + 尾部下箭头：五个视图图标同轨切换，箭头展开视图选项浮层。
             let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
                 .into_iter()
                 .map(|mode| {
@@ -391,23 +635,47 @@ impl OrbitApp {
                 })
                 .collect();
             let views = cx.entity().downgrade();
-            trailing.push(
-                crate::ui::segmented::segments_at_epoch(
-                    &p,
-                    "view-modes",
-                    &segments,
-                    move |index, _: &ClickEvent, _window, cx| {
-                        let mode = ViewMode::ALL[index];
-                        views
-                            .update(cx, |this, cx| this.set_view_mode(mode, cx))
-                            .ok();
-                    },
-                    self.page_seq,
-                    window,
-                    cx,
-                )
-                .into_any_element(),
+            let mut switcher = crate::ui::segmented::segments_at_epoch(
+                &p,
+                "view-modes",
+                &segments,
+                move |index, _: &ClickEvent, _window, cx| {
+                    let mode = ViewMode::ALL[index];
+                    views
+                        .update(cx, |this, cx| this.set_view_mode(mode, cx))
+                        .ok();
+                },
+                self.page_seq,
+                window,
+                cx,
             );
+            let chevron_bounds = self.view_options_bounds.clone();
+            let open = self.view_options_open;
+            let chevron = div()
+                .id("view-options-toggle")
+                .h(px(28.))
+                .w(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(crate::theme::radius_segment_pill()))
+                .cursor_pointer()
+                .aria_label("布局选项")
+                .when(open, |button| button.bg(p.hover_strong))
+                .when(!open, |button| button.hover(move |style| style.bg(p.hover)))
+                .on_prepaint(move |bounds, _window, _cx| chevron_bounds.set(Some(bounds)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.view_options_open {
+                        this.close_view_options(window, cx);
+                    } else {
+                        this.open_view_options(window, cx);
+                    }
+                }))
+                .child(widgets::glyph(icons::CHEVRON_DOWN, 12.));
+            // 让箭头与分段轨道视觉连成一体：外层同底同高。
+            switcher = switcher.child(chevron);
+            trailing.push(switcher.into_any_element());
             trailing.push(
                 widgets::icon_button(&p, "details-toggle", icons::PANEL, 28., self.details_open)
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -423,14 +691,13 @@ impl OrbitApp {
         let mut bar = div()
             .flex()
             .items_center()
+            .flex_shrink_0()
             .h(px(theme::TAB_BAR_HEIGHT))
-            // 与上方标题栏拉开一条间距（用户口径：工具按钮不要贴着顶栏）。
-            .mt(px(6.))
-            .mb(px(theme::TAB_BAR_GAP))
             .w_full()
-            .pl(px(12.))
-            .pr(px(12.))
-            .bg(p.background)
+            .border_b_1()
+            .border_color(p.stroke)
+            .pl(px(SPACE_MD))
+            .pr(px(SPACE_LG))
             .child(
                 div()
                     .flex_1()
@@ -439,9 +706,13 @@ impl OrbitApp {
                     .window_control_area(WindowControlArea::Drag),
             );
         if !trailing.is_empty() {
-            // Argus `page_bar` 的 trailing：控件间距 8（`gap_2`），分隔线
-            // 左右各 4（`mx_1`）；此前 2/6 整排偏挤（A33-3）。
-            bar = bar.child(div().flex().items_center().gap(px(8.)).children(trailing));
+            bar = bar.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .children(trailing),
+            );
         }
         bar
     }
@@ -770,7 +1041,7 @@ impl OrbitApp {
             .px(px(8.))
             .border_1()
             .border_color(p.stroke)
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(crate::theme::radius_chip()))
             .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .whitespace_nowrap()
@@ -787,6 +1058,7 @@ impl OrbitApp {
                 cx.stop_propagation();
             })
             .child(format!("v{VERSION}"));
+        let pad = theme::list_inset() + 12.;
         left = left.child(crate::ui::tooltip::trigger(
             "tip-version-badge",
             version_tip,
@@ -826,15 +1098,18 @@ impl OrbitApp {
             ));
 
         div()
+            .flex_shrink_0()
             .h(theme::status_height())
             .w_full()
             .flex()
             .items_center()
             .justify_between()
-            .px(px(16.))
-            .pt(px(6.))
-            .pb(px(8.))
-            .bg(p.background)
+            .px(px(pad))
+            .border_t_1()
+            .border_color(p.stroke)
+            .bg(p.layer)
+            .text_size(crate::theme::font(FONT_XS))
+            .text_color(p.muted)
             .child(left)
             .child(right)
     }

@@ -88,7 +88,7 @@ impl OrbitApp {
     }
     pub(super) fn selection_color(&self) -> Hsla {
         if self.active_filter.is_some() {
-            return Hsla::from(rgb(state::TODO_ACCENT));
+            return Hsla::from(rgb(crate::theme::todo_accent_hex()));
         }
         match self.selection {
             Selection::QuickView(view) => Hsla::from(rgb(view.color())),
@@ -102,7 +102,7 @@ impl OrbitApp {
                         .find(|project| project.id == id)
                         .map(|project| project_color(&project.hex_color))
                 })
-                .unwrap_or_else(|| Hsla::from(rgb(state::TODO_ACCENT))),
+                .unwrap_or_else(|| Hsla::from(rgb(crate::theme::todo_accent_hex()))),
             Selection::Ungrouped => Palette::of(false).muted,
         }
     }

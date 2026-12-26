@@ -1,8 +1,7 @@
-//! 单行输入框承载（Argus `widgets::text_field` 口径）。
+//! 单行输入框承载（飞书-inspired 口径）。
 //!
-//! `Field::Boxed`：高 32、水平 10、1px `stroke`、圆角 4、不透明控件底 +
-//! 底部 `control_edge`；聚焦时底部换成 2px 强调线。
-//! `Field::Bare`：高 36、无面；聚焦时 2px 强调焦点环（外扩 3px）。
+//! `Field::Boxed`：高 32、水平 10、1px `stroke`、圆角 8、白底控件面；聚焦时
+//! 1px 描边转主蓝。`Field::Bare`：高 36、无面；聚焦时 2px 强调焦点环。
 //!
 //! 页面只传 `gpui-component` 的 `Input`（`appearance(false).bordered(false)`），
 //! 面与焦点态统一在这里绘制。
@@ -13,7 +12,7 @@ use gpui_kit::*;
 
 use crate::theme::Palette;
 
-use super::tokens::{RADIUS, SPACE_TEN};
+use super::tokens::SPACE_TEN;
 use super::widgets;
 
 /// 统一输入框：库默认 Medium 档是 14px，Argus 输入文字是 13px。
@@ -67,29 +66,20 @@ pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focu
         .px(px(pad))
         .flex()
         .items_center()
-        .rounded(px(RADIUS))
+        .rounded(px(crate::theme::radius_control()))
         .text_size(crate::theme::font(crate::theme::FONT_BASE))
         .child(content);
     match kind {
         FieldKind::Boxed => {
             face = face
                 .border_1()
-                .border_color(palette.stroke)
-                // Argus widgets.rs 858：直接吃半透明 `control_face`（与按钮同源），
-                // 不预先压到卡片层上，否则同屏输入框比按钮更深。
+                .border_color(if focused {
+                    palette.accent
+                } else {
+                    palette.stroke
+                })
                 .bg(palette.control);
-            if focused {
-                // Argus widgets.rs 875-879：框自己画 border，底部强调线画在
-                // 「无 border 的外层」上（bottom_0）才能盖住框的 1px 描边；
-                // 挂在框内部 bottom(-1) 时下半截会被 border 盖掉只剩 1px。
-                div()
-                    .relative()
-                    .h(px(height))
-                    .child(face)
-                    .child(accent_edge(palette))
-            } else {
-                face.child(control_edge(palette))
-            }
+            face
         }
         FieldKind::Bare => {
             if focused {
@@ -124,7 +114,7 @@ pub fn accent_edge(palette: &Palette) -> Div {
         .bg(palette.accent)
 }
 
-/// 焦点环：2px 强调色，外扩 3px，圆角 7（4px 圆角框的 `:focus-visible`）。
+/// 焦点环：2px 主蓝，外扩 3px，圆角取控件圆角 + 3。
 pub fn focus_ring(palette: &Palette) -> Div {
     let out = px(-3.);
     div()
@@ -135,7 +125,7 @@ pub fn focus_ring(palette: &Palette) -> Div {
         .right(out)
         .border_2()
         .border_color(palette.accent)
-        .rounded(px(7.))
+        .rounded(px(crate::theme::radius_control() + 3.))
 }
 
 /// 输入框占位文案（13px、faint，盖在 Input 下层）。
@@ -156,13 +146,13 @@ pub fn placeholder(palette: &Palette, text: impl Into<SharedString>, left: f32, 
         .child(text.into())
 }
 
-/// 搜索框的键帽提示（Ctrl+F），11px、1px `stroke_strong`、圆角 3。
+/// 搜索框的键帽提示（Ctrl+F），11px、1px `stroke_strong`、圆角 4。
 pub fn search_hint(palette: &Palette, label: impl Into<SharedString>) -> Div {
     div()
         .px(px(5.))
         .border_1()
         .border_color(palette.stroke_strong)
-        .rounded(px(3.))
+        .rounded(px(crate::theme::radius_chip()))
         .text_size(crate::theme::font(11.))
         .text_color(palette.faint)
         .child(label.into())

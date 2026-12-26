@@ -53,8 +53,7 @@ const STATUS_OPTIONS: [(&str, &str); 3] =
     [("pending", "待办"), ("doing", "进行中"), ("done", "已完成")];
 
 fn mask_color() -> Hsla {
-    // 遮罩对齐 React `bg-black/32`，中性黑不属于主题 token，固定常量。
-    Hsla::from(rgb(0x000000)).opacity(0.32)
+    crate::theme::modal_scrim()
 }
 
 fn hsla(hex: u32) -> Hsla {
@@ -1013,7 +1012,7 @@ impl CreateDrawer {
             .ghost()
             .h(px(26.))
             .px(px(SPACE_SM))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .text_size(crate::theme::font(13.))
             .text_color(text_color)
             .label(value);
@@ -1053,7 +1052,7 @@ impl CreateDrawer {
             .ghost()
             .h(px(24.))
             .px(px(SPACE_SM))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .border_1()
@@ -1114,7 +1113,7 @@ impl CreateDrawer {
             .justify_center()
             .size(px(28.))
             .flex_shrink_0()
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .cursor_pointer()
             .text_color(p.muted)
             .hover(move |style| style.bg(accent).text_color(foreground))
@@ -1140,7 +1139,7 @@ impl CreateDrawer {
                             .mt(px(SPACE_XS))
                             .size(px(20.))
                             .flex_shrink_0()
-                            .rounded(px(4.))
+                            .rounded(px(crate::theme::radius_checkbox()))
                             .border_2()
                             .border_color(p.muted.opacity(0.3)),
                     )
@@ -1177,7 +1176,7 @@ impl CreateDrawer {
                 .pt(px(SPACE_MD))
                 .child(
                     div()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .bg(p.danger.opacity(0.12))
                         .px(px(SPACE_MD))
                         .py(px(SPACE_SM))
@@ -1522,7 +1521,7 @@ impl CreateDrawer {
                     .flex_shrink_0()
                     .px(px(6.))
                     .py(px(1.))
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .bg(p.accent_soft())
                     .text_size(crate::theme::font(10.))
                     .text_color(p.accent)
@@ -1536,7 +1535,7 @@ impl CreateDrawer {
             .flex()
             .flex_col()
             .gap(px(SPACE_XS))
-            .rounded(px(theme::RADIUS_XL))
+            .rounded(px(crate::theme::radius_card()))
             .bg(p.layer_strong)
             .p(px(SPACE_MD))
             .child(
@@ -1588,7 +1587,7 @@ impl CreateDrawer {
             section = section
                 .child(
                     div()
-                        .rounded(px(theme::RADIUS_MD))
+                        .rounded(px(crate::theme::radius_menu()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -1628,7 +1627,7 @@ impl CreateDrawer {
                     .aria_label("添加描述")
                     .tab_index(0)
                     .cursor_pointer()
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .px(px(SPACE_XS))
                     .py(px(SPACE_XS))
                     .text_size(crate::theme::font(13.))
@@ -1654,7 +1653,7 @@ impl CreateDrawer {
                     .aria_label("点击编辑描述（支持 Markdown）")
                     .tab_index(0)
                     .cursor_pointer()
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .px(px(SPACE_XS))
                     .py(px(SPACE_XS))
                     .max_h(px(256.))
@@ -1691,7 +1690,7 @@ impl CreateDrawer {
                     .items_center()
                     .gap(px(SPACE_XS))
                     .cursor_pointer()
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(if is_selected { color } else { p.stroke })
                     .bg(if is_selected {
@@ -1730,7 +1729,7 @@ impl CreateDrawer {
                     .child(
                         div()
                             .w(px(220.))
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
                             .px(px(SPACE_SM))
@@ -1793,7 +1792,7 @@ impl CreateDrawer {
                     .items_center()
                     .h(px(32.))
                     .px(px(SPACE_MD))
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -1940,7 +1939,7 @@ impl CreateDrawer {
             .flex()
             .flex_col()
             .gap(px(SPACE_SM))
-            .rounded(px(theme::RADIUS_MD))
+            .rounded(px(crate::theme::radius_menu()))
             .border_1()
             .border_color(p.danger.opacity(0.4))
             .bg(p.danger.opacity(0.08))
@@ -1970,7 +1969,7 @@ impl CreateDrawer {
                             .ghost()
                             .h(px(28.))
                             .px(px(SPACE_LG))
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .text_size(crate::theme::font(FONT_XS))
                             .label("继续编辑")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -1983,7 +1982,7 @@ impl CreateDrawer {
                             .ghost()
                             .h(px(28.))
                             .px(px(SPACE_LG))
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.danger)
                             .label("放弃")
@@ -2032,7 +2031,7 @@ impl CreateDrawer {
                                     .ghost()
                                     .h(px(32.))
                                     .px(px(SPACE_XL))
-                                    .rounded(px(theme::RADIUS_MD))
+                                    .rounded(px(crate::theme::radius_menu()))
                                     .text_size(crate::theme::font(13.))
                                     .label("取消")
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -2044,7 +2043,7 @@ impl CreateDrawer {
                                     .primary()
                                     .h(px(32.))
                                     .px(px(SPACE_XL))
-                                    .rounded(px(theme::RADIUS_MD))
+                                    .rounded(px(crate::theme::radius_menu()))
                                     .text_size(crate::theme::font(13.))
                                     .loading(self.submitting)
                                     .label(if self.submitting {

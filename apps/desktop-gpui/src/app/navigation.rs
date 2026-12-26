@@ -514,8 +514,6 @@ impl OrbitApp {
         };
         self.theme_mode = mode.to_string();
         self.dark = dark;
-        // 手动切亮暗模式退出主题预设，回 Apple 默认基底（save_theme_mode 同步落盘）。
-        theme::set_palette_preset("system");
         settings::save_theme_mode(mode);
         theme::apply(dark, Some(window), cx);
         // Tauri `use-mica-effect` 同口径：暗色关闭 Mica（发灰会压低对比度）、
@@ -545,6 +543,7 @@ impl OrbitApp {
     /// 切页：所有入口（页签/侧栏/状态栏/快捷键/命令面板）统一走这里，
     /// 方向 + 序号驱动 250ms 入场；页签点击与侧栏/快捷键不再两种观感。
     pub(super) fn switch_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.view_options_open = false;
         if self.page == page {
             return;
         }
@@ -590,6 +589,59 @@ impl OrbitApp {
         }
         cx.notify();
     }
+    /// 打开 Arke 视图选项浮层：焦点复位到当前布局档，并把键盘焦点收进浮层。
+    pub(super) fn open_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view_options_focus_idx = ViewMode::ALL
+            .iter()
+            .position(|mode| *mode == self.prefs.view_mode)
+            .unwrap_or(0);
+        self.view_options_open = true;
+        self.view_options_keyboard = false;
+        self.view_options_seq = self.view_options_seq.wrapping_add(1);
+        window.focus(&self.view_options_focus, cx);
+        cx.notify();
+    }
+    /// 收起视图选项浮层并把键盘焦点归还根节点（恢复全局快捷键）。
+    pub(super) fn close_view_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.view_options_open {
+            return;
+        }
+        self.view_options_open = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+    /// 激活视图选项浮层的第 `index` 个键盘槽位（与鼠标点击同一条状态路径）。
+    ///
+    /// 顺序：布局 0..=4（选后收起）→ 密度 5..=7（保持展开）→
+    /// 隐藏已完成 8 → 显示详情面板 9（保持展开便于连调）。
+    pub(super) fn activate_view_option(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.view_options_focus_idx = index.min(logic::VIEW_OPTIONS_FOCUS_COUNT - 1);
+        match index {
+            0..=4 => {
+                self.set_view_mode(ViewMode::ALL[index], cx);
+                self.close_view_options(window, cx);
+            }
+            5..=7 => {
+                let density = [
+                    theme::Density::Compact,
+                    theme::Density::Standard,
+                    theme::Density::Spacious,
+                ][index - 5];
+                self.set_density(density, cx);
+            }
+            8 => self.toggle_hide_done(cx),
+            9 => {
+                self.details_open = !self.details_open;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
     pub(super) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         if self.prefs.view_mode != mode {
             let from = ViewMode::ALL
@@ -605,6 +657,20 @@ impl OrbitApp {
         }
         self.prefs.view_mode = mode;
         self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+    /// 指定界面密度（视图选项浮层/设置页共用），即时落盘并重排几何。
+    pub(super) fn set_density(&mut self, next: theme::Density, cx: &mut Context<Self>) {
+        if theme::density() == next {
+            return;
+        }
+        theme::set_density(next);
+        let mut settings = settings::load();
+        settings.density = next;
+        settings::save_debounced(&settings);
+        *self.rows_cache.borrow_mut() = None;
+        self.release_task_view_caches();
         self.sync_views(cx);
         cx.notify();
     }

@@ -10,14 +10,14 @@ use gpui_kit::*;
 
 use crate::theme::{Palette, reduced_motion};
 use crate::ui::motion;
-use crate::ui::tokens::{RADIUS, SPACE_XS};
+use crate::ui::tokens::SPACE_XS;
 
 /// 单个静态骨架块（宽/高由调用方按布局 token 给出）。
 pub fn block(palette: &Palette, width: f32, height: f32) -> Div {
     div()
         .w(px(width))
         .h(px(height))
-        .rounded(px(RADIUS))
+        .rounded(px(crate::theme::radius_control()))
         .bg(palette.control)
 }
 

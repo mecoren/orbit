@@ -22,7 +22,6 @@ impl OrbitApp {
         let body = div()
             .relative()
             .flex()
-            .gap(px(10.))
             .flex_1()
             .min_h_0()
             .w_full()
@@ -57,7 +56,7 @@ impl OrbitApp {
             if self.details_drag.is_some() {
                 motion::transition_ms(0, |t| t)
             } else {
-                motion::transition()
+                motion::transition_slow()
             },
             window,
             cx,
@@ -84,13 +83,9 @@ impl OrbitApp {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(10.))
             .flex_1()
             .min_h_0()
-            .w_full()
-            .px(px(12.))
-            .pt(px(12.))
-            .pb(px(12.));
+            .w_full();
         // 装载上限命中：明确告知只显示前 N 条（不静默截断）。
         if self
             .snapshot
@@ -105,7 +100,7 @@ impl OrbitApp {
                     .gap(px(SPACE_MD))
                     .px(px(SPACE_LG))
                     .py(px(SPACE_SM))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.accent.opacity(0.35))
                     .bg(p.accent.opacity(0.06))
@@ -131,7 +126,7 @@ impl OrbitApp {
                     .gap(px(SPACE_MD))
                     .px(px(SPACE_LG))
                     .py(px(SPACE_SM))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.danger.opacity(0.35))
                     .bg(p.danger.opacity(0.06))
@@ -194,7 +189,7 @@ impl OrbitApp {
             ViewMode::List => self.list_card(p, cx),
             ViewMode::Table => {
                 if let Some(view) = self.table_view.clone() {
-                    widgets::card(p)
+                    widgets::sheet()
                         .flex()
                         .flex_col()
                         .flex_1()
@@ -303,22 +298,27 @@ impl OrbitApp {
             .child(widgets::icon(icons::CLOCK, 14., capacity_color))
             .child(logic::capacity_hint(planned, budget));
         div()
-            .h(px(30.))
+            // 飞书高亮块（Callout）：B50 浅蓝底 + 8 圆角 + 左侧主蓝图标 + 正文 13。
+            .mx(px(8.))
+            .my(px(6.))
+            .min_h(px(32.))
             .px(px(12.))
+            .py(px(6.))
             .flex()
             .items_center()
-            .gap(px(12.))
-            .border_b_1()
-            .border_color(p.stroke)
-            .text_size(crate::theme::font(FONT_TINY))
+            .gap(px(10.))
+            .rounded(px(crate::theme::radius_control()))
+            .bg(p.accent_soft())
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
+            .child(widgets::icon(icons::INFO, 16., p.accent))
             .child(crate::ui::tooltip::trigger(
                 "tip-today-done",
                 "今天完成的任务数（本地日界）",
                 done_text,
                 cx,
             ))
-            .child(div().h(px(12.)).w(px(1.)).bg(p.stroke))
+            .child(div().h(px(12.)).w(px(1.)).bg(p.accent.opacity(0.2)))
             .child(crate::ui::tooltip::trigger(
                 "tip-today-capacity",
                 logic::capacity_tooltip(planned, budget),
@@ -330,9 +330,10 @@ impl OrbitApp {
             .child(
                 div()
                     .w(px(64.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
+                    .bg(p.card())
                     .px(px(6.))
                     .child(
                         crate::ui::field::input(&self.capacity_input)
@@ -357,27 +358,33 @@ impl OrbitApp {
         // 计数取派生行缓存（已含选中态/关键词/保存筛选器/工具栏筛选），
         // 不能再按 snapshot 全量过滤，否则筛选后标题计数与实际行数不一致。
         let (count, done) = self.visible_row_counts();
+        let icon_path = if self.active_filter.is_some() {
+            icons::FILTER
+        } else {
+            match self.selection {
+                Selection::QuickView(view) => view.icon(),
+                Selection::Project(_) => icons::FOLDER,
+                Selection::Ungrouped => icons::INBOX,
+            }
+        };
+        let icon_color = self.selection_color();
 
+        let inset = theme::list_inset();
         let mut header = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .h(px(40.))
-            .px(px(12.))
+            .px(px(inset))
             .border_b_1()
             .border_color(p.stroke)
             .flex_shrink_0()
             .relative()
+            .child(widgets::icon(icon_path, 18., icon_color))
             .child(
                 div()
-                    .size(px(8.))
-                    .rounded(px(RADIUS_PILL))
-                    .bg(self.selection_color()),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_SM))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::theme::font(FONT_MD))
+                    .font_weight(FontWeight(WEIGHT_SEMIBOLD))
                     .text_color(p.ink)
                     .child(self.selection_label()),
             )
@@ -412,7 +419,7 @@ impl OrbitApp {
         if !self.keyword.is_empty() {
             header = header.child(widgets::pill(
                 format!("搜索：{}", self.keyword),
-                p.accent.opacity(0.12),
+                p.accent_soft(),
                 p.accent,
             ));
         }
@@ -508,7 +515,7 @@ impl OrbitApp {
             .items_center()
             .w(px(400.))
             .h(px(32.))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.control)
@@ -594,7 +601,7 @@ impl OrbitApp {
             let mut btn = Button::new("qa-due")
                 .ghost()
                 .compact()
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .w(px(22.))
                 .h(px(22.))
                 .icon(widgets::icon(
@@ -692,7 +699,7 @@ impl OrbitApp {
             let mut btn = Button::new("qa-reminder")
                 .ghost()
                 .compact()
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .w(px(22.))
                 .h(px(22.))
                 .icon(widgets::icon(
@@ -750,7 +757,7 @@ impl OrbitApp {
             let mut btn = Button::new("qa-priority")
                 .ghost()
                 .compact()
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .w(px(22.))
                 .h(px(22.))
                 .icon(widgets::icon(
@@ -790,7 +797,7 @@ impl OrbitApp {
             let mut btn = Button::new("qa-project")
                 .ghost()
                 .compact()
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .w(px(22.))
                 .h(px(22.))
                 .icon(widgets::icon(
