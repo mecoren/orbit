@@ -892,27 +892,38 @@ fn sort_task_indices(
         .sort_by(|left, right| compare_task_fields(&tasks[*left], &tasks[*right], key, direction));
 }
 
+/// 分组头载荷（装箱：`ListRow::Task(usize)` 不得被 String 载荷撑到 48+ 字节）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListHeader {
+    pub key: String,
+    pub label: String,
+    pub count: usize,
+    /// true = 红色逾期段头（bg-destructive/5）
+    pub overdue: bool,
+    /// false = 只读总览条（manual 档的逾期条：不可折叠、无 chevron）。
+    pub collapsible: bool,
+}
+
+/// Logbook 完成日头载荷（装箱理由同 [`ListHeader`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListDoneDay {
+    pub key: String,
+    pub label: String,
+    pub count: usize,
+}
+
 /// 列表行：段头（逾期/计划内四段）或任务行。
+///
+/// `Header` / `DoneDay` 装箱：任务行占绝大多数，枚举尺寸压在 16 字节级
+/// （`Task(usize)` 不再随段头两个 String 一起被撑大，10 万行投影分配减半以上）。
 #[derive(Debug, Clone)]
 pub enum ListRow {
-    Header {
-        key: String,
-        label: String,
-        count: usize,
-        /// true = 红色逾期段头（bg-destructive/5）
-        overdue: bool,
-        /// false = 只读总览条（manual 档的逾期条：不可折叠、无 chevron）。
-        collapsible: bool,
-    },
+    Header(Box<ListHeader>),
     /// Logbook 完成日头（与 Tauri `logbook-view.tsx` 同款：勾选图标 + 日期 + N 条）。
     ///
     /// 单独成变体而非复用 [ListRow::Header]：Logbook 日头没有折叠语义、
     /// 不做逾期红底，与列表分段头是两套版式，复用会把两者绑死。
-    DoneDay {
-        key: String,
-        label: String,
-        count: usize,
-    },
+    DoneDay(Box<ListDoneDay>),
     /// 任务行：指向输入任务切片（快照 `tasks`）的下标。
     ///
     /// 行模型不拥有任务数据（P5）：整表行只存 usize，任务唯一副本留在快照里，
@@ -1008,11 +1019,11 @@ fn build_logbook_rows(
                 .cmp(&left.done_at.unwrap_or(0))
                 .then_with(|| right.id.cmp(&left.id))
         });
-        rows.push(ListRow::DoneDay {
+        rows.push(ListRow::DoneDay(Box::new(ListDoneDay {
             key: format!("done-day-{day}"),
             label: logbook_day_label(day, today_day),
             count: items.len(),
-        });
+        })));
         rows.extend(items.into_iter().map(ListRow::Task));
     }
     rows
@@ -1373,13 +1384,13 @@ fn build_list_projection_with_candidates(
             }
             let key = format!("planned-{index}");
             let collapsed_here = collapsed.contains(&key);
-            rows.push(ListRow::Header {
+            rows.push(ListRow::Header(Box::new(ListHeader {
                 key: key.clone(),
                 label: labels[index].to_string(),
                 count: bucket.len(),
                 overdue: index == 0,
                 collapsible: true,
-            });
+            })));
             if !collapsed_here {
                 rows.extend(bucket.into_iter().map(ListRow::Task));
             }
@@ -1402,13 +1413,13 @@ fn build_list_projection_with_candidates(
             })
             .count();
         if overdue_count > 0 {
-            rows.push(ListRow::Header {
+            rows.push(ListRow::Header(Box::new(ListHeader {
                 key: "overdue".to_string(),
                 label: "已逾期".to_string(),
                 count: overdue_count,
                 overdue: true,
                 collapsible: false,
-            });
+            })));
         }
         rows.extend(visible.iter().copied().map(ListRow::Task));
         return ListProjection {
@@ -1436,13 +1447,13 @@ fn build_list_projection_with_candidates(
 
     const OVERDUE_KEY: &str = "overdue";
     if !overdue.is_empty() {
-        rows.push(ListRow::Header {
+        rows.push(ListRow::Header(Box::new(ListHeader {
             key: OVERDUE_KEY.to_string(),
             label: "已逾期".to_string(),
             count: overdue.len(),
             overdue: true,
             collapsible: true,
-        });
+        })));
         if !collapsed.contains(OVERDUE_KEY) {
             // 逾期段不截断：列表是虚拟滚动（`v_virtual_list`），渲染成本只与
             // 可见行有关；React 的 200 条上限是 DOM 性能补丁，GPUI 不需要，
@@ -1673,13 +1684,13 @@ mod tests {
         let rows = &projection.rows;
         assert!(matches!(
             &rows[0],
-            ListRow::DoneDay { label, count: 2, .. } if label == "今天"
+            ListRow::DoneDay(day) if day.label == "今天" && day.count == 2
         ));
         assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 3));
         assert!(matches!(&rows[2], ListRow::Task(t) if tasks[*t].id == 2));
         assert!(matches!(
             &rows[3],
-            ListRow::DoneDay { count: 1, label, .. } if label != "今天"
+            ListRow::DoneDay(day) if day.count == 1 && day.label != "今天"
         ));
         assert!(matches!(&rows[4], ListRow::Task(t) if tasks[*t].id == 1));
     }
@@ -1701,9 +1712,9 @@ mod tests {
             None,
         );
         let rows = &projection.rows;
-        assert!(matches!(&rows[0], ListRow::DoneDay { label, .. } if label == "今天"));
+        assert!(matches!(&rows[0], ListRow::DoneDay(day) if day.label == "今天"));
         assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 1));
-        assert!(matches!(&rows[2], ListRow::DoneDay { label, .. } if label == "更早"));
+        assert!(matches!(&rows[2], ListRow::DoneDay(day) if day.label == "更早"));
         assert!(matches!(&rows[3], ListRow::Task(t) if tasks[*t].id == 2));
     }
 
@@ -1735,12 +1746,8 @@ mod tests {
         let rows = &projection.rows;
         assert!(matches!(
             rows[0],
-            ListRow::Header {
-                overdue: true,
-                collapsible: true,
-                count: 3,
-                ..
-            }
+            ListRow::Header(ref header)
+                if header.overdue && header.collapsible && header.count == 3
         ));
         let task_rows = rows
             .iter()
@@ -1771,12 +1778,8 @@ mod tests {
         let rows = &projection.rows;
         assert!(matches!(
             &rows[0],
-            ListRow::Header {
-                overdue: true,
-                collapsible: false,
-                count: 1,
-                ..
-            }
+            ListRow::Header(header)
+                if header.overdue && !header.collapsible && header.count == 1
         ));
         assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 1));
         assert!(matches!(&rows[2], ListRow::Task(t) if tasks[*t].id == 2));
@@ -1848,7 +1851,7 @@ mod tests {
         let headers: Vec<_> = rows
             .iter()
             .filter_map(|row| match row {
-                ListRow::Header { label, .. } => Some(label.as_str()),
+                ListRow::Header(header) => Some(header.label.as_str()),
                 _ => None,
             })
             .collect();

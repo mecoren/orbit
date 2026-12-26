@@ -1060,16 +1060,16 @@ impl OrbitApp {
     ) -> AnyElement {
         let p = Palette::current(cx);
         match rows.get(index) {
-            Some(ListRow::Header {
-                key,
-                label,
-                count,
-                overdue,
-                collapsible,
-            }) => self.group_header(&p, key, label, *count, *overdue, *collapsible, cx),
-            Some(ListRow::DoneDay { label, count, .. }) => {
-                self.logbook_day_header(&p, label, *count)
-            }
+            Some(ListRow::Header(header)) => self.group_header(
+                &p,
+                &header.key,
+                &header.label,
+                header.count,
+                header.overdue,
+                header.collapsible,
+                cx,
+            ),
+            Some(ListRow::DoneDay(day)) => self.logbook_day_header(&p, &day.label, day.count),
             Some(ListRow::Task(task_index)) => {
                 let Some(task) = self
                     .snapshot

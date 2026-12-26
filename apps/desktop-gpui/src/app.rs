@@ -198,6 +198,19 @@ enum Page {
     About,
 }
 
+/// 后台事件泵转交 UI 线程的请求（热键 / 托盘 / 提醒 / 单实例 / 同步恢复）。
+///
+/// 轮询在后台执行器按 200ms（窗口后台 2000ms）进行，仅命中请求时才经通道
+/// 唤醒 UI 线程；此前循环直接跑在 UI 前台执行器，空闲态每 200ms 唤醒一次。
+enum AppRequest {
+    QuickAdd,
+    ActivateWindow,
+    OpenTask(i64),
+    DueToast(orbit_core::api::todo_api::DueReminderRow),
+    KeyMismatch,
+    Quit,
+}
+
 /// 关于页四分类（与 Tauri `about-page.tsx` 同构：应用信息 / 更新日志 /
 /// 开源许可 / 开源组件）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1828,47 +1841,70 @@ impl OrbitApp {
                 );
             })
         });
-        cx.spawn_in(window, async move |this, cx| {
+        // 首实例心跳仍在 UI 线程每 5s 落盘：保持「UI 主循环停摆 = 心跳停走」
+        // 的看门狗语义（频率 0.2Hz，空转成本可忽略）。
+        cx.spawn(async move |_this, cx| {
             loop {
-                let wait = if window_active.load(std::sync::atomic::Ordering::Relaxed) {
-                    200
-                } else {
-                    2000
-                };
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(wait))
+                    .timer(std::time::Duration::from_secs(5))
                     .await;
-                // 首实例心跳：UI 主循环停摆（卡死/死锁）时心跳随之停走。
                 crate::single_instance::heartbeat();
-                if crate::hotkey::take_request() {
-                    this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
-                        .ok();
+            }
+        })
+        .detach();
+        // 后台事件泵：热键/托盘/提醒/单实例/同步恢复请求在独立 OS 线程按 200ms
+        // （窗口后台 2000ms）轮询，仅命中请求时才经无界通道唤醒 UI 线程；
+        // 用 `std::thread::sleep` 而非 GPUI 后台定时器（空转不创建调度任务）。
+        let (request_tx, mut request_rx) = tokio::sync::mpsc::unbounded_channel::<AppRequest>();
+        std::thread::Builder::new()
+            .name("orbit-requests".into())
+            .spawn(move || {
+                loop {
+                    let wait = if window_active.load(std::sync::atomic::Ordering::Relaxed) {
+                        200
+                    } else {
+                        2000
+                    };
+                    std::thread::sleep(std::time::Duration::from_millis(wait));
+                    if crate::hotkey::take_request() {
+                        let _ = request_tx.send(AppRequest::QuickAdd);
+                    }
+                    // 非 Windows 的第二个实例经 Unix socket 置位；Windows 侧
+                    // 由第二进程直接 SetForegroundWindow，这里恒为 false。
+                    if crate::single_instance::take_activate_request() {
+                        let _ = request_tx.send(AppRequest::ActivateWindow);
+                    }
+                    if crate::tray::take_quick_create_request() {
+                        // Tauri 托盘「快速添加」聚焦列表行内快加条（`tray.rs`），
+                        // 不打开完整新建抽屉；与全局快捷键同一落点。
+                        let _ = request_tx.send(AppRequest::QuickAdd);
+                    }
+                    if let Some(task_id) = crate::reminder::take_open_task_request() {
+                        let _ = request_tx.send(AppRequest::OpenTask(task_id));
+                    }
+                    if let Some(row) = crate::reminder::take_due_toast() {
+                        let _ = request_tx.send(AppRequest::DueToast(row));
+                    }
+                    if crate::scheduler::take_key_mismatch() {
+                        let _ = request_tx.send(AppRequest::KeyMismatch);
+                    }
+                    if crate::tray::take_quit_request() {
+                        let _ = request_tx.send(AppRequest::Quit);
+                    }
                 }
-                // 非 Windows 的第二个实例经 Unix socket 置位；Windows 侧
-                // 由第二进程直接 SetForegroundWindow，这里恒为 false。
-                if crate::single_instance::take_activate_request() {
-                    this.update_in(cx, |_this, window, cx| {
+            })
+            .ok();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(request) = request_rx.recv().await {
+                this.update_in(cx, |this, window, cx| match request {
+                    AppRequest::QuickAdd => this.focus_quick_add(window, cx),
+                    AppRequest::ActivateWindow => {
                         window.activate_window();
                         cx.notify();
-                    })
-                    .ok();
-                }
-                if crate::tray::take_quick_create_request() {
-                    // Tauri 托盘「快速添加」聚焦列表行内快加条（`tray.rs`），
-                    // 不打开完整新建抽屉；与全局快捷键同一落点。
-                    this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
-                        .ok();
-                }
-                if let Some(task_id) = crate::reminder::take_open_task_request() {
-                    this.update_in(cx, |this, window, cx| this.reveal_task(task_id, window, cx))
-                        .ok();
-                }
-                if let Some(row) = crate::reminder::take_due_toast() {
-                    this.update_in(cx, |this, window, cx| this.show_due_toast(row, window, cx))
-                        .ok();
-                }
-                if crate::scheduler::take_key_mismatch() {
-                    this.update_in(cx, |this, window, cx| {
+                    }
+                    AppRequest::OpenTask(task_id) => this.reveal_task(task_id, window, cx),
+                    AppRequest::DueToast(row) => this.show_due_toast(row, window, cx),
+                    AppRequest::KeyMismatch => {
                         // 后台同步命中 KeyMismatch：直接落到设置-同步并展开恢复浮层
                         // （Tauri `sync-status-button.tsx` 自动跳转恢复页同语义）。
                         this.switch_page(Page::Settings, cx);
@@ -1881,13 +1917,10 @@ impl OrbitApp {
                             cx,
                         );
                         cx.notify();
-                    })
-                    .ok();
-                }
-                if crate::tray::take_quit_request() {
-                    this.update_in(cx, |this, _window, cx| this.request_quit(cx))
-                        .ok();
-                }
+                    }
+                    AppRequest::Quit => this.request_quit(cx),
+                })
+                .ok();
             }
         })
         .detach();

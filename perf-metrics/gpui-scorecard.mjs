@@ -156,14 +156,16 @@ function checkSourceGuards() {
   try {
     const searchIndex = fs.readFileSync(searchIndexPath, "utf8");
     for (const required of [
-      "HashMap<u64, Vec<u32>>",
+      "HashMap<u64, V, BuildHasherDefault<GramHasher>>",
+      "GramMap<Vec<u32>>",
       "slot_for_index",
       "index_for_slot",
       "free_slots",
       "task_grams_into",
+      "GramHasher",
     ]) {
       if (!searchIndex.includes(required)) {
-        errors.push(`search_index.rs 缺少槽位化压缩实现 ${required}（posting 必须存 u32 槽位并复用 grams 缓冲）`);
+        errors.push(`search_index.rs 缺少槽位化压缩实现 ${required}（posting 必须存 u32 槽位并复用 grams 缓冲、构建/查询用轻量 u64 哈希）`);
       }
     }
     if (/\bVec<i64>/.test(searchIndex)) {
@@ -171,6 +173,21 @@ function checkSourceGuards() {
     }
   } catch (error) {
     errors.push(`源码守卫读不到 search_index.rs: ${error.message}`);
+  }
+  const logicPath = path.join(SHELL_SRC, "logic.rs");
+  try {
+    const logicSource = fs.readFileSync(logicPath, "utf8");
+    if (
+      !logicSource.includes("Header(Box<ListHeader>)") ||
+      !logicSource.includes("DoneDay(Box<ListDoneDay>)")
+    ) {
+      errors.push("logic.rs 的 ListRow 段头未装箱（Task(usize) 枚举尺寸会膨胀到 48+ 字节）");
+    }
+    if (/ListRow::(Header|DoneDay)\s*\{/.test(logicSource)) {
+      errors.push("logic.rs 残留结构体式 ListRow 段头匹配（应改为 Box<ListHeader>/Box<ListDoneDay> 元组变体）");
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 logic.rs: ${error.message}`);
   }
   const tablePath = path.join(SHELL_SRC, "views", "table.rs");
   try {

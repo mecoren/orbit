@@ -908,20 +908,22 @@ impl Palette {
 
     /// 按（亮暗 × 高对比）缓存：调色板由这两项派生，每帧重建 30 个
     /// Hsla 只是浪费。与 Argus `Palette::current` 的线程局部缓存同口径。
+    /// `Cell` 复制读写（Palette 为 Copy）免 `RefCell` 借用标记开销。
     pub fn of(dark: bool) -> Self {
-        use std::cell::RefCell;
+        use std::cell::Cell;
         thread_local! {
-            static LIGHT: RefCell<Option<(u32, Palette)>> = const { RefCell::new(None) };
-            static DARK: RefCell<Option<(u32, Palette)>> = const { RefCell::new(None) };
+            static LIGHT: Cell<Option<(u32, Palette)>> = const { Cell::new(None) };
+            static DARK: Cell<Option<(u32, Palette)>> = const { Cell::new(None) };
         }
         let key = if high_contrast() { 0x4000_0000 } else { 0 };
         let cell = if dark { &DARK } else { &LIGHT };
         cell.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
-                *slot = Some((key, Palette::build(dark)));
+            let mut value = slot.get();
+            if value.is_none_or(|(cached, _)| cached != key) {
+                value = Some((key, Palette::build(dark)));
+                slot.set(value);
             }
-            slot.as_ref().expect("palette just built").1
+            value.expect("palette just built").1
         })
     }
 
