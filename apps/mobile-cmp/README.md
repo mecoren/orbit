@@ -20,7 +20,7 @@ UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
 | JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21）；构建目标 JVM 21（`miuix-nav` 公开内联 API 要求） |
 | Ktor | **3.6.3** | WebDAV 同步 / 节假日更新 |
 | cryptography-kotlin | 0.6.0 | AES-256-GCM + PBKDF2（JDK/Apple provider） |
-| kotlinx-datetime | **0.9.0** | 本地日界日期运算（`kotlin.time.Instant` + `TimeZoneContext` 新 API） |
+| kotlinx-datetime | **0.9.1** | 本地日界日期运算（`kotlin.time.Instant` + `TimeZoneContext` 新 API；2026-12-26 升最新稳定 patch） |
 | kotlinx-serialization | 1.13.0 | 本机 JSON 持久化 |
 | AndroidX | activity-compose 1.13.1 / fragment 1.9.2 / biometric 1.4.0 | 均为 Google Maven 最新稳定版 |
 
@@ -241,7 +241,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 ## Flutter 1:1 回归、SaltUI 融合与最新依赖（第二十七轮，历史：第三十二轮已迁 OS4 纯 Miuix）
 
 - **依赖最新线**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、
-  kotlinx-datetime **0.9.0**（迁移 `kotlin.time.Instant` / `TimeZoneContext` / `month.number`）、
+  kotlinx-datetime **0.9.1**（迁移 `kotlin.time.Instant` / `TimeZoneContext` / `month.number`；2026-12-26 升 0.9.1）、
   androidx.fragment **1.9.2**；R8 增 `-dontwarn java.time.zone.ZoneRulesProvider`。
 - **视觉 1:1 回归**：回退 Apple-inspired 换血，恢复 Flutter 现网 v2 色板 / 6-10-14-20-28 圆角 / 18sp 页头 /
   16-12-24 间距与 OS4 玻璃页头；新增 `scripts/token-parity.mjs` 逐值对拍（118/118，接入全部 CI/发版门禁）。
