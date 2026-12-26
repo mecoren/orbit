@@ -129,7 +129,8 @@ internal data class JournalFrame(
 
 @Serializable
 internal data class SnapshotV2(
-    val format: String = ORBIT_SNAPSHOT_V2,
+    // 无默认值：storageJson encodeDefaults=false 时必须始终写出 format 供 isSnapshotV2 判别。
+    val format: String,
     val seq: Long,
     val data: OrbitData,
 )
@@ -160,13 +161,19 @@ internal object IncrementalJournal {
     private val storageJson =
         Json {
             ignoreUnknownKeys = true
-            encodeDefaults = true
+            // 快照省略默认值字段（与日志帧同口径）：解码时模型默认值自动补齐，
+            // 大库快照体积与冷加载/解码耗时同步下降；存储格式向后兼容。
+            encodeDefaults = false
         }
 
     fun encodeSnapshot(
         data: OrbitData,
         seq: Long,
-    ): String = storageJson.encodeToString(SnapshotV2.serializer(), SnapshotV2(seq = seq, data = data))
+    ): String =
+        storageJson.encodeToString(
+            SnapshotV2.serializer(),
+            SnapshotV2(format = ORBIT_SNAPSHOT_V2, seq = seq, data = data),
+        )
 
     fun isSnapshotV2(text: String): Boolean {
         var index = 0
