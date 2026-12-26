@@ -235,9 +235,9 @@ const flowChecks = [
     needle: "第 14 轮",
   },
   {
-    label: "nsh-core 依赖与最新 nightly 同线（=0.11.0）",
+    label: "nsh-core 依赖与最新 nightly 同线（=0.11.1）",
     file: "apps/desktop-nsh/ext/orbit-native/Cargo.toml",
-    needle: 'nsh-core = "=0.11.0"',
+    needle: 'nsh-core = "=0.11.1"',
   },
   {
     label: "nsh.json 启用 Windows 11 系统背景（Mica）",

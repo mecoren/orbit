@@ -387,12 +387,13 @@ ok(
     settingsAdvanced.includes("testDataConfirmCopy") &&
     settingsAdvanced.includes("confirm.step === 1"),
 );
+const dialogSource = read("app/saved_filter_dialog.tsx");
 ok(
   "保存筛选器健壮性（严格日期解析/损坏条件禁写/区间倒置提示/清除区间）",
   filterFormSource.includes("export function parseDateInputMs") &&
     settings.includes("parseFilterConditionsSafe") &&
-    settings.includes("parseDateInputMs") &&
-    settings.includes("清除截止区间") &&
+    dialogSource.includes("parseDateInputMs") &&
+    dialogSource.includes("清除截止区间") &&
     store.includes("parseFilterConditionsSafe"),
 );
 ok(
@@ -643,6 +644,44 @@ ok(
     !settings.includes('section === "diagnostics"') &&
     !settings.includes('section === "about"') &&
     read("app/thumb_cache.ts").includes("THUMB_CACHE_MAX_TOTAL_CHARS"),
+);
+
+ok(
+  "第 80 轮 F1 保存筛选器完整工作流（工具栏预填/共享弹层/侧栏编辑删除确认）",
+  fs.existsSync(path.join(APP, "app/saved_filter_dialog.tsx")) &&
+    filterFormSource.includes("export function toolbarToFilterConditions") &&
+    store.includes("openSavedFilterEditor") &&
+    store.includes("openSavedFilterDelete") &&
+    dialogSource.includes("SavedFilterDeleteDialog") &&
+    dialogSource.includes("该筛选器的条件数据已损坏") &&
+    ui.includes("保存当前筛选…") &&
+    ui.includes("function FilterRow") &&
+    ui.includes("编辑筛选器 ${props.filter.name}") &&
+    ui.includes("删除筛选器 ${props.filter.name}") &&
+    settings.includes("openSavedFilterEditor({ filter: filter() })") &&
+    appEntry.includes("<SavedFilterEditorDialog />"),
+);
+ok(
+  "第 80 轮 F2 描述悬停预览延迟档（五档/容错/共享偏好/Tooltip delay）",
+  fs.existsSync(path.join(APP, "app/desc_preview.ts")) &&
+    read("app/desc_preview.ts").includes("DESC_PREVIEW_DELAY_CHOICES") &&
+    store.includes("descPreviewDelayMs") &&
+    store.includes('mirrorShared("desc_preview_delay"') &&
+    settings.includes("DESC_PREVIEW_DELAY_CHOICES") &&
+    ui.includes("delay={descPreviewDelayMs()}"),
+);
+ok(
+  "第 80 轮 F3 诊断/关于运行时信息（app.info 扩展/运行时采样/日志路径/不伪造 DOM）",
+  fs.existsSync(path.join(APP, "app/about.ts")) &&
+    service.includes('"encrypted": encrypted') &&
+    service.includes('"platform": std::env::consts::OS') &&
+    settings.includes("NSH_SHELL_LABEL") &&
+    settings.includes("databaseModeLabel") &&
+    settingsAdvanced.includes("perfStats()") &&
+    settingsAdvanced.includes("setFpsEnabled(true)") &&
+    settingsAdvanced.includes("process.logFile") &&
+    settingsAdvanced.includes("Clipboard.writeText") &&
+    settingsAdvanced.includes("NSH 无 DOM / JS 堆等价 API"),
 );
 
 const failed = checks.filter((check) => !check.ok);

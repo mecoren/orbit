@@ -1,6 +1,20 @@
 // 设置页高级分区：主密码、同步密钥恢复、冲突留档、云端备份、日历、摘要、回顾、诊断维护。
 // 业务全部经 store 的 JSON 路由；本文件只做表单与列表呈现。
-import { appInfo, computed, effect, linkedSignal, signal, Text, View } from "nsh";
+import {
+  appInfo,
+  Clipboard,
+  computed,
+  effect,
+  fpsEnabled,
+  linkedSignal,
+  perfStats,
+  platform,
+  setFpsEnabled,
+  setFpsMode,
+  signal,
+  Text,
+  View,
+} from "nsh";
 import {
   testDataConfirmCopy,
   type TestDataAction,
@@ -57,6 +71,7 @@ import {
   loadDigestSummary,
   loadHolidays,
   loadReviewDue,
+  loadRuntimeInfo,
   loadUnusedAttachments,
   lockSyncCrypto,
   maintenanceResult,
@@ -69,6 +84,7 @@ import {
   restoreConflict,
   reviewDue,
   runMaintenance,
+  runtimeInfo,
   saveDigestPrefs,
   scanCloudUnused,
   setHolidayAuto,
@@ -82,6 +98,14 @@ import {
   unusedAttachments,
 } from "./store";
 import { formatDateTime } from "./format";
+import {
+  databaseModeDetail,
+  databaseModeLabel,
+  logPathSummary,
+  NSH_SHELL_LABEL,
+  perfStatsSummary,
+  platformArchLabel,
+} from "./about";
 import {
   BACKUP_TABLE_LABELS,
   orderedTableCounts,
@@ -1138,8 +1162,34 @@ export function DiagnosticsSection() {
     void loadDiagnostics();
     void loadUnusedAttachments();
     void loadChangelog();
+    void loadRuntimeInfo();
   });
   const info = appInfo();
+  const toggleRuntimeSampling = () => {
+    try {
+      if (fpsEnabled()) {
+        setFpsEnabled(false);
+        return;
+      }
+      setFpsMode("hidden");
+      setFpsEnabled(true);
+      if (!fpsEnabled()) showToast("当前平台不支持运行时采样");
+    } catch (err) {
+      showToast(`运行时采样不可用：${String(err)}`);
+    }
+  };
+  const copyRuntimePath = async (path: string, label: string) => {
+    if (!path.trim()) {
+      showToast(`没有可复制的${label}`);
+      return;
+    }
+    try {
+      await Clipboard.writeText(path);
+      showToast(`已复制${label}`);
+    } catch (err) {
+      showToast(`复制失败：${String(err)}`);
+    }
+  };
   const cloudCleanupOpen = signal(false);
   const cloudSelected = signal<Set<string>>(new Set());
   const cloudItems = () => cloudUnused()?.items ?? [];
@@ -1197,6 +1247,48 @@ export function DiagnosticsSection() {
   return (
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="诊断与维护" />
+      <Card>
+        <Row
+          title="运行时"
+          summary={`${platformArchLabel(runtimeInfo()?.platform ?? platform.name, runtimeInfo()?.arch)} · ${NSH_SHELL_LABEL}`}
+        />
+        <Row title="数据库模式" summary={databaseModeDetail(runtimeInfo()?.encrypted)}>
+          <Text class="text-[12px] text-muted-foreground">
+            {databaseModeLabel(runtimeInfo()?.encrypted)}
+          </Text>
+        </Row>
+        <Row title="数据目录" summary={dataDir() || runtimeInfo()?.dataDir || "—"}>
+          <Button
+            size="sm"
+            accessibilityLabel="复制数据目录路径"
+            disabled={!(dataDir() || runtimeInfo()?.dataDir)}
+            onPress={() => void copyRuntimePath(dataDir() || runtimeInfo()?.dataDir || "", "数据目录路径")}
+          >
+            复制路径
+          </Button>
+        </Row>
+        <Row title="日志文件" summary={logPathSummary(process.logFile)}>
+          <If when={Boolean(process.logFile)}>
+            <Button
+              size="sm"
+              accessibilityLabel="复制日志路径"
+              onPress={() => void copyRuntimePath(process.logFile ?? "", "日志路径")}
+            >
+              复制路径
+            </Button>
+          </If>
+        </Row>
+        <Row title="运行时采样" summary={perfStatsSummary(perfStats(), fpsEnabled())}>
+          <Button size="sm" accessibilityLabel="切换运行时采样" onPress={toggleRuntimeSampling}>
+            {fpsEnabled() ? "停止采样" : "开始采样"}
+          </Button>
+        </Row>
+        <View class="px-[16px] py-[10px] border-t border-border">
+          <Text class="text-[12px] text-muted-foreground">
+            NSH 无 DOM / JS 堆等价 API；运行时以帧率、掉帧比例与进程内存采样替代，无头或不支持平台明确显示暂不可用。
+          </Text>
+        </View>
+      </Card>
       <Card>
         <Row
           title="数据库"

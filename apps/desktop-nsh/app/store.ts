@@ -116,6 +116,7 @@ import { createDelayedRun, UNDO_DELETE_MS, type DelayedRun } from "./undo";
 import { purgeExpiredToast, sortTrashRows } from "./trash";
 import { appendReminderQueue } from "./reminder_queue";
 import { createRefreshCoalescer } from "./refresh_coalesce";
+import { DESC_PREVIEW_DELAY_DEFAULT, normalizeDescPreviewDelay } from "./desc_preview";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -314,6 +315,10 @@ async function adoptSharedPreferences(values: Record<string, string>) {
   if (values.desc_preview_enabled === "1" || values.desc_preview_enabled === "0") {
     await put("orbit_desc_preview", values.desc_preview_enabled);
   }
+  if (/^\d+$/.test(values.desc_preview_delay ?? "")) {
+    const delay = normalizeDescPreviewDelay(values.desc_preview_delay);
+    await put("orbit_desc_preview_delay", String(delay));
+  }
   if (values.todo_hide_done === "1" || values.todo_hide_done === "0") {
     await put("orbit_show_done", values.todo_hide_done === "1" ? "0" : "1");
   }
@@ -323,6 +328,15 @@ export const phase = signal<Phase>("booting");
 export const errorText = signal("");
 export const dataDir = signal("");
 export const bootError = signal("");
+/** app.info 运行时真值（数据库加密态 / 平台 / 架构；关于与诊断页共读）。 */
+export interface RuntimeInfo {
+  dataDir?: string;
+  unlockRequired?: boolean;
+  encrypted?: boolean;
+  platform?: string;
+  arch?: string;
+}
+export const runtimeInfo = signal<RuntimeInfo | null>(null);
 
 export const tasks = largeArraySignal<Task>([]);
 /** 首屏快照是否因 200k 上限被截断（UI 提示 + 全库计数回退判据）。 */
@@ -367,6 +381,8 @@ export const sidebarCollapsed = signal(false);
 export const capacityBudget = signal<number | null>(null);
 /** 描述悬停预览开关（落盘键 `orbit_desc_preview`；默认开）。 */
 export const descPreviewEnabled = signal(true);
+/** 描述悬停预览延迟毫秒（落盘键 `orbit_desc_preview_delay`；默认 800，共享偏好同键）。 */
+export const descPreviewDelayMs = signal(DESC_PREVIEW_DELAY_DEFAULT);
 /** 持续提醒默认间隔（分钟；落盘键 `orbit_reminder_interval_minutes`；默认 5）。 */
 export const constantReminderDefaultMinutes = signal(5);
 
@@ -477,6 +493,15 @@ export const archivedProjects = signal<Project[]>([]);
 export const editProjectTarget = signal<Project | null>(null);
 export const templates = signal<Template[]>([]);
 export const savedFilters = signal<SavedFilter[]>([]);
+/** 全局保存筛选器编辑弹层（设置页 / 侧栏 / 列表过滤菜单共用同一份草稿与校验）。 */
+export interface SavedFilterEditorState {
+  id: number | null;
+  name: string;
+  conditions: SavedFilterConditions;
+  conditionsBroken: boolean;
+}
+export const savedFilterEditor = signal<SavedFilterEditorState | null>(null);
+export const savedFilterDeleteTarget = signal<SavedFilter | null>(null);
 export const remindersByTask = signal<Record<number, { id: number; remind_at: number }[]>>({});
 export const activeFilterId = signal<number | null>(null);
 
@@ -868,6 +893,13 @@ export function setDescPreviewEnabled(next: boolean) {
   descPreviewEnabled.set(next);
   void Storage.setItem("orbit_desc_preview", next ? "1" : "0");
   void mirrorShared("desc_preview_enabled", next ? "1" : "0");
+}
+
+export function setDescPreviewDelayMs(ms: number) {
+  const next = normalizeDescPreviewDelay(ms);
+  descPreviewDelayMs.set(next);
+  void Storage.setItem("orbit_desc_preview_delay", String(next));
+  void mirrorShared("desc_preview_delay", String(next));
 }
 
 export function setConstantReminderDefaultMinutes(minutes: number) {
@@ -3052,13 +3084,13 @@ export async function saveSavedFilter(input: {
   id?: number;
   name: string;
   conditions: SavedFilterConditions;
-}) {
+}): Promise<boolean> {
   try {
     const body = {
       name: input.name.trim(),
       conditions: JSON.stringify(input.conditions),
     };
-    if (!body.name) return;
+    if (!body.name) return false;
     if (input.id == null) {
       await request("filter.create", body);
     } else {
@@ -3066,20 +3098,59 @@ export async function saveSavedFilter(input: {
     }
     await refresh();
     showToast(input.id == null ? "筛选器已创建" : "筛选器已保存");
+    return true;
   } catch (err) {
     showToast(`保存筛选器失败：${errText(err)}`);
+    return false;
   }
 }
 
-export async function deleteSavedFilter(id: number) {
+export async function deleteSavedFilter(id: number): Promise<boolean> {
   try {
     await request("filter.delete", { id });
     if (activeFilterId() === id) activeFilterId.set(null);
     await refresh();
     showToast("筛选器已删除");
+    return true;
   } catch (err) {
     showToast(`删除筛选器失败：${errText(err)}`);
+    return false;
   }
+}
+
+/** 打开共享筛选器编辑弹层：传 filter 走编辑（损坏条件置只读禁写），传 conditions 走预填新建。 */
+export function openSavedFilterEditor(input?: {
+  filter?: SavedFilter;
+  conditions?: SavedFilterConditions;
+}) {
+  if (input?.filter != null) {
+    const parsed = parseFilterConditionsSafe(input.filter);
+    savedFilterEditor.set({
+      id: input.filter.id,
+      name: input.filter.name,
+      conditions: parsed ?? {},
+      conditionsBroken: parsed == null,
+    });
+    return;
+  }
+  savedFilterEditor.set({
+    id: null,
+    name: "",
+    conditions: input?.conditions ?? {},
+    conditionsBroken: false,
+  });
+}
+
+export function closeSavedFilterEditor() {
+  savedFilterEditor.set(null);
+}
+
+export function openSavedFilterDelete(filter: SavedFilter) {
+  savedFilterDeleteTarget.set(filter);
+}
+
+export function closeSavedFilterDelete() {
+  savedFilterDeleteTarget.set(null);
 }
 
 export function applySavedFilter(id: number | null) {
@@ -4101,6 +4172,10 @@ export async function loadPreferences() {
     if (savedBasis === "start") calendarBasis.set("start");
     const savedDescPreview = await Storage.getItem("orbit_desc_preview");
     if (savedDescPreview === "0") descPreviewEnabled.set(false);
+    const savedDescDelay = await Storage.getItem("orbit_desc_preview_delay");
+    if (savedDescDelay != null) {
+      descPreviewDelayMs.set(normalizeDescPreviewDelay(savedDescDelay));
+    }
     const savedInterval = Number(await Storage.getItem("orbit_reminder_interval_minutes"));
     if (Number.isFinite(savedInterval) && savedInterval > 0) {
       constantReminderDefaultMinutes.set(Math.round(savedInterval));
@@ -5011,6 +5086,14 @@ export async function loadDiagnostics() {
     diagnostics.set(await request<DiagnosticsSnapshot>("diagnostics.snapshot"));
   } catch (err) {
     showToast(`诊断加载失败：${errText(err)}`);
+  }
+}
+
+export async function loadRuntimeInfo() {
+  try {
+    runtimeInfo.set(await request<RuntimeInfo>("app.info"));
+  } catch {
+    runtimeInfo.set(null);
   }
 }
 

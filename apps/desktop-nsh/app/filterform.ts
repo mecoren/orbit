@@ -91,3 +91,30 @@ export function projectSummary(
   if (ids.length === 1) return `项目 ${nameOf(ids[0])}`;
   return `${ids.length} 个项目`;
 }
+
+/**
+ * 工具栏当前筛选 → 保存筛选器预填条件（对齐 Tauri `toolbarToForm`）：
+ * `status` 是等值键，只在恰好单档且为 pending/doing/done 时固化（多选无法表达，丢弃并保持不限）；
+ * 优先级 0（无优先级）与 Tauri 的 `priority_min > 0` 口径一致，不落键；收藏视图落 `favorite_only`。
+ */
+export function toolbarToFilterConditions(input: {
+  statusFilters: readonly string[];
+  priorityFilter: number | null;
+  favoriteOnly?: boolean;
+}): FilterConditions {
+  const cond: FilterConditions = {};
+  if (input.statusFilters.length === 1) {
+    const only = input.statusFilters[0];
+    if (only === "pending" || only === "doing" || only === "done") cond.status = only;
+  }
+  if (
+    input.priorityFilter != null &&
+    Number.isFinite(input.priorityFilter) &&
+    input.priorityFilter > 0 &&
+    input.priorityFilter <= 5
+  ) {
+    cond.priority_min = input.priorityFilter;
+  }
+  if (input.favoriteOnly === true) cond.favorite_only = true;
+  return cond;
+}

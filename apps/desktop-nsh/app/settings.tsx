@@ -1,6 +1,6 @@
 // 设置页：外观 / 通知 / 云同步 / 全量备份 / 数据导入导出 / 模板 / 筛选器 / 标签 / 归档项目 / 关于。
 // 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
-import { appInfo, effect, linkedSignal, signal, Text, token, View } from "nsh";
+import { appInfo, effect, linkedSignal, platform, signal, Text, token, View } from "nsh";
 import {
   Button,
   Card,
@@ -21,7 +21,7 @@ import {
   TextField,
 } from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
-import { buildFilterConditions, parseDateInputMs, projectSummary } from "./filterform";
+import { projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
 import { syncProgressLabel, syncProgressValue } from "./syncprogress";
 import {
@@ -32,6 +32,15 @@ import {
   syncHistoryTypeLabel,
 } from "./syncstatus";
 import { THEME_PRESETS } from "./themepresets";
+import { DESC_PREVIEW_DELAY_CHOICES, descPreviewDelayLabel } from "./desc_preview";
+import {
+  databaseModeDetail,
+  databaseModeLabel,
+  NSH_SHELL_LABEL,
+  ORBIT_LICENSE,
+  ORBIT_STACK_LABEL,
+  platformArchLabel,
+} from "./about";
 import { BACKUP_TABLE_LABELS, orderedTableCounts, sampleTaskTitles } from "./backuppreview";
 import {
   accentColor,
@@ -59,7 +68,6 @@ import {
   dataDir,
   csvImportLimits,
   deleteBackup,
-  deleteSavedFilter,
   deleteTemplate,
   disconnectSync,
   exportIcs,
@@ -92,6 +100,8 @@ import {
   loadHolidays,
   loadNotifications,
   loadOssComponents,
+  loadRuntimeInfo,
+  runtimeInfo,
   loadSyncHistory,
   loadSyncState,
   notifications,
@@ -99,6 +109,8 @@ import {
   notifyEnabled,
   quickAddHotkeyRegistered,
   parseFilterConditionsSafe,
+  openSavedFilterDelete,
+  openSavedFilterEditor,
   parseTemplate,
   pickBackupFilePath,
   pickCsvFile,
@@ -110,7 +122,6 @@ import {
   restoreProject,
   runSyncNow,
   saveBackupPrefs,
-  saveSavedFilter,
   saveSync,
   saveTemplate,
   savedFilters,
@@ -124,6 +135,8 @@ import {
   setNotifyEnabled,
   setDescPreviewEnabled,
   descPreviewEnabled,
+  descPreviewDelayMs,
+  setDescPreviewDelayMs,
   setConstantReminderDefaultMinutes,
   constantReminderDefaultMinutes,
   setShowDone,
@@ -150,7 +163,6 @@ import {
 } from "./store";
 import type {
   LayoutKey,
-  SavedFilterConditions,
   SettingsSectionKey,
   SyncConfigInput,
   TemplatePayload,
@@ -161,7 +173,6 @@ import type {
   BackupPreview,
   Label,
   Project,
-  SavedFilter,
   Template,
 } from "./types";
 import { formatDateTime, PRIORITY_LABEL } from "./format";
@@ -495,6 +506,34 @@ export function TodoSection() {
           checked={descPreviewEnabled()}
           onChange={(e) => setDescPreviewEnabled(e.checked)}
         />
+        <If when={descPreviewEnabled()}>
+          <DropdownMenu
+            trigger={
+              <Row title="悬浮预览延迟" summary="鼠标停留达到该时长后弹出预览">
+                <Text class="text-[12px] text-muted-foreground">
+                  {descPreviewDelayLabel(descPreviewDelayMs())}
+                </Text>
+                <Icon name="ChevronRight" size="xs" />
+              </Row>
+            }
+          >
+            <Each of={DESC_PREVIEW_DELAY_CHOICES} key={(choice) => choice.ms}>
+              {(choice) => (
+                <DropdownMenuItem
+                  checked={descPreviewDelayMs() === choice().ms}
+                  onSelect={() => setDescPreviewDelayMs(choice().ms)}
+                >
+                  {choice().label}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
+        </If>
+        <If when={!descPreviewEnabled()}>
+          <Row title="悬浮预览延迟" summary="开启描述悬停预览后生效">
+            <Text class="text-[12px] text-muted-foreground">已关闭</Text>
+          </Row>
+        </If>
         <DropdownMenu
           trigger={
             <Row title="持续提醒默认间隔" summary="新建持续提醒时使用的默认间隔">
@@ -1838,144 +1877,11 @@ function TemplateSection() {
 // ══════════════ 保存筛选器 ══════════════
 
 function FilterSection() {
-  const editorOpen = signal(false);
-  const editId = signal<number | null>(null);
-  const name = signal("");
-  const status = signal<"pending" | "doing" | "done" | "">("");
-  const priorityMin = signal(0);
-  const dueWithin = signal(0);
-  const overdue = signal(false);
-  const favoriteOnly = signal(false);
-  const projectIds = signal<number[]>([]);
-  const labelIds = signal<number[]>([]);
-  const hasReminder = signal<"" | "yes" | "no">("");
-  const hasAttachment = signal<"" | "yes" | "no">("");
-  const hasOpenSubtask = signal<"" | "yes" | "no">("");
-  const dueFromText = signal("");
-  const dueUntilText = signal("");
-  const createdFromText = signal("");
-  const doneFromText = signal("");
-  const conditionsBroken = signal(false);
-  const formError = signal("");
-
-  const msToDateText = (ms: number | null | undefined): string => {
-    if (ms == null) return "";
-    const d = new Date(ms);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
-  const dueRangeInvalid = () => {
-    const from = parseDateInputMs(dueFromText()).value;
-    const until = parseDateInputMs(dueUntilText()).value;
-    return from != null && until != null && from >= until;
-  };
-  const triRule = (value: "" | "yes" | "no"): boolean | undefined =>
-    value === "" ? undefined : value === "yes";
-
-  const openCreate = () => {
-    editId.set(null);
-    conditionsBroken.set(false);
-    formError.set("");
-    name.set("");
-    status.set("");
-    priorityMin.set(0);
-    dueWithin.set(0);
-    overdue.set(false);
-    favoriteOnly.set(false);
-    projectIds.set([]);
-    labelIds.set([]);
-    hasReminder.set("");
-    hasAttachment.set("");
-    hasOpenSubtask.set("");
-    dueFromText.set("");
-    dueUntilText.set("");
-    createdFromText.set("");
-    doneFromText.set("");
-    editorOpen.set(true);
-  };
-
-  const openEdit = (filter: SavedFilter) => {
-    const cond = parseFilterConditionsSafe(filter);
-    conditionsBroken.set(cond == null);
-    formError.set("");
-    editId.set(filter.id);
-    name.set(filter.name);
-    const safe = cond ?? {};
-    status.set(safe.status ?? "");
-    priorityMin.set(safe.priority_min ?? 0);
-    dueWithin.set(safe.due_within_days ?? 0);
-    overdue.set(safe.due_overdue ?? false);
-    favoriteOnly.set(safe.favorite_only ?? false);
-    projectIds.set(safe.project_ids ?? []);
-    labelIds.set(safe.label_ids ?? []);
-    hasReminder.set(safe.has_reminder == null ? "" : safe.has_reminder ? "yes" : "no");
-    hasAttachment.set(safe.has_attachment == null ? "" : safe.has_attachment ? "yes" : "no");
-    hasOpenSubtask.set(safe.has_open_subtask == null ? "" : safe.has_open_subtask ? "yes" : "no");
-    dueFromText.set(msToDateText(safe.due_from));
-    dueUntilText.set(msToDateText(safe.due_until));
-    createdFromText.set(msToDateText(safe.created_from));
-    doneFromText.set(msToDateText(safe.done_from));
-    editorOpen.set(true);
-  };
-
-  const submit = () => {
-    if (conditionsBroken()) {
-      formError.set("筛选条件数据损坏，已禁止保存；请删除后重新创建该筛选器");
-      return;
-    }
-    if (!name().trim()) {
-      formError.set("请填写筛选器名称");
-      return;
-    }
-    const dueFrom = parseDateInputMs(dueFromText());
-    const dueUntil = parseDateInputMs(dueUntilText());
-    const createdFrom = parseDateInputMs(createdFromText());
-    const doneFrom = parseDateInputMs(doneFromText());
-    if (dueFrom.invalid || dueUntil.invalid || createdFrom.invalid || doneFrom.invalid) {
-      formError.set("日期格式无效，请填写 YYYY-MM-DD（例如 2026-12-31）");
-      return;
-    }
-    if (dueFrom.value != null && dueUntil.value != null && dueFrom.value >= dueUntil.value) {
-      formError.set("截止区间起始不早于结束，该维度恒无命中（左闭右开）");
-      return;
-    }
-    const conditions = buildFilterConditions({
-      status: status(),
-      priorityMin: priorityMin(),
-      dueWithinDays: dueWithin(),
-      overdueOnly: overdue(),
-      favoriteOnly: favoriteOnly(),
-      projectIds: projectIds(),
-      labelIds: labelIds(),
-      hasReminder: triRule(hasReminder()) ?? null,
-      hasAttachment: triRule(hasAttachment()) ?? null,
-      hasOpenSubtask: triRule(hasOpenSubtask()) ?? null,
-      dueFrom: dueFrom.value,
-      dueUntil: dueUntil.value,
-      createdFrom: createdFrom.value,
-      doneFrom: doneFrom.value,
-    });
-    formError.set("");
-    void saveSavedFilter({ id: editId() ?? undefined, name: name(), conditions });
-    editorOpen.set(false);
-  };
-
-  const toggleLabel = (id: number) => {
-    labelIds.update((list) =>
-      list.includes(id) ? list.filter((row) => row !== id) : [...list, id],
-    );
-  };
-
-  const toggleProject = (id: number) => {
-    projectIds.update((list) =>
-      list.includes(id) ? list.filter((row) => row !== id) : [...list, id],
-    );
-  };
-
   return (
     <View class="flex-col gap-[6px]">
       <View class="flex-row items-center justify-between">
         <SettingsTitle text="保存筛选器" />
-        <Button size="sm" onPress={openCreate}>
+        <Button size="sm" onPress={() => openSavedFilterEditor()}>
           新建筛选器
         </Button>
       </View>
@@ -1999,286 +1905,19 @@ function FilterSection() {
               <Button size="sm" variant="primary" onPress={() => applySavedFilter(filter().id)}>
                 套用
               </Button>
-              <Button size="sm" onPress={() => openEdit(filter())}>
+              <Button size="sm" onPress={() => openSavedFilterEditor({ filter: filter() })}>
                 编辑
               </Button>
               <IconButton
                 icon="Delete"
                 size="sm"
                 accessibilityLabel={`删除筛选器 ${filter().name}`}
-                onPress={() => void deleteSavedFilter(filter().id)}
+                onPress={() => openSavedFilterDelete(filter())}
               />
             </View>
           )}
         </Each>
       </Card>
-
-      <Dialog
-        open={editorOpen()}
-        title={editId() == null ? "新建筛选器" : "编辑筛选器"}
-        cancelText="取消"
-        confirmText="保存"
-        onOpenChange={(e) => {
-          if (!e.open) formError.set("");
-          editorOpen.set(e.open);
-        }}
-        onConfirm={submit}
-      >
-        <ScrollArea class="max-h-[420px] w-full">
-        <View class="flex-col gap-[8px]">
-          <If when={conditionsBroken()}>
-            <Text class="px-[2px] text-[12px] text-destructive">
-              该筛选器的条件数据已损坏。为避免用空条件覆盖原设置，已禁止保存；请删除后重新创建。
-            </Text>
-          </If>
-          <TextField label="名称" value={name()} onChange={(e) => name.set(e.value)} />
-          <DropdownMenu
-            trigger={
-              <Row
-                title="状态"
-                summary={
-                  status() === ""
-                    ? "不限"
-                    : status() === "pending"
-                      ? "待办"
-                      : status() === "doing"
-                        ? "进行中"
-                        : "已完成"
-                }
-              >
-                <Icon name="ChevronRight" size="xs" />
-              </Row>
-            }
-          >
-            <DropdownMenuItem checked={status() === ""} onSelect={() => status.set("")}>
-              不限
-            </DropdownMenuItem>
-            <DropdownMenuItem checked={status() === "pending"} onSelect={() => status.set("pending")}>
-              待办
-            </DropdownMenuItem>
-            <DropdownMenuItem checked={status() === "doing"} onSelect={() => status.set("doing")}>
-              进行中
-            </DropdownMenuItem>
-            <DropdownMenuItem checked={status() === "done"} onSelect={() => status.set("done")}>
-              已完成
-            </DropdownMenuItem>
-          </DropdownMenu>
-          <DropdownMenu
-            trigger={<Row title="最低优先级" summary={PRIORITY_LABEL[priorityMin()]}><Icon name="ChevronRight" size="xs" /></Row>}
-          >
-            <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
-              {(level) => (
-                <DropdownMenuItem
-                  checked={priorityMin() === level()}
-                  onSelect={() => priorityMin.set(level())}
-                >
-                  {PRIORITY_LABEL[level()]}
-                </DropdownMenuItem>
-              )}
-            </Each>
-          </DropdownMenu>
-          <DropdownMenu
-            trigger={
-              <Row
-                title="截止范围"
-                summary={dueWithin() === 0 ? "不限" : `${dueWithin()} 天内`}
-              >
-                <Icon name="ChevronRight" size="xs" />
-              </Row>
-            }
-          >
-            <Each of={[0, 1, 3, 7, 14, 30]} key={(days) => days}>
-              {(days) => (
-                <DropdownMenuItem
-                  checked={dueWithin() === days()}
-                  onSelect={() => {
-                    dueWithin.set(days());
-                    if (days() > 0) {
-                      overdue.set(false);
-                      dueFromText.set("");
-                      dueUntilText.set("");
-                    }
-                  }}
-                >
-                  {days() === 0 ? "不限" : `${days()} 天内`}
-                </DropdownMenuItem>
-              )}
-            </Each>
-          </DropdownMenu>
-          <View class="flex-col gap-[4px]">
-            <UiText textType="body2">项目（可多选）</UiText>
-            <Each of={projects()} key={(project) => project.id}>
-              {(project) => (
-                <Checkbox
-                  checked={projectIds().includes(project().id)}
-                  accessibilityLabel={`筛选项目 ${project().title}`}
-                  onChange={() => toggleProject(project().id)}
-                >
-                  {project().title}
-                </Checkbox>
-              )}
-            </Each>
-          </View>
-          <PreferenceSwitch
-            title="仅逾期"
-            checked={overdue()}
-            onChange={(e) => {
-              overdue.set(e.checked);
-              if (e.checked) {
-                dueWithin.set(0);
-                dueFromText.set("");
-                dueUntilText.set("");
-              }
-            }}
-          />
-          <PreferenceSwitch
-            title="仅收藏"
-            checked={favoriteOnly()}
-            onChange={(e) => favoriteOnly.set(e.checked)}
-          />
-          <Each
-            of={[
-              {
-                title: "有提醒",
-                value: hasReminder,
-                set: (v: "" | "yes" | "no") => hasReminder.set(v),
-              },
-              {
-                title: "有附件",
-                value: hasAttachment,
-                set: (v: "" | "yes" | "no") => hasAttachment.set(v),
-              },
-              {
-                title: "有未完成子任务",
-                value: hasOpenSubtask,
-                set: (v: "" | "yes" | "no") => hasOpenSubtask.set(v),
-              },
-            ]}
-            key={(item) => item.title}
-          >
-            {(item) => (
-              <DropdownMenu
-                trigger={
-                  <Row
-                    title={item().title}
-                    summary={
-                      item().value() === ""
-                        ? "不限"
-                        : item().value() === "yes"
-                          ? "仅有"
-                          : "仅无"
-                    }
-                  >
-                    <Icon name="ChevronRight" size="xs" />
-                  </Row>
-                }
-              >
-                <DropdownMenuItem checked={item().value() === ""} onSelect={() => item().set("")}>
-                  不限
-                </DropdownMenuItem>
-                <DropdownMenuItem checked={item().value() === "yes"} onSelect={() => item().set("yes")}>
-                  仅有
-                </DropdownMenuItem>
-                <DropdownMenuItem checked={item().value() === "no"} onSelect={() => item().set("no")}>
-                  仅无
-                </DropdownMenuItem>
-              </DropdownMenu>
-            )}
-          </Each>
-          <View class="flex-row items-center justify-between px-[2px]">
-            <UiText textType="body2">日期范围（YYYY-MM-DD，留空不限）</UiText>
-            <If when={dueFromText().trim() !== "" || dueUntilText().trim() !== ""}>
-              <Button
-                size="xs"
-                onPress={() => {
-                  dueFromText.set("");
-                  dueUntilText.set("");
-                  formError.set("");
-                }}
-              >
-                清除截止区间
-              </Button>
-            </If>
-          </View>
-          <View class="flex-row flex-wrap gap-[6px]">
-            <View class="w-[48%]">
-              <TextField
-                label="截止起（YYYY-MM-DD）"
-                size="sm"
-                value={dueFromText()}
-                onChange={(e) => {
-                  dueFromText.set(e.value);
-                  formError.set("");
-                  if (e.value.trim() !== "") {
-                    overdue.set(false);
-                    dueWithin.set(0);
-                  }
-                }}
-              />
-            </View>
-            <View class="w-[48%]">
-              <TextField
-                label="截止止（不含当日）"
-                size="sm"
-                value={dueUntilText()}
-                onChange={(e) => {
-                  dueUntilText.set(e.value);
-                  formError.set("");
-                  if (e.value.trim() !== "") {
-                    overdue.set(false);
-                    dueWithin.set(0);
-                  }
-                }}
-              />
-            </View>
-            <View class="w-[48%]">
-              <TextField
-                label="创建起（YYYY-MM-DD）"
-                size="sm"
-                value={createdFromText()}
-                onChange={(e) => {
-                  createdFromText.set(e.value);
-                  formError.set("");
-                }}
-              />
-            </View>
-            <View class="w-[48%]">
-              <TextField
-                label="完成起（YYYY-MM-DD）"
-                size="sm"
-                value={doneFromText()}
-                onChange={(e) => {
-                  doneFromText.set(e.value);
-                  formError.set("");
-                }}
-              />
-            </View>
-          </View>
-          <If when={dueRangeInvalid()}>
-            <Text class="px-[2px] text-[12px] text-destructive">
-              截止区间起始不早于结束，该维度恒无命中（左闭右开）
-            </Text>
-          </If>
-          <If when={formError() !== ""}>
-            <Text class="px-[2px] text-[12px] text-destructive">{formError()}</Text>
-          </If>
-          <View class="flex-col gap-[4px]">
-            <UiText textType="body2">标签（可多选）</UiText>
-            <Each of={labels()} key={(label) => label.id}>
-              {(label) => (
-                <Checkbox
-                  checked={labelIds().includes(label().id)}
-                  accessibilityLabel={`筛选标签 ${label().title}`}
-                  onChange={() => toggleLabel(label().id)}
-                >
-                  {label().title}
-                </Checkbox>
-              )}
-            </Each>
-          </View>
-        </View>
-        </ScrollArea>
-      </Dialog>
     </View>
   );
 }
@@ -2609,6 +2248,7 @@ function AboutSection() {
   effect(() => {
     void loadChangelog();
     void loadOssComponents();
+    void loadRuntimeInfo();
   });
   return (
     <View class="flex-col gap-[6px]">
@@ -2619,12 +2259,20 @@ function AboutSection() {
             {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
           </UiText>
           <Text class="text-[12px] text-muted-foreground">
-            Native Shell 0.10 · 本地优先 · 无账号 · 无遥测
+            {NSH_SHELL_LABEL} · 本地优先 · 无账号 · 无遥测
           </Text>
           <Text class="text-[12px] text-muted-foreground">
-            {info.development ? "开发构建" : "发布构建"}
+            {info.development ? "开发构建" : "发布构建"} ·{" "}
+            {platformArchLabel(runtimeInfo()?.platform ?? platform.name, runtimeInfo()?.arch)} · 许可证{" "}
+            {ORBIT_LICENSE}
           </Text>
         </View>
+        <Row title="数据库模式" summary={databaseModeDetail(runtimeInfo()?.encrypted)}>
+          <Text class="text-[12px] text-muted-foreground">
+            {databaseModeLabel(runtimeInfo()?.encrypted)}
+          </Text>
+        </Row>
+        <Row title="技术栈" summary={ORBIT_STACK_LABEL} />
         <View class="h-[48px] flex-row items-center gap-[8px] px-[12px] border-t border-border">
           <Button
             size="sm"

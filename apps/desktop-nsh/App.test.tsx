@@ -90,6 +90,23 @@ import {
   THUMB_CACHE_MAX_ENTRIES,
   THUMB_CACHE_MAX_TOTAL_CHARS,
 } from "./app/thumb_cache";
+import { toolbarToFilterConditions } from "./app/filterform";
+import {
+  DESC_PREVIEW_DELAY_CHOICES,
+  DESC_PREVIEW_DELAY_DEFAULT,
+  descPreviewDelayLabel,
+  normalizeDescPreviewDelay,
+} from "./app/desc_preview";
+import {
+  databaseModeDetail,
+  databaseModeLabel,
+  logPathSummary,
+  NSH_SHELL_LABEL,
+  ORBIT_LICENSE,
+  ORBIT_STACK_LABEL,
+  perfStatsSummary,
+  platformArchLabel,
+} from "./app/about";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -2622,6 +2639,198 @@ test("creates a multi-project saved filter and applies it", async () => {
   await app.waitFor(`text:${t1}`, { timeout: 15000 });
   await app.waitFor(`text:${t2}`, { timeout: 15000 });
   expect(app.shows(`text:${t0}`)).toBe(false);
+});
+
+test("maps toolbar filters, preview delay and runtime labels like Tauri", () => {
+  expect(toolbarToFilterConditions({ statusFilters: [], priorityFilter: null })).toEqual({});
+  expect(
+    toolbarToFilterConditions({
+      statusFilters: ["pending"],
+      priorityFilter: 3,
+      favoriteOnly: true,
+    }),
+  ).toEqual({ status: "pending", priority_min: 3, favorite_only: true });
+  // 多状态无法用等值 status 表达：只在恰好单档时固化，其余丢弃。
+  expect(
+    toolbarToFilterConditions({
+      statusFilters: ["pending", "done"],
+      priorityFilter: null,
+    }),
+  ).toEqual({});
+  // P0（无优先级）与「不限优先级」同档，不落 priority_min 键。
+  expect(toolbarToFilterConditions({ statusFilters: [], priorityFilter: 0 })).toEqual({});
+
+  expect(DESC_PREVIEW_DELAY_CHOICES.map((choice) => choice.ms)).toEqual([300, 500, 800, 1500, 3000]);
+  expect(normalizeDescPreviewDelay(null)).toBe(DESC_PREVIEW_DELAY_DEFAULT);
+  expect(normalizeDescPreviewDelay("")).toBe(800);
+  expect(normalizeDescPreviewDelay("abc")).toBe(800);
+  expect(normalizeDescPreviewDelay("-5")).toBe(800);
+  expect(normalizeDescPreviewDelay("99999")).toBe(800);
+  expect(normalizeDescPreviewDelay("1500")).toBe(1500);
+  expect(normalizeDescPreviewDelay(300.4)).toBe(300);
+  expect(descPreviewDelayLabel(1500)).toBe("1.5 秒");
+  expect(descPreviewDelayLabel(1200)).toBe("1200 毫秒");
+
+  expect(NSH_SHELL_LABEL).toContain("0.11.1");
+  expect(ORBIT_LICENSE).toBe("MIT");
+  expect(ORBIT_STACK_LABEL).toContain("orbit-core");
+  expect(platformArchLabel("windows", "x86_64")).toBe("windows x86_64");
+  expect(platformArchLabel("", "")).toBe("未知");
+  expect(databaseModeLabel(true)).toContain("SQLCipher");
+  expect(databaseModeLabel(false)).toBe("明文");
+  expect(databaseModeLabel(undefined)).toBe("加载中…");
+  expect(databaseModeDetail(true)).toContain("SQLCipher");
+  expect(databaseModeDetail(false)).toContain("明文");
+  expect(logPathSummary(null)).toContain("无独立日志文件");
+  expect(logPathSummary("C:/logs/orbit.log")).toContain("orbit.log");
+  expect(perfStatsSummary(null, false)).toContain("按需采样");
+  expect(perfStatsSummary(null, true)).toContain("采样中");
+  expect(perfStatsSummary({ fps: 60, dropped: 0.01, memory: 64 * 1024 * 1024 }, true)).toBe(
+    "60.0 FPS · 掉帧 1.0% · 内存 64.0 MB",
+  );
+});
+
+test("saves current list filter, edits and deletes from the sidebar with confirmation", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const name = `当前筛选 ${stamp}`;
+  const renamed = `${name} 改`;
+
+  // 工具栏先选中「高」优先级，再经列表过滤菜单保存当前筛选：弹层应预填 priority_min=3。
+  await app.press("label:列表过滤");
+  await app.waitFor("text:全部优先级", { timeout: 15000 });
+  await app.press("text:高");
+  await app.press("label:列表过滤");
+  await app.waitFor("text:保存当前筛选…", { timeout: 15000 });
+  await app.press("text:保存当前筛选…");
+  await app.waitFor("label:名称", { timeout: 15000 });
+  await app.type("label:名称", name);
+  await app.press("text:保存");
+  await app.waitFor("label:名称", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:${name}`, { timeout: 15000 });
+
+  let saved: { name: string; conditions: string } | undefined;
+  for (let attempt = 0; attempt < 40 && !saved; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    saved = snap.savedFilters.find((row: { name: string }) => row.name === name);
+    if (!saved) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(saved).toBeTruthy();
+  expect(JSON.parse(saved!.conditions).priority_min).toBe(3);
+
+  // 侧栏筛选行 hover 显出编辑；改名后保存，列表与库内名称同步。
+  await app.hover(`label:${name}`);
+  await app.waitFor(`label:编辑筛选器 ${name}`, { timeout: 15000 });
+  await app.press(`label:编辑筛选器 ${name}`);
+  await app.waitFor("text:编辑筛选器", { timeout: 15000 });
+  await app.clear("label:名称");
+  await app.type("label:名称", renamed);
+  await app.press("text:保存");
+  await app.waitFor("label:名称", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:${renamed}`, { timeout: 15000 });
+  expect(app.accessibility(`label:${name}`)).toBeNull();
+
+  // 删除确认：取消保留；确认后从侧栏与库内移除。
+  await app.hover(`label:${renamed}`);
+  await app.press(`label:删除筛选器 ${renamed}`);
+  await app.waitFor("text:删除筛选器", { timeout: 15000 });
+  await app.press("text:取消");
+  await app.waitFor(`label:${renamed}`, { timeout: 15000 });
+  await app.hover(`label:${renamed}`);
+  await app.press(`label:删除筛选器 ${renamed}`);
+  await app.waitFor("text:删除筛选器", { timeout: 15000 });
+  await app.press("text:删除");
+  await app.waitFor(`label:${renamed}`, { state: "gone", timeout: 15000 });
+
+  let deleted = false;
+  for (let attempt = 0; attempt < 40 && !deleted; attempt += 1) {
+    const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+    deleted = !snap.savedFilters.some((row: { name: string }) => row.name === renamed);
+    if (!deleted) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(deleted).toBe(true);
+
+  await app.press("label:列表过滤");
+  await app.waitFor("text:清除过滤", { timeout: 15000 });
+  await app.press("text:清除过滤");
+});
+
+test("configures description preview delay and mirrors the shared preference", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：待办");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:悬浮预览延迟", { timeout: 15000 });
+  expect(app.texts()).toContain("0.8 秒（默认）");
+
+  await app.press("text:悬浮预览延迟");
+  await app.waitFor("text:1.5 秒", { timeout: 15000 });
+  await app.press("text:1.5 秒");
+  await app.waitUntil(() => app.storage().orbit_desc_preview_delay === "1500", {
+    timeout: 15000,
+  });
+  let mirrored = false;
+  for (let attempt = 0; attempt < 30 && !mirrored; attempt += 1) {
+    const raw = await OrbitCore.request("prefs.get", JSON.stringify({ raw: true }));
+    const prefs = raw == null || raw === "null" ? null : JSON.parse(raw);
+    mirrored = prefs?.values?.desc_preview_delay === "1500";
+    if (!mirrored) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(mirrored).toBe(true);
+
+  // 关闭预览后延迟行让位为禁用态说明，再恢复开启并回默认档，避免污染后续用例。
+  await app.press("label:描述悬停预览");
+  await app.waitFor("text:开启描述悬停预览后生效", { timeout: 15000 });
+  expect(app.shows("text:已关闭")).toBe(true);
+  expect(app.shows("text:1.5 秒")).toBe(false);
+  await app.press("label:描述悬停预览");
+  await app.waitFor("text:悬浮预览延迟", { timeout: 15000 });
+  await app.press("text:悬浮预览延迟");
+  await app.waitFor("text:0.8 秒（默认）", { timeout: 15000 });
+  await app.press("text:0.8 秒（默认）");
+  await app.waitUntil(() => app.storage().orbit_desc_preview_delay === "800", {
+    timeout: 15000,
+  });
+});
+
+test("shows shell, database and runtime diagnostics in about and diagnostics", async () => {
+  const info = JSON.parse(await OrbitCore.request("app.info", "{}"));
+  expect(typeof info.encrypted).toBe("boolean");
+  expect(typeof info.platform).toBe("string");
+  expect(typeof info.arch).toBe("string");
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：关于");
+  await app.keyboard.press("enter");
+  await app.waitFor(`text:${NSH_SHELL_LABEL} · 本地优先 · 无账号 · 无遥测`, {
+    timeout: 15000,
+  });
+  await app.waitFor("text:数据库模式", { timeout: 15000 });
+  await app.waitFor("text:技术栈", { timeout: 15000 });
+  await app.waitFor("text:MIT", { timeout: 15000 });
+
+  await app.keyboard.press("mod+p");
+  await app.waitFor("label:命令面板搜索", { timeout: 15000 });
+  await app.type("label:命令面板搜索", "设置：诊断");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:运行时采样", { timeout: 15000 });
+  await app.waitFor("text:日志文件", { timeout: 15000 });
+  await app.waitFor("text:复制路径", { timeout: 15000 });
+  await app.press("label:复制数据目录路径");
+  await app.waitFor("text:已复制数据目录路径", { timeout: 15000 });
+  await app.press("label:切换运行时采样");
+  await app.waitUntil(
+    () =>
+      app.texts().includes("停止采样") ||
+      app.texts().includes("当前平台不支持运行时采样") ||
+      app.texts().some((text) => text.includes("FPS")),
+    { timeout: 15000 },
+  );
 });
 
 test("orders backup preview counts and sync ledger buckets", () => {

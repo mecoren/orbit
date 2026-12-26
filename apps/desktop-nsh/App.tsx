@@ -19,6 +19,10 @@ import {
 } from "./app/actions";
 import { DetailPanel } from "./app/detail";
 import {
+  SavedFilterDeleteDialog,
+  SavedFilterEditorDialog,
+} from "./app/saved_filter_dialog";
+import {
   appearanceMode,
   armPerfProbe,
   batchMode,
@@ -43,6 +47,8 @@ import {
   openSettings,
   pasteAttachment,
   quitWithSync,
+  savedFilterDeleteTarget,
+  savedFilterEditor,
   selectTask,
   selectedTaskId,
   showToast,
@@ -375,6 +381,12 @@ function App() {
       <WeeklyReviewDialog />
       <GlobalSearchDialog />
       <CommandPaletteDialog />
+      <If when={savedFilterEditor() != null}>
+        <SavedFilterEditorDialog />
+      </If>
+      <If when={savedFilterDeleteTarget() != null}>
+        <SavedFilterDeleteDialog />
+      </If>
       <If when={exitSyncing()}>
         <View
           testID="exit-sync-mask"

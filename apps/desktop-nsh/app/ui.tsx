@@ -1,6 +1,6 @@
 // 壳层与列表：标题栏、侧栏、视图头、任务行/分组、空态、轻提示宿主。
 import { appInfo, computed, effect, keymap, List, signal, Text, token, untracked, View, windowSize } from "nsh";
-import { TitleBar } from "nsh/base";
+import { TitleBar, Tooltip } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import {
   Badge,
@@ -20,6 +20,7 @@ import {
   SearchBar,
   TextField,
 } from "./kit";
+import { toolbarToFilterConditions } from "./filterform";
 import {
   activeFilterId,
   activeLabelId,
@@ -41,6 +42,7 @@ import {
   commandPaletteOpen,
   counts,
   createTaskFromQuickInput,
+  descPreviewDelayMs,
   descPreviewEnabled,
   dismissToast,
   archiveProject,
@@ -72,6 +74,8 @@ import {
   newLabelOpen,
   newProjectOpen,
   newTaskOpen,
+  openSavedFilterDelete,
+  openSavedFilterEditor,
   openSettings,
   patchTask,
   perfProbeActive,
@@ -123,7 +127,7 @@ import {
   visibleTasks,
 } from "./store";
 import type { ListRow, ViewKey } from "./store";
-import type { Project, SyncCryptoStatus, Task } from "./types";
+import type { Project, SavedFilter, SyncCryptoStatus, Task } from "./types";
 import { DAY, formatDateTime, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
 import { parseQuickInput } from "./nlp";
 import { listColumnsVisible, shortLayout, workspaceWidth } from "./layout";
@@ -730,6 +734,75 @@ function NavRow(props: {
   );
 }
 
+/** 侧栏筛选器行：hover / 键盘焦点显出编辑与删除，激活行整行强调色；删除走全局确认弹层。 */
+function FilterRow(props: { filter: SavedFilter }) {
+  const hover = signal(false);
+  const active = () => activeFilterId() === props.filter.id;
+  const actionsVisible = () => hover() || active();
+  return (
+    <View
+      testID={`filter-row-${props.filter.id}`}
+      class={
+        active()
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[2px] pr-[4px] rounded-[12px] bg-primary transition-colors duration-150 motion-reduce:transition-none"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[2px] pr-[4px] rounded-[12px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+      }
+      onMouseEnter={() => hover.set(true)}
+      onMouseLeave={() => hover.set(false)}
+    >
+      <View
+        class="flex-1 min-w-0 h-full flex-row items-center gap-[6px] pl-[8px] rounded-[12px] focus-visible:ring-2 focus-visible:ring-primary/50"
+        role="button"
+        accessibilityLabel={props.filter.name}
+        accessibilityState={{ selected: active() }}
+        onPress={() => {
+          selectView("all");
+          applySavedFilter(props.filter.id);
+        }}
+      >
+        <View
+          class="w-[24px] h-[24px] shrink-0 rounded-[8px] items-center justify-center"
+          style={{ backgroundColor: active() ? "transparent" : token("tile") }}
+        >
+          <View
+            class="w-[7px] h-[7px] rounded-full"
+            style={{ backgroundColor: active() ? token("primary-foreground") : token("primary") }}
+          />
+        </View>
+        <Text
+          class={
+            active()
+              ? "flex-1 min-w-0 text-[14px] font-medium text-primary-foreground line-clamp-1"
+              : "flex-1 min-w-0 text-[14px] text-foreground line-clamp-1"
+          }
+        >
+          {props.filter.name}
+        </Text>
+      </View>
+      <View
+        class={
+          actionsVisible()
+            ? "shrink-0 flex-row items-center gap-[1px] opacity-100 focus-within:opacity-100 transition-opacity duration-150 motion-reduce:transition-none"
+            : "shrink-0 flex-row items-center gap-[1px] opacity-0 focus-within:opacity-100 transition-opacity duration-150 motion-reduce:transition-none"
+        }
+      >
+        <IconButton
+          icon="Edit"
+          size="xs"
+          accessibilityLabel={`编辑筛选器 ${props.filter.name}`}
+          onPress={() => openSavedFilterEditor({ filter: props.filter })}
+        />
+        <IconButton
+          icon="Delete"
+          size="xs"
+          accessibilityLabel={`删除筛选器 ${props.filter.name}`}
+          onPress={() => openSavedFilterDelete(props.filter)}
+        />
+      </View>
+    </View>
+  );
+}
+
 /**
  * Argus 侧导航：展开 184 / 折叠 48（自绘，完全对齐 GPUI 几何）
  * 无法覆写）；智能视图 + 项目/标签树 + 底部统计·回收站·设置。
@@ -931,17 +1004,7 @@ export function Sidebar() {
               <If when={savedFilters().length > 0}>
                 <SidebarSection title="筛选器" />
                 <Each of={savedFilters()} key={(filter) => filter.id}>
-                  {(filter) => (
-                    <DataRow
-                      label={filter().name}
-                      dotColor={token("primary")}
-                      selected={activeFilterId() === filter().id}
-                      onPress={() => {
-                        selectView("all");
-                        applySavedFilter(filter().id);
-                      }}
-                    />
-                  )}
+                  {(filter) => <FilterRow filter={filter()} />}
                 </Each>
               </If>
             </If>
@@ -1071,6 +1134,20 @@ export function ViewHeader() {
             <If when={savedFilters().length === 0}>
               <DropdownMenuItem disabled>还没有保存的筛选器</DropdownMenuItem>
             </If>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() =>
+                openSavedFilterEditor({
+                  conditions: toolbarToFilterConditions({
+                    statusFilters: statusFilters(),
+                    priorityFilter: priorityFilter(),
+                    favoriteOnly: view() === "favorite",
+                  }),
+                })
+              }
+            >
+              保存当前筛选…
+            </DropdownMenuItem>
           </DropdownMenu>
           <IconButton
             icon="Add"
@@ -1379,9 +1456,12 @@ function TaskRow(props: { task: Task }) {
             tooltip={
               descPreviewEnabled() && (props.task.description ?? "").trim() !== ""
                 ? (
-                    <View class="max-w-[300px] flex-col p-[10px] rounded-[14px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.12)]">
+                    <Tooltip
+                      delay={descPreviewDelayMs()}
+                      class="max-w-[300px] flex-col p-[10px] rounded-[14px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.12)]"
+                    >
                       <MarkdownView text={props.task.description ?? ""} tone="muted" />
-                    </View>
+                    </Tooltip>
                   )
                 : undefined
             }
@@ -2076,6 +2156,20 @@ export function TaskList() {
               onSelect={() => clearListFilters()}
             >
               清除过滤
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() =>
+                openSavedFilterEditor({
+                  conditions: toolbarToFilterConditions({
+                    statusFilters: statusFilters(),
+                    priorityFilter: priorityFilter(),
+                    favoriteOnly: view() === "favorite",
+                  }),
+                })
+              }
+            >
+              保存当前筛选…
             </DropdownMenuItem>
           </DropdownMenu>
           <Button

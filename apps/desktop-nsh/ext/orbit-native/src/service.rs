@@ -433,10 +433,16 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             let pool = take_pool()?;
             snapshot(&pool).await
         }
-        "app.info" => Ok(json!({
-            "dataDir": service().data_dir.to_string_lossy(),
-            "unlockRequired": lifecycle::has_master_auth(&service().data_dir),
-        })),
+        "app.info" => {
+            let encrypted = lifecycle::has_master_auth(&service().data_dir);
+            Ok(json!({
+                "dataDir": service().data_dir.to_string_lossy(),
+                "unlockRequired": encrypted,
+                "encrypted": encrypted,
+                "platform": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+            }))
+        }
         // 跨壳 UI 偏好镜像（core ui_preferences.json；与 Tauri/GPUI/Rune 同文件同口径）。
         "prefs.get" => {
             // 无头测试进程共享同一 ORBIT_DATA_DIR：默认不采纳跨测试残留的共享偏好
