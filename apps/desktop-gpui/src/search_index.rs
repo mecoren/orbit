@@ -14,6 +14,7 @@
 //!   索引是派生结构，不持久化、不进同步。
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use orbit_core::models::business::TodoTaskListItem;
 
@@ -22,10 +23,37 @@ use crate::logic::contains_ci;
 /// 已释放槽位在 `index_for_slot` 中的占位值（posting 永不引用）。
 const NO_INDEX: u32 = u32::MAX;
 
+/// 内部 u64 二元组键专用 Fx 风格哈希：100k 构建需 2.4M 次哈希查找，
+/// 标准 SipHash 的密码学混合占构建耗时约三分之一；键是受控内部 u64
+/// （非对抗输入），用单次 rotate-multiply 即可，不引第三方依赖。
+#[derive(Default)]
+struct GramHasher(u64);
+
+impl Hasher for GramHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        // 二元组键是 (前字 << 32) | 后字：先折叠高低 32 位，避免桶位只依赖后字
+        // 造成大量碰撞；再走 Fx 单次 rotate-multiply。
+        let folded = value ^ (value >> 32);
+        self.0 = (self.0.rotate_left(5) ^ folded).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+}
+
+type GramMap<V> = HashMap<u64, V, BuildHasherDefault<GramHasher>>;
+
 #[derive(Debug, Default, Clone)]
 pub struct TaskSearchIndex {
     /// 二元组键 → 槽位列表（槽位宽度 4B，较 task id 的 8B 减半）。
-    postings: HashMap<u64, Vec<u32>>,
+    postings: GramMap<Vec<u32>>,
     /// 快照下标 → 槽位（长度与快照任务数一致）。
     slot_for_index: Vec<u32>,
     /// 槽位 → 快照下标（已释放槽位为 [`NO_INDEX`]）。
@@ -57,27 +85,31 @@ fn task_grams_into(task: &TodoTaskListItem, lower: &mut Vec<char>, grams: &mut V
 impl TaskSearchIndex {
     /// 由任务切片全量构建索引（装载快照时在后台预热阶段调用）。
     pub fn build(tasks: &[TodoTaskListItem]) -> Self {
-        let mut index = Self {
-            postings: HashMap::new(),
-            slot_for_index: Vec::with_capacity(tasks.len()),
-            index_for_slot: Vec::with_capacity(tasks.len()),
-            free_slots: Vec::new(),
-        };
+        let mut postings: GramMap<Vec<u32>> = GramMap::default();
+        postings.reserve(tasks.len().min(1024));
+        let mut slot_for_index = Vec::with_capacity(tasks.len());
+        let mut index_for_slot = Vec::with_capacity(tasks.len());
         let mut lower = Vec::new();
         let mut grams = Vec::new();
         for (snapshot_index, task) in tasks.iter().enumerate() {
             let slot = snapshot_index as u32;
-            index.slot_for_index.push(slot);
-            index.index_for_slot.push(slot);
+            slot_for_index.push(slot);
+            index_for_slot.push(slot);
             task_grams_into(task, &mut lower, &mut grams);
             for &gram in &grams {
-                index.postings.entry(gram).or_default().push(slot);
+                postings.entry(gram).or_default().push(slot);
             }
         }
-        for posting in index.postings.values_mut() {
+        // 精确容量口径（与 approx_bytes 同口径），去掉倍增预留的尾空。
+        for posting in postings.values_mut() {
             posting.shrink_to_fit();
         }
-        index
+        Self {
+            postings,
+            slot_for_index,
+            index_for_slot,
+            free_slots: Vec::new(),
+        }
     }
 
     fn add(&mut self, task: &TodoTaskListItem, slot: u32) {

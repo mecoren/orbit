@@ -667,13 +667,13 @@ fn logbook_groups_done_by_day_desc() {
     let rows = &projection.rows;
 
     assert!(
-        matches!(&rows[0], ListRow::DoneDay { label, count: 2, .. } if label == "今天"),
+        matches!(&rows[0], ListRow::DoneDay(day) if day.label == "今天" && day.count == 2),
         "最新完成日应排在最前，且今天组含两条"
     );
     assert!(matches!(&rows[1], ListRow::Task(task) if tasks[*task].id == 3));
     assert!(matches!(&rows[2], ListRow::Task(task) if tasks[*task].id == 2));
     assert!(
-        matches!(&rows[3], ListRow::DoneDay { label, count: 1, .. } if label != "今天"),
+        matches!(&rows[3], ListRow::DoneDay(day) if day.label != "今天" && day.count == 1),
         "昨天组应带具体日期与条数"
     );
     assert!(matches!(&rows[4], ListRow::Task(task) if tasks[*task].id == 1));
@@ -1153,6 +1153,14 @@ fn view_options_focus_step_wraps_across_all_ten_slots() {
     assert_eq!(logic::view_options_focus_step(7, 2), 9);
     assert_eq!(logic::view_options_focus_step(2, 10), 2);
     assert_eq!(logic::view_options_focus_step(99, 0), 9);
+}
+
+#[test]
+fn list_row_stays_pointer_compact_for_task_rows() {
+    // 任务行占绝大多数：段头载荷必须装箱，避免 Task(usize) 被 String 撑到 48+ 字节。
+    let size = std::mem::size_of::<logic::ListRow>();
+    assert!(size <= 16, "ListRow 尺寸 {size} 字节（应 ≤16）");
+    assert!(std::mem::size_of::<logic::ListHeader>() > 16);
 }
 
 #[test]
@@ -2188,12 +2196,7 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
     let rows = &projection.rows;
     assert!(matches!(
         &rows[0],
-        ListRow::Header {
-            overdue: true,
-            collapsible: false,
-            count: 1,
-            ..
-        }
+        ListRow::Header(header) if header.overdue && !header.collapsible && header.count == 1
     ));
     assert!(matches!(&rows[1], ListRow::Task(t) if tasks[*t].id == 1));
     assert!(matches!(&rows[2], ListRow::Task(t) if tasks[*t].id == 2));
