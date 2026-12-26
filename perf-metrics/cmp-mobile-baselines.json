@@ -33,16 +33,110 @@
       "x86_64": 39821020
     },
     "flutterBuild": "flutter 3.50.2 + Gradle 9.1 + --android-skip-build-dependency-validation；Rust Android targets 已装；universal 91.2MB / per-ABI 30.9–38.0MB",
-    "flutterRuntime": "universal APK 在本机 Android 37.1 16KB/SwiftShader 模拟器启动即 libflutter.so SIGSEGV（reason=5）；x86_64 split 首次冷启动 6466ms 且进程存活，但 10 次冷启动/PSS 被系统「闹钟与提醒」权限页与 ANR 打断，未取得同口径基线；需稳定真机或非 16KB 镜像复测"
+    "flutterRuntime": "universal APK 在本机 Android 37.1 16KB/SwiftShader 模拟器启动即 libflutter.so SIGSEGV（reason=5）；x86_64 split 首次冷启动 6466ms 且进程存活，但 10 次冷启动/PSS 被系统「闹钟与提醒」权限页与 ANR 打断，未取得同口径基线；需稳定真机或非 16KB 镜像复测；2026-12-26 同设备 A/B：经 pub get 解析的 x86_64 split 构建 39,968,863 B 成功启动并完成同口径测量（见 sameDeviceAB）；原锁版 39,884,904 B 构建仍 SIGSEGV，真机/非软件 GPU 复测保留边界",
+    "sameDeviceAB": {
+      "date": "2026-12-26",
+      "device": "sdk_gphone16k_x86_64 / API 37 / x86_64 / 1344x2992 / SwiftShader (AVD Pixel_9_Pro_XL)",
+      "script": "node perf-metrics/cmp-mobile.mjs（两侧同脚本：force-stop → am start -W；10 冷启 / 5 热启 / 3 PSS；pm clear 后空库）",
+      "cmp": {
+        "versionName": "0.1.5",
+        "versionCode": "11",
+        "apkBytes": 4131997,
+        "apkSha256": "c43e55db256edb55c9e68fbb90fb3f825184ed804e5d73657f3ab97f5a8744d9",
+        "cold": {
+          "runs": [
+            672,
+            917,
+            803,
+            546,
+            456,
+            535,
+            453,
+            486,
+            652,
+            575
+          ],
+          "p50": 546,
+          "p95": 917
+        },
+        "warm": {
+          "runs": [
+            882,
+            241,
+            235,
+            178,
+            207
+          ],
+          "p50": 235,
+          "p95": 882
+        },
+        "pss": {
+          "samples": [
+            40.2,
+            34.3,
+            34.4
+          ],
+          "median": 34.4
+        },
+        "jank": "5 场景 null（software-gpu 无有效帧）"
+      },
+      "flutter": {
+        "versionName": "0.1.5",
+        "versionCode": "4011",
+        "apkBytes": 39968863,
+        "apkSha256": "8903fb725fee47243da6d35faaabde3f34f20c770109b8fecfdcc56fe1221690",
+        "cold": {
+          "runs": [
+            1621,
+            1369,
+            1027,
+            1720,
+            1455,
+            1142,
+            1717,
+            1161,
+            1261,
+            1777
+          ],
+          "p50": 1369,
+          "p95": 1777
+        },
+        "warm": {
+          "runs": [
+            2213,
+            502,
+            506,
+            493,
+            474
+          ],
+          "p50": 502,
+          "p95": 2213
+        },
+        "pss": {
+          "samples": [
+            90.2,
+            89.9,
+            89.1
+          ],
+          "median": 89.9
+        },
+        "jank": "5 场景 null（software-gpu 无有效帧）"
+      },
+      "notes": [
+        "Flutter 构建：flutter build apk --release --target-platform android-x64 --split-per-abi --android-skip-build-dependency-validation（Flutter 3.50.2，TEMP 指向仓库 target/tmp）；flutter pub get 将 7 个传递/工具链包解析到新版，构建后 pubspec.lock 已还原",
+        "Flutter 启动首轮遇到系统通知权限弹窗，adb 授权并点 Allow 后完成测量；两侧均 pm clear 空库",
+        "原锁版 Flutter 构建 39,884,904 B 在同 16KB/SwiftShader 模拟器仍 SIGSEGV（另一会话登记），本轮经 pub get 解析后的 39,968,863 B 构建成功启动 —— 16KB 模拟器启动对依赖/构建环境敏感，真机仍需复测"
+      ]
+    }
   },
   "measured": {
     "label": "cmp",
     "pkg": "cn.wait.orbit.cmp",
-    "measuredAt": "2026-12-26T01:12:13.235Z",
+    "measuredAt": "2026-12-26T10:06:47.399Z",
     "environment": {
       "model": "sdk_gphone16k_x86_64",
       "api": "37",
-      "fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CP31.260618.005/15731206:user/dev-keys",
+      "fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CE2A.260420.019/15611780:user/dev-keys",
       "abi": "x86_64",
       "display": "1344x2992",
       "gpu": "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)",
@@ -51,38 +145,38 @@
     },
     "coldStart": {
       "runs": [
-        802,
-        974,
-        822,
-        618,
-        549,
-        503,
-        473,
-        677,
-        573,
-        770
+        672,
+        917,
+        803,
+        546,
+        456,
+        535,
+        453,
+        486,
+        652,
+        575
       ],
-      "p50": 618,
-      "p95": 974
+      "p50": 546,
+      "p95": 917
     },
     "warmStart": {
       "runs": [
-        591,
-        290,
-        238,
-        357,
-        280
+        882,
+        241,
+        235,
+        178,
+        207
       ],
-      "p50": 290,
-      "p95": 591
+      "p50": 235,
+      "p95": 882
     },
     "pssMb": {
       "samples": [
-        42.3,
-        42.2,
-        36.8
+        40.2,
+        34.3,
+        34.4
       ],
-      "median": 42.2
+      "median": 34.4
     },
     "jank": {
       "list_scroll": null,
@@ -92,5 +186,5 @@
       "menu_morph": null
     }
   },
-  "$measuredAt": "2026-12-26T01:12:13.235Z"
+  "$measuredAt": "2026-12-26T10:06:47.399Z"
 }
