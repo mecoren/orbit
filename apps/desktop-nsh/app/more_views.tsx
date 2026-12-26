@@ -119,6 +119,16 @@ export function TableView() {
   return (
     <View class="flex-1 min-h-0 flex-col px-[16px] py-[12px]">
       <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border overflow-hidden">
+        <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border">
+          <Text class="text-[13px] font-medium text-muted-foreground">表格视图</Text>
+          <If when={!batchMode()}>
+            <Button size="xs" accessibilityLabel="批量选择表格" onPress={() => batchMode.set(true)}>
+              批量
+            </Button>
+          </If>
+          <View class="flex-1" />
+          <Text class="text-[12px] text-muted-foreground">{visibleTasks().length} 项</Text>
+        </View>
         <BatchActionBar />
         <View class="h-[34px] shrink-0 flex-row items-center gap-[8px] px-[22px] border-b border-border">
           <View class="w-[18px] shrink-0" />
@@ -719,6 +729,18 @@ export function MatrixView() {
     Math.min(Math.max(140, count * 76), Math.max(220, Math.floor((windowSize().height - 360) / 2)));
   return (
     <View class="flex-1 min-h-0 flex-col">
+    <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[16px]">
+      <Text class="text-[13px] font-medium text-muted-foreground">四象限</Text>
+      <If when={!batchMode()}>
+        <Button size="xs" accessibilityLabel="批量选择四象限" onPress={() => batchMode.set(true)}>
+          批量
+        </Button>
+      </If>
+      <View class="flex-1" />
+      <Text class="text-[12px] text-muted-foreground">
+        {quadrants().reduce((sum, rows) => sum + rows.length, 0)} 项
+      </Text>
+    </View>
     <BatchActionBar />
     <ScrollArea class="flex-1 min-h-0">
       <View class="flex-row flex-wrap gap-[10px] p-[16px]">

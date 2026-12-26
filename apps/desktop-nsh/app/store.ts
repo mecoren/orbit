@@ -1371,6 +1371,13 @@ export const visibleTasks = computed(() => {
   return out.sort(buildTaskComparator(currentSort, sortDir()));
 });
 
+/** 当前可见任务 id 集：仅批量选择态读取，用于提示「另有 N 项不在可见集」。 */
+export const visibleTaskIdSet = computed(() => {
+  const out = new Set<number>();
+  for (const task of visibleTasks()) out.add(task.id);
+  return out;
+});
+
 export interface TaskGroup {
   key: string;
   label: string;

@@ -17,11 +17,22 @@ import {
   selectedIds,
   selectedTasks,
   todayZero,
+  visibleTaskIdSet,
+  visibleTasks,
 } from "./store";
+import { hiddenSelectionCount } from "./batch_selection";
 import { DAY, PRIORITY_LABEL } from "./format";
 
 export function BatchActionBar() {
   const confirmDelete = signal(false);
+  const visibleHint = () => {
+    if (selectedIds().size === 0) return "";
+    const visibleCount = visibleTasks().length;
+    const hidden = hiddenSelectionCount(selectedIds(), visibleTaskIdSet());
+    return hidden > 0
+      ? `当前可见 ${visibleCount} 项 · 另有 ${hidden} 项不在可见集`
+      : `当前可见 ${visibleCount} 项`;
+  };
   const allFavorite = () => {
     const rows = selectedTasks();
     return rows.length > 0 && rows.every((task) => task.is_favorite !== 0);
@@ -35,6 +46,7 @@ export function BatchActionBar() {
     <If when={batchMode()}>
     <View class="min-h-[40px] w-full shrink-0 flex-row items-center flex-wrap gap-[6px] px-[12px] py-[4px] bg-accent border-b border-border">
       <Text class="text-[13px] font-medium text-primary">已选 {selectedIds().size} 项</Text>
+      <Text class="text-[12px] text-muted-foreground">{visibleHint()}</Text>
       <Button
         size="xs"
         accessibilityLabel="批量完成"

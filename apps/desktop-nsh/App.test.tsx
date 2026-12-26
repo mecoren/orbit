@@ -107,6 +107,7 @@ import {
   perfStatsSummary,
   platformArchLabel,
 } from "./app/about";
+import { hiddenSelectionCount } from "./app/batch_selection";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -863,6 +864,57 @@ test("keeps the batch action bar available in board and table views", async () =
   await app.press("text:表格");
   await app.waitFor("label:批量完成", { timeout: 15000 });
   await app.press("label:退出批量选择");
+});
+
+test("enters batch selection from table and matrix headers with hidden-selection hint", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  await app.waitFor("text:全部任务");
+  const stamp = Date.now();
+  const first = `表格批量甲 ${stamp}`;
+  const second = `表格批量乙 ${stamp}`;
+  await app.type("label:快速添加", first);
+  await app.submit("label:快速添加");
+  const firstTask = await waitForTaskByTitle(first);
+  await app.type("label:快速添加", second);
+  await app.submit("label:快速添加");
+  await waitForTaskByTitle(second);
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:表格", { timeout: 15000 });
+  await app.press("text:表格");
+  await app.waitFor("id:table-list", { timeout: 15000 });
+  await app.press("label:批量选择表格");
+  await app.waitFor("text:已选 0 项", { timeout: 15000 });
+  expect(app.accessibility("label:批量选择表格")).toBeNull();
+
+  await app.type("label:全局搜索", `表格批量`);
+  await app.waitFor(`text:${first}`, { timeout: 15000 });
+  await app.press(`id:table-row-${firstTask.id}`);
+  await app.waitFor("text:已选 1 项", { timeout: 15000 });
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("当前可见")), {
+    timeout: 15000,
+  });
+
+  // 搜索收窄到另一条任务：已选保留，但批量条提示已选项不在当前可见集。
+  await app.clear("label:全局搜索");
+  await app.type("label:全局搜索", second);
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("另有 1 项不在可见集")),
+    { timeout: 15000 },
+  );
+  await app.press("label:退出批量选择");
+  await app.waitFor("label:批量选择表格", { timeout: 15000 });
+
+  await app.clear("label:全局搜索");
+  await app.press("label:更多操作");
+  await app.waitFor("text:四象限", { timeout: 15000 });
+  await app.press("text:四象限");
+  await app.waitFor("text:重要且紧急", { timeout: 15000 });
+  await app.press("label:批量选择四象限");
+  await app.waitFor("text:已选 0 项", { timeout: 15000 });
+  expect(app.accessibility("label:批量选择四象限")).toBeNull();
+  await app.press("label:退出批量选择");
+  await app.waitFor("label:批量选择四象限", { timeout: 15000 });
 });
 
 test("renders sync conflict records with diff, filters and confirmations", async () => {
@@ -2688,6 +2740,9 @@ test("maps toolbar filters, preview delay and runtime labels like Tauri", () => 
   expect(perfStatsSummary({ fps: 60, dropped: 0.01, memory: 64 * 1024 * 1024 }, true)).toBe(
     "60.0 FPS · 掉帧 1.0% · 内存 64.0 MB",
   );
+  expect(hiddenSelectionCount(new Set(), new Set([1, 2]))).toBe(0);
+  expect(hiddenSelectionCount(new Set([1, 2]), new Set([2, 3]))).toBe(1);
+  expect(hiddenSelectionCount(new Set([1, 2]), new Set())).toBe(2);
 });
 
 test("saves current list filter, edits and deletes from the sidebar with confirmation", async () => {

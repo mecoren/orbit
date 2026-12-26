@@ -388,6 +388,7 @@ ok(
     settingsAdvanced.includes("confirm.step === 1"),
 );
 const dialogSource = read("app/saved_filter_dialog.tsx");
+const batchBar = read("app/batch_bar.tsx");
 ok(
   "保存筛选器健壮性（严格日期解析/损坏条件禁写/区间倒置提示/清除区间）",
   filterFormSource.includes("export function parseDateInputMs") &&
@@ -682,6 +683,35 @@ ok(
     settingsAdvanced.includes("process.logFile") &&
     settingsAdvanced.includes("Clipboard.writeText") &&
     settingsAdvanced.includes("NSH 无 DOM / JS 堆等价 API"),
+);
+
+ok(
+  "第 80 轮 U1 表格/四象限批量入口与页头（工具行/批量钮/计数）",
+  moreViews.includes("表格视图") &&
+    moreViews.includes('accessibilityLabel="批量选择表格"') &&
+    moreViews.includes("四象限") &&
+    moreViews.includes('accessibilityLabel="批量选择四象限"') &&
+    moreViews.includes("visibleTasks().length") &&
+    moreViews.includes("quadrants().reduce"),
+);
+ok(
+  "第 80 轮 U2 批量条可见集提示与筛选行焦点微交互",
+  fs.existsSync(path.join(APP, "app/batch_selection.ts")) &&
+    read("app/batch_selection.ts").includes("export function hiddenSelectionCount") &&
+    batchBar.includes("visibleHint") &&
+    batchBar.includes("hiddenSelectionCount(selectedIds(), visibleTaskIdSet())") &&
+    store.includes("export const visibleTaskIdSet = computed") &&
+    ui.includes("focus-within:opacity-100") &&
+    ui.includes("filter-row-"),
+);
+ok(
+  "第 80 轮 U3 关于/诊断信息层级（分组小标题/许可证行/复制路径无障碍标签）",
+  settings.includes("border-b border-border") &&
+    settings.includes('title="许可证"') &&
+    settingsAdvanced.includes("运行时与日志") &&
+    settingsAdvanced.includes("本地存储与维护") &&
+    settingsAdvanced.includes('accessibilityLabel="复制数据目录路径"') &&
+    settingsAdvanced.includes('accessibilityLabel="切换运行时采样"'),
 );
 
 const failed = checks.filter((check) => !check.ok);

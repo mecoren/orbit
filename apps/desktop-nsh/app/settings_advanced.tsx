@@ -1248,6 +1248,9 @@ export function DiagnosticsSection() {
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="诊断与维护" />
       <Card>
+        <View class="px-[16px] pt-[10px]">
+          <Text class="text-[12px] font-semibold text-muted-foreground">运行时与日志</Text>
+        </View>
         <Row
           title="运行时"
           summary={`${platformArchLabel(runtimeInfo()?.platform ?? platform.name, runtimeInfo()?.arch)} · ${NSH_SHELL_LABEL}`}
@@ -1290,6 +1293,9 @@ export function DiagnosticsSection() {
         </View>
       </Card>
       <Card>
+        <View class="px-[16px] pt-[10px]">
+          <Text class="text-[12px] font-semibold text-muted-foreground">本地存储与维护</Text>
+        </View>
         <Row
           title="数据库"
           summary={

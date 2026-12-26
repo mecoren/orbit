@@ -2254,7 +2254,7 @@ function AboutSection() {
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="关于" />
       <Card>
-        <View class="p-[12px] flex-col gap-[4px]">
+        <View class="p-[12px] flex-col gap-[4px] border-b border-border">
           <UiText textType="body2">
             {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
           </UiText>
@@ -2273,6 +2273,10 @@ function AboutSection() {
           </Text>
         </Row>
         <Row title="技术栈" summary={ORBIT_STACK_LABEL} />
+        <Row
+          title="许可证"
+          summary={`${ORBIT_LICENSE} License · 第三方开源组件许可见下方清单`}
+        />
         <View class="h-[48px] flex-row items-center gap-[8px] px-[12px] border-t border-border">
           <Button
             size="sm"
