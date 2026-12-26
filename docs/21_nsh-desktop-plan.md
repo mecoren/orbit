@@ -1229,3 +1229,15 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - **阶段二·UI**：新控件全走 kit 原语/主题 token/焦点环/motion-reduce；冲突列表工具条独立换行适配窄窗；新建任务描述 Esc/Ctrl+Enter 由 keymap 在输入框焦点内消费（不误关弹层）；看板卡/附件行与既有 hover/focus 语言一致。
 - **阶段三·性能**：`visibleTasks` 单遍过滤（视图谓词/状态/优先级/隐藏完成/保存筛选合并一次遍历）、看板项目列序 computed 缓存、看板标签/截止单遍分桶、附件缩略图有界缓存、排序比较器空值先行短路；20k 打包探针与产物指纹见 docs/61。
 - **终验**：`nsh check` ok、`tsc` 0、无头 **143/143 ×2**、`nsh-style-audit` **60/60**、`nsh-parity` / `ui-entry-parity` / `cross-shell-geometry` / `audit-unbounded` / `oss-parity` 全绿；打包/冒烟/20k 探针读数与边界见 docs/61。
+
+
+## 34. 第 79 轮：最新 nightly d5c9c3c、功能对齐、UI/PERF 优化与终验（2026-12-26）
+
+> 完整计划/交付报告、逐节点验收、读数与诚实边界见 [`docs/66_nsh-r79-e2e-2026-12-26.md`](66_nsh-r79-e2e-2026-12-26.md)。
+
+- **工具链**：`nsh upgrade nightly` → **`nsh 0.11.0 (d5c9c3c nightly 2026-12-24)`**（官方 `longbridge/nsh` `nightly` tag 同 commit；晚于 R78 的 `b57d470`），`nsh-kit` 在 npm/crates.io 无独立包、随行 `nsh/base`，`nsh-core = "=0.11.0"`。最新 nightly 的 `nsh-core` 要求 rustc ≥1.97，`nsh check` 必须在 `apps/desktop-nsh` 目录执行命中目录级 Rust 1.99.1（仓库根 1.96 会报不支持已记录 AGENTS）。
+- **阶段一·功能对齐（F1–F8，`94dfd2e`）**：回收站保留期文案/guarded 汇报/5s 撤销彻底删除与清空/恢复与两段确认（永久档禁用清理）；本地任意备份文件导入 + 富预览、云端 schema 强制恢复勾选；明文 HTTP 保存后示警、忘记同步密码缓存（`sync.crypto.forget`）、同步历史中文化/状态点/耗时/冲突、明文导出确认与墓碑开关；批量删除确认 + 进行中/待办/取消收藏/移出我的一天；详情标签就地新建挂载、评论多行发送与删除确认、子任务删除确认、描述 5000 计数 + Ctrl+Enter；到期提醒有界队列与隐藏抑制；主密码/项目/标签/评论错误反馈、triage 在途防连发、详情不串任务、提醒先建后删、批量撤销清理重复下一期、看板归档项目回落未分组、窄窗切视图收详情、折叠侧栏持久化；规划今天 48 档时间/粒度 5–60/兜底 120/超载警告/起止时段。
+- **阶段二·UI（U1–U4，`5f78f05`）**：看板批量选择换框+禁拖拽、短窗列高收缩不裁切、空看板提示+新建且保留列头、卡片进度/时长；月历 `+N` 全量任务弹层、日格 role/aria/焦点环、迷你月历 28 热区；列表逾期徽标/子任务进度/时长、日期列 104/表格 116 与完整时间 tooltip；`muted-foreground` 亮 `#64646c` / 暗 `#a1a1aa`（≥4.5:1，titanium-2 保留基线）；标题栏主题循环、Esc 关闭项目右键菜单、模态快捷键互斥。
+- **阶段三·性能（P1–P3，`75de1e3`）**：`refresh` 单飞 + 尾随合并；附件加载请求序号、详情仅换任务加载、缩略图按 hash 重置与 24 条/4MiB 文本预算 LRU；详情关联搜索 computed、任务行项目标题映射 O(1)、设置 loader 去重、review 去重、容量输入落盘 300ms 防抖。
+- **终验修补（`8f2046f`）**：空看板保留列头、状态栏同步进度/错误按窗宽裁切（900×600 最大字号）、色板基线恢复、同步进度用例稳定化。
+- **终验**：`nsh check` ok（0/0）、`tsc` 0；无头 **153/153 ×2**（1m51s / 1m49s）；`nsh-style-audit` **67/67**、`nsh-parity`/`ui-entry-parity`/`cross-shell-geometry`/`audit-unbounded`/`oss-parity`/`VERSION_SYNC_OK 0.1.5` 两轮全绿；终版打包 exe 57,007,616 B + zip 33,976,805 B + 安装器 24,175,493 B（sha256 见 docs/66 §5.3）；`smoke-packaged` → `ORBIT_NSH_SMOKE_OK pid=53524`；20k 打包探针两跑 `interactiveMs` 545/466（中位 505.5，R78 基线 515.5）、稳态 WS 141.4/143.6MB、`scrollUpdateP95Ms` 0.03/0.04；集成探针 tray/autostart/单实例通过，热键仍被同机常驻 `orbit.exe` 占用（边界如实登记）。
