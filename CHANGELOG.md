@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### NSH 第 80 轮：功能对齐 / UI 优化 / 性能优化（2026-12-27）
+
+- **工具链**：升级至互联网最新 nsh nightly **`0.11.1 (64ccb79 nightly 2026-12-26)`**（官方 tag/SHA256 一致），`nsh-core = "=0.11.1"`（lock 同步 `nsh-macros 0.11.1` / `read-fonts 0.47.0` / `skrifa 0.50.0`）；`nsh-kit` 无独立包，随行 `nsh/base`。
+- **功能对齐（F1–F3）**：保存筛选器完整工作流——工具栏/页头「保存当前筛选…」预填（状态单档/优先级/收藏视图）、共享 `SavedFilterDialog`（新建/编辑/损坏条件禁写/日期校验）、侧栏筛选行 hover/焦点编辑与删除确认、设置筛选器区复用同一弹层、删除当前激活筛选器回落无筛选；描述悬停预览延迟档——`desc_preview.ts` 五档（0.3/0.5/0.8/1.5/3 秒）与容错归一化，`descPreviewDelayMs` 落盘并镜像/采纳共享偏好 `desc_preview_delay`，待办设置延迟下拉（关闭预览显禁用态说明），列表描述 tooltip 接 `Tooltip delay`；诊断/关于运行时——`app.info` 补 `encrypted/platform/arch`，关于页展示 Shell 0.11.1、SQLCipher/明文、平台/架构、技术栈与 MIT 许可，诊断页新增运行时卡（数据目录/日志文件路径复制、按需 `perfStats` FPS/掉帧/内存采样，明确不伪造 DOM/JS 堆）。
+- **UI 优化（U1–U3）**：表格/四象限补 36 高工具行、批量入口与可见计数（批量态隐藏入口由操作条接管）；批量操作条新增「当前可见 N 项 · 另有 K 项不在可见集」提示（`hiddenSelectionCount` 纯函数 + 懒建 `visibleTaskIdSet`）；筛选行 `focus-within` 显形与激活态；关于/诊断信息分组小标题、许可证行、复制路径无障碍标签；900×600×175% 最大字号全 13 分区零越界。
+- **性能优化（P1–P3）**：节假日共享 O(1) Map 索引（`holiday_index.ts`，重复日期首条语义，日历与 `holidayOn` 共用 `holidayByDate` computed，移除本地重复 map）；任务搜索小写索引按快照引用缓存（`search_cache.ts`，连续击键不再全库 `toLowerCase`，非搜索路径零构建）；启动偏好 19 键 `Promise.all` 并行读取（顺序与容错不变）。
+- **验证**：`nsh check` ok（0/0）、`tsc` 0；无头 **160/160 ×2**（1m51s / 1m44s；首轮 158/160 两例为共享测试库「今天」视图窗口受新增用例影响，已将批量用例改在收件箱创建，不改产品断言）；`nsh-style-audit` **76/76**（67→76）、`nsh-parity`/`ui-entry-parity`/`cross-shell-geometry`/`audit-unbounded` 0/`oss-parity`/`VERSION_SYNC_OK 0.1.5` 两轮全绿；重打包 `Orbit.exe` **58,121,728 B** + zip **34,476,777 B** + 安装器 **24,483,479 B**，`ORBIT_NSH_SMOKE_OK pid=27792`；20k 探针两跑 `interactiveMs` **513/508**、稳态 WS **147.0/150.6MB**（+5.6–7.0MB 如实登记未归因）、`scrollUpdateP95Ms` 0.04/0.04；详见 `docs/67_nsh-r80-e2e-2026-12-26.md`。
+
 ### CMP 第四十二轮：端到端可发布交付——交互升级、功能复核、性能 A/B 与发版彩排（2026-12-26）
 
 - **第四十一轮收尾**：`feat/cmp-r41-capture` 快进合入 `main`；清理 `QuickParse` / `QuickAddSheet` 两条编译警告；文档链补齐（`PLAN-2026-12-25-round41`、PARITY 一之三十二、README、CHANGELOG、`parity-check` 4 项断言）。

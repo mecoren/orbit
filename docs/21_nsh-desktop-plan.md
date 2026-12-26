@@ -1241,3 +1241,13 @@ Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原�
 - **阶段三·性能（P1–P3，`75de1e3`）**：`refresh` 单飞 + 尾随合并；附件加载请求序号、详情仅换任务加载、缩略图按 hash 重置与 24 条/4MiB 文本预算 LRU；详情关联搜索 computed、任务行项目标题映射 O(1)、设置 loader 去重、review 去重、容量输入落盘 300ms 防抖。
 - **终验修补（`8f2046f`）**：空看板保留列头、状态栏同步进度/错误按窗宽裁切（900×600 最大字号）、色板基线恢复、同步进度用例稳定化。
 - **终验**：`nsh check` ok（0/0）、`tsc` 0；无头 **153/153 ×2**（1m51s / 1m49s）；`nsh-style-audit` **67/67**、`nsh-parity`/`ui-entry-parity`/`cross-shell-geometry`/`audit-unbounded`/`oss-parity`/`VERSION_SYNC_OK 0.1.5` 两轮全绿；终版打包 exe 57,007,616 B + zip 33,976,805 B + 安装器 24,175,493 B（sha256 见 docs/66 §5.3）；`smoke-packaged` → `ORBIT_NSH_SMOKE_OK pid=53524`；20k 打包探针两跑 `interactiveMs` 545/466（中位 505.5，R78 基线 515.5）、稳态 WS 141.4/143.6MB、`scrollUpdateP95Ms` 0.03/0.04；集成探针 tray/autostart/单实例通过，热键仍被同机常驻 `orbit.exe` 占用（边界如实登记）。
+
+## 35. 第 80 轮：最新 nightly 0.11.1 (64ccb79)、功能对齐、UI/PERF 优化与终验（2026-12-27）
+
+> 完整计划/交付报告、逐节点验收、读数与诚实边界见 [`docs/67_nsh-r80-e2e-2026-12-26.md`](67_nsh-r80-e2e-2026-12-26.md)。
+
+- **工具链**：官方 `longbridge/nsh` nightly tag `64ccb79`（2026-12-26T12:22:32Z，版本 **0.11.1**），`nsh --version` 同 commit；zip SHA256 `0126070b…abd30` 与官方一致；`nsh-core = "=0.11.1"`（nsh-macros 0.11.1 / read-fonts 0.47.0 / skrifa 0.50.0）；`nsh-kit` 无独立包，随行 `nsh/base`；应用目录 Rust 1.99.1 口径不变。
+- **阶段一·功能对齐（F1–F3，`d8d9e16`）**：保存筛选器完整工作流（工具栏/页头保存当前筛选预填、共享 `SavedFilterDialog` 新建/编辑/损坏禁写/日期校验、侧栏 hover 编辑删除与确认、设置复用、删除确认、激活筛选回落）；描述悬停预览延迟（`desc_preview.ts` 五档/容错、`descPreviewDelayMs` 落盘 + 共享偏好镜像/采纳、待办设置下拉、`<Tooltip delay>`）；诊断/关于运行时（`app.info` 补 `encrypted/platform/arch`、关于页 Shell 0.11.1/数据库模式/技术栈/MIT、诊断页数据目录与日志路径复制、按需 `perfStats` FPS/掉帧/内存采样、明确不伪造 DOM/JS 堆）。
+- **阶段二·UI（U1–U3，`50e91c2`）**：表格/四象限补工具行 + 批量入口 + 可见计数（批量态隐藏入口由操作条接管）；批量条「当前可见 / 另有 N 项不在可见集」提示（`hiddenSelectionCount` + 懒建 `visibleTaskIdSet`）；筛选行 `focus-within` 显形与激活态；关于/诊断信息分组小标题、许可证行、复制路径无障碍标签；900×600×175% 最大字号全 13 分区零越界。
+- **阶段三·性能（P1–P3，`c623afb`）**：节假日共享 O(1) Map 索引（`buildHolidayMap` 首条语义，日历与 `holidayOn` 共用 `holidayByDate`，移除本地重复 map）；任务搜索小写索引按快照引用缓存（`search_cache.ts`，连续击键不再全库 `toLowerCase`，非搜索零构建）；启动偏好 19 键 `Promise.all` 并行读取（顺序/容错不变）。
+- **终验**：`nsh check` ok（0/0）、`tsc` 0；无头 **160/160 ×2**（1m51s / 1m44s；首轮 158/160 两例为共享测试库「今天」视图窗口受新增用例影响，已将批量用例改在收件箱创建，不改产品断言）；`nsh-style-audit` **76/76**（67→76），`nsh-parity`/`ui-entry-parity`/`cross-shell-geometry`/`audit-unbounded` 0/`oss-parity`/`VERSION_SYNC_OK 0.1.5` 两轮全绿；重打包 release runner 20m31s → `Orbit.exe` **58,121,728 B** + zip **34,476,777 B** + setup **24,483,479 B**（sha256 见 docs/67 §5.3）；`ORBIT_NSH_SMOKE_OK pid=27792`；20k 探针两跑 `interactiveMs` **513/508**（R79 505.5 中位，基本持平）、稳态 WS **147.0/150.6MB**（+5.6–7.0MB 如实登记未归因）、`scrollUpdateP95Ms` 0.04/0.04；集成探针 tray/autostart/单实例通过，热键仍被同机常驻 `AppData\Local\Orbit\orbit.exe` 占用（外部边界）。

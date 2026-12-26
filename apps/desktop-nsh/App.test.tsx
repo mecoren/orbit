@@ -874,6 +874,9 @@ test("enters batch selection from table and matrix headers with hidden-selection
   const stamp = Date.now();
   const first = `表格批量甲 ${stamp}`;
   const second = `表格批量乙 ${stamp}`;
+  // 放到收件箱（无默认截止）创建，避免占用共享库的「今天」视图虚拟列表窗口影响既有用例。
+  await app.press("label:收件箱 >> nth=0");
+  await app.waitFor("text:收件箱", { timeout: 15000 });
   await app.type("label:快速添加", first);
   await app.submit("label:快速添加");
   const firstTask = await waitForTaskByTitle(first);
