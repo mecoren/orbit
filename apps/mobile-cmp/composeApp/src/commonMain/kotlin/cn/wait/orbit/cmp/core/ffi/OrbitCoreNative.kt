@@ -212,4 +212,88 @@ object OrbitCoreBridge {
                 put("ignore_schema_mismatch", ignoreSchemaMismatch)
             }.toString(),
         )
+
+    fun listSavedFilters(): String = raw("list_saved_filters")
+
+    fun createSavedFilter(
+        name: String,
+        conditions: String,
+        sortOrder: Long? = null,
+    ): String =
+        raw(
+            "create_saved_filter",
+            buildJsonObject {
+                put("name", name)
+                put("conditions", conditions)
+                if (sortOrder != null) put("sort_order", sortOrder)
+            }.toString(),
+        )
+
+    fun updateSavedFilter(
+        id: Long,
+        name: String? = null,
+        conditions: String? = null,
+        sortOrder: Long? = null,
+    ): String =
+        raw(
+            "update_saved_filter",
+            buildJsonObject {
+                put("id", id)
+                if (name != null) put("name", name)
+                if (conditions != null) put("conditions", conditions)
+                if (sortOrder != null) put("sort_order", sortOrder)
+            }.toString(),
+        )
+
+    fun deleteSavedFilter(id: Long): String = raw("delete_saved_filter", buildJsonObject { put("id", id) }.toString())
+
+    fun listTemplates(): String = raw("list_templates")
+
+    fun createTemplate(
+        name: String,
+        payload: String,
+        sortOrder: Long? = null,
+    ): String =
+        raw(
+            "create_template",
+            buildJsonObject {
+                put("name", name)
+                put("payload", payload)
+                if (sortOrder != null) put("sort_order", sortOrder)
+            }.toString(),
+        )
+
+    fun updateTemplate(
+        id: Long,
+        name: String? = null,
+        payload: String? = null,
+        sortOrder: Long? = null,
+    ): String =
+        raw(
+            "update_template",
+            buildJsonObject {
+                put("id", id)
+                if (name != null) put("name", name)
+                if (payload != null) put("payload", payload)
+                if (sortOrder != null) put("sort_order", sortOrder)
+            }.toString(),
+        )
+
+    fun deleteTemplate(id: Long): String = raw("delete_template", buildJsonObject { put("id", id) }.toString())
+
+    fun getTrashRetention(): String = raw("get_trash_retention")
+
+    fun setTrashRetention(days: Long): String = raw("set_trash_retention", buildJsonObject { put("days", days) }.toString())
+
+    fun trashMeta(): String = raw("trash_meta")
+
+    fun listTrashTasks(): String = raw("list_trash_tasks")
+
+    fun restoreTrashTask(id: Long): String = raw("restore_trash_task", buildJsonObject { put("id", id) }.toString())
+
+    fun purgeTrashTask(id: Long): String = raw("purge_trash_task", buildJsonObject { put("id", id) }.toString())
+
+    fun purgeAllTrash(): String = raw("purge_all_trash")
+
+    fun purgeExpiredTrash(): String = raw("purge_expired_trash")
 }
