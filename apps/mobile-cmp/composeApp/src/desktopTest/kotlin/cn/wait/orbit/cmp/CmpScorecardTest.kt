@@ -35,7 +35,7 @@ class CmpScorecardTest {
     private val storageJson =
         Json {
             ignoreUnknownKeys = true
-            encodeDefaults = true
+            encodeDefaults = false
         }
 
     private class CountingStorage(

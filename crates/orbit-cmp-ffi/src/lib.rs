@@ -26,6 +26,11 @@
 //!   `create_relation`/`delete_relation`/`list_reminders`/`get_reminder`/
 //!   `create_reminder`/`delete_reminder`
 //! - 备份：`export_backup_v2`/`import_backup_v2`/`peek_backup_v2`
+//! - 保存筛选器/模板/回收站：`list_saved_filters`/`create_saved_filter`/
+//!   `update_saved_filter`/`delete_saved_filter`、`list_templates`/`create_template`/
+//!   `update_template`/`delete_template`、`get_trash_retention`/`set_trash_retention`/
+//!   `trash_meta`/`list_trash_tasks`/`restore_trash_task`/`purge_trash_task`/
+//!   `purge_all_trash`/`purge_expired_trash`
 //!
 //! 后续替换路径：Kotlin 侧按 `TaskBridgeMapper` 做 DTO 适配后逐域切到 FFI
 //! （`OrbitCoreBridge` / `OrbitCoreNative.call`），保留 Kotlin 仓库回退开关。
@@ -87,7 +92,10 @@ fn parse_id(payload: &str, op: &str) -> Result<i64, String> {
 }
 
 /// 补默认分页键后再反序列化 `ListFilter`（其 page/page_size 无 serde 缺省）。
-fn deserialize_filter(value: Value, op: &str) -> Result<orbit_core::models::business::ListFilter, String> {
+fn deserialize_filter(
+    value: Value,
+    op: &str,
+) -> Result<orbit_core::models::business::ListFilter, String> {
     let mut object = match value {
         Value::Object(object) => object,
         _ => serde_json::Map::new(),
@@ -109,7 +117,10 @@ fn deserialize_filter(value: Value, op: &str) -> Result<orbit_core::models::busi
 }
 
 /// 列表类 op 统一接受 `{ "filter": {...} }` 或直接 ListFilter 字段；缺省 page=1/size=20。
-fn parse_filter(payload: &str, op: &str) -> Result<orbit_core::models::business::ListFilter, String> {
+fn parse_filter(
+    payload: &str,
+    op: &str,
+) -> Result<orbit_core::models::business::ListFilter, String> {
     let raw: Value = serde_json::from_str(payload).unwrap_or_else(|_| json!({}));
     let filter_value = raw.get("filter").cloned().unwrap_or(raw);
     deserialize_filter(filter_value, op)
@@ -164,7 +175,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoTaskCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let task = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_task(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_task(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "task": task }))
             })
@@ -183,7 +196,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoTaskUpdateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let task = RUNTIME
-                    .block_on(orbit_core::api::business_api::update_todo_task(pool, id, &input))
+                    .block_on(orbit_core::api::business_api::update_todo_task(
+                        pool, id, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "task": task }))
             })
@@ -210,7 +225,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let items = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_tasks(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_tasks(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "items": items }))
             })
@@ -220,7 +237,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             with_pool(|pool| {
                 let items = RUNTIME
                     .block_on(
-                        orbit_core::api::business_api::list_todo_tasks_with_description(pool, &filter),
+                        orbit_core::api::business_api::list_todo_tasks_with_description(
+                            pool, &filter,
+                        ),
                     )
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "items": items }))
@@ -237,8 +256,7 @@ fn dispatch(op: &str, payload: &str) -> String {
                 limit: Option<u32>,
             }
             let input: PageInput = parse(payload, op)?;
-            let filter =
-                deserialize_filter(input.filter.unwrap_or_else(|| json!({})), op)?;
+            let filter = deserialize_filter(input.filter.unwrap_or_else(|| json!({})), op)?;
             let limit = input.limit.unwrap_or(50).clamp(1, 1000);
             with_pool(|pool| {
                 let page = RUNTIME
@@ -265,7 +283,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let overview = RUNTIME
-                    .block_on(orbit_core::api::business_api::todo_task_overview(pool, &filter))
+                    .block_on(orbit_core::api::business_api::todo_task_overview(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "overview": overview }))
             })
@@ -304,14 +324,18 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let projects = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_projects(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_projects(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "projects": projects }))
             })
         })(),
         "list_archived_projects" => with_pool(|pool| {
             let projects = RUNTIME
-                .block_on(orbit_core::api::business_api::list_archived_todo_projects(pool))
+                .block_on(orbit_core::api::business_api::list_archived_todo_projects(
+                    pool,
+                ))
                 .map_err(|e| e.to_string())?;
             Ok(json!({ "projects": projects }))
         }),
@@ -328,7 +352,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoProjectCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let project = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_project(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_project(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "project": project }))
             })
@@ -338,7 +364,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoProjectUpdateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let project = RUNTIME
-                    .block_on(orbit_core::api::business_api::update_todo_project(pool, id, &input))
+                    .block_on(orbit_core::api::business_api::update_todo_project(
+                        pool, id, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "project": project }))
             })
@@ -357,7 +385,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let labels = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_labels(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_labels(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "labels": labels }))
             })
@@ -375,7 +405,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoLabelCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let label = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_label(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_label(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "label": label }))
             })
@@ -385,7 +417,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoLabelUpdateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let label = RUNTIME
-                    .block_on(orbit_core::api::business_api::update_todo_label(pool, id, &input))
+                    .block_on(orbit_core::api::business_api::update_todo_label(
+                        pool, id, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "label": label }))
             })
@@ -403,7 +437,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoTaskLabelCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let row = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_task_label(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_task_label(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "task_label": row }))
             })
@@ -412,7 +448,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let id = parse_id(payload, op)?;
             with_pool(|pool| {
                 RUNTIME
-                    .block_on(orbit_core::api::business_api::delete_todo_task_label(pool, id))
+                    .block_on(orbit_core::api::business_api::delete_todo_task_label(
+                        pool, id,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "deleted": id }))
             })
@@ -422,7 +460,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let items = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_subtasks(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_subtasks(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "items": items }))
             })
@@ -440,7 +480,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoSubtaskCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let subtask = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_subtask(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_subtask(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "subtask": subtask }))
             })
@@ -450,7 +492,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoSubtaskUpdateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let subtask = RUNTIME
-                    .block_on(orbit_core::api::business_api::update_todo_subtask(pool, id, &input))
+                    .block_on(orbit_core::api::business_api::update_todo_subtask(
+                        pool, id, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "subtask": subtask }))
             })
@@ -482,7 +526,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let items = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_comments(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_comments(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "items": items }))
             })
@@ -500,7 +546,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoCommentCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let comment = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_comment(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_comment(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "comment": comment }))
             })
@@ -530,7 +578,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let id = parse_id(payload, op)?;
             with_pool(|pool| {
                 let relation = RUNTIME
-                    .block_on(orbit_core::api::business_api::get_todo_task_relation(pool, id))
+                    .block_on(orbit_core::api::business_api::get_todo_task_relation(
+                        pool, id,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "relation": relation }))
             })
@@ -551,7 +601,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let id = parse_id(payload, op)?;
             with_pool(|pool| {
                 RUNTIME
-                    .block_on(orbit_core::api::business_api::delete_todo_task_relation(pool, id))
+                    .block_on(orbit_core::api::business_api::delete_todo_task_relation(
+                        pool, id,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "deleted": id }))
             })
@@ -561,7 +613,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let filter = parse_filter(payload, op)?;
             with_pool(|pool| {
                 let items = RUNTIME
-                    .block_on(orbit_core::api::business_api::list_todo_reminders(pool, &filter))
+                    .block_on(orbit_core::api::business_api::list_todo_reminders(
+                        pool, &filter,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "items": items }))
             })
@@ -579,7 +633,9 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: orbit_core::models::business::TodoReminderCreateInput = parse(payload, op)?;
             with_pool(|pool| {
                 let reminder = RUNTIME
-                    .block_on(orbit_core::api::business_api::create_todo_reminder(pool, &input))
+                    .block_on(orbit_core::api::business_api::create_todo_reminder(
+                        pool, &input,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "reminder": reminder }))
             })
@@ -588,11 +644,157 @@ fn dispatch(op: &str, payload: &str) -> String {
             let id = parse_id(payload, op)?;
             with_pool(|pool| {
                 RUNTIME
-                    .block_on(orbit_core::api::business_api::delete_todo_reminder(pool, id))
+                    .block_on(orbit_core::api::business_api::delete_todo_reminder(
+                        pool, id,
+                    ))
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "deleted": id }))
             })
         })(),
+        // ---------- todo_saved_filters ----------
+        "list_saved_filters" => with_pool(|pool| {
+            let rows = RUNTIME
+                .block_on(orbit_core::api::saved_filter_api::list_saved_filters(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "saved_filters": rows }))
+        }),
+        "create_saved_filter" => (|| {
+            let input: orbit_core::models::business::TodoSavedFilterCreateInput =
+                parse(payload, op)?;
+            with_pool(|pool| {
+                let row = RUNTIME
+                    .block_on(orbit_core::api::saved_filter_api::create_saved_filter(
+                        pool, &input,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "saved_filter": row }))
+            })
+        })(),
+        "update_saved_filter" => (|| {
+            let id = parse_id(payload, op)?;
+            let input: orbit_core::models::business::TodoSavedFilterUpdateInput =
+                parse(payload, op)?;
+            with_pool(|pool| {
+                let row = RUNTIME
+                    .block_on(orbit_core::api::saved_filter_api::update_saved_filter(
+                        pool, id, &input,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "saved_filter": row }))
+            })
+        })(),
+        "delete_saved_filter" => (|| {
+            let id = parse_id(payload, op)?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::saved_filter_api::delete_saved_filter(
+                        pool, id,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "deleted": id }))
+            })
+        })(),
+        // ---------- todo_templates ----------
+        "list_templates" => with_pool(|pool| {
+            let rows = RUNTIME
+                .block_on(orbit_core::api::template_api::list_templates(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "templates": rows }))
+        }),
+        "create_template" => (|| {
+            let input: orbit_core::models::business::TodoTemplateCreateInput = parse(payload, op)?;
+            with_pool(|pool| {
+                let row = RUNTIME
+                    .block_on(orbit_core::api::template_api::create_template(pool, &input))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "template": row }))
+            })
+        })(),
+        "update_template" => (|| {
+            let id = parse_id(payload, op)?;
+            let input: orbit_core::models::business::TodoTemplateUpdateInput = parse(payload, op)?;
+            with_pool(|pool| {
+                let row = RUNTIME
+                    .block_on(orbit_core::api::template_api::update_template(
+                        pool, id, &input,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "template": row }))
+            })
+        })(),
+        "delete_template" => (|| {
+            let id = parse_id(payload, op)?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::template_api::delete_template(pool, id))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "deleted": id }))
+            })
+        })(),
+        // ---------- 回收站 ----------
+        "get_trash_retention" => with_pool(|pool| {
+            let days = RUNTIME
+                .block_on(orbit_core::api::trash_api::get_trash_retention_days(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "retention_days": days }))
+        }),
+        "set_trash_retention" => (|| {
+            let input: Value = parse(payload, op)?;
+            let days = input
+                .get("days")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "[invalid_input] set_trash_retention 缺 days".to_string())?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::trash_api::set_trash_retention_days(
+                        pool, days,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "retention_days": days }))
+            })
+        })(),
+        "trash_meta" => with_pool(|pool| {
+            let meta = RUNTIME
+                .block_on(orbit_core::api::trash_api::trash_meta(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "meta": meta }))
+        }),
+        "list_trash_tasks" => with_pool(|pool| {
+            let tasks = RUNTIME
+                .block_on(orbit_core::api::trash_api::list_trashed_tasks(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "tasks": tasks }))
+        }),
+        "restore_trash_task" => (|| {
+            let id = parse_id(payload, op)?;
+            with_pool(|pool| {
+                let task = RUNTIME
+                    .block_on(orbit_core::api::trash_api::restore_todo_task(pool, id))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "task": task }))
+            })
+        })(),
+        "purge_trash_task" => (|| {
+            let id = parse_id(payload, op)?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::trash_api::purge_todo_task(pool, id))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "deleted": id }))
+            })
+        })(),
+        "purge_all_trash" => with_pool(|pool| {
+            let purged = RUNTIME
+                .block_on(orbit_core::api::trash_api::purge_all_trashed_tasks(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "purged": purged }))
+        }),
+        "purge_expired_trash" => with_pool(|pool| {
+            let stats = RUNTIME
+                .block_on(orbit_core::api::trash_api::maybe_purge_expired(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "stats": stats }))
+        }),
         // ---------- backup v2（按路径过桥，不搬整包字节）----------
         "export_backup_v2" => (|| {
             #[derive(serde::Deserialize)]
@@ -628,12 +830,14 @@ fn dispatch(op: &str, payload: &str) -> String {
             let input: ImportInput = parse(payload, op)?;
             with_pool(|pool| {
                 let result = RUNTIME
-                    .block_on(orbit_core::api::full_sync_backup_v2_api::import_v2_from_path(
-                        pool,
-                        Path::new(&input.path),
-                        &input.sync_password,
-                        input.ignore_schema_mismatch,
-                    ))
+                    .block_on(
+                        orbit_core::api::full_sync_backup_v2_api::import_v2_from_path(
+                            pool,
+                            Path::new(&input.path),
+                            &input.sync_password,
+                            input.ignore_schema_mismatch,
+                        ),
+                    )
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "import": result }))
             })
@@ -711,6 +915,22 @@ const OPS: &[&str] = &[
     "get_reminder",
     "create_reminder",
     "delete_reminder",
+    "list_saved_filters",
+    "create_saved_filter",
+    "update_saved_filter",
+    "delete_saved_filter",
+    "list_templates",
+    "create_template",
+    "update_template",
+    "delete_template",
+    "get_trash_retention",
+    "set_trash_retention",
+    "trash_meta",
+    "list_trash_tasks",
+    "restore_trash_task",
+    "purge_trash_task",
+    "purge_all_trash",
+    "purge_expired_trash",
     "export_backup_v2",
     "import_backup_v2",
     "peek_backup_v2",
@@ -843,9 +1063,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         init_temp(&dir);
 
-        let project = call_ok("create_project", json!({ "title": "核心项目", "hex_color": "#123456" }));
+        let project = call_ok(
+            "create_project",
+            json!({ "title": "核心项目", "hex_color": "#123456" }),
+        );
         let project_id = project["project"]["id"].as_i64().unwrap();
-        let label = call_ok("create_label", json!({ "title": "标签A", "hex_color": "#EF4444" }));
+        let label = call_ok(
+            "create_label",
+            json!({ "title": "标签A", "hex_color": "#EF4444" }),
+        );
         let label_id = label["label"]["id"].as_i64().unwrap();
         let due = 1_800_000_000_000i64;
         let task = call_ok(
@@ -861,12 +1087,24 @@ mod tests {
         let other = call_ok("create_task", json!({ "title": "关联任务" }));
         let other_id = other["task"]["id"].as_i64().unwrap();
 
-        let link = call_ok("create_task_label", json!({ "task_id": task_id, "label_id": label_id }));
+        let link = call_ok(
+            "create_task_label",
+            json!({ "task_id": task_id, "label_id": label_id }),
+        );
         let link_id = link["task_label"]["id"].as_i64().unwrap();
-        let subtask = call_ok("create_subtask", json!({ "task_id": task_id, "title": "子任务一" }));
+        let subtask = call_ok(
+            "create_subtask",
+            json!({ "task_id": task_id, "title": "子任务一" }),
+        );
         let subtask_id = subtask["subtask"]["id"].as_i64().unwrap();
-        call_ok("toggle_subtask_done", json!({ "id": subtask_id, "done": true }));
-        let comment = call_ok("create_comment", json!({ "task_id": task_id, "content": "评论一" }));
+        call_ok(
+            "toggle_subtask_done",
+            json!({ "id": subtask_id, "done": true }),
+        );
+        let comment = call_ok(
+            "create_comment",
+            json!({ "task_id": task_id, "content": "评论一" }),
+        );
         assert!(comment["comment"]["id"].as_i64().is_some());
         let reminder = call_ok(
             "create_reminder",
@@ -905,7 +1143,10 @@ mod tests {
         assert!(stats["stats"]["overview"].is_object());
 
         call_ok("delete_task_label", json!({ "id": link_id }));
-        call_ok("delete_relation", json!({ "id": relation["relation"]["id"] }));
+        call_ok(
+            "delete_relation",
+            json!({ "id": relation["relation"]["id"] }),
+        );
         call_ok("delete_subtask", json!({ "id": subtask_id }));
         call_ok("delete_project", json!({ "id": project_id }));
         let projects = call_ok("list_projects", json!({ "page_size": 50 }));
@@ -978,7 +1219,10 @@ mod tests {
                 "sync_password": "fixture-pass-123",
             }),
         );
-        assert_eq!(imported["import"]["success_count"].as_i64().unwrap() >= 2, true);
+        assert_eq!(
+            imported["import"]["success_count"].as_i64().unwrap() >= 2,
+            true
+        );
         let tasks = call_ok("list_tasks", json!({ "page": 1, "page_size": 20 }));
         assert_eq!(tasks["items"].as_array().unwrap().len(), 1);
         assert_eq!(tasks["items"][0]["title"], "备份任务");
@@ -1010,5 +1254,104 @@ mod tests {
                 "core TodoTask 输出缺少跨端夹具字段 `{key}`"
             );
         }
+    }
+
+    #[test]
+    fn saved_filter_and_template_crud_roundtrip() {
+        let _guard = TEST_LOCK.lock();
+        let dir = tempfile::tempdir().unwrap();
+        init_temp(&dir);
+
+        let filter = call_ok(
+            "create_saved_filter",
+            json!({
+                "name": "高优筛选",
+                "conditions": "{\"priority_min\":4,\"favorite_only\":true}",
+                "sort_order": 1,
+            }),
+        );
+        let filter_id = filter["saved_filter"]["id"].as_i64().unwrap();
+        let listed = call_ok("list_saved_filters", json!({}));
+        assert_eq!(listed["saved_filters"].as_array().unwrap().len(), 1);
+        let updated = call_ok(
+            "update_saved_filter",
+            json!({
+                "id": filter_id,
+                "name": "高优筛选（改）",
+                "conditions": "{\"due_overdue\":true}",
+            }),
+        );
+        assert_eq!(updated["saved_filter"]["name"], "高优筛选（改）");
+        call_ok("delete_saved_filter", json!({ "id": filter_id }));
+        let after = call_ok("list_saved_filters", json!({}));
+        assert!(after["saved_filters"].as_array().unwrap().is_empty());
+
+        let bad = dispatch(
+            "create_saved_filter",
+            &json!({ "name": "非法", "conditions": "{\"unknown_key\":1}" }).to_string(),
+        );
+        let bad: Value = serde_json::from_str(&bad).unwrap();
+        assert_eq!(bad["ok"], false);
+
+        let template = call_ok(
+            "create_template",
+            json!({
+                "name": "周报模板",
+                "payload": "{\"title\":\"周报\",\"priority\":2,\"subtasks\":[\"写周报\"]}",
+                "sort_order": 1,
+            }),
+        );
+        let template_id = template["template"]["id"].as_i64().unwrap();
+        let listed = call_ok("list_templates", json!({}));
+        assert_eq!(listed["templates"].as_array().unwrap().len(), 1);
+        let updated = call_ok(
+            "update_template",
+            json!({
+                "id": template_id,
+                "name": "周报模板（改）",
+                "payload": "{\"title\":\"周报 2\"}",
+            }),
+        );
+        assert_eq!(updated["template"]["name"], "周报模板（改）");
+        call_ok("delete_template", json!({ "id": template_id }));
+        let after = call_ok("list_templates", json!({}));
+        assert!(after["templates"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn trash_retention_restore_purge_roundtrip() {
+        let _guard = TEST_LOCK.lock();
+        let dir = tempfile::tempdir().unwrap();
+        init_temp(&dir);
+
+        let created = call_ok("create_task", json!({ "title": "回收任务" }));
+        let id = created["task"]["id"].as_i64().unwrap();
+        call_ok("delete_task", json!({ "id": id }));
+        let trash = call_ok("list_trash_tasks", json!({}));
+        assert_eq!(trash["tasks"].as_array().unwrap().len(), 1);
+
+        let restored = call_ok("restore_trash_task", json!({ "id": id }));
+        assert_eq!(restored["task"]["title"], "回收任务");
+        call_ok("delete_task", json!({ "id": id }));
+        call_ok("purge_trash_task", json!({ "id": id }));
+        let trash = call_ok("list_trash_tasks", json!({}));
+        assert!(trash["tasks"].as_array().unwrap().is_empty());
+
+        call_ok("set_trash_retention", json!({ "days": 30 }));
+        let retention = call_ok("get_trash_retention", json!({}));
+        assert_eq!(retention["retention_days"], 30);
+        let meta = call_ok("trash_meta", json!({}));
+        assert_eq!(meta["meta"]["retention_days"], 30);
+        let bad = dispatch("set_trash_retention", &json!({ "days": 13 }).to_string());
+        let bad: Value = serde_json::from_str(&bad).unwrap();
+        assert_eq!(bad["ok"], false);
+
+        let second = call_ok("create_task", json!({ "title": "批量回收" }));
+        let second_id = second["task"]["id"].as_i64().unwrap();
+        call_ok("delete_task", json!({ "id": second_id }));
+        let purged = call_ok("purge_all_trash", json!({}));
+        assert_eq!(purged["purged"].as_i64().unwrap(), 1);
+        let stats = call_ok("purge_expired_trash", json!({}));
+        assert!(stats["stats"].is_object());
     }
 }
