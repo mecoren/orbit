@@ -342,3 +342,29 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
   **33.5MB**、jank software-gpu `null` SKIP；基线已回写 0.1.5/11 指纹。
 - **门禁**：静态门禁 10 项全 0（ktlint 基线随行号位移重建）、`parity-report` 9/9；
   详见 `docs/PLAN-2026-12-21-round34.md` §四。
+
+## 11. 第四十二轮端到端可发布交付验证记录（2026-12-26，版本 0.1.5 / versionCode 11）
+
+- **交互升级**：共享元素展开来源键 + 行底色容器（c001apk `FeedExpansion`）、按压高光
+  `PressHighlight` + `orbitPressHighlight`（Melox `InteractiveHighlight`）、设置项搜索
+  `SettingsSearch` 17 条子页直达（c001apk `SettingsSearchIndex`）；`Round42InteractionTest`
+  3 例 + `Round42InteractionUiTest` 2 例。
+- **功能复核**：Flutter 35 条 GoRoute / 35 个页面文件 / 6 弹层 / 4 列表视图逐项对照 CMP
+  → 0 未登记缺口；`parity-check` `PARITY_OK`、`parity-report` 10/10；边界维持 `docs/PARITY.md` §二。
+- **依赖复核**：kotlinx-datetime **0.9.0 → 0.9.1**（Android `TimeZone.toString` R8/隐藏 API bug-fix）
+  升级并回归；其余依赖锁版均经 Maven Central / Google Maven元数据核验为最新稳定。
+- **回归**：`desktopTest --rerun-tasks` **447/447 ×2**（122 suites，0 fail / 0 skip，7m40s / 7m39s）；
+  `cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,308.09×**、100k
+  **172,014.18×**、2k 批量 2,881B / 4,298.93× 与 21,554.02×、结构变更 ≥30,505×）；
+  基线回写 `perf-metrics/cmp-scorecard-baselines.json`。
+- **产物**：Debug APK **20,296,515 B** / Release unsigned **4,131,997 B** / AAB **8,944,155 B** /
+  desktop app **136,263,082 B（247 文件）**；`aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 /
+  targetSdk 36 / compileSdk 37；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化限制）。
+- **性能**：`Pixel_10_Pro_XL` → `sdk_gphone16k_x86_64` API 37 / 16KB / SwiftShader，Release 0.1.5/11
+  上 `cmp-mobile --gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record` exit 0：
+  冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、TOTAL PSS 中位
+  **42.2MB**、jank software-gpu `null` SKIP；基线已回写 0.1.5/11 指纹。Flutter 参照 x86_64
+  release split APK（39,884,904 B）在同模拟器启动即 `libflutter.so` SIGSEGV，同口径 A/B 不可得
+  （环境边界，不伪造对比）。
+- **门禁**：静态/发版门禁 10 项 ×2 全 0、`parity-report` 10/10 →
+  `docs/对齐报告-CMP-2026-12-26.md`；详见 `docs/PLAN-2026-12-26-round42.md` 阶段三/四。
