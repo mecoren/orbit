@@ -562,6 +562,7 @@ check('第四十二轮：设置项搜索索引与设置页搜索框',
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('settings-search-results') &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round42InteractionTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round42InteractionUiTest.kt')));
+check('第四十二轮：依赖复核（kotlinx-datetime 0.9.1 升级）', catalog.includes('datetime = "0.9.1"'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));

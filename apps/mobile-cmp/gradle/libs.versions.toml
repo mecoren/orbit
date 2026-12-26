@@ -7,7 +7,9 @@ agp = "9.5.3"
 miuix = "0.9.5-rc06"
 coroutines = "1.11.0"
 serialization = "1.13.0"
-datetime = "0.9.0"
+# 2026-12-26 复核 Maven Central metadata：0.9.1 为 0.9.0 的 bug-fix 发布
+# （Android TimeZone/R8 警告修复），已升级并通过全量回归。
+datetime = "0.9.1"
 ktor = "3.6.3"
 cryptography = "0.6.0"
 activityCompose = "1.13.1"
