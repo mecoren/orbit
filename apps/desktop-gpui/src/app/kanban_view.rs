@@ -272,7 +272,7 @@ impl OrbitApp {
         let indices = self.visible_indices_shared();
         // 视图级空态：无任务时不再铺空列（Tauri 看板同口径）。
         if indices.is_empty() {
-            return widgets::card(&p)
+            return widgets::sheet()
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -457,7 +457,7 @@ impl OrbitApp {
                         .flex_col()
                         .gap(px(6.))
                         .p(px(10.))
-                        .rounded(px(RADIUS_CARD))
+                        .rounded(px(crate::theme::radius_card()))
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.card() })
@@ -594,7 +594,7 @@ impl OrbitApp {
                                 .top(px(6.))
                                 .bottom(px(6.))
                                 .w(px(3.))
-                                .rounded(px(RADIUS_PILL))
+                                .rounded(px(crate::theme::radius_pill()))
                                 .bg(crate::theme::priority_color(priority)),
                         );
                     }
@@ -606,7 +606,7 @@ impl OrbitApp {
                             .items_center()
                             .justify_center()
                             .size(px(16.))
-                            .rounded(px(4.))
+                            .rounded(px(crate::theme::radius_checkbox()))
                             .border_1()
                             .border_color(if selected {
                                 p.accent
@@ -654,7 +654,7 @@ impl OrbitApp {
                                 row.child(widgets::icon(
                                     widgets::icons::STAR,
                                     13.,
-                                    Hsla::from(gpui_kit::rgb(0xf5b83d)),
+                                    p.kanban_favorite(),
                                 ))
                             }),
                     );
@@ -729,7 +729,7 @@ impl OrbitApp {
                                 .gap(px(3.))
                                 .px(px(6.))
                                 .py(px(2.))
-                                .rounded(px(RADIUS))
+                                .rounded(px(crate::theme::radius_control()))
                                 .text_size(crate::theme::font(11.))
                                 .text_color(color);
                             if overdue {
@@ -774,7 +774,7 @@ impl OrbitApp {
                 .child(
                     div()
                         .size(px(7.))
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .bg(Hsla::from(rgb(def.color))),
                 )
                 .child(
@@ -836,7 +836,7 @@ impl OrbitApp {
                             .flex_1()
                             .min_h_0()
                             .relative()
-                            .rounded(px(RADIUS_CARD))
+                            .rounded(px(crate::theme::radius_card()))
                             .drag_over::<KanbanDrag>(move |style, _, _, _| {
                                 style.bg(p.accent_soft())
                             })
@@ -903,7 +903,7 @@ impl OrbitApp {
                                                         .id(("kanban-more", column_index))
                                                         .px(px(8.))
                                                         .py(px(6.))
-                                                        .rounded(px(RADIUS))
+                                                        .rounded(px(crate::theme::radius_control()))
                                                         .text_size(crate::theme::font(FONT_CAPTION))
                                                         .text_color(p.accent)
                                                         .cursor_pointer()

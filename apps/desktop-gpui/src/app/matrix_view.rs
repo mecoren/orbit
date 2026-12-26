@@ -9,7 +9,7 @@ impl OrbitApp {
         let p = *p;
         let indices = self.visible_indices_shared();
         if indices.is_empty() {
-            return widgets::card(&p)
+            return widgets::sheet()
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -143,7 +143,7 @@ impl OrbitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.card())
@@ -162,7 +162,7 @@ impl OrbitApp {
                                 div()
                                     .size(px(18.))
                                     .flex_shrink_0()
-                                    .rounded(px(RADIUS_PILL))
+                                    .rounded(px(crate::theme::radius_pill()))
                                     .bg(quadrant_color.opacity(0.18))
                                     .flex()
                                     .items_center()
@@ -202,7 +202,7 @@ impl OrbitApp {
         rows.push(top.into_any_element());
         rows.push(bottom.into_any_element());
 
-        widgets::card(&p)
+        widgets::sheet()
             .flex()
             .flex_col()
             .flex_1()
@@ -301,7 +301,12 @@ impl OrbitApp {
                         .flex()
                         .items_center()
                         .gap(px(3.))
-                        .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(*label_color))
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .rounded(px(crate::theme::radius_pill()))
+                                .bg(*label_color),
+                        )
                         .child(label_title.clone()),
                 );
             }
@@ -406,7 +411,7 @@ impl OrbitApp {
                             favorite,
                         )
                         .when(favorite, |style| {
-                            style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                            style.text_color(Hsla::from(rgb(crate::theme::favorite_hex())))
                         })
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _window, cx| {

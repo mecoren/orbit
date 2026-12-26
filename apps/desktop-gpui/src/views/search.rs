@@ -35,7 +35,7 @@ use orbit_core::models::business::ListFilter;
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
-use crate::theme::{self, Palette, PaletteId, RADIUS, RADIUS_CARD, RADIUS_PILL};
+use crate::theme::{self, Palette, PaletteId};
 use crate::ui::motion;
 use crate::ui::tokens::{FONT_MD, FONT_SM, FONT_TINY, ICON_MD, SPACE_MD, SPACE_XL, SPACE_XXS};
 use crate::ui::widgets;
@@ -533,7 +533,7 @@ impl SearchOverlay {
                         .top(px(SPACE_MD))
                         .bottom(px(SPACE_MD))
                         .w(px(SPACE_XXS))
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .bg(p.accent),
                 )
             })
@@ -565,7 +565,7 @@ impl SearchOverlay {
                     })
                     .tab_index(0)
                     .size(px(24.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -599,7 +599,7 @@ impl SearchOverlay {
                     .aria_label("删除任务")
                     .tab_index(0)
                     .size(px(24.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -683,7 +683,7 @@ impl SearchOverlay {
             .w(px(CARD_WIDTH))
             .flex()
             .flex_col()
-            .rounded(px(RADIUS_CARD))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.flyout)

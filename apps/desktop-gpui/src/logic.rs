@@ -238,6 +238,18 @@ pub fn next_cursor_index(current: Option<usize>, len: usize, delta: isize) -> Op
     }
 }
 
+/// 视图选项浮层（Arke 布局切换）的键盘焦点槽位数：
+/// 布局 5 档 → 密度 3 档 → 隐藏已完成 → 显示详情面板。
+pub const VIEW_OPTIONS_FOCUS_COUNT: usize = 10;
+
+/// 视图选项浮层焦点循环步进（Tab/Shift+Tab、方向键、Home/End 共用）。
+///
+/// 始终回到 `0..VIEW_OPTIONS_FOCUS_COUNT` 内；负方向从首项绕到末项。
+pub fn view_options_focus_step(current: usize, delta: isize) -> usize {
+    let len = VIEW_OPTIONS_FOCUS_COUNT as isize;
+    (current.min(VIEW_OPTIONS_FOCUS_COUNT - 1) as isize + delta).rem_euclid(len) as usize
+}
+
 /// 分诊优先级三档循环：无 → 高 → 紧急 → 无（Tauri `TRIAGE_PRIORITY_CYCLE` 同源；
 /// 低/中/立即不在分诊场景的循环内，走表单或详情六档）。
 pub fn next_triage_priority(current: i32) -> i32 {

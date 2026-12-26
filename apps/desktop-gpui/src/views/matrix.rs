@@ -17,8 +17,7 @@ use gpui_kit::*;
 use orbit_core::models::business::{TodoProject, TodoTaskListItem};
 
 use crate::app::OrbitApp;
-use crate::state;
-use crate::theme::{Palette, PaletteId, RADIUS_LG, RADIUS_MD, priority_color};
+use crate::theme::{Palette, PaletteId, priority_color};
 use crate::ui::tokens::{FONT_XS, ICON_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS};
 use crate::ui::widgets;
 
@@ -213,7 +212,7 @@ fn render_quadrant(
         .flex_col()
         .flex_1()
         .min_h_0()
-        .rounded(px(RADIUS_LG))
+        .rounded(px(crate::theme::radius_card()))
         .bg(p.card().opacity(0.6))
         .border_1()
         .border_color(p.stroke.opacity(0.6))
@@ -240,7 +239,7 @@ fn render_card(
     let project_name = project.map(|project| project.title.clone());
     let project_color = project
         .and_then(|project| hex_color(&project.hex_color))
-        .unwrap_or_else(|| Hsla::from(rgb(state::TODO_ACCENT)));
+        .unwrap_or_else(|| Hsla::from(rgb(crate::theme::todo_accent_hex())));
 
     let title = div()
         .overflow_hidden()
@@ -277,7 +276,7 @@ fn render_card(
         .items_center()
         .justify_center()
         .size(px(14.))
-        .rounded(px(4.))
+        .rounded(px(crate::theme::radius_checkbox()))
         .border_2()
         .border_color(priority_color(task.priority))
         .cursor_pointer()
@@ -295,7 +294,7 @@ fn render_card(
         .items_start()
         .gap(px(SPACE_MD))
         .p(px(SPACE_MD))
-        .rounded(px(RADIUS_MD))
+        .rounded(px(crate::theme::radius_menu()))
         .bg(p.card())
         .border_1()
         .border_color(p.stroke.opacity(0.4))

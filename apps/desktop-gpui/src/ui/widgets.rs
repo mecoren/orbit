@@ -1,7 +1,7 @@
 //! 控件工厂：页面只从这里取按钮、图标钮、胶囊、勾选框、卡片、空态。
 //!
-//! 视觉规格来自 Argus：控件高 32（按钮/输入框）、24（小图标钮/标签）、
-//! 圆角 4（控件）与 8（卡片）、无阴影、无描边按钮底为 ink 遮罩。
+//! 视觉规格取飞书-inspired 设计语言：白底 + 1px 细线 + 圆角刻度
+//! （按钮/输入框 8、卡片 12、标签 4）；主蓝只出现在可点控件与数据上。
 //! 页面不直接拼 GPUI Kit 原生控件的皮肤，也不写控件级尺寸/颜色字面量。
 
 #![allow(dead_code)] // 原语成套保留，按页面接线逐项消费。
@@ -10,11 +10,11 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
+use crate::theme::Palette;
 
 use super::tokens::{
-    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_LG, FONT_SM, FONT_TINY, FONT_XS, ICON_MD,
-    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_MD, SPACE_LG,
+    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, WEIGHT_MEDIUM,
 };
 
 /// 固定色图标（lucide 路径 + 尺寸 + 颜色）。
@@ -79,24 +79,17 @@ fn button_face(
     kind: ButtonKind,
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
-    // Apple 规范：主操作 = 墨色玻璃胶囊；次要 = 玻璃胶囊；破坏性 = 浅灰底 + ember 字。
+    // 主操作 = 主蓝实心 8 圆角钮；次要 = 控件面 1px 细线；
+    // 破坏性 = 控件面红字（不铺红色实底，避免比「取消」抢眼）。
+    let plain_bg = palette.control;
     let (bg, fg, hover, active) = match kind {
         ButtonKind::Primary => (
-            if palette.dark {
-                palette.accent.opacity(0.92)
-            } else {
-                palette.accent.opacity(0.86)
-            },
-            palette.on_accent,
             palette.accent,
-            palette.accent.opacity(0.9),
+            palette.on_accent,
+            crate::theme::mix(palette.accent, palette.on_accent, 0.08),
+            crate::theme::mix(palette.accent, palette.on_accent, 0.14),
         ),
-        ButtonKind::Secondary => (
-            palette.control,
-            palette.ink,
-            palette.control_hover,
-            palette.press,
-        ),
+        ButtonKind::Secondary => (plain_bg, palette.ink, palette.control_hover, palette.press),
         ButtonKind::Ghost => (
             palette.control.opacity(0.),
             palette.ink,
@@ -104,7 +97,7 @@ fn button_face(
             palette.press,
         ),
         ButtonKind::Danger => (
-            palette.control,
+            plain_bg,
             palette.danger,
             palette.control_hover,
             palette.press,
@@ -132,7 +125,7 @@ fn button_face(
             .gap(px(SPACE_MD))
             .h(px(CONTROL_HEIGHT))
             .px(px(SPACE_XL))
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(palette.radius_button()))
             .border_1()
             .border_color(
                 if matches!(kind, ButtonKind::Secondary | ButtonKind::Danger) {
@@ -144,24 +137,13 @@ fn button_face(
             .bg(bg)
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
-            .font_weight(FontWeight(WEIGHT_SEMIBOLD))
+            .font_weight(FontWeight(WEIGHT_MEDIUM))
             .whitespace_nowrap()
             .role(Role::Button)
             .aria_label(accessible_label)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(active).text_color(press_text))
-            .when(kind == ButtonKind::Secondary, |style| {
-                style.relative().child(
-                    div()
-                        .absolute()
-                        .left(px(3.))
-                        .right(px(3.))
-                        .bottom(px(-1.))
-                        .h(px(1.))
-                        .bg(palette.control_edge),
-                )
-            })
             // Argus widgets.rs 978：按钮吞掉按下/点击，嵌套在可点击行内时
             // 不把动作冒泡成打开详情/切换选择（行尾星标/我的一天踩过）。
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -211,14 +193,10 @@ pub fn button_small(
     let accessible = label.clone();
     let (bg, fg, hover, active, press_text) = match kind {
         ButtonKind::Primary => (
-            if palette.dark {
-                palette.accent.opacity(0.92)
-            } else {
-                palette.accent.opacity(0.86)
-            },
-            palette.on_accent,
             palette.accent,
-            palette.accent.opacity(0.9),
+            palette.on_accent,
+            crate::theme::mix(palette.accent, palette.on_accent, 0.08),
+            crate::theme::mix(palette.accent, palette.on_accent, 0.14),
             palette.on_accent,
         ),
         ButtonKind::Danger => (
@@ -261,7 +239,7 @@ pub fn button_small(
             .gap(px(SPACE_XS))
             .h(px(CONTROL_SMALL))
             .px(px(SPACE_LG))
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(palette.radius_button()))
             // 所有档位画 1px 描边，仅 Plain 档着色（宽度恒定）。
             .border_1()
             .border_color(if plain {
@@ -278,9 +256,6 @@ pub fn button_small(
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(active).text_color(press_text))
-            .when(plain, |style| {
-                style.child(super::field::control_edge(palette))
-            })
             // 同 `button_face`：小按钮也吞掉按下/点击，防嵌套行冒泡。
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -319,7 +294,7 @@ pub fn icon_button(
             .justify_center()
             .role(Role::Button)
             .size(px(size))
-            .rounded(px(RADIUS_PILL))
+            .rounded(px(crate::theme::radius_control()))
             .bg(bg)
             .text_color(fg)
             .cursor_pointer()
@@ -340,8 +315,8 @@ pub fn icon_button(
     )
 }
 
-/// 折叠侧栏条目（Apple 风格）：36×36 圆角 12；选中走墨色胶囊 + on_accent
-/// （与展开态选中胶囊同口径），未选中 hover 出柔和灰底并转 ink。
+/// 折叠侧栏条目（飞书-inspired）：36×36 圆角 8；选中走浅蓝底 + 主蓝图标
+/// （不再用实心蓝块），未选中 hover 出柔和灰底并转 ink。
 pub fn rail_item(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -351,22 +326,22 @@ pub fn rail_item(
     let id: ElementId = id.into();
     let hover_id = id.clone();
     let bg = if selected {
-        palette.accent
+        palette.accent_soft()
     } else {
         palette.hover.opacity(0.)
     };
     let fg = if selected {
-        palette.on_accent
+        palette.accent
     } else {
         palette.muted
     };
     let hover = if selected {
-        palette.accent
+        palette.accent_soft()
     } else {
         palette.hover
     };
     let hover_fg = if selected {
-        palette.on_accent
+        palette.accent
     } else {
         palette.ink
     };
@@ -378,7 +353,7 @@ pub fn rail_item(
             .justify_center()
             .w(px(36.))
             .h(px(36.))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .bg(bg)
             .text_color(fg)
             .role(Role::Button)
@@ -399,7 +374,7 @@ pub fn rail_item(
     )
 }
 
-/// 标题栏/页签栏的动作图标钮（32×32，hover 出 control 面）。
+/// 标题栏/页签栏的动作图标钮（32×32，安静图标钮：透明底，hover 出浅灰面）。
 pub fn toolbar_icon_button(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -416,15 +391,13 @@ pub fn toolbar_icon_button(
             .justify_center()
             .role(Role::Button)
             .size(px(32.))
-            .rounded(px(RADIUS_PILL))
-            // 规范：工具条动作 = 32 圆形玻璃钮（1px hairline + 透白面）。
-            .border_1()
-            .border_color(palette.stroke)
-            .bg(palette.control)
-            .text_color(palette.ink)
+            .rounded(px(crate::theme::radius_control()))
+            // 飞书文档工具条：安静图标钮（透明底，hover 才出浅灰面）。
+            .bg(palette.hover.opacity(0.))
+            .text_color(palette.muted)
             .cursor_pointer()
-            .hover(|style| style.bg(palette.control_hover))
-            .active(|style| style.bg(palette.press).text_color(palette.muted))
+            .hover(|style| style.bg(palette.hover).text_color(palette.ink))
+            .active(|style| style.bg(palette.press).text_color(palette.ink))
             .on_hover(move |hovered, _, _| {
                 if *hovered {
                     super::icon_motion::hover(&hover_id);
@@ -432,7 +405,6 @@ pub fn toolbar_icon_button(
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(super::field::control_edge(palette))
             .child(super::icon_motion::moving_icon(
                 id, icon_path, ICON_MD, None,
             )),
@@ -440,25 +412,26 @@ pub fn toolbar_icon_button(
     )
 }
 
-/// 胶囊标签：11px/500、水平 6、高 18、圆角 999。
+/// 标签/胶囊（飞书规范：圆角 4、12px Medium、浅底同色系深字，不描边不实心）。
 pub fn pill(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
     let label: SharedString = label.into();
     div()
         .flex()
         .items_center()
-        .h(px(18.))
+        .h(px(20.))
         .px(px(SPACE_SM))
-        .rounded(px(RADIUS_PILL))
+        .rounded(px(crate::theme::radius_chip()))
         .bg(bg)
         .text_color(fg)
         .text_size(crate::theme::font(FONT_TINY))
+        .line_height(relative(1.4))
         .font_weight(FontWeight(WEIGHT_MEDIUM))
         .child(label)
 }
 
-/// 计数胶囊（列表页头「N 个任务」）。
+/// 计数胶囊（列表页头「N 个任务」）：浅蓝底 + 主蓝字。
 pub fn count_pill(palette: &Palette, label: impl Into<SharedString>) -> Div {
-    pill(label, palette.hover, palette.muted)
+    pill(label, palette.accent_soft(), palette.accent)
 }
 
 /// 键帽（搜索框 Ctrl+F、快捷键提示）：一键一框，按 `+` 拆分组合键。
@@ -479,7 +452,7 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
                 .items_center()
                 .py(px(2.))
                 .px(px(8.))
-                .rounded(px(4.))
+                .rounded(px(crate::theme::radius_chip()))
                 // Argus widgets.rs 1096-1122：四边 1px + 底边 2px，文字 ink。
                 .border_1()
                 .border_b_2()
@@ -506,7 +479,7 @@ pub fn checkbox_sized(palette: &Palette, done: bool, ring: Hsla, size: f32) -> D
         .items_center()
         .justify_center()
         .size(px(size))
-        .rounded(px(6.))
+        .rounded(px(crate::theme::radius_chip()))
         .border_2();
 
     if done {
@@ -529,7 +502,10 @@ pub fn checkbox_sized(palette: &Palette, done: bool, ring: Hsla, size: f32) -> D
 
 /// 优先级小圆点（6px）。
 pub fn priority_dot(color: Hsla) -> Div {
-    div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color)
+    div()
+        .size(px(6.))
+        .rounded(px(crate::theme::radius_pill()))
+        .bg(color)
 }
 
 /// 进度线：高 3、圆角 2、底为 16% 强调色，前景为强调色（Argus dialogs.rs 943-951）。
@@ -620,23 +596,21 @@ pub fn highlighted_ranges(
         .into_any_element()
 }
 
-/// 卡片容器（Apple Level 1）：26pt 连续圆角、近不透明白、hairline、极轻阴影。
+/// 卡片容器（飞书文档纸）：12 圆角、白底、1px #DEE0E3 细线 + 极轻 0 1 2 阴影。
 pub fn card(palette: &Palette) -> Div {
     div()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_CARD))
+        .rounded(px(crate::theme::radius_card()))
         .border_1()
         .border_color(palette.stroke)
         .bg(palette.card())
-        .shadow(vec![gpui_kit::BoxShadow {
-            color: gpui_kit::hsla(0., 0., 0., if palette.dark { 0.30 } else { 0.05 }),
-            offset: gpui_kit::point(px(0.), px(8.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
         .overflow_hidden()
+}
+
+/// 纸面内嵌容器：无边框/无卡片背景，内容直接落在 paper 上（Arke 列表/页面主容器）。
+pub fn sheet() -> Div {
+    div().flex().flex_col().flex_1().min_h_0().min_w_0()
 }
 
 /// 1px 分隔线。
@@ -687,8 +661,8 @@ pub fn empty_state(
         .child(icon(icon_path, 56., palette.faint.opacity(0.5)))
         .child(
             div()
-                .text_size(crate::theme::font(FONT_LG))
-                .font_weight(FontWeight(WEIGHT_SEMIBOLD))
+                .text_size(crate::theme::font(palette.empty_title_size()))
+                .font_weight(palette.empty_title_weight())
                 .text_color(palette.ink)
                 .child(title),
         )
@@ -701,7 +675,7 @@ pub fn empty_state(
         )
 }
 
-/// 行内动作文字钮（详情面板「复制」「展开」这类）。
+/// 链接/行内文字钮（飞书：可点的链接文字一律主蓝）。
 pub fn link_button(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -714,11 +688,11 @@ pub fn link_button(
         .items_center()
         .h(px(CONTROL_SMALL))
         .px(px(SPACE_SM))
-        .rounded(px(RADIUS))
-        .text_color(palette.ink)
+        .rounded(px(crate::theme::radius_control()))
+        .text_color(palette.accent)
         .text_size(crate::theme::font(FONT_SM))
         .cursor_pointer()
-        .hover(|style| style.bg(palette.hover))
+        .hover(|style| style.bg(palette.accent_soft()))
         .child(label)
 }
 
@@ -760,7 +734,7 @@ pub fn chip_block(palette: &Palette) -> Div {
         .gap(px(SPACE_SM))
         .h(px(CONTROL_SMALL))
         .px(px(SPACE_MD))
-        .rounded(px(RADIUS))
+        .rounded(px(crate::theme::radius_control()))
         .bg(palette.control)
         .text_color(palette.muted)
         .text_size(crate::theme::font(FONT_XS))

@@ -36,7 +36,7 @@ impl OrbitApp {
                 .gap(px(8.))
                 .h(px(32.))
                 .px(px(8.))
-                .rounded(px(RADIUS_MENU))
+                .rounded(px(crate::theme::radius_menu()))
                 .text_size(crate::theme::font(FONT_XS))
                 .cursor_pointer()
                 .hover(|style| style.bg(p.hover))
@@ -202,8 +202,8 @@ impl OrbitApp {
             .child(
                 div()
                     .font_family(theme::fonts::display())
-                    .text_size(crate::theme::font(FONT_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::theme::font(p.page_title_size()))
+                    .font_weight(p.page_title_weight())
                     .text_color(p.ink)
                     .child("循迹"),
             )
@@ -555,7 +555,7 @@ impl OrbitApp {
                         div()
                             .w(px(240.))
                             .h(px(30.))
-                            .rounded(px(RADIUS))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
                             .px(px(SPACE_SM))

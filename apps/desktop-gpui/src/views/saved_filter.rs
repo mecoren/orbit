@@ -28,7 +28,7 @@ use orbit_core::models::business::{
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
-use crate::theme::{Palette, RADIUS_CARD};
+use crate::theme::Palette;
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
@@ -178,7 +178,7 @@ fn cycle_row(
         .gap(px(SPACE_MD))
         .h(px(30.))
         .px(px(SPACE_SM))
-        .rounded(px(RADIUS))
+        .rounded(px(crate::theme::radius_control()))
         .cursor_pointer()
         .hover(|style| style.bg(p.hover))
         .on_click(on_click)
@@ -643,7 +643,7 @@ impl SavedFilterDialog {
             .gap(px(SPACE_MD))
             .h(px(30.))
             .px(px(SPACE_SM))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .cursor_pointer()
             .hover(|style| style.bg(p.hover))
             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
@@ -717,7 +717,7 @@ impl SavedFilterDialog {
             .gap(px(SPACE_XS))
             .h(px(28.))
             .px(px(SPACE_SM))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(p.stroke)
             .focus_visible(move |style| style.border_color(p.accent))
@@ -778,7 +778,7 @@ impl SavedFilterDialog {
                     .items_center()
                     .justify_center()
                     .size(px(24.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .cursor_pointer()
                     .text_color(p.muted)
                     .hover(move |style| style.bg(p.hover).text_color(p.ink))
@@ -913,7 +913,7 @@ impl SavedFilterDialog {
                         .id(("filter-project", id as usize))
                         .h(px(26.))
                         .px(px(8.))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.control })
@@ -971,7 +971,7 @@ impl SavedFilterDialog {
                         .id(("filter-label", id as usize))
                         .h(px(26.))
                         .px(px(8.))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.control })
@@ -1163,7 +1163,7 @@ impl Render for SavedFilterDialog {
                         .gap(px(SPACE_MD))
                         .h(px(FILTER_ROW_HEIGHT))
                         .px(px(SPACE_SM))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .hover(|style| style.bg(p.hover))
                         .child(
                             div()
@@ -1306,7 +1306,7 @@ impl Render for SavedFilterDialog {
                     div()
                         .flex_1()
                         .h(px(32.))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -1367,7 +1367,7 @@ impl Render for SavedFilterDialog {
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_LG))
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)

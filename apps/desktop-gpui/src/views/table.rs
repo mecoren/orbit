@@ -19,7 +19,7 @@ use gpui_kit::*;
 use orbit_core::models::business::{TodoLabel, TodoProject, TodoTaskListItem};
 
 use crate::app::OrbitApp;
-use crate::state::{SortDir, SortKey, TODO_ACCENT};
+use crate::state::{SortDir, SortKey};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem};
 use crate::ui::select::{SelectOption, select_button};
@@ -33,9 +33,6 @@ const CHECKBOX_SIZE: f32 = 18.;
 
 /// 表头「标题」的左侧让位：行内勾选框 + gap 8，保证表头文字与行标题左沿对齐。
 const TITLE_INDENT: f32 = CHECKBOX_SIZE + SPACE_MD;
-
-/// 收藏星标色（yellow-400，与列表行同色）。
-const FAVORITE_COLOR: u32 = 0xFACC15;
 
 /// 任务表格的五个可选列（标题固定第一、收藏星标固定末列）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -930,7 +927,7 @@ impl TableView {
                 .items_center()
                 .justify_center()
                 .size(px(CHECKBOX_SIZE))
-                .rounded(px(4.))
+                .rounded(px(crate::theme::radius_checkbox()))
                 .border_1()
                 .border_color(if checked {
                     p.accent
@@ -1208,7 +1205,10 @@ impl TableView {
         }
 
         let (star_icon, star_color) = if favorite {
-            ("icons/star-fill.svg", Hsla::from(rgb(FAVORITE_COLOR)))
+            (
+                "icons/star-fill.svg",
+                Hsla::from(rgb(crate::theme::favorite_hex())),
+            )
         } else {
             ("icons/star.svg", p.muted.opacity(0.45))
         };
@@ -1237,12 +1237,12 @@ impl TableView {
                         .items_center()
                         .justify_center()
                         .size(px(COL_ACTION))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .role(Role::Button)
                         .aria_label(myday_tip)
                         .cursor_pointer()
                         .text_color(if my_day_today {
-                            Hsla::from(rgb(crate::state::MY_DAY_COLOR))
+                            Hsla::from(rgb(crate::theme::my_day_hex()))
                         } else {
                             p.muted.opacity(0.45)
                         })
@@ -1267,7 +1267,7 @@ impl TableView {
                         .items_center()
                         .justify_center()
                         .size(px(COL_ACTION))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .role(Role::Button)
                         .aria_label(star_tip)
                         .cursor_pointer()
@@ -1290,7 +1290,7 @@ impl TableView {
             .relative()
             // Argus delegate.rs 786-790：行先 rounded(4) 再铺选中底，
             // 选中块四角为圆角（不是直角满宽）。
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .flex()
             .items_center()
             .gap(px(0.))
@@ -1353,7 +1353,7 @@ impl TableView {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.selection),
                 )
@@ -1596,7 +1596,7 @@ impl TableView {
                     .top(px(top))
                     .w(px(width))
                     .h(px(height))
-                    .rounded(px(theme::RADIUS_MENU))
+                    .rounded(px(crate::theme::radius_menu()))
                     .bg(p.background)
                     .border_1()
                     .border_color(p.accent.opacity(0.45))
@@ -1604,7 +1604,7 @@ impl TableView {
                         div()
                             .absolute()
                             .inset_0()
-                            .rounded(px(theme::RADIUS_MENU))
+                            .rounded(px(crate::theme::radius_menu()))
                             .bg(p.accent.opacity(0.07)),
                     ),
             )
@@ -2101,7 +2101,7 @@ fn empty_state(p: &Palette, app: WeakEntity<OrbitApp>) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .size(px(56.))
-                .rounded(px(theme::RADIUS_XL))
+                .rounded(px(crate::theme::radius_card()))
                 .border_1()
                 .border_color(p.stroke)
                 .bg(p.control)
@@ -2202,7 +2202,7 @@ fn build_row(
 
 /// 标签 id →（标题，染色）映射，颜色取标签 hex_color，非法值回落中性灰。
 fn label_map(labels: &[TodoLabel]) -> HashMap<i64, (SharedString, Hsla)> {
-    let fallback = Hsla::from(rgb(0x8E92A0));
+    let fallback = Hsla::from(rgb(crate::theme::table_fallback_hex()));
     labels
         .iter()
         .map(|label| {
@@ -2214,7 +2214,7 @@ fn label_map(labels: &[TodoLabel]) -> HashMap<i64, (SharedString, Hsla)> {
 
 /// 项目 id →（标题，染色）映射，颜色取项目 hex_color，非法值回落待办强调色。
 fn project_map(projects: &[TodoProject]) -> HashMap<i64, (SharedString, Hsla)> {
-    let fallback = Hsla::from(rgb(TODO_ACCENT));
+    let fallback = Hsla::from(rgb(crate::theme::todo_accent_hex()));
     projects
         .iter()
         .map(|project| {

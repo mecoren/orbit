@@ -3,8 +3,8 @@
  * GPUI 几何验收脚本（Windows 本机）。
  *
  * 启动 release 版 orbit-gpui（临时数据目录 + 不透明窗口），读取
- * `ORBIT_GEOMETRY_PROBE=1` 打印的首帧几何，与 Argus 基线逐项比对：
- *   标题栏 48 / 页签 32 / 状态栏 31 / 侧导航 184 / 详情 348 / 行 30 / 分组头 30 / 表头 34
+ * `ORBIT_GEOMETRY_PROBE=1` 打印的首帧几何，与 Arke 规格基线逐项比对：
+ *   标题栏 48 / 工具行 44 / 状态行 24 / 侧导航 248 / 详情 348 / 行 32 / 分组头 30 / 表头 30
  *
  * 用法：node scripts/check-geometry.mjs [exe路径]
  * 退出码 0 = 全部相等；1 = 缺探针行或数值不符；2 = 可执行文件不存在。
@@ -19,13 +19,13 @@ const exe = resolve(process.argv[2] ?? join(root, "target", "release", "orbit-gp
 const dataDir = join(root, "target", "tmp", "geometry-profile");
 const expected = {
   titlebar: 48,
-  tabs: 32,
-  status: 31,
-  nav: 184,
+  tabs: 44,
+  status: 24,
+  nav: 248,
   details: 348,
-  row: 30,
+  row: 32,
   group_header: 30,
-  table_header: 34,
+  table_header: 30,
 };
 
 if (!existsSync(exe)) {

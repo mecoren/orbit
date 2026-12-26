@@ -19,7 +19,7 @@ use orbit_core::api::project_review_api::{self, ProjectReviewStatus};
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
-use crate::theme::{Palette, RADIUS_CARD, project_color};
+use crate::theme::{Palette, project_color};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -310,7 +310,7 @@ impl Render for ReviewCenter {
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_LG))
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)
@@ -393,7 +393,7 @@ impl ReviewCenter {
             .gap(px(SPACE_MD))
             .min_h(px(REVIEW_ROW_HEIGHT))
             .px(px(SPACE_SM))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .hover(|style| style.bg(p.hover))
             .child(div().size(px(8.)).rounded(px(4.)).bg(color))
             .child(

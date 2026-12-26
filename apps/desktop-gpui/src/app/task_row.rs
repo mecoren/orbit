@@ -248,9 +248,9 @@ impl OrbitApp {
                     cell = cell.child(
                         div()
                             .flex_shrink_0()
-                            .rounded(px(RADIUS))
-                            .bg(p.danger.opacity(0.1))
-                            .px(px(4.))
+                            .rounded(px(crate::theme::radius_chip()))
+                            .bg(p.danger.opacity(0.10))
+                            .px(px(5.))
                             .py(px(1.))
                             .text_size(crate::theme::font(11.))
                             .text_color(p.danger)
@@ -342,13 +342,12 @@ impl OrbitApp {
                             .flex()
                             .items_center()
                             .gap(px(4.))
-                            .h(px(18.))
+                            .h(px(20.))
                             .px(px(6.))
-                            .rounded(px(RADIUS_PILL))
-                            .bg(p.hover)
+                            .rounded(px(crate::theme::radius_chip()))
+                            .bg(p.tag_bg(*label_color))
                             .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.muted)
-                            .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(*label_color))
+                            .text_color(p.tag_fg(*label_color))
                             .child(label_title.clone()),
                     );
                 }
@@ -420,7 +419,7 @@ impl OrbitApp {
                         .whitespace_nowrap()
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if done {
-                            Hsla::from(rgb(DONE_COLOR))
+                            Hsla::from(rgb(crate::theme::done_hex()))
                         } else {
                             p.muted
                         })
@@ -445,7 +444,7 @@ impl OrbitApp {
                 )
                 .aria_label(tip)
                 .when(my_day_today, |style| {
-                    style.text_color(Hsla::from(rgb(state::MY_DAY_COLOR)))
+                    style.text_color(Hsla::from(rgb(crate::theme::my_day_hex())))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.toggle_my_day(id, my_day_today, cx)
@@ -465,7 +464,7 @@ impl OrbitApp {
                     widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
                         .aria_label(tip)
                         .when(favorite, |style| {
-                            style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                            style.text_color(Hsla::from(rgb(crate::theme::favorite_hex())))
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.set_favorite(id, !favorite, cx)

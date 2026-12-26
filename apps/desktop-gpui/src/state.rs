@@ -6,22 +6,23 @@
 
 use crate::settings::Settings;
 
-/// 待办模块强调色（与 React `TODO_ACCENT` 同值；区别于全局 themeAccent）。
-pub const TODO_ACCENT: u32 = 0x111114;
-/// 优先级六档色（逐字取 React `shared/constants.ts` 的 `PRIORITY_COLOR`）。
+/// 待办模块强调色（飞书-inspired 主蓝 #3370FF；区别于全局 themeAccent）。
+pub const TODO_ACCENT: u32 = 0x3370FF;
+/// 优先级六档色（飞书-inspired 标签色板：无→线灰、低→元信息灰、中→主蓝、
+/// 高→紫、紧急→橙、立即处理→红）。
 ///
 /// 索引即优先级档位 0..=5；看板「按优先级」分组列头、优先级点、批量工具条共用。
-pub const PRIORITY_COLOR: [u32; 6] = [0xD1D5DB, 0x9C9CA3, 0x63636A, 0x111114, 0xD9480F, 0x8F2E08];
+pub const PRIORITY_COLOR: [u32; 6] = [0xDEE0E3, 0x8F959E, 0x3370FF, 0x7F3BF5, 0xDE7802, 0xD93025];
 /// 优先级六档中文名（React `PRIORITY_LABELS`）。
 pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
-/// 状态三档色（React `STATUS_COLOR`：pending/doing/done）。
-pub const STATUS_COLOR: [u32; 3] = [0x111114, 0x63636A, 0x1A9E6F];
-/// 「我的一天」日出高亮色。
-pub const MY_DAY_COLOR: u32 = 0x111114;
-/// 项目/标签共用的 10 色预设。
+/// 状态三档色（pending/doing/done：主蓝 / 橙标签 / 青深）。
+pub const STATUS_COLOR: [u32; 3] = [0x3370FF, 0xDE7802, 0x00A28E];
+/// 「我的一天」日出高亮色（飞书橙标签色）。
+pub const MY_DAY_COLOR: u32 = 0xDE7802;
+/// 项目/标签共用的 10 色预设（飞书三色品牌 + 标签色板扩展）。
 pub const PRESET_10: [u32; 10] = [
-    0x111114, 0x63636A, 0x9C9CA3, 0x8F2E08, 0xD9480F, 0x1A9E6F, 0x34C48F, 0x8A8A94, 0xB45309,
-    0x4A4A52,
+    0x3370FF, 0x00A28E, 0x7F3BF5, 0xDE7802, 0xD93025, 0x00D6B9, 0x133C9A, 0x8F959E, 0x646A73,
+    0x4E8CFF,
 ];
 
 /// 侧栏快捷视图（顺序即展示顺序；「我的一天」置顶）。
@@ -90,16 +91,17 @@ impl QuickView {
     }
 
     pub fn color(self) -> u32 {
-        match self {
-            QuickView::MyDay => MY_DAY_COLOR,
-            QuickView::All => TODO_ACCENT,
-            QuickView::Undone => 0xF59E0B,
-            QuickView::Done => 0x22C55E,
-            QuickView::Today => 0xEF4444,
-            QuickView::Planned => TODO_ACCENT,
-            QuickView::Week => 0xF59E0B,
-            QuickView::Favorite => 0x8B5CF6,
-        }
+        let index = match self {
+            QuickView::MyDay => 0,
+            QuickView::All => 1,
+            QuickView::Undone => 2,
+            QuickView::Done => 3,
+            QuickView::Today => 4,
+            QuickView::Planned => 5,
+            QuickView::Week => 6,
+            QuickView::Favorite => 7,
+        };
+        crate::theme::quick_view_color_hex(index)
     }
 
     pub fn from_key(key: &str) -> Option<Self> {

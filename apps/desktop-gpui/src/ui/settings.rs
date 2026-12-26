@@ -18,8 +18,6 @@ use super::widgets;
 
 /// 分区卡标题字号（任务规格 18；tokens 无 18 档）。
 pub(crate) const SECTION_TITLE_SIZE: f32 = 18.0;
-/// 设置行高（Argus 设置卡片 68；2026-12-13 由 44 对齐）。
-pub(crate) const ROW_HEIGHT: f32 = 68.0;
 /// 行标题列宽。
 pub(crate) const LABEL_WIDTH: f32 = 132.0;
 
@@ -45,14 +43,11 @@ pub const SETTINGS_SECTIONS: [&str; 14] = [
 pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     // 外观
     (0, "主题模式"),
+    (0, "字体家族"),
     (0, "字号"),
     (0, "字重"),
-    (0, "强调色"),
-    (0, "跟随系统强调色"),
-    (0, "自定义主题"),
-    (0, "主题名称"),
-    (0, "基底"),
-    (0, "HEX"),
+    (0, "界面密度"),
+    (0, "减弱动态效果"),
     // 数据
     (1, "数据目录"),
     (1, "数据库"),
@@ -482,14 +477,11 @@ pub fn setting_meta(title: &str) -> (&'static str, Option<&'static str>) {
     match title {
         // 外观
         "主题模式" => ("icons/palette.svg", Some("跟随系统或固定浅色/深色")),
+        "字体家族" => ("icons/type.svg", Some("界面文字使用的字体")),
         "字号" => ("icons/type.svg", Some("全局界面文字大小")),
         "字重" => ("icons/type.svg", Some("全局界面文字粗细")),
-        "强调色" => ("icons/palette.svg", Some("按钮、选中态与图表的主色")),
-        "跟随系统强调色" => ("icons/palette.svg", Some("取 Windows 个性化强调色")),
-        "自定义主题" => ("icons/palette.svg", Some("保存多套亮暗基底与强调色")),
-        "主题名称" => ("icons/palette.svg", Some("用于区分多套自定义主题")),
-        "基底" => ("icons/palette.svg", Some("自定义主题的亮暗基底")),
-        "HEX" => ("icons/palette.svg", Some("自定义强调色的十六进制值")),
+        "界面密度" => ("icons/layout.svg", Some("紧凑/标准/宽松三档布局间距")),
+        "减弱动态效果" => ("icons/sparkles.svg", Some("减少入场与过渡动画")),
         // 数据
         "数据目录" => ("icons/database.svg", Some("数据库、附件与备份的存放位置")),
         "数据库" => ("icons/database.svg", Some("本机任务、项目与标签计数")),

@@ -2,10 +2,10 @@
 /**
  * GPUI 高 DPI / 主题 / 字号 / 表面零逃逸矩阵探针（Windows 本机；release/debug exe）。
  *
- * 口径：每个场景独立起进程，用只读启动钩子固定「窗口逻辑尺寸 × 主题预设/亮暗 ×
- * 字号档 × 页面/弹层」，等待 `orbit::geometry` 首帧探针行，校验几何常量
- * （标题栏 48 / 页签 32 / 状态栏随字号 / 导航 184 / 详情 348 / 行 30 / 分组头 30 /
- * 表头 34）与宿主真实 DPI 倍率（`window.scale_factor()`，非测试构建不可伪造，
+ * 口径：每个场景独立起进程，用只读启动钩子固定「窗口逻辑尺寸 × 亮暗（浅色飞书 /
+ * 深色 Linear）× 字号档 × 页面/弹层」，等待 `orbit::geometry` 首帧探针行，校验几何常量
+ * （标题栏 48 / 工具行 44 / 状态行 24 随字号 / 侧栏 248 / 详情 348 / 行 32 / 分组头 30 /
+ * 表头 30）与宿主真实 DPI 倍率（`window.scale_factor()`，非测试构建不可伪造，
  * 分数 DPI 的合成倍率由 `ui_behavior` 的 TestAppContext 用例覆盖），并确保
  * 进程未在首帧前崩溃。
  *
@@ -43,14 +43,10 @@ mkdirSync(dataDir, { recursive: true });
 const GEOMETRY =
   /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=([\d.]+))? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+) table_header=([\d.]+)(?: scale=([\d.]+))?/;
 
+// 双色板由明暗自动驱动：浅色 = 飞书，深色 = Linear（不再暴露皮肤/预设）。
 const THEMES = [
-  { name: "system-light", env: { ORBIT_THEME: "light", ORBIT_START_PALETTE_PRESET: "system" } },
-  { name: "system-dark", env: { ORBIT_THEME: "dark", ORBIT_START_PALETTE_PRESET: "system" } },
-  { name: "obsidian", env: { ORBIT_START_PALETTE_PRESET: "obsidian" } },
-  { name: "deep-sea", env: { ORBIT_START_PALETTE_PRESET: "deep-sea" } },
-  { name: "twilight", env: { ORBIT_START_PALETTE_PRESET: "twilight" } },
-  { name: "emerald-night", env: { ORBIT_START_PALETTE_PRESET: "emerald-night" } },
-  { name: "daylight", env: { ORBIT_START_PALETTE_PRESET: "daylight" } },
+  { name: "light-feishu", env: { ORBIT_THEME: "light" } },
+  { name: "dark-linear", env: { ORBIT_THEME: "dark" } },
 ];
 
 const SURFACES = [
@@ -76,7 +72,7 @@ const SURFACES = [
   { name: "confirm", env: { ORBIT_START_PAGE: "todo", ORBIT_START_CONFIRM: "1" } },
   { name: "batch-bar", env: { ORBIT_START_PAGE: "todo", ORBIT_START_BATCH: "1" } },
   { name: "settings-recovery", env: { ORBIT_START_PAGE: "settings", ORBIT_START_SETTINGS_SECTION: "sync", ORBIT_START_SYNC_RECOVERY: "1" } },
-  { name: "theme-editor", env: { ORBIT_START_PAGE: "settings", ORBIT_START_SETTINGS_SECTION: "appearance", ORBIT_START_THEME_EDITOR: "1" } },
+  { name: "view-options", env: { ORBIT_START_PAGE: "todo", ORBIT_START_VIEW_OPTIONS: "1" } },
   { name: "settings-search", env: { ORBIT_START_PAGE: "settings", ORBIT_START_SETTINGS_SEARCH: "同步" } },
 ];
 
@@ -107,7 +103,7 @@ if (quick) {
     env: { ...THEMES[0].env, ...SURFACES[0].env, ORBIT_START_FONT_SIZE: "4" },
   });
 } else {
-  // 阶段 A：全部 7 套主题 × 主窗/最小窗。
+  // 阶段 A：全部 2 套色板（浅色飞书 / 深色 Linear）× 主窗/最小窗。
   for (const theme of THEMES) {
     for (const window of ["1280x832", "900x600"]) {
       scenarios.push({
@@ -224,18 +220,18 @@ function runScenario(scenario) {
       if (actual.window !== scenario.window) {
         failures.push(`window: expected ${scenario.window}, got ${actual.window}`);
       }
-      const expectedStatus = 31 + (12 * fontScaleFor(scenario.font) - 12) * 1.4;
+      const expectedStatus = 24 + (12 * fontScaleFor(scenario.font) - 12) * 1.4;
       if (Math.abs(actual.status - expectedStatus) > 0.05) {
         failures.push(`status: expected ${expectedStatus.toFixed(2)}, got ${actual.status}`);
       }
       const expectedGeometry = {
         titlebar: 48,
-        tabs: 32,
-        nav: 184,
+        tabs: 44,
+        nav: 248,
         details: 348,
-        row: 30,
+        row: 32,
         groupHeader: 30,
-        tableHeader: 34,
+        tableHeader: 30,
       };
       for (const [key, expected] of Object.entries(expectedGeometry)) {
         if (actual[key] !== expected) failures.push(`${key}: expected ${expected}, got ${actual[key]}`);

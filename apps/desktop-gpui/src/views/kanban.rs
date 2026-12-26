@@ -14,7 +14,6 @@ use orbit_core::models::business::{TodoProject, TodoTaskListItem};
 
 use crate::app::OrbitApp;
 use crate::logic;
-use crate::state::TODO_ACCENT;
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::widgets;
 
@@ -32,9 +31,15 @@ const COLUMN_PADDING: f32 = 8.;
 const CARD_GAP: f32 = 8.;
 
 /// 状态色（与 React `STATUS_COLOR` 同源）。
-const STATUS_PENDING: u32 = 0x6B7280;
-const STATUS_DOING: u32 = 0x63636A;
-const STATUS_DONE: u32 = 0x22C55E;
+fn status_pending() -> u32 {
+    crate::theme::kanban_status_hex(0)
+}
+fn status_doing() -> u32 {
+    crate::theme::kanban_status_hex(1)
+}
+fn status_done() -> u32 {
+    crate::theme::kanban_status_hex(2)
+}
 
 /// 看板视图：三列按状态分组，数据由宿主 `OrbitApp` 在每次刷新时
 /// 通过 [`KanbanView::set_data`] 推入。
@@ -144,7 +149,7 @@ impl KanbanView {
             .flex_shrink_0()
             .w(px(COLUMN_WIDTH))
             .h_full()
-            .rounded(px(theme::RADIUS_LG))
+            .rounded(px(crate::theme::radius_card()))
             .bg(p.background.opacity(0.5))
             .p(px(COLUMN_PADDING))
             .child(header)
@@ -178,14 +183,14 @@ impl Render for KanbanView {
             self.render_column(
                 &p,
                 "待处理",
-                STATUS_PENDING,
+                status_pending(),
                 &pending,
                 &projects,
                 now_ms,
                 cx,
             ),
-            self.render_column(&p, "进行中", STATUS_DOING, &doing, &projects, now_ms, cx),
-            self.render_column(&p, "已完成", STATUS_DONE, &done, &projects, now_ms, cx),
+            self.render_column(&p, "进行中", status_doing(), &doing, &projects, now_ms, cx),
+            self.render_column(&p, "已完成", status_done(), &done, &projects, now_ms, cx),
         ];
 
         div()
@@ -259,7 +264,7 @@ fn task_card(
         .flex()
         .flex_col()
         .w_full()
-        .rounded(px(theme::RADIUS_MD))
+        .rounded(px(crate::theme::radius_menu()))
         .border_1()
         .border_color(p.stroke.opacity(0.5))
         .bg(p.card())
@@ -280,7 +285,7 @@ fn task_card(
                         .justify_center()
                         .mt(px(1.))
                         .size(px(16.))
-                        .rounded(px(4.))
+                        .rounded(px(crate::theme::radius_checkbox()))
                         .border_2()
                         .border_color(checkbox_border)
                         .cursor_pointer()
@@ -323,7 +328,7 @@ fn task_card(
 
 /// 项目 id →（标题，染色）映射，颜色取项目 hex_color，非法值回落待办强调色。
 fn project_map(projects: &[TodoProject]) -> HashMap<i64, (String, Hsla)> {
-    let fallback = Hsla::from(rgb(TODO_ACCENT));
+    let fallback = Hsla::from(rgb(crate::theme::todo_accent_hex()));
     projects
         .iter()
         .map(|project| {

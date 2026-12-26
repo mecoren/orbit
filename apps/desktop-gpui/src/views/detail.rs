@@ -25,8 +25,7 @@ use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::motion;
 use crate::ui::skeleton;
 use crate::ui::tokens::{
-    FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
-    SPACE_XXL,
+    FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
@@ -43,12 +42,6 @@ use orbit_core::api::todo_api::TodoTaskDetail;
 use orbit_core::api::{business_api, todo_api};
 use orbit_core::models::business::*;
 use sqlx::SqlitePool;
-
-/// 收藏星标色（React `features/todo/shared/constants.ts` FAVORITE_COLOR；
-/// 属品牌语义色，theme 里没有对应 token，故按常量引入）。
-const FAVORITE_COLOR: u32 = 0xFACC15;
-/// 「我的一天」高亮色，取 state 常量（与列表行日出图标同源）。
-const MY_DAY_COLOR: u32 = crate::state::MY_DAY_COLOR;
 
 /// 优先级六档文案（React PRIORITY_LABELS 同序）。
 const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
@@ -85,8 +78,7 @@ fn empty_update() -> TodoTaskUpdateInput {
 }
 
 fn mask_color() -> Hsla {
-    // 遮罩对齐 React `bg-black/30~32`，中性黑不属于主题 token，固定常量。
-    Hsla::from(rgb(0x000000)).opacity(0.32)
+    crate::theme::modal_scrim()
 }
 
 fn hsla(hex: u32) -> Hsla {
@@ -798,7 +790,7 @@ impl DetailDrawer {
             .max_h(px(max_height))
             .flex()
             .flex_col()
-            .rounded(px(theme::RADIUS_MENU))
+            .rounded(px(crate::theme::radius_menu()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.flyout)
@@ -2045,7 +2037,7 @@ impl DetailDrawer {
             .flex_col()
             .gap(px(SPACE_XS))
             .p(px(SPACE_SM))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(p.stroke)
             .child(
@@ -2066,7 +2058,7 @@ impl DetailDrawer {
                             .gap(px(SPACE_XS))
                             .h(px(28.))
                             .px(px(SPACE_SM))
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
                             .focus_visible(move |style| style.border_color(p.accent))
@@ -2085,7 +2077,7 @@ impl DetailDrawer {
                         Button::new(("reminder-edit-quick", id as usize))
                             .secondary()
                             .compact()
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .label("快捷"),
                         quick_items,
                         cx,
@@ -2144,7 +2136,7 @@ impl DetailDrawer {
                 Button::new(("reminder-interval", id as usize))
                     .secondary()
                     .compact()
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .label(interval_label),
                 items,
                 cx,
@@ -2707,7 +2699,7 @@ impl DetailDrawer {
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
-                .rounded(px(theme::RADIUS_SM))
+                .rounded(px(crate::theme::radius_control()))
                 .px(px(SPACE_SM))
                 .py(px(SPACE_XS))
                 .cursor_pointer()
@@ -2879,7 +2871,7 @@ impl DetailDrawer {
             .flex()
             .flex_col()
             .p(px(12.))
-            .rounded(px(theme::RADIUS_TILE))
+            .rounded(px(crate::theme::radius_tile()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.on_card(p.hover))
@@ -2915,7 +2907,7 @@ impl DetailDrawer {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(theme::RADIUS_PILL))
+            .rounded(px(crate::theme::radius_pill()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.control)
@@ -3037,7 +3029,7 @@ impl DetailDrawer {
             .ghost()
             .h(px(26.))
             .px(px(SPACE_SM))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .text_size(crate::theme::font(13.))
             .text_color(text_color)
             .icon(widgets::icon(icon_path, 10., icon_color))
@@ -3142,7 +3134,7 @@ impl DetailDrawer {
             .justify_center()
             .size(px(20.))
             .flex_shrink_0()
-            .rounded(px(4.))
+            .rounded(px(crate::theme::radius_checkbox()))
             .border_2()
             .border_color(if done { p.muted } else { priority_color })
             .bg(if done { p.muted } else { p.card() })
@@ -3175,7 +3167,7 @@ impl DetailDrawer {
                         .bordered(false)
                         .accessibility_id("detail-title-input")
                         .aria_label("任务标题")
-                        .text_size(crate::theme::font(FONT_LG))
+                        .text_size(crate::theme::font(p.detail_title_size()))
                         .h(px(32.)),
                 )
                 .into_any_element()
@@ -3184,13 +3176,12 @@ impl DetailDrawer {
                 .id("detail-title")
                 .flex_1()
                 .min_w_0()
-                .truncate()
                 .cursor_pointer()
                 .role(Role::Button)
                 .aria_label("编辑任务标题")
                 .tab_index(0)
                 .focus_visible(move |style| style.bg(p.accent_soft()))
-                .text_size(crate::theme::font(FONT_LG))
+                .text_size(crate::theme::font(p.detail_title_size()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if done { p.muted } else { p.ink })
                 .child(task.title.clone())
@@ -3210,7 +3201,7 @@ impl DetailDrawer {
             "detail-star",
             "icons/star.svg",
             if favorite {
-                hsla(FAVORITE_COLOR)
+                Hsla::from(rgb(crate::theme::favorite_hex()))
             } else {
                 p.muted
             },
@@ -3223,7 +3214,7 @@ impl DetailDrawer {
             "detail-my-day",
             "icons/sunrise.svg",
             if in_my_day {
-                hsla(MY_DAY_COLOR)
+                Hsla::from(rgb(crate::theme::my_day_hex()))
             } else {
                 p.muted
             },
@@ -3283,11 +3274,11 @@ impl DetailDrawer {
         let mut header = div()
             .flex_shrink_0()
             .px(px(SPACE_XL))
-            .pt(px(20.))
-            .pb(px(SPACE_SM))
+            .pt(px(SPACE_XL))
+            .pb(px(SPACE_LG))
             .flex()
             .flex_col()
-            .gap(px(SPACE_MD))
+            .gap(px(SPACE_LG))
             .child(title_row);
 
         if self.show_delete_confirm {
@@ -3297,7 +3288,7 @@ impl DetailDrawer {
                 .gap(px(SPACE_SM))
                 .px(px(SPACE_MD))
                 .py(px(SPACE_XS))
-                .rounded(px(theme::RADIUS_SM))
+                .rounded(px(crate::theme::radius_control()))
                 .bg(p.danger.opacity(0.12))
                 .child(
                     div()
@@ -3710,7 +3701,7 @@ impl DetailDrawer {
                     .flex_shrink_0()
                     .px(px(6.))
                     .py(px(1.))
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .bg(p.accent_soft())
                     .text_size(crate::theme::font(10.))
                     .text_color(p.accent)
@@ -3778,7 +3769,7 @@ impl DetailDrawer {
                     .child(
                         div()
                             .relative()
-                            .rounded(px(theme::RADIUS))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
                             .bg(p.control)
@@ -3815,7 +3806,7 @@ impl DetailDrawer {
                 div()
                     .id("detail-desc-empty")
                     .cursor_pointer()
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .px(px(SPACE_XS))
                     .py(px(SPACE_XS))
                     .text_size(crate::theme::font(13.))
@@ -3840,7 +3831,7 @@ impl DetailDrawer {
                             .aria_label("点击编辑描述（支持 Markdown）")
                             .tab_index(0)
                             .cursor_pointer()
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .px(px(SPACE_XS))
                             .py(px(SPACE_XS))
                             .max_h(px(256.))
@@ -3951,7 +3942,7 @@ impl DetailDrawer {
                     .pl(px(depth as f32 * 14.0 + 4.0))
                     .pr(px(SPACE_XS))
                     .py(px(3.))
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .hover(move |style| style.bg(p.hover))
                     .child(checkbox)
                     .child(label)
@@ -4039,7 +4030,7 @@ impl DetailDrawer {
             .gap(px(SPACE_SM))
             .px(px(SPACE_SM))
             .py(px(2.))
-            .rounded(px(theme::RADIUS_SM))
+            .rounded(px(crate::theme::radius_control()))
             .border_1()
             .border_color(p.stroke);
         if let Some((_, parent_title)) = &self.subtask_parent {
@@ -4050,7 +4041,7 @@ impl DetailDrawer {
                     .gap(px(3.))
                     .h(px(18.))
                     .px(px(6.))
-                    .rounded(px(theme::RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .bg(p.accent_soft())
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.accent)
@@ -4117,7 +4108,7 @@ impl DetailDrawer {
                     .flex()
                     .items_center()
                     .gap(px(SPACE_XS))
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .px(px(SPACE_SM))
@@ -4200,7 +4191,7 @@ impl DetailDrawer {
                 .child(
                     div()
                         .w(px(200.))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .px(px(SPACE_SM))
@@ -4253,7 +4244,7 @@ impl DetailDrawer {
                     Button::new("add-reminder")
                         .ghost()
                         .compact()
-                        .rounded(px(theme::RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted)),
                     move || {
                         reminder_menu_items(entity.clone(), &detail_for_menu.task, &menu_palette)
@@ -4361,7 +4352,7 @@ impl DetailDrawer {
                         .min_w_0()
                         .text_size(crate::theme::font(12.))
                         .text_color(if fired { p.danger } else { p.ink })
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .focus_visible(move |style| style.bg(p.hover))
                         .child(crate::date_utils::format_date_time(remind_at))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -4378,7 +4369,7 @@ impl DetailDrawer {
                         .tab_index(0)
                         .px(px(6.))
                         .py(px(1.))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .bg(p.control)
                         .text_size(crate::theme::font(10.))
                         .text_color(p.warn)
@@ -4400,7 +4391,7 @@ impl DetailDrawer {
                     div()
                         .px(px(6.))
                         .py(px(1.))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .bg(p.accent_soft())
                         .text_size(crate::theme::font(10.))
                         .text_color(p.accent)
@@ -4467,7 +4458,7 @@ impl DetailDrawer {
                     Button::new("add-relation")
                         .ghost()
                         .compact()
-                        .rounded(px(theme::RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted)),
                     cx,
                 ))
@@ -4479,7 +4470,7 @@ impl DetailDrawer {
                             .flex()
                             .items_center()
                             .px(px(SPACE_SM))
-                            .rounded(px(theme::RADIUS))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(picker_palette.stroke)
                             .child(
@@ -4518,7 +4509,7 @@ impl DetailDrawer {
                                 .items_center()
                                 .gap(px(SPACE_SM))
                                 .px(px(SPACE_SM))
-                                .rounded(px(theme::RADIUS))
+                                .rounded(px(crate::theme::radius_control()))
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(row_palette.hover))
                                 .child(
@@ -4685,7 +4676,7 @@ impl DetailDrawer {
                     .mt(px(SPACE_XS))
                     .child(
                         div()
-                            .rounded(px(theme::RADIUS))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
                             .bg(p.control)
@@ -4768,7 +4759,7 @@ impl DetailDrawer {
                     .items_center()
                     .h(px(36.))
                     .px(px(SPACE_SM))
-                    .rounded(px(theme::RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -4912,7 +4903,7 @@ impl DetailDrawer {
                         .primary()
                         .h(px(32.))
                         .px(px(14.))
-                        .rounded(px(theme::RADIUS_MD))
+                        .rounded(px(crate::theme::radius_menu()))
                         .text_size(crate::theme::font(13.))
                         .label("重试")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -4938,7 +4929,7 @@ impl DetailDrawer {
         if let Some(error) = self.error.clone() {
             body = body.child(
                 div()
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .bg(p.danger.opacity(0.12))
                     .px(px(SPACE_MD))
                     .py(px(SPACE_SM))
@@ -5000,7 +4991,7 @@ impl DetailDrawer {
             .h_full()
             .flex()
             .flex_col()
-            .bg(p.card())
+            .bg(p.layer)
             .text_color(p.ink)
             .child(header)
             .child(content);

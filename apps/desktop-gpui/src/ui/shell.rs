@@ -17,8 +17,8 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_MENU, RADIUS_PILL, SPACE_LG, SPACE_MD,
-    SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM,
+    WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
 
@@ -288,7 +288,7 @@ pub fn tab(
             .items_center()
             .h(px(theme::TAB_BAR_HEIGHT))
             .px(px(SPACE_LG))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .cursor_pointer()
             .text_size(crate::theme::font(FONT_SM))
             .font_weight(FontWeight(WEIGHT_MEDIUM))
@@ -300,10 +300,8 @@ pub fn tab(
     )
 }
 
-/// 侧导航行：36 高、mx 4、px 8、gap 10、圆角 14；Apple 风格：
-/// - 选中 = 墨色胶囊（`accent` 底 + `on_accent` 字）；
-/// - 图标落在 26×26 圆角 8 的 tile 小格（未选中 `on_card(hover)`，选中 on_accent 16%）；
-/// - 不再画 Argus 左侧 3px 指示条（选中胶囊即状态）。
+/// 侧导航行（Arke）：32 高、mx 8、px 8、gap 8、圆角 8；
+/// 选中采用中性纸面填充 + 1px hairline，图标 16 无独立 tile 底。
 pub fn nav_row(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -313,36 +311,19 @@ pub fn nav_row(
     active: bool,
     color: Option<Hsla>,
 ) -> Stateful<Div> {
+    let active_bg = if palette.dark {
+        crate::theme::mix(palette.layer, palette.ink, 0.07)
+    } else {
+        palette.card()
+    };
     let bg = if active {
-        palette.accent
+        active_bg
     } else {
         palette.hover.opacity(0.)
     };
-    let fg = if active {
-        palette.on_accent
-    } else {
-        palette.ink
-    };
-    let icon_color = color.unwrap_or(if active {
-        palette.on_accent
-    } else {
-        palette.muted
-    });
-    let well_bg = if active {
-        palette.on_accent.opacity(0.16)
-    } else {
-        palette.on_card(palette.hover)
-    };
-    let hover_bg = if active {
-        palette.accent
-    } else {
-        palette.hover
-    };
-    let hover_fg = if active {
-        palette.on_accent
-    } else {
-        palette.ink
-    };
+    let fg = palette.ink;
+    let icon_color = color.unwrap_or(if active { palette.ink } else { palette.muted });
+    let hover_bg = if active { active_bg } else { palette.hover };
 
     let label: SharedString = label.into();
     let bounds_key = label.to_string();
@@ -351,28 +332,25 @@ pub fn nav_row(
         .relative()
         .flex()
         .items_center()
-        .gap(px(10.))
-        .h(px(36.))
+        .gap(px(SPACE_MD))
+        .h(px(32.))
         .mx(px(theme::NAV_INSET))
         .px(px(SPACE_MD))
-        .rounded(px(RADIUS_MENU))
+        .rounded(px(crate::theme::radius_control()))
+        .border_1()
+        .border_color(if active {
+            palette.stroke
+        } else {
+            palette.stroke.opacity(0.)
+        })
         .bg(bg)
         .text_color(fg)
         .text_size(crate::theme::font(FONT_SM))
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(label.clone())
-        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(26.))
-                .rounded(px(8.))
-                .bg(well_bg)
-                .child(widgets::icon(icon_path, ICON_MD, icon_color)),
-        )
+        .hover(move |style| style.bg(hover_bg).text_color(fg))
+        .child(widgets::icon(icon_path, ICON_MD, icon_color))
         .child(
             div()
                 .flex_1()
@@ -388,7 +366,7 @@ pub fn nav_row(
                 .flex_shrink_0()
                 .text_size(crate::theme::font(FONT_TINY))
                 .text_color(if active {
-                    palette.on_accent.opacity(0.78)
+                    palette.accent.opacity(0.78)
                 } else {
                     palette.faint
                 })
@@ -402,7 +380,7 @@ pub fn nav_row(
     row
 }
 
-/// 侧导航的分组标题（视图 / 项目 / 筛选器）：Apple 分组小标题 12px MEDIUM titanium。
+/// 侧导航的分组标题（视图 / 项目 / 筛选器）：12px MEDIUM muted。
 pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
     div()
         .flex()
@@ -411,10 +389,54 @@ pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
         .h(px(28.))
         .px(px(SPACE_MD))
         .pt(px(SPACE_XS))
-        .text_size(crate::theme::font(FONT_TINY))
-        .font_weight(FontWeight(WEIGHT_MEDIUM))
-        .text_color(palette.faint)
+        .text_size(crate::theme::font(FONT_SM))
+        .font_weight(FontWeight(WEIGHT_SEMIBOLD))
+        .text_color(palette.muted)
         .child(label)
+}
+
+/// 三色细线签名（主蓝 / 青 / 深靛 各 1/3，24×3 圆头）：只做页脚/状态栏
+/// 品牌签名，不做大面积色块（飞书-inspired 规范）。
+pub fn signature_bar(palette: &Palette) -> Div {
+    if !palette.has_aura() {
+        return div();
+    }
+    div()
+        .flex()
+        .flex_shrink_0()
+        .w(px(24.))
+        .h(px(3.))
+        .rounded(px(crate::theme::radius_pill()))
+        .overflow_hidden()
+        .child(div().flex_1().h_full().bg(palette.brand_blue()))
+        .child(div().flex_1().h_full().bg(palette.brand_teal()))
+        .child(div().flex_1().h_full().bg(palette.brand_indigo()))
+}
+
+/// 页面顶部「清透青蓝晨雾」光带（飞书-inspired 签名）：蓝→青极浅斜向渐变，
+/// 向下渐隐到页面底色；只做背景、不参与布局（绝对定位在根容器底层）。
+pub fn aura_backdrop(palette: &Palette) -> AnyElement {
+    let band = gpui_kit::linear_gradient(
+        135.,
+        gpui_kit::linear_color_stop(palette.mist_from(), 0.),
+        gpui_kit::linear_color_stop(palette.mist_to(), 1.),
+    );
+    let fade = gpui_kit::linear_gradient(
+        180.,
+        gpui_kit::linear_color_stop(palette.background.opacity(0.), 0.),
+        gpui_kit::linear_color_stop(palette.background, 1.),
+    );
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(240.))
+        .flex()
+        .flex_col()
+        .child(div().h(px(150.)).w_full().bg(band))
+        .child(div().flex_1().w_full().bg(fade))
+        .into_any_element()
 }
 
 /// 状态栏片段：12px、faint、tabular。
@@ -464,7 +486,7 @@ pub fn status_badge(palette: &Palette, label: impl Into<SharedString>, active: b
         } else {
             palette.stroke
         })
-        .rounded(px(RADIUS_PILL))
+        .rounded(px(crate::theme::radius_pill()))
         .bg(if active {
             palette.accent.opacity(0.08)
         } else {
@@ -484,7 +506,7 @@ pub fn status_badge(palette: &Palette, label: impl Into<SharedString>, active: b
 pub fn status_dot(palette: &Palette) -> Div {
     div()
         .size(px(3.))
-        .rounded(px(RADIUS_PILL))
+        .rounded(px(crate::theme::radius_pill()))
         .bg(palette.faint.opacity(0.6))
 }
 

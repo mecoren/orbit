@@ -27,7 +27,7 @@ use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
 use crate::date_utils;
-use crate::theme::{Palette, RADIUS_CARD};
+use crate::theme::Palette;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -438,7 +438,7 @@ impl Render for PlanDayDialog {
                     div()
                         .w(px(88.))
                         .h(px(32.))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -461,7 +461,7 @@ impl Render for PlanDayDialog {
                     div()
                         .w(px(88.))
                         .h(px(32.))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -507,7 +507,7 @@ impl Render for PlanDayDialog {
                 div()
                     .w(px(72.))
                     .h(px(28.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -763,7 +763,7 @@ impl Render for PlanDayDialog {
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_LG))
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)
@@ -810,7 +810,7 @@ impl PlanDayDialog {
             .gap(px(SPACE_MD))
             .h(px(SLOT_ROW_HEIGHT))
             .px(px(SPACE_SM))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .cursor_pointer()
             .hover(|style| style.bg(p.hover))
             .on_click(

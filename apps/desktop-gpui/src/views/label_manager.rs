@@ -20,7 +20,7 @@ use orbit_core::models::business::{TodoLabel, TodoLabelCreateInput, TodoLabelUpd
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
-use crate::theme::{Palette, RADIUS_CARD};
+use crate::theme::Palette;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -386,7 +386,7 @@ impl Render for LabelManager {
                 div()
                     .flex_1()
                     .h(px(32.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -469,7 +469,7 @@ impl Render for LabelManager {
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_LG))
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)
@@ -516,7 +516,7 @@ impl LabelManager {
             .gap(px(SPACE_MD))
             .h(px(LABEL_ROW_HEIGHT))
             .px(px(SPACE_SM))
-            .rounded(px(RADIUS))
+            .rounded(px(crate::theme::radius_control()))
             .hover(|style| style.bg(p.hover))
             .child(div().size(px(10.)).rounded(px(5.)).bg(color))
             .child(

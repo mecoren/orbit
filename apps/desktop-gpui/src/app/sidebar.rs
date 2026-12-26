@@ -225,7 +225,7 @@ impl OrbitApp {
                     .my(px(4.))
                     .h(px(32.))
                     .px(px(6.))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.accent)
                     .bg(p.control)
@@ -269,7 +269,7 @@ impl OrbitApp {
                     .mt(px(4.))
                     .h(px(28.))
                     .px(px(6.))
-                    .rounded(px(RADIUS_MENU))
+                    .rounded(px(crate::theme::radius_menu()))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -380,19 +380,17 @@ impl OrbitApp {
 
         // 侧栏滚动条：内容溢出时才出现（Argus layout.rs 滚动时给右内边距让位）。
         let sidebar_scrollable = f32::from(self.sidebar_scroll.max_offset().y) > 0.5;
-        // Apple 风格浮起侧栏：air 底内嵌 26pt 圆角玻璃卡（hairline + 轻阴影），
-        // 内部导航选中态走墨色胶囊并带 26pt 图标 tile 格。
+        // 侧栏直接铺在窗口 frame 色上（Arke 口径）：无外层卡片、无外边距，
+        // 导航行自带左右 8 内缩；选中态走中性纸面填充 + hairline。
         div()
             .relative()
             .w(px(self.sidebar_width))
             .h_full()
             .flex()
             .flex_col()
-            .bg(p.background)
-            .p(px(SPACE_MD))
             .on_prepaint(|bounds, _window, _cx| shell::record_nav_container_top(bounds))
             .child(
-                widgets::card(&p)
+                div()
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -477,7 +475,7 @@ impl OrbitApp {
                     .left(px(0.))
                     .right(px(0.))
                     .h(px(2.))
-                    .rounded(px(RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .bg(p.accent)
                     .when(hover.above, |style| style.top(px(0.)))
                     .when(!hover.above, |style| style.bottom(px(0.))),
@@ -489,7 +487,7 @@ impl OrbitApp {
                     .flex_shrink_0()
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if selected {
-                        palette.on_accent.opacity(0.78)
+                        palette.accent.opacity(0.78)
                     } else {
                         palette.faint
                     })
@@ -519,14 +517,14 @@ impl OrbitApp {
                 .items_center()
                 .justify_center()
                 .size_full()
-                .rounded(px(theme::RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .role(Role::Button)
                 .aria_label("分诊未分组")
                 .cursor_pointer()
-                .when(selected, |button| button.text_color(palette.on_accent))
+                .when(selected, |button| button.text_color(palette.accent))
                 .hover(move |style| {
                     style.bg(if selected {
-                        palette.on_accent.opacity(0.16)
+                        palette.accent.opacity(0.10)
                     } else {
                         palette.hover_strong
                     })
@@ -539,7 +537,7 @@ impl OrbitApp {
                     "icons/inbox.svg",
                     14.,
                     if selected {
-                        palette.on_accent
+                        palette.accent
                     } else {
                         palette.muted
                     },
@@ -587,7 +585,7 @@ impl OrbitApp {
         let count = self.project_undone_total(id);
         // 待回顾角标：到期集合按 (snapshot_rev, 今天) 缓存，行内 O(1) 查。
         let review_due = self.review_due_projects().contains(&id);
-        let fg = if selected { p.on_accent } else { p.ink };
+        let fg = if selected { p.accent } else { p.ink };
 
         let mut row = div()
             .id(("project", id as usize))
@@ -599,9 +597,9 @@ impl OrbitApp {
             .mx(px(theme::NAV_INSET))
             .pl(px(6. + depth as f32 * 16.))
             .pr(px(8.))
-            .rounded(px(RADIUS_MENU))
+            .rounded(px(crate::theme::radius_control()))
             .bg(if selected {
-                p.accent
+                p.accent_soft()
             } else {
                 p.hover.opacity(0.)
             })
@@ -618,8 +616,8 @@ impl OrbitApp {
             .focus_visible(move |style| style.opacity(0.7))
             .hover(move |style| {
                 style
-                    .bg(if selected { p.accent } else { p.hover })
-                    .text_color(if selected { p.on_accent } else { p.ink })
+                    .bg(if selected { p.accent_soft() } else { p.hover })
+                    .text_color(if selected { p.accent } else { p.ink })
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.activate_project(id, cx);
@@ -639,7 +637,7 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .role(Role::Button)
                     .aria_label(SharedString::from(format!(
                         "{}子项目 {}",
@@ -650,7 +648,7 @@ impl OrbitApp {
                     .tab_index(0)
                     .focus_visible(move |style| style.bg(p.hover_strong))
                     .hover(move |style| style.bg(p.hover_strong))
-                    .text_color(if selected { p.on_accent } else { p.faint })
+                    .text_color(if selected { p.accent } else { p.faint })
                     .child(widgets::glyph(
                         if expanded {
                             icons::CHEVRON_DOWN
@@ -682,16 +680,16 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .size(px(22.))
-                    .rounded(px(7.))
+                    .rounded(px(crate::theme::radius_control()))
                     .bg(if selected {
-                        p.on_accent.opacity(0.16)
+                        p.accent.opacity(0.10)
                     } else {
                         p.on_card(p.hover)
                     })
                     .child(widgets::icon(
                         icons::FOLDER,
                         14.,
-                        if selected { p.on_accent } else { color },
+                        if selected { p.accent } else { color },
                     )),
             )
             .child(crate::ui::tooltip::trigger_styled(
@@ -707,12 +705,12 @@ impl OrbitApp {
                 div()
                     .id(("review-dot", id as usize))
                     .size(px(6.))
-                    .rounded(px(RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .role(Role::Button)
                     .aria_label(SharedString::from(format!("{} 待回顾", project.title)))
                     .tab_index(0)
                     .focus_visible(move |style| style.bg(p.hover_strong))
-                    .bg(if selected { p.on_accent } else { p.accent })
+                    .bg(p.accent)
                     .cursor_pointer()
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
@@ -731,7 +729,7 @@ impl OrbitApp {
                 div()
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if selected {
-                        p.on_accent.opacity(0.78)
+                        p.accent.opacity(0.78)
                     } else {
                         p.faint
                     })
@@ -857,7 +855,7 @@ impl OrbitApp {
                         .top(px(3.))
                         .bottom(px(3.))
                         .w(px(3.))
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .bg(p.accent),
                 ),
                 crate::project_tree::ProjectDropKind::Reorder => row.child(
@@ -866,7 +864,7 @@ impl OrbitApp {
                         .left(px(0.))
                         .right(px(0.))
                         .h(px(2.))
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .bg(p.accent)
                         .when(hover.above, |style| style.top(px(0.)))
                         .when(!hover.above, |style| style.bottom(px(0.))),
@@ -883,7 +881,7 @@ impl OrbitApp {
                     .left(px(0.))
                     .right(px(0.))
                     .h(px(2.))
-                    .rounded(px(RADIUS_PILL))
+                    .rounded(px(crate::theme::radius_pill()))
                     .bg(p.accent)
                     .when(hover.above, |style| style.top(px(0.)))
                     .when(!hover.above, |style| style.bottom(px(0.))),
@@ -970,16 +968,16 @@ impl OrbitApp {
             .h(px(30.))
             .pl(px(22.))
             .pr(px(4.))
-            .rounded(px(RADIUS_MENU))
+            .rounded(px(crate::theme::radius_control()))
             .flex()
             .items_center()
             .gap(px(6.))
             .cursor_pointer()
-            .when(selected, |style| style.bg(p.accent))
+            .when(selected, |style| style.bg(p.accent_soft()))
             .hover(move |style| {
                 style
-                    .bg(if selected { p.accent } else { p.hover })
-                    .text_color(if selected { p.on_accent } else { p.ink })
+                    .bg(if selected { p.accent_soft() } else { p.hover })
+                    .text_color(if selected { p.accent } else { p.ink })
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Project(id);
@@ -995,16 +993,16 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .size(px(22.))
-                    .rounded(px(7.))
+                    .rounded(px(crate::theme::radius_control()))
                     .bg(if selected {
-                        p.on_accent.opacity(0.16)
+                        p.accent.opacity(0.10)
                     } else {
                         p.on_card(p.hover)
                     })
                     .child(widgets::icon(
                         icons::FOLDER,
                         14.,
-                        if selected { p.on_accent } else { color },
+                        if selected { p.accent } else { color },
                     )),
             )
             .child(
@@ -1013,7 +1011,7 @@ impl OrbitApp {
                     .min_w_0()
                     .truncate()
                     .text_size(crate::theme::font(FONT_XS))
-                    .text_color(if selected { p.on_accent } else { p.muted })
+                    .text_color(if selected { p.accent } else { p.muted })
                     .child(title.clone()),
             )
             .child(if self.pending_restore_project == Some(id) {
@@ -1270,10 +1268,11 @@ impl OrbitApp {
             .flex()
             .flex_col()
             .p(px(SPACE_XS))
-            .bg(p.background)
             .child(
-                widgets::card(&p)
+                div()
                     .w_full()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .items_center()

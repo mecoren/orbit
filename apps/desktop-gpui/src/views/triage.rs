@@ -22,7 +22,7 @@ use tokio::runtime::Handle;
 
 use crate::logic;
 use crate::service;
-use crate::theme::{Palette, RADIUS_CARD, project_color};
+use crate::theme::{Palette, project_color};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -658,7 +658,7 @@ impl Render for TriageDialog {
                     .flex_col()
                     .gap(px(SPACE_LG))
                     .p(px(SPACE_LG))
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.card())
@@ -739,7 +739,7 @@ impl Render for TriageDialog {
                                     .gap(px(SPACE_MD))
                                     .h(px(36.))
                                     .px(px(SPACE_SM))
-                                    .rounded(px(RADIUS))
+                                    .rounded(px(crate::theme::radius_control()))
                                     .cursor_pointer()
                                     .hover(|style| style.bg(p.hover))
                                     .on_click(cx.listener(
@@ -973,7 +973,7 @@ impl Render for TriageDialog {
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_LG))
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)

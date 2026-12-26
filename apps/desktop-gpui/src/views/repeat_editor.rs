@@ -14,7 +14,7 @@ use gpui_kit::*;
 use orbit_core::models::business::TodoTask;
 
 use crate::logic;
-use crate::theme::{self, Palette};
+use crate::theme::Palette;
 use crate::ui::field;
 use crate::ui::tokens::*;
 
@@ -273,7 +273,7 @@ impl Render for RepeatEditor {
             .flex_col()
             .gap(px(8.))
             .p(px(12.))
-            .rounded(px(theme::RADIUS_LG))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke)
             .bg(p.layer)
@@ -518,7 +518,7 @@ impl Render for RepeatEditor {
                         .gap(px(SPACE_XS))
                         .h(px(28.))
                         .px(px(SPACE_SM))
-                        .rounded(px(crate::ui::tokens::RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .focus_visible(move |style| style.border_color(p.accent))
@@ -585,7 +585,7 @@ impl Render for RepeatEditor {
                         .tab_index(0)
                         .h(px(28.))
                         .px(px(10.))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .cursor_pointer()
@@ -604,7 +604,7 @@ impl Render for RepeatEditor {
                         .tab_index(0)
                         .h(px(28.))
                         .px(px(12.))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .bg(p.accent)
                         .text_color(p.on_accent)
                         .text_size(crate::theme::font(FONT_XS))

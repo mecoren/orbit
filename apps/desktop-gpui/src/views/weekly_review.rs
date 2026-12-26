@@ -24,7 +24,7 @@ use tokio::runtime::Handle;
 
 use crate::date_utils;
 use crate::logic;
-use crate::theme::{Palette, RADIUS_CARD};
+use crate::theme::Palette;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
 
@@ -467,7 +467,7 @@ impl WeeklyReviewDialog {
             .gap(px(SPACE_MD))
             .h(px(ROW_HEIGHT))
             .px(px(SPACE_MD))
-            .rounded(px(RADIUS_MENU))
+            .rounded(px(crate::theme::radius_menu()))
             .hover(|style| style.bg(p.hover))
             .child(
                 div()
@@ -553,7 +553,7 @@ impl Render for WeeklyReviewDialog {
             .flex()
             .flex_col()
             .gap(px(SPACE_LG))
-            .rounded(px(RADIUS_CARD))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
@@ -600,13 +600,15 @@ impl Render for WeeklyReviewDialog {
                     .items_center()
                     .gap(px(SPACE_XS))
                     .children((0..3).map(|index| {
-                        div().flex_1().h(px(6.)).rounded(px(RADIUS_PILL)).bg(
-                            if index <= step_index {
+                        div()
+                            .flex_1()
+                            .h(px(6.))
+                            .rounded(px(crate::theme::radius_pill()))
+                            .bg(if index <= step_index {
                                 p.accent
                             } else {
                                 p.stroke
-                            },
-                        )
+                            })
                     })),
             );
 

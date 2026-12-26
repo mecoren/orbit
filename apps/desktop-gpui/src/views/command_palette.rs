@@ -19,7 +19,7 @@ use gpui_kit::{
     Focusable, Role, ScrollHandle, SharedString, Subscription, Window, div, px,
 };
 
-use crate::theme::{Palette, RADIUS_CARD};
+use crate::theme::Palette;
 use crate::ui::motion;
 use crate::ui::tokens::*;
 use crate::ui::widgets;
@@ -811,7 +811,7 @@ impl Render for CommandPalette {
                 .gap(px(SPACE_MD))
                 .h(px(ITEM_HEIGHT))
                 .px(px(SPACE_LG))
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .cursor_pointer()
                 .when(highlighted, |style| style.bg(p.accent_soft()))
                 .hover(|style| style.bg(p.hover))
@@ -823,7 +823,7 @@ impl Render for CommandPalette {
                             .top(px(SPACE_MD))
                             .bottom(px(SPACE_MD))
                             .w(px(SPACE_XXS))
-                            .rounded(px(RADIUS_PILL))
+                            .rounded(px(crate::theme::radius_pill()))
                             .bg(p.accent),
                     )
                 })
@@ -897,7 +897,7 @@ impl Render for CommandPalette {
                     .w(px(PANEL_WIDTH))
                     .flex()
                     .flex_col()
-                    .rounded(px(RADIUS_CARD))
+                    .rounded(px(crate::theme::radius_card()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)

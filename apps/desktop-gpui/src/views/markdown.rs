@@ -464,7 +464,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                 .into_any_element(),
             Block::Code(code) => div()
                 .w_full()
-                .rounded(px(theme::RADIUS_MD))
+                .rounded(px(crate::theme::radius_menu()))
                 .bg(p.control)
                 .border_1()
                 .border_color(p.stroke)

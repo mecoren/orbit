@@ -4,8 +4,9 @@
  *
  * 为什么需要它：GPUI 的视觉令牌、原语层、弹层/动效/焦点语义、无障碍锚点与
  * 高 DPI 验收入口分散在 theme / ui / views / tests 多处；没有像素基线时一次
- * 「顺手改色/改圆角/删掉 aria」不会让任何测试变红。本脚本把 docs/40 的 U1–U6
- * 可静态核对的锚点固化为守卫（数值出处：Apple-inspired 令牌 + docs/04/05）。
+ * 「顺手改色/改圆角/删掉 aria」不会让任何测试变红。本脚本把 docs/68 的
+ * Arke 令牌（浅色飞书 / 深色 Linear 双色板 + 固定几何/字阶/动效）与
+ * docs/04/05 的交互原语锚点固化为守卫（数值出处：skin.rs / theme.rs）。
  *
  * 用法：node perf-metrics/gpui-style-audit.mjs
  * 退出码：0 = 全部通过；1 = 有违规。
@@ -30,6 +31,7 @@ const ok = (name, cond, detail = "") => {
 };
 
 const theme = stripTests(read("theme.rs"));
+const skin = stripTests(read("skin.rs"));
 const tokens = read("ui/tokens.rs");
 const widgets = stripTests(read("ui/widgets.rs"));
 const settings = stripTests(read("settings.rs"));
@@ -40,48 +42,85 @@ const pureLogic = readShell("tests/pure_logic.rs");
 const uiBehavior = readShell("tests/ui_behavior.rs");
 const workflow = readShell("tests/workflow.rs");
 
-// ── 1. Palette：Apple-inspired 亮暗基底 ───────────────────────────────────
-const paletteTokens = [
-  ["air #F3F4F6", "0xf3f4f6"],
-  ["ink #111114", "0x111114"],
-  ["titanium #63636A", "0x63636a"],
-  ["titanium2 #9C9CA3", "0x9c9ca3"],
-  ["jade #1A9E6F", "0x1a9e6f"],
-  ["ember #D9480F", "0xd9480f"],
-  ["dark bg #0F1013", "0x0f1013"],
-  ["dark ink #F5F5F7", "0xf5f5f7"],
+// ── 1. 双色板：浅色 = 飞书，深色 = Linear（内部色板，不暴露皮肤 UI） ───────
+const skinTokens = [
+  // 飞书浅色
+  ["飞书浅色 bg #F5F6F7", "0xf5f6f7"],
+  ["飞书浅色 ink #1F2329", "0x1f2329"],
+  ["飞书浅色 muted #646A73", "0x646a73"],
+  ["飞书浅色 faint #8F959E", "0x8f959e"],
+  ["飞书浅色 stroke #DEE0E3", "0xdee0e3"],
+  ["飞书浅色 accent #3370FF", "0x3370ff"],
+  ["飞书浅色 danger #D93025", "0xd93025"],
+  // Linear 深色
+  ["Linear 深色 bg #0E0E10", "0x0e0e10"],
+  ["Linear 深色 layer #161618", "0x161618"],
+  ["Linear 深色 ink #EDEDEF", "0xededef"],
+  ["Linear 深色 muted #A0A0A8", "0xa0a0a8"],
+  ["Linear 深色 accent #5E6AD2", "0x5e6ad2"],
+  ["Linear 深色 accent ink #8F98F5", "0x8f98f5"],
 ];
-for (const [name, hex] of paletteTokens) {
-  ok(`Palette ${name}`, theme.toLowerCase().includes(hex), `theme.rs 缺 ${hex}`);
+for (const [name, hex] of skinTokens) {
+  ok(`色板 ${name}`, skin.toLowerCase().includes(hex), `skin.rs 缺 ${hex}`);
 }
-
-// ── 2. 5 套主题预设 + 对比度择优前景 ──────────────────────────────────────
-for (const id of ["obsidian", "deep-sea", "twilight", "emerald-night", "daylight"]) {
-  ok(`主题预设 ${id}`, theme.includes(`id: "${id}"`), `theme.rs 缺预设 ${id}`);
-}
-for (const label of ["黑曜石", "深海", "暮光", "翡翠夜", "日光"]) {
-  ok(`预设标签 ${label}`, theme.includes(`label: "${label}"`), `theme.rs 缺标签 ${label}`);
-}
+ok(
+  "色板按明暗切换（浅色飞书 / 深色 Linear）",
+  /pub fn palette\(dark: bool\) -> &'static SkinPalette[\s\S]{0,120}LINEAR_DARK[\s\S]{0,80}FEISHU_LIGHT/.test(skin),
+);
+ok(
+  "皮肤不再暴露为可选项（无 Framework / 设置页无皮肤/预设/强调色入口）",
+  !skin.includes("Framework") &&
+    !settingsView.includes("皮肤") &&
+    !settingsView.includes("主题预设") &&
+    !settingsView.includes("自定义主题") &&
+    /legacy_appearance_overrides_are_ignored_by_palette/.test(pureLogic) &&
+    /theme_presets_are_kept_for_legacy_data_but_do_not_override_palette/.test(pureLogic),
+);
+ok(
+  "旧主题预设仅留作遗留数据（不参与调色板覆盖）",
+  /fn palette_light_is_feishu_dark_is_linear_with_fixed_arke_geometry/.test(pureLogic) &&
+    /fn legacy_appearance_overrides_are_ignored_by_palette/.test(pureLogic),
+);
 ok(
   "强调色前景按 WCAG 对比度择优",
   /fn on_accent_for\(hex: u32\) -> Hsla/.test(theme) &&
     /contrast_ratio\(ink, bg\) >= contrast_ratio\(white, bg\)/.test(theme),
 );
 
-// ── 3. 同心圆角 / 字阶 / 控件几何 ─────────────────────────────────────────
+// ── 2. Arke 固定几何 / 圆角 / 字阶（切换明暗不改变几何） ───────────────────
+const skinShape = [
+  ["control 8", /control: 8\.,/],
+  ["card 8", /card: 8\.,/],
+  ["menu 12", /menu: 12\.,/],
+  ["menu_item 8", /menu_item: 8\.,/],
+  ["chip 4", /chip: 4\.,/],
+  ["pill 999", /pill: 999\.,/],
+];
+for (const [name, re] of skinShape) {
+  ok(`Arke 形状 ${name}`, re.test(skin), `skin.rs 缺 ${name}`);
+}
+ok(
+  "Arke 字阶角色（页标题 24 / 详情 15 / 对话框 15 / 等宽 12 / 行高）",
+  /page_title: 24\./.test(skin) &&
+    /detail_title: 15\./.test(skin) &&
+    /dialog_title: 15\./.test(skin) &&
+    /mono: 12\./.test(skin) &&
+    /pub fn line_height\(\) -> f32/.test(theme),
+);
 const radii = [
-  ["RADIUS 12", /pub const RADIUS: f32 = 12\.;/],
-  ["RADIUS_MENU 14", /pub const RADIUS_MENU: f32 = 14\.;/],
-  ["RADIUS_CARD 26", /pub const RADIUS_CARD: f32 = 26\.;/],
+  ["RADIUS 8", /pub const RADIUS: f32 = 8\.;/],
+  ["RADIUS_MENU 12", /pub const RADIUS_MENU: f32 = 12\.;/],
+  ["RADIUS_CARD 8", /pub const RADIUS_CARD: f32 = 8\.;/],
+  ["RADIUS_TAG 4", /pub const RADIUS_TAG: f32 = 4\.;/],
   ["RADIUS_PILL 999", /pub const RADIUS_PILL: f32 = 999\.;/],
 ];
 for (const [name, re] of radii) ok(`圆角 ${name}`, re.test(tokens), `tokens.rs 缺 ${name}`);
 
 const typeScale = [
   ["FONT_CAPTION 12", /pub const FONT_CAPTION: f32 = 12\.;/],
-  ["FONT_SM 15", /pub const FONT_SM: f32 = 15\.;/],
-  ["FONT_TITLE 32", /pub const FONT_TITLE: f32 = 32\.;/],
-  ["FONT_METRIC 56", /pub const FONT_METRIC: f32 = 56\.;/],
+  ["FONT_SM 14", /pub const FONT_SM: f32 = 14\.;/],
+  ["FONT_TITLE 24", /pub const FONT_TITLE: f32 = 24\.;/],
+  ["FONT_METRIC 24", /pub const FONT_METRIC: f32 = 24\.;/],
 ];
 for (const [name, re] of typeScale) ok(`字阶 ${name}`, re.test(tokens), `tokens.rs 缺 ${name}`);
 
@@ -89,15 +128,19 @@ const geometry = [
   ["窗口 1280×832", /pub const WINDOW_WIDTH: f32 = 1280\.;[\s\S]*?pub const WINDOW_HEIGHT: f32 = 832\.;/],
   ["最小窗 900×600", /pub const WINDOW_MIN_WIDTH: f32 = 900\.;[\s\S]*?pub const WINDOW_MIN_HEIGHT: f32 = 600\.;/],
   ["标题栏 48", /pub const TOOLBAR_HEIGHT: f32 = 48\.;/],
-  ["页签 32", /pub const TAB_BAR_HEIGHT: f32 = 32\.;/],
-  ["状态栏 31", /pub const STATUS_HEIGHT: f32 = 31\.;/],
-  ["侧栏 184 / rail 48", /pub const NAV_WIDTH: f32 = 184\.;[\s\S]*?pub const NAV_RAIL: f32 = 48\.;/],
+  ["工具行 44", /pub const TAB_BAR_HEIGHT: f32 = 44\.;/],
+  ["状态行 24", /pub const STATUS_HEIGHT: f32 = 24\.;/],
+  ["侧栏 248 / rail 52", /pub const NAV_WIDTH: f32 = 248\.;[\s\S]*?pub const NAV_RAIL: f32 = 52\.;/],
+  ["侧栏范围 180–420", /pub const NAV_MIN_WIDTH: f32 = 180\.;[\s\S]*?pub const NAV_MAX_WIDTH: f32 = 420\.;/],
   ["详情 348", /pub const DETAILS_WIDTH: f32 = 348\.;/],
   ["详情 45% 上限", /pub const DETAILS_WINDOW_SHARE: f32 = 0\.45;/],
-  ["行高 30", /pub const ROW_HEIGHT: f32 = 30\.;/],
+  ["行高 32", /pub const ROW_HEIGHT: f32 = 32\.;/],
   ["分组头 30", /pub const GROUP_HEADER_HEIGHT: f32 = 30\.;/],
-  ["表头 34", /pub const TABLE_HEADER_HEIGHT: f32 = 34\.;/],
+  ["表头 30", /pub const TABLE_HEADER_HEIGHT: f32 = 30\.;/],
   ["设置行 68", /pub const SETTINGS_ROW_HEIGHT: f32 = 68\.;/],
+  ["纸面间距", /pub fn paper_gap\(\) -> Pixels/],
+  ["纸面圆角", /pub fn paper_radius\(\) -> f32/],
+  ["列表内缩", /pub fn list_inset\(\) -> f32/],
 ];
 for (const [name, re] of geometry) {
   ok(`几何 ${name}`, re.test(theme) || re.test(tokens), `theme/tokens 缺 ${name}`);
@@ -190,7 +233,35 @@ ok("视图清单 19 个 .rs（含 mod）", fs.readdirSync(viewDir).filter((n) =>
 }
 
 // ── 6. 动效 / 遮罩 / 焦点安全 / 减少动效 ─────────────────────────────────
-ok("动效档 167ms/250ms + 页面 24px 入移", /pub const MOTION_FAST: u64 = 167;/.test(theme) && /pub const MOTION_SLOW: u64 = 250;/.test(theme) && /PAGE_ENTER_SHIFT: f32 = 24\./.test(theme));
+ok(
+  "动效档 Arke 120/180ms + 页面 12px 入移 + 菜单 80ms / 退出 120ms",
+  /pub const MOTION_FAST: u64 = 120;/.test(theme) &&
+    /pub const MOTION_SLOW: u64 = 180;/.test(theme) &&
+    /PAGE_ENTER_SHIFT: f32 = 12\./.test(theme) &&
+    /pub const EXIT: Duration = Duration::from_millis\(120\)/.test(read("ui/motion.rs")) &&
+    /pub const MENU: Duration = Duration::from_millis\(80\)/.test(read("ui/motion.rs")) &&
+    /pub const NUDGE: f32 = 4\./.test(read("ui/motion.rs")),
+);
+ok(
+  "Arke 阴影层级（paper / menu / thumb / 浮层 / tooltip）",
+  /pub fn paper_shadow/.test(read("ui/motion.rs")) &&
+    /pub fn menu_shadow_for/.test(read("ui/motion.rs")) &&
+    /pub fn thumb_shadow/.test(read("ui/motion.rs")) &&
+    /pub fn popover_shadow/.test(read("ui/motion.rs")) &&
+    /pub fn tooltip_shadow/.test(read("ui/motion.rs")) &&
+    /paper_shadow\(p\.dark\)/.test(app) &&
+    /menu_shadow_for\(palette\.dark\)/.test(read("ui/menu.rs")) &&
+    /tooltip_shadow\(p\.dark\)/.test(read("ui/tooltip.rs")),
+);
+ok(
+  "Arke 壳层：纸面容器 / 视图选项浮层 / 详情栏内嵌列",
+  /paper_shadow\(p\.dark\)/.test(app) &&
+    /view_options_overlay/.test(read("app/chrome.rs")) &&
+    /view-options-toggle/.test(read("app/chrome.rs")) &&
+    /details-splitter/.test(read("app/detail_pane.rs")) &&
+    /details_overlay_mode/.test(theme) &&
+    /ORBIT_START_VIEW_OPTIONS/.test(app),
+);
 ok("减少动效闸门（系统开关 + reduce 归零）", /pub fn reduced_motion\(\) -> bool/.test(theme) && /if reduced_motion\(\) \{[\s\S]{0,80}0/.test(theme) && /cx\.set_reduce_motion\(theme::reduced_motion\(\)\)/.test(app));
 ok("对话框存在态退出 167ms", /EXIT_SCALE_MS: u64 = 167/.test(read("ui/presence.rs")));
 ok("共享遮罩 167ms 双向淡变", /SCRIM_FADE: Duration = Duration::from_millis\(167\)/.test(read("ui/scrim.rs")));
@@ -299,7 +370,7 @@ ok("原生输入 IME 组合保护", /is_composing\(\)/.test(app));
 // ── 8. 主题 / 高 DPI / 视觉验收入口 ───────────────────────────────────────
 ok("Mica 窗口背景与高对比度回退", /WindowBackgroundAppearance::MicaBackdrop/.test(main) && /theme::set_backdrop/.test(main) && /system_high_contrast/.test(main));
 ok("高 DPI 窗口尺寸钩子与宿主倍率探针", /ORBIT_START_WINDOW/.test(main) && /scale=\{\}/.test(app) && /hostScale=/.test(readShell("scripts/dpi-matrix-probe.mjs")));
-ok("字号档/主题预设启动钩子", /ORBIT_START_FONT_SIZE/.test(app) && /ORBIT_START_PALETTE_PRESET/.test(app) && /let forced_theme = match std::env::var\("ORBIT_THEME"\)/.test(app) && /theme_mode: forced_theme/.test(app));
+ok("字号档/主题模式启动钩子", /ORBIT_START_FONT_SIZE/.test(app) && /let forced_theme = match std::env::var\("ORBIT_THEME"\)/.test(app) && /theme_mode: forced_theme/.test(app));
 ok("高 DPI × 主题 × 字号几何矩阵用例", /dpi_theme_font_layout_matrix_has_no_escape/.test(pureLogic) && /font_family_setting_roundtrips_shared_and_drives_theme_font/.test(pureLogic));
 ok("分数 DPI 原语绘制用例", /fractional_scale_factors_keep_primitives_drawable/.test(uiBehavior));
 ok("DPI 矩阵真实进程探针脚本", exists("scripts/dpi-matrix-probe.mjs") && readShell("scripts/dpi-matrix-probe.mjs").includes("DPI_MATRIX_OK"));

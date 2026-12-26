@@ -25,8 +25,8 @@ use crate::theme::{self, Palette};
 use crate::ui::motion;
 use crate::ui::skeleton;
 use crate::ui::tokens::{
-    FONT_MD, FONT_METRIC, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, RADIUS, RADIUS_CARD, RADIUS_PILL,
-    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXS, SPACE_XXXL,
+    FONT_MD, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL,
+    SPACE_XS, SPACE_XXL, SPACE_XXS, SPACE_XXXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -395,7 +395,7 @@ impl StatsPage {
             let slot = trigger_bounds.clone();
             year_pick = year_pick
                 .cursor_pointer()
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .when(true, |element| element)
                 .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 11.))
                 .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
@@ -509,7 +509,7 @@ impl StatsPage {
             .gap(px(SPACE_MD))
             .w_full()
             .p(px(SPACE_LG))
-            .rounded(px(RADIUS_CARD))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.danger.alpha(0.35))
             .bg(p.danger.alpha(0.08))
@@ -543,8 +543,8 @@ impl Render for StatsPage {
             .border_color(p.stroke)
             .child(
                 div()
-                    .text_size(crate::theme::font(FONT_XXL))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::theme::font(p.page_title_size()))
+                    .font_weight(p.page_title_weight())
                     .text_color(p.ink)
                     .child("统计"),
             )
@@ -598,7 +598,6 @@ impl Render for StatsPage {
             .w_full()
             .h_full()
             .overflow_hidden()
-            .bg(p.background)
             .child(header)
             .child(
                 crate::ui::scrollbar::scrolled(
@@ -808,7 +807,7 @@ fn metric_card(
         .min_w_0()
         .gap(px(SPACE_XS))
         .p(px(SPACE_XL))
-        .rounded(px(RADIUS_CARD))
+        .rounded(px(crate::theme::radius_card()))
         .border_1()
         .border_color(p.stroke)
         .bg(p.card())
@@ -817,7 +816,12 @@ fn metric_card(
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
-                .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(dot))
+                .child(
+                    div()
+                        .size(px(6.))
+                        .rounded(px(crate::theme::radius_pill()))
+                        .bg(dot),
+                )
                 .child(
                     div()
                         .text_size(crate::theme::font(FONT_XS))
@@ -854,6 +858,7 @@ fn summary_cards(
 ) -> AnyElement {
     let p = *p;
     let rate = done_percent(summary.done, summary.total);
+    let chart = p.chart_colors();
     let row = div()
         .flex()
         .flex_row()
@@ -864,7 +869,7 @@ fn summary_cards(
             &p,
             "vital-today",
             "今日",
-            Hsla::from(rgb(0x3b82f6)),
+            chart[0],
             &summary.today.to_string(),
             "项",
             &format!("已完成 {} · 逾期 {}", summary.done_today, summary.overdue),
@@ -876,7 +881,7 @@ fn summary_cards(
             &p,
             "vital-all",
             "全部任务",
-            Hsla::from(rgb(0x8b5cf6)),
+            chart[3],
             &summary.total.to_string(),
             "项",
             &format!("未完成 {} · 项目 {}", summary.undone, summary.projects),
@@ -888,7 +893,7 @@ fn summary_cards(
             &p,
             "vital-rate",
             "完成率",
-            Hsla::from(rgb(0x22c55e)),
+            chart[1],
             &format!("{}", rate.round() as i64),
             "%",
             &format!("已完成 {} · 本周 {}", summary.done, summary.week),
@@ -900,7 +905,7 @@ fn summary_cards(
             &p,
             "vital-overdue",
             "逾期",
-            Hsla::from(rgb(0xef4444)),
+            p.danger,
             &summary.overdue.to_string(),
             "项",
             "需要尽快处理",
@@ -912,7 +917,7 @@ fn summary_cards(
             &p,
             "vital-favorite",
             "收藏",
-            Hsla::from(rgb(0xfacc15)),
+            chart[4],
             &summary.favorite.to_string(),
             "项",
             "标记为星标的关注任务",
@@ -927,7 +932,7 @@ fn summary_cards(
         .gap(px(SPACE_XXL))
         .px(px(SPACE_XL))
         .py(px(SPACE_MD))
-        .rounded(px(RADIUS_CARD))
+        .rounded(px(crate::theme::radius_card()))
         .border_1()
         .border_color(p.stroke)
         .bg(p.card())
@@ -1045,7 +1050,7 @@ fn vital_card(
         .min_w_0()
         .h_full()
         .p(px(12.))
-        .rounded(px(RADIUS_CARD))
+        .rounded(px(crate::theme::radius_card()))
         .border_1()
         .border_color(p.stroke)
         .bg(p.card())
@@ -1055,7 +1060,12 @@ fn vital_card(
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                .child(
+                    div()
+                        .size(px(6.))
+                        .rounded(px(crate::theme::radius_pill()))
+                        .bg(color),
+                )
                 .child(
                     div()
                         .text_size(crate::theme::font(FONT_XS))
@@ -1074,9 +1084,9 @@ fn vital_card(
                 .child(
                     div()
                         .font_family(theme::fonts::display())
-                        .text_size(crate::theme::font(FONT_METRIC))
-                        .line_height(crate::theme::font(38.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(crate::theme::font(p.stat_size()))
+                        .line_height(crate::theme::font(p.stat_size() * 1.2))
+                        .font_weight(p.stat_weight())
                         .text_color(if danger && value != "0" {
                             p.danger
                         } else {
@@ -1346,7 +1356,7 @@ fn priority_card(p: &Palette, data: &StatsAggregate, epoch: u64) -> AnyElement {
                         .flex_1()
                         .flex()
                         .h(px(DIST_BAR_HEIGHT))
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(crate::theme::radius_pill()))
                         .overflow_hidden()
                         .bg(p.stroke.alpha(0.25))
                         .child(grow_bar(
@@ -1450,7 +1460,7 @@ fn weekday_card(p: &Palette, data: &StatsAggregate, epoch: u64) -> AnyElement {
                     div()
                         .w(px(18.))
                         .h(px(height))
-                        .rounded(px(RADIUS))
+                        .rounded(px(crate::theme::radius_control()))
                         .bg(if count > 0 {
                             p.accent
                         } else {
@@ -1511,7 +1521,7 @@ fn project_row(
         .flex_row()
         .h(px(DIST_BAR_HEIGHT))
         .w_full()
-        .rounded(px(RADIUS_PILL))
+        .rounded(px(crate::theme::radius_pill()))
         .overflow_hidden()
         .child(grow_bar(
             pct_ratio(done_pct),
@@ -1576,7 +1586,7 @@ fn year_button(
         .items_center()
         .justify_center()
         .size(px(24.))
-        .rounded(px(RADIUS))
+        .rounded(px(crate::theme::radius_control()))
         .text_size(crate::theme::font(FONT_TINY))
         .text_color(if enabled { p.muted } else { p.faint })
         .child(glyph);
@@ -1636,7 +1646,7 @@ fn loading_view(p: &Palette) -> AnyElement {
                 .min_w_0()
                 .gap(px(SPACE_LG))
                 .p(px(SPACE_XL))
-                .rounded(px(RADIUS_CARD))
+                .rounded(px(crate::theme::radius_card()))
                 .border_1()
                 .border_color(p.stroke)
                 .bg(p.card())
@@ -1657,7 +1667,7 @@ fn loading_view(p: &Palette) -> AnyElement {
                 .flex_col()
                 .gap(px(SPACE_LG))
                 .p(px(SPACE_XL))
-                .rounded(px(RADIUS_CARD))
+                .rounded(px(crate::theme::radius_card()))
                 .border_1()
                 .border_color(p.stroke)
                 .bg(p.card())
@@ -1670,7 +1680,7 @@ fn loading_view(p: &Palette) -> AnyElement {
                 .flex_col()
                 .gap(px(SPACE_LG))
                 .p(px(SPACE_XL))
-                .rounded(px(RADIUS_CARD))
+                .rounded(px(crate::theme::radius_card()))
                 .border_1()
                 .border_color(p.stroke)
                 .bg(p.card())

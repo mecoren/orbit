@@ -15,8 +15,6 @@
 
 use orbit_core::models::business::{TodoProject, TodoTaskListItem};
 
-use crate::state::{PRIORITY_COLOR, STATUS_COLOR, TODO_ACCENT};
-
 /// 分组维度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupBy {
@@ -116,13 +114,13 @@ pub fn columns(group_by: GroupBy, ctx: &GroupContext<'_>) -> Vec<ColumnDef> {
                 .map(|project| ColumnDef {
                     key: format!("project:{}", project.id),
                     title: project.title.clone(),
-                    color: parse_hex_or(&project.hex_color, TODO_ACCENT),
+                    color: parse_hex_or(&project.hex_color, crate::theme::todo_accent_hex()),
                 })
                 .collect();
             result.push(ColumnDef {
                 key: "project:none".into(),
                 title: "未分组".into(),
-                color: PRIORITY_COLOR[0],
+                color: crate::theme::priority_color_hex(0),
             });
             result
         }
@@ -130,17 +128,17 @@ pub fn columns(group_by: GroupBy, ctx: &GroupContext<'_>) -> Vec<ColumnDef> {
             ColumnDef {
                 key: "status:pending".into(),
                 title: "待处理".into(),
-                color: STATUS_COLOR[0],
+                color: crate::theme::status_hex(0),
             },
             ColumnDef {
                 key: "status:doing".into(),
                 title: "进行中".into(),
-                color: STATUS_COLOR[1],
+                color: crate::theme::status_hex(1),
             },
             ColumnDef {
                 key: "status:done".into(),
                 title: "已完成".into(),
-                color: STATUS_COLOR[2],
+                color: crate::theme::status_hex(2),
             },
         ],
         GroupBy::Priority => (0..6)
@@ -148,7 +146,7 @@ pub fn columns(group_by: GroupBy, ctx: &GroupContext<'_>) -> Vec<ColumnDef> {
             .map(|level| ColumnDef {
                 key: format!("priority:{level}"),
                 title: priority_title(level).to_string(),
-                color: PRIORITY_COLOR[level as usize],
+                color: crate::theme::priority_color_hex(level),
             })
             .collect(),
         GroupBy::Label => {
@@ -162,7 +160,7 @@ pub fn columns(group_by: GroupBy, ctx: &GroupContext<'_>) -> Vec<ColumnDef> {
                     ctx.labels.get(&id).map(|(title, hex)| ColumnDef {
                         key: format!("label:{id}"),
                         title: title.clone(),
-                        color: parse_hex_or(hex, TODO_ACCENT),
+                        color: parse_hex_or(hex, crate::theme::todo_accent_hex()),
                     })
                 })
                 .collect();
@@ -170,7 +168,7 @@ pub fn columns(group_by: GroupBy, ctx: &GroupContext<'_>) -> Vec<ColumnDef> {
             defs.push(ColumnDef {
                 key: "label:none".into(),
                 title: "未贴标签".into(),
-                color: PRIORITY_COLOR[0],
+                color: crate::theme::priority_color_hex(0),
             });
             defs
         }
@@ -178,27 +176,27 @@ pub fn columns(group_by: GroupBy, ctx: &GroupContext<'_>) -> Vec<ColumnDef> {
             ColumnDef {
                 key: "due:overdue".into(),
                 title: "逾期".into(),
-                color: PRIORITY_COLOR[4],
+                color: crate::theme::priority_color_hex(4),
             },
             ColumnDef {
                 key: "due:today".into(),
                 title: "今天".into(),
-                color: TODO_ACCENT,
+                color: crate::theme::todo_accent_hex(),
             },
             ColumnDef {
                 key: "due:week".into(),
                 title: "本周".into(),
-                color: PRIORITY_COLOR[3],
+                color: crate::theme::priority_color_hex(3),
             },
             ColumnDef {
                 key: "due:later".into(),
                 title: "以后".into(),
-                color: PRIORITY_COLOR[1],
+                color: crate::theme::priority_color_hex(1),
             },
             ColumnDef {
                 key: "due:none".into(),
                 title: "无截止日期".into(),
-                color: PRIORITY_COLOR[0],
+                color: crate::theme::priority_color_hex(0),
             },
         ],
     }

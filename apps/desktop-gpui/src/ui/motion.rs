@@ -20,12 +20,18 @@ use crate::theme::{MOTION_FAST, MOTION_SLOW, PAGE_ENTER_SHIFT, reduced_motion};
 
 /// 即时反馈（悬停本身即时，留给微状态）。
 pub const INSTANT: Duration = Duration::ZERO;
-/// 悬停/按下（167ms）。
+/// 悬停/按下（120ms，Arke `FAST`）。
 pub const FAST: Duration = Duration::from_millis(MOTION_FAST);
-/// 弹层进出、页签下划线（167ms）。
+/// 面板/浮层/页面进入（180ms，Arke `BASE`）。
 pub const BASE: Duration = Duration::from_millis(MOTION_FAST);
-/// 页面切换、面板展开（250ms）。
+/// 页面切换、面板展开（180ms）。
 pub const SLOW: Duration = Duration::from_millis(MOTION_SLOW);
+/// 菜单/浮层取消退出（120ms，Arke `EXIT`）。
+pub const EXIT: Duration = Duration::from_millis(120);
+/// 菜单淡入（80ms，Arke `MENU`）。
+pub const MENU: Duration = Duration::from_millis(80);
+/// 浮层出现下移量（Arke `NUDGE`）。
+pub const NUDGE: f32 = 4.;
 
 /// 页面入场位移（px）：顶导航横向 32；侧导航纵向 24。
 pub fn enter_shift() -> Pixels {
@@ -90,47 +96,138 @@ pub fn transition_ms(ms: u64, easing: impl Fn(f32) -> f32 + 'static) -> Transiti
     Transition::new(duration(Duration::from_millis(ms))).ease(easing)
 }
 
-/// 浮层阴影：Argus 菜单/下拉/toast/tooltip 一律无投影。
-pub fn popover_shadow(_dark: bool) -> Vec<BoxShadow> {
-    Vec::new()
-}
-
-/// 对话框阴影（Argus `flyout_shadow`）：只给对话框，不给菜单。
-pub fn dialog_shadow(dark: bool) -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: hsla(0., 0., 0., if dark { 0.42 } else { 0.14 }),
-            offset: point(px(0.), px(if dark { 12. } else { 8. })),
-            blur_radius: px(if dark { 32. } else { 28. }),
-            spread_radius: px(0.),
-            inset: false,
+fn shadow(alpha: f32, y: f32, blur: f32, inset: bool, light: bool) -> BoxShadow {
+    BoxShadow {
+        color: if light {
+            hsla(0., 0., 1., alpha)
+        } else {
+            hsla(0., 0., 0., alpha)
         },
-        BoxShadow {
-            color: hsla(0., 0., 0., if dark { 0.25 } else { 0.06 }),
-            offset: point(px(0.), px(2.)),
-            blur_radius: px(if dark { 8. } else { 6. }),
-            spread_radius: px(0.),
-            inset: false,
-        },
-    ]
-}
-
-/// 遮罩色：Argus scrim。
-/// 卡片阴影（Tauri `shadow-sm hover:shadow-md` 同档）：休息态很轻，
-/// 悬停态略抬升；深色主题提高黑度避免阴影不可见。
-pub fn card_shadow(dark: bool, hover: bool) -> Vec<BoxShadow> {
-    let (alpha, offset, blur) = if hover {
-        (if dark { 0.36 } else { 0.12 }, 4., 12.)
-    } else {
-        (if dark { 0.24 } else { 0.05 }, 1., 4.)
-    };
-    vec![BoxShadow {
-        color: hsla(0., 0., 0., alpha),
-        offset: point(px(0.), px(offset)),
+        offset: point(px(0.), px(y)),
         blur_radius: px(blur),
         spread_radius: px(0.),
-        inset: false,
-    }]
+        inset,
+    }
+}
+
+fn sheet_shadow(dark: bool) -> Vec<BoxShadow> {
+    if dark {
+        vec![
+            shadow(0.18, 4., 32., false, false),
+            shadow(0.06, 0., 0.5, true, true),
+        ]
+    } else {
+        vec![
+            shadow(0.06, 4., 32., false, false),
+            shadow(0.10, 0., 0.5, true, false),
+        ]
+    }
+}
+
+fn menu_shadow(dark: bool) -> Vec<BoxShadow> {
+    if dark {
+        vec![
+            shadow(0.22, 1., 2., false, false),
+            shadow(0.24, 6., 12., false, false),
+            shadow(0.10, 0., 0.5, true, true),
+        ]
+    } else {
+        vec![
+            shadow(0.16, 0., 1.5, false, false),
+            shadow(0.12, 3., 10., false, false),
+        ]
+    }
+}
+
+fn float3_shadow(dark: bool) -> Vec<BoxShadow> {
+    if dark {
+        vec![
+            shadow(0.35, 1., 3., false, false),
+            shadow(0.40, 6., 12., false, false),
+            shadow(0.14, 0., 0.5, true, true),
+        ]
+    } else {
+        vec![
+            shadow(0.16, 0., 2., false, false),
+            shadow(0.16, 3., 8., false, false),
+        ]
+    }
+}
+
+fn float_shadow(dark: bool) -> Vec<BoxShadow> {
+    if dark {
+        vec![
+            shadow(0.22, 1., 2., false, false),
+            shadow(0.18, 3., 6., false, false),
+            shadow(0.14, 0., 0.5, true, true),
+        ]
+    } else {
+        vec![
+            shadow(0.14, 0., 1.5, false, false),
+            shadow(0.08, 2., 5., false, false),
+        ]
+    }
+}
+
+/// 纸面（列表/页面内容）抬升阴影：浅色轻投影，深色微亮边。
+pub fn paper_shadow(dark: bool) -> Vec<BoxShadow> {
+    sheet_shadow(dark)
+}
+
+/// 右键/下拉菜单阴影（Arke `elev_menu`）。
+pub fn menu_shadow_for(dark: bool) -> Vec<BoxShadow> {
+    menu_shadow(dark)
+}
+
+/// 分段选中块阴影（Arke `elev_thumb`）。
+pub fn thumb_shadow(dark: bool) -> Vec<BoxShadow> {
+    let mut out = Vec::new();
+    if dark {
+        out.push(shadow(0.30, 1., 2., false, false));
+        out.push(shadow(0.08, 0., 0.5, true, true));
+    } else {
+        out.push(shadow(0.08, 1., 2., false, false));
+    }
+    out
+}
+
+/// 浮层（视图选项/对话框/对话框卡片）阴影（Arke `elev_3`）。
+pub fn popover_shadow(dark: bool) -> Vec<BoxShadow> {
+    float3_shadow(dark)
+}
+
+/// 对话框阴影（Arke `elev_3`）。
+pub fn dialog_shadow(dark: bool) -> Vec<BoxShadow> {
+    float3_shadow(dark)
+}
+
+/// 卡片阴影：Arke 平面卡片无投影；仅悬停时给浮起档。
+pub fn card_shadow(dark: bool, hover: bool) -> Vec<BoxShadow> {
+    if hover {
+        float_shadow(dark)
+    } else {
+        Vec::new()
+    }
+}
+
+/// 轻提示/浮起小卡阴影（Arke `elev_float`）。
+pub fn float_shadow_for(dark: bool) -> Vec<BoxShadow> {
+    float_shadow(dark)
+}
+
+/// Tooltip 阴影（Arke `elev_tooltip`）。
+pub fn tooltip_shadow(dark: bool) -> Vec<BoxShadow> {
+    if dark {
+        vec![
+            shadow(0.22, 2., 8., false, false),
+            shadow(0.08, 0., 0.5, true, true),
+        ]
+    } else {
+        vec![
+            shadow(0.12, 0., 1.5, false, false),
+            shadow(0.08, 2., 8., false, false),
+        ]
+    }
 }
 
 pub fn scrim(palette: &crate::theme::Palette) -> Hsla {

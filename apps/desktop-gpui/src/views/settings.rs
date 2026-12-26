@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::ui::toggle::toggle as orbit_toggle;
-use crate::ui::toggle::toggle_with as orbit_toggle_with;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -38,10 +37,10 @@ use crate::service;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::settings::{
-    LABEL_WIDTH, LOCATED_DURATION_SECS, LocatedScope, ROW_HEIGHT, SECTION_TITLE_SIZE,
-    SETTINGS_SECTIONS, card_footer, card_header, card_header_with_badge, empty_row, info_row,
-    label_cell, located_tint, message_line, row_frame, search_settings, section_subtitle,
-    setting_meta, warning_line,
+    LABEL_WIDTH, LOCATED_DURATION_SECS, LocatedScope, SECTION_TITLE_SIZE, SETTINGS_SECTIONS,
+    card_footer, card_header, card_header_with_badge, empty_row, info_row, label_cell,
+    located_tint, message_line, row_frame, search_settings, section_subtitle, setting_meta,
+    warning_line,
 };
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -52,11 +51,6 @@ type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 /// 破坏性确认冷静期：Tauri `DangerousConfirmDialog` 默认 5s 同口径。
 const CONFIRM_HOLD_SECS: u64 = 5;
 
-/// 截图钩子只读一次：避免设置页每帧渲染都做一次环境变量查询。
-fn accent_locked_hook() -> bool {
-    static HOOK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *HOOK.get_or_init(|| std::env::var_os("ORBIT_START_ACCENT_LOCKED").is_some())
-}
 /// DEV 测试数据两步确认每步的冷静期（Tauri `holdSeconds={3}` 同口径）。
 #[cfg(debug_assertions)]
 const DEV_SEED_HOLD_SECS: u64 = 3;
@@ -75,16 +69,6 @@ struct PendingRestore {
     source: RestoreSource,
     preview: orbit_core::api::full_sync_backup_api::BackupPreview,
     label: String,
-}
-
-/// 自定义主题编辑器草稿（新增 / 编辑共用；保存前不写设置）。
-struct ThemeDraft {
-    editing_id: Option<String>,
-    name: Entity<InputState>,
-    /// 强调色 HEX 输入（预设色点与手输共用同一份）。
-    accent_input: Entity<InputState>,
-    accent: String,
-    mode: String,
 }
 
 /// 左栏宽度（任务规格：180px）。
@@ -343,18 +327,12 @@ pub struct DataStats {
 pub enum SettingsEvent {
     /// 主题模式改变（"system" / "light" / "dark"），宿主可据此重建主题并刷新窗口。
     ThemeModeChanged(String),
-    /// 主题预设切换（"system" / obsidian / deep-sea / twilight / emerald-night / daylight）。
-    PaletteChanged(String),
     /// 字号档位改变（0..=4 对应 settings.font_size_level）。
     FontSizeChanged(u8),
     /// 字重档位改变（0..=4 对应 settings.font_weight_level）。
     FontWeightChanged(u8),
     /// 字体家族改变（None = 恢复系统默认 sans）。
     FontFamilyChanged(Option<String>),
-    /// 强调色改变（`Some("#RRGGBB")`；None = 跟随亮暗默认蓝）。
-    AccentChanged(Option<String>),
-    /// 跟随系统强调色开关（C12；主题需重应用）。
-    FollowSystemAccentChanged(bool),
     /// 减弱动态效果覆盖（None = 跟随系统；Some(true/false) = 开/关）。
     ReduceMotionChanged(Option<bool>),
     /// 界面密度切换（紧凑/标准/宽松；本机设置）。
@@ -375,10 +353,6 @@ pub struct SettingsPage {
     palette: PaletteId,
     /// 当前已载入的设置（外观/待办分区直接读写它并落盘）。
     settings: Settings,
-    /// 自定义主题编辑器（Some = 展开；新增/编辑共用）。
-    theme_editor: Option<ThemeDraft>,
-    /// 待删除的自定义主题 id（行内二次确认）。
-    confirm_delete_theme: Option<String>,
     /// 当前选中的分区。
     section: SettingsSection,
     /// 分区搜索框（Argus `section_search`：输入即跨分区检索设置项）。
@@ -807,8 +781,6 @@ impl SettingsPage {
             service: handle,
             palette,
             settings,
-            theme_editor: None,
-            confirm_delete_theme: None,
             section: std::env::var("ORBIT_START_SETTINGS_SECTION")
                 .ok()
                 .and_then(|value| match value.as_str() {
@@ -1001,12 +973,9 @@ impl SettingsPage {
             subscriptions: vec![section_search_sub, font_family_sub, search_interceptor],
         };
         // 验收钩子（只读环境变量，与 ORBIT_START_* 同族）：
-        // 让截图批采能展开同步账本/自定义主题编辑器。
+        // 让截图批采能展开同步账本。
         if std::env::var_os("ORBIT_START_SYNC_LEDGER").is_some() {
             page.sync_ledger_open = true;
-        }
-        if std::env::var_os("ORBIT_START_THEME_EDITOR").is_some() {
-            page.open_theme_editor(None, window, cx);
         }
         page
     }
@@ -4170,10 +4139,8 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.settings.theme_mode = mode.to_string();
-        // 手动切主题模式即退出「主题预设」与「自定义主题」选中态。
         self.settings.color_palette = "system".into();
         self.settings.current_custom_theme_id = None;
-        theme::set_palette_preset("system");
         let dark = match mode {
             "dark" => true,
             "light" => false,
@@ -4186,53 +4153,6 @@ impl SettingsPage {
         theme::apply(dark, Some(window), cx);
         self.persist(cx);
         cx.emit(SettingsEvent::ThemeModeChanged(mode.to_string()));
-    }
-
-    /// 切换主题预设：`system` = 默认 Apple 基底；其余 5 套固定亮暗基底并退出
-    /// 自定义主题/强调色/系统强调色（对齐 Tauri `setPalette` 语义）。
-    fn choose_palette_preset(
-        &mut self,
-        id: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if id == "system" {
-            self.settings.color_palette = "system".into();
-            self.settings.current_custom_theme_id = None;
-            self.settings.accent_color = None;
-            self.settings.follow_system_accent = true;
-            theme::set_palette_preset("system");
-            theme::set_accent_override(None);
-            theme::set_follow_system_accent(true);
-            let dark = self.settings.dark_mode().unwrap_or_else(|| {
-                matches!(
-                    window.appearance(),
-                    WindowAppearance::Dark | WindowAppearance::VibrantDark
-                )
-            });
-            self.palette = dark;
-            theme::apply(dark, Some(window), cx);
-            self.persist(cx);
-            cx.emit(SettingsEvent::PaletteChanged("system".into()));
-            cx.notify();
-            return;
-        }
-        let Some(preset) = theme::preset_info(id) else {
-            return;
-        };
-        self.settings.color_palette = preset.id.into();
-        self.settings.theme_mode = if preset.dark { "dark" } else { "light" }.into();
-        self.settings.accent_color = None;
-        self.settings.current_custom_theme_id = None;
-        self.settings.follow_system_accent = false;
-        theme::set_palette_preset(preset.id);
-        theme::set_accent_override(None);
-        theme::set_follow_system_accent(false);
-        self.palette = preset.dark;
-        theme::apply(preset.dark, Some(window), cx);
-        self.persist(cx);
-        cx.emit(SettingsEvent::PaletteChanged(preset.id.to_string()));
-        cx.notify();
     }
 
     /// 切换字号档位。
@@ -4265,33 +4185,6 @@ impl SettingsPage {
         }
     }
 
-    /// 切换强调色（None = 恢复亮暗主题的默认强调色）。
-    fn choose_accent(&mut self, hex: Option<&'static str>, cx: &mut Context<Self>) {
-        let next = hex.map(str::to_string);
-        if self.settings.accent_color != next {
-            self.settings.accent_color = next.clone();
-            self.settings.color_palette = if next.is_some() {
-                "custom".into()
-            } else {
-                "system".into()
-            };
-            self.settings.current_custom_theme_id = None;
-            theme::set_palette_preset("system");
-            self.persist(cx);
-            cx.emit(SettingsEvent::AccentChanged(next));
-        }
-    }
-
-    /// 切换「跟随系统强调色」（C12；默认开启，自选强调色/自定义主题优先）。
-    fn choose_follow_system_accent(&mut self, follow: bool, cx: &mut Context<Self>) {
-        if self.settings.follow_system_accent != follow {
-            self.settings.follow_system_accent = follow;
-            self.persist(cx);
-            cx.emit(SettingsEvent::FollowSystemAccentChanged(follow));
-            cx.notify();
-        }
-    }
-
     /// 切换「减弱动态效果」：写本机设置并即时通知宿主刷新动效闸门。
     fn choose_reduce_motion(&mut self, value: Option<bool>, cx: &mut Context<Self>) {
         if self.settings.reduce_motion != value {
@@ -4310,156 +4203,6 @@ impl SettingsPage {
             cx.emit(SettingsEvent::DensityChanged(value));
             cx.notify();
         }
-    }
-
-    /// 打开自定义主题编辑器（`editing_id = None` 为新增）。
-    fn open_theme_editor(
-        &mut self,
-        editing_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let existing = editing_id.as_ref().and_then(|id| {
-            self.settings
-                .custom_themes
-                .iter()
-                .find(|theme| &theme.id == id)
-                .cloned()
-        });
-        let (name, accent, mode) = match existing {
-            Some(theme) => (theme.name, theme.accent, theme.mode),
-            None => (
-                String::new(),
-                self.settings
-                    .accent_color
-                    .clone()
-                    .unwrap_or_else(|| "#0EA5E9".to_string()),
-                if self.settings.theme_mode == "light" {
-                    "light".to_string()
-                } else {
-                    "dark".to_string()
-                },
-            ),
-        };
-        let name_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("主题名称，如：海盐蓝");
-            input.set_value(name, window, cx);
-            input
-        });
-        let accent_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("#RRGGBB");
-            input.set_value(accent.clone(), window, cx);
-            input
-        });
-        let focus = name_input.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-        self.theme_editor = Some(ThemeDraft {
-            editing_id,
-            name: name_input,
-            accent_input,
-            accent,
-            mode,
-        });
-        self.confirm_delete_theme = None;
-        cx.notify();
-    }
-
-    /// 保存自定义主题：新增或编辑后立即应用（模式 + 强调色一起切换）。
-    fn save_theme_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = self.theme_editor.as_ref() else {
-            return;
-        };
-        let name = draft.name.read(cx).value().trim().to_string();
-        if name.is_empty() {
-            self.section_message = Some("主题名称不能为空".into());
-            cx.notify();
-            return;
-        }
-        let accent = draft.accent_input.read(cx).value().trim().to_string();
-        if settings::parse_hex_color(&accent).is_none() {
-            self.section_message = Some("强调色需为 #RRGGBB".into());
-            cx.notify();
-            return;
-        }
-        let mode = draft.mode.clone();
-        let editing_id = draft.editing_id.clone();
-        let theme = settings::CustomTheme {
-            id: editing_id
-                .clone()
-                .unwrap_or_else(|| format!("custom-{}", chrono::Local::now().timestamp_millis())),
-            name,
-            accent: if accent.starts_with('#') {
-                accent
-            } else {
-                format!("#{accent}")
-            },
-            mode,
-        };
-        if let Some(id) = editing_id {
-            if let Some(slot) = self
-                .settings
-                .custom_themes
-                .iter_mut()
-                .find(|item| item.id == id)
-            {
-                *slot = theme.clone();
-            }
-        } else {
-            self.settings.custom_themes.push(theme.clone());
-        }
-        self.theme_editor = None;
-        self.apply_custom_theme(&theme.id, window, cx);
-    }
-
-    /// 应用自定义主题：写模式 + 强调色并记为当前自定义主题。
-    fn apply_custom_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(theme) = self
-            .settings
-            .custom_themes
-            .iter()
-            .find(|theme| theme.id == id)
-            .cloned()
-        else {
-            return;
-        };
-        let mode: &'static str = if theme.mode == "light" {
-            "light"
-        } else {
-            "dark"
-        };
-        let dark = mode == "dark";
-        self.settings.theme_mode = mode.to_string();
-        self.settings.color_palette = "custom".into();
-        self.settings.accent_color = Some(theme.accent.clone());
-        self.settings.current_custom_theme_id = Some(theme.id.clone());
-        self.settings.follow_system_accent = false;
-        theme::set_palette_preset("system");
-        theme::set_accent_override(settings::parse_hex_color(&theme.accent));
-        theme::set_follow_system_accent(false);
-        self.palette = dark;
-        theme::apply(dark, Some(window), cx);
-        self.persist(cx);
-        cx.emit(SettingsEvent::PaletteChanged("custom".into()));
-        cx.notify();
-    }
-
-    /// 删除自定义主题；若删的是当前主题则清空选中与强调色。
-    fn delete_custom_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.settings.custom_themes.retain(|theme| theme.id != id);
-        if self.settings.current_custom_theme_id.as_deref() == Some(id) {
-            self.settings.current_custom_theme_id = None;
-            self.settings.accent_color = None;
-            if self.settings.color_palette == "custom" {
-                self.settings.color_palette = "system".into();
-            }
-            theme::set_palette_preset("system");
-            self.persist(cx);
-            cx.emit(SettingsEvent::AccentChanged(None));
-        } else {
-            self.persist(cx);
-        }
-        self.confirm_delete_theme = None;
-        cx.notify();
     }
 
     /// 切换待办默认视图。
@@ -5480,7 +5223,7 @@ impl SettingsPage {
                     .flex()
                     .flex_col()
                     .gap(px(SPACE_SM))
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.control)
@@ -5772,7 +5515,7 @@ impl SettingsPage {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -5808,7 +5551,7 @@ impl SettingsPage {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -6665,710 +6408,30 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 自定义主题区（F22）：卡片网格 + 新增/编辑/删除（删除走行内确认）。
-    fn custom_themes_section(
-        &self,
-        p: &Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let themes = self.settings.custom_themes.clone();
-        let current = self.settings.current_custom_theme_id.clone();
-        const THEME_ACCENTS: [(&str, &str); 7] = [
-            ("蓝", "#0067C0"),
-            ("青", "#0A8F8F"),
-            ("绿", "#2E9E5B"),
-            ("橙", "#D97706"),
-            ("红", "#C42B1C"),
-            ("紫", "#7C4DFF"),
-            ("粉", "#D6336C"),
-        ];
-
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .gap(px(SPACE_MD))
-            .pt(px(SPACE_MD))
-            .border_t_1()
-            .border_color(p.stroke)
-            .child(section_subtitle(p, "自定义主题"));
-        let mut grid = div().flex().flex_wrap().gap(px(SPACE_MD)).px(px(SPACE_LG));
-        for theme in &themes {
-            let selected = current.as_deref() == Some(theme.id.as_str());
-            let accent: Hsla = settings::parse_hex_color(&theme.accent)
-                .map(|value| Hsla::from(rgb(value)))
-                .unwrap_or(p.accent);
-            let base: Hsla = if theme.mode == "light" {
-                Hsla::from(rgb(0xFAFAFA))
-            } else {
-                Hsla::from(rgb(0x18181B))
-            };
-            let id_for_apply = theme.id.clone();
-            let id_for_edit = theme.id.clone();
-            let id_for_delete = theme.id.clone();
-            let mut card = div()
-                .id(SharedString::from(format!("theme-card-{}", theme.id)))
-                .w(px(168.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .p(px(8.))
-                .rounded(px(theme::RADIUS_MD))
-                .border_1()
-                .border_color(if selected { p.accent } else { p.stroke })
-                .bg(if selected { p.accent_soft() } else { p.control })
-                .cursor_pointer()
-                .hover(move |style| style.border_color(p.muted))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.apply_custom_theme(&id_for_apply, window, cx)
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .h(px(28.))
-                        .rounded(px(theme::RADIUS_SM))
-                        .overflow_hidden()
-                        .child(div().flex_1().bg(accent))
-                        .child(div().flex_1().bg(base)),
-                )
-                .child(
-                    div().flex().items_center().justify_between().child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .text_color(if selected { p.accent } else { p.ink })
-                            .child(theme.name.clone()),
-                    ),
-                );
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_SM))
-                    .child(
-                        widgets::icon_button(
-                            p,
-                            SharedString::from(format!("theme-edit-{}", id_for_edit)),
-                            "icons/pencil.svg",
-                            20.,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.open_theme_editor(Some(id_for_edit.clone()), window, cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        widgets::icon_button(
-                            p,
-                            SharedString::from(format!("theme-delete-{}", id_for_delete)),
-                            icons::TRASH,
-                            20.,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| {
-                                cx.stop_propagation();
-                                this.confirm_delete_theme = Some(id_for_delete.clone());
-                                cx.notify();
-                            },
-                        )),
-                    ),
-            );
-            grid = grid.child(card);
-        }
-        grid = grid.child(
-            div()
-                .id("theme-add")
-                .w(px(168.))
-                .h(px(88.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(theme::RADIUS_MD))
-                .border_1()
-                .border_color(p.stroke)
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .cursor_pointer()
-                .hover(move |style| style.bg(p.hover).text_color(p.ink))
-                .child("+ 添加自定义")
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.open_theme_editor(None, window, cx)
-                })),
-        );
-        section = section.child(grid);
-
-        if let Some(id) = self.confirm_delete_theme.clone() {
-            let name = themes
-                .iter()
-                .find(|theme| theme.id == id)
-                .map(|theme| theme.name.clone())
-                .unwrap_or_default();
-            section = section.child(
-                row_frame(p, false)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::theme::font(FONT_SM))
-                            .text_color(p.danger)
-                            .child(SharedString::from(format!(
-                                "删除自定义主题「{name}」？删除后不可恢复。"
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(SPACE_MD))
-                            .child(
-                                widgets::button(
-                                    p,
-                                    "theme-delete-cancel",
-                                    "取消",
-                                    ButtonKind::Secondary,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _window, cx| {
-                                        this.confirm_delete_theme = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                widgets::button(
-                                    p,
-                                    "theme-delete-confirm",
-                                    "删除",
-                                    ButtonKind::Danger,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _window, cx| {
-                                        this.delete_custom_theme(&id, cx)
-                                    },
-                                )),
-                            ),
-                    ),
-            );
-        }
-
-        if let Some(draft) = self.theme_editor.as_ref() {
-            let name_input = draft.name.clone();
-            let accent_input = draft.accent_input.clone();
-            let accent = draft.accent.clone();
-            let mode: &'static str = if draft.mode == "light" {
-                "light"
-            } else {
-                "dark"
-            };
-            let editing = draft.editing_id.is_some();
-            let mut editor = div()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_MD))
-                .mx(px(SPACE_LG))
-                .p(px(SPACE_MD))
-                .rounded(px(theme::RADIUS_MD))
-                .border_1()
-                .border_color(p.accent)
-                .bg(p.control)
-                .child(
-                    row_frame(p, false).child(label_cell(p, "主题名称")).child(
-                        crate::ui::field::field(
-                            p,
-                            crate::ui::field::input(&name_input)
-                                .appearance(false)
-                                .bordered(false),
-                            crate::ui::field::FieldKind::Boxed,
-                            name_input.read(cx).focus_handle(cx).is_focused(window),
-                        )
-                        .flex_1()
-                        .min_w_0(),
-                    ),
-                )
-                .child(segmented_row(
-                    p,
-                    "基底",
-                    "theme-editor-mode",
-                    &[("dark", "深色"), ("light", "浅色")],
-                    mode,
-                    |value, _, cx| {
-                        Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            if let Some(draft) = this.theme_editor.as_mut() {
-                                draft.mode = value.to_string();
-                            }
-                            cx.notify();
-                        }))
-                    },
-                    false,
-                    window,
-                    cx,
-                ))
-                .child(
-                    row_frame(p, false).child(label_cell(p, "强调色")).child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(SPACE_SM))
-                            .children(THEME_ACCENTS.iter().map(|(label, hex)| {
-                                let hex = *hex;
-                                let value = settings::parse_hex_color(hex).unwrap_or(0x0067C0);
-                                let selected = accent.eq_ignore_ascii_case(hex);
-                                let color: Hsla = rgb(value).into();
-                                div()
-                                    .id(SharedString::from(format!(
-                                        "theme-editor-accent-{value:06x}"
-                                    )))
-                                    .size(px(22.))
-                                    .rounded(px(theme::RADIUS_PILL))
-                                    .bg(color)
-                                    .border_2()
-                                    .border_color(if selected { p.ink } else { p.stroke })
-                                    .cursor_pointer()
-                                    .hover(move |style| style.border_color(p.muted))
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            if let Some(draft) = this.theme_editor.as_mut() {
-                                                draft.accent = hex.to_string();
-                                            }
-                                            let input = this
-                                                .theme_editor
-                                                .as_ref()
-                                                .map(|draft| draft.accent_input.clone());
-                                            if let Some(input) = input {
-                                                input.update(cx, |state, cx| {
-                                                    state.set_value(hex, window, cx)
-                                                });
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
-                                    .when(selected, |dot| {
-                                        dot.child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .size_full()
-                                                .text_size(crate::theme::font(FONT_TINY))
-                                                .text_color(if *label == "橙" || *label == "青" {
-                                                    rgb(0x1b1c22)
-                                                } else {
-                                                    rgb(0xffffff)
-                                                })
-                                                .child("✓"),
-                                        )
-                                    })
-                            })),
-                    ),
-                )
-                .child(
-                    row_frame(p, false).child(label_cell(p, "HEX")).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(32.))
-                            .px(px(SPACE_SM))
-                            .rounded(px(theme::RADIUS_SM))
-                            .border_1()
-                            .border_color(p.stroke)
-                            .bg(p.card())
-                            .child(
-                                div().flex().items_center().h_full().child(
-                                    crate::ui::field::input(&accent_input)
-                                        .appearance(false)
-                                        .bordered(false),
-                                ),
-                            ),
-                    ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(SPACE_MD))
-                        .child(
-                            widgets::button(
-                                p,
-                                "theme-editor-cancel",
-                                "取消",
-                                ButtonKind::Secondary,
-                            )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, _window, cx| {
-                                    this.theme_editor = None;
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .child(
-                            widgets::button(
-                                p,
-                                "theme-editor-save",
-                                if editing {
-                                    "保存修改"
-                                } else {
-                                    "添加主题"
-                                },
-                                ButtonKind::Primary,
-                            )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.save_theme_editor(window, cx)
-                                },
-                            )),
-                        ),
-                );
-            editor = editor.child(card_footer(
-                p,
-                "自定义主题 = 单一强调色 + 明暗基底，保存后立即应用；手动改主题模式或强调色会退出该主题。",
-            ));
-            section = section.child(editor);
-        }
-
-        section.into_any_element()
-    }
-
-    /// 主题预设区：默认（Apple 基底）+ 5 套预设（黑曜石/深海/暮光/翡翠夜/日光）。
-    fn palette_presets_section(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let active = theme::preset_info(&self.settings.color_palette);
-        let custom_active =
-            self.settings.current_custom_theme_id.is_some() || self.settings.accent_color.is_some();
-        let current_label = if let Some(preset) = active {
-            preset.label.to_string()
-        } else if custom_active {
-            "自定义".to_string()
-        } else {
-            "默认".to_string()
-        };
-        let mut chips = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(SPACE_SM))
-            .px(px(SPACE_LG))
-            .pb(px(SPACE_MD));
-        let system_selected = active.is_none() && !custom_active;
-        chips = chips.child(Self::palette_chip(
-            p,
-            "system",
-            "默认",
-            p.muted,
-            system_selected,
-            cx,
-        ));
-        for preset in theme::PALETTE_PRESETS.iter() {
-            let selected = active.is_some_and(|row| row.id == preset.id);
-            chips = chips.child(Self::palette_chip(
-                p,
-                preset.id,
-                preset.label,
-                Hsla::from(rgb(preset.accent)),
-                selected,
-                cx,
-            ));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .pt(px(SPACE_MD))
-            .border_t_1()
-            .border_color(p.stroke)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(SPACE_MD))
-                    .px(px(SPACE_LG))
-                    .pb(px(SPACE_SM))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_SM))
-                                    .text_color(p.ink)
-                                    .child("主题预设"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_XS))
-                                    .text_color(p.muted)
-                                    .child("预设固定明暗基底与强调色；切模式或选强调色会回到默认"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
-                            .child(current_label),
-                    ),
-            )
-            .child(chips)
-            .into_any_element()
-    }
-
-    /// 主题预设胶囊：色点 + 名称；选中描边/文字取强调色。
-    fn palette_chip(
-        p: &Palette,
-        id: &'static str,
-        label: &'static str,
-        swatch: Hsla,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .id(SharedString::from(format!("settings-preset-{id}")))
-            .h(px(28.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(theme::RADIUS_PILL))
-            .border_1()
-            .border_color(if selected { p.accent } else { p.stroke })
-            .bg(if selected {
-                p.accent_soft()
-            } else {
-                p.hover.opacity(0.0)
-            })
-            .cursor_pointer()
-            .hover(move |style| style.bg(p.hover))
-            .child(
-                div()
-                    .size(px(12.))
-                    .rounded(px(theme::RADIUS_PILL))
-                    .bg(swatch),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(if selected { p.accent } else { p.ink })
-                    .child(label),
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.choose_palette_preset(id, window, cx)
-            }))
-            .into_any_element()
-    }
-
-    /// 外观分区：主题模式 / 字号 / 字重 / 强调色（真实读写）。
+    /// 外观分区：主题模式 / 字体族 / 字号 / 字重 / 密度 / 动效（真实读写）。
     fn appearance_card(
         &mut self,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let preset_active = theme::preset_info(&self.settings.color_palette);
-        let mode = if let Some(preset) = preset_active {
-            if preset.dark { "dark" } else { "light" }
-        } else {
-            match self.settings.theme_mode.as_str() {
-                "dark" => "dark",
-                "light" => "light",
-                _ => "system",
-            }
+        let mode = match self.settings.theme_mode.as_str() {
+            "dark" => "dark",
+            "light" => "light",
+            _ => "system",
         };
         let size = self.settings.font_size_level.min(4) as u8;
         let weight = weight_option(self.settings.font_weight_level);
         let settings_path = settings::settings_path()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|| "（无法定位设置文件）".to_string());
-        let current_accent = self.settings.accent_color.clone();
-        // C12：系统强调色仅在未选自选强调色/自定义主题时生效（禁用态说明原因）。
-        // 截图钩子 ORBIT_START_ACCENT_LOCKED=1 只影响展示，不改用户设置。
-        let accent_locked = accent_locked_hook()
-            || current_accent.is_some()
-            || self.settings.current_custom_theme_id.is_some()
-            || preset_active.is_some();
-        let follow_system = self.settings.follow_system_accent;
-        let follow_row = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(SPACE_MD))
-            .px(px(SPACE_LG))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(p.stroke)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_MD))
-                    .child(
-                        div()
-                            .w(px(20.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(widgets::icon("icons/palette.svg", 16., p.muted)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_SM))
-                                    .text_color(p.ink)
-                                    .child("跟随系统强调色"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_XS))
-                                    .text_color(p.muted)
-                                    .child(if accent_locked {
-                                        "已选择主题预设/自选强调色/自定义主题，系统强调色不生效"
-                                    } else {
-                                        "取 Windows 个性化强调色（Argus 同口径）"
-                                    }),
-                            ),
-                    ),
-            )
-            .child(
-                orbit_toggle_with(
-                    p,
-                    "settings-follow-system-accent",
-                    follow_system,
-                    accent_locked,
-                    "跟随系统强调色",
-                    window,
-                    cx,
-                )
-                .when(!accent_locked, |row| {
-                    row.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.choose_follow_system_accent(!this.settings.follow_system_accent, cx)
-                    }))
-                }),
-            );
 
-        let accent_row = {
-            /// 强调色预设（R11 外观自定义；None 行 = 恢复亮暗默认蓝）。
-            const PRESETS: [(&str, &str); 7] = [
-                ("蓝", "#0067C0"),
-                ("青", "#0A8F8F"),
-                ("绿", "#2E9E5B"),
-                ("橙", "#D97706"),
-                ("红", "#C42B1C"),
-                ("紫", "#7C4DFF"),
-                ("粉", "#D6336C"),
-            ];
-            let default_selected = current_accent.is_none();
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .px(px(SPACE_LG))
-                .py(px(10.))
-                .border_t_1()
-                .border_color(p.stroke)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_MD))
-                        .child(
-                            div()
-                                .w(px(20.))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(widgets::icon("icons/palette.svg", 16., p.muted)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(crate::theme::font(FONT_SM))
-                                        .text_color(p.ink)
-                                        .child("强调色"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(crate::theme::font(FONT_XS))
-                                        .text_color(p.muted)
-                                        .child("按钮、选中态与图表的主色"),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("settings-accent-default")
-                        .h(px(24.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(theme::RADIUS_MD))
-                        .border_1()
-                        .border_color(if default_selected { p.accent } else { p.stroke })
-                        .text_size(crate::theme::font(FONT_TINY))
-                        .text_color(if default_selected { p.accent } else { p.muted })
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(p.hover))
-                        .child("默认")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.choose_accent(None, cx)
-                        })),
-                );
-            for (label, hex) in PRESETS {
-                let value = settings::parse_hex_color(hex).unwrap_or(0x0067C0);
-                let selected = current_accent.as_deref() == Some(hex);
-                let color: Hsla = rgb(value).into();
-                row = row.child(
-                    div()
-                        .id(SharedString::from(format!("settings-accent-{value:06x}")))
-                        .size(px(22.))
-                        .rounded(px(theme::RADIUS_PILL))
-                        .bg(color)
-                        .border_2()
-                        .border_color(if selected { p.ink } else { p.stroke })
-                        .cursor_pointer()
-                        .hover(move |style| style.border_color(p.muted))
-                        .child(if selected {
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size_full()
-                                .text_size(crate::theme::font(FONT_TINY))
-                                .text_color(if label == "橙" || label == "青" {
-                                    rgb(0x1b1c22)
-                                } else {
-                                    rgb(0xffffff)
-                                })
-                                .child("✓")
-                        } else {
-                            div()
-                        })
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.choose_accent(Some(hex), cx)
-                        })),
-                );
-            }
-            row
-        };
-
-        widgets::card(p)
-            .child(card_header(
-                p,
-                "外观",
-                "主题模式、字号与字重会立即写入本机设置文件，并通过事件通知宿主刷新。",
-            ))
+        let mut card = widgets::card(p).child(card_header(
+            p,
+            "外观",
+            "浅色使用飞书配色，深色使用 Linear 配色；字号与字重会立即写入本机设置。",
+        ));
+        card = card
             .child(segmented_row(
                 p,
                 "主题模式",
@@ -7384,6 +6447,7 @@ impl SettingsPage {
                 window,
                 cx,
             ))
+            .child(self.font_family_row(p, window, cx))
             .child(segmented_row(
                 p,
                 "字号",
@@ -7445,13 +6509,8 @@ impl SettingsPage {
                 window,
                 cx,
             ))
-            .child(self.font_family_row(p, window, cx))
-            .child(accent_row)
-            .child(follow_row)
-            .child(self.palette_presets_section(p, cx))
-            .child(self.custom_themes_section(p, window, cx))
-            .child(card_footer(p, format!("设置文件：{settings_path}")))
-            .into_any_element()
+            .child(card_footer(p, format!("设置文件：{settings_path}")));
+        card.into_any_element()
     }
 
     /// 数据分区：只读信息 + 打开数据目录。
@@ -8571,7 +7630,7 @@ impl SettingsPage {
                                 .w(px(96.))
                                 .h(px(32.))
                                 .px(px(SPACE_SM))
-                                .rounded(px(theme::RADIUS_SM))
+                                .rounded(px(crate::theme::radius_control()))
                                 .border_1()
                                 .border_color(p.stroke)
                                 .bg(p.control)
@@ -8685,7 +7744,7 @@ impl SettingsPage {
                                         .w(px(180.))
                                         .h(px(32.))
                                         .px(px(SPACE_SM))
-                                        .rounded(px(theme::RADIUS_SM))
+                                        .rounded(px(crate::theme::radius_control()))
                                         .border_1()
                                         .border_color(p.stroke)
                                         .bg(p.control)
@@ -9840,7 +8899,7 @@ impl SettingsPage {
                             .w(px(96.))
                             .h(px(32.))
                             .px(px(SPACE_SM))
-                            .rounded(px(theme::RADIUS_SM))
+                            .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
                             .bg(p.control)
@@ -9880,7 +8939,7 @@ impl SettingsPage {
                                         .w(px(96.))
                                         .h(px(32.))
                                         .px(px(SPACE_SM))
-                                        .rounded(px(theme::RADIUS_SM))
+                                        .rounded(px(crate::theme::radius_control()))
                                         .border_1()
                                         .border_color(p.stroke)
                                         .bg(p.control)
@@ -9949,7 +9008,7 @@ impl SettingsPage {
                                     .w(px(96.))
                                     .h(px(32.))
                                     .px(px(SPACE_SM))
-                                    .rounded(px(theme::RADIUS_SM))
+                                    .rounded(px(crate::theme::radius_control()))
                                     .border_1()
                                     .border_color(p.stroke)
                                     .bg(p.control)
@@ -10371,7 +9430,7 @@ impl SettingsPage {
                     .max_h(px(192.))
                     .track_scroll(&self.backup_samples_scroll)
                     .overflow_y_scroll()
-                    .rounded(px(RADIUS))
+                    .rounded(px(crate::theme::radius_control()))
                     .border_1()
                     .border_color(p.stroke);
                 let mut shown = 0usize;
@@ -10888,7 +9947,7 @@ impl SettingsPage {
                                     .flex_shrink_0()
                                     .mt(px(4.))
                                     .size(px(5.))
-                                    .rounded(px(RADIUS_PILL))
+                                    .rounded(px(crate::theme::radius_pill()))
                                     .bg(SettingsPage::category_color(p, change.category)),
                             )
                             .child(
@@ -11034,7 +10093,7 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(SPACE_MD))
-            .rounded(px(theme::RADIUS_CARD))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
@@ -11263,7 +10322,7 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(SPACE_MD))
-            .rounded(px(theme::RADIUS_CARD))
+            .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
@@ -11292,7 +10351,7 @@ impl SettingsPage {
                 div()
                     .px(px(SPACE_MD))
                     .py(px(SPACE_SM))
-                    .rounded(px(theme::RADIUS_SM))
+                    .rounded(px(crate::theme::radius_control()))
                     .bg(p.danger.opacity(0.08))
                     .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
@@ -11314,7 +10373,7 @@ impl SettingsPage {
                     div()
                         .h(px(32.))
                         .px(px(SPACE_SM))
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.control)
@@ -11791,7 +10850,6 @@ impl Render for SettingsPage {
             .flex_row()
             .w_full()
             .h_full()
-            .bg(palette.background)
             .child(nav)
             .child(content)
     }
@@ -11823,25 +10881,36 @@ fn nav_item(
     badge: Option<usize>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let active_bg = if p.dark {
+        crate::theme::mix(p.layer, p.ink, 0.07)
+    } else {
+        p.card()
+    };
     let mut item = div()
         .flex()
         .items_center()
-        .gap(px(SPACE_LG))
-        .h(px(ROW_HEIGHT))
-        .px(px(SPACE_LG))
-        .rounded(px(RADIUS_MENU))
+        .gap(px(SPACE_MD))
+        .h(px(44.))
+        .px(px(SPACE_MD))
+        .rounded(px(crate::theme::radius_control()))
+        .border_1()
+        .border_color(if active {
+            p.stroke
+        } else {
+            p.stroke.opacity(0.)
+        })
         .cursor_pointer()
         .text_size(crate::theme::font(FONT_SM));
     if active {
         item = item
-            .bg(p.accent_soft())
-            .text_color(p.accent)
+            .bg(active_bg)
+            .text_color(p.ink)
             .font_weight(FontWeight::MEDIUM);
     } else {
         item = item.text_color(p.ink);
     }
-    let icon_color = if active { p.accent } else { p.muted };
-    let hover_bg = if active { p.accent_soft() } else { p.hover };
+    let icon_color = if active { p.ink } else { p.muted };
+    let hover_bg = if active { active_bg } else { p.hover };
     item.child(widgets::icon(section.icon(), ICON_MD, icon_color))
         .child(div().flex_1().min_w_0().truncate().child(section.label()))
         .when_some(badge.filter(|count| *count > 0), |item, count| {
@@ -11992,7 +11061,7 @@ fn conflict_payload_column(p: &Palette, title: &'static str, payload: &str) -> A
         .child(
             div()
                 .max_h(px(220.))
-                .rounded(px(RADIUS))
+                .rounded(px(crate::theme::radius_control()))
                 .border_1()
                 .border_color(p.stroke)
                 .bg(p.control)
@@ -12381,7 +11450,7 @@ fn note_line(p: &Palette, text: &'static str) -> Div {
             div()
                 .mt(px(6.))
                 .size(px(4.))
-                .rounded(px(RADIUS_PILL))
+                .rounded(px(crate::theme::radius_pill()))
                 .bg(p.faint),
         )
         .child(
@@ -12446,7 +11515,7 @@ fn render_error_banner(p: &Palette, message: &str) -> AnyElement {
         .items_center()
         .gap(px(SPACE_MD))
         .w_full()
-        .rounded(px(RADIUS_MENU))
+        .rounded(px(crate::theme::radius_menu()))
         .border_1()
         .border_color(p.danger)
         .bg(p.danger.opacity(0.12))
