@@ -14,8 +14,8 @@ import {
   createTaskFromQuickInput,
   detailPaneOpen,
   dropTaskOnCalendar,
+  holidayByDate,
   holidayUpdating,
-  holidays,
   loadHolidays,
   newTaskOpen,
   newTaskPresetDue,
@@ -260,12 +260,6 @@ export function CalendarView() {
     untracked(() => void loadHolidays());
   });
 
-  const holidayMap = computed(() => {
-    const map = new Map<string, HolidayInfo>();
-    for (const row of holidays()) map.set(row.date, row);
-    return map;
-  });
-
   const projectColorMap = computed(() => {
     const map = new Map<number, string>();
     for (const project of projects()) map.set(project.id, project.hex_color);
@@ -486,7 +480,7 @@ export function CalendarView() {
                               date={date()!}
                               selected={selectedDay() === dayMs}
                               tasks={tasksOnDay(dayMs)}
-                              holiday={holidayMap().get(ymd(date()!)) ?? null}
+                              holiday={holidayByDate().get(ymd(date()!)) ?? null}
                               projectColor={projectColor}
                               onSelect={() => selectDate(date()!)}
                               onOpenTask={(task) => void selectTask(task.id)}
@@ -536,7 +530,7 @@ export function CalendarView() {
                       date={new Date(day())}
                       selected={selectedDay() === day()}
                       tasks={tasksOnDay(day())}
-                      holiday={holidayMap().get(ymd(new Date(day()))) ?? null}
+                      holiday={holidayByDate().get(ymd(new Date(day()))) ?? null}
                       projectColor={projectColor}
                       onSelect={() => selectedDay.set(day())}
                       onOpenTask={(task) => void selectTask(task.id)}

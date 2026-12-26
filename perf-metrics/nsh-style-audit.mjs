@@ -714,6 +714,31 @@ ok(
     settingsAdvanced.includes('accessibilityLabel="切换运行时采样"'),
 );
 
+ok(
+  "第 80 轮 P1 节假日 O(1) 索引（共享 computed Map/日历复用/首条语义）",
+  fs.existsSync(path.join(APP, "app/holiday_index.ts")) &&
+    read("app/holiday_index.ts").includes("export function buildHolidayMap") &&
+    store.includes("export const holidayByDate = computed") &&
+    store.includes("lookupHoliday(holidayByDate(), dayMs)") &&
+    calendar.includes("holidayByDate().get(") &&
+    !calendar.includes("const holidayMap = computed"),
+);
+ok(
+  "第 80 轮 P2 搜索小写索引复用（按快照引用缓存/非搜索零构建）",
+  fs.existsSync(path.join(APP, "app/search_cache.ts")) &&
+    read("app/search_cache.ts").includes("export function buildTaskSearchIndex") &&
+    store.includes("taskSearchCache") &&
+    store.includes("searchIndexFor(source)") &&
+    store.includes("matchesTaskSearchIndex(searchIndex, i, q)") &&
+    !store.includes("t.title.toLowerCase().includes(q) ||"),
+);
+ok(
+  "第 80 轮 P3 启动偏好并行读取（Promise.all 保持顺序与容错）",
+  store.includes("const PREFERENCE_STORAGE_KEYS = [") &&
+    store.includes("PREFERENCE_STORAGE_KEYS.map(async (key) => [key, await Storage.getItem(key)] as const)") &&
+    store.includes("const pref: Record<string, string | null> = Object.fromEntries(entries)"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

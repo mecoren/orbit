@@ -117,6 +117,12 @@ import { purgeExpiredToast, sortTrashRows } from "./trash";
 import { appendReminderQueue } from "./reminder_queue";
 import { createRefreshCoalescer } from "./refresh_coalesce";
 import { DESC_PREVIEW_DELAY_DEFAULT, normalizeDescPreviewDelay } from "./desc_preview";
+import { buildHolidayMap, lookupHoliday } from "./holiday_index";
+import {
+  buildTaskSearchIndex,
+  matchesTaskSearchIndex,
+  type TaskSearchIndex,
+} from "./search_cache";
 
 export type Phase = "booting" | "unlock" | "ready" | "error";
 export type LayoutKey = "list" | "table" | "board" | "calendar" | "matrix";
@@ -585,6 +591,8 @@ export const conflicts = signal<SyncConflict[]>([]);
 export const cloudBackups = signal<CloudBackupEntry[]>([]);
 export const holidays = signal<HolidayInfo[]>([]);
 export const holidayMeta = signal<HolidayMeta | null>(null);
+/** 节假日按本地日期建索引：月/年视图与 holidayOn 共用，避免逐格扫描。 */
+export const holidayByDate = computed(() => buildHolidayMap(holidays()));
 export const dayPlan = signal<DayPlan | null>(null);
 export const dayPlanPrefs = signal<DayPlanPrefs | null>(null);
 export const reviewDue = signal<ProjectReviewStatus[]>([]);
@@ -1284,6 +1292,16 @@ export const taskById = computed(() => {
   return map;
 });
 
+/** 搜索小写索引缓存（bounded-by-data：只留最近一次任务快照数组，换快照引用即替换）。 */
+let taskSearchCache: { source: Task[]; index: TaskSearchIndex } | null = null;
+
+function searchIndexFor(source: Task[]): TaskSearchIndex {
+  if (taskSearchCache != null && taskSearchCache.source === source) return taskSearchCache.index;
+  const index = buildTaskSearchIndex(source);
+  taskSearchCache = { source, index };
+  return index;
+}
+
 /** 当前视图的任务（搜索优先于视图；已完成默认隐藏，done 视图除外）。
  *  单遍过滤：视图谓词 + 状态/优先级 + 隐藏完成 + 保存筛选合并一次遍历，避免 20k 库多轮数组分配。 */
 export const visibleTasks = computed(() => {
@@ -1301,12 +1319,9 @@ export const visibleTasks = computed(() => {
     (cond != null && cond.status === "done") || isDoneOnlyStatusFilter(activeStatus);
   const hideDone = viewKey !== "done" && !showDone() && !filterWantsDone;
 
+  let searchIndex: TaskSearchIndex | null = q ? searchIndexFor(source) : null;
   let matchView: (t: Task) => boolean = () => true;
-  if (q) {
-    // 搜索优先于视图：全库匹配标题/描述，不套视图过滤。
-    matchView = (t) =>
-      t.title.toLowerCase().includes(q) || (t.description ?? "").toLowerCase().includes(q);
-  } else {
+  if (!q) {
     switch (viewKey) {
       case "myday":
         matchView = (t) => inMyDay(t, today);
@@ -1354,8 +1369,13 @@ export const visibleTasks = computed(() => {
   }
   const hasStatus = activeStatus.length > 0;
   const out: Task[] = [];
-  for (const t of source) {
-    if (!matchView(t)) continue;
+  for (let i = 0; i < source.length; i += 1) {
+    const t = source[i];
+    if (searchIndex != null) {
+      if (!matchesTaskSearchIndex(searchIndex, i, q)) continue;
+    } else if (!matchView(t)) {
+      continue;
+    }
     if (hideDone && t.done !== 0) continue;
     if (hasStatus && !statusFilterMatches(t, activeStatus)) continue;
     if (activePriority != null && t.priority !== activePriority) continue;
@@ -4069,6 +4089,29 @@ export function deleteCustomTheme(id: string) {
   showToast(`已删除自定义主题「${target.name}」`);
 }
 
+/** 启动偏好读取键（并行读取，减少逐键串行 Storage 等待）。 */
+const PREFERENCE_STORAGE_KEYS = [
+  "orbit_notify",
+  "orbit_appearance",
+  "orbit_font_size_level",
+  "orbit_ui_scale",
+  "orbit_font_weight_level",
+  "orbit_accent",
+  "orbit_theme_preset",
+  "orbit_custom_themes",
+  "orbit_custom_theme_id",
+  "orbit_sidebar_collapsed",
+  "orbit_capacity_budget_minutes",
+  "orbit_layout",
+  "orbit_sort_key",
+  "orbit_sort_dir",
+  "orbit_show_done",
+  "orbit_calendar_basis",
+  "orbit_desc_preview",
+  "orbit_desc_preview_delay",
+  "orbit_reminder_interval_minutes",
+] as const;
+
 export async function loadPreferences() {
   sharedPrefsLoading = true;
   try {
@@ -4085,19 +4128,22 @@ export async function loadPreferences() {
     } catch {
       // 无共享镜像时退回纯本地偏好
     }
-    const notify = await Storage.getItem("orbit_notify");
-    notifyEnabled.set(notify === "1");
-    const appearance = await Storage.getItem("orbit_appearance");
+    const entries = await Promise.all(
+      PREFERENCE_STORAGE_KEYS.map(async (key) => [key, await Storage.getItem(key)] as const),
+    );
+    const pref: Record<string, string | null> = Object.fromEntries(entries);
+    notifyEnabled.set(pref.orbit_notify === "1");
+    const appearance = pref.orbit_appearance;
     if (appearance === "light" || appearance === "dark" || appearance === "system") {
       setAppearance(appearance);
     }
-    const levelRaw = await Storage.getItem("orbit_font_size_level");
+    const levelRaw = pref.orbit_font_size_level;
     const level = levelRaw == null || levelRaw === "" ? Number.NaN : Number(levelRaw);
     if (Number.isFinite(level) && level >= 0 && level <= 4) {
       setFontSizeLevel(level);
     } else {
       // 兼容上一版「界面缩放」持久化：按最接近的档位映射。
-      const scale = Number(await Storage.getItem("orbit_ui_scale"));
+      const scale = Number(pref.orbit_ui_scale);
       if (Number.isFinite(scale) && scale >= 80 && scale <= 110) {
         let nearest = 0;
         for (let i = 1; i < FONT_SIZE_SCALES.length; i += 1) {
@@ -4111,16 +4157,16 @@ export async function loadPreferences() {
         fontSizeLevel.set(nearest);
       }
     }
-    const weightRaw = await Storage.getItem("orbit_font_weight_level");
+    const weightRaw = pref.orbit_font_weight_level;
     const weight = weightRaw == null || weightRaw === "" ? Number.NaN : Number(weightRaw);
     if (Number.isFinite(weight) && weight >= 0 && weight <= 4) {
       fontWeightLevel.set(weight);
     }
-    const accent = await Storage.getItem("orbit_accent");
+    const accent = pref.orbit_accent;
     if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);
-    const presetSaved = await Storage.getItem("orbit_theme_preset");
+    const presetSaved = pref.orbit_theme_preset;
     if (presetSaved != null && presetSaved !== "") themePresetId.set(presetSaved);
-    const customsRaw = await Storage.getItem("orbit_custom_themes");
+    const customsRaw = pref.orbit_custom_themes;
     if (customsRaw != null && customsRaw !== "") {
       try {
         const parsed = JSON.parse(customsRaw) as unknown;
@@ -4141,15 +4187,13 @@ export async function loadPreferences() {
         // 损坏数据不覆盖原值，忽略加载
       }
     }
-    const activeCustom = await Storage.getItem("orbit_custom_theme_id");
+    const activeCustom = pref.orbit_custom_theme_id;
     if (activeCustom && customThemes().some((row) => row.id === activeCustom)) {
       customThemeId.set(activeCustom);
     }
-    const collapsed = await Storage.getItem("orbit_sidebar_collapsed");
-    if (collapsed === "1") sidebarCollapsed.set(true);
-    const budget = parseCapacityBudget(await Storage.getItem("orbit_capacity_budget_minutes"));
-    capacityBudget.set(budget);
-    const savedLayout = await Storage.getItem("orbit_layout");
+    if (pref.orbit_sidebar_collapsed === "1") sidebarCollapsed.set(true);
+    capacityBudget.set(parseCapacityBudget(pref.orbit_capacity_budget_minutes));
+    const savedLayout = pref.orbit_layout;
     if (
       savedLayout === "list" ||
       savedLayout === "table" ||
@@ -4159,7 +4203,7 @@ export async function loadPreferences() {
     ) {
       layout.set(savedLayout);
     }
-    const savedSortKey = await Storage.getItem("orbit_sort_key");
+    const savedSortKey = pref.orbit_sort_key;
     if (
       savedSortKey === "manual" ||
       savedSortKey === "due" ||
@@ -4171,19 +4215,15 @@ export async function loadPreferences() {
     ) {
       sortKey.set(savedSortKey);
     }
-    const savedSortDir = await Storage.getItem("orbit_sort_dir");
+    const savedSortDir = pref.orbit_sort_dir;
     if (savedSortDir === "asc" || savedSortDir === "desc") sortDir.set(savedSortDir);
-    const savedShowDone = await Storage.getItem("orbit_show_done");
-    if (savedShowDone === "1") showDone.set(true);
-    const savedBasis = await Storage.getItem("orbit_calendar_basis");
-    if (savedBasis === "start") calendarBasis.set("start");
-    const savedDescPreview = await Storage.getItem("orbit_desc_preview");
-    if (savedDescPreview === "0") descPreviewEnabled.set(false);
-    const savedDescDelay = await Storage.getItem("orbit_desc_preview_delay");
-    if (savedDescDelay != null) {
-      descPreviewDelayMs.set(normalizeDescPreviewDelay(savedDescDelay));
+    if (pref.orbit_show_done === "1") showDone.set(true);
+    if (pref.orbit_calendar_basis === "start") calendarBasis.set("start");
+    if (pref.orbit_desc_preview === "0") descPreviewEnabled.set(false);
+    if (pref.orbit_desc_preview_delay != null) {
+      descPreviewDelayMs.set(normalizeDescPreviewDelay(pref.orbit_desc_preview_delay));
     }
-    const savedInterval = Number(await Storage.getItem("orbit_reminder_interval_minutes"));
+    const savedInterval = Number(pref.orbit_reminder_interval_minutes);
     if (Number.isFinite(savedInterval) && savedInterval > 0) {
       constantReminderDefaultMinutes.set(Math.round(savedInterval));
     }
@@ -4927,13 +4967,9 @@ export async function setHolidayAuto(enabled: boolean) {
   }
 }
 
-/** 日界 → 节假日标注（YYYY-MM-DD 本地口径）。 */
+/** 日界 → 节假日标注（YYYY-MM-DD 本地口径；走共享索引 O(1)）。 */
 export function holidayOn(dayMs: number): HolidayInfo | null {
-  const date = new Date(dayMs);
-  const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-    date.getDate(),
-  ).padStart(2, "0")}`;
-  return holidays().find((row) => row.date === key) ?? null;
+  return lookupHoliday(holidayByDate(), dayMs);
 }
 
 // ══════════════ 规划今天 ══════════════

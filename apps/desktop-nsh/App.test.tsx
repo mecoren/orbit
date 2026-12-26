@@ -108,6 +108,8 @@ import {
   platformArchLabel,
 } from "./app/about";
 import { hiddenSelectionCount } from "./app/batch_selection";
+import { buildHolidayMap, holidayDateKey, lookupHoliday } from "./app/holiday_index";
+import { buildTaskSearchIndex, matchesTaskSearchIndex } from "./app/search_cache";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -2743,6 +2745,52 @@ test("maps toolbar filters, preview delay and runtime labels like Tauri", () => 
   expect(hiddenSelectionCount(new Set(), new Set([1, 2]))).toBe(0);
   expect(hiddenSelectionCount(new Set([1, 2]), new Set([2, 3]))).toBe(1);
   expect(hiddenSelectionCount(new Set([1, 2]), new Set())).toBe(2);
+});
+
+test("indexes holidays by local date and reuses lowercased task search text", () => {
+  const rows = [
+    { date: "2026-01-01", name: "元旦" },
+    { date: "2026-10-01", name: "国庆" },
+    { date: "2026-01-01", name: "重复日期" },
+  ];
+  const map = buildHolidayMap(rows);
+  // 与 Array.find 同语义：重复日期保留首条。
+  expect(map.size).toBe(2);
+  expect(map.get("2026-01-01")?.name).toBe("元旦");
+  const day = new Date(2026, 0, 1, 12, 0, 0).getTime();
+  expect(holidayDateKey(day)).toBe("2026-01-01");
+  expect(lookupHoliday(map, day)?.name).toBe("元旦");
+  expect(lookupHoliday(map, new Date(2026, 0, 2).getTime())).toBeNull();
+  expect(lookupHoliday(new Map(), day)).toBeNull();
+
+  const index = buildTaskSearchIndex([
+    { title: "写周报", description: "含 PDF 附件" },
+    { title: "Buy Milk", description: null },
+    { title: "", description: "Only Desc" },
+  ]);
+  expect(index.titles).toEqual(["写周报", "buy milk", ""]);
+  expect(index.descriptions).toEqual(["含 pdf 附件", "", "only desc"]);
+  expect(matchesTaskSearchIndex(index, 0, "周报")).toBe(true);
+  expect(matchesTaskSearchIndex(index, 0, "pdf")).toBe(true);
+  expect(matchesTaskSearchIndex(index, 1, "milk")).toBe(true);
+  expect(matchesTaskSearchIndex(index, 1, "pdf")).toBe(false);
+  expect(matchesTaskSearchIndex(index, 2, "desc")).toBe(true);
+  expect(matchesTaskSearchIndex(index, 0, "")).toBe(false);
+});
+
+test("boots with parallel-loaded layout and preview delay preferences", async () => {
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    platform: "windows",
+    storage: { orbit_layout: "table", orbit_desc_preview_delay: "1500" },
+  });
+  await app.waitFor("id:table-list", { timeout: 15000 });
+  await app.press("label:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+  await app.press("id:settings-nav-todo");
+  await app.waitFor("text:悬浮预览延迟", { timeout: 15000 });
+  expect(app.texts()).toContain("1.5 秒");
 });
 
 test("saves current list filter, edits and deletes from the sidebar with confirmation", async () => {
