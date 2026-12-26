@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### CMP 第四十二轮：端到端可发布交付——交互升级、功能复核、性能 A/B 与发版彩排（2026-12-26）
+
+- **第四十一轮收尾**：`feat/cmp-r41-capture` 快进合入 `main`；清理 `QuickParse` / `QuickAddSheet` 两条编译警告；文档链补齐（`PLAN-2026-12-25-round41`、PARITY 一之三十二、README、CHANGELOG、`parity-check` 4 项断言）。
+- **参考开源交互升级**：共享元素展开来源键与行底色容器（c001apk `FeedExpansion`：`orbitExpansionSourceKey`、`OrbitTaskRow` 补 `sourceKey` / `containerColor`）；按压高光（Melox `InteractiveHighlight`：`PressHighlight` 纯函数 + `Modifier.orbitPressHighlight` 径向渐变、弹簧扩散/收回、减弱动态直落，`OrbitChip` / `OrbitIconButton` 接入）；设置项搜索（`SettingsSearch` 17 条入口全词匹配 + 设置主页搜索框/结果卡直达，无匹配可操作提示）；`Round42InteractionTest` 3 例 + `Round42InteractionUiTest` 2 例。
+- **功能复核**：以 `apps/mobile-flutter` 35 条 GoRoute / 35 个页面文件 / 6 弹层 / 4 个列表视图逐项对照 CMP（42 个 Screen），**0 未登记缺口**（边界维持 PARITY §二）；`parity-check` / `parity-report` 全绿。
+- **依赖复核**：Maven Central / Google Maven 复查最新稳定版，kotlinx-datetime **0.9.0 → 0.9.1**（Android `TimeZone.toString` R8 警告/隐藏 API bug-fix）升级并回归；其余锁版均为最新稳定（coroutines 1.11.0 / serialization 1.13.0 / cryptography 0.6.0 / Ktor 3.6.3 / Miuix 0.9.5-rc06 / CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4 / activity 1.13.1 / fragment 1.9.2 / biometric 1.4.0）。
+- **性能 A/B 与记分板**：模拟器 `Pixel_10_Pro_XL`（`sdk_gphone16k_x86_64` API 37 / 16KB / SwiftShader）Release 0.1.5/11 实测冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、PSS 中位 **42.2MB**、jank software-gpu SKIP（`cmp-mobile --gate --allow-jank-skip --record` 通过并回写）；Flutter 参照 x86_64 release split APK 39,884,904 B 在同模拟器启动即 `libflutter.so` SIGSEGV（环境边界，不伪造 A/B）；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,308.09×**、100k **172,014.18×**、2k 批量 2,881B / 4,298.93× 与 21,554.02×、结构变更 ≥30,505×；20k 搜索编辑后 3.107ms、统计 0.597ms）。
+- **发版彩排与终验**：`desktopTest --rerun-tasks` **447/447 ×2**（122 suites，0 fail / 0 skip，7m40s / 7m39s）；Debug APK **20,296,515 B** / Release unsigned **4,131,997 B** / AAB **8,944,155 B** / desktop app **136,263,082 B（247 文件）**；`aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 / targetSdk 36；10 项静态/发版门禁 ×2 全绿、`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-26.md`；PLAN/PARITY/README/RELEASE/账本回填。
+
 ### NSH 第 79 轮：功能对齐 / UI 优化 / 性能优化（2026-12-26）
 
 - **功能对齐（F1–F8）**：回收站保留期文案对齐（`N 天后自动清除` / 永久档删除日期）、清理过期如实汇报 guarded 未同步墓碑、彻底删除/清空 5 秒撤销窗口与恢复/彻底删除/清空/清理过期确认（清空与清理两段确认、永久档禁用清理）；本地任意 `.orfullsync` 导入与富预览（设备/版本/表计数/样例/schema 勾选）；云端 schema 不一致必须勾选强制恢复并传 `ignore_schema_mismatch`；保存同步配置明文 HTTP 警示、忘记本机同步密码缓存（`sync.crypto.forget`）、同步历史类型/状态点/耗时/冲突计数中文化；明文导出确认与墓碑开关；批量删除确认与进行中/待办/取消收藏/移出我的一天；详情标签就地新建并挂载、评论多行发送与删除确认、子任务删除确认、描述 5000 字计数与 Ctrl+Enter；到期提醒有界队列（当前 toast 关闭后继续、窗口隐藏不积压）；主密码/项目/标签/评论错误反馈、triage 在途防连发与失败不推进、详情仅刷新当前任务、提醒编辑先建后删、批量撤销清理重复下一期、看板归档项目回落未分组、窄窗切视图收起详情、规划今天 48 档时间/粒度 5–60/兜底 120/超载警告/起止时段。
