@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI R69：Arke 双色板/布局收口 + 功能对齐 / UI 优化 / 性能优化（2026-12-27）
+
+- **工具链与基线**：复查 crates.io：`gpui 0.3.0` / `gpui-kit 1.1.0` 为当前最新发布版（锁定不变，无更新预发布）；`git fetch` 合入并发 `origin/main`（NSH 第 81 轮基线与 docs/68），GPUI 文档顺延 `docs/69_gpui-r69-e2e-2026-12-27.md`。
+- **阶段一 功能对齐**：接管并发 WIP（浅色飞书 / 深色 Linear 内部双色板 + Arke 固定形状/字阶/几何、纸面容器、侧栏/工具行/状态行、菜单/详情/视图选项浮层、外观设置精简）；视图选项浮层 10 槽位键盘焦点闭环（Tab/方向键/Home/End/Enter/Space/Esc + aria + 焦点归还 + 键盘焦点视觉）；详情预览栏默认内容宽 22% clamp 280–380、`resolve_details_width` 未持久化走默认、双击复位；门禁/探针同步新规格（style-audit 108→120、geometry/DPI 矩阵/capture-screens 去停用预设钩子）；Tauri↔GPUI 功能面复核无未处置缺口；`pure_logic` 197 / `workflow` 4 / `ui_behavior` 6。
+- **阶段二 UI 优化**：视图选项浮层 120ms 退场淡出（进入 180ms ease-out + 4px NUDGE）；键盘焦点环改 2px 内描边（`ui::motion::focus_ring` + `widgets::keyboard_focus` 统一继承）；窄窗 <1000px 视图切换收起为当前视图 + 下箭头单按钮；详情头部动作钮收敛 26px 无边框安静图标钮；空态对齐 Arke 32/15/12；Toast 补 `elev_float` 阴影；style-audit 121/121；visual-baseline 按新 UI 重录复验 6/6 全 0、geometry OK ×2、e2e 21/21、14 场景截图目检；`pure_logic` 198。
+- **阶段三 性能优化**：`ListRow` 段头装箱（枚举 16B 级）100k `listProjectionAllocBytes` 6,088,848→2,728,720（−55.2%）、20k −59.0%、1k −57.3%；搜索索引 `GramMap` + `GramHasher`（u64 二元组键折叠高低 32 位 + Fx rotate-multiply）100k `searchIndexBuildMs` 101.441→92.851（−8.5%）、`searchIndexQueryMs` −34.8%、索引字节不变；后台请求轮询迁独立 OS 线程 + `Palette::of` Cell 缓存；`pure_logic` 199。
+- **验证**：fmt/check/clippy 0；`gpui-scorecard --check/--record/--gate` 回写 1000/20000/100000 基线；20k 真机探针（`IdleSettleMs 30000`）674ms / 96.7MB / idle 0.62% / render p95 0.437ms 回写 `baselines.json#gpui`（阈值未放宽）；release exe 38,515,200 B + NSIS 10,474,293 B；`gpui-gate --gate` 14 项、`parity-report` 14/14、`audit-unbounded --gate` 0 违规；详见 `docs/69_gpui-r69-e2e-2026-12-27.md`。
+
 ### NSH 第 80 轮：功能对齐 / UI 优化 / 性能优化（2026-12-27）
 
 - **工具链**：升级至互联网最新 nsh nightly **`0.11.1 (64ccb79 nightly 2026-12-26)`**（官方 tag/SHA256 一致），`nsh-core = "=0.11.1"`（lock 同步 `nsh-macros 0.11.1` / `read-fonts 0.47.0` / `skrifa 0.50.0`）；`nsh-kit` 无独立包，随行 `nsh/base`。
