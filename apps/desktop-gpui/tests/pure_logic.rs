@@ -1156,6 +1156,15 @@ fn view_options_focus_step_wraps_across_all_ten_slots() {
 }
 
 #[test]
+fn view_switcher_collapses_to_compact_below_1000px() {
+    assert!(theme::view_switcher_compact(900.));
+    assert!(theme::view_switcher_compact(999.));
+    assert!(!theme::view_switcher_compact(1000.));
+    assert!(!theme::view_switcher_compact(1280.));
+    assert!(!theme::view_switcher_compact(f32::NAN));
+}
+
+#[test]
 fn nav_width_clamps_to_argus_range() {
     assert_eq!(theme::clamp_nav_width(f32::INFINITY), theme::NAV_WIDTH);
     assert_eq!(theme::clamp_nav_width(100.), theme::NAV_MIN_WIDTH);

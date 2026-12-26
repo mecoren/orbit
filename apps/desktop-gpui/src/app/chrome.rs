@@ -298,7 +298,7 @@ impl OrbitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.view_options_open {
+        if !self.view_options_open && !self.view_options_leaving {
             return None;
         }
         let viewport = window.viewport_size();
@@ -544,15 +544,28 @@ impl OrbitApp {
                     })),
             );
         let seq = self.view_options_seq;
-        let animated = panel.relative().with_animation(
-            ("view-options-enter", seq),
-            Animation::new(crate::ui::motion::duration(crate::ui::motion::BASE))
-                .with_easing(crate::ui::motion::ease_out()),
-            |el, delta| {
-                el.opacity(delta)
-                    .top(px((1. - delta) * crate::ui::motion::NUDGE))
-            },
-        );
+        // 进入 180ms ease-out + 4px NUDGE；退出 120ms ease-in 淡出（Arke `EXIT`）。
+        let animated = if self.view_options_open {
+            panel.relative().with_animation(
+                ("view-options-enter", seq),
+                Animation::new(crate::ui::motion::duration(crate::ui::motion::BASE))
+                    .with_easing(crate::ui::motion::ease_out()),
+                |el, delta| {
+                    el.opacity(delta)
+                        .top(px((1. - delta) * crate::ui::motion::NUDGE))
+                },
+            )
+        } else {
+            panel.relative().with_animation(
+                ("view-options-leave", seq),
+                Animation::new(crate::ui::motion::duration(crate::ui::motion::EXIT))
+                    .with_easing(crate::ui::motion::ease_in()),
+                |el, delta| {
+                    el.opacity(1. - delta)
+                        .top(px(delta * crate::ui::motion::NUDGE))
+                },
+            )
+        };
         Some(
             div()
                 .absolute()
@@ -623,32 +636,10 @@ impl OrbitApp {
                 }))
                 .into_any_element()
             });
-            // Arke 分段控件 + 尾部下箭头：五个视图图标同轨切换，箭头展开视图选项浮层。
-            let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
-                .into_iter()
-                .map(|mode| {
-                    crate::ui::segmented::SegmentItem::icon(
-                        mode.icon(),
-                        mode.label(),
-                        self.prefs.view_mode == mode,
-                    )
-                })
-                .collect();
-            let views = cx.entity().downgrade();
-            let mut switcher = crate::ui::segmented::segments_at_epoch(
-                &p,
-                "view-modes",
-                &segments,
-                move |index, _: &ClickEvent, _window, cx| {
-                    let mode = ViewMode::ALL[index];
-                    views
-                        .update(cx, |this, cx| this.set_view_mode(mode, cx))
-                        .ok();
-                },
-                self.page_seq,
-                window,
-                cx,
-            );
+            // Arke 分段控件 + 尾部下箭头：五个视图图标同轨切换，箭头展开视图选项浮层；
+            // 窄窗（<1000px）收起为「当前视图 + 下箭头」单按钮（点击同样开选项浮层）。
+            let compact =
+                crate::theme::view_switcher_compact(f32::from(window.viewport_size().width));
             let chevron_bounds = self.view_options_bounds.clone();
             let open = self.view_options_open;
             let chevron = div()
@@ -673,8 +664,70 @@ impl OrbitApp {
                     }
                 }))
                 .child(widgets::glyph(icons::CHEVRON_DOWN, 12.));
-            // 让箭头与分段轨道视觉连成一体：外层同底同高。
-            switcher = switcher.child(chevron);
+            let switcher = if compact {
+                let current = self.prefs.view_mode;
+                let track_bg = if p.dark {
+                    p.background
+                } else {
+                    p.on_card(p.ink.opacity(0.06))
+                };
+                div()
+                    .id("view-modes-compact")
+                    .flex()
+                    .items_center()
+                    .h(px(28.))
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded(px(crate::theme::radius_segment_track()))
+                    .bg(track_bg)
+                    .child(
+                        div()
+                            .id("view-mode-compact")
+                            .h(px(24.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(crate::theme::radius_segment_pill()))
+                            .cursor_pointer()
+                            .role(Role::Button)
+                            .aria_label(format!("当前视图：{}，点击切换", current.label()))
+                            .hover(move |style| style.bg(p.hover))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_view_options(window, cx);
+                            }))
+                            .child(widgets::icon(current.icon(), 16., p.ink)),
+                    )
+                    .child(chevron)
+            } else {
+                let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
+                    .into_iter()
+                    .map(|mode| {
+                        crate::ui::segmented::SegmentItem::icon(
+                            mode.icon(),
+                            mode.label(),
+                            self.prefs.view_mode == mode,
+                        )
+                    })
+                    .collect();
+                let views = cx.entity().downgrade();
+                crate::ui::segmented::segments_at_epoch(
+                    &p,
+                    "view-modes",
+                    &segments,
+                    move |index, _: &ClickEvent, _window, cx| {
+                        let mode = ViewMode::ALL[index];
+                        views
+                            .update(cx, |this, cx| this.set_view_mode(mode, cx))
+                            .ok();
+                    },
+                    self.page_seq,
+                    window,
+                    cx,
+                )
+                .child(chevron)
+            };
             trailing.push(switcher.into_any_element());
             trailing.push(
                 widgets::icon_button(&p, "details-toggle", icons::PANEL, 28., self.details_open)

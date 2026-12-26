@@ -96,6 +96,18 @@ pub fn transition_ms(ms: u64, easing: impl Fn(f32) -> f32 + 'static) -> Transiti
     Transition::new(duration(Duration::from_millis(ms))).ease(easing)
 }
 
+/// 键盘焦点环（Arke / Argus）：2px 内描边（inset spread）不参与布局，
+/// 叠在填充/描边之上仍可见（配合 `focus_visible` 只在键盘导航后显示）。
+pub fn focus_ring(color: Hsla) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    }]
+}
+
 fn shadow(alpha: f32, y: f32, blur: f32, inset: bool, light: bool) -> BoxShadow {
     BoxShadow {
         color: if light {

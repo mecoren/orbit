@@ -337,8 +337,9 @@ pub fn card(
         .border_1()
         .border_color(p.stroke_strong)
         .rounded(px(crate::theme::radius_toast()))
-        // Argus 浮层一律不透明、无投影。
+        // Arke `elev_float`：轻提示浮起档阴影。
         .bg(p.flyout.opacity(1.))
+        .shadow(crate::ui::motion::float_shadow_for(p.dark))
         .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
         .on_hover(move |hovered, window, cx| {

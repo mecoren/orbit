@@ -857,6 +857,8 @@ pub struct OrbitApp {
     view_options_focus_idx: usize,
     /// 浮层焦点环仅在键盘导航后显示（鼠标打开不抢焦点视觉，Arke 同口径）。
     view_options_keyboard: bool,
+    /// 浮层正在播 120ms 退场淡出（Arke `EXIT` 档；结束后卸载）。
+    view_options_leaving: bool,
     /// 右下角操作反馈（Argus Toast 栈；独立宿主，ticker 只重绘自身，P14）。
     toast_host: Entity<crate::ui::toast::ToastHost>,
     /// 验收探针：Toast 场景只推一次。
@@ -1545,6 +1547,7 @@ impl OrbitApp {
             view_options_focus,
             view_options_focus_idx: 0,
             view_options_keyboard: false,
+            view_options_leaving: false,
             toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
             toast_probed: false,
             focus_probe: 0,
