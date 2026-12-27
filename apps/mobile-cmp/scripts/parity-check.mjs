@@ -564,6 +564,35 @@ check('第四十二轮：设置项搜索索引与设置页搜索框',
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round42InteractionUiTest.kt')));
 check('第四十二轮：依赖复核（kotlinx-datetime 0.9.1 升级）', catalog.includes('datetime = "0.9.1"'));
 
+// 4.44 第四十四轮：运行时 1000× 门禁 / 功能覆盖 / UI 表现力
+const r44SearchIndex = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchIndex.kt');
+const r44Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r44Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r44CommandCatalog = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r44ScorecardBaseline = readFileSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json'), 'utf8');
+check('第四十四轮：搜索 bigram 倒排剪枝 + 结构变更日期桶增量 + 热路径单槽快路径',
+  r44SearchIndex.includes('class SearchGramIndex') && r44SearchIndex.includes('fun candidates(') &&
+  r44SearchIndex.includes('incrementalBuckets(') &&
+  r44Repo.includes('index.candidates(qLower)') && r44Repo.includes('taskListMemo') &&
+  r44ScorecardBaseline.includes('"searchMissSpeedup"') && r44ScorecardBaseline.includes('"filterWarmSpeedup"') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round44RuntimeTest.kt')));
+check('第四十四轮：批量复制 + 搜索行内动作 + 命令面板 2.0 与最近命令持久化',
+  r44Repo.includes('fun duplicateTasks(') && r44Models.includes('val recentCommands: List<String> = emptyList()') &&
+  r44CommandCatalog.includes('GO_REVIEW_CENTER') && r44CommandCatalog.includes('GO_LABELS') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt').includes('BatchBarAction("复制"') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt').includes('state.completeTaskWithUndo(task.id)') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round44FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round44FeatureUiTest.kt')));
+check('第四十四轮：方向感知揭示 + 完成反馈曲线 + 动效 token',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/MotionDirection.kt').includes('fun motionDirection(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CompletionFeedback.kt').includes('object CompletionFeedback') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt').includes('fun Modifier.orbitDirectionalReveal(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt').includes('orbitDirectionalReveal(revealKey, revealDirection)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt').includes('CompletionFeedback.flashAlpha(progress)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitMotion.kt').includes('val completionFlash = 340') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round44ExpressionTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round44ExpressionUiTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

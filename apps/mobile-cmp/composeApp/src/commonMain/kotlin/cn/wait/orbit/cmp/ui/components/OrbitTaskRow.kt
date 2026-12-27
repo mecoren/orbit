@@ -40,12 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.platform.orbitNavExpansionSupported
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.formatReminderClock
@@ -53,6 +55,7 @@ import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.LocalOrbitNavDepth
@@ -134,6 +137,23 @@ fun TaskRow(
         null
     }
     val rowSurfaceColor = if (edge == OrbitCardEdge.NONE) colors.background else colors.surface
+    // 完成反馈（第四十四轮）：仅从未完成→完成翻转时播放一次行内强调浅底闪退；首帧/取消完成/
+    // 减弱动态直接终态，不新增常驻 ticker。
+    val reduceMotion = LocalOrbitReduceMotion.current
+    val completionFlash = remember { Animatable(1f) }
+    var previousDone by remember { mutableStateOf(done) }
+    val flashSpec = orbitTween(OrbitMotion.completionFlash, OrbitMotion.decelerate)
+    LaunchedEffect(done) {
+        if (done != previousDone) {
+            previousDone = done
+            if (done && !reduceMotion) {
+                completionFlash.snapTo(0f)
+                completionFlash.animateTo(1f, flashSpec)
+            } else {
+                completionFlash.snapTo(1f)
+            }
+        }
+    }
     val baseModifier = modifier
         .fillMaxWidth()
         .then(
@@ -165,6 +185,12 @@ fun TaskRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .drawBehind {
+                    val progress = completionFlash.value
+                    if (progress < 1f) {
+                        drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
+                    }
+                }
                 .orbitHoverFocusRing(rowInteraction, cornerRadius = OrbitDimens.cardGap)
                 .orbitCombinedClickable(
                     onClick = if (selectionMode) onToggle else onOpen,

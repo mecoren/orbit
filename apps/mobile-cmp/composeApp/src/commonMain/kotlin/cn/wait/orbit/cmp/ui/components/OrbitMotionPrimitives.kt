@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
@@ -54,7 +55,9 @@ import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.theme.orbitSpring
 import cn.wait.orbit.cmp.core.theme.orbitTween
+import cn.wait.orbit.cmp.data.MotionDirection
 import cn.wait.orbit.cmp.data.PressHighlight
+import cn.wait.orbit.cmp.data.motionDirectionSign
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -282,5 +285,43 @@ fun OrbitReveal(
             },
     ) {
         content()
+    }
+}
+
+/**
+ * 方向感知内容揭示（第四十四轮）：列表视图切换 / 日历翻档翻页时，新内容自对应方向侧
+ * 轻推入位并淡入（前进自右、后退自左），今天跳转/选中日变化原地淡入；首次组合直落
+ * 终态不播开场动画，减弱动态直接终态。只作用绘制层位移与透明度，不改布局与语义。
+ *
+ * 调用方在事件中同步更新 [revealKey] 与 [direction]；同一 key 内的数据刷新不触发动画。
+ */
+@Composable
+fun Modifier.orbitDirectionalReveal(
+    revealKey: Any?,
+    direction: MotionDirection,
+    distance: Dp = 18.dp,
+): Modifier {
+    val reduce = LocalOrbitReduceMotion.current
+    val progress = remember(revealKey) { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    val spec = orbitTween(OrbitMotion.normal, OrbitMotion.standard)
+    LaunchedEffect(revealKey, reduce) {
+        if (!initialized) {
+            initialized = true
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (reduce) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(1f, spec)
+        }
+    }
+    val sign = motionDirectionSign(direction)
+    return this.graphicsLayer {
+        val p = progress.value
+        translationX = sign * distance.toPx() * (1f - p)
+        alpha = if (p >= 1f) 1f else 0.55f + 0.45f * p
     }
 }
