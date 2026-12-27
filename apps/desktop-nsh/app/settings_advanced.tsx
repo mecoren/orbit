@@ -25,6 +25,7 @@ import {
   Card,
   Checkbox,
   Dialog,
+  ProgressIndicator,
   ScrollArea,
   UiText,
   SettingsTitle,
@@ -39,6 +40,7 @@ import {
   cleanupCloudUnused,
   cleanupUnusedAttachments,
   clearConflicts,
+  clearHolidayProgress,
   clearMasterPassword,
   cloudBackups,
   cloudUnused,
@@ -59,6 +61,7 @@ import {
   forgetSyncPasswordCache,
   gcCloudOrphanChunks,
   holidayMeta,
+  holidayProgress,
   holidayUpdating,
   holidays,
   importSyncBundle,
@@ -98,6 +101,17 @@ import {
   unusedAttachments,
 } from "./store";
 import { formatDateTime } from "./format";
+import {
+  groupHolidaysByYear,
+  HOLIDAY_FETCH_YEAR_MIN,
+  holidayFetchYearMax,
+  holidayMdLabel,
+  holidayMetaLines,
+  holidayProgressLabel,
+  holidayProgressPercent,
+  summarizeHolidayCache,
+  validateHolidayYearRange,
+} from "./holiday_settings";
 import {
   databaseModeDetail,
   databaseModeLabel,
@@ -977,21 +991,63 @@ export function CloudBackupSection() {
 export function CalendarSection() {
   const startYear = linkedSignal(() => String(new Date().getFullYear()));
   const endYear = linkedSignal(() => String(new Date().getFullYear() + 1));
+  // null = 默认展开最新年份；用户点选后写死可见年份集合。
+  const openYears = signal<number[] | null>(null);
+  const fetchingYear = signal<number | null>(null);
   effect(() => {
     void loadHolidays();
   });
+  const cache = () => summarizeHolidayCache(holidays());
+  const groups = () => groupHolidaysByYear(holidays());
+  const expandedYears = () => openYears() ?? (cache().years.length > 0 ? [cache().years[0]] : []);
+  const toggleYear = (year: number) => {
+    const current = expandedYears();
+    openYears.set(
+      current.includes(year) ? current.filter((y) => y !== year) : [...current, year],
+    );
+  };
+  const refreshYear = async (year: number) => {
+    fetchingYear.set(year);
+    try {
+      await fetchHolidayYear(year);
+    } finally {
+      fetchingYear.set(null);
+    }
+  };
+  const metaLines = () => holidayMetaLines(holidayMeta());
+  const progress = () => holidayProgress().progress;
+  const progressPct = () => holidayProgressPercent(progress());
   return (
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="日历" />
       <Card>
+        <PreferenceSwitch
+          title="每月自动更新"
+          summary="节假日放假/调休数据每月联网更新一次（跨月后首次启动即拉取），也可在日历页手动更新"
+          checked={holidayMeta()?.auto_enabled ?? true}
+          onChange={(e) => void setHolidayAuto(e.checked)}
+        />
+        <View class="px-[16px] pb-[12px] flex-col gap-[4px]">
+          <Text class="text-[12px] text-muted-foreground">{metaLines().lastUpdate}</Text>
+          <If when={metaLines().lastAttempt != null}>
+            <Text class="text-[12px] text-muted-foreground">{metaLines().lastAttempt}</Text>
+          </If>
+          <If when={metaLines().failure != null}>
+            <Text class="text-[12px] text-destructive">{metaLines().failure}</Text>
+          </If>
+          <Text class="text-[12px] text-muted-foreground">
+            提示：关闭自动更新后仍可手动更新与按年份补写；本机设置，不随云同步。
+          </Text>
+        </View>
+      </Card>
+
+      <Card>
         <Row
-          title="节假日数据"
+          title="数据缓存"
           summary={
-            holidayUpdating()
-              ? "正在更新节假日数据…"
-              : holidayMeta()?.last_update_ms
-                ? `${holidays().length} 天 · 上次 ${formatDateTime(holidayMeta()!.last_update_ms)}`
-                : "尚未拉取，日历不显示休/班标记"
+            cache().total === 0
+              ? "暂无节假日缓存（未缓存的年份回落内置表，日历照常显示徽标）"
+              : `共 ${cache().total} 条（放假 ${cache().offDays} · 补班 ${cache().workdays}）· 覆盖年份 ${cache().years.join("、")}`
           }
         >
           <If when={holidayUpdating()}>
@@ -1005,7 +1061,10 @@ export function CalendarSection() {
             </Button>
           </If>
         </Row>
-        <Row title="按年份拉取" summary="指定年份区间缓存（可取消）">
+        <Row
+          title="按年份范围获取"
+          summary={`联网拉取整年数据（${HOLIDAY_FETCH_YEAR_MIN} ~ 明年），单年失败自动跳过、连续失败即中止；失败时旧缓存保留`}
+        >
           <View class="w-[64px]">
             <TextField
               size="sm"
@@ -1027,25 +1086,109 @@ export function CalendarSection() {
             size="sm"
             disabled={holidayUpdating()}
             onPress={() => {
-              const start = Number(startYear());
-              const end = Number(endYear());
-              if (!Number.isFinite(start) || !Number.isFinite(end)) {
-                showToast("请输入有效年份");
+              const range = validateHolidayYearRange(startYear(), endYear());
+              if (!range.ok) {
+                showToast(range.message);
                 return;
               }
-              if (start === end) void fetchHolidayYear(start);
-              else void fetchHolidayRange(Math.min(start, end), Math.max(start, end));
+              if (range.start === range.end) void refreshYear(range.start);
+              else void fetchHolidayRange(range.start, range.end);
             }}
           >
             拉取区间
           </Button>
         </Row>
-        <PreferenceSwitch
-          title="自动更新节假日"
-          summary="启动后按需从数据源刷新"
-          checked={holidayMeta()?.auto_enabled ?? true}
-          onChange={(e) => void setHolidayAuto(e.checked)}
-        />
+        <If when={holidayUpdating() || progress() != null}>
+          <View testID="holiday-progress" class="px-[16px] pb-[12px] flex-col gap-[6px]">
+            <View class="flex-row items-center gap-[8px]">
+              <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">
+                {holidayProgressLabel(progress()) || "准备更新…"}
+              </Text>
+              <If when={holidayUpdating()}>
+                <Button
+                  size="xs"
+                  variant="destructive"
+                  onPress={() => void cancelHolidayUpdate()}
+                >
+                  取消
+                </Button>
+              </If>
+              <If when={!holidayUpdating()}>
+                <Button size="xs" onPress={clearHolidayProgress}>
+                  收起
+                </Button>
+              </If>
+            </View>
+            <If when={progressPct() == null}>
+              <ProgressIndicator variant="infinite" />
+            </If>
+            <If when={progressPct() != null}>
+              <ProgressIndicator variant="linear" value={(progressPct() ?? 0) / 100} />
+            </If>
+          </View>
+        </If>
+        <Each of={groups()} key={(group) => group.year}>
+          {(group) => (
+            <View class="border-t border-border">
+              <View class="min-h-[48px] flex-row items-center gap-[8px] px-[16px]">
+                <View
+                  class="flex-1 min-w-0 flex-row items-center gap-[8px] h-[48px]"
+                  role="button"
+                  accessibilityLabel={`${expandedYears().includes(group().year) ? "收起" : "展开"} ${group().year} 年节假日`}
+                  onPress={() => toggleYear(group().year)}
+                >
+                  <Text class="text-[13px] font-medium text-foreground">
+                    {group().year} 年（{group().items.length} 条）
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    {expandedYears().includes(group().year) ? "收起" : "展开"}
+                  </Text>
+                </View>
+                <Button
+                  size="xs"
+                  accessibilityLabel={`更新 ${group().year} 年`}
+                  disabled={holidayUpdating()}
+                  onPress={() => void refreshYear(group().year)}
+                >
+                  {fetchingYear() === group().year ? "更新中…" : "更新该年"}
+                </Button>
+              </View>
+              <If when={expandedYears().includes(group().year)}>
+                <View class="px-[16px] pb-[10px] flex-col gap-[4px]">
+                  <Each of={group().items} key={(item) => item.date}>
+                    {(item) => (
+                      <View class="min-h-[24px] flex-row items-center gap-[8px]">
+                        <Text class="w-[56px] shrink-0 text-[12px] text-muted-foreground tabular-nums">
+                          {holidayMdLabel(item().date)}
+                        </Text>
+                        <View
+                          class={
+                            item().is_holiday
+                              ? "w-[18px] h-[18px] shrink-0 items-center justify-center rounded-[4px] bg-primary"
+                              : "w-[18px] h-[18px] shrink-0 items-center justify-center rounded-[4px] bg-destructive"
+                          }
+                        >
+                          <Text
+                            class={
+                              item().is_holiday
+                                ? "text-[10px] font-semibold text-primary-foreground"
+                                : "text-[10px] font-semibold text-destructive-foreground"
+                            }
+                          >
+                            {item().is_holiday ? "休" : "班"}
+                          </Text>
+                        </View>
+                        <Text class="flex-1 min-w-0 text-[12px] text-foreground line-clamp-1">
+                          {item().name}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+          )}
+        </Each>
       </Card>
     </View>
   );
