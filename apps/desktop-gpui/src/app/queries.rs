@@ -408,9 +408,17 @@ impl OrbitApp {
         }
         // 关键词 ≥2 字符才懒构建/使用倒排索引；单字符或空关键词走全量扫描，不付索引构建/内存成本。
         let search = (self.keyword.trim().chars().count() >= 2).then(|| snapshot.search_index());
+        // 标签筛选走快照标签反查索引（升序候选集），不再逐任务扫全表。
+        let label_candidates = if has_toolbar_filters {
+            self.label_filter
+                .map(|label_id| snapshot.label_task_indices(label_id))
+        } else {
+            None
+        };
         let projection = logic::build_list_projection_indexed(
             &snapshot.tasks,
             search.as_deref(),
+            label_candidates,
             rows_selection,
             &effective_prefs,
             &self.keyword,

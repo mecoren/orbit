@@ -123,9 +123,9 @@ function checkSourceGuards() {
         errors.push(`app/queries.rs 残留整表任务 clone 路径 ${forbidden}（视图必须按下标借用快照）`);
       }
     }
-    for (const required of ["build_list_projection_indexed", "snapshot.search_index()"]) {
+    for (const required of ["build_list_projection_indexed", "snapshot.search_index()", "snapshot.label_task_indices("]) {
       if (!queries.includes(required)) {
-        errors.push(`app/queries.rs 缺少关键词索引投影路径 ${required}（关键词过滤必须走倒排索引）`);
+        errors.push(`app/queries.rs 缺少索引投影路径 ${required}（关键词/标签筛选必须走内存索引）`);
       }
     }
     if (/\blogic::build_list_projection\(/.test(queries)) {
@@ -144,9 +144,13 @@ function checkSourceGuards() {
       "insert_task",
       "remove_task",
       "replace_task",
+      "label_task_index",
+      "pub fn label_task_indices",
+      "fn label_index_insert",
+      "fn label_index_remove",
     ]) {
       if (!service.includes(required)) {
-        errors.push(`service.rs 缺少搜索索引接线 ${required}`);
+        errors.push(`service.rs 缺少索引接线 ${required}`);
       }
     }
   } catch (error) {
@@ -185,6 +189,9 @@ function checkSourceGuards() {
     }
     if (/ListRow::(Header|DoneDay)\s*\{/.test(logicSource)) {
       errors.push("logic.rs 残留结构体式 ListRow 段头匹配（应改为 Box<ListHeader>/Box<ListDoneDay> 元组变体）");
+    }
+    if (!logicSource.includes("extra_candidates")) {
+      errors.push("logic.rs 缺少标签候选集参数 extra_candidates（标签筛选必须走反查索引候选集）");
     }
   } catch (error) {
     errors.push(`源码守卫读不到 logic.rs: ${error.message}`);

@@ -3387,13 +3387,7 @@ impl OrbitApp {
                     if let Some((pending, _, _)) = &this.pending_label_delete
                         && let Some(snapshot) = this.snapshot.as_mut()
                     {
-                        snapshot.labels.retain(|label| label.id != pending.id);
-                        for ids in snapshot.task_label_index.values_mut() {
-                            ids.retain(|id| *id != pending.id);
-                        }
-                        snapshot
-                            .task_primary_label
-                            .retain(|_, id| *id != pending.id);
+                        snapshot.remove_label_local(pending.id);
                     }
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                     // 释放所有持有旧任务 Rc 的派生缓存，避免下次乐观 patch 因
