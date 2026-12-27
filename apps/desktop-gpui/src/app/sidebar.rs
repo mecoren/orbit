@@ -390,12 +390,19 @@ impl OrbitApp {
             .flex_col()
             .on_prepaint(|bounds, _window, _cx| shell::record_nav_container_top(bounds))
             .child(
+                // 必须是 flex 列容器：R69 去掉外层 `widgets::card`（自带 flex/flex_col）
+                // 后这里漏了 `.flex().flex_col()`，内层 flex_1 失效 → 列表高度随内容
+                // 撑开、max_offset 恒 0，滚轮滑不动（2026-12-27 修复）。
                 div()
                     .w_full()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_h_0()
                             .relative()
