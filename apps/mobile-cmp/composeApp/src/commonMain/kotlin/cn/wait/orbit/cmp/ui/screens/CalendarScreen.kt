@@ -68,6 +68,9 @@ import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.data.HolidayService
+import cn.wait.orbit.cmp.data.MotionDirection
+import cn.wait.orbit.cmp.data.motionDirection
+import cn.wait.orbit.cmp.data.motionDirectionForDelta
 import cn.wait.orbit.cmp.data.TimelineBlock
 import cn.wait.orbit.cmp.data.timelineBlocksForDay
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -78,6 +81,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitMonthGrid
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitDirectionalReveal
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -120,6 +124,7 @@ fun CalendarScreen(state: OrbitAppState) {
     val tasks = state.repo.activeTasks
     val dayCompact = state.repo.settings.calendarDayCompact
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
+    var revealDirection by remember { mutableStateOf(MotionDirection.NONE) }
     var timelineSpan by remember { mutableStateOf(1) }
     var monthCollapsed by remember { mutableStateOf(false) }
     var agendaScrollToken by remember { mutableStateOf(0) }
@@ -129,6 +134,12 @@ fun CalendarScreen(state: OrbitAppState) {
     val monthEnd = monthStart + cn.wait.orbit.cmp.core.time.daysInMonth(year, month) - 1
     val weekStart = dateFromEpochDay(selected).startOfWeek().epochDay()
     val weekEnd = weekStart + 6
+    val revealKey =
+        when (viewMode) {
+            CalendarViewMode.MONTH, CalendarViewMode.AGENDA -> Triple(viewMode.ordinal, year, month)
+            CalendarViewMode.WEEK -> Triple(viewMode.ordinal, weekStart, 0)
+            CalendarViewMode.TIMELINE -> Triple(viewMode.ordinal, selected, timelineSpan)
+        }
     val timelineEnd = selected + timelineSpan - 1
     val rangeStart = when (viewMode) {
         CalendarViewMode.MONTH -> monthStart
@@ -202,6 +213,7 @@ fun CalendarScreen(state: OrbitAppState) {
     }
 
     fun shiftMonth(delta: Int) {
+        revealDirection = motionDirectionForDelta(delta)
         var m = state.calendarMonth + delta
         var y = state.calendarYear
         if (m < 1) { m = 12; y-- }
@@ -211,6 +223,7 @@ fun CalendarScreen(state: OrbitAppState) {
     }
 
     fun shift(delta: Int) {
+        revealDirection = motionDirectionForDelta(delta)
         when (viewMode) {
             CalendarViewMode.WEEK -> {
                 val next = selected + delta * 7
@@ -231,6 +244,7 @@ fun CalendarScreen(state: OrbitAppState) {
     }
 
     fun selectDay(day: Int) {
+        revealDirection = MotionDirection.NONE
         state.calendarSelectedDay = day
         val date = dateFromEpochDay(day)
         state.calendarYear = date.year
@@ -341,6 +355,7 @@ fun CalendarScreen(state: OrbitAppState) {
             },
             actions = {
                 OrbitIconButton(OrbitIconName.calendarCheck, "回到今天", onClick = {
+                    revealDirection = MotionDirection.NONE
                     val now = todayLocal()
                     state.calendarYear = now.year
                     state.calendarMonth = now.month.number
@@ -362,6 +377,7 @@ fun CalendarScreen(state: OrbitAppState) {
                             viewMode.ordinal,
                         ) { index ->
                             val next = CalendarViewMode.entries[index]
+                            revealDirection = motionDirection(viewMode.ordinal, next.ordinal)
                             viewMode = next
                             if (next == CalendarViewMode.AGENDA) agendaScrollToken += 1
                         }
@@ -384,7 +400,7 @@ fun CalendarScreen(state: OrbitAppState) {
     ) {
         LazyColumn(
             state = agendaListState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().orbitDirectionalReveal(revealKey, revealDirection),
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
@@ -577,7 +593,16 @@ fun CalendarScreen(state: OrbitAppState) {
                     item(key = "timeline-spans") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(1 to "日", 3 to "三日", 7 to "周", 14 to "两周").forEach { (span, label) ->
-                                OrbitChip(label, timelineSpan == span, onClick = { timelineSpan = span })
+                                OrbitChip(
+                                    label,
+                                    timelineSpan == span,
+                                    onClick = {
+                                        if (timelineSpan != span) {
+                                            revealDirection = MotionDirection.NONE
+                                            timelineSpan = span
+                                        }
+                                    },
+                                )
                             }
                         }
                     }

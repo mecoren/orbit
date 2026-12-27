@@ -63,6 +63,8 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.BatchActions
 import cn.wait.orbit.cmp.data.BatchReschedule
+import cn.wait.orbit.cmp.data.MotionDirection
+import cn.wait.orbit.cmp.data.motionDirection
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.PlannedGroups
 import cn.wait.orbit.cmp.data.Priority
@@ -103,6 +105,7 @@ import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitDirectionalReveal
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showLabelMultiPicker
 import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
@@ -181,6 +184,7 @@ fun TaskListScreen(
                 ?: runCatching { TaskViewMode.valueOf(state.repo.settings.taskViewMode) }.getOrDefault(spec.viewMode),
         )
     }
+    var viewDirection by remember(spec) { mutableStateOf(MotionDirection.NONE) }
     // 看板分组档持久化（对齐 Flutter `todo_kanban_group_by`；未知值回落按项目）。
     var boardGroup by remember {
         mutableStateOf(
@@ -374,12 +378,13 @@ fun TaskListScreen(
                             showListMenu(
                                 state, overlay, spec, options, { options = it },
                                 viewMode = viewMode,
-                                onViewMode = {
-                                    viewMode = it
+                                onViewMode = { next ->
+                                    viewDirection = motionDirection(viewMode.ordinal, next.ordinal)
+                                    viewMode = next
                                     spec.projectId?.let { projectId ->
-                                        state.repo.setProjectViewMode(projectId, it)
+                                        state.repo.setProjectViewMode(projectId, next)
                                     } ?: state.repo.updateSettings { settings ->
-                                        settings.copy(taskViewMode = it.name)
+                                        settings.copy(taskViewMode = next.name)
                                     }
                                 },
                                 boardGroup = boardGroup,
@@ -420,7 +425,7 @@ fun TaskListScreen(
                     },
                 )
             }
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f).orbitDirectionalReveal(viewMode, viewDirection)) {
                 if (viewMode == TaskViewMode.MATRIX) {
                     EisenhowerMatrixBoard(
                         state = state,
