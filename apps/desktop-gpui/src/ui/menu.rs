@@ -1400,7 +1400,11 @@ impl MenuHost {
             .pb(px(INSET))
             .pl(px(INSET))
             // 滚动时右侧让出 10px 滚动条槽（Argus 同口径）。
-            .pr(px(if scrollable { INSET + 10. } else { INSET }))
+            .pr(px(if scrollable {
+                INSET + crate::ui::scrollbar::SIZE
+            } else {
+                INSET
+            }))
             .rounded(px(crate::theme::radius_menu()))
             .bg(palette.flyout.opacity(1.))
             .shadow(crate::ui::motion::menu_shadow_for(palette.dark))
@@ -1445,6 +1449,9 @@ impl MenuHost {
             );
             // Argus menus.rs 1334-1350：可滚动菜单补自绘滚动条（10px 槽/4px
             // 拇指，轨道翻页与连翻同列表），`border(1.)` 向内收 1px。
+            // 滚动列表在卡面内边距之内，轨道若按滚动器右缘算会叠进行内容、右侧
+            // 又空出一整条留白；贴卡框（frame edge）让拇指回到让出的槽里，并
+            // 上下各内收 4px 避开菜单 8px 圆角。
             if let Some(handle) = scroll {
                 card = card.child(
                     crate::ui::scrollbar::scrollbar(
@@ -1453,6 +1460,8 @@ impl MenuHost {
                         palette.dark,
                     )
                     .border(1.)
+                    .track_margin(4.)
+                    .at_frame_edge()
                     .glide_key(glide_key),
                 );
             }

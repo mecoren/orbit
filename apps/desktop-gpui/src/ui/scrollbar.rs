@@ -211,14 +211,12 @@ impl Scrollbar {
     }
 
     /// 轨道两端内缩（Argus `track_margin`：`::-webkit-scrollbar-track { margin: N 0 }`）。
-    #[allow(dead_code)] // Argus 原语等价能力；当前消费点走默认零内缩，保留待贴边容器接入。
     pub fn track_margin(mut self, margin: f32) -> Self {
         self.margin = (px(margin), px(margin));
         self
     }
 
-    /// 轨道贴外层容器边缘（Argus `at_frame_edge`；滚动器宽于/高于容器时用）。
-    #[allow(dead_code)] // Argus 原语等价能力；表格/看板当前滚动器与容器同宽同高，无消费点。
+    /// 轨道贴外层容器边缘（Argus `at_frame_edge`；滚动器带内边距/宽于容器时用）。
     pub fn at_frame_edge(mut self) -> Self {
         self.frame_edge = true;
         self
