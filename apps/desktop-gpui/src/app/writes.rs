@@ -160,7 +160,7 @@ impl OrbitApp {
                 return;
             }
             this.update(cx, |this, cx| {
-                this.selected_task = None;
+                this.dismiss_details(cx);
                 this.cursor = None;
                 this.notice = Some("已移入回收站".into());
                 this.arm_undo(id, title, cx);
@@ -342,7 +342,7 @@ impl OrbitApp {
                     }
                     Err(error) => this.notice = Some(format!("批量删除失败：{error}").into()),
                 }
-                this.selected_task = None;
+                this.dismiss_details(cx);
                 this.cursor = None;
                 cx.notify();
             })
@@ -525,7 +525,7 @@ impl OrbitApp {
                             this.selection = next
                                 .map(Selection::Project)
                                 .unwrap_or(Selection::QuickView(QuickView::All));
-                            this.selected_task = None;
+                            this.dismiss_details(cx);
                         }
                         this.apply_local_project_updated(project, cx);
                     }

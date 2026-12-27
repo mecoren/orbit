@@ -238,6 +238,31 @@ pub fn next_cursor_index(current: Option<usize>, len: usize, delta: isize) -> Op
     }
 }
 
+/// 点击任务行时任务预览块的状态跃迁结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailClickAction {
+    /// 未选中 / 预览块已被手动收起：选中任务并展开预览块。
+    Open,
+    /// 点击另一条任务：切换预览内容，预览块保持展开。
+    Switch,
+    /// 再次点击当前任务且预览块展开：收回预览块并清空选中。
+    Collapse,
+}
+
+/// 任务预览点击状态机：同一任务二次点击收回，其余情况选中并展开。
+pub fn detail_click_action(
+    selected: Option<i64>,
+    details_open: bool,
+    clicked: i64,
+) -> DetailClickAction {
+    match selected {
+        Some(id) if id == clicked && details_open => DetailClickAction::Collapse,
+        Some(id) if id == clicked => DetailClickAction::Open,
+        Some(_) => DetailClickAction::Switch,
+        None => DetailClickAction::Open,
+    }
+}
+
 /// 视图选项浮层（Arke 布局切换）的键盘焦点槽位数：
 /// 布局 5 档 → 密度 3 档 → 隐藏已完成 → 显示详情面板。
 pub const VIEW_OPTIONS_FOCUS_COUNT: usize = 10;

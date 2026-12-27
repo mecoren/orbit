@@ -1,12 +1,89 @@
-//! 右侧详情面板宿主（占位/拖宽/收合）。
+//! 右侧任务预览块宿主（独立卡片/拖宽/收合）。
 //!
 //! 拆自 `app.rs`（R5）：详情实体由 views/detail.rs 承载，本模块只管外框与宽度持久化。
 
 use super::*;
 
 impl OrbitApp {
-    /// 右侧详情区：选中任务时挂独立 `DetailDrawer`（内联 348 模式，全字段可编辑），
-    /// 未选中时给一张空态卡。
+    /// 待办页主区：任务列表纸面 + 右侧独立任务预览块。
+    ///
+    /// 预览块与列表纸面并排（纸面间距分隔，自带圆角/描边/阴影），窄窗时改为
+    /// 右缘覆盖抽屉；打开/收回走宽度过渡，收合完成后不再占位。
+    pub(super) fn todo_surface(
+        &mut self,
+        paper: Div,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *p;
+        let viewport_width = f32::from(window.viewport_size().width);
+        let details_target = if self.details_open {
+            // 视口变窄时详情栏按 45% 上限收缩，拖拽值本身不丢。
+            self.details_width
+                .min(viewport_width * theme::DETAILS_WINDOW_SHARE)
+        } else {
+            0.
+        };
+        // 窄窗（如 900 最小窗且侧栏手动展开）并排预览会把列表内容区挤到列重叠；
+        // 此时预览块改右缘覆盖抽屉（Tauri Sheet 同口径），列表不再让宽。
+        let nav_collapsed = self
+            .prefs
+            .sidebar_collapsed
+            .unwrap_or(window.viewport_size().width < px(1024.));
+        let nav_width = if nav_collapsed {
+            theme::NAV_RAIL
+        } else {
+            self.sidebar_width
+        };
+        let overlay = theme::details_overlay_mode(viewport_width, nav_width, self.details_width);
+        let details_width = gpui_kit::base::motion::transition(
+            "details-panel-width",
+            details_target,
+            if self.details_drag.is_some() {
+                motion::transition_ms(0, |t| t)
+            } else {
+                motion::transition_slow()
+            },
+            window,
+            cx,
+        );
+        let mut row = div().relative().flex().flex_1().min_w_0().min_h_0().w_full();
+        if details_target > 0. || details_width > 0.5 {
+            // R2：开合进度驱动 24px 滑入/淡入；关闭期间保留绘制直到宽度归零。
+            // 分母取当前生效目标（视口钳制后的值），否则窄窗下拖宽过会永久半透明/错位。
+            let progress = if details_target > 0. {
+                (details_width / details_target).clamp(0., 1.)
+            } else if self.details_width > 0. {
+                (details_width / self.details_width).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let pane = self.details_pane(&p, px(details_width), progress, window, cx);
+            // 外边距随进度从 0 长到纸面间距，开合时列表纸面宽度连续不跳变。
+            let gap = px(f32::from(theme::paper_gap()) * progress);
+            let slot = if overlay {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .pr(gap)
+                    .pb(gap)
+                    .flex()
+                    .child(pane)
+            } else {
+                div().flex().flex_shrink_0().pr(gap).pb(gap).child(pane)
+            };
+            row = row.child(paper).child(slot);
+        } else {
+            row = row.child(paper);
+        }
+        row.into_any_element()
+    }
+
+    /// 右侧任务预览块：选中任务时挂独立 `DetailDrawer`（全字段可编辑），
+    /// 手动打开但未选中时给空态提示卡。
     ///
     /// 旧的内联只读实现（`detail_data` + 手搓字段网格）已随 `views/detail.rs`
     /// 接通删除——两条渲染路径并存会让字段改动漏改一处。
@@ -57,7 +134,7 @@ impl OrbitApp {
             .w_full()
             .child(inner);
         let focused = self.details_resize_focus.is_focused(window);
-        // 纸面内嵌预览列：左侧 1px hairline，无独立卡片/外边距；拖拽热区跨在分隔线上。
+        // 独立卡片外框：内容裁进圆角纸面卡，握把挂在不裁剪的外层上才能跨在左缘外。
         let resizing = self.details_drag.is_some();
         let grip = div()
             .absolute()
@@ -83,11 +160,18 @@ impl OrbitApp {
             .flex_shrink_0()
             .h_full()
             .w(width)
-            .border_l_1()
-            .border_color(p.stroke)
-            .bg(p.layer)
             .opacity(progress)
-            .child(inner)
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(theme::paper_radius()))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .shadow(motion::paper_shadow(p.dark))
+                    .overflow_hidden()
+                    .child(inner),
+            )
             .child(
                 // 12px 热区 + 3px 圆角握把（Arke 分隔条口径）。
                 div()

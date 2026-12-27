@@ -1526,7 +1526,8 @@ impl OrbitApp {
             quick_add_inflight: false,
             selected_task: None,
             context_row: None,
-            details_open: true,
+            // 任务预览块默认隐藏：点击任务才展开，再次点击同一任务收回。
+            details_open: false,
             details_width: details_width_initial,
             details_drag: None,
             details_resize_focus,
@@ -2827,7 +2828,7 @@ impl OrbitApp {
                         this.priority_filter = None;
                         this.label_filter = None;
                         this.page = Page::Todo;
-                        this.selected_task = None;
+                        this.dismiss_details(cx);
                         this.sync_views(cx);
                         cx.notify();
                     }
@@ -2840,7 +2841,7 @@ impl OrbitApp {
                         this.priority_filter = None;
                         this.label_filter = Some(*id);
                         this.page = Page::Todo;
-                        this.selected_task = None;
+                        this.dismiss_details(cx);
                         this.sync_views(cx);
                         cx.notify();
                     }
@@ -2876,7 +2877,7 @@ impl OrbitApp {
                         });
                         this.prefs.view_mode = ViewMode::List;
                         this.prefs.save();
-                        this.selected_task = None;
+                        this.dismiss_details(cx);
                         *this.rows_cache.borrow_mut() = None;
                         this.release_task_view_caches();
                         this.sync_views(cx);
@@ -3157,7 +3158,7 @@ impl OrbitApp {
         self.active_filter = Some((id, name, conditions));
         self.selection = Selection::QuickView(QuickView::All);
         self.page = Page::Todo;
-        self.selected_task = None;
+        self.dismiss_details(cx);
         self.filter_delete_confirm = None;
         self.sync_views(cx);
         cx.notify();
@@ -3264,7 +3265,10 @@ impl OrbitApp {
 
     /// 详情面板关闭时由 DetailDrawer 回调，清掉宿主选中态。
     pub fn clear_detail_selection(&mut self, cx: &mut Context<Self>) {
+        // 详情组件正在自行关闭（Esc/关闭钮/详情内删除）：这里只清宿主态并收回预览块，
+        // 不再反向 update 详情组件，避免同一实体双重借用。
         self.selected_task = None;
+        self.details_open = false;
         cx.notify();
     }
 
@@ -5058,6 +5062,13 @@ impl Render for OrbitApp {
                 }
                 // 底部状态栏已撤（计数与侧栏重复、版本走左下「关于」），内容直接铺满纸面底部。
                 paper = paper.child(content);
+                // 待办页：任务预览是独立卡片块，与任务列表纸面并排（窄窗右缘覆盖）；
+                // 其余页面保持单纸面。
+                let main: AnyElement = if self.page == Page::Todo {
+                    self.todo_surface(paper, &p, window, cx)
+                } else {
+                    paper.into_any_element()
+                };
                 div()
                     .flex()
                     .flex_1()
@@ -5071,7 +5082,7 @@ impl Render for OrbitApp {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(paper),
+                            .child(main),
                     )
                     .into_any_element()
             }

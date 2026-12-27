@@ -402,11 +402,12 @@ impl OrbitApp {
             _ => false,
         }
     }
-    /// 选中任务：打开 348 内联详情面板；再次点击同一行取消选中。
+    /// 选中任务：展开右侧独立任务预览块；再次点击同一任务收回预览块。
     pub(super) fn select_task(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_task == Some(id) {
-            self.selected_task = None;
-            cx.notify();
+        if logic::detail_click_action(self.selected_task, self.details_open, id)
+            == logic::DetailClickAction::Collapse
+        {
+            self.dismiss_details(cx);
             return;
         }
         self.selected_task = Some(id);
@@ -415,6 +416,15 @@ impl OrbitApp {
         self.ensure_detail_view(window, cx);
         if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
             view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
+        }
+        cx.notify();
+    }
+    /// 收回任务预览块：清空选中、关闭面板并释放详情组件内数据。
+    pub(super) fn dismiss_details(&mut self, cx: &mut Context<Self>) {
+        self.selected_task = None;
+        self.details_open = false;
+        if let Some(view) = self.detail_view.clone() {
+            view.update(cx, |drawer, cx| drawer.close_silent(cx));
         }
         cx.notify();
     }
@@ -568,13 +578,12 @@ impl OrbitApp {
         }
         if page != Page::Todo {
             self.selected_task = None;
+            self.details_open = false;
             // 离开待办页：关闭详情并释放附件缩略图/输入态（返回时按需重开）。
             if previous == Page::Todo
-                && self.details_open
                 && let Some(view) = self.detail_view.clone()
             {
                 view.update(cx, |view, cx| view.close_silent(cx));
-                self.details_open = false;
             }
         }
         // 离开统计/设置页：释放聚合与长列表（进入时懒加载重拉）。

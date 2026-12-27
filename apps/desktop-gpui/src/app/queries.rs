@@ -773,7 +773,7 @@ impl OrbitApp {
             self.cursor = None;
         }
         if self.selected_task.is_some_and(|id| ids.contains(&id)) {
-            self.selected_task = None;
+            self.dismiss_details(cx);
         }
         self.after_local_snapshot_change(cx);
     }

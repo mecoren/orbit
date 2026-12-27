@@ -25,6 +25,8 @@ impl OrbitApp {
             }
         }
         let p = Palette::current(cx);
+        // 右侧任务预览块已拆到壳层（`detail_pane::todo_surface`）与纸面并排，
+        // 这里只负责列表/表格/看板/日历/矩阵主体本身。
         let body = div()
             .relative()
             .flex()
@@ -32,58 +34,6 @@ impl OrbitApp {
             .min_h_0()
             .w_full()
             .child(self.todo_card(&p, window, cx));
-        let mut body = body;
-        // 详情宽度过渡始终采样（关闭时目标 0），打开才能从 0 长到 348；
-        // 拖动期零缓动，跟手。日历档同样渲染详情（Tauri 右栏/议程行直接开壳层抽屉）。
-        let viewport_width = f32::from(window.viewport_size().width);
-        let details_target = if self.details_open {
-            // 视口变窄时详情栏按 Argus 的 45% 上限收缩，拖拽值本身不丢。
-            self.details_width
-                .min(viewport_width * theme::DETAILS_WINDOW_SHARE)
-        } else {
-            0.
-        };
-        // 窄窗（如 900 最小窗且侧栏手动展开）内联详情栏会把列表内容区挤到列重叠；
-        // 此时详情栏改右缘覆盖抽屉（Tauri Sheet 同口径），内容区不再让宽。
-        let nav_collapsed = self
-            .prefs
-            .sidebar_collapsed
-            .unwrap_or(window.viewport_size().width < px(1024.));
-        let nav_width = if nav_collapsed {
-            theme::NAV_RAIL
-        } else {
-            self.sidebar_width
-        };
-        let details_overlay =
-            theme::details_overlay_mode(viewport_width, nav_width, self.details_width);
-        let details_width = gpui_kit::base::motion::transition(
-            "details-panel-width",
-            details_target,
-            if self.details_drag.is_some() {
-                motion::transition_ms(0, |t| t)
-            } else {
-                motion::transition_slow()
-            },
-            window,
-            cx,
-        );
-        if details_target > 0. || details_width > 0.5 {
-            // R2：开合进度驱动 24px 滑入/淡入；关闭期间保留绘制直到宽度归零。
-            // 分母取当前生效目标（视口钳制后的值），否则窄窗下拖宽过会永久半透明/错位。
-            let progress = if details_target > 0. {
-                (details_width / details_target).clamp(0., 1.)
-            } else if self.details_width > 0. {
-                (details_width / self.details_width).clamp(0., 1.)
-            } else {
-                0.
-            };
-            let pane = self.details_pane(&p, px(details_width), progress, window, cx);
-            if details_overlay {
-                body = body.child(div().absolute().top_0().bottom_0().right_0().child(pane));
-            } else {
-                body = body.child(pane);
-            }
-        }
 
         let mut page = div()
             .relative()

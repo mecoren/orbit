@@ -40,7 +40,7 @@ impl OrbitApp {
                     this.selection = Selection::QuickView(*view);
                     this.active_filter = None;
                     this.page = Page::Todo;
-                    this.selected_task = None;
+                    this.dismiss_details(cx);
                     this.sync_views(cx);
                     cx.notify();
                 }))
@@ -474,7 +474,7 @@ impl OrbitApp {
             this.selection = Selection::Ungrouped;
             this.active_filter = None;
             this.page = Page::Todo;
-            this.selected_task = None;
+            this.dismiss_details(cx);
             this.sync_views(cx);
             cx.notify();
         }))
@@ -568,7 +568,7 @@ impl OrbitApp {
         self.selection = Selection::Project(id);
         self.active_filter = None;
         self.page = Page::Todo;
-        self.selected_task = None;
+        self.dismiss_details(cx);
         self.sync_views(cx);
         cx.notify();
     }
@@ -1000,7 +1000,7 @@ impl OrbitApp {
                 this.selection = Selection::Project(id);
                 this.active_filter = None;
                 this.page = Page::Todo;
-                this.selected_task = None;
+                this.dismiss_details(cx);
                 this.sync_views(cx);
                 cx.notify();
             }))
@@ -1222,7 +1222,7 @@ impl OrbitApp {
                             this.selection = Selection::Project(id);
                             this.active_filter = None;
                             this.page = Page::Todo;
-                            this.selected_task = None;
+                            this.dismiss_details(cx);
                             this.sync_views(cx);
                             cx.notify();
                         }));

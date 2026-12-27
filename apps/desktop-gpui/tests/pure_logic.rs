@@ -5784,6 +5784,34 @@ fn logbook_sticky_header_tracks_active_group_and_push_transition() {
     assert!(logbook_sticky_header(&[ListRow::Task(0)], 0., 34., 32., 30.).is_none());
 }
 
+/// 任务预览点击状态机：点同一任务且预览块展开 → 收回；否则选中并展开。
+#[test]
+fn detail_click_action_toggles_same_task_and_opens_otherwise() {
+    use orbit_gpui::logic::{DetailClickAction, detail_click_action};
+    // 未选中 / 仅手动开着空态预览：点击任务都应展开预览块。
+    assert_eq!(detail_click_action(None, false, 7), DetailClickAction::Open);
+    assert_eq!(detail_click_action(None, true, 7), DetailClickAction::Open);
+    // 同一任务且预览块展开：再次点击收回。
+    assert_eq!(
+        detail_click_action(Some(7), true, 7),
+        DetailClickAction::Collapse
+    );
+    // 面板被手动收起后，再点同一任务应重新展开。
+    assert_eq!(
+        detail_click_action(Some(7), false, 7),
+        DetailClickAction::Open
+    );
+    // 点击另一条任务：切换详情内容，预览块保持展开。
+    assert_eq!(
+        detail_click_action(Some(7), true, 8),
+        DetailClickAction::Switch
+    );
+    assert_eq!(
+        detail_click_action(Some(7), false, 8),
+        DetailClickAction::Switch
+    );
+}
+
 #[test]
 fn logbook_total_hint_only_shows_when_filtered_without_duplicate_wording() {
     use orbit_gpui::logic::logbook_total_hint;
