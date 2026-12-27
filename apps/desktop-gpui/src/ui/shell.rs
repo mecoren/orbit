@@ -381,6 +381,57 @@ pub fn nav_row(
     row
 }
 
+/// 侧栏底部图标钮（Arke `sidebar/foot.rs` 的 `foot_button`）：32×32、圆角 8、纯图标 16；
+/// 选中走中性纸面填充 + 1px hairline + `elev_thumb` 轻阴影，未选中 hover 出浅灰洗底。
+pub fn nav_foot_button(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    label: impl Into<SharedString>,
+    active: bool,
+) -> Stateful<Div> {
+    let active_bg = if palette.dark {
+        crate::theme::mix(palette.layer, palette.ink, 0.07)
+    } else {
+        palette.card()
+    };
+    let bg = if active {
+        active_bg
+    } else {
+        palette.hover.opacity(0.)
+    };
+    let hover_bg = if active { active_bg } else { palette.hover };
+    let fg = if active { palette.ink } else { palette.muted };
+    let label: SharedString = label.into();
+    let mut button = div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(32.))
+        .rounded(px(crate::theme::radius_control()))
+        .border_1()
+        .border_color(if active {
+            palette.stroke
+        } else {
+            palette.stroke.opacity(0.)
+        })
+        .bg(bg)
+        .text_color(fg)
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(label)
+        .hover(move |style| style.bg(hover_bg).text_color(fg))
+        .active(move |style| style.bg(palette.press).text_color(fg))
+        .child(widgets::icon(icon_path, ICON_MD, fg));
+    if active {
+        button = button.shadow(super::motion::thumb_shadow(palette.dark));
+    }
+    widgets::keyboard_focus(button, palette.accent)
+}
+
 /// 侧导航的分组标题（视图 / 项目 / 筛选器）：与 `nav_row` 同高 32（不再单设 28 + pt，
 /// label 与导航行同一中线），14px SEMIBOLD muted。
 pub fn nav_section(palette: &Palette, label: &'static str) -> Div {

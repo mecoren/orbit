@@ -310,75 +310,78 @@ impl OrbitApp {
             }
         }
 
+        // 侧栏页脚（Arke `sidebar/foot.rs`）：底部一行 32×32 纯图标钮，
+        // 左组依次为设置 / 关于 / 统计，右端对齐回收站；每枚均带悬停提示。
         let footer = div()
             .flex()
-            .flex_col()
+            .flex_none()
+            .items_center()
             .gap(px(2.))
-            .pt(px(4.))
-            .pb(px(4.))
-            .child(
-                div()
-                    .px(px(SPACE_MD))
-                    .py(px(SPACE_XS))
-                    .child(widgets::divider(&p)),
-            )
-            // 统计/回收站从顶部页签移到左下角，与设置/关于同组。
-            .child(
-                shell::nav_row(
-                    &p,
-                    "nav-stats",
-                    "icons/chart-column.svg",
-                    "统计",
-                    None,
-                    self.page == Page::Stats,
-                    None,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.switch_page(Page::Stats, cx);
-                })),
-            )
-            .child(
-                shell::nav_row(
-                    &p,
-                    "nav-trash",
-                    icons::TRASH,
-                    "回收站",
-                    None,
-                    self.page == Page::Trash,
-                    None,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.switch_page(Page::Trash, cx);
-                })),
-            )
-            .child(
-                shell::nav_row(
+            .px(px(theme::NAV_INSET))
+            .pt(px(SPACE_XS))
+            // 底边与纸面底边对齐（Arke 口径：纸面外留白即页脚底距）。
+            .pb(theme::paper_gap())
+            .child(crate::ui::tooltip::trigger(
+                "tip-nav-settings",
+                "设置",
+                shell::nav_foot_button(
                     &p,
                     "nav-settings",
                     icons::SETTINGS,
                     "设置",
-                    None,
                     self.page == Page::Settings,
-                    None,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     this.switch_page(Page::Settings, cx);
                 })),
-            )
-            .child(
-                shell::nav_row(
+                cx,
+            ))
+            .child(crate::ui::tooltip::trigger(
+                "tip-nav-about",
+                "关于",
+                shell::nav_foot_button(
                     &p,
                     "nav-about",
                     icons::INFO,
                     "关于",
-                    None,
                     self.page == Page::About,
-                    None,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     this.switch_page(Page::About, cx);
                 })),
-            );
+                cx,
+            ))
+            .child(crate::ui::tooltip::trigger(
+                "tip-nav-stats",
+                "统计",
+                shell::nav_foot_button(
+                    &p,
+                    "nav-stats",
+                    "icons/chart-column.svg",
+                    "统计",
+                    self.page == Page::Stats,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.switch_page(Page::Stats, cx);
+                })),
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(crate::ui::tooltip::trigger(
+                "tip-nav-trash",
+                "回收站",
+                shell::nav_foot_button(
+                    &p,
+                    "nav-trash",
+                    icons::TRASH,
+                    "回收站",
+                    self.page == Page::Trash,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.switch_page(Page::Trash, cx);
+                })),
+                cx,
+            ));
 
         // 侧栏滚动条：内容溢出时才出现（Argus layout.rs 滚动时给右内边距让位）。
         let sidebar_scrollable = f32::from(self.sidebar_scroll.max_offset().y) > 0.5;
