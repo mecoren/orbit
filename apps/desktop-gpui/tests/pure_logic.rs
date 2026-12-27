@@ -183,8 +183,8 @@ fn priority_labels_match_react_constants() {
     );
     assert_eq!(state::PRIORITY_COLOR.len(), 6);
     assert_eq!(state::STATUS_COLOR.len(), 3);
-    // 飞书-inspired 基线：待办强调色取主蓝 #3370FF（可点控件与数据的统一主蓝）。
-    assert_eq!(state::TODO_ACCENT, 0x3370FF);
+    // 主题强调色取 Miuix UI 蓝 #3482FF（可点控件与数据的统一主蓝）。
+    assert_eq!(state::TODO_ACCENT, 0x3482FF);
 }
 
 #[test]
@@ -5273,7 +5273,7 @@ fn palette_light_is_feishu_dark_is_linear_with_fixed_arke_geometry() {
     assert_eq!(light.layer, rgb(0xFFFFFF).into());
     assert_eq!(light.stroke, rgb(0xDEE0E3).into());
     assert_eq!(light.ink, rgb(0x1F2329).into());
-    assert_eq!(light.accent, rgb(0x3370FF).into());
+    assert_eq!(light.accent, rgb(0x3482FF).into());
     assert_eq!(light.danger, rgb(0xD93025).into());
     assert!(!light.has_aura());
 
@@ -5285,8 +5285,8 @@ fn palette_light_is_feishu_dark_is_linear_with_fixed_arke_geometry() {
     assert_eq!(dark.ink, rgb(0xEDEDEF).into());
     assert_eq!(dark.muted, rgb(0xA0A0A8).into());
     assert_eq!(dark.faint, rgb(0x75757D).into());
-    assert_eq!(dark.accent, rgb(0x5E6AD2).into());
-    assert_eq!(dark.accent_ink, rgb(0x8F98F5).into());
+    assert_eq!(dark.accent, rgb(0x277AF7).into());
+    assert_eq!(dark.accent_ink, rgb(0x5DAAFF).into());
     assert_eq!(dark.danger, rgb(0xF2784B).into());
     assert_eq!(dark.warn, rgb(0xF0BF4C).into());
     assert_eq!(dark.ok, rgb(0x4CB782).into());

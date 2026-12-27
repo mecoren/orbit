@@ -6,17 +6,17 @@
 
 use crate::settings::Settings;
 
-/// 待办模块强调色（飞书-inspired 主蓝 #3370FF；区别于全局 themeAccent）。
-pub const TODO_ACCENT: u32 = 0x3370FF;
-/// 优先级六档色（飞书-inspired 标签色板：无→线灰、低→元信息灰、中→主蓝、
+/// 待办模块强调色（Miuix UI 蓝 #3482FF；区别于全局 themeAccent）。
+pub const TODO_ACCENT: u32 = 0x3482FF;
+/// 优先级六档色（无→线灰、低→元信息灰、中→Miuix 主蓝、
 /// 高→紫、紧急→橙、立即处理→红）。
 ///
 /// 索引即优先级档位 0..=5；看板「按优先级」分组列头、优先级点、批量工具条共用。
-pub const PRIORITY_COLOR: [u32; 6] = [0xDEE0E3, 0x8F959E, 0x3370FF, 0x7F3BF5, 0xDE7802, 0xD93025];
+pub const PRIORITY_COLOR: [u32; 6] = [0xDEE0E3, 0x8F959E, 0x3482FF, 0x7F3BF5, 0xDE7802, 0xD93025];
 /// 优先级六档中文名（React `PRIORITY_LABELS`）。
 pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
-/// 状态三档色（pending/doing/done：主蓝 / 橙标签 / 青深）。
-pub const STATUS_COLOR: [u32; 3] = [0x3370FF, 0xDE7802, 0x00A28E];
+/// 状态三档色（pending/doing/done：Miuix 主蓝 / 橙标签 / 青深）。
+pub const STATUS_COLOR: [u32; 3] = [0x3482FF, 0xDE7802, 0x00A28E];
 /// 「我的一天」日出高亮色（飞书橙标签色）。
 pub const MY_DAY_COLOR: u32 = 0xDE7802;
 /// 项目/标签共用的 10 色预设（飞书三色品牌 + 标签色板扩展）。

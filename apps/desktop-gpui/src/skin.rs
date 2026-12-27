@@ -1,4 +1,4 @@
-//! 内部双色板：浅色取飞书规范，深色取 Linear 规范。
+//! 内部双色板：浅色取飞书规范，深色取 Linear 规范；主题强调色统一取 Miuix UI 蓝。
 //!
 //! 皮肤不再对用户暴露为可选项：渲染层只按当前明暗读取一套色板
 //! （[`palette`]），布局几何与字阶由 Arke 规格的固定令牌提供，不随明暗变化。
@@ -192,14 +192,14 @@ const LINEAR_DARK: SkinPalette = SkinPalette {
     control_edge: a(0xFFFFFF, 0.075),
     control: a(0xFFFFFF, 0.06),
     control_hover: a(0xFFFFFF, 0.10),
-    control_checked: a(0x5E6AD2, 0.18),
+    control_checked: a(0x277AF7, 0.18),
     hover: a(0xFFFFFF, 0.045),
     hover_strong: a(0xFFFFFF, 0.075),
     press: a(0xFFFFFF, 0.09),
-    accent: c(0x5E6AD2),
-    accent_ink: c(0x8F98F5),
+    accent: c(0x277AF7),
+    accent_ink: c(0x5DAAFF),
     on_accent: c(0xFFFFFF),
-    selection: c(0x8F98F5),
+    selection: c(0x5DAAFF),
     danger: c(0xF2784B),
     on_danger: c(0xFFFFFF),
     ok: c(0x4CB782),
@@ -216,8 +216,8 @@ const LINEAR_DARK: SkinPalette = SkinPalette {
     brand_teal: c(0x4CB782),
     brand_indigo: c(0x8F98F5),
     chart: [
-        c(0x5E6AD2),
-        c(0x8F98F5),
+        c(0x277AF7),
+        c(0x5DAAFF),
         c(0x4CB782),
         c(0xF0BF4C),
         c(0xF2784B),
@@ -225,24 +225,24 @@ const LINEAR_DARK: SkinPalette = SkinPalette {
     priority: [
         c(0x2A2A30),
         c(0x75757D),
-        c(0x8F98F5),
+        c(0x5DAAFF),
         c(0xF0BF4C),
         c(0xF2784B),
         c(0xD6503A),
     ],
     status: [c(0x75757D), c(0xF0BF4C), c(0x4CB782)],
     kanban_status: [c(0x75757D), c(0xF0BF4C), c(0x4CB782)],
-    todo_accent: c(0x5E6AD2),
+    todo_accent: c(0x277AF7),
     my_day: c(0xF0BF4C),
     favorite: c(0xF0BF4C),
     done: c(0x4CB782),
     quick_view: [
         c(0xF0BF4C),
-        c(0x5E6AD2),
+        c(0x277AF7),
         c(0xA0A0A8),
         c(0x4CB782),
-        c(0x5E6AD2),
-        c(0x8F98F5),
+        c(0x277AF7),
+        c(0x5DAAFF),
         c(0x75757D),
         c(0xF0BF4C),
     ],
@@ -278,14 +278,14 @@ const FEISHU_LIGHT: SkinPalette = SkinPalette {
     control_edge: c(0xc2c7cf),
     control: c(0xffffff),
     control_hover: c(0xf7f8fa),
-    control_checked: c(0xf0f4ff),
+    control_checked: c(0xEAF2FF),
     hover: a(0x1f2329, 0.04),
     hover_strong: a(0x1f2329, 0.07),
     press: a(0x1f2329, 0.09),
-    accent: c(0x3370ff),
-    accent_ink: c(0x3370ff),
+    accent: c(0x3482FF),
+    accent_ink: c(0x3482FF),
     on_accent: c(0xffffff),
-    selection: c(0x3370ff),
+    selection: c(0x3482FF),
     danger: c(0xd93025),
     on_danger: c(0xffffff),
     ok: c(0x00a28e),
@@ -302,7 +302,7 @@ const FEISHU_LIGHT: SkinPalette = SkinPalette {
     brand_teal: c(0x00d6b9),
     brand_indigo: c(0x133c9a),
     chart: [
-        c(0x3370ff),
+        c(0x3482FF),
         c(0x00a28e),
         c(0x133c9a),
         c(0x7f3bf5),
@@ -311,23 +311,23 @@ const FEISHU_LIGHT: SkinPalette = SkinPalette {
     priority: [
         c(0xDEE0E3),
         c(0x8F959E),
-        c(0x3370FF),
+        c(0x3482FF),
         c(0x7F3BF5),
         c(0xDE7802),
         c(0xD93025),
     ],
-    status: [c(0x3370FF), c(0xDE7802), c(0x00A28E)],
+    status: [c(0x3482FF), c(0xDE7802), c(0x00A28E)],
     kanban_status: [c(0x6B7280), c(0x63636A), c(0x22C55E)],
-    todo_accent: c(0x3370FF),
+    todo_accent: c(0x3482FF),
     my_day: c(0xDE7802),
     favorite: c(0xFACC15),
     done: c(0x22C55E),
     quick_view: [
         c(0xDE7802),
-        c(0x3370FF),
+        c(0x3482FF),
         c(0x8F959E),
         c(0x00A28E),
-        c(0x3370FF),
+        c(0x3482FF),
         c(0x7F3BF5),
         c(0x00D6B9),
         c(0xDE7802),
@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(p.layer.hex, 0xffffff);
         assert_eq!(p.stroke.hex, 0xdee0e3);
         assert_eq!(p.ink.hex, 0x1f2329);
-        assert_eq!(p.accent.hex, 0x3370ff);
+        assert_eq!(p.accent.hex, 0x3482FF);
         assert_eq!(p.danger.hex, 0xd93025);
         assert!(!p.aura);
     }
@@ -389,8 +389,8 @@ mod tests {
         assert_eq!(p.ink.hex, 0xEDEDEF);
         assert_eq!(p.muted.hex, 0xA0A0A8);
         assert_eq!(p.faint.hex, 0x75757D);
-        assert_eq!(p.accent.hex, 0x5E6AD2);
-        assert_eq!(p.accent_ink.hex, 0x8F98F5);
+        assert_eq!(p.accent.hex, 0x277AF7);
+        assert_eq!(p.accent_ink.hex, 0x5DAAFF);
         assert_eq!(p.danger.hex, 0xF2784B);
         assert_eq!(p.warn.hex, 0xF0BF4C);
         assert_eq!(p.ok.hex, 0x4CB782);

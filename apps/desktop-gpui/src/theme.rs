@@ -1,9 +1,9 @@
 //! Orbit 主题：浅色取飞书色板，深色取 Linear 色板；几何/字阶固定采用 Arke 规格。
 //!
 //! 皮肤只是内部两套色板（[`crate::skin`]），不再作为用户可选项暴露：
-//! - 浅色：灰白底 `#F5F6F7` + 白纸卡 `#FFFFFF` + 1px `#DEE0E3` 细线；主蓝 `#3370FF`。
+//! - 浅色：灰白底 `#F5F6F7` + 白纸卡 `#FFFFFF` + 1px `#DEE0E3` 细线；主题强调色取 Miuix 蓝 `#3482FF`。
 //! - 深色：暖黑画布 `#0E0E10` / 面板 `#161618` / 选中 `#1D1D20`、7% 白描边、
-//!   靛蓝 `#5E6AD2` 克制使用。
+//!   主题强调色取 Miuix 深色蓝 `#277AF7`，文字强调档 `#5DAAFF`。
 //! - 圆角、控件高度、字阶、阴影由固定令牌驱动，切换明暗不改变几何。
 //!
 //! 皮肤仅用于内部色板选择；外观覆盖项（主题预设/自选强调色/自定义主题）已停用。
@@ -880,7 +880,7 @@ pub struct Palette {
     pub hover_strong: Hsla,
     pub press: Hsla,
     pub accent: Hsla,
-    /// 强调色文字档（Linear `#8F98F5`；飞书与 accent 同值）。
+    /// 强调色文字档（深色 Miuix `#5DAAFF`；浅色与 accent 同值 `#3482FF`）。
     pub accent_ink: Hsla,
     pub on_accent: Hsla,
     /// 表格右键行描边等（Argus 用库默认 selection：暗 #55a0fc / 亮 #1d4ed8）。
