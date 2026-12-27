@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI 已完成视图（Logbook）切换与滚动性能优化（2026-12-27）
+
+- **滚动隔离**：新增 `ChromeKind::ListBody` 独立 `.cached()` 子视图承载虚拟列表、自绘滚动条与 `wheel_glide`（`window.current_view()`），滚轮输入与滑行期逐帧 `cx.notify` 只失效 `ListBody` 子树；原实现把 `OrbitApp` 根 `EntityId` 传给 `wheel_glide`，导致每次滚轮与每帧滑行都重建根视图并连带侧栏、Toolbar、PageBar、StatusBar、Logbook 筛选条整页重渲。
+- **勾选动画收口**：任务行 checkbox 的 220ms `task-check-pop` 弹跳从「所有已完成行常驻挂载」改为只命中 `recent_completion` 窗口内的那一条刚完成任务（key 用递增 `seq`），消除滚入视野的历史完成行批量挂载动画并驱动逐帧整页重绘的反馈回路；无标签行不再每帧借 `label_map_shared()`。
+- **投影与摘要开销**：`QuickView::Done` 跳过结果必被丢弃的前置 `prefs.sort_key` 排序（避免 Title 档 2 万+ 标题白做拼音转写）；`build_logbook_rows` 由 `BTreeMap` 按天分桶 + 逐组排序改为一趟排序键预计算 + 单次扁平 `sort_unstable_by_key` + 线性扫描分组，并回写 `indices` 与行模型任务顺序一致（完成日倒序 → `done_at` 倒序 → `id` 倒序，`done_at=None` 归「更早」沉底）；摘要改为 `Vec` 排序去重并随 `RowsCache` 只算一次（单次 21,254 条 debug 摘要约 26–28ms，原实现每次整页重渲都重算一遍），项目筛选菜单项改为点开按钮时才构建，不再每帧构建并 clone。
+- **业务口径与回归**：Logbook 分组顺序、完成时刻/标签文案、时间范围与项目筛选、行内按钮语义与平滑滚动滑行均保持不变；`pure_logic` 新增 `logbook_projection_order_ignores_prefs_sort_and_unsorted_input`（5 种排序档 × 3 档方向下 `rows`/`indices` 顺序一致）与 `logbook_summary_skips_undone_and_out_of_range_indices`（越界/未完成跳过与空输入）。
+- **验证**：隔离干净 worktree 实测 `cargo fmt -p orbit-gpui -- --check`、`cargo clippy --lib -- -D warnings`、`cargo check --all-targets` 通过；`pure_logic` 204 通过 / 0 失败（`master_password_setup_unlock_and_clear_roundtrip` 在本机沙箱下触发 SQLite `SQLITE_IOERR_DELETE` / 目录删除 `PermissionDenied`，与本次改动无关，单独跳过登记；`cargo test --lib` 因 `cfg(test)` 巨型 codegen 单 crate 超 25 分钟未跑完即中止）。
+
 ### GPUI 已完成（Logbook）表格账本型布局重构（2026-12-27）
 
 - **表头与行对齐**：表头与任务行统一 `theme::list_inset()` 水平内缩，勾选/截止/优先级/项目/尾槽共用 `logic::ROW_*` 列宽常量；行尾固定 48px 两枚按钮（普通列表为「我的一天 + 收藏」，已完成页改为常驻「恢复 + 更多」，完整动作与右键菜单同源、删除入口收进更多菜单），彻底修掉已完成行尾 96px 对比表头 48px 造成表头右偏 42px 的错位；行尾动作槽不用 hover 隐藏透明度方案，保持键盘 Tab 与读屏可达。
