@@ -208,6 +208,36 @@ private fun executeCommand(
             state.repo.updateSettings { it.copy(reduceMotion = !it.reduceMotion) }
         }
         CommandId.SHORTCUT_HELP -> Unit
+        CommandId.GO_TRIAGE -> state.navigate(Screen.Triage)
+        CommandId.GO_REVIEW_CENTER -> state.navigate(Screen.ReviewCenter())
+        CommandId.GO_LABELS -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.Labels)
+        }
+        CommandId.GO_NAV_MODULES -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.NavModules)
+        }
+        CommandId.GO_QUICK_ACTIONS -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.QuickActions)
+        }
+        CommandId.GO_NOTIFICATION_HISTORY -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.NotificationHistory)
+        }
+        CommandId.GO_HOLIDAY_CACHE -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.HolidayCache)
+        }
+        CommandId.GO_STORAGE_CLEANUP -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.StorageCleanup)
+        }
+        CommandId.GO_ABOUT -> {
+            state.selectModule(NavModule.SETTINGS)
+            state.navigate(Screen.About)
+        }
     }
 }
 

@@ -48,14 +48,16 @@ import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
-import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.SearchQuery
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.navigation.OrbitAppState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitHighlightedText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -332,29 +334,39 @@ fun SearchScreen(state: OrbitAppState) {
 }
 
 /**
- * 搜索结果任务行（对齐 Flutter `_TaskResultRow`）：只读跳板，
- * 不带勾选框与侧滑——完成/删除操作进详情做。
+ * 搜索结果任务行（第四十四轮升级为行内动作）：左侧勾选框直接完成/恢复，
+ * 右侧删除按钮移入回收站，长按打开任务动作菜单（详情/复制/改期/删除等），
+ * 均走 `OrbitAppState` 的统一撤销与多步历史；点击行本身进详情。
  */
 @Composable
 private fun SearchTaskResultRow(task: Task, state: OrbitAppState, highlightTerms: List<String>, onClick: () -> Unit) {
     val colors = OrbitTheme.colors
+    val overlay = LocalOverlay.current
     val today = todayLocal().epochDay()
     val done = task.done
     val overdue = !done && task.dueDate != null && task.dueDate < today
     val project = state.repo.project(task.projectId)
-    val ring = if (done) colors.accent else Priority.ringColor(task.priority)?.let(::hexColor) ?: colors.secondaryText
     val dueLabel = dueShortText(task, todayLocal())
+    val longPress = { showTaskActions(state, overlay, task.id) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .combinedClickable(onClick = onClick, onLongClick = longPress)
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OrbitIcon(if (done) OrbitIconName.checkCircle2 else OrbitIconName.circle, ring, size = 22.dp)
-            Spacer(Modifier.width(12.dp))
+            OrbitCheckbox(
+                checked = done,
+                onClick = { state.completeTaskWithUndo(task.id) },
+                priority = task.priority,
+                modifier =
+                    Modifier.semantics {
+                        contentDescription = if (done) "恢复为待办" else "标记完成"
+                    },
+            )
+            Spacer(Modifier.width(4.dp))
             Column(Modifier.weight(1f)) {
                 OrbitStrikethroughText(
                     text = task.title,
@@ -380,13 +392,21 @@ private fun SearchTaskResultRow(task: Task, state: OrbitAppState, highlightTerms
                 }
             }
             if (dueLabel != null) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     dueLabel,
                     color = if (overdue) OrbitOverdueRed else colors.accent,
                     fontSize = 12.sp,
                 )
             }
+            OrbitIconButton(
+                icon = OrbitIconName.trash2,
+                contentDescription = "删除任务",
+                onClick = { state.deleteTaskWithUndo(task.id) },
+                tint = colors.secondaryText,
+                size = 18.dp,
+                compact = true,
+            )
         }
     }
     OrbitDivider(Modifier.padding(start = 16.dp))

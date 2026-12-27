@@ -962,6 +962,13 @@ fun TaskListScreen(
                                     finishBatch()
                                 }
                             },
+                            BatchBarAction("复制", OrbitIconName.layers2) {
+                                val ids = selectedIds
+                                state.undoable("已复制 ${ids.size} 个任务") {
+                                    state.repo.duplicateTasks(ids)
+                                }
+                                finishBatch()
+                            },
                             BatchBarAction("删除", OrbitIconName.trash2, destructive = true) {
                                 val ids = selectedIds
                                 showConfirm(

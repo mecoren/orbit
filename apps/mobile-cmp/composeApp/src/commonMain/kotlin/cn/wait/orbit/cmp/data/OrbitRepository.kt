@@ -1924,32 +1924,49 @@ class OrbitRepository(
         }
     }
 
-    fun duplicateTask(id: Long): Long? {
-        val source = task(id) ?: return null
+    fun duplicateTask(id: Long): Long? = duplicateTasks(listOf(id)).firstOrNull()
+
+    /**
+     * 批量复制任务（第四十四轮）：一次 mutation 落全部副本，语义与单条 [duplicateTask]
+     * 一致（标题加「（副本）」、待办态重置、提醒/评论清空、子任务重排 id 且恢复未完成、
+     * 置顶于表头）；可按一次撤销整体回滚。
+     */
+    fun duplicateTasks(ids: Collection<Long>): List<Long> {
+        val unique = ids.distinct()
+        if (unique.isEmpty()) return emptyList()
         val now = Clock.System.now().toEpochMilliseconds()
+        val today = todayLocal().epochDay()
         var next = data.nextId
-        val id2 = next++
-        val copy = source.copy(
-            id = id2,
-            uuid = "task-$id2-$now",
-            title = "${source.title}（副本）",
-            status = TaskStatus.PENDING,
-            doneAt = null,
-            doneAtMs = null,
-            percentDone = 0,
-            favorite = false,
-            myDayDate = null,
-            reminders = emptyList(),
-            comments = emptyList(),
-            activities = listOf(Activity(now, "create", "复制自任务", now)),
-            subtasks = source.subtasks.map { it.copy(id = next++, done = false) },
-            createdAt = todayLocal().epochDay(),
-            updatedAt = now,
-            deletedAt = null,
-            position = nextTaskPosition(),
-        )
-        mutate { it.copy(tasks = listOf(copy) + it.tasks, nextId = next) }
-        return id2
+        var position = nextTaskPosition()
+        val copies = ArrayList<Task>(unique.size)
+        for (id in unique) {
+            val source = task(id) ?: continue
+            val copyId = next++
+            val copy =
+                source.copy(
+                    id = copyId,
+                    uuid = "task-$copyId-$now",
+                    title = "${source.title}（副本）",
+                    status = TaskStatus.PENDING,
+                    doneAt = null,
+                    doneAtMs = null,
+                    percentDone = 0,
+                    favorite = false,
+                    myDayDate = null,
+                    reminders = emptyList(),
+                    comments = emptyList(),
+                    activities = listOf(Activity(now, "create", "复制自任务", now)),
+                    subtasks = source.subtasks.map { it.copy(id = next++, done = false) },
+                    createdAt = today,
+                    updatedAt = now,
+                    deletedAt = null,
+                    position = position--,
+                )
+            copies += copy
+        }
+        if (copies.isEmpty()) return emptyList()
+        mutate { it.copy(tasks = copies + it.tasks, nextId = next) }
+        return copies.map { it.id }
     }
 
     /**

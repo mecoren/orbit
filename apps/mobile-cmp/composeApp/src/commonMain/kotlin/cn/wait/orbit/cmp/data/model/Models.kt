@@ -432,6 +432,8 @@ data class AppSettings(
     val oledBlack: Boolean = false,
     /** 高对比度（加强正文/次要文字与描边对比；本机外观偏好）。 */
     val highContrast: Boolean = false,
+    /** 命令面板最近使用（CommandId.name 列表，上限 6，最新在前；本机偏好，未知 id 读取时忽略）。 */
+    val recentCommands: List<String> = emptyList(),
 )
 
 /**
