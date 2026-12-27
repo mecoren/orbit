@@ -23,17 +23,24 @@ internal class BoundedProjectionCache<K : Any, V : Any>(
 
     fun get(key: K): V? {
         val current = entries
-        val index = current.indexOfFirst { it.key == key }
+        if (current.isEmpty()) return null
+        val first = current[0]
+        if (first.key == key) return first.value
+        var index = -1
+        for (i in 1 until current.size) {
+            if (current[i].key == key) {
+                index = i
+                break
+            }
+        }
         if (index < 0) return null
         val hit = current[index]
-        if (index > 0) {
-            val next = ArrayList<Entry<K, V>>(current.size)
-            next += hit
-            for (i in current.indices) {
-                if (i != index) next += current[i]
-            }
-            entries = next
+        val next = ArrayList<Entry<K, V>>(current.size)
+        next += hit
+        for (i in current.indices) {
+            if (i != index) next += current[i]
         }
+        entries = next
         return hit.value
     }
 

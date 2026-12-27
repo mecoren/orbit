@@ -120,12 +120,27 @@ function selfTest() {
       gates: { '20000.createWriteAmplificationRatio': { op: '>=', limit: 1000 } },
     },
   });
+  const lowSearchMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], searchMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.searchMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowWarmFilter = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], filterWarmSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.filterWarmSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const highMissLatency = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], searchMissMs: 0.03 } } },
+    baseline: { ...base, gates: { '100000.searchMissMs': { op: '<=', limit: 0.02 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
     ['missing required metric fails', failMetric.failures.length > 0],
     ['invalid threshold fails', failThreshold.failures.length > 0],
     ['structural write amplification below 1000x fails', lowWriteAmp.failures.length > 0],
+    ['search miss speedup below 1000x fails', lowSearchMiss.failures.length > 0],
+    ['warm filter speedup below 1000x fails', lowWarmFilter.failures.length > 0],
+    ['search miss latency over cap fails', highMissLatency.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -138,8 +153,35 @@ function selfTest() {
 if (SELF_TEST) selfTest();
 if (RUN) runGradle();
 
+/** 源码守卫（第四十四轮）：倒排候选剪枝、结构桶增量与热路径单槽快路径不得被绕过。 */
+function sourceGuards() {
+  const failures = [];
+  const common = path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'data');
+  const searchIndex = readFileSync(path.join(common, 'SearchIndex.kt'), 'utf8');
+  const repo = readFileSync(path.join(common, 'OrbitRepository.kt'), 'utf8');
+  if (!searchIndex.includes('class SearchGramIndex') || !searchIndex.includes('fun candidates(')) {
+    failures.push('SearchIndex 缺少 SearchGramIndex/候选剪枝');
+  }
+  if (!searchIndex.includes('incrementalBuckets(')) {
+    failures.push('SearchIndex 结构变更缺少日期桶增量维护');
+  }
+  if (!repo.includes('index.candidates(qLower)')) {
+    failures.push('OrbitRepository.search 未走倒排候选剪枝');
+  }
+  if (!repo.includes('taskListMemo') || !repo.includes('statsMemo')) {
+    failures.push('OrbitRepository 缺少热路径单槽快路径');
+  }
+  return failures;
+}
+
 if (!existsSync(RESULT)) {
   console.error(`[cmp-scorecard] 缺少结果文件 ${RESULT}（先运行 CmpScorecardTest 或加 --run）`);
+  process.exit(1);
+}
+const guardFailures = sourceGuards();
+if (guardFailures.length) {
+  console.error('[cmp-scorecard] 源码守卫 FAIL：');
+  for (const failure of guardFailures) console.error(`  ${failure}`);
   process.exit(1);
 }
 let result;
@@ -182,7 +224,7 @@ if (GATE || !RECORD) {
     const ratio = metrics.writeAmplificationRatio;
     const batchRatio = metrics.batchWriteAmplificationRatio;
     console.log(
-      `  ${count}: filter=${metrics.filterSortMs}ms warmFilter=${metrics.filterWarmMs}ms stats=${metrics.statsMs}ms statsAfterEdit=${metrics.statsAfterEditMs}ms search=${metrics.searchMs}ms searchAfterEdit=${metrics.searchAfterEditMs}ms toggle=${metrics.singleToggleAvgMs}ms encode=${metrics.encodeMs}ms decode=${metrics.decodeMs}ms load=${metrics.coldLoadMs}ms heap=${metrics.heapMb}MB persist=${metrics.singleEditPersistBytes}B amp=${ratio}x batchPersist=${metrics.batchPersistBytes}B batchAmp=${batchRatio}x`,
+      `  ${count}: filter=${metrics.filterSortMs}ms warmFilter=${metrics.filterWarmMs}ms warmFilterSpeedup=${metrics.filterWarmSpeedup}x stats=${metrics.statsMs}ms statsAfterEdit=${metrics.statsAfterEditMs}ms search=${metrics.searchMs}ms searchMiss=${metrics.searchMissMs}ms searchMissSpeedup=${metrics.searchMissSpeedup}x indexBuild=${metrics.searchIndexBuildMs}ms/index=${metrics.searchIndexBytes}B searchAfterEdit=${metrics.searchAfterEditMs}ms toggle=${metrics.singleToggleAvgMs}ms encode=${metrics.encodeMs}ms decode=${metrics.decodeMs}ms load=${metrics.coldLoadMs}ms heap=${metrics.heapMb}MB persist=${metrics.singleEditPersistBytes}B amp=${ratio}x batchPersist=${metrics.batchPersistBytes}B batchAmp=${batchRatio}x`,
     );
   }
 }

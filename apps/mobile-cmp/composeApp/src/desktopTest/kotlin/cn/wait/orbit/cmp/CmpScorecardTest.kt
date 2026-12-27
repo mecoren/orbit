@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.SearchIndex
 import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.model.OrbitData
@@ -142,6 +143,8 @@ class CmpScorecardTest {
 
     private fun round3(value: Double): Double = kotlin.math.round(value * 1000) / 1000.0
 
+    private fun round6(value: Double): Double = kotlin.math.round(value * 1_000_000) / 1_000_000.0
+
     private fun heapMb(): Long {
         System.gc()
         Thread.sleep(120)
@@ -164,7 +167,8 @@ class CmpScorecardTest {
                 TaskQuery.filter(tasks, spec, options, emptySet())
             }
         assertTrue(filtered.first.isNotEmpty())
-        metrics["filterSortMs"] = round3(median(filtered.second))
+        val filterSortMedian = median(filtered.second)
+        metrics["filterSortMs"] = round3(filterSortMedian)
         metrics["filterSortP95Ms"] = round3(p95(filtered.second))
 
         val stats =
@@ -210,6 +214,44 @@ class CmpScorecardTest {
         metrics["searchP95Ms"] = round3(p95(searchTimes))
         metrics["searchWarmMs"] = round3(median(searchTimes))
 
+        // 倒排剪枝组（第四十四轮）：未命中查询的 O(查询长度) 提前返回 vs 旧全量按桶扫描基线。
+        val activeForSearch = searchRepo.activeTasks
+        val missQuery = "qz"
+        val missLower = missQuery.lowercase()
+        val indexBuildStart = System.nanoTime()
+        val baselineIndex = SearchIndex.build(activeForSearch)
+        val indexBuildMs = (System.nanoTime() - indexBuildStart) / 1_000_000.0
+        metrics["searchIndexBuildMs"] = round3(indexBuildMs)
+        val (indexBytes, gramEntries) = SearchIndex.gramStats(baselineIndex)
+        metrics["searchIndexBytes"] = indexBytes.toDouble()
+        metrics["searchGramEntries"] = gramEntries.toDouble()
+        var baselineHits = 0
+        val scanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var hits = 0
+                baselineIndex.forEachTaskInOrder(activeForSearch) { i, task ->
+                    if (baselineIndex.docAt(i, task).matches(missLower)) hits++
+                    true
+                }
+                baselineHits = hits
+            }
+        assertTrue(baselineHits == 0, "基线全量扫描 miss 查询不应命中任务")
+        val scanMedian = median(scanTimes)
+        metrics["searchScanMs"] = round3(scanMedian)
+        repeat(5) { searchRepo.search(missQuery) }
+        val missBatch = 200
+        val missSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(missBatch) { searchRepo.search(missQuery) }
+                (System.nanoTime() - start) / 1_000_000.0 / missBatch
+            }
+        val missMedian = median(missSamples)
+        assertTrue(searchRepo.search(missQuery).tasks.isEmpty() && searchRepo.search(missQuery).comments.isEmpty())
+        metrics["searchMissMs"] = round6(missMedian)
+        metrics["searchMissSpeedup"] =
+            if (missMedian > 0.0) round3(scanMedian / missMedian) else 0.0
+
         // 索引后的首次查询：包含一次同序变更的派生索引/搜索文档增量和查询本身。
         val searchEditRepo = OrbitRepository(CountingStorage(encoded))
         searchEditRepo.search("性能任务 1")
@@ -233,7 +275,12 @@ class CmpScorecardTest {
                 statsRepo.stats(2026, fixedToday)
             }
         metrics["statsWarmMs"] = round3(median(statsWarmTimes))
-        val statsEditIds = tasks.filter { !it.done }.drop(10).take(10).map { it.id }
+        val statsEditIds =
+            tasks
+                .filter { !it.done }
+                .drop(10)
+                .take(10)
+                .map { it.id }
         val statsAfterEdit =
             statsEditIds.map { id ->
                 statsRepo.toggleDone(id)
@@ -252,6 +299,20 @@ class CmpScorecardTest {
                 filterRepo.taskList(spec, options, emptySet())
             }
         metrics["filterWarmMs"] = round3(median(filterWarmTimes))
+
+        // 单槽快路径微基准：500 次命中平均微秒级耗时，与全量过滤基线算加速比。
+        val warmBatch = 500
+        repeat(50) { filterRepo.taskList(spec, options, emptySet()) }
+        val warmUsSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(warmBatch) { filterRepo.taskList(spec, options, emptySet()) }
+                (System.nanoTime() - start) / 1000.0 / warmBatch
+            }
+        val warmUsMedian = median(warmUsSamples)
+        metrics["filterWarmAvgMs"] = round6(warmUsMedian / 1000.0)
+        metrics["filterWarmSpeedup"] =
+            if (warmUsMedian > 0.0) round3((filterSortMedian * 1000.0) / warmUsMedian) else 0.0
 
         // 单条勾选 200 次：异步落盘生产档，分别记录主线程变异耗时与单次落盘字节。
         val toggleRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
@@ -313,11 +374,25 @@ class CmpScorecardTest {
 
         // 结构变更组：新建/软删/恢复在派生索引已热时不再走全量重建，且仍只追加增量帧。
         val structuralSpec = TaskListSpec(title = "全部", quickView = QuickView.OPEN)
+
         fun warmStructural(repo: OrbitRepository) {
             repo.activeTasks
             repo.taskList(structuralSpec, options, emptySet())
             repo.search("性能任务 1")
             repo.stats(2026, LocalDate(2026, 12, 24))
+        }
+        // JIT 预热：先跑一轮与计时同构的创建/软删/恢复（独立临时仓库，不影响测量对象），
+        // 避免首个工作负载把类加载/热点编译算进结构变更延迟。
+        run {
+            val jitRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+            warmStructural(jitRepo)
+            val jitId = jitRepo.createTask(TaskDraft(title = "JIT 预热 $count", projectId = 1L))
+            jitRepo.search("JIT 预热 $count")
+            jitRepo.softDelete(jitId)
+            jitRepo.search("性能任务 1")
+            jitRepo.restoreTask(jitId)
+            jitRepo.search("JIT 预热 $count")
+            runBlocking { jitRepo.flush() }
         }
         val structuralRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
         warmStructural(structuralRepo)
