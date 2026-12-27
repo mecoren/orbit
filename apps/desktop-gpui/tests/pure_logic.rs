@@ -5426,3 +5426,22 @@ fn recent_searches_sanitize_dedupe_cap_and_settings_roundtrip() {
     let legacy: gpui_settings::Settings = serde_json::from_str(r#"{"theme_mode":"dark"}"#).unwrap();
     assert!(legacy.recent_searches.is_empty());
 }
+
+#[test]
+fn search_filter_pill_rect_tracks_selection_and_widths() {
+    use orbit_gpui::views::search::filter_pill_rect;
+    assert_eq!(filter_pill_rect(&[], 0, 4.), (0., 0.));
+    let widths = [42., 68., 54., 80., 38.];
+    assert_eq!(filter_pill_rect(&widths, 0, 4.), (0., 42.));
+    assert_eq!(filter_pill_rect(&widths, 2, 4.), (42. + 68. + 8., 54.));
+    assert_eq!(
+        filter_pill_rect(&widths, 4, 4.),
+        (42. + 68. + 54. + 80. + 16., 38.)
+    );
+    // 越界下标夹紧到末项，宽度不出现负数。
+    assert_eq!(
+        filter_pill_rect(&widths, 99, 4.),
+        filter_pill_rect(&widths, 4, 4.)
+    );
+    assert_eq!(filter_pill_rect(&[-10., 20.], 0, 4.), (0., 0.));
+}
