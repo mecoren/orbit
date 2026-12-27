@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.IncrementalJournal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -73,7 +74,7 @@ class Round41RuntimeTest {
                     dueDate = if (id % 7 == 0L) null else today + (id % 15).toInt() - 5,
                     position = (count - id).toInt(),
                     createdAt = today - 20,
-                    updatedAt = today - random.nextInt(0, 12),
+                    updatedAt = epochDayStartMillis(today - random.nextInt(0, 12)),
                     deletedAt = if (inTrash) today - 1 else null,
                     labelIds = if (id % 6 == 0L) listOf(1L) else emptyList(),
                     subtasks =

@@ -68,7 +68,7 @@ class Round34LogicTest {
         dueTime = dueTime,
         position = position,
         createdAt = createdAt,
-        updatedAt = createdAt,
+        updatedAt = createdAt.toLong(),
     )
 
     @Test

@@ -68,7 +68,7 @@ object TaskBridgeMapper {
             myDayDate = msToEpochDay(optLong("my_day_date")),
             durationMinutes = optLong("duration_minutes")?.toInt(),
             createdAt = msToEpochDay(reqLong("created_at")) ?: 0,
-            updatedAt = msToEpochDay(reqLong("updated_at")) ?: 0,
+            updatedAt = reqLong("updated_at"),
             deletedAt = msToEpochDay(optLong("deleted_at")),
         )
     }

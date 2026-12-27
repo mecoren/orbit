@@ -30,7 +30,7 @@ class StatsBreakdownTest {
             status = if (done) TaskStatus.DONE else TaskStatus.PENDING,
             doneAt = day,
             createdAt = day ?: 0,
-            updatedAt = day ?: 0,
+            updatedAt = (day ?: 0).toLong(),
         )
     }
 

@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.StatsCalc
@@ -39,7 +40,7 @@ class PerformanceProbeTest {
                 dueDate = if (i % 7 == 0) null else today + (i % 60) - 10,
                 position = i,
                 createdAt = today - 30,
-                updatedAt = today,
+                updatedAt = epochDayStartMillis(today),
             )
         }
     }

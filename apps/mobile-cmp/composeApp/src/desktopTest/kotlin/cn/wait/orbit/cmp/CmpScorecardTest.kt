@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.StatsCalc
@@ -104,7 +105,7 @@ class CmpScorecardTest {
                 dueTime = if (i % 4 == 0) 9 * 60 + (i % 600) else null,
                 position = i,
                 createdAt = today - 30,
-                updatedAt = today,
+                updatedAt = epochDayStartMillis(today),
             )
         }
     }

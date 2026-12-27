@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder
 import cn.wait.orbit.cmp.data.AppInsightsCalc
 import cn.wait.orbit.cmp.data.BoundedProjectionCache
@@ -46,7 +47,7 @@ class Round39RuntimeLogicTest {
             dueDate = if (id % 5 == 0L) null else today + r.nextInt(-10, 15),
             position = id.toInt(),
             createdAt = today - 30,
-            updatedAt = today - r.nextInt(0, 10),
+            updatedAt = epochDayStartMillis(today - r.nextInt(0, 10)),
             deletedAt = if (id % 17 == 0L) today - 1 else null,
         )
     }
@@ -169,7 +170,7 @@ class Round39RuntimeLogicTest {
                             else -> today + 2
                         },
                     createdAt = today - 1,
-                    updatedAt = today,
+                    updatedAt = epochDayStartMillis(today),
                 )
             }
         val actual = AppInsightsCalc.compute(tasks, today)

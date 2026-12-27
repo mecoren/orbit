@@ -62,7 +62,7 @@ internal data class BatchDoneDelta(
     val done: Boolean,
     val doneAt: Int? = null,
     val doneAtMs: Long? = null,
-    val updatedAt: Int,
+    val updatedAt: Long,
     val activity: Activity,
     /** 不符合统一模式的任务（如重复任务，含 rollover 活动）以全量实体携带。 */
     val special: List<Task> = emptyList(),

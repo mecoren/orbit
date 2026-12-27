@@ -26,7 +26,7 @@ class SavedFilterDateTest {
         doneAt = doneAt,
         dueDate = dueDate,
         createdAt = createdAt,
-        updatedAt = createdAt,
+        updatedAt = createdAt.toLong(),
     )
 
     @Test

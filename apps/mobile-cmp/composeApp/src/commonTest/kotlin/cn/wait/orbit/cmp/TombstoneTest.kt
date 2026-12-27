@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -46,7 +47,7 @@ class TombstoneTest {
 
         // 次日编辑晚于删除：按 LWW 复活。
         repo.mergeFromRemote(
-            OrbitData(projects = listOf(before.copy(title = "次日改名", updatedAt = todayLocal().epochDay() + 1)), nextId = 20),
+            OrbitData(projects = listOf(before.copy(title = "次日改名", updatedAt = epochDayStartMillis(todayLocal().epochDay() + 1))), nextId = 20),
         )
         assertEquals(listOf("次日改名"), repo.projects.map { it.title })
     }
@@ -82,7 +83,7 @@ class TombstoneTest {
         assertTrue(repo.labels.isEmpty() && repo.templates.isEmpty() && repo.savedFilters.isEmpty())
 
         // 更新日的远端编辑逐表复活。
-        val nextDay = todayLocal().epochDay() + 1
+        val nextDay = epochDayStartMillis(todayLocal().epochDay() + 1)
         repo.mergeFromRemote(
             OrbitData(
                 labels = listOf(labelBefore.copy(updatedAt = nextDay)),

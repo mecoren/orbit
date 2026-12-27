@@ -1,5 +1,7 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.ActivityFormat
@@ -47,7 +49,7 @@ class Round30LogicTest {
         labelIds: List<Long> = emptyList(),
         status: TaskStatus = TaskStatus.PENDING,
         doneAt: Int? = null,
-        updatedAt: Int = 1,
+        updatedAt: Long = 1,
         createdAt: Int = 1,
     ) = Task(
         id = id,
@@ -117,7 +119,7 @@ class Round30LogicTest {
                     ),
                 nextId = 3,
             )
-        repo.mergeFromRemote(remote, baselineDay = null)
+        repo.mergeFromRemote(remote, baselineMs = null)
 
         val allTaskIds = repo.data.tasks.map { it.id }
         assertEquals(allTaskIds.distinct(), allTaskIds, "合并后任务 ID 不得撞号")
@@ -195,18 +197,18 @@ class Round30LogicTest {
         val today = todayLocal().epochDay()
         val project = repo.createProject("项目", "#123456")
         val id = repo.createTask(TaskDraft(title = "任务", projectId = project))
-        repo.updateTask(id) { it.copy(updatedAt = today - 5) }
+        repo.updateTask(id) { it.copy(updatedAt = epochDayStartMillis(today - 5)) }
         repo.addSubtask(id, "子任务")
-        assertEquals(today, repo.task(id)!!.updatedAt)
-        repo.updateTask(id) { it.copy(updatedAt = today - 5) }
+        assertEquals(today, epochDayOfMillis(repo.task(id)!!.updatedAt))
+        repo.updateTask(id) { it.copy(updatedAt = epochDayStartMillis(today - 5)) }
         repo.addComment(id, "评论")
-        assertEquals(today, repo.task(id)!!.updatedAt)
-        repo.updateTask(id) { it.copy(updatedAt = today - 5) }
+        assertEquals(today, epochDayOfMillis(repo.task(id)!!.updatedAt))
+        repo.updateTask(id) { it.copy(updatedAt = epochDayStartMillis(today - 5)) }
         repo.addReminder(id, 1_800_000_000_000L)
-        assertEquals(today, repo.task(id)!!.updatedAt)
-        repo.updateTask(id) { it.copy(updatedAt = today - 5) }
+        assertEquals(today, epochDayOfMillis(repo.task(id)!!.updatedAt))
+        repo.updateTask(id) { it.copy(updatedAt = epochDayStartMillis(today - 5)) }
         repo.addAttachment(id, "a.txt", "text/plain", "AA==")
-        assertEquals(today, repo.task(id)!!.updatedAt)
+        assertEquals(today, epochDayOfMillis(repo.task(id)!!.updatedAt))
 
         val deletedProject = repo.createProject("将删除项目", "#654321")
         val other = repo.createTask(TaskDraft(title = "回收站任务", projectId = deletedProject))

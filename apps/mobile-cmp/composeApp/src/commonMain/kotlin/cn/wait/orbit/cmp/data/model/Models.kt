@@ -191,7 +191,8 @@ data class Task(
     val attachments: List<Attachment> = emptyList(),
     val activities: List<Activity> = emptyList(),
     val createdAt: Int,
-    val updatedAt: Int,
+    /** 最后修改时刻（毫秒时间戳，对齐 Flutter/core 毫秒语义；旧日粒度数据加载时迁移）。 */
+    val updatedAt: Long,
     val deletedAt: Int? = null,
 ) {
     val done: Boolean get() = status == TaskStatus.DONE
@@ -214,8 +215,8 @@ data class Project(
     val reviewSnoozeUntil: Int? = null,
     /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
     val deletedAt: Int? = null,
-    /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
-    val updatedAt: Int = 0,
+    /** 最后修改时刻（毫秒时间戳；合并裁决用，0 = 旧数据未知）。 */
+    val updatedAt: Long = 0,
 )
 
 @Serializable
@@ -227,8 +228,8 @@ data class Label(
     val uuid: String = "",
     /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
     val deletedAt: Int? = null,
-    /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
-    val updatedAt: Int = 0,
+    /** 最后修改时刻（毫秒时间戳；合并裁决用，0 = 旧数据未知）。 */
+    val updatedAt: Long = 0,
 )
 
 @Serializable
@@ -248,8 +249,8 @@ data class TaskTemplate(
     val uuid: String = "",
     /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
     val deletedAt: Int? = null,
-    /** 最后修改日（epochDay；合并裁决用）。 */
-    val updatedAt: Int = 0,
+    /** 最后修改时刻（毫秒时间戳；合并裁决用）。 */
+    val updatedAt: Long = 0,
 )
 
 @Serializable
@@ -449,8 +450,8 @@ data class SyncConflict(
     val winnerSide: String,
     val loserPayload: String,
     val winnerPayload: String,
-    val loserUpdatedAt: Int,
-    val winnerUpdatedAt: Int,
+    val loserUpdatedAt: Long,
+    val winnerUpdatedAt: Long,
     /** unresolved | restored | dismissed。 */
     val resolution: String = "unresolved",
     val createdAt: Long,
@@ -467,7 +468,8 @@ data class TaskRelation(
     /** relates_to / blocks / blocked_by / duplicates / duplicated_by。 */
     val relationType: String = "relates_to",
     val createdAt: Int,
-    val updatedAt: Int,
+    /** 最后修改时刻（毫秒时间戳；合并裁决用）。 */
+    val updatedAt: Long,
     val deletedAt: Int? = null,
 )
 
@@ -495,8 +497,8 @@ data class SavedFilter(
     val uuid: String = "",
     /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
     val deletedAt: Int? = null,
-    /** 最后修改日（epochDay；合并裁决用）。 */
-    val updatedAt: Int = 0,
+    /** 最后修改时刻（毫秒时间戳；合并裁决用）。 */
+    val updatedAt: Long = 0,
 )
 
 /** 筛选条件集合（保存筛选器、任务列表筛选共用）。 */

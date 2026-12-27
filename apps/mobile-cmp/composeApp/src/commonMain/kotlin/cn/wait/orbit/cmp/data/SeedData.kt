@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.holiday.HolidayData
 import cn.wait.orbit.cmp.data.model.AppSettings
@@ -84,7 +85,7 @@ object SeedData {
                 },
                 position = position++,
                 createdAt = today - 6,
-                updatedAt = today,
+                updatedAt = epochDayStartMillis(today),
                 percentDone = if (subtasks.isEmpty()) 0 else (subtasks.count { it.second } * 100 / subtasks.size),
             )
         }
@@ -174,7 +175,7 @@ object SeedData {
                     dueDate = day,
                     position = position++,
                     createdAt = day,
-                    updatedAt = day,
+                    updatedAt = epochDayStartMillis(day),
                 )
             }
         }

@@ -31,6 +31,15 @@
 //!   `update_template`/`delete_template`、`get_trash_retention`/`set_trash_retention`/
 //!   `trash_meta`/`list_trash_tasks`/`restore_trash_task`/`purge_trash_task`/
 //!   `purge_all_trash`/`purge_expired_trash`
+//! - 二期（2026-12-27，非 todo 域补齐）：活动流 `list_task_activity`/`log_activity`/
+//!   `prune_activity`；附件 `list_task_attachments`/`add_task_attachment_from_path`/
+//!   `remove_task_attachment`；当日排程 `plan_day`/`apply_day_plan`/
+//!   `get_day_plan_prefs`/`set_day_plan_prefs`；项目回顾
+//!   `list_projects_due_for_review`/`mark_project_reviewed`/
+//!   `set_project_review_interval`/`snooze_project_review`；诊断 `diagnostics_snapshot`；
+//!   通知历史 `log_notification`/`list_notification_log`/`clear_notification_log`；
+//!   导出与节假日 `export_plaintext_json`/`export_plaintext_csv`/`export_ics`/
+//!   `list_holidays`/`builtin_holidays`
 //!
 //! 后续替换路径：Kotlin 侧按 `TaskBridgeMapper` 做 DTO 适配后逐域切到 FFI
 //! （`OrbitCoreBridge` / `OrbitCoreNative.call`），保留 Kotlin 仓库回退开关。
@@ -42,7 +51,7 @@ use std::path::{Path, PathBuf};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 struct BridgeState {
@@ -89,6 +98,44 @@ fn parse_id(payload: &str, op: &str) -> Result<i64, String> {
         .get("id")
         .and_then(Value::as_i64)
         .ok_or_else(|| format!("[invalid_input] {op} 缺 id"))
+}
+
+fn now_ms_i64() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn attachments_dir_of(state: &BridgeState) -> String {
+    state
+        .base_dir
+        .join("attachments")
+        .to_string_lossy()
+        .to_string()
+}
+
+fn with_state(f: impl FnOnce(&BridgeState) -> Result<Value, String>) -> Result<Value, String> {
+    let guard = STATE.lock();
+    let state = guard
+        .as_ref()
+        .ok_or_else(|| "[not_initialized] 数据库未初始化，请先调用 init".to_string())?;
+    f(state)
+}
+
+fn parse_day_plan_prefs(
+    payload: &str,
+    op: &str,
+) -> Result<orbit_core::api::day_planner_api::DayPlanPrefs, String> {
+    let mut value: Value = parse(payload, op)?;
+    let default = serde_json::to_value(orbit_core::api::day_planner_api::DayPlanPrefs::default())
+        .unwrap_or(Value::Null);
+    if let (Some(obj), Some(def)) = (value.as_object_mut(), default.as_object()) {
+        for (k, dv) in def {
+            obj.entry(k.clone()).or_insert_with(|| dv.clone());
+        }
+    }
+    serde_json::from_value(value).map_err(|e| format!("[invalid_input] {op} 解析失败: {e}"))
 }
 
 /// 补默认分页键后再反序列化 `ListFilter`（其 page/page_size 无 serde 缺省）。
@@ -860,6 +907,397 @@ fn dispatch(op: &str, payload: &str) -> String {
                     .unwrap_or(Value::Null),
             }))
         })(),
+        // ---------- 活动流 ----------
+        "list_task_activity" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                task_id: i64,
+                #[serde(default)]
+                limit: Option<i64>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                let rows = RUNTIME
+                    .block_on(orbit_core::api::activity_log_api::list_task_activity(
+                        pool,
+                        input.task_id,
+                        input.limit,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "activity": rows }))
+            })
+        })(),
+        "log_activity" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                task_id: i64,
+                task_title: String,
+                action: String,
+                #[serde(default)]
+                detail_json: Option<String>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::activity_log_api::log_activity(
+                        pool,
+                        input.task_id,
+                        &input.task_title,
+                        &input.action,
+                        input.detail_json.as_deref().unwrap_or("{}"),
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "logged": true }))
+            })
+        })(),
+        "prune_activity" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                keep_days: i64,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                let pruned = RUNTIME
+                    .block_on(orbit_core::api::activity_log_api::prune_old(
+                        pool,
+                        input.keep_days,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "pruned": pruned }))
+            })
+        })(),
+        // ---------- 附件 ----------
+        "list_task_attachments" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                task_id: i64,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                let rows = RUNTIME
+                    .block_on(orbit_core::api::asset_api::get_task_attachments(
+                        pool,
+                        input.task_id,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "attachments": rows }))
+            })
+        })(),
+        "add_task_attachment_from_path" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                task_id: i64,
+                file_name: String,
+                mime_type: String,
+                source_path: String,
+                #[serde(default)]
+                attachments_dir: Option<String>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_state(|state| {
+                let dir = input
+                    .attachments_dir
+                    .clone()
+                    .unwrap_or_else(|| attachments_dir_of(state));
+                let view = RUNTIME
+                    .block_on(orbit_core::api::asset_api::add_task_attachment_from_path(
+                        &state.pool,
+                        &dir,
+                        input.task_id,
+                        &input.file_name,
+                        &input.mime_type,
+                        Path::new(&input.source_path),
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "attachment": view }))
+            })
+        })(),
+        "remove_task_attachment" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                link_id: i64,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::asset_api::remove_task_attachment(
+                        pool,
+                        input.link_id,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "removed": input.link_id }))
+            })
+        })(),
+        // ---------- 当日排程 ----------
+        "plan_day" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                #[serde(default)]
+                prefs: Option<Value>,
+                #[serde(default)]
+                now_ms: Option<i64>,
+            }
+            let input: Input = parse(payload, op)?;
+            let mut prefs_value = input.prefs.unwrap_or_else(|| json!({}));
+            let default =
+                serde_json::to_value(orbit_core::api::day_planner_api::DayPlanPrefs::default())
+                    .unwrap_or(Value::Null);
+            if let (Some(obj), Some(def)) = (prefs_value.as_object_mut(), default.as_object()) {
+                for (k, dv) in def {
+                    obj.entry(k.clone()).or_insert_with(|| dv.clone());
+                }
+            }
+            let prefs: orbit_core::api::day_planner_api::DayPlanPrefs =
+                serde_json::from_value(prefs_value)
+                    .map_err(|e| format!("[invalid_input] plan_day prefs 解析失败: {e}"))?;
+            let now_ms = input.now_ms.unwrap_or_else(now_ms_i64);
+            with_pool(|pool| {
+                let plan = RUNTIME
+                    .block_on(orbit_core::api::day_planner_api::plan_day(
+                        pool, &prefs, now_ms,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "plan": plan }))
+            })
+        })(),
+        "apply_day_plan" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                day_start_ms: i64,
+                slots: Vec<orbit_core::api::day_planner_api::ApplySlotInput>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                let result = RUNTIME
+                    .block_on(orbit_core::api::day_planner_api::apply_day_plan(
+                        pool,
+                        input.day_start_ms,
+                        &input.slots,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "result": result }))
+            })
+        })(),
+        "get_day_plan_prefs" => with_pool(|pool| {
+            let prefs = RUNTIME
+                .block_on(orbit_core::api::day_planner_api::get_day_plan_prefs(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "prefs": prefs }))
+        }),
+        "set_day_plan_prefs" => (|| {
+            let prefs = parse_day_plan_prefs(payload, op)?;
+            with_pool(|pool| {
+                let saved = RUNTIME
+                    .block_on(orbit_core::api::day_planner_api::set_day_plan_prefs(
+                        pool, &prefs,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "prefs": saved }))
+            })
+        })(),
+        // ---------- 项目回顾 ----------
+        "list_projects_due_for_review" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                #[serde(default)]
+                now_ms: Option<i64>,
+            }
+            let input: Input = parse(payload, op)?;
+            let now_ms = input.now_ms.unwrap_or_else(now_ms_i64);
+            with_pool(|pool| {
+                let rows = RUNTIME
+                    .block_on(
+                        orbit_core::api::project_review_api::list_projects_due_for_review(
+                            pool, now_ms,
+                        ),
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "projects": rows }))
+            })
+        })(),
+        "mark_project_reviewed" => (|| {
+            let id = parse_id(payload, op)?;
+            with_pool(|pool| {
+                let project = RUNTIME
+                    .block_on(orbit_core::api::project_review_api::mark_project_reviewed(
+                        pool, id,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "project": project }))
+            })
+        })(),
+        "set_project_review_interval" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                id: i64,
+                #[serde(default)]
+                days: Option<i64>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                let project = RUNTIME
+                    .block_on(
+                        orbit_core::api::project_review_api::set_project_review_interval(
+                            pool, input.id, input.days,
+                        ),
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "project": project }))
+            })
+        })(),
+        "snooze_project_review" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                id: i64,
+                days: i64,
+                #[serde(default)]
+                now_ms: Option<i64>,
+            }
+            let input: Input = parse(payload, op)?;
+            let now_ms = input.now_ms.unwrap_or_else(now_ms_i64);
+            with_pool(|pool| {
+                let project = RUNTIME
+                    .block_on(orbit_core::api::project_review_api::snooze_project_review(
+                        pool, input.id, input.days, now_ms,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "project": project }))
+            })
+        })(),
+        // ---------- 诊断 ----------
+        "diagnostics_snapshot" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                #[serde(default)]
+                attachments_dir: Option<String>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_state(|state| {
+                let dir = input
+                    .attachments_dir
+                    .clone()
+                    .unwrap_or_else(|| attachments_dir_of(state));
+                let snapshot = RUNTIME
+                    .block_on(orbit_core::api::diagnostics_api::diagnostics_snapshot(
+                        &state.pool,
+                        &dir,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "snapshot": snapshot }))
+            })
+        })(),
+        // ---------- 通知历史 ----------
+        "log_notification" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                kind: String,
+                #[serde(default)]
+                task_id: Option<i64>,
+                task_title: String,
+                #[serde(default)]
+                reminder_id: Option<i64>,
+                #[serde(default)]
+                payload: Option<String>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                RUNTIME
+                    .block_on(orbit_core::api::notification_log_api::log_notification(
+                        pool,
+                        &input.kind,
+                        input.task_id,
+                        &input.task_title,
+                        input.reminder_id,
+                        input.payload.as_deref().unwrap_or("{}"),
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "logged": true }))
+            })
+        })(),
+        "list_notification_log" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                #[serde(default)]
+                kind: Option<String>,
+                #[serde(default)]
+                limit: Option<i64>,
+            }
+            let input: Input = parse(payload, op)?;
+            with_pool(|pool| {
+                let rows = RUNTIME
+                    .block_on(
+                        orbit_core::api::notification_log_api::list_notification_log(
+                            pool,
+                            input.kind,
+                            input.limit,
+                        ),
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "items": rows }))
+            })
+        })(),
+        "clear_notification_log" => with_pool(|pool| {
+            let cleared = RUNTIME
+                .block_on(orbit_core::api::notification_log_api::clear_notification_log(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "cleared": cleared }))
+        }),
+        // ---------- 明文导出 / ICS ----------
+        "export_plaintext_json" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                #[serde(default)]
+                exclude_deleted: Option<bool>,
+            }
+            let input: Input = parse(payload, op)?;
+            let exclude = input.exclude_deleted.unwrap_or(true);
+            with_pool(|pool| {
+                let result = RUNTIME
+                    .block_on(
+                        orbit_core::api::plaintext_export_api::export_plaintext_json(pool, exclude),
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "content": result.content, "table_counts": result.table_counts }))
+            })
+        })(),
+        "export_plaintext_csv" => (|| {
+            #[derive(serde::Deserialize)]
+            struct Input {
+                #[serde(default)]
+                exclude_deleted: Option<bool>,
+            }
+            let input: Input = parse(payload, op)?;
+            let exclude = input.exclude_deleted.unwrap_or(true);
+            with_pool(|pool| {
+                let result = RUNTIME
+                    .block_on(orbit_core::api::plaintext_export_api::export_plaintext_csv(
+                        pool, exclude,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "content": result.content, "table_counts": result.table_counts }))
+            })
+        })(),
+        "export_ics" => with_pool(|pool| {
+            let result = RUNTIME
+                .block_on(orbit_core::api::ics_export_api::export_ics(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({
+                "content": result.content,
+                "table_counts": result.table_counts,
+                "suggested_filename": result.suggested_filename,
+            }))
+        }),
+        // ---------- 节假日 ----------
+        "list_holidays" => with_pool(|pool| {
+            let rows = RUNTIME
+                .block_on(orbit_core::api::holiday_api::list_holidays(pool))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "holidays": rows }))
+        }),
+        "builtin_holidays" => {
+            let rows = orbit_core::api::holiday_api::builtin_holidays();
+            Ok(json!({ "holidays": rows }))
+        }
         other => Err(format!("[unknown_op] 未知 op: {other}")),
     };
     match result {
@@ -934,6 +1372,29 @@ const OPS: &[&str] = &[
     "export_backup_v2",
     "import_backup_v2",
     "peek_backup_v2",
+    "list_task_activity",
+    "log_activity",
+    "prune_activity",
+    "list_task_attachments",
+    "add_task_attachment_from_path",
+    "remove_task_attachment",
+    "plan_day",
+    "apply_day_plan",
+    "get_day_plan_prefs",
+    "set_day_plan_prefs",
+    "list_projects_due_for_review",
+    "mark_project_reviewed",
+    "set_project_review_interval",
+    "snooze_project_review",
+    "diagnostics_snapshot",
+    "log_notification",
+    "list_notification_log",
+    "clear_notification_log",
+    "export_plaintext_json",
+    "export_plaintext_csv",
+    "export_ics",
+    "list_holidays",
+    "builtin_holidays",
 ];
 
 fn orbit_core_version() -> &'static str {
@@ -977,9 +1438,9 @@ fn to_c_string(text: String) -> *mut c_char {
 #[cfg(not(target_os = "ios"))]
 mod jni_entry {
     use super::dispatch;
-    use jni::JNIEnv;
     use jni::objects::{JClass, JString};
     use jni::sys::jstring;
+    use jni::JNIEnv;
 
     /// Kotlin: `cn.wait.orbit.cmp.core.ffi.OrbitCoreNativeJni.nativeCall(op, payload)`。
     #[unsafe(no_mangle)]
@@ -1353,5 +1814,133 @@ mod tests {
         assert_eq!(purged["purged"].as_i64().unwrap(), 1);
         let stats = call_ok("purge_expired_trash", json!({}));
         assert!(stats["stats"].is_object());
+    }
+
+    #[test]
+    fn activity_attachments_planner_and_review_roundtrip() {
+        let _guard = TEST_LOCK.lock();
+        let dir = tempfile::tempdir().unwrap();
+        init_temp(&dir);
+
+        let created = call_ok("create_task", json!({ "title": "二期任务" }));
+        let task_id = created["task"]["id"].as_i64().unwrap();
+
+        call_ok(
+            "log_activity",
+            json!({
+                "task_id": task_id,
+                "task_title": "二期任务",
+                "action": "update",
+                "detail_json": "{\"fields\":[\"title\"]}",
+            }),
+        );
+        let activity = call_ok("list_task_activity", json!({ "task_id": task_id }));
+        let rows = activity["activity"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["action"], "update");
+        let pruned = call_ok("prune_activity", json!({ "keep_days": 30 }));
+        assert_eq!(pruned["pruned"].as_i64().unwrap(), 0);
+
+        let source = dir.path().join("sample.txt");
+        std::fs::write(&source, b"hello orbit ffi").unwrap();
+        let added = call_ok(
+            "add_task_attachment_from_path",
+            json!({
+                "task_id": task_id,
+                "file_name": "sample.txt",
+                "mime_type": "text/plain",
+                "source_path": source.display().to_string(),
+            }),
+        );
+        let link_id = added["attachment"]["link_id"].as_i64().unwrap();
+        assert_eq!(added["attachment"]["original_name"], "sample.txt");
+        let listed = call_ok("list_task_attachments", json!({ "task_id": task_id }));
+        assert_eq!(listed["attachments"].as_array().unwrap().len(), 1);
+        call_ok("remove_task_attachment", json!({ "link_id": link_id }));
+        let listed = call_ok("list_task_attachments", json!({ "task_id": task_id }));
+        assert!(listed["attachments"].as_array().unwrap().is_empty());
+
+        let prefs = call_ok("get_day_plan_prefs", json!({}));
+        assert_eq!(prefs["prefs"]["granularity_minutes"], 15);
+        let saved = call_ok(
+            "set_day_plan_prefs",
+            json!({ "work_start_minute": 540, "work_end_minute": 1080, "granularity_minutes": 20 }),
+        );
+        assert_eq!(saved["prefs"]["granularity_minutes"], 20);
+        let now_ms = now_ms_i64();
+        let plan = call_ok("plan_day", json!({ "now_ms": now_ms }));
+        assert!(plan["plan"]["slots"].is_array());
+        let day_start = plan["plan"]["day_start_ms"].as_i64().unwrap();
+        let applied = call_ok(
+            "apply_day_plan",
+            json!({
+                "day_start_ms": day_start,
+                "slots": [{ "task_id": task_id, "start_ms": day_start + 9 * 3_600_000_i64 }],
+            }),
+        );
+        assert_eq!(applied["result"]["applied"].as_array().unwrap().len(), 1);
+
+        let project = call_ok("create_project", json!({ "title": "回顾项目" }));
+        let project_id = project["project"]["id"].as_i64().unwrap();
+        let interval = call_ok(
+            "set_project_review_interval",
+            json!({ "id": project_id, "days": 7 }),
+        );
+        assert_eq!(interval["project"]["review_interval_days"], 7);
+        let due = call_ok("list_projects_due_for_review", json!({ "now_ms": now_ms }));
+        assert!(due["projects"].is_array());
+        let reviewed = call_ok("mark_project_reviewed", json!({ "id": project_id }));
+        assert!(reviewed["project"]["review_last_at"].is_i64());
+        let snoozed = call_ok(
+            "snooze_project_review",
+            json!({ "id": project_id, "days": 3, "now_ms": now_ms }),
+        );
+        assert!(snoozed["project"]["review_snooze_until"].is_i64());
+    }
+
+    #[test]
+    fn notification_exports_diagnostics_and_holidays_roundtrip() {
+        let _guard = TEST_LOCK.lock();
+        let dir = tempfile::tempdir().unwrap();
+        init_temp(&dir);
+        let created = call_ok("create_task", json!({ "title": "导出任务" }));
+        let task_id = created["task"]["id"].as_i64().unwrap();
+
+        call_ok(
+            "log_notification",
+            json!({
+                "kind": "reminder_due",
+                "task_id": task_id,
+                "task_title": "导出任务",
+                "payload": "{\"remind_at\":1800000000000}",
+            }),
+        );
+        let items = call_ok("list_notification_log", json!({ "limit": 10 }));
+        assert_eq!(items["items"].as_array().unwrap().len(), 1);
+        let filtered = call_ok("list_notification_log", json!({ "kind": "snooze" }));
+        assert!(filtered["items"].as_array().unwrap().is_empty());
+        let cleared = call_ok("clear_notification_log", json!({}));
+        assert!(cleared["cleared"].as_i64().unwrap() >= 1);
+
+        let plain_json = call_ok("export_plaintext_json", json!({}));
+        assert!(plain_json["content"].as_str().unwrap().contains("导出任务"));
+        assert!(plain_json["table_counts"]["todo_tasks"].as_u64().unwrap() >= 1);
+        let plain_csv = call_ok("export_plaintext_csv", json!({ "exclude_deleted": true }));
+        assert!(plain_csv["content"].as_str().unwrap().contains("导出任务"));
+        let ics = call_ok("export_ics", json!({}));
+        assert!(ics["content"].as_str().unwrap().contains("BEGIN:VCALENDAR"));
+        assert!(ics["suggested_filename"]
+            .as_str()
+            .unwrap()
+            .ends_with(".ics"));
+
+        let snapshot = call_ok("diagnostics_snapshot", json!({}));
+        assert!(snapshot["snapshot"]["table_rows"].is_array());
+        assert!(snapshot["snapshot"]["db_size_bytes"].as_i64().unwrap() > 0);
+
+        let holidays = call_ok("list_holidays", json!({}));
+        assert!(!holidays["holidays"].as_array().unwrap().is_empty());
+        let builtin = call_ok("builtin_holidays", json!({}));
+        assert!(!builtin["holidays"].as_array().unwrap().is_empty());
     }
 }

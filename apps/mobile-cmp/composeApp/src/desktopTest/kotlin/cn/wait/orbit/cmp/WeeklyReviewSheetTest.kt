@@ -1,5 +1,7 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
@@ -50,7 +52,7 @@ class WeeklyReviewSheetTest {
         repo.restore(
             repo.data.copy(
                 tasks = repo.data.tasks.map {
-                    if (it.id == stalledId) it.copy(updatedAt = today - 10) else it
+                    if (it.id == stalledId) it.copy(updatedAt = epochDayStartMillis(today - 10)) else it
                 },
             ),
         )
@@ -94,7 +96,7 @@ class WeeklyReviewSheetTest {
         onNodeWithText("周回顾 · 停滞任务").assertExists()
         onAllNodesWithText("动一动")[0].performClick()
         waitForIdle()
-        assertEquals(today, repo.task(stalledId)?.updatedAt)
+        assertEquals(today, epochDayOfMillis(repo.task(stalledId)!!.updatedAt))
 
         onNodeWithText("完成回顾").performClick()
         waitForIdle()
