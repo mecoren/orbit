@@ -3,7 +3,7 @@
 //! 只负责「输入 → 查询 → 选一条」，不自己打开任务详情：选中任务时发出
 //! [`SearchEvent::OpenTask`]，由壳层决定去哪个视图落地；关闭时发 [`SearchEvent::Closed`]。
 //!
-//! 三条口径：
+//! 四条口径：
 //! 1. **300ms 防抖 + 代际号**：每次 `InputEvent::Change` 递增 `query_generation`，延时任务醒来后
 //!    只有代际仍是最新的那次才允许查询/回填，避免旧请求（含已取消的抖动）覆盖新结果。
 //! 2. **三组走核心聚合搜索、标签组走列表查询**：任务/项目/评论统一调
@@ -15,6 +15,9 @@
 //!    `on_key_down` 收不到这些键。因此打开期间向 `App::intercept_keystrokes` 注册拦截器
 //!    （关闭即 drop 退订），拦截命中后 `cx.stop_propagation()` 阻止 Input 自己消费；卡片根节点
 //!    仍保留 `on_key_down` 作为兜底（焦点不在输入框时也走同一套 `handle_key`）。
+//! 4. **搜索 2.0**：结果分类过滤（全部/任务/项目/评论/标签，Ctrl+1–5 或点分类标签切换）+ 跨会话
+//!    最近搜索（空输入时展示、点击/Enter 直接重搜、可清空，落盘 `settings.json`）+
+//!    「在列表中查看全部」入口（发 [`SearchEvent::ShowAll`] 由壳层写回列表关键词）。
 
 // 长挂在 OrbitApp 根视图里，Ctrl+K 调 `open()`；未打开时 `render()` 返回空 div。
 // 公开接口成套保留（focus_handle/is_open 等），按壳层后续接线逐项消费。
@@ -66,6 +69,97 @@ const MAX_PROJECTS: usize = 6;
 const MAX_LABELS: usize = 6;
 /// 评论组最多展示条数（与项目/标签同档）。
 const MAX_COMMENTS: usize = 6;
+/// 最近搜索最多保留条数（跨会话落盘 `settings.json`）。
+pub const MAX_RECENT_SEARCHES: usize = 8;
+
+/// 结果分类过滤（搜索 2.0）：全部 / 任务 / 项目 / 评论 / 标签。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchFilter {
+    #[default]
+    All,
+    Task,
+    Project,
+    Comment,
+    Label,
+}
+
+impl SearchFilter {
+    /// 分类顺序 = 界面标签顺序 = Ctrl+1…5 序号。
+    pub const ALL: [SearchFilter; 5] = [
+        SearchFilter::All,
+        SearchFilter::Task,
+        SearchFilter::Project,
+        SearchFilter::Comment,
+        SearchFilter::Label,
+    ];
+
+    /// 分类标签文案。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Task => "任务",
+            Self::Project => "项目",
+            Self::Comment => "评论",
+            Self::Label => "标签",
+        }
+    }
+
+    /// 该结果类别是否命中当前过滤。
+    pub fn matches(self, kind: SearchKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Task => kind == SearchKind::Task,
+            Self::Project => kind == SearchKind::Project,
+            Self::Comment => kind == SearchKind::Comment,
+            Self::Label => kind == SearchKind::Label,
+        }
+    }
+}
+
+/// 过滤后的结果下标（保持原始分组顺序；过滤切换时高亮复位到 0）。
+pub fn filter_indices(results: &[SearchHit], filter: SearchFilter) -> Vec<usize> {
+    results
+        .iter()
+        .enumerate()
+        .filter_map(|(index, hit)| filter.matches(hit.kind).then_some(index))
+        .collect()
+}
+
+/// 某分类在结果中的条数（「全部」= 总数）。
+pub fn filter_count(results: &[SearchHit], filter: SearchFilter) -> usize {
+    match filter {
+        SearchFilter::All => results.len(),
+        other => results.iter().filter(|hit| other.matches(hit.kind)).count(),
+    }
+}
+
+/// 清洗最近搜索：去首尾空白、去空串、保序去重、截断到 [`MAX_RECENT_SEARCHES`]。
+pub fn sanitize_recent_searches(terms: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for term in terms {
+        let trimmed = term.trim();
+        if trimmed.is_empty() || out.iter().any(|existing| existing == trimmed) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+        if out.len() >= MAX_RECENT_SEARCHES {
+            break;
+        }
+    }
+    out
+}
+
+/// 记录一次搜索：当前关键词置顶、去重后截断（空关键词不改历史）。
+pub fn remember_search(terms: &[String], query: &str) -> Vec<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return sanitize_recent_searches(terms);
+    }
+    let mut next: Vec<String> = Vec::with_capacity(terms.len() + 1);
+    next.push(trimmed.to_string());
+    next.extend(terms.iter().cloned());
+    sanitize_recent_searches(&next)
+}
 
 /// 结果类别（决定分组标题、图标与点击语义）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +218,8 @@ pub enum SearchEvent {
     ToggleTask(i64),
     /// 结果行内删除任务（软删 + 撤销条；浮层保持打开）。
     DeleteTask(i64),
+    /// 用户要求把当前关键词的全部命中落到列表视图（「在列表中查看」）。
+    ShowAll(String),
     /// 浮层已关闭（Esc / 点遮罩）。
     Closed,
 }
@@ -145,9 +241,13 @@ pub struct SearchOverlay {
     pool: Option<SqlitePool>,
     /// 是否处于打开态。
     open: bool,
-    /// 当前结果（任务 → 项目 → 标签顺序）。
+    /// 当前结果（任务 → 项目 → 评论 → 标签顺序）。
     results: Vec<SearchHit>,
-    /// 键盘高亮下标（results 的索引）。
+    /// 当前结果分类过滤（搜索 2.0）。
+    filter: SearchFilter,
+    /// 跨会话最近搜索（空输入时展示；最多 [`MAX_RECENT_SEARCHES`] 条）。
+    recent_searches: Vec<String>,
+    /// 键盘高亮下标（空输入时 = 最近搜索下标，否则 = 过滤后结果下标）。
     selected: usize,
     /// 是否正在查询。
     loading: bool,
@@ -178,10 +278,10 @@ impl SearchOverlay {
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this, input, event: &InputEvent, _window, cx| match event {
+            |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.schedule_search(cx),
                 InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
-                    this.activate_selected(cx)
+                    this.activate_selected(window, cx)
                 }
                 InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
             },
@@ -195,6 +295,8 @@ impl SearchOverlay {
             pool: None,
             open: false,
             results: Vec::new(),
+            filter: SearchFilter::All,
+            recent_searches: Vec::new(),
             selected: 0,
             loading: false,
             error: None,
@@ -211,6 +313,8 @@ impl SearchOverlay {
         self.pool = Some(pool);
         self.open = true;
         self.results.clear();
+        self.filter = SearchFilter::All;
+        self.recent_searches = sanitize_recent_searches(&crate::settings::load().recent_searches);
         self.selected = 0;
         self.loading = false;
         self.error = None;
@@ -262,14 +366,32 @@ impl SearchOverlay {
     /// 打开期间注册 App 级按键拦截器（见模块头注释第 3 条）。
     fn install_interceptor(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        self.interceptor = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+        self.interceptor = Some(cx.intercept_keystrokes(move |event, window, cx| {
             let key = event.keystroke.key.as_str();
-            if !matches!(key, "escape" | "up" | "down" | "enter") {
-                return;
-            }
-            let handled = this
-                .update(&mut *cx, |this, cx| this.handle_key(key, cx))
-                .unwrap_or(false);
+            let control = event.keystroke.modifiers.control;
+            let handled = if control && key == "enter" {
+                this.update(&mut *cx, |this, cx| {
+                    this.show_all_in_list(cx);
+                    true
+                })
+                .unwrap_or(false)
+            } else if control && matches!(key, "1" | "2" | "3" | "4" | "5") {
+                let index = key.as_bytes().first().copied().unwrap_or(b'1') - b'1';
+                match SearchFilter::ALL.get(index as usize).copied() {
+                    Some(filter) => this
+                        .update(&mut *cx, |this, cx| {
+                            this.set_filter(filter, cx);
+                            true
+                        })
+                        .unwrap_or(false),
+                    None => false,
+                }
+            } else if matches!(key, "escape" | "up" | "down" | "enter") {
+                this.update(&mut *cx, |this, cx| this.handle_key(key, window, cx))
+                    .unwrap_or(false)
+            } else {
+                false
+            };
             if handled {
                 cx.stop_propagation();
             }
@@ -295,6 +417,7 @@ impl SearchOverlay {
         self.error = None;
 
         if keyword.is_empty() {
+            self.filter = SearchFilter::All;
             self.loading = false;
             cx.notify();
             return;
@@ -352,45 +475,66 @@ impl SearchOverlay {
     }
 
     /// 键盘动作统一入口（拦截器与卡片兜底 on_key_down 共用）。
-    fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    fn handle_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             "escape" => {
                 self.close_impl(cx);
                 true
             }
             "up" => {
-                self.move_selection(-1);
-                self.scroll_to_selected();
+                let len = self.display_len(cx);
+                self.move_selection(len, -1);
+                self.scroll_to_selected(cx);
                 cx.notify();
                 true
             }
             "down" => {
-                self.move_selection(1);
-                self.scroll_to_selected();
+                let len = self.display_len(cx);
+                self.move_selection(len, 1);
+                self.scroll_to_selected(cx);
                 cx.notify();
                 true
             }
             "enter" => {
-                self.activate_selected(cx);
+                self.activate_selected(window, cx);
                 true
             }
             _ => false,
         }
     }
 
+    /// 当前可选中行数：空输入 = 最近搜索条数；有输入 = 当前分类过滤后的结果数。
+    fn display_len(&self, cx: &Context<Self>) -> usize {
+        if self.input.read(cx).value().trim().is_empty() {
+            self.recent_searches.len()
+        } else {
+            filter_count(&self.results, self.filter)
+        }
+    }
+
     /// 把当前高亮行滚入可视区。
     ///
-    /// `ScrollHandle::scroll_to_item` 的索引是滚动容器直接子元素序号，
-    /// 结果列表按类型夹着分组头，故按类型变化累加子元素下标。
-    fn scroll_to_selected(&self) {
+    /// `ScrollHandle::scroll_to_item` 的索引是滚动容器直接子元素序号：
+    /// 历史列表 = 1 个分组头 + 行；结果列表按类型夹着分组头，故按类型变化累加子元素下标。
+    fn scroll_to_selected(&self, cx: &Context<Self>) {
+        if self.input.read(cx).value().trim().is_empty() {
+            if !self.recent_searches.is_empty() {
+                self.scroll.scroll_to_item(self.selected + 1);
+            }
+            return;
+        }
+        let indices = filter_indices(&self.results, self.filter);
         let mut child = 0;
         let mut current: Option<SearchKind> = None;
-        for (index, hit) in self.results.iter().enumerate() {
+        for (position, result_index) in indices.into_iter().enumerate() {
+            let Some(hit) = self.results.get(result_index) else {
+                continue;
+            };
             if current != Some(hit.kind) {
                 current = Some(hit.kind);
                 child += 1; // 分组头占一个子元素位
             }
-            if index == self.selected {
+            if position == self.selected {
                 self.scroll.scroll_to_item(child);
                 return;
             }
@@ -399,11 +543,11 @@ impl SearchOverlay {
     }
 
     /// 上下移动高亮（越界夹紧）。
-    fn move_selection(&mut self, delta: isize) {
-        if self.results.is_empty() {
+    fn move_selection(&mut self, len: usize, delta: isize) {
+        if len == 0 {
             return;
         }
-        let last = self.results.len() - 1;
+        let last = len - 1;
         self.selected = if delta < 0 {
             self.selected.saturating_sub(1)
         } else {
@@ -411,11 +555,96 @@ impl SearchOverlay {
         };
     }
 
-    /// 激活当前高亮项：任务发 OpenTask 后关闭，项目/标签只关闭。
-    fn activate_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(hit) = self.results.get(self.selected).cloned() else {
+    /// 切换结果分类：高亮复位到首行并回到列表顶部。
+    fn set_filter(&mut self, filter: SearchFilter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
+        self.filter = filter;
+        self.selected = 0;
+        self.scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    /// 记录当前关键词到跨会话最近搜索并落盘（空关键词不改历史）。
+    fn record_current_search(&mut self, cx: &mut Context<Self>) {
+        let keyword = self.input.read(cx).value().trim().to_string();
+        if keyword.is_empty() {
+            return;
+        }
+        let next = remember_search(&self.recent_searches, &keyword);
+        if next == self.recent_searches {
+            return;
+        }
+        self.recent_searches = next.clone();
+        let mut settings = crate::settings::load();
+        if settings.recent_searches != next {
+            settings.recent_searches = next;
+            crate::settings::save_debounced(&settings);
+        }
+    }
+
+    /// 清空最近搜索历史并落盘。
+    fn clear_history(&mut self, cx: &mut Context<Self>) {
+        if self.recent_searches.is_empty() {
+            return;
+        }
+        self.recent_searches.clear();
+        self.selected = 0;
+        let mut settings = crate::settings::load();
+        if !settings.recent_searches.is_empty() {
+            settings.recent_searches.clear();
+            crate::settings::save_debounced(&settings);
+        }
+        cx.notify();
+    }
+
+    /// 点击/Enter 选中一条最近搜索：写回输入框（触发查询）并复位分类过滤。
+    fn apply_history_term(&mut self, term: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter = SearchFilter::All;
+        self.selected = 0;
+        self.input.update(cx, |state, cx| {
+            state.set_value(term, window, cx);
+        });
+        let handle = self.input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 选中第 `index` 条最近搜索。
+    fn apply_history(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(term) = self.recent_searches.get(index).cloned() else {
             return;
         };
+        self.apply_history_term(&term, window, cx);
+    }
+
+    /// 把当前搜索词的全部命中交给列表视图过滤（记录历史并关闭浮层）。
+    fn show_all_in_list(&mut self, cx: &mut Context<Self>) {
+        let keyword = self.input.read(cx).value().trim().to_string();
+        if keyword.is_empty() {
+            return;
+        }
+        self.record_current_search(cx);
+        self.close_impl(cx);
+        cx.emit(SearchEvent::ShowAll(keyword));
+    }
+
+    /// 激活当前高亮项：空输入时选中最近搜索；有输入时任务发 OpenTask 后关闭，
+    /// 项目/标签只关闭。
+    fn activate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).value().trim().is_empty() {
+            self.apply_history(self.selected, window, cx);
+            return;
+        }
+        let indices = filter_indices(&self.results, self.filter);
+        let Some(&result_index) = indices.get(self.selected) else {
+            return;
+        };
+        let Some(hit) = self.results.get(result_index).cloned() else {
+            return;
+        };
+        self.record_current_search(cx);
         match hit.kind {
             SearchKind::Task | SearchKind::Comment => {
                 self.close_impl(cx);
@@ -432,7 +661,7 @@ impl SearchOverlay {
         }
     }
 
-    /// 结果区：加载 / 错误 / 空态 / 分组结果列表。
+    /// 结果区：加载 / 错误 / 空输入（最近搜索）/ 空结果 / 分类过滤 + 分组结果列表。
     fn render_body(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         if self.loading {
             return status_row("搜索中…", palette);
@@ -441,35 +670,233 @@ impl SearchOverlay {
             return status_row(error.clone(), palette);
         }
         let keyword = self.input.read(cx).value().trim().to_string();
-        if self.results.is_empty() {
-            let message = if keyword.is_empty() {
-                "输入关键词开始搜索".to_string()
-            } else {
-                format!("未找到与「{keyword}」匹配的结果")
-            };
-            return status_row(message, palette);
+        if keyword.is_empty() {
+            return self.render_history(palette, cx);
         }
-        self.render_hits(palette, cx)
+        if self.results.is_empty() {
+            return status_row(format!("未找到与「{keyword}」匹配的结果"), palette);
+        }
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .child(self.render_filter_chips(palette, cx));
+        let indices = filter_indices(&self.results, self.filter);
+        if indices.is_empty() {
+            body = body.child(status_row(
+                format!("「{}」分类下没有匹配结果", self.filter.label()),
+                palette,
+            ));
+        } else {
+            body = body.child(self.render_hits(palette, &keyword, &indices, cx));
+        }
+        body.child(self.render_show_all(palette, &keyword, cx))
+            .into_any_element()
     }
 
-    /// 分组结果列表（任务 → 项目 → 标签，组间插分组头）。
+    /// 空输入时展示最近搜索：分组头（含清空）+ 可点/可选的历史行。
+    fn render_history(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.recent_searches.is_empty() {
+            return status_row(
+                "输入关键词开始搜索（支持任务 / 项目 / 评论 / 标签）",
+                palette,
+            );
+        }
+        let p = *palette;
+        let clear = div()
+            .id("search-history-clear")
+            .role(Role::Button)
+            .aria_label("清空搜索历史")
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(crate::theme::radius_control()))
+            .text_size(crate::theme::font(FONT_TINY))
+            .text_color(p.muted)
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.hover).text_color(p.ink))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.clear_history(cx)))
+            .child("清空");
+        let mut list = div()
+            .id("search-history-list")
+            .max_h(px(RESULTS_MAX_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(
+                div()
+                    .h(px(crate::theme::group_header_height()))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(SPACE_XL))
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .font_weight(FontWeight(600.))
+                    .text_color(p.muted)
+                    .child("最近搜索")
+                    .child(clear),
+            );
+        for (index, term) in self.recent_searches.iter().enumerate() {
+            let selected = self.selected == index;
+            let row = div()
+                .id(("search-history", index))
+                .relative()
+                .h(px(RESULT_HEIGHT))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .px(px(SPACE_XL))
+                .cursor_pointer()
+                .when(selected, |row| row.bg(p.hover_strong))
+                .hover(move |style| style.bg(p.hover))
+                .when(selected, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(SPACE_MD))
+                            .bottom(px(SPACE_MD))
+                            .w(px(SPACE_XXS))
+                            .rounded(px(crate::theme::radius_pill()))
+                            .bg(p.accent),
+                    )
+                })
+                .child(widgets::icon(widgets::icons::CLOCK, ICON_MD, p.faint))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(p.ink)
+                        .child(term.clone()),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.apply_history(index, window, cx);
+                }));
+            list = list.child(row);
+        }
+        crate::ui::scrollbar::scrolled(
+            &self.scroll,
+            crate::ui::smooth_scroll::glide_key("search-overlay"),
+            palette.dark,
+            cx.entity().entity_id(),
+            "search-overlay-scrollbar",
+            list,
+        )
+        .into_any_element()
+    }
+
+    /// 分类过滤标签行（全部/任务/项目/评论/标签 + 计数；点击或 Ctrl+1–5 切换）。
+    fn render_filter_chips(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *palette;
+        let mut row = div()
+            .id("search-filters")
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(SPACE_XL))
+            .py(px(6.));
+        for (index, filter) in SearchFilter::ALL.into_iter().enumerate() {
+            let active = self.filter == filter;
+            let count = filter_count(&self.results, filter);
+            let chip = div()
+                .id(("search-filter", index))
+                .role(Role::Tab)
+                .aria_label(format!("{}（{} 条）", filter.label(), count))
+                .aria_selected(active)
+                .flex()
+                .items_center()
+                .h(px(22.))
+                .px(px(8.))
+                .rounded(px(crate::theme::radius_chip()))
+                .text_size(crate::theme::font(FONT_TINY))
+                .when(active, |chip| {
+                    chip.bg(p.accent_soft())
+                        .text_color(p.accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!active, |chip| {
+                    chip.text_color(p.muted)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_filter(filter, cx);
+                }))
+                .child(SharedString::from(format!("{} {}", filter.label(), count)));
+            row = row.child(chip);
+        }
+        div()
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(row)
+            .into_any_element()
+    }
+
+    /// 「在列表中查看全部」入口：写回列表关键词过滤（Ctrl+Enter 同语义）。
+    fn render_show_all(
+        &self,
+        palette: &Palette,
+        keyword: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *palette;
+        div()
+            .id("search-show-all")
+            .role(Role::Button)
+            .aria_label(format!("在列表中查看「{keyword}」的全部结果"))
+            .h(px(RESULT_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .px(px(SPACE_XL))
+            .border_t_1()
+            .border_color(p.stroke)
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.hover))
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.show_all_in_list(cx);
+            }))
+            .child(widgets::icon(widgets::icons::LIST, ICON_MD, p.muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(p.ink)
+                    .child(SharedString::from(format!(
+                        "在列表中查看「{keyword}」的全部结果"
+                    ))),
+            )
+            .child(widgets::kbd(&p, "Ctrl+Enter"))
+            .into_any_element()
+    }
+
+    /// 分组结果列表（任务 → 项目 → 评论 → 标签，组间插分组头；只渲染过滤后的行）。
     ///
     /// 返回 `AnyElement`：行带 `.id()` 后是 `Stateful<Div>`，与分组头 `Div` 不同型，
     /// 统一擦除成 `AnyElement` 才能放进同一个滚动容器。
-    fn render_hits(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_hits(
+        &self,
+        palette: &Palette,
+        keyword: &str,
+        indices: &[usize],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut list = div()
             .id("search-results")
             .max_h(px(RESULTS_MAX_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
-        let keyword = self.input.read(cx).value().trim().to_string();
         let mut current_kind: Option<SearchKind> = None;
-        for (index, hit) in self.results.iter().enumerate() {
+        for (position, result_index) in indices.iter().copied().enumerate() {
+            let Some(hit) = self.results.get(result_index) else {
+                continue;
+            };
             if current_kind != Some(hit.kind) {
                 current_kind = Some(hit.kind);
                 list = list.child(self.render_group_header(hit.kind, palette));
             }
-            list = list.child(self.render_hit(index, hit, palette, &keyword, cx));
+            list = list.child(self.render_hit(position, hit, palette, keyword, cx));
         }
         crate::ui::scrollbar::scrolled(
             &self.scroll,
@@ -635,9 +1062,9 @@ impl SearchOverlay {
             )
         })
         .when(kind == SearchKind::Task, |row| row.child(actions))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.selected = index;
-            this.activate_selected(cx);
+            this.activate_selected(window, cx);
         }))
     }
 
@@ -673,9 +1100,17 @@ impl SearchOverlay {
             .border_color(p.stroke)
             .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.muted)
-            .child(SharedString::from("↑↓ 选择 · Enter 打开 · Esc 关闭"))
+            .child(SharedString::from(
+                "↑↓ 选择 · Enter 打开 · Ctrl+1–5 分类 · Esc 关闭",
+            ))
             .when(!self.results.is_empty(), |footer| {
-                footer.child(SharedString::from(format!("{} 个结果", self.results.len())))
+                let filtered = filter_count(&self.results, self.filter);
+                let label = if filtered == self.results.len() {
+                    format!("{} 个结果", self.results.len())
+                } else {
+                    format!("{} / {} 个结果", filtered, self.results.len())
+                };
+                footer.child(SharedString::from(label))
             });
 
         div()
@@ -757,8 +1192,8 @@ impl Render for SearchOverlay {
             .font(theme::fonts::ui_font())
             .child(scrim)
             .child(card)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                if this.handle_key(event.keystroke.key.as_str(), cx) {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.handle_key(event.keystroke.key.as_str(), window, cx) {
                     cx.stop_propagation();
                 }
             }))
