@@ -1267,11 +1267,15 @@ pub fn build_list_projection(
     )
 }
 
-/// 带内存倒排索引的列表投影（`app/queries.rs` 热路径）：
-/// 关键词非空且索引可命中时只扫描候选下标，否则回落全量扫描。
+/// 带内存索引的列表投影（`app/queries.rs` 热路径）：
+/// 关键词倒排索引与标签反查索引各自给出升序候选集，取较短的一路裁剪扫描范围
+/// （两者同时存在时另一维由 `prefilter`/可见性判定继续收口，候选集升序保证
+/// 稳定排序结果与全量扫描逐项一致）；都不可用时回落全量扫描。
+#[allow(clippy::too_many_arguments)] // 与无索引投影同参序，仅多一路候选集，拆结构体反而难对照。
 pub fn build_list_projection_indexed(
     tasks: &[TodoTaskListItem],
     search: Option<&crate::search_index::TaskSearchIndex>,
+    extra_candidates: Option<&[usize]>,
     selection: Selection,
     prefs: &Prefs,
     keyword: &str,
@@ -1279,18 +1283,22 @@ pub fn build_list_projection_indexed(
     prefilter: Option<&dyn Fn(&TodoTaskListItem) -> bool>,
 ) -> ListProjection {
     let trimmed = keyword.trim();
-    let candidates = match search {
+    let search_candidates = match search {
         Some(index) if !trimmed.is_empty() => index.matching_indices(tasks, trimmed),
         _ => None,
     };
+    let candidates = match (search_candidates.as_deref(), extra_candidates) {
+        (Some(search), Some(extra)) => Some(if extra.len() < search.len() {
+            extra
+        } else {
+            search
+        }),
+        (Some(search), None) => Some(search),
+        (None, Some(extra)) => Some(extra),
+        (None, None) => None,
+    };
     build_list_projection_with_candidates(
-        tasks,
-        selection,
-        prefs,
-        keyword,
-        collapsed,
-        prefilter,
-        candidates.as_deref(),
+        tasks, selection, prefs, keyword, collapsed, prefilter, candidates,
     )
 }
 

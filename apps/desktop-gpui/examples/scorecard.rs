@@ -436,6 +436,130 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         local_delete_ms.push(elapsed / 100.0);
         local_delete_alloc.push(total_alloc() / 100);
     }
+
+    // 6b) 标签反查索引：稀有标签（命中 3 条）对照全表逐任务扫 task_label_index。
+    let rare_label_id = 900_000_777_i64;
+    let mut sample_indices = vec![
+        0usize,
+        local_snapshot.tasks.len() / 2,
+        local_snapshot.tasks.len().saturating_sub(1),
+    ];
+    sample_indices.sort_unstable();
+    sample_indices.dedup();
+    for index in sample_indices {
+        if let Some(task_id) = local_snapshot.tasks.get(index).map(|task| task.id) {
+            local_snapshot.attach_label_local(task_id, rare_label_id);
+        }
+    }
+    let rare_label_hits = local_snapshot.label_task_indices(rare_label_id).len();
+    assert_eq!(
+        rare_label_hits,
+        local_snapshot.tasks.len().min(3),
+        "稀有标签命中数"
+    );
+    let mut label_scan_ms = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let mut hits = 0usize;
+        for task in &local_snapshot.tasks {
+            if local_snapshot
+                .task_label_index
+                .get(&task.id)
+                .is_some_and(|ids| ids.contains(&rare_label_id))
+            {
+                hits += 1;
+            }
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        black_box(hits);
+        label_scan_ms.push(elapsed);
+    }
+    let label_lookup_iterations = 2000usize;
+    let mut label_index_ms_runs = Vec::new();
+    let mut label_index_alloc_runs = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        for _ in 0..label_lookup_iterations {
+            let hits = local_snapshot
+                .label_task_indices(black_box(rare_label_id))
+                .len();
+            black_box(hits);
+        }
+        label_index_ms_runs
+            .push(started.elapsed().as_secs_f64() * 1000.0 / label_lookup_iterations as f64);
+        label_index_alloc_runs.push(total_alloc() / label_lookup_iterations as u64);
+    }
+    let label_prefilter = |task: &orbit_core::models::business::TodoTaskListItem| {
+        local_snapshot
+            .task_label_index
+            .get(&task.id)
+            .is_some_and(|ids| ids.contains(&rare_label_id))
+    };
+    let mut label_projection_scan_ms = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let projection = logic::build_list_projection(
+            &local_snapshot.tasks,
+            selection,
+            &prefs,
+            "",
+            &collapsed,
+            Some(&label_prefilter),
+        );
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        black_box((projection.rows.len(), projection.indices.len()));
+        label_projection_scan_ms.push(elapsed);
+    }
+    let rare_candidates = local_snapshot.label_task_indices(rare_label_id);
+    let label_projection_iterations = 200usize;
+    let mut label_projection_index_ms_runs = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let mut sink = 0usize;
+        for _ in 0..label_projection_iterations {
+            let projection = logic::build_list_projection_indexed(
+                &local_snapshot.tasks,
+                None,
+                Some(rare_candidates),
+                selection,
+                &prefs,
+                "",
+                &collapsed,
+                Some(&label_prefilter),
+            );
+            sink = sink.wrapping_add(projection.rows.len() + projection.indices.len());
+            black_box(sink);
+        }
+        label_projection_index_ms_runs
+            .push(started.elapsed().as_secs_f64() * 1000.0 / label_projection_iterations as f64);
+    }
+    let full_label_projection = logic::build_list_projection(
+        &local_snapshot.tasks,
+        selection,
+        &prefs,
+        "",
+        &collapsed,
+        Some(&label_prefilter),
+    );
+    let indexed_label_projection = logic::build_list_projection_indexed(
+        &local_snapshot.tasks,
+        None,
+        Some(rare_candidates),
+        selection,
+        &prefs,
+        "",
+        &collapsed,
+        Some(&label_prefilter),
+    );
+    assert_eq!(
+        indexed_label_projection.indices, full_label_projection.indices,
+        "标签候选投影必须与全量扫描同序"
+    );
+    assert_eq!(
+        indexed_label_projection.rows.len(),
+        full_label_projection.rows.len()
+    );
     drop(local_snapshot);
 
     // 6) 统计聚合（core 只读 API）与本地写后增量刷新。
@@ -695,6 +819,29 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "localDeleteAllocBytes".into(),
         json!(median_u64(&mut local_delete_alloc)),
+    );
+    out.insert(
+        "labelFilterScanMs".into(),
+        json!(round_precise(median(&mut label_scan_ms), 4)),
+    );
+    out.insert(
+        "labelFilterIndexMs".into(),
+        json!(round_precise(median(&mut label_index_ms_runs), 7)),
+    );
+    out.insert(
+        "labelFilterIndexAllocBytes".into(),
+        json!(median_u64(&mut label_index_alloc_runs)),
+    );
+    out.insert(
+        "labelProjectionScanMs".into(),
+        json!(round_precise(median(&mut label_projection_scan_ms), 4)),
+    );
+    out.insert(
+        "labelProjectionIndexMs".into(),
+        json!(round_precise(
+            median(&mut label_projection_index_ms_runs),
+            6
+        )),
     );
     out
 }

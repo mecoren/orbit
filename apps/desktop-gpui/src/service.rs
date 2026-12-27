@@ -223,6 +223,10 @@ pub struct Snapshot {
     /// 任务 → 全部标签 id（保存筛选器 label_ids 维度用；看板主标签另见
     /// `task_primary_label`）。
     pub task_label_index: std::collections::HashMap<i64, Vec<i64>>,
+    /// 标签 id → 快照下标（升序；标签筛选候选集，O(标签命中数)）。
+    /// 装载时与 `task_label_index` 同批构建；本地增删改/挂卸标签/`swap_remove`
+    /// 搬移按差量维护，保证与 `task_label_index` 逐项等价。
+    pub label_task_index: std::collections::HashMap<i64, Vec<usize>>,
     /// 任务 → 存活提醒（按 remind_at 升序；行内展示取「最近未来/最早过期」）。
     pub task_reminders:
         std::collections::HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>>,
@@ -256,6 +260,36 @@ impl Snapshot {
             ));
         }
         slot.clone().expect("搜索索引刚完成初始化")
+    }
+
+    /// 某标签命中的快照下标（升序；无命中返回空切片）。
+    /// 标签筛选以此作为投影候选集，替代全表逐任务扫 `task_label_index`。
+    pub fn label_task_indices(&self, label_id: i64) -> &[usize] {
+        self.label_task_index
+            .get(&label_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// 维护标签反查索引：按升序插入快照下标（重复插入幂等）。
+    fn label_index_insert(&mut self, label_id: i64, index: usize) {
+        let indices = self.label_task_index.entry(label_id).or_default();
+        if let Err(pos) = indices.binary_search(&index) {
+            indices.insert(pos, index);
+        }
+    }
+
+    /// 维护标签反查索引：摘除快照下标；列表空时移除标签键。
+    fn label_index_remove(&mut self, label_id: i64, index: usize) {
+        let Some(indices) = self.label_task_index.get_mut(&label_id) else {
+            return;
+        };
+        if let Ok(pos) = indices.binary_search(&index) {
+            indices.remove(pos);
+        }
+        if indices.is_empty() {
+            self.label_task_index.remove(&label_id);
+        }
     }
 
     /// 写路径乐观 patch 后重算侧栏/摘要计数。
@@ -396,6 +430,9 @@ impl Snapshot {
         labels.dedup();
         if !labels.is_empty() {
             self.task_primary_label.insert(id, labels[0]);
+            for &label_id in &labels {
+                self.label_index_insert(label_id, index);
+            }
             self.task_label_index.insert(id, labels);
         }
         if let Some((reminder_id, remind_at)) = reminder {
@@ -418,6 +455,7 @@ impl Snapshot {
         if index >= self.tasks.len() {
             return None;
         }
+        let last_index = self.tasks.len() - 1;
         let removed = self.tasks.swap_remove(index);
         if let Some(search) = self.search_index.get_mut().as_mut() {
             std::sync::Arc::make_mut(search).remove_task(&removed, index);
@@ -433,7 +471,20 @@ impl Snapshot {
         self.track_due(&removed, -1);
         self.push_local_change(Some(removed.clone()), None);
         self.task_primary_label.remove(&id);
-        self.task_label_index.remove(&id);
+        if let Some(labels) = self.task_label_index.remove(&id) {
+            labels
+                .into_iter()
+                .for_each(|label_id| self.label_index_remove(label_id, index));
+        }
+        if index != last_index
+            && let Some(moved_id) = self.tasks.get(index).map(|task| task.id)
+            && let Some(moved_labels) = self.task_label_index.get(&moved_id).cloned()
+        {
+            moved_labels.into_iter().for_each(|label_id| {
+                self.label_index_remove(label_id, last_index);
+                self.label_index_insert(label_id, index);
+            });
+        }
         if self.task_reminders.remove(&id).is_some() {
             self.reminder_task_ids.remove(&id);
         }
@@ -446,31 +497,59 @@ impl Snapshot {
 
     /// 写路径本地挂标签（保留升序投影与最小 id 主标签口径）。
     pub fn attach_label_local(&mut self, task_id: i64, label_id: i64) {
-        if !self.task_by_id.contains_key(&task_id) {
+        let Some(index) = self.task_by_id.get(&task_id).copied() else {
             return;
+        };
+        let mut added = false;
+        {
+            let labels = self.task_label_index.entry(task_id).or_default();
+            if !labels.contains(&label_id) {
+                labels.push(label_id);
+                labels.sort_unstable();
+                added = true;
+            }
+            if let Some(first) = labels.first() {
+                self.task_primary_label.insert(task_id, *first);
+            }
         }
-        let labels = self.task_label_index.entry(task_id).or_default();
-        if !labels.contains(&label_id) {
-            labels.push(label_id);
-            labels.sort_unstable();
-        }
-        if let Some(first) = labels.first() {
-            self.task_primary_label.insert(task_id, *first);
+        if added {
+            self.label_index_insert(label_id, index);
         }
     }
 
     /// 写路径本地卸标签（空集时同时摘掉主标签与索引行）。
     pub fn detach_label_local(&mut self, task_id: i64, label_id: i64) {
+        let Some(index) = self.task_by_id.get(&task_id).copied() else {
+            return;
+        };
         let Some(labels) = self.task_label_index.get_mut(&task_id) else {
             return;
         };
+        let before = labels.len();
         labels.retain(|id| *id != label_id);
-        if labels.is_empty() {
-            self.task_label_index.remove(&task_id);
-            self.task_primary_label.remove(&task_id);
-        } else if let Some(first) = labels.first() {
+        let removed = labels.len() != before;
+        let empty = labels.is_empty();
+        if !empty && let Some(first) = labels.first() {
             self.task_primary_label.insert(task_id, *first);
         }
+        if empty {
+            self.task_label_index.remove(&task_id);
+            self.task_primary_label.remove(&task_id);
+        }
+        if removed {
+            self.label_index_remove(label_id, index);
+        }
+    }
+
+    /// 本地摘除一个标签及其任务关联投影（标签删除 5 秒撤销窗内的即时隐藏）。
+    /// 只动投影，不触库；撤销后由整快照 reload 恢复。
+    pub fn remove_label_local(&mut self, label_id: i64) {
+        self.labels.retain(|item| item.id != label_id);
+        for ids in self.task_label_index.values_mut() {
+            ids.retain(|id| *id != label_id);
+        }
+        self.task_primary_label.retain(|_, id| *id != label_id);
+        self.label_task_index.remove(&label_id);
     }
 
     /// 写路径本地新增提醒并保持 `remind_at` 升序。
@@ -872,6 +951,15 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         })
         .unwrap_or_default();
     let saved_filters = saved_filters.unwrap_or_default();
+    let mut label_task_index: std::collections::HashMap<i64, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (index, task) in tasks.iter().enumerate() {
+        if let Some(label_ids) = task_label_index.get(&task.id) {
+            for &label_id in label_ids {
+                label_task_index.entry(label_id).or_default().push(index);
+            }
+        }
+    }
     let task_reminders: std::collections::HashMap<
         i64,
         Vec<orbit_core::api::todo_api::ProjectedReminder>,
@@ -941,6 +1029,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         templates,
         saved_filters,
         task_label_index,
+        label_task_index,
         task_reminders,
         reminder_task_ids,
         attachment_task_ids,
