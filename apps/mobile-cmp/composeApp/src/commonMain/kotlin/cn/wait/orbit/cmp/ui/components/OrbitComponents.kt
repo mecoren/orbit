@@ -85,6 +85,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.core.time.dueDateText
@@ -488,12 +489,7 @@ fun OrbitCheckbox(
             modifier = Modifier
                 .size(size)
                 .graphicsLayer {
-                    val p = pop.value
-                    val scale = when {
-                        reduceMotion -> 1f
-                        p < 0.4f -> 0.88f + 0.24f * (p / 0.4f)
-                        else -> 1.12f - 0.12f * ((p - 0.4f) / 0.6f)
-                    }
+                    val scale = if (reduceMotion) 1f else CompletionFeedback.popScale(pop.value)
                     scaleX = scale
                     scaleY = scale
                 },

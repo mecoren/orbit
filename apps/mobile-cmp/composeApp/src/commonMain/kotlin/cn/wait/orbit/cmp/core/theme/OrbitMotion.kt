@@ -38,6 +38,9 @@ object OrbitMotion {
     /** 完成态删除线绘制。 */
     val strikethrough = 260
 
+    /** 完成态行内强调浅底闪退（第四十四轮；与勾选弹跳/删除线同段收尾）。 */
+    val completionFlash = 340
+
     /** 页面入栈转场（自右滑入）。 */
     val pageEnter = 280
 
