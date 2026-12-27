@@ -21,6 +21,23 @@ internal class SearchDoc(
         return subtaskTitlesLower.any { it.contains(queryLower) }
     }
 
+    /** 可检索文本是否逐字段一致（仅 updatedAt/done 等元数据变化时无需重建文档与倒排）。 */
+    fun sameSearchableContent(other: SearchDoc): Boolean =
+        titleLower == other.titleLower &&
+            descriptionLower == other.descriptionLower &&
+            subtaskTitlesLower == other.subtaskTitlesLower &&
+            commentContentsLower == other.commentContentsLower
+
+    /** 本文档所有字段的小写字符二元组（去重升序，供倒排构建与增量追加）。 */
+    fun bigramKeys(): IntArray {
+        val buffer = IntBuffer()
+        appendBigrams(titleLower, buffer)
+        descriptionLower?.let { appendBigrams(it, buffer) }
+        for (title in subtaskTitlesLower) appendBigrams(title, buffer)
+        for (content in commentContentsLower) appendBigrams(content, buffer)
+        return buffer.sortedUnique()
+    }
+
     companion object {
         fun from(task: Task): SearchDoc =
             SearchDoc(
@@ -29,6 +46,115 @@ internal class SearchDoc(
                 subtaskTitlesLower = task.subtasks.map { it.title.lowercase() },
                 commentContentsLower = task.comments.map { it.content.lowercase() },
             )
+    }
+}
+
+/**
+ * 搜索文档二元组倒排索引（第四十四轮）：键为小写投影的相邻字符对（UTF-16 打包 int），
+ * 值为任务 id 列表；只用于查询候选剪枝，最终仍由 [SearchDoc.matches] 精确校验，
+ * 因此更新/删除后保留的旧 posting 只是安全超集，不会产生误命中。
+ *
+ * 查询 ≥2 字符时取最稀有 bigram 的 posting 作为候选集；任一 bigram 在所有 posting
+ * 中都不存在时可确定无命中（O(查询长度) 提前返回，与全量扫描对拍一致）。
+ */
+internal class SearchGramIndex private constructor(
+    private val postings: Map<Int, LongArray>,
+    val docCount: Int,
+    val entryCount: Long,
+) {
+    fun posting(key: Int): LongArray? = postings[key]
+
+    /** 粗略常驻字节估算（posting 数组 + 哈希桶），供记分板上限观测。 */
+    fun estimatedBytes(): Long = entryCount * 8L + postings.size * 64L
+
+    companion object {
+        fun gramKey(
+            a: Char,
+            b: Char,
+        ): Int = (a.code shl 16) or b.code
+
+        fun build(docs: Map<Long, SearchDoc>): SearchGramIndex {
+            val builder = GramPostingBuilder()
+            for ((id, doc) in docs) {
+                for (gram in doc.bigramKeys()) builder.add(gram, id)
+            }
+            var entries = 0L
+            val postings = builder.toMap()
+            for (array in postings.values) entries += array.size
+            return SearchGramIndex(postings, docs.size, entries)
+        }
+    }
+}
+
+/** 查询候选剪枝结果：Sequential = 维持原有全表按桶遍历；None = 可确定无命中。 */
+internal sealed interface SearchCandidates {
+    data object Sequential : SearchCandidates
+
+    data object None : SearchCandidates
+
+    class Ids(
+        val ids: LongHashSet,
+    ) : SearchCandidates
+}
+
+/** 原始 long 键开放定址集合（候选 id 成员判定零装箱）。 */
+internal class LongHashSet(
+    initialCapacity: Int = 16,
+) {
+    private var keys = LongArray(tableSize(initialCapacity))
+    private var used = BooleanArray(keys.size)
+    private var mask = keys.size - 1
+    var size = 0
+        private set
+
+    fun add(key: Long): Boolean {
+        if ((size + 1) * 2 >= keys.size) grow()
+        var slot = slotOf(key)
+        while (used[slot]) {
+            if (keys[slot] == key) return false
+            slot = (slot + 1) and mask
+        }
+        used[slot] = true
+        keys[slot] = key
+        size++
+        return true
+    }
+
+    operator fun contains(key: Long): Boolean {
+        var slot = slotOf(key)
+        while (used[slot]) {
+            if (keys[slot] == key) return true
+            slot = (slot + 1) and mask
+        }
+        return false
+    }
+
+    private fun slotOf(key: Long): Int {
+        var h = key * -7046029254386353131L
+        h = h xor (h ushr 33)
+        h *= -49064778989728563L
+        h = h xor (h ushr 33)
+        return h.toInt() and mask
+    }
+
+    private fun grow() {
+        val oldKeys = keys
+        val oldUsed = used
+        keys = LongArray(oldKeys.size * 2)
+        used = BooleanArray(keys.size)
+        mask = keys.size - 1
+        size = 0
+        for (i in oldKeys.indices) {
+            if (oldUsed[i]) add(oldKeys[i])
+        }
+    }
+
+    private companion object {
+        fun tableSize(initialCapacity: Int): Int {
+            var cap = 16
+            while (cap < initialCapacity * 2) cap = cap shl 1
+            return cap
+        }
     }
 }
 
@@ -45,6 +171,8 @@ internal class SearchIndex private constructor(
     private val docs: Map<Long, SearchDoc>,
     private val overlays: Map<Long, SearchDoc>?,
     private val buckets: List<DayBucket>,
+    private val grams: SearchGramIndex,
+    private val gramOverlay: Map<Int, LongArray>?,
 ) {
     private class DayBucket(
         val day: Int,
@@ -57,6 +185,37 @@ internal class SearchIndex private constructor(
         index: Int,
         task: Task,
     ): SearchDoc = docOf(task)
+
+    /**
+     * 查询候选剪枝：≥2 字符取最稀有 bigram 的 posting（基础 + 增量 overlay 合并）作为
+     * 候选集合；任一 bigram 无 posting 直接判定无命中；候选过大的常见词回落原有按桶
+     * 早停遍历。返回值只保证是真实命中的超集，最终仍逐条 [SearchDoc.matches] 校验。
+     */
+    fun candidates(queryLower: String): SearchCandidates {
+        val length = queryLower.length
+        if (length < 2) return SearchCandidates.Sequential
+        var bestSize = Int.MAX_VALUE
+        var bestBase: LongArray? = null
+        var bestOverlay: LongArray? = null
+        for (i in 0 until length - 1) {
+            val key = SearchGramIndex.gramKey(queryLower[i], queryLower[i + 1])
+            val base = grams.posting(key)
+            val extra = gramOverlay?.get(key)
+            if (base == null && extra == null) return SearchCandidates.None
+            val size = (base?.size ?: 0) + (extra?.size ?: 0)
+            if (size < bestSize) {
+                bestSize = size
+                bestBase = base
+                bestOverlay = extra
+            }
+        }
+        if (bestSize == 0) return SearchCandidates.None
+        if (bestSize > CANDIDATE_LIMIT) return SearchCandidates.Sequential
+        val set = LongHashSet(bestSize + 1)
+        bestBase?.forEach { set.add(it) }
+        bestOverlay?.forEach { set.add(it) }
+        return SearchCandidates.Ids(set)
+    }
 
     fun forEachTaskInOrder(
         tasks: List<Task>,
@@ -128,30 +287,188 @@ internal class SearchIndex private constructor(
         if (source !== previous) return null
         val merged = HashMap<Long, SearchDoc>((overlays?.size ?: 0) + updates.size + 1)
         overlays?.let(merged::putAll)
-        for ((id, task) in updates) merged[id] = SearchDoc.from(task)
+        val addedGrams = HashMap<Int, ArrayList<Long>>()
+        for ((id, task) in updates) {
+            val nextDoc = SearchDoc.from(task)
+            val oldDoc = overlays?.get(id) ?: docs[id]
+            if (oldDoc != null && oldDoc.sameSearchableContent(nextDoc)) {
+                // 勾选/改截止等仅元数据变更：跳过文档 overlay 与倒排追加，保持热路径轻量。
+                continue
+            }
+            merged[id] = nextDoc
+            for (gram in nextDoc.bigramKeys()) {
+                addedGrams.getOrPut(gram) { ArrayList(2) }.add(id)
+            }
+        }
         val nextBuckets =
             when {
-                structural -> buildBuckets(next)
+                structural -> incrementalBuckets(previous, next, buckets) ?: buildBuckets(next)
                 updatedAtChanged -> updateBuckets(buckets, previous, next) ?: buildBuckets(next)
                 else -> buckets
             }
+        val nextGramOverlay = mergeGramOverlay(gramOverlay, addedGrams)
         if (merged.size >= OVERLAY_LIMIT) {
             val folded = HashMap<Long, SearchDoc>(next.size * 2)
             for (task in next) {
                 folded[task.id] = merged[task.id] ?: docs[task.id] ?: SearchDoc.from(task)
             }
-            return SearchIndex(next, folded, null, nextBuckets)
+            return SearchIndex(next, folded, null, nextBuckets, SearchGramIndex.build(folded), null)
         }
-        return SearchIndex(next, docs, merged.ifEmpty { null }, nextBuckets)
+        return SearchIndex(
+            next,
+            docs,
+            merged.ifEmpty { null },
+            nextBuckets,
+            grams,
+            nextGramOverlay,
+        )
+    }
+
+    private fun mergeGramOverlay(
+        existing: Map<Int, LongArray>?,
+        additions: Map<Int, ArrayList<Long>>,
+    ): Map<Int, LongArray>? {
+        if (additions.isEmpty()) return existing
+        val merged = HashMap<Int, LongArray>((existing?.size ?: 0) + additions.size + 1)
+        existing?.let(merged::putAll)
+        for ((key, ids) in additions) {
+            val added = LongArray(ids.size) { ids[it] }
+            val previous = merged[key]
+            merged[key] = if (previous == null) added else previous + added
+        }
+        return merged
     }
 
     companion object {
         private const val OVERLAY_LIMIT = 128
+        private const val CANDIDATE_LIMIT = 4096
 
         fun build(tasks: List<Task>): SearchIndex {
             val docs = HashMap<Long, SearchDoc>(tasks.size * 2)
             for (task in tasks) docs[task.id] = SearchDoc.from(task)
-            return SearchIndex(tasks, docs, null, buildBuckets(tasks))
+            return SearchIndex(
+                tasks,
+                docs,
+                null,
+                buildBuckets(tasks),
+                SearchGramIndex.build(docs),
+                null,
+            )
+        }
+
+        /** 诊断/记分板：构建完整索引（文档 + 倒排 + 日期桶）的常驻估算与倒排条目数。 */
+        fun gramStats(index: SearchIndex): Pair<Long, Long> = index.grams.estimatedBytes() to index.grams.entryCount
+
+        /**
+         * 单元素结构变更（新建 prepend / 软删 / 恢复）的日期桶增量维护：
+         * 旧桶索引整体平移 O(n)，仅把新增元素按 (updatedAt 倒序, index 升序) 插入
+         * 对应本地日桶（或从旧桶摘除）；不重建/不重排 10 万任务。非单元素差异返回
+         * null 由调用方回落 [buildBuckets]。
+         */
+        private fun incrementalBuckets(
+            previous: List<Task>,
+            next: List<Task>,
+            buckets: List<DayBucket>,
+        ): List<DayBucket>? {
+            val diff = next.size - previous.size
+            if (diff == 1) {
+                val boundary = previous.size
+                var insertAt = 0
+                while (insertAt < boundary && previous[insertAt].id == next[insertAt].id) insertAt++
+                if (insertAt < boundary) {
+                    for (i in insertAt until boundary) {
+                        if (previous[i].id != next[i + 1].id) return null
+                    }
+                }
+                return insertIntoBuckets(buckets, insertAt, next) ?: return null
+            }
+            if (diff == -1) {
+                val boundary = next.size
+                var removeAt = 0
+                while (removeAt < boundary && previous[removeAt].id == next[removeAt].id) removeAt++
+                if (removeAt < boundary) {
+                    for (i in removeAt until boundary) {
+                        if (previous[i + 1].id != next[i].id) return null
+                    }
+                }
+                return removeFromBuckets(buckets, removeAt)
+            }
+            return null
+        }
+
+        private fun insertIntoBuckets(
+            buckets: List<DayBucket>,
+            insertedIndex: Int,
+            next: List<Task>,
+        ): List<DayBucket>? {
+            val stamp = next[insertedIndex].updatedAt
+            val day = epochDayOfMillis(stamp)
+            val out = ArrayList<DayBucket>(buckets.size + 1)
+            var inserted = false
+            for (bucket in buckets) {
+                var indices = bucket.indices
+                var shifted = false
+                for (value in indices) {
+                    if (value >= insertedIndex) {
+                        shifted = true
+                        break
+                    }
+                }
+                if (shifted) {
+                    val nextIndices = IntArray(indices.size)
+                    for (i in indices.indices) {
+                        val value = indices[i]
+                        nextIndices[i] = if (value >= insertedIndex) value + 1 else value
+                    }
+                    indices = nextIndices
+                }
+                if (bucket.day == day) {
+                    val at = insertionPoint(indices, next, stamp, insertedIndex)
+                    val grown = IntArray(indices.size + 1)
+                    for (i in 0 until at) grown[i] = indices[i]
+                    grown[at] = insertedIndex
+                    for (i in at until indices.size) grown[i + 1] = indices[i]
+                    indices = grown
+                    inserted = true
+                }
+                out += DayBucket(bucket.day, indices)
+            }
+            if (!inserted) {
+                var position = 0
+                while (position < out.size && out[position].day > day) position++
+                out.add(position, DayBucket(day, intArrayOf(insertedIndex)))
+            }
+            return out
+        }
+
+        private fun removeFromBuckets(
+            buckets: List<DayBucket>,
+            removedIndex: Int,
+        ): List<DayBucket>? {
+            val out = ArrayList<DayBucket>(buckets.size)
+            var found = false
+            for (bucket in buckets) {
+                val indices = bucket.indices
+                var contains = false
+                var needsShift = false
+                for (value in indices) {
+                    if (value == removedIndex) contains = true
+                    if (value > removedIndex) needsShift = true
+                }
+                if (contains) found = true
+                if (!contains && !needsShift) {
+                    out += bucket
+                    continue
+                }
+                val remaining = IntArray(indices.size - if (contains) 1 else 0)
+                var outIndex = 0
+                for (value in indices) {
+                    if (value == removedIndex) continue
+                    remaining[outIndex++] = if (value > removedIndex) value - 1 else value
+                }
+                if (remaining.isNotEmpty()) out += DayBucket(bucket.day, remaining)
+            }
+            return if (found) out else null
         }
 
         private fun buildBuckets(tasks: List<Task>): List<DayBucket> {
@@ -173,7 +490,10 @@ internal class SearchIndex private constructor(
         }
 
         /** 桶内稳定排序：updatedAt 毫秒倒序、同刻 index 升序（原始 int 归并排序，避免装箱）。 */
-        private fun sortBucket(arr: IntArray, tasks: List<Task>) {
+        private fun sortBucket(
+            arr: IntArray,
+            tasks: List<Task>,
+        ) {
             if (arr.size < 2) return
             val tmp = IntArray(arr.size)
             var width = 1
@@ -205,7 +525,11 @@ internal class SearchIndex private constructor(
             }
         }
 
-        private fun bucketBefore(a: Int, b: Int, tasks: List<Task>): Boolean {
+        private fun bucketBefore(
+            a: Int,
+            b: Int,
+            tasks: List<Task>,
+        ): Boolean {
             val sa = tasks[a].updatedAt
             val sb = tasks[b].updatedAt
             return if (sa != sb) sa > sb else a < b
@@ -256,7 +580,10 @@ internal class SearchIndex private constructor(
             grown[insertAt] = changedIndex
             for (j in insertAt until newArr.size) grown[j + 1] = newArr[j]
             byDay[newDay] = grown
-            return byDay.keys.sortedDescending().map { DayBucket(it, byDay.getValue(it)) }.filter { it.indices.isNotEmpty() }
+            return byDay.keys
+                .sortedDescending()
+                .map { DayBucket(it, byDay.getValue(it)) }
+                .filter { it.indices.isNotEmpty() }
         }
 
         /** 在有序桶内按 (updatedAt 倒序, index 升序) 精确定位索引。 */
@@ -407,4 +734,115 @@ internal class SearchTopK<T>(
     fun worst(): T? = if (items.size >= limit) items.last() else null
 
     fun toList(): List<T> = items
+}
+
+private fun appendBigrams(
+    text: String,
+    out: IntBuffer,
+) {
+    if (text.length < 2) return
+    for (i in 0 until text.length - 1) {
+        out.add(SearchGramIndex.gramKey(text[i], text[i + 1]))
+    }
+}
+
+/** 原始 int 动态数组（每文档 bigram 去重排序用，避免装箱）。 */
+private class IntBuffer(
+    initial: Int = 16,
+) {
+    private var values = IntArray(initial)
+    private var size = 0
+
+    fun add(value: Int) {
+        if (size == values.size) values = values.copyOf(values.size * 2)
+        values[size++] = value
+    }
+
+    fun sortedUnique(): IntArray {
+        if (size == 0) return IntArray(0)
+        val copy = values.copyOf(size)
+        copy.sort()
+        var unique = 1
+        for (i in 1 until copy.size) {
+            if (copy[i] != copy[unique - 1]) {
+                copy[unique++] = copy[i]
+            }
+        }
+        return if (unique == copy.size) copy else copy.copyOf(unique)
+    }
+}
+
+/** bigram → 任务 id 列表的构建器（开放定址 int 键 + 原始 long 列表，避免逐条装箱）。 */
+private class GramPostingBuilder {
+    private var keys = IntArray(64)
+    private var slots = IntArray(64) { -1 }
+    private var mask = 63
+    private var count = 0
+    private val lists = ArrayList<LongBuffer>()
+
+    fun add(
+        key: Int,
+        id: Long,
+    ) {
+        if ((count + 1) * 2 >= keys.size) grow()
+        var slot = slotOf(key)
+        while (slots[slot] != -1) {
+            if (keys[slot] == key) {
+                lists[slots[slot]].add(id)
+                return
+            }
+            slot = (slot + 1) and mask
+        }
+        keys[slot] = key
+        slots[slot] = count
+        val list = LongBuffer()
+        list.add(id)
+        lists.add(list)
+        count++
+    }
+
+    fun toMap(): Map<Int, LongArray> {
+        val out = HashMap<Int, LongArray>(count * 2)
+        for (slot in slots.indices) {
+            val index = slots[slot]
+            if (index >= 0) out[keys[slot]] = lists[index].toArray()
+        }
+        return out
+    }
+
+    private fun slotOf(key: Int): Int {
+        var h = key * -1640531527
+        h = h xor (h ushr 16)
+        return h and mask
+    }
+
+    private fun grow() {
+        val oldKeys = keys
+        val oldSlots = slots
+        keys = IntArray(oldKeys.size * 2)
+        slots = IntArray(keys.size) { -1 }
+        mask = keys.size - 1
+        for (i in oldKeys.indices) {
+            val index = oldSlots[i]
+            if (index < 0) continue
+            var slot = slotOf(oldKeys[i])
+            while (slots[slot] != -1) slot = (slot + 1) and mask
+            keys[slot] = oldKeys[i]
+            slots[slot] = index
+        }
+    }
+}
+
+private class LongBuffer(
+    initial: Int = 8,
+) {
+    private var values = LongArray(initial)
+    private var size = 0
+
+    fun add(value: Long) {
+        if (size == values.size) values = values.copyOf(values.size * 2)
+        values[size++] = value
+    }
+
+    fun toArray(): LongArray = values.copyOf(size)
 }

@@ -752,6 +752,9 @@ class OrbitRepository(
         taskListCache.clear()
         statsCache.clear()
         insightsCache.clear()
+        taskListMemo = null
+        statsMemo = null
+        insightsMemo = null
         data = snapshot
         bumpRevisions(previous)
         bumpBusinessWrite(previous, snapshot)
@@ -912,6 +915,32 @@ class OrbitRepository(
         val projectsRevision: Long,
         val todayDay: Int,
     )
+
+    // 单槽快路径（第四十四轮）：同 revision + 同查询的高频刷新直接命中 @Volatile 引用，
+    // 不做 LRU 列表线性查找与键装箱；未命中再落有界缓存。
+    private class TaskListMemo(
+        val key: TaskListKey,
+        val value: List<Task>,
+    )
+
+    private class StatsMemo(
+        val key: StatsKey,
+        val value: StatsSummary,
+    )
+
+    private class InsightsMemo(
+        val key: InsightsKey,
+        val value: AppInsights,
+    )
+
+    @Volatile
+    private var taskListMemo: TaskListMemo? = null
+
+    @Volatile
+    private var statsMemo: StatsMemo? = null
+
+    @Volatile
+    private var insightsMemo: InsightsMemo? = null
 
     private fun reconcileSearchIndex(
         previous: DerivedIndexes?,
@@ -1306,37 +1335,52 @@ class OrbitRepository(
 
     fun sortedProjects(): List<Project> = derived().sortedProjects
 
-    /** 列表投影（有界缓存）：同一 revision + 查询条件下复用筛选/排序结果。 */
+    /** 列表投影（有界缓存 + 单槽快路径）：同一 revision + 查询条件下复用筛选/排序结果。 */
     fun taskList(
         spec: TaskListSpec,
         options: TaskListOptions,
         projectIds: Set<Long> = emptySet(),
     ): List<Task> {
         val key = TaskListKey(tasksRevision, projectsRevision, spec, options, projectIds)
-        return taskListCache.getOrPut(key) {
-            val source = if (spec.projectId != null) allActiveTasks else activeTasks
-            TaskQuery.filter(source, spec, options, projectIds)
-        }
+        val memo = taskListMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value =
+            taskListCache.getOrPut(key) {
+                val source = if (spec.projectId != null) allActiveTasks else activeTasks
+                TaskQuery.filter(source, spec, options, projectIds)
+            }
+        taskListMemo = TaskListMemo(key, value)
+        return value
     }
 
-    /** 统计聚合（增量累加器 + 有界摘要缓存，口径与 [StatsCalc.aggregate] 一致）。 */
+    /** 统计聚合（增量累加器 + 单槽快路径 + 有界摘要缓存，口径与 [StatsCalc.aggregate] 一致）。 */
     fun stats(
         year: Int,
         today: kotlinx.datetime.LocalDate = todayLocal(),
     ): StatsSummary {
         val key = StatsKey(tasksRevision, projectsRevision, year, today.epochDay())
-        return statsCache.getOrPut(key) {
-            val current = derived()
-            current.statsAccumulator.toSummary(current.aliveProjects, year, today)
-        }
+        val memo = statsMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value =
+            statsCache.getOrPut(key) {
+                val current = derived()
+                current.statsAccumulator.toSummary(current.aliveProjects, year, today)
+            }
+        statsMemo = StatsMemo(key, value)
+        return value
     }
 
-    /** 根装配摘要：一次扫描产出底栏/启动器角标、每日摘要正文与桌面小组件快照。 */
+    /** 根装配摘要：单槽快路径 + 有界缓存（底栏/启动器角标、每日摘要正文与小组件快照）。 */
     fun insights(today: Int = todayLocal().epochDay()): AppInsights {
         val key = InsightsKey(tasksRevision, projectsRevision, today)
-        return insightsCache.getOrPut(key) {
-            AppInsightsCalc.compute(derived().activeTasks, today)
-        }
+        val memo = insightsMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value =
+            insightsCache.getOrPut(key) {
+                AppInsightsCalc.compute(derived().activeTasks, today)
+            }
+        insightsMemo = InsightsMemo(key, value)
+        return value
     }
 
     /** 新任务统一落到表头：基于派生索引缓存的最小 position 递减，避免每次创建全表扫描。 */
@@ -2908,8 +2952,9 @@ class OrbitRepository(
      * 全局搜索（对齐 Flutter `globalSearch`）：任务/项目/评论各最多 [SEARCH_LIMIT] 条。
      *
      * 排序同 core：任务按最后修改倒序、项目按排序键、评论按时间倒序；
-     * 三路各自截断，不提供分页（Flutter 搜索页同样不分页）。搜索走增量小写
-     * 文档索引与有界 Top-K（同分按 activeTasks/评论顺序稳定优先），避免整表排序。
+     * 三路各自截断，不提供分页（Flutter 搜索页同样不分页）。第四十四轮起用二元组
+     * 倒排先剪枝候选（≥2 字符且任一 bigram 无 posting 时 O(查询长度) 提前返回），
+     * 再按日期桶顺序 + 有界 Top-K 精确校验，结果与原全量扫描逐项一致。
      */
     fun search(keyword: String): SearchResult {
         val q = keyword.trim()
@@ -2920,11 +2965,6 @@ class OrbitRepository(
         val qLower = q.lowercase()
 
         val taskHits = ArrayList<Task>(SEARCH_LIMIT)
-        index.forEachTaskInOrder(active) { i, task ->
-            if (index.docAt(i, task).matches(qLower)) taskHits += task
-            taskHits.size < SEARCH_LIMIT
-        }
-
         val commentHits =
             SearchTopK<CommentHit>(SEARCH_LIMIT) { a, b ->
                 val byTime = b.comment.createdAt.compareTo(a.comment.createdAt)
@@ -2934,16 +2974,50 @@ class OrbitRepository(
                     else -> a.commentIndex.compareTo(b.commentIndex)
                 }
             }
-        for (i in active.indices) {
-            val task = active[i]
-            if (task.comments.isEmpty()) continue
+
+        fun collectComments(
+            task: Task,
+            doc: SearchDoc,
+            taskIndex: Int,
+        ) {
+            if (task.comments.isEmpty()) return
             for (ci in task.comments.indices) {
                 val comment = task.comments[ci]
-                if (comment.content.contains(q, ignoreCase = true)) {
-                    val worstComment = commentHits.worst()?.comment
-                    if (worstComment == null || comment.createdAt > worstComment.createdAt) {
-                        commentHits.offer(CommentHit(task, comment, i, ci))
+                val contentLower = doc.commentContentsLower.getOrNull(ci)
+                val matched =
+                    if (contentLower != null) {
+                        contentLower.contains(qLower)
+                    } else {
+                        comment.content.contains(q, ignoreCase = true)
                     }
+                if (!matched) continue
+                val worstComment = commentHits.worst()?.comment
+                if (worstComment == null || comment.createdAt > worstComment.createdAt) {
+                    commentHits.offer(CommentHit(task, comment, taskIndex, ci))
+                }
+            }
+        }
+        when (val candidates = index.candidates(qLower)) {
+            is SearchCandidates.None -> Unit
+            is SearchCandidates.Sequential -> {
+                index.forEachTaskInOrder(active) { i, task ->
+                    if (index.docAt(i, task).matches(qLower)) taskHits += task
+                    taskHits.size < SEARCH_LIMIT
+                }
+                for (i in active.indices) {
+                    val task = active[i]
+                    if (task.comments.isNotEmpty()) collectComments(task, index.docAt(i, task), i)
+                }
+            }
+            is SearchCandidates.Ids -> {
+                val ids = candidates.ids
+                index.forEachTaskInOrder(active) { i, task ->
+                    if (task.id in ids) {
+                        val doc = index.docAt(i, task)
+                        if (taskHits.size < SEARCH_LIMIT && doc.matches(qLower)) taskHits += task
+                        if (task.comments.isNotEmpty()) collectComments(task, doc, i)
+                    }
+                    true
                 }
             }
         }
