@@ -40,7 +40,10 @@ use tokio::runtime::Handle;
 
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::motion;
-use crate::ui::tokens::{FONT_MD, FONT_SM, FONT_TINY, ICON_MD, SPACE_MD, SPACE_XL, SPACE_XXS};
+use crate::ui::skeleton;
+use crate::ui::tokens::{
+    FONT_MD, FONT_SM, FONT_TINY, ICON_MD, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXS,
+};
 use crate::ui::widgets;
 
 /// 卡片宽度（规格 560px）。
@@ -53,8 +56,6 @@ const INPUT_HEIGHT: f32 = 44.;
 const RESULT_HEIGHT: f32 = 40.;
 /// 结果区最大高度，超出后滚动。
 const RESULTS_MAX_HEIGHT: f32 = 360.;
-/// 空态/加载/错误的占位高度。
-const STATUS_HEIGHT: f32 = 140.;
 /// 底部提示行高度（规格 32px）。
 const FOOTER_HEIGHT: f32 = 32.;
 /// 输入防抖 300ms。
@@ -71,6 +72,11 @@ const MAX_LABELS: usize = 6;
 const MAX_COMMENTS: usize = 6;
 /// 最近搜索最多保留条数（跨会话落盘 `settings.json`）。
 pub const MAX_RECENT_SEARCHES: usize = 8;
+/// 分类标签行纵向内边距 / 标签高度 / 标签水平内边距 / 标签间距。
+const FILTER_ROW_PAD_Y: f32 = SPACE_SM;
+const FILTER_CHIP_HEIGHT: f32 = 22.;
+const FILTER_CHIP_PAD_X: f32 = SPACE_MD;
+const FILTER_GAP: f32 = SPACE_XS;
 
 /// 结果分类过滤（搜索 2.0）：全部 / 任务 / 项目 / 评论 / 标签。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -131,6 +137,17 @@ pub fn filter_count(results: &[SearchHit], filter: SearchFilter) -> usize {
         SearchFilter::All => results.len(),
         other => results.iter().filter(|hit| other.matches(hit.kind)).count(),
     }
+}
+
+/// 分类滑块几何：返回相对标签行内轨道的 `(x, width)`；空表返回 `(0, 0)`，
+/// 越界下标夹紧到末项（与 `segmented` 滑块口径一致）。
+pub fn filter_pill_rect(widths: &[f32], selected: usize, gap: f32) -> (f32, f32) {
+    if widths.is_empty() {
+        return (0., 0.);
+    }
+    let selected = selected.min(widths.len() - 1);
+    let prefix: f32 = widths[..selected].iter().sum::<f32>() + selected as f32 * gap;
+    (prefix, widths[selected].max(0.))
 }
 
 /// 清洗最近搜索：去首尾空白、去空串、保序去重、截断到 [`MAX_RECENT_SEARCHES`]。
@@ -662,29 +679,43 @@ impl SearchOverlay {
     }
 
     /// 结果区：加载 / 错误 / 空输入（最近搜索）/ 空结果 / 分类过滤 + 分组结果列表。
-    fn render_body(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(
+        &self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.loading {
-            return status_row("搜索中…", palette);
+            return self.render_loading(palette);
         }
         if let Some(error) = &self.error {
-            return status_row(error.clone(), palette);
+            return widgets::empty_state(palette, widgets::icons::INFO, "搜索失败", error.clone())
+                .into_any_element();
         }
         let keyword = self.input.read(cx).value().trim().to_string();
         if keyword.is_empty() {
             return self.render_history(palette, cx);
         }
         if self.results.is_empty() {
-            return status_row(format!("未找到与「{keyword}」匹配的结果"), palette);
+            return widgets::empty_state(
+                palette,
+                widgets::icons::SEARCH,
+                SharedString::from(format!("未找到「{keyword}」")),
+                "试试更短的关键词，或按 Ctrl+Enter 在列表中查看全部",
+            )
+            .into_any_element();
         }
         let mut body = div()
             .flex()
             .flex_col()
-            .child(self.render_filter_chips(palette, cx));
+            .child(self.render_filter_chips(palette, window, cx));
         let indices = filter_indices(&self.results, self.filter);
         if indices.is_empty() {
-            body = body.child(status_row(
-                format!("「{}」分类下没有匹配结果", self.filter.label()),
+            body = body.child(widgets::empty_state(
                 palette,
+                widgets::icons::FILTER,
+                SharedString::from(format!("「{}」分类下没有匹配结果", self.filter.label())),
+                "按 Ctrl+1 查看全部分类",
             ));
         } else {
             body = body.child(self.render_hits(palette, &keyword, &indices, cx));
@@ -693,13 +724,42 @@ impl SearchOverlay {
             .into_any_element()
     }
 
+    /// 加载骨架：分组头 + 三行「图标块 + 标题条」，整体一条呼吸脉动。
+    fn render_loading(&self, palette: &Palette) -> AnyElement {
+        let p = *palette;
+        let mut rows = div().flex().flex_col().child(
+            div()
+                .h(px(crate::theme::group_header_height()))
+                .flex()
+                .items_center()
+                .px(px(SPACE_XL))
+                .child(skeleton::line(&p, 56., 10.)),
+        );
+        for width in [220., 168., 252.] {
+            rows = rows.child(
+                div()
+                    .h(px(RESULT_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_XL))
+                    .child(skeleton::block(&p, ICON_MD, ICON_MD))
+                    .child(skeleton::line(&p, width, 12.)),
+            );
+        }
+        skeleton::pulse("search-loading", rows)
+    }
+
     /// 空输入时展示最近搜索：分组头（含清空）+ 可点/可选的历史行。
     fn render_history(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         if self.recent_searches.is_empty() {
-            return status_row(
-                "输入关键词开始搜索（支持任务 / 项目 / 评论 / 标签）",
+            return widgets::empty_state(
                 palette,
-            );
+                widgets::icons::SEARCH,
+                "输入关键词开始搜索",
+                "支持任务 / 项目 / 评论 / 标签",
+            )
+            .into_any_element();
         }
         let p = *palette;
         let clear = div()
@@ -785,15 +845,62 @@ impl SearchOverlay {
     }
 
     /// 分类过滤标签行（全部/任务/项目/评论/标签 + 计数；点击或 Ctrl+1–5 切换）。
-    fn render_filter_chips(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    ///
+    /// 选中底由一条绝对定位滑块承担，分类切换时按宽度/目标位置做 180ms 滑动，
+    /// 与 `segmented` 同一动效口径；减弱动效由 `transition_slow` 内部归零落位。
+    fn render_filter_chips(
+        &self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *palette;
-        let mut row = div()
-            .id("search-filters")
+        let labels: Vec<String> = SearchFilter::ALL
+            .into_iter()
+            .map(|filter| format!("{} {}", filter.label(), filter_count(&self.results, filter)))
+            .collect();
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|label| {
+                f32::from(theme::text_width(label, theme::font(FONT_TINY), window, cx))
+                    + FILTER_CHIP_PAD_X * 2.
+            })
+            .collect();
+        let selected = SearchFilter::ALL
+            .iter()
+            .position(|filter| *filter == self.filter)
+            .unwrap_or(0);
+        let (target_x, target_width) = filter_pill_rect(&widths, selected, FILTER_GAP);
+        let x = gpui_kit::base::motion::transition(
+            SharedString::from("search-filter-pill-x"),
+            target_x,
+            motion::transition_slow(),
+            window,
+            cx,
+        );
+        let pill_width = gpui_kit::base::motion::transition(
+            SharedString::from("search-filter-pill-width"),
+            target_width,
+            motion::transition_slow(),
+            window,
+            cx,
+        );
+        let mut chips = div()
+            .id("search-filter-chips")
+            .relative()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .px(px(SPACE_XL))
-            .py(px(6.));
+            .gap(px(FILTER_GAP))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .left(px(x))
+                    .w(px(pill_width))
+                    .rounded(px(theme::radius_chip()))
+                    .bg(p.accent_soft()),
+            );
         for (index, filter) in SearchFilter::ALL.into_iter().enumerate() {
             let active = self.filter == filter;
             let count = filter_count(&self.results, filter);
@@ -804,14 +911,13 @@ impl SearchOverlay {
                 .aria_selected(active)
                 .flex()
                 .items_center()
-                .h(px(22.))
-                .px(px(8.))
-                .rounded(px(crate::theme::radius_chip()))
-                .text_size(crate::theme::font(FONT_TINY))
+                .justify_center()
+                .h(px(FILTER_CHIP_HEIGHT))
+                .w(px(widths[index]))
+                .rounded(px(theme::radius_chip()))
+                .text_size(theme::font(FONT_TINY))
                 .when(active, |chip| {
-                    chip.bg(p.accent_soft())
-                        .text_color(p.accent)
-                        .font_weight(FontWeight::SEMIBOLD)
+                    chip.text_color(p.accent).font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!active, |chip| {
                     chip.text_color(p.muted)
@@ -821,13 +927,13 @@ impl SearchOverlay {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.set_filter(filter, cx);
                 }))
-                .child(SharedString::from(format!("{} {}", filter.label(), count)));
-            row = row.child(chip);
+                .child(SharedString::from(labels[index].clone()));
+            chips = chips.child(chip);
         }
         div()
             .border_b_1()
             .border_color(p.stroke)
-            .child(row)
+            .child(div().px(px(SPACE_XL)).py(px(FILTER_ROW_PAD_Y)).child(chips))
             .into_any_element()
     }
 
@@ -1088,7 +1194,12 @@ impl SearchOverlay {
     }
 
     /// 卡片：输入行 + 分隔线 + 结果区 + 分隔线 + 底部提示。
-    fn render_card(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_card(
+        &self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let p = *palette;
         let footer = div()
             .h(px(FOOTER_HEIGHT))
@@ -1122,6 +1233,7 @@ impl SearchOverlay {
             .border_1()
             .border_color(p.stroke)
             .bg(p.flyout)
+            .shadow(motion::popover_shadow(p.dark))
             .overflow_hidden()
             .role(Role::Dialog)
             .aria_label("全局搜索")
@@ -1148,7 +1260,7 @@ impl SearchOverlay {
                     .child(widgets::kbd(&p, "Esc")),
             )
             .child(widgets::divider(&p))
-            .child(self.render_body(&p, cx))
+            .child(self.render_body(&p, window, cx))
             .child(widgets::divider(&p))
             .child(footer)
             .with_animation(
@@ -1169,7 +1281,7 @@ impl SearchOverlay {
 impl EventEmitter<SearchEvent> for SearchOverlay {}
 
 impl Render for SearchOverlay {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
         }
@@ -1183,7 +1295,7 @@ impl Render for SearchOverlay {
             .justify_center()
             .items_start()
             .pt(px(CARD_TOP))
-            .child(self.render_card(&palette, cx));
+            .child(self.render_card(&palette, window, cx));
 
         div()
             .id("search-overlay")
@@ -1199,21 +1311,6 @@ impl Render for SearchOverlay {
             }))
             .into_any_element()
     }
-}
-
-/// 空态 / 加载 / 错误占位行。
-fn status_row(message: impl Into<SharedString>, palette: &Palette) -> AnyElement {
-    div()
-        .h(px(STATUS_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(SPACE_XL))
-        .text_center()
-        .text_size(crate::theme::font(FONT_SM))
-        .text_color(palette.muted)
-        .child(message.into())
-        .into_any_element()
 }
 
 /// 标题是否包含关键字（大小写不敏感；核心侧 keyword 走 SQL LIKE，项目/标签再按标题收敛）。
