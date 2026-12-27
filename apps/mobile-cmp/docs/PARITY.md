@@ -496,12 +496,26 @@
 | Rust 核心桥扩展（C-P1-1 阶段一） | ✅（分阶段） | `orbit-cmp-ffi` **48 → 64 op**：saved_filter 4 + template 4 + trash 8；Kotlin `OrbitCoreBridge` 补薄封装；Rust 单测 **9/9**；主路径仍 Kotlin `OrbitRepository`（未切主，§二 ⛔ 行保留）。 |
 | 快照省默认值压缩（C-P2-1） | ✅ | `IncrementalJournal.storageJson` + `CmpScorecardTest` 改 `encodeDefaults=false`（`SnapshotV2.format` 无默认恒写出）；100k 快照 62.10MB → **19.04MB**（−69.3%）、decode 404.74 → **95.34ms**、冷加载 408.74 → **106.30ms**、堆 91 → **73MB**；20k 冷加载 63.31 → **25.31ms**；全量 `desktopTest` **447/447** 通过、`SCORECARD_OK` 回写 measured（写放大 20k 10,444.83× / 100k 52,736.13×，仍 ≥1000×）。 |
 
+## 一之三十四、第四十四轮：运行时性能 1000× / 功能覆盖 / UI 表现力（2026-12-27）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 运行时 · 搜索二元组倒排剪枝 | ✅ | `SearchIndex.kt` 新增 `SearchGramIndex`（小写二元组→任务 id posting）、`LongHashSet`、`SearchCandidates`（`Sequential`/`None`/`Ids`）；`candidates()` 取最稀有 bigram posting，缺失 bigram 时 `None` 提前返回；文档文本未变（勾选/改截止等）跳过 overlay 与倒排追加；评论命中改缓存小写校验；`OrbitRepository.search` 接入候选剪枝并保持原按桶顺序/Top-K 语义。 |
+| 运行时 · 结构桶增量与热路径 | ✅ | `SearchIndex.withChanges` 结构变更优先 `incrementalBuckets`（单元素插入/摘除 O(n) 平移 + 有序插入/移除，复杂变更回落 `buildBuckets`）；`OrbitRepository` 的 `taskList`/`stats`/`insights` 增 `@Volatile` 单槽快路径，`BoundedProjectionCache.get` 首项命中零分配。 |
+| 运行时 · 记分板门禁 | ✅ | `CmpScorecardTest` 新增 `searchScanMs`/`searchMissMs`/`searchMissSpeedup`/`searchIndexBuildMs`/`searchIndexBytes`/`searchGramEntries`/`filterWarmAvgMs`/`filterWarmSpeedup` + 结构变更 JIT 预热；`cmp-scorecard.mjs` 新增自检 9/9 与源码守卫、基线扩 10 条 gate 并回写 measured。`--run --gate` → `SCORECARD_OK`：20k `searchMissSpeedup` **5,309×** / `filterWarmSpeedup` **5,995×**、100k **21,381×** / **22,554×**；倒排构建 46.7ms / 155.2ms、常驻 1.58MB / 8.19MB；100k 结构变更新建 **8.2ms** / 软删 **37.5ms** / 恢复 **41.8ms**；写放大维持 ≥1000×（100k 单编辑 53,761×、2k 批量 6,867×）。 |
+| 功能覆盖 · 批量复制 | ✅ | `OrbitRepository.duplicateTasks(ids)` 单次 mutation 批量复制（标题「（副本）」、待办态重置、提醒/评论清空、子任务 id 重排且恢复未完成、置顶 position 递减），单条 `duplicateTask` 委托同一实现；列表批量工具条与批量操作菜单新增「复制」可撤销。 |
+| 功能覆盖 · 搜索行内动作 | ✅ | 搜索结果行左侧 `OrbitCheckbox` 直接完成/恢复（语义「标记完成/恢复为待办」）、右侧删除按钮（进回收站+撤销）、长按打开 `showTaskActions` 动作菜单；操作后结果随 `tasksRevision` 自动刷新。 |
+| 功能覆盖 · 命令面板 2.0 | ✅ | 命令 22 → **31**（新增分诊、回顾中心、标签管理、功能模块、编辑操作、通知历史、节假日管理、存储清理、关于直达）；最近命令持久化到 `AppSettings.recentCommands`（上限 6、未知 id 忽略、重启由 `OrbitAppState` 恢复）。 |
+| UI 表现力 · 方向感知转场 | ✅ | 新增 `MotionDirection` 纯函数（枚举序/位移符号/符号值）；`Modifier.orbitDirectionalReveal` 方向感知揭示（前进自右/后退自左/原地淡入，首帧与减弱动态直落）；列表视图档切换按枚举方向、日历翻月/翻周/翻时间轴按位移符号、档位切换按枚举序揭示、今天/选日原地淡入。 |
+| UI 表现力 · 完成反馈 | ✅ | 新增 `CompletionFeedback`（`flashAlpha` 二次缓出、`popScale` 单峰弹跳）与 `OrbitMotion.completionFlash=340`；`OrbitTaskRow` 完成行强调浅底闪退（drawBehind + Animatable 只重绘），`OrbitCheckbox` 弹跳接 `popScale`；取消完成/减弱动态直落终态。 |
+| 用例与门禁 | ✅ | 新增 `Round44RuntimeTest` 4 例、`Round44FeatureTest` 3 例、`Round44ExpressionTest` 2 例、`Round44FeatureUiTest` 3 例、`Round44ExpressionUiTest` 2 例；`parity-check` 第四十四轮 3 组锚点；全量 `desktopTest --rerun-tasks` **461/461 ×2** 全绿；10 项静态/发版门禁 ×2 全绿；`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-27.md`。 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017）；**`orbit-cmp-ffi` 已由 5 op 扩至 64 op（第四十二轮补 saved_filter 4 / template 4 / trash 8；Rust 单测 9/9）并具备 `OrbitCoreBridge` 门面与端到端测试（第三十五轮），但尚未切主路径**；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
-| 残余体验/语义边界 | 🟡 | `updatedAt` 仍为本地 epochDay 日粒度 LWW（周回顾 7 天边界与 Flutter 毫秒口径有差异；完成时刻已由第三十五轮 `doneAtMs` 补毫秒并贯通 ICS/OFS2/CSV）；附件上限已对齐 20 个 / 50MB（单文件 50MB）并补非图片系统「打开」端口（仍内嵌整库 JSON，Flutter 为独立文件表）；重复任务提醒生命周期/下一实例克隆字段已对齐；CSV/ICS 极端时区与重复字段差异另列审计报告 |
+| Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017）；**`orbit-cmp-ffi` 已由 5 op 扩至 87 op（第四十二轮补 saved_filter 4 / template 4 / trash 8 至 64；第四十三轮阶段二再扩 23 op 覆盖活动流/附件/当日排程/项目回顾/诊断/通知日志/明文导出/ICS/节假日；Rust 单测 9/9）并具备 `OrbitCoreBridge` 门面与端到端测试（第三十五轮），但尚未切主路径**；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
+| 残余体验/语义边界 | 🟡 | `updatedAt` 已于第四十三轮阶段一升为毫秒 `Long` 并做旧日戳归一化（同步 LWW/周回顾 7 天边界/搜索排序/导出映射统一毫秒）；附件上限已对齐 20 个 / 50MB（单文件 50MB）并补非图片系统「打开」端口（仍内嵌整库 JSON，Flutter 为独立文件表）；重复任务提醒生命周期/下一实例克隆字段已对齐；CSV/ICS 极端时区与重复字段差异另列审计报告 |
 | 应用商店灰度 / 回滚账号动作 | 🟡 | GitHub Release 稳定清单回滚 + **预览通道 `cmp-beta` 自动滚动构建/清单/回滚工具（第四十轮）** 已落地；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
 | 预览通道（beta canary） | ✅ | `.github/workflows/mobile-cmp-beta.yml`（main 推送自动构建签名 beta + 滚动 prerelease）、`latest-cmp-beta.json`、关于页更新通道切换、`release-rollback.mjs --tag cmp-beta`、`beta-version.mjs --self-test`（14 项）；真实签名发布需仓库配置 `ORBIT_CMP_*` Secrets（缺失时工作流显式 SKIP 并在本地/CI 以未签名构建与自检验证链路） |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；第四十二轮同机同脚本两轮复采（`sdk_gphone16k_x86_64` API 37 / 16KB / SwiftShader，Release 0.1.5/11）：首轮 `Pixel_10_Pro_XL` 冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、PSS 中位 **42.2MB**；补测 `Pixel_9_Pro_XL` 空库冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS 中位 **34.4MB**；Flutter x86_64 split 经 pub get 解析重建（39,968,863 B）成功启动并测得冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS 中位 **89.9MB**（原锁版 39,884,904 B 仍 SIGSEGV，16KB 模拟器对依赖/环境敏感）；两端 jank 5 场景均 `null` SKIP；真机帧耗时与 Android vitals 仍需真实设备/商店后台 |
@@ -596,7 +610,7 @@ node scripts/release-readiness.mjs --self-test # RELEASE_READINESS_OK（10 项�
 node scripts/release-rollback.mjs --self-test  # RELEASE_ROLLBACK_SELF_TEST_OK（18 项，含 beta 通道）
 node scripts/beta-version.mjs --self-test # BETA_VERSION_SELF_TEST_OK（14 项）
 node ../../perf-metrics/cmp-mobile.mjs --self-test # PERF_SELF_TEST_OK（14 项 fail-closed）
-node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-26.md
+node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报告-CMP-2026-12-27.md
 ```
 
 ## 六、常态化对齐度校验机制
@@ -612,8 +626,9 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 10 项静态门禁（含 `release-rollback --self-test`、`beta-version --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 18 项正/负向断言（版本严格低于当前、预发布与 beta 排序、`tag`/`version_code` 保留、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json`/`latest-cmp-beta.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十二轮 **447/447 ×2**，122 suites，0 fail / 0 skip） |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；本轮实测 Debug **20,296,515 B** / Release unsigned **4,131,997 B** / AAB **8,944,155 B** / desktop app **136,263,082 B（247 文件）**（runtime JDK 25）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十四轮 **467/467 ×2**，128 suites，0 fail / 0 skip） |
+| 运行时记分板 | `node ../../perf-metrics/cmp-scorecard.mjs --run --gate`（`--self-test` 9 项、源码守卫） | 性能改动 + 收尾 | `SCORECARD_OK`：写放大（单编辑/批量/结构变更）≥1000×、搜索未命中加速比 `searchMissSpeedup` 20k **5,309×** / 100k **21,381×**、列表投影热路径 `filterWarmSpeedup` 20k **5,995×** / 100k **22,554×**；倒排构建/常驻上限、写后统计/搜索延迟上限与 JIT 预热 |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第四十四轮实测 Debug **20,606,888 B** / Release unsigned **4,131,997 B** / desktop app **136,312,932 B（247 文件）**（runtime JDK 25；`aapt2`: `cn.wait.orbit.cmp` / 0.1.5 / 11 / minSdk 26 / targetSdk 36 / compileSdk 37）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 第四十二轮同机两轮复测（Release 0.1.5/11 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：首轮冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、PSS **42.2MB**；补测 `Pixel_9_Pro_XL` 空库冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS **34.4MB**、jank software-gpu `null`；Flutter 同口径对照冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS **89.9MB**（`$ab.sameDeviceAB` 记录双方 runs/指纹/校验和）；默认 `--gate` 实测 exit 2 SKIP、`--allow-jank-skip` 才按冷/热/PSS 判定，不伪报通过；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
