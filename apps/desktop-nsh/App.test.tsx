@@ -110,6 +110,23 @@ import {
 import { hiddenSelectionCount } from "./app/batch_selection";
 import { buildHolidayMap, holidayDateKey, lookupHoliday } from "./app/holiday_index";
 import { buildTaskSearchIndex, matchesTaskSearchIndex } from "./app/search_cache";
+import {
+  groupHolidaysByYear,
+  HOLIDAY_FETCH_YEAR_MIN,
+  holidayAutoLabel,
+  holidayFailedYearsLabel,
+  holidayFetchYearMax,
+  holidayMdLabel,
+  holidayMetaLines,
+  holidayProgressLabel,
+  holidayProgressPercent,
+  holidayStampLabel,
+  summarizeHolidayCache,
+  validateHolidayYearRange,
+} from "./app/holiday_settings";
+import { RELEASES_URL, resolveReleaseFallbackUrl } from "./app/update_fallback";
+import { planOverdueRollover, rolloverTargetDay } from "./app/rollover";
+import { buildCsvPreviewModel } from "./app/import_preview";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -3202,12 +3219,28 @@ test("applies theme presets and custom themes from appearance settings", async (
   await app.waitFor("label:应用自定义主题 海风", { timeout: 15000 });
   expect(app.texts().some((text) => text.includes("自定义 · 海风"))).toBe(true);
 
-  await app.press("label:删除自定义主题 海风");
+  // 编辑现有自定义主题：预填 + 保存后改名并保持激活。
+  await app.press("label:编辑自定义主题 海风");
+  await app.waitFor("text:编辑自定义主题", { timeout: 15000 });
+  await app.waitFor("label:自定义主题名称", { timeout: 15000 });
+  await app.clear("label:自定义主题名称");
+  await app.type("label:自定义主题名称", "海风2");
+  await app.press("text:保存");
   await app.waitUntil(
-    () => app.texts().some((text) => text.includes("已删除自定义主题「海风」")),
+    () => app.texts().some((text) => text.includes("已更新自定义主题「海风2」")),
     { timeout: 15000 },
   );
-  expect(app.shows("label:应用自定义主题 海风")).toBe(false);
+  await app.waitFor("label:应用自定义主题 海风2", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("自定义 · 海风2"))).toBe(true);
+  const storedCustom = JSON.parse(String(app.storage().orbit_custom_themes ?? "[]"));
+  expect(storedCustom[0].name).toBe("海风2");
+
+  await app.press("label:删除自定义主题 海风2");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已删除自定义主题「海风2」")),
+    { timeout: 15000 },
+  );
+  expect(app.shows("label:应用自定义主题 海风2")).toBe(false);
 });
 
 test("labels weekly masks and repeat end suffixes", () => {
@@ -4783,6 +4816,314 @@ test("refresh coalescer batches concurrent refreshes and thumb cache stays bound
   expect([...bytes.keys()]).toEqual(["b"]);
   expect(THUMB_CACHE_MAX_ENTRIES).toBeLessThan(40);
   expect(THUMB_CACHE_MAX_TOTAL_CHARS).toBeLessThanOrEqual(4 * 1024 * 1024);
+});
+
+test("summarizes holiday cache, meta lines and progress labels like Tauri", () => {
+  const now = new Date(2026, 11, 27, 10, 0, 0);
+  const list = [
+    { date: "2025-01-01", year: 2025, is_holiday: true, name: "元旦" },
+    { date: "2025-01-26", year: 2025, is_holiday: false, name: "补班" },
+    { date: "2026-01-01", year: 2026, is_holiday: true, name: "元旦" },
+  ];
+  expect(summarizeHolidayCache(list)).toEqual({
+    total: 3,
+    offDays: 2,
+    workdays: 1,
+    years: [2026, 2025],
+  });
+  expect(groupHolidaysByYear(list).map((g) => [g.year, g.items.length])).toEqual([
+    [2026, 1],
+    [2025, 2],
+  ]);
+  expect(holidayMdLabel("2025-01-26")).toBe("1月26日");
+  expect(holidayMdLabel("bad")).toBe("bad");
+
+  expect(holidayAutoLabel(true)).toBe("每月自动更新");
+  expect(holidayAutoLabel(false)).toBe("已关闭每月自动更新");
+  expect(holidayStampLabel(new Date(2026, 0, 5, 9, 7).getTime(), now)).toBe("1月5日 09:07");
+  expect(holidayStampLabel(new Date(2025, 11, 31, 23, 5).getTime(), now)).toBe(
+    "2025年12月31日 23:05",
+  );
+
+  expect(holidayMetaLines(null, now).lastUpdate).toBe("尚未成功更新过");
+  const failure = {
+    last_update_ms: new Date(2026, 0, 1, 8, 0).getTime(),
+    last_attempt_ms: new Date(2026, 0, 5, 9, 7).getTime(),
+    failure_count: 2,
+    auto_enabled: true,
+  };
+  const lines = holidayMetaLines(failure, now);
+  expect(lines.lastUpdate).toBe("上次成功更新：1月1日 08:00");
+  expect(lines.lastAttempt).toBe("上次尝试：1月5日 09:07");
+  expect(lines.failure).toBe("连续失败 2 次（旧缓存保留可用）");
+
+  expect(HOLIDAY_FETCH_YEAR_MIN).toBe(2013);
+  expect(holidayFetchYearMax(now)).toBe(2027);
+  expect(validateHolidayYearRange("2025", "2026", now)).toEqual({
+    ok: true,
+    start: 2025,
+    end: 2026,
+  });
+  expect(validateHolidayYearRange("2026", "2025", now)).toEqual({
+    ok: true,
+    start: 2025,
+    end: 2026,
+  });
+  expect(validateHolidayYearRange("2012", "2026", now).ok).toBe(false);
+  expect(validateHolidayYearRange("2025", "2028", now).ok).toBe(false);
+  expect(validateHolidayYearRange("abc", "2026", now).ok).toBe(false);
+
+  expect(holidayProgressPercent({ phase: "starting", total: 3 })).toBe(0);
+  expect(
+    holidayProgressPercent({ phase: "year", year: 2025, done: 1, total: 4, ok: true, empty: false }),
+  ).toBe(25);
+  expect(holidayProgressPercent({ phase: "done", ok: 2, failed: 0, cancelled: false })).toBeNull();
+  expect(holidayProgressLabel({ phase: "starting", total: 3 })).toBe("准备更新 3 个年份…");
+  expect(
+    holidayProgressLabel({ phase: "year", year: 2025, done: 1, total: 3, ok: false, empty: false }),
+  ).toBe("已处理 1/3 年（2025 年 失败）");
+  expect(
+    holidayProgressLabel({ phase: "year", year: 2025, done: 2, total: 3, ok: true, empty: true }),
+  ).toBe("已处理 2/3 年（2025 年 无数据）");
+  expect(holidayProgressLabel({ phase: "done", ok: 2, failed: 1, cancelled: false })).toBe(
+    "更新完成：成功 2 · 失败 1",
+  );
+  expect(holidayProgressLabel({ phase: "done", ok: 0, failed: 0, cancelled: true })).toBe(
+    "已取消（已完成的年份保留）",
+  );
+  expect(holidayFailedYearsLabel([2026, 2019, 2025])).toBe("2019、2025、2026");
+});
+
+test("plans overdue rollovers, update fallback URLs and CSV preview rows like Tauri", () => {
+  const now = new Date(2026, 11, 27, 10, 0).getTime();
+  const today = new Date(2026, 11, 27).getTime();
+  const tomorrow = new Date(2026, 11, 28).getTime();
+  expect(rolloverTargetDay("today", now)).toBe(today);
+  expect(rolloverTargetDay("tomorrow", now)).toBe(tomorrow);
+  const base: Task = {
+    id: 1,
+    title: "t",
+    priority: 0,
+    status: "pending",
+    done: 0,
+    repeat_mode: 0,
+    position: 0,
+    is_favorite: 0,
+    created_at: 0,
+    updated_at: 0,
+  };
+  const tasks: Task[] = [
+    { ...base, id: 1, due_date: new Date(2026, 11, 25).getTime(), done: 0 },
+    { ...base, id: 2, due_date: new Date(2026, 11, 25, 9, 30).getTime(), done: 0 },
+    { ...base, id: 3, due_date: new Date(2026, 11, 26).getTime(), done: 1 },
+    { ...base, id: 4, due_date: new Date(2026, 11, 27, 15, 0).getTime(), done: 0 },
+    { ...base, id: 5, due_date: null, done: 0 },
+  ];
+  expect(planOverdueRollover(tasks, "today", now).map((p) => [p.task.id, p.next])).toEqual([
+    [1, new Date(2026, 11, 27, 18, 0).getTime()],
+    [2, new Date(2026, 11, 27, 9, 30).getTime()],
+  ]);
+  expect(planOverdueRollover(tasks, "tomorrow", now)[0].next).toBe(
+    new Date(2026, 11, 28, 18, 0).getTime(),
+  );
+
+  expect(RELEASES_URL).toBe("https://github.com/mecoren/orbit/releases");
+  expect(resolveReleaseFallbackUrl("0.2.0")).toBe(`${RELEASES_URL}/tag/v0.2.0`);
+  expect(resolveReleaseFallbackUrl("v0.2.0")).toBe(`${RELEASES_URL}/tag/v0.2.0`);
+  expect(resolveReleaseFallbackUrl("  vv1.0.0 ")).toBe(`${RELEASES_URL}/tag/v1.0.0`);
+  expect(resolveReleaseFallbackUrl(null)).toBe(`${RELEASES_URL}/latest`);
+
+  const model = buildCsvPreviewModel({
+    preset: "orbit",
+    rows: [
+      { source_line: 2, project_title: "工作", input: { title: "写周报", due_date: 123, done: 0 }, skip_reason: null },
+      { source_line: 3, project_title: null, input: { title: "旧任务", done: 1 }, skip_reason: null },
+      { source_line: 4, project_title: "工作", input: {}, skip_reason: "缺少标题" },
+    ],
+    stats: { success: 2, skipped: 1, failed: 0, notes: ["第 4 行跳过：缺少标题"] },
+  });
+  expect(model.rows[0]).toEqual({
+    line: 2,
+    title: "写周报",
+    project: "工作",
+    due: true,
+    status: "待办",
+    skipped: false,
+  });
+  expect(model.rows[1]).toMatchObject({
+    project: "未分组",
+    due: false,
+    status: "已完成",
+    skipped: false,
+  });
+  expect(model.rows[2]).toMatchObject({
+    title: "（无标题）",
+    status: "跳过：缺少标题",
+    skipped: true,
+  });
+  expect(model.notes).toEqual(["第 4 行跳过：缺少标题"]);
+});
+
+test("calendar settings show cache summary, per-year refresh and range progress", async () => {
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  const lastYear = thisYear - 1;
+  const list = [
+    { date: `${lastYear}-01-01`, year: lastYear, is_holiday: true, name: "元旦" },
+    { date: `${lastYear}-01-26`, year: lastYear, is_holiday: false, name: "补班" },
+    { date: `${thisYear}-01-01`, year: thisYear, is_holiday: true, name: "元旦" },
+  ];
+  const meta = {
+    last_update_ms: new Date(thisYear, 0, 1, 8, 0).getTime(),
+    last_attempt_ms: new Date(thisYear, 0, 5, 9, 7).getTime(),
+    failure_count: 2,
+    auto_enabled: true,
+  };
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const yearCalls: number[] = [];
+  let rangeCall: { start: number; end: number } | null = null;
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "holiday.list") return JSON.stringify(list);
+          if (route === "holiday.meta") return JSON.stringify(meta);
+          if (route === "holiday.year") {
+            const parsed = JSON.parse(body) as { year: number };
+            yearCalls.push(parsed.year);
+            return JSON.stringify({ meta, row_count: 0 });
+          }
+          if (route === "holiday.progress") {
+            return JSON.stringify({
+              seq: 1,
+              running: true,
+              progress: {
+                phase: "year",
+                year: lastYear,
+                done: 1,
+                total: 2,
+                ok: false,
+                empty: false,
+              },
+              failedYears: [lastYear],
+            });
+          }
+          if (route === "holiday.fetch_range") {
+            rangeCall = JSON.parse(body) as { start: number; end: number };
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            return JSON.stringify({ ok: 1, failed: 1, empty: 0, cancelled: false });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("id:settings-nav", { timeout: 15000 });
+  await app.press("id:settings-nav-calendar");
+  await app.waitFor("text:每月自动更新", { timeout: 15000 });
+  expect(app.texts()).toContain(`上次成功更新：1月1日 08:00`);
+  expect(app.texts()).toContain(`上次尝试：1月5日 09:07`);
+  expect(app.texts()).toContain("连续失败 2 次（旧缓存保留可用）");
+
+  await app.waitFor("text:数据缓存", { timeout: 15000 });
+  expect(app.texts()).toContain("共 3 条（放假 2 · 补班 1）· 覆盖年份 " + `${thisYear}、${lastYear}`);
+  expect(app.texts()).toContain(`${thisYear} 年（1 条）`);
+  expect(app.texts()).toContain(`${lastYear} 年（2 条）`);
+
+  await pressInSettings(app, `label:展开 ${lastYear} 年节假日`);
+  await app.waitFor("text:1月26日", { timeout: 15000 });
+  expect(app.texts()).toContain("补班");
+  await pressInSettings(app, `label:更新 ${lastYear} 年`);
+  await app.waitUntil(() => yearCalls.length === 1 && app.texts().includes(`${lastYear} 年线上无数据`), {
+    timeout: 15000,
+  });
+  expect(yearCalls[0]).toBe(lastYear);
+
+  await typeInSettings(app, "label:起始年份", "");
+  await app.clear("label:起始年份");
+  await app.type("label:起始年份", String(lastYear));
+  await app.clear("label:结束年份");
+  await app.type("label:结束年份", String(thisYear));
+  await pressInSettings(app, "text:拉取区间");
+  await app.waitUntil(
+    () => app.texts().includes(`已处理 1/2 年（${lastYear} 年 失败）`),
+    { timeout: 15000 },
+  );
+  await app.waitUntil(
+    () =>
+      app
+        .texts()
+        .some((text) =>
+          text.includes(`范围更新完成：成功 1 年 · 失败 1 年（失败年份：${lastYear}，沿用原缓存）`),
+        ),
+    { timeout: 15000 },
+  );
+  expect(rangeCall).toEqual({ start: lastYear, end: thisYear });
+});
+
+test("shows overdue handling bar, done progress line and supports rollover", async () => {
+  const stamp = Date.now();
+  const overdueTitle = `逾期处置 ${stamp}`;
+  const doneTitle = `进度已完成 ${stamp}`;
+  const openTitle = `进度未完成 ${stamp}`;
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    storage: { orbit_show_done: "1", orbit_layout: "list" },
+  });
+  await app.waitFor("text:全部任务");
+  const overdue = JSON.parse(
+    await OrbitCore.request(
+      "task.create",
+      JSON.stringify({ title: overdueTitle, due_date: Date.now() - 2 * 86400_000 }),
+    ),
+  );
+  const done = JSON.parse(
+    await OrbitCore.request("task.create", JSON.stringify({ title: doneTitle })),
+  );
+  await OrbitCore.request("task.complete", JSON.stringify({ id: done.id }));
+  // 快速添加触发壳层刷新，并作为未完成任务出现在收件箱列表。
+  await app.type("label:快速添加", openTitle);
+  await app.submit("label:快速添加");
+  await app.press("label:收件箱 >> nth=0");
+  await app.waitFor(`text:${overdueTitle}`, { timeout: 15000 });
+  const beforeSnap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  expect(beforeSnap.tasks.some((task: Task) => task.title === openTitle)).toBe(true);
+
+  expect(app.layout("id:overdue-bar")).not.toBeNull();
+  const progress = app.layout("id:list-done-progress");
+  expect(progress).not.toBeNull();
+  expect(progress!.width).toBeGreaterThan(200);
+
+  await app.press("id:overdue-bar-toggle");
+  await app.waitFor("text:展开", { timeout: 15000 });
+  expect(app.shows(`text:${overdueTitle}`)).toBe(false);
+  await app.press("id:overdue-bar-toggle");
+  await app.waitFor(`text:${overdueTitle}`, { timeout: 15000 });
+
+  await app.press("label:顺延逾期任务");
+  await app.waitFor("text:顺延到明天", { timeout: 15000 });
+  await app.press("text:顺延到明天");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("已顺延")),
+    { timeout: 15000 },
+  );
+  const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
+  const moved = snap.tasks.find((task: Task) => task.title === overdueTitle);
+  const expectDate = new Date();
+  expectDate.setDate(expectDate.getDate() + 1);
+  expect(new Date(moved.due_date).toDateString()).toBe(expectDate.toDateString());
+
+  for (const task of snap.tasks.filter((row: Task) =>
+    [overdueTitle, doneTitle, openTitle].includes(row.title),
+  )) {
+    await OrbitCore.request("task.delete", JSON.stringify({ id: task.id }));
+  }
+  expect(overdue.id).toBeGreaterThan(0);
 });
 
 

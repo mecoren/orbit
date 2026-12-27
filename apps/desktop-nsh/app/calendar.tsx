@@ -15,6 +15,7 @@ import {
   detailPaneOpen,
   dropTaskOnCalendar,
   holidayByDate,
+  holidayMeta,
   holidayUpdating,
   loadHolidays,
   newTaskOpen,
@@ -31,6 +32,11 @@ import {
   visibleTasks,
 } from "./store";
 import type { HolidayInfo, Task } from "./types";
+import {
+  holidayAutoLabel,
+  holidayFailureSuffix,
+  holidayMetaLines,
+} from "./holiday_settings";
 import { DAY, formatDueTime, localDayZero, PRIORITY_LABEL } from "./format";
 import { calendarWide, shortLayout, workspaceWidth } from "./layout";
 import { daySubLabel, lunarYearLabel } from "./almanac";
@@ -353,6 +359,11 @@ export function CalendarView() {
 
   const todayCount = () => monthTaskCount();
   const compact = () => shortLayout(windowSize().height);
+  const holidayTooltip = () => {
+    const meta = holidayMeta();
+    const lines = holidayMetaLines(meta);
+    return `${lines.lastUpdate}（${holidayAutoLabel(meta?.auto_enabled !== false)}，也可手动更新）${holidayFailureSuffix(meta)}`;
+  };
   const wide = () => {
     const width = windowSize().width;
     return calendarWide(
@@ -426,14 +437,16 @@ export function CalendarView() {
           </Button>
         </If>
         <If when={!compact()}>
-          <Button
-            size="sm"
-            disabled={holidayUpdating()}
-            busy={holidayUpdating()}
-            onPress={() => void updateHolidays()}
-          >
-            {holidayUpdating() ? "更新节假日…" : "更新节假日"}
-          </Button>
+          <View tooltip={<Text class="text-[12px] text-foreground">{holidayTooltip()}</Text>}>
+            <Button
+              size="sm"
+              disabled={holidayUpdating()}
+              busy={holidayUpdating()}
+              onPress={() => void updateHolidays()}
+            >
+              {holidayUpdating() ? "更新节假日…" : "更新节假日"}
+            </Button>
+          </View>
         </If>
         <If when={holidayUpdating()}>
           <Button size="sm" variant="destructive" onPress={() => void cancelHolidayUpdate()}>

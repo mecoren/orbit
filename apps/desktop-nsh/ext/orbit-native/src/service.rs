@@ -89,6 +89,97 @@ fn reset_sync_progress() {
     }
 }
 
+/// 节假日范围补写进度单槽（bounded：只留最新一帧事件与失败年份列表，不累积）。
+/// Tauri 侧由 `holiday-progress` 事件推送；NSH 桥以 `holiday.progress` 轮询拉取。
+struct HolidayProgressSlot {
+    seq: u64,
+    running: bool,
+    progress: Option<Value>,
+    failed_years: Vec<i32>,
+}
+
+static HOLIDAY_PROGRESS: Mutex<HolidayProgressSlot> = Mutex::new(HolidayProgressSlot {
+    seq: 0,
+    running: false,
+    progress: None,
+    failed_years: Vec::new(),
+});
+
+fn begin_holiday_progress() {
+    if let Ok(mut slot) = HOLIDAY_PROGRESS.lock() {
+        slot.seq = slot.seq.saturating_add(1);
+        slot.running = true;
+        slot.progress = None;
+        slot.failed_years.clear();
+    }
+}
+
+/// 把 core 进度事件写入单槽：starting 清空失败年份、逐年失败追加年份、
+/// done/error 落 running=false（对齐 Tauri `applyHolidayProgress` 语义）。
+fn apply_holiday_progress(progress: &holiday_api::HolidayProgress) {
+    use holiday_api::HolidayProgress as P;
+    let Ok(mut slot) = HOLIDAY_PROGRESS.lock() else {
+        return;
+    };
+    let value = serde_json::to_value(progress).unwrap_or(Value::Null);
+    match progress {
+        P::Starting { .. } => {
+            slot.failed_years.clear();
+            slot.progress = Some(value);
+        }
+        P::Year { year, ok: false, .. } => {
+            if !slot.failed_years.contains(year) {
+                slot.failed_years.push(*year);
+            }
+            slot.progress = Some(value);
+        }
+        P::Year { .. } => {
+            slot.progress = Some(value);
+        }
+        P::Done { .. } | P::Error { .. } => {
+            slot.progress = Some(value);
+            slot.running = false;
+        }
+    }
+}
+
+fn finish_holiday_progress(summary: Option<&holiday_api::HolidayRangeSummary>) {
+    let Ok(mut slot) = HOLIDAY_PROGRESS.lock() else {
+        return;
+    };
+    slot.running = false;
+    if slot.progress.is_none()
+        && let Some(summary) = summary
+    {
+        slot.progress = Some(json!({
+            "phase": "done",
+            "ok": summary.ok,
+            "failed": summary.failed,
+            "cancelled": summary.cancelled,
+        }));
+    }
+}
+
+fn holiday_progress_json() -> Value {
+    let snapshot = HOLIDAY_PROGRESS.lock().ok().map(|slot| {
+        (
+            slot.seq,
+            slot.running,
+            slot.progress.clone(),
+            slot.failed_years.clone(),
+        )
+    });
+    let Some((seq, running, progress, failed_years)) = snapshot else {
+        return json!({"seq": 0, "running": false, "progress": Value::Null, "failedYears": []});
+    };
+    json!({
+        "seq": seq,
+        "running": running,
+        "progress": progress.unwrap_or(Value::Null),
+        "failedYears": failed_years,
+    })
+}
+
 /// 最近一帧同步进度的 JSON 形状（`phase`/`origin` 等原样留在 event 内，另加
 /// core 的 `display_text`/`percent` 与壳层 `running`，供设置页进度条与状态栏消费）。
 fn sync_progress_json() -> Value {
@@ -1781,11 +1872,36 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .and_then(Value::as_i64)
                 .ok_or_else(|| "holiday.fetch_range 缺少 end".to_string())?
                 as i32;
-            let summary = holiday_api::fetch_holiday_range(&pool, start, end)
-                .await
-                .map_err(|e| format!("[holiday] 拉取失败：{e}"))?;
-            Ok(json!(summary))
+            // 旁路订阅 core 进度广播：fetch 轮询让出时立刻转发事件，结束后排空队列收尾。
+            begin_holiday_progress();
+            let mut rx = holiday_api::subscribe_holiday_progress();
+            let fetch = holiday_api::fetch_holiday_range(&pool, start, end);
+            tokio::pin!(fetch);
+            let result = loop {
+                tokio::select! {
+                    res = &mut fetch => break res,
+                    evt = rx.recv() => {
+                        if let Ok(progress) = evt {
+                            apply_holiday_progress(&progress);
+                        }
+                    }
+                }
+            };
+            while let Ok(progress) = rx.try_recv() {
+                apply_holiday_progress(&progress);
+            }
+            match result {
+                Ok(summary) => {
+                    finish_holiday_progress(Some(&summary));
+                    Ok(json!(summary))
+                }
+                Err(e) => {
+                    finish_holiday_progress(None);
+                    Err(format!("[holiday] 拉取失败：{e}"))
+                }
+            }
         }
+        "holiday.progress" => Ok(holiday_progress_json()),
         "holiday.cancel_fetch" => {
             holiday_api::cancel_holiday_range_fetch();
             Ok(json!({"ok": true}))

@@ -69,9 +69,12 @@ import {
   toggleTaskLabelById,
   labels,
   labelsByTask,
+  listDoneProgress,
   listRows,
   masterPasswordEnabled,
   newLabelOpen,
+  overdueBarCollapsed,
+  setOverdueBarCollapsed,
   newProjectOpen,
   newTaskOpen,
   openSavedFilterDelete,
@@ -1574,6 +1577,45 @@ function GroupHeaderCell(props: { row: () => ListRow }) {
   return <GroupHeader label={props.row().label} count={props.row().count} />;
 }
 
+/** 逾期处置条（对齐 Tauri 列表逾期条）：计数 + 收起/展开 + 顺延到今天/明天。 */
+function OverdueBarCell(props: { row: () => ListRow }) {
+  return (
+    <View
+      testID="overdue-bar"
+      class="h-[30px] w-full flex-row items-center gap-[6px] px-[10px] rounded-[12px] bg-destructive/5"
+    >
+      <View
+        testID="overdue-bar-toggle"
+        role="button"
+        class="flex-1 min-w-0 h-full flex-row items-center gap-[6px]"
+        accessibilityLabel={`已逾期 ${props.row().count} 条`}
+        accessibilityState={{ expanded: !overdueBarCollapsed() }}
+        onPress={() => setOverdueBarCollapsed(!overdueBarCollapsed())}
+      >
+        <Text class="text-[12px] font-medium text-destructive">已逾期</Text>
+        <Text class="text-[12px] text-muted-foreground tabular-nums">{props.row().count}</Text>
+        <Text class="text-[11px] text-muted-foreground">
+          {overdueBarCollapsed() ? "展开" : "收起"}
+        </Text>
+      </View>
+      <DropdownMenu
+        trigger={
+          <Button size="xs" accessibilityLabel="顺延逾期任务">
+            顺延
+          </Button>
+        }
+      >
+        <DropdownMenuItem onSelect={() => void rolloverOverdue("today")}>
+          顺延到今天
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void rolloverOverdue("tomorrow")}>
+          顺延到明天
+        </DropdownMenuItem>
+      </DropdownMenu>
+    </View>
+  );
+}
+
 /** 任务行单元：List 回收行，行内从 row 访问器读任务。 */
 function TaskRowCell(props: { row: () => ListRow }) {
   return <TaskRow task={props.row().task!} />;
@@ -2184,6 +2226,22 @@ export function TaskList() {
           </Button>
           <Text class="text-[15px] text-muted-foreground">{taskCount()} 项</Text>
         </View>
+        <If when={listDoneProgress() != null}>
+          <View
+            testID="list-done-progress"
+            class="w-full h-[2px] shrink-0 bg-muted"
+            tooltip={
+              <Text class="text-[12px] text-foreground">
+                已完成 {listDoneProgress()!.done} / {listDoneProgress()!.total}
+              </Text>
+            }
+          >
+            <View
+              class="h-full bg-primary"
+              style={{ width: `${Math.round((listDoneProgress()?.ratio ?? 0) * 100)}%` }}
+            />
+          </View>
+        </If>
         <If when={tasksTruncated()}>
           <View
             testID="tasks-truncated-banner"
@@ -2228,10 +2286,16 @@ export function TaskList() {
               const kind = computed(() => row().kind);
               return (
                 <If
-                  when={kind() === "header"}
-                  else={<TaskRowCell row={row} />}
+                  when={kind() === "task"}
+                  else={
+                    kind() === "overdue" ? (
+                      <OverdueBarCell row={row} />
+                    ) : (
+                      <GroupHeaderCell row={row} />
+                    )
+                  }
                 >
-                  <GroupHeaderCell row={row} />
+                  <TaskRowCell row={row} />
                 </If>
               );
             }}
