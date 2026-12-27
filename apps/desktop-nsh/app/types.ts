@@ -330,7 +330,13 @@ export interface NotificationRow {
 
 export interface CsvImportPreview {
   preset: string;
-  rows: { source_line: number; project_title?: string | null; input: { title?: string }; skip_reason?: string | null }[];
+  rows: {
+    source_line: number;
+    project_title?: string | null;
+    labels?: string[];
+    input: { title?: string; done?: number | null; due_date?: number | null };
+    skip_reason?: string | null;
+  }[];
   stats: { success: number; skipped: number; failed: number; notes: string[] };
 }
 
@@ -409,6 +415,42 @@ export interface HolidayMeta {
   last_attempt_ms: number;
   failure_count: number;
   auto_enabled: boolean;
+}
+
+/** 范围补写汇总（对齐 core `HolidayRangeSummary`）。 */
+export interface HolidayRangeSummary {
+  ok: number;
+  failed: number;
+  empty: number;
+  cancelled: boolean;
+}
+
+/** 单年补写结果（对齐 core `HolidayYearOutcome`：row_count=0 表示线上无数据）。 */
+export interface HolidayYearOutcome {
+  meta: HolidayMeta;
+  row_count: number;
+}
+
+/** 范围补写进度事件（serde 内部标签 `phase`）。 */
+export type HolidayProgress =
+  | { phase: "starting"; total: number }
+  | {
+      phase: "year";
+      year: number;
+      done: number;
+      total: number;
+      ok: boolean;
+      empty: boolean;
+    }
+  | { phase: "done"; ok: number; failed: number; cancelled: boolean }
+  | { phase: "error"; message: string };
+
+/** `holiday.progress` 轮询快照：最新一帧事件 + 本轮失败年份累积。 */
+export interface HolidayProgressSnapshot {
+  seq: number;
+  running: boolean;
+  progress: HolidayProgress | null;
+  failedYears: number[];
 }
 
 export interface DayPlanPrefs {

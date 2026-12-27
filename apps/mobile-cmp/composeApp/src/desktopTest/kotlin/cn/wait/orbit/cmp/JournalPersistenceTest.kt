@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.data.IncrementalJournal
@@ -82,7 +83,7 @@ class JournalPersistenceTest {
                 dueDate = today + (i % 20) - 5,
                 position = i,
                 createdAt = today - 10,
-                updatedAt = today,
+                updatedAt = epochDayStartMillis(today),
             )
         }
 

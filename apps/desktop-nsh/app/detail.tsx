@@ -1501,6 +1501,12 @@ export function DetailPanel() {
               </Each>
 
               <HorizontalDivider inset={0} />
+              <If when={(current().percent_done ?? 0) > 0}>
+                <Meta label="进度" value={`${Math.round(current().percent_done ?? 0)}%`} />
+              </If>
+              <If when={current().done_at != null}>
+                <Meta label="完成时间" value={formatDateTime(current().done_at!)} />
+              </If>
               <Meta label="创建" value={formatDateTime(current().created_at)} />
               <Meta label="更新" value={formatDateTime(current().updated_at)} />
               <If when={current().due_date != null}>

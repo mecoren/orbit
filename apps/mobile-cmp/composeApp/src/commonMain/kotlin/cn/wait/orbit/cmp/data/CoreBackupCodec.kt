@@ -4,6 +4,7 @@ import cn.wait.orbit.cmp.BuildInfo
 import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.core.time.normalizeUpdatedAtMs
 import cn.wait.orbit.cmp.data.model.Comment
 import cn.wait.orbit.cmp.data.model.Label
 import cn.wait.orbit.cmp.data.model.OrbitData
@@ -452,7 +453,7 @@ object CoreBackupCodec {
                     reviewLastAt = msToDay(row.long("review_last_at")),
                     reviewSnoozeUntil = msToDay(row.long("review_snooze_until")),
                     deletedAt = if (deleted) msToDay(row.long("deleted_at")) ?: msToDay(row.long("updated_at")) else null,
-                    updatedAt = msToDay(row.long("updated_at")) ?: 0,
+                    updatedAt = normalizeUpdatedAtMs(row.long("updated_at") ?: 0L),
                 )
             }
         val labels =
@@ -464,7 +465,7 @@ object CoreBackupCodec {
                     hexColor = row.str("hex_color") ?: "#6B7280",
                     uuid = row.str("uuid").orEmpty().ifBlank { "label-${row.long("id") ?: 0L}" },
                     deletedAt = if (deleted) msToDay(row.long("deleted_at")) ?: msToDay(row.long("updated_at")) else null,
-                    updatedAt = msToDay(row.long("updated_at")) ?: 0,
+                    updatedAt = normalizeUpdatedAtMs(row.long("updated_at") ?: 0L),
                 )
             }
         val labelIds = labels.map { it.id }.toSet()
@@ -577,7 +578,7 @@ object CoreBackupCodec {
                     attachments = emptyList(),
                     activities = emptyList(),
                     createdAt = msToDay(row.long("created_at")) ?: 0,
-                    updatedAt = msToDay(row.long("updated_at")) ?: 0,
+                    updatedAt = normalizeUpdatedAtMs(row.long("updated_at") ?: 0L),
                     deletedAt = if (deleted) msToDay(row.long("deleted_at")) ?: msToDay(row.long("updated_at")) else null,
                 )
             }
@@ -595,7 +596,7 @@ object CoreBackupCodec {
                     otherTaskId = otherId,
                     relationType = row.str("relation_type") ?: "relates_to",
                     createdAt = msToDay(row.long("created_at")) ?: 0,
-                    updatedAt = msToDay(row.long("updated_at")) ?: 0,
+                    updatedAt = normalizeUpdatedAtMs(row.long("updated_at") ?: 0L),
                     deletedAt = if (deleted) msToDay(row.long("deleted_at")) ?: msToDay(row.long("updated_at")) else null,
                 )
             }
@@ -609,7 +610,7 @@ object CoreBackupCodec {
                     conditions = decodeCoreConditions(cond),
                     uuid = row.str("uuid").orEmpty().ifBlank { "filter-${row.long("id") ?: 0L}" },
                     deletedAt = if (deleted) msToDay(row.long("deleted_at")) ?: msToDay(row.long("updated_at")) else null,
-                    updatedAt = msToDay(row.long("updated_at")) ?: 0,
+                    updatedAt = normalizeUpdatedAtMs(row.long("updated_at") ?: 0L),
                 )
             }
         val templates =
@@ -632,7 +633,7 @@ object CoreBackupCodec {
                     notes = payload?.str("notes"),
                     uuid = row.str("uuid").orEmpty().ifBlank { "template-${row.long("id") ?: 0L}" },
                     deletedAt = if (deleted) msToDay(row.long("deleted_at")) ?: msToDay(row.long("updated_at")) else null,
-                    updatedAt = msToDay(row.long("updated_at")) ?: 0,
+                    updatedAt = normalizeUpdatedAtMs(row.long("updated_at") ?: 0L),
                 )
             }
         var maxId = 0L
@@ -686,8 +687,8 @@ object CoreBackupCodec {
                     put("sort_order", p.sortOrder.toDouble())
                     put("is_archived", if (p.archived) 1 else 0)
                     put("is_deleted", 0)
-                    putLong("created_at", dayToMs(p.updatedAt) ?: 0L)
-                    putLong("updated_at", dayToMs(p.updatedAt) ?: 0L)
+                    putLong("created_at", p.updatedAt)
+                    putLong("updated_at", p.updatedAt)
                     put("deleted_at", JsonNull)
                     put("version", 1)
                     putStr("parent_uuid", p.parentId?.let { projectsById[it]?.uuid?.ifBlank { "project-$it" } })
@@ -726,7 +727,7 @@ object CoreBackupCodec {
                     putLong("my_day_date", dayToMs(t.myDayDate))
                     put("is_deleted", 0)
                     putLong("created_at", dayToMs(t.createdAt) ?: 0L)
-                    putLong("updated_at", dayToMs(t.updatedAt) ?: 0L)
+                    putLong("updated_at", t.updatedAt)
                     put("deleted_at", JsonNull)
                     put("version", 1)
                     putLong("duration_minutes", t.durationMinutes?.toLong())
@@ -752,7 +753,7 @@ object CoreBackupCodec {
                         put("position", s.position.toDouble())
                         put("is_deleted", 0)
                         putLong("created_at", dayToMs(task.createdAt) ?: 0L)
-                        putLong("updated_at", dayToMs(task.updatedAt) ?: 0L)
+                        putLong("updated_at", task.updatedAt)
                         put("deleted_at", JsonNull)
                         put("version", 1)
                         val parentUuid =
@@ -765,7 +766,7 @@ object CoreBackupCodec {
         }
         val labelRows =
             aliveLabels.map { l ->
-                val updated = dayToMs(l.updatedAt) ?: 0L
+                val updated = l.updatedAt
                 buildJsonObject {
                     put("id", l.id)
                     put("uuid", l.uuid.ifBlank { "label-${l.id}" })
@@ -781,7 +782,7 @@ object CoreBackupCodec {
         var tlSeq = 1L
         val taskLabelRows = mutableListOf<JsonObject>()
         for (task in aliveTasks) {
-            val updated = dayToMs(task.updatedAt) ?: 0L
+            val updated = task.updatedAt
             for (labelId in task.labelIds.distinct()) {
                 if (labelId !in aliveLabelIds) continue
                 val label = labelsById[labelId] ?: continue
@@ -831,7 +832,7 @@ object CoreBackupCodec {
                         put("relation_type", r.relationType)
                         put("is_deleted", 0)
                         putLong("created_at", dayToMs(r.createdAt) ?: 0L)
-                        putLong("updated_at", dayToMs(r.updatedAt) ?: 0L)
+                        putLong("updated_at", r.updatedAt)
                         put("deleted_at", JsonNull)
                         put("version", 1)
                     }
@@ -839,7 +840,7 @@ object CoreBackupCodec {
         var remSeq = 1L
         val reminderRows = mutableListOf<JsonObject>()
         for (task in aliveTasks) {
-            val updated = dayToMs(task.updatedAt) ?: 0L
+            val updated = task.updatedAt
             for (r in task.reminders) {
                 reminderRows +=
                     buildJsonObject {
@@ -859,7 +860,7 @@ object CoreBackupCodec {
         }
         val filterRows =
             data.savedFilters.filter { it.deletedAt == null }.mapIndexed { index, f ->
-                val updated = dayToMs(f.updatedAt) ?: 0L
+                val updated = f.updatedAt
                 buildJsonObject {
                     put("id", f.id)
                     put("uuid", f.uuid.ifBlank { "filter-${f.id}" })
@@ -875,7 +876,7 @@ object CoreBackupCodec {
             }
         val templateRows =
             data.templates.filter { it.deletedAt == null }.mapIndexed { index, t ->
-                val updated = dayToMs(t.updatedAt) ?: 0L
+                val updated = t.updatedAt
                 buildJsonObject {
                     put("id", t.id)
                     put("uuid", t.uuid.ifBlank { "template-${t.id}" })

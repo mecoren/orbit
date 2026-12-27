@@ -42,7 +42,7 @@ class Round38ProjectionUiTest {
                         dueDate = today,
                         position = i,
                         createdAt = today,
-                        updatedAt = today,
+                        updatedAt = today.toLong(),
                     )
                 }
             val raw =

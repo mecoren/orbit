@@ -43,8 +43,8 @@ class MaintenanceTest {
                     winnerSide = "remote",
                     loserPayload = "{}",
                     winnerPayload = "{}",
-                    loserUpdatedAt = it,
-                    winnerUpdatedAt = it + 1,
+                    loserUpdatedAt = it.toLong(),
+                    winnerUpdatedAt = (it + 1).toLong(),
                     createdAt = it.toLong(),
                 )
             },

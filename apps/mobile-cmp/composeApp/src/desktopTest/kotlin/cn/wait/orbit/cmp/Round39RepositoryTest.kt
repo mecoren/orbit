@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.AppInsightsCalc
 import cn.wait.orbit.cmp.data.DigestLogic
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -74,7 +75,7 @@ class Round39RepositoryTest {
                             emptyList()
                         },
                     createdAt = today - 30,
-                    updatedAt = today - (id % 12).toInt(),
+                    updatedAt = epochDayStartMillis(today - (id % 12).toInt()),
                 )
             }
         return OrbitData(tasks = tasks, projects = projects, nextId = 10_000L)

@@ -51,7 +51,7 @@ class Round39SearchQueryTest {
             attachments = attachments,
             subtasks = subtasks,
             createdAt = today - 1,
-            updatedAt = today,
+            updatedAt = today.toLong(),
         )
 
     @Test

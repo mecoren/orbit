@@ -2,7 +2,6 @@ package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.crypto.b64
-import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.data.model.SyncHistoryEntry
@@ -121,7 +120,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
             val merged = if (remote != null) {
                 val remoteData = json.decodeFromString(OrbitData.serializer(), remote)
                 onStage("合并数据")
-                conflicts = repo.mergeFromRemote(remoteData, baselineDay(config))
+                conflicts = repo.mergeFromRemote(remoteData, baselineMs(config))
                 "已合并远端数据"
             } else {
                 "远端无数据，已创建"
@@ -177,7 +176,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
             onStage("合并数据")
             val conflicts = repo.mergeFromRemote(
                 json.decodeFromString(OrbitData.serializer(), remote),
-                baselineDay(config),
+                baselineMs(config),
             )
             val now = Clock.System.now().toEpochMilliseconds()
             repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
@@ -243,7 +242,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
                 onStage("合并数据")
                 conflicts = repo.mergeFromRemote(
                     json.decodeFromString(OrbitData.serializer(), decryptRemote(key, remote)),
-                    baselineDay(config),
+                    baselineMs(config),
                 )
                 "已合并远端数据"
             } else {
@@ -293,7 +292,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
             onStage("合并数据")
             val conflicts = repo.mergeFromRemote(
                 json.decodeFromString(OrbitData.serializer(), decryptRemote(key, remote)),
-                baselineDay(config),
+                baselineMs(config),
             )
             val now = Clock.System.now().toEpochMilliseconds()
             repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
@@ -313,8 +312,8 @@ class CloudSyncService(private val repo: OrbitRepository) {
     companion object {
         private val MKCOL = HttpMethod("MKCOL")
 
-        /** 上次同步时刻 → 本地日序号；0 = 从未同步（不判真并发）。 */
-        private fun baselineDay(config: SyncConfig): Int? =
-            config.lastSyncAt.takeIf { it > 0 }?.let { epochDayOfMillis(it) }
+        /** 上次同步毫秒时刻；0 = 从未同步（不判真并发）。 */
+        private fun baselineMs(config: SyncConfig): Long? =
+            config.lastSyncAt.takeIf { it > 0 }
     }
 }

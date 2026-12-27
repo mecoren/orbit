@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.EditHistory
 import cn.wait.orbit.cmp.data.IncrementalJournal
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -65,7 +66,7 @@ class Round41UndoHistoryTest {
                         priority = 2,
                         position = 2,
                         createdAt = today - 2,
-                        updatedAt = today - 1,
+                        updatedAt = epochDayStartMillis(today - 1),
                     ),
                     Task(
                         id = 2,
@@ -73,7 +74,7 @@ class Round41UndoHistoryTest {
                         title = "Beta 种子任务",
                         position = 1,
                         createdAt = today - 2,
-                        updatedAt = today - 1,
+                        updatedAt = epochDayStartMillis(today - 1),
                     ),
                 ),
             projects = listOf(Project(1, "p-1", "工作", sortOrder = 1)),

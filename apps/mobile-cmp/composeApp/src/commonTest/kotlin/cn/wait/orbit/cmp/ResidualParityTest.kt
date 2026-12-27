@@ -41,7 +41,7 @@ class ResidualParityTest {
         startTime = startTime,
         position = position,
         createdAt = id.toInt(),
-        updatedAt = id.toInt(),
+        updatedAt = id.toLong(),
     )
 
     @Test

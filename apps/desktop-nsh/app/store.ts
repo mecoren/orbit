@@ -46,6 +46,9 @@ import type {
   DueReminderRow,
   HolidayInfo,
   HolidayMeta,
+  HolidayProgressSnapshot,
+  HolidayRangeSummary,
+  HolidayYearOutcome,
   Label,
   NotificationRow,
   OrphanChunkGcResult,
@@ -118,6 +121,8 @@ import { appendReminderQueue } from "./reminder_queue";
 import { createRefreshCoalescer } from "./refresh_coalesce";
 import { DESC_PREVIEW_DELAY_DEFAULT, normalizeDescPreviewDelay } from "./desc_preview";
 import { buildHolidayMap, lookupHoliday } from "./holiday_index";
+import { holidayFailedYearsLabel } from "./holiday_settings";
+import { planOverdueRollover, type RolloverPreset } from "./rollover";
 import {
   buildTaskSearchIndex,
   matchesTaskSearchIndex,
@@ -1471,24 +1476,58 @@ export const taskGroups = computed<TaskGroup[]>(() => {
 });
 
 export interface ListRow {
-  kind: "header" | "task";
+  kind: "header" | "task" | "overdue";
   key: string;
   label: string;
   count: number;
   task: Task | null;
 }
 
-/** 扁平化列表行：分组头 + 任务（单个 `<List>` 才能保持虚拟化与整列表响应式）。 */
+/** 逾期处置条折叠态（本机偏好持久化；对齐 Tauri 逾期条折叠）。 */
+export const overdueBarCollapsed = signal(false);
+export function setOverdueBarCollapsed(collapsed: boolean) {
+  overdueBarCollapsed.set(collapsed);
+  void Storage.setItem("orbit_overdue_collapsed", collapsed ? "1" : "");
+}
+
+/** 列表页头完成进度线：仅当可见集同时含未完成与已完成时给出（对齐 Tauri 列表进度线）。 */
+export const listDoneProgress = computed<{ done: number; total: number; ratio: number } | null>(
+  () => {
+    const items = visibleTasks();
+    let done = 0;
+    for (const task of items) {
+      if (task.done !== 0) done += 1;
+    }
+    return done > 0 && done < items.length
+      ? { done, total: items.length, ratio: done / items.length }
+      : null;
+  },
+);
+
+/** 扁平化列表行：分组头 + 任务（单个 `<List>` 才能保持虚拟化与整列表响应式）；
+ *  逾期组以「逾期处置条」替代普通段头，折叠时只留条不展开任务。 */
 export const listRows = computed<ListRow[]>(() => {
   const rows: ListRow[] = [];
+  const collapsed = overdueBarCollapsed();
   for (const group of taskGroups()) {
-    rows.push({
-      kind: "header",
-      key: `h:${group.key}`,
-      label: group.label,
-      count: group.items.length,
-      task: null,
-    });
+    if (group.key === "overdue") {
+      rows.push({
+        kind: "overdue",
+        key: "o:overdue",
+        label: "已逾期",
+        count: group.items.length,
+        task: null,
+      });
+      if (collapsed) continue;
+    } else {
+      rows.push({
+        kind: "header",
+        key: `h:${group.key}`,
+        label: group.label,
+        count: group.items.length,
+        task: null,
+      });
+    }
     for (const task of group.items) {
       rows.push({ kind: "task", key: `t:${task.id}`, label: "", count: 0, task });
     }
@@ -1793,31 +1832,26 @@ export async function batchSetStatus(status: "pending" | "doing" | "done"): Prom
   );
 }
 
-/** 逾期任务顺延：逾期未完成 → 顺延到今天 18:00（跳过无日期）。 */
-export async function rolloverOverdue(): Promise<void> {
-  const today = todayZero();
-  const due = new Date(today).setHours(18, 0, 0, 0);
-  const items = tasks().filter(
-    (task) =>
-      task.done === 0 && task.due_date != null && localDayZero(task.due_date) < today,
-  );
-  if (items.length === 0) {
-    showToast("没有需要顺延的逾期任务");
+/** 逾期任务顺延：逾期未完成 → 顺延到今天/明天（保时刻 / 零点归 18:00，可撤销）。 */
+export async function rolloverOverdue(preset: RolloverPreset = "today"): Promise<void> {
+  const plan = planOverdueRollover(tasks(), preset, Date.now());
+  if (plan.length === 0) {
+    showToast("没有可顺延的逾期任务");
     return;
   }
-  const before = items.map((task) => ({ id: task.id, due_date: task.due_date ?? null }));
+  const before = plan.map(({ task }) => ({ id: task.id, due_date: task.due_date ?? null }));
   try {
-    for (const task of items) {
-      await request("task.update", { id: task.id, input: { due_date: due } });
+    for (const entry of plan) {
+      await request("task.update", { id: entry.task.id, input: { due_date: entry.next } });
     }
     await refresh();
-    const entry = await pushUndo(`顺延 ${items.length} 项逾期任务`, async () => {
+    const entry = await pushUndo(`顺延 ${plan.length} 条逾期任务`, async () => {
       for (const row of before) {
         await request("task.update", { id: row.id, input: { due_date: row.due_date } });
       }
     });
     showToast(
-      `已将 ${items.length} 项逾期任务顺延到今天 18:00`,
+      `已顺延 ${plan.length} 条逾期任务到${preset === "today" ? "今天" : "明天"}`,
       "撤销",
       () => void runUndoEntry(entry),
     );
@@ -4076,6 +4110,30 @@ export function addCustomTheme(name: string, accent: string, mode: "light" | "da
   return theme;
 }
 
+/** 编辑已有自定义主题（保留 id；当前激活时立即应用新配色并同步外观模式）。 */
+export function updateCustomTheme(
+  id: string,
+  name: string,
+  accent: string,
+  mode: "light" | "dark",
+): CustomTheme | null {
+  const target = customThemes().find((row) => row.id === id);
+  if (target == null) return null;
+  const updated: CustomTheme = {
+    ...target,
+    name: name.trim() || target.name,
+    accent,
+    mode,
+  };
+  persistCustomThemes(customThemes().map((row) => (row.id === id ? updated : row)));
+  if (customThemeId() === id) {
+    setAppearance(mode);
+    setAccentColor(accent);
+  }
+  showToast(`已更新自定义主题「${updated.name}」`);
+  return updated;
+}
+
 export function deleteCustomTheme(id: string) {
   const target = customThemes().find((row) => row.id === id);
   if (target == null) return;
@@ -4110,6 +4168,7 @@ const PREFERENCE_STORAGE_KEYS = [
   "orbit_desc_preview",
   "orbit_desc_preview_delay",
   "orbit_reminder_interval_minutes",
+  "orbit_overdue_collapsed",
 ] as const;
 
 export async function loadPreferences() {
@@ -4227,6 +4286,7 @@ export async function loadPreferences() {
     if (Number.isFinite(savedInterval) && savedInterval > 0) {
       constantReminderDefaultMinutes.set(Math.round(savedInterval));
     }
+    if (pref.orbit_overdue_collapsed === "1") overdueBarCollapsed.set(true);
   } catch {
     // 首启无偏好
   } finally {
@@ -4891,6 +4951,41 @@ export async function restoreCloudBackup(entry: CloudBackupEntry, ignoreSchemaMi
 /** 节假日区间拉取进行中（设置页显示进度条与取消按钮）。 */
 export const holidayUpdating = signal(false);
 
+/** 范围补写进度快照（`holiday.progress` 轮询；对齐 Tauri holiday-progress 事件状态）。 */
+export const holidayProgress = signal<HolidayProgressSnapshot>({
+  seq: 0,
+  running: false,
+  progress: null,
+  failedYears: [],
+});
+
+let holidayProgressTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopHolidayProgressPoll() {
+  if (holidayProgressTimer != null) {
+    clearInterval(holidayProgressTimer);
+    holidayProgressTimer = null;
+  }
+}
+
+async function pollHolidayProgress() {
+  try {
+    holidayProgress.set(await request<HolidayProgressSnapshot>("holiday.progress"));
+  } catch {
+    // 进度拉取失败不打扰主流程；最终范围汇总仍会给出结果。
+  }
+}
+
+/** 收起进度区（保留最后一次进度文案直到用户手动清理）。 */
+export function clearHolidayProgress() {
+  holidayProgress.set({
+    seq: holidayProgress().seq,
+    running: false,
+    progress: null,
+    failedYears: [],
+  });
+}
+
 export async function loadHolidays() {
   try {
     const [rows, meta] = await Promise.all([
@@ -4908,8 +5003,8 @@ export async function updateHolidays() {
   if (holidayUpdating()) return;
   holidayUpdating.set(true);
   try {
-    const year = new Date().getFullYear();
-    await request("holiday.fetch_range", { start: year, end: year });
+    // 走 core `update_holidays`：按 should_update 口径拉本年（12 月含次年）并维护失败记账。
+    await request<HolidayMeta>("holiday.update");
     await loadHolidays();
     showToast("节假日数据已更新");
   } catch (err) {
@@ -4922,38 +5017,59 @@ export async function updateHolidays() {
 export async function cancelHolidayUpdate() {
   try {
     await request("holiday.cancel_fetch");
-    showToast("已请求取消节假日更新");
   } catch (err) {
     showToast(`取消失败：${errText(err)}`);
   }
 }
 
-/** 按单年拉取节假日缓存（设置页年份选择）。 */
+/** 按单年拉取节假日缓存（设置页年份分组「更新该年」；row_count=0 提示线上无数据）。 */
 export async function fetchHolidayYear(year: number) {
   if (holidayUpdating()) return;
   holidayUpdating.set(true);
   try {
-    await request("holiday.year", { year });
+    const outcome = await request<HolidayYearOutcome>("holiday.year", { year });
     await loadHolidays();
-    showToast(`${year} 年节假日数据已更新`);
+    if (outcome.row_count === 0) showToast(`${year} 年线上无数据`);
+    else showToast(`${year} 年数据已更新（${outcome.row_count} 条）`);
   } catch (err) {
-    showToast(`${year} 年节假日拉取失败：${errText(err)}`);
+    showToast(`${year} 年更新失败：${errText(err)}`);
   } finally {
     holidayUpdating.set(false);
   }
 }
 
-/** 按年份区间拉取节假日缓存（可取消）。 */
+/** 按年份区间拉取节假日缓存（可取消；轮询进度并如实报出失败年份）。 */
 export async function fetchHolidayRange(start: number, end: number) {
   if (holidayUpdating()) return;
   holidayUpdating.set(true);
+  holidayProgress.set({ seq: 0, running: true, progress: null, failedYears: [] });
+  stopHolidayProgressPoll();
+  holidayProgressTimer = setInterval(() => void pollHolidayProgress(), 150);
   try {
-    await request("holiday.fetch_range", { start, end });
+    const summary = await request<HolidayRangeSummary>("holiday.fetch_range", { start, end });
+    await pollHolidayProgress();
     await loadHolidays();
-    showToast(`${start}–${end} 年节假日数据已更新`);
+    const failedLabel = holidayFailedYearsLabel(holidayProgress().failedYears);
+    if (summary.cancelled) {
+      showToast("已取消范围更新（已完成的年份保留）");
+    } else if (summary.failed > 0) {
+      const parts = [`成功 ${summary.ok} 年`, `失败 ${summary.failed} 年`];
+      if (summary.empty > 0) parts.push(`无数据 ${summary.empty} 年`);
+      showToast(
+        `范围更新完成：${parts.join(" · ")}（${
+          failedLabel ? `失败年份：${failedLabel}，沿用原缓存` : "失败年份沿用原缓存"
+        }）`,
+      );
+    } else if (summary.empty > 0) {
+      showToast(`范围更新完成：成功 ${summary.ok}（其中 ${summary.empty} 年线上无数据）`);
+    } else {
+      showToast(`范围更新完成：成功 ${summary.ok}`);
+    }
   } catch (err) {
-    showToast(`节假日范围拉取失败：${errText(err)}`);
+    showToast(`范围更新失败：${errText(err)}`);
   } finally {
+    stopHolidayProgressPoll();
+    await pollHolidayProgress();
     holidayUpdating.set(false);
   }
 }

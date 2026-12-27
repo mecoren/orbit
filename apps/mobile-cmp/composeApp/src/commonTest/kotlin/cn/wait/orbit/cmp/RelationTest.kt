@@ -74,7 +74,7 @@ class RelationTest {
         val relation = repo.data.relations.single()
 
         val remote = repo.data.copy(
-            relations = listOf(relation.copy(updatedAt = relation.updatedAt + 5, deletedAt = relation.updatedAt + 5)),
+            relations = listOf(relation.copy(updatedAt = relation.updatedAt + 5, deletedAt = 1)),
         )
         repo.mergeFromRemote(remote)
         assertEquals(0, repo.relationCount(a))

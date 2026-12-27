@@ -1,6 +1,6 @@
 // 设置页：外观 / 通知 / 云同步 / 全量备份 / 数据导入导出 / 模板 / 筛选器 / 标签 / 归档项目 / 关于。
 // 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
-import { appInfo, effect, linkedSignal, platform, signal, Text, token, View } from "nsh";
+import { appInfo, Clipboard, effect, linkedSignal, platform, signal, Text, token, View } from "nsh";
 import {
   Button,
   Card,
@@ -21,6 +21,8 @@ import {
   TextField,
 } from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
+import { resolveReleaseFallbackUrl } from "./update_fallback";
+import { buildCsvPreviewModel, type CsvPreviewModel } from "./import_preview";
 import { projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
 import { syncProgressLabel, syncProgressValue } from "./syncprogress";
@@ -54,6 +56,7 @@ import {
   deleteCustomTheme,
   setThemePreset,
   themePresetId,
+  updateCustomTheme,
   applySavedFilter,
   applyTemplate,
   archivedProjects,
@@ -212,15 +215,29 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
 
 function AppearanceSection() {
   const customOpen = signal(false);
+  const editingCustomId = signal<string | null>(null);
   const customName = signal("");
   const customAccent = signal("#0ea5e9");
   const customMode = signal<"light" | "dark">("dark");
   const presetSelected = (id: string) =>
     customThemeId() == null && themePresetId() === id;
   const openCustomCreate = () => {
+    editingCustomId.set(null);
     customName.set("");
     customAccent.set("#0ea5e9");
     customMode.set("dark");
+    customOpen.set(true);
+  };
+  const openCustomEdit = (theme: {
+    id: string;
+    name: string;
+    accent: string;
+    mode: "light" | "dark";
+  }) => {
+    editingCustomId.set(theme.id);
+    customName.set(theme.name);
+    customAccent.set(theme.accent);
+    customMode.set(theme.mode);
     customOpen.set(true);
   };
   return (
@@ -388,6 +405,13 @@ function AppearanceSection() {
                 </Text>
                 <Button
                   size="xs"
+                  accessibilityLabel={`编辑自定义主题 ${theme().name}`}
+                  onPress={() => openCustomEdit(theme())}
+                >
+                  编辑
+                </Button>
+                <Button
+                  size="xs"
                   accessibilityLabel={`应用自定义主题 ${theme().name}`}
                   onPress={() => applyCustomTheme(theme().id)}
                 >
@@ -406,13 +430,17 @@ function AppearanceSection() {
       </Card>
       <Dialog
         open={customOpen()}
-        title="添加自定义主题"
+        title={editingCustomId() != null ? "编辑自定义主题" : "添加自定义主题"}
         cancelText="取消"
         confirmText="保存"
         onOpenChange={(e) => customOpen.set(e.open)}
         onConfirm={() => {
           if (!customName().trim()) return;
-          addCustomTheme(customName(), customAccent(), customMode());
+          if (editingCustomId() != null) {
+            updateCustomTheme(editingCustomId()!, customName(), customAccent(), customMode());
+          } else {
+            addCustomTheme(customName(), customAccent(), customMode());
+          }
           customOpen.set(false);
         }}
       >
@@ -1546,11 +1574,7 @@ function DataSection() {
   const importContent = signal("");
   const exportTarget = signal<"json" | "csv" | null>(null);
   const exportIncludeDeleted = signal(false);
-  const importPreview = signal<{
-    success: number;
-    skipped: number;
-    sample: string[];
-  } | null>(null);
+  const importPreview = signal<CsvPreviewModel | null>(null);
 
   const pickAndPreview = async () => {
     const picked = await pickCsvFileSafe();
@@ -1559,13 +1583,7 @@ function DataSection() {
     importContent.set(picked.content);
     try {
       const preview = await previewCsv(picked.content, importPreset());
-      importPreview.set({
-        success: preview.stats.success,
-        skipped: preview.stats.skipped,
-        sample: preview.rows
-          .slice(0, 8)
-          .map((row) => row.input?.title || `第 ${row.source_line} 行（跳过）`),
-      });
+      importPreview.set(buildCsvPreviewModel(preview));
       importOpen.set(true);
     } catch (err) {
       showToast(`预览失败：${String(err)}`);
@@ -1669,13 +1687,7 @@ function DataSection() {
                     importPreset.set(preset().key);
                     if (importContent()) {
                       void previewCsv(importContent(), preset().key).then((preview) => {
-                        importPreview.set({
-                          success: preview.stats.success,
-                          skipped: preview.stats.skipped,
-                          sample: preview.rows
-                            .slice(0, 8)
-                            .map((row) => row.input?.title || `第 ${row.source_line} 行（跳过）`),
-                        });
+                        importPreview.set(buildCsvPreviewModel(preview));
                       });
                     }
                   }}
@@ -1685,11 +1697,52 @@ function DataSection() {
               )}
             </Each>
           </View>
-          <Each of={importPreview()?.sample ?? []} key={(line) => line}>
-            {(line) => (
-              <Text class="text-[12px] text-muted-foreground">· {line()}</Text>
-            )}
-          </Each>
+          <View class="flex-col gap-[2px]">
+            <View class="min-h-[22px] flex-row items-center gap-[6px] px-[2px]">
+              <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">标题</Text>
+              <Text class="w-[64px] shrink-0 text-[11px] font-semibold text-muted-foreground">项目</Text>
+              <Text class="w-[32px] shrink-0 text-[11px] font-semibold text-muted-foreground">截止</Text>
+              <Text class="w-[70px] shrink-0 text-[11px] font-semibold text-muted-foreground">状态</Text>
+            </View>
+            <ScrollArea class="max-h-[180px] w-full">
+              <Each of={importPreview()?.rows ?? []} key={(row) => row.line}>
+                {(row) => (
+                  <View class="min-h-[24px] flex-row items-center gap-[6px] px-[2px] border-t border-border">
+                    <Text class="flex-1 min-w-0 text-[12px] text-foreground line-clamp-1">
+                      {row().title}
+                    </Text>
+                    <Text class="w-[64px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
+                      {row().project}
+                    </Text>
+                    <Text class="w-[32px] shrink-0 text-[12px] text-muted-foreground">
+                      {row().due ? "有" : "—"}
+                    </Text>
+                    <Text
+                      class={
+                        row().skipped
+                          ? "w-[70px] shrink-0 text-[12px] text-destructive line-clamp-1"
+                          : "w-[70px] shrink-0 text-[12px] text-muted-foreground line-clamp-1"
+                      }
+                    >
+                      {row().status}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </ScrollArea>
+            <If when={(importPreview()?.notes.length ?? 0) > 0}>
+              <View class="flex-col gap-[2px] pt-[4px]">
+                <UiText textType="footnote2" tone="muted">
+                  逐行说明（{importPreview()!.notes.length}）
+                </UiText>
+                <Each of={importPreview()!.notes.slice(0, 20)} key={(note) => note}>
+                  {(note) => (
+                    <Text class="text-[12px] text-muted-foreground">· {note()}</Text>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
         </View>
       </Dialog>
       <Dialog
@@ -2284,16 +2337,35 @@ function AboutSection() {
             onPress={async () => {
               checking.set(true);
               updateText.set("正在检查…");
+              const copyFallbackLink = async (version: string | null) => {
+                const url = resolveReleaseFallbackUrl(version);
+                try {
+                  await Clipboard.writeText(url);
+                  showToast("下载链接已复制");
+                } catch {
+                  showToast(`请手动打开下载页：${url}`);
+                }
+              };
               try {
                 const update = await checkForUpdate();
                 if (update) {
                   updateText.set(`发现新版本 ${update.version}`);
-                  await promptForUpdate();
+                  try {
+                    await promptForUpdate();
+                  } catch (err) {
+                    updateText.set(`升级失败：${String(err)}`);
+                    showToast("更新失败，可复制下载链接手动安装", "复制下载链接", () => {
+                      void copyFallbackLink(update.version);
+                    });
+                  }
                 } else {
                   updateText.set("已是最新版本（或当前构建未配置更新源）");
                 }
               } catch (err) {
                 updateText.set(`检查失败：${String(err)}`);
+                showToast("检查更新失败，可复制下载链接手动下载", "复制下载链接", () => {
+                  void copyFallbackLink(null);
+                });
               } finally {
                 checking.set(false);
               }
