@@ -867,15 +867,12 @@ impl Render for CommandPalette {
             list = list.child(row);
         }
         if results.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(SPACE_XXL))
-                    .flex()
-                    .justify_center()
-                    .text_size(crate::theme::font(FONT_SM))
-                    .text_color(p.muted)
-                    .child("没有匹配的命令"),
-            );
+            list = list.child(widgets::empty_state(
+                &p,
+                widgets::icons::SEARCH,
+                "没有匹配的命令",
+                "试试输入动作、视图或设置名称",
+            ));
         }
 
         // 输入行 + 结果
@@ -901,6 +898,7 @@ impl Render for CommandPalette {
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.flyout)
+                    .shadow(motion::popover_shadow(p.dark))
                     .overflow_hidden()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .track_focus(&self.focus)

@@ -402,6 +402,17 @@ ok(
     /view_switch_seq/.test(read("app/navigation.rs")) &&
     /pub\(super\) fn cycle_density/.test(read("app/navigation.rs")),
 );
+ok(
+  "搜索/命令浮层表现力 2.0（浮起投影 / 搜索骨架 / 规范空态 / 分类滑块）",
+  /popover_shadow\(p\.dark\)/.test(read("views/search.rs")) &&
+    /popover_shadow\(p\.dark\)/.test(read("views/command_palette.rs")) &&
+    /skeleton::pulse\("search-loading"/.test(read("views/search.rs")) &&
+    /widgets::empty_state/.test(read("views/search.rs")) &&
+    /widgets::empty_state/.test(read("views/command_palette.rs")) &&
+    /pub fn filter_pill_rect/.test(read("views/search.rs")) &&
+    /transition_slow\(\)/.test(read("views/search.rs")) &&
+    /search_filter_pill_rect_tracks_selection_and_widths/.test(pureLogic),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

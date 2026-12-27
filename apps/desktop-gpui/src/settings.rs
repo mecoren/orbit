@@ -98,6 +98,8 @@ pub struct Settings {
     pub density: crate::theme::Density,
     /// 命令面板跨会话最近命令 id（本机设置，最多 5 条；载入/执行时清洗）。
     pub recent_commands: Vec<String>,
+    /// 全局搜索跨会话最近搜索词（本机设置，最多 8 条；载入/写入时清洗）。
+    pub recent_searches: Vec<String>,
 }
 
 /// 自定义主题：单强调色 + 明暗基底（对齐 Tauri `color-theme.ts::CustomTheme`）。
@@ -149,6 +151,7 @@ impl Default for Settings {
             reduce_motion: None,
             density: crate::theme::Density::Standard,
             recent_commands: Vec::new(),
+            recent_searches: Vec::new(),
         }
     }
 }
