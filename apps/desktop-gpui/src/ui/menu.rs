@@ -27,10 +27,16 @@ const GAP: f32 = 8.;
 const ICON: f32 = 16.;
 const CHEVRON: f32 = 16.;
 const INSET: f32 = 4.;
-const MIN_WIDTH: f32 = 240.;
+/// 短菜单按内容收窄：不再用 240px 最小宽把 4 行短项的右键菜单撑出大片右侧留白。
+const MIN_WIDTH: f32 = 160.;
 const MAX_WIDTH: f32 = 420.;
 const SEPARATOR: f32 = 9.;
-const ICON_ROW: f32 = 54.;
+/// 图标行每行最多 3 格：6 个快捷日期/优先级排成 3×2，菜单宽度不再被单行 6 格撑到 338px。
+const ICON_COLS: usize = 3;
+/// 图标行单格宽（量宽口径，渲染时按行等高分配）。
+const ICON_CELL: f32 = 64.;
+const ICON_BTN_H: f32 = 44.;
+const ICON_GAP: f32 = 2.;
 const MARGIN: f32 = 8.;
 const ENTER_MS: u64 = 80;
 /// 打开落位尺寸比例：Arke 菜单只淡入不缩放。
@@ -347,6 +353,12 @@ pub fn menu_row_width(
     row
 }
 
+/// 图标行高度：每行 44px 按钮 + 2px 行距，上下各留 5px（单行仍为 54px）。
+fn icon_row_height(count: usize) -> f32 {
+    let lines = count.div_ceil(ICON_COLS).max(1) as f32;
+    lines * ICON_BTN_H + (lines - 1.) * ICON_GAP + 10.
+}
+
 fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
     let text = crate::theme::font(14.);
     let hint = crate::theme::font(12.);
@@ -361,9 +373,10 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
             continue;
         }
         if item.is_icon_row() {
-            let row = 2. * GAP + item.icon_row.len() as f32 * 52.;
+            let cells = item.icon_row.len().min(ICON_COLS) as f32;
+            let row = 2. * GAP + cells * ICON_CELL;
             widest = widest.max(row + 2. * (INSET + 1.));
-            y += ICON_ROW;
+            y += icon_row_height(item.icon_row.len());
             continue;
         }
         let row = menu_row_width(
@@ -1146,62 +1159,71 @@ impl MenuHost {
             if item.is_icon_row() {
                 let mut row = div()
                     .flex()
+                    .flex_col()
                     .flex_shrink_0()
-                    .items_center()
-                    .gap(px(2.))
-                    .h(px(ICON_ROW))
+                    .justify_center()
+                    .gap(px(ICON_GAP))
+                    .h(px(icon_row_height(item.icon_row.len())))
                     .px(px(4.))
                     .w_full();
-                for button in &item.icon_row {
-                    let icon = button.icon.clone();
-                    let label = button.label.clone();
-                    let color =
-                        button
-                            .color
-                            .unwrap_or(if button.checked { p.accent } else { p.muted });
-                    let action = button.action.clone();
-                    let disabled = button.disabled;
-                    row = row.child(
-                        div()
-                            .id(SharedString::from(format!("menu-icon-{}", button.label)))
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(44.))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(4.))
-                            .rounded(px(crate::theme::radius_control()))
-                            .role(Role::Button)
-                            .aria_label(label.clone())
-                            .when(button.checked, |style| style.bg(p.hover))
-                            .when(!disabled, |style| {
-                                style
-                                    .cursor_pointer()
-                                    .hover(move |style| style.bg(p.hover))
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close(window, cx);
-                                            if let Some(action) = action.clone() {
-                                                action(window, cx);
-                                            }
-                                        },
-                                    ))
-                            })
-                            .when(disabled, |style| style.opacity(0.4))
-                            .child(widgets::icon(icon, ICON, color))
-                            .child(
-                                div()
-                                    .max_w_full()
-                                    .truncate()
-                                    .text_size(crate::theme::font(FONT_XS))
-                                    .text_color(if button.checked { p.ink } else { p.muted })
-                                    .child(label),
-                            ),
-                    );
+                for line in item.icon_row.chunks(ICON_COLS) {
+                    let mut cells = div().flex().flex_shrink_0().gap(px(ICON_GAP)).w_full();
+                    for button in line {
+                        let icon = button.icon.clone();
+                        let label = button.label.clone();
+                        let color =
+                            button
+                                .color
+                                .unwrap_or(if button.checked { p.accent } else { p.muted });
+                        let action = button.action.clone();
+                        let disabled = button.disabled;
+                        cells = cells.child(
+                            div()
+                                .id(SharedString::from(format!("menu-icon-{}", button.label)))
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(ICON_BTN_H))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.))
+                                .rounded(px(crate::theme::radius_control()))
+                                .role(Role::Button)
+                                .aria_label(label.clone())
+                                .when(button.checked, |style| style.bg(p.hover))
+                                .when(!disabled, |style| {
+                                    style
+                                        .cursor_pointer()
+                                        .hover(move |style| style.bg(p.hover))
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close(window, cx);
+                                                if let Some(action) = action.clone() {
+                                                    action(window, cx);
+                                                }
+                                            },
+                                        ))
+                                })
+                                .when(disabled, |style| style.opacity(0.4))
+                                .child(widgets::icon(icon, ICON, color))
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .truncate()
+                                        .text_size(crate::theme::font(FONT_XS))
+                                        .text_color(if button.checked { p.ink } else { p.muted })
+                                        .child(label),
+                                ),
+                        );
+                    }
+                    // 末行不足 3 格时补占位，保证各格等宽对齐。
+                    for _ in line.len()..ICON_COLS {
+                        cells = cells.child(div().flex_1());
+                    }
+                    row = row.child(cells);
                 }
                 rows.push(row.into_any_element());
                 continue;

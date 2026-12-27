@@ -233,18 +233,16 @@ impl OrbitApp {
         let tonight = today_start + 22 * 3_600_000;
         if now < tonight {
             let entity = entity.clone();
-            date_icons.push(
-                MenuIconButton::new("icons/moon.svg", "今天晚些时候").on_click(
-                    move |_window, cx| {
-                        let _ = entity.update(cx, |app, cx| app.set_due_ms(id, tonight, cx));
-                    },
-                ),
-            );
+            date_icons.push(MenuIconButton::new("icons/moon.svg", "今晚").on_click(
+                move |_window, cx| {
+                    let _ = entity.update(cx, |app, cx| app.set_due_ms(id, tonight, cx));
+                },
+            ));
         }
         {
             let entity = entity.clone();
             date_icons.push(
-                MenuIconButton::new("icons/sunrise.svg", "明天 09:00").on_click(
+                MenuIconButton::new("icons/sunrise.svg", "明天 9:00").on_click(
                     move |_window, cx| {
                         let _ = entity.update(cx, |app, cx| {
                             app.set_due_ms(id, today_start + DAY_MS + 9 * 3_600_000, cx)
@@ -261,7 +259,7 @@ impl OrbitApp {
             };
             let next_monday = today_start + days * DAY_MS + 9 * 3_600_000;
             date_icons.push(
-                MenuIconButton::new("icons/calendar-clock.svg", "下周一 09:00").on_click(
+                MenuIconButton::new("icons/calendar-clock.svg", "下周一 9:00").on_click(
                     move |_window, cx| {
                         let _ = entity.update(cx, |app, cx| app.set_due_ms(id, next_monday, cx));
                     },
@@ -271,7 +269,7 @@ impl OrbitApp {
         {
             let entity = entity.clone();
             date_icons.push(
-                MenuIconButton::new("icons/calendar-days.svg", "选择日期和时间").on_click(
+                MenuIconButton::new("icons/calendar-days.svg", "选择日期…").on_click(
                     move |_window, cx| {
                         let _ = entity.update(cx, |app, cx| app.open_due_picker(id, task_due, cx));
                     },
