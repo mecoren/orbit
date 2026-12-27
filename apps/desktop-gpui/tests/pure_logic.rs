@@ -5334,3 +5334,95 @@ fn settings_theme_mode_drives_darkness_without_skin() {
     let values = gpui_settings::shared_values(&settings);
     assert!(!values.contains_key("skin"));
 }
+
+#[test]
+fn search_filter_indices_and_counts_follow_kind_order() {
+    use orbit_gpui::views::search::{
+        SearchFilter, SearchHit, SearchKind, filter_count, filter_indices,
+    };
+    let hit = |kind: SearchKind, id: i64| SearchHit {
+        kind,
+        id,
+        title: format!("hit-{id}"),
+        subtitle: None,
+        color: None,
+        task_done: false,
+    };
+    let results = vec![
+        hit(SearchKind::Task, 1),
+        hit(SearchKind::Task, 2),
+        hit(SearchKind::Project, 3),
+        hit(SearchKind::Comment, 4),
+        hit(SearchKind::Label, 5),
+        hit(SearchKind::Task, 6),
+    ];
+    assert_eq!(
+        filter_indices(&results, SearchFilter::All),
+        vec![0, 1, 2, 3, 4, 5]
+    );
+    assert_eq!(filter_indices(&results, SearchFilter::Task), vec![0, 1, 5]);
+    assert_eq!(filter_indices(&results, SearchFilter::Project), vec![2]);
+    assert_eq!(filter_indices(&results, SearchFilter::Comment), vec![3]);
+    assert_eq!(filter_indices(&results, SearchFilter::Label), vec![4]);
+    assert_eq!(filter_count(&results, SearchFilter::All), 6);
+    assert_eq!(filter_count(&results, SearchFilter::Task), 3);
+    assert_eq!(filter_count(&results, SearchFilter::Project), 1);
+    assert_eq!(SearchFilter::ALL.len(), 5);
+    let labels: Vec<&str> = SearchFilter::ALL.iter().map(|f| f.label()).collect();
+    assert_eq!(labels, vec!["全部", "任务", "项目", "评论", "标签"]);
+    // 过滤不改变原始顺序，且每类条数之和 = 总数。
+    let total: usize = [
+        SearchFilter::Task,
+        SearchFilter::Project,
+        SearchFilter::Comment,
+        SearchFilter::Label,
+    ]
+    .into_iter()
+    .map(|filter| filter_count(&results, filter))
+    .sum();
+    assert_eq!(total, results.len());
+}
+
+#[test]
+fn recent_searches_sanitize_dedupe_cap_and_settings_roundtrip() {
+    use orbit_gpui::views::search::{
+        MAX_RECENT_SEARCHES, remember_search, sanitize_recent_searches,
+    };
+    let raw: Vec<String> = vec![
+        "  报告 ".into(),
+        "".into(),
+        "   ".into(),
+        "报告".into(),
+        "需求".into(),
+        "A".into(),
+        "B".into(),
+        "C".into(),
+        "D".into(),
+        "E".into(),
+        "F".into(),
+        "G".into(),
+        "H".into(),
+        "I".into(),
+    ];
+    let cleaned = sanitize_recent_searches(&raw);
+    assert_eq!(cleaned[0], "报告");
+    assert_eq!(cleaned[1], "需求");
+    assert_eq!(cleaned.len(), MAX_RECENT_SEARCHES);
+    assert!(!cleaned.iter().any(|term| term.trim().is_empty()));
+
+    let next = remember_search(&cleaned, "  需求  ");
+    assert_eq!(next[0], "需求");
+    assert_eq!(next.len(), MAX_RECENT_SEARCHES);
+    assert_eq!(next.iter().filter(|term| *term == "需求").count(), 1);
+    assert_eq!(remember_search(&cleaned, "   "), cleaned);
+
+    let mut settings = gpui_settings::Settings::default();
+    assert!(settings.recent_searches.is_empty());
+    settings.recent_searches = next.clone();
+    let encoded = serde_json::to_string(&settings).expect("serialize settings");
+    let decoded: gpui_settings::Settings = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.recent_searches, next);
+    // 旧版 settings.json（无该字段）按 serde default 回落空表。
+    let legacy: gpui_settings::Settings = serde_json::from_str(r#"{"theme_mode":"dark"}"#).unwrap();
+    assert!(legacy.recent_searches.is_empty());
+}

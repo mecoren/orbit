@@ -2853,6 +2853,27 @@ impl OrbitApp {
                             view.update(cx, |overlay, cx| overlay.refresh(cx));
                         }
                     }
+                    SearchEvent::ShowAll(keyword) => {
+                        // 「在列表中查看全部」：回落全部任务列表 + 写回关键词过滤
+                        // （与列表页头搜索框同一份 `keyword` 状态，搜索索引/投影自动生效）。
+                        this.page = Page::Todo;
+                        this.selection = Selection::QuickView(QuickView::All);
+                        this.active_filter = None;
+                        this.status_filter = 0;
+                        this.priority_filter = None;
+                        this.label_filter = None;
+                        this.keyword = keyword.clone();
+                        this.search.update(cx, |state, cx| {
+                            state.set_value(keyword.as_str(), window, cx);
+                        });
+                        this.prefs.view_mode = ViewMode::List;
+                        this.prefs.save();
+                        this.selected_task = None;
+                        *this.rows_cache.borrow_mut() = None;
+                        this.release_task_view_caches();
+                        this.sync_views(cx);
+                        cx.notify();
+                    }
                     SearchEvent::Closed => {
                         // 同命令面板：关闭全局搜索后归还根焦点，避免全局快捷键失联。
                         if this.confirm.is_none() && !this.page_overlay_open(cx) {
