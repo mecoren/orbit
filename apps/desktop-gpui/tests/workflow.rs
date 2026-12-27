@@ -404,6 +404,58 @@ fn local_snapshot_patches_match_full_reload() {
             local.task_label_index, truth.task_label_index,
             "{stage}: label index"
         );
+        // 标签反查索引：快照任务顺序本地补丁与 DB reload 可以不同，语义按标签命中的
+        // 任务 id 集合对拍；同时守住本地索引自身的升序与双向一致性不变量。
+        for (label_id, indices) in &local.label_task_index {
+            assert!(
+                indices.windows(2).all(|pair| pair[0] < pair[1]),
+                "{stage}: reverse label index order for {label_id}"
+            );
+            for &index in indices {
+                let task_id = local.tasks[index].id;
+                assert!(
+                    local
+                        .task_label_index
+                        .get(&task_id)
+                        .is_some_and(|ids| ids.contains(label_id)),
+                    "{stage}: reverse label index dangling entry"
+                );
+            }
+        }
+        for (task_id, label_ids) in &local.task_label_index {
+            let index = local.task_by_id[task_id];
+            for label_id in label_ids {
+                assert!(
+                    local
+                        .label_task_index
+                        .get(label_id)
+                        .is_some_and(|indices| indices.binary_search(&index).is_ok()),
+                    "{stage}: label index missing reverse entry"
+                );
+            }
+        }
+        let label_ids: std::collections::BTreeSet<i64> = local
+            .labels
+            .iter()
+            .map(|label| label.id)
+            .chain(truth.labels.iter().map(|label| label.id))
+            .collect();
+        for label_id in label_ids {
+            let local_ids: std::collections::BTreeSet<i64> = local
+                .label_task_indices(label_id)
+                .iter()
+                .filter_map(|index| local.tasks.get(*index).map(|task| task.id))
+                .collect();
+            let truth_ids: std::collections::BTreeSet<i64> = truth
+                .label_task_indices(label_id)
+                .iter()
+                .filter_map(|index| truth.tasks.get(*index).map(|task| task.id))
+                .collect();
+            assert_eq!(
+                local_ids, truth_ids,
+                "{stage}: reverse label ids for {label_id}"
+            );
+        }
         assert_eq!(
             local.reminder_task_ids, truth.reminder_task_ids,
             "{stage}: reminder ids"

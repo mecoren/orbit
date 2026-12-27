@@ -799,11 +799,7 @@ impl OrbitApp {
         }
         let label_id = label.id;
         if let Some(snapshot) = self.snapshot.as_mut() {
-            snapshot.labels.retain(|item| item.id != label_id);
-            for ids in snapshot.task_label_index.values_mut() {
-                ids.retain(|id| *id != label_id);
-            }
-            snapshot.task_primary_label.retain(|_, id| *id != label_id);
+            snapshot.remove_label_local(label_id);
         }
         self.delete_entity_seq = self.delete_entity_seq.wrapping_add(1);
         let seq = self.delete_entity_seq;

@@ -5445,3 +5445,92 @@ fn search_filter_pill_rect_tracks_selection_and_widths() {
     );
     assert_eq!(filter_pill_rect(&[-10., 20.], 0, 4.), (0., 0.));
 }
+
+#[test]
+fn label_candidates_projection_matches_full_scan() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{self, ListRow};
+    use orbit_gpui::state::{Prefs, QuickView, Selection};
+    let task = |id: i64| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".into(),
+        done: 0,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1_000,
+        updated_at: 1_000,
+    };
+    let tasks: Vec<TodoTaskListItem> = (1..=5).map(task).collect();
+    let candidates = [0usize, 2, 4];
+    let is_labeled =
+        |item: &TodoTaskListItem| candidates.iter().any(|index| tasks[*index].id == item.id);
+    let full = logic::build_list_projection(
+        &tasks,
+        Selection::QuickView(QuickView::All),
+        &Prefs::default(),
+        "",
+        &Default::default(),
+        Some(&is_labeled),
+    );
+    let indexed = logic::build_list_projection_indexed(
+        &tasks,
+        None,
+        Some(&candidates),
+        Selection::QuickView(QuickView::All),
+        &Prefs::default(),
+        "",
+        &Default::default(),
+        Some(&is_labeled),
+    );
+    assert_eq!(indexed.indices, full.indices);
+    assert_eq!(indexed.indices, vec![0, 2, 4]);
+    assert_eq!(indexed.rows.len(), full.rows.len());
+    assert_eq!(
+        indexed
+            .rows
+            .iter()
+            .filter(|row| matches!(row, ListRow::Task(_)))
+            .count(),
+        3
+    );
+
+    let empty = logic::build_list_projection_indexed(
+        &tasks,
+        None,
+        Some(&[]),
+        Selection::QuickView(QuickView::All),
+        &Prefs::default(),
+        "",
+        &Default::default(),
+        Some(&is_labeled),
+    );
+    assert!(empty.indices.is_empty());
+    assert!(empty.rows.is_empty());
+
+    let mut keyword_tasks: Vec<TodoTaskListItem> = (1..=2).map(task).collect();
+    keyword_tasks[0].title = "alpha".into();
+    keyword_tasks[1].title = "beta".into();
+    let with_keyword = logic::build_list_projection_indexed(
+        &keyword_tasks,
+        None,
+        Some(&[0]),
+        Selection::QuickView(QuickView::All),
+        &Prefs::default(),
+        "alpha",
+        &Default::default(),
+        None,
+    );
+    assert_eq!(with_keyword.indices, vec![0]);
+}
