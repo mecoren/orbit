@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### GPUI R70：UI 表现力 / 功能覆盖 / 运行时性能三线再升级（2026-12-27）
+
+- **阶段一 功能覆盖 · 全局搜索 2.0**：收口遗留 WIP（修 `FontWeight::SEMIBOLD` 语法错误/未用参数并 rustfmt）；结果分类过滤（全部/任务/项目/评论/标签，Ctrl+1–5 或点击、`aria-selected`、底部 N/M 计数）；跨会话最近搜索（`settings.json#recent_searches` 上限 8、清洗去重、空输入历史列表 + 清空、点击/Enter 重搜、旧文件缺字段兼容）；「在列表中查看全部」（`Ctrl+Enter`/底部入口，`SearchEvent::ShowAll` 写回列表关键词并切待办-全部-列表）；`pure_logic` 201 / `workflow` 4 / `ui_behavior` 6；合并提交 `648a5ae`。
+- **阶段二 UI 表现力 · 浮层表现力 2.0**：搜索卡片与命令面板补 `popover_shadow` 浮起投影；搜索加载改骨架（分组头 + 三行图标块/标题条、`skeleton::pulse`、读屏「加载中」）；搜索无历史/无结果/分类无结果/失败与命令面板无匹配统一 `widgets::empty_state` 空态；分类标签选中底改绝对定位滑块（`filter_pill_rect` 纯函数 + 180ms 宽度/位置双 keyed transition，减弱动效归零）；`gpui-style-audit` 121→**122/122**、`pure_logic` 202；合并提交 `b14c396`。
+- **阶段三 运行时性能 · 标签反查索引**：`Snapshot` 新增 `label_task_index`（标签 id → 升序快照下标，与 `task_label_index` 同批装载，本地插入/删除 `swap_remove` 搬移/挂卸标签/删除标签撤销窗掩码按差量维护）与 `label_task_indices`；`build_list_projection_indexed` 增 `extra_candidates`（关键词倒排与标签候选取较短一路裁剪，保持升序与稳定排序等价）；查询侧标签筛选改走候选集；记分板新增 5 项读数与 `labelFilterSpeedup` ≥1000×（20k **47,190×** / 100k **309,966×**，查找 0 分配）及 `labelProjectionSpeedup` 100k **3,232×** 硬门禁，源码守卫锁定；`pure_logic` 203 / `workflow` 4；合并提交 `9b0193e`。
+- **验证**：fmt/check/clippy 0；release 记分板 1000/20000/100000 实测并 `--record` 回写（全部既有 ≥1000× 门禁保持通过，`localDeleteMs` 100k 0.006ms / 103,900×；100k 快照驻留 +0.65MB 如实登记）；`gpui-scorecard --self-test/--gate`、`gpui-style-audit` 122/122、`gpui-parity` 138/23/15、`parity-report` 14/14、`gpui-gate --gate` 14 项、`audit-unbounded --gate` 0 违规；release exe **38,423,040 B**；`check-geometry` OK ×2、`e2e-smoke` **21/21**、命令面板截图目检；`visual-baseline` 在本机 100% DPI 宿主与 150% DPI 基线尺寸不匹配（6/6 环境性失败，未重录，如实登记）；详见 `docs/70_gpui-r70-three-line-upgrade-2026-12-27.md`。
+
 ### GPUI R69：Arke 双色板/布局收口 + 功能对齐 / UI 优化 / 性能优化（2026-12-27）
 
 - **工具链与基线**：复查 crates.io：`gpui 0.3.0` / `gpui-kit 1.1.0` 为当前最新发布版（锁定不变，无更新预发布）；`git fetch` 合入并发 `origin/main`（NSH 第 81 轮基线与 docs/68），GPUI 文档顺延 `docs/69_gpui-r69-e2e-2026-12-27.md`。
