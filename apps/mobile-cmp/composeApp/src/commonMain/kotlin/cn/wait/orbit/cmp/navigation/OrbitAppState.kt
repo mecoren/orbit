@@ -66,8 +66,16 @@ class OrbitAppState(val repo: OrbitRepository) {
     private val stacks = mutableStateMapOf<NavModule, androidx.compose.runtime.snapshots.SnapshotStateList<Screen>>()
     /** 跨模块访问历史（LIFO、相邻去重、上限 32；对齐 Flutter OrbitNavHistory）。 */
     private val moduleHistory = mutableListOf<NavModule>()
-    // bounded: 6 项最近命令（会话内 LRU，去重，重启清空）
-    private val recentCommandIds = ArrayList<CommandId>(6)
+    // bounded: 6 项最近命令（本机设置持久化，去重、最新在前；未知 id 读取时忽略）
+    private val recentCommandIds =
+        ArrayList<CommandId>(6).also { list ->
+            repo.settings.recentCommands.forEach { name ->
+                CommandId.entries.firstOrNull { it.name == name }?.let { id ->
+                    if (id !in list) list += id
+                }
+            }
+            while (list.size > 6) list.removeAt(list.lastIndex)
+        }
     private var toastSeq = 0L
 
     val enabledModules: List<NavModule> get() = repo.settings.enabledModules
@@ -274,11 +282,15 @@ class OrbitAppState(val repo: OrbitRepository) {
         toast = ToastState(++toastSeq, text, actionLabel, onAction)
     }
 
-    /** 记录命令面板最近执行项（会话内有界 LRU，最多 6 项）。 */
+    /** 记录命令面板最近执行项：内存 LRU 同步回本机设置（重启后保留，未知 id 忽略）。 */
     fun rememberCommand(id: CommandId) {
         recentCommandIds.remove(id)
         recentCommandIds.add(0, id)
         while (recentCommandIds.size > 6) recentCommandIds.removeAt(recentCommandIds.lastIndex)
+        val encoded = recentCommandIds.map { it.name }
+        if (repo.settings.recentCommands != encoded) {
+            repo.updateSettings { it.copy(recentCommands = encoded) }
+        }
     }
 
     fun recentCommands(): List<CommandId> = recentCommandIds.toList()

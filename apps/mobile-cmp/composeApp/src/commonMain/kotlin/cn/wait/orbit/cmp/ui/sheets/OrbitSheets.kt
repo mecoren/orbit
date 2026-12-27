@@ -883,6 +883,13 @@ fun showBatchActions(
                 }
                 onApplied()
             }, trailing = null)
+            OrbitActionRow(OrbitIconName.layers2, "复制任务", onClick = {
+                overlay.dismiss()
+                state.undoable("已复制 ${ids.size} 项任务") {
+                    state.repo.duplicateTasks(ids)
+                }
+                onApplied()
+            }, trailing = null)
         }
     }
 }
