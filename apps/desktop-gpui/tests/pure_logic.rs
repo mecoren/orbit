@@ -5534,3 +5534,280 @@ fn label_candidates_projection_matches_full_scan() {
     );
     assert_eq!(with_keyword.indices, vec![0]);
 }
+
+#[test]
+fn logbook_projection_order_ignores_prefs_sort_and_unsorted_input() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{DAY_MS, ListRow, summarize_logbook, today_zero};
+    use orbit_gpui::state::{Prefs, QuickView, Selection, SortDir, SortKey};
+
+    let task = |id: i64, title: &str, done_at: Option<i64>, due: i64| TodoTaskListItem {
+        id,
+        title: title.into(),
+        description: None,
+        project_id: None,
+        priority: (id % 5) as i32,
+        status: "done".into(),
+        done: 1,
+        done_at,
+        due_date: Some(due),
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 100.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1_000 + id,
+        updated_at: 1_000 + id,
+    };
+    let today = today_zero();
+    // 输入顺序打乱，标题拼音/截止顺序均与完成序不同（任何 prefs 排序都会改变下标顺序）。
+    let tasks = [
+        task(
+            20,
+            "今天之前-昨天",
+            Some(today - DAY_MS + 23 * 3_600_000),
+            today - DAY_MS,
+        ),
+        task(
+            10,
+            "啊-同刻小id",
+            Some(today + 10 * 3_600_000),
+            today + 1_000,
+        ),
+        task(30, "啊-缺失完成时刻", None, today - 5 * DAY_MS),
+        task(
+            11,
+            "啊-同刻大id",
+            Some(today + 10 * 3_600_000),
+            today + 2_000,
+        ),
+        task(
+            12,
+            "啊-今天较早",
+            Some(today + 2 * 3_600_000),
+            today + 3_000,
+        ),
+    ];
+    let expected_ids = [11, 10, 12, 20, 30];
+
+    for sort_key in [
+        SortKey::Manual,
+        SortKey::Due,
+        SortKey::Priority,
+        SortKey::Title,
+        SortKey::Created,
+    ] {
+        for sort_dir in [Some(SortDir::Asc), Some(SortDir::Desc), None] {
+            let prefs = Prefs {
+                sort_key,
+                sort_dir,
+                ..Prefs::default()
+            };
+            let projection = logic::build_list_projection(
+                &tasks,
+                Selection::QuickView(QuickView::Done),
+                &prefs,
+                "",
+                &Default::default(),
+                None,
+            );
+            let rows_ids: Vec<i64> = projection
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    ListRow::Task(index) => Some(tasks[*index].id),
+                    _ => None,
+                })
+                .collect();
+            let index_ids: Vec<i64> = projection
+                .indices
+                .iter()
+                .map(|index| tasks[*index].id)
+                .collect();
+            assert_eq!(
+                rows_ids, expected_ids,
+                "行模型任务顺序必须是完成日倒序 -> done_at 倒序 -> id 倒序"
+            );
+            assert_eq!(
+                index_ids, expected_ids,
+                "indices 必须与行模型任务顺序一致（旧实现按 prefs.sort_key 排序）"
+            );
+            assert!(
+                matches!(&projection.rows[0], ListRow::DoneDay(day) if day.label == "今天" && day.count == 3),
+                "今天组应聚合同刻两条与较早一条"
+            );
+            assert!(
+                matches!(&projection.rows[4], ListRow::DoneDay(day) if day.label != "今天" && day.label != "更早" && day.count == 1)
+            );
+            assert!(
+                matches!(&projection.rows[6], ListRow::DoneDay(day) if day.label == "更早" && day.count == 1),
+                "done_at=None 的脏行必须沉底到「更早」"
+            );
+
+            let summary = summarize_logbook(&tasks, &projection.indices);
+            assert_eq!(summary.total, 5);
+            assert_eq!(summary.active_days, 2);
+            assert_eq!(
+                logic::logbook_latest_label(summary.latest_day.unwrap(), today),
+                "今天"
+            );
+        }
+    }
+}
+
+#[test]
+fn logbook_summary_skips_undone_and_out_of_range_indices() {
+    use orbit_gpui::logic::{DAY_MS, LogbookSummary, summarize_logbook, today_zero};
+    let today = today_zero();
+    let mut done_today = timeline_task(1, None, None, None);
+    done_today.done = 1;
+    done_today.done_at = Some(today + 3_600_000);
+    let mut done_yesterday = timeline_task(2, None, None, None);
+    done_yesterday.done = 1;
+    done_yesterday.done_at = Some(today - DAY_MS + 3_600_000);
+    let mut dirty = timeline_task(3, None, None, None);
+    dirty.done = 1;
+    dirty.done_at = None;
+    let undone = timeline_task(4, None, None, None);
+    let tasks = [done_today, done_yesterday, dirty, undone];
+
+    // 下标 2(dirty), 3(undone 跳过), 0(today), 1(yesterday), 2(dirty 重复计入 total), 99(越界跳过)。
+    let summary = summarize_logbook(&tasks, &[2, 3, 0, 1, 2, 99]);
+    assert_eq!(
+        summary,
+        LogbookSummary {
+            total: 4,
+            active_days: 2,
+            latest_day: summary.latest_day,
+        }
+    );
+    assert_eq!(
+        logic::logbook_latest_label(summary.latest_day.unwrap(), today),
+        "今天"
+    );
+    assert_eq!(
+        summarize_logbook(&tasks, &[]),
+        LogbookSummary::default(),
+        "空输入应返回零值摘要"
+    );
+}
+
+#[test]
+fn logbook_shared_column_widths_and_trailing_slot_align_header_and_row() {
+    use orbit_gpui::logic::{
+        LOGBOOK_DONE_TIME_WIDTH, LOGBOOK_META_STRIP_WIDTH, LOGBOOK_TAG_WIDTH, ROW_CHECK_WIDTH,
+        ROW_DUE_WIDTH, ROW_PRIORITY_WIDTH, ROW_PROJECT_WIDTH, ROW_TRAILING_WIDTH,
+    };
+    // 表头与行内共用同一组常量；行尾固定两枚 24px 按钮（恢复 + 更多），不再按状态多挂两枚导致 48px 错位。
+    assert_eq!(ROW_TRAILING_WIDTH, 48.);
+    assert_eq!(ROW_CHECK_WIDTH, 26.);
+    assert_eq!(ROW_DUE_WIDTH, 120.);
+    assert_eq!(ROW_PRIORITY_WIDTH, 92.);
+    assert_eq!(ROW_PROJECT_WIDTH, 118.);
+    // Logbook 固定列 + 尾槽总宽（标签 164 + 优先级 92 + 项目 118 + 完成 64 + 尾槽 48 = 486），
+    // 普通列表固定列 + 尾槽为 378；元信息图标槽为固定 34 占位。
+    let logbook_fixed = LOGBOOK_TAG_WIDTH
+        + ROW_PRIORITY_WIDTH
+        + ROW_PROJECT_WIDTH
+        + LOGBOOK_DONE_TIME_WIDTH
+        + ROW_TRAILING_WIDTH;
+    assert_eq!(logbook_fixed, 486.);
+    assert_eq!(LOGBOOK_META_STRIP_WIDTH, 34.);
+}
+
+#[test]
+fn logbook_done_clock_formats_local_hhmm_and_keeps_epoch_zero() {
+    use chrono::{Local, TimeZone};
+    use orbit_gpui::logic::logbook_done_clock;
+    assert_eq!(logbook_done_clock(None), "—");
+    let expected_zero = Local
+        .timestamp_millis_opt(0)
+        .single()
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_else(|| "—".into());
+    assert_eq!(logbook_done_clock(Some(0)), expected_zero);
+
+    let ms: i64 = 1_767_000_123_000; // 含非零分钟的毫秒时间戳
+    let expected = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_else(|| "—".into());
+    assert_eq!(logbook_done_clock(Some(ms)), expected);
+    assert!(logbook_done_clock(Some(ms)) != "—");
+}
+
+#[test]
+fn logbook_sticky_header_tracks_active_group_and_push_transition() {
+    use orbit_gpui::logic::{ListDoneDay, ListRow, logbook_sticky_header};
+    let rows = vec![
+        ListRow::DoneDay(Box::new(ListDoneDay {
+            key: "d1".into(),
+            label: "今天".into(),
+            count: 2,
+        })),
+        ListRow::Task(0),
+        ListRow::Task(1),
+        ListRow::DoneDay(Box::new(ListDoneDay {
+            key: "d2".into(),
+            label: "12月26日 星期六".into(),
+            count: 1,
+        })),
+        ListRow::Task(2),
+        ListRow::DoneDay(Box::new(ListDoneDay {
+            key: "none".into(),
+            label: "更早".into(),
+            count: 1,
+        })),
+        ListRow::Task(3),
+    ];
+    // day_height=34，两组之间隔 2 行 32px 任务 → 第二日头 y = 34 + 64 = 98。
+    assert!(logbook_sticky_header(&[], 0., 34., 32., 30.).is_none());
+    assert!(logbook_sticky_header(&rows, 0., 0., 32., 30.).is_none());
+
+    // 顶部：吸在第一组，无推移。
+    let top = logbook_sticky_header(&rows, 0., 34., 32., 30.).unwrap();
+    assert_eq!(top.label, "今天");
+    assert!(top.is_today);
+    assert_eq!(top.translate_y, 0.);
+
+    // 组内滚动（scroll_top=50）：吸顶不推移。
+    let inside = logbook_sticky_header(&rows, 50., 34., 32., 30.).unwrap();
+    assert_eq!(inside.label, "今天");
+    assert_eq!(inside.translate_y, 0.);
+
+    // 临界推移：下一日头 y=98，scroll_top=78 时距吸顶 20px，translate_y = 20 - 34 = -14。
+    let pushing = logbook_sticky_header(&rows, 78., 34., 32., 30.).unwrap();
+    assert_eq!(pushing.label, "今天");
+    assert!((pushing.translate_y - (-14.)).abs() < 1e-4);
+
+    // 恰好抵达下一日头：切换到新组，回到 0 偏移。
+    let next = logbook_sticky_header(&rows, 98., 34., 32., 30.).unwrap();
+    assert_eq!(next.label, "12月26日 星期六");
+    assert!(!next.is_today);
+    assert_eq!(next.translate_y, 0.);
+
+    // 滚到底（越过「更早」头 y = 98 + 34 + 32 = 164）：当前组为「更早」，下方无下一组故不推移。
+    let bottom = logbook_sticky_header(&rows, 200., 34., 32., 30.).unwrap();
+    assert_eq!(bottom.label, "更早");
+    assert_eq!(bottom.translate_y, 0.);
+
+    // 负滚动（弹性回弹）按 0 处理；全为任务行时无日头可吸。
+    let bounced = logbook_sticky_header(&rows, -40., 34., 32., 30.).unwrap();
+    assert_eq!(bounced.label, "今天");
+    assert_eq!(bounced.translate_y, 0.);
+    assert!(logbook_sticky_header(&[ListRow::Task(0)], 0., 34., 32., 30.).is_none());
+}
+
+#[test]
+fn logbook_total_hint_only_shows_when_filtered_without_duplicate_wording() {
+    use orbit_gpui::logic::logbook_total_hint;
+    assert_eq!(logbook_total_hint(false, 21_254), None);
+    let hint = logbook_total_hint(true, 21_254).unwrap();
+    assert_eq!(hint, "筛选自 21254 条");
+    assert!(!hint.contains("累计完成"));
+    assert!(!hint.contains("共 "));
+}

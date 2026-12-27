@@ -991,40 +991,54 @@ fn logbook_day_label(day: i64, today_day: i64) -> String {
     }
 }
 
-/// Logbook 打平序列：[完成日头 + 任务行]。
+/// Logbook 打平序列：[完成日头 + 任务行]；同时把 `visible` 就地排为行内任务顺序。
 ///
 /// 组序 = 完成日倒序（最近的一天在前）；组内 = `done_at` 倒序，同一时刻按 id
 /// 倒序稳定收尾。`done_at` 缺失的脏行归入「更早」并沉到最后，不丢行。
+/// 预计算一趟排序键 + 单次扁平排序 + 线性扫描分组，避免按天 BTreeMap 产生
+/// 成千上万个独立小 Vec 与逐组小排序（2 万任务跨数千天的切换热点）。
 fn build_logbook_rows(
     tasks: &[TodoTaskListItem],
-    visible: &[usize],
+    visible: &mut [usize],
     today_zero: i64,
 ) -> Vec<ListRow> {
+    use std::cmp::Reverse;
+    type KeyedIndex = (Reverse<(i64, i64, i64)>, usize);
     let today_day = local_day_index(today_zero).unwrap_or(0);
-    let mut groups: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
-    for &index in visible {
+    let mut keyed: Vec<KeyedIndex> = Vec::with_capacity(visible.len());
+    for &index in visible.iter() {
         let task = &tasks[index];
         let day = task.done_at.and_then(local_day_index).unwrap_or(i64::MIN);
-        groups.entry(day).or_default().push(index);
+        keyed.push((Reverse((day, task.done_at.unwrap_or(0), task.id)), index));
     }
-    let total: usize = groups.values().map(Vec::len).sum();
-    let mut rows = Vec::with_capacity(total + groups.len());
-    for (day, mut items) in groups.into_iter().rev() {
-        items.sort_by(|left, right| {
-            let left = &tasks[*left];
-            let right = &tasks[*right];
-            right
-                .done_at
-                .unwrap_or(0)
-                .cmp(&left.done_at.unwrap_or(0))
-                .then_with(|| right.id.cmp(&left.id))
-        });
+    keyed.sort_unstable_by_key(|entry| entry.0);
+
+    let mut rows = Vec::with_capacity(visible.len() + 64);
+    for (slot, (_, index)) in visible.iter_mut().zip(keyed.iter()) {
+        *slot = *index;
+    }
+    let mut start = 0;
+    while start < keyed.len() {
+        let (day, _, _) = keyed[start].0.0;
+        let mut end = start + 1;
+        while end < keyed.len() {
+            let (next_day, _, _) = keyed[end].0.0;
+            if next_day != day {
+                break;
+            }
+            end += 1;
+        }
         rows.push(ListRow::DoneDay(Box::new(ListDoneDay {
             key: format!("done-day-{day}"),
             label: logbook_day_label(day, today_day),
-            count: items.len(),
+            count: end - start,
         })));
-        rows.extend(items.into_iter().map(ListRow::Task));
+        rows.extend(
+            keyed[start..end]
+                .iter()
+                .map(|(_, index)| ListRow::Task(*index)),
+        );
+        start = end;
     }
     rows
 }
@@ -1338,6 +1352,17 @@ fn build_list_projection_with_candidates(
             .map(|(index, _)| index)
             .collect(),
     };
+    let view = selection.quick_view();
+    if view == Some(QuickView::Done) {
+        // Logbook（Tauri `logbook-view.tsx`）：完成日倒序分组、组内完成时刻倒序。
+        // 固定语义与 prefs 排序档无关：跳过前置 prefs 排序（Title 档会对 2 万+
+        // 标题做拼音转写后整份丢弃），一趟排序同时产出分组行与同序 `indices`。
+        let rows = build_logbook_rows(tasks, &mut visible, today_zero);
+        return ListProjection {
+            rows,
+            indices: visible,
+        };
+    }
     sort_task_indices(
         &mut visible,
         tasks,
@@ -1346,18 +1371,6 @@ fn build_list_projection_with_candidates(
     );
 
     let mut rows = Vec::with_capacity(visible.len() + 4);
-    let view = selection.quick_view();
-
-    if view == Some(QuickView::Done) {
-        // Logbook（Tauri `logbook-view.tsx`）：完成日倒序分组、组内完成时刻倒序。
-        // 不复用 prefs 排序档——完成历史按「最近成就排最前」是固定语义，
-        // 与列表排序偏好无关。
-        rows.extend(build_logbook_rows(tasks, &visible, today_zero));
-        return ListProjection {
-            rows,
-            indices: visible,
-        };
-    }
 
     if view == Some(QuickView::Planned) {
         let mut buckets: [Vec<usize>; 4] = Default::default();
@@ -1593,7 +1606,7 @@ pub struct LogbookSummary {
 /// 汇总当前可见完成记录（输入为 `tasks` 下标；跳过非完成任务与缺失完成日的脏行天数）。
 pub fn summarize_logbook(tasks: &[TodoTaskListItem], indices: &[usize]) -> LogbookSummary {
     let mut total = 0usize;
-    let mut days = std::collections::BTreeSet::new();
+    let mut days = Vec::new();
     for &index in indices {
         let Some(task) = tasks.get(index) else {
             continue;
@@ -1603,13 +1616,15 @@ pub fn summarize_logbook(tasks: &[TodoTaskListItem], indices: &[usize]) -> Logbo
         }
         total += 1;
         if let Some(day) = logbook_done_day(task) {
-            days.insert(day);
+            days.push(day);
         }
     }
+    days.sort_unstable();
+    days.dedup();
     LogbookSummary {
         total,
         active_days: days.len(),
-        latest_day: days.iter().next_back().copied(),
+        latest_day: days.last().copied(),
     }
 }
 
@@ -1623,6 +1638,102 @@ pub fn logbook_latest_label(day: i64, today_zero: i64) -> String {
     match chrono::NaiveDate::from_num_days_from_ce_opt(ce) {
         Some(date) => format!("{}月{}日", date.month(), date.day()),
         None => "更早".to_string(),
+    }
+}
+
+// ---- Logbook 方案 A「表格账本」共享列宽与纯逻辑（表头与行共用同一组常量） ----
+
+/// 勾选框槽宽（表头占位与行内勾选格一致）。
+pub const ROW_CHECK_WIDTH: f32 = 26.;
+/// 普通列表截止列宽。
+pub const ROW_DUE_WIDTH: f32 = 120.;
+/// 优先级列宽。
+pub const ROW_PRIORITY_WIDTH: f32 = 92.;
+/// 项目列宽。
+pub const ROW_PROJECT_WIDTH: f32 = 118.;
+/// Logbook 独立标签列宽（最多 2 枚彩色胶囊 + `+N`）。
+pub const LOGBOOK_TAG_WIDTH: f32 = 164.;
+/// Logbook「完成」时刻列宽（`HH:mm`）。
+pub const LOGBOOK_DONE_TIME_WIDTH: f32 = 64.;
+/// Logbook 标题左侧元信息图标固定槽宽（最多 2 枚 12px 图标，超出进 tooltip）。
+pub const LOGBOOK_META_STRIP_WIDTH: f32 = 34.;
+/// 行尾固定槽宽：两枚 24px 按钮（普通列表为我的一天 + 收藏；Logbook 为恢复 + 更多）。
+pub const ROW_TRAILING_WIDTH: f32 = 48.;
+
+/// Logbook「完成」列的时刻文案：本地时区 `HH:mm`；缺失或非法时间戳显示 `—`。
+/// 时间戳 0 是合法的 1970 时刻，不能按「缺失」处理。
+pub fn logbook_done_clock(done_at: Option<i64>) -> String {
+    done_at
+        .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_else(|| "—".to_string())
+}
+
+/// Logbook 吸顶日头状态（画在 `ListBody` 内的实色覆盖条）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogbookStickyHeader {
+    pub label: String,
+    pub count: usize,
+    pub is_today: bool,
+    /// 相对列表可视区顶部的纵向偏移：`0` 表示吸顶，负值表示被下一组日头向上推移。
+    pub translate_y: f32,
+}
+
+/// 按滚动偏移计算当前吸顶组与日头推移量。
+///
+/// 行高口径必须与 `queries.rs` 的 `sizes` 一致：`DoneDay -> day_height`、
+/// `Task -> task_height`、`Header -> group_height`（Logbook 行模型只含前两种，保留
+/// `Header` 分支保证传错行模型时累计高度也不失真）。无 `DoneDay` 时返回 `None`。
+pub fn logbook_sticky_header(
+    rows: &[ListRow],
+    scroll_top: f32,
+    day_height: f32,
+    task_height: f32,
+    group_height: f32,
+) -> Option<LogbookStickyHeader> {
+    if rows.is_empty() || day_height <= 0. || task_height <= 0. {
+        return None;
+    }
+    let scroll_top = scroll_top.max(0.);
+    let mut y = 0f32;
+    let mut current: Option<&ListDoneDay> = None;
+    let mut next_top: Option<f32> = None;
+    for row in rows {
+        let height = match row {
+            ListRow::DoneDay(_) => day_height,
+            ListRow::Task(_) => task_height,
+            ListRow::Header(_) => group_height,
+        };
+        if let ListRow::DoneDay(day) = row {
+            if y <= scroll_top + 0.5 {
+                current = Some(day.as_ref());
+            } else if current.is_some() {
+                next_top = Some(y);
+                break;
+            }
+        }
+        y += height;
+    }
+    let day = current?;
+    let translate_y = match next_top {
+        Some(top) => (top - scroll_top - day_height).clamp(-day_height, 0.),
+        None => 0.,
+    };
+    Some(LogbookStickyHeader {
+        label: day.label.clone(),
+        count: day.count,
+        is_today: day.label == "今天",
+        translate_y,
+    })
+}
+
+/// 已完成页头计数旁的补充提示：未筛选不重复报总数（count pill 已显示），
+/// 任一筛选生效时提示「筛选自 N 条」（N 取快照完成总数，避免与筛选后 count 混淆）。
+pub fn logbook_total_hint(filtered: bool, total_all_done: i64) -> Option<String> {
+    if filtered {
+        Some(format!("筛选自 {total_all_done} 条"))
+    } else {
+        None
     }
 }
 

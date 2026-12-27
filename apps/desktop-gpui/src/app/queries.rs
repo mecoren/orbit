@@ -430,6 +430,11 @@ impl OrbitApp {
         let rows = std::rc::Rc::new(projection.rows);
         // P5：行只存快照下标，任务数据只在快照里存一份；全部视图按需借用同一份
         // 可见下标与快照任务切片，不再 clone 整表。
+        let logbook_summary = if self.selection.quick_view() == Some(QuickView::Done) {
+            logic::summarize_logbook(&snapshot.tasks, &projection.indices)
+        } else {
+            logic::LogbookSummary::default()
+        };
         let indices = std::rc::Rc::new(projection.indices);
         let task_count = rows
             .iter()
@@ -504,6 +509,7 @@ impl OrbitApp {
             indices,
             task_count,
             done_count,
+            logbook_summary,
             nav: std::cell::RefCell::new(None),
             rows: rows.clone(),
         });
@@ -721,17 +727,14 @@ impl OrbitApp {
         }
     }
 
-    /// 当前 Logbook 过滤结果摘要（可见下标口径；与列表行缓存同源）。
+    /// 当前 Logbook 过滤结果摘要（可见下标口径；随行缓存一次计算，O(1) 读取）。
     pub(super) fn logbook_summary(&self) -> logic::LogbookSummary {
         let _ = self.visible_rows();
-        let cache = self.rows_cache.borrow();
-        let Some(cache) = cache.as_ref() else {
-            return logic::LogbookSummary::default();
-        };
-        let Some(snapshot) = &self.snapshot else {
-            return logic::LogbookSummary::default();
-        };
-        logic::summarize_logbook(&snapshot.tasks, &cache.indices)
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.logbook_summary)
+            .unwrap_or_default()
     }
 
     /// 快速添加/复制路径的本地插入（不重拉整快照）。

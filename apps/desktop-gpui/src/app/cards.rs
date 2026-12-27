@@ -5,7 +5,12 @@
 use super::*;
 
 impl OrbitApp {
-    pub(super) fn list_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn list_card(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *p;
         let rows = self.visible_rows();
         let planned = self.selection.quick_view() == Some(QuickView::Planned);
@@ -87,58 +92,23 @@ impl OrbitApp {
                 }
             }
         } else {
-            let rows_for_render = rows.clone();
-            let sizes = self.visible_row_sizes();
-            let content_height = self.visible_content_height();
-            // 帧级时钟：可见行共用一个 now/今日边界，避免每行各做 3~4 次
-            // chrono 本地时区换算（30 行滚动帧从 ~100+ 次降到 2 次）。
-            let frame_now = self.now_ms();
-            let today_zero = date_utils::start_of_day(frame_now);
-            let today_end = date_utils::next_day_start(today_zero);
-            let list = v_virtual_list(
-                cx.entity(),
-                "list-rows",
-                sizes,
-                move |this, range, _window, cx| {
-                    range
-                        .map(|index| {
-                            this.render_list_row(
-                                &rows_for_render,
-                                index,
-                                frame_now,
-                                today_zero,
-                                today_end,
-                                cx,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                },
-            )
-            .track_scroll(&self.list_scroll)
-            .flex_1()
-            .min_h_0()
-            .w_full();
-            // C16：Argus 自绘滚动条（虚拟列表本身不画条），轨道按压 87.5% 翻页 +
-            // 250ms 后每 50ms 连翻；滚轮 capture 阶段走 glide（Argus 同款）。
-            let list_scrollbar =
-                crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark)
-                    .content(px(content_height))
-                    .glide_key(crate::ui::smooth_scroll::glide_key("list"));
+            let app_entity = cx.entity();
+            let view = self
+                .list_body_view
+                .get_or_init(|| {
+                    cx.new(|cx| {
+                        chrome::ChromeView::new(chrome::ChromeKind::ListBody, app_entity, cx)
+                    })
+                })
+                .clone();
+            // 与表格一致的缓存边界：滚动自通知只重渲 ListBody 子树，宿主帧复用缓存。
             div()
                 .flex_1()
                 .min_h_0()
-                // 拖到列表空白区（行 hitbox 之外）= 追加到末尾。
-                .on_drop::<ListDrag>(cx.listener(|this, drag: &ListDrag, _window, cx| {
-                    this.drop_task_to_end(drag.task_id, cx);
-                }))
-                .child(crate::ui::scrollbar::wheel_glide(
-                    &self.list_scroll,
-                    &self.list_scroll,
-                    cx.entity().entity_id(),
-                    crate::ui::smooth_scroll::glide_key("list"),
-                ))
-                .child(list)
-                .child(list_scrollbar)
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(view.cached(gpui::StyleRefinement::default().size_full()))
                 .into_any_element()
         };
 
@@ -153,7 +123,7 @@ impl OrbitApp {
                         .into_any_element()],
         ));
         if logbook {
-            card = card.child(self.logbook_filter_bar(&p, cx));
+            card = card.child(self.logbook_filter_bar(&p, window, cx));
         }
         // 今日条由共享 card_header 统一挂载（A6），列表卡不再重复。
         card.child(self.column_header(&p, TableLayout::List))
@@ -1155,6 +1125,8 @@ impl OrbitApp {
                 .text_color(p.muted)
                 .child(label)
         };
+        let logbook =
+            layout == TableLayout::List && self.selection.quick_view() == Some(QuickView::Done);
         let mut row = div()
             .flex()
             .items_center()
@@ -1164,26 +1136,40 @@ impl OrbitApp {
             .border_color(p.stroke)
             .bg(p.layer)
             .flex_shrink_0()
-            .child(div().w(px(26.)).flex_shrink_0())
+            .child(div().w(px(logic::ROW_CHECK_WIDTH)).flex_shrink_0())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    // Logbook 行内标题左侧固定 34px 元信息图标槽，表头文字同样缩进对齐标题起点。
+                    .when(logbook, |style| {
+                        style.pl(px(logic::LOGBOOK_META_STRIP_WIDTH))
+                    })
                     .text_size(crate::theme::font(FONT_XS))
                     .font_weight(crate::theme::body_weight())
                     .text_color(p.muted)
-                    .child("任务名称"),
-            )
-            .child(cell("截止", 120.))
-            .child(cell("优先级", 92.))
-            .child(cell("项目", 118.));
+                    .child(if logbook { "任务" } else { "任务名称" }),
+            );
+        // Logbook（方案 A）：标签独立成列；原「截止」列位置让给「完成」时刻（截止进悬停提示）。
+        // 标签列在优先级左侧，与行内 child 顺序严格一致。
+        if logbook {
+            row = row.child(cell("标签", logic::LOGBOOK_TAG_WIDTH));
+        } else {
+            row = row.child(cell("截止", logic::ROW_DUE_WIDTH));
+        }
+        row = row
+            .child(cell("优先级", logic::ROW_PRIORITY_WIDTH))
+            .child(cell("项目", logic::ROW_PROJECT_WIDTH));
+        if logbook {
+            row = row.child(cell("完成", logic::LOGBOOK_DONE_TIME_WIDTH));
+        }
         if layout == TableLayout::Table {
             row = row.child(cell("创建", 108.)).child(cell("状态", 64.));
         }
-        // 行尾两枚 24px 快捷钮（我的一天 + 收藏）占 48：表头同宽留白，
-        // 否则表头「项目」会比行内列右移 20px（Argus 表格对齐口径）。
-        row.child(div().w(px(48.)).flex_shrink_0())
+        // 行尾固定两枚 24px 快捷钮（普通列表：我的一天 + 收藏；Logbook：恢复 + 更多），
+        // 与 task_row 共用 ROW_TRAILING_WIDTH，表头与行内容右缘严格对齐。
+        row.child(div().w(px(logic::ROW_TRAILING_WIDTH)).flex_shrink_0())
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn group_header(
@@ -1310,71 +1296,106 @@ impl OrbitApp {
         }
         head.into_any_element()
     }
-    /// Logbook 摘要 + 筛选条（R64）：累计完成/活跃天数/最近完成 + 时间范围 + 项目筛选。
-    pub(super) fn logbook_filter_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let p = *p;
-        let summary = self.logbook_summary();
-        let today_zero = date_utils::start_of_day(self.now_ms());
-        let latest = summary
-            .latest_day
-            .map(|day| logic::logbook_latest_label(day, today_zero))
-            .unwrap_or_else(|| "—".to_string());
-        let project_label = match self.logbook_project {
-            logic::LogbookProject::All => "全部项目".to_string(),
-            logic::LogbookProject::Ungrouped => "未分组".to_string(),
-            logic::LogbookProject::Project(id) => self
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .projects
-                        .iter()
-                        .find(|project| project.id == id)
-                        .map(|project| project.title.clone())
-                })
-                .unwrap_or_else(|| "项目".to_string()),
-        };
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_SM))
-            .h(px(36.))
-            .px(px(SPACE_LG))
-            .border_b_1()
-            .border_color(p.stroke)
-            .flex_shrink_0()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.muted)
-                    .child(format!(
-                        "累计完成 {} · 活跃 {} 天 · 最近完成 {}",
-                        summary.total, summary.active_days, latest
-                    )),
-            );
-        for (index, range) in logic::LogbookRange::ALL.into_iter().enumerate() {
-            let active = self.logbook_range == range;
-            bar = bar.child(
-                widgets::button(
-                    &p,
-                    ("logbook-range", index),
-                    range.label(),
-                    if active {
-                        ButtonKind::Secondary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .h(px(24.))
-                .px(px(8.))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.set_logbook_range(range, cx)
-                })),
-            );
+    /// 列表主体（虚拟列表 + 自绘滚动条 + 滚轮滑行），挂在独立 `ListBody` 缓存视图内。
+    /// 滚轮通知与滑行期 `request_animation_frame` 都只指向当前视图（`window.current_view()`，
+    /// 即本 `ListBody`），不再连带 `OrbitApp` 根视图与侧栏/工具条/筛选条逐帧重建。
+    pub(super) fn list_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let rows = self.visible_rows();
+        if rows.is_empty() {
+            return div().into_any_element();
         }
+        let sizes = self.visible_row_sizes();
+        let content_height = self.visible_content_height();
+        // 帧级时钟：可见行共用一个 now/今日边界，避免每行各做 3~4 次
+        // chrono 本地时区换算（30 行滚动帧从 ~100+ 次降到 2 次）。
+        let frame_now = self.now_ms();
+        let today_zero = date_utils::start_of_day(frame_now);
+        let today_end = date_utils::next_day_start(today_zero);
+        let rows_for_render = rows.clone();
+        let list = v_virtual_list(
+            cx.entity(),
+            "list-rows",
+            sizes,
+            move |this, range, _window, cx| {
+                range
+                    .map(|index| {
+                        this.render_list_row(
+                            &rows_for_render,
+                            index,
+                            frame_now,
+                            today_zero,
+                            today_end,
+                            cx,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&self.list_scroll)
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        // C16：Argus 自绘滚动条（虚拟列表本身不画条），轨道按压 87.5% 翻页 +
+        // 250ms 后每 50ms 连翻；滚轮 capture 阶段走 glide（Argus 同款）。
+        // Logbook 吸顶日头画在 ListBody 内：滚动/滑行只失效 ListBody 子视图（不连带外层卡片头），
+        // 吸头条随本函数重算。普通 div 不插 hitbox，滚轮/触控板滚动仍落到下方虚拟列表。
+        let sticky_header = if self.selection.quick_view() == Some(QuickView::Done) {
+            let scroll_top = (-f32::from(self.list_scroll.offset().y)).max(0.);
+            logic::logbook_sticky_header(
+                &rows,
+                scroll_top,
+                theme::logbook_day_height(),
+                theme::row_height(),
+                theme::group_header_height(),
+            )
+        } else {
+            None
+        };
+        let list_scrollbar =
+            crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark)
+                .content(px(content_height))
+                .glide_key(crate::ui::smooth_scroll::glide_key("list"));
+        div()
+            .relative()
+            // 与 chrome.rs 的 TodoPage 缓存容器同理：`.cached(size_full)` 外层是 Block 包装节点，
+            // 内层根必须显式 `size_full + flex_col`；否则 height:auto 塌成内容高度，叠加
+            // overflow_hidden 会把虚拟列表与吸顶日头一起裁成不可见。
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            // 拖到列表空白区（行 hitbox 之外）= 追加到末尾。
+            .on_drop::<ListDrag>(cx.listener(|this, drag: &ListDrag, _window, cx| {
+                this.drop_task_to_end(drag.task_id, cx);
+            }))
+            .child(crate::ui::scrollbar::wheel_glide(
+                &self.list_scroll,
+                &self.list_scroll,
+                window.current_view(),
+                crate::ui::smooth_scroll::glide_key("list"),
+            ))
+            .child(list)
+            .when_some(sticky_header, |container, sticky| {
+                container.child(
+                    div()
+                        .absolute()
+                        .top(px(sticky.translate_y))
+                        .left_0()
+                        .right_0()
+                        .h(px(theme::logbook_day_height()))
+                        .bg(p.card())
+                        .child(self.logbook_day_header(&p, &sticky.label, sticky.count)),
+                )
+            })
+            .child(list_scrollbar)
+            .into_any_element()
+    }
+
+    /// 项目筛选菜单项（仅在点开菜单时构建，不随每帧渲染克隆整份回调列表）。
+    fn logbook_project_items(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<OrbitMenuItem> {
+        let p = *p;
         let entity = cx.entity().downgrade();
         let owner = cx.entity().downgrade();
         let mut project_items = vec![
@@ -1418,35 +1439,157 @@ impl OrbitApp {
                 );
             }
         }
+        project_items
+    }
+
+    /// Logbook 筛选条（方案 A）：左侧分段范围 + 项目下拉（文件夹图标 + 箭头）+ 重置；
+    /// 右侧弱色摘要只保留「活跃天数 · 最近完成」（总数已在页头 count pill 显示，不再重复
+    /// 也不再把筛选后的条数误称「累计完成」）。
+    pub(super) fn logbook_filter_bar(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *p;
+        let summary = self.logbook_summary();
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let latest = summary
+            .latest_day
+            .map(|day| logic::logbook_latest_label(day, today_zero))
+            .unwrap_or_else(|| "—".to_string());
+        let raw_project_label = match self.logbook_project {
+            logic::LogbookProject::All => "全部项目".to_string(),
+            logic::LogbookProject::Ungrouped => "未分组".to_string(),
+            logic::LogbookProject::Project(id) => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .map(|project| project.title.clone())
+                })
+                .unwrap_or_else(|| "项目".to_string()),
+        };
+        // 触发钮文字限长，避免超长项目名撑破筛选条；完整名称在下拉项与 tooltip 中可见。
+        let project_label = if raw_project_label.chars().count() > 14 {
+            format!(
+                "{}…",
+                raw_project_label.chars().take(14).collect::<String>()
+            )
+        } else {
+            raw_project_label.clone()
+        };
+        let project_active = self.logbook_project != logic::LogbookProject::All;
+
+        let range_items: Vec<crate::ui::segmented::SegmentItem> = logic::LogbookRange::ALL
+            .into_iter()
+            .map(|range| {
+                crate::ui::segmented::SegmentItem::text(range.label(), self.logbook_range == range)
+            })
+            .collect();
+        let range_entity = cx.entity().downgrade();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .h(px(40.))
+            .px(px(theme::list_inset()))
+            .border_b_1()
+            .border_color(p.stroke)
+            .flex_shrink_0()
+            .child(crate::ui::segmented::segments(
+                &p,
+                "logbook-range",
+                &range_items,
+                move |index, _event, _window, cx| {
+                    if let Some(&range) = logic::LogbookRange::ALL.get(index) {
+                        range_entity
+                            .update(cx, |this, cx| this.set_logbook_range(range, cx))
+                            .ok();
+                    }
+                },
+                window,
+                cx,
+            ));
+
         let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(
-            widgets::button(&p, "logbook-project", project_label, ButtonKind::Ghost)
-                .h(px(24.))
-                .px(px(8.))
-                .on_prepaint({
-                    let slot = trigger_bounds.clone();
-                    move |bounds, _window, _cx| slot.set(Some(bounds))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.open_menu_at(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
-                        project_items.clone(),
-                        window,
-                        cx,
-                    );
-                })),
+            widgets::button_with_icon(
+                &p,
+                "logbook-project",
+                project_label,
+                icons::FOLDER,
+                if project_active {
+                    ButtonKind::Secondary
+                } else {
+                    ButtonKind::Ghost
+                },
+            )
+            .h(px(32.))
+            .px(px(10.))
+            .when(project_active, |style| {
+                style.bg(p.accent_soft()).text_color(p.accent)
+            })
+            .on_prepaint({
+                let slot = trigger_bounds.clone();
+                move |bounds, _window, _cx| slot.set(Some(bounds))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let project_items = this.logbook_project_items(&p, cx);
+                this.open_menu_at(
+                    crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                    project_items,
+                    window,
+                    cx,
+                );
+            }))
+            .child(widgets::icon(
+                "icons/chevron-down.svg",
+                12.,
+                if project_active { p.accent } else { p.muted },
+            )),
         );
+
+        if project_active {
+            bar = bar.child(crate::ui::tooltip::trigger_styled(
+                "logbook-project-clear-tip",
+                "清除项目筛选",
+                None,
+                |wrap| wrap.flex_shrink_0(),
+                widgets::icon_button(&p, "logbook-project-clear", icons::X, 24., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.set_logbook_project(logic::LogbookProject::All, cx);
+                    }),
+                ),
+                cx,
+            ));
+        }
         if self.logbook_filters_active() {
             bar = bar.child(
-                widgets::button(&p, "logbook-clear-filters", "清除筛选", ButtonKind::Ghost)
-                    .h(px(24.))
+                widgets::button(&p, "logbook-clear-filters", "重置", ButtonKind::Ghost)
+                    .h(px(28.))
                     .px(px(8.))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.clear_logbook_filters(cx)
                     })),
             );
         }
-        bar.into_any_element()
+
+        bar.child(div().flex_1().min_w_0())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.muted)
+                    .child(format!(
+                        "活跃 {} 天 · 最近完成 {}",
+                        summary.active_days, latest
+                    )),
+            )
+            .into_any_element()
     }
     /// Logbook 完成日头：勾选图标 + 日期（今天为强调色胶囊）+ N 条 + 分隔线。
     ///
@@ -1471,7 +1614,8 @@ impl OrbitApp {
             .w_full()
             .gap(px(SPACE_MD))
             .h(px(theme::logbook_day_height()))
-            .px(px(SPACE_LG))
+            .px(px(theme::list_inset()))
+            .bg(p.card())
             .child(widgets::icon(icons::CIRCLE_CHECK, ICON_SM, p.ok))
             .child(tag.child(label.to_string()))
             .child(

@@ -31,7 +31,7 @@ impl OrbitApp {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.todo_card(&p, cx));
+            .child(self.todo_card(&p, window, cx));
         let mut body = body;
         // 详情宽度过渡始终采样（关闭时目标 0），打开才能从 0 长到 348；
         // 拖动期零缓动，跟手。日历档同样渲染详情（Tauri 右栏/议程行直接开壳层抽屉）。
@@ -190,10 +190,15 @@ impl OrbitApp {
         }
         page.into_any_element()
     }
-    pub(super) fn todo_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn todo_card(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let card =
             match self.prefs.view_mode {
-                ViewMode::List => self.list_card(p, cx),
+                ViewMode::List => self.list_card(p, window, cx),
                 ViewMode::Table => {
                     if let Some(view) = self.table_view.clone() {
                         let header = self.card_header(p, cx, Vec::new());
@@ -404,29 +409,41 @@ impl OrbitApp {
             )
             .child(widgets::count_pill(&p, count.to_string()))
             .when(
-                self.selection.quick_view() == Some(QuickView::Done) || done > 0,
+                self.selection.quick_view() != Some(QuickView::Done) && done > 0,
                 |header| {
-                    // 已完成视图的 count 本身就是完成数，再写「已完成 N」会重复；
                     // 其余视图可见已完成行 = 0 时不显示「已完成 0」（与 Tauri 进度线同口径）。
-                    let text = if self.selection.quick_view() == Some(QuickView::Done) {
-                        format!("共 {count} 条")
-                    } else {
-                        format!("已完成 {done}")
-                    };
                     let label = div()
                         .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
-                        .child(text);
-                    if self.selection.quick_view() == Some(QuickView::Done) {
-                        header.child(label)
-                    } else {
-                        header.child(crate::ui::tooltip::trigger(
-                            "tip-card-done",
-                            format!("已完成 {done} / {count}"),
-                            label,
-                            cx,
-                        ))
-                    }
+                        .child(format!("已完成 {done}"));
+                    header.child(crate::ui::tooltip::trigger(
+                        "tip-card-done",
+                        format!("已完成 {done} / {count}"),
+                        label,
+                        cx,
+                    ))
+                },
+            )
+            .when_some(
+                if self.selection.quick_view() == Some(QuickView::Done) {
+                    // 已完成视图的 count pill 已是当前可见完成数：未筛选不再写「共 N 条」，
+                    // 筛选后才弱提示「筛选自 X 条」（X 取快照完成总数）。
+                    let total_all = self
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.done)
+                        .unwrap_or(count);
+                    logic::logbook_total_hint(count != total_all, total_all)
+                } else {
+                    None
+                },
+                |header, text| {
+                    header.child(
+                        div()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(text),
+                    )
                 },
             );
 
@@ -486,7 +503,28 @@ impl OrbitApp {
         header = header.child(div().flex_1());
 
         // 快速添加：Argus 搜索框同款 32 高 / 圆角 4 / 1px 描边。
-        header = header.child(self.quick_add_input(&p, cx));
+        // 已完成（Logbook）默认收起为按钮，点击原地展开并聚焦，避免挤压列表标题宽度。
+        let logbook_qa_collapsed =
+            self.selection.quick_view() == Some(QuickView::Done) && !self.logbook_quick_add_open;
+        if logbook_qa_collapsed {
+            header = header.child(
+                widgets::button_with_icon(
+                    &p,
+                    "logbook-quick-add-open",
+                    "快速添加",
+                    icons::PLUS,
+                    ButtonKind::Secondary,
+                )
+                .h(px(32.))
+                .px(px(10.))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.logbook_quick_add_open = true;
+                    this.focus_quick_add(window, cx);
+                })),
+            );
+        } else {
+            header = header.child(self.quick_add_input(&p, cx));
+        }
         // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，
         // 2px 主题色贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
         // 悬停提示「已完成 X / Y」与 Tauri `TooltipContent` 逐字同文。
@@ -510,7 +548,11 @@ impl OrbitApp {
             ));
         }
         let header = header.children(extra);
-        let chips = self.quick_add_chips(&p, cx);
+        let chips = if logbook_qa_collapsed {
+            None
+        } else {
+            self.quick_add_chips(&p, cx)
+        };
         div()
             .flex()
             .flex_col()

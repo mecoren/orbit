@@ -1187,6 +1187,7 @@ pub(super) enum ChromeKind {
     PageBar,
     StatusBar,
     TodoPage,
+    ListBody,
 }
 
 impl ChromeView {
@@ -1225,6 +1226,11 @@ impl Render for ChromeView {
                     .child(app.todo_page(window, cx))
                     .into_any_element()
             }),
+            // 列表主体自通知边界：滚轮/滑行/滚动条只失效本视图，外层 `.cached`
+            // 宿主帧直接复用 prepaint/paint。
+            ChromeKind::ListBody => {
+                app.update(cx, |app, cx| app.list_body(window, cx).into_any_element())
+            }
         }
     }
 }

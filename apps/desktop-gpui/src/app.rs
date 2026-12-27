@@ -706,6 +706,9 @@ pub struct OrbitApp {
     logbook_range: logic::LogbookRange,
     /// Logbook 项目筛选（会话级）。
     logbook_project: logic::LogbookProject,
+    /// Logbook 页快速添加是否原地展开（方案 A：已完成页默认收起为「快速添加」按钮，
+    /// 点击或快捷键聚焦时展开，Esc 重置并收起；其它视图不受此字段影响）。
+    logbook_quick_add_open: bool,
     phase: Phase,
     error: Option<SharedString>,
     service: CoreService,
@@ -981,6 +984,9 @@ pub struct OrbitApp {
     page_bar_view: Option<Entity<chrome::ChromeView>>,
     status_bar_view: Option<Entity<chrome::ChromeView>>,
     todo_page_view: Option<Entity<chrome::ChromeView>>,
+    /// 列表主体（虚拟列表 + 滚动条 + 滚轮滑行）独立缓存视图：滚动帧只重渲列表
+    /// 子树，不再连带侧栏/工具条/卡片头/筛选条整页重建（与 `TableView` 同模式）。
+    list_body_view: std::cell::OnceCell<Entity<chrome::ChromeView>>,
     /// 上帧同步给表格的右键行（`context_row` 描边）；表格是 `.cached` 子视图，
     /// 变化时由宿主显式失效，不再靠整树重绘顺带刷新。
     table_context_seen: std::cell::Cell<Option<i64>>,
@@ -1249,6 +1255,8 @@ struct RowsCache {
     /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
     task_count: i64,
     done_count: i64,
+    /// Logbook 摘要（仅 Done 视图构建行缓存时计算一次；筛选条每帧 O(1) 读取）。
+    logbook_summary: logic::LogbookSummary,
     /// 导航索引（首次键盘/批量操作时构建，随本缓存换代回收）。
     nav: std::cell::RefCell<Option<std::rc::Rc<NavIndex>>>,
 }
@@ -1479,6 +1487,7 @@ impl OrbitApp {
             selection,
             logbook_range: logic::LogbookRange::All,
             logbook_project: logic::LogbookProject::All,
+            logbook_quick_add_open: false,
             phase: Phase::Checking,
             error: None,
             service,
@@ -1634,6 +1643,7 @@ impl OrbitApp {
             page_bar_view: None,
             status_bar_view: None,
             todo_page_view: None,
+            list_body_view: std::cell::OnceCell::new(),
             table_context_seen: std::cell::Cell::new(None),
             table_indices: None,
             table_synced: std::cell::Cell::new((0, 0)),
@@ -3248,6 +3258,7 @@ impl OrbitApp {
         if self.page != Page::Todo {
             self.page = Page::Todo;
         }
+        self.logbook_quick_add_open = true;
         let handle = self.quick_add.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
@@ -5564,6 +5575,10 @@ impl Render for OrbitApp {
                     // 此处仅兜底焦点在输入框时的快速添加重置 / 列表关键词清空。
                     if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
                         this.reset_quick_add(window, cx);
+                        if this.selection.quick_view() == Some(QuickView::Done) {
+                            this.logbook_quick_add_open = false;
+                            cx.notify();
+                        }
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search

@@ -21,6 +21,8 @@ impl OrbitApp {
         let drag_entity = cx.entity();
         let a11y_entity = cx.entity();
         let done = task.done != 0;
+        let logbook =
+            layout == TableLayout::List && self.selection.quick_view() == Some(QuickView::Done);
         let favorite = task.is_favorite != 0;
         let overdue = !done && task.due_date.is_some_and(|due| due < now);
         let selected = self.selected_task == Some(id) || self.cursor == Some(id);
@@ -28,17 +30,16 @@ impl OrbitApp {
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
         // 行内标签 chips：全部标签（最多两枚再「+N」，与表格标签列同口径）。
-        let label_map = self.label_map_shared();
         let all_labels: Vec<(String, Hsla)> = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| {
-                let ids = snapshot.task_label_index.get(&id)?;
-                Some(
-                    ids.iter()
-                        .filter_map(|label_id| label_map.get(label_id).cloned())
-                        .collect(),
-                )
+            .and_then(|snapshot| snapshot.task_label_index.get(&id))
+            .filter(|ids| !ids.is_empty())
+            .map(|ids| {
+                let label_map = self.label_map_shared();
+                ids.iter()
+                    .filter_map(|label_id| label_map.get(label_id).cloned())
+                    .collect()
             })
             .unwrap_or_default();
         let reminder = self
@@ -56,7 +57,7 @@ impl OrbitApp {
 
         let project_cell = match &project {
             Some((title, color)) => div()
-                .w(px(118.))
+                .w(px(logic::ROW_PROJECT_WIDTH))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -71,7 +72,7 @@ impl OrbitApp {
                         .child(title.clone()),
                 ),
             None => div()
-                .w(px(118.))
+                .w(px(logic::ROW_PROJECT_WIDTH))
                 .flex_shrink_0()
                 .whitespace_nowrap()
                 .text_size(crate::theme::font(FONT_XS))
@@ -115,7 +116,8 @@ impl OrbitApp {
                 }
             }))
             .h(px(crate::theme::row_height()))
-            .px(px(10.))
+            // 与表头 column_header 同用 theme::list_inset()，消除左右 6px 水平错位。
+            .px(px(theme::list_inset()))
             .bg(if selected || self.selected_ids.contains(&id) {
                 p.accent_soft()
             } else {
@@ -150,7 +152,7 @@ impl OrbitApp {
                 let checked_state = if multi { marked } else { done };
                 div()
                     .id(("check-cell", id as usize))
-                    .w(px(26.))
+                    .w(px(logic::ROW_CHECK_WIDTH))
                     .flex_shrink_0()
                     .flex()
                     // 读屏语义：勾选框的选中态直接进 AccessKit 树（NVDA/UIA 可读）。
@@ -198,12 +200,22 @@ impl OrbitApp {
                             checked_state,
                             if overdue { p.danger } else { p.accent },
                         );
-                        if done && !multi && !crate::theme::reduced_motion() {
+                        // 只对「刚完成的那一条」播一次勾选弹跳（与 completion-flash 同口径）；
+                        // 历史完成行滚入视野不再批量挂载 220ms 逐帧动画。
+                        let pop_seq = self.recent_completion.and_then(|(cid, at, seq)| {
+                            (cid == id
+                                && done
+                                && !multi
+                                && !crate::theme::reduced_motion()
+                                && at.elapsed() < std::time::Duration::from_millis(motion::POP_MS))
+                            .then_some(seq)
+                        });
+                        if let Some(seq) = pop_seq {
                             checkbox
                                 .with_animation(
-                                    ("task-check-pop", id as u64),
-                                    Animation::new(std::time::Duration::from_millis(
-                                        motion::POP_MS,
+                                    ("task-check-pop", seq),
+                                    Animation::new(motion::duration(
+                                        std::time::Duration::from_millis(motion::POP_MS),
                                     ))
                                     .with_easing(motion::spring_ease()),
                                     |el, delta| {
@@ -219,173 +231,322 @@ impl OrbitApp {
                     })
             })
             .child({
-                let mut cell = div()
-                    .flex_1()
-                    .min_w_0()
-                    .pr(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(crate::theme::font(FONT_SM))
-                            .when(done, |style| style.line_through().text_color(p.faint))
-                            .child(widgets::highlighted_text(
-                                &task.title,
-                                self.keyword.trim(),
-                                if done { p.faint } else { p.ink },
-                                p.accent,
-                                FONT_SM,
-                                done,
-                            )),
-                    );
-
-                // A23：逾期行元信息首位红胶囊（Tauri `task-overdue-badge` 同款）。
-                if overdue {
-                    cell = cell.child(
-                        div()
-                            .flex_shrink_0()
-                            .rounded(px(crate::theme::radius_chip()))
-                            .bg(p.danger.opacity(0.10))
-                            .px(px(5.))
-                            .py(px(1.))
-                            .text_size(crate::theme::font(11.))
-                            .text_color(p.danger)
-                            .child("已逾期"),
-                    );
-                }
-
-                // 行元信息：描述/重复/时长/主标签（React 行内 chips 的精简档，
-                // 只读快照字段，不额外查库）。描述图标开启悬浮预览时按本机
-                // 延迟弹出完整描述（设置页「描述预览」开关/延迟即时生效）。
-                if let Some(description) = task
-                    .description
-                    .as_deref()
-                    .filter(|text| !text.trim().is_empty())
-                {
-                    if self.desc_preview_enabled {
-                        let button = Button::new(("desc-preview", id as usize))
-                            .ghost()
-                            .compact()
-                            .w(px(14.))
-                            .h(px(14.))
-                            .icon(widgets::icon(icons::WRAP, 12., p.faint));
-                        cell = cell.child(crate::ui::tooltip::trigger_delay(
-                            ("tip-desc", id as usize),
-                            SharedString::from(description.to_string()),
-                            std::time::Duration::from_millis(self.desc_preview_delay_ms),
-                            button,
-                            cx,
+                if logbook {
+                    // Logbook 标题弹性列（方案 A）：左侧固定 34px 元信息图标槽（最多 2 枚图标，
+                    // 全部元信息汇总进 tooltip），右侧标题独占剩余弹性宽度并截断。
+                    let mut meta_icons: Vec<(&'static str, Hsla)> = Vec::new();
+                    let mut meta_tips: Vec<String> = Vec::new();
+                    if let Some(reminder) = reminder {
+                        let color = if reminder.fired { p.danger } else { p.faint };
+                        meta_icons.push((
+                            if reminder.fired {
+                                "icons/bell-ring.svg"
+                            } else {
+                                "icons/bell.svg"
+                            },
+                            color,
                         ));
-                    } else {
-                        cell = cell.child(widgets::icon(icons::WRAP, 12., p.faint));
+                        meta_tips.push(format!(
+                            "提醒 {}{}",
+                            reminder.clock,
+                            if reminder.fired {
+                                "（已触发）"
+                            } else {
+                                ""
+                            }
+                        ));
                     }
-                }
-                if task.repeat_mode > 0 {
-                    cell = cell.child(widgets::icon("icons/repeat.svg", 12., p.faint));
-                }
-                if let Some(reminder) = reminder {
-                    // Tauri ReminderChip：Bell + HH:mm；已到期且未完成 → BellRing 红态。
-                    let color = if reminder.fired { p.danger } else { p.faint };
-                    cell = cell.child(
+                    if task.repeat_mode > 0 {
+                        meta_icons.push(("icons/repeat.svg", p.faint));
+                        meta_tips.push("重复任务".to_string());
+                    }
+                    if has_relation {
+                        meta_icons.push(("icons/link.svg", p.faint));
+                        meta_tips.push("有关联任务".to_string());
+                    }
+                    if let Some(description) = task
+                        .description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                    {
+                        meta_icons.push((icons::WRAP, p.faint));
+                        let short: String = description.chars().take(80).collect();
+                        meta_tips.push(format!("描述：{short}"));
+                    }
+                    if task.percent_done > 0. && task.percent_done < 100. {
+                        meta_tips.push(format!("完成度 {:.0}%", task.percent_done));
+                    }
+                    if let Some(minutes) = task.duration_minutes.filter(|value| *value > 0) {
+                        meta_tips.push(format!(
+                            "预计 {}",
+                            crate::logic::format_minutes_short(minutes)
+                        ));
+                    }
+
+                    let meta_slot: AnyElement = if meta_tips.is_empty() {
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(color)
-                            .child(widgets::icon(
-                                if reminder.fired {
-                                    "icons/bell-ring.svg"
-                                } else {
-                                    "icons/bell.svg"
-                                },
-                                12.,
-                                color,
-                            ))
-                            .child(reminder.clock),
-                    );
+                            .w(px(logic::LOGBOOK_META_STRIP_WIDTH))
+                            .flex_shrink_0()
+                            .into_any_element()
+                    } else {
+                        let slot = div().w_full().flex().items_center().gap(px(4.)).children(
+                            meta_icons
+                                .iter()
+                                .take(2)
+                                .map(|(icon, color)| widgets::icon(*icon, 12., *color)),
+                        );
+                        crate::ui::tooltip::trigger_styled(
+                            ("logbook-meta-tip", id as usize),
+                            meta_tips.join(" · "),
+                            Some(360.),
+                            |wrap| wrap.w(px(logic::LOGBOOK_META_STRIP_WIDTH)).flex_shrink_0(),
+                            slot,
+                            cx,
+                        )
+                        .into_any_element()
+                    };
+
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr(px(8.))
+                        .flex()
+                        .items_center()
+                        .child(meta_slot)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(crate::theme::font(FONT_SM))
+                                .when(done, |style| style.line_through().text_color(p.faint))
+                                .child(widgets::highlighted_text(
+                                    &task.title,
+                                    self.keyword.trim(),
+                                    if done { p.faint } else { p.ink },
+                                    p.accent,
+                                    FONT_SM,
+                                    done,
+                                )),
+                        )
+                } else {
+                    let mut cell = div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(crate::theme::font(FONT_SM))
+                                .when(done, |style| style.line_through().text_color(p.faint))
+                                .child(widgets::highlighted_text(
+                                    &task.title,
+                                    self.keyword.trim(),
+                                    if done { p.faint } else { p.ink },
+                                    p.accent,
+                                    FONT_SM,
+                                    done,
+                                )),
+                        );
+
+                    // A23：逾期行元信息首位红胶囊（Tauri `task-overdue-badge` 同款）。
+                    if overdue {
+                        cell = cell.child(
+                            div()
+                                .flex_shrink_0()
+                                .rounded(px(crate::theme::radius_chip()))
+                                .bg(p.danger.opacity(0.10))
+                                .px(px(5.))
+                                .py(px(1.))
+                                .text_size(crate::theme::font(11.))
+                                .text_color(p.danger)
+                                .child("已逾期"),
+                        );
+                    }
+
+                    // 行元信息：描述/重复/时长/主标签（React 行内 chips 的精简档，
+                    // 只读快照字段，不额外查库）。描述图标开启悬浮预览时按本机
+                    // 延迟弹出完整描述（设置页「描述预览」开关/延迟即时生效）。
+                    if let Some(description) = task
+                        .description
+                        .as_deref()
+                        .filter(|text| !text.trim().is_empty())
+                    {
+                        if self.desc_preview_enabled {
+                            let button = Button::new(("desc-preview", id as usize))
+                                .ghost()
+                                .compact()
+                                .w(px(14.))
+                                .h(px(14.))
+                                .icon(widgets::icon(icons::WRAP, 12., p.faint));
+                            cell = cell.child(crate::ui::tooltip::trigger_delay(
+                                ("tip-desc", id as usize),
+                                SharedString::from(description.to_string()),
+                                std::time::Duration::from_millis(self.desc_preview_delay_ms),
+                                button,
+                                cx,
+                            ));
+                        } else {
+                            cell = cell.child(widgets::icon(icons::WRAP, 12., p.faint));
+                        }
+                    }
+                    if task.repeat_mode > 0 {
+                        cell = cell.child(widgets::icon("icons/repeat.svg", 12., p.faint));
+                    }
+                    if let Some(reminder) = reminder {
+                        // Tauri ReminderChip：Bell + HH:mm；已到期且未完成 → BellRing 红态。
+                        let color = if reminder.fired { p.danger } else { p.faint };
+                        cell = cell.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(color)
+                                .child(widgets::icon(
+                                    if reminder.fired {
+                                        "icons/bell-ring.svg"
+                                    } else {
+                                        "icons/bell.svg"
+                                    },
+                                    12.,
+                                    color,
+                                ))
+                                .child(reminder.clock),
+                        );
+                    }
+                    if has_relation {
+                        cell = cell.child(widgets::icon("icons/link.svg", 12., p.faint));
+                    }
+                    if task.percent_done > 0. && task.percent_done < 100. {
+                        cell = cell.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(widgets::icon("icons/list-checks.svg", 11., p.faint))
+                                .child(format!("{:.0}%", task.percent_done)),
+                        );
+                    }
+                    if let Some(minutes) = task.duration_minutes.filter(|value| *value > 0) {
+                        cell = cell.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(widgets::icon(icons::CLOCK, 11., p.faint))
+                                .child(crate::logic::format_minutes_short(minutes)),
+                        );
+                    }
+                    for (label_title, label_color) in all_labels.iter().take(2) {
+                        cell = cell.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .h(px(20.))
+                                .px(px(6.))
+                                .rounded(px(crate::theme::radius_chip()))
+                                .bg(p.tag_bg(*label_color))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.tag_fg(*label_color))
+                                .child(label_title.clone()),
+                        );
+                    }
+                    if all_labels.len() > 2 {
+                        cell = cell.child(
+                            div()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(format!("+{}", all_labels.len() - 2)),
+                        );
+                    }
+                    cell
                 }
-                if has_relation {
-                    cell = cell.child(widgets::icon("icons/link.svg", 12., p.faint));
-                }
-                if task.percent_done > 0. && task.percent_done < 100. {
-                    cell = cell.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(widgets::icon("icons/list-checks.svg", 11., p.faint))
-                            .child(format!("{:.0}%", task.percent_done)),
-                    );
-                }
-                if let Some(minutes) = task.duration_minutes.filter(|value| *value > 0) {
-                    cell = cell.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(widgets::icon(icons::CLOCK, 11., p.faint))
-                            .child(crate::logic::format_minutes_short(minutes)),
-                    );
-                }
-                for (label_title, label_color) in all_labels.iter().take(2) {
-                    cell = cell.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .h(px(20.))
-                            .px(px(6.))
-                            .rounded(px(crate::theme::radius_chip()))
-                            .bg(p.tag_bg(*label_color))
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.tag_fg(*label_color))
-                            .child(label_title.clone()),
-                    );
-                }
-                if all_labels.len() > 2 {
-                    cell = cell.child(
-                        div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(format!("+{}", all_labels.len() - 2)),
-                    );
-                }
-                cell
             })
-            .child(
-                div()
-                    .w(px(120.))
+            .when(!logbook, |row| {
+                row.child(
+                    div()
+                        .w(px(logic::ROW_DUE_WIDTH))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(if overdue {
+                            p.danger
+                        } else if done {
+                            p.faint
+                        } else {
+                            p.muted
+                        })
+                        .child(
+                            task.due_date
+                                .map(|due| date_utils::format_due_label(due, now))
+                                .unwrap_or_else(|| "—".into()),
+                        ),
+                )
+            })
+            .when(logbook, |row| {
+                // Logbook 独立「标签」列：彩色胶囊原色板，最多 2 枚 + 「+N」，无标签占位「—」。
+                let mut tags = div()
+                    .w(px(logic::LOGBOOK_TAG_WIDTH))
                     .flex_shrink_0()
-                    .whitespace_nowrap()
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(if overdue {
-                        p.danger
-                    } else if done {
-                        p.faint
-                    } else {
-                        p.muted
-                    })
-                    .child(
-                        task.due_date
-                            .map(|due| date_utils::format_due_label(due, now))
-                            .unwrap_or_else(|| "—".into()),
-                    ),
-            )
+                    .min_w_0();
+                if all_labels.is_empty() {
+                    tags = tags.child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.faint)
+                            .child("—"),
+                    );
+                } else {
+                    for (label_title, label_color) in all_labels.iter().take(2) {
+                        tags = tags.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_w_0()
+                                .max_w(px(64.))
+                                .flex_shrink_0()
+                                .h(px(20.))
+                                .px(px(6.))
+                                .rounded(px(crate::theme::radius_chip()))
+                                .bg(p.tag_bg(*label_color))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.tag_fg(*label_color))
+                                .child(div().min_w_0().truncate().child(label_title.clone())),
+                        );
+                    }
+                    if all_labels.len() > 2 {
+                        tags = tags.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(format!("+{}", all_labels.len() - 2)),
+                        );
+                    }
+                }
+                row.child(tags)
+            })
             .child(
                 div()
-                    .w(px(92.))
+                    .w(px(logic::ROW_PRIORITY_WIDTH))
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .flex()
@@ -399,7 +560,31 @@ impl OrbitApp {
                             .child(priority_label(task.priority)),
                     ),
             )
-            .child(project_cell);
+            .child(project_cell)
+            .when(logbook, |row| {
+                // Logbook「完成」列：本地 HH:mm；原截止日期与完整完成时刻放进悬停提示。
+                let completed = task
+                    .done_at
+                    .map(|ms| format!("完成于 {}", date_utils::format_date_time(ms)))
+                    .unwrap_or_else(|| "完成时间未知".to_string());
+                let due_tip = task
+                    .due_date
+                    .map(|due| format!("原截止 {}", date_utils::format_due_label(due, now)))
+                    .unwrap_or_else(|| "无截止日期".to_string());
+                row.child(crate::ui::tooltip::trigger_styled(
+                    ("logbook-done-tip", id as usize),
+                    format!("{completed} · {due_tip}"),
+                    Some(320.),
+                    |wrap| wrap.w(px(logic::LOGBOOK_DONE_TIME_WIDTH)).flex_shrink_0(),
+                    div()
+                        .w_full()
+                        .whitespace_nowrap()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(logic::logbook_done_clock(task.done_at)),
+                    cx,
+                ))
+            });
 
         if layout == TableLayout::Table {
             row = row
@@ -428,103 +613,119 @@ impl OrbitApp {
         }
 
         row = row
-            .child({
-                // 我的一天快捷钮（今日已加入时实心高亮；Tauri 行尾同入口）。
-                let tip = if my_day_today {
-                    "移出我的一天"
-                } else {
-                    "加入我的一天"
-                };
-                let button = widgets::icon_button(
-                    &p,
-                    ("myday-task", id as usize),
-                    icons::SUNRISE,
-                    24.,
-                    my_day_today,
-                )
-                .aria_label(tip)
-                .when(my_day_today, |style| {
-                    style.text_color(Hsla::from(rgb(crate::theme::my_day_hex())))
+            .when(!logbook, |row| {
+                row.child({
+                    // 我的一天快捷钮（今日已加入时实心高亮；Tauri 行尾同入口）。
+                    let tip = if my_day_today {
+                        "移出我的一天"
+                    } else {
+                        "加入我的一天"
+                    };
+                    let button = widgets::icon_button(
+                        &p,
+                        ("myday-task", id as usize),
+                        icons::SUNRISE,
+                        24.,
+                        my_day_today,
+                    )
+                    .aria_label(tip)
+                    .when(my_day_today, |style| {
+                        style.text_color(Hsla::from(rgb(crate::theme::my_day_hex())))
+                    })
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.toggle_my_day(id, my_day_today, cx)
+                        },
+                    ));
+                    crate::ui::tooltip::trigger_styled(
+                        ("myday-task-tip", id as usize),
+                        tip,
+                        None,
+                        |inner| inner.w(px(24.)).flex_shrink_0(),
+                        button,
+                        cx,
+                    )
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.toggle_my_day(id, my_day_today, cx)
-                }));
-                crate::ui::tooltip::trigger_styled(
-                    ("myday-task-tip", id as usize),
-                    tip,
-                    None,
-                    |inner| inner.flex_shrink_0(),
-                    button,
-                    cx,
-                )
-            })
-            .child({
-                let tip = if favorite { "取消收藏" } else { "收藏" };
-                let button =
-                    widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
-                        .aria_label(tip)
-                        .when(favorite, |style| {
-                            style.text_color(Hsla::from(rgb(crate::theme::favorite_hex())))
-                        })
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                .child({
+                    let tip = if favorite { "取消收藏" } else { "收藏" };
+                    let button = widgets::icon_button(
+                        &p,
+                        ("fav-task", id as usize),
+                        icons::STAR,
+                        24.,
+                        favorite,
+                    )
+                    .aria_label(tip)
+                    .when(favorite, |style| {
+                        style.text_color(Hsla::from(rgb(crate::theme::favorite_hex())))
+                    })
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
                             this.set_favorite(id, !favorite, cx)
-                        }));
-                crate::ui::tooltip::trigger_styled(
-                    ("fav-task-tip", id as usize),
-                    tip,
-                    None,
-                    |inner| inner.flex_shrink_0(),
-                    button,
-                    cx,
-                )
+                        },
+                    ));
+                    crate::ui::tooltip::trigger_styled(
+                        ("fav-task-tip", id as usize),
+                        tip,
+                        None,
+                        |inner| inner.w(px(24.)).flex_shrink_0(),
+                        button,
+                        cx,
+                    )
+                })
             })
-            .when(
-                self.selection.quick_view() == Some(QuickView::Done) && done,
-                |row| {
-                    row.child({
-                        let button = widgets::icon_button(
-                            &p,
-                            ("restore-task", id as usize),
-                            icons::ARCHIVE_RESTORE,
-                            24.,
-                            false,
-                        )
-                        .aria_label("恢复为待办")
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| this.toggle_task(id, true, cx),
-                        ));
-                        crate::ui::tooltip::trigger_styled(
-                            ("restore-task-tip", id as usize),
-                            "恢复为待办",
-                            None,
-                            |inner| inner.flex_shrink_0(),
-                            button,
-                            cx,
-                        )
-                    })
-                    .child({
-                        let button = widgets::icon_button(
-                            &p,
-                            ("delete-task", id as usize),
-                            icons::TRASH,
-                            24.,
-                            false,
-                        )
-                        .aria_label("删除")
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| this.delete_task(id, cx),
-                        ));
-                        crate::ui::tooltip::trigger_styled(
-                            ("delete-task-tip", id as usize),
-                            "删除（可撤销）",
-                            None,
-                            |inner| inner.flex_shrink_0(),
-                            button,
-                            cx,
-                        )
-                    })
-                },
-            )
+            .when(logbook, |row| {
+                // Logbook 行尾固定两枚 24px 按钮（48px 槽）：恢复 + 更多。
+                // 常驻显示而非悬停才显形，键盘 Tab 与读屏均可达；完整动作走更多菜单/右键。
+                row.child({
+                    let button = widgets::icon_button(
+                        &p,
+                        ("restore-task", id as usize),
+                        icons::ARCHIVE_RESTORE,
+                        24.,
+                        false,
+                    )
+                    .aria_label("恢复为待办")
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| this.toggle_task(id, true, cx),
+                    ));
+                    crate::ui::tooltip::trigger_styled(
+                        ("restore-task-tip", id as usize),
+                        "恢复为待办",
+                        None,
+                        |inner| inner.w(px(24.)).flex_shrink_0(),
+                        button,
+                        cx,
+                    )
+                })
+                .child({
+                    let button = widgets::icon_button(
+                        &p,
+                        ("more-task", id as usize),
+                        icons::MORE,
+                        24.,
+                        false,
+                    )
+                    .aria_label("更多操作")
+                    .on_click(cx.listener(
+                        move |this, event: &ClickEvent, window, cx| {
+                            let position = match event {
+                                ClickEvent::Mouse(click) => click.down.position,
+                                _ => window.mouse_position(),
+                            };
+                            this.open_task_menu(id, position, window, cx);
+                        },
+                    ));
+                    crate::ui::tooltip::trigger_styled(
+                        ("more-task-tip", id as usize),
+                        "更多操作（同右键菜单）",
+                        None,
+                        |inner| inner.w(px(24.)).flex_shrink_0(),
+                        button,
+                        cx,
+                    )
+                })
+            })
             .when(self.prefs.sort_key == SortKey::Manual, {
                 let drag_entity = drag_entity.clone();
                 let title = task.title.clone();
