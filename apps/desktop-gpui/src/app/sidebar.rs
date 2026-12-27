@@ -383,7 +383,7 @@ impl OrbitApp {
         // 侧栏滚动条：内容溢出时才出现（Argus layout.rs 滚动时给右内边距让位）。
         let sidebar_scrollable = f32::from(self.sidebar_scroll.max_offset().y) > 0.5;
         // 滚轮命中只通知侧栏视图自身（不显式 notify 宿主）：宿主观察者不触发，
-        // 工具栏/页头/状态栏等同级缓存子树在侧栏滚动帧保持命中。
+        // 工具栏/页头等同级缓存子树在侧栏滚动帧保持命中。
         let scroll_target = self
             .sidebar_view
             .as_ref()

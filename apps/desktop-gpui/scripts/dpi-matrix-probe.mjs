@@ -41,7 +41,7 @@ if (!existsSync(exe)) {
 mkdirSync(dataDir, { recursive: true });
 
 const GEOMETRY =
-  /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=([\d.]+))? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+) table_header=([\d.]+)(?: scale=([\d.]+))?/;
+  /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=([\d.]+))? titlebar=([\d.]+) tabs=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+) table_header=([\d.]+)(?: scale=([\d.]+))?/;
 
 // 双色板由明暗自动驱动：浅色 = 飞书，深色 = Linear（不再暴露皮肤/预设）。
 const THEMES = [
@@ -76,15 +76,6 @@ const SURFACES = [
   { name: "settings-search", env: { ORBIT_START_PAGE: "settings", ORBIT_START_SETTINGS_SEARCH: "同步" } },
 ];
 
-const fontScaleFor = (level) => {
-  switch (level) {
-    case 0: return 12 / 13;
-    case 1: return 1;
-    case 2: return 14 / 13;
-    case 3: return 15 / 13;
-    default: return 16 / 13;
-  }
-};
 
 const scenarios = [];
 if (quick) {
@@ -206,23 +197,18 @@ function runScenario(scenario) {
         firstFrameMs: match[3] ? Number(match[3]) : null,
         titlebar: Number(match[4]),
         tabs: Number(match[5]),
-        status: Number(match[6]),
-        nav: Number(match[7]),
-        details: Number(match[8]),
-        row: Number(match[9]),
-        groupHeader: Number(match[10]),
-        tableHeader: Number(match[11]),
-        scale: match[12] ? Number(match[12]) : null,
+        nav: Number(match[6]),
+        details: Number(match[7]),
+        row: Number(match[8]),
+        groupHeader: Number(match[9]),
+        tableHeader: Number(match[10]),
+        scale: match[11] ? Number(match[11]) : null,
       };
       firstFrameMs = actual.firstFrameMs;
       hostScale = actual.scale;
       const failures = [];
       if (actual.window !== scenario.window) {
         failures.push(`window: expected ${scenario.window}, got ${actual.window}`);
-      }
-      const expectedStatus = 24 + (12 * fontScaleFor(scenario.font) - 12) * 1.4;
-      if (Math.abs(actual.status - expectedStatus) > 0.05) {
-        failures.push(`status: expected ${expectedStatus.toFixed(2)}, got ${actual.status}`);
       }
       const expectedGeometry = {
         titlebar: 48,

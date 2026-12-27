@@ -4,7 +4,7 @@
  *
  * 启动 release 版 orbit-gpui（临时数据目录 + 不透明窗口），读取
  * `ORBIT_GEOMETRY_PROBE=1` 打印的首帧几何，与 Arke 规格基线逐项比对：
- *   标题栏 48 / 工具行 44 / 状态行 24 / 侧导航 248 / 详情 348 / 行 32 / 分组头 30 / 表头 30
+ *   标题栏 48 / 工具行 44 / 侧导航 248 / 详情 348 / 行 32 / 分组头 30 / 表头 30
  *
  * 用法：node scripts/check-geometry.mjs [exe路径]
  * 退出码 0 = 全部相等；1 = 缺探针行或数值不符；2 = 可执行文件不存在。
@@ -20,7 +20,6 @@ const dataDir = join(root, "target", "tmp", "geometry-profile");
 const expected = {
   titlebar: 48,
   tabs: 44,
-  status: 24,
   nav: 248,
   details: 348,
   row: 32,
@@ -64,19 +63,18 @@ const timer = setTimeout(() => {
 function onData(chunk) {
   buffer += chunk.toString();
   const match = buffer.match(
-    /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=[\d.]+)? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+) table_header=([\d.]+)/,
+    /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=[\d.]+)? titlebar=([\d.]+) tabs=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+) table_header=([\d.]+)/,
   );
   if (!match) return;
   const actual = {
     window: `${match[1]}x${match[2]}`,
     titlebar: Number(match[3]),
     tabs: Number(match[4]),
-    status: Number(match[5]),
-    nav: Number(match[6]),
-    details: Number(match[7]),
-    row: Number(match[8]),
-    group_header: Number(match[9]),
-    table_header: Number(match[10]),
+    nav: Number(match[5]),
+    details: Number(match[6]),
+    row: Number(match[7]),
+    group_header: Number(match[8]),
+    table_header: Number(match[9]),
   };
   const failures = Object.entries(expected)
     .filter(([key, value]) => actual[key] !== value)

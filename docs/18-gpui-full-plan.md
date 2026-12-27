@@ -428,7 +428,7 @@ apps/desktop-gpui/
 - **设置**：新增「冲突记录」分区（恢复/忽略/清空，表名中文映射）、导航搜索、未引用附件清理。
 - **日期时间选择器**：新建/详情「自定义…」打开月历 + 时/分步进 + 清除/取消/确定。
 - **可访问性与验收**：侧导航/任务行补 `Role::Button` + `aria_label`；`ORBIT_GEOMETRY_PROBE=1`
-  打印窗口与标题栏/页签/状态栏/侧栏/详情/行高常量。
+  打印窗口与标题栏/页签/侧栏/详情/行高常量（底部状态栏已于 2026-12-27 撤除）。
 - **构建**：`build_gpui.bat` 本机自适应（vswhere / Strawberry perl / 仓库内 target），
   避开机器级 `CARGO_TARGET_DIR=C:\wt` 与其他 checkout 的目录锁。
 

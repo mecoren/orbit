@@ -1200,14 +1200,7 @@ fn high_contrast_palette_meets_wcag_aaa_for_text() {
 
 #[test]
 fn argus_source_geometry_constants() {
-    // Arke 口径：侧栏 248 / 纸面外距 4 / 状态行 24 / 工具行 44。
-    assert_eq!(theme::STATUS_HEIGHT, 24.);
-    assert_eq!(theme::status_height_for(1.0), 24., "默认字号档不漂移");
-    assert_eq!(
-        theme::status_height_for(1.25),
-        28.2,
-        "放大档按 12px×1.4 行高增长"
-    );
+    // Arke 口径：侧栏 248 / 纸面外距 4 / 工具行 44（底部状态栏已撤）。
     assert_eq!(tokens::ROW_HEIGHT, 32.);
     assert_eq!(tokens::TABLE_HEADER_HEIGHT, 30.);
     assert_eq!(tokens::GROUP_HEADER_HEIGHT, 30.);
@@ -3922,14 +3915,6 @@ fn dpi_theme_font_layout_matrix_has_no_escape() {
                 assert!(device_w >= theme::WINDOW_MIN_WIDTH);
                 assert!(device_h >= theme::WINDOW_MIN_HEIGHT);
                 for level in 0..=4u32 {
-                    let font_scale = gpui_settings::Settings::font_scale_for_level(level);
-                    let status_h = theme::status_height_for(font_scale);
-                    assert!(status_h.is_finite());
-                    assert!(status_h >= theme::STATUS_HEIGHT - 2.0);
-                    assert!(
-                        status_h <= theme::STATUS_HEIGHT + 5.0,
-                        "字号档 {level} 状态栏高度失控：{status_h}"
-                    );
                     for nav_input in nav_inputs {
                         let nav = if width < 1024. {
                             theme::NAV_RAIL
@@ -3956,10 +3941,7 @@ fn dpi_theme_font_layout_matrix_has_no_escape() {
                                 content >= 150.,
                                 "窗口 {width}×{height}、{dark}、DPI {scale}、字号 {level}、                                 nav {nav}、details {details} 内容区被挤到 {content}"
                             );
-                            assert!(
-                                height - theme::TOOLBAR_HEIGHT - theme::TAB_BAR_HEIGHT - status_h
-                                    > 450.
-                            );
+                            assert!(height - theme::TOOLBAR_HEIGHT - theme::TAB_BAR_HEIGHT > 450.);
                             scenarios += 1;
                         }
                     }

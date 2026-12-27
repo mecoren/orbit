@@ -512,19 +512,6 @@ pub const CAPTION_BUTTON_HEIGHT: f32 = TOOLBAR_HEIGHT;
 /// 页面工具行：44 高（Arke 面板工具条）。
 pub const TAB_BAR_HEIGHT: f32 = 44.;
 pub const TAB_BAR_GAP: f32 = 0.;
-/// 纸内底部状态行：24 高（Arke 状态行）。
-pub const STATUS_HEIGHT: f32 = 24.;
-
-/// 状态栏行高随字号档增长（默认档等于 24）。
-pub fn status_height() -> Pixels {
-    px(status_height_for(font_scale()))
-}
-
-/// 状态栏高度的纯公式（`scale` = 字号档缩放），供单测与几何探针复用。
-pub fn status_height_for(scale: f32) -> f32 {
-    STATUS_HEIGHT + (12. * scale - 12.) * 1.4
-}
-
 /// 侧导航（Arke 规格）：默认 248 / 折叠 52 / 区间 180–420 / 内缩 8 / 键盘步进 16。
 pub const NAV_WIDTH: f32 = 248.;
 pub const NAV_RAIL: f32 = 52.;

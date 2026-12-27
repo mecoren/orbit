@@ -1,8 +1,8 @@
-//! 壳层控件：窗口按钮、页面页签、侧导航行、状态栏片段。
+//! 壳层控件：窗口按钮、页面页签、侧导航行、徽标。
 //!
 //! 几何照 Argus `layout.rs`：标题栏 48、窗口按钮 46×48（hover 满高）、导航行 36（选中
-//! accent_soft + 左侧 3px 条）、状态栏 31（12px 字 + 上下 6/8）。顶部页签行
-//! 已随「统计/回收站移入侧栏」撤销，`tab` 仅留作历史原语。
+//! accent_soft + 左侧 3px 条）。顶部页签行与底部状态栏均已撤，
+//! `tab` 仅留作历史原语。
 
 #![allow(dead_code)]
 
@@ -439,35 +439,6 @@ pub fn aura_backdrop(palette: &Palette) -> AnyElement {
         .child(div().h(px(150.)).w_full().bg(band))
         .child(div().flex_1().w_full().bg(fade))
         .into_any_element()
-}
-
-/// 状态栏片段：12px、faint、tabular。
-pub fn status_item(palette: &Palette, text: impl Into<SharedString>) -> Div {
-    let text: SharedString = text.into();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(SPACE_SM))
-        .text_size(crate::theme::font(FONT_XS))
-        .text_color(palette.faint)
-        .child(text)
-}
-
-/// 状态栏 figure：标签 faint + 数值 muted（Argus `layout.rs:1431-1490`）。
-pub fn status_figure(
-    palette: &Palette,
-    label: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .whitespace_nowrap()
-        .text_size(crate::theme::font(FONT_XS))
-        .text_color(palette.faint)
-        .child(label.into())
-        .child(div().text_color(palette.muted).child(value.into()))
 }
 
 /// 状态栏胶囊徽标：20 高、px8、1px 边框、999 圆角（Argus 版本号/权限徽标）。

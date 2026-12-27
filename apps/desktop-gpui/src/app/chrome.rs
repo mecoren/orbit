@@ -1,4 +1,4 @@
-//! 壳层顶部/页签/状态栏渲染。
+//! 壳层顶部/页签渲染。
 //!
 //! 拆自 `app.rs`（R5 模块化）：只搬运渲染与菜单构建，状态仍由 `OrbitApp` 持有。
 
@@ -1072,103 +1072,9 @@ impl OrbitApp {
         items
     }
 
-    pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> Div {
-        let p = Palette::current(cx);
-        let (total, undone, done, today) = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| (snapshot.all, snapshot.undone, snapshot.done, snapshot.today))
-            .unwrap_or((0, 0, 0, 0));
-
-        let mut left = div().flex().items_center().gap(px(SPACE_XXL));
-        // Argus 版本徽标：20 高胶囊、1px stroke、点击进「关于 · 更新日志」，
-        // 悬停显示完整版本/构建提示，右键复制版本号。
-        let version_tip = format!("版本 v{VERSION}\n{}", crate::about_data::TECH_STACK_LABEL);
-        let version_badge = div()
-            .id("version-badge")
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(20.))
-            .my(px(-2.))
-            .px(px(8.))
-            .border_1()
-            .border_color(p.stroke)
-            .rounded(px(crate::theme::radius_chip()))
-            .text_size(crate::theme::font(FONT_XS))
-            .text_color(p.muted)
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(|style| style.bg(p.hover).text_color(p.ink))
-            .active(|style| style.bg(p.press))
-            .aria_label("版本与更新日志")
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.about_tab = AboutTab::Changelog;
-                this.switch_page(Page::About, cx);
-            }))
-            .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(format!("v{VERSION}")));
-                cx.stop_propagation();
-            })
-            .child(format!("v{VERSION}"));
-        let pad = theme::list_inset() + 12.;
-        left = left.child(crate::ui::tooltip::trigger(
-            "tip-version-badge",
-            version_tip,
-            version_badge,
-            cx,
-        ));
-        left = left
-            .child(shell::status_figure(&p, "任务", total.to_string()))
-            .child(shell::status_figure(&p, "未完成", undone.to_string()))
-            .child(shell::status_figure(&p, "已完成", done.to_string()))
-            .child(shell::status_figure(&p, "今日", today.to_string()));
-        if self.trash_loaded {
-            left = left.child(shell::status_figure(
-                &p,
-                "回收站",
-                self.trash.len().to_string(),
-            ));
-        }
-
-        let right = div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_XXL))
-            .child(shell::status_item(&p, "本地优先 · 无遥测"))
-            .child(shell::status_item(
-                &p,
-                if self.dark { "深色" } else { "浅色" },
-            ))
-            .child(shell::status_badge(
-                &p,
-                if self.encrypted {
-                    "SQLCipher 加密"
-                } else {
-                    "SQLite 明文"
-                },
-                self.encrypted,
-            ));
-
-        div()
-            .flex_shrink_0()
-            .h(theme::status_height())
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(px(pad))
-            .border_t_1()
-            .border_color(p.stroke)
-            .bg(p.layer)
-            .text_size(crate::theme::font(FONT_XS))
-            .text_color(p.muted)
-            .child(left)
-            .child(right)
-    }
 }
 
-/// 壳层缓存视图：把标题栏 / 页面动作行 / 状态栏 / 待办页内容分别挂到独立
+/// 壳层缓存视图：把标题栏 / 页面动作行 / 待办页内容分别挂到独立
 /// `ViewElement`，宿主以 `.cached(...)` 嵌入（同级，而不是包住滚动视图的祖先）。
 ///
 /// 这些区域只读 `OrbitApp` 状态，因此观察宿主 `notify`：任何显式状态变化都会让
@@ -1185,7 +1091,6 @@ pub(super) struct ChromeView {
 pub(super) enum ChromeKind {
     Toolbar,
     PageBar,
-    StatusBar,
     TodoPage,
     ListBody,
 }
@@ -1212,9 +1117,6 @@ impl Render for ChromeView {
             }
             ChromeKind::PageBar => {
                 app.update(cx, |app, cx| app.page_bar(window, cx).into_any_element())
-            }
-            ChromeKind::StatusBar => {
-                app.update(cx, |app, cx| app.status_bar(cx).into_any_element())
             }
             // 待办页根是 `flex_1` 子项，这里补一层 `size_full` flex 列容器，
             // 让它在缓存的固定外框里仍按剩余高度撑开（表格 `size_full` 依赖它）。

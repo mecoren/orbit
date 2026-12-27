@@ -979,10 +979,9 @@ pub struct OrbitApp {
     table_view: Option<Entity<TableView>>,
     /// 侧栏缓存视图（见 `SidebarView`）：表格滚动 / 页面动画帧直接复用侧栏子树。
     sidebar_view: Option<Entity<sidebar::SidebarView>>,
-    /// 壳层缓存视图（见 `ChromeView`）：标题栏 / 页面动作行 / 状态栏 / 待办页内容。
+    /// 壳层缓存视图（见 `ChromeView`）：标题栏 / 页面动作行 / 待办页内容。
     toolbar_view: Option<Entity<chrome::ChromeView>>,
     page_bar_view: Option<Entity<chrome::ChromeView>>,
-    status_bar_view: Option<Entity<chrome::ChromeView>>,
     todo_page_view: Option<Entity<chrome::ChromeView>>,
     /// 列表主体（虚拟列表 + 滚动条 + 滚轮滑行）独立缓存视图：滚动帧只重渲列表
     /// 子树，不再连带侧栏/工具条/卡片头/筛选条整页重建（与 `TableView` 同模式）。
@@ -1641,7 +1640,6 @@ impl OrbitApp {
             sidebar_view: None,
             toolbar_view: None,
             page_bar_view: None,
-            status_bar_view: None,
             todo_page_view: None,
             list_body_view: std::cell::OnceCell::new(),
             table_context_seen: std::cell::Cell::new(None),
@@ -4611,13 +4609,12 @@ impl Render for OrbitApp {
                 .unwrap_or(0);
             log::info!(
                 target: "orbit::geometry",
-                "window={}x{} first_frame_ms={} titlebar={} tabs={} status={} nav={} details={} row={} group_header={} table_header={} scale={}",
+                "window={}x{} first_frame_ms={} titlebar={} tabs={} nav={} details={} row={} group_header={} table_header={} scale={}",
                 bounds.size.width,
                 bounds.size.height,
                 first_frame_ms,
                 theme::TOOLBAR_HEIGHT,
                 theme::TAB_BAR_HEIGHT,
-                f32::from(theme::status_height()),
                 theme::NAV_WIDTH,
                 theme::DETAILS_WIDTH,
                 theme::row_height(),
@@ -5059,23 +5056,8 @@ impl Render for OrbitApp {
                         ),
                     );
                 }
-                let app_entity = cx.entity();
-                let view = self
-                    .status_bar_view
-                    .get_or_insert_with(|| {
-                        cx.new(|cx| {
-                            chrome::ChromeView::new(chrome::ChromeKind::StatusBar, app_entity, cx)
-                        })
-                    })
-                    .clone();
-                paper = paper.child(content).child(
-                    view.cached(
-                        gpui::StyleRefinement::default()
-                            .w_full()
-                            .h(theme::status_height())
-                            .flex_shrink_0(),
-                    ),
-                );
+                // 底部状态栏已撤（计数与侧栏重复、版本走左下「关于」），内容直接铺满纸面底部。
+                paper = paper.child(content);
                 div()
                     .flex()
                     .flex_1()
@@ -5214,7 +5196,8 @@ impl Render for OrbitApp {
                 let token = undo.token;
                 // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
                 // 无投影；pl12/pr8/py10、gap10、13px、图标 16；进 250ms 上移淡入。
-                let base_bottom = f32::from(theme::status_height()) + 9.;
+                // 底部状态栏已撤，撤销条与普通 Toast 栈同口径贴右下 20/40。
+                let base_bottom = 40.;
                 root_children.push(
                     div()
                         .absolute()
