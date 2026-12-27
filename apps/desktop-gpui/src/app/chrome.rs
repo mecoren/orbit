@@ -1167,3 +1167,64 @@ impl OrbitApp {
             .child(right)
     }
 }
+
+/// 壳层缓存视图：把标题栏 / 页面动作行 / 状态栏 / 待办页内容分别挂到独立
+/// `ViewElement`，宿主以 `.cached(...)` 嵌入（同级，而不是包住滚动视图的祖先）。
+///
+/// 这些区域只读 `OrbitApp` 状态，因此观察宿主 `notify`：任何显式状态变化都会让
+/// 宿主 notify，观察者随之 `cx.notify()` 使缓存失效；表格 / 侧栏滚动帧只通知它们
+/// 各自的视图，宿主观察者不触发，这些同级缓存子树直接复用上一帧 prepaint/paint。
+pub(super) struct ChromeView {
+    app: WeakEntity<OrbitApp>,
+    kind: ChromeKind,
+    /// 订阅必须持有：drop 即退订。
+    _app_sub: gpui::Subscription,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ChromeKind {
+    Toolbar,
+    PageBar,
+    StatusBar,
+    TodoPage,
+}
+
+impl ChromeView {
+    pub(super) fn new(kind: ChromeKind, app: Entity<OrbitApp>, cx: &mut Context<Self>) -> Self {
+        let sub = cx.observe(&app, |_, _, cx| cx.notify());
+        Self {
+            app: app.downgrade(),
+            kind,
+            _app_sub: sub,
+        }
+    }
+}
+
+impl Render for ChromeView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(app) = self.app.upgrade() else {
+            return div().into_any_element();
+        };
+        match self.kind {
+            ChromeKind::Toolbar => {
+                app.update(cx, |app, cx| app.toolbar(window, cx).into_any_element())
+            }
+            ChromeKind::PageBar => {
+                app.update(cx, |app, cx| app.page_bar(window, cx).into_any_element())
+            }
+            ChromeKind::StatusBar => {
+                app.update(cx, |app, cx| app.status_bar(cx).into_any_element())
+            }
+            // 待办页根是 `flex_1` 子项，这里补一层 `size_full` flex 列容器，
+            // 让它在缓存的固定外框里仍按剩余高度撑开（表格 `size_full` 依赖它）。
+            ChromeKind::TodoPage => app.update(cx, |app, cx| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(app.todo_page(window, cx))
+                    .into_any_element()
+            }),
+        }
+    }
+}

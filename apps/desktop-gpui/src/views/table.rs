@@ -945,24 +945,24 @@ impl TableView {
                         .update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
                 })
                 .on_key_down(
-                    cx.listener(move |_this, event: &KeyDownEvent, _window, cx| {
+                    move |event: &KeyDownEvent, _window: &mut Window, cx: &mut App| {
                         if matches!(event.keystroke.key.as_str(), "space" | "enter") {
                             cx.stop_propagation();
                             let _ = app_select_key
                                 .update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
                         }
-                    }),
+                    },
                 )
                 .when(checked, |style| {
                     style
                         .bg(p.accent)
                         .child(widgets::glyph("icons/check.svg", 13.).text_color(p.on_accent))
                 })
-                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
                     cx.stop_propagation();
                     let _ =
                         app_select.update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
-                }))
+                })
         } else {
             div()
                 .id(("table-checkbox", task_id as usize))
@@ -985,24 +985,24 @@ impl TableView {
                         .update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
                 })
                 .on_key_down(
-                    cx.listener(move |_this, event: &KeyDownEvent, _window, cx| {
+                    move |event: &KeyDownEvent, _window: &mut Window, cx: &mut App| {
                         if matches!(event.keystroke.key.as_str(), "space" | "enter") {
                             cx.stop_propagation();
                             let _ = app_toggle_key
                                 .update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
                         }
-                    }),
+                    },
                 )
                 .when(done, |style| {
                     style
                         .bg(p.accent)
                         .child(widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent))
                 })
-                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
                     cx.stop_propagation();
                     let _ =
                         app_toggle.update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
-                }))
+                })
         };
 
         let title_cell = div()
@@ -1248,12 +1248,12 @@ impl TableView {
                         })
                         .hover(move |style| style.bg(p.hover.opacity(0.6)))
                         .child(widgets::glyph(widgets::icons::SUNRISE, 16.))
-                        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                        .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
                             cx.stop_propagation();
                             let _ = app_my_day.update(cx, |app, cx| {
                                 app.toggle_my_day_public(task_id, my_day_today, cx)
                             });
-                        })),
+                        }),
                     cx,
                 ))
                 .child(crate::ui::tooltip::trigger_styled(
@@ -1274,12 +1274,12 @@ impl TableView {
                         .text_color(star_color)
                         .hover(move |style| style.bg(p.hover.opacity(0.6)))
                         .child(widgets::glyph(star_icon, 16.))
-                        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                        .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
                             cx.stop_propagation();
                             let _ = app_star.update(cx, |app, cx| {
                                 app.set_favorite_public(task_id, !favorite, cx)
                             });
-                        })),
+                        }),
                     cx,
                 ))
                 .into_any_element(),
@@ -1306,8 +1306,12 @@ impl TableView {
             )))
             .aria_selected(selected)
             .focus_visible(move |style| style.bg(p.accent_soft()))
-            .on_key_down(cx.listener(move |_this, event: &KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
+            .on_key_down(
+                move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| match event
+                    .keystroke
+                    .key
+                    .as_str()
+                {
                     "enter" => {
                         let _ = app_key.update(cx, |app, cx| {
                             app.row_click(task_id, false, false, window, cx)
@@ -1329,8 +1333,8 @@ impl TableView {
                         cx.stop_propagation();
                     }
                     _ => {}
-                }
-            }))
+                },
+            )
             .when(selected, move |style| style.bg(p.accent_soft()))
             // Argus delegate.rs 812-822：选中行的左缘 3px 强调条（上下各让 8px）。
             .when(selected, move |row| {
@@ -1360,24 +1364,26 @@ impl TableView {
             })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
+                move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                     let _ = app_menu.update(cx, |app, cx| {
                         app.open_task_menu(task_id, event.position, window, cx)
                     });
                     cx.stop_propagation();
-                }),
+                },
             )
-            .on_click(cx.listener(move |_this, event: &ClickEvent, window, cx| {
-                let (shift, control) = match event {
-                    ClickEvent::Mouse(click) => {
-                        (click.down.modifiers.shift, click.down.modifiers.control)
-                    }
-                    _ => (false, false),
-                };
-                let _ = app_click.update(cx, |app, cx| {
-                    app.row_click(task_id, shift, control, window, cx)
-                });
-            }))
+            .on_click(
+                move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let (shift, control) = match event {
+                        ClickEvent::Mouse(click) => {
+                            (click.down.modifiers.shift, click.down.modifiers.control)
+                        }
+                        _ => (false, false),
+                    };
+                    let _ = app_click.update(cx, |app, cx| {
+                        app.row_click(task_id, shift, control, window, cx)
+                    });
+                },
+            )
             .into_any_element()
     }
 }
@@ -1527,14 +1533,16 @@ impl Render for TableView {
         let table_bounds = self.table_bounds.clone();
         let drag_view = cx.entity().downgrade();
         let drop_view = drag_view.clone();
+        let root_focus = self.focus.clone();
+        let header = self.table_header(&p, cx);
         div()
             .id("table-root")
             .relative()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            // 作为 `.cached(...)` 子视图根：填满调用方给的外框（不再用 flex_1，
+            // 根节点不参与外层 flex 分配）。
+            .size_full()
             .role(Role::Table)
             .aria_label("任务表格")
             // 表级唯一 Tab 停靠点：行不再逐行进入 Tab 序列，方向键由宿主根路由
@@ -1550,9 +1558,9 @@ impl Render for TableView {
                     inset: true,
                 }])
             })
-            .on_click(cx.listener(|this, _: &ClickEvent, window, _cx| {
-                this.focus.focus(window, _cx);
-            }))
+            .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                root_focus.focus(window, cx);
+            })
             .on_prepaint(move |bounds, _window, _cx| table_bounds.set(Some(bounds)))
             .on_drag_move::<ColumnDrag>(move |event: &DragMoveEvent<ColumnDrag>, _window, cx| {
                 let x = f32::from(event.event.position.x);
@@ -1561,7 +1569,7 @@ impl Render for TableView {
             .on_drop(move |_drag: &ColumnDrag, _window, cx| {
                 let _ = drop_view.update(cx, |this, cx| this.end_column_drag(cx));
             })
-            .child(self.table_header(&p, cx))
+            .child(header)
             .child(body)
             .when_some(wash, |table, wash| table.child(wash))
             .when_some(strip, |table, strip| table.child(strip))
@@ -1683,6 +1691,7 @@ impl TableView {
     /// 表头：可选列按宿主顺序渲染；开始/截止可点击排序；每列右缘 5px 可拖宽。
     fn table_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let sort_app = self.app.clone();
+        let table_entity = cx.entity().downgrade();
         let sort_options: Vec<SelectOption> = SortKey::ALL
             .iter()
             .map(|key| SelectOption::new(key.label(), *key == self.sort_key))
@@ -1702,7 +1711,7 @@ impl TableView {
             .text_size(crate::theme::font(FONT_XS))
             .font_weight(crate::theme::body_weight())
             .text_color(p.muted)
-            .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx));
+            .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT));
         for column in &self.order {
             if self.hidden.contains(column) {
                 continue;
@@ -1743,13 +1752,12 @@ impl TableView {
                         widgets::icon_button(p, "table-columns", "icons/columns-3.svg", 24., false)
                             .flex_shrink_0()
                             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_column_menu(
-                                    orbit_menu::trigger_anchor(&trigger_bounds, window),
-                                    window,
-                                    cx,
-                                )
-                            }))
+                            .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                let anchor = orbit_menu::trigger_anchor(&trigger_bounds, window);
+                                let _ = table_entity.update(cx, |this, cx| {
+                                    this.open_column_menu(anchor, window, cx)
+                                });
+                            })
                     }),
             )
             .into_any_element()
@@ -1790,9 +1798,9 @@ impl TableView {
                 })
                 .hover(move |style| style.bg(palette.hover))
                 .active(move |style| style.bg(palette.press))
-                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
                     let _ = app.update(cx, |app, cx| app.set_sort_public(key.key(), cx));
-                }))
+                })
                 .child(column.label())
                 .when(active, |cell| {
                     cell.child(widgets::glyph(
@@ -1818,6 +1826,7 @@ impl TableView {
         let prepaint_bounds = handle_bounds.clone();
         let resize_group: SharedString = format!("col-resize-{}", column.index()).into();
         let dragging = self.resize.is_some_and(|(col, _, _)| col == column);
+        let resize_view = cx.entity().downgrade();
         cell = cell.child(
             div()
                 .id(("table-col-resize", column.index()))
@@ -1830,58 +1839,65 @@ impl TableView {
                 .group(resize_group.clone())
                 .on_prepaint(move |bounds, _window, _cx| prepaint_bounds.set(Some(bounds)))
                 // C7：边缘静止 700ms 出「拖动调整宽度，双击自动调整」提示（Argus 同款）。
-                .on_hover(cx.listener({
+                .on_hover({
                     let handle_bounds = handle_bounds.clone();
-                    move |this, hovered: &bool, _window, cx| {
-                        if *hovered {
-                            if this.edge.is_some_and(|(c, _)| c == column) {
-                                return;
-                            }
-                            this.edge = Some((column, std::time::Instant::now()));
-                            this.edge_seq = this.edge_seq.wrapping_add(1);
-                            let seq = this.edge_seq;
-                            let entity = cx.entity().downgrade();
-                            let handle_bounds = handle_bounds.clone();
-                            cx.spawn(async move |_this, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(700))
-                                    .await;
-                                let _ = entity.update(cx, |this, cx| {
-                                    if this.edge_seq != seq
-                                        || this.edge.is_none()
-                                        || this.resize.is_some()
-                                    {
-                                        return;
-                                    }
-                                    let Some(bounds) = handle_bounds.get() else {
-                                        return;
-                                    };
-                                    let Some(host) =
-                                        cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>()
-                                    else {
-                                        return;
-                                    };
-                                    let host = host.0.clone();
-                                    let shown = host.update(cx, |host, cx| {
-                                        host.show("拖动调整宽度，双击自动调整".into(), bounds, cx)
+                    let edge_view = cx.entity().downgrade();
+                    move |hovered: &bool, _window: &mut Window, cx: &mut App| {
+                        let _ = edge_view.update(cx, |this, cx| {
+                            if *hovered {
+                                if this.edge.is_some_and(|(c, _)| c == column) {
+                                    return;
+                                }
+                                this.edge = Some((column, std::time::Instant::now()));
+                                this.edge_seq = this.edge_seq.wrapping_add(1);
+                                let seq = this.edge_seq;
+                                let entity = cx.entity().downgrade();
+                                let handle_bounds = handle_bounds.clone();
+                                cx.spawn(async move |_this, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(700))
+                                        .await;
+                                    let _ = entity.update(cx, |this, cx| {
+                                        if this.edge_seq != seq
+                                            || this.edge.is_none()
+                                            || this.resize.is_some()
+                                        {
+                                            return;
+                                        }
+                                        let Some(bounds) = handle_bounds.get() else {
+                                            return;
+                                        };
+                                        let Some(host) = cx
+                                            .try_global::<crate::ui::tooltip::TooltipHostGlobal>()
+                                        else {
+                                            return;
+                                        };
+                                        let host = host.0.clone();
+                                        let shown = host.update(cx, |host, cx| {
+                                            host.show(
+                                                "拖动调整宽度，双击自动调整".into(),
+                                                bounds,
+                                                cx,
+                                            )
+                                        });
+                                        this.edge_tooltip = Some(shown);
                                     });
-                                    this.edge_tooltip = Some(shown);
-                                });
-                            })
-                            .detach();
-                        } else if this.edge.is_some_and(|(c, _)| c == column) {
-                            this.edge = None;
-                            this.edge_seq = this.edge_seq.wrapping_add(1);
-                            if let Some(shown) = this.edge_tooltip.take()
-                                && let Some(host) =
-                                    cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>()
-                            {
-                                let host = host.0.clone();
-                                host.update(cx, |host, cx| host.hide_if(shown, cx));
+                                })
+                                .detach();
+                            } else if this.edge.is_some_and(|(c, _)| c == column) {
+                                this.edge = None;
+                                this.edge_seq = this.edge_seq.wrapping_add(1);
+                                if let Some(shown) = this.edge_tooltip.take()
+                                    && let Some(host) =
+                                        cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>()
+                                {
+                                    let host = host.0.clone();
+                                    host.update(cx, |host, cx| host.hide_if(shown, cx));
+                                }
                             }
-                        }
+                        });
                     }
-                }))
+                })
                 // Argus tables/header.rs 236-266：hover 竖线高 = 表头高−12（22px），
                 // 强调色 80%，拖动期间由表级贯通线接力。
                 .child(
@@ -1901,45 +1917,58 @@ impl TableView {
                                 .group_hover(resize_group.clone(), |style| style.opacity(0.8))
                         }),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                        this.resize = Some((column, f32::from(event.position.x), width_start));
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_mouse_move(
-                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                        let Some((dragging, start_x, start_width)) = this.resize else {
-                            return;
-                        };
-                        if dragging != column {
-                            return;
-                        }
-                        let next = (start_width + f32::from(event.position.x) - start_x)
-                            .clamp(column.min_width(), column.max_width());
-                        if (next - this.widths[column.index()]).abs() > 0.5 {
-                            this.widths[column.index()] = next;
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseUpEvent, _window, cx| {
-                        this.end_column_resize(cx);
-                    }),
-                )
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        // 提示文案承诺「自动调整」：按内容 fit，而不是重置默认值。
-                        this.widths[column.index()] = this.fit_width(column, window, cx);
-                        this.restore_seq = this.restore_seq.wrapping_add(1);
-                        this.restored = Some((column, std::time::Instant::now(), this.restore_seq));
-                        this.persist_layout(cx);
-                        cx.notify();
+                .on_mouse_down(MouseButton::Left, {
+                    let resize_view = resize_view.clone();
+                    move |event: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
+                        let x = f32::from(event.position.x);
+                        let _ = resize_view.update(cx, |this, cx| {
+                            this.resize = Some((column, x, width_start));
+                            cx.stop_propagation();
+                        });
                     }
-                })),
+                })
+                .on_mouse_move({
+                    let resize_view = resize_view.clone();
+                    move |event: &MouseMoveEvent, _window: &mut Window, cx: &mut App| {
+                        let x = f32::from(event.position.x);
+                        let _ = resize_view.update(cx, |this, cx| {
+                            let Some((dragging, start_x, start_width)) = this.resize else {
+                                return;
+                            };
+                            if dragging != column {
+                                return;
+                            }
+                            let next = (start_width + x - start_x)
+                                .clamp(column.min_width(), column.max_width());
+                            if (next - this.widths[column.index()]).abs() > 0.5 {
+                                this.widths[column.index()] = next;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, {
+                    let resize_view = resize_view.clone();
+                    move |_: &MouseUpEvent, _window: &mut Window, cx: &mut App| {
+                        let _ = resize_view.update(cx, |this, cx| this.end_column_resize(cx));
+                    }
+                })
+                .on_click({
+                    let resize_view = resize_view.clone();
+                    move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if event.click_count() == 2 {
+                            // 提示文案承诺「自动调整」：按内容 fit，而不是重置默认值。
+                            let _ = resize_view.update(cx, |this, cx| {
+                                this.widths[column.index()] = this.fit_width(column, window, cx);
+                                this.restore_seq = this.restore_seq.wrapping_add(1);
+                                this.restored =
+                                    Some((column, std::time::Instant::now(), this.restore_seq));
+                                this.persist_layout(cx);
+                                cx.notify();
+                            });
+                        }
+                    }
+                }),
         );
 
         // R1：整列可拖拽重排（标题/操作列固定；列宽热区在子节点上 stop_propagation）。
@@ -1971,7 +2000,6 @@ impl TableView {
         width: Option<f32>,
         key: SortKey,
         indent: f32,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = *p;
         let active = self.sort_key == key;
@@ -1997,10 +2025,10 @@ impl TableView {
             .active(move |style| style.bg(palette.press))
             .role(Role::Button)
             .aria_label(SharedString::from(label))
-            .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+            .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
                 let key = key.key();
                 let _ = app.update(cx, |app, cx| app.set_sort_public(key, cx));
-            }))
+            })
             .child(label)
             .when(active, |cell| {
                 cell.child(widgets::glyph(

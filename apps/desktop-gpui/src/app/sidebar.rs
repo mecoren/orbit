@@ -9,7 +9,6 @@ impl OrbitApp {
         let p = Palette::current(cx);
         let counts = self.quick_counts();
         let mut children: Vec<AnyElement> = Vec::new();
-
         let mut view_header = shell::nav_section(&p, "视图");
         view_header = view_header.child(
             widgets::icon_button(
@@ -84,6 +83,7 @@ impl OrbitApp {
                     children.push(
                         div()
                             .flex()
+                            .flex_shrink_0()
                             .items_center()
                             .gap(px(SPACE_XS))
                             .px(px(SPACE_SM))
@@ -230,6 +230,7 @@ impl OrbitApp {
                     .border_color(p.accent)
                     .bg(p.control)
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     // Esc = 取消（清空草稿并收起行），与 Tauri `project-sidebar.tsx`
                     // 一致；此前误接成提交，按 Esc 会直接建项目。
@@ -265,6 +266,7 @@ impl OrbitApp {
             children.push(
                 div()
                     .id("archived-toggle")
+                    .flex_shrink_0()
                     .mx(px(theme::NAV_INSET))
                     .mt(px(4.))
                     .h(px(28.))
@@ -380,6 +382,13 @@ impl OrbitApp {
 
         // 侧栏滚动条：内容溢出时才出现（Argus layout.rs 滚动时给右内边距让位）。
         let sidebar_scrollable = f32::from(self.sidebar_scroll.max_offset().y) > 0.5;
+        // 滚轮命中只通知侧栏视图自身（不显式 notify 宿主）：宿主观察者不触发，
+        // 工具栏/页头/状态栏等同级缓存子树在侧栏滚动帧保持命中。
+        let scroll_target = self
+            .sidebar_view
+            .as_ref()
+            .map(|view| view.entity_id())
+            .unwrap_or_else(|| cx.entity().entity_id());
         // 侧栏直接铺在窗口 frame 色上（Arke 口径）：无外层卡片、无外边距，
         // 导航行自带左右 8 内缩；选中态走中性纸面填充 + hairline。
         div()
@@ -406,11 +415,10 @@ impl OrbitApp {
                             .flex_1()
                             .min_h_0()
                             .relative()
-                            .child(crate::ui::scrollbar::wheel_glide(
+                            .child(crate::ui::scrollbar::wheel_instant(
                                 &self.sidebar_scroll,
                                 &self.sidebar_scroll,
-                                cx.entity().entity_id(),
-                                crate::ui::smooth_scroll::glide_key("sidebar"),
+                                scroll_target,
                             ))
                             .child(
                                 div()
@@ -429,14 +437,11 @@ impl OrbitApp {
                                     })
                                     .children(children),
                             )
-                            .child(
-                                crate::ui::scrollbar::scrollbar(
-                                    "sidebar-scrollbar",
-                                    &self.sidebar_scroll,
-                                    p.dark,
-                                )
-                                .glide_key(crate::ui::smooth_scroll::glide_key("sidebar")),
-                            ),
+                            .child(crate::ui::scrollbar::scrollbar(
+                                "sidebar-scrollbar",
+                                &self.sidebar_scroll,
+                                p.dark,
+                            )),
                     )
                     .child(footer),
             )
@@ -598,6 +603,7 @@ impl OrbitApp {
             .id(("project", id as usize))
             .relative()
             .flex()
+            .flex_shrink_0()
             .items_center()
             .gap(px(6.))
             .h(px(30.))
@@ -971,6 +977,7 @@ impl OrbitApp {
         let entity = cx.entity().downgrade();
         div()
             .id(("archived-project", id as usize))
+            .flex_shrink_0()
             .mx(px(theme::NAV_INSET))
             .h(px(30.))
             .pl(px(22.))
@@ -1110,6 +1117,7 @@ impl OrbitApp {
                 }));
             children.push(
                 div()
+                    .flex_shrink_0()
                     .my(px(2.))
                     // Argus 侧导航每项带页面名 tooltip（折叠态只剩图标）。
                     .child(crate::ui::tooltip::trigger(
@@ -1139,6 +1147,7 @@ impl OrbitApp {
                 }));
                 children.push(
                     div()
+                        .flex_shrink_0()
                         .my(px(2.))
                         .child(crate::ui::tooltip::trigger(
                             "rail-tip-ungrouped",
@@ -1156,6 +1165,7 @@ impl OrbitApp {
                 }));
             children.push(
                 div()
+                    .flex_shrink_0()
                     .my(px(2.))
                     .child(crate::ui::tooltip::trigger(
                         "rail-tip-save-filter",
@@ -1185,6 +1195,7 @@ impl OrbitApp {
                         }));
                 children.push(
                     div()
+                        .flex_shrink_0()
                         .my(px(2.))
                         .child(crate::ui::tooltip::trigger(
                             ("rail-tip-filter", id as usize),
@@ -1214,6 +1225,7 @@ impl OrbitApp {
                         }));
                 children.push(
                     div()
+                        .flex_shrink_0()
                         .my(px(2.))
                         .child(crate::ui::tooltip::trigger(
                             ("rail-tip-project", id as usize),
@@ -1250,6 +1262,7 @@ impl OrbitApp {
         ] {
             children.push(
                 div()
+                    .flex_shrink_0()
                     .my(px(2.))
                     .child(crate::ui::tooltip::trigger(
                         id,
@@ -1300,11 +1313,10 @@ impl OrbitApp {
                             .min_h_0()
                             .w_full()
                             .relative()
-                            .child(crate::ui::scrollbar::wheel_glide(
+                            .child(crate::ui::scrollbar::wheel_instant(
                                 &self.rail_scroll,
                                 &self.rail_scroll,
                                 cx.entity().entity_id(),
-                                crate::ui::smooth_scroll::glide_key("rail"),
                             ))
                             .child(
                                 div()
@@ -1320,16 +1332,49 @@ impl OrbitApp {
                                     .overflow_y_scroll()
                                     .children(children),
                             )
-                            .child(
-                                crate::ui::scrollbar::scrollbar(
-                                    "rail-scrollbar",
-                                    &self.rail_scroll,
-                                    p.dark,
-                                )
-                                .glide_key(crate::ui::smooth_scroll::glide_key("rail")),
-                            ),
+                            .child(crate::ui::scrollbar::scrollbar(
+                                "rail-scrollbar",
+                                &self.rail_scroll,
+                                p.dark,
+                            )),
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// 侧栏缓存视图：把整棵侧栏（视图 / 筛选器 / 项目树 / 归档 / 页脚）挂到独立
+/// `ViewElement`，宿主以 `.cached(size_full)` 嵌入。侧栏自身状态不变时（表格滚动、
+/// 页面内动画帧）直接复用上一帧 prepaint/paint，不再每帧重建 50+ 行元素树。
+///
+/// 失效契约：侧栏读取的全是 `OrbitApp` 状态，因此观察宿主 `notify`——任何显式
+/// 状态变化（选中、折叠、计数快照、拖拽悬停、输入框文本…）都会让宿主 notify，
+/// 观察者随之 `cx.notify()` 使缓存失效；`Window::refresh`（hover/主题切换）本身
+/// 也会绕过缓存。滚动动画帧由侧栏内部 canvas 的 `request_animation_frame`
+/// 通知的是本视图（当前 view 栈），不会惊动宿主。
+pub(super) struct SidebarView {
+    app: WeakEntity<OrbitApp>,
+    /// 订阅必须持有：drop 即退订。
+    _app_sub: gpui::Subscription,
+}
+
+impl SidebarView {
+    pub(super) fn new(app: Entity<OrbitApp>, cx: &mut Context<Self>) -> Self {
+        let sub = cx.observe(&app, |_, _, cx| cx.notify());
+        Self {
+            app: app.downgrade(),
+            _app_sub: sub,
+        }
+    }
+}
+
+impl Render for SidebarView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(app) = self.app.upgrade() else {
+            return div().into_any_element();
+        };
+        // 侧栏元素树与全部回调仍由宿主构建（`Context<OrbitApp>::listener` 绑定宿主
+        // 实体）；这里只借一次 `update` 取回元素，不触发 notify。
+        app.update(cx, |app, cx| app.sidebar(cx))
     }
 }

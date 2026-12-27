@@ -747,17 +747,42 @@ pub(crate) fn wheel_glide(
     view: EntityId,
     key: u64,
 ) -> impl IntoElement {
+    wheel_scroll(vertical, horizontal, view, Some(key))
+}
+
+/// 无滑行的滚轮滚动：行/整页增量换算与 capture 阶段拦截同 [`wheel_glide`]，
+/// 但直接把目标偏移落位，不启动逐帧滑行动画。
+///
+/// 侧栏/折叠栏由根视图 OrbitApp 绘制，滑行每帧都会 `request_animation_frame`
+/// 触发根视图整页重建（`cx.notify(current_view)`），几十行列表就会明显卡顿；
+/// 这类根视图内的滚动区改用本入口保证跟手。
+pub(crate) fn wheel_instant(
+    vertical: &ScrollHandle,
+    horizontal: &ScrollHandle,
+    view: EntityId,
+) -> impl IntoElement {
+    wheel_scroll(vertical, horizontal, view, None)
+}
+
+fn wheel_scroll(
+    vertical: &ScrollHandle,
+    horizontal: &ScrollHandle,
+    view: EntityId,
+    glide: Option<u64>,
+) -> impl IntoElement {
     let vertical = vertical.clone();
     let horizontal = horizontal.clone();
-    let horizontal_slot = smooth_scroll::horizontal_key(key);
+    let horizontal_slot = glide.map(smooth_scroll::horizontal_key);
     let advance_vertical = vertical.clone();
     let advance_horizontal = horizontal.clone();
     canvas(
         move |bounds, window, _| {
-            let mut active = smooth_scroll::advance(&advance_vertical, key, window);
-            active |= smooth_scroll::advance(&advance_horizontal, horizontal_slot, window);
-            if active {
-                window.request_animation_frame();
+            if let (Some(key), Some(horizontal_slot)) = (glide, horizontal_slot) {
+                let mut active = smooth_scroll::advance(&advance_vertical, key, window);
+                active |= smooth_scroll::advance(&advance_horizontal, horizontal_slot, window);
+                if active {
+                    window.request_animation_frame();
+                }
             }
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
@@ -800,12 +825,12 @@ pub(crate) fn wheel_glide(
                 let target_key = if axis == Axis::Horizontal {
                     horizontal_slot
                 } else {
-                    key
+                    glide
                 };
-                let moved = if crate::theme::reduced_motion() {
+                let moved = if crate::theme::reduced_motion() || target_key.is_none() {
                     smooth_scroll::scroll_lines_now(handle, amount)
                 } else {
-                    smooth_scroll::wheel_lines(handle, target_key, amount)
+                    smooth_scroll::wheel_lines(handle, target_key.unwrap_or_default(), amount)
                 };
                 if moved {
                     cx.notify(view);

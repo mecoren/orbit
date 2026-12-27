@@ -17,6 +17,12 @@ impl OrbitApp {
                 self.sync_views(cx);
                 self.table_synced.set(synced);
             }
+            // 右键行描边：表格为 `.cached` 子视图，宿主上下文变化需显式失效。
+            if self.table_context_seen.replace(self.context_row) != self.context_row
+                && let Some(view) = self.table_view.clone()
+            {
+                view.update(cx, |_, cx| cx.notify());
+            }
         }
         let p = Palette::current(cx);
         let body = div()
@@ -185,26 +191,34 @@ impl OrbitApp {
         page.into_any_element()
     }
     pub(super) fn todo_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let card = match self.prefs.view_mode {
-            ViewMode::List => self.list_card(p, cx),
-            ViewMode::Table => {
-                if let Some(view) = self.table_view.clone() {
-                    widgets::sheet()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(self.card_header(p, cx, Vec::new()))
-                        .child(view)
-                        .into_any_element()
-                } else {
-                    self.table_card(p, cx)
+        let card =
+            match self.prefs.view_mode {
+                ViewMode::List => self.list_card(p, cx),
+                ViewMode::Table => {
+                    if let Some(view) = self.table_view.clone() {
+                        let header = self.card_header(p, cx, Vec::new());
+                        widgets::sheet()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(header)
+                            .child(
+                                // 缓存边界：表格滚动（TableView 自通知）只重绘表格子树；
+                                // 侧栏滚动等宿主帧直接复用表格的 prepaint/paint。
+                                div().flex_1().min_h_0().w_full().flex().flex_col().child(
+                                    view.cached(gpui::StyleRefinement::default().size_full()),
+                                ),
+                            )
+                            .into_any_element()
+                    } else {
+                        self.table_card(p, cx)
+                    }
                 }
-            }
-            ViewMode::Kanban => self.kanban_card(p, cx),
-            ViewMode::Calendar => self.calendar_card(p, cx),
-            ViewMode::Matrix => self.matrix_card(p, cx),
-        };
+                ViewMode::Kanban => self.kanban_card(p, cx),
+                ViewMode::Calendar => self.calendar_card(p, cx),
+                ViewMode::Matrix => self.matrix_card(p, cx),
+            };
         let seq = self.view_switch_seq;
         let direction = self.view_switch_dir;
         if seq == 0 || theme::reduced_motion() {

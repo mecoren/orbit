@@ -17,7 +17,7 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, SPACE_LG, SPACE_MD, SPACE_SM, WEIGHT_MEDIUM,
     WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
@@ -331,6 +331,7 @@ pub fn nav_row(
         .id(id)
         .relative()
         .flex()
+        .flex_shrink_0()
         .items_center()
         .gap(px(SPACE_MD))
         .h(px(32.))
@@ -380,15 +381,16 @@ pub fn nav_row(
     row
 }
 
-/// 侧导航的分组标题（视图 / 项目 / 筛选器）：12px MEDIUM muted。
+/// 侧导航的分组标题（视图 / 项目 / 筛选器）：与 `nav_row` 同高 32（不再单设 28 + pt，
+/// label 与导航行同一中线），14px SEMIBOLD muted。
 pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
     div()
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_between()
-        .h(px(28.))
+        .h(px(32.))
         .px(px(SPACE_MD))
-        .pt(px(SPACE_XS))
         .text_size(crate::theme::font(FONT_SM))
         .font_weight(FontWeight(WEIGHT_SEMIBOLD))
         .text_color(palette.muted)

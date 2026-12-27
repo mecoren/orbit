@@ -974,6 +974,16 @@ pub struct OrbitApp {
     create_view: Option<Entity<CreateDrawer>>,
     /// 表格视图（虚拟滚动；数据由宿主 push）。
     table_view: Option<Entity<TableView>>,
+    /// 侧栏缓存视图（见 `SidebarView`）：表格滚动 / 页面动画帧直接复用侧栏子树。
+    sidebar_view: Option<Entity<sidebar::SidebarView>>,
+    /// 壳层缓存视图（见 `ChromeView`）：标题栏 / 页面动作行 / 状态栏 / 待办页内容。
+    toolbar_view: Option<Entity<chrome::ChromeView>>,
+    page_bar_view: Option<Entity<chrome::ChromeView>>,
+    status_bar_view: Option<Entity<chrome::ChromeView>>,
+    todo_page_view: Option<Entity<chrome::ChromeView>>,
+    /// 上帧同步给表格的右键行（`context_row` 描边）；表格是 `.cached` 子视图，
+    /// 变化时由宿主显式失效，不再靠整树重绘顺带刷新。
+    table_context_seen: std::cell::Cell<Option<i64>>,
     /// 表格行模型的数据代次（持有可见下标 Rc 防地址复用；选中态变化不触发 set_data，P6）。
     /// 只存下标不存任务副本：字段 patch 走行内 patch，不再重建整表任务克隆。
     table_indices: Option<std::rc::Rc<Vec<usize>>>,
@@ -1257,6 +1267,7 @@ struct ProbeEnv {
     task_menu: bool,
     menu_more: bool,
     tooltip: bool,
+    #[cfg(feature = "present-probe")]
     frame_trace: bool,
 }
 
@@ -1272,6 +1283,7 @@ fn probe_env() -> &'static ProbeEnv {
         task_menu: std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1"),
         menu_more: std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more"),
         tooltip: std::env::var_os("ORBIT_START_TOOLTIP").is_some(),
+        #[cfg(feature = "present-probe")]
         frame_trace: std::env::var_os("ORBIT_FRAME_TRACE").is_some(),
     })
 }
@@ -1617,6 +1629,12 @@ impl OrbitApp {
             detail_view: None,
             create_view: None,
             table_view: None,
+            sidebar_view: None,
+            toolbar_view: None,
+            page_bar_view: None,
+            status_bar_view: None,
+            todo_page_view: None,
+            table_context_seen: std::cell::Cell::new(None),
             table_indices: None,
             table_synced: std::cell::Cell::new((0, 0)),
             kanban_drop_hint: None,
@@ -4513,6 +4531,7 @@ enum TableLayout {
 
 impl Render for OrbitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "present-probe")]
         let frame_start = std::time::Instant::now();
         // 日历右栏空态的「新建任务」：下一帧打开创建抽屉（render 才有 window）。
         if let Some(day) = self.pending_calendar_create.take() {
@@ -4765,10 +4784,18 @@ impl Render for OrbitApp {
                     .prefs
                     .sidebar_collapsed
                     .unwrap_or(window.viewport_size().width < px(1024.));
-                let sidebar = if collapsed {
+                let sidebar: AnyElement = if collapsed {
                     self.sidebar_rail(cx)
                 } else {
-                    self.sidebar(cx)
+                    let app_entity = cx.entity();
+                    let view = self
+                        .sidebar_view
+                        .get_or_insert_with(|| {
+                            cx.new(|cx| sidebar::SidebarView::new(app_entity, cx))
+                        })
+                        .clone();
+                    view.cached(gpui::StyleRefinement::default().size_full())
+                        .into_any_element()
                 };
                 // A8：宽度过渡（250ms；内容即时切换，容器宽度插值），
                 // 展开态右缘 5px 可拖宽（双击复位 184）。
@@ -4871,7 +4898,32 @@ impl Render for OrbitApp {
                 // Argus 侧栏宽度即时生效（无宽度补间），指示条自己滑动。
                 let sidebar: AnyElement = sidebar_box.w(px(target)).into_any_element();
                 let content: AnyElement = match self.page {
-                    Page::Todo => self.todo_page(window, cx),
+                    Page::Todo => {
+                        // 待办页内容挂到缓存视图：侧栏滚动帧与表格滚动帧不再重建整页骨架，
+                        // 表格自身（TodoPage 的后代）通知时只重渲 TodoPage + TableView。
+                        let app_entity = cx.entity();
+                        let view = self
+                            .todo_page_view
+                            .get_or_insert_with(|| {
+                                cx.new(|cx| {
+                                    chrome::ChromeView::new(
+                                        chrome::ChromeKind::TodoPage,
+                                        app_entity,
+                                        cx,
+                                    )
+                                })
+                            })
+                            .clone();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .w_full()
+                            .child(view.cached(gpui::StyleRefinement::default().size_full()))
+                            .into_any_element()
+                    }
                     Page::Stats => {
                         self.ensure_stats(cx);
                         self.stats_view.clone().into_any_element()
@@ -4951,9 +5003,41 @@ impl Render for OrbitApp {
                     .overflow_hidden();
                 // 待办页保留 44px 面板工具行；其他页面直接接内容（各自维护页头）。
                 if self.page == Page::Todo {
-                    paper = paper.child(self.page_bar(window, cx));
+                    let app_entity = cx.entity();
+                    let view = self
+                        .page_bar_view
+                        .get_or_insert_with(|| {
+                            cx.new(|cx| {
+                                chrome::ChromeView::new(chrome::ChromeKind::PageBar, app_entity, cx)
+                            })
+                        })
+                        .clone();
+                    paper = paper.child(
+                        view.cached(
+                            gpui::StyleRefinement::default()
+                                .w_full()
+                                .h(px(theme::TAB_BAR_HEIGHT))
+                                .flex_shrink_0(),
+                        ),
+                    );
                 }
-                paper = paper.child(content).child(self.status_bar(cx));
+                let app_entity = cx.entity();
+                let view = self
+                    .status_bar_view
+                    .get_or_insert_with(|| {
+                        cx.new(|cx| {
+                            chrome::ChromeView::new(chrome::ChromeKind::StatusBar, app_entity, cx)
+                        })
+                    })
+                    .clone();
+                paper = paper.child(content).child(
+                    view.cached(
+                        gpui::StyleRefinement::default()
+                            .w_full()
+                            .h(theme::status_height())
+                            .flex_shrink_0(),
+                    ),
+                );
                 div()
                     .flex()
                     .flex_1()
@@ -5000,7 +5084,24 @@ impl Render for OrbitApp {
 
         let mut root_children: Vec<AnyElement> = Vec::new();
         if self.phase == Phase::Ready {
-            root_children.push(self.toolbar(window, cx).into_any_element());
+            let app_entity = cx.entity();
+            let view = self
+                .toolbar_view
+                .get_or_insert_with(|| {
+                    cx.new(|cx| {
+                        chrome::ChromeView::new(chrome::ChromeKind::Toolbar, app_entity, cx)
+                    })
+                })
+                .clone();
+            root_children.push(
+                view.cached(
+                    gpui::StyleRefinement::default()
+                        .w_full()
+                        .h(px(theme::TOOLBAR_HEIGHT))
+                        .flex_shrink_0(),
+                )
+                .into_any_element(),
+            );
         }
         root_children.push(shell_body);
         if self.phase == Phase::Ready
@@ -5447,30 +5548,49 @@ impl Render for OrbitApp {
             }))
             .children(root_children);
         #[cfg(feature = "present-probe")]
-        if let Some(collector) = self.present_collector.as_mut() {
-            use ::gpui::profiler::journal::{ForegroundJournalEntry, IntervalBoundary};
+        if probe_env().frame_trace
+            && let Some(collector) = self.present_collector.as_mut()
+        {
+            use ::gpui::profiler::journal::{
+                ForegroundEvent, ForegroundJournalEntry, IntervalBoundary,
+            };
+            use std::fmt::Write as _;
+            // 探针单帧合并为一条日志：逐条 log::info 写盘会把渲染期测成 1ms+。
+            let mut line = String::with_capacity(512);
             for entry in collector.collect_unseen().entries {
-                if let ForegroundJournalEntry::Boundary(IntervalBoundary::Presented(presented)) =
-                    entry
-                {
-                    let present_us = presented.presentation.present_duration().as_micros();
-                    let frame_us = presented
-                        .dirty_to_present_duration()
-                        .map(|duration| duration.as_micros())
-                        .unwrap_or(0);
-                    log::info!(
-                        target: "orbit::frame",
-                        "present_us={present_us} frame_us={frame_us}"
-                    );
+                match entry {
+                    ForegroundJournalEntry::Boundary(IntervalBoundary::Presented(presented)) => {
+                        let present_us = presented.presentation.present_duration().as_micros();
+                        let frame_us = presented
+                            .dirty_to_present_duration()
+                            .map(|duration| duration.as_micros())
+                            .unwrap_or(0);
+                        let phases = presented.frame.phases;
+                        let _ = write!(
+                            line,
+                            "present_us={present_us} frame_us={frame_us} rl_us={} pp_us={} pt_us={} draw_us={} ",
+                            phases.request_layout.as_micros(),
+                            phases.prepaint.as_micros(),
+                            phases.paint.as_micros(),
+                            presented.frame.draw_duration().as_micros(),
+                        );
+                    }
+                    ForegroundJournalEntry::Event(ForegroundEvent::View(view)) => {
+                        let _ = write!(
+                            line,
+                            "view={} phase={} self_us={} span_us={} ",
+                            view.name,
+                            view.phase.as_str(),
+                            view.self_duration.as_micros(),
+                            view.end.saturating_duration_since(view.start).as_micros(),
+                        );
+                    }
+                    _ => {}
                 }
             }
-        }
-        if probe_env().frame_trace {
-            log::info!(
-                target: "orbit::frame",
-                "render_us={}",
-                frame_start.elapsed().as_micros()
-            );
+            let render_us = frame_start.elapsed().as_micros();
+            let _ = write!(line, "render_us={render_us}");
+            log::info!(target: "orbit::frame", "{line}");
         }
         root
     }
