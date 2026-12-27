@@ -4982,7 +4982,19 @@ impl Render for OrbitApp {
                     let shift =
                         (1. - motion::ease_enter()(progress)) * theme::PAGE_ENTER_SHIFT * direction;
                     let shift = (shift * scale).round() / scale;
-                    let mut wrapper = div().relative().size_full().child(content);
+                    // 包装层必须延续 paper 的 flex 列布局与 flex_1/min_h_0 高度链：
+                    // 非 flex 的 size_full() 块级容器会让子页 flex_1 失效，切过页
+                    // （page_seq > 0）后待办列表与详情栏塌成卡头高度（列表空白、
+                    // 详情占位图标上溢盖住视图切换分段控件）。
+                    let mut wrapper = div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .child(content);
                     if pending {
                         let presented = self.page_presented.clone();
                         // 零尺寸探针：布局阶段 frame（layout-only）不跑 paint，
