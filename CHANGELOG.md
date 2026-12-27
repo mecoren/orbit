@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI 新建抽屉让位标题栏并改为 Arke 浮卡（2026-12-27）
+
+- 新建任务抽屉的遮罩与面板从 48px 标题栏下沿开始（`top(TOOLBAR_HEIGHT)`），不再压住搜索框、窗口置顶与最小化/最大化/关闭按钮及拖动区，补齐与 Tauri Sheet 蓝本 DL-08「抽屉让位标题栏」的偏差。
+- 面板改为与纸面/右侧详情栏同源的 Arke 浮卡：右/下留 `paper_gap()`、四角 `paper_radius()`、1px `stroke` 描边、`p.layer` 底、`paper_shadow`、`overflow_hidden`；新增 180ms 右滑 12px + 淡入入场（减弱动效直落，`ui::motion::drawer_slide_x`）。
+- 验证：`cargo check --bins --examples`、`clippy --lib -- -D warnings`、`pure_logic` 211（新增 `drawer_slide_in_offset_respects_reduced_motion`）、`check-geometry` 通过；隔离数据目录实机截图（本机留存 `docs/screenshots/gpui/2026-12-27-drawer-fix/`）确认标题栏保持明亮可点、面板圆角与右/下留白对齐纸面。
+
 ### GPUI 内容区顶部线条对齐 Arke（2026-12-27）
 
 - 移除待办页工具行（`page_bar`）与任务卡头（`card_header`）的底部分隔线，并撤掉卡头 2px 主题色完成进度线：Arke 纸面只在列头保留一条发丝线；「已完成 N」文本的悬停提示仍给出「已完成 X / Y」。

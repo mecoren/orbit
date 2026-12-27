@@ -10,8 +10,9 @@
 //! - `InputEvent` 只有 Change / PressEnter / Focus / Blur，**没有 Escape**
 //!   （gpui-base 里 escape 被 Input 内部消费），因此抽屉打开时会注册 App 级
 //!   `intercept_keystrokes` 拦截器先于焦点链处理 Esc；根级 `on_key_down` 作兜底。
-//! - 抽屉是 app 根 flex-col 的最后一个 child，自己用 `absolute().inset_0()` 铺满
-//!   根级 overlay，右侧面板宽 560；
+//! - 抽屉是 app 根 flex-col 的最后一个 child，自己用绝对定位从标题栏下沿铺满
+//!   根级 overlay（遮罩/面板都让位 48px 工具栏，窗控与搜索始终可点）；右侧浮卡
+//!   宽 560，右/下留 `paper_gap`，圆角/描边/纸面层/阴影与纸面及详情栏同源；
 //! - 草稿只写本地 state：取消/关闭不产生行，创建成功才 `business_api::create_todo_task`
 //!   并按选中顺序逐条 `create_todo_task_label`，最后 `app.request_reload` 收敛列表；
 //! - 每次 `open` 重算默认值（跨零点正确），`close` 清空草稿（下一次打开是全新草稿）。
@@ -19,6 +20,7 @@
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::motion;
 use crate::ui::tokens::{
     FONT_LG, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
 };
@@ -138,6 +140,8 @@ pub struct CreateDrawer {
     app: WeakEntity<crate::app::OrbitApp>,
     _palette: PaletteId,
     open: bool,
+    /// 打开序号：每次 `open` 递增，作入场动效 key 重播（关闭即卸载，无退场保持）。
+    open_seq: u64,
     pool: Option<SqlitePool>,
     projects: Vec<TodoProject>,
     labels: Vec<TodoLabel>,
@@ -217,6 +221,7 @@ impl CreateDrawer {
             app,
             _palette: palette,
             open: false,
+            open_seq: 0,
             pool: None,
             projects: Vec::new(),
             labels: Vec::new(),
@@ -383,6 +388,7 @@ impl CreateDrawer {
         cx: &mut Context<Self>,
     ) {
         self.open = true;
+        self.open_seq = self.open_seq.wrapping_add(1);
         self.escape_interceptor = None;
         self.install_escape_interceptor(cx);
         self.pool = Some(pool);
@@ -2063,7 +2069,7 @@ impl CreateDrawer {
 }
 
 impl Render for CreateDrawer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
         }
@@ -2121,10 +2127,14 @@ impl Render for CreateDrawer {
             .w(px(DRAWER_WIDTH))
             .flex()
             .flex_col()
-            .bg(p.card())
-            .text_color(p.ink)
-            .border_l_1()
+            // Arke 浮卡口径（与右侧详情栏同源）：圆角/描边/纸面层/阴影，裁进圆角内。
+            .rounded(px(theme::paper_radius()))
+            .border_1()
             .border_color(p.stroke)
+            .bg(p.layer)
+            .shadow(motion::paper_shadow(p.dark))
+            .overflow_hidden()
+            .text_color(p.ink)
             .role(Role::Dialog)
             .aria_label("新建任务")
             // 抽屉内部点击不得冒泡到遮罩（此前点面板空白会直接丢草稿关窗）。
@@ -2136,15 +2146,45 @@ impl Render for CreateDrawer {
             None => panel,
         };
         let panel = panel.child(body).child(footer);
+        // 入场：从右侧 12px 滑入并淡入（180ms）；减弱动效不加动效直接落位。
+        // open_seq 作 key，每次重新打开重播；关闭即卸载，不做退场保持。
+        let panel = if crate::theme::reduced_motion() {
+            panel.into_any_element()
+        } else {
+            let scale = window.scale_factor();
+            panel
+                .with_animation(
+                    ("create-drawer-enter", self.open_seq),
+                    Animation::new(motion::SLOW).with_easing(motion::ease_out()),
+                    move |element, delta| {
+                        let local = delta.clamp(0., 1.);
+                        let shift = f32::from(motion::drawer_slide_x(local, false));
+                        let shift = (shift * scale).round() / scale;
+                        element.opacity(local).left(px(shift))
+                    },
+                )
+                .into_any_element()
+        };
+        // 右/下留纸面间距（与详情栏浮卡同口径），右缘对齐纸面右缘。
+        let slot = div()
+            .h_full()
+            .flex()
+            .pr(theme::paper_gap())
+            .pb(theme::paper_gap())
+            .child(panel);
 
         let mut root = div()
             .id("create-drawer-root")
             .absolute()
-            .inset_0()
+            .left_0()
+            .right_0()
+            // 让位标题栏：遮罩与抽屉都从 48px 工具栏下沿开始，窗控三键/置顶/搜索始终可点。
+            .top(px(theme::TOOLBAR_HEIGHT))
+            .bottom_0()
             .flex()
             .justify_end()
             .child(mask)
-            .child(panel);
+            .child(slot);
         // Esc 兜底（焦点不在输入框时的根级路径；输入框内由 App 级拦截器处理）。
         root = root
             .child(self.date_picker.clone())

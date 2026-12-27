@@ -38,6 +38,16 @@ pub fn enter_shift() -> Pixels {
     px(PAGE_ENTER_SHIFT)
 }
 
+/// 右侧抽屉入场横移（px）：进度 0 时右偏 `PAGE_ENTER_SHIFT`（12），终态归零；
+/// 减弱动效直接落位（返回 0）。
+pub fn drawer_slide_x(progress: f32, reduced: bool) -> Pixels {
+    if reduced {
+        px(0.)
+    } else {
+        px(PAGE_ENTER_SHIFT * (1. - progress.clamp(0., 1.)))
+    }
+}
+
 /// 动效时长：减少动效时归零。
 pub fn duration(base: Duration) -> Duration {
     if reduced_motion() {

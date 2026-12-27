@@ -4523,6 +4523,21 @@ fn motion_reveal_stagger_is_bounded_and_terminal() {
 }
 
 #[test]
+fn drawer_slide_in_offset_respects_reduced_motion() {
+    use orbit_gpui::ui::motion::drawer_slide_x;
+    assert_eq!(f32::from(drawer_slide_x(0., false)), 12.);
+    assert_eq!(f32::from(drawer_slide_x(0.5, false)), 6.);
+    assert_eq!(f32::from(drawer_slide_x(1., false)), 0.);
+    assert_eq!(
+        f32::from(drawer_slide_x(-1., false)),
+        12.,
+        "越界下钳到起始位移"
+    );
+    assert_eq!(f32::from(drawer_slide_x(2., false)), 0., "越界上钳到终态");
+    assert_eq!(f32::from(drawer_slide_x(0., true)), 0., "减弱动效直接落位");
+}
+
+#[test]
 fn motion_count_and_skeleton_math() {
     use orbit_gpui::ui::motion::{count_display, count_text, count_value, skeleton_opacity};
     assert_eq!(count_value(0.0, 42.0), 0.0);
