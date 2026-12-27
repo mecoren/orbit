@@ -25,6 +25,11 @@
 
 ## [Unreleased]
 
+### GPUI 内容区顶部线条对齐 Arke（2026-12-27）
+
+- 移除待办页工具行（`page_bar`）与任务卡头（`card_header`）的底部分隔线，并撤掉卡头 2px 主题色完成进度线：Arke 纸面只在列头保留一条发丝线；「已完成 N」文本的悬停提示仍给出「已完成 X / Y」。
+- 保留列头底线与右侧预览栏左竖线（与 Arke 列头/预览栏一致）；验证 `cargo check --bins`、`clippy --lib -- -D warnings`、`pure_logic` 209、`check-geometry` 通过，隔离数据目录实机截图确认表格/看板视图中页栏与卡头无多余横线。
+
 ### GPUI 侧栏页脚对齐 Arke 图标行（2026-12-27）
 
 - 侧栏左下页脚由竖排带分隔线的导航列表改为 Arke `sidebar/foot.rs` 同款横向 32×32 纯图标钮行：左组依次为设置、关于、统计，右端对齐回收站；新增 `ui::shell::nav_foot_button`（圆角 8、悬停洗底、按压态、当前页中性填充 + 1px 描边 + 轻阴影、键盘焦点环），每枚按钮经 `ui::tooltip::trigger` 挂悬停提示，原页头导航行与命令入口不变。

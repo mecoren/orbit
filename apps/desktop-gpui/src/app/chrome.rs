@@ -747,8 +747,7 @@ impl OrbitApp {
             .flex_shrink_0()
             .h(px(theme::TAB_BAR_HEIGHT))
             .w_full()
-            .border_b_1()
-            .border_color(p.stroke)
+            // Arke 面板工具行直接坐在纸面上，无底部分隔线（仅列头保留细线）。
             .pl(px(SPACE_MD))
             .pr(px(SPACE_LG))
             .child(
@@ -1071,7 +1070,6 @@ impl OrbitApp {
         );
         items
     }
-
 }
 
 /// 壳层缓存视图：把标题栏 / 页面动作行 / 待办页内容分别挂到独立

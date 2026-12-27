@@ -395,8 +395,7 @@ impl OrbitApp {
             .gap(px(8.))
             .h(px(40.))
             .px(px(inset))
-            .border_b_1()
-            .border_color(p.stroke)
+            // Arke 纸面：标题行不画底部分隔线，只由下方列头细线分层。
             .flex_shrink_0()
             .relative()
             .child(widgets::icon(icon_path, 18., icon_color))
@@ -524,28 +523,6 @@ impl OrbitApp {
             );
         } else {
             header = header.child(self.quick_add_input(&p, cx));
-        }
-        // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，
-        // 2px 主题色贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
-        // 悬停提示「已完成 X / Y」与 Tauri `TooltipContent` 逐字同文。
-        if done > 0 && done < count {
-            let label = format!("已完成 {done} / {count}");
-            let fraction = done as f32 / count as f32;
-            header = header.child(crate::ui::tooltip::trigger_styled(
-                "card-progress-line",
-                label.clone(),
-                None,
-                move |wrap| {
-                    wrap.absolute()
-                        .left_0()
-                        .bottom_0()
-                        .h(px(2.))
-                        .w(relative(fraction))
-                        .aria_label(label)
-                },
-                div().size_full().bg(p.accent),
-                cx,
-            ));
         }
         let header = header.children(extra);
         let chips = if logbook_qa_collapsed {
