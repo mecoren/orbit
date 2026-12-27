@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -70,7 +71,7 @@ class Round24LogicTest {
             id = id,
             uuid = "w-$id",
             title = "w$id",
-            updatedAt = updatedAt,
+            updatedAt = epochDayStartMillis(updatedAt),
             createdAt = updatedAt,
         )
         val buckets = collectWeeklyReview(

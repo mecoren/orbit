@@ -173,10 +173,10 @@ class CoreBackupFixtureTest {
                             sortOrder = 2,
                             reviewIntervalDays = 7,
                             reviewLastAt = day,
-                            updatedAt = day,
+                            updatedAt = epochDayStartMillis(day),
                         ),
                     ),
-                labels = listOf(Label(id = 40, title = "标签", hexColor = "#EF4444", uuid = "cmp-label-40", updatedAt = day)),
+                labels = listOf(Label(id = 40, title = "标签", hexColor = "#EF4444", uuid = "cmp-label-40", updatedAt = epochDayStartMillis(day))),
                 tasks =
                     listOf(
                         Task(
@@ -203,9 +203,9 @@ class CoreBackupFixtureTest {
                             comments = listOf(Comment(id = 60, content = "CMP 评论", createdAt = 1_790_000_002_000L)),
                             reminders = listOf(Reminder(id = 70, remindAt = 1_800_000_000_000L, intervalMs = 600_000L, isConstant = true)),
                             createdAt = day,
-                            updatedAt = day,
+                            updatedAt = epochDayStartMillis(day),
                         ),
-                        Task(id = 21, uuid = "cmp-task-21", title = "CMP 关联", createdAt = day, updatedAt = day),
+                        Task(id = 21, uuid = "cmp-task-21", title = "CMP 关联", createdAt = day, updatedAt = epochDayStartMillis(day)),
                     ),
                 templates =
                     listOf(
@@ -218,7 +218,7 @@ class CoreBackupFixtureTest {
                             subtaskTitles = listOf("步骤1", "步骤2"),
                             notes = "模板备注",
                             uuid = "cmp-tpl-90",
-                            updatedAt = day,
+                            updatedAt = epochDayStartMillis(day),
                         ),
                     ),
                 savedFilters =
@@ -237,7 +237,7 @@ class CoreBackupFixtureTest {
                                     hasReminder = true,
                                 ),
                             uuid = "cmp-filter-80",
-                            updatedAt = day,
+                            updatedAt = epochDayStartMillis(day),
                         ),
                     ),
                 relations =
@@ -249,7 +249,7 @@ class CoreBackupFixtureTest {
                             otherTaskId = 21,
                             relationType = "blocks",
                             createdAt = day,
-                            updatedAt = day,
+                            updatedAt = epochDayStartMillis(day),
                         ),
                     ),
                 nextId = 100,

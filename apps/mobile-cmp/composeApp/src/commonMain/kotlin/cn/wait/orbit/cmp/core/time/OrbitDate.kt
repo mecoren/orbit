@@ -26,6 +26,21 @@ fun todayLocal(): LocalDate = Clock.System.now()
 fun nowLocalDateTime(): LocalDateTime = Clock.System.now()
     .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
 
+/** 当前时刻毫秒时间戳（全项目 `updatedAt` / `doneAtMs` 等毫秒语义统一入口）。 */
+fun nowEpochMillis(): Long = Clock.System.now().toEpochMilliseconds()
+
+/**
+ * 旧版 CMP 的 `updatedAt` 是本地日序号（epochDay，量级 1e4）；2026-12-27 起改为毫秒时间戳
+ * （量级 1e12，对齐 Flutter/core）。低于该阈值（约 1973-03-03）的非零值一律视为旧日序号。
+ */
+const val LEGACY_UPDATED_AT_MS_THRESHOLD = 100_000_000_000L
+
+/** 是否旧版日粒度 `updatedAt`（0 表示历史未知，保持 0 不换算）。 */
+fun isLegacyUpdatedAtMs(value: Long): Boolean = value in 1 until LEGACY_UPDATED_AT_MS_THRESHOLD
+
+/** 旧日粒度 `updatedAt` → 本地当日零点毫秒；已是毫秒或 0 原样返回（幂等）。 */
+fun normalizeUpdatedAtMs(value: Long): Long = if (isLegacyUpdatedAtMs(value)) epochDayStartMillis(value.toInt()) else value
+
 fun dateFromEpochDay(day: Int): LocalDate = LocalDate.fromEpochDays(day.toLong())
 
 fun LocalDate.epochDay(): Int = toEpochDays().toInt()

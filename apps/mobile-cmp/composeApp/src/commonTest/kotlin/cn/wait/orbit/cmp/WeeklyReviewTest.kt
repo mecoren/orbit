@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.collectWeeklyReview
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -12,7 +13,7 @@ class WeeklyReviewTest {
     private fun task(
         id: Long,
         dueDate: Int? = null,
-        updatedAt: Int = 100,
+        updatedAt: Long = epochDayStartMillis(100),
         done: Boolean = false,
         deleted: Boolean = false,
     ) = Task(
@@ -33,8 +34,8 @@ class WeeklyReviewTest {
             task(1, dueDate = 99),                    // 逾期
             task(2, dueDate = 100),                   // 今天到期：不算逾期
             task(3, dueDate = null),                  // 无日期
-            task(4, updatedAt = 92),                  // 停滞（< 100-7）
-            task(5, updatedAt = 94),                  // 未停滞（= today-6）
+            task(4, updatedAt = epochDayStartMillis(92)),                  // 停滞（< 100-7）
+            task(5, updatedAt = epochDayStartMillis(94)),                  // 未停滞（= today-6）
             task(6, dueDate = 99, done = true),       // 已完成不收
             task(7, dueDate = 99, deleted = true),    // 回收站不收
         )
@@ -46,7 +47,7 @@ class WeeklyReviewTest {
 
     @Test
     fun overlapIsAllowedAndEmptyIsDetected() {
-        val tasks = listOf(task(1, dueDate = 1, updatedAt = 1))
+        val tasks = listOf(task(1, dueDate = 1, updatedAt = epochDayStartMillis(1)))
         val buckets = collectWeeklyReview(tasks, todayEpochDay = 100)
         assertEquals(listOf(1L), buckets.overdue.map { it.id })
         assertEquals(listOf(1L), buckets.stalled.map { it.id })

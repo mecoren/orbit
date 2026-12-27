@@ -15,6 +15,9 @@ import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.nowLocalDateTime
+import cn.wait.orbit.cmp.core.time.isLegacyUpdatedAtMs
+import cn.wait.orbit.cmp.core.time.normalizeUpdatedAtMs
+import cn.wait.orbit.cmp.core.time.nowEpochMillis
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.Activity
@@ -180,31 +183,73 @@ class OrbitRepository(
      */
     private fun backfillSyncKeys(source: OrbitData): OrbitData {
         var changed = false
-        val labels = source.labels.map {
+        fun <T> normalizeList(
+            list: List<T>,
+            get: (T) -> Long,
+            set: (T, Long) -> T,
+        ): List<T> {
+            if (list.none { isLegacyUpdatedAtMs(get(it)) }) return list
+            changed = true
+            return list.map { set(it, normalizeUpdatedAtMs(get(it))) }
+        }
+        // 旧版 updatedAt 是本地日序号（epochDay），加载/导入/远端合并统一迁成毫秒时间戳。
+        val tasks = normalizeList(source.tasks, { it.updatedAt }) { item, ts -> item.copy(updatedAt = ts) }
+        val projects = normalizeList(source.projects, { it.updatedAt }) { item, ts -> item.copy(updatedAt = ts) }
+        val labels = normalizeList(source.labels, { it.updatedAt }) { item, ts ->
+            val uuid = if (item.uuid.isBlank()) "label-${item.id}" else item.uuid
+            item.copy(uuid = uuid, updatedAt = ts)
+        }.map {
             if (it.uuid.isBlank()) {
                 changed = true
-                it.copy(uuid = "label-${it.id}", updatedAt = it.updatedAt)
+                it.copy(uuid = "label-${it.id}")
             } else {
                 it
             }
         }
-        val templates = source.templates.map {
-            if (it.uuid.isBlank()) {
-                changed = true
-                it.copy(uuid = "template-${it.id}")
-            } else {
-                it
+        val templates = normalizeList(source.templates, { it.updatedAt }) { item, ts -> item.copy(updatedAt = ts) }
+            .map {
+                if (it.uuid.isBlank()) {
+                    changed = true
+                    it.copy(uuid = "template-${it.id}")
+                } else {
+                    it
+                }
             }
-        }
-        val filters = source.savedFilters.map {
-            if (it.uuid.isBlank()) {
-                changed = true
-                it.copy(uuid = "filter-${it.id}")
-            } else {
-                it
+        val filters = normalizeList(source.savedFilters, { it.updatedAt }) { item, ts -> item.copy(updatedAt = ts) }
+            .map {
+                if (it.uuid.isBlank()) {
+                    changed = true
+                    it.copy(uuid = "filter-${it.id}")
+                } else {
+                    it
+                }
             }
+        val relations = normalizeList(source.relations, { it.updatedAt }) { item, ts -> item.copy(updatedAt = ts) }
+        val conflicts =
+            if (source.syncConflicts.any { isLegacyUpdatedAtMs(it.loserUpdatedAt) || isLegacyUpdatedAtMs(it.winnerUpdatedAt) }) {
+                changed = true
+                source.syncConflicts.map {
+                    it.copy(
+                        loserUpdatedAt = normalizeUpdatedAtMs(it.loserUpdatedAt),
+                        winnerUpdatedAt = normalizeUpdatedAtMs(it.winnerUpdatedAt),
+                    )
+                }
+            } else {
+                source.syncConflicts
+            }
+        return if (changed) {
+            source.copy(
+                tasks = tasks,
+                projects = projects,
+                labels = labels,
+                templates = templates,
+                savedFilters = filters,
+                relations = relations,
+                syncConflicts = conflicts,
+            )
+        } else {
+            source
         }
-        return if (changed) source.copy(labels = labels, templates = templates, savedFilters = filters) else source
     }
 
     /**
@@ -1352,7 +1397,7 @@ class OrbitRepository(
             reminders = reminder?.let { listOf(it) } ?: emptyList(),
             position = nextTaskPosition(),
             createdAt = today,
-            updatedAt = today,
+            updatedAt = now,
             activities = listOf(Activity(now, "create", "创建了任务", now)),
         )
         val spawnPosition = task.position
@@ -1374,10 +1419,10 @@ class OrbitRepository(
     fun batchUpdate(ids: Collection<Long>, block: (Task) -> Task) {
         if (ids.isEmpty()) return
         val idSet = ids.toHashSet()
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
-                if (task.id in idSet) block(task).copy(updatedAt = today) else task
+                if (task.id in idSet) block(task).copy(updatedAt = now) else task
             })
         }
     }
@@ -1423,13 +1468,12 @@ class OrbitRepository(
         activityKind: String = "update",
         block: (Task) -> Task,
     ) {
-        val today = todayLocal().epochDay()
-        val now = Clock.System.now().toEpochMilliseconds()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != id) task
                 else {
-                    val updated = block(task).copy(updatedAt = today)
+                    val updated = block(task).copy(updatedAt = now)
                     if (activityDetail != null) {
                         updated.copy(
                             activities = appendActivity(
@@ -1476,7 +1520,7 @@ class OrbitRepository(
                 status = TaskStatus.DONE,
                 doneAt = today,
                 doneAtMs = now,
-                updatedAt = today,
+                updatedAt = now,
                 // 对齐 core complete_todo_task：完成实例的存活提醒软删，仅由下一实例
                 // 继承平移副本（旧提醒不再挂在已完成任务上）。
                 reminders = emptyList(),
@@ -1568,7 +1612,7 @@ class OrbitRepository(
                     activities = listOf(Activity(now + 1, "create", "由重复任务创建", now + 1)),
                     subtasks = clonedSubtasks,
                     createdAt = today,
-                    updatedAt = today,
+                    updatedAt = now,
                     position = spawnPosition - 1,
                 )
             } else {
@@ -1595,7 +1639,7 @@ class OrbitRepository(
                     status = TaskStatus.PENDING,
                     doneAt = null,
                     doneAtMs = null,
-                    updatedAt = today,
+                    updatedAt = now,
                     activities = appendActivity(task.activities, Activity(now, "reopen", "重新打开任务", now)),
                 )
             val next = d.copy(tasks = d.tasks.map { if (it.id == id) reopened else it })
@@ -1666,7 +1710,7 @@ class OrbitRepository(
                             status = TaskStatus.PENDING,
                             doneAt = null,
                             doneAtMs = null,
-                            updatedAt = today,
+                            updatedAt = now,
                             activities =
                                 appendActivity(
                                     task.activities,
@@ -1856,7 +1900,7 @@ class OrbitRepository(
             activities = listOf(Activity(now, "create", "复制自任务", now)),
             subtasks = source.subtasks.map { it.copy(id = next++, done = false) },
             createdAt = todayLocal().epochDay(),
-            updatedAt = todayLocal().epochDay(),
+            updatedAt = now,
             deletedAt = null,
             position = nextTaskPosition(),
         )
@@ -1946,7 +1990,7 @@ class OrbitRepository(
             labelIds = existing.labelIds,
             subtasks = existing.subtasks,
             reminders = reminders,
-            updatedAt = today,
+            updatedAt = now,
             activities = appendActivity(existing.activities, Activity(now, "edit", "编辑了任务", now)),
         )
         val spawnPosition = nextTaskPosition()
@@ -1976,7 +2020,7 @@ class OrbitRepository(
                         val added = Subtask(id, clean, position = it.subtasks.size, parentId = parentId)
                         // 对齐 core：新增子任务不重算 percent_done（只在勾选/转独立时重算）。
                         appendTaskActivity(
-                            it.copy(subtasks = it.subtasks + added, updatedAt = today),
+                            it.copy(subtasks = it.subtasks + added, updatedAt = now),
                             "subtask_add",
                             activityField("target", clean),
                             now,
@@ -2048,7 +2092,7 @@ class OrbitRepository(
             subtasks = carried,
             position = nextTaskPosition(),
             createdAt = today,
-            updatedAt = today,
+            updatedAt = now,
             activities = listOf(Activity(now, "create", "由子任务「${subtask.title}」转为独立任务", now)),
         )
         mutate { d ->
@@ -2060,7 +2104,7 @@ class OrbitRepository(
                         task.copy(
                             subtasks = remaining,
                             percentDone = percentOf(remaining),
-                            updatedAt = today,
+                            updatedAt = now,
                             activities = appendActivity(
                                 task.activities,
                                 Activity(now + 1, "subtask_promote", "将子任务「${subtask.title}」转为独立任务", now),
@@ -2084,7 +2128,7 @@ class OrbitRepository(
                     val source = task.subtasks.firstOrNull { it.id == subtaskId }
                     val subs = task.subtasks.map { if (it.id == subtaskId) it.copy(done = !it.done) else it }
                     val updated =
-                        task.copy(subtasks = subs, percentDone = percentOf(subs), updatedAt = today)
+                        task.copy(subtasks = subs, percentDone = percentOf(subs), updatedAt = now)
                     if (source == null) {
                         updated
                     } else {
@@ -2116,7 +2160,7 @@ class OrbitRepository(
                     val source = task.subtasks.firstOrNull { it.id == subtaskId }
                     val subs = task.subtasks.filterNot { it.id in toRemove }
                     // 对齐 core：删除子任务不重算 percent_done（可能暂时过期，随下次勾选修正）。
-                    val updated = task.copy(subtasks = subs, updatedAt = today)
+                    val updated = task.copy(subtasks = subs, updatedAt = now)
                     if (source == null) {
                         updated
                     } else {
@@ -2140,7 +2184,6 @@ class OrbitRepository(
         var next = data.nextId
         val id = next++
         val at = Clock.System.now().toEpochMilliseconds()
-        val today = todayLocal().epochDay()
         val clean = content.trim()
         mutate { d ->
             d.copy(
@@ -2149,7 +2192,7 @@ class OrbitRepository(
                         appendTaskActivity(
                             it.copy(
                                 comments = it.comments + Comment(id, clean, at),
-                                updatedAt = today,
+                                updatedAt = at,
                             ),
                             "comment_add",
                             activityField("target", clean.take(40)),
@@ -2174,7 +2217,7 @@ class OrbitRepository(
                     val updated =
                         it.copy(
                             comments = it.comments.filterNot { c -> c.id == commentId },
-                            updatedAt = today,
+                            updatedAt = now,
                         )
                     if (source == null) {
                         updated
@@ -2211,7 +2254,7 @@ class OrbitRepository(
                                     intervalMs = interval,
                                     isConstant = isConstant,
                                 ),
-                                updatedAt = today,
+                                updatedAt = now,
                             ),
                             "reminder_add",
                             activityField("target", formatReminderAt(remindAt)),
@@ -2240,7 +2283,7 @@ class OrbitRepository(
     ) {
         val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId } ?: return
         val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task else task.copy(
@@ -2256,7 +2299,7 @@ class OrbitRepository(
                             it
                         }
                     },
-                    updatedAt = today,
+                    updatedAt = now,
                 )
             })
         }
@@ -2276,7 +2319,7 @@ class OrbitRepository(
     ) {
         val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId } ?: return
         val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task else task.copy(
@@ -2287,7 +2330,7 @@ class OrbitRepository(
                             it
                         }
                     },
-                    updatedAt = today,
+                    updatedAt = now,
                 )
             })
         }
@@ -2314,7 +2357,7 @@ class OrbitRepository(
                     val updated =
                         it.copy(
                             reminders = it.reminders.filterNot { r -> r.id == reminderId },
-                            updatedAt = today,
+                            updatedAt = now,
                         )
                     if (source == null) {
                         updated
@@ -2376,7 +2419,7 @@ class OrbitRepository(
                         task
                     } else {
                         appendTaskActivity(
-                            task.copy(updatedAt = today),
+                            task.copy(updatedAt = now),
                             "link_add",
                             activityField("target", otherTitle),
                             now,
@@ -2390,7 +2433,7 @@ class OrbitRepository(
                     otherTaskId = otherTaskId,
                     relationType = relationType,
                     createdAt = today,
-                    updatedAt = today,
+                    updatedAt = now,
                 ),
                 nextId = next,
             )
@@ -2411,7 +2454,7 @@ class OrbitRepository(
                         task
                     } else {
                         appendTaskActivity(
-                            task.copy(updatedAt = today),
+                            task.copy(updatedAt = now),
                             "link_remove",
                             activityField("target", otherTitle),
                             now,
@@ -2419,7 +2462,7 @@ class OrbitRepository(
                     }
                 },
                 relations = d.relations.map {
-                    if (it.id == relationId) it.copy(deletedAt = today, updatedAt = today) else it
+                    if (it.id == relationId) it.copy(deletedAt = today, updatedAt = now) else it
                 },
             )
         }
@@ -2440,25 +2483,25 @@ class OrbitRepository(
     fun createProject(title: String, hexColor: String, parentId: Long? = null): Long {
         var next = data.nextId
         val id = next++
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         val project = Project(
             id = id,
-            uuid = "project-$id-${Clock.System.now().toEpochMilliseconds()}",
+            uuid = "project-$id-$now",
             title = title.trim(),
             hexColor = hexColor,
             sortOrder = (data.projects.maxOfOrNull { it.sortOrder } ?: -1) + 1,
             parentId = parentId,
-            updatedAt = today,
+            updatedAt = now,
         )
         mutate { it.copy(projects = it.projects + project, nextId = next) }
         return id
     }
 
     fun updateProject(id: Long, block: (Project) -> Project) {
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(projects = d.projects.map {
-                if (it.id == id) block(it).copy(updatedAt = today) else it
+                if (it.id == id) block(it).copy(updatedAt = now) else it
             })
         }
     }
@@ -2470,12 +2513,13 @@ class OrbitRepository(
     fun deleteProject(id: Long): Boolean {
         if (openCount(id) > 0) return false
         val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(
                 // 软删墓碑：同步合并时告诉远端「已删」，避免旧设备把项目复活。
                 // 对齐 core：不级联任务、不清 task.projectId（已完成任务保留归属）。
                 projects = d.projects.map {
-                    if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+                    if (it.id == id) it.copy(deletedAt = today, updatedAt = now) else it
                 },
             )
         }
@@ -2494,12 +2538,12 @@ class OrbitRepository(
     fun reorderProjects(orderedIds: List<Long>) {
         if (orderedIds.isEmpty()) return
         val order = orderedIds.withIndex().associate { it.value to it.index }
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(
                 projects = d.projects.map { p ->
                     val index = order[p.id] ?: return@map p
-                    if (p.sortOrder == index) p else p.copy(sortOrder = index, updatedAt = today)
+                    if (p.sortOrder == index) p else p.copy(sortOrder = index, updatedAt = now)
                 },
             )
         }
@@ -2561,15 +2605,15 @@ class OrbitRepository(
     fun createLabel(title: String, hexColor: String): Long {
         var next = data.nextId
         val id = next++
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate {
             it.copy(
                 labels = it.labels + Label(
                     id = id,
                     title = title.trim(),
                     hexColor = hexColor,
-                    uuid = "label-$id-${Clock.System.now().toEpochMilliseconds()}",
-                    updatedAt = today,
+                    uuid = "label-$id-$now",
+                    updatedAt = now,
                 ),
                 nextId = next,
             )
@@ -2578,22 +2622,23 @@ class OrbitRepository(
     }
 
     fun updateLabel(id: Long, title: String, hexColor: String) {
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(labels = d.labels.map {
-                if (it.id == id) it.copy(title = title, hexColor = hexColor, updatedAt = today) else it
+                if (it.id == id) it.copy(title = title, hexColor = hexColor, updatedAt = now) else it
             })
         }
     }
 
     fun deleteLabel(id: Long) {
         val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(
                 // 软删墓碑（同步合并用）。对齐 core：不摘任务的 labelIds——
                 // 标签复活后旧关联重新可见，已删标签由读路径过滤。
                 labels = d.labels.map {
-                    if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+                    if (it.id == id) it.copy(deletedAt = today, updatedAt = now) else it
                 },
             )
         }
@@ -2604,13 +2649,13 @@ class OrbitRepository(
     fun createTemplate(template: TaskTemplate): Long {
         var next = data.nextId
         val id = next++
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate {
             it.copy(
                 templates = it.templates + template.copy(
                     id = id,
-                    uuid = if (template.uuid.isBlank()) "template-$id-${Clock.System.now().toEpochMilliseconds()}" else template.uuid,
-                    updatedAt = today,
+                    uuid = if (template.uuid.isBlank()) "template-$id-$now" else template.uuid,
+                    updatedAt = now,
                 ),
                 nextId = next,
             )
@@ -2620,18 +2665,19 @@ class OrbitRepository(
 
     fun deleteTemplate(id: Long) {
         val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(templates = d.templates.map {
-                if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+                if (it.id == id) it.copy(deletedAt = today, updatedAt = now) else it
             })
         }
     }
 
     fun updateTemplate(id: Long, block: (TaskTemplate) -> TaskTemplate) {
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(templates = d.templates.map {
-                if (it.id == id) block(it).copy(updatedAt = today) else it
+                if (it.id == id) block(it).copy(updatedAt = now) else it
             })
         }
     }
@@ -2764,7 +2810,7 @@ class OrbitRepository(
             }
         }
         if (applied.isEmpty()) return ApplyResult(emptyList())
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(tasks = d.tasks.map { t ->
                 val slot = byId[t.id] ?: return@map t
@@ -2772,7 +2818,7 @@ class OrbitRepository(
                     myDayDate = plan.dayEpochDay,
                     startDate = plan.dayEpochDay,
                     startTime = slot.startMinute,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
             })
         }
@@ -2783,7 +2829,7 @@ class OrbitRepository(
     fun undoDayPlan(applied: List<AppliedRow>) {
         if (applied.isEmpty()) return
         val byId = applied.associateBy { it.taskId }
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(tasks = d.tasks.map { t ->
                 val prev = byId[t.id] ?: return@map t
@@ -2791,7 +2837,7 @@ class OrbitRepository(
                     startDate = prev.prevStartDate,
                     startTime = prev.prevStartTime,
                     myDayDate = prev.prevMyDayDate,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
             })
         }
@@ -2936,7 +2982,6 @@ class OrbitRepository(
             dataBase64 = dataBase64,
             createdAt = now,
         )
-        val today = todayLocal().epochDay()
         mutate { d ->
             d.copy(
                 tasks = d.tasks.map {
@@ -2944,7 +2989,7 @@ class OrbitRepository(
                         appendTaskActivity(
                             it.copy(
                                 attachments = it.attachments + attachment,
-                                updatedAt = today,
+                                updatedAt = now,
                             ),
                             "attachment_add",
                             activityField("target", fileName),
@@ -2961,7 +3006,6 @@ class OrbitRepository(
     }
 
     fun deleteAttachment(taskId: Long, attachmentId: Long) {
-        val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
             d.copy(tasks = d.tasks.map {
@@ -2970,7 +3014,7 @@ class OrbitRepository(
                     val updated =
                         it.copy(
                             attachments = it.attachments.filterNot { a -> a.id == attachmentId },
-                            updatedAt = today,
+                            updatedAt = now,
                         )
                     if (source == null) {
                         updated
@@ -3109,15 +3153,15 @@ class OrbitRepository(
     fun createSavedFilter(name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions): Long {
         var next = data.nextId
         val id = next++
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate {
             it.copy(
                 savedFilters = it.savedFilters + cn.wait.orbit.cmp.data.model.SavedFilter(
                     id = id,
                     name = name.trim(),
                     conditions = conditions,
-                    uuid = "filter-$id-${Clock.System.now().toEpochMilliseconds()}",
-                    updatedAt = today,
+                    uuid = "filter-$id-$now",
+                    updatedAt = now,
                 ),
                 nextId = next,
             )
@@ -3126,19 +3170,20 @@ class OrbitRepository(
     }
 
     fun updateSavedFilter(id: Long, name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions) {
-        val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(savedFilters = d.savedFilters.map {
-                if (it.id == id) it.copy(name = name.trim(), conditions = conditions, updatedAt = today) else it
+                if (it.id == id) it.copy(name = name.trim(), conditions = conditions, updatedAt = now) else it
             })
         }
     }
 
     fun deleteSavedFilter(id: Long) {
         val today = todayLocal().epochDay()
+        val now = nowEpochMillis()
         mutate { d ->
             d.copy(savedFilters = d.savedFilters.map {
-                if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+                if (it.id == id) it.copy(deletedAt = today, updatedAt = now) else it
             })
         }
     }
@@ -3361,7 +3406,7 @@ class OrbitRepository(
                 task.percentDone.toString(),
                 esc(task.description),
                 epochDayStartMillis(task.createdAt).toString(),
-                epochDayStartMillis(task.updatedAt).toString(),
+                task.updatedAt.toString(),
             ).joinToString(",")
         }
         // UTF-8 BOM：Excel 直接双击打开中文不乱码（对齐 core plaintext_export）。
@@ -3391,6 +3436,7 @@ class OrbitRepository(
         onProgress: (processed: Int, imported: Int, skipped: Int) -> Unit = { _, _, _ -> },
     ): CsvImportStats {
         val today = todayLocal().epochDay()
+        val nowMs = nowEpochMillis()
         var next = data.nextId
         // 仅匹配存活项目/标签（与 core csv_import_api 一致；墓碑同名项不得再挂新任务）。
         val newProjects = data.projects.filter { it.deletedAt == null }.toMutableList()
@@ -3399,7 +3445,7 @@ class OrbitRepository(
         newProjects.forEach { projectIdsByKey[it.title.lowercase()] = it.id }
         val labelIdsByKey = HashMap<String, Long>(newLabels.size * 2)
         newLabels.forEach { labelIdsByKey[it.title.lowercase()] = it.id }
-        val uuidBase = Clock.System.now().toEpochMilliseconds()
+        val uuidBase = nowMs
         val batch = mutableListOf<Task>()
         val notes = mutableListOf<String>()
         var imported = 0
@@ -3472,7 +3518,7 @@ class OrbitRepository(
                     percentDone = (row.percentDone ?: 0).coerceIn(0, 100),
                     labelIds = labelIds,
                     createdAt = today,
-                    updatedAt = today,
+                    updatedAt = nowMs,
                     position = position++,
                 )
                 imported++
@@ -3569,7 +3615,7 @@ class OrbitRepository(
     /**
      * 云同步合并：按 uuid 并集、较新 updatedAt 胜出；删除墓碑保留。
      *
-     * baselineDay 非空时（上次同步的本地日）记录「双方都在 baseline 之后
+     * baselineMs 非空时（上次同步的毫秒时刻）记录「双方都在 baseline 之后
      * 修改过」的真并发冲突，供冲突记录页恢复败方版本；删除/复活裁决不留档。
      * settings 保留本机（凭据/外观不跨设备覆盖）。
      */
@@ -3657,7 +3703,7 @@ class OrbitRepository(
     }
 
     /** 合并远端快照；返回本轮新增的冲突留档条数（同步历史用）。 */
-    fun mergeFromRemote(remoteInput: OrbitData, baselineDay: Int? = null): Int {
+    fun mergeFromRemote(remoteInput: OrbitData, baselineMs: Long? = null): Int {
         val rawRemote = backfillSyncKeys(remoteInput)
         val startNext =
             maxOf(
@@ -3680,7 +3726,7 @@ class OrbitRepository(
             localList: List<T>,
             remoteList: List<T>,
             key: (T) -> String,
-            stamp: (T) -> Int,
+            stamp: (T) -> Long,
             deleted: (T) -> Boolean,
             title: (T) -> String,
             encode: (T) -> String,
@@ -3695,8 +3741,8 @@ class OrbitRepository(
                 }
                 val localStamp = stamp(current)
                 val remoteStamp = stamp(incoming)
-                // 日期戳只到「天」：同一天内「删除 vs 编辑」必须让墓碑胜出，
-                // 否则当天创建又删除的条目会被旧设备（同日 updatedAt）复活。
+                // 毫秒戳同刻（旧版数据迁移后/同毫秒并发）时「删除 vs 编辑」让墓碑胜出，
+                // 否则当天创建又删除的条目会被旧设备复活；不同刻严格按毫秒 LWW。
                 val remoteWins = if (remoteStamp == localStamp) {
                     if (deleted(current) != deleted(incoming)) deleted(incoming) else true
                 } else {
@@ -3704,8 +3750,8 @@ class OrbitRepository(
                 }
                 val winner = if (remoteWins) incoming else current
                 val loser = if (remoteWins) current else incoming
-                val needsRecord = baselineDay != null && !deleted(current) && !deleted(incoming) &&
-                    localStamp > baselineDay && remoteStamp > baselineDay && localStamp != remoteStamp
+                val needsRecord = baselineMs != null && !deleted(current) && !deleted(incoming) &&
+                    localStamp > baselineMs && remoteStamp > baselineMs && localStamp != remoteStamp
                 if (needsRecord &&
                     data.syncConflicts.none {
                         it.resolution == "unresolved" && it.tableName == table && it.recordUuid == key(current) &&
@@ -3834,7 +3880,6 @@ class OrbitRepository(
     /** 恢复败方整体版本（跳过 id/uuid/created/deleted 元字段），version/updatedAt 前进。 */
     fun restoreConflict(id: Long, now: Long = Clock.System.now().toEpochMilliseconds()): Boolean {
         val conflict = data.syncConflicts.firstOrNull { it.id == id && it.resolution == "unresolved" } ?: return false
-        val today = todayLocal().epochDay()
         when (conflict.tableName) {
             "task" -> {
                 val local = data.tasks.firstOrNull { it.uuid == conflict.recordUuid } ?: return false
@@ -3849,7 +3894,7 @@ class OrbitRepository(
                     // 冲突载荷刻意剥离附件二进制；恢复败方时保留本机当前附件，
                     // 与 Flutter 附件表独立于任务版本的口径一致。
                     attachments = local.attachments,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
                 mutate { d ->
                     d.copy(
@@ -3870,7 +3915,7 @@ class OrbitRepository(
                     uuid = local.uuid,
                     sortOrder = local.sortOrder,
                     deletedAt = local.deletedAt,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
                 mutate { d ->
                     d.copy(
@@ -3890,7 +3935,7 @@ class OrbitRepository(
                     id = local.id,
                     uuid = local.uuid,
                     deletedAt = local.deletedAt,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
                 mutate { d ->
                     d.copy(
@@ -3910,7 +3955,7 @@ class OrbitRepository(
                     id = local.id,
                     uuid = local.uuid,
                     deletedAt = local.deletedAt,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
                 mutate { d ->
                     d.copy(
@@ -3930,7 +3975,7 @@ class OrbitRepository(
                     id = local.id,
                     uuid = local.uuid,
                     deletedAt = local.deletedAt,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
                 mutate { d ->
                     d.copy(
@@ -3953,7 +3998,7 @@ class OrbitRepository(
                     otherTaskId = local.otherTaskId,
                     createdAt = local.createdAt,
                     deletedAt = local.deletedAt,
-                    updatedAt = today,
+                    updatedAt = now,
                 )
                 mutate { d ->
                     d.copy(
@@ -4040,7 +4085,7 @@ class OrbitRepository(
                 title = "【示例】项目 ${i + 1}",
                 hexColor = projectColors[i],
                 sortOrder = i,
-                updatedAt = today,
+                updatedAt = nowMs,
             )
         }
         val labels = (0 until 8).map { i ->
@@ -4050,7 +4095,7 @@ class OrbitRepository(
                 title = "【示例】标签 ${i + 1}",
                 hexColor = labelColors[i],
                 uuid = "$DEV_SEED_PREFIX" + "label-$i",
-                updatedAt = today,
+                updatedAt = nowMs,
             )
         }
         val tasks = ArrayList<Task>(count)
@@ -4124,7 +4169,7 @@ class OrbitRepository(
                 comments = comments,
                 reminders = reminders,
                 createdAt = today,
-                updatedAt = today,
+                updatedAt = nowMs,
             )
             taskIds += id
         }
@@ -4138,7 +4183,7 @@ class OrbitRepository(
                     taskId = a,
                     otherTaskId = b,
                     createdAt = today,
-                    updatedAt = today,
+                    updatedAt = nowMs,
                 )
             }
         }

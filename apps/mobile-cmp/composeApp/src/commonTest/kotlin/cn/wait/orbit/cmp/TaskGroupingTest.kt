@@ -34,7 +34,7 @@ class TaskGroupingTest {
             doneAt = doneAt,
             position = position,
             createdAt = createdAt,
-            updatedAt = createdAt,
+            updatedAt = createdAt.toLong(),
         )
     }
 

@@ -1,5 +1,7 @@
 package cn.wait.orbit.cmp
 
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -28,6 +30,8 @@ class SyncConflictTest {
 
     private val today = todayLocal().epochDay()
 
+    private fun dayMs(day: Int): Long = epochDayStartMillis(day)
+
     @Test
     fun trueConcurrentEditRecordsConflictAndRestoreWinsLoser() {
         val local = conflictRepo()
@@ -36,15 +40,15 @@ class SyncConflictTest {
         // 本地在上次同步后改过（today-2）；远端也改过（today-1）。
         local.restore(
             local.data.copy(
-                tasks = local.data.tasks.map { if (it.id == taskId) it.copy(updatedAt = today - 2) else it },
+                tasks = local.data.tasks.map { if (it.id == taskId) it.copy(updatedAt = dayMs(today - 2)) else it },
             ),
         )
         val remote = local.data.copy(
             tasks = local.data.tasks.map {
-                if (it.id == taskId) it.copy(title = "远端标题", updatedAt = today - 1) else it
+                if (it.id == taskId) it.copy(title = "远端标题", updatedAt = dayMs(today - 1)) else it
             },
         )
-        local.mergeFromRemote(remote, baselineDay = today - 5)
+        local.mergeFromRemote(remote, baselineMs = dayMs(today - 5))
 
         assertEquals("远端标题", local.task(taskId)?.title, "较新 updatedAt 应胜出")
         assertEquals(1, local.countConflicts("unresolved"))
@@ -55,12 +59,12 @@ class SyncConflictTest {
         assertTrue(conflict.loserPayload.contains("本地标题"))
 
         // 重复合并同一远端不应重复留档。
-        local.mergeFromRemote(remote, baselineDay = today - 5)
+        local.mergeFromRemote(remote, baselineMs = dayMs(today - 5))
         assertEquals(1, local.countConflicts("unresolved"))
 
         assertTrue(local.restoreConflict(conflict.id))
         assertEquals("本地标题", local.task(taskId)?.title)
-        assertEquals(today, local.task(taskId)?.updatedAt)
+        assertEquals(today, epochDayOfMillis(local.task(taskId)!!.updatedAt))
         assertEquals(0, local.countConflicts("unresolved"))
         assertEquals(1, local.countConflicts("restored"))
     }
@@ -71,13 +75,13 @@ class SyncConflictTest {
         val taskId = local.createTask(TaskDraft(title = "旧"))
         local.restore(
             local.data.copy(
-                tasks = local.data.tasks.map { if (it.id == taskId) it.copy(updatedAt = today - 10) else it },
+                tasks = local.data.tasks.map { if (it.id == taskId) it.copy(updatedAt = dayMs(today - 10)) else it },
             ),
         )
         val remote = local.data.copy(
-            tasks = local.data.tasks.map { it.copy(title = "远端新", updatedAt = today - 1) },
+            tasks = local.data.tasks.map { it.copy(title = "远端新", updatedAt = dayMs(today - 1)) },
         )
-        local.mergeFromRemote(remote, baselineDay = today - 5)
+        local.mergeFromRemote(remote, baselineMs = dayMs(today - 5))
         assertEquals("远端新", local.task(taskId)?.title)
         assertEquals(0, local.countConflicts("unresolved"), "本地未在上次同步后修改，不算真并发")
     }
@@ -88,13 +92,13 @@ class SyncConflictTest {
         val projectId = local.createProject("本地项目", "#111111")
         local.restore(
             local.data.copy(
-                projects = local.data.projects.map { it.copy(updatedAt = today - 2) },
+                projects = local.data.projects.map { it.copy(updatedAt = dayMs(today - 2)) },
             ),
         )
         val remote = local.data.copy(
-            projects = local.data.projects.map { it.copy(title = "远端项目", updatedAt = today - 1) },
+            projects = local.data.projects.map { it.copy(title = "远端项目", updatedAt = dayMs(today - 1)) },
         )
-        local.mergeFromRemote(remote, baselineDay = today - 5)
+        local.mergeFromRemote(remote, baselineMs = dayMs(today - 5))
         val conflict = assertNotNull(
             local.listConflicts("unresolved", 10).firstOrNull { it.tableName == "project" },
         )
@@ -106,12 +110,12 @@ class SyncConflictTest {
         // 再制造一条并忽略。
         local.restore(
             local.data.copy(
-                projects = local.data.projects.map { it.copy(updatedAt = today - 2) },
+                projects = local.data.projects.map { it.copy(updatedAt = dayMs(today - 2)) },
             ),
         )
         local.mergeFromRemote(
-            local.data.copy(projects = local.data.projects.map { it.copy(title = "远端2", updatedAt = today - 1) }),
-            baselineDay = today - 5,
+            local.data.copy(projects = local.data.projects.map { it.copy(title = "远端2", updatedAt = dayMs(today - 1)) }),
+            baselineMs = dayMs(today - 5),
         )
         val second = local.listConflicts("unresolved", 10).first()
         assertTrue(local.dismissConflict(second.id))
@@ -124,11 +128,11 @@ class SyncConflictTest {
         val local = conflictRepo()
         val taskId = local.createTask(TaskDraft(title = "x"))
         local.restore(
-            local.data.copy(tasks = local.data.tasks.map { it.copy(updatedAt = today - 2) }),
+            local.data.copy(tasks = local.data.tasks.map { it.copy(updatedAt = dayMs(today - 2)) }),
         )
         local.mergeFromRemote(
-            local.data.copy(tasks = local.data.tasks.map { it.copy(title = "y", updatedAt = today - 1) }),
-            baselineDay = today - 5,
+            local.data.copy(tasks = local.data.tasks.map { it.copy(title = "y", updatedAt = dayMs(today - 1)) }),
+            baselineMs = dayMs(today - 5),
         )
         assertEquals(1, local.countConflicts(null))
 

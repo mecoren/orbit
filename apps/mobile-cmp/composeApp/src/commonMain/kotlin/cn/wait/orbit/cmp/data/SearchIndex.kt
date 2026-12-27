@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.data
 
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.data.model.Task
 
 /**
@@ -33,7 +34,7 @@ internal class SearchDoc(
 
 /**
  * 增量搜索索引：按任务 id 持有基础搜索文档 + 变更 overlay，日期桶保存当前
- * activeTasks 顺序下的索引，查询时按 updatedAt 降序、同桶按 active 顺序稳定遍历。
+ * activeTasks 顺序下的索引，查询时按 updatedAt 毫秒降序、同刻按 active 顺序稳定遍历。
  *
  * 同序字段更新只叠加变更文档；新建/软删/恢复/跨日更新等结构或日期变化只需
  * 扫描原始 int 重建日期桶，不重建 10 万条小写文档。只有增删、重排等无法用
@@ -114,7 +115,8 @@ internal class SearchIndex private constructor(
     /**
      * 结构变更（首尾增删、回收站移入移出）与字段更新共用入口：[updates] 包含
      * 所有新增/更新的 active 任务；[structural] 为真或 updatedAt 变化时只重建
-     * 日期桶索引，文档仍复用基础表与 overlay。
+     * 日期桶索引，文档仍复用基础表与 overlay。桶键为本地日序号（epochDayOfMillis），
+     * 桶内按 updatedAt 毫秒倒序、同刻按 active 顺序稳定排列，与全量排序语义一致。
      */
     fun withChanges(
         previous: List<Task>,
@@ -154,24 +156,65 @@ internal class SearchIndex private constructor(
 
         private fun buildBuckets(tasks: List<Task>): List<DayBucket> {
             if (tasks.isEmpty()) return emptyList()
-            // 按 updatedAt 分桶：原始 int 开放定址表统计计数（避免 10 万次装箱），
-            // 再一趟填充各桶索引，保持桶内索引按 active 顺序升序。
+            // 按本地日界分桶：原始 int 开放定址表统计计数（避免 10 万次装箱），
+            // 再一趟填充各桶索引，桶内按 updatedAt 毫秒倒序、同刻 active 顺序稳定排列。
             val table = IntCountTable()
-            for (i in tasks.indices) table.increment(tasks[i].updatedAt)
+            for (i in tasks.indices) table.increment(epochDayOfMillis(tasks[i].updatedAt))
             val distinct = table.distinctKeys()
             distinct.sortDescending()
             val arrays = Array(distinct.size) { dayIndex -> IntArray(table.get(distinct[dayIndex])) }
             val fill = IntArray(distinct.size)
             for (i in tasks.indices) {
-                val pos = indexDescending(distinct, tasks[i].updatedAt)
+                val pos = indexDescending(distinct, epochDayOfMillis(tasks[i].updatedAt))
                 if (pos >= 0) arrays[pos][fill[pos]++] = i
             }
+            for (arr in arrays) sortBucket(arr, tasks)
             return distinct.indices.map { DayBucket(distinct[it], arrays[it]) }.filter { it.indices.isNotEmpty() }
         }
 
+        /** 桶内稳定排序：updatedAt 毫秒倒序、同刻 index 升序（原始 int 归并排序，避免装箱）。 */
+        private fun sortBucket(arr: IntArray, tasks: List<Task>) {
+            if (arr.size < 2) return
+            val tmp = IntArray(arr.size)
+            var width = 1
+            while (width < arr.size) {
+                var i = 0
+                while (i < arr.size) {
+                    val mid = minOf(i + width, arr.size)
+                    val right = minOf(i + width * 2, arr.size)
+                    var l = i
+                    var r = mid
+                    var k = i
+                    while (l < mid && r < right) {
+                        val a = arr[l]
+                        val b = arr[r]
+                        if (bucketBefore(a, b, tasks)) {
+                            tmp[k++] = a
+                            l++
+                        } else {
+                            tmp[k++] = b
+                            r++
+                        }
+                    }
+                    while (l < mid) tmp[k++] = arr[l++]
+                    while (r < right) tmp[k++] = arr[r++]
+                    i = right
+                }
+                for (j in arr.indices) arr[j] = tmp[j]
+                width *= 2
+            }
+        }
+
+        private fun bucketBefore(a: Int, b: Int, tasks: List<Task>): Boolean {
+            val sa = tasks[a].updatedAt
+            val sb = tasks[b].updatedAt
+            return if (sa != sb) sa > sb else a < b
+        }
+
         /**
-         * 同序更新且只有少量任务跨日（updatedAt 变化）时，仅把变化索引从旧桶搬到
-         * 新桶，不重建 10 万任务的日期桶表。索引位置保持不变，桶内仍按 active 顺序。
+         * 同序更新且只有一个任务 updatedAt 变化时，仅把该索引从旧桶搬到新桶
+         * （同桶则桶内重排），不重建 10 万任务的日期桶表。多个变化/跨桶异常返回 null
+         * 由调用方走全量重建，保证增量与全量排序逐项一致。
          */
         private fun updateBuckets(
             existing: List<DayBucket>,
@@ -179,36 +222,80 @@ internal class SearchIndex private constructor(
             next: List<Task>,
         ): List<DayBucket>? {
             if (previous.size != next.size) return null
-            val byDay = HashMap<Int, IntArray>(existing.size * 2)
-            for (bucket in existing) byDay[bucket.day] = bucket.indices
-            var changed = false
+            var changedIndex = -1
             for (i in next.indices) {
                 val before = previous[i]
                 val after = next[i]
                 if (before.updatedAt == after.updatedAt) continue
                 if (before.id != after.id) return null
-                changed = true
-                val oldArr = byDay[before.updatedAt] ?: return null
-                val oldPos = binarySearch(oldArr, i)
-                if (oldPos < 0) return null
-                if (oldArr.size == 1) {
-                    byDay.remove(before.updatedAt)
-                } else {
-                    val remaining = IntArray(oldArr.size - 1)
-                    for (j in 0 until oldPos) remaining[j] = oldArr[j]
-                    for (j in oldPos until remaining.size) remaining[j] = oldArr[j + 1]
-                    byDay[before.updatedAt] = remaining
-                }
-                val newArr = byDay[after.updatedAt] ?: IntArray(0)
-                val insertAt = -(binarySearch(newArr, i) + 1)
-                val grown = IntArray(newArr.size + 1)
-                for (j in 0 until insertAt) grown[j] = newArr[j]
-                grown[insertAt] = i
-                for (j in insertAt until newArr.size) grown[j + 1] = newArr[j]
-                byDay[after.updatedAt] = grown
+                if (changedIndex >= 0) return null
+                changedIndex = i
             }
-            if (!changed) return existing
-            return byDay.keys.sortedDescending().map { DayBucket(it, byDay.getValue(it)) }
+            if (changedIndex < 0) return existing
+            val byDay = HashMap<Int, IntArray>(existing.size * 2)
+            for (bucket in existing) byDay[bucket.day] = bucket.indices
+            val before = previous[changedIndex]
+            val after = next[changedIndex]
+            val oldDay = epochDayOfMillis(before.updatedAt)
+            val newDay = epochDayOfMillis(after.updatedAt)
+            val oldArr = byDay[oldDay] ?: return null
+            val oldPos = binarySearchBucket(oldArr, previous, before.updatedAt, changedIndex)
+            if (oldPos < 0) return null
+            if (oldArr.size == 1) {
+                byDay.remove(oldDay)
+            } else {
+                val remaining = IntArray(oldArr.size - 1)
+                for (j in 0 until oldPos) remaining[j] = oldArr[j]
+                for (j in oldPos until remaining.size) remaining[j] = oldArr[j + 1]
+                byDay[oldDay] = remaining
+            }
+            val newArr = byDay[newDay] ?: IntArray(0)
+            val insertAt = insertionPoint(newArr, next, after.updatedAt, changedIndex)
+            val grown = IntArray(newArr.size + 1)
+            for (j in 0 until insertAt) grown[j] = newArr[j]
+            grown[insertAt] = changedIndex
+            for (j in insertAt until newArr.size) grown[j + 1] = newArr[j]
+            byDay[newDay] = grown
+            return byDay.keys.sortedDescending().map { DayBucket(it, byDay.getValue(it)) }.filter { it.indices.isNotEmpty() }
+        }
+
+        /** 在有序桶内按 (updatedAt 倒序, index 升序) 精确定位索引。 */
+        private fun binarySearchBucket(
+            arr: IntArray,
+            tasks: List<Task>,
+            stamp: Long,
+            index: Int,
+        ): Int {
+            var low = 0
+            var high = arr.size - 1
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                val m = arr[mid]
+                val ms = tasks[m].updatedAt
+                if (m == index && ms == stamp) return mid
+                val targetBefore = stamp > ms || (stamp == ms && index < m)
+                if (targetBefore) high = mid - 1 else low = mid + 1
+            }
+            return -1
+        }
+
+        /** 有序桶内插入点（updatedAt 倒序、同刻 index 升序）。 */
+        private fun insertionPoint(
+            arr: IntArray,
+            tasks: List<Task>,
+            stamp: Long,
+            index: Int,
+        ): Int {
+            var low = 0
+            var high = arr.size
+            while (low < high) {
+                val mid = (low + high) ushr 1
+                val m = arr[mid]
+                val ms = tasks[m].updatedAt
+                val before = stamp > ms || (stamp == ms && index < m)
+                if (before) high = mid else low = mid + 1
+            }
+            return low
         }
 
         private fun binarySearch(
