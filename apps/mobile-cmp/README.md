@@ -93,9 +93,10 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   （需同时解析出日期与时刻）、重复增强（每 N 天/周/月、每周一三五、每月最后一个/第 N 个周 X、每月 N 号）、
   相对日期（`N 天后`/`下月 N 号`/`月末`）；实时解析预览 chips + 一键清除解析；工具栏手动选择锁定字段并优先于文本解析。
 - **交互**：**右滑完成/恢复、左滑删除（确认+可撤销）、手动排序拖拽手柄**、长按操作、批量选择（完成/删除/优先级/改期/移项目/
-  加标签/状态/我的一天/收藏）、状态与标签筛选、逾期整组顺延、顶部轻提示撤销；**20 步撤销/重做中心**（轻提示重做、
+  加标签/状态/我的一天/收藏/**复制**）、状态与标签筛选、逾期整组顺延、顶部轻提示撤销；**20 步撤销/重做中心**（轻提示重做、
   列表菜单、命令面板与 `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` / `Ctrl+Y`）；`SwipePhysics` 越界阻尼/阈值速度提交、
-  勾选完成脉冲、拖拽抬升阴影与触感、日历时间轴时刻浮标；热力图长按擦洗选日。
+  勾选完成脉冲与行内强调闪退、拖拽抬升阴影与触感、日历时间轴时刻浮标；热力图长按擦洗选日；列表视图档/日历翻页
+  方向感知揭示（前进自右/后退自左，减弱动态直落）；**命令面板 2.0**（31 条命令含设置子页直达、最近命令跨重启保留）。
 - **加密**：主密码（PBKDF2 600k）→ AES-256-GCM 全库加密存储；启动解锁门；开启/修改/关闭；Android 指纹解锁（Keystore 保存主密码）。
 - **云同步**：WebDAV / S3（含阿里云 OSS）单文件同步 + 同步口令端到端加密（AES-GCM / PBKDF2 210k），按 uuid 合并、远端密文校验，含本地假服务集成测试；真并发冲突本地留档，可恢复败方版本/忽略；云端加密备份历史可选具体副本恢复；同步阶段进度条与取消；项目/标签/模板/筛选器删除保留同步墓碑（90 天回收，旧设备不会复活）。
 - **备份 / 导入导出**：`.orfullsync` 全量加密备份采用 Flutter/Rust core 同容器 **OFS2 v2**（PBKDF2 600k 随机盐 + 分帧 AES-256-GCM + 帧序号 AAD；11 张 core 表双向映射，`end` 后 CMP 扩展帧无损保留附件/回收站/设置，旧 CMP JSON 信封读兼容；云端列表同时列出两端备份，文件名对齐 `backupYYYY-MM-DD-device.orfullsync`）；JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；**导入预设四档**（Orbit / Todoist / TickTick / ICS）带预览统计与跳过原因，项目/标签按名称自动创建；导入在后台任务执行并支持进度条/取消；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
@@ -128,7 +129,8 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   标签色点/项目名）与 60 条窗口；表格六列（完成/标题含星标+我的一天+进度/项目/标签/截止+铃铛/
   时长）表头 32 行高 56；视图档与看板分组落库；长按统一任务操作菜单；新增 `sunrise` 图标。
 - **矩阵/搜索/空态/快速添加/设置（第十八/十九轮）**：列表新增矩阵视图档（共用四象限板）；
-  搜索页自动聚焦+清除+300ms 防抖+结果三路对齐；`OrbitEmptyState` 56dp 图标对齐；快速添加
+  搜索页自动聚焦+清除+300ms 防抖+结果三路对齐；**第四十四轮起搜索结果行内勾选完成/恢复、删除（可撤销）与长按动作菜单**；
+  `OrbitEmptyState` 56dp 图标对齐；快速添加
   面板去标题/预览，改输入框+42 工具栏+固定更多+40 发送；设置主页改 Flutter 分组卡行式
   （新增设置版式原语与 lock 图标）；接入 ktlint 1.6.0 基线零新增门禁（`KTLINT_OK`）。
 - **页头实时玻璃 + iOS 平台能力（第二十轮，采样源第二十二轮改 Miuix）**：`OrbitGlassHeaderPage` 让滚动内容进入
@@ -343,6 +345,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 | 项 | 证据 |
 | --- | --- |
+| 第四十四轮三线跃升（2026-12-27） | 运行时 1000×：搜索二元组倒排剪枝 + 结构变更日期桶增量 + 热路径单槽快路径；`SCORECARD_OK`（20k `searchMissSpeedup` **5,309×** / `filterWarmSpeedup` **5,995×**、100k **21,381×** / **22,554×**；100k 结构变更新建 8.2ms / 软删 37.5ms / 恢复 41.8ms；写放大 ≥1000× 保持）；功能覆盖：批量复制、搜索行内完成/删除/长按菜单、命令面板 31 条 + 最近命令持久化；UI 表现力：方向感知揭示（列表视图档/日历翻页切档）、完成行闪退与勾选弹跳、`MotionDirection`/`CompletionFeedback` 纯函数；新增 Round44 五个测试类 14 例，全量 `desktopTest --rerun-tasks` **467/467 ×2**（128 suites，0 fail/0 skip）；Debug APK **20,606,888 B** / Release unsigned **4,131,997 B** / desktop app **136,312,932 B**；10 项门禁全绿，`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-27.md` |
 | 第四十二轮端到端可发布交付（2026-12-26） | 参考开源交互升级（共享元素来源键+行底色、按压高光 `PressHighlight`、设置项搜索 `SettingsSearch`）；功能复核（Flutter 35 路由 / 35 页面 / 6 弹层 → CMP 0 未登记缺口）；依赖复核 kotlinx-datetime **0.9.0 → 0.9.1**；**`desktopTest` 447/447 ×2**（122 suites，0 fail / 0 skip，7m40s / 7m39s）；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,308.09×**、100k **172,014.18×**、2k 批量 2,881B / 4,298.93× 与 21,554.02×）；模拟器同机同脚本 A/B：CMP 冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS 中位 **34.4MB**；Flutter x86_64 split 经 pub get 解析重建（39,968,863 B）成功启动：冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS **89.9MB**；jank 两端 software-gpu SKIP；Debug APK **20,296,515 B** / Release unsigned **4,131,997 B** / AAB **8,944,155 B** / desktop app **136,263,082 B**；Release `aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 / targetSdk 36；10 项门禁 ×2 全 0，`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-26.md` |
 | 第四十轮可发布终验（2026-12-25） | Miuix 原生导航与转场（`miuix-nav 0.9.5-rc06`：`NavDisplay` + `MiuixDefault`/`expansion` + 预测返回/侧滑返回 + 卡片展开 + 减弱动态直落 + JVM 21）；应用内更新双通道 + `beta-version.mjs` + `mobile-cmp-beta.yml`（滚动 prerelease `cmp-beta`）+ `release-rollback --tag cmp-beta`；**`desktopTest` 423/423**（113 suites，0 fail/0 skip，10m32s）；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,307.98×**、100k **172,014.07×**、2k 批量 2,881B / 4,298.92× 与 21,554.00×）；Debug APK **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**；Release APK `aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 / targetSdk 36；10 项门禁全 0，`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-25.md`；边界：MSI 本机 zh-CN WiX 本地化限制（CI en-US 构建）、无 adb 设备、真实签名 beta 需仓库 Secrets |
 | 第三十四轮交互与数据语义收口（2026-12-21） | 表单编辑提醒只定位首条并保留其余提醒、快速添加纯触发词拒绝空标题/分享回退原文、编辑态隐藏标签/子任务保留原任务树；列表关键词含描述/标题码元序/计划内时刻排序/保存筛选器毫秒边界/活动回退/截止文案零点；项目编辑缺失态与空名校验/当前页签重按回根/拖拽按可见未完成序列/详情缺失任务空态；Rust core CSV 导入 labels+percent_done（标签自动建复用并关联）、CMP 小数进度/空行跳过/CR 转义、ICS UID `@orbit`/空描述/午夜归一与 core 同形 DUE；小组件 7 行、回收站自定义保留值、清理过期两段 3s 时停、自定义主题色显示、重复编辑器「下次」预览、详情提醒相对时间/重复徽标/预设编辑。**`desktopTest` 349/349 ×2**（4m41s / 4m47s，0 fail/0 skip，95 XML）；静态门禁 10 项全 0 + `bump:check` 0.1.5；Rust `csv_import` 28/28、`cmp_backup_interop` 2/2、changelog 2/2、`cargo fmt --check`；Debug APK **20,255,835 B** / Release unsigned **3,951,500 B** / AAB **8,478,134 B** / 调试签名 Release **3,994,179 B** / desktop app **135,007,948 B（242 文件）** / MSI **71,229,071 B**；模拟器 `--gate --allow-jank-skip --expect-version 0.1.5 --expect-code 11 --record`：冷启 p50 **1076ms** / p95 **1883ms**、热启 p50 **279ms** / p95 **1026ms**、PSS 中位 **33.5MB**、jank software-gpu `null` SKIP；截图 `r34-final-today.png` 目检通过 |
