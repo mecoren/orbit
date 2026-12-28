@@ -5259,6 +5259,27 @@ fn calendar_and_view_switches_are_slide_only_without_page_flash() {
 }
 
 #[test]
+fn list_top_offset_aligns_selected_row_with_viewport_top() {
+    use orbit_gpui::logic::list_top_offset;
+    // 行高序列：日头 36 + 任务行 44 + 月份节头 32 等混合。
+    let heights = [36., 44., 44., 36., 44., 36., 44.];
+    // 目标行顶部 = 前面所有行高之和（负偏移表示向下滚动）。
+    assert_eq!(list_top_offset(&heights, 0, 200.), 0.);
+    assert_eq!(list_top_offset(&heights, 1, 200.), -36.);
+    assert_eq!(list_top_offset(&heights, 2, 200.), -80.);
+    // 目标行顶部 124 超过最大可滚 84（内容总高 284、视口 200）：夹到 84，不滚出空白。
+    assert_eq!(list_top_offset(&heights, 3, 200.), -84.);
+    assert_eq!(list_top_offset(&heights, 4, 200.), -84.);
+    assert_eq!(list_top_offset(&heights, 6, 200.), -84.);
+    // 视口更小或为 0（首帧尚未布局）时尚未触底，按前缀和置顶。
+    assert_eq!(list_top_offset(&heights, 3, 100.), -124.);
+    assert_eq!(list_top_offset(&heights, 3, 0.), -124.);
+    // 空列表/越界下标安全。
+    assert_eq!(list_top_offset(&[], 3, 200.), 0.);
+    assert_eq!(list_top_offset(&heights, 99, 200.), -84.);
+}
+
+#[test]
 fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     use orbit_gpui::views::command_palette::{
         Command, RecentTask, filter_commands, filter_recent_tasks_scored, fuzzy_match,

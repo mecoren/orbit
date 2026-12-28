@@ -3059,12 +3059,17 @@ impl OrbitApp {
         };
 
         // 选中日定位（仅变更时执行一次；该日无任务行也记已处理，避免每帧全表扫描）。
+        // gpui-base 的 ScrollStrategy::Top 实际只按「最近可见」处理（目标在下方时贴底），
+        // 这里按行高前缀和显式把选中日分组头滚到视口顶部。
         if self.calendar_panel_scrolled_day.get() != Some(selected) {
             if let Some(index) = rows.iter().position(
                 |row| matches!(row, CalendarPanelRow::Day { day, .. } if *day == selected),
             ) {
+                let heights: Vec<f32> = sizes.iter().map(|row| f32::from(row.height)).collect();
+                let viewport = f32::from(self.calendar_panel_scroll.bounds().size.height);
+                let offset = logic::list_top_offset(&heights, index, viewport);
                 self.calendar_panel_scroll
-                    .scroll_to_item(index, ScrollStrategy::Top);
+                    .set_offset(point(px(0.), px(offset)));
             }
             self.calendar_panel_scrolled_day.set(Some(selected));
         }

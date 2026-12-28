@@ -3026,6 +3026,27 @@ pub fn calendar_day_dots_plan(total: usize) -> (usize, Option<String>) {
     }
 }
 
+/// 虚拟列表「目标行置顶」的滚动偏移（负值，可直接交给 `ScrollHandle::set_offset`）。
+///
+/// gpui-base 1.1.0 的 `VirtualListScrollHandle::scroll_to_item(..., ScrollStrategy::Top)`
+/// 实际退化为「最近可见」：目标在视口下方时只把行底贴到视口底部，选中日期后的分组头
+/// 会停在面板底部。这里改用行高前缀和显式计算置顶偏移，并按内容总高夹取不滚出空白；
+/// `viewport_height <= 0.`（首帧尚未布局）时不提前夹取，由虚拟列表 prepaint 再按真实视口夹。
+pub fn list_top_offset(row_heights: &[f32], target: usize, viewport_height: f32) -> f32 {
+    let total: f32 = row_heights.iter().map(|height| height.max(0.)).sum();
+    let top: f32 = row_heights
+        .iter()
+        .take(target.min(row_heights.len()))
+        .map(|height| height.max(0.))
+        .sum();
+    let max = if viewport_height > 0. {
+        (total - viewport_height).max(0.)
+    } else {
+        total
+    };
+    -top.min(max)
+}
+
 /// 表头拖拽重排：把 `dragged` 与相邻的可见项交换槽位。
 ///
 /// `hidden` 中的项保持原槽位（跳过它们找邻居），用于表格列拖拽；
