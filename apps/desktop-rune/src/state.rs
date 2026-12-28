@@ -857,6 +857,12 @@ pub struct State {
     pub search_error: Option<String>,
     pub search_selected: usize,
     pub search_generation: u64,
+    /// 搜索 2.0 分类过滤（全部/任务/项目/评论/标签）。
+    pub search_filter: SearchFilter,
+    /// 跨会话最近搜索（清洗去重最多 8 条，落盘 `rune_settings.json`）。
+    pub recent_searches: Vec<String>,
+    /// 跨会话最近命令 id（清洗去重最多 5 条，落盘 `rune_settings.json`）。
+    pub recent_commands: Vec<String>,
     /// 搜索防抖（150ms；输入停顿后才发起全量搜索，F15）。
     pub search_pending: Option<std::time::Instant>,
     /// 列表关键字重建防抖：输入停顿 120ms 后才 `rebuild_rows`（50k 不逐键重建）。
@@ -1418,6 +1424,9 @@ impl Default for State {
             search_error: None,
             search_selected: 0,
             search_generation: 0,
+            search_filter: SearchFilter::All,
+            recent_searches: Vec::new(),
+            recent_commands: Vec::new(),
             search_pending: None,
             keyword_pending: None,
             anim_t: 0.0,
@@ -7622,6 +7631,7 @@ impl State {
     pub fn open_global_search(&mut self, tx: &mut rune::Tx) {
         self.search_forced = true;
         self.search_open = true;
+        self.search_filter = SearchFilter::All;
         self.search_selected = 0;
         self.search_results = None;
         self.search_error = None;
@@ -7639,6 +7649,7 @@ impl State {
                 self.search_open = true;
                 self.search_results = None;
                 self.search_error = None;
+                self.search_filter = SearchFilter::All;
                 self.search_selected = 0;
             } else {
                 self.close_search();
@@ -7696,7 +7707,156 @@ impl State {
         for comment in &result.comments {
             hits.push(SearchHit::Comment(comment.task_id));
         }
+        // 标签组：本地按快照标签名大小写不敏感匹配（与 GPUI 标签组同口径，最多 6 条）。
+        let query = self.search.text.trim().to_lowercase();
+        if !query.is_empty()
+            && let Some(snapshot) = &self.snapshot
+        {
+            for label in snapshot
+                .labels
+                .iter()
+                .filter(|label| label.is_deleted == 0 && label.title.to_lowercase().contains(&query))
+                .take(6)
+            {
+                hits.push(SearchHit::Label(label.id));
+            }
+        }
         hits
+    }
+
+    /// 当前分类过滤下的命中列表（保持分组原顺序）。
+    pub fn filtered_search_hits(&self) -> Vec<SearchHit> {
+        filter_search_hits(&self.search_hits(), self.search_filter)
+    }
+
+    pub fn set_search_filter(&mut self, filter: SearchFilter) {
+        if self.search_filter != filter {
+            self.search_filter = filter;
+            self.search_selected = 0;
+        }
+    }
+
+    /// 记录一次搜索词并落盘（空词不改历史；去重置顶、最多 8 条）。
+    pub fn record_search(&mut self, keyword: &str) {
+        let next = remember_search(&self.recent_searches, keyword);
+        if next == self.recent_searches {
+            return;
+        }
+        self.recent_searches = next;
+        self.persist_recent_searches();
+    }
+
+    fn persist_recent_searches(&self) {
+        if self.data_dir.as_os_str().is_empty() {
+            return;
+        }
+        let mut prefs = crate::settings::load(&self.data_dir);
+        if prefs.recent_searches.as_deref() != Some(self.recent_searches.as_slice()) {
+            prefs.recent_searches = Some(self.recent_searches.clone());
+            crate::settings::save(&self.data_dir, &prefs);
+        }
+    }
+
+    pub fn clear_search_history(&mut self) {
+        if self.recent_searches.is_empty() {
+            return;
+        }
+        self.recent_searches.clear();
+        self.search_selected = 0;
+        self.persist_recent_searches();
+    }
+
+    /// 点击/选中最近搜索：回填输入框并立即重搜（复位分类过滤）。
+    pub fn apply_search_history(&mut self, index: usize) {
+        let Some(term) = self.recent_searches.get(index).cloned() else {
+            return;
+        };
+        self.search.replace_text(&term);
+        self.search.anchor = term.len();
+        self.search.focus = term.len();
+        self.search_filter = SearchFilter::All;
+        self.search_selected = 0;
+        self.search_results = None;
+        self.search_error = None;
+        self.search_pending = None;
+        self.search_open = true;
+        self.search_forced = true;
+        if self.search.text.trim().is_empty() {
+            return;
+        }
+        self.search_pending = Some(std::time::Instant::now());
+        self.flush_search();
+    }
+
+    /// 把当前关键词的全部命中交给列表过滤（记录历史并关闭浮层）。
+    pub fn show_all_search_in_list(&mut self) {
+        let keyword = self.search.text.trim().to_string();
+        if keyword.is_empty() {
+            return;
+        }
+        self.record_search(&keyword);
+        self.page = Page::Todo;
+        self.quick = QuickView::All;
+        self.view_mode = ViewMode::List;
+        self.project_filter = None;
+        self.project_scope = None;
+        self.status_filter = 0;
+        self.priority_filter = None;
+        self.label_filter = None;
+        self.keyword_pending = None;
+        self.rebuild_rows();
+        self.close_search();
+    }
+
+    /// 搜索任务行内勾选：同步完成态到结果行（保留浮层与过滤）。
+    pub fn search_toggle_task(&mut self, id: i64) {
+        let Some(done) = self
+            .search_results
+            .as_ref()
+            .and_then(|result| result.tasks.iter().find(|task| task.id == id))
+            .map(|task| task.done != 0)
+        else {
+            return;
+        };
+        if self.task(id).is_some() {
+            self.toggle_complete(id);
+        } else if let Some(pool) = self.pool.clone() {
+            if done {
+                self.spawn_task_patch(id, async move { service::uncomplete(&pool, id).await });
+            } else {
+                self.spawn_task_patch(id, async move { service::complete(&pool, id).await });
+            }
+        } else {
+            return;
+        }
+        let next_done = self.task(id).map(|task| task.done != 0).unwrap_or(!done);
+        if let Some(task) = self
+            .search_results
+            .as_mut()
+            .and_then(|result| result.tasks.iter_mut().find(|task| task.id == id))
+        {
+            task.done = i32::from(next_done);
+            task.status = if next_done { "done" } else { "pending" }.to_string();
+        }
+    }
+
+    /// 搜索任务行内删除：软删（可撤销）并从结果中移除。
+    pub fn search_delete_task(&mut self, id: i64) {
+        if self.task(id).is_some() {
+            self.delete_task(id);
+        } else if let Some(pool) = self.pool.clone() {
+            self.spawn_task_remove(vec![id], async move { service::delete_task(&pool, id).await });
+        } else {
+            return;
+        }
+        if let Some(result) = self.search_results.as_mut() {
+            result.tasks.retain(|task| task.id != id);
+            result.comments.retain(|comment| comment.task_id != id);
+        }
+        let len = self.filtered_search_hits().len();
+        if self.search_selected >= len {
+            self.search_selected = len.saturating_sub(1);
+        }
     }
 
     pub fn close_search(&mut self) {
@@ -7705,11 +7865,17 @@ impl State {
         self.search_forced = false;
         self.search_results = None;
         self.search_error = None;
+        self.search_filter = SearchFilter::All;
         self.search_selected = 0;
     }
 
     pub fn move_search(&mut self, delta: i32) {
-        let len = self.search_hits().len();
+        let history_mode = self.search.text.trim().is_empty();
+        let len = if history_mode {
+            self.recent_searches.len()
+        } else {
+            self.filtered_search_hits().len()
+        };
         if len == 0 {
             return;
         }
@@ -7718,13 +7884,19 @@ impl State {
     }
 
     pub fn activate_search(&mut self) {
-        let hits = self.search_hits();
+        if self.search.text.trim().is_empty() {
+            self.apply_search_history(self.search_selected);
+            return;
+        }
+        let hits = self.filtered_search_hits();
         let Some(hit) = hits
             .get(self.search_selected.min(hits.len().saturating_sub(1)))
             .cloned()
         else {
             return;
         };
+        let keyword = self.search.text.trim().to_string();
+        self.record_search(&keyword);
         match hit {
             SearchHit::Task(id) | SearchHit::Comment(id) => {
                 self.page = Page::Todo;
@@ -7737,6 +7909,18 @@ impl State {
             }
             SearchHit::Project(id) => {
                 self.set_project(Some(id));
+                self.close_search();
+            }
+            SearchHit::Label(id) => {
+                self.page = Page::Todo;
+                self.quick = QuickView::All;
+                self.view_mode = ViewMode::List;
+                self.project_filter = None;
+                self.project_scope = None;
+                self.status_filter = 0;
+                self.priority_filter = None;
+                self.label_filter = Some(id);
+                self.rebuild_rows();
                 self.close_search();
             }
         }
@@ -13681,9 +13865,18 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
                 s.close_search();
                 return true;
             }
+            Key::Enter if ev.mods.ctrl => {
+                s.show_all_search_in_list();
+                return true;
+            }
             Key::Enter => {
                 s.flush_search();
                 s.activate_search();
+                return true;
+            }
+            Key::Command(c @ '1'..='5') => {
+                let idx = (c as u8 - b'1') as usize;
+                s.set_search_filter(SearchFilter::ALL[idx.min(4)]);
                 return true;
             }
             Key::Up => {
@@ -13913,6 +14106,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
     s.font_family = prefs.font_family.clone().unwrap_or_default();
     s.font_family_input = TextEdit::new(&s.font_family);
+    s.recent_searches =
+        sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
     crate::theme::set_font_family(&s.font_family);
@@ -14564,12 +14759,103 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
-/// 全局搜索命中（评论归并到所属任务）。
+/// 全局搜索命中（评论归并到所属任务；标签组由快照本地检索）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchHit {
     Task(i64),
     Project(i64),
     Comment(i64),
+    Label(i64),
+}
+
+/// 搜索 2.0 结果分类（顺序 = 界面标签顺序 = 浮层内 Ctrl+1…5）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SearchFilter {
+    #[default]
+    All,
+    Task,
+    Project,
+    Comment,
+    Label,
+}
+
+impl SearchFilter {
+    pub const ALL: [SearchFilter; 5] = [
+        SearchFilter::All,
+        SearchFilter::Task,
+        SearchFilter::Project,
+        SearchFilter::Comment,
+        SearchFilter::Label,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Task => "任务",
+            Self::Project => "项目",
+            Self::Comment => "评论",
+            Self::Label => "标签",
+        }
+    }
+
+    pub fn matches(self, hit: SearchHit) -> bool {
+        matches!(
+            (self, hit),
+            (Self::All, _)
+                | (Self::Task, SearchHit::Task(_))
+                | (Self::Project, SearchHit::Project(_))
+                | (Self::Comment, SearchHit::Comment(_))
+                | (Self::Label, SearchHit::Label(_))
+        )
+    }
+}
+
+/// 最近搜索保留上限（与 GPUI `MAX_RECENT_SEARCHES` 同值）。
+pub const MAX_RECENT_SEARCHES: usize = 8;
+
+/// 清洗最近搜索：去首尾空白、去空串、保序去重、截断到 8 条。
+pub fn sanitize_recent_searches(terms: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for term in terms {
+        let trimmed = term.trim();
+        if trimmed.is_empty() || out.iter().any(|existing| existing == trimmed) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+        if out.len() >= MAX_RECENT_SEARCHES {
+            break;
+        }
+    }
+    out
+}
+
+/// 记录一次搜索：当前关键词置顶、去重后截断（空关键词不改历史）。
+pub fn remember_search(terms: &[String], query: &str) -> Vec<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return sanitize_recent_searches(terms);
+    }
+    let mut next: Vec<String> = Vec::with_capacity(terms.len() + 1);
+    next.push(trimmed.to_string());
+    next.extend(terms.iter().cloned());
+    sanitize_recent_searches(&next)
+}
+
+/// 按分类过滤命中（保持原始分组顺序）。
+pub fn filter_search_hits(hits: &[SearchHit], filter: SearchFilter) -> Vec<SearchHit> {
+    hits.iter()
+        .copied()
+        .filter(|hit| filter.matches(*hit))
+        .collect()
+}
+
+/// 某分类的命中条数（「全部」= 总数）。
+pub fn search_filter_count(hits: &[SearchHit], filter: SearchFilter) -> usize {
+    if filter == SearchFilter::All {
+        hits.len()
+    } else {
+        hits.iter().filter(|hit| filter.matches(**hit)).count()
+    }
 }
 
 #[cfg(test)]

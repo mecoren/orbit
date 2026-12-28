@@ -754,6 +754,238 @@ mod tests {
         assert!(!rt.state.search_open && !rt.state.search_forced);
     }
 
+    /// 关键词高亮：大小写不敏感、多命中、空词与多字节安全。
+    #[test]
+    fn highlight_ranges_matches_case_insensitively_and_multiple() {
+        let ranges = crate::logic::highlight_ranges("Hello HELLO 周报", "hello");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&"Hello HELLO 周报"[ranges[0].clone()], "Hello");
+        assert_eq!(&"Hello HELLO 周报"[ranges[1].clone()], "HELLO");
+        let zh = crate::logic::highlight_ranges("写周报，再评审周报", "周报");
+        assert_eq!(zh.len(), 2);
+        assert_eq!(&"写周报，再评审周报"[zh[0].clone()], "周报");
+        assert!(crate::logic::highlight_ranges("abc", "").is_empty());
+        assert!(crate::logic::highlight_ranges("abc", "zzz").is_empty());
+        assert!(crate::logic::highlight_ranges("", "a").is_empty());
+    }
+
+    /// 搜索 2.0：分类过滤计数、最近搜索清洗/记忆、持久化与列表查看全部。
+    #[test]
+    fn search_2_0_filters_recent_history_and_show_all() {
+        use crate::state::{
+            filter_search_hits, remember_search, sanitize_recent_searches, search_filter_count,
+            SearchFilter, SearchHit,
+        };
+        let hits = [
+            SearchHit::Task(1),
+            SearchHit::Project(2),
+            SearchHit::Comment(3),
+            SearchHit::Label(4),
+            SearchHit::Task(5),
+        ];
+        assert_eq!(search_filter_count(&hits, SearchFilter::All), 5);
+        assert_eq!(search_filter_count(&hits, SearchFilter::Task), 2);
+        assert_eq!(search_filter_count(&hits, SearchFilter::Label), 1);
+        assert_eq!(
+            filter_search_hits(&hits, SearchFilter::Project),
+            vec![SearchHit::Project(2)]
+        );
+        let raw = vec![
+            " 周报 ".to_string(),
+            "".to_string(),
+            "评审".to_string(),
+            "周报".to_string(),
+            "   ".to_string(),
+        ];
+        assert_eq!(
+            sanitize_recent_searches(&raw),
+            vec!["周报".to_string(), "评审".to_string()]
+        );
+        let next = remember_search(&["评审".to_string()], " 周报 ");
+        assert_eq!(next, vec!["周报".to_string(), "评审".to_string()]);
+        assert_eq!(remember_search(&next, "  "), next);
+        let mut many: Vec<String> = (0..12).map(|index| format!("查询{index}")).collect();
+        let trimmed = sanitize_recent_searches(&many);
+        assert_eq!(trimmed.len(), crate::state::MAX_RECENT_SEARCHES);
+        many.clear();
+
+        let mut state = State::default();
+        state.search = rune::TextEdit::new("周报");
+        state.quick = crate::state::QuickView::Today;
+        state.view_mode = crate::state::ViewMode::Board;
+        state.page = crate::state::Page::Stats;
+        state.label_filter = Some(10);
+        state.priority_filter = Some(2);
+        state.status_filter = 1;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![
+                task_item(1, "写周报", 0),
+                task_item(2, "跑步", 0),
+            ],
+            all: 2,
+            undone: 2,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        state.show_all_search_in_list();
+        assert_eq!(state.page, crate::state::Page::Todo);
+        assert_eq!(state.quick, crate::state::QuickView::All);
+        assert_eq!(state.view_mode, crate::state::ViewMode::List);
+        assert!(!state.search_open);
+        assert_eq!(state.label_filter, None);
+        assert_eq!(state.priority_filter, None);
+        assert_eq!(state.status_filter, 0);
+        assert_eq!(state.recent_searches.first().map(String::as_str), Some("周报"));
+        assert_eq!(state.rows.len(), 1, "列表只保留命中关键词的任务");
+        assert!(matches!(state.rows[0], crate::logic::ListRow::Task(0)));
+
+        // 跨会话持久化：落盘 `rune_settings.json#recent_searches`，清空同步写回。
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-recent-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        state.data_dir = dir.clone();
+        state.recent_searches.clear();
+        state.record_search("  周报 ");
+        state.record_search("评审");
+        state.record_search("周报");
+        assert_eq!(
+            state.recent_searches,
+            vec!["周报".to_string(), "评审".to_string()]
+        );
+        assert_eq!(
+            crate::settings::load(&dir).recent_searches,
+            Some(vec!["周报".to_string(), "评审".to_string()])
+        );
+        state.clear_search_history();
+        assert!(state.recent_searches.is_empty());
+        assert!(
+            crate::settings::load(&dir)
+                .recent_searches
+                .unwrap_or_default()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 搜索 2.0 渲染：分类过滤条/计数/行内动作/标签组/最近搜索历史。
+    #[test]
+    fn search_2_0_render_filters_history_and_inline_actions() {
+        use crate::state::{Page, QuickView, SearchFilter};
+        use orbit_core::api::business_api::{CommentSearchHit, GlobalSearchResult};
+        use orbit_core::models::business::{TodoLabel, TodoTask};
+
+        let task = TodoTask {
+            id: 1,
+            uuid: "t1".to_string(),
+            title: "写周报".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: None,
+            version: 1,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "写周报", 0)],
+            labels: vec![TodoLabel {
+                id: 10,
+                uuid: "l10".to_string(),
+                title: "周报标签".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 1_000,
+                updated_at: 1_000,
+                deleted_at: None,
+                version: 1,
+            }],
+            projects: vec![project(7, "p7", "周报项目", None)],
+            ..crate::service::Snapshot::default()
+        });
+        state.search = rune::TextEdit::new("周报");
+        state.search_open = true;
+        state.search_results = Some(GlobalSearchResult {
+            tasks: vec![task],
+            projects: vec![project(7, "p7", "周报项目", None)],
+            comments: vec![CommentSearchHit {
+                comment_id: 9,
+                task_id: 1,
+                task_title: "写周报".to_string(),
+                content: "周报评审意见".to_string(),
+                created_at: 1_000,
+            }],
+        });
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "search-filter-row",
+            "search-filter-0",
+            "search-filter-1",
+            "search-filter-2",
+            "search-filter-3",
+            "search-filter-4",
+            "search-show-all",
+            "search-task-1",
+            "search-done-1",
+            "search-delete-1",
+            "search-project-7",
+            "search-comment-9",
+            "search-label-10",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        rt.update(|s, _| s.set_search_filter(SearchFilter::Label));
+        rt.frame(0.0);
+        assert!(rt.find("search-label-10").is_some());
+        assert!(rt.find("search-task-1").is_none(), "标签分类隐藏任务行");
+        assert!(rt.find("search-project-7").is_none());
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.recent_searches = vec!["周报".to_string(), "评审".to_string()];
+        state.search_forced = true;
+        state.search_open = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "search-history",
+            "search-history-0",
+            "search-history-1",
+            "search-history-clear",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        assert!(rt.find("search-status").is_none(), "有历史时不显示空态提示");
+    }
+
     /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
     #[test]
     fn settings_sections_render_real_controls() {

@@ -144,6 +144,18 @@ pub struct Prefs {
     /// 开机自启（Rune login item，带 `--hidden`）。
     #[serde(default)]
     pub autostart: Option<bool>,
+    /// 全局搜索跨会话最近搜索词（清洗去重，最多 8 条；R58）。
+    #[serde(default)]
+    pub recent_searches: Option<Vec<String>>,
+    /// 命令面板跨会话最近命令 id（清洗去重，最多 5 条；R58）。
+    #[serde(default)]
+    pub recent_commands: Option<Vec<String>>,
+    /// 界面密度（compact / standard / spacious；None = standard；R58）。
+    #[serde(default)]
+    pub density: Option<String>,
+    /// 应用内减少动效（system / on / off；None = system；R58）。
+    #[serde(default)]
+    pub reduce_motion: Option<String>,
 }
 
 pub fn path(data_dir: &Path) -> PathBuf {

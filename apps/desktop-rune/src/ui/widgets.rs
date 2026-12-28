@@ -19,6 +19,32 @@ pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
 }
 
+/// 关键词高亮文本：命中片段用强调色 + 半粗，其余沿用 base 样式；
+/// 不改变行高/截断规则（调用方照常链 `.truncate()`）。
+pub fn highlighted_text(
+    content: impl Into<String>,
+    keyword: &str,
+    style: TextStyle,
+    color: Color,
+    highlight: Color,
+) -> El {
+    let content = content.into();
+    let ranges = crate::logic::highlight_ranges(&content, keyword);
+    let mut line = text(content).font(style).color(color);
+    if !ranges.is_empty() {
+        let spans: Vec<rune::Span> = ranges
+            .into_iter()
+            .map(|range| {
+                rune::Span::new(range.start, range.end)
+                    .color(highlight)
+                    .weight(WEIGHT_SEMIBOLD)
+            })
+            .collect();
+        line = line.spans(spans);
+    }
+    line
+}
+
 /// 开关原语（Argus `toggle` 几何）：26px「开/关」文案 + 40×20 轨道；
 /// 关闭态透明底 + muted 描边，开启态强调色；拇指关闭 12×12、开启 17×14。
 pub fn toggle<S: 'static>(

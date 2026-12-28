@@ -814,21 +814,41 @@ const SEARCH_RESULT_HEIGHT: f32 = 40.0;
 const SEARCH_RESULTS_MAX_HEIGHT: f32 = 360.0;
 const SEARCH_STATUS_HEIGHT: f32 = 140.0;
 const SEARCH_FOOTER_HEIGHT: f32 = 32.0;
+const SEARCH_FILTER_ROW_HEIGHT: f32 = 36.0;
 
 fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
     if let Some(error) = &s.search_error {
-        return search_card(s, p, dark, search_error_status(p, error), 0);
+        return search_card(s, p, dark, search_error_status(p, error), String::new(), false);
+    }
+    let keyword = s.search.text.trim().to_string();
+    if keyword.is_empty() {
+        // 空输入：展示跨会话最近搜索（可点重搜/清空）；无历史保留提示空态。
+        if s.recent_searches.is_empty() {
+            return search_card(
+                s,
+                p,
+                dark,
+                search_status(p, "输入关键字搜索任务、项目、评论或标签"),
+                String::new(),
+                false,
+            );
+        }
+        let count_label = format!("{} 条最近搜索", s.recent_searches.len());
+        return search_card(s, p, dark, search_history(s, p), count_label, false);
     }
     let Some(result) = &s.search_results else {
-        let status = if s.search.text.trim().is_empty() {
-            "输入关键字搜索任务、项目或评论"
-        } else {
-            "正在搜索…"
-        };
-        return search_card(s, p, dark, search_status(p, status), 0);
+        return search_card(
+            s,
+            p,
+            dark,
+            search_status(p, "正在搜索…"),
+            String::new(),
+            false,
+        );
     };
-    let hits = s.search_hits();
-    let selected = s.search_selected.min(hits.len().saturating_sub(1));
+    let all_hits = s.search_hits();
+    let filtered = state::filter_search_hits(&all_hits, s.search_filter);
+    let selected = s.search_selected.min(filtered.len().saturating_sub(1));
     let mut rows = col().key("search-results").w_full().gap(0.0);
     let mut index = 0usize;
     let group = |rows: El, title: &str, count: usize| -> El {
@@ -849,12 +869,30 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                 ),
         )
     };
-    if !result.tasks.is_empty() {
+    let show_tasks = matches!(
+        s.search_filter,
+        state::SearchFilter::All | state::SearchFilter::Task
+    );
+    let show_projects = matches!(
+        s.search_filter,
+        state::SearchFilter::All | state::SearchFilter::Project
+    );
+    let show_comments = matches!(
+        s.search_filter,
+        state::SearchFilter::All | state::SearchFilter::Comment
+    );
+    let show_labels = matches!(
+        s.search_filter,
+        state::SearchFilter::All | state::SearchFilter::Label
+    );
+    if show_tasks && !result.tasks.is_empty() {
         rows = group(rows, "任务", result.tasks.len());
         for task in &result.tasks {
             let idx = index;
             index += 1;
             let on = idx == selected;
+            let id = task.id;
+            let done = task.done != 0;
             rows = rows.child(
                 row()
                     .key(format!("search-task-{}", task.id))
@@ -864,7 +902,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .w_full()
                     .h(SEARCH_RESULT_HEIGHT)
                     .px(SPACE_XXL)
-                    .gap(SPACE_MD)
+                    .gap(SPACE_SM)
                     .center_y()
                     .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
@@ -875,25 +913,51 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     })
                     .child(icon(&icons::LIST_TODO, ICON_MD).color(p.muted))
                     .child(
-                        text(&*task.title)
-                            .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.ink)
-                            .grow(1.0)
-                            .truncate(),
+                        widgets::highlighted_text(
+                            &task.title,
+                            &keyword,
+                            theme::style(theme::TEXT_SMALL),
+                            p.ink,
+                            p.accent,
+                        )
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                     )
                     .child(
-                        text(if task.done != 0 {
-                            "已完成"
-                        } else {
-                            "任务"
-                        })
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
+                        widgets::icon_button_small(
+                            s,
+                            p,
+                            format!("search-done-{id}"),
+                            &icons::CIRCLE_CHECK,
+                            if done { "取消完成" } else { "完成任务" },
+                            done,
+                            move |s: &mut State| s.search_toggle_task(id),
+                        ),
+                    )
+                    .child(
+                        widgets::icon_button_small(
+                            s,
+                            p,
+                            format!("search-delete-{id}"),
+                            &icons::TRASH_2,
+                            "删除任务",
+                            false,
+                            move |s: &mut State| s.search_delete_task(id),
+                        ),
+                    )
+                    .child(
+                        el().shrink().child(
+                            text(if done { "已完成" } else { "任务" })
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.faint)
+                                .truncate(),
+                        ),
                     ),
             );
         }
     }
-    if !result.projects.is_empty() {
+    if show_projects && !result.projects.is_empty() {
         rows = group(rows, "项目", result.projects.len());
         for project in &result.projects {
             let idx = index;
@@ -921,11 +985,16 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     })
                     .child(icon(&icons::FOLDER, ICON_MD).color(tint))
                     .child(
-                        text(project.title.clone())
-                            .font(theme::style(theme::TEXT_SMALL))
-                            .color(tint)
-                            .grow(1.0)
-                            .truncate(),
+                        widgets::highlighted_text(
+                            &project.title,
+                            &keyword,
+                            theme::style(theme::TEXT_SMALL),
+                            tint,
+                            p.accent,
+                        )
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                     )
                     .child(
                         text("项目")
@@ -935,7 +1004,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
             );
         }
     }
-    if !result.comments.is_empty() {
+    if show_comments && !result.comments.is_empty() {
         rows = group(rows, "评论", result.comments.len());
         for comment in &result.comments {
             let idx = index;
@@ -954,17 +1023,23 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .center_y()
                     .fill(if on { p.sidebar_active() } else { NONE })
                     .hover(p.hover)
+                    .press(p.press)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
                         s.activate_search();
                     })
                     .child(icon(&icons::MESSAGE_SQUARE, ICON_MD).color(p.muted))
                     .child(
-                        text(comment.content.clone())
-                            .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.ink)
-                            .grow(1.0)
-                            .truncate(),
+                        widgets::highlighted_text(
+                            &comment.content,
+                            &keyword,
+                            theme::style(theme::TEXT_SMALL),
+                            p.ink,
+                            p.accent,
+                        )
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                     )
                     .child(
                         el().max_w(180.0).child(
@@ -977,18 +1052,222 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
             );
         }
     }
-    let body = if index == 0 {
-        search_status(p, "没有匹配的任务、项目或评论")
+    if show_labels {
+        let labels: Vec<(i64, String, String)> = s
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                all_hits
+                    .iter()
+                    .filter_map(|hit| match hit {
+                        state::SearchHit::Label(id) => snapshot
+                            .labels
+                            .iter()
+                            .find(|label| label.id == *id)
+                            .map(|label| (label.id, label.title.clone(), label.hex_color.clone())),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !labels.is_empty() {
+            rows = group(rows, "标签", labels.len());
+            for (label_id, title, hex) in labels {
+                let idx = index;
+                index += 1;
+                let on = idx == selected;
+                let tint = parse_hex(&hex, p.muted);
+                rows = rows.child(
+                    row()
+                        .key(format!("search-label-{label_id}"))
+                        .role("button")
+                        .focusable(true)
+                        .label(title.clone())
+                        .w_full()
+                        .h(SEARCH_RESULT_HEIGHT)
+                        .px(SPACE_XXL)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .fill(if on { p.sidebar_active() } else { NONE })
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(move |s: &mut State| {
+                            s.search_selected = idx;
+                            s.activate_search();
+                        })
+                        .child(icon(&icons::TAG, ICON_MD).color(tint))
+                        .child(
+                            widgets::highlighted_text(
+                                &title,
+                                &keyword,
+                                theme::style(theme::TEXT_SMALL),
+                                tint,
+                                p.accent,
+                            )
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                        )
+                        .child(
+                            text("标签")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.faint),
+                        ),
+                );
+            }
+        }
+    }
+    let filter_row = search_filter_chips(s, p, &all_hits);
+    let body = if filtered.is_empty() {
+        col()
+            .key("search-body")
+            .w_full()
+            .child(filter_row)
+            .child(search_status(p, "该分类下没有匹配结果"))
     } else {
         col()
-            .key("search-list")
+            .key("search-body")
             .w_full()
-            .max_h(SEARCH_RESULTS_MAX_HEIGHT)
-            .scroll(rune::ScrollSpec::default())
-            .child(rows)
-            .scroll_with_bar(p)
+            .child(filter_row)
+            .child(
+                col()
+                    .key("search-list")
+                    .w_full()
+                    .max_h(SEARCH_RESULTS_MAX_HEIGHT - SEARCH_FILTER_ROW_HEIGHT)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(rows)
+                    .scroll_with_bar(p),
+            )
     };
-    search_card(s, p, dark, body, hits.len())
+    let count_label = if filtered.len() == all_hits.len() {
+        format!("{} 个结果", all_hits.len())
+    } else {
+        format!("{} / {} 项", filtered.len(), all_hits.len())
+    };
+    search_card(s, p, dark, body, count_label, true)
+}
+
+/// 搜索 2.0 分类过滤条：全部/任务/项目/评论/标签 + 各类计数；可点击或浮层内 Ctrl+1…5。
+fn search_filter_chips(s: &State, p: &Palette, hits: &[state::SearchHit]) -> El {
+    let mut chips = row()
+        .key("search-filter-row")
+        .w_full()
+        .px(SPACE_XXL)
+        .py(SPACE_SM)
+        .gap(SPACE_XS)
+        .center_y()
+        .flex_wrap();
+    for (index, filter) in state::SearchFilter::ALL.into_iter().enumerate() {
+        let active = s.search_filter == filter;
+        let count = state::search_filter_count(hits, filter);
+        chips = chips.child(
+            el().key(format!("search-filter-{index}"))
+                .role("button")
+                .label(format!("{} {} 条", filter.label(), count))
+                .help(format!("{}（{} 条）", filter.label(), count))
+                .focusable(true)
+                .h(CHIP_HEIGHT)
+                .px(SPACE_MD)
+                .center_y()
+                .radius(RADIUS_PILL)
+                .fill(if active { p.accent_soft() } else { NONE })
+                .hover(if active { p.accent_soft() } else { p.hover })
+                .press(p.press)
+                .on_press(move |s: &mut State| s.set_search_filter(filter))
+                .child(
+                    text(format!("{} {}", filter.label(), count))
+                        .font(theme::style(if active {
+                            theme::TEXT_CAPTION_MEDIUM
+                        } else {
+                            theme::TEXT_CAPTION
+                        }))
+                        .color(if active { p.accent } else { p.muted }),
+                ),
+        );
+    }
+    col()
+        .key("search-filter-shell")
+        .w_full()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(chips)
+}
+
+/// 空输入时的最近搜索：分组头（含清空）+ 可点历史行。
+fn search_history(s: &State, p: &Palette) -> El {
+    let last = s.recent_searches.len().saturating_sub(1);
+    let selected = s.search_selected.min(last);
+    let mut list = col()
+        .key("search-history-list")
+        .w_full()
+        .gap(0.0)
+        .child(
+            row()
+                .key("search-history-header")
+                .w_full()
+                .h(GROUP_HEADER_HEIGHT)
+                .px(SPACE_XXL)
+                .center_y()
+                .justify_between()
+                .child(
+                    text("最近搜索")
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                        .color(p.muted),
+                )
+                .child(
+                    el().key("search-history-clear")
+                        .role("button")
+                        .focusable(true)
+                        .label("清空搜索历史")
+                        .help("清空搜索历史")
+                        .h(22.0)
+                        .px(SPACE_SM)
+                        .center_y()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.clear_search_history())
+                        .child(
+                            text("清空")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.muted),
+                        ),
+                ),
+        );
+    for (index, term) in s.recent_searches.iter().enumerate() {
+        let on = index == selected;
+        list = list.child(
+            row()
+                .key(format!("search-history-{index}"))
+                .role("button")
+                .focusable(true)
+                .label(term.clone())
+                .w_full()
+                .h(SEARCH_RESULT_HEIGHT)
+                .px(SPACE_XXL)
+                .gap(SPACE_MD)
+                .center_y()
+                .fill(if on { p.sidebar_active() } else { NONE })
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.apply_search_history(index))
+                .child(icon(&icons::CLOCK, ICON_MD).color(p.faint))
+                .child(
+                    text(term.clone())
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        );
+    }
+    col()
+        .key("search-history")
+        .w_full()
+        .max_h(SEARCH_RESULTS_MAX_HEIGHT)
+        .scroll(rune::ScrollSpec::default())
+        .child(list)
+        .scroll_with_bar(p)
 }
 
 /// 空态/加载/错误占位：固定 140 高居中（与 GPUI `status_row` 同口径）。
@@ -1026,8 +1305,15 @@ fn search_error_status(p: &Palette, error: &str) -> El {
         )
 }
 
-/// 搜索卡：输入行 44 + 分隔线 + 结果区 + 分隔线 + 底栏 32。
-fn search_card(s: &State, p: &Palette, dark: bool, body: El, count: usize) -> El {
+/// 搜索卡：输入行 44 + 分隔线 + 结果区（含分类过滤）+ 分隔线 + 底栏 32。
+fn search_card(
+    s: &State,
+    p: &Palette,
+    dark: bool,
+    body: El,
+    count_label: String,
+    show_all: bool,
+) -> El {
     el().key("search-scrim")
         .absolute(0.0, 0.0)
         .w_full()
@@ -1050,6 +1336,7 @@ fn search_card(s: &State, p: &Palette, dark: bool, body: El, count: usize) -> El
                         .max_h(
                             SEARCH_INPUT_HEIGHT
                                 + 2.0
+                                + SEARCH_FILTER_ROW_HEIGHT
                                 + SEARCH_RESULTS_MAX_HEIGHT.max(SEARCH_STATUS_HEIGHT)
                                 + SEARCH_FOOTER_HEIGHT,
                         )
@@ -1070,7 +1357,7 @@ fn search_card(s: &State, p: &Palette, dark: bool, body: El, count: usize) -> El
                                 .child(icon(&icons::SEARCH, ICON_MD).color(p.faint))
                                 .child(
                                     TextInput::new(&s.search)
-                                        .placeholder("搜索任务、项目或评论")
+                                        .placeholder("搜索任务、项目、评论或标签")
                                         .plain()
                                         .width(None)
                                         .height(24.0)
@@ -1099,25 +1386,53 @@ fn search_card(s: &State, p: &Palette, dark: bool, body: El, count: usize) -> El
                                 .h(1.0)
                                 .fill(p.stroke),
                         )
-                        .child(
-                            row()
+                        .child({
+                            let mut footer = row()
                                 .key("search-footer")
                                 .w_full()
                                 .h(SEARCH_FOOTER_HEIGHT)
                                 .px(SPACE_XXL)
+                                .gap(SPACE_MD)
                                 .center_y()
                                 .child(
                                     text("↑↓ 选择 · Enter 打开 · Esc 关闭")
                                         .font(theme::style(theme::TEXT_CAPTION))
-                                        .color(p.muted),
-                                )
-                                .child(el().grow(1.0))
-                                .child(
-                                    text(format!("{count} 个结果"))
+                                        .color(p.muted)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .truncate(),
+                                );
+                            if show_all {
+                                footer = footer.child(
+                                    el().key("search-show-all")
+                                        .role("button")
+                                        .focusable(true)
+                                        .label("在列表中查看全部")
+                                        .help("在列表中查看全部（Ctrl+Enter）")
+                                        .h(22.0)
+                                        .px(SPACE_SM)
+                                        .center_y()
+                                        .radius(RADIUS)
+                                        .hover(p.hover)
+                                        .press(p.press)
+                                        .on_press(|s: &mut State| s.show_all_search_in_list())
+                                        .child(
+                                            text("在列表中查看全部")
+                                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                                .color(p.accent),
+                                        ),
+                                );
+                            }
+                            if !count_label.is_empty() {
+                                footer = footer.child(
+                                    text(count_label)
                                         .font(theme::style(theme::TEXT_CAPTION))
-                                        .color(p.muted),
-                                ),
-                        ),
+                                        .color(p.muted)
+                                        .shrink(),
+                                );
+                            }
+                            footer
+                        }),
                 ),
         )
 }
