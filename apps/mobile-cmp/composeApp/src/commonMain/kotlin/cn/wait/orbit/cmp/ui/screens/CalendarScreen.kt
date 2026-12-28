@@ -1045,10 +1045,8 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
 @Composable
 private fun YearHead(state: OrbitAppState, year: Int) {
     val colors = OrbitTheme.colors
-    val done = remember(state.repo.tasksRevision, year) {
-        state.repo.activeTasks.count {
-            it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year
-        }
+    val done = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+        state.repo.doneCountInYear(year)
     }
     Row(verticalAlignment = Alignment.Top) {
         Text(

@@ -10,6 +10,12 @@ const val CAPACITY_TIGHT_RATIO = 0.8f
 
 enum class CapacityLevel { OK, TIGHT, OVER, UNKNOWN }
 
+/** 今日上下文摘要（今日完成数 + 今日已排时长；仓库增量累加器 O(1) 产出）。 */
+data class TodaySummary(
+    val doneToday: Int,
+    val loadMinutes: Int,
+)
+
 /**
  * 今日排程量（分钟）：只累计今日截止且未完成的 durationMinutes；
  * 逾期任务不计，未设/非正时长跳过（与 Flutter todayLoadMinutes 同口径）。
