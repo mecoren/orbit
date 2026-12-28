@@ -124,12 +124,13 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   （折叠箭头/彩色 folder/待回顾点/计数徽标/拖拽把手/新建项目末段）、已归档段与未分组
   独立单段卡，分诊入口迁至列表 ⋮ 菜单；四象限改 2×2 满视口、着色圆徽标、行内截止/铃铛/
   星标与空态。
-- **看板与表格对齐（第十七轮）**：看板五档分组（按项目/状态/优先级/标签/截止日期；状态三列与
+- **看板与表格对齐（第十七轮；第四十六轮补列）**：看板五档分组（按项目/状态/优先级/标签/截止日期；状态三列与
   优先级六列常驻、截止五桶、标签单归属+未贴标签）、列宽 264、卡片脚注（日期/铃铛+时刻/进度/
-  标签色点/项目名）与 60 条窗口；表格六列（完成/标题含星标+我的一天+进度/项目/标签/截止+铃铛/
-  时长）表头 32 行高 56；视图档与看板分组落库；长按统一任务操作菜单；新增 `sunrise` 图标。
+  标签色点/项目名）与 60 条窗口；表格七列（完成/标题含星标+我的一天+进度/项目/优先级/标签/开始/截止+铃铛/
+  时长；第四十六轮补优先级与开始列，不足 640dp 横向滚动）表头 32 行高 56；视图档与看板分组落库；
+  长按统一任务操作菜单；新增 `sunrise` 图标。
 - **矩阵/搜索/空态/快速添加/设置（第十八/十九轮）**：列表新增矩阵视图档（共用四象限板）；
-  搜索页自动聚焦+清除+300ms 防抖+结果三路对齐；**第四十四轮起搜索结果行内勾选完成/恢复、删除（可撤销）与长按动作菜单**；**第四十五轮起最近搜索跨重启持久化/清洗、7 个快捷筛选 chips 与结果计数汇总**；
+  搜索页自动聚焦+清除+300ms 防抖+结果三路对齐；**第四十四轮起搜索结果行内勾选完成/恢复、删除（可撤销）与长按动作菜单**；**第四十五轮起最近搜索跨重启持久化/清洗、7 个快捷筛选 chips 与结果计数汇总**；**第四十六轮起拼音/首字母搜索（`gzzj → 工作总结` / `gongzuo` 全拼子串，任务/项目/评论，精确命中优先）、桌面列表键盘工作流（j/k 光标、Shift 范围扩选、x/Enter/Space/Esc/?）、命令面板/月历日格无障碍语义、Toast 礼貌播报与紧凑空态**；
   `OrbitEmptyState` 56dp 图标对齐；快速添加
   面板去标题/预览，改输入框+42 工具栏+固定更多+40 发送；设置主页改 Flutter 分组卡行式
   （新增设置版式原语与 lock 图标）；接入 ktlint 1.6.0 基线零新增门禁（`KTLINT_OK`）。
@@ -345,6 +346,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 | 项 | 证据 |
 | --- | --- |
+| 第四十六轮三线再跃升（2026-12-28） | 运行时 1000× 4.0：`TaskFilterIndex` 扩 status/favorite/myDay/openSubtask/startDay/updatedDay posting 与列表/条件/日历/提醒候选、`OrbitRepository` 新增日历/Logbook/保存筛选器/周回顾/提醒/关联索引接口与 `RelationIndex`、单任务写统一 `updateTaskInData`/`replaceTasksById`；记分板扩 27 指标 + 30 gate（共 **154 条**）`SCORECARD_OK`、自检 **23/23**：搜索命中 1,432×/10,197×、列表结构化未命中 712×/4,215×、保存筛选器 12,880×/22,078×、日历空区间 445×/2,389×、Logbook 7,973×/15,248×、提醒 20,594×/21,826×、关联 12,469×/50,326×，评论写 0.087/0.111ms、单勾选 0.232/1.029ms、写放大 10,652×/53,761×。功能覆盖 3.0：拼音/首字母全局搜索（`PinyinData.kt` 27648 码位/410 音节 + 按需 `SearchPinyinCache` + bigram 负向剪枝）、桌面列表键盘工作流（`ListKeyboard` + 光标/扩选/快捷键 + Esc 预拦截）、表格优先级/开始列（七列 640dp 横向滚动）、文本输入 5000 字/Ctrl+Enter、批量动作条 dismiss、保存筛选器删除撤销与空态。UI 表现力 4.0：`orbitTransition<T>` + 减弱动态合规（划线/星标/Chip/进度/折叠卡/Toast/pager/日历）、拖拽 `dragLiftScale` 统一、Chip/ActionRow/月历/命令面板/Toast/FAB/滑动行无障碍语义、`OrbitEmptyState compact` 统一空态、全路径 `performOrbitHaptic`（`HapticPolicy` 14 动作）与 `style-check` 裸触感零基线。新增 `Round46Runtime/Feature/FeatureUi/Expression/ExpressionUi*` 5 类 15 例；全量 `desktopTest --rerun-tasks` **494/494 ×2**（138 suites，0 fail/0 skip，9m19s/9m01s）；Debug APK **20,547,066 B** / Release unsigned **4,197,533 B** / desktop app **136,557,095 B（247 文件）**；10 项门禁 ×2 全绿，`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`，满分验收矩阵 48/48 → `docs/满分验收矩阵-CMP-2026-12-28-round46.md` |
 | 第四十五轮三线再跃升（2026-12-28） | 运行时 1000× 3.0：`TaskFilterIndex` 结构化/关键词倒排剪枝（结构化未命中 13,441×/76,396×、关键词未命中 5,576×/14,494×）、`StatsAccumulator` 摘要直方图（4,001×/18,422×）、`DerivedIndexes` 定位表与 `SearchIndex` 桶定位提示（100k 单任务勾选 8.5→1.47ms）；记分板扩 19 条 gate（共 124 条）`SCORECARD_OK`、自检 14/14。功能覆盖 2.0：搜索 2.0（`recentSearches` 持久化/清洗/最近列表/7 个快捷筛选 chips/结果计数）、矩阵多选与四视图统一批量条、列表筛选关键词输入。UI 表现力 3.0：`orbitItemMotion` 统一列表项动效 + contentType、`rememberCompletionFlash` 四类行复用、`orbitPressHighlight` 覆盖、`HapticPolicy` 策略接入。新增 `Round45Runtime/Feature/Expression*` 5 个测试类 12 例；全量 `desktopTest --rerun-tasks` **479/479 ×2**（133 suites，0 fail/0 skip，17m32s/15m28s）；Debug APK **20,542,470 B** / Release unsigned **4,148,381 B** / desktop app **136,381,775 B（247 文件）**；10 项门禁 ×2 全绿，`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`，满分验收矩阵 40/40 |
 | 第四十四轮三线跃升（2026-12-27） | 运行时 1000×：搜索二元组倒排剪枝 + 结构变更日期桶增量 + 热路径单槽快路径；`SCORECARD_OK`（20k `searchMissSpeedup` **5,309×** / `filterWarmSpeedup` **5,995×**、100k **21,381×** / **22,554×**；100k 结构变更新建 8.2ms / 软删 37.5ms / 恢复 41.8ms；写放大 ≥1000× 保持）；功能覆盖：批量复制、搜索行内完成/删除/长按菜单、命令面板 31 条 + 最近命令持久化；UI 表现力：方向感知揭示（列表视图档/日历翻页切档）、完成行闪退与勾选弹跳、`MotionDirection`/`CompletionFeedback` 纯函数；新增 Round44 五个测试类 14 例，全量 `desktopTest --rerun-tasks` **467/467 ×2**（128 suites，0 fail/0 skip）；Debug APK **20,606,888 B** / Release unsigned **4,131,997 B** / desktop app **136,312,932 B**；10 项门禁全绿，`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-27.md` |
 | 第四十二轮端到端可发布交付（2026-12-26） | 参考开源交互升级（共享元素来源键+行底色、按压高光 `PressHighlight`、设置项搜索 `SettingsSearch`）；功能复核（Flutter 35 路由 / 35 页面 / 6 弹层 → CMP 0 未登记缺口）；依赖复核 kotlinx-datetime **0.9.0 → 0.9.1**；**`desktopTest` 447/447 ×2**（122 suites，0 fail / 0 skip，7m40s / 7m39s）；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,308.09×**、100k **172,014.18×**、2k 批量 2,881B / 4,298.93× 与 21,554.02×）；模拟器同机同脚本 A/B：CMP 冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS 中位 **34.4MB**；Flutter x86_64 split 经 pub get 解析重建（39,968,863 B）成功启动：冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS **89.9MB**；jank 两端 software-gpu SKIP；Debug APK **20,296,515 B** / Release unsigned **4,131,997 B** / AAB **8,944,155 B** / desktop app **136,263,082 B**；Release `aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 / targetSdk 36；10 项门禁 ×2 全 0，`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-26.md` |

@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-28（第四十五轮四阶段收尾）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-28（第四十六轮三阶段收尾）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -526,12 +526,29 @@
 | UI · 触感策略 | ✅ | 新增 `HapticPolicy` 纯函数（12 动作 → TOGGLE_ON/TOGGLE_OFF/CONFIRM）+ `performOrbitHaptic`；接入任务行收藏/我的一天开关、`OrbitCheckbox` 完成/恢复、看板拖拽起落、滑动行阈值/提交、日历时间轴拖拽；无新增常驻 ticker。 |
 | 用例与门禁 | ✅ | 新增 `Round45RuntimeTest` 3、`Round45FeatureTest` 3、`Round45FeatureUiTest` 3、`Round45ExpressionTest` 1、`Round45ExpressionUiTest` 2 例；`parity-check` 增补第四十五轮阶段一/二/三锚点并同步旧 `animateItem` 锚点；全量 `desktopTest --rerun-tasks` **479/479 ×2** 全绿；10 项静态/发版门禁 ×2 全绿；`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`。 |
 
+## 一之三十六、第四十六轮：运行时性能 1000× 4.0 / 功能覆盖 3.0 / UI 表现力 4.0（2026-12-28）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 运行时 · 日历/Logbook/周回顾/保存筛选器/提醒/关联候选剪枝 | ✅ | `TaskFilterIndex` 扩 status/favorite/myDay/openSubtask/startDay/updatedDay posting 与 `listCandidates`/`conditionsCandidates`/`calendarDay`/`dueBetween`/`stalledOpenCandidates`/`combineAnd`/`intersect`；`OrbitRepository` 新增 `tasksDueOn/tasksDueBetween/tasksForCalendarDay/logbookTasks/savedFilterTasks/savedFilterCount/weeklyReview/pendingReminders/dueReminders` 与 `RelationIndex`（`relationsOf/relationCount` O(1)）；`CalendarScreen`/`LogbookScreen`/`SavedFiltersScreen`/`WeeklyReviewSheet`/`App.kt` 全部接入索引路径；`Round46RuntimeTest` 4 例随机 720 步变更逐项对拍旧全表扫描一致。 |
+| 运行时 · 搜索命中与写路径定位替换 | ✅ | `OrbitRepository.search` 的 `Ids` 分支只校验候选 id（O(k) 排序保持 updatedAt 倒序+active 序）；`taskList` 关键词倒排先行早退 + 结构化视图/页内筛选/保存条件列表倒排候选和小候选任务集路径；单任务写（评论/子任务/提醒/附件/关联/表单/计划应用/冲突恢复）统一 `updateTaskInData` 定位表替换，`batchUpdate`/`reorderTasks`/`applyDayPlan`/`undoDayPlan` 用 `replaceTasksById` 单次拷贝。 |
+| 运行时 · 记分板 4.0 门禁（154 条） | ✅ | `CmpScorecardTest` 新增 27 指标（搜索稀有命中扫描/命中/加速比、列表结构化未命中、保存筛选器未命中、日历空区间/命中、Logbook 未命中/命中、提醒未命中/命中、关联索引扫描/查找、周回顾延迟、评论写入平均/P95）；`cmp-scorecard.mjs` 自检 **23/23** + 第四十六轮源码守卫；基线扩 30 条 gate（共 **154 条**）`SCORECARD_OK`：搜索命中 20k **1,432×** / 100k **10,197×**（门禁 20k ≥500 / 100k ≥1000）、列表结构化未命中 **712×** / **4,215×**、保存筛选器未命中 **12,880×** / **22,078×**、日历空区间 **445×** / **2,389×**（命中 0.61/3.28ms）、Logbook 未命中 **7,973×** / **15,248×**（命中 0.23/0.96ms）、提醒未命中 **20,594×** / **21,826×**、关联查找 **12,469×** / **50,326×**；评论写 0.087/0.111ms（P95 0.135/0.136ms）、单勾选 0.232/1.029ms（P95 0.665/2.387ms）、写放大 10,652×/53,761×保持；过滤倒排 12.8/34.8ms 常驻 1.02/5.08MB、搜索倒排 33.2/124.9ms 常驻 1.58/8.19MB。 |
+| 功能 · 拼音/首字母全局搜索 | ✅ | `scripts/gen-pinyin.mjs` 生成 `PinyinData.kt`（BMP U+3400..U+9FFF 27648 码位/26703 已录入/410 音节，`〇→ling`）；`Pinyin` 纯函数（首选音去声调小写、ü 保留、非汉字原样、首字母前缀/全拼子串）；`SearchIndex` 按需 `SearchPinyinCache`（parallel 标题投影 + 评论 map + 全语料 bigram 负向剪枝）与项目拼音缓存；`search` 精确命中优先、拼音任务/项目/评论去重追加、上限 20、标题更新重算；搜索空态补拼音说明。 |
+| 功能 · 桌面列表键盘工作流 | ✅ | `ListKeyboard` 纯函数（j/↓ k/↑ 光标、Shift+j/k 锚点闭区间扩选、x 勾选、Enter 打开、Space 完成/恢复、Esc 多选清选否则 BACK、? 帮助、空列表安全）；`TaskListScreen` 页面根聚焦 + `onPreviewKeyEvent` 接线（键盘光标边框 + `bringIntoView` + 「键盘光标：标题」语义），`ListKeyboardGuard` 焦点感知 Esc 预拦截接桌面壳 `DesktopMain`；Alt+Shift+O 应用内快速捕捉（OS 级热键为平台边界，见 §二）；`showShortcutHelp` 供 `?` 与命令面板共用。 |
+| 功能 · 桌面表格七列与排序 | ✅ | `TableSortColumn` 增 `PRIORITY("优先级")` 与 `START("开始")`，`sortTableTasks` 支持优先级（0 最低、同档回落创建时间）与开始日期+时刻复合键；`TaskTableView` 七列（优先级/标签/开始/截止/时长）、不足 640dp 横向滚动；`TableRow` 增优先级 `P1..P5` 与开始时间列。 |
+| 功能 · 交互长尾 | ✅ | 批量动作条「加入我的一天/收藏」补 `overlay.dismiss()`；`showTextInputSheet` 接 `TextInputPolicy`（5000 字上限、多行 Ctrl/Cmd+Enter 提交、字数计数、保存截断）；保存筛选器删除改 `state.undoable` toast+撤销，展开零命中显示「当前条件下没有匹配任务」。 |
+| UI · 动效 token 与减弱动态合规 | ✅ | `OrbitMotion` 新增 `orbitTransition<T>`；`OrbitStrikethrough`/`RowStateToggle`/`OrbitChip`/页头进度条/`DoneCardExpandedBody`/`OrbitToastHost`/`HomeShell` pager/`CalendarScreen` 议程与年视图翻年全部受 `LocalOrbitReduceMotion` 闸门；拖拽抬起缩放统一 `OrbitMotion.dragLiftScale`（TaskList/看板/日历时间轴）；Toast 移除 `folmeSpring`。 |
+| UI · 无障碍语义补齐 | ✅ | `OrbitChip` 合并语义 `selected` + `Role.Button`；`OrbitActionRow` 合并按钮语义；`OrbitMonthGrid` 日格 `YYYY年M月D日`/`selected`/`Role.Button`；命令面板行 `selected` + `bringIntoViewRequester` 选中滚入 + 遮罩改兄弟层并 `clearAndSetSemantics`（不再吞行语义、卡面改 `pointerInput`）；Toast `LiveRegionMode.Polite` + 动作钮 48dp；`OrbitFab` `Role.Button`；`SwipeTaskRow` 隐藏动作层清语义。 |
+| UI · 空态/触感统一与风格门禁 | ✅ | `OrbitEmptyState` 增 `compact` 档并统一矩阵/看板/表格空态；表格/矩阵收藏与我的一天补 `performOrbitHaptic`；桌面拖拽/侧栏/长按/FAB/`OrbitPressable` 全部改走 `performOrbitHaptic`，`HapticPolicy` 增 `LONG_PRESS`/`PRESS`（CONFIRM）；`style-check.mjs` 新增零基线裸触感规则（`haptic=0`）。 |
+| 用例与门禁 | ✅ | 新增 `Round46RuntimeTest` 4、`Round46FeatureTest` 4、`Round46FeatureUiTest` 3、`Round46ExpressionTest` 1、`Round46ExpressionUiTest` 3 例；`parity-check` 增补第四十六轮阶段一/二/三锚点；全量 `desktopTest --rerun-tasks` **494/494 ×2**（138 suites，0 fail/0 skip）、10 项静态/发版门禁 ×2 全绿、`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`；满分验收矩阵 48/48 见 `docs/满分验收矩阵-CMP-2026-12-28-round46.md`（外部宿主边界如实登记）。 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | Rust 全量业务桥与跨端格式 | ⛔ | Kotlin 本地仓库仍为主路径（ADR 0014/0017）；**`orbit-cmp-ffi` 已由 5 op 扩至 87 op（第四十二轮补 saved_filter 4 / template 4 / trash 8 至 64；第四十三轮阶段二再扩 23 op 覆盖活动流/附件/当日排程/项目回顾/诊断/通知日志/明文导出/ICS/节假日；Rust 单测 9/9）并具备 `OrbitCoreBridge` 门面与端到端测试（第三十五轮），但尚未切主路径**；**`.orfullsync` 备份容器已与 Flutter/core OFS2 双向互通并完成跨语言夹具验证**；CSV 14 列经 BOM + core 毫秒日期兼容可跨端导入，labels/percent_done 已在第三十四轮双向对齐；明文 JSON 全量格式、云同步协议/布局（core 分桶 chunk vs CMP 单文件快照）仍各端自有，彻底互通需全景 Rust 桥 |
 | 残余体验/语义边界 | 🟡 | `updatedAt` 已于第四十三轮阶段一升为毫秒 `Long` 并做旧日戳归一化（同步 LWW/周回顾 7 天边界/搜索排序/导出映射统一毫秒）；附件上限已对齐 20 个 / 50MB（单文件 50MB）并补非图片系统「打开」端口（仍内嵌整库 JSON，Flutter 为独立文件表）；重复任务提醒生命周期/下一实例克隆字段已对齐；CSV/ICS 极端时区与重复字段差异另列审计报告 |
+| 桌面 OS 级全局热键 | 🟡 | 第四十六轮已补窗口内 Alt+Shift+O 快速捕捉与列表键盘工作流（j/k/Shift 扩选/x/Enter/Space/Esc/?）；**OS 级全局热键注册**（Tauri 的 Alt+Shift+O 系统级钩子）仍需桌面壳原生扩展，属平台边界不伪报 |
 | 应用商店灰度 / 回滚账号动作 | 🟡 | GitHub Release 稳定清单回滚 + **预览通道 `cmp-beta` 自动滚动构建/清单/回滚工具（第四十轮）** 已落地；Play Console 分档灰度 / Halt rollout 仍需商店账号人工操作 |
 | 预览通道（beta canary） | ✅ | `.github/workflows/mobile-cmp-beta.yml`（main 推送自动构建签名 beta + 滚动 prerelease）、`latest-cmp-beta.json`、关于页更新通道切换、`release-rollback.mjs --tag cmp-beta`、`beta-version.mjs --self-test`（14 项）；真实签名发布需仓库配置 `ORBIT_CMP_*` Secrets（缺失时工作流显式 SKIP 并在本地/CI 以未签名构建与自检验证链路） |
 | 真机 jank / 帧耗时 | 🟡 | 性能探针已 fail-closed（software-gpu 无有效样本默认 exit2 SKIP，不伪造通过）；第四十二轮同机同脚本两轮复采（`sdk_gphone16k_x86_64` API 37 / 16KB / SwiftShader，Release 0.1.5/11）：首轮 `Pixel_10_Pro_XL` 冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、PSS 中位 **42.2MB**；补测 `Pixel_9_Pro_XL` 空库冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS 中位 **34.4MB**；Flutter x86_64 split 经 pub get 解析重建（39,968,863 B）成功启动并测得冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS 中位 **89.9MB**（原锁版 39,884,904 B 仍 SIGSEGV，16KB 模拟器对依赖/环境敏感）；两端 jank 5 场景均 `null` SKIP；真机帧耗时与 Android vitals 仍需真实设备/商店后台 |
