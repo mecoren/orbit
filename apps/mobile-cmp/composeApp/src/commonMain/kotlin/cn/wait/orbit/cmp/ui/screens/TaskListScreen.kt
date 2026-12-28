@@ -101,6 +101,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
 import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
+import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
@@ -674,7 +675,7 @@ fun TaskListScreen(
                                         rowContent(
                                             task,
                                             OrbitCardEdge.of(index, shownTasks.size),
-                                            Modifier.animateItem(),
+                                            orbitItemMotion(),
                                             false,
                                         )
                                     }
@@ -733,7 +734,7 @@ fun TaskListScreen(
                                                     }
                                                     .zIndex(1f)
                                             } else {
-                                                Modifier.animateItem()
+                                                orbitItemMotion()
                                             },
                                             true,
                                         )
@@ -770,7 +771,7 @@ fun TaskListScreen(
                                                 }
                                                 .zIndex(1f)
                                         } else {
-                                            Modifier.animateItem()
+                                            orbitItemMotion()
                                         },
                                         true,
                                     )

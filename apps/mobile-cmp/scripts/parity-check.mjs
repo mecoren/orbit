@@ -428,7 +428,7 @@ check('批量操作双向派生与快捷改期四档',
     r28Batch.includes('BatchReschedule.CLEAR') && r28TaskList.includes('SelectionActionBar(') && r28TaskList.includes('BatchReschedule.entries'));
 check('计划内折叠持久化 + 行动画 + 议程自动定位今天',
     r28TaskList.includes('PlannedGroups.parse(') && r28TaskList.includes('plannedCollapsed = nextRaw') &&
-    r28TaskList.includes('animateItem()') && r28TaskList.includes('DoneCardExpandedBody(') &&
+    r28TaskList.includes('orbitItemMotion()') && r28TaskList.includes('DoneCardExpandedBody(') &&
     r28Calendar.includes('agendaScrollToken') && r28Calendar.includes('agendaListState.animateScrollToItem('));
 const r28App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
 const r28Share = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReminderActionProcessor.kt');
@@ -620,6 +620,21 @@ check('第四十五轮阶段二：搜索 2.0 最近搜索/快捷筛选 + 矩阵�
   r45List.includes('onValueChange = { apply(current.copy(keyword = it)) }') && r45List.includes('OrbitTextField(') &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round45FeatureTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round45FeatureUiTest.kt')));
+
+check('第四十五轮阶段三：统一列表项动效 + 完成/按压反馈 3.0 + 触感策略',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt').includes('fun LazyItemScope.orbitItemMotion(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt').includes('fun rememberCompletionFlash(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HapticPolicy.kt').includes('object HapticPolicy') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HapticPolicy.kt').includes('fun performOrbitHaptic(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt').includes('orbitItemMotion()') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt').includes('rememberCompletionFlash(task.done)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt').includes('rememberCompletionFlash(done)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt').includes('orbitPressHighlight(interaction)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt').includes('orbitItemMotion()') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/LogbookScreen.kt').includes('orbitItemMotion()') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/SwipeTaskRow.kt').includes('performOrbitHaptic(') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round45ExpressionTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round45ExpressionUiTest.kt')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
