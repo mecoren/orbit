@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -737,7 +738,13 @@ fun TaskTableView(
             it.copy(tableSortKey = next.column?.name ?: "", tableSortDir = next.direction.name)
         }
     }
-    Column(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    // 七列（优先级/开始列补齐，对齐 Tauri 桌面表格）：宽度不足 640dp 时横向滚动，
+    // 列宽/行内容按固定 640dp 排布，宽屏铺满可用宽度。
+    val tableScroll = rememberScrollState()
+    val tableWidth = maxOf(maxWidth, 640.dp)
+    Box(Modifier.fillMaxSize().horizontalScroll(tableScroll)) {
+    Column(modifier = Modifier.width(tableWidth).fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -745,10 +752,8 @@ fun TaskTableView(
                 .height(32.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.width(48.dp))
-            Spacer(Modifier.width(8.dp))
-            // 标题列内前 64dp 与行内星标/我的一天开关同宽占位（列宽分配与行一致，
-            // 项目/标签/截止/时长四列与数据行逐像素对齐）。
+            Spacer(Modifier.width(56.dp))
+            // 标题列内前 64dp 与行内星标/我的一天开关同宽占位（列宽分配与行一致）。
             SortHeaderCell(
                 label = "标题",
                 column = TableSortColumn.TITLE,
@@ -763,13 +768,19 @@ fun TaskTableView(
                 onSort = updateSort,
                 modifier = Modifier.weight(2f),
             )
-            Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(50.dp), contentAlignment = Alignment.Center) {
+                SortHeaderCell("优先级", TableSortColumn.PRIORITY, sort, updateSort)
+            }
+            Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
                 SortHeaderCell("标签", TableSortColumn.LABELS, sort, updateSort)
             }
-            Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
+                SortHeaderCell("开始", TableSortColumn.START, sort, updateSort)
+            }
+            Box(Modifier.width(80.dp), contentAlignment = Alignment.CenterEnd) {
                 SortHeaderCell("截止", TableSortColumn.DUE, sort, updateSort)
             }
-            Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
                 SortHeaderCell("时长", TableSortColumn.DURATION, sort, updateSort)
             }
         }
@@ -821,6 +832,8 @@ fun TaskTableView(
                 }
             }
         }
+    }
+    }
     }
 }
 
@@ -897,6 +910,7 @@ private fun TableRow(
     val todayDay = today.epochDay()
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
     val dueLabel = dueShortText(task, today)
+    val startLabel = dueDateText(task.startDate, task.startTime, today)
     val reminder = displayReminder(task, now)
     val pct = task.percentDone
     val dots = state.repo.labelsOf(task).take(2)
@@ -984,7 +998,15 @@ private fun TableRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(2f),
         )
-        Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(50.dp), contentAlignment = Alignment.Center) {
+            Text(
+                if (task.priority > 0) "P${task.priority}" else "—",
+                color = if (task.priority > 0) colors.accent else colors.secondaryText,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
+        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
             if (dots.isEmpty()) {
                 Text("—", color = colors.secondaryText, fontSize = 12.sp)
             } else {
@@ -1001,8 +1023,18 @@ private fun TableRow(
                 }
             }
         }
+        Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                startLabel ?: "—",
+                color = colors.secondaryText,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            )
+        }
         Row(
-            modifier = Modifier.width(76.dp),
+            modifier = Modifier.width(80.dp),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1024,7 +1056,7 @@ private fun TableRow(
                 )
             }
         }
-        Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
                 duration ?: "—",
                 color = colors.secondaryText,

@@ -151,7 +151,9 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                         OrbitDivider()
                                         OrbitActionRow(OrbitIconName.trash2, "删除", danger = true, onClick = {
                                             showConfirm(overlay, "删除筛选器", "确定删除「${filter.name}」？", "删除", true) {
-                                                state.repo.deleteSavedFilter(filter.id)
+                                                state.undoable("已删除筛选器「${filter.name}」") {
+                                                    state.repo.deleteSavedFilter(filter.id)
+                                                }
                                                 overlay.dismiss()
                                             }
                                         }, trailing = null)
@@ -164,6 +166,14 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                 state.repo.savedFilterTasks(filter.conditions, today)
                             }
                             OrbitDivider(Modifier.padding(top = 10.dp))
+                            if (matched.isEmpty()) {
+                                Text(
+                                    "当前条件下没有匹配任务",
+                                    color = OrbitTheme.colors.secondaryText,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                                )
+                            } else {
                             Text(
                                 "共 ${matched.size} 项 · 预览前 ${minOf(20, matched.size)} 项",
                                 color = OrbitTheme.colors.secondaryText,
@@ -202,6 +212,7 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                     state.openTaskList(TaskListSpec(title = filter.name, conditions = filter.conditions))
                                 },
                             )
+                            }
                         }
                     }
                 }

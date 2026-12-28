@@ -653,6 +653,31 @@ check('第四十六轮阶段一：搜索命中/列表/日历/Logbook/周回顾/�
   r46ScorecardBaseline.includes('"searchHitSpeedup"') && r46ScorecardBaseline.includes('"relationLookupSpeedup"') &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round46RuntimeTest.kt')));
 
+const r46Pinyin = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/pinyin/Pinyin.kt');
+const r46PinyinData = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/pinyin/PinyinData.kt');
+const r46ListKeyboard = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ListKeyboard.kt');
+const r46SearchIndex = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchIndex.kt');
+const r46TaskList = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+const r46TaskViews = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt');
+const r46TableSort = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TableSort.kt');
+const r46Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r46SavedFilters = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt');
+const r46DesktopMain = read('desktopApp/src/main/kotlin/cn/wait/orbit/cmp/DesktopMain.kt');
+check('第四十六轮阶段二：拼音/首字母搜索 + 列表键盘工作流 + 表格优先级/开始列 + 交互长尾',
+  r46Pinyin.includes('object Pinyin') && r46Pinyin.includes('fun isPinyinQuery(') &&
+  r46PinyinData.includes('internal object PinyinData') && r46PinyinData.includes('fun syllableOf(') &&
+  r46SearchIndex.includes('class SearchPinyinCache') && r46SearchIndex.includes('fun pinyinCache(') &&
+  r46Repo.includes('Pinyin.isPinyinQuery(q)') && r46Repo.includes('index.pinyinCache()') &&
+  r46ListKeyboard.includes('object ListKeyboard') && r46ListKeyboard.includes('fun selectionRange(') &&
+  r46TaskList.includes('onPreviewKeyEvent') && r46TaskList.includes('ListKeyboardGuard.register') &&
+  r46DesktopMain.includes('ListKeyboardGuard.consumeEscape()') &&
+  r46TableSort.includes('PRIORITY("优先级")') && r46TableSort.includes('START("开始")') &&
+  r46TaskViews.includes('TableSortColumn.START') && r46TaskViews.includes('startLabel') &&
+  r46Sheets.includes('TextInputPolicy.limit(') && r46Sheets.includes('isSubmitShortcut(') &&
+  r46SavedFilters.includes('已删除筛选器') && r46SavedFilters.includes('当前条件下没有匹配任务') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round46FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round46FeatureUiTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

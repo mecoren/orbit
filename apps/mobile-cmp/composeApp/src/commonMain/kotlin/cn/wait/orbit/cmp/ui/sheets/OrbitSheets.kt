@@ -24,6 +24,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +44,7 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.QuickParse
+import cn.wait.orbit.cmp.data.TextInputPolicy
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskDraft
@@ -105,32 +113,61 @@ fun showTextInputSheet(
     placeholder: String,
     multiline: Boolean = false,
     password: Boolean = false,
+    maxLength: Int = TextInputPolicy.MAX_LENGTH,
     onSave: (String) -> Unit,
 ) {
     overlay.show {
-        var text by remember { mutableStateOf(initial) }
+        var text by remember { mutableStateOf(TextInputPolicy.limit(initial, maxLength)) }
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
+        val submit: () -> Unit = {
+            if (text.isNotBlank()) {
+                overlay.dismiss()
+                onSave(TextInputPolicy.limit(text, maxLength))
+            }
+        }
         OrbitSheet(title = title, onDismiss = overlay::dismiss) {
             OrbitTextField(
                 value = text,
-                onValueChange = { text = it },
+                onValueChange = { text = TextInputPolicy.limit(it, maxLength) },
                 placeholder = placeholder,
+                modifier =
+                    if (multiline) {
+                        Modifier.onPreviewKeyEvent { event ->
+                            val submitKey =
+                                event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
+                                submit()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
                 singleLine = !multiline,
                 minLines = if (multiline) 4 else 1,
                 maxLines = if (multiline) 8 else 1,
                 focusRequester = focus,
                 password = password,
             )
+            if (multiline) {
+                Text(
+                    "${text.length}/$maxLength",
+                    color = OrbitTheme.colors.secondaryText,
+                    fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
                 OrbitPrimaryButton(
                     "保存",
-                    onClick = {
-                        overlay.dismiss()
-                        onSave(text)
-                    },
+                    onClick = submit,
                     modifier = Modifier.weight(1f),
                     enabled = text.isNotBlank(),
                 )
@@ -872,12 +909,14 @@ fun showBatchActions(
                 }
             }, trailing = null)
             OrbitActionRow(OrbitIconName.sun, "加入我的一天", onClick = {
+                overlay.dismiss()
                 state.undoable("已加入我的一天") {
                     state.repo.batchUpdate(ids) { it.copy(myDayDate = today) }
                 }
                 onApplied()
             }, trailing = null)
             OrbitActionRow(OrbitIconName.star, "收藏", onClick = {
+                overlay.dismiss()
                 state.undoable("已收藏 ${ids.size} 项") {
                     state.repo.batchUpdate(ids) { it.copy(favorite = true) }
                 }
