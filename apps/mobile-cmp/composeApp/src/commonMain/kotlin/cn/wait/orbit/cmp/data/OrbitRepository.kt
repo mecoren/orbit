@@ -9,6 +9,7 @@ import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.core.pinyin.Pinyin
 import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.epochDayOfMillis
@@ -3521,6 +3522,34 @@ class OrbitRepository(
         }
     }
 
+    private class ProjectPinyinEntry(
+        val project: Project,
+        val full: String,
+        val initials: String,
+    )
+
+    private class ProjectPinyinHolder(
+        val source: List<Project>,
+        val entries: List<ProjectPinyinEntry>,
+    )
+
+    @Volatile
+    private var projectPinyinHolder: ProjectPinyinHolder? = null
+
+    /** 项目标题拼音投影按项目表引用缓存（无汉字回退小写标题），避免每次拼音检索重算。 */
+    private fun projectPinyinEntries(projects: List<Project>): List<ProjectPinyinEntry> {
+        val holder = projectPinyinHolder
+        if (holder != null && holder.source === projects) return holder.entries
+        val built = ArrayList<ProjectPinyinEntry>(projects.size)
+        for (project in projects) {
+            val lower = project.title.lowercase()
+            val projection = Pinyin.project(project.title)
+            built += ProjectPinyinEntry(project, projection?.full ?: lower, projection?.initials ?: lower)
+        }
+        projectPinyinHolder = ProjectPinyinHolder(projects, built)
+        return built
+    }
+
     private data class CommentHit(
         val task: Task,
         val comment: Comment,
@@ -3593,7 +3622,8 @@ class OrbitRepository(
                 }
             }
         }
-        when (val candidates = index.candidates(qLower)) {
+        val candidates = index.candidates(qLower)
+        when (candidates) {
             is SearchCandidates.None -> Unit
             is SearchCandidates.Sequential -> {
                 index.forEachTaskInOrder(active) { i, task ->
@@ -3632,15 +3662,78 @@ class OrbitRepository(
                 }
             }
         }
-        return SearchResult(
-            tasks = taskHits,
-            projects =
+        val tasksResult = ArrayList<Task>(taskHits)
+        val projectsResult =
+            ArrayList<Project>(
                 current.aliveProjects
                     .filter { it.title.contains(q, true) }
                     .sortedBy { it.sortOrder }
                     .take(SEARCH_LIMIT),
-            comments = commentHits.toList().map { it.task to it.comment },
-        )
+            )
+        val commentsResult = ArrayList<Pair<Task, Comment>>(commentHits.toList().map { it.task to it.comment })
+        // 第四十六轮：拼音/首字母通道（对齐 core search_pinyin）：纯 ASCII 字母查询额外命中
+        // 首字母前缀或全拼子串；精确命中优先，拼音命中去重后追加；候选与精确检索共用倒排。
+        if (Pinyin.isPinyinQuery(q)) {
+            val seenTaskIds = tasksResult.mapTo(HashSet()) { it.id }
+            val seenProjectIds = projectsResult.mapTo(HashSet()) { it.id }
+            val seenCommentIds = commentsResult.mapTo(HashSet()) { it.second.id }
+            val pinyin = index.pinyinCache()
+            if ((tasksResult.size < SEARCH_LIMIT || commentsResult.size < SEARCH_LIMIT) && pinyin.canMatch(qLower)) {
+                val matchedTasks = ArrayList<Pair<Int, Task>>()
+                val matchedComments = ArrayList<CommentHit>()
+                for (i in active.indices) {
+                    val task = active[i]
+                    if (tasksResult.size + matchedTasks.size < SEARCH_LIMIT && pinyin.taskMatches(i, qLower)) {
+                        matchedTasks += i to task
+                    }
+                    if (task.comments.isNotEmpty() && commentsResult.size + matchedComments.size < SEARCH_LIMIT) {
+                        for (ci in task.comments.indices) {
+                            if (pinyin.commentMatches(task, ci, qLower)) {
+                                matchedComments += CommentHit(task, task.comments[ci], i, ci)
+                            }
+                        }
+                    }
+                }
+                if (matchedTasks.isNotEmpty()) {
+                    matchedTasks.sortWith(
+                        compareByDescending<Pair<Int, Task>> { it.second.updatedAt }.thenBy { it.first },
+                    )
+                    for ((_, task) in matchedTasks) {
+                        if (task.id in seenTaskIds) continue
+                        if (tasksResult.size >= SEARCH_LIMIT) break
+                        tasksResult += task
+                        seenTaskIds += task.id
+                    }
+                }
+                if (matchedComments.isNotEmpty()) {
+                    matchedComments.sortWith(
+                        compareByDescending<CommentHit> { it.comment.createdAt }
+                            .thenBy { it.taskIndex }
+                            .thenBy { it.commentIndex },
+                    )
+                    for (hit in matchedComments) {
+                        if (hit.comment.id in seenCommentIds) continue
+                        if (commentsResult.size >= SEARCH_LIMIT) break
+                        commentsResult += hit.task to hit.comment
+                        seenCommentIds += hit.comment.id
+                    }
+                }
+            }
+            if (projectsResult.size < SEARCH_LIMIT) {
+                val pinyinProjects =
+                    projectPinyinEntries(current.aliveProjects)
+                        .filter { it.initials.startsWith(qLower) || it.full.contains(qLower) }
+                        .map { it.project }
+                        .sortedWith(compareBy<Project> { it.sortOrder }.thenBy { it.id })
+                for (p in pinyinProjects) {
+                    if (p.id in seenProjectIds) continue
+                    if (projectsResult.size >= SEARCH_LIMIT) break
+                    projectsResult += p
+                    seenProjectIds += p.id
+                }
+            }
+        }
+        return SearchResult(tasks = tasksResult, projects = projectsResult, comments = commentsResult)
     }
 
     // ── 附件 ──────────────────────────────────────────────

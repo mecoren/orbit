@@ -1,7 +1,9 @@
 package cn.wait.orbit.cmp.data
 
+import cn.wait.orbit.cmp.core.pinyin.Pinyin
 import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.data.model.Task
+import kotlin.concurrent.Volatile
 
 /**
  * 任务搜索文档：缓存小写投影，查询时避免逐字符 ignoreCase 扫描与额外分配。
@@ -46,6 +48,103 @@ internal class SearchDoc(
                 subtaskTitlesLower = task.subtasks.map { it.title.lowercase() },
                 commentContentsLower = task.comments.map { it.content.lowercase() },
             )
+    }
+}
+
+/**
+ * 拼音/首字母按需缓存（第四十六轮）：只对含汉字的标题/评论建投影，不参与
+ * 精确检索倒排（避免给常规索引增加常驻体积）；查询前用全语料拼音 bigram 集合
+ * 做 O(查询长度) 负向剪枝（如 qz 无命中直接跳过全表扫描），命中时才遍历任务。
+ * 标题投影按 source 演出并行数组存储，避免为每个任务分配包装对象。
+ */
+internal class SearchPinyinCache private constructor(
+    private val source: List<Task>,
+    private val titleFull: Array<String?>,
+    private val titleInitials: Array<String?>,
+    private val commentFull: Map<Long, Array<String?>>,
+    private val commentInitials: Map<Long, Array<String?>>,
+    private val bigrams: HashSet<Int>,
+) {
+    /** 查询词任一 bigram 不在全语料拼音投影中即可确定无拼音命中（长度 < 2 不剪枝）。 */
+    fun canMatch(queryLower: String): Boolean {
+        if (queryLower.length < 2) return true
+        for (i in 0 until queryLower.length - 1) {
+            if (SearchGramIndex.gramKey(queryLower[i], queryLower[i + 1]) !in bigrams) return false
+        }
+        return true
+    }
+
+    /** 按 source 下标校验标题拼音命中（无汉字标题不入缓存，返回 false）。 */
+    fun taskMatches(
+        index: Int,
+        queryLower: String,
+    ): Boolean {
+        if (index !in source.indices) return false
+        val full = titleFull[index] ?: return false
+        val initials = titleInitials[index] ?: return false
+        return initials.startsWith(queryLower) || full.contains(queryLower)
+    }
+
+    fun commentMatches(
+        task: Task,
+        commentIndex: Int,
+        queryLower: String,
+    ): Boolean {
+        val full = commentFull[task.id]?.getOrNull(commentIndex) ?: return false
+        val initials = commentInitials[task.id]?.getOrNull(commentIndex) ?: return false
+        return initials.startsWith(queryLower) || full.contains(queryLower)
+    }
+
+    companion object {
+        fun build(tasks: List<Task>): SearchPinyinCache {
+            val fulls = arrayOfNulls<String>(tasks.size)
+            val initials = arrayOfNulls<String>(tasks.size)
+            var commentFulls: HashMap<Long, Array<String?>>? = null
+            var commentInitialsMap: HashMap<Long, Array<String?>>? = null
+            val bigrams = HashSet<Int>()
+            fun addBigrams(text: String) {
+                for (i in 0 until text.length - 1) {
+                    bigrams.add(SearchGramIndex.gramKey(text[i], text[i + 1]))
+                }
+            }
+            for (index in tasks.indices) {
+                val task = tasks[index]
+                val titleProjection = Pinyin.project(task.title)
+                if (titleProjection != null) {
+                    fulls[index] = titleProjection.full
+                    initials[index] = titleProjection.initials
+                    addBigrams(titleProjection.full)
+                    addBigrams(titleProjection.initials)
+                }
+                if (task.comments.isNotEmpty()) {
+                    val commentFull = arrayOfNulls<String>(task.comments.size)
+                    val commentInit = arrayOfNulls<String>(task.comments.size)
+                    var hasAny = false
+                    for (ci in task.comments.indices) {
+                        val projection = Pinyin.project(task.comments[ci].content) ?: continue
+                        hasAny = true
+                        commentFull[ci] = projection.full
+                        commentInit[ci] = projection.initials
+                        addBigrams(projection.full)
+                        addBigrams(projection.initials)
+                    }
+                    if (hasAny) {
+                        val cf = commentFulls ?: HashMap<Long, Array<String?>>().also { commentFulls = it }
+                        val ci = commentInitialsMap ?: HashMap<Long, Array<String?>>().also { commentInitialsMap = it }
+                        cf[task.id] = commentFull
+                        ci[task.id] = commentInit
+                    }
+                }
+            }
+            return SearchPinyinCache(
+                source = tasks,
+                titleFull = fulls,
+                titleInitials = initials,
+                commentFull = commentFulls ?: emptyMap(),
+                commentInitials = commentInitialsMap ?: emptyMap(),
+                bigrams = bigrams,
+            )
+        }
     }
 }
 
@@ -185,6 +284,17 @@ internal class SearchIndex private constructor(
         val day: Int,
         val indices: IntArray,
     )
+
+    @Volatile
+    private var pinyinCache: SearchPinyinCache? = null
+
+    /** 拼音/首字母投影按需构建（首次拼音查询才付出构建成本与常驻体积）。 */
+    fun pinyinCache(): SearchPinyinCache {
+        pinyinCache?.let { return it }
+        val built = SearchPinyinCache.build(source)
+        pinyinCache = built
+        return built
+    }
 
     private fun docOf(task: Task): SearchDoc = overlays?.get(task.id) ?: docs[task.id] ?: SearchDoc.from(task)
 

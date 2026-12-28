@@ -7,9 +7,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +33,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,8 +44,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -63,6 +81,10 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.BatchActions
 import cn.wait.orbit.cmp.data.BatchReschedule
+import cn.wait.orbit.cmp.data.ListKey
+import cn.wait.orbit.cmp.data.ListKeyboard
+import cn.wait.orbit.cmp.data.ListKeyboardAction
+import cn.wait.orbit.cmp.data.ListKeyboardState
 import cn.wait.orbit.cmp.data.MotionDirection
 import cn.wait.orbit.cmp.data.motionDirection
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -84,6 +106,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.baseDirection
 import cn.wait.orbit.cmp.data.model.statusLabel
+import cn.wait.orbit.cmp.navigation.ListKeyboardGuard
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -103,6 +126,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
+import cn.wait.orbit.cmp.ui.components.showShortcutHelp
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -180,6 +204,10 @@ fun TaskListScreen(
     }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+    // 桌面列表键盘工作流（第四十六轮）：光标/多选锚点/焦点；纯逻辑见 ListKeyboard。
+    val keyboardFocus = remember(spec) { FocusRequester() }
+    var keyboardState by remember(spec) { mutableStateOf(ListKeyboardState()) }
+    var keyboardFocused by remember { mutableStateOf(false) }
     var viewMode by remember(spec) {
         mutableStateOf(
             spec.projectId?.let { state.repo.projectViewMode(it) }
@@ -303,6 +331,100 @@ fun TaskListScreen(
         null
     }
 
+    // 键盘导航 id 序列与可见顺序一致（标准列表逾期置顶段在前，其余在后；分组视图按已显示组）。
+    val keyboardIds = remember(isSpecialGroups, overdueTasks, restTasks, windowedGroups) {
+        if (isSpecialGroups) {
+            windowedGroups.flatMap { it.second }.map { it.id }
+        } else {
+            (overdueTasks + restTasks).map { it.id }
+        }
+    }
+    LaunchedEffect(keyboardIds) {
+        val cursor = keyboardState.cursorId
+        if (cursor == null || cursor !in keyboardIds) {
+            keyboardState =
+                keyboardState.copy(
+                    cursorId = keyboardIds.firstOrNull(),
+                    anchorId = keyboardState.anchorId?.takeIf { it in keyboardIds },
+                )
+        }
+    }
+    fun currentListKeyboardState(): ListKeyboardState {
+        val base = keyboardState
+        val cursor =
+            base.cursorId?.takeIf { it in keyboardIds }
+                ?: selectedIds.firstOrNull()?.takeIf { it in keyboardIds }
+                ?: keyboardIds.firstOrNull()
+        return base.copy(
+            cursorId = cursor,
+            selectionMode = selectionMode,
+            selectedIds = selectedIds,
+            anchorId = base.anchorId?.takeIf { it in selectedIds } ?: selectedIds.firstOrNull(),
+        )
+    }
+    fun applyListKeyboard(update: cn.wait.orbit.cmp.data.ListKeyboardUpdate) {
+        keyboardState = update.state
+        selectionMode = update.state.selectionMode
+        selectedIds = update.state.selectedIds
+    }
+    fun handleListKey(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return false
+        val listKey =
+            when (event.key) {
+                Key.J, Key.DirectionDown -> ListKey.NEXT
+                Key.K, Key.DirectionUp -> ListKey.PREV
+                Key.X -> ListKey.SELECT
+                Key.Enter, Key.NumPadEnter -> ListKey.OPEN
+                Key.Spacebar -> ListKey.TOGGLE_DONE
+                Key.Escape -> ListKey.ESC
+                Key.Slash -> if (event.isShiftPressed) ListKey.HELP else return false
+                else -> return false
+            }
+        val update = ListKeyboard.handle(listKey, event.isShiftPressed, keyboardIds, currentListKeyboardState())
+        return when (update.action) {
+            ListKeyboardAction.BACK -> false
+            ListKeyboardAction.OPEN -> {
+                applyListKeyboard(update)
+                update.state.cursorId?.let { state.openTask(it) }
+                true
+            }
+            ListKeyboardAction.TOGGLE_DONE -> {
+                applyListKeyboard(update)
+                update.state.cursorId?.let { state.completeTaskWithUndo(it) }
+                true
+            }
+            ListKeyboardAction.HELP -> {
+                showShortcutHelp(overlay)
+                true
+            }
+            else -> {
+                applyListKeyboard(update)
+                true
+            }
+        }
+    }
+    LaunchedEffect(spec) {
+        runCatching { keyboardFocus.requestFocus() }
+    }
+    DisposableEffect(Unit) {
+        val unregister =
+            ListKeyboardGuard.register {
+                if (!keyboardFocused) return@register false
+                val update =
+                    ListKeyboard.handle(
+                        ListKey.ESC,
+                        false,
+                        keyboardIds,
+                        currentListKeyboardState(),
+                    )
+                if (update.action != ListKeyboardAction.CLEAR) return@register false
+                applyListKeyboard(update)
+                true
+            }
+        onDispose { unregister() }
+    }
+
     val openViewMenu: () -> Unit = {
         overlay.show {
             OrbitSheet(title = "切换视图", onDismiss = overlay::dismiss) {
@@ -322,6 +444,12 @@ fun TaskListScreen(
     }
 
     OrbitGlassHeaderPage(
+        modifier =
+            Modifier
+                .onPreviewKeyEvent { event -> handleListKey(event) }
+                .onFocusChanged { keyboardFocused = it.hasFocus }
+                .focusRequester(keyboardFocus)
+                .focusable(),
         header = {
             if (selectionMode) {
                 SelectionHeader(
@@ -513,6 +641,21 @@ fun TaskListScreen(
                     ) {
                     val rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit =
                         { task, edge, rowModifier, draggable ->
+                            val isKeyboardCursor = task.id == keyboardState.cursorId
+                            val cursorBring = remember(task.id) { BringIntoViewRequester() }
+                            LaunchedEffect(isKeyboardCursor) {
+                                if (isKeyboardCursor) runCatching { cursorBring.bringIntoView() }
+                            }
+                            val keyModifier = rowModifier.onPreviewKeyEvent { event -> handleListKey(event) }
+                            val displayModifier =
+                                if (isKeyboardCursor) {
+                                    keyModifier
+                                        .bringIntoViewRequester(cursorBring)
+                                        .border(1.5.dp, colors.accent, RoundedCornerShape(12.dp))
+                                        .semantics { contentDescription = "键盘光标：${task.title}" }
+                                } else {
+                                    keyModifier
+                                }
                             OrbitReveal(index = task.position.coerceAtLeast(0)) {
                             SwipeableTaskRow(
                                 state = state,
@@ -520,7 +663,7 @@ fun TaskListScreen(
                                 edge = edge,
                                 showDetail = state.repo.settings.showDetail,
                                 showTags = state.repo.settings.showTags,
-                                modifier = rowModifier,
+                                modifier = displayModifier,
                                 trailing = if (options.sortKey == SortKey.MANUAL && !selectionMode && draggable) {
                                     {
                                         Box(
