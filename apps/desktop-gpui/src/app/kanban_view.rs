@@ -277,7 +277,7 @@ impl OrbitApp {
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(self.card_header(&p, cx, Vec::new()))
+                .child(self.today_strip(&p, cx))
                 .child(
                     widgets::empty_state(
                         &p,
@@ -940,48 +940,13 @@ impl OrbitApp {
             );
         }
 
-        let extra: Vec<AnyElement> = vec![
-            widgets::button_with_icon(
-                &p,
-                "kanban-group",
-                group_by.label(),
-                icons::KANBAN,
-                ButtonKind::Ghost,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    let current = this.prefs.kanban_group;
-                    let app = cx.entity().downgrade();
-                    let items: Vec<OrbitMenuItem> = kanban_group::GroupBy::ALL
-                        .into_iter()
-                        .map(|group| {
-                            let app = app.clone();
-                            OrbitMenuItem::new(group.label())
-                                .checked(group == current)
-                                .on_click(move |_window, cx| {
-                                    let _ = app.update(cx, |this, cx| {
-                                        this.prefs.kanban_group = group;
-                                        this.prefs.save();
-                                        cx.notify();
-                                    });
-                                })
-                        })
-                        .collect();
-                    this.open_menu_at(MenuAnchor::Point(event.position), items, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element(),
-        ];
-
         let board_key = crate::ui::smooth_scroll::glide_key("kanban");
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(self.card_header(&p, cx, extra))
+            .child(self.today_strip(&p, cx))
             .child(
                 crate::ui::scrollbar::scrolled_horizontal(
                     &self.kanban_scroll,
@@ -1006,5 +971,41 @@ impl OrbitApp {
                 .min_w_0(),
             )
             .into_any_element()
+    }
+    /// 看板分组下拉：原先挂在卡片头 `extra`，卡头并入页工具行后由 `page_bar` 在
+    /// 看板视图下渲染（紧邻视图切换之前）。
+    pub(super) fn kanban_group_button(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        widgets::button_with_icon(
+            p,
+            "kanban-group",
+            self.prefs.kanban_group.label(),
+            icons::KANBAN,
+            ButtonKind::Ghost,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                let current = this.prefs.kanban_group;
+                let app = cx.entity().downgrade();
+                let items: Vec<OrbitMenuItem> = kanban_group::GroupBy::ALL
+                    .into_iter()
+                    .map(|group| {
+                        let app = app.clone();
+                        OrbitMenuItem::new(group.label())
+                            .checked(group == current)
+                            .on_click(move |_window, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.prefs.kanban_group = group;
+                                    this.prefs.save();
+                                    cx.notify();
+                                });
+                            })
+                    })
+                    .collect();
+                this.open_menu_at(MenuAnchor::Point(event.position), items, window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 }

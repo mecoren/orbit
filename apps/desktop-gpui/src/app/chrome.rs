@@ -636,6 +636,10 @@ impl OrbitApp {
                 }))
                 .into_any_element()
             });
+            // 看板分组原先挂在卡片头 extra，卡头并入工具行后统一收进本行。
+            if self.prefs.view_mode == ViewMode::Kanban {
+                trailing.push(self.kanban_group_button(&p, cx));
+            }
             // Arke 分段控件 + 尾部下箭头：五个视图图标同轨切换，箭头展开视图选项浮层；
             // 窄窗（<1000px）收起为「当前视图 + 下箭头」单按钮（点击同样开选项浮层）。
             let compact =
@@ -741,6 +745,12 @@ impl OrbitApp {
             trailing.push(self.page_overflow_menu(&p, cx));
         }
 
+        // 待办页：「全部任务」标题组并入「新建」所在工具行左侧，与列表列头左缘对齐。
+        let left_pad = if self.page == Page::Todo {
+            theme::list_inset()
+        } else {
+            SPACE_MD
+        };
         let mut bar = div()
             .flex()
             .items_center()
@@ -748,15 +758,18 @@ impl OrbitApp {
             .h(px(theme::TAB_BAR_HEIGHT))
             .w_full()
             // Arke 面板工具行直接坐在纸面上，无底部分隔线（仅列头保留细线）。
-            .pl(px(SPACE_MD))
-            .pr(px(SPACE_LG))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(16.))
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            );
+            .pl(px(left_pad))
+            .pr(px(SPACE_LG));
+        if self.page == Page::Todo {
+            bar = bar.child(self.selection_heading(&p, cx));
+        }
+        bar = bar.child(
+            div()
+                .flex_1()
+                .min_w(px(16.))
+                .h_full()
+                .window_control_area(WindowControlArea::Drag),
+        );
         if !trailing.is_empty() {
             bar = bar.child(
                 div()

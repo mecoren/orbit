@@ -61,8 +61,8 @@ impl OrbitApp {
                         "给任务加上截止日期后，会按先前 / 今天 / 明天 / 稍后归到这里",
                     )
                 } else {
-                    // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
-                    ("暂无任务", "在顶部「添加任务」栏输入标题，回车即可创建。")
+                    // 与待办页底部居中的悬浮加号入口保持一致。
+                    ("暂无任务", "点击底部「＋」输入标题，回车即可创建。")
                 };
                 let empty = widgets::empty_state(&p, icons::INBOX, title, hint);
                 // 空态入口：非搜索/非完成记录时给「新建任务」（Tauri 空态同语义）。
@@ -112,20 +112,10 @@ impl OrbitApp {
                 .into_any_element()
         };
 
-        let mut card = widgets::sheet().min_w_0().child(self.card_header(
-            &p,
-            cx,
-            vec![widgets::icon_button(&p, "todo-details", icons::PANEL, 28., self.details_open)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.details_open = !this.details_open;
-                            cx.notify();
-                        }))
-                        .into_any_element()],
-        ));
+        let mut card = widgets::sheet().min_w_0().child(self.today_strip(&p, cx));
         if logbook {
             card = card.child(self.logbook_filter_bar(&p, window, cx));
         }
-        // 今日条由共享 card_header 统一挂载（A6），列表卡不再重复。
         card.child(self.column_header(&p, TableLayout::List))
             .child(body)
             .into_any_element()
@@ -1101,7 +1091,7 @@ impl OrbitApp {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(self.card_header(&p, cx, Vec::new()))
+            .child(self.today_strip(&p, cx))
             .child(self.column_header(&p, TableLayout::Table))
             .child(
                 div()

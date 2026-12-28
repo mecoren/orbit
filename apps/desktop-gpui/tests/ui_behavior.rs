@@ -914,3 +914,126 @@ fn open_menu_blocks_background_list_wheel(cx: &mut TestAppContext) {
         "菜单打开时菜单外的行滚轮不得穿透滚动背后列表"
     );
 }
+
+// ───────────────────────── 底部悬浮层点击穿透 ─────────────────────────
+
+/// 悬浮快速添加同构演示：背景整屏可点击，浮层列（occlude）里放一个仅 on_hover 的盒子，
+/// 盒内嵌一个可点击动作。用于验证点击不穿透背景且子按钮仍可收到点击。
+struct FloatingClickDemo {
+    background_hits: Rc<Cell<usize>>,
+    child_hits: Rc<Cell<usize>>,
+}
+
+impl FloatingClickDemo {
+    fn new() -> Self {
+        Self {
+            background_hits: Rc::new(Cell::new(0)),
+            child_hits: Rc::new(Cell::new(0)),
+        }
+    }
+}
+
+impl Render for FloatingClickDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let background_hits = self.background_hits.clone();
+        let child_hits = self.child_hits.clone();
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("floating-click-bg")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        background_hits.set(background_hits.get() + 1);
+                    }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(100.))
+                    .top(px(100.))
+                    .w(px(200.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.))
+                            // 透明整列：盒子空白/间隙/子按钮都不允许点击穿透到底部列表。
+                            .occlude()
+                            .child(
+                                div()
+                                    .id("floating-click-box")
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .h(px(32.))
+                                    .w(px(200.))
+                                    .on_hover(|_, _, _| {})
+                                    .child(
+                                        div()
+                                            .id("floating-click-action")
+                                            .absolute()
+                                            .left(px(0.))
+                                            .top(px(0.))
+                                            .h(px(32.))
+                                            .w(px(80.))
+                                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                                child_hits.set(child_hits.get() + 1);
+                                            }),
+                                    ),
+                            ),
+                    ),
+            )
+    }
+}
+
+#[gpui::test]
+fn occluded_floating_layer_blocks_background_click_passthrough(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| FloatingClickDemo::new());
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    // 点击浮层内按钮：按钮自身收到点击，背景不收到。
+    cx.update(|window, cx| {
+        dispatch_pointer_down(window, 150., 116., 1, cx);
+        dispatch_pointer_up(window, 150., 116., cx);
+    });
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).background_hits.get()),
+        0,
+        "点击浮层内按钮不得穿透到背景"
+    );
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).child_hits.get()),
+        1,
+        "浮层内按钮自身应收到点击"
+    );
+
+    // 点击浮层盒空白区（无监听）：同样不得穿透到背景。
+    cx.update(|window, cx| {
+        dispatch_pointer_down(window, 280., 116., 1, cx);
+        dispatch_pointer_up(window, 280., 116., cx);
+    });
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).background_hits.get()),
+        0,
+        "点击浮层盒空白区不得穿透到背景"
+    );
+
+    // 浮层外背景点击正常生效。
+    cx.update(|window, cx| {
+        dispatch_pointer_down(window, 20., 20., 1, cx);
+        dispatch_pointer_up(window, 20., 20., cx);
+    });
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).background_hits.get()),
+        1,
+        "浮层外背景点击应正常生效"
+    );
+}

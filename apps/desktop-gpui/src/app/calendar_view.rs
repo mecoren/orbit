@@ -118,7 +118,6 @@ impl OrbitApp {
             .min_h_0()
             .min_w_0()
             .gap(px(SPACE_MD))
-            .child(self.calendar_quick_add(&p, cx))
             .child(self.calendar_toolbar(&p, cx))
             .when(has_today_strip, |column| {
                 column.child(self.today_strip(&p, cx))

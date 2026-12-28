@@ -1,4 +1,4 @@
-//! 待办页外框：卡片头、今日条、快速添加工具行与页面骨架。
+//! 待办页外框：标题组、今日条、底部悬浮快速添加与页面骨架。
 //!
 //! 拆自 `app.rs`（R5）：列表/看板/表格/日历/四象限由各自模块渲染。
 
@@ -117,6 +117,10 @@ impl OrbitApp {
         if let Some(bar) = self.batch_bar(&p, cx) {
             page = page.child(bar);
         }
+        // 底部居中悬浮快速添加：多选批量条占用底部居中时让位隐藏，避免重叠。
+        if self.selected_ids.is_empty() {
+            page = page.child(self.floating_quick_add(&p, window, cx));
+        }
         // A16/P3：时间轴首屏定位必须在布局完成后补一次——构造函数里的
         // set_offset 会被 ScrollHandle 按 max_offset=0 钳成 0。
         // 调度点放在卡片构建之后：本帧时间轴确实上屏（gen 变化）才排下一帧，
@@ -151,13 +155,12 @@ impl OrbitApp {
                 ViewMode::List => self.list_card(p, window, cx),
                 ViewMode::Table => {
                     if let Some(view) = self.table_view.clone() {
-                        let header = self.card_header(p, cx, Vec::new());
                         widgets::sheet()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(header)
+                            .child(self.today_strip(p, cx))
                             .child(
                                 // 缓存边界：表格滚动（TableView 自通知）只重绘表格子树；
                                 // 侧栏滚动等宿主帧直接复用表格的 prepaint/paint。
@@ -317,12 +320,9 @@ impl OrbitApp {
             .child("min")
             .into_any_element()
     }
-    pub(super) fn card_header(
-        &self,
-        p: &Palette,
-        cx: &mut Context<Self>,
-        extra: Vec<AnyElement>,
-    ) -> Div {
+    /// 待办页标题组：图标 + 标题 + 计数 + 已完成数 + 搜索/筛选标签。
+    /// 挂在「新建」所在页工具行（`page_bar`）左侧，不再单独占用卡片头一行。
+    pub(super) fn selection_heading(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let p = *p;
         // 计数取派生行缓存（已含选中态/关键词/保存筛选器/工具栏筛选），
         // 不能再按 snapshot 全量过滤，否则筛选后标题计数与实际行数不一致。
@@ -338,16 +338,11 @@ impl OrbitApp {
         };
         let icon_color = self.selection_color();
 
-        let inset = theme::list_inset();
         let mut header = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(40.))
-            .px(px(inset))
-            // Arke 纸面：标题行不画底部分隔线，只由下方列头细线分层。
             .flex_shrink_0()
-            .relative()
             .child(widgets::icon(icon_path, 18., icon_color))
             .child(
                 div()
@@ -449,62 +444,19 @@ impl OrbitApp {
             );
         }
 
-        header = header.child(div().flex_1());
-
-        // 快速添加：Argus 搜索框同款 32 高 / 圆角 4 / 1px 描边。
-        // 已完成（Logbook）默认收起为按钮，点击原地展开并聚焦，避免挤压列表标题宽度。
-        let logbook_qa_collapsed =
-            self.selection.quick_view() == Some(QuickView::Done) && !self.logbook_quick_add_open;
-        if logbook_qa_collapsed {
-            header = header.child(
-                widgets::button_with_icon(
-                    &p,
-                    "logbook-quick-add-open",
-                    "快速添加",
-                    icons::PLUS,
-                    ButtonKind::Secondary,
-                )
-                .h(px(32.))
-                .px(px(10.))
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.logbook_quick_add_open = true;
-                    this.focus_quick_add(window, cx);
-                })),
-            );
-        } else {
-            header = header.child(self.quick_add_input(&p, cx));
-        }
-        let header = header.children(extra);
-        let chips = if logbook_qa_collapsed {
-            None
-        } else {
-            self.quick_add_chips(&p, cx)
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(header)
-            .when_some(chips, |column, chips| column.child(chips))
-            // A6：今日上下文条在列表/表格/看板/矩阵四视图共用（Tauri 放在
-            // 视图分支之前；GPUI 各视图共用 card_header，挂这里一次覆盖）。
-            .child(self.today_strip(&p, cx))
+        header
     }
-    /// 快速添加输入条：卡头与日历页共用（Argus 搜索框同款 32 高/圆角 4/1px 描边）。
-    pub(super) fn quick_add_input(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+    /// 快速添加输入框内容（图标 + 输入 + 工具 + 添加按钮，不含外框/固定宽度）。
+    /// 供底部悬浮层在固定 400 宽内容层里复用完整的现有输入条样式。
+    fn quick_add_box_content(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let p = *p;
         div()
+            .w_full()
             .flex()
             .items_center()
-            .w(px(400.))
-            .h(px(32.))
-            .rounded(px(crate::theme::radius_control()))
-            .border_1()
-            .border_color(p.stroke)
-            .bg(p.control)
+            .gap(px(6.))
             .pl(px(8.))
             .pr(px(6.))
-            .gap(px(6.))
             .child(widgets::icon(icons::PLUS, 14., p.faint))
             .child(
                 div().flex_1().min_w_0().child(
@@ -525,18 +477,117 @@ impl OrbitApp {
                     })),
             )
     }
-    /// 日历页顶部快捷添加栏（输入条 + 解析 chips；Tauri 日历页同入口）。
-    pub(super) fn calendar_quick_add(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        div()
+    /// 待办页底部居中悬浮快速添加：收起为 32×32 半透明圆角加号；鼠标悬浮、聚焦、
+    /// 有输入或快捷弹层打开时，向左右对称展开为原 400×32 输入框（宽度走 transition）。
+    pub(super) fn floating_quick_add(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const COLLAPSED_W: f32 = 32.;
+        const EXPANDED_W: f32 = 400.;
+        let p = *p;
+        let (has_input, focused) = {
+            let input = self.quick_add.read(cx);
+            (
+                !input.value().trim().is_empty(),
+                input.focus_handle(cx).is_focused(window),
+            )
+        };
+        let popup_open = self.menu_host.read(cx).is_open()
+            || matches!(
+                self.picker_target,
+                Some(PickerTarget::QuickAddDue | PickerTarget::QuickAddReminder)
+            );
+        let expanded = state::quick_add_floating_expanded(
+            self.quick_add_hovered,
+            has_input,
+            focused,
+            popup_open,
+        );
+        // 过渡只在 32 ↔ 400 两个目标间插值；运行期自动请求动画帧，减弱动效直接落位。
+        let target_w = if expanded { EXPANDED_W } else { COLLAPSED_W };
+        let width = gpui_kit::base::motion::transition(
+            "quick-add-floating-width",
+            target_w,
+            motion::transition_slow(),
+            window,
+            cx,
+        );
+        let progress = state::quick_add_reveal_progress(width, COLLAPSED_W, EXPANDED_W);
+        // 收起态半透明、展开态恢复为现有输入条的不透明控件面。
+        let surface_alpha = 0.72 + 0.28 * progress;
+        let border_alpha = 0.55 + 0.45 * progress;
+        let box_ = div()
+            .id("quick-add-floating")
+            .relative()
             .flex()
-            .flex_col()
-            .gap(px(4.))
-            .px(px(12.))
-            .pt(px(8.))
-            .child(div().flex().child(self.quick_add_input(p, cx)))
-            .when_some(self.quick_add_chips(p, cx), |column, chips| {
-                column.child(chips)
-            })
+            .items_center()
+            .h(px(32.))
+            .w(px(width))
+            .rounded(px(crate::theme::radius_control()))
+            .border_1()
+            .border_color(p.stroke.opacity(border_alpha))
+            .bg(p.control.opacity(surface_alpha))
+            .shadow(motion::float_shadow_for(p.dark))
+            .overflow_hidden()
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if this.quick_add_hovered != *hovered {
+                    this.quick_add_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            // 展开内容固定 400 宽并水平居中：容器变宽时从中心向左右对称露出。
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .left(relative(0.5))
+                    .ml(px(-(EXPANDED_W / 2.)))
+                    .w(px(EXPANDED_W))
+                    .flex()
+                    .items_center()
+                    .opacity(progress)
+                    .child(self.quick_add_box_content(&p, cx)),
+            )
+            // 收起加号叠在中心，随展开进度淡出。
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .left(relative(0.5))
+                    .ml(px(-(COLLAPSED_W / 2.)))
+                    .w(px(COLLAPSED_W))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(1. - progress)
+                    .child(widgets::icon(icons::PLUS, 16., p.muted.opacity(0.6))),
+            );
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(16.))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    // 透明整列 occlude：否则点击盒子空白/间隙/内嵌按钮会穿透到底部列表行；
+                    // 仅拦截本列范围，外层全宽容器保持点击穿透。
+                    .occlude()
+                    .when_some(self.quick_add_chips(&p, cx), |column, chips| {
+                        column.child(chips)
+                    })
+                    .child(box_),
+            )
             .into_any_element()
     }
     /// 快速添加右侧四个弹层（日期 / 提醒 / 优先级 / 项目）。

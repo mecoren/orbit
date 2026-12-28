@@ -5873,3 +5873,34 @@ fn split_preview_advance_clamps_width_and_anchors_guide_line() {
     assert_eq!(widened.width, 900. * theme::DETAILS_WINDOW_SHARE);
     assert_eq!(widened.line_x, 900. - gap - widened.width);
 }
+
+/// 悬浮快速添加展开判定：悬浮/有输入/聚焦/弹层任一为真即展开，全假才回收。
+#[test]
+fn quick_add_floating_expands_when_any_trigger_active() {
+    assert!(!state::quick_add_floating_expanded(
+        false, false, false, false
+    ));
+    assert!(state::quick_add_floating_expanded(
+        true, false, false, false
+    ));
+    assert!(state::quick_add_floating_expanded(
+        false, true, false, false
+    ));
+    assert!(state::quick_add_floating_expanded(
+        false, false, true, false
+    ));
+    assert!(state::quick_add_floating_expanded(
+        false, false, false, true
+    ));
+}
+
+/// 展开进度：32→0、400→1、中点 0.5，越界夹紧，退化区间返回 1。
+#[test]
+fn quick_add_reveal_progress_clamps_between_collapsed_and_expanded() {
+    assert_eq!(state::quick_add_reveal_progress(32., 32., 400.), 0.);
+    assert_eq!(state::quick_add_reveal_progress(400., 32., 400.), 1.);
+    assert!((state::quick_add_reveal_progress(216., 32., 400.) - 0.5).abs() < 1e-4);
+    assert_eq!(state::quick_add_reveal_progress(0., 32., 400.), 0.);
+    assert_eq!(state::quick_add_reveal_progress(500., 32., 400.), 1.);
+    assert_eq!(state::quick_add_reveal_progress(100., 100., 100.), 1.);
+}

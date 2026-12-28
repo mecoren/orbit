@@ -14,12 +14,12 @@ impl OrbitApp {
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(self.card_header(&p, cx, Vec::new()))
+                .child(self.today_strip(&p, cx))
                 .child(widgets::empty_state(
                     &p,
                     icons::MATRIX,
                     "暂无任务",
-                    "在顶部「添加任务」栏快速记录，四象限帮你排好先后",
+                    "点击底部「＋」快速记录，四象限帮你排好先后",
                 ))
                 .into_any_element();
         }
@@ -207,7 +207,7 @@ impl OrbitApp {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(self.card_header(&p, cx, Vec::new()))
+            .child(self.today_strip(&p, cx))
             .child(
                 div()
                     .flex()

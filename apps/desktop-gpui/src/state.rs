@@ -476,6 +476,26 @@ pub fn resolve_quick_add_due(
     Some((raw, resolved))
 }
 
+/// 底部悬浮快速添加是否展开：悬停 / 有输入 / 聚焦 / 快捷弹层任一成立即展开，
+/// 全不成立才允许回收（鼠标离开且空输入无焦点时收回 32×32 加号）。
+pub fn quick_add_floating_expanded(
+    hovered: bool,
+    has_input: bool,
+    focused: bool,
+    popup_open: bool,
+) -> bool {
+    hovered || has_input || focused || popup_open
+}
+
+/// 宽度过渡值 → 展开进度（0 = 收起 32，1 = 展开 400）。
+/// 退化区间（expanded <= collapsed）直接返回终态 1，避免除零。
+pub fn quick_add_reveal_progress(width: f32, collapsed: f32, expanded: f32) -> f32 {
+    if expanded <= collapsed {
+        return 1.;
+    }
+    ((width - collapsed) / (expanded - collapsed)).clamp(0., 1.)
+}
+
 /// 快捷视图新建默认值（截止 / 我的一天 / 收藏），对齐 Tauri
 /// `shared/view-create-defaults.ts`：MyDay 只加标记；Today/Planned 落今天 18:00
 /// （否则建完即从视图消失）；Week 落当周周五 18:00（周末落周日 18:00）；

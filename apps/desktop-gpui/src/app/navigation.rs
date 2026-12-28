@@ -579,6 +579,9 @@ impl OrbitApp {
         if page != Page::Todo {
             self.selected_task = None;
             self.details_open = false;
+            // 离开待办页后悬浮快速添加被卸载，不会收到 on_hover(false)；
+            // 清掉悬停态避免返回时误展开。
+            self.quick_add_hovered = false;
             // 离开待办页：关闭详情并释放附件缩略图/输入态（返回时按需重开）。
             if previous == Page::Todo
                 && let Some(view) = self.detail_view.clone()

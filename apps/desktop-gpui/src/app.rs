@@ -708,9 +708,6 @@ pub struct OrbitApp {
     logbook_range: logic::LogbookRange,
     /// Logbook 项目筛选（会话级）。
     logbook_project: logic::LogbookProject,
-    /// Logbook 页快速添加是否原地展开（方案 A：已完成页默认收起为「快速添加」按钮，
-    /// 点击或快捷键聚焦时展开，Esc 重置并收起；其它视图不受此字段影响）。
-    logbook_quick_add_open: bool,
     phase: Phase,
     error: Option<SharedString>,
     service: CoreService,
@@ -778,6 +775,8 @@ pub struct OrbitApp {
     qa_dismissed: HashSet<String>,
     /// 快速添加提交在途锁（防连按 Enter 重复建任务；Tauri `submitLock` 同口径）。
     quick_add_inflight: bool,
+    /// 底部悬浮快速添加是否处于鼠标悬停态（驱动 32×32 加号 ↔ 400×32 输入框展开）。
+    quick_add_hovered: bool,
     selected_task: Option<i64>,
     /// C6：当前打开右键菜单的任务（表格行画 1px 描边，菜单关闭即清）。
     pub(crate) context_row: Option<i64>,
@@ -1491,7 +1490,6 @@ impl OrbitApp {
             selection,
             logbook_range: logic::LogbookRange::All,
             logbook_project: logic::LogbookProject::All,
-            logbook_quick_add_open: false,
             phase: Phase::Checking,
             error: None,
             service,
@@ -1529,6 +1527,7 @@ impl OrbitApp {
             qa_reminder: None,
             qa_dismissed: HashSet::new(),
             quick_add_inflight: false,
+            quick_add_hovered: false,
             selected_task: None,
             context_row: None,
             // 任务预览块默认隐藏：点击任务才展开，再次点击同一任务收回。
@@ -1785,6 +1784,9 @@ impl OrbitApp {
                     }
                 } else if let InputEvent::Change = event {
                     this.qa_dismissed.clear();
+                    cx.notify();
+                } else if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                    // 悬浮快速添加的展开判定包含焦点态：聚焦/失焦都要重算一次。
                     cx.notify();
                 }
             },
@@ -3262,7 +3264,7 @@ impl OrbitApp {
         if self.page != Page::Todo {
             self.page = Page::Todo;
         }
-        self.logbook_quick_add_open = true;
+        // 聚焦后由 Focus 事件 + 展开判定把底部悬浮框展开；不再维护 Logbook 专用开关。
         let handle = self.quick_add.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
@@ -3813,6 +3815,11 @@ impl OrbitApp {
         self.qa_project = None;
         self.qa_reminder = None;
         self.qa_dismissed.clear();
+        // 提交成功 / Esc 重置后输入已空：主动失焦，底部悬浮框才会回收为 32×32 加号
+        // （鼠标仍悬停时由 hover 判定保持展开）。不主动失焦会残留隐藏的键盘焦点。
+        if self.quick_add.read(cx).focus_handle(cx).is_focused(window) {
+            window.blur(cx);
+        }
         cx.notify();
     }
 
@@ -5563,10 +5570,6 @@ impl Render for OrbitApp {
                     // 此处仅兜底焦点在输入框时的快速添加重置 / 列表关键词清空。
                     if this.quick_add.read(cx).focus_handle(cx).is_focused(window) {
                         this.reset_quick_add(window, cx);
-                        if this.selection.quick_view() == Some(QuickView::Done) {
-                            this.logbook_quick_add_open = false;
-                            cx.notify();
-                        }
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search
