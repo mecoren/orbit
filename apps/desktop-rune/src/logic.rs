@@ -106,6 +106,15 @@ pub fn fuzzy_match(needle: &str, label: &str, keywords: &str) -> Option<FuzzyMat
 
 pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
 
+/// 连续完成卡的今日状态说明（与 GPUI `streak_today_hint` 同口径）。
+pub fn streak_today_hint(done_today: bool) -> &'static str {
+    if done_today {
+        "今天已完成 ✅"
+    } else {
+        "今天还没完成任何任务"
+    }
+}
+
 /// 关键词命中区间（字节区间，大小写不敏感；不重叠、按出现顺序）。
 /// 与 GPUI `logic::highlight_ranges` 同口径：逐字符折叠小写后匹配 needle，
 /// 兼容多字节小写展开，输出可直接喂给 `text(...).spans(...)`。

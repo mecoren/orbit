@@ -573,7 +573,7 @@ fn list_body(s: &State, p: &Palette) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             s.rows.len(),
-            ROW_HEIGHT,
+            theme::list_row_height(),
             |s: &State, i| row_key(s, i),
             move |s: &State, i| build_row(s, i, &p, now),
         )
@@ -600,7 +600,7 @@ fn list_body(s: &State, p: &Palette) -> El {
             }
         });
     let total = s.rows.len();
-    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(0, total, ROW_HEIGHT);
+    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(0, total, theme::list_row_height());
     let top = if max > 0.0 {
         offset / max * (viewport - thumb)
     } else {
@@ -654,7 +654,7 @@ fn list_body(s: &State, p: &Palette) -> El {
                                         match drag.phase {
                                             rune::Phase::Down => s.begin_virtual_thumb_drag(
                                                 0,
-                                                s.virtual_scroll_metrics(0, total, ROW_HEIGHT).0,
+                                                s.virtual_scroll_metrics(0, total, theme::list_row_height()).0,
                                             ),
                                             rune::Phase::Up => s.end_virtual_thumb_drag(),
                                             _ => s.apply_virtual_thumb_drag(
@@ -663,7 +663,7 @@ fn list_body(s: &State, p: &Palette) -> El {
                                                 tx,
                                                 "list-scroll",
                                                 total,
-                                                ROW_HEIGHT,
+                                                theme::list_row_height(),
                                             ),
                                         }
                                     },
@@ -784,7 +784,7 @@ fn done_day_header(p: &Palette, key: &str, title: &str, count: usize) -> El {
         .role("text")
         .label(format!("{title} · {count} 条"))
         .w_full()
-        .h(GROUP_HEADER_HEIGHT)
+        .h(theme::group_header_height())
         .px(CELL_PADDING)
         .gap(SPACE_MD)
         .center_y()
@@ -822,7 +822,7 @@ fn header_row(
         })
         .focusable(true)
         .w_full()
-        .h(GROUP_HEADER_HEIGHT)
+        .h(theme::group_header_height())
         .px(CELL_PADDING)
         .gap(SPACE_MD)
         .center_y()
@@ -1040,7 +1040,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let mut r = row()
         .key(format!("task-{id}"))
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(theme::list_row_height())
         .px(CELL_PADDING)
         .center_y()
         .fill(if s.multi.contains(&id) || selected {

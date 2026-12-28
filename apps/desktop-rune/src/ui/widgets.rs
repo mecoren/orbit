@@ -859,13 +859,18 @@ pub fn segmented<S: 'static>(
         .radius(RADIUS_PILL)
         .border(1.0, p.stroke)
         .fill(p.control);
+    let spring = if crate::theme::motion_reduced() {
+        rune::Spring::NONE
+    } else {
+        rune::Spring::new(0.25, 0.0)
+    };
     let pill = el()
         .key(format!("{key}-pill"))
         .absolute(pill_x, 1.0)
         .size(pill_w, SEGMENT_HEIGHT - 2.0)
         .radius(RADIUS_PILL)
         .fill(p.accent)
-        .motion(rune::Spring::new(0.25, 0.0))
+        .motion(spring)
         .a11y_hidden();
     // 亮色浮起胶囊：Argus 加 0/1/2 8% 阴影与底色区分（暗色不需要）。
     let pill = if p.dark {

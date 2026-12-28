@@ -73,13 +73,9 @@ pub fn render(s: &State, p: &Palette) -> El {
             "连续完成",
             streak.map(|st| st.current).unwrap_or(0).to_string(),
             &format!(
-                "最长 {} 天{}",
+                "最长 {} 天 · {}",
                 streak.map(|st| st.best).unwrap_or(0),
-                if streak.is_some_and(|st| st.done_today) {
-                    " · 今天已完成"
-                } else {
-                    ""
-                }
+                logic::streak_today_hint(streak.is_some_and(|st| st.done_today))
             ),
             p.fav,
         ),

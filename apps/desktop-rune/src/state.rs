@@ -18,7 +18,6 @@ use tokio::runtime::Runtime;
 use crate::logic::{self, ListQuery, ListRow, TaskRef};
 use crate::service::{self, BootOutcome, Msg, Snapshot};
 use crate::theme::{self, Palette};
-use crate::ui::tokens::ROW_HEIGHT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -65,6 +64,61 @@ impl ThemeMode {
             ThemeMode::System => "system",
             ThemeMode::Light => "light",
             ThemeMode::Dark => "dark",
+        }
+    }
+}
+
+/// 应用内「减少动效」三态偏好（跟随系统 / 始终开启 / 始终关闭；R58）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ReduceMotionPref {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+pub const REDUCE_MOTION_LABELS: [&str; 3] = ["跟随系统", "开启", "关闭"];
+
+impl ReduceMotionPref {
+    pub const ALL: [ReduceMotionPref; 3] = [
+        ReduceMotionPref::System,
+        ReduceMotionPref::On,
+        ReduceMotionPref::Off,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        REDUCE_MOTION_LABELS[self.index()]
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::System => 0,
+            Self::On => 1,
+            Self::Off => 2,
+        }
+    }
+
+    pub fn from_key(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("on") => Self::On,
+            Some("off") => Self::Off,
+            _ => Self::System,
+        }
+    }
+
+    pub fn resolve(self, system_reduced: bool) -> bool {
+        match self {
+            Self::System => system_reduced,
+            Self::On => true,
+            Self::Off => false,
         }
     }
 }
@@ -825,6 +879,10 @@ pub struct State {
     pub font_family: String,
     /// 外观页字体族输入框（回车/「应用」提交，避免逐键写盘）。
     pub font_family_input: TextEdit,
+    /// 界面密度档（紧凑/标准/宽松；R58 落盘 `rune_settings.json#density`）。
+    pub density: theme::Density,
+    /// 应用内减少动效三态覆盖（R58 落盘 `rune_settings.json#reduce_motion`）。
+    pub reduce_motion_pref: ReduceMotionPref,
     pub page: Page,
     pub quick: QuickView,
     pub view_mode: ViewMode,
@@ -1387,6 +1445,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (kits, menu_kits) = theme::build_kit_set(theme::DEFAULT_THEME_PRESET_ID, None);
+        theme::set_density(theme::Density::Standard);
         Self {
             theme_mode: ThemeMode::System,
             theme_preset: theme::DEFAULT_THEME_PRESET_ID.to_string(),
@@ -1403,6 +1462,8 @@ impl Default for State {
             font_weight_level: 1,
             font_family: String::new(),
             font_family_input: TextEdit::new(""),
+            density: theme::Density::Standard,
+            reduce_motion_pref: ReduceMotionPref::System,
             page: Page::Todo,
             quick: QuickView::Today,
             view_mode: ViewMode::List,
@@ -2398,7 +2459,7 @@ impl State {
         self.cursor = Some(id);
         self.selected = Some(id);
         // 行高固定 30：位置表随 rebuild_rows 一次算好，O(1) 取行序。
-        let y = self.row_positions.get(next).copied().unwrap_or(next) as f32 * ROW_HEIGHT;
+        let y = self.row_positions.get(next).copied().unwrap_or(next) as f32 * theme::list_row_height();
         tx.scroll_to_y_f64("list-scroll", (y - 120.0).max(0.0) as f64);
     }
 
@@ -11556,7 +11617,7 @@ impl State {
 
     pub fn drag_task_by(&mut self, id: i64, dy: f32) {
         self.drag_task = Some(id);
-        self.drag_steps = (dy / ROW_HEIGHT).round() as i32;
+        self.drag_steps = (dy / theme::list_row_height()).round() as i32;
     }
 
     /// 把任务按可见顺序移动 `steps` 行并落库（位置 = 目标邻居中点）。
@@ -13438,7 +13499,7 @@ pub struct CommandSpec {
 }
 
 /// 静态命令表（动作 → 视图 → 页面 → 设置与导航；同组顺序即展示顺序）。
-pub const COMMANDS: [CommandSpec; 46] = [
+pub const COMMANDS: [CommandSpec; 47] = [
     CommandSpec { id: "new_task", label: "新建任务", keywords: "new task create 新建 任务", shortcut: "Ctrl+N", group: 0 },
     CommandSpec { id: "new_project", label: "新建项目", keywords: "new project create project 项目", shortcut: "", group: 0 },
     CommandSpec { id: "label_manager", label: "标签管理", keywords: "label labels 标签", shortcut: "", group: 0 },
@@ -13475,6 +13536,7 @@ pub const COMMANDS: [CommandSpec; 46] = [
     CommandSpec { id: "toggle_hide_done", label: "隐藏 / 显示已完成", keywords: "hide done completed 隐藏 已完成", shortcut: "", group: 3 },
     CommandSpec { id: "focus_search", label: "聚焦搜索框", keywords: "search focus 搜索 聚焦", shortcut: "Ctrl+F", group: 3 },
     CommandSpec { id: "reload", label: "重新载入数据", keywords: "reload refresh 刷新 重载", shortcut: "Ctrl+R", group: 3 },
+    CommandSpec { id: "cycle_density", label: "切换界面密度", keywords: "density compact standard spacious 密度 紧凑 标准 宽松", shortcut: "", group: 3 },
     CommandSpec { id: "settings_appearance", label: "外观与主题设置", keywords: "settings appearance theme font 外观 主题 字体", shortcut: "", group: 3 },
     CommandSpec { id: "settings_todo", label: "待办偏好设置", keywords: "settings todo preferences 待办 偏好", shortcut: "", group: 3 },
     CommandSpec { id: "settings_calendar", label: "日历设置", keywords: "settings calendar holiday 日历 节假日", shortcut: "", group: 3 },
@@ -13722,6 +13784,7 @@ impl State {
                 tx.request_poll();
             }
             "reload" => self.reload(),
+            "cycle_density" => self.set_density(self.density.next()),
             "settings_appearance" => self.open_settings(0),
             "settings_todo" => self.open_settings(2),
             "settings_calendar" => self.open_settings(3),
@@ -13735,6 +13798,27 @@ impl State {
             _ => {}
         }
         self.palette_open = false;
+    }
+
+    /// 切换界面密度：更新全局度量、推进行表/回收站代次触发虚拟列表重测并落盘。
+    pub fn set_density(&mut self, density: theme::Density) {
+        if self.density == density {
+            return;
+        }
+        self.density = density;
+        theme::set_density(density);
+        self.rows_gen = self.rows_gen.wrapping_add(1);
+        self.trash_gen = self.trash_gen.wrapping_add(1);
+        save_prefs(self);
+    }
+
+    /// 设置应用内减少动效三态偏好并落盘。
+    pub fn set_reduce_motion_pref(&mut self, pref: ReduceMotionPref) {
+        if self.reduce_motion_pref == pref {
+            return;
+        }
+        self.reduce_motion_pref = pref;
+        save_prefs(self);
     }
 
     /// 打开回收站并投递装载任务。
@@ -14303,6 +14387,9 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
     s.font_family = prefs.font_family.clone().unwrap_or_default();
     s.font_family_input = TextEdit::new(&s.font_family);
+    s.density = theme::Density::from_key(prefs.density.as_deref());
+    theme::set_density(s.density);
+    s.reduce_motion_pref = ReduceMotionPref::from_key(prefs.reduce_motion.as_deref());
     s.recent_searches =
         sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
     s.recent_commands =
@@ -14899,6 +14986,8 @@ pub fn save_prefs(s: &State) {
     prefs.theme_preset = Some(s.theme_preset.clone());
     prefs.font_scale_level = Some(s.font_scale_level);
     prefs.font_weight_level = Some(s.font_weight_level);
+    prefs.density = Some(s.density.key().to_string());
+    prefs.reduce_motion = Some(s.reduce_motion_pref.key().to_string());
     let family = s.font_family.trim();
     if !family.is_empty() {
         prefs.font_family = Some(family.to_string());

@@ -46,6 +46,8 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (0, "字号"),
     (0, "字重"),
     (0, "字体族"),
+    (0, "界面密度"),
+    (0, "减少动效"),
     (0, "侧栏折叠"),
     (0, "数据目录"),
     (0, "开机自启"),
@@ -235,11 +237,11 @@ pub fn card_footer(p: &Palette, content: impl Into<String>) -> El {
         )
 }
 
-/// 68px 行容器（不画分隔线；分隔线由 [`crate::views::settings`] 的卡片组装统一处理）。
+/// 设置行容器（默认最小高随密度档 60/68/76；不画分隔线，分隔线由卡片组装统一处理）。
 pub fn row_frame(_p: &Palette, _last: bool) -> El {
     row()
         .w_full()
-        .min_h(ROW_HEIGHT)
+        .min_h(crate::theme::settings_row_height())
         .px(SPACE_XL)
         .gap(SPACE_XL)
         .center_y()
@@ -370,6 +372,14 @@ pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
         }
         "字号" => (&icons::TYPE, Some("全局界面文字大小")),
         "字重" => (&icons::TYPE, Some("全局界面文字粗细")),
+        "界面密度" => (
+            &icons::LAYOUT_GRID,
+            Some("列表、表格与设置行的纵向密度：紧凑/标准/宽松"),
+        ),
+        "减少动效" => (
+            &icons::REFRESH_CW,
+            Some("覆盖系统减少动效偏好：跟随系统/开启/关闭"),
+        ),
         "字体族" => (
             &icons::TYPE,
             Some("自定义界面字体族；留空使用系统默认，逗号分隔多个候选字体"),

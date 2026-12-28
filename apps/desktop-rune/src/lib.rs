@@ -992,6 +992,119 @@ mod tests {
         assert!(rt.find("search-status").is_none(), "有历史时不显示空态提示");
     }
 
+    /// 界面密度三档 / 应用内减少动效三态 / 连续完成提示（R58，对齐 GPUI）。
+    #[test]
+    fn density_reduced_motion_and_streak_hint() {
+        use crate::state::{Page, QuickView, ReduceMotionPref};
+        use crate::theme::{DENSITY_LABELS, Density};
+        assert_eq!(DENSITY_LABELS, ["紧凑", "标准", "宽松"]);
+        assert_eq!(Density::ALL[0], Density::Compact);
+        assert_eq!(Density::from_key(Some("compact")), Density::Compact);
+        assert_eq!(Density::from_key(Some("spacious")), Density::Spacious);
+        assert_eq!(Density::from_key(Some("weird")), Density::Standard);
+        assert_eq!(Density::Compact.next(), Density::Standard);
+        assert_eq!(Density::Standard.next(), Density::Spacious);
+        assert_eq!(Density::Spacious.next(), Density::Compact);
+        assert_eq!(Density::Compact.label(), "紧凑");
+        assert_eq!(Density::Compact.index(), 0);
+
+        crate::theme::set_density(Density::Standard);
+        assert_eq!(
+            crate::theme::list_row_height(),
+            crate::ui::tokens::ROW_HEIGHT
+        );
+        assert_eq!(
+            crate::theme::group_header_height(),
+            crate::ui::tokens::GROUP_HEADER_HEIGHT
+        );
+        assert_eq!(
+            crate::theme::settings_row_height(),
+            crate::ui::tokens::SETTINGS_ROW_HEIGHT
+        );
+        assert_eq!(crate::logic::streak_today_hint(true), "今天已完成 ✅");
+        assert_eq!(
+            crate::logic::streak_today_hint(false),
+            "今天还没完成任何任务"
+        );
+        assert!(ReduceMotionPref::On.resolve(false));
+        assert!(!ReduceMotionPref::Off.resolve(true));
+        assert!(ReduceMotionPref::System.resolve(true));
+        assert!(!ReduceMotionPref::System.resolve(false));
+        assert_eq!(ReduceMotionPref::from_key(Some("on")), ReduceMotionPref::On);
+        assert_eq!(ReduceMotionPref::from_key(Some("off")), ReduceMotionPref::Off);
+        assert_eq!(
+            ReduceMotionPref::from_key(Some("weird")),
+            ReduceMotionPref::System
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-density-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.data_dir = dir.clone();
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "密度任务", 0)],
+            all: 1,
+            undone: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let standard_h = rt.presented("task-1").expect("标准档任务行").0[3];
+        assert!(
+            (standard_h - 30.0).abs() < 0.5,
+            "标准档行高应为 30，实际 {standard_h}"
+        );
+        rt.update(|s, _| s.set_density(Density::Compact));
+        rt.frame(0.0);
+        let compact_h = rt.presented("task-1").expect("紧凑档任务行").0[3];
+        assert!(
+            (compact_h - 24.0).abs() < 0.5,
+            "紧凑档行高应为 24，实际 {compact_h}"
+        );
+        assert_eq!(
+            crate::settings::load(&dir).density.as_deref(),
+            Some("compact")
+        );
+        rt.update(|s, _| s.set_density(Density::Spacious));
+        rt.frame(0.0);
+        let spacious_h = rt.presented("task-1").expect("宽松档任务行").0[3];
+        assert!(
+            (spacious_h - 40.0).abs() < 0.5,
+            "宽松档行高应为 40，实际 {spacious_h}"
+        );
+
+        rt.update(|s, _| s.set_reduce_motion_pref(ReduceMotionPref::On));
+        rt.frame(0.0);
+        assert!(rt.state.reduced_motion.get(), "应用内开启应覆盖系统值");
+        assert!(crate::theme::motion_reduced());
+        assert_eq!(
+            crate::settings::load(&dir).reduce_motion.as_deref(),
+            Some("on")
+        );
+        rt.update(|s, _| s.set_reduce_motion_pref(ReduceMotionPref::Off));
+        rt.frame(0.0);
+        assert!(!rt.state.reduced_motion.get(), "应用内关闭应覆盖系统值");
+        assert!(!crate::theme::motion_reduced());
+
+        rt.update(|s, _| {
+            s.set_density(Density::Standard);
+            s.set_reduce_motion_pref(ReduceMotionPref::System);
+            s.page = Page::Settings;
+            s.settings_section = 0;
+            s.settings_data = Some(crate::service::SettingsData::default());
+        });
+        rt.frame(0.0);
+        assert!(rt.find("density-segment").is_some());
+        assert!(rt.find("motion-segment").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
     #[test]
     fn settings_sections_render_real_controls() {

@@ -16,9 +16,11 @@ use crate::ui::widgets::{self, NONE, ScrollWithBar};
 use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // 系统可访问性偏好：减少动效（停播自定义图标微动效；Rune 动效由 runtime
-    // 自动即时落定）、文本缩放（与字号档相乘）、提高对比度（强化描边/弱化文字）。
-    s.reduced_motion.set(cx.is_reduced_motion());
+    // 可访问性偏好：减少动效（系统跟随 + 应用内三态覆盖；停播自定义动效）、
+    // 文本缩放（与字号档相乘）、提高对比度（强化描边/弱化文字）。
+    let reduced_motion = s.reduce_motion_pref.resolve(cx.is_reduced_motion());
+    s.reduced_motion.set(reduced_motion);
+    crate::theme::set_motion_reduced(reduced_motion);
     crate::theme::set_system_text_scale(cx.system_text_scale());
     let dark = s.theme_mode.resolve(cx.system_dark());
     // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
@@ -3277,22 +3279,23 @@ fn page_area(s: &State, p: &Palette, dark: bool) -> El {
     // 页面入场：24px 上滑、250ms；退出即时（Argus 口径）。
     // 只有 Page 切换才重播入场；快捷视图/项目/筛选切换原地更新（GPUI 同口径）。
     let page_key = format!("page-{:?}", s.page);
-    col().key("page-area").grow(1.0).min_w(0.0).h_full().child(
-        el().key(page_key)
-            .w_full()
-            .h_full()
+    let mut page_el = el().key(page_key).w_full().h_full();
+    if !s.reduced_motion.get() {
+        page_el = page_el
             .transition(rune::Transition::offset(0.0, 24.0))
             .transition_motion(
                 rune::Curve::tween(0.25, rune::Easing::cubic(0.33, 1.0, 0.68, 1.0)),
                 rune::Anim::INSTANT,
-            )
-            .child(match s.page {
-                Page::Todo => todo_page(s, p, dark),
-                Page::Stats => views::stats::render(s, p),
-                Page::Trash => views::trash::render(s, p),
-                Page::Settings => views::settings::render(s, p, dark),
-                Page::About => views::settings::about_page(s, p),
-            }),
+            );
+    }
+    col().key("page-area").grow(1.0).min_w(0.0).h_full().child(
+        page_el.child(match s.page {
+            Page::Todo => todo_page(s, p, dark),
+            Page::Stats => views::stats::render(s, p),
+            Page::Trash => views::trash::render(s, p),
+            Page::Settings => views::settings::render(s, p, dark),
+            Page::About => views::settings::about_page(s, p),
+        }),
     )
 }
 
@@ -3439,13 +3442,18 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .iter()
         .position(|mode| *mode == s.view_mode)
         .unwrap_or(0);
+    let segment_spring = if s.reduced_motion.get() {
+        rune::Spring::NONE
+    } else {
+        rune::Spring::new(0.25, 0.0)
+    };
     let mut pill = el()
         .key("view-segment-pill")
         .absolute(1.0 + active_index as f32 * 34.0, 1.0)
         .size(34.0, CONTROL_MEDIUM + 2.0)
         .radius(RADIUS_PILL)
         .fill(p.accent)
-        .motion(rune::Spring::new(0.25, 0.0));
+        .motion(segment_spring);
     if !p.dark {
         pill = pill.shadow(0.0, 2.0, theme::rgba(0x000000, 0.08));
     }
