@@ -480,6 +480,8 @@ pub struct DetailDrawer {
     desc_preview_scroll: ScrollHandle,
     /// 描述展示区左上角窗口坐标（paint 期探针写入，供浮层定位）。
     desc_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
+    /// 面板宽度是否已达双列属性卡阈值（prepaint 探针测量，跨档时下一帧重渲）。
+    panel_wide: bool,
     subscriptions: Vec<Subscription>,
 }
 
@@ -562,6 +564,7 @@ impl DetailDrawer {
             desc_preview_seq: 0,
             desc_preview_scroll: ScrollHandle::new(),
             desc_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            panel_wide: false,
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -2865,7 +2868,8 @@ impl DetailDrawer {
     // 渲染辅助（纯样式，颜色/间距全取 Palette 与 tokens）
     // ------------------------------------------------------------------
 
-    /// Apple 内嵌分组卡：18pt 同心 tile 圆角 + hairline + card_soft tile 底。
+    /// Apple 内嵌分组卡：18pt 同心 tile 圆角 + hairline；底色与预览框外层一致（p.layer），
+    /// 不再另铺灰底，避免卡片区域与面板背景出现色差。
     fn section_card(p: &Palette) -> Div {
         div()
             .flex()
@@ -2874,7 +2878,7 @@ impl DetailDrawer {
             .rounded(px(crate::theme::radius_tile()))
             .border_1()
             .border_color(p.stroke)
-            .bg(p.on_card(p.hover))
+            .bg(p.layer)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2900,7 +2904,14 @@ impl DetailDrawer {
             "detail-close" => "关闭详情".into(),
             _ => id.into(),
         };
-        // Arke：头部安静图标动作 26×26、无边框，hover 才出浅底。
+        // Arke：头部安静图标动作 26×26、无边框，hover 才出浅底；删除用红色警示底。
+        let destructive = id == "detail-trash";
+        let hover_bg = if destructive {
+            p.danger.opacity(0.1)
+        } else {
+            p.hover
+        };
+        let hover_fg = if destructive { p.danger } else { foreground };
         let base = div()
             .id(id)
             .flex()
@@ -2913,7 +2924,7 @@ impl DetailDrawer {
             .text_color(color)
             .role(Role::Button)
             .aria_label(accessible)
-            .hover(move |style| style.bg(p.hover).text_color(foreground));
+            .hover(move |style| style.bg(hover_bg).text_color(hover_fg));
         let mut button = widgets::keyboard_focus(base, p.accent);
         if let Some(background) = active_background {
             button = button.bg(background);
@@ -2969,80 +2980,151 @@ impl DetailDrawer {
             .into_any_element()
     }
 
-    fn info_cell(
+    /// 属性卡单行骨架：14px 图标 + 标签 + 右对齐值区（Tauri `InfoRow` 同构）。
+    ///
+    /// 值区 `flex_1 + justify_end`，因此无论标签长短，值都贴齐行右缘；
+    /// 可编辑行（[`Self::property_row`]）与只读行共用本骨架保证同列对齐。
+    fn property_row_base(
+        p: &Palette,
+        icon: &'static str,
+        label: &'static str,
+        value: AnyElement,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .h(px(30.))
+            .px(px(SPACE_SM))
+            .min_w_0()
+            .child(widgets::icon(icon, 14., p.muted))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_SM))
+                    .overflow_hidden()
+                    .child(value),
+            )
+    }
+
+    /// 属性值：可选彩色圆点 + 单行文本（有值 13px medium ink，空值 muted normal）。
+    fn property_value(p: &Palette, dot: Option<Hsla>, text: String, muted: bool) -> AnyElement {
+        let mut value = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(SPACE_SM))
+            .min_w_0();
+        if let Some(color) = dot {
+            value = value.child(widgets::priority_dot(color).flex_shrink_0());
+        }
+        value
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(13.))
+                    .font_weight(if muted {
+                        FontWeight::NORMAL
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if muted { p.muted } else { p.ink })
+                    .child(text),
+            )
+            .into_any_element()
+    }
+
+    /// 只读属性行（进度 / 完成时间）：与可编辑行同几何，但不带 hover/指针。
+    fn property_row_readonly(
         p: &Palette,
         icon: &'static str,
         label: &'static str,
         value: AnyElement,
     ) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_SM))
-            .min_w_0()
-            .child(widgets::icon(icon, 12., p.muted))
-            .child(
-                div()
-                    .w(px(52.))
-                    .flex_shrink_0()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().overflow_hidden().child(value))
-            .into_any_element()
+        Self::property_row_base(p, icon, label, value).into_any_element()
     }
 
-    fn readonly_value(p: &Palette, text: String, muted: bool) -> AnyElement {
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_size(crate::theme::font(13.))
-            .text_color(if muted { p.muted } else { p.ink })
-            .child(text)
-            .into_any_element()
-    }
-
-    /// 属性网格里可点开菜单的值按钮（ghost 按钮 + dropdown_menu）。
-    #[allow(clippy::too_many_arguments)]
-    fn value_button<F>(
+    /// 可编辑属性行：整行即触发区（hover 浅底 / Tab + Enter/Space / UIA Click），
+    /// 菜单贴行左下展开（与行左缘对齐，双列下只覆盖本列下方内容，不压到右列）。
+    fn property_row<F>(
         p: &Palette,
         id: &'static str,
-        icon_path: &'static str,
-        icon_color: Hsla,
-        value: String,
-        text_color: Hsla,
+        icon: &'static str,
+        label: &'static str,
+        value: AnyElement,
         builder: F,
         cx: &mut Context<Self>,
     ) -> AnyElement
     where
         F: Fn(Entity<DetailDrawer>, MenuItems) -> MenuItems + 'static,
     {
-        let _ = p;
-        let trigger_bounds = orbit_menu::trigger_bounds();
-        let slot = trigger_bounds.clone();
+        let bounds = orbit_menu::trigger_bounds();
+        let slot = bounds.clone();
         let entity = cx.entity();
-        Button::new(id)
-            .ghost()
-            .h(px(26.))
-            .px(px(SPACE_SM))
+        let builder = std::rc::Rc::new(builder);
+        let (click_entity, click_builder, click_bounds) =
+            (entity.clone(), builder.clone(), bounds.clone());
+        let (key_entity, key_builder, key_bounds) =
+            (entity.clone(), builder.clone(), bounds.clone());
+        let (a11y_entity, a11y_builder, a11y_bounds) = (entity, builder, bounds);
+        Self::property_row_base(p, icon, label, value)
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .tab_index(0)
+            .cursor_pointer()
             .rounded(px(crate::theme::radius_control()))
-            .text_size(crate::theme::font(13.))
-            .text_color(text_color)
-            .icon(widgets::icon(icon_path, 10., icon_color))
-            .label(value)
-            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+            .hover(move |style| style.bg(p.on_card(p.hover_strong)))
+            .focus_visible(move |style| {
+                style
+                    .bg(p.on_card(p.hover_strong))
+                    .shadow(motion::focus_ring(p.accent))
+            })
+            .on_prepaint(move |rect, _window, _cx| slot.set(Some(rect)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 // N7：属性菜单在点击时才拼装，渲染期不再急切构建整份条目。
-                let items = builder(entity.clone(), MenuItems::default()).into_vec();
+                let items = click_builder(click_entity.clone(), MenuItems::default()).into_vec();
                 orbit_menu::open_global(
-                    orbit_menu::trigger_anchor(&trigger_bounds, window),
+                    orbit_menu::trigger_anchor(&click_bounds, window),
                     items,
                     window,
                     cx,
                 );
             }))
+            .on_key_down(cx.listener(move |_this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    let items = key_builder(key_entity.clone(), MenuItems::default()).into_vec();
+                    orbit_menu::open_global(
+                        orbit_menu::trigger_anchor(&key_bounds, window),
+                        items,
+                        window,
+                        cx,
+                    );
+                }
+            }))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                let items = a11y_builder(a11y_entity.clone(), MenuItems::default()).into_vec();
+                orbit_menu::open_global(
+                    orbit_menu::trigger_anchor(&a11y_bounds, window),
+                    items,
+                    window,
+                    cx,
+                );
+            })
             .into_any_element()
     }
 
@@ -3101,9 +3183,10 @@ impl DetailDrawer {
     }
 
     fn muted_hint(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
+        // 空态占位弱一档（faint）：只提示「这里还没有内容」，不与真实行抢注意力。
         div()
             .text_size(crate::theme::font(FONT_XS))
-            .text_color(p.muted)
+            .text_color(p.faint)
             .child(text.into())
             .into_any_element()
     }
@@ -3122,32 +3205,23 @@ impl DetailDrawer {
         let priority_color = if task.priority > 0 {
             theme::priority_color(task.priority)
         } else {
-            p.stroke
+            p.stroke_strong
         };
 
-        let mut done_button = div()
+        // 与列表行同款勾选框（18px / 未完成按优先级描边 / 完成主蓝实底白勾），
+        // 避免详情与列表两处完成态样式各画一套。
+        let done_button = widgets::checkbox(p, done, priority_color)
             .id("detail-done")
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(20.))
             .flex_shrink_0()
-            .rounded(px(crate::theme::radius_checkbox()))
-            .border_2()
-            .border_color(if done { p.muted } else { priority_color })
-            .bg(if done { p.muted } else { p.card() })
             .cursor_pointer()
             .role(Role::CheckBox)
             .aria_toggled(done.into())
             .aria_label("完成任务")
             .tab_index(0)
-            .focus_visible(move |style| style.bg(p.accent_soft()))
+            .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.toggle_done(cx);
             }));
-        if done {
-            done_button = done_button.child(widgets::icon("icons/check.svg", 12., p.card()));
-        }
 
         let title_area = if let Some(state) = self.title_input.clone() {
             div()
@@ -3194,71 +3268,115 @@ impl DetailDrawer {
 
         let in_my_day = task.my_day_date == Some(logic::today_zero());
         let favorite = task.is_favorite != 0;
-        let star = self.icon_action(
-            p,
-            "detail-star",
-            "icons/star.svg",
-            if favorite {
-                Hsla::from(rgb(crate::theme::favorite_hex()))
-            } else {
-                p.muted
-            },
-            None,
+        let star = crate::ui::tooltip::trigger(
+            "tip-detail-star",
+            if favorite { "取消收藏" } else { "收藏" },
+            self.icon_action(
+                p,
+                "detail-star",
+                "icons/star.svg",
+                if favorite {
+                    Hsla::from(rgb(crate::theme::favorite_hex()))
+                } else {
+                    p.muted
+                },
+                None,
+                cx,
+                |this, cx| this.toggle_favorite(cx),
+            ),
             cx,
-            |this, cx| this.toggle_favorite(cx),
-        );
-        let sunrise = self.icon_action(
-            p,
-            "detail-my-day",
-            "icons/sunrise.svg",
+        )
+        .into_any_element();
+        let sunrise = crate::ui::tooltip::trigger(
+            "tip-detail-my-day",
             if in_my_day {
-                Hsla::from(rgb(crate::theme::my_day_hex()))
+                "移出我的一天"
             } else {
-                p.muted
+                "加入我的一天"
             },
-            None,
+            self.icon_action(
+                p,
+                "detail-my-day",
+                "icons/sunrise.svg",
+                if in_my_day {
+                    Hsla::from(rgb(crate::theme::my_day_hex()))
+                } else {
+                    p.muted
+                },
+                None,
+                cx,
+                |this, cx| this.toggle_my_day(cx),
+            ),
             cx,
-            |this, cx| this.toggle_my_day(cx),
-        );
-        let copy = self.icon_action(
-            p,
-            "detail-copy",
-            "icons/copy.svg",
-            p.muted,
-            None,
+        )
+        .into_any_element();
+        let copy = crate::ui::tooltip::trigger(
+            "tip-detail-copy",
+            "复制任务",
+            self.icon_action(
+                p,
+                "detail-copy",
+                "icons/copy.svg",
+                p.muted,
+                None,
+                cx,
+                |this, cx| this.duplicate_task(cx),
+            ),
             cx,
-            |this, cx| this.duplicate_task(cx),
-        );
-        let trash = self.icon_action(
-            p,
-            "detail-trash",
-            "icons/trash.svg",
-            p.muted,
-            None,
+        )
+        .into_any_element();
+        let trash = crate::ui::tooltip::trigger(
+            "tip-detail-trash",
+            "删除任务",
+            self.icon_action(
+                p,
+                "detail-trash",
+                "icons/trash.svg",
+                p.muted,
+                None,
+                cx,
+                |this, cx| {
+                    this.show_delete_confirm = true;
+                    cx.notify();
+                },
+            ),
             cx,
-            |this, cx| {
-                this.show_delete_confirm = true;
-                cx.notify();
-            },
-        );
-        let close = self.icon_action(
-            p,
-            "detail-close",
-            "icons/x.svg",
-            p.muted,
-            None,
+        )
+        .into_any_element();
+        let close = crate::ui::tooltip::trigger(
+            "tip-detail-close",
+            "关闭详情",
+            self.icon_action(
+                p,
+                "detail-close",
+                "icons/x.svg",
+                p.muted,
+                None,
+                cx,
+                |this, cx| this.close(cx),
+            ),
             cx,
-            |this, cx| this.close(cx),
-        );
+        )
+        .into_any_element();
 
+        // 任务级动作与面板级关闭之间加一条细竖线：删除不再紧挨关闭，降低误触。
         let actions = div()
             .flex()
+            .flex_shrink_0()
             .items_center()
             .gap(px(2.))
             .child(star)
             .child(sunrise)
             .child(copy)
             .child(trash)
+            .child(
+                div()
+                    .w(px(1.))
+                    .h(px(14.))
+                    .mx(px(2.))
+                    .flex_shrink_0()
+                    .bg(p.stroke),
+            )
             .child(close);
 
         let title_row = div()
@@ -3337,69 +3455,67 @@ impl DetailDrawer {
         let projects = self.projects.clone();
 
         let priority = task.priority.clamp(0, 5);
-        let priority_cell = Self::info_cell(
+        let priority_cell = Self::property_row(
             p,
+            "detail-priority",
             "icons/flag.svg",
             "优先级",
-            Self::value_button(
+            Self::property_value(
                 p,
-                "detail-priority",
-                "icons/circle.svg",
-                theme::priority_color(priority),
+                Some(theme::priority_color(priority)),
                 PRIORITY_LABELS[priority as usize].to_string(),
-                p.ink,
-                move |entity, mut menu| {
-                    for index in 0..6i32 {
-                        let entity = entity.clone();
-                        menu = menu.item(
-                            OrbitMenuItem::new(PRIORITY_LABELS[index as usize])
-                                .icon("icons/circle.svg", theme::priority_color(index))
-                                .checked(priority == index)
-                                .on_click(move |_window, cx| {
-                                    entity.update(cx, |this, cx| this.set_priority(index, cx));
-                                }),
-                        );
-                    }
-                    menu
-                },
-                cx,
+                priority == 0,
             ),
+            move |entity, mut menu| {
+                for index in 0..6i32 {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        OrbitMenuItem::new(PRIORITY_LABELS[index as usize])
+                            .icon("icons/circle.svg", theme::priority_color(index))
+                            .checked(priority == index)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| this.set_priority(index, cx));
+                            }),
+                    );
+                }
+                menu
+            },
+            cx,
         );
 
         let status = task.status.clone();
         let colors = status_colors(p);
         let current_status = status_index(&status);
-        let status_cell = Self::info_cell(
+        let status_cell = Self::property_row(
             p,
+            "detail-status",
             "icons/list-todo.svg",
             "状态",
-            Self::value_button(
+            Self::property_value(
                 p,
-                "detail-status",
-                "icons/circle.svg",
-                colors[current_status],
+                Some(colors[current_status]),
                 status_label(&status).to_string(),
-                p.ink,
-                move |entity, mut menu| {
-                    for (index, (key, label)) in
-                        [("pending", "待办"), ("doing", "进行中"), ("done", "已完成")]
-                            .into_iter()
-                            .enumerate()
-                    {
-                        let entity = entity.clone();
-                        menu = menu.item(
-                            OrbitMenuItem::new(label)
-                                .icon("icons/circle.svg", colors[index])
-                                .checked(current_status == index)
-                                .on_click(move |_window, cx| {
-                                    entity.update(cx, |this, cx| this.set_status(key, cx));
-                                }),
-                        );
-                    }
-                    menu
-                },
-                cx,
+                false,
             ),
+            move |entity, mut menu| {
+                for (index, (key, label)) in
+                    [("pending", "待办"), ("doing", "进行中"), ("done", "已完成")]
+                        .into_iter()
+                        .enumerate()
+                {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        OrbitMenuItem::new(label)
+                            .icon("icons/circle.svg", colors[index])
+                            .checked(current_status == index)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| this.set_status(key, cx));
+                            }),
+                    );
+                }
+                menu
+            },
+            cx,
         );
 
         let project_entries: Vec<(Option<i64>, String, Hsla)> =
@@ -3418,44 +3534,52 @@ impl DetailDrawer {
             .find(|(id, _, _)| *id == current_project)
             .map(|(_, title, color)| (title.clone(), *color))
             .unwrap_or_else(|| ("未分组".to_string(), p.muted));
-        let project_cell = Self::info_cell(
+        let project_cell = Self::property_row(
             p,
+            "detail-project",
             "icons/folder.svg",
             "项目",
-            Self::value_button(
+            Self::property_value(
                 p,
-                "detail-project",
-                "icons/circle.svg",
-                project_dot,
+                Some(project_dot),
                 project_title,
-                p.ink,
-                move |entity, mut menu| {
-                    for (id, title, color) in project_entries.clone() {
-                        let entity = entity.clone();
-                        menu = menu.item(
-                            OrbitMenuItem::new(title)
-                                .icon("icons/circle.svg", color)
-                                .checked(current_project == id)
-                                .on_click(move |_window, cx| {
-                                    entity.update(cx, |this, cx| this.set_project(id, cx));
-                                }),
-                        );
-                    }
-                    menu
-                },
-                cx,
+                current_project.is_none(),
             ),
+            move |entity, mut menu| {
+                for (id, title, color) in project_entries.clone() {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        OrbitMenuItem::new(title)
+                            .icon("icons/circle.svg", color)
+                            .checked(current_project == id)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| this.set_project(id, cx));
+                            }),
+                    );
+                }
+                menu
+            },
+            cx,
         );
 
         let due = task.due_date;
-        let due_control = Self::value_button(
+        let due_value = if self.clear_date_confirm == Some(true) {
+            Self::clear_date_confirm_row(p, "due", true, cx)
+        } else {
+            Self::property_value(
+                p,
+                None,
+                due.map(crate::date_utils::format_date_time)
+                    .unwrap_or_else(|| "未设置".to_string()),
+                due.is_none(),
+            )
+        };
+        let due_cell = Self::property_row(
             p,
             "detail-due",
             "icons/calendar.svg",
-            p.muted,
-            due.map(crate::date_utils::format_date_time)
-                .unwrap_or_else(|| "未设置".to_string()),
-            if due.is_some() { p.ink } else { p.muted },
+            "截止",
+            due_value,
             move |entity, mut menu| {
                 // Tauri `kind="datetime"`：一小时后 / 今晚 22:00 / 明天 09:00 / 下周一 09:00。
                 let now = chrono::Local::now().timestamp_millis();
@@ -3489,28 +3613,27 @@ impl DetailDrawer {
             },
             cx,
         );
-        let due_cell = Self::info_cell(
-            p,
-            "icons/calendar.svg",
-            "截止",
-            if self.clear_date_confirm == Some(true) {
-                Self::clear_date_confirm_row(p, "due", true, cx)
-            } else {
-                due_control
-            },
-        );
 
         let start = task.start_date;
-        let start_control = Self::value_button(
+        let start_value = if self.clear_date_confirm == Some(false) {
+            Self::clear_date_confirm_row(p, "start", false, cx)
+        } else {
+            Self::property_value(
+                p,
+                None,
+                start
+                    // 开始日期是日期级字段（本地零点），显示 yyyy-MM-dd（Tauri 同口径）。
+                    .map(crate::date_utils::format_ymd)
+                    .unwrap_or_else(|| "未设置".to_string()),
+                start.is_none(),
+            )
+        };
+        let start_cell = Self::property_row(
             p,
             "detail-start",
             "icons/clock.svg",
-            p.muted,
-            start
-                // 开始日期是日期级字段（本地零点），显示 yyyy-MM-dd（Tauri 同口径）。
-                .map(crate::date_utils::format_ymd)
-                .unwrap_or_else(|| "未设置".to_string()),
-            if start.is_some() { p.ink } else { p.muted },
+            "开始",
+            start_value,
             move |entity, mut menu| {
                 // Tauri `kind="date"`：日期级字段落本地零点（今天/明天/下周一）。
                 let now = chrono::Local::now().timestamp_millis();
@@ -3543,45 +3666,29 @@ impl DetailDrawer {
             },
             cx,
         );
-        let start_cell = Self::info_cell(
-            p,
-            "icons/clock.svg",
-            "开始",
-            if self.clear_date_confirm == Some(false) {
-                Self::clear_date_confirm_row(p, "start", false, cx)
-            } else {
-                start_control
-            },
-        );
 
         let duration = task.duration_minutes;
         let duration_text = format_duration(duration).unwrap_or_else(|| "未设置".to_string());
-        let duration_cell = Self::info_cell(
+        let duration_cell = Self::property_row(
             p,
+            "detail-duration",
             "icons/timer.svg",
             "时长",
-            Self::value_button(
-                p,
-                "detail-duration",
-                "icons/timer.svg",
-                p.muted,
-                duration_text,
-                if duration.is_some() { p.ink } else { p.muted },
-                move |entity, mut menu| {
-                    for (label, value) in duration_options() {
-                        let entity = entity.clone();
-                        menu = menu.item(
-                            OrbitMenuItem::new(label)
-                                .checked(duration == value)
-                                .on_click(move |_window, cx| {
-                                    entity.update(cx, |this, cx| this.set_duration(value, cx));
-                                }),
-                        );
-                    }
-                    menu
-                },
-                cx,
-            ),
+            Self::property_value(p, None, duration_text, duration.is_none()),
+            move |entity, mut menu| {
+                for (label, value) in duration_options() {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        OrbitMenuItem::new(label)
+                            .checked(duration == value)
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| this.set_duration(value, cx));
+                            }),
+                    );
+                }
+                menu
+            },
+            cx,
         );
 
         let progress = task.percent_done;
@@ -3590,36 +3697,82 @@ impl DetailDrawer {
         } else {
             "—".to_string()
         };
-        let progress_cell = Self::info_cell(
+        let progress_cell = Self::property_row_readonly(
             p,
             "icons/percent.svg",
             "进度",
-            Self::readonly_value(p, progress_text, progress <= 0.0),
+            Self::property_value(p, None, progress_text, progress <= 0.0),
         );
 
         let done_at = task.done_at;
         let done_text = done_at
             .map(crate::date_utils::format_date_time)
             .unwrap_or_else(|| "—".to_string());
-        let finished_cell = Self::info_cell(
+        let finished_cell = Self::property_row_readonly(
             p,
             "icons/check.svg",
             "完成时间",
-            Self::readonly_value(p, done_text, done_at.is_none()),
+            Self::property_value(p, None, done_text, done_at.is_none()),
         );
 
         let repeat_text = repeat_summary(task).unwrap_or_else(|| "不重复".to_string());
+        let repeat_muted = task.repeat_mode == 0;
         let repeat_mode = task.repeat_mode;
         // 菜单构建闭包要求 'static：只拷贝小字段，不整包 clone。
         let repeat_weekdays = task.repeat_weekdays;
         let repeat_editor_draft = RepeatDraft::from_task(task);
-        let repeat_value = Self::value_button(
+        let mut repeat_value = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(SPACE_SM))
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(13.))
+                    .font_weight(if repeat_muted {
+                        FontWeight::NORMAL
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if repeat_muted { p.muted } else { p.ink })
+                    .child(repeat_text),
+            );
+        let repeat_preview_input = logic::RepeatLabelInput {
+            mode: task.repeat_mode,
+            after: task.repeat_after,
+            weekdays: task.repeat_weekdays,
+            end_type: task.repeat_end_type,
+            end_param: task.repeat_end_param,
+            from_done: task.repeat_from_done,
+            month_mode: task.repeat_month_mode,
+            nth_week: task.repeat_nth_week,
+        };
+        if let Some(next) = logic::next_repeat_preview(
+            repeat_preview_input,
+            task.due_date,
+            chrono::Local::now().timestamp_millis(),
+        ) {
+            repeat_value = repeat_value.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(SPACE_SM))
+                    .py(px(1.))
+                    .rounded(px(crate::theme::radius_control()))
+                    .bg(p.accent_soft())
+                    .text_size(crate::theme::font(10.))
+                    .text_color(p.accent)
+                    .child(format!("下次 {next}")),
+            );
+        }
+        let repeat_cell = Self::property_row(
             p,
             "detail-repeat",
             "icons/repeat.svg",
-            p.muted,
-            repeat_text,
-            if repeat_mode == 0 { p.muted } else { p.ink },
+            "重复",
+            repeat_value.into_any_element(),
             move |entity, mut menu| {
                 for (mode, label) in [
                     (0, "不重复"),
@@ -3674,52 +3827,47 @@ impl DetailDrawer {
             },
             cx,
         );
-        let mut repeat_row = div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_XS))
-            .child(repeat_value);
-        let repeat_preview_input = logic::RepeatLabelInput {
-            mode: task.repeat_mode,
-            after: task.repeat_after,
-            weekdays: task.repeat_weekdays,
-            end_type: task.repeat_end_type,
-            end_param: task.repeat_end_param,
-            from_done: task.repeat_from_done,
-            month_mode: task.repeat_month_mode,
-            nth_week: task.repeat_nth_week,
-        };
-        if let Some(next) = logic::next_repeat_preview(
-            repeat_preview_input,
-            task.due_date,
-            chrono::Local::now().timestamp_millis(),
-        ) {
-            repeat_row = repeat_row.child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(6.))
-                    .py(px(1.))
-                    .rounded(px(crate::theme::radius_control()))
-                    .bg(p.accent_soft())
-                    .text_size(crate::theme::font(10.))
-                    .text_color(p.accent)
-                    .child(format!("下次 {next}")),
-            );
+
+        let cells: Vec<AnyElement> = vec![
+            priority_cell,
+            status_cell,
+            project_cell,
+            duration_cell,
+            due_cell,
+            start_cell,
+            progress_cell,
+            finished_cell,
+            repeat_cell,
+        ];
+        let mut grid = div().flex().flex_col().gap(px(2.));
+        // 行内清日期确认（「确认清除？取消/清除」）需要整行宽度，弹出期间退回单列。
+        if self.panel_wide && self.clear_date_confirm.is_none() {
+            // 宽面板两列网格（语义成对）：优先级/状态、项目/时长、截止/开始、
+            // 进度/完成时间；末尾「重复」含「下次」徽标，独占整行避免挤压截断。
+            let mut cells = cells.into_iter();
+            while let Some(left) = cells.next() {
+                let row = match cells.next() {
+                    Some(right) => div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XL))
+                        .child(div().flex_1().min_w_0().child(left))
+                        .child(div().flex_1().min_w_0().child(right)),
+                    None => div()
+                        .flex()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(left)),
+                };
+                grid = grid.child(row);
+            }
+        } else {
+            grid = grid.children(cells);
         }
-        let repeat_cell =
-            Self::info_cell(p, "icons/repeat.svg", "重复", repeat_row.into_any_element());
 
         Self::section_card(p)
-            .gap(px(SPACE_SM))
-            .child(priority_cell)
-            .child(status_cell)
-            .child(project_cell)
-            .child(duration_cell)
-            .child(due_cell)
-            .child(start_cell)
-            .child(progress_cell)
-            .child(finished_cell)
-            .child(repeat_cell)
+            // 属性卡内边距收一档（12→8）：行 hover 浅底更贴近卡片边缘，信息密度更高。
+            .p(px(SPACE_MD))
+            .child(grid)
             .when(self.repeat_open, |card| {
                 card.child(self.repeat_editor.clone())
             })
@@ -3803,16 +3951,36 @@ impl DetailDrawer {
             section = section.child(
                 div()
                     .id("detail-desc-empty")
-                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label("添加描述")
+                    .tab_index(0)
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .h(px(32.))
+                    .px(px(SPACE_SM))
+                    .mx(px(-SPACE_SM))
                     .rounded(px(crate::theme::radius_control()))
-                    .px(px(SPACE_XS))
-                    .py(px(SPACE_XS))
+                    .cursor_pointer()
                     .text_size(crate::theme::font(13.))
-                    .text_color(p.muted.opacity(0.7))
-                    .hover(move |style| style.text_color(p.ink))
-                    .child("+ 添加描述")
+                    .text_color(p.faint)
+                    .hover(move |style| style.bg(p.on_card(p.hover_strong)).text_color(p.ink))
+                    .focus_visible(move |style| {
+                        style
+                            .bg(p.on_card(p.hover_strong))
+                            .text_color(p.ink)
+                            .shadow(motion::focus_ring(p.accent))
+                    })
+                    .child(widgets::glyph("icons/plus.svg", 13.))
+                    .child("添加描述")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.begin_desc_edit(window, cx);
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            this.begin_desc_edit(window, cx);
+                        }
                     })),
             );
         } else {
@@ -3830,13 +3998,19 @@ impl DetailDrawer {
                             .tab_index(0)
                             .cursor_pointer()
                             .rounded(px(crate::theme::radius_control()))
+                            // 负外边距抵消内边距：正文仍贴齐分区标题左缘，hover 浅底向外扩一档。
+                            .mx(px(-SPACE_XS))
                             .px(px(SPACE_XS))
                             .py(px(SPACE_XS))
                             .max_h(px(256.))
                             .track_scroll(&self.desc_scroll)
                             .overflow_y_scroll()
-                            .hover(move |style| style.bg(p.hover))
-                            .focus_visible(move |style| style.bg(p.hover))
+                            .hover(move |style| style.bg(p.on_card(p.hover_strong)))
+                            .focus_visible(move |style| {
+                                style
+                                    .bg(p.on_card(p.hover_strong))
+                                    .shadow(motion::focus_ring(p.accent))
+                            })
                             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                                 if *hovered {
                                     this.schedule_desc_preview(cx);
@@ -3903,21 +4077,16 @@ impl DetailDrawer {
             let subtask_id = subtask.id;
             let child_uuid = subtask.uuid.clone();
             let child_title = subtask.title.clone();
-            let checkbox = div()
+            // 与详情头/列表同款勾选框（16px 档）：未完成描边、完成主蓝实底白勾。
+            let checkbox = widgets::checkbox_sized(p, done, p.stroke_strong, 16.)
                 .id(SharedString::from(format!("subtask-check-{subtask_id}")))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(16.))
                 .flex_shrink_0()
-                .rounded(px(3.))
-                .border_2()
-                .border_color(if done { p.muted } else { p.stroke })
-                .bg(if done { p.muted } else { p.card() })
                 .cursor_pointer()
-                .when(done, |style| {
-                    style.child(widgets::icon("icons/check.svg", 10., p.card()))
-                })
+                .role(Role::CheckBox)
+                .aria_toggled(done.into())
+                .aria_label("完成子任务")
+                .tab_index(0)
+                .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.set_subtask_done(subtask_id, !done, cx);
                 }));
@@ -4101,21 +4270,21 @@ impl DetailDrawer {
 
         let mut chips = div().flex().flex_wrap().items_center().gap(px(SPACE_SM));
         for (task_label_id, title, color) in attached.clone() {
+            // 与列表行内标签 chip 同款：项目色浅底 + 深字，高度统一 22，右侧 × 只在行内。
             chips = chips.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(SPACE_XS))
-                    .rounded(px(crate::theme::radius_control()))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .px(px(SPACE_SM))
-                    .py(px(1.))
-                    .child(widgets::icon("icons/circle.svg", 8., color))
+                    .h(px(22.))
+                    .pl(px(SPACE_MD))
+                    .pr(px(2.))
+                    .rounded(px(crate::theme::radius_chip()))
+                    .bg(p.tag_bg(color))
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.tag_fg(color))
                             .child(title.clone()),
                     )
                     .child(
@@ -4125,10 +4294,10 @@ impl DetailDrawer {
                             .items_center()
                             .justify_center()
                             .size(px(16.))
-                            .rounded(px(4.))
+                            .rounded(px(crate::theme::radius_chip()))
                             .cursor_pointer()
-                            .text_color(p.muted)
-                            .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                            .text_color(p.tag_fg(color))
+                            .hover(move |style| style.bg(p.hover_strong).text_color(p.ink))
                             .child(widgets::glyph("icons/x.svg", 10.))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.detach_label(task_label_id, cx);
@@ -4181,31 +4350,35 @@ impl DetailDrawer {
             ));
         }
         section = section.child(chips);
+        // 新建标签输入与「子任务」添加行同款：整行描边输入框 + 尾部回车提示，
+        // 不再是一条 200px 孤立小框旁边飘一句说明。
         section = section.child(
             div()
+                .mt(px(SPACE_SM))
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
+                .px(px(SPACE_SM))
+                .py(px(2.))
+                .rounded(px(crate::theme::radius_control()))
+                .border_1()
+                .border_color(p.stroke)
+                .child(widgets::icon("icons/tag.svg", 12., p.muted))
                 .child(
-                    div()
-                        .w(px(200.))
-                        .rounded(px(crate::theme::radius_control()))
-                        .border_1()
-                        .border_color(p.stroke)
-                        .px(px(SPACE_SM))
-                        .child(
-                            crate::ui::field::input(&self.new_label)
-                                .appearance(false)
-                                .bordered(false)
-                                .text_size(crate::theme::font(FONT_XS))
-                                .h(px(26.)),
-                        ),
+                    div().flex_1().min_w_0().child(
+                        crate::ui::field::input(&self.new_label)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(crate::theme::font(FONT_XS))
+                            .h(px(26.)),
+                    ),
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
-                        .child("回车创建并挂载"),
+                        .child("回车创建"),
                 ),
         );
         section.into_any_element()
@@ -4985,12 +5158,31 @@ impl DetailDrawer {
         let p = Palette::current(cx);
         let header = self.render_header(&p, cx);
         let content = self.render_content(&p, window, cx);
+        // 面板实际宽度探针：属性卡按可用宽度在单列/双列间切换（logic::detail_properties_wide）。
+        // prepaint 处于绘制阶段，cx.notify 会被丢弃，因此跨档时排到下一帧再通知自身重渲。
+        let rendered_wide = self.panel_wide;
+        let weak = cx.entity().downgrade();
+        let width_probe = move |bounds: Bounds<Pixels>, window: &mut Window, _cx: &mut App| {
+            let measured = logic::detail_properties_wide(f32::from(bounds.size.width));
+            if measured == rendered_wide {
+                return;
+            }
+            window.on_next_frame(move |_window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.panel_wide != measured {
+                        this.panel_wide = measured;
+                        cx.notify();
+                    }
+                });
+            });
+        };
         let panel = div()
             .h_full()
             .flex()
             .flex_col()
             .bg(p.layer)
             .text_color(p.ink)
+            .on_prepaint(width_probe)
             .child(header)
             .child(content);
         let panel = if self.loading && self.detail.is_some() {

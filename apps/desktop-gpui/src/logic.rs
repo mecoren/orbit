@@ -3414,6 +3414,20 @@ pub fn desc_preview_layout(
     (left, top, width, max_height)
 }
 
+// ── 详情预览块属性卡布局（窄单列 / 宽双列）──
+
+/// 属性卡切换双列的最小面板宽度（px）。
+///
+/// 面板 480 时：正文左右各 16、属性卡左右各 8 → 行宽 432；扣掉两列间距 16
+/// 后每列 208，再减行内边距 6×2、图标 14 + 间距 8 + 标签（最长「完成时间」48）
+/// + 间距 8，值区仍有约 118px，可完整容纳「2026-12-28 09:00」而不截断。
+pub const DETAIL_PROPERTIES_WIDE_MIN: f32 = 480.;
+
+/// 预览块宽度是否足以把属性卡排成双列。
+pub fn detail_properties_wide(panel_width: f32) -> bool {
+    panel_width >= DETAIL_PROPERTIES_WIDE_MIN
+}
+
 // ── 持续提醒默认间隔（Tauri `shared/constant-interval.ts` 同口径）──
 
 /// 默认持续提醒间隔（5 分钟，与 core `DEFAULT_CONSTANT_INTERVAL_MS` 一致）。
