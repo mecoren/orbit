@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +46,8 @@ import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
+import cn.wait.orbit.cmp.core.theme.orbitTransition
 import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -369,28 +370,28 @@ private fun RowStateToggle(
     onClick: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val reduceMotion = LocalOrbitReduceMotion.current
     val scale = remember { Animatable(1f) }
     var wasActive by remember { mutableStateOf(active) }
-    LaunchedEffect(active) {
+    val bounceUp = orbitTween(OrbitMotion.fast, OrbitMotion.decelerate)
+    val bounceDown = orbitTween(OrbitMotion.normal, OrbitMotion.bounce)
+    val settle = orbitTween(OrbitMotion.fast)
+    LaunchedEffect(active, reduceMotion) {
         if (wasActive != active) {
             wasActive = active
-            if (active) {
-                scale.animateTo(
-                    targetValue = OrbitMotion.starBounceScale,
-                    animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.decelerate),
-                )
-                scale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(OrbitMotion.normal, easing = OrbitMotion.bounce),
-                )
+            if (reduceMotion) {
+                scale.snapTo(1f)
+            } else if (active) {
+                scale.animateTo(targetValue = OrbitMotion.starBounceScale, animationSpec = bounceUp)
+                scale.animateTo(targetValue = 1f, animationSpec = bounceDown)
             } else {
-                scale.animateTo(1f, animationSpec = tween(OrbitMotion.fast))
+                scale.animateTo(1f, animationSpec = settle)
             }
         }
     }
     val tint by animateColorAsState(
         targetValue = if (active) activeColor else inactiveColor,
-        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        animationSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard),
         label = "row-toggle-tint",
     )
     Box(

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.lunar.LunarCalendar
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -290,13 +291,18 @@ fun CalendarScreen(state: OrbitAppState) {
 
     val scope = rememberCoroutineScope()
     val today = todayLocal()
+    val reduceMotion = cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion.current
     // 对齐 Flutter `_setViewMode`：每次切换到议程档，若当月存在今天分组则动画定位到今天。
-    LaunchedEffect(viewMode, agendaScrollToken, groups) {
+    LaunchedEffect(viewMode, agendaScrollToken, groups, reduceMotion) {
         if (viewMode != CalendarViewMode.AGENDA || agendaScrollToken == 0) return@LaunchedEffect
         val todayIndex = groups.indexOfFirst { it.day == todayLocal().epochDay() }
         if (todayIndex >= 0) {
             withFrameNanos { }
-            agendaListState.animateScrollToItem(todayIndex + 1)
+            if (reduceMotion) {
+                agendaListState.scrollToItem(todayIndex + 1)
+            } else {
+                agendaListState.animateScrollToItem(todayIndex + 1)
+            }
         }
     }
     OrbitGlassHeaderPage(
@@ -767,8 +773,8 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                             )
                             .graphicsLayer {
                                 val lifted = dragging && !reduceMotion
-                                scaleX = if (lifted) 1.02f else 1f
-                                scaleY = if (lifted) 1.02f else 1f
+                                scaleX = if (lifted) OrbitMotion.dragLiftScale else 1f
+                                scaleY = if (lifted) OrbitMotion.dragLiftScale else 1f
                                 shadowElevation = if (lifted) 8.dp.toPx() else 0f
                                 shape = blockShape
                                 clip = lifted
@@ -986,6 +992,16 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
     val safeYear = year.coerceIn(YEAR_MIN, YEAR_MAX)
     val pager = rememberPagerState(initialPage = safeYear - YEAR_MIN) { YEAR_MAX - YEAR_MIN + 1 }
     val scope = rememberCoroutineScope()
+    val reduceMotion = cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion.current
+    fun goToYear(page: Int) {
+        scope.launch {
+            if (reduceMotion) {
+                pager.scrollToPage(page)
+            } else {
+                pager.animateScrollToPage(page)
+            }
+        }
+    }
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(
@@ -994,17 +1010,13 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
             onBack = { state.back() },
             actions = {
             OrbitIconButton(OrbitIconName.chevronLeft, "上一年", onClick = {
-            scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+            goToYear((pager.currentPage - 1).coerceAtLeast(0))
             })
             OrbitIconButton(OrbitIconName.chevronRight, "下一年", onClick = {
-            scope.launch {
-            pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(YEAR_MAX - YEAR_MIN))
-            }
+            goToYear((pager.currentPage + 1).coerceAtMost(YEAR_MAX - YEAR_MIN))
             })
             OrbitIconButton(OrbitIconName.calendarCheck, "回到今年", onClick = {
-            scope.launch {
-            pager.animateScrollToPage(today.year.coerceIn(YEAR_MIN, YEAR_MAX) - YEAR_MIN)
-            }
+            goToYear(today.year.coerceIn(YEAR_MIN, YEAR_MAX) - YEAR_MIN)
             })
             },
             )

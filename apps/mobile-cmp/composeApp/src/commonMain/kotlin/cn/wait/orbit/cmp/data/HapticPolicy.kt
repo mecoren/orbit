@@ -17,6 +17,8 @@ enum class OrbitHapticAction {
     SWIPE_THRESHOLD,
     SWIPE_COMMIT,
     DELETE_CONFIRM,
+    LONG_PRESS,
+    PRESS,
 }
 
 /** 触感语义档：开关/选择成功、关闭/撤回、确认（拖拽/阈值/危险动作）。 */
@@ -43,6 +45,8 @@ object HapticPolicy {
             OrbitHapticAction.SWIPE_THRESHOLD,
             OrbitHapticAction.SWIPE_COMMIT,
             OrbitHapticAction.DELETE_CONFIRM,
+            OrbitHapticAction.LONG_PRESS,
+            OrbitHapticAction.PRESS,
             -> OrbitHapticKind.CONFIRM
         }
 }

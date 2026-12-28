@@ -1,6 +1,8 @@
 package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -48,7 +50,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
@@ -88,8 +90,10 @@ import cn.wait.orbit.cmp.data.ListKeyboardState
 import cn.wait.orbit.cmp.data.MotionDirection
 import cn.wait.orbit.cmp.data.motionDirection
 import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitHapticAction
 import cn.wait.orbit.cmp.data.PlannedGroups
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
 import cn.wait.orbit.cmp.data.TaskGrouping
 import cn.wait.orbit.cmp.data.TaskQuery
@@ -674,7 +678,7 @@ fun TaskListScreen(
                                                         onDragStart = {
                                                             draggingId = task.id
                                                             dragOffset = 0f
-                                                            dragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            performOrbitHaptic(dragHaptics, OrbitHapticAction.DRAG_START)
                                                         },
                                                         onDrag = { change, amount ->
                                                             change.consume()
@@ -869,8 +873,8 @@ fun TaskListScreen(
                                                     .offset { IntOffset(0, dragOffset.roundToInt()) }
                                                     .graphicsLayer {
                                                         if (!reduceMotion) {
-                                                            scaleX = 1.02f
-                                                            scaleY = 1.02f
+                                                            scaleX = OrbitMotion.dragLiftScale
+                                                            scaleY = OrbitMotion.dragLiftScale
                                                             shadowElevation = 8.dp.toPx()
                                                             shape = RoundedCornerShape(14.dp)
                                                         }
@@ -906,8 +910,8 @@ fun TaskListScreen(
                                                 .offset { IntOffset(0, dragOffset.roundToInt()) }
                                                 .graphicsLayer {
                                                     if (!reduceMotion) {
-                                                        scaleX = 1.02f
-                                                        scaleY = 1.02f
+                                                        scaleX = OrbitMotion.dragLiftScale
+                                                        scaleY = OrbitMotion.dragLiftScale
                                                         shadowElevation = 8.dp.toPx()
                                                         shape = RoundedCornerShape(14.dp)
                                                     }
@@ -1236,10 +1240,23 @@ private fun DoneCardExpandedBody(
     onMore: () -> Unit,
     rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit,
 ) {
+    val reduceMotion = LocalOrbitReduceMotion.current
     AnimatedVisibility(
         visible = expanded,
-        enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(160)),
-        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+        enter =
+            if (reduceMotion) {
+                EnterTransition.None
+            } else {
+                expandVertically(animationSpec = tween(OrbitMotion.normal, easing = OrbitMotion.decelerate)) +
+                    fadeIn(tween(OrbitMotion.fast))
+            },
+        exit =
+            if (reduceMotion) {
+                ExitTransition.None
+            } else {
+                shrinkVertically(animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.accelerate)) +
+                    fadeOut(tween(OrbitMotion.fast))
+            },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             inlineDone.forEachIndexed { i, task ->

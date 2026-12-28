@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
@@ -90,6 +91,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
+import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
@@ -415,10 +417,11 @@ fun TaskBoardView(
                     Text(total.toString(), color = colors.secondaryText, fontSize = 12.sp)
                 }
                 if (visible.isEmpty()) {
-                    Text(
-                        "暂无任务",
-                        color = colors.secondaryText.copy(alpha = 0.7f),
-                        fontSize = 12.sp,
+                    OrbitEmptyState(
+                        icon = OrbitIconName.listTodo,
+                        title = "暂无任务",
+                        hint = "拖拽任务到这一列",
+                        compact = true,
                     )
                 } else {
                     LazyColumn(
@@ -499,8 +502,8 @@ fun TaskBoardView(
                 .width(BOARD_COLUMN_WIDTH.dp)
                 .zIndex(12f)
                 .graphicsLayer {
-                    scaleX = 1.03f
-                    scaleY = 1.03f
+                    scaleX = OrbitMotion.dragLiftScale
+                    scaleY = OrbitMotion.dragLiftScale
                     shadowElevation = 12.dp.toPx()
                     shape = OrbitShapes.medium
                     clip = true
@@ -826,9 +829,7 @@ fun TaskTableView(
             }
             if (sortedTasks.isEmpty()) {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                        Text("没有任务", color = colors.deactivatedText, fontSize = 12.sp)
-                    }
+                    OrbitEmptyState(icon = OrbitIconName.listTodo, title = "没有任务", compact = true)
                 }
             }
         }
@@ -905,6 +906,7 @@ private fun TableRow(
     onLongPress: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val completionFlash = rememberCompletionFlash(task.done)
     val todayDay = today.epochDay()
@@ -957,6 +959,7 @@ private fun TableRow(
                 inactiveColor = colors.deactivatedText,
                 description = if (task.favorite) "取消收藏" else "收藏",
                 onClick = {
+                    performOrbitHaptic(haptics, if (task.favorite) OrbitHapticAction.FAVORITE_OFF else OrbitHapticAction.FAVORITE_ON)
                     state.undoable(if (task.favorite) "已取消收藏" else "已收藏") {
                         state.repo.toggleFavorite(task.id)
                     }
@@ -970,6 +973,7 @@ private fun TableRow(
                 inactiveColor = colors.deactivatedText,
                 description = if (inMyDay) "移出我的一天" else "加入我的一天",
                 onClick = {
+                    performOrbitHaptic(haptics, if (inMyDay) OrbitHapticAction.MY_DAY_OFF else OrbitHapticAction.MY_DAY_ON)
                     state.undoable(if (inMyDay) "已移出我的一天" else "已加入我的一天") {
                         state.repo.setMyDay(task.id, !inMyDay)
                     }

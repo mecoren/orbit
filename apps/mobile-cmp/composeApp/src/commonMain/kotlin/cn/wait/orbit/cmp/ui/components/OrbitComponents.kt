@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +60,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -81,6 +82,7 @@ import cn.wait.orbit.cmp.core.theme.LocalOrbitDark
 import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTransition
 import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
@@ -296,7 +298,7 @@ fun OrbitPageHeader(
             // 之后随进度变化平滑过渡，不闪跳。
             val animatedProgress by animateFloatAsState(
                 targetValue = progress.coerceIn(0f, 1f),
-                animationSpec = tween(OrbitMotion.normal, easing = OrbitMotion.standard),
+                animationSpec = orbitTween(OrbitMotion.normal, OrbitMotion.standard),
                 label = "header-progress",
             )
             LinearProgressIndicator(
@@ -388,19 +390,20 @@ fun OrbitChip(
 ) {
     val colors = OrbitTheme.colors
     val shape = OrbitShapes.small
+    val isSelected = selected
     val background by animateColorAsState(
-        targetValue = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent,
-        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        targetValue = if (isSelected) colors.accent.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard),
         label = "chip-bg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.accent.copy(alpha = 0.55f) else colors.outline,
-        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        targetValue = if (isSelected) colors.accent.copy(alpha = 0.55f) else colors.outline,
+        animationSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard),
         label = "chip-border",
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) colors.accent else colors.bodyText,
-        animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.standard),
+        targetValue = if (isSelected) colors.accent else colors.bodyText,
+        animationSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard),
         label = "chip-text",
     )
     val interaction = remember { MutableInteractionSource() }
@@ -411,6 +414,10 @@ fun OrbitChip(
             .border(1.dp, borderColor, shape)
             .orbitPressHighlight(interaction, shape)
             .orbitClickable(onClick = onClick, interactionSource = interaction)
+            .semantics(mergeDescendants = true) {
+                this.selected = isSelected
+                role = Role.Button
+            }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -615,20 +622,25 @@ fun OrbitEmptyState(
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    /** 紧凑档（象限/看板列/表格空态）：缩小图标与上下留白，避免窄圆形变体溢出。 */
+    compact: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
+    val iconSize = if (compact) 32.dp else 56.dp
+    val verticalPadding = if (compact) 16.dp else 48.dp
+    val iconGap = if (compact) 6.dp else 12.dp
     Column(
-        modifier = modifier.fillMaxWidth().padding(vertical = 48.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = verticalPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 对齐 Flutter EmptyState：56dp 图标（iconText 50%）、12 间距、14sp 居中
         // 文案、可选 16 间距浅灰实心按钮。
-        OrbitIcon(icon, colors.iconText.copy(alpha = 0.5f), size = 56.dp, strokeWidth = 1.5f)
-        Spacer(Modifier.height(12.dp))
+        OrbitIcon(icon, colors.iconText.copy(alpha = 0.5f), size = iconSize, strokeWidth = 1.5f)
+        Spacer(Modifier.height(iconGap))
         Text(
             title,
             color = colors.secondaryText,
-            fontSize = 14.sp,
+            fontSize = if (compact) 13.sp else 14.sp,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         if (hint != null) {
@@ -636,7 +648,7 @@ fun OrbitEmptyState(
             Text(
                 hint,
                 color = colors.deactivatedText,
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
@@ -705,6 +717,7 @@ fun OrbitActionRow(
         modifier = modifier
             .fillMaxWidth()
             .orbitClickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

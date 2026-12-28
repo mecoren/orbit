@@ -4,6 +4,7 @@ package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -37,8 +40,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -260,7 +266,6 @@ private fun commandPaletteContent(
     var query by remember { mutableStateOf("") }
     var selectedIndex by remember { mutableStateOf(0) }
     val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
 
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     LaunchedEffect(query) { selectedIndex = 0 }
@@ -292,20 +297,26 @@ private fun commandPaletteContent(
     }
 
     Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(colors.background.copy(alpha = 0.32f))
-                .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        // 遮罩独立成兄弟层：若包住 Card，clickable/clearAndSetSemantics 会把命令行语义吞掉。
+        Box(
+            modifier =
+                Modifier
+                    .matchParentSize()
+                    .background(colors.background.copy(alpha = 0.32f))
+                    .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
+                    .clearAndSetSemantics { },
+        )
         Card(
             modifier =
                 Modifier
                     .padding(start = 16.dp, end = 16.dp, top = 72.dp)
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .clickable(interactionSource = cardInteraction, indication = null, onClick = {})
+                    // 空白卡面只消费点击防穿透遮罩；不用 clickable 以免合并子树语义吞掉命令行。
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .semantics { contentDescription = "命令面板" }
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) {
@@ -516,16 +527,23 @@ private fun paletteRowView(
 ) {
     val colors = OrbitTheme.colors
     val interaction = remember { MutableInteractionSource() }
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) {
+        if (selected) runCatching { bringIntoView.bringIntoView() }
+    }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .bringIntoViewRequester(bringIntoView)
                 .clip(OrbitShapes.small)
                 .background(if (selected) colors.accent.copy(alpha = 0.12f) else Color.Transparent)
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "命令: ${item.title}" }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .semantics {
+                    contentDescription = "命令: ${item.title}"
+                    this.selected = selected
+                }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OrbitIcon(item.icon, if (selected) colors.accent else colors.iconText, size = 20.dp)

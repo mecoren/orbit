@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -60,8 +59,10 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.theme.orbitSpring
 import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.data.MotionDirection
+import cn.wait.orbit.cmp.data.OrbitHapticAction
 import cn.wait.orbit.cmp.data.PressHighlight
 import cn.wait.orbit.cmp.data.motionDirectionSign
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -96,7 +97,7 @@ fun OrbitPressable(
                     enabled = enabled,
                     onClick = {
                         if (hapticOnClick) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            performOrbitHaptic(haptics, OrbitHapticAction.PRESS)
                         }
                         onClick()
                     },

@@ -1,6 +1,8 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -40,22 +42,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.orbitSpring
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.OrbitHapticAction
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.navigation.ToastState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.anim.folmeSpring
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -119,6 +126,7 @@ fun OrbitOverlayHost(state: OrbitOverlayState) {
 @Composable
 fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
     val colors = OrbitTheme.colors
+    val reduceMotion = LocalOrbitReduceMotion.current
     var last by remember { mutableStateOf<ToastState?>(null) }
     if (toast != null) last = toast
     LaunchedEffect(toast?.id) {
@@ -129,14 +137,24 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
     }
     AnimatedVisibility(
         visible = toast != null,
-        enter = slideInVertically(
-            animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
-            initialOffsetY = { -it },
-        ) + fadeIn(tween(120)),
-        exit = slideOutVertically(
-            animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
-            targetOffsetY = { -it },
-        ) + fadeOut(tween(100)),
+        enter =
+            if (reduceMotion) {
+                EnterTransition.None
+            } else {
+                slideInVertically(
+                    animationSpec = tween(OrbitMotion.normal, easing = OrbitMotion.decelerate),
+                    initialOffsetY = { -it },
+                ) + fadeIn(tween(OrbitMotion.fast))
+            },
+        exit =
+            if (reduceMotion) {
+                ExitTransition.None
+            } else {
+                slideOutVertically(
+                    animationSpec = tween(OrbitMotion.fast, easing = OrbitMotion.accelerate),
+                    targetOffsetY = { -it },
+                ) + fadeOut(tween(OrbitMotion.fast))
+            },
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
@@ -153,6 +171,7 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
                     .shadow(8.dp, OrbitShapes.medium)
                     .clip(OrbitShapes.medium)
                     .background(colors.surfaceElevated)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -174,7 +193,7 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
                             current.onAction?.invoke()
                         },
                         colors = ButtonDefaults.textButtonColors(textColor = colors.accent),
-                        minHeight = 32.dp,
+                        minHeight = 48.dp,
                     )
                 }
             }
@@ -208,7 +227,7 @@ fun OrbitFab(
         label = "fab-press",
     )
     val longPress: () -> Unit = {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        performOrbitHaptic(haptics, OrbitHapticAction.LONG_PRESS)
         onLongClick()
     }
     val pressModifier = Modifier.graphicsLayer {
@@ -229,7 +248,10 @@ fun OrbitFab(
                     .fillMaxSize()
                     .clip(CircleShape)
                     .border(1.dp, colors.outline.copy(alpha = 0.85f), CircleShape)
-                    .semantics { contentDescription = "新建任务" }
+                    .semantics {
+                        contentDescription = "新建任务"
+                        role = Role.Button
+                    }
                     .combinedClickable(
                         interactionSource = interactionSource,
                         indication = LocalIndication.current,
@@ -250,7 +272,10 @@ fun OrbitFab(
             .shadow(6.dp, CircleShape)
             .clip(CircleShape)
             .background(colors.accent)
-            .semantics { contentDescription = "新建任务" }
+            .semantics {
+                contentDescription = "新建任务"
+                role = Role.Button
+            }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
