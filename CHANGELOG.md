@@ -33,6 +33,13 @@
 - **性能优化**：标签筛选倒排索引候选裁剪、快速添加解析单条缓存、最新上游 `perf_interact`/`present_probe` 复采与生产 release 实窗验证。
 - 详细验收证据见 [`docs/71`](docs/71_rune-r58-e2e-2026-12-28.md)。
 
+### CMP 第四十五轮：运行时性能 1000× 3.0 / 功能覆盖 2.0 / UI 表现力 3.0（2026-12-28）
+
+- **运行时性能 1000×（3.0）**：新增 `TaskFilterIndex.kt`（项目/标签/完成态/优先级/截止日/提醒附件子任务/完成日 posting + 128 变更 overlay 折叠、`NO_PROJECT∩OPEN` 分诊候选），`OrbitRepository.searchQuery` 与 `taskList(keyword)` 接入候选剪枝（结构化未命中 20k **13,441×** / 100k **76,396×**、关键词过滤未命中 **5,576×** / **14,494×**）；`StatsAccumulator` 扩 `doneByYear`/`openDueByDay`/`openNoDue`/`openWithDue`/`openFavorite`/`openMyDayByDay`/`dueLoadByDay` 直方图与 `todaySummary`/`quickViewCounts`/`doneCountInYear`/`ungroupedOpenCount`，`TodayStrip`/`TaskListScreen`/`SidebarScreen`/`CalendarScreen`/`TriageScreen` 改读 O(1) 摘要（摘要加速比 20k **4,001×** / 100k **18,422×**）；`DerivedIndexes` 懒定位表 + `updateTask`/`toggleDone` 单次数组拷贝 + `SearchIndex.withChanges(changedActiveIndex)` 桶定位提示，100k 单任务勾选 **8.5→1.47ms**；记分板扩 19 条 gate（共 124 条）与第四十五轮源码守卫，`--self-test` 14/14。
+- **功能覆盖 2.0**：搜索 2.0（`AppSettings.recentSearches` 跨重启最近搜索、上限 8/去重/清洗、空查询最近搜索列表与单删/清空、7 个快捷筛选 chips、结果计数汇总）；矩阵视图长按多选/点选/勾选与批量条统一（并修复看板/表格/矩阵早退导致批量工具条不可达）；列表筛选弹层新增关键词输入接线 `TaskListOptions.keyword`，即时过滤走倒排候选并可一键清除。
+- **UI 表现力 3.0**：新增 `LazyItemScope.orbitItemMotion` 统一列表项淡入/退场/位置弹簧（覆盖主列表/看板/表格/搜索/Logbook/回收站/矩阵 + `contentType`，减弱动态直落）；抽取 `rememberCompletionFlash` 并扩展到看板/表格/搜索/矩阵行；四类行接入 `orbitPressHighlight` 与共享交互源；新增 `HapticPolicy` 纯函数策略（12 动作映射 TOGGLE_ON/TOGGLE_OFF/CONFIRM）接入任务行开关/勾选/看板拖拽/滑动行/日历拖拽。
+- **验证**：新增 `Round45RuntimeTest` 3、`Round45FeatureTest` 3、`Round45FeatureUiTest` 3、`Round45ExpressionTest` 1、`Round45ExpressionUiTest` 2 例；全量 `desktopTest --rerun-tasks` **479/479 ×2**（133 suites，0 fail / 0 skip，17m32s / 15m28s）；10 项静态/发版门禁 ×2 全绿；`cmp-scorecard --run --gate` `SCORECARD_OK`、`--self-test` 14/14；Debug APK **20,542,470 B** / Release unsigned **4,148,381 B** / desktop app **136,381,775 B（247 文件）**；`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`；满分验收矩阵 **40/40** 见 `docs/满分验收矩阵-CMP-2026-12-28.md`（外部宿主边界如实登记）。
+
 ### GPUI 新建抽屉让位标题栏并改为 Arke 浮卡（2026-12-27）
 
 - 新建任务抽屉的遮罩与面板从 48px 标题栏下沿开始（`top(TOOLBAR_HEIGHT)`），不再压住搜索框、窗口置顶与最小化/最大化/关闭按钮及拖动区，补齐与 Tauri Sheet 蓝本 DL-08「抽屉让位标题栏」的偏差。
