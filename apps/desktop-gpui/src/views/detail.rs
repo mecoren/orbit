@@ -3256,6 +3256,9 @@ impl DetailDrawer {
                 .text_size(crate::theme::font(p.detail_title_size()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if done { p.muted } else { p.ink })
+                // 窄面板（348）下标题最多三行再省略：优先级动作占用头部宽度后
+                // 单行会只剩几个字，三行容纳常见中文标题，又不无限撑高头部。
+                .line_clamp(3)
                 .child(task.title.clone())
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.begin_title_edit(window, cx);
