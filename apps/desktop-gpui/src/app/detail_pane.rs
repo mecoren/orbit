@@ -80,6 +80,8 @@ impl OrbitApp {
                     .top_0()
                     .bottom_0()
                     .right_0()
+                    // 覆盖模式压在列表纸面上：occlude 截断命中测试，滚轮不得穿透滚动背后列表。
+                    .occlude()
                     .pr(gap)
                     .pb(gap)
                     .flex()

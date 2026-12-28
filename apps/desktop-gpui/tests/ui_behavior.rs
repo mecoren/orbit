@@ -8,13 +8,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, FocusHandle, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, Render, TestAppContext, Window, div, point, px,
+    App, Context, Entity, FocusHandle, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent, ScrollHandle,
+    ScrollSource, TestAppContext, TouchPhase, Window, div, point, px,
 };
 use orbit_gpui::theme::Palette;
-use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuItem};
+use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuHostGlobal, MenuItem};
 use orbit_gpui::ui::splitter::{self, ResizeGuide, SplitPointer, SplitPreview, SplitSide};
 use orbit_gpui::ui::widgets::{self, ButtonKind};
+use orbit_gpui::views::command_palette::CommandPalette;
+use orbit_gpui::views::date_picker::DatePicker;
 
 struct CounterView {
     clicks: Rc<Cell<usize>>,
@@ -690,4 +693,224 @@ fn splitter_drag_tracks_pointer_outside_handle_and_commits_on_release(cx: &mut T
     });
     assert_eq!(preview_state(cx), None, "详情松手后预览线应消失");
     assert_eq!(details_width.get(), expected, "详情松手应提交宽度");
+}
+
+// ───────────────────────── 弹层滚轮隔离 ─────────────────────────
+
+fn dispatch_scroll_event(window: &mut Window, x: f32, y: f32, delta: ScrollDelta, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta,
+            modifiers: Default::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        }),
+        cx,
+    );
+}
+
+/// 背景可滚列表（走生产 `scrollbar::scrolled` 的滚轮滑行链路）+ 三个生产浮层
+/// （日期选择 / 命令面板 / 菜单）的最小装配。
+struct OverlayScrollDemo {
+    scroll: ScrollHandle,
+    picker: Entity<DatePicker>,
+    palette: Entity<CommandPalette>,
+    menu: Entity<MenuHost>,
+}
+
+impl OverlayScrollDemo {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            scroll: ScrollHandle::new(),
+            picker: cx.new(|cx| DatePicker::new(window, cx)),
+            palette: cx.new(|cx| CommandPalette::new(window, cx)),
+            menu: cx.new(|cx| MenuHost::new(window, cx)),
+        }
+    }
+}
+
+impl Render for OverlayScrollDemo {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = div()
+            .id("overlay-demo-list")
+            .size_full()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .child(div().w_full().h(px(4000.)));
+        let scrolled = orbit_gpui::ui::scrollbar::scrolled(
+            &self.scroll,
+            orbit_gpui::ui::smooth_scroll::glide_key("overlay-demo-list"),
+            false,
+            cx.entity().entity_id(),
+            "overlay-demo-scrollbar",
+            list,
+        )
+        .size_full();
+        div()
+            .relative()
+            .size_full()
+            .child(scrolled)
+            .child(self.picker.clone())
+            .child(self.palette.clone())
+            .child(self.menu.clone())
+    }
+}
+
+/// 日期选择器（全窗遮罩弹层）打开时，滚轮不得穿透滚动背后列表；关闭时正常滚动。
+#[gpui::test]
+fn date_picker_overlay_blocks_background_list_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| OverlayScrollDemo::new(window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        window.draw(cx).clear(cx);
+    });
+
+    // 对照组：弹层关闭时滚轮正常滚动列表。
+    cx.update(|window, cx| {
+        dispatch_scroll_event(
+            window,
+            60.,
+            200.,
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        );
+    });
+    assert!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)) < 0.,
+        "对照组：弹层关闭时背景列表应能滚动"
+    );
+
+    cx.update(|_, cx| {
+        view.update(cx, |demo, _| {
+            demo.scroll.set_offset(point(px(0.), px(0.)));
+        });
+    });
+    // 打开日期选择器并绘制一帧，让浮层命中盒进入本帧。
+    cx.update(|window, cx| {
+        let picker = view.read(cx).picker.clone();
+        picker.update(cx, |picker, cx| picker.open(None, "选择日期", cx));
+        window.draw(cx).clear(cx);
+    });
+    // 遮罩空白处滚轮不得滚动背后列表。
+    cx.update(|window, cx| {
+        dispatch_scroll_event(
+            window,
+            60.,
+            200.,
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        );
+    });
+    assert_eq!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)),
+        0.,
+        "日期选择器打开时遮罩上的滚轮不得穿透滚动背后列表"
+    );
+    // 弹层卡片上滚轮同样不得滚动背后列表。
+    cx.update(|window, cx| {
+        let vp = window.viewport_size();
+        dispatch_scroll_event(
+            window,
+            f32::from(vp.width) / 2.,
+            f32::from(vp.height) / 2.,
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        );
+    });
+    assert_eq!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)),
+        0.,
+        "日期选择器卡片上的滚轮不得穿透滚动背后列表"
+    );
+}
+
+/// 命令面板（全窗遮罩浮层）打开时，滚轮不得穿透滚动背后列表。
+#[gpui::test]
+fn command_palette_overlay_blocks_background_list_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| OverlayScrollDemo::new(window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        dispatch_scroll_event(
+            window,
+            60.,
+            200.,
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        );
+    });
+    assert_eq!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)),
+        0.,
+        "命令面板打开时滚轮不得穿透滚动背后列表"
+    );
+}
+
+/// 菜单打开时指针在菜单外的行滚轮不得滚动背后列表（菜单层为点击穿透不 occlude，
+/// 必须由滚轮捕获层识别菜单并放行给菜单层 `.on_scroll` 拦截）。
+#[gpui::test]
+fn open_menu_blocks_background_list_wheel(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| OverlayScrollDemo::new(window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let menu = view.read(cx).menu.clone();
+        cx.set_global(MenuHostGlobal(menu));
+        window.draw(cx).clear(cx);
+    });
+
+    // 对照组：菜单关闭时行滚轮经 wheel_glide 滑行后应滚动列表。
+    cx.update(|window, cx| {
+        dispatch_scroll_event(window, 400., 300., ScrollDelta::Lines(point(0., -3.)), cx);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)) < 0.,
+        "对照组：菜单关闭时行滚轮应能滚动背景列表"
+    );
+
+    cx.update(|_, cx| {
+        view.update(cx, |demo, _| {
+            demo.scroll.set_offset(point(px(0.), px(0.)));
+        });
+    });
+    // 打开菜单（锚在左上角），指针 (400, 300) 落在菜单卡之外。
+    cx.update(|window, cx| {
+        let menu = view.read(cx).menu.clone();
+        let items = vec![MenuItem::new("查看详情"), MenuItem::new("删除任务")];
+        menu.update(cx, |host, cx| {
+            host.open(
+                MenuAnchor::Point(point(px(24.), px(24.))),
+                items,
+                window,
+                cx,
+            )
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        dispatch_scroll_event(window, 400., 300., ScrollDelta::Lines(point(0., -3.)), cx);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)),
+        0.,
+        "菜单打开时菜单外的行滚轮不得穿透滚动背后列表"
+    );
 }

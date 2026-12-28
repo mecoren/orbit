@@ -5033,6 +5033,7 @@ impl Render for DetailDrawer {
                     .id("detail-lightbox")
                     .absolute()
                     .inset_0()
+                    .occlude()
                     .bg(Hsla::from(rgb(0x000000)).opacity(0.72))
                     .flex()
                     .flex_col()
@@ -5080,6 +5081,7 @@ impl Render for DetailDrawer {
             .id("detail-mask")
             .absolute()
             .inset_0()
+            .occlude()
             .bg(mask_color())
             .on_mouse_down(
                 MouseButton::Left,

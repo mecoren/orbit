@@ -1354,6 +1354,8 @@ impl Render for SavedFilterDialog {
             .id("saved-filter-overlay")
             .absolute()
             .inset_0()
+            // 模态层 occlude 截断命中测试：滚动事件不得穿透到背后列表。
+            .occlude()
             .flex()
             .items_center()
             .justify_center()

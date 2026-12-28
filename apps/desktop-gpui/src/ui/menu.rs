@@ -1502,6 +1502,62 @@ impl MenuHost {
     }
 }
 
+impl MenuHost {
+    /// 菜单打开且指针落在主菜单卡与子菜单之外时返回 true。
+    ///
+    /// 菜单层为保留「点菜单外同一次点击落到下方控件」不 `occlude`（点击可穿透），
+    /// 但滚轮不得滚动背后页面（Argus `menus.rs:1017`）：`scrollbar::wheel_scroll`
+    /// 的捕获监听早于菜单层气泡 `.on_scroll` 执行，需要在此提前让路。
+    pub fn blocks_background_scroll(
+        &self,
+        position: Point<Pixels>,
+        viewport: Size<Pixels>,
+    ) -> bool {
+        let Some(state) = &self.state else {
+            return false;
+        };
+        let inside = |origin: Point<Pixels>, size: Size<Pixels>| {
+            position.x >= origin.x
+                && position.x <= origin.x + size.width
+                && position.y >= origin.y
+                && position.y <= origin.y + size.height
+        };
+        let (open_w, open_h) = opening_size(
+            f32::from(state.size.width),
+            f32::from(state.size.height),
+            state.layout.limited_width,
+            state.enter_scale,
+        );
+        let origin = menu_origin(state.anchor, size(px(open_w), px(open_h)), viewport);
+        if inside(origin, state.size) {
+            return false;
+        }
+        // 子菜单卡自身 occlude，但指针在子菜单内时仍要放行子菜单自身的滚动；
+        // 落位公式与渲染共用 `submenu_placement`（父菜单滚动后同样跟随）。
+        if let Some(sub) = &state.sub
+            && state.items.get(sub.owner).is_some()
+        {
+            let owner_top = state.layout.tops.get(sub.owner).copied().unwrap_or(0.)
+                + f32::from(state.scroll.offset().y);
+            let (x, y) = submenu_placement(
+                f32::from(state.origin.x),
+                f32::from(state.origin.y),
+                f32::from(state.size.width),
+                owner_top,
+                f32::from(sub.size.width * state.enter_scale),
+                f32::from(sub.size.width),
+                f32::from(sub.size.height),
+                f32::from(viewport.width),
+                f32::from(viewport.height),
+            );
+            if inside(point(px(x), px(y)), sub.size) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 impl Render for MenuHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(state) = &self.state else {

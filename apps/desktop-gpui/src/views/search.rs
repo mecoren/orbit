@@ -1180,6 +1180,8 @@ impl SearchOverlay {
             .id("search-scrim")
             .absolute()
             .inset_0()
+            // 全窗遮罩必须 occlude：截断命中测试，避免滚轮穿透滚动背后列表。
+            .occlude()
             .bg(motion::scrim(palette))
             .on_mouse_down(
                 MouseButton::Left,

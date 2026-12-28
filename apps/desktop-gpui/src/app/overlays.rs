@@ -264,6 +264,8 @@ impl OrbitApp {
             .id("help-overlay")
             .absolute()
             .inset_0()
+            // 模态层 occlude 截断命中测试：点击落在本层关闭，滚轮不得穿透到背后列表。
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -344,6 +346,8 @@ impl OrbitApp {
             .id("comment-overlay")
             .absolute()
             .inset_0()
+            // 模态层 occlude 截断命中测试：点击落在本层关闭，滚轮不得穿透到背后列表。
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -586,6 +590,8 @@ impl OrbitApp {
             .id("confirm-overlay")
             .absolute()
             .inset_0()
+            // 模态层 occlude 截断命中测试：点击落在本层关闭，滚轮不得穿透到背后列表。
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -944,6 +950,8 @@ impl OrbitApp {
             .id("edit-project-overlay")
             .absolute()
             .inset_0()
+            // 模态层 occlude 截断命中测试：点击落在本层关闭，滚轮不得穿透到背后列表。
+            .occlude()
             .flex()
             .items_center()
             .justify_center()

@@ -2079,6 +2079,8 @@ impl Render for CreateDrawer {
             .id("create-mask")
             .absolute()
             .inset_0()
+            // 遮罩必须 occlude：仅 on_mouse_down 的命中盒为 Normal，滚轮仍会穿透滚动背后列表。
+            .occlude()
             .bg(mask_color())
             .on_mouse_down(
                 MouseButton::Left,

@@ -113,7 +113,7 @@ pub(crate) struct Scrollbar {
 ///
 /// `scroller` 需自行设置尺寸 / `overflow` 并调用 `.track_scroll(handle)`；
 /// 返回的容器已 `relative`，调用方可继续追加 `flex_1` / `min_h_0` 等布局样式。
-pub(crate) fn scrolled(
+pub fn scrolled(
     handle: &ScrollHandle,
     key: u64,
     dark: bool,
@@ -793,6 +793,18 @@ fn wheel_scroll(
                     || !hitbox.should_handle_scroll(window)
                 {
                     return;
+                }
+                // 菜单不 occlude（保留菜单外点击穿透），命中测试不会截断背后滚动容器；
+                // 捕获监听又早于菜单层气泡 `.on_scroll` 执行，必须在此主动让路，
+                // 否则菜单打开时行滚轮仍会滚穿背后列表（指针在菜单卡/子菜单内照常滚动菜单）。
+                if let Some(host) = cx.try_global::<crate::ui::menu::MenuHostGlobal>() {
+                    let host = host.0.clone();
+                    if host
+                        .read(cx)
+                        .blocks_background_scroll(event.position, window.viewport_size())
+                    {
+                        return;
+                    }
                 }
                 // A wheel set to scroll one screen at a time is delivered as
                 // lines by the platform; precise pixel deltas stay with the
