@@ -71,21 +71,24 @@ object TaskQuery {
         projectIds: Set<Long>,
     ): List<Task> = filterInternal(tasks, spec, options, projectIds, null)
 
-    /** 仓库内部：带关键词倒排候选集（仅保证超集，最终仍走 contains 精确校验）。 */
+    /**
+     * 仓库内部：带倒排候选集（仅保证超集，最终仍走完整精确校验）。候选集可来自
+     * 关键词倒排或列表结构化过滤倒排（第四十六轮），入口统一为前置成员判定。
+     */
     internal fun filterWithCandidates(
         tasks: List<Task>,
         spec: TaskListSpec,
         options: TaskListOptions,
         projectIds: Set<Long>,
-        keywordCandidates: LongHashSet,
-    ): List<Task> = filterInternal(tasks, spec, options, projectIds, keywordCandidates)
+        allowedIds: LongHashSet,
+    ): List<Task> = filterInternal(tasks, spec, options, projectIds, allowedIds)
 
     private fun filterInternal(
         tasks: List<Task>,
         spec: TaskListSpec,
         options: TaskListOptions,
         projectIds: Set<Long>,
-        keywordCandidates: LongHashSet?,
+        allowedIds: LongHashSet?,
     ): List<Task> {
         val today = todayLocal().epochDay()
         val conditions = spec.conditions
@@ -100,6 +103,7 @@ object TaskQuery {
         val out = ArrayList<Task>(tasks.size)
         for (task in tasks) {
             if (task.inTrash) continue
+            if (allowedIds != null && task.id !in allowedIds) continue
             if (spec.projectId != null) {
                 if (task.projectId == null || task.projectId !in projectScope) continue
             } else if (spec.ungrouped) {
@@ -112,7 +116,6 @@ object TaskQuery {
             if (priorityFilter.isNotEmpty() && task.priority !in priorityFilter) continue
             if (labelFilter.isNotEmpty() && task.labelIds.none(labelFilter::contains)) continue
             if (hasKeyword) {
-                if (keywordCandidates != null && task.id !in keywordCandidates) continue
                 if (!task.title.contains(keyword, ignoreCase = true) &&
                     task.description?.contains(keyword, ignoreCase = true) != true
                 ) {

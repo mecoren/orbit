@@ -152,6 +152,43 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], singleToggleAvgMs: 50 } } },
     baseline: { ...base, gates: { '100000.singleToggleAvgMs': { op: '<=', limit: 10 } } },
   });
+  // 第四十六轮新增负向断言（命中候选 / 列表 / 筛选器 / 日历 / Logbook / 提醒 / 关联索引 / 写路径）。
+  const lowSearchHit = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], searchHitSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.searchHitSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowListMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], listStructuredMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.listStructuredMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowSavedMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], savedFilterMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.savedFilterMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowCalendarMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], calendarRangeMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.calendarRangeMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const highCalendarHit = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], calendarRangeHitMs: 30 } } },
+    baseline: { ...base, gates: { '100000.calendarRangeHitMs': { op: '<=', limit: 20 } } },
+  });
+  const lowLogbookMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], logbookMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.logbookMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowReminderMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], reminderLookupSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.reminderLookupSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowRelationLookup = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], relationLookupSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.relationLookupSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const highCommentLatency = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], addCommentAvgMs: 9 } } },
+    baseline: { ...base, gates: { '100000.addCommentAvgMs': { op: '<=', limit: 6 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -166,6 +203,15 @@ function selfTest() {
     ['summary speedup below 1000x fails', lowSummary.failures.length > 0],
     ['summary after edit latency over cap fails', highSummaryAfterEdit.failures.length > 0],
     ['single toggle latency over cap fails', highToggle.failures.length > 0],
+    ['search hit speedup below 1000x fails', lowSearchHit.failures.length > 0],
+    ['list structured miss speedup below 1000x fails', lowListMiss.failures.length > 0],
+    ['saved filter miss speedup below 1000x fails', lowSavedMiss.failures.length > 0],
+    ['calendar range miss speedup below 1000x fails', lowCalendarMiss.failures.length > 0],
+    ['calendar range hit latency over cap fails', highCalendarHit.failures.length > 0],
+    ['logbook miss speedup below 1000x fails', lowLogbookMiss.failures.length > 0],
+    ['reminder lookup speedup below 1000x fails', lowReminderMiss.failures.length > 0],
+    ['relation lookup speedup below 1000x fails', lowRelationLookup.failures.length > 0],
+    ['comment write latency over cap fails', highCommentLatency.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -236,6 +282,47 @@ function sourceGuards() {
   if (!todayStrip.includes('summary: TodaySummary')) {
     failures.push('TodayStrip 未接仓库增量摘要');
   }
+  // 第四十六轮：日历/Logbook/周回顾/保存筛选器/提醒/关联索引、搜索命中与写路径替换不得被绕过。
+  const filterIndex = existsSync(filterIndexPath) ? readFileSync(filterIndexPath, 'utf8') : '';
+  for (const token of ['fun listCandidates(', 'fun conditionsCandidates(', 'fun calendarDay(', 'fun dueBetween(', 'fun reminderCandidates(', 'fun stalledOpenCandidates(', 'fun updatedDay(']) {
+    if (!filterIndex.includes(token)) failures.push(`TaskFilterIndex 缺少第四十六轮能力：${token}`);
+  }
+  for (const token of ['fun tasksDueBetween(', 'fun tasksDueOn(', 'fun tasksForCalendarDay(', 'fun logbookTasks(', 'fun savedFilterTasks(', 'fun savedFilterCount(', 'fun weeklyReview(', 'fun pendingReminders(', 'fun openReminderPairs(', 'RelationIndex(', 'tasksAllowedInOrder(', 'replaceTasksById(']) {
+    if (!repo.includes(token)) failures.push(`OrbitRepository 缺少第四十六轮索引接口：${token}`);
+  }
+  const relationIndexPath = path.join(common, 'RelationIndex.kt');
+  if (!existsSync(relationIndexPath)) {
+    failures.push('缺少 RelationIndex.kt');
+  } else {
+    const relationIndex = readFileSync(relationIndexPath, 'utf8');
+    if (!relationIndex.includes('fun of(') || !relationIndex.includes('fun count(')) {
+      failures.push('RelationIndex 缺少 of/count 查询入口');
+    }
+  }
+  const appShell = readFileSync(path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'App.kt'), 'utf8');
+  if (!repo.includes('pendingReminders(now).forEach')) {
+    failures.push('syncRemindersNow 未走 pendingReminders 候选');
+  }
+  if (!appShell.includes('repo.pendingReminders(now)') || !appShell.includes('repo.dueReminders(now).forEach')) {
+    failures.push('App.kt 提醒启动路径未走 pendingReminders/dueReminders 候选');
+  }
+  const calendarScreen = readFileSync(path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'screens', 'CalendarScreen.kt'), 'utf8');
+  for (const token of ['tasksDueBetween(', 'tasksDueOn(', 'tasksForCalendarDay(']) {
+    if (!calendarScreen.includes(token)) failures.push(`CalendarScreen 未接索引查询：${token}`);
+  }
+  const logbookScreen = readFileSync(path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'screens', 'LogbookScreen.kt'), 'utf8');
+  if (!logbookScreen.includes('logbookTasks(')) failures.push('LogbookScreen 未接 logbookTasks');
+  const savedFiltersScreen = readFileSync(path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'screens', 'SavedFiltersScreen.kt'), 'utf8');
+  if (!savedFiltersScreen.includes('savedFilterTasks(') || !savedFiltersScreen.includes('savedFilterCount(')) {
+    failures.push('SavedFiltersScreen 未接 savedFilterTasks/savedFilterCount');
+  }
+  const weeklyReviewSheet = readFileSync(path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'sheets', 'WeeklyReviewSheet.kt'), 'utf8');
+  if (!weeklyReviewSheet.includes('weeklyReview(')) failures.push('WeeklyReviewSheet 未接仓库 weeklyReview');
+  if ((repo.match(/updateTaskInData\(d, /g) ?? []).length < 18 || !repo.includes('replaceTasksById(d, ')) {
+    failures.push('OrbitRepository 单任务写路径未统一走 updateTaskInData/replaceTasksById 定位替换');
+  }
+  const commentBlock = repo.slice(repo.indexOf('fun addComment('), repo.indexOf('fun deleteComment('));
+  if (commentBlock.includes('d.tasks.map')) failures.push('addComment 仍为全表 map 拷贝');
   return failures;
 }
 

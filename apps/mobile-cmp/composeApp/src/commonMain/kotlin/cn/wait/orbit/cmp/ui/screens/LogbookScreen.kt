@@ -29,7 +29,6 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.TaskGrouping
-import cn.wait.orbit.cmp.data.filterLogbook
 import cn.wait.orbit.cmp.data.summarizeLogbook
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -56,7 +55,7 @@ private val LogbookRanges =
 
 /**
  * Logbook 完成历史：按本地完成日倒序分组，支持项目/时间范围筛选、恢复与删除撤销。
- * 分组口径复用 [TaskGrouping.groupDoneByDay]；过滤/摘要为 [filterLogbook]/[summarizeLogbook] 纯函数。
+ * 分组口径复用 [TaskGrouping.groupDoneByDay]；过滤走仓库倒排候选（[cn.wait.orbit.cmp.data.OrbitRepository.logbookTasks]），摘要为 [summarizeLogbook] 纯函数。
  */
 @Composable
 fun LogbookScreen(state: OrbitAppState) {
@@ -67,10 +66,10 @@ fun LogbookScreen(state: OrbitAppState) {
     var rangeDays by remember { mutableStateOf<Int?>(null) }
     val today = todayLocal()
     val todayDay = today.epochDay()
-    val activeTasks = remember(repo.tasksRevision) { repo.activeTasks }
+    // 第四十六轮：完成日/项目/完成态倒排候选剪枝，不再每次切档扫描全量 activeTasks。
     val filtered =
-        remember(activeTasks, projectId, rangeDays, todayDay) {
-            filterLogbook(activeTasks, todayDay, rangeDays, projectId)
+        remember(repo.tasksRevision, projectId, rangeDays, todayDay) {
+            repo.logbookTasks(todayDay, rangeDays, projectId)
         }
     val summary = remember(filtered) { summarizeLogbook(filtered) }
     val groups = remember(filtered, today) { TaskGrouping.groupDoneByDay(filtered, today) }
