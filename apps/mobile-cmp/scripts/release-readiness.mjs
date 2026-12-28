@@ -319,13 +319,11 @@ function main() {
       {
         label: '性能基线陈旧版本',
         needle: '性能基线 measured 版本',
-        mutate: (s) => ({
-          ...s,
-          baseline: s.baseline.replace(
-            /"versionName":\s*"[^"]+"/,
-            '"versionName": "0.0.0-stale"',
-          ),
-        }),
+        mutate: (s) => {
+          const parsed = JSON.parse(s.baseline);
+          parsed.measured.environment.versionName = '0.0.0-stale';
+          return { ...s, baseline: JSON.stringify(parsed, null, 2) };
+        },
       },
       {
         label: '预览通道工作流缺失版本改写',
