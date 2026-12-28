@@ -19,6 +19,17 @@ enum class TaskViewMode(val label: String) {
 @Serializable
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** 底栏样式（参考 c001apk BarStyles）：OS4 玻璃胶囊 / 悬浮图标胶囊 / 经典贴边栏。 */
+enum class BottomBarStyle(val label: String) {
+    OS4("OS4 玻璃"),
+    FLOATING("悬浮"),
+    CLASSIC("经典"),
+}
+
+/** 容错解析底栏样式（未知/空值回落 OS4，兼容旧数据与旧备份）。 */
+fun resolveBottomBarStyle(raw: String): BottomBarStyle =
+    runCatching { BottomBarStyle.valueOf(raw.trim().uppercase()) }.getOrDefault(BottomBarStyle.OS4)
+
 /** 底部导航模块池：枚举序 = 分支序，前 4 进底栏，其余进「更多」。 */
 @Serializable
 enum class NavModule(
@@ -432,6 +443,8 @@ data class AppSettings(
     val oledBlack: Boolean = false,
     /** 高对比度（加强正文/次要文字与描边对比；本机外观偏好）。 */
     val highContrast: Boolean = false,
+    /** 底栏样式（BottomBarStyle.name：OS4 / FLOATING / CLASSIC；本机外观偏好，未知值回落 OS4）。 */
+    val bottomBarStyle: String = "OS4",
     /** 命令面板最近使用（CommandId.name 列表，上限 6，最新在前；本机偏好，未知 id 读取时忽略）。 */
     val recentCommands: List<String> = emptyList(),
     /** 最近搜索（上限 8、最新在前；本机偏好，读取时清洗，不随导入/同步覆盖）。 */

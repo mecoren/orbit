@@ -95,7 +95,7 @@ class SettingsSubpagesParityTest {
     }
 
     @Test
-    fun appearanceUsesFourDropdownPreferenceRows() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+    fun appearanceUsesFiveDropdownPreferenceRows() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
         val repo = OrbitRepository(SubpagesStorage())
         openSettings(repo)
         scrollSettingsTo("外观设置")
@@ -105,11 +105,13 @@ class SettingsSubpagesParityTest {
         onNodeWithText("字号").assertExists()
         onNodeWithText("字重").assertExists()
         onNodeWithText("主题色").assertExists()
+        onNodeWithText("底栏样式").performScrollTo().assertExists()
         onAllNodesWithText("跟随系统")[0].assertExists()
         onNodeWithText("亮暗随系统或手动指定").assertExists()
         onNodeWithText("全文文本缩放档位").assertExists()
         onNodeWithText("标题与正文的笔画粗细").assertExists()
         onNodeWithText("强调色与整套表面配色").assertExists()
+        onNodeWithText("底部导航栏形态（OS4 玻璃 / 悬浮 / 经典）").assertExists()
         onAllNodesWithText("浅色")[0].assertExists()
         onAllNodesWithText("深色")[0].assertExists()
 
@@ -133,15 +135,27 @@ class SettingsSubpagesParityTest {
         waitForIdle()
         assertEquals(500, repo.settings.fontWeight)
 
+        // 底栏样式下拉：OS4 玻璃 / 悬浮 / 经典
+        onNodeWithText("底栏样式").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("悬浮").performClick()
+        waitForIdle()
+        assertEquals("FLOATING", repo.settings.bottomBarStyle)
+        onNodeWithText("底栏样式").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("经典").performClick()
+        waitForIdle()
+        assertEquals("CLASSIC", repo.settings.bottomBarStyle)
+
         // 主题色 → 自定义（嵌套取色弹层可开可取消）→ 选预设色
-        onNodeWithText("主题色").performClick()
+        onNodeWithText("主题色").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("自定义…").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("自定义颜色").assertExists()
         onNodeWithText("取消").performClick()
         waitForIdle()
-        onNodeWithText("主题色").performClick()
+        onNodeWithText("主题色").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("红").performClick()
         waitForIdle()
