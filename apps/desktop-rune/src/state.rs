@@ -857,6 +857,22 @@ type StatsProjectCache = (u64, std::rc::Rc<std::collections::HashMap<i64, (i64, 
 /// 关联搜索索引条目：(任务 id, 小写标题, 原标题)。
 type RelationEntry = (i64, std::sync::Arc<str>, std::sync::Arc<str>);
 
+/// 快速添加 chips 缓存键：输入/工具选项/视图默认/取消代次/快照代次/今日口径任一变化即失效。
+#[derive(Clone, PartialEq, Eq)]
+struct QaChipsKey {
+    text: String,
+    quick: QuickView,
+    due: Option<i64>,
+    reminder: Option<i64>,
+    priority: Option<i32>,
+    project: Option<i64>,
+    project_cleared: bool,
+    default_project: Option<i64>,
+    dismissed_gen: u64,
+    snapshot_gen: u64,
+    today: i64,
+}
+
 /// Logbook 完成摘要（活跃天数 / 最近完成时刻 / 当前可见数 / 快照完成总数）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogbookSummary {
@@ -1018,6 +1034,8 @@ pub struct State {
     pub qa_dismissed: HashSet<String>,
     /// 快速添加解析/候选缓存失效代次：取消 chip / 清空输入时递增。
     pub qa_dismissed_gen: u64,
+    /// 快速添加 chips 单条缓存（同输入/选项中框零重复 NLP 解析与项目/标签扫描）。
+    qa_chips_cache: std::cell::RefCell<Option<(QaChipsKey, std::rc::Rc<Vec<(String, String)>>)>>,
     /// 底部悬浮快速添加是否处于指针悬停（仅 hover 触发，离开待办页清零）。
     pub quick_add_hovered: bool,
     /// 快速添加输入框是否聚焦（TextInput `on_focus_change` 同步；提交/Esc 主动失焦）。
@@ -1399,6 +1417,10 @@ pub struct State {
     base_gen: u64,
     /// 上次建基线行时的快照指纹：测试/外部直接替换 `snapshot` 时也能失效缓存。
     base_key: (usize, i64, i64, i64),
+    /// 标签反查索引：`(snapshot_gen, label_id → 升序 base_refs 下标)`；
+    /// 列表标签筛选只克隆候选行，避免全表 `task_label_index` 查找。
+    pub label_task_index_cache:
+        std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, Vec<usize>>>)>>,
     /// 基线行的「今日」口径（跨日强制重建 due_text）。
     base_today: i64,
     pub task_refs: std::rc::Rc<Vec<TaskRef>>,
@@ -1581,6 +1603,7 @@ impl Default for State {
             qa_project_cleared: false,
             qa_dismissed: HashSet::new(),
             qa_dismissed_gen: 0,
+            qa_chips_cache: std::cell::RefCell::new(None),
             quick_add_hovered: false,
             quick_add_focused: false,
             password: TextEdit::new(""),
@@ -1838,6 +1861,7 @@ impl Default for State {
             base_refs: std::rc::Rc::new(Vec::new()),
             base_gen: u64::MAX,
             base_key: (0, 0, 0, 0),
+            label_task_index_cache: std::cell::RefCell::new(None),
             base_today: 0,
             task_refs: std::rc::Rc::new(Vec::new()),
             relation_index: std::cell::RefCell::new(None),
@@ -2139,6 +2163,34 @@ impl State {
         self.quick.label().to_string()
     }
 
+    /// 标签反查索引表（按 snapshot_gen 缓存单份 Rc：同快照反复筛选共享）。
+    fn label_task_index_map(&self, snapshot: &Snapshot) -> std::rc::Rc<HashMap<i64, Vec<usize>>> {
+        {
+            let cache = self.label_task_index_cache.borrow();
+            if let Some((generation, map)) = &*cache
+                && *generation == self.snapshot_gen
+            {
+                return map.clone();
+            }
+        }
+        let task_ids: Vec<i64> = snapshot.tasks.iter().map(|task| task.id).collect();
+        let map = std::rc::Rc::new(logic::build_label_task_index(
+            &task_ids,
+            &snapshot.task_label_index,
+        ));
+        *self.label_task_index_cache.borrow_mut() = Some((self.snapshot_gen, map.clone()));
+        map
+    }
+
+    /// 当前标签反查索引缓存代次（None = 未建；测试/性能探针观测用）。
+    pub fn label_cache_generation(&self) -> Option<u64> {
+        let cache = self.label_task_index_cache.borrow();
+        match &*cache {
+            Some((generation, _)) => Some(*generation),
+            None => None,
+        }
+    }
+
     /// Logbook 摘要（活跃完成天数 / 最近完成时刻 / 当前可见条数 / 快照完成总数）。
     /// 按 rows_gen 缓存：逐帧渲染只读缓存，50k 已完成库不重复扫行表。
     pub fn logbook_summary(&self) -> LogbookSummary {
@@ -2279,7 +2331,21 @@ impl State {
             || self.label_filter.is_some()
             || logbook_filtered;
         if narrowed {
-            let mut refs = self.base_refs.as_ref().clone();
+            // 标签筛选走反查索引候选裁剪（O(K) 行拷贝 + 其余过滤 retain），
+            // 不再整表克隆后逐行查 `task_label_index`；候选保持原快照顺序。
+            let label_index = self
+                .label_filter
+                .map(|label| (label, self.label_task_index_map(snapshot)));
+            let mut refs = if let Some((label, map)) = &label_index {
+                let candidates = map.get(label).map(Vec::as_slice).unwrap_or(&[]);
+                let base = &self.base_refs;
+                candidates
+                    .iter()
+                    .filter_map(|index| base.get(*index).cloned())
+                    .collect::<Vec<TaskRef>>()
+            } else {
+                self.base_refs.as_ref().clone()
+            };
             // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
             // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
             if let Some((_, _, conditions)) = &self.active_filter {
@@ -2312,14 +2378,6 @@ impl State {
             }
             if let Some(priority) = self.priority_filter {
                 refs.retain(|task| task.priority == priority);
-            }
-            if let Some(label) = self.label_filter {
-                refs.retain(|task| {
-                    snapshot
-                        .task_label_index
-                        .get(&task.id)
-                        .is_some_and(|labels| labels.contains(&label))
-                });
             }
             // Logbook 2.0：完成时间范围 + 项目筛选（仅作用于已完成视图）。
             if logbook_filtered {
@@ -5648,74 +5706,99 @@ impl State {
     /// 快加解析 chips（按当前文本 + 工具条选择；已取消的不显示）。
     ///
     /// 每项 = `(取消键, 文案)`；点 chip 写入 `qa_dismissed`，改词后键变自动重现。
-    pub fn qa_chips(&self) -> Vec<(String, String)> {
+    /// 结果按输入/工具/快捷视图/取消代次/快照/今日口径单条缓存（Rc 复用），
+    /// 逐帧渲染不重复 NLP 解析与项目/标签扫描。
+    pub fn qa_chips(&self) -> std::rc::Rc<Vec<(String, String)>> {
+        let today = logic::local_today_zero();
         let raw = self.quick_add.text.trim();
-        if raw.is_empty() {
-            return Vec::new();
-        }
-        let (projects, labels) = self.qa_candidates();
-        let parsed = logic::parse_quick_with(raw, logic::local_today_zero(), &projects, &labels);
-        let effective = self.qa_effective(&parsed);
-        let mut chips = Vec::new();
-        if let Some(due) = effective.due {
-            chips.push((
-                format!("due:{due}"),
-                logic::due_label(Some(due), logic::local_today_zero(), logic::now_ms()).0,
-            ));
-        }
-        if effective.priority > 0 {
-            chips.push((
-                format!("priority:{}", effective.priority),
-                logic::PRIORITY_LABELS[effective.priority.clamp(0, 5) as usize].to_string(),
-            ));
-        }
-        if let Some(id) = effective.project_id {
-            if let Some(project) = self
-                .snapshot
-                .as_ref()
-                .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+        let key = QaChipsKey {
+            text: raw.to_string(),
+            quick: self.quick,
+            due: self.qa_due,
+            reminder: self.qa_reminder,
+            priority: self.qa_priority,
+            project: self.qa_project,
+            project_cleared: self.qa_project_cleared,
+            default_project: self.qa_project_effective(),
+            dismissed_gen: self.qa_dismissed_gen,
+            snapshot_gen: self.snapshot_gen,
+            today,
+        };
+        {
+            let cache = self.qa_chips_cache.borrow();
+            if let Some((cached_key, chips)) = &*cache
+                && *cached_key == key
             {
-                chips.push((format!("project:{id}"), project.title.clone()));
+                return chips.clone();
             }
-        } else if let Some(name) = &effective.project_name {
-            chips.push((format!("project-name:{name}"), name.clone()));
         }
-        if !effective.labels.is_empty() {
-            chips.push((
-                format!("label:{}", effective.labels.join(",")),
-                effective.labels.join("、"),
-            ));
+        let mut chips = Vec::new();
+        if !raw.is_empty() {
+            let (projects, labels) = self.qa_candidates();
+            let parsed = logic::parse_quick_with(raw, today, &projects, &labels);
+            let effective = self.qa_effective(&parsed);
+            if let Some(due) = effective.due {
+                chips.push((
+                    format!("due:{due}"),
+                    logic::due_label(Some(due), today, logic::now_ms()).0,
+                ));
+            }
+            if effective.priority > 0 {
+                chips.push((
+                    format!("priority:{}", effective.priority),
+                    logic::PRIORITY_LABELS[effective.priority.clamp(0, 5) as usize].to_string(),
+                ));
+            }
+            if let Some(id) = effective.project_id {
+                if let Some(project) = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+                {
+                    chips.push((format!("project:{id}"), project.title.clone()));
+                }
+            } else if let Some(name) = &effective.project_name {
+                chips.push((format!("project-name:{name}"), name.clone()));
+            }
+            if !effective.labels.is_empty() {
+                chips.push((
+                    format!("label:{}", effective.labels.join(",")),
+                    effective.labels.join("、"),
+                ));
+            }
+            if let Some(minutes) = effective.duration {
+                chips.push((
+                    format!("duration:{minutes}"),
+                    format!("时长 {}", logic::duration_label(Some(minutes))),
+                ));
+            }
+            if let Some(rule) = effective.repeat {
+                chips.push((
+                    repeat_dismiss_key(rule.mode, rule.after, rule.weekdays),
+                    logic::RepeatDraft::from_columns(
+                        rule.mode,
+                        rule.after,
+                        rule.weekdays,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .summary(),
+                ));
+            }
+            if let Some(remind_at) = effective.reminder {
+                let label = chrono::Local
+                    .timestamp_millis_opt(remind_at)
+                    .single()
+                    .map(|time| time.format("%m-%d %H:%M").to_string())
+                    .unwrap_or_default();
+                chips.push((format!("reminder:{remind_at}"), format!("提醒 {label}")));
+            }
         }
-        if let Some(minutes) = effective.duration {
-            chips.push((
-                format!("duration:{minutes}"),
-                format!("时长 {}", logic::duration_label(Some(minutes))),
-            ));
-        }
-        if let Some(rule) = effective.repeat {
-            chips.push((
-                repeat_dismiss_key(rule.mode, rule.after, rule.weekdays),
-                logic::RepeatDraft::from_columns(
-                    rule.mode,
-                    rule.after,
-                    rule.weekdays,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                )
-                .summary(),
-            ));
-        }
-        if let Some(remind_at) = effective.reminder {
-            let label = chrono::Local
-                .timestamp_millis_opt(remind_at)
-                .single()
-                .map(|time| time.format("%m-%d %H:%M").to_string())
-                .unwrap_or_default();
-            chips.push((format!("reminder:{remind_at}"), format!("提醒 {label}")));
-        }
+        let chips = std::rc::Rc::new(chips);
+        *self.qa_chips_cache.borrow_mut() = Some((key, chips.clone()));
         chips
     }
 

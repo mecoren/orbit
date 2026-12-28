@@ -137,7 +137,7 @@ fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
         .center_y()
         .justify_center()
         .flex_wrap();
-    for (key, label) in chips {
+    for (key, label) in chips.iter() {
         let pressed = key.clone();
         bar = bar.child(
             row()
@@ -156,7 +156,7 @@ fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
                 .press(p.press)
                 .on_press(move |s: &mut State| s.dismiss_qa_chip(pressed.clone()))
                 .child(
-                    text(label)
+                    text(label.clone())
                         .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.accent),
                 )

@@ -1105,6 +1105,141 @@ mod tests {
         assert!(rt.find("restore-1").is_none());
     }
 
+    /// 性能：标签反查索引候选裁剪（等价线性过滤、保持顺序、按快照代次缓存）。
+    #[test]
+    fn label_task_index_prunes_and_reuses_per_snapshot() {
+        use crate::logic::{ListRow, build_label_task_index};
+        use crate::state::{Page, QuickView};
+        let task_label_index: std::collections::HashMap<i64, Vec<i64>> = [
+            (1, vec![7, 8]),
+            (2, vec![8]),
+            (3, vec![7]),
+            (4, vec![]),
+        ]
+        .into_iter()
+        .collect();
+        let pure = build_label_task_index(&[1, 2, 3, 4], &task_label_index);
+        assert_eq!(pure.get(&7), Some(&vec![0, 2]));
+        assert_eq!(pure.get(&8), Some(&vec![0, 1]));
+        assert_eq!(pure.get(&99), None);
+
+        let mut t1 = task_item(1, "任务1", 0);
+        t1.priority = 3;
+        let mut t2 = task_item(2, "任务2", 0);
+        t2.priority = 1;
+        let mut t3 = task_item(3, "任务3", 0);
+        t3.priority = 3;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![t1, t2, t3, task_item(4, "任务4", 0)],
+            task_label_index,
+            all: 4,
+            undone: 4,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(snapshot);
+        state.label_filter = Some(7);
+        state.rebuild_rows();
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 3], "标签 7 命中保持任务原序");
+        assert_eq!(
+            state.label_cache_generation(),
+            Some(state.snapshot_gen),
+            "索引缓存与当前快照代次一致"
+        );
+        state.priority_filter = Some(3);
+        state.rebuild_rows();
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 3], "标签候选再叠加优先级保留校验");
+        state.priority_filter = Some(1);
+        state.rebuild_rows();
+        assert!(state.rows.is_empty(), "标签 7 与优先级低无交集");
+        state.label_filter = Some(8);
+        state.priority_filter = None;
+        state.rebuild_rows();
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    /// 性能：快速添加 chips 解析结果单条缓存命中零重解析、输入/取消即失效。
+    #[test]
+    fn qa_chips_cache_reuses_and_invalidates() {
+        let mut state = State::default();
+        state.snapshot = Some(crate::service::Snapshot {
+            projects: vec![project(7, "p7", "工作", None)],
+            labels: vec![orbit_core::models::business::TodoLabel {
+                id: 10,
+                uuid: "l10".to_string(),
+                title: "家人".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 1_000,
+                updated_at: 1_000,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..crate::service::Snapshot::default()
+        });
+        state.quick_add = rune::TextEdit::new("写周报 #工作 明天 !3");
+        let first = state.qa_chips();
+        let second = state.qa_chips();
+        assert!(
+            std::rc::Rc::ptr_eq(&first, &second),
+            "相同输入/选项/快照应复用同一 Rc 结果"
+        );
+        assert!(first.iter().any(|(key, _)| key == "project:7"));
+        assert!(first.iter().any(|(key, _)| key == "priority:3"));
+
+        state.quick_add = rune::TextEdit::new("写周报 #工作 明天 !3 30分钟");
+        let third = state.qa_chips();
+        assert!(!std::rc::Rc::ptr_eq(&first, &third), "输入变化应失效缓存");
+        assert!(
+            third
+                .iter()
+                .any(|(key, label)| key == "duration:30" && label.contains("时长"))
+        );
+        let key = third
+            .iter()
+            .find(|(key, _)| key == "priority:3")
+            .map(|(key, _)| key.clone())
+            .expect("priority chip");
+        state.dismiss_qa_chip(key);
+        let fourth = state.qa_chips();
+        assert!(!std::rc::Rc::ptr_eq(&third, &fourth), "取消 chip 应失效缓存");
+        assert!(!fourth.iter().any(|(key, _)| key == "priority:3"));
+        let fifth = state.qa_chips();
+        assert!(std::rc::Rc::ptr_eq(&fourth, &fifth));
+
+        state.qa_due = Some(crate::logic::due_at_local(1, 18));
+        let sixth = state.qa_chips();
+        assert!(!std::rc::Rc::ptr_eq(&fifth, &sixth), "工具选项变化应失效");
+        assert!(sixth.iter().any(|(key, _)| key.starts_with("due:")));
+    }
+
     /// UI 打磨：搜索加载骨架（搜索防抖等待期）与窄窗详情覆盖 + 列表关键词高亮。
     #[test]
     fn search_loading_skeleton_and_narrow_detail_overlay_render() {

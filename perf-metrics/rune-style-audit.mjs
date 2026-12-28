@@ -474,6 +474,17 @@ ok(
     /search_loading_skeleton_and_narrow_detail_overlay_render/.test(libSource),
 );
 
+ok(
+  "性能：标签反查索引候选裁剪 + 快加解析单条缓存",
+  /pub fn build_label_task_index\(/.test(read("logic.rs")) &&
+    /pub label_task_index_cache/.test(state) &&
+    /fn label_task_index_map\(/.test(state) &&
+    /qa_chips_cache/.test(state) &&
+    /pub fn qa_chips\(&self\) -> std::rc::Rc/.test(state) &&
+    /label_task_index_prunes_and_reuses_per_snapshot/.test(libSource) &&
+    /qa_chips_cache_reuses_and_invalidates/.test(libSource),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

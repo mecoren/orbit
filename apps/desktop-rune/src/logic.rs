@@ -4,7 +4,7 @@
 //! core 负责，这里只对已装载行做视图排序/分桶。纯函数，可在无头测试注入固定
 //! 时间戳（`today_zero`）验证跨日边界。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use orbit_core::models::business::TodoTaskListItem;
@@ -102,6 +102,24 @@ pub fn fuzzy_match(needle: &str, label: &str, keywords: &str) -> Option<FuzzyMat
         score: 400 + score,
         label_ranges: Vec::new(),
     })
+}
+
+/// 标签反查索引：标签 id → 升序任务行下标（按任务顺序单遍构建，候选保持原序）。
+/// 供列表标签筛选 O(K) 候选裁剪，避免每次筛选全表查 `task_label_index`。
+pub fn build_label_task_index(
+    task_ids: &[i64],
+    task_label_index: &HashMap<i64, Vec<i64>>,
+) -> HashMap<i64, Vec<usize>> {
+    let mut out: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (idx, task_id) in task_ids.iter().enumerate() {
+        let Some(labels) = task_label_index.get(task_id) else {
+            continue;
+        };
+        for &label in labels {
+            out.entry(label).or_default().push(idx);
+        }
+    }
+    out
 }
 
 pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
