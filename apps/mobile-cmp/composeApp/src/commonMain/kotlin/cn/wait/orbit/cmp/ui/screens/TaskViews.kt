@@ -4,8 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,11 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -70,6 +70,9 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.BOARD_WINDOW_PAGE
+import cn.wait.orbit.cmp.data.CompletionFeedback
+import cn.wait.orbit.cmp.data.OrbitHapticAction
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.TASK_WINDOW_PAGE
 import cn.wait.orbit.cmp.data.TableSortColumn
@@ -87,6 +90,10 @@ import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitItemMotion
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
+import cn.wait.orbit.cmp.ui.components.rememberCompletionFlash
 import cn.wait.orbit.cmp.ui.components.dueShortText
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
@@ -417,10 +424,11 @@ fun TaskBoardView(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(visible, key = { it.id }) { task ->
+                        items(visible, key = { it.id }, contentType = { "board-card" }) { task ->
                             BoardCard(
                                 state = state,
                                 task = task,
+                                modifier = orbitItemMotion(),
                                 today = today,
                                 now = now,
                                 selecting = selectionMode,
@@ -436,7 +444,7 @@ fun TaskBoardView(
                                     dragSourceKey = column.key
                                     dragPosition = global
                                     hoverKey = column.key
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    performOrbitHaptic(haptics, OrbitHapticAction.DRAG_START)
                                 },
                                 onDragMove = { global ->
                                     dragPosition = global
@@ -452,7 +460,7 @@ fun TaskBoardView(
                                     if (dragging != null && source != null && target != null) {
                                         resolveBoardDrop(groupBy, dragging, source, target, todayDay)?.let { action ->
                                             applyBoardDrop(state, dragging.id, action)
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            performOrbitHaptic(haptics, OrbitHapticAction.DRAG_DROP)
                                         }
                                     }
                                 },
@@ -526,6 +534,7 @@ fun TaskBoardView(
 private fun BoardCard(
     state: OrbitAppState,
     task: Task,
+    modifier: Modifier = Modifier,
     today: LocalDate,
     now: Long,
     selecting: Boolean,
@@ -539,6 +548,8 @@ private fun BoardCard(
     onDragEnd: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val completionFlash = rememberCompletionFlash(task.done)
     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val todayDay = today.epochDay()
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
@@ -548,14 +559,19 @@ private fun BoardCard(
     val dots = state.repo.labelsOf(task).take(4)
     val project = state.repo.project(task.projectId)
     val shape = OrbitShapes.medium
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.fillMaxWidth()) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surface)
             .border(1.dp, if (selected) colors.accent else colors.outline, shape)
-            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .drawBehind {
+                val progress = completionFlash.value
+                if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
+            }
+            .orbitPressHighlight(interaction, shape)
+            .orbitCombinedClickable(onClick = onOpen, onLongClick = onLongPress, interactionSource = interaction)
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -763,10 +779,11 @@ fun TaskTableView(
                 bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
             ),
         ) {
-            items(visibleTasks, key = { it.id }) { task ->
+            items(visibleTasks, key = { it.id }, contentType = { "table-row" }) { task ->
                 TableRow(
                     state = state,
                     task = task,
+                    modifier = orbitItemMotion(),
                     today = today,
                     now = now,
                     selecting = selectionMode,
@@ -865,6 +882,7 @@ private fun SortHeaderCell(
 private fun TableRow(
     state: OrbitAppState,
     task: Task,
+    modifier: Modifier = Modifier,
     today: LocalDate,
     now: Long,
     selecting: Boolean,
@@ -874,6 +892,8 @@ private fun TableRow(
     onLongPress: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val completionFlash = rememberCompletionFlash(task.done)
     val todayDay = today.epochDay()
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
     val dueLabel = dueShortText(task, today)
@@ -883,11 +903,16 @@ private fun TableRow(
     val project = state.repo.project(task.projectId)
     val duration = formatDurationMinutes(task.durationMinutes)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(56.dp)
             .background(if (selected) colors.accent.copy(alpha = 0.10f) else Color.Transparent)
-            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .drawBehind {
+                val progress = completionFlash.value
+                if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
+            }
+            .orbitPressHighlight(interaction)
+            .orbitCombinedClickable(onClick = onOpen, onLongClick = onLongPress, interactionSource = interaction)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

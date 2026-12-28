@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -787,7 +786,7 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                         draggingId = block.task.id
                                         dragDy = 0f
                                         lastSnapStep[0] = 0
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        cn.wait.orbit.cmp.data.performOrbitHaptic(haptics, cn.wait.orbit.cmp.data.OrbitHapticAction.DRAG_START)
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
@@ -795,7 +794,7 @@ private fun TimelineDayView(state: OrbitAppState, day: Int, blocks: List<Timelin
                                         val step = (dragDy / hourHeightPx * 4).roundToInt()
                                         if (step != lastSnapStep[0]) {
                                             lastSnapStep[0] = step
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            cn.wait.orbit.cmp.data.performOrbitHaptic(haptics, cn.wait.orbit.cmp.data.OrbitHapticAction.DRAG_START)
                                         }
                                     },
                                     onDragEnd = {
@@ -1045,10 +1044,8 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
 @Composable
 private fun YearHead(state: OrbitAppState, year: Int) {
     val colors = OrbitTheme.colors
-    val done = remember(state.repo.tasksRevision, year) {
-        state.repo.activeTasks.count {
-            it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year
-        }
+    val done = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+        state.repo.doneCountInYear(year)
     }
     Row(verticalAlignment = Alignment.Top) {
         Text(

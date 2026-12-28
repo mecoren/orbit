@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,15 +19,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
-import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.CapacityLevel
+import cn.wait.orbit.cmp.data.TodaySummary
 import cn.wait.orbit.cmp.data.capacityHint
 import cn.wait.orbit.cmp.data.capacityLevel
-import cn.wait.orbit.cmp.data.model.Task
-import cn.wait.orbit.cmp.data.todayLoadMinutes
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -36,23 +32,18 @@ import top.yukonga.miuix.kmp.basic.Text
  *
  * 40dp 固定单行：今日已达成 N 项（成功色）+ 分隔线 + 今日已排/预算
  * （超载红、偏紧缺省色警告）+「每日容量」编辑入口。三空（无完成、无排程、
- * 未设预算）自隐藏，不占位。
+ * 未设预算）自隐藏，不占位。摘要由仓库增量直方图 O(1) 提供，不再扫全表。
  */
 @Composable
 fun TodayStrip(
-    tasks: List<Task>,
+    summary: TodaySummary,
     budgetMinutes: Int?,
     onTapBudget: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors
-    val today = todayLocal().epochDay()
-    // 摘要按 tasks 引用缓存：列表重组（勾选/展开完成卡等）不重复扫全表。
-    val summary = remember(tasks, today) {
-        tasks.count { it.done && it.doneAt == today } to todayLoadMinutes(tasks, today)
-    }
-    val doneToday = summary.first
-    val load = summary.second
+    val doneToday = summary.doneToday
+    val load = summary.loadMinutes
     if (doneToday == 0 && load == 0 && budgetMinutes == null) return
 
     val level = capacityLevel(load, budgetMinutes)

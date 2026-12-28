@@ -132,6 +132,26 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], searchMissMs: 0.03 } } },
     baseline: { ...base, gates: { '100000.searchMissMs': { op: '<=', limit: 0.02 } } },
   });
+  const lowStructuredMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], searchStructuredMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.searchStructuredMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowKeywordMiss = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], filterKeywordMissSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.filterKeywordMissSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowSummary = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], summarySpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.summarySpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const highSummaryAfterEdit = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], todaySummaryAfterEditMs: 9 } } },
+    baseline: { ...base, gates: { '100000.todaySummaryAfterEditMs': { op: '<=', limit: 4 } } },
+  });
+  const highToggle = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], singleToggleAvgMs: 50 } } },
+    baseline: { ...base, gates: { '100000.singleToggleAvgMs': { op: '<=', limit: 10 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -141,6 +161,11 @@ function selfTest() {
     ['search miss speedup below 1000x fails', lowSearchMiss.failures.length > 0],
     ['warm filter speedup below 1000x fails', lowWarmFilter.failures.length > 0],
     ['search miss latency over cap fails', highMissLatency.failures.length > 0],
+    ['structured search miss speedup below 1000x fails', lowStructuredMiss.failures.length > 0],
+    ['keyword filter miss speedup below 1000x fails', lowKeywordMiss.failures.length > 0],
+    ['summary speedup below 1000x fails', lowSummary.failures.length > 0],
+    ['summary after edit latency over cap fails', highSummaryAfterEdit.failures.length > 0],
+    ['single toggle latency over cap fails', highToggle.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -170,6 +195,46 @@ function sourceGuards() {
   }
   if (!repo.includes('taskListMemo') || !repo.includes('statsMemo')) {
     failures.push('OrbitRepository 缺少热路径单槽快路径');
+  }
+  // 第四十五轮：结构化过滤倒排、关键词候选、摘要直方图与写路径定位表不得被绕过。
+  const filterIndexPath = path.join(common, 'TaskFilterIndex.kt');
+  if (!existsSync(filterIndexPath)) {
+    failures.push('缺少 TaskFilterIndex.kt');
+  } else {
+    const filterIndex = readFileSync(filterIndexPath, 'utf8');
+    if (!filterIndex.includes('fun candidates(') || !filterIndex.includes('fun doneOn(')) {
+      failures.push('TaskFilterIndex 缺少结构化候选剪枝/完成日 posting');
+    }
+    if (!filterIndex.includes('withChanges(')) {
+      failures.push('TaskFilterIndex 缺少增量 overlay 维护');
+    }
+  }
+  if (!repo.includes('ensureFilterIndex(active)') || !repo.includes('filter.candidates(query')) {
+    failures.push('OrbitRepository.searchQuery 未走过滤倒排候选剪枝');
+  }
+  if (!repo.includes('candidates(options.keyword.lowercase())') || !repo.includes('filterWithCandidates')) {
+    failures.push('OrbitRepository.taskList 关键词筛选未走候选剪枝');
+  }
+  if (!repo.includes('fun todaySummary(') || !repo.includes('fun quickViewCounts(') || !repo.includes('fun doneTasksOn(')) {
+    failures.push('OrbitRepository 缺少摘要/完成列表 O(1) 接口');
+  }
+  if (!repo.includes('sourcePositionsOf(') || !repo.includes('replaceTaskAt(') || !repo.includes('changedActiveIndex')) {
+    failures.push('OrbitRepository 写路径定位表/桶索引提示缺失');
+  }
+  const statsAcc = readFileSync(path.join(common, 'StatsAccumulator.kt'), 'utf8');
+  if (!statsAcc.includes('fun todaySummary(') || !statsAcc.includes('fun quickViewCounts(') || !statsAcc.includes('dueLoadByDay')) {
+    failures.push('StatsAccumulator 缺少摘要直方图');
+  }
+  const taskQuery = readFileSync(path.join(common, 'TaskQuery.kt'), 'utf8');
+  if (!taskQuery.includes('fun filterWithCandidates(')) {
+    failures.push('TaskQuery 缺少关键词候选过滤入口');
+  }
+  if (!searchIndex.includes('changedActiveIndex')) {
+    failures.push('SearchIndex 缺少变更索引桶定位提示');
+  }
+  const todayStrip = readFileSync(path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'components', 'TodayStrip.kt'), 'utf8');
+  if (!todayStrip.includes('summary: TodaySummary')) {
+    failures.push('TodayStrip 未接仓库增量摘要');
   }
   return failures;
 }
@@ -224,7 +289,7 @@ if (GATE || !RECORD) {
     const ratio = metrics.writeAmplificationRatio;
     const batchRatio = metrics.batchWriteAmplificationRatio;
     console.log(
-      `  ${count}: filter=${metrics.filterSortMs}ms warmFilter=${metrics.filterWarmMs}ms warmFilterSpeedup=${metrics.filterWarmSpeedup}x stats=${metrics.statsMs}ms statsAfterEdit=${metrics.statsAfterEditMs}ms search=${metrics.searchMs}ms searchMiss=${metrics.searchMissMs}ms searchMissSpeedup=${metrics.searchMissSpeedup}x indexBuild=${metrics.searchIndexBuildMs}ms/index=${metrics.searchIndexBytes}B searchAfterEdit=${metrics.searchAfterEditMs}ms toggle=${metrics.singleToggleAvgMs}ms encode=${metrics.encodeMs}ms decode=${metrics.decodeMs}ms load=${metrics.coldLoadMs}ms heap=${metrics.heapMb}MB persist=${metrics.singleEditPersistBytes}B amp=${ratio}x batchPersist=${metrics.batchPersistBytes}B batchAmp=${batchRatio}x`,
+      `  ${count}: filter=${metrics.filterSortMs}ms warmFilter=${metrics.filterWarmMs}ms warmFilterSpeedup=${metrics.filterWarmSpeedup}x stats=${metrics.statsMs}ms statsAfterEdit=${metrics.statsAfterEditMs}ms search=${metrics.searchMs}ms searchMiss=${metrics.searchMissMs}ms searchMissSpeedup=${metrics.searchMissSpeedup}x structuredMiss=${metrics.searchStructuredMissMs}ms structuredMissSpeedup=${metrics.searchStructuredMissSpeedup}x keywordMiss=${metrics.filterKeywordMissMs}ms keywordMissSpeedup=${metrics.filterKeywordMissSpeedup}x summarySpeedup=${metrics.summarySpeedup}x indexBuild=${metrics.searchIndexBuildMs}ms/index=${metrics.searchIndexBytes}B filterIndex=${metrics.filterIndexBuildMs}ms/${metrics.filterIndexBytes}B searchAfterEdit=${metrics.searchAfterEditMs}ms toggle=${metrics.singleToggleAvgMs}ms writeLookupSpeedup=${metrics.writeIndexLookupSpeedup}x encode=${metrics.encodeMs}ms decode=${metrics.decodeMs}ms load=${metrics.coldLoadMs}ms heap=${metrics.heapMb}MB persist=${metrics.singleEditPersistBytes}B amp=${ratio}x batchPersist=${metrics.batchPersistBytes}B batchAmp=${batchRatio}x`,
     );
   }
 }

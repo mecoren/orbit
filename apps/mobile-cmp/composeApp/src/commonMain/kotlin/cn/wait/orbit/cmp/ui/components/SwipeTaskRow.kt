@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,7 +41,9 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.OrbitHapticAction
 import cn.wait.orbit.cmp.data.SwipePhysics
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.anim.folmeSpring
@@ -91,10 +92,10 @@ fun SwipeTaskRow(
         dragOffset = SwipePhysics.resistance(rawDragOffset, actionWidthPx)
         if (dragOffset >= thresholdPx && !thresholdHapticFired[0]) {
             thresholdHapticFired[0] = true
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            performOrbitHaptic(haptics, OrbitHapticAction.SWIPE_THRESHOLD)
         } else if (dragOffset <= -thresholdPx && !thresholdHapticFired[1]) {
             thresholdHapticFired[1] = true
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            performOrbitHaptic(haptics, OrbitHapticAction.SWIPE_THRESHOLD)
         }
     }
 
@@ -194,17 +195,17 @@ fun SwipeTaskRow(
                             dragOffset = anim.value
                             thresholdHapticFired[0] = false
                             thresholdHapticFired[1] = false
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            performOrbitHaptic(haptics, OrbitHapticAction.SWIPE_COMMIT)
                         },
                         onDragStopped = { velocity ->
                             val direction = SwipePhysics.shouldCommit(dragOffset, thresholdPx, velocity)
                             when (direction) {
                                 1 -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    performOrbitHaptic(haptics, OrbitHapticAction.SWIPE_COMMIT)
                                     onComplete()
                                 }
                                 -1 -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    performOrbitHaptic(haptics, OrbitHapticAction.SWIPE_COMMIT)
                                     onDelete()
                                 }
                             }

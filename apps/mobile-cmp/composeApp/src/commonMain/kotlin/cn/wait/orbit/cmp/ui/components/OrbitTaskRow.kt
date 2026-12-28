@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.platform.orbitNavExpansionSupported
-import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitMyDayAmber
@@ -56,6 +56,8 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.CompletionFeedback
+import cn.wait.orbit.cmp.data.OrbitHapticAction
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.LocalOrbitNavDepth
@@ -137,23 +139,8 @@ fun TaskRow(
         null
     }
     val rowSurfaceColor = if (edge == OrbitCardEdge.NONE) colors.background else colors.surface
-    // 完成反馈（第四十四轮）：仅从未完成→完成翻转时播放一次行内强调浅底闪退；首帧/取消完成/
-    // 减弱动态直接终态，不新增常驻 ticker。
-    val reduceMotion = LocalOrbitReduceMotion.current
-    val completionFlash = remember { Animatable(1f) }
-    var previousDone by remember { mutableStateOf(done) }
-    val flashSpec = orbitTween(OrbitMotion.completionFlash, OrbitMotion.decelerate)
-    LaunchedEffect(done) {
-        if (done != previousDone) {
-            previousDone = done
-            if (done && !reduceMotion) {
-                completionFlash.snapTo(0f)
-                completionFlash.animateTo(1f, flashSpec)
-            } else {
-                completionFlash.snapTo(1f)
-            }
-        }
-    }
+    // 完成反馈（第四十四轮 / 第四十五轮抽公共原语）：仅未完成→完成翻转时闪退一次。
+    val completionFlash = rememberCompletionFlash(done)
     val baseModifier = modifier
         .fillMaxWidth()
         .then(
@@ -192,6 +179,7 @@ fun TaskRow(
                     }
                 }
                 .orbitHoverFocusRing(rowInteraction, cornerRadius = OrbitDimens.cardGap)
+                .orbitPressHighlight(rowInteraction)
                 .orbitCombinedClickable(
                     onClick = if (selectionMode) onToggle else onOpen,
                     onLongClick = onLongPress,
@@ -341,6 +329,8 @@ fun TaskRow(
                                     activeColor = if (done) muted else OrbitMyDayAmber,
                                     inactiveColor = muted,
                                     description = if (active) "移出我的一天" else "加入我的一天",
+                                    hapticOn = OrbitHapticAction.MY_DAY_ON,
+                                    hapticOff = OrbitHapticAction.MY_DAY_OFF,
                                     onClick = onToggleMyDay,
                                 )
                             }
@@ -353,6 +343,8 @@ fun TaskRow(
                                     activeColor = if (done) muted else OrbitStarYellow,
                                     inactiveColor = muted,
                                     description = if (active) "取消收藏" else "收藏",
+                                    hapticOn = OrbitHapticAction.FAVORITE_ON,
+                                    hapticOff = OrbitHapticAction.FAVORITE_OFF,
                                     onClick = onToggleFavorite,
                                 )
                             }
@@ -372,8 +364,11 @@ private fun RowStateToggle(
     activeColor: Color,
     inactiveColor: Color,
     description: String,
+    hapticOn: OrbitHapticAction,
+    hapticOff: OrbitHapticAction,
     onClick: () -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
     val scale = remember { Animatable(1f) }
     var wasActive by remember { mutableStateOf(active) }
     LaunchedEffect(active) {
@@ -406,7 +401,10 @@ private fun RowStateToggle(
                 scaleY = scale.value
             }
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                performOrbitHaptic(haptics, if (active) hapticOff else hapticOn)
+                onClick()
+            }
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {

@@ -428,7 +428,7 @@ check('批量操作双向派生与快捷改期四档',
     r28Batch.includes('BatchReschedule.CLEAR') && r28TaskList.includes('SelectionActionBar(') && r28TaskList.includes('BatchReschedule.entries'));
 check('计划内折叠持久化 + 行动画 + 议程自动定位今天',
     r28TaskList.includes('PlannedGroups.parse(') && r28TaskList.includes('plannedCollapsed = nextRaw') &&
-    r28TaskList.includes('animateItem()') && r28TaskList.includes('DoneCardExpandedBody(') &&
+    r28TaskList.includes('orbitItemMotion()') && r28TaskList.includes('DoneCardExpandedBody(') &&
     r28Calendar.includes('agendaScrollToken') && r28Calendar.includes('agendaListState.animateScrollToItem('));
 const r28App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
 const r28Share = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ReminderActionProcessor.kt');
@@ -592,6 +592,49 @@ check('第四十四轮：方向感知揭示 + 完成反馈曲线 + 动效 token'
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitMotion.kt').includes('val completionFlash = 340') &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round44ExpressionTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round44ExpressionUiTest.kt')));
+
+// 4.45 第四十五轮：运行时 1000× 3.0 / 功能覆盖 2.0 / UI 表现力 3.0
+const r45Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r45SearchScreen = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r45Matrix = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt');
+const r45List = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+const r45QuickFilters = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchQuickFilters.kt');
+const r45FilterIndex = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskFilterIndex.kt');
+const r45Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r45Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/StatsAccumulator.kt');
+check('第四十五轮阶段一：结构化过滤倒排 + 关键词候选 + 摘要直方图 + 写路径定位表',
+  r45FilterIndex.includes('class TaskFilterIndex') && r45FilterIndex.includes('fun candidates(') &&
+  r45FilterIndex.includes('fun ungroupedOpenCandidates(') &&
+  r45Repo.includes('filter.candidates(query') && r45Repo.includes('filterWithCandidates') &&
+  r45Repo.includes('fun todaySummary(') && r45Repo.includes('fun quickViewCounts(') &&
+  r45Repo.includes('sourcePositionsOf(') && r45Repo.includes('changedActiveIndex') &&
+  r45Stats.includes('dueLoadByDay') && r45Stats.includes('fun quickViewCounts(') &&
+  readFileSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json'), 'utf8').includes('"searchStructuredMissSpeedup"') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round45RuntimeTest.kt')));
+check('第四十五轮阶段二：搜索 2.0 最近搜索/快捷筛选 + 矩阵多选批量 + 列表关键词筛选',
+  r45Models.includes('val recentSearches: List<String> = emptyList()') &&
+  r45QuickFilters.includes('object RecentSearches') && r45QuickFilters.includes('object SearchQuickFilters') &&
+  r45SearchScreen.includes('state.rememberSearch(debounced)') && r45SearchScreen.includes('SearchQuickFilters.items.forEach') &&
+  r45SearchScreen.includes('删除最近搜索：$term') &&
+  r45Matrix.includes('selectionMode: Boolean = false') && r45Matrix.includes('onToggleSelect(task.id)') &&
+  r45List.includes('onValueChange = { apply(current.copy(keyword = it)) }') && r45List.includes('OrbitTextField(') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round45FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round45FeatureUiTest.kt')));
+
+check('第四十五轮阶段三：统一列表项动效 + 完成/按压反馈 3.0 + 触感策略',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt').includes('fun LazyItemScope.orbitItemMotion(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt').includes('fun rememberCompletionFlash(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HapticPolicy.kt').includes('object HapticPolicy') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HapticPolicy.kt').includes('fun performOrbitHaptic(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt').includes('orbitItemMotion()') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt').includes('rememberCompletionFlash(task.done)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt').includes('rememberCompletionFlash(done)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt').includes('orbitPressHighlight(interaction)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt').includes('orbitItemMotion()') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/LogbookScreen.kt').includes('orbitItemMotion()') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/SwipeTaskRow.kt').includes('performOrbitHaptic(') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round45ExpressionTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round45ExpressionUiTest.kt')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));

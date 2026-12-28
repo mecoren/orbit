@@ -53,7 +53,6 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
-import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.buildProjectTree
 import cn.wait.orbit.cmp.data.flattenProjectTree
 import cn.wait.orbit.cmp.data.model.NavModule
@@ -110,12 +109,11 @@ fun SidebarScreen(state: OrbitAppState) {
     }
     val projects = visibleProjects
     val archived = state.repo.archivedProjects
-    val activeTasks = state.repo.activeTasks
-    val counts = remember(activeTasks, today) {
-        TaskQuery.countAll(quickViews, activeTasks, today.epochDay())
+    val counts = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
+        state.repo.quickViewCounts(quickViews, today.epochDay())
     }
-    val ungroupedCount = remember(activeTasks) {
-        activeTasks.count { !it.done && it.projectId == null && !it.inTrash }
+    val ungroupedCount = remember(state.repo.tasksRevision, state.repo.projectsRevision) {
+        state.repo.ungroupedOpenCount()
     }
     val reviewIds = remember(state.repo.projectsRevision) {
         state.repo.projectsDueForReview().map { it.id }.toSet()
