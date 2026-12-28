@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -76,6 +77,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitVerticalScrollBar
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showSyncInfoSheet
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
@@ -122,6 +124,7 @@ fun SidebarScreen(state: OrbitAppState) {
     val trashCount = state.repo.trashTasks.size
     val pullScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    val sidebarListState = rememberLazyListState()
 
     fun applyIndent(project: Project, moveRight: Boolean) {
         val plan = planProjectIndent(visibleProjects, project.id, moveRight) ?: run {
@@ -195,15 +198,17 @@ fun SidebarScreen(state: OrbitAppState) {
             color = OrbitTheme.colors.accent,
             refreshTexts = OrbitPullToRefreshTexts,
         ) {
+        val sidebarPadding = PaddingValues(
+            // 卡片外缘左右 12（对齐 Flutter 侧栏卡片边距）。
+            start = 12.dp,
+            end = 12.dp,
+            top = 56.dp + 8.dp,
+            bottom = orbitBottomNavClearance(extra = 16.dp),
+        )
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                // 卡片外缘左右 12（对齐 Flutter 侧栏卡片边距）。
-                start = 12.dp,
-                end = 12.dp,
-                top = 56.dp + 8.dp,
-                bottom = orbitBottomNavClearance(extra = 16.dp),
-            ),
+            state = sidebarListState,
+            modifier = Modifier.fillMaxSize().orbitVerticalScrollBar(sidebarListState, sidebarPadding),
+            contentPadding = sidebarPadding,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "quick-views") {

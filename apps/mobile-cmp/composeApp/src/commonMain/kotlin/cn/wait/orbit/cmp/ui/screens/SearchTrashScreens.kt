@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -79,6 +80,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitVerticalScrollBar
 import cn.wait.orbit.cmp.ui.components.showCommandPalette
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -116,6 +118,7 @@ fun SearchScreen(state: OrbitAppState) {
     var unmatched by remember { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val searchListState = rememberLazyListState()
     LaunchedEffect(debounced, state.repo.tasksRevision, state.repo.projectsRevision) {
         if (debounced.isBlank()) {
             result = cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList())
@@ -338,12 +341,14 @@ fun SearchScreen(state: OrbitAppState) {
             }
             return@Column
         }
+        val searchListPadding = PaddingValues(
+            top = 8.dp,
+            bottom = orbitBottomNavClearance(extra = 16.dp),
+        )
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = 8.dp,
-                bottom = orbitBottomNavClearance(extra = 16.dp),
-            ),
+            state = searchListState,
+            modifier = Modifier.fillMaxSize().orbitVerticalScrollBar(searchListState, searchListPadding),
+            contentPadding = searchListPadding,
         ) {
             item(key = "result-summary") {
                 Text(

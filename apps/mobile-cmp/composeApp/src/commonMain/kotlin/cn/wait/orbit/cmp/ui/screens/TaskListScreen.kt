@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -81,13 +82,18 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.ActiveListFilter
 import cn.wait.orbit.cmp.data.BatchActions
 import cn.wait.orbit.cmp.data.BatchReschedule
+import cn.wait.orbit.cmp.data.ListFilterKind
 import cn.wait.orbit.cmp.data.ListKey
 import cn.wait.orbit.cmp.data.ListKeyboard
 import cn.wait.orbit.cmp.data.ListKeyboardAction
 import cn.wait.orbit.cmp.data.ListKeyboardState
 import cn.wait.orbit.cmp.data.MotionDirection
+import cn.wait.orbit.cmp.data.activeListFilters
+import cn.wait.orbit.cmp.data.clearAllListFilters
+import cn.wait.orbit.cmp.data.clearListFilter
 import cn.wait.orbit.cmp.data.motionDirection
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitHapticAction
@@ -136,6 +142,7 @@ import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.orbitDirectionalReveal
+import cn.wait.orbit.cmp.ui.components.orbitVerticalScrollBar
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showLabelMultiPicker
 import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
@@ -234,6 +241,7 @@ fun TaskListScreen(
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
     var refreshing by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
     val dragHaptics = LocalHapticFeedback.current
@@ -280,6 +288,9 @@ fun TaskListScreen(
     val finishBatch: () -> Unit = {
         selectionMode = false
         selectedIds = emptySet()
+    }
+    val activeFilters = remember(options, state.repo.labels) {
+        activeListFilters(options) { id -> state.repo.label(id)?.title }
     }
 
     val isSpecialGroups = spec.quickView == QuickView.UPCOMING || spec.quickView == QuickView.DONE
@@ -558,6 +569,13 @@ fun TaskListScreen(
                     },
                 )
             }
+            if (activeFilters.isNotEmpty()) {
+                ActiveFilterSummaryRow(
+                    filters = activeFilters,
+                    onClear = { kind -> options = clearListFilter(options, kind) },
+                    onClearAll = { options = clearAllListFilters(options) },
+                )
+            }
             Box(modifier = Modifier.weight(1f).orbitDirectionalReveal(viewMode, viewDirection)) {
                 if (viewMode == TaskViewMode.MATRIX) {
                     EisenhowerMatrixBoard(
@@ -735,15 +753,17 @@ fun TaskListScreen(
                             )
                             }
                         }
+                    val listPadding = PaddingValues(
+                        // 卡片列表左右 12 留白（对齐 Flutter cardListPadding）。
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 4.dp,
+                        bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
+                    )
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            // 卡片列表左右 12 留白（对齐 Flutter cardListPadding）。
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 4.dp,
-                            bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
-                        ),
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().orbitVerticalScrollBar(listState, listPadding),
+                        contentPadding = listPadding,
                     ) {
                         if (isSpecialGroups) {
                             val planned = spec.quickView == QuickView.UPCOMING
@@ -1616,6 +1636,35 @@ private fun showListMenu(
                 trailing = null,
             )
         }
+    }
+}
+
+/** 列表激活筛选摘要条：每个维度一个可点清除的 chip + 「清除全部」，常驻在列表上方。 */
+@Composable
+private fun ActiveFilterSummaryRow(
+    filters: List<ActiveListFilter>,
+    onClear: (ListFilterKind) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("筛选", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        filters.forEach { filter ->
+            OrbitChip(
+                text = "${filter.label} ×",
+                selected = false,
+                onClick = { onClear(filter.kind) },
+            )
+        }
+        OrbitChip(text = "清除全部", selected = false, onClick = onClearAll)
     }
 }
 
