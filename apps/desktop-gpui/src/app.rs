@@ -5028,6 +5028,9 @@ impl Render for OrbitApp {
                     .mr(theme::paper_gap())
                     .mb(theme::paper_gap())
                     .rounded(px(theme::paper_radius()))
+                    // 与右侧预览栏/新建抽屉同口径：Arke 浮卡描边。
+                    .border_1()
+                    .border_color(p.stroke)
                     .bg(p.layer)
                     .shadow(motion::paper_shadow(p.dark))
                     .overflow_hidden();
