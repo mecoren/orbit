@@ -1085,15 +1085,12 @@ impl OrbitApp {
     }
 }
 
-/// 壳层缓存视图：把待办页内容 / 列表主体挂到独立 `ViewElement`，宿主以
-/// `.cached(...)` 嵌入（同级，而不是包住滚动视图的祖先）。
+/// 壳层缓存视图：把标题栏 / 页面动作行 / 待办页内容分别挂到独立
+/// `ViewElement`，宿主以 `.cached(...)` 嵌入（同级，而不是包住滚动视图的祖先）。
 ///
 /// 这些区域只读 `OrbitApp` 状态，因此观察宿主 `notify`：任何显式状态变化都会让
 /// 宿主 notify，观察者随之 `cx.notify()` 使缓存失效；表格 / 侧栏滚动帧只通知它们
 /// 各自的视图，宿主观察者不触发，这些同级缓存子树直接复用上一帧 prepaint/paint。
-///
-/// 标题栏 / 页面动作行不在此列：它们带 `WindowControlArea` 原生命中区，而官方
-/// gpui 0.3.0 复用缓存帧时不重放 `window_control_hitboxes`，缓存后会丢拖动与三键命中。
 pub(super) struct ChromeView {
     app: WeakEntity<OrbitApp>,
     kind: ChromeKind,
@@ -1103,6 +1100,8 @@ pub(super) struct ChromeView {
 
 #[derive(Clone, Copy)]
 pub(super) enum ChromeKind {
+    Toolbar,
+    PageBar,
     TodoPage,
     ListBody,
 }
@@ -1124,6 +1123,12 @@ impl Render for ChromeView {
             return div().into_any_element();
         };
         match self.kind {
+            ChromeKind::Toolbar => {
+                app.update(cx, |app, cx| app.toolbar(window, cx).into_any_element())
+            }
+            ChromeKind::PageBar => {
+                app.update(cx, |app, cx| app.page_bar(window, cx).into_any_element())
+            }
             // 待办页根是 `flex_1` 子项，这里补一层 `size_full` flex 列容器，
             // 让它在缓存的固定外框里仍按剩余高度撑开（表格 `size_full` 依赖它）。
             ChromeKind::TodoPage => app.update(cx, |app, cx| {
