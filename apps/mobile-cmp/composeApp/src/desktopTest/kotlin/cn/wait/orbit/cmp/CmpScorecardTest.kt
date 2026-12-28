@@ -4,7 +4,9 @@ import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.SearchIndex
+import cn.wait.orbit.cmp.data.SearchQuery
 import cn.wait.orbit.cmp.data.StatsCalc
+import cn.wait.orbit.cmp.data.TaskFilterIndex
 import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
@@ -252,6 +254,82 @@ class CmpScorecardTest {
         metrics["searchMissSpeedup"] =
             if (missMedian > 0.0) round3(scanMedian / missMedian) else 0.0
 
+        // 结构化过滤与关键词筛选倒排（第四十五轮）：旧全量扫描基线 vs 倒排候选剪枝。
+        val fixedTodayDay = LocalDate(2026, 12, 24).toEpochDays().toInt()
+        val filterIndexBuildStart = System.nanoTime()
+        val filterIndexProbe = TaskFilterIndex.build(activeForSearch)
+        val filterIndexBuildMs = (System.nanoTime() - filterIndexBuildStart) / 1_000_000.0
+        metrics["filterIndexBuildMs"] = round3(filterIndexBuildMs)
+        metrics["filterIndexBytes"] = filterIndexProbe.estimatedBytes().toDouble()
+
+        val structuredMissQuery = SearchQuery.parse("has:attachment")
+        var structuredBaselineHits = 0
+        val structuredScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var hits = 0
+                baselineIndex.forEachTaskInOrder(activeForSearch) { _, task ->
+                    if (structuredMissQuery.matches(task, fixedTodayDay, emptySet(), null)) hits++
+                    true
+                }
+                structuredBaselineHits = hits
+            }
+        assertTrue(structuredBaselineHits == 0, "结构化基线扫描 has:attachment 不应命中任务")
+        val structuredScanMedian = median(structuredScanTimes)
+        metrics["searchStructuredScanMs"] = round3(structuredScanMedian)
+        repeat(5) { searchRepo.searchQuery(structuredMissQuery, fixedTodayDay) }
+        val structuredMissBatch = 200
+        val structuredMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(structuredMissBatch) { searchRepo.searchQuery(structuredMissQuery, fixedTodayDay) }
+                (System.nanoTime() - start) / 1_000_000.0 / structuredMissBatch
+            }
+        val structuredMissMedian = median(structuredMissSamples)
+        metrics["searchStructuredMissMs"] = round6(structuredMissMedian)
+        metrics["searchStructuredMissSpeedup"] =
+            if (structuredMissMedian > 0.0) round3(structuredScanMedian / structuredMissMedian) else 0.0
+        val structuredHitQuery = SearchQuery.parse("is:done due:none priority:3")
+        repeat(2) { searchRepo.searchQuery(structuredHitQuery, fixedTodayDay) }
+        assertTrue(searchRepo.searchQuery(structuredHitQuery, fixedTodayDay).result.tasks.isNotEmpty())
+        val structuredHitTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                searchRepo.searchQuery(structuredHitQuery, fixedTodayDay)
+            }
+        metrics["searchStructuredHitMs"] = round3(median(structuredHitTimes))
+
+        val keywordSpec = TaskListSpec(title = "全部", quickView = QuickView.OPEN)
+        val keywordMissOptions = TaskListOptions(hideCompleted = false, keyword = "qz")
+        val keywordScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                TaskQuery.filter(activeForSearch, keywordSpec, keywordMissOptions, emptySet())
+            }
+        val keywordScanMedian = median(keywordScanTimes)
+        metrics["filterKeywordScanMs"] = round3(keywordScanMedian)
+        repeat(5) { searchRepo.taskList(keywordSpec, keywordMissOptions, emptySet()) }
+        val keywordMissBatch = 100
+        val keywordMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(keywordMissBatch) { i ->
+                    searchRepo.taskList(keywordSpec, keywordMissOptions.copy(keyword = "qz$i"), emptySet())
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / keywordMissBatch
+            }
+        val keywordMissMedian = median(keywordMissSamples)
+        metrics["filterKeywordMissMs"] = round6(keywordMissMedian)
+        metrics["filterKeywordMissSpeedup"] =
+            if (keywordMissMedian > 0.0) round3(keywordScanMedian / keywordMissMedian) else 0.0
+        val keywordHitOptions = TaskListOptions(hideCompleted = false, keyword = "性能任务 1")
+        val keywordHitBaseline = TaskQuery.filter(activeForSearch, keywordSpec, keywordHitOptions, emptySet())
+        assertTrue(keywordHitBaseline.isNotEmpty(), "关键词命中基线不应为空")
+        val keywordHitTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                searchRepo.taskList(keywordSpec, keywordHitOptions, emptySet())
+            }
+        val keywordHitResult = searchRepo.taskList(keywordSpec, keywordHitOptions, emptySet())
+        assertTrue(keywordHitResult.map { it.id } == keywordHitBaseline.map { it.id }, "关键词命中结果应与全量过滤一致")
+        metrics["filterKeywordHitMs"] = round3(median(keywordHitTimes))
+
         // 索引后的首次查询：包含一次同序变更的派生索引/搜索文档增量和查询本身。
         val searchEditRepo = OrbitRepository(CountingStorage(encoded))
         searchEditRepo.search("性能任务 1")
@@ -314,6 +392,57 @@ class CmpScorecardTest {
         metrics["filterWarmSpeedup"] =
             if (warmUsMedian > 0.0) round3((filterSortMedian * 1000.0) / warmUsMedian) else 0.0
 
+        // UI 派生摘要（第四十五轮）：旧全表扫描 vs 增量直方图 O(1)。
+        val summaryViews = QuickView.entries
+        var summaryBaselineSink = 0
+        val summaryScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var doneToday = 0
+                var load = 0
+                for (task in activeForSearch) {
+                    if (task.done && task.doneAt == fixedTodayDay) doneToday++
+                    if (!task.done && task.dueDate == fixedTodayDay) load += (task.durationMinutes ?: 0).coerceAtLeast(0)
+                }
+                val counts = TaskQuery.countAll(summaryViews, activeForSearch, fixedTodayDay)
+                summaryBaselineSink = doneToday + load + counts.size
+            }
+        assertTrue(summaryBaselineSink > 0)
+        val summaryScanMedian = median(summaryScanTimes)
+        metrics["summaryScanMs"] = round3(summaryScanMedian)
+        val summaryRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        summaryRepo.todaySummary(fixedTodayDay)
+        summaryRepo.quickViewCounts(summaryViews, fixedTodayDay)
+        val summaryBatch = 500
+        var summarySink = 0
+        val summarySamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(summaryBatch) {
+                    val todaySummary = summaryRepo.todaySummary(fixedTodayDay)
+                    val counts = summaryRepo.quickViewCounts(summaryViews, fixedTodayDay)
+                    summarySink += todaySummary.doneToday + todaySummary.loadMinutes + counts.size
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / summaryBatch
+            }
+        assertTrue(summarySink > 0)
+        val summaryMedian = median(summarySamples)
+        metrics["summaryIndexedMs"] = round6(summaryMedian)
+        metrics["summarySpeedup"] =
+            if (summaryMedian > 0.0) round3(summaryScanMedian / summaryMedian) else 0.0
+        val summaryEditIds = tasks.filter { !it.done }.drop(20).take(10).map { it.id }
+        val summaryAfterEdit =
+            summaryEditIds.map { id ->
+                summaryRepo.toggleDone(id)
+                val start = System.nanoTime()
+                val todaySummary = summaryRepo.todaySummary(fixedTodayDay)
+                val counts = summaryRepo.quickViewCounts(summaryViews, fixedTodayDay)
+                val ms = (System.nanoTime() - start) / 1_000_000.0
+                assertTrue(todaySummary.doneToday >= 0 && counts.isNotEmpty())
+                ms
+            }
+        runBlocking { summaryRepo.flush() }
+        metrics["todaySummaryAfterEditMs"] = round3(median(summaryAfterEdit))
+
         // 单条勾选 200 次：异步落盘生产档，分别记录主线程变异耗时与单次落盘字节。
         val toggleRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
         val ids = tasks.filter { !it.done }.take(200).map { it.id }
@@ -328,6 +457,37 @@ class CmpScorecardTest {
         runBlocking { toggleRepo.flush() }
         metrics["singleToggleAvgMs"] = round3(toggleSamples.average())
         metrics["singleToggleP95Ms"] = round3(p95(toggleSamples))
+
+        // 写索引定位（第四十五轮）：O(1) 位置表查询 vs 线性扫描 10 万任务。
+        val lookupPositions = searchRepo.activePositionsSnapshot()
+        val lookupIds = (0 until 100).map { tasks[(it * 97 + 1) % tasks.size].id }
+        var lookupSink = 0
+        val lookupScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var sum = 0
+                for (id in lookupIds) sum += activeForSearch.indexOfFirst { it.id == id }
+                lookupSink = sum
+                sum
+            }
+        val lookupIndexTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                val rounds = 200
+                var sum = 0
+                repeat(rounds) {
+                    var inner = 0
+                    for (id in lookupIds) inner += lookupPositions[id] ?: -1
+                    sum += inner
+                }
+                lookupSink = sum
+                sum.toDouble() / rounds
+            }
+        assertTrue(lookupSink > 0)
+        val lookupScanMedian = median(lookupScanTimes)
+        val lookupIndexMedian = median(lookupIndexTimes) / 200.0
+        metrics["writeLookupScanMs"] = round3(lookupScanMedian)
+        metrics["writeLookupIndexedMs"] = round6(lookupIndexMedian)
+        metrics["writeIndexLookupSpeedup"] =
+            if (lookupIndexMedian > 0.0) round3(lookupScanMedian / lookupIndexMedian) else 0.0
 
         val singleEditStorage = CountingStorage(encoded)
         val singleEditRepo = OrbitRepository(singleEditStorage, asyncPersist = true)

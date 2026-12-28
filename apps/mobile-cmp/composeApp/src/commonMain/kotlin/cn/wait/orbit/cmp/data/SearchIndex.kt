@@ -129,6 +129,13 @@ internal class LongHashSet(
         return false
     }
 
+    /** 遍历集合内全部已占用键（顺序不保证，供候选剪枝后精确校验）。 */
+    inline fun forEach(action: (Long) -> Unit) {
+        for (i in keys.indices) {
+            if (used[i]) action(keys[i])
+        }
+    }
+
     private fun slotOf(key: Long): Int {
         var h = key * -7046029254386353131L
         h = h xor (h ushr 33)
@@ -283,6 +290,7 @@ internal class SearchIndex private constructor(
         updates: Map<Long, Task>,
         structural: Boolean,
         updatedAtChanged: Boolean,
+        changedActiveIndex: Int? = null,
     ): SearchIndex? {
         if (source !== previous) return null
         val merged = HashMap<Long, SearchDoc>((overlays?.size ?: 0) + updates.size + 1)
@@ -303,7 +311,7 @@ internal class SearchIndex private constructor(
         val nextBuckets =
             when {
                 structural -> incrementalBuckets(previous, next, buckets) ?: buildBuckets(next)
-                updatedAtChanged -> updateBuckets(buckets, previous, next) ?: buildBuckets(next)
+                updatedAtChanged -> updateBuckets(buckets, previous, next, changedActiveIndex) ?: buildBuckets(next)
                 else -> buckets
             }
         val nextGramOverlay = mergeGramOverlay(gramOverlay, addedGrams)
@@ -544,16 +552,25 @@ internal class SearchIndex private constructor(
             existing: List<DayBucket>,
             previous: List<Task>,
             next: List<Task>,
+            changedActiveIndex: Int? = null,
         ): List<DayBucket>? {
             if (previous.size != next.size) return null
             var changedIndex = -1
-            for (i in next.indices) {
-                val before = previous[i]
-                val after = next[i]
-                if (before.updatedAt == after.updatedAt) continue
+            if (changedActiveIndex != null) {
+                if (changedActiveIndex !in next.indices) return null
+                val before = previous[changedActiveIndex]
+                val after = next[changedActiveIndex]
                 if (before.id != after.id) return null
-                if (changedIndex >= 0) return null
-                changedIndex = i
+                if (before.updatedAt != after.updatedAt) changedIndex = changedActiveIndex
+            } else {
+                for (i in next.indices) {
+                    val before = previous[i]
+                    val after = next[i]
+                    if (before.updatedAt == after.updatedAt) continue
+                    if (before.id != after.id) return null
+                    if (changedIndex >= 0) return null
+                    changedIndex = i
+                }
             }
             if (changedIndex < 0) return existing
             val byDay = HashMap<Int, IntArray>(existing.size * 2)

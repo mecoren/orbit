@@ -64,7 +64,29 @@ object TaskQuery {
      * 列表筛选：单趟循环完成全部谓词（替代 7 层 Sequence 链，20k 任务下减少
      * 大量迭代器与 lambda 分配），谓词判定与旧链式实现逐条等价；最后统一排序。
      */
-    fun filter(tasks: List<Task>, spec: TaskListSpec, options: TaskListOptions, projectIds: Set<Long>): List<Task> {
+    fun filter(
+        tasks: List<Task>,
+        spec: TaskListSpec,
+        options: TaskListOptions,
+        projectIds: Set<Long>,
+    ): List<Task> = filterInternal(tasks, spec, options, projectIds, null)
+
+    /** 仓库内部：带关键词倒排候选集（仅保证超集，最终仍走 contains 精确校验）。 */
+    internal fun filterWithCandidates(
+        tasks: List<Task>,
+        spec: TaskListSpec,
+        options: TaskListOptions,
+        projectIds: Set<Long>,
+        keywordCandidates: LongHashSet,
+    ): List<Task> = filterInternal(tasks, spec, options, projectIds, keywordCandidates)
+
+    private fun filterInternal(
+        tasks: List<Task>,
+        spec: TaskListSpec,
+        options: TaskListOptions,
+        projectIds: Set<Long>,
+        keywordCandidates: LongHashSet?,
+    ): List<Task> {
         val today = todayLocal().epochDay()
         val conditions = spec.conditions
         val view = spec.quickView
@@ -89,11 +111,13 @@ object TaskQuery {
             if (statusFilter.isNotEmpty() && task.status !in statusFilter) continue
             if (priorityFilter.isNotEmpty() && task.priority !in priorityFilter) continue
             if (labelFilter.isNotEmpty() && task.labelIds.none(labelFilter::contains)) continue
-            if (hasKeyword &&
-                !task.title.contains(keyword, ignoreCase = true) &&
-                task.description?.contains(keyword, ignoreCase = true) != true
-            ) {
-                continue
+            if (hasKeyword) {
+                if (keywordCandidates != null && task.id !in keywordCandidates) continue
+                if (!task.title.contains(keyword, ignoreCase = true) &&
+                    task.description?.contains(keyword, ignoreCase = true) != true
+                ) {
+                    continue
+                }
             }
             out += task
         }

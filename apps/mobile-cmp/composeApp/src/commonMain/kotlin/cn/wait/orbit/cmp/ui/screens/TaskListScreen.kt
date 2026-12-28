@@ -229,9 +229,8 @@ fun TaskListScreen(
     val undone = remember(filtered) { filtered.filter { !it.done } }
     val today = todayLocal()
     val todayDay = today.epochDay()
-    val doneToday = remember(state.repo.tasksRevision, todayDay) {
-        state.repo.activeTasks.filter { it.done && it.doneAt == todayDay }
-            .sortedByDescending { it.doneAt ?: 0 }
+    val doneToday = remember(spec.quickView, state.repo.tasksRevision, todayDay) {
+        if (spec.quickView == QuickView.TODAY) state.repo.doneTasksOn(todayDay) else emptyList()
     }
     val doneForFooter = remember(spec.quickView, filtered, doneToday) {
         when (spec.quickView) {
@@ -413,7 +412,7 @@ fun TaskListScreen(
         Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
             if (spec.quickView != QuickView.DONE && spec.quickView != QuickView.UPCOMING) {
                 TodayStrip(
-                    tasks = state.repo.activeTasks,
+                    summary = state.repo.todaySummary(todayDay),
                     budgetMinutes = state.repo.settings.capacityBudgetMinutes,
                     onTapBudget = {
                         val current = state.repo.settings.capacityBudgetMinutes
