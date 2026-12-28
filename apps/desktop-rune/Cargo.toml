@@ -26,7 +26,7 @@ required-features = ["tooling"]
 # 真实消费的能力，裁掉 web-browser / web-video / media(音频视频) / macos-media /
 # windows-media / pdf-preview / spellcheck / hunspell / devtools / json / jspi /
 # svg-raster / icc（`tooling` 特性会按需带回 devtools+headless+json）。
-rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "ea6b329c0192d5542c46f55d32feb45abb025111", default-features = false, features = [
     # 运行时与渲染（桌面壳 / CPU 首帧 / retained paint / 局部损伤 / 虚拟列表 / 弹层特效）
     "full-runtime",
     "desktop-shell",
@@ -62,7 +62,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507f
     "animated",
     "svg",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = ["menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ea6b329c0192d5542c46f55d32feb45abb025111", default-features = false, features = ["menu"] }
 orbit-core = { path = "../../crates/orbit-core" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
@@ -92,14 +92,14 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 # 同步密码持久会话：macOS Keychain（与 GPUI/Tauri 同服务名与账号）。
 keyring = { version = "3", features = ["apple-native"] }
 # macOS 专属渲染/菜单特性（Windows 包不再编译/链接 Metal 与 macOS 菜单代码）。
-rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = ["metal-backend", "metal-wgsl-compiler", "macos-standard-menus"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "ea6b329c0192d5542c46f55d32feb45abb025111", default-features = false, features = ["metal-backend", "metal-wgsl-compiler", "macos-standard-menus"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # 同步密码持久会话：Secret Service（GNOME Keyring/KWallet 经 DBus 实现）。
 # crypto-rust 避免为钥匙串额外引入 OpenSSL 依赖。
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # Linux 专属托盘/深色/Wayland/X11 特性。
-rune = { git = "https://github.com/anomalyco/rune", rev = "f4b57769e33ae019f507fc18e286bfff37be8b25", default-features = false, features = ["dbus", "x11", "wayland-csd-frame", "wayland-csd-title"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "ea6b329c0192d5542c46f55d32feb45abb025111", default-features = false, features = ["dbus", "x11", "wayland-csd-frame", "wayland-csd-title"] }
 
 # Rune 官方要求：所有 patch 与本仓 rune 依赖同源同 rev。开发期用本地 checkout
 # 的 path 形态（docs/19 §5）；提交前切回 git rev（R3）。

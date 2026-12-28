@@ -2741,11 +2741,8 @@ dependencies = [
 name = "rune-present"
 version = "0.0.1"
 dependencies = [
- "bytemuck",
- "procwatch",
  "rune-core",
  "rune-motion",
- "rune-paint",
 ]
 
 [[package]]
@@ -2754,6 +2751,13 @@ version = "0.0.1"
 dependencies = [
  "libc",
  "rune-json",
+]
+
+[[package]]
+name = "rune-rand"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -2872,6 +2876,7 @@ dependencies = [
  "rune-json",
  "rune-motion",
  "rune-objc",
+ "rune-rand",
  "rune-staging",
  "rune-transfer",
  "rune-wayland",
