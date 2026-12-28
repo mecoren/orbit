@@ -376,3 +376,26 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
   （环境边界，不伪造对比）。
 - **门禁**：静态/发版门禁 10 项 ×2 全 0、`parity-report` 10/10 →
   `docs/对齐报告-CMP-2026-12-26.md`；详见 `docs/PLAN-2026-12-26-round42.md` 阶段三/四。
+
+## 12. 第四十七轮端到端发版验证记录（2026-12-29，版本 0.1.5 / versionCode 11）
+
+- **参考项目交互**：外观页「底栏样式」三档（OS4 玻璃 / 悬浮 / 经典，均 Miuix 原语）；`OrbitScrollBar`
+  Miuix 纵向滚动条接入任务列表/侧栏/设置主页/搜索；`ListFilterSummary` 列表激活筛选摘要条（可逐个清除
+  chip + 清除全部）。
+- **常态化自动对标**：`.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 / 北京时间 02:30 定时 +
+  手动：全量静态门禁 + 13 项对标报告 + `cmp-scorecard --run --gate`，始终上传 `orbit-cmp-nightly-report`
+  artifact 与 Job Summary）；`parity-report` 13 门禁；`release-readiness --self-test` 11 项；`style-check`
+  增 `basicText=0` / `nativeUi=0` 纯度规则。
+- **回归**：`desktopTest --rerun-tasks` **501/501 ×2**（140 suites，0 fail / 0 skip，16m05s / 10m33s）；
+  13 项静态/发版门禁 ×2 全绿；`cmp-scorecard --run --gate --record` → `SCORECARD_OK`（154 gate，
+  recordedAt 2026-12-28T21:51:11.832Z）；`--self-test` 23/23；`parity-report` 13/13 →
+  `docs/对齐报告-CMP-2026-12-29.md`。
+- **产物**：Debug APK **20,509,566 B** / Release unsigned **4,230,301 B** / desktop app
+  **136,580,555 B（247 文件）**；`aapt2`：`cn.wait.orbit.cmp` / 0.1.5 / 11 / minSdk 26 / targetSdk 36 /
+  compileSdk 37；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）。
+- **性能复采**：20k/100k 搜索命中 **2,422× / 11,910×**、结构化未命中 **13,905× / 42,529×**、关键词过滤
+  未命中 **3,351× / 44,483×**、摘要 **7,176× / 17,901×**、单勾选 0.226 / 1.23ms、写放大 10,652× / 53,761×、
+  heap 27 / 78MB（汇总值见 `perf-metrics/cmp-scorecard-baselines.json`）。
+- **宿主边界**：无在线 Android 设备（真机 jank / Android vitals 未测）、Play Console 灰度/Halt 与真实签名
+  Secrets、iOS Xcode/TestFlight、OS 级全局热键、Rust 全景桥主路径如实登记（`docs/PARITY.md §二`、满分
+  验收矩阵 §五）。

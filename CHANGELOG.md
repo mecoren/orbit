@@ -30,7 +30,7 @@
 - **参考项目交互升级**：外观页新增「底栏样式」三档偏好（`BottomBarStyle`：OS4 玻璃 `GlassNavigationBar` / 悬浮 `FloatingNavigationBar` / 经典 `NavigationBar`，均 Miuix 原语，未知值回落 OS4、本机偏好导入保留）；新增 Miuix 纵向滚动条原语 `Modifier.orbitVerticalScrollBar`（封装 `verticalScrollBar`）并接入任务列表/侧栏/设置主页/搜索四页；任务列表常驻激活筛选摘要条（`ListFilterSummary` 纯函数 + 单维清除 chip + 清除全部）。
 - **常态化自动对标与发版门禁**：新增 `.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 定时 + 手动：全量静态门禁 + 13 项对标报告 + `cmp-scorecard --run --gate`，始终上传报告 artifact 与 Job Summary）；`parity-report.mjs` 扩至 **13 门禁**（新增 versionCode 单调自检、性能探针自检、记分板自检）；`release-readiness.mjs` 增夜间工作流/第 47 轮计划断言与负向自检（10→**11 项**）。
 - **纯 Miuix 纯度门禁**：删除 `OrbitComponents.kt` 未使用的 `BasicTextField` 导入；`style-check.mjs` 新增零基线规则禁止 `BasicTextField` 与平台原生对话框/Toast 回流（`basicText=0` / `nativeUi=0`）；依赖 2026-12-29 复核仍为当前最新稳定线（Miuix 0.9.5-rc06 / CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4）。
-- **验证**：新增 `Round47FeatureTest` 3 例与 `Round47FeatureUiTest` 4 例；定向 24 例全绿；`parity-report` 13/13；`release-readiness --self-test` 11 项全检出；详细验收见 `docs/PLAN-2026-12-29-round47.md`。
+- **验证**：新增 `Round47FeatureTest` 3 例与 `Round47FeatureUiTest` 4 例；定向 24 例全绿；全量 `desktopTest --rerun-tasks` **501/501 ×2**（140 suites，0 fail / 0 skip，16m05s / 10m33s）；`parity-report` **13/13 ×2**；`release-readiness --self-test` 11 项全检出；`cmp-scorecard --run --gate --record` `SCORECARD_OK`（154 条 gate，recordedAt 2026-12-28T21:51:11.832Z，20k/100k 搜索命中 2,422×/11,910×）；Debug APK **20,509,566 B** / Release unsigned **4,230,301 B** / desktop app **136,580,555 B（247 文件）**；满分验收矩阵 40/40；详细验收见 `docs/PLAN-2026-12-29-round47.md`。
 
 ### CMP 第四十六轮：运行时性能 1000× 4.0 / 功能覆盖 3.0 / UI 表现力 4.0（2026-12-28）
 
