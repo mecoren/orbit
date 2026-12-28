@@ -100,6 +100,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
 import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
 import cn.wait.orbit.cmp.ui.components.OrbitReveal
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
+import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
@@ -429,11 +430,25 @@ fun TaskListScreen(
                     EisenhowerMatrixBoard(
                         state = state,
                         tasks = displayTasks,
+                        onOpen = { state.openTask(it) },
                         modifier = Modifier.fillMaxSize(),
+                        selectionMode = selectionMode,
+                        selectedIds = selectedIds,
+                        onToggleSelect = { id ->
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        },
+                        onLongPress = { id ->
+                            if (selectionMode) {
+                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                            } else {
+                                showTaskActions(state, overlay, id, onEnterSelection = {
+                                    selectionMode = true
+                                    selectedIds = setOf(id)
+                                })
+                            }
+                        },
                     )
-                    return@Box
-                }
-                if (viewMode == TaskViewMode.BOARD) {
+                } else if (viewMode == TaskViewMode.BOARD) {
                     TaskBoardView(
                         state = state,
                         tasks = displayTasks,
@@ -457,9 +472,7 @@ fun TaskListScreen(
                         },
                         showProjectTitle = spec.projectId == null && boardGroup != BoardGroupBy.PROJECT,
                     )
-                    return@Box
-                }
-                if (viewMode == TaskViewMode.TABLE) {
+                } else if (viewMode == TaskViewMode.TABLE) {
                     TaskTableView(
                         state = state,
                         tasks = displayTasks,
@@ -481,23 +494,22 @@ fun TaskListScreen(
                             }
                         },
                     )
-                    return@Box
-                }
-                PullToRefresh(
-                    isRefreshing = refreshing,
-                    onRefresh = {
-                        refreshing = true
-                        pullScope.launch {
-                            state.refreshData()
-                            delay(300)
-                            refreshing = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = OrbitPageHeaderHeight + 8.dp),
-                    color = colors.accent,
-                    refreshTexts = OrbitPullToRefreshTexts,
-                ) {
+                } else {
+                    PullToRefresh(
+                        isRefreshing = refreshing,
+                        onRefresh = {
+                            refreshing = true
+                            pullScope.launch {
+                                state.refreshData()
+                                delay(300)
+                                refreshing = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = OrbitPageHeaderHeight + 8.dp),
+                        color = colors.accent,
+                        refreshTexts = OrbitPullToRefreshTexts,
+                    ) {
                     val rowContent: @Composable (Task, OrbitCardEdge, Modifier, Boolean) -> Unit =
                         { task, edge, rowModifier, draggable ->
                             OrbitReveal(index = task.position.coerceAtLeast(0)) {
@@ -837,6 +849,7 @@ fun TaskListScreen(
                             }
                         }
                     }
+                }
                 }
                 if (selectionMode) {
                     SelectionActionBar(
@@ -1288,6 +1301,7 @@ private fun showListMenu(
             }
             OrbitDivider()
             val activeFilterCount = listOf(
+                options.keyword.isNotBlank(),
                 options.statusFilter.isNotEmpty(),
                 options.priorityFilter.isNotEmpty(),
                 options.labelFilter.isNotEmpty(),
@@ -1459,6 +1473,15 @@ private fun showFilterSheet(
             onChange(next)
         }
         OrbitSheet(title = "筛选", onDismiss = overlay::dismiss) {
+            Text("关键词", color = colors.titleText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            OrbitTextField(
+                value = current.keyword,
+                onValueChange = { apply(current.copy(keyword = it)) },
+                placeholder = "筛选标题或描述",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(14.dp))
             Text("状态", color = colors.titleText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Row(
@@ -1542,7 +1565,8 @@ private fun showFilterSheet(
                     }
                 }
             }
-            val active = current.statusFilter.isNotEmpty() ||
+            val active = current.keyword.isNotBlank() ||
+                current.statusFilter.isNotEmpty() ||
                 current.priorityFilter.isNotEmpty() ||
                 current.labelFilter.isNotEmpty()
             if (active) {
@@ -1552,6 +1576,7 @@ private fun showFilterSheet(
                     onClick = {
                         apply(
                             current.copy(
+                                keyword = "",
                                 statusFilter = emptySet(),
                                 priorityFilter = emptySet(),
                                 labelFilter = emptySet(),

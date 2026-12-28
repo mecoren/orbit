@@ -434,6 +434,8 @@ data class AppSettings(
     val highContrast: Boolean = false,
     /** 命令面板最近使用（CommandId.name 列表，上限 6，最新在前；本机偏好，未知 id 读取时忽略）。 */
     val recentCommands: List<String> = emptyList(),
+    /** 最近搜索（上限 8、最新在前；本机偏好，读取时清洗，不随导入/同步覆盖）。 */
+    val recentSearches: List<String> = emptyList(),
 )
 
 /**

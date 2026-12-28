@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.SearchQuery
+import cn.wait.orbit.cmp.data.SearchQuickFilters
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.navigation.OrbitAppState
@@ -132,6 +134,7 @@ fun SearchScreen(state: OrbitAppState) {
                 .onSuccess {
                     result = it.first
                     unmatched = it.second
+                    state.rememberSearch(debounced)
                 }.onFailure { error = it.message ?: "搜索失败" }
             loading = false
         }
@@ -203,12 +206,89 @@ fun SearchScreen(state: OrbitAppState) {
             }
         }
         if (query.isBlank()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                OrbitEmptyState(
-                    icon = OrbitIconName.search,
-                    title = "输入关键词，搜索任务、项目或评论",
-                    hint = "支持 project:名称、tag:名称、is:done、due:overdue、priority:>=3、has:reminder",
+            val recent = state.recentSearches()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    "输入关键词，搜索任务、项目或评论",
+                    color = colors.titleText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
                 )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "支持 project:名称、tag:名称、is:done、due:overdue、priority:>=3、has:reminder",
+                    color = colors.secondaryText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                if (recent.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OrbitSectionLabel("最近搜索", modifier = Modifier.weight(1f))
+                        Text(
+                            "清除",
+                            color = colors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { state.clearRecentSearches() }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .semantics { contentDescription = "清除最近搜索" },
+                        )
+                    }
+                    recent.forEach { term ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { query = term }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OrbitIcon(OrbitIconName.clock, colors.secondaryText, size = 18.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                term,
+                                color = colors.titleText,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OrbitIconButton(
+                                icon = OrbitIconName.x,
+                                contentDescription = "删除最近搜索：$term",
+                                onClick = { state.removeRecentSearch(term) },
+                                tint = colors.secondaryText,
+                                size = 16.dp,
+                                compact = true,
+                            )
+                        }
+                    }
+                }
+                OrbitSectionLabel("快捷筛选", modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchQuickFilters.items.forEach { item ->
+                        OrbitChip(
+                            text = item.label,
+                            selected = false,
+                            onClick = { query = SearchQuickFilters.append(query, item.token) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
             return@Column
         }
@@ -251,6 +331,14 @@ fun SearchScreen(state: OrbitAppState) {
                 bottom = orbitBottomNavClearance(extra = 16.dp),
             ),
         ) {
+            item(key = "result-summary") {
+                Text(
+                    "共 ${result.tasks.size} 个任务 · ${result.projects.size} 个项目 · ${result.comments.size} 条评论",
+                    color = colors.secondaryText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+                )
+            }
             if (result.tasks.isNotEmpty()) {
                 item(key = "tasks-label") { OrbitSectionLabel("任务", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 // 对齐 Flutter：搜索结果只读（完成/删除进详情做），结果走虚拟化列表。

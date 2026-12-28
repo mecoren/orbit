@@ -76,6 +76,7 @@ private const val MATRIX_QUADRANT_LIMIT = 60
  */
 @Composable
 fun MatrixScreen(state: OrbitAppState) {
+    val overlay = LocalOverlay.current
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "四象限")
@@ -85,6 +86,8 @@ fun MatrixScreen(state: OrbitAppState) {
         EisenhowerMatrixBoard(
             state = state,
             tasks = state.repo.activeTasks,
+            onOpen = { state.openTask(it) },
+            onLongPress = { showTaskActions(state, overlay, it) },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -102,8 +105,12 @@ fun EisenhowerMatrixBoard(
     state: OrbitAppState,
     tasks: List<Task>,
     modifier: Modifier = Modifier,
+    onOpen: (Long) -> Unit = { state.openTask(it) },
+    onLongPress: (Long) -> Unit = {},
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onToggleSelect: (Long) -> Unit = {},
 ) {
-    val overlay = LocalOverlay.current
     val today = todayLocal()
     val todayDay = today.epochDay()
     val buckets = remember(tasks, todayDay) { groupEisenhower(tasks) }
@@ -115,7 +122,7 @@ fun EisenhowerMatrixBoard(
             start = 12.dp,
             end = 12.dp,
             top = 8.dp,
-            bottom = orbitBottomNavClearance(extra = 16.dp),
+            bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -131,13 +138,17 @@ fun EisenhowerMatrixBoard(
                     val limit = limits[quadrant] ?: MATRIX_QUADRANT_LIMIT
                     QuadrantCell(
                         state = state,
-                        overlay = overlay,
                         quadrant = quadrant,
                         tasks = buckets[quadrant].orEmpty().take(limit),
                         total = total,
                         today = today,
                         todayDay = todayDay,
                         now = now,
+                        onOpen = onOpen,
+                        onLongPress = onLongPress,
+                        selectionMode = selectionMode,
+                        selectedIds = selectedIds,
+                        onToggleSelect = onToggleSelect,
                         onLoadMore = {
                             limits[quadrant] = nextWindowLimit(limit, total, MATRIX_QUADRANT_LIMIT)
                         },
@@ -154,13 +165,17 @@ fun EisenhowerMatrixBoard(
 @Composable
 private fun QuadrantCell(
     state: OrbitAppState,
-    overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
     quadrant: EisenhowerQuadrant,
     tasks: List<Task>,
     total: Int,
     today: LocalDate,
     todayDay: Int,
     now: Long,
+    onOpen: (Long) -> Unit,
+    onLongPress: (Long) -> Unit,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
+    onToggleSelect: (Long) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -232,11 +247,15 @@ private fun QuadrantCell(
                     items(tasks, key = { it.id }) { task ->
                         QuadrantRow(
                             state = state,
-                            overlay = overlay,
                             task = task,
                             today = today,
                             todayDay = todayDay,
                             now = now,
+                            selecting = selectionMode,
+                            selected = selectionMode && task.id in selectedIds,
+                            onOpen = onOpen,
+                            onLongPress = onLongPress,
+                            onToggleSelect = onToggleSelect,
                         )
                     }
                     if (total > tasks.size) {
@@ -264,11 +283,15 @@ private fun QuadrantCell(
 @Composable
 private fun QuadrantRow(
     state: OrbitAppState,
-    overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
     task: Task,
     today: LocalDate,
     todayDay: Int,
     now: Long,
+    selecting: Boolean,
+    selected: Boolean,
+    onOpen: (Long) -> Unit,
+    onLongPress: (Long) -> Unit,
+    onToggleSelect: (Long) -> Unit,
 ) {
     val colors = OrbitTheme.colors
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
@@ -283,16 +306,25 @@ private fun QuadrantRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (selecting && selected) Modifier.background(colors.accent.copy(alpha = 0.10f)) else Modifier)
             .combinedClickable(
-                onClick = { state.openTask(task.id) },
-                onLongClick = { showTaskActions(state, overlay, task.id) },
+                onClick = { if (selecting) onToggleSelect(task.id) else onOpen(task.id) },
+                onLongClick = { if (selecting) onToggleSelect(task.id) else onLongPress(task.id) },
             )
+            .semantics {
+                contentDescription =
+                    when {
+                        selecting && selected -> "已选择任务 ${task.title}"
+                        selecting -> "选择任务 ${task.title}"
+                        else -> "任务 ${task.title}"
+                    }
+            }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         OrbitCheckbox(
-            checked = task.done,
-            onClick = { state.completeTaskWithUndo(task.id) },
+            checked = if (selecting) selected else task.done,
+            onClick = { if (selecting) onToggleSelect(task.id) else state.completeTaskWithUndo(task.id) },
             priority = task.priority,
             compact = true,
         )
