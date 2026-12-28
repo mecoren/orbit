@@ -2978,19 +2978,9 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         page = page.child(strip);
     }
     page = page.child(content);
-    // 列表卡头已内嵌快速添加；其余四视图按 Tauri `QuickAddBar` 口径在底部常驻同一条，
-    // 避免切到看板/日历/表格/矩阵后失去 NLP 快速录入入口。
-    if s.view_mode != ViewMode::List {
-        let kit = s.kit(dark);
-        page = page.child(
-            row()
-                .key("view-quick-add")
-                .w_full()
-                .px(SPACE_LG)
-                .pb(SPACE_LG)
-                .justify_center()
-                .child(views::list::quick_add_bar(s, p, kit)),
-        );
+    // 所有待办视图统一底部居中悬浮快速添加（多选批量条占用底部时让位隐藏）。
+    if !s.multi_mode {
+        page = page.child(views::list::quick_add_floating(s, p, dark));
     }
     page
 }
@@ -3136,7 +3126,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         );
     }
 
-    row()
+    let mut bar = row()
         .key("page-actions")
         .w_full()
         .h(PAGE_ACTION_HEIGHT)
@@ -3144,8 +3134,12 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .mb(PAGE_ACTION_GAP)
         .px(SPACE_LG)
         .center_y()
-        .justify_between()
-        .child(el().grow(1.0).min_w(16.0).h_full().window_drag())
+        .justify_between();
+    // 待办页：「全部任务」标题组并入「新建」所在工具行左侧（卡头不再单占一行）。
+    if s.page == Page::Todo {
+        bar = bar.child(views::list::selection_heading(s, p));
+    }
+    bar.child(el().grow(1.0).min_w(16.0).h_full().window_drag())
         .child(
             row()
                 .key("page-actions-trailing")

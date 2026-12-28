@@ -3095,28 +3095,115 @@ mod tests {
         assert!(chips.iter().any(|(key, _)| key.starts_with("due:")));
     }
 
-    /// 快加四工具与 chips 在头卡渲染（无头 DOM 键断言）。
+    /// 悬浮快加展开判定真值表 + 宽度进度边界。
     #[test]
-    fn quick_add_tools_render_in_card_header() {
+    fn quick_add_floating_expanded_truth_table_and_progress() {
+        use crate::state::{quick_add_floating_expanded, quick_add_reveal_progress};
+        assert!(!quick_add_floating_expanded(false, false, false, false));
+        for index in 0..4 {
+            let mut args = [false; 4];
+            args[index] = true;
+            assert!(
+                quick_add_floating_expanded(args[0], args[1], args[2], args[3]),
+                "第 {index} 个触发条件应展开"
+            );
+        }
+        assert_eq!(quick_add_reveal_progress(32.0, 32.0, 400.0), 0.0);
+        assert_eq!(quick_add_reveal_progress(400.0, 32.0, 400.0), 1.0);
+        assert!((quick_add_reveal_progress(216.0, 32.0, 400.0) - 0.5).abs() < 1e-4);
+        assert_eq!(quick_add_reveal_progress(0.0, 32.0, 400.0), 0.0);
+        assert_eq!(quick_add_reveal_progress(500.0, 32.0, 400.0), 1.0);
+        assert_eq!(quick_add_reveal_progress(100.0, 100.0, 100.0), 1.0);
+    }
+
+    /// 悬浮快加：收起态 32×32 加号 / 展开态输入条；标题组进页工具行且无旧卡头；
+    /// 批量条出现时隐藏；所有待办视图统一入口。
+    #[test]
+    fn floating_quick_add_and_toolbar_heading_render_across_views() {
+        use crate::state::{DateTarget, Page, QuickView, ViewMode};
         let mut state = State::default();
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(crate::service::Snapshot::default());
-        state.quick_add = rune::TextEdit::new("写周报 明天 !3");
-        state.rebuild_rows();
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        for key in [
-            "quick-add",
-            "quick-add-input",
-            "qa-due",
-            "qa-reminder",
-            "qa-priority",
-            "qa-project",
-            "quick-add-submit",
-            "qa-chips",
-        ] {
-            assert!(rt.find(key).is_some(), "缺少 {key}");
+        assert!(rt.find("selection-heading").is_some());
+        assert!(rt.find("card-header").is_none(), "列表卡头已移除");
+        assert!(rt.find("quick-add-floating-wrap").is_some());
+        assert!(rt.find("quick-add-floating").is_some());
+        assert!(
+            rt.find("quick-add-floating-plus").is_some(),
+            "收起态应露出居中加号"
+        );
+        assert!(rt.find("quick-add-input").is_some(), "收起态输入框仍在树内");
+        assert!(rt.find("view-quick-add").is_none(), "旧底部常驻条已移除");
+
+        // 触发条件任一成立即展开：悬停 / 聚焦 / 日期弹层打开。
+        for (label, setup) in [("hover", 0u8), ("focus", 1), ("popup", 2)] {
+            rt.update(|s, _| {
+                s.quick_add_hovered = false;
+                s.quick_add_focused = false;
+                s.date_picker.open = false;
+            });
+            rt.update(|s, _| match setup {
+                0 => s.quick_add_hovered = true,
+                1 => s.quick_add_focused = true,
+                _ => {
+                    s.date_picker.open = true;
+                    s.date_picker.target = DateTarget::QuickAdd;
+                }
+            });
+            rt.frame(0.0);
+            assert!(
+                rt.find("quick-add-floating-plus").is_none(),
+                "{label} 展开态不再渲染居中加号"
+            );
+            assert!(rt.find("quick-add-floating").is_some());
         }
+        rt.update(|s, _| {
+            s.quick_add_hovered = false;
+            s.quick_add_focused = false;
+            s.date_picker.open = false;
+        });
+        rt.frame(0.0);
+        assert!(rt.find("quick-add-floating-plus").is_some());
+
+        // 多选批量条出现时底部让位隐藏。
+        rt.update(|s, _| s.multi_mode = true);
+        rt.frame(0.0);
+        assert!(rt.find("batch-bar").is_some());
+        assert!(rt.find("quick-add-floating-wrap").is_none());
+        rt.update(|s, _| s.multi_mode = false);
+
+        for view in ViewMode::ALL {
+            rt.update(|s, _| s.view_mode = view);
+            rt.frame(0.0);
+            assert!(
+                rt.find("quick-add-floating-wrap").is_some(),
+                "{view:?} 缺悬浮快加容器"
+            );
+            assert!(
+                rt.find("quick-add-input").is_some(),
+                "{view:?} 缺快速添加输入框"
+            );
+            assert!(
+                rt.find("selection-heading").is_some(),
+                "{view:?} 缺工具行标题组"
+            );
+            assert!(rt.find("card-header").is_none(), "{view:?} 不应有旧卡头");
+        }
+
+        // Esc 取消：清空输入/工具/取消态并失焦。
+        rt.update(|s, tx| {
+            s.quick_add = rune::TextEdit::new("写周报 明天 !3");
+            s.qa_due = Some(1);
+            s.quick_add_focused = true;
+            s.cancel_quick_add(tx);
+        });
+        assert!(rt.state.quick_add.text.is_empty());
+        assert!(rt.state.qa_due.is_none());
+        assert!(!rt.state.quick_add_focused);
     }
 
     /// 菜单行图标/危险行映射（Argus 菜单视觉）。
@@ -4216,7 +4303,7 @@ mod tests {
         assert_eq!(loaded.sidebar_ungrouped_after, Some(42));
         let _ = std::fs::remove_dir_all(&dir);
     }
-    /// 非列表四视图底部保留同一快速添加条（Tauri QuickAddBar 同口径）。
+    /// 非列表四视图与列表统一使用底部悬浮快速添加（隐藏旧常驻条）。
     #[test]
     fn non_list_views_keep_quick_add_bar() {
         use crate::state::{Page, QuickView, ViewMode};
@@ -4235,8 +4322,13 @@ mod tests {
             rt.update(|s, _| s.view_mode = view);
             rt.frame(0.0);
             assert!(
-                rt.find("view-quick-add").is_some(),
-                "{:?} 缺底部快加容器",
+                rt.find("quick-add-floating-wrap").is_some(),
+                "{:?} 缺底部悬浮快加容器",
+                view
+            );
+            assert!(
+                rt.find("view-quick-add").is_none(),
+                "{:?} 仍残留旧底部快加条",
                 view
             );
             assert!(rt.find("quick-add").is_some(), "{:?} 缺快速添加条", view);

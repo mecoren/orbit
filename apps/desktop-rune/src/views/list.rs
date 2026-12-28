@@ -1,4 +1,4 @@
-//! 列表视图：卡头（标题/计数/快速添加）+ 分组虚拟行。
+//! 列表视图：分组虚拟行 + 底部悬浮快速添加（标题组已并入页工具行）。
 //!
 //! 几何照 GPUI `app.rs`：行高 30、列宽 `[勾选 26 | 标题 flex | 截止 120 |
 //! 优先级 92 | 项目 118 | 行尾 48]`；分组头 30，逾期底 `danger@8%`、
@@ -16,16 +16,15 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
 
-/// 列表卡最小宽（卡头标题/计数/已完成 + 400 宽快速添加条 ≈ 600）；更窄（900 最小窗
-/// 且详情抽屉展开）走横向滚动，避免固定列宽把卡头或行挤出视口。
+/// 列表卡最小宽（400 宽悬浮快加展开仍需留出列表可读区）；更窄（900 最小窗且详情
+/// 抽屉展开）走横向滚动，避免固定列宽把行挤出视口。
 const LIST_CARD_MIN_WIDTH: f32 = 600.0;
+/// 悬浮快速添加：展开宽 / 收起正圆钮边长（与 GPUI 规格一致）。
+const QUICK_ADD_WIDTH: f32 = 400.0;
+const QUICK_ADD_COLLAPSED: f32 = 32.0;
 
-pub fn render(s: &State, p: &Palette, dark: bool) -> El {
-    let kit = s.kit(dark);
-    let mut card = widgets::card(p)
-        .key("todo-card")
-        .h_full()
-        .child(card_header(s, p, kit));
+pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
+    let mut card = widgets::card(p).key("todo-card").h_full();
     // 命中单次装载上限（`SNAPSHOT_TASK_LIMIT`）：明确告知列表不完整，收窄范围后自动消失。
     if s.snapshot.as_ref().is_some_and(|snap| snap.tasks_truncated) {
         card = card.child(
@@ -50,9 +49,6 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 ),
         );
     }
-    if let Some(chips) = quick_add_chips(s, p) {
-        card = card.child(chips);
-    }
     card = card.child(column_header(p)).child(if s.rows.is_empty() {
         col()
             .key("todo-empty")
@@ -64,7 +60,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 p,
                 &icons::INBOX,
                 "没有符合条件的任务",
-                "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
+                "点击底部「＋」输入标题，回车即可创建，或点「新建」填写完整字段。",
             ))
             .child(
                 el().key("todo-empty-create")
@@ -124,6 +120,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
 }
 
 /// 快速添加解析 chips：空白文本不显示；每枚可点取消（改词后自动重现）。
+/// 悬浮在输入条上方居中，窄窗/多 chip 自动折行不横向溢出。
 fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
     let chips = s.qa_chips();
     if chips.is_empty() {
@@ -132,10 +129,11 @@ fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
     let mut bar = row()
         .key("qa-chips")
         .w_full()
-        .h(24.0)
-        .px(SPACE_LG)
+        .px(SPACE_XL)
         .gap(SPACE_XS)
-        .center_y();
+        .center_y()
+        .justify_center()
+        .flex_wrap();
     for (key, label) in chips {
         let pressed = key.clone();
         bar = bar.child(
@@ -189,35 +187,17 @@ fn qa_tool(
         .child(icon(ic, 14.0).color(if active { p.accent } else { p.muted }))
 }
 
-/// 快速添加条（列表卡头 / 看板·日历·表格·矩阵底部共用同一组件，状态走 `quick_add`）。
+/// 快速添加条内容（图标 + 输入 + 四工具 + 添加钮）：由底部悬浮壳统一承载圆角/描边/材质。
 pub fn quick_add_bar(s: &State, p: &Palette, kit: &Kit) -> El {
     row()
         .key("quick-add")
-        .w(400.0)
-        .min_w(220.0)
-        .shrink()
-        .h(CONTROL_HEIGHT)
+        .w_full()
+        .h_full()
+        .min_w(0.0)
         .pl(SPACE_MD)
         .pr(SPACE_XS)
         .gap(SPACE_SM)
         .center_y()
-        .radius(RADIUS)
-        .border(
-            1.0,
-            if s.quick_add.focused {
-                Color {
-                    a: 0.55,
-                    ..p.accent
-                }
-            } else {
-                p.stroke
-            },
-        )
-        .fill(if s.quick_add.focused {
-            p.layer_strong
-        } else {
-            p.control
-        })
         .child(icon(&icons::PLUS, ICON_SM).color(p.faint))
         .child(
             // TextInput 的 width(None) 是「铺满父宽」；必须包一层 grow 容器吃掉剩余
@@ -229,7 +209,13 @@ pub fn quick_add_bar(s: &State, p: &Palette, kit: &Kit) -> El {
                     .width(None)
                     .height(24.0)
                     .on_edit(|s: &mut State| &mut s.quick_add)
-                    .on_submit(|s: &mut State, _| s.submit_quick_add())
+                    .on_focus_change(|s: &mut State, focused: bool, tx: &mut rune::Tx| {
+                        if s.quick_add_focused != focused {
+                            s.quick_add_focused = focused;
+                            tx.request_poll();
+                        }
+                    })
+                    .on_submit(|s: &mut State, tx: &mut rune::Tx| s.submit_quick_add_and_blur(tx))
                     .build(kit)
                     .key("quick-add-input"),
             ),
@@ -281,7 +267,7 @@ pub fn quick_add_bar(s: &State, p: &Palette, kit: &Kit) -> El {
                 .fill(p.accent)
                 .hover(p.accent)
                 .press(p.press)
-                .on_press(|s: &mut State| s.submit_quick_add())
+                .on_press(|s: &mut State, tx: &mut rune::Tx| s.submit_quick_add_and_blur(tx))
                 .child(
                     text("添加")
                         .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
@@ -290,19 +276,123 @@ pub fn quick_add_bar(s: &State, p: &Palette, kit: &Kit) -> El {
         })
 }
 
-fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
+/// 底部居中悬浮快速添加：收起为 32×32 半透明加号；悬停 / 有输入 / 聚焦 / 快捷弹层
+/// 任一成立即向左右对称展开为 400×32 输入条（宽度弹簧过渡，内容与加号交叉淡变）。
+/// 外层全宽容器无填充/无事件，点击穿透到列表；只有 32/400 宽盒子自身可交互。
+pub fn quick_add_floating(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let expanded = s.quick_add_expanded();
+    let width = if expanded {
+        QUICK_ADD_WIDTH
+    } else {
+        QUICK_ADD_COLLAPSED
+    };
+    let progress = if expanded { 1.0 } else { 0.0 };
+    let reduced = s.reduced_motion.get();
+    let spring = if reduced {
+        rune::Spring::NONE
+    } else {
+        rune::Spring::new(0.25, 0.0)
+    };
+    let fade: rune::Anim = if reduced {
+        rune::Anim::INSTANT
+    } else {
+        rune::Curve::tween(0.18, rune::Easing::cubic(0.0, 0.0, 0.0, 1.0)).into()
+    };
+    let surface = if expanded {
+        p.control
+    } else {
+        p.control.alpha(0.72)
+    };
+    let border = if expanded {
+        p.stroke
+    } else {
+        p.stroke.alpha(0.55)
+    };
+    let mut fixed = row()
+        .key("quick-add-layer")
+        .w(QUICK_ADD_WIDTH)
+        .h(CONTROL_HEIGHT)
+        .shrink_by(0.0)
+        .items_center()
+        .child(
+            row()
+                .w_full()
+                .h_full()
+                .opacity(progress)
+                .opacity_motion(fade)
+                .child(quick_add_bar(s, p, kit)),
+        );
+    if !expanded {
+        let plus_x = (QUICK_ADD_WIDTH - QUICK_ADD_COLLAPSED) / 2.0;
+        fixed = fixed.child(
+            el().key("quick-add-floating-plus")
+                .role("button")
+                .label("快速添加任务")
+                .help("快速添加任务")
+                .focusable(true)
+                .absolute(plus_x, 0.0)
+                .size(QUICK_ADD_COLLAPSED, CONTROL_HEIGHT)
+                .center()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    s.quick_add_focused = true;
+                    tx.focus("quick-add-input", false);
+                    tx.request_poll();
+                })
+                .child(icon(&icons::PLUS, ICON_MD).color(p.muted.alpha(0.6))),
+        );
+    }
+    let box_el = row()
+        .key("quick-add-floating")
+        .w(width)
+        .h(CONTROL_HEIGHT)
+        .justify_center()
+        .items_center()
+        .radius(RADIUS)
+        .border(1.0, border)
+        .fill(surface)
+        .shadow(
+            0.0,
+            8.0,
+            theme::rgba(0x000000, if p.dark { 0.30 } else { 0.10 }),
+        )
+        .clip_rounded(RADIUS)
+        // 横向剪裁 + 声明给布局溢出审计：收起态 32 宽窗口内按中心裁出 400 宽内容条。
+        .clip_x()
+        .motion(spring)
+        .on_hover_change(|s: &mut State, inside: bool, tx: &mut rune::Tx| {
+            if s.quick_add_hovered != inside {
+                s.quick_add_hovered = inside;
+                tx.request_poll();
+            }
+        })
+        .child(fixed);
+    let mut column = col()
+        .key("quick-add-floating-wrap")
+        .pin(Some(0.0), None, Some(0.0), Some(SPACE_XL))
+        .w_full()
+        .items_center()
+        .gap(SPACE_SM);
+    if let Some(chips) = quick_add_chips(s, p) {
+        column = column.child(chips);
+    }
+    column.child(box_el)
+}
+
+/// 页工具行左侧标题组：强调点 + 视图标题 + 计数胶囊 + 已完成数（悬停给精确 X/Y）。
+pub fn selection_heading(s: &State, p: &Palette) -> El {
     let count = s.visible_task_count();
     let completed = s.completed_in_view();
-    let tail = quick_add_bar(s, p, kit);
-    let mut header = row()
-        .key("card-header")
-        .w_full()
+    row()
+        .key("selection-heading")
+        .h(PAGE_ACTION_HEIGHT)
         .min_w(0.0)
-        .h(40.0)
-        .px(SPACE_LG)
+        .shrink()
         .gap(SPACE_MD)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
         .child(
             el().shrink().min_w(0.0).child(
@@ -321,20 +411,7 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
                     .truncate(),
             ),
         )
-        .child(el().grow(1.0));
-    header = header.child(tail);
-    // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，2px 主题色
-    // 贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
-    if completed > 0 && completed < count {
-        header = header.child(
-            el().absolute(0.0, 38.0)
-                .w_frac(completed as f32 / count as f32)
-                .h(2.0)
-                .fill(p.accent)
-                .a11y_hidden(),
-        );
-    }
-    header
+        .help(format!("已完成 {completed} / {count}"))
 }
 
 /// 跨视图批量操作条（列表/表格/看板/矩阵共用；多选态显示）。

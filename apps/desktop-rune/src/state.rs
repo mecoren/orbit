@@ -937,6 +937,12 @@ pub struct State {
     pub qa_project_cleared: bool,
     /// 已取消的解析 chip（键带解析值，改词后自动重新出现）。
     pub qa_dismissed: HashSet<String>,
+    /// 快速添加解析/候选缓存失效代次：取消 chip / 清空输入时递增。
+    pub qa_dismissed_gen: u64,
+    /// 底部悬浮快速添加是否处于指针悬停（仅 hover 触发，离开待办页清零）。
+    pub quick_add_hovered: bool,
+    /// 快速添加输入框是否聚焦（TextInput `on_focus_change` 同步；提交/Esc 主动失焦）。
+    pub quick_add_focused: bool,
     pub password: TextEdit,
     /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务 + 状态/开始/时长/提醒。
     pub create_open: bool,
@@ -1486,6 +1492,9 @@ impl Default for State {
             qa_project: None,
             qa_project_cleared: false,
             qa_dismissed: HashSet::new(),
+            qa_dismissed_gen: 0,
+            quick_add_hovered: false,
+            quick_add_focused: false,
             password: TextEdit::new(""),
             create_open: false,
             create_discard: false,
@@ -3646,12 +3655,32 @@ impl State {
     ///
     /// 视图默认（Tauri `openCreateForm` 同口径）：今日/近 7 天截止归一 18:00、
     /// 「我的一天」打当天标记、日历页取选中日为开始日期；其余留空。
-    /// 快速添加统一入口：列表视图聚焦底部快加框；其余视图/页面直接开新建抽屉。
+    /// 快速添加快捷弹层（应用内菜单 / 日期选择器）是否打开：打开期间悬浮条不回收。
+    pub fn quick_add_popup_open(&self) -> bool {
+        self.popup.is_some()
+            || (self.date_picker.open
+                && matches!(
+                    self.date_picker.target,
+                    DateTarget::QuickAdd | DateTarget::QaReminder
+                ))
+    }
+
+    /// 当前快加输入状态是否应展开为 400 宽输入条。
+    pub fn quick_add_expanded(&self) -> bool {
+        quick_add_floating_expanded(
+            self.quick_add_hovered,
+            !self.quick_add.text.trim().is_empty(),
+            self.quick_add_focused,
+            self.quick_add_popup_open(),
+        )
+    }
+
+    /// 快速添加统一入口：待办页所有视图聚焦底部悬浮快加输入框；其余页面直接开新建抽屉。
     ///
-    /// 命令面板 / 托盘 / 全局热键 / 页头「更多」共用——此前只在列表视图有快加框，
-    /// 其他视图的入口是死点击（F 审计 P1）。
+    /// 命令面板 / 托盘 / 全局热键 / 页头「更多」共用。
     pub fn open_quick_add(&mut self, tx: &mut rune::Tx) {
-        if self.page == Page::Todo && self.view_mode == ViewMode::List {
+        if self.page == Page::Todo {
+            self.quick_add_focused = true;
             tx.focus("quick-add-input", false);
             tx.request_poll();
         } else {
@@ -5441,6 +5470,7 @@ impl State {
 
     pub fn dismiss_qa_chip(&mut self, key: String) {
         self.qa_dismissed.insert(key);
+        self.qa_dismissed_gen = self.qa_dismissed_gen.wrapping_add(1);
     }
 
     /// 日期工具菜单：今天/明天 18:00、下周、清除（自定义选择在 R7-3 接入）。
@@ -5704,6 +5734,37 @@ impl State {
         });
     }
 
+    /// 清空快速添加输入与工具/取消态（提交成功、Esc 取消共用）。
+    fn clear_quick_add(&mut self) {
+        self.quick_add.replace_text("");
+        self.quick_add.anchor = 0;
+        self.quick_add.focus = 0;
+        self.quick_add.focused = false;
+        self.quick_add_focused = false;
+        self.qa_due = None;
+        self.qa_reminder = None;
+        self.qa_priority = None;
+        self.qa_project = None;
+        self.qa_project_cleared = false;
+        self.qa_dismissed.clear();
+        self.qa_dismissed_gen = self.qa_dismissed_gen.wrapping_add(1);
+    }
+
+    /// 提交并主动失焦：提交成功 / Enter 后空输入框随失焦回收（鼠标仍悬停则保持展开）。
+    pub fn submit_quick_add_and_blur(&mut self, tx: &mut rune::Tx) {
+        self.submit_quick_add();
+        self.quick_add_focused = false;
+        tx.blur();
+        tx.request_poll();
+    }
+
+    /// Esc：清空输入与工具选项并失焦（悬浮条按 hover/输入/焦点/弹层重新判定）。
+    pub fn cancel_quick_add(&mut self, tx: &mut rune::Tx) {
+        self.clear_quick_add();
+        tx.blur();
+        tx.request_poll();
+    }
+
     pub fn submit_quick_add(&mut self) {
         let raw = self.quick_add.text.trim().to_string();
         if raw.is_empty() {
@@ -5721,16 +5782,7 @@ impl State {
         } else {
             parsed.title
         };
-        self.quick_add.replace_text("");
-        self.quick_add.anchor = 0;
-        self.quick_add.focus = 0;
-        self.quick_add.focused = true;
-        self.qa_due = None;
-        self.qa_reminder = None;
-        self.qa_priority = None;
-        self.qa_project = None;
-        self.qa_project_cleared = false;
-        self.qa_dismissed.clear();
+        self.clear_quick_add();
         // 未命中已有项目/标签时写路径会新建全局实体：随任务详情一起重载项目/标签域，
         // 仍然局部收敛，不重拉全部任务。
         let creates_entity = (effective.project_id.is_none()
@@ -13334,6 +13386,26 @@ impl State {
     }
 }
 
+/// 底部悬浮快速添加是否展开：悬停 / 有输入 / 聚焦 / 快捷弹层任一成立即展开，
+/// 全不成立才允许回收（鼠标离开且空输入无焦点时收回 32×32 加号）。
+pub fn quick_add_floating_expanded(
+    hovered: bool,
+    has_input: bool,
+    focused: bool,
+    popup_open: bool,
+) -> bool {
+    hovered || has_input || focused || popup_open
+}
+
+/// 宽度过渡值 → 展开进度（0 = 收起 32，1 = 展开 400）。
+/// 退化区间（expanded <= collapsed）直接返回终态 1，避免除零。
+pub fn quick_add_reveal_progress(width: f32, collapsed: f32, expanded: f32) -> f32 {
+    if expanded <= collapsed {
+        return 1.;
+    }
+    ((width - collapsed) / (expanded - collapsed)).clamp(0., 1.)
+}
+
 /// 键盘快捷键：命令面板 / 快速添加 / 全局搜索 / 视图切换 / Esc。
 pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     use rune::Key;
@@ -13573,6 +13645,10 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     // 未处理的键返回 false 交给已聚焦的输入框/菜单自身（否则 `?`、Ctrl+N 等会穿透）。
     if s.popup.is_some() {
         return false;
+    }
+    if s.quick_add_focused && ev.key == Key::Escape {
+        s.cancel_quick_add(tx);
+        return true;
     }
     if s.palette_open {
         match ev.key {
@@ -14018,6 +14094,10 @@ pub(crate) fn db_change_relevant(tables: &[String]) -> bool {
 pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     s.anim_t = t;
+    if s.page != Page::Todo && s.quick_add_hovered {
+        s.quick_add_hovered = false;
+        changed = true;
+    }
     // 图标 hover 动效：播放在跑时续帧，播完自动停（静止后零开销）。
     if s.tick_icon_motions() {
         tx.request_poll();
