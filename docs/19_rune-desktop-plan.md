@@ -4046,3 +4046,16 @@ commit 后合并 main 并推送远端。
 - **测试/审计**：`cargo test --lib -- --test-threads=1` **269 passed**；`rune-style-audit` **61/61**（新增日头版式/忽略折叠守卫）。
 - **性能基线复采（`baselines.json#rune` 回写，阈值未放宽）**：干净 20k 夹具 `perf_interact` update p95 idle 0.136 / tapBoard 3.928 / tapList 2.680 / scroll 3.344 / openTask 3.465ms（P3 8→9）；`present_probe` 24 样本 p50 6.813 / p95 24.024 / max 40.692ms（阈值 12/30/60，U3 8→9）；docs/44 复评 **87.90 → 89.40**。
 - **边界**：R-P1-3 上游内存回归未消（P2 8 / P6 8）、Rune 17.x MiB 安装包未达 15MiB、rune-kit 两项硬编码、非 Windows 真机/读屏/签名升级沿用。
+
+## 七十一、R58 端到端三阶段交付（2026-12-28）
+
+> 计划与逐节点结果、边界见 [`docs/71`](71_rune-r58-e2e-2026-12-28.md) §四–§五；本节为状态源摘要。
+
+- **上游追新**：Rune / Rune Kit `f4b57769` → 互联网最新 dev `ea6b329c`（2026-12-28 15:22:31 +1100，+1012 提交：`rune-layout`、直接 GPU 后端、文本/渲染/a11y/滚动协议等）；零 API 适配；关于页/诊断/OSS 版本串 `dev ea6b329c`；`Cargo.lock` 刷新。
+- **功能对齐（GPUI 基准）**：待办页底部悬浮快速添加 + 标题组并入页工具行（所有视图单一入口、四触发条件、提交/Esc 失焦、chips 折行、批量条让位）；搜索 2.0（分类过滤+计数、近 8 条最近搜索落盘、关键词高亮原语、本地标签组、行内完成/删除、列表查看全部/Ctrl+Enter、Ctrl+1…5）；命令面板 2.0（47 条 CommandSpec、子序列模糊匹配+高亮、近 5 条最近命令落盘、8 个设置分区直达/密度切换）；详情与批量复制任务闭环；界面密度三档+外观「界面与动效」区+应用内减少动效三态；Logbook 2.0（范围/项目筛选/缓存摘要/行尾恢复删除）；连续完成今日提示。
+- **UI 优化**：搜索加载骨架、列表标题关键词高亮、窄窗详情覆盖（<600pt 可用宽不挤压列表）；`rune-style-audit` 61→**68/68**。
+- **性能优化**：标签反查索引（`snapshot_gen` 缓存、候选 O(K) 保序裁剪）+ 快速添加 chips 单条 Rc 缓存。
+- **验证**：`cargo fmt -- --check` 0；`cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo test --lib` **281 passed ×2**；门禁 `RUNE_PARITY_OK`、`UI_ENTRY_PARITY_OK`、`RUNE_STYLE_AUDIT_OK（68/68）`、`audit-unbounded --gate` 0、`oss-parity --gate`、`VERSION_SYNC_OK 0.1.5`、`RUNE_GATE_OK（20 项）`；`cross-shell-geometry` 因并发 GPUI Arke 迁移与本脚本基线漂移失败（Rune 侧几何未变，边界见 docs/71 §5.3）。
+- **性能探针/生产**：`perf_interact` 20k 干净夹具 update p95 idle 0.124 / tapBoard 5.576 / tapList 3.911 / openTask 3.345 / scroll 3.436ms（已回写 baselines.json#rune.interaction，阈值未放宽）；生产 release `orbit-rune.exe` **56,662,528 B**（sha256 `89afc1d45a7cc2e4…`）+ NSIS `Orbit-Rune_0.1.5_x64-setup.exe` **18,606,069 B**（sha256 `045d3b382a8f7f0a…`）；`perf_probe.py` 真窗暖启 90ms / WS 153.9MB / private 120.8MB（受限会话 idle 读数不作门禁）；`present_probe` 受限会话读数按阈值不放宽保留原基线（docs/71 §5.3 边界）。
+- **提交链**：`54bfaab8`/`cd14db26` → `4a2282aa` → `11b3264c` → `6f7f0a16` → `25552b0d` → `320249ec` → `199f2415` → `55f6b804` → `0697f4c4` → `0239ccfa` → 收口文档/特性提交；逐节点推送 `origin/main`。
+
